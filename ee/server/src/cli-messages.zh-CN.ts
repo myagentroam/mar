@@ -17,8 +17,6 @@ export const cliMessagesZhCN = {
   quickNodeUnavailable: '本机 Node 尚未上线。请检查 Node 日志与配置；注册不会自动重试。',
   quickNodeSupervisorExited: '本机 Node Supervisor 意外退出。管理页面仍可访问，请检查 Node 日志。',
   quickSearchDisabled: '此平台无法使用本地搜索，已禁用；之后可配置外部搜索地址。',
-  quickSearchUnavailable: '外部搜索地址未通过 JSON 搜索检查，本次运行已禁用客户端搜索。',
-  quickManagedSearchReady: '本地搜索可用。',
   quickManagedSearchUnavailable:
     '本地搜索不可用，其他组件仍可使用；请重试 setup 或配置外部搜索地址。',
   quickManagedSearchFailure:

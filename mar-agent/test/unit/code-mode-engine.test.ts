@@ -802,13 +802,20 @@ describe('restricted Code Mode engine', () => {
     ]);
   });
 
-  it('buffers bounded JSON state mutations and exposes read-your-writes', async () => {
+  it('does not emit the JavaScript return value as an observation', async () => {
+    expect(await execute('observe.text("observed"); return "not observed";')).toEqual(['observed']);
+  });
+
+  it('buffers bounded JSON state mutations and reads copies of the current values', async () => {
     const result = await executeFull(
       `
         observe.text([state.has("count"), state.get("count")]);
         state.set("count", 2);
         state.set("nested", { ok: true });
         observe.text([state.has("count"), state.get("count"), state.delete("missing")]);
+        const copy = state.get("nested");
+        copy.ok = false;
+        observe.text([state.get("missing") === undefined, state.get("nested").ok]);
         state.delete("old");
       `,
       {
@@ -818,7 +825,7 @@ describe('restricted Code Mode engine', () => {
         ]
       }
     );
-    expect(result.output).toEqual(['[true,1]', '[true,2,false]']);
+    expect(result.output).toEqual(['[true,1]', '[true,2,false]', '[true,true]']);
     expect(result.stateMutations).toEqual([
       { operation: 'set', key: 'count', value: 2 },
       { operation: 'set', key: 'nested', value: { ok: true } },

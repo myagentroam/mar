@@ -114,7 +114,7 @@ export interface ServerAppOptions {
   readonly productUuid?: string | null;
   readonly nodeUpgrades?: Pick<NodeUpgradeService, 'availability'>;
   readonly webSearchEndpoint?: string;
-  readonly searchBackendAvailable?: () => boolean;
+  readonly canRequestWebSearch?: () => boolean;
   readonly webSearchFetch?: typeof fetch;
   readonly webPushTransport?: WebPushTransport;
   readonly webPushSubject?: string;
@@ -142,8 +142,12 @@ export async function composeServerApplication(
   const database = storage.database;
   const mysqlPool = storage.pool;
   const now = options.now ?? Date.now;
+  const webSearchEndpoint = quickStart
+    ? (options.webSearchEndpoint ?? null)
+    : (options.webSearchEndpoint ?? process.env['MAR_SEARXNG_URL'] ?? 'http://searxng:8080');
+  // Keep the execution protocol unchanged. This flag describes configuration, not health.
   const searchProjection = quickStart
-    ? { searchBackendAvailable: options.searchBackendAvailable ?? (() => false) }
+    ? { searchBackendAvailable: () => webSearchEndpoint !== null }
     : {};
   const dataDirectory = resolve(options.dataDirectory ?? process.env['MAR_DATA_DIR'] ?? './data');
   const skillCacheDirectory = resolve(dataDirectory, 'skills');
@@ -496,9 +500,8 @@ export async function composeServerApplication(
     registerWebSearchRoutes({
       app,
       database,
-      endpoint: quickStart
-        ? (options.webSearchEndpoint ?? null)
-        : (options.webSearchEndpoint ?? process.env['MAR_SEARXNG_URL'] ?? 'http://searxng:8080'),
+      endpoint: webSearchEndpoint,
+      ...(options.canRequestWebSearch ? { canRequest: options.canRequestWebSearch } : {}),
       ...(options.webSearchFetch ? { request: options.webSearchFetch } : {})
     });
     registerNodeRegistrationRoute({

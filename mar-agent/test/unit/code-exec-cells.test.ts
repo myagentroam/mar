@@ -942,7 +942,7 @@ observe.text('after');`
       {
         name: 'code_exec',
         arguments:
-          'observe.text("first"); await cell.yield_control(); await cell.sleep(30); observe.text("background");'
+          'observe.text("first"); cell.yield_control(); await cell.sleep(30); observe.text("background");'
       },
       context()
     );

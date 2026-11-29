@@ -39,7 +39,11 @@ describe('Server web search proxy', () => {
         expect(String(url)).toContain('/search?q=MAR+Agent&format=json');
         return new Response(
           JSON.stringify({
-            results: [{ title: 'MAR', url: 'https://example.test/page', content: 'summary' }]
+            results: [
+              null,
+              { url: 42 },
+              { title: 'MAR', url: 'https://example.test/page', content: 'summary' }
+            ]
           }),
           { status: 200 }
         );
@@ -139,4 +143,40 @@ describe('Server web search proxy', () => {
     });
     await app.close();
   });
+
+  it.each(['{}', '<html>upstream service page</html>'])(
+    'rejects an invalid success response (%s) and accepts empty search results on retry',
+    async (body) => {
+      const app = Fastify();
+      let attempts = 0;
+      registerWebSearchRoutes({
+        app,
+        database: { authenticateNode: async () => ({ id: 'node-1' }) },
+        endpoint: 'http://searxng:8080',
+        request: async () => new Response(attempts++ === 0 ? body : '{"results":[]}')
+      });
+      const search = () =>
+        app.inject({
+          method: 'POST',
+          url: '/api/node-tools/web-search',
+          headers: { 'x-mar-node-id': 'node-1', authorization: 'Bearer secret' },
+          payload: { query: 'MAR Agent' }
+        });
+      try {
+        const invalid = await search();
+        expect(invalid.statusCode).toBe(502);
+        expect(invalid.json()).toMatchObject({
+          error: {
+            code: 'WEB_SEARCH_UPSTREAM_FAILED',
+            details: 'The upstream response is not a JSON search result.'
+          }
+        });
+        const valid = await search();
+        expect(valid.statusCode).toBe(200);
+        expect(valid.json()).toEqual({ query: 'MAR Agent', results: [] });
+      } finally {
+        await app.close();
+      }
+    }
+  );
 });

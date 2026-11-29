@@ -48,6 +48,7 @@ export const webFetchToolDefinition: ClientToolDefinition = {
 
 export function createWebToolsExtensions(input: {
   enabled: boolean;
+  /** The execution has a configured search backend, not a successful health check. */
   searchBackendAvailable?: boolean;
   hostedWebSearch?: boolean;
   hostedSearchModelIds?: readonly string[];

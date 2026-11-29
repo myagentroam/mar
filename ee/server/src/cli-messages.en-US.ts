@@ -23,9 +23,6 @@ export const cliMessagesEnUS = {
     'Local Node Supervisor exited unexpectedly. The management page remains available; check the Node logs.',
   quickSearchDisabled:
     'Local search is unavailable on this platform and has been disabled; an external search endpoint can be configured later.',
-  quickSearchUnavailable:
-    'The external search endpoint did not pass its JSON search check. Client search is disabled for this run.',
-  quickManagedSearchReady: 'Local search is available.',
   quickManagedSearchUnavailable:
     'Local search is unavailable. Other components remain usable; rerun setup or configure an external search endpoint.',
   quickManagedSearchFailure:

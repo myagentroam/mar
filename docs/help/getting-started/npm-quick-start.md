@@ -1,6 +1,6 @@
 ---
 title: npm 快速开始
-lastUpdated: 2026-11-28
+lastUpdated: 2026-11-29
 ---
 
 # npm 快速开始
@@ -63,6 +63,6 @@ Node 随 Server 的精确依赖一起更新，不单独使用节点管理中的�
 
 默认私有配置、凭据和组件数据位于 `~/.myagentroam/quick-start/`。如需其他私有位置，setup 和 run 均传入相同的 `--config /path/to/server.json`。请保护并备份该目录。重复 setup 保留凭据、Node 数据、Workspace 及其他组件版本。受管 Node 程序随 Server 依赖更新，不使用独立升级或活动入口。
 
-`server.json` 的 `search` 对象只有 `managed`、`disabled`、`external` 三种模式。Windows 不支持受管 SearXNG；如需搜索，可使用外部服务。如需使用已有 SearXNG，停止 run，只将 `search.mode` 改为 `"external"`、将 `search.url` 改为服务地址，保留已有的 `search.installation` 记录，再重新启动。该服务必须允许 JSON 搜索。JSON 检查失败时，本次运行不提供客户端搜索，也不会回退到其他地址；`web_fetch` 和模型托管搜索是独立能力。`--no-searxng` 不会清除外部地址。
+`server.json` 的 `search` 对象只有 `managed`、`disabled`、`external` 三种模式。Windows 不支持受管 SearXNG；如需搜索，可使用外部服务。如需使用已有 SearXNG，停止 run，只将 `search.mode` 改为 `"external"`、将 `search.url` 改为服务地址，保留已有的 `search.installation` 记录，再重新启动。该服务必须允许 JSON 搜索。外部服务或已安装的受管搜索暂时不可用时，搜索调用会报错，不会隐藏工具或回退到其他地址。服务恢复后可直接重试，无需重启 Server。禁用搜索或尚未安装受管搜索时不提供客户端搜索；`web_fetch` 和模型托管搜索是独立能力。`--no-searxng` 不会清除外部地址。
 
-禁用后如需重试本地搜索，停止 run，将搜索模式设为 `managed`，保留已有 `installation` 记录，再运行 setup。不受支持的平台请保持禁用并改用外部地址。独立管理 Node 参见 [Node 安装](../deployment/node-installation.md)，正式运维参见[生产部署](../deployment/production.md)。
+如果受管搜索进程启动失败或已经退出，Quick Start 不会自动拉起它。处理启动问题后，重新执行 `run`。禁用后如需重试本地搜索，停止 run，将搜索模式设为 `managed`，保留已有 `installation` 记录，再运行 setup。不受支持的平台请保持禁用并改用外部地址。独立管理 Node 参见 [Node 安装](../deployment/node-installation.md)，正式运维参见[生产部署](../deployment/production.md)。
