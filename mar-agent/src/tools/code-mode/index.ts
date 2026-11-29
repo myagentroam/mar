@@ -54,9 +54,9 @@ Tool calls:
 
 Built-in namespaces:
 - observe.result(result): void registers the unmodified result of await tools.NAME(input), or a caught tool error, as a tool_result observation. Copies and modified values are rejected. The model sees the tool's normal output, which may omit fields from data. Example: \`observe.result(r);\` for an unchanged tool result.
-- observe.text(value): void registers text/JSON, e.g. \`observe.text(excerpt);\`.
+- observe.text(value): void registers text/JSON, e.g. \`observe.text(excerpt);\`. Label source excerpts with the path and line numbers.
 - observe.image(value): void registers one image object. Example: \`observe.image(image);\` where image is one object from r.images. Image observations require a model that supports image input.
-- observe.text(r) and observe.image(r) observe the whole original tool result. Pass a field to select it.
+- observe.text(r) and observe.image(r) observe the whole original tool result, just like observe.result(r). Pass a field or derived value to observe only that value.
 - Observations are returned in registration order; registering one does not trigger a new model request. JavaScript return values are not emitted as observations. No out or callable observe(value) alias exists.
 - state.get(key), state.has(key), state.set(key, value), state.delete(key) access bounded session state with nonempty string keys and JSON values. get returns a JSON copy or undefined if the key is missing. Writes are visible in the current cell and commit atomically only on success; failed or cancelled cells discard them.
 - await cell.sleep(ms) performs a cancellable delay; ms is an integer from 0 to ${limits.codeSleepMaxMs}.

@@ -47,7 +47,7 @@ export const execToolDefinition: ClientToolDefinition = {
   codeModeExposure: 'both',
   parallelSafety: 'safe',
   description:
-    'Start a platform-native command in workspace/default cwd. Returns a stable processId (p_ plus 12 lowercase hex characters), status, bounded data.stdout and data.stderr, cumulative and dropped byte counts, and truncated. Check data.exitCode; completed does not imply success. Use exec_wait with processId to wait, write stdin or cancel. Truncation or cancelling the initial wait does not stop the process. waitOutcome distinguishes completion from timeout. Steer can interrupt a direct wait (reason=steer) or the outer Code Mode wait, not the process or its nested wait.',
+    'Start a platform-native command, script, or program (cwd defaults to the workspace). Returns a stable data.processId (p_ plus 12 lowercase hex characters), status, bounded data.stdout and data.stderr, per-stream cumulative and dropped byte counts, and data.truncated. Check data.exitCode and data.stderr; completed does not imply success. Use exec_wait with processId to wait, write stdin, or cancel. waitOutcome distinguishes completion from a wait timeout. Truncation or cancelling the initial wait does not stop the process. A direct wait interrupted by steer returns waitOutcome=interrupted and reason=steer. In Code Mode, steer interrupts only the outer cell wait; the nested process wait continues.',
   outputSchema: {
     type: 'object',
     required: ['content', 'data'],
@@ -127,7 +127,7 @@ export const execWaitToolDefinition: ClientToolDefinition = {
   codeModeExposure: 'both',
   parallelSafety: 'safe',
   description:
-    'Wait for or control a Session-owned exec process by processId. Default poll waits for termination or timeout, not new output. It shares incremental data.stdout and data.stderr with exec. A poll that starts waiting supersedes the old one (waitOutcome=interrupted, reason=superseded) without consuming pending output or stopping the process. write sends stdin; cancel stops the process or removes its cached result. After collection, polls can replay a bounded terminal snapshot marked cached for up to five minutes. Cancelling a wait or interruption with reason=steer does not stop the process. Cannot start a process or extend its timeout. Check data.exitCode; completed does not imply success.',
+    'Wait for or control a Session-owned exec process by processId. Default poll collects output until termination or the wait window ends; new output does not end the wait. exec and exec_wait share the buffer for incremental data.stdout and data.stderr. Only a new poll that starts waiting on the same process takes over the older poll, which returns normally with waitOutcome=interrupted and reason=superseded without consuming pending output or stopping the process. write sends data to stdin; cancel terminates the process or removes its cached result. For up to five minutes after terminal collection, later polls can replay a bounded terminal snapshot (data.cached=true), not new output. Cancelling the wait or interruption with reason=steer does not stop the process. Cannot start a process or extend its timeout. Check data.exitCode and data.stderr; completed does not imply success.',
   outputSchema: execToolDefinition.outputSchema!,
   inputSchema: {
     type: 'object',
