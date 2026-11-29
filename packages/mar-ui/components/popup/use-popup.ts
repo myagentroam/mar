@@ -27,6 +27,7 @@ export function usePopup(onClose: () => void) {
   let placement: PopupPlacement = 'bottom-start';
   let offset: number | undefined;
   let dismissOutside = true;
+  let outsideDismissTrigger: Element | null | undefined;
   let dismissOnAnchorScroll = false;
   const pendingExits = new WeakMap<HTMLElement, symbol>();
 
@@ -145,6 +146,7 @@ export function usePopup(onClose: () => void) {
     if (surface) hide(surface, animate);
     surface = undefined;
     anchor = undefined;
+    outsideDismissTrigger = undefined;
     onClose();
   }
 
@@ -159,6 +161,8 @@ export function usePopup(onClose: () => void) {
       placement?: PopupPlacement | undefined;
       offset?: number | undefined;
       outsideDismiss?: boolean;
+      /** Defaults to the anchor element. Pass null if no trigger toggles this popup on click. */
+      outsideDismissTrigger?: Element | null;
       dismissOnAnchorScroll?: boolean;
     }
   ) {
@@ -169,6 +173,7 @@ export function usePopup(onClose: () => void) {
     placement = options?.placement ?? 'bottom-start';
     offset = options?.offset;
     dismissOutside = options?.outsideDismiss ?? true;
+    outsideDismissTrigger = options?.outsideDismissTrigger;
     dismissOnAnchorScroll = options?.dismissOnAnchorScroll ?? false;
     // A second programmatic/context-menu open can move the same surface in place.
     if (open.value) {
@@ -198,9 +203,12 @@ export function usePopup(onClose: () => void) {
       'pointerdown',
       (event) => {
         const path = event.composedPath();
-        const trigger = anchor && anchorElement(anchor);
-        if (dismissOutside && !path.includes(popup) && (!trigger || !path.includes(trigger)))
-          close();
+        const source = anchor && anchorElement(anchor);
+        const trigger = outsideDismissTrigger === undefined ? source : outsideDismissTrigger;
+        if (!dismissOutside || path.includes(popup) || (trigger && path.includes(trigger))) return;
+        // A second right-click on the source can reposition the same context menu in place.
+        if (event.button === 2 && source && path.includes(source)) return;
+        close();
       },
       { capture: true, signal }
     );

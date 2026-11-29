@@ -107,7 +107,12 @@ function expand(anchor: PopupAnchor, origin?: HTMLElement, last = false, context
       anchor,
       menu,
       contextual
-        ? { placement: 'bottom-start', dismissOnAnchorScroll: !(anchor instanceof HTMLElement) }
+        ? {
+            placement: 'bottom-start',
+            dismissOnAnchorScroll: !(anchor instanceof HTMLElement),
+            // A row can position the menu and receive focus back without being its click toggle.
+            outsideDismissTrigger: props.trigger === 'click' ? (trigger ?? null) : null
+          }
         : {
             placement: props.placement,
             offset: props.offset

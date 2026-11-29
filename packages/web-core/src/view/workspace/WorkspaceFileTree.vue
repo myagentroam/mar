@@ -63,8 +63,8 @@ const dropTarget = ref<{
   kind: 'root-upload' | 'directory-upload' | 'directory-move';
 }>();
 const movingNode = ref<WorkspaceFileTreeNode>();
+const contextMenus = useRowContextMenu();
 const actionNodePath = ref<string>();
-const actionMenuVisible = ref(false);
 const hoveredActionNodePath = ref<string>();
 const focusedActionNodePath = ref<string>();
 const rows = computed(() => visibleWorkspaceFileTreeRows(props.root, props.filter));
@@ -201,25 +201,18 @@ onMounted(() => {
     modalOwner: () => container.value,
     keys: [{ key: 'Escape' }],
     when: (event) => {
-      const trigger = container.value?.querySelector<HTMLButtonElement>(
-        '.file-tree-more[aria-expanded="true"]'
-      );
-      if (!actionMenuVisible.value || !trigger || !(event.target instanceof Node)) return false;
-      const menu = document.getElementById(trigger.getAttribute('aria-controls') ?? '');
+      const path = actionNodePath.value;
       return (
-        trigger.contains(event.target) ||
-        menu?.contains(event.target) === true ||
-        (event.target instanceof Element &&
-          event.target.closest('.file-tree-row-shell')?.contains(trigger) === true)
+        path !== undefined &&
+        event.target instanceof Node &&
+        rowElement(path)?.closest('.file-tree-row-shell')?.contains(event.target) === true
       );
     },
     execute: () => {
-      const trigger = container.value?.querySelector<HTMLButtonElement>(
-        '.file-tree-more[aria-expanded="true"]'
-      );
-      if (!trigger) return 'IGNORED';
-      trigger.click();
-      trigger.focus({ preventScroll: true });
+      const path = actionNodePath.value;
+      if (path === undefined) return 'IGNORED';
+      // Page capture runs first; let the dropdown restore the row or More control that opened it.
+      contextMenus.close(path);
       return 'HANDLED';
     }
   });
@@ -411,15 +404,13 @@ function action(command: string, node: WorkspaceFileTreeNode): void {
     emit('action', command, node);
 }
 
-const contextMenus = useRowContextMenu();
-
 function nodeActionsVisible(path: string): boolean {
   return (
     props.mobileViewport ||
     contextMenus.isPending(path) ||
     hoveredActionNodePath.value === path ||
     focusedActionNodePath.value === path ||
-    (actionMenuVisible.value && actionNodePath.value === path)
+    actionNodePath.value === path
   );
 }
 
@@ -436,7 +427,6 @@ function clearFocus(event: FocusEvent): void {
 
 function setActionMenuVisible(visible: boolean, path: string): void {
   if (!visible && actionNodePath.value !== path) return;
-  actionMenuVisible.value = visible;
   actionNodePath.value = visible ? path : undefined;
 }
 
