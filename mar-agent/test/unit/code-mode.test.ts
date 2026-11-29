@@ -255,7 +255,7 @@ describe('QuickJS Code Mode', () => {
     }
   );
 
-  it('describes raw source, helper bindings and MAR envelopes without unsupported Codex helpers', () => {
+  it('describes the guest runtime, helper bindings and MAR envelopes without transport instructions', () => {
     const description = codeModeToolDefinition.description;
     for (const removed of [
       'catalog.tools',
@@ -271,10 +271,9 @@ describe('QuickJS Code Mode', () => {
     expect(description).not.toContain(
       'A good Code Mode cell should perform meaningful computation'
     );
-    expect(description).toContain('When exposed as a freeform tool, send the source directly');
-    expect(description).toContain('when exposed with a JSON input schema');
-    expect(description).toContain('not a JSON wrapper');
-    expect(description).toContain('code field');
+    expect(description).not.toMatch(/freeform|JSON input|JSON wrapper|markdown code fence/iu);
+    for (const example of ['observe.result(r);', 'observe.text(excerpt);', 'observe.image(image);'])
+      expect(description).toContain(example);
     expect(description).not.toContain('String.raw');
     expect(description).toContain('restricted ECMAScript runtime');
     expect(description).toContain('not Node.js or a browser');
@@ -282,8 +281,16 @@ describe('QuickJS Code Mode', () => {
     expect(description).toContain('Module imports, filesystem and network APIs are unavailable');
     expect(description).not.toContain('restricted QuickJS runtime');
     expect(description).toContain('frozen tools, observe, state and cell bindings');
-    expect(description).toContain('an unmodified complete tools.NAME result or caught tool error');
+    expect(description).toContain(
+      'the unmodified result of await tools.NAME(input), or a caught tool error'
+    );
+    expect(description).toContain('may omit fields from data');
+    expect(description).toContain('where image is one object from r.images');
     expect(description).toContain('registering one does not trigger a new model request');
+    expect(description).toContain('JavaScript return values are not emitted as observations');
+    expect(description).toContain('get returns a JSON copy or undefined if the key is missing');
+    expect(description).toContain('cell.yield_control(): void');
+    expect(description).not.toContain('await cell.yield_control()');
     expect(description).toContain('Tool execution errors reject');
     expect(description).toContain('completed tool effects are not rolled back');
     expect(description).not.toContain('maxOutputTokens');

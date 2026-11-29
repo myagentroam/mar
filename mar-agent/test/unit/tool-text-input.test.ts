@@ -211,12 +211,10 @@ describe('freeform tool JSON input contracts', () => {
     expect(feedback).not.toContain('private-value');
   });
 
-  it('executes the documented JSON Code Exec example unchanged', async () => {
+  it('executes raw JavaScript passed in the JSON code field', async () => {
     const { host, context } = await fixture();
-    const example = /JSON input example: `([^`]+)`/u.exec(codeModeToolDefinition.description)?.[1];
-    expect(example).toBeDefined();
     const result = await host.executeTool(
-      { name: 'code_exec', arguments: JSON.parse(example!) },
+      { name: 'code_exec', arguments: { code: 'observe.text(1);' } },
       context
     );
     expect(result.data).toMatchObject({ status: 'completed', output: '1' });

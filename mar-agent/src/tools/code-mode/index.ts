@@ -43,7 +43,6 @@ export const codeModeToolDefinition: ClientToolDefinition = {
   name: 'code_exec',
   description: `Run JavaScript with programmatic tools.
 - Evaluates source in a fresh restricted ECMAScript runtime with top-level await. It is not Node.js or a browser. JavaScript globals do not survive between cells; bounded JSON state is available through state.
-- When exposed as a freeform tool, send the source directly; when exposed with a JSON input schema, put the source in its code field. JSON input example: \`{"code":"observe.text(1);"}\`. The source itself is raw JavaScript, not a JSON wrapper, quoted string, or markdown code fence.
 - Provides standard ECMAScript built-ins and frozen tools, observe, state and cell bindings. Module imports, filesystem and network APIs are unavailable in the guest.
 
 Tool calls:
@@ -54,11 +53,13 @@ Tool calls:
 - Direct-only tools cannot be called here. When available, tools.tool_search discovers deferred tools for the next model request; the current cell's tools do not change.
 
 Built-in namespaces:
-- observe.result(result): void registers an unmodified complete tools.NAME result or caught tool error as a tool_result observation, using the original text and all images without repeating program data. Non-original, copied or modified values are rejected.
-- observe.text(value): void registers text/JSON values. observe.image(value): void registers one image value when image input is supported. Both accept original tool results for compatibility and register the full result as tool_result. Extracted images, copies and computed summaries are value observations. Observations are returned in registration order; registering one does not trigger a new model request. No out or callable observe(value) alias exists.
-- state.get(key), state.has(key), state.set(key, value), state.delete(key) access bounded session JSON state. Mutations commit atomically only when the cell succeeds; failed or cancelled cells discard them.
-- await cell.sleep(ms) performs a cancellable delay up to ${limits.codeSleepMaxMs} ms.
-- await cell.yield_control() returns accumulated output to the model immediately while this cell continues running.
+- observe.result(result): void registers the unmodified result of await tools.NAME(input), or a caught tool error, as a tool_result observation. Copies and modified values are rejected. The model sees the tool's normal output, which may omit fields from data. Example: \`observe.result(r);\` for an unchanged tool result.
+- observe.text(value): void registers text/JSON values. Example: \`observe.text(excerpt);\` for a source excerpt labeled with its path and line numbers.
+- observe.image(value): void registers one image object. Example: \`observe.image(image);\` where image is one object from r.images. Image observations require a model that supports image input.
+- Observations are returned in registration order; registering one does not trigger a new model request. JavaScript return values are not emitted as observations. No out or callable observe(value) alias exists.
+- state.get(key), state.has(key), state.set(key, value), state.delete(key) access bounded session state with nonempty string keys and JSON values. get returns a JSON copy or undefined if the key is missing. Writes are visible in the current cell and commit atomically only on success; failed or cancelled cells discard them.
+- await cell.sleep(ms) performs a cancellable delay; ms is an integer from 0 to ${limits.codeSleepMaxMs}.
+- cell.yield_control(): void lets the outer wait return with accumulated output while the cell continues running.
 - Optionally start source with // @options: {"yieldMs": ${limits.codeDefaultYieldMs}}. yieldMs defaults to ${limits.codeDefaultYieldMs} ms and controls this call's wait window (0..${limits.codeMaxYieldMs}), not nested tool timeouts or wait windows. A running result includes cellId (c_ plus 12 lowercase hex characters); use direct code_exec_wait for new output, completion or termination.
 - waitOutcome separates snapshot, completion, timeout, and yield from the cell status. A foreground steer returns interrupted with reason=steer without stopping the cell or its internal tool waits.
 - Registered cells are Session warm resources: ending or cancelling the model Execution cancels its wait, not the cell. Host cleanup or explicit termination stops the cell.`,
