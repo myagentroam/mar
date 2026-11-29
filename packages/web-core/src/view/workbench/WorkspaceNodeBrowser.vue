@@ -1275,22 +1275,33 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
             <MarBusyIndicator />
           </span>
         </template>
+        <template #suffix>
+          <MarButton
+            tag="a"
+            text
+            class="node-browser-icon node-browser-address-external"
+            icon="external-link"
+            :href="external ?? ''"
+            target="_blank"
+            rel="noopener noreferrer"
+            :aria-label="
+              t(
+                external && isBrowserLoopback(external)
+                  ? 'browser.externalLocal'
+                  : 'browser.external'
+              )
+            "
+            v-tooltip="
+              t(
+                external && isBrowserLoopback(external)
+                  ? 'browser.externalLocal'
+                  : 'browser.external'
+              )
+            "
+            :disabled="!hasCommands || !external"
+          />
+        </template>
       </BrowserAddressInput>
-      <MarButton
-        tag="a"
-        class="node-browser-icon"
-        icon="external-link"
-        :href="external ?? ''"
-        target="_blank"
-        rel="noopener noreferrer"
-        :aria-label="
-          t(external && isBrowserLoopback(external) ? 'browser.externalLocal' : 'browser.external')
-        "
-        v-tooltip="
-          t(external && isBrowserLoopback(external) ? 'browser.externalLocal' : 'browser.external')
-        "
-        :disabled="!hasCommands || !external"
-      />
       <MarButton
         v-if="capability.elementPick"
         class="node-browser-icon node-browser-pick-toggle"
@@ -1739,6 +1750,9 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
   padding: 0.25rem;
   border-block-end: 1px solid var(--mar-ui-border);
 }
+.node-browser-address :deep(.mar-ui-input__body) {
+  padding-inline-end: 2px;
+}
 .node-browser-address-loading {
   display: grid;
   place-items: center;
@@ -1747,6 +1761,10 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
   padding-inline: 0;
   inline-size: var(--mar-ui-compact-control-size, 24px);
   flex: none;
+}
+.node-browser-address-external {
+  min-block-size: calc(var(--mar-ui-compact-control-size) - 2px);
+  outline-offset: -2px;
 }
 .node-browser-pick-toggle[aria-pressed='true'] {
   --mar-ui-button-fg: var(--mar-ui-text-primary);
