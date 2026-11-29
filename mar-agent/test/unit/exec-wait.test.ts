@@ -887,6 +887,50 @@ describe('exec_wait', () => {
     });
   });
 
+  it.each([
+    { label: '30-second default', options: {}, expected: 30_000 },
+    { label: '10-second floor', options: { yieldMs: 0 }, expected: 10_000 }
+  ])('honors the $label for the initial exec wait', async ({ options, expected }) => {
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      exitCode: null as number | null
+    });
+    const { call } = await fixture({
+      spawn: async () => child as unknown as ChildProcessWithoutNullStreams
+    });
+    vi.useFakeTimers();
+    const settled = vi.fn();
+    const waiting = Promise.withResolvers<void>();
+    const start = call(
+      'exec',
+      { command: 'fixture', ...options },
+      {
+        ...context(),
+        waitInterrupt: {
+          pending: () => false,
+          subscribe: () => {
+            waiting.resolve();
+            return () => {};
+          }
+        }
+      }
+    );
+    void start.then(settled, settled);
+    await Promise.race([waiting.promise, start]);
+    await vi.advanceTimersByTimeAsync(expected - 1);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toHaveBeenCalledWith(
+      expect.objectContaining({
+        processId: expect.any(String),
+        status: 'running',
+        waitOutcome: 'timeout'
+      })
+    );
+  });
+
   it('uses separate defaults with the same accepted start and poll range', () => {
     expect(execToolDefinition.inputSchema.properties.timeoutMs).toMatchObject({
       maximum: TOOL_EXECUTION_LIMITS.execMaxTimeoutMs,
@@ -894,7 +938,7 @@ describe('exec_wait', () => {
     });
     expect(execToolDefinition.inputSchema.properties.timeoutMs).not.toHaveProperty('default');
     expect(execToolDefinition.inputSchema.properties.yieldMs).toMatchObject({
-      default: 10_000,
+      default: 30_000,
       minimum: 0,
       maximum: 300_000,
       description: expect.stringContaining('floor: 10000')

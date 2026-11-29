@@ -230,7 +230,7 @@ describe('resumable wait outcomes', () => {
       expect(
         (await cells.wait({ cellId: initial.cellId, yieldMs: 0 }, context)).data
       ).toMatchObject({ status: 'running', waitOutcome: 'snapshot' });
-      const waiting = cells.wait({ cellId: initial.cellId, yieldMs: 300000 }, context);
+      const waiting = cells.wait({ cellId: initial.cellId }, context);
       pending = true;
       waitInterrupt.notify();
       expect((await waiting).data).toMatchObject({
@@ -241,7 +241,7 @@ describe('resumable wait outcomes', () => {
       expect(cellSignal?.aborted).toBe(false);
       pending = false;
       release.resolve();
-      const final = await cells.wait({ cellId: initial.cellId, yieldMs: 300000 }, context);
+      const final = await cells.wait({ cellId: initial.cellId }, context);
       expect(final.data).toMatchObject({ status: 'completed', waitOutcome: 'completion' });
       expect(final.data).not.toHaveProperty('reason');
       const replay = await cells.wait({ cellId: initial.cellId, yieldMs: 0 }, context);
