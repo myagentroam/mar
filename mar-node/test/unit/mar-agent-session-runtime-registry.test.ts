@@ -104,6 +104,7 @@ async function fixture() {
     const done = deferred();
     return {
       runId,
+      sdkExecutionId: () => undefined,
       signal: abort.signal,
       cancel: vi.fn(() => abort.abort()),
       settled: done.promise,

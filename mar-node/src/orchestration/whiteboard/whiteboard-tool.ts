@@ -89,7 +89,7 @@ export function rejectExtraWhiteboardFields(input: unknown): void {
 /** Model-facing contract for the one Whiteboard tool; it owns no board state. */
 export function whiteboardTool(
   invoke: WhiteboardInvoke,
-  currentExecution: () => string | undefined
+  resolveExecution: (sdkExecutionId: string) => string | undefined
 ): ExtensionToolSpec {
   return {
     name: 'whiteboard',
@@ -120,7 +120,7 @@ export function whiteboardTool(
     },
     execute(payload, call) {
       call.signal.throwIfAborted();
-      const executionId = currentExecution();
+      const executionId = call.executionId && resolveExecution(call.executionId);
       if (!executionId)
         throw new AgentError(
           'WHITEBOARD_UNAVAILABLE',

@@ -211,14 +211,14 @@ const whiteboardPrompt = [
 /** Binds collaboration tools and their shared guidance; all state belongs to Node services. */
 export function orchestrationExtension(
   invoke: AgentNetworkInvoke,
-  currentExecution: () => string | undefined,
+  resolveExecution: (sdkExecutionId: string) => string | undefined,
   whiteboard?: WhiteboardInvoke
 ): AgentExtension {
   return {
     id: 'mar.node.orchestration',
     apiVersion: '1.0',
     attachSession(context) {
-      const board = whiteboard && whiteboardTool(whiteboard, currentExecution);
+      const board = whiteboard && whiteboardTool(whiteboard, resolveExecution);
       // Preserve strict input contracts before generic unknown-field normalization.
       context.hooks.intercept(
         'tool.invoke',
@@ -299,8 +299,13 @@ export function orchestrationExtension(
             additionalProperties: false
           },
           async execute(input, call) {
-            const executionId = currentExecution();
-            if (!executionId) throw new Error('AGENT_ACTOR_NOT_ACTIVE');
+            call.signal.throwIfAborted();
+            const executionId = call.executionId && resolveExecution(call.executionId);
+            if (!executionId)
+              throw new AgentError(
+                'AGENT_ACTOR_NOT_ACTIVE',
+                'The calling agent execution is no longer active.'
+              );
             const args = input as Record<string, unknown>;
             let operationInput = args;
             if (tool.action === 'wait')

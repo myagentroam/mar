@@ -446,6 +446,7 @@ export class MarAgentManagedRunController {
     const steerTarget = Promise.withResolvers<ManagedSteer | undefined>();
     if (input.mode === 'compact') steerTarget.resolve(undefined);
     let cancelExecution: (() => void) | undefined;
+    let sdkExecutionId: string | undefined;
     // Own cancellation before any asynchronous preparation, not only after SDK admission.
     let resolveSettled!: () => void;
     const settled = new Promise<void>((resolve) => {
@@ -495,6 +496,7 @@ export class MarAgentManagedRunController {
       controller.signal.throwIfAborted();
       use = await this.#runtimes.acquire(input, {
         runId: input.runId,
+        sdkExecutionId: () => sdkExecutionId,
         signal: controller.signal,
         cancel: () => {
           titleController.abort();
@@ -676,6 +678,7 @@ export class MarAgentManagedRunController {
           : input.mode === 'compact'
             ? session.compact(runInput)
             : session.run(runInput);
+      sdkExecutionId = handle.executionId;
       cancelExecution = () => handle.cancel();
       const steerNormalizer = runtime.normalizer;
       if (input.mode !== 'compact')
@@ -742,7 +745,14 @@ export class MarAgentManagedRunController {
       };
       const [eventsResult, executionResult] = await Promise.allSettled([
         consumeEvents(),
-        (async () => handle.result())()
+        (async () => {
+          try {
+            return await handle.result();
+          } finally {
+            // Revoke tool authority at SDK completion, before the Node Run's async cleanup.
+            sdkExecutionId = undefined;
+          }
+        })()
       ]);
       if (eventsResult.status === 'rejected') throw eventsResult.reason;
       if (executionResult.status === 'rejected') throw executionResult.reason;
@@ -825,6 +835,7 @@ export class MarAgentManagedRunController {
         terminalEvent = { eventType: 'run.failed', payload: projected, status: 'FAILED' };
       }
     } finally {
+      sdkExecutionId = undefined;
       browserUseLifetime.abort();
       titleController.abort();
       const cleanup = [

@@ -1,6 +1,6 @@
 ---
 title: Configure and Use MAR Agent
-lastUpdated: 2026-11-28
+lastUpdated: 2026-11-29
 ---
 
 # Configure and Use MAR Agent
@@ -230,6 +230,8 @@ Each cell uses a fresh QuickJS WASM runtime in a Host-managed worker process. To
 After starting a background process, pass the returned `processId` to `exec_wait`. It defaults to waiting and also supports `action: "write"` and `action: "cancel"`. Waits inside a cell still follow individual tool timeouts and Host policy. `exec` no longer accepts the old `action` parameter. The initial wait defaults to 10 seconds and polling with `exec_wait` defaults to 60 seconds; both are capped at 300 seconds. Explicit `yieldMs` values below 10000 ms, including 0, use a 10-second window. The wait returns sooner if the process finishes. Cancelling a wait does not terminate the process, and wait windows do not extend the process timeout.
 
 Background cells are Session warm resources. The initial `code_exec` wait defaults to 30 seconds; `code_exec_wait` defaults to 10 seconds. Explicit wait values do not change nested tools' wait windows. `cell.yield_control()` ends only the current wait and flushes available output; JavaScript continues in the background. An optional first line `// @options: {"yieldMs":30000}` sets the initial wait window; the Runtime fixes the output budget. Use direct `code_exec_wait` with the returned `cellId` for incremental output or completion; `action` defaults to `poll`; `action: "cancel"` explicitly stops the cell. Ending or cancelling a model Execution does not stop a registered cell. A later Execution can take it over using retained-resource hints. Session resource cleanup, timeouts, and Host disposal stop cells; JavaScript execution is not restored after a process restart. Terminal results have a bounded cache, with repeat reads marked `cached: true`.
+
+A later Execution can wait for a background cell and retrieve its results, but the cell does not inherit that Execution's collaboration identity. Once the original Execution ends or is cancelled, new `agent_*` calls, `whiteboard` calls, and tool approval requests from that cell are rejected.
 
 Temporary resource handles have type prefixes: a `cellId` is `c_` followed by 12 lowercase hexadecimal characters, and a `processId` is `p_` followed by 12 lowercase hexadecimal characters. Copy the complete returned ID unchanged; do not shorten or interchange IDs. Use `code_exec_wait` for cells and `exec_wait` for processes. A wrong-type handle returns `MAR_AGENT_RESOURCE_HANDLE_TYPE_MISMATCH` with the appropriate tool hint; it never redirects the operation automatically. A prefix does not prove that a resource is still available or accessible. Existing Session ownership and cleanup rules remain unchanged.
 
