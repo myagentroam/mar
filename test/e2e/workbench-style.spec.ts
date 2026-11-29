@@ -10,6 +10,32 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+test('Busy session list blocks its context menu through every trigger', async ({ page }) => {
+  await page.goto(
+    `${fixture.url}workbench-style.html?session-markers&list-state=busy&locale=en-US`
+  );
+  const sidebar = page.getByRole('region', { name: 'Session fixture' });
+  const row = sidebar.getByRole('button', { name: /^Normal\b/ });
+  const menu = sidebar.getByRole('menu');
+  await row.hover();
+  const more = sidebar.getByRole('button', { name: /more.*Normal/i });
+  await expect(more).toBeDisabled();
+  await row.click({ button: 'right' });
+  await expect(menu).toBeHidden();
+  await row.press('Shift+F10');
+  await expect(menu).toBeHidden();
+
+  const listState = sidebar.getByRole('combobox', { name: 'Set fixture list state' });
+  await listState.selectOption('ready');
+  await row.press('Shift+F10');
+  await expect(menu).toBeVisible();
+  await listState.evaluate((select: HTMLSelectElement) => {
+    select.value = 'busy';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await expect(menu).toBeHidden();
+});
+
 for (const [theme, locale, width, titles] of [
   ['dark', 'zh-CN', 1280, { history: '执行记录', mine: '我的定时', all: '全部定时' }],
   [
@@ -221,6 +247,17 @@ for (const { theme, width } of [
     const grouped = tree.getByRole('button', { name: 'grouped', exact: true });
     await expect(grouped).toHaveCSS('color', secondary);
     if (width >= 768) {
+      for (const workspace of [plain, grouped]) {
+        await workspace.click({ button: 'right', position: { x: 26, y: 10 } });
+        const menu = page.getByRole('menu', { name: 'Workspace actions' });
+        await expect(menu.getByRole('menuitem', { name: 'Rename', exact: true })).toBeEnabled();
+        await expect(menu).not.toHaveAttribute('data-arrow');
+        expect(
+          Math.abs((await menu.boundingBox())!.x - (await workspace.boundingBox())!.x - 26)
+        ).toBeLessThan(2);
+        await page.keyboard.press('Escape');
+        await expect(menu).toBeHidden();
+      }
       await grouped.hover();
       await expect(grouped).toHaveCSS('color', secondary);
     }
@@ -430,6 +467,17 @@ for (const [theme, width] of [
       await expect(row.locator('time')).toHaveCSS('color', meta);
     }
     if (width >= 768) {
+      await idle.click({ button: 'right', position: { x: 32, y: 10 } });
+      const menu = page.getByRole('menu');
+      await expect(menu).toBeVisible();
+      await expect(menu).not.toHaveAttribute('data-arrow');
+      expect(
+        Math.abs((await menu.boundingBox())!.x - (await idle.boundingBox())!.x - 32)
+      ).toBeLessThan(2);
+      await expect(selected.locator('strong')).toHaveText('Current conversation');
+      await page.keyboard.press('Escape');
+      await expect(menu).toBeHidden();
+      await expect(idle).toBeFocused();
       await idle.hover();
       await expect(idle.locator('svg[data-mar-icon="pin"]')).toHaveCSS('color', secondary);
       await page.mouse.move(0, 0);
@@ -438,6 +486,38 @@ for (const [theme, width] of [
     await page.locator('.hosted-conversation-history').screenshot({
       path: testInfo.outputPath('hosted-history-compact.png')
     });
+    if (theme === 'daylight' && width === 1280) {
+      const mutation = Promise.withResolvers<void>();
+      await page.route('**/api/nodes/node/hosted-conversations/other', async (route) => {
+        await mutation.promise;
+        await route.fulfill({
+          json: {
+            conversation: {
+              ...snapshot.conversation,
+              id: 'other',
+              title: 'Other conversation',
+              pinnedAt: null
+            }
+          }
+        });
+      });
+      const menu = page.getByRole('menu');
+      try {
+        await idle.click({ button: 'right' });
+        await menu.getByRole('menuitem', { name: 'Unpin', exact: true }).click();
+        await selected.hover();
+        const more = list.getByRole('button', { name: /more.*Current conversation/i });
+        await expect(more).toBeDisabled();
+        await selected.click({ button: 'right' });
+        await expect(menu).toBeHidden();
+        await selected.press('Shift+F10');
+        await expect(menu).toBeHidden();
+        mutation.resolve();
+        await expect(more).toBeEnabled();
+      } finally {
+        mutation.resolve();
+      }
+    }
   });
 }
 

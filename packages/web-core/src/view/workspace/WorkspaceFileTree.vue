@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRowContextMenu } from '../overlays/row-context-menu.js';
 import './inspector-row.css';
 import { MarDropdown, MarDropdownMenu, MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -410,9 +411,12 @@ function action(command: string, node: WorkspaceFileTreeNode): void {
     emit('action', command, node);
 }
 
+const contextMenus = useRowContextMenu();
+
 function nodeActionsVisible(path: string): boolean {
   return (
     props.mobileViewport ||
+    contextMenus.isPending(path) ||
     hoveredActionNodePath.value === path ||
     focusedActionNodePath.value === path ||
     (actionMenuVisible.value && actionNodePath.value === path)
@@ -428,18 +432,6 @@ function clearFocus(event: FocusEvent): void {
   )
     return;
   focusedActionNodePath.value = undefined;
-}
-
-function triggerNodeActions(path: string, row: HTMLElement): void {
-  hoveredActionNodePath.value = path;
-  void nextTick(() => row.querySelector<HTMLButtonElement>('.file-tree-more')?.click());
-}
-
-function openNodeActions(path: string, event: MouseEvent): void {
-  event.preventDefault();
-  const row = (event.currentTarget as HTMLElement).closest<HTMLElement>('.file-tree-row-shell');
-  actionNodePath.value = path;
-  if (row !== null) triggerNodeActions(path, row);
 }
 
 function setActionMenuVisible(visible: boolean, path: string): void {
@@ -518,7 +510,8 @@ defineExpose({ reveal });
             @mouseleave="hoveredActionNodePath = undefined"
             @focusin="focusedActionNodePath = row.node.path"
             @focusout="clearFocus"
-            @contextmenu="openNodeActions(row.node.path, $event)"
+            @contextmenu="!disabled && contextMenus.open(row.node.path, $event)"
+            @keydown="!disabled && contextMenus.open(row.node.path, $event)"
           >
             <button
               v-tooltip="row.node.path === '.' ? (rootPath ?? row.node.name) : row.node.path"
@@ -551,6 +544,8 @@ defineExpose({ reveal });
             </button>
             <MarDropdown
               v-if="nodeActionsVisible(row.node.path)"
+              :ref="contextMenus.bind(row.node.path)"
+              :disabled="disabled"
               trigger="click"
               placement="bottom-start"
               :offset="12"
@@ -568,7 +563,6 @@ defineExpose({ reveal });
                 :aria-label="
                   translate('generated.workspaceFileTree.moreActionsFor', { value0: row.node.name })
                 "
-                :disabled="disabled"
                 :tabindex="nodeActionsVisible(row.node.path) ? 0 : -1"
                 @click.stop
               >

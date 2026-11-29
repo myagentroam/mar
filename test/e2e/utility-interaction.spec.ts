@@ -16,6 +16,28 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+// @test-covers packages/web-core/src/view/composer/ComposerQueue.vue
+test('Queue touch hold opens the reorder commands at the press point', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${fixture.url}visual-alignment.html?utility-interaction&queue-count=3`);
+  const row = page.locator('.composer-queue .queue-item').first();
+  await row.scrollIntoViewIfNeeded();
+  const bounds = (await row.boundingBox())!;
+  const clientX = Math.floor(bounds.x + 30);
+  const clientY = Math.floor(bounds.y + 10);
+  const pointer = { pointerType: 'touch', pointerId: 42, isPrimary: true, clientX, clientY };
+  await row.dispatchEvent('pointerdown', pointer);
+  const menu = page.getByRole('menu', { name: 'Queue 1' });
+  const moveDown = menu.getByRole('menuitem', { name: 'Move down' });
+  await expect(moveDown).toBeFocused();
+  await expect(menu).not.toHaveAttribute('data-arrow');
+  expect((await menu.boundingBox())!.x).toBeCloseTo(clientX, 0);
+  await row.dispatchEvent('pointerup', pointer);
+  await page.keyboard.press('Enter');
+  await expect(menu).toBeHidden();
+  await expect(page.getByTestId('events')).toContainText('reorder:');
+});
+
 // @test-covers packages/web-core/src/view/composer/ComposerAttachments.vue
 test('Composer attachment thumbnails distinguish hover from keyboard focus', async ({ page }) => {
   await page.goto(`${fixture.url}icon-system.html?attachment-icons&attachment-preview&theme=light`);

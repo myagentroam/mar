@@ -1,6 +1,111 @@
 import { expect, test } from '@playwright/test';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
+test('File tree uses the pointer for its context menu and the button for More', async ({
+  page
+}) => {
+  const fixture = await startCustomThemeFixture();
+  try {
+    await page.goto(`${fixture.url}file-tree.html`);
+    const tree = page.getByRole('tree');
+    const file = tree.getByRole('treeitem', { name: 'notes.txt', exact: true });
+    const menu = page.getByRole('menu');
+    const box = (await file.boundingBox())!;
+    for (const x of [32, 87]) {
+      const y = Math.floor(box.y + box.height / 2);
+      await page.mouse.click(Math.floor(box.x) + x, y, { button: 'right' });
+      await expect(menu).toBeVisible();
+      await expect(menu).not.toHaveAttribute('data-arrow');
+      await expect
+        .poll(async () => Math.abs((await menu.boundingBox())!.x - box.x - x))
+        .toBeLessThan(2);
+      await expect.poll(async () => Math.abs((await menu.boundingBox())!.y - y)).toBeLessThan(6);
+    }
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(file).toBeFocused();
+
+    await file.press('Shift+F10');
+    await expect(menu).toBeVisible();
+    await expect(menu).toHaveAttribute('data-arrow');
+    await page.keyboard.press('Escape');
+    await expect(file).toBeFocused();
+
+    const more = tree.getByRole('button', { name: 'More actions for notes.txt' });
+    await more.click();
+    await expect(menu).toHaveAttribute('data-arrow');
+    await expect(menu).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(more).toBeFocused();
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('File tree context menu flips at both viewport edges without losing actions', async ({
+  page
+}) => {
+  const fixture = await startCustomThemeFixture();
+  try {
+    await page.setViewportSize({ width: 360, height: 720 });
+    await page.goto(`${fixture.url}file-tree.html`);
+    const row = page.getByRole('treeitem', { name: 'notes.txt' }).locator('..');
+    const box = (await row.boundingBox())!;
+    const x = Math.floor(box.x + box.width - 8);
+    const y = Math.floor(box.y + box.height / 2);
+    await page.setViewportSize({ width: 360, height: y + 55 });
+    await page.mouse.click(x, y, { button: 'right' });
+    const menu = page.getByRole('menu');
+    await expect(menu).toBeVisible();
+    const area = (await menu.boundingBox())!;
+    expect(area.x).toBeGreaterThanOrEqual(8);
+    expect(area.x + area.width).toBeCloseTo(x, 0);
+    expect(area.y).toBeGreaterThanOrEqual(4);
+    expect(area.y + area.height).toBeLessThanOrEqual(y);
+    await expect(menu.getByRole('menuitem', { name: 'Download', exact: true })).toBeEnabled();
+    const commands = menu.locator('.mar-ui-popup__content');
+    const scrollTop = await commands.evaluate(async (element) => {
+      const scrolled = new Promise<void>((resolve) =>
+        element.addEventListener('scroll', () => resolve(), { once: true })
+      );
+      element.scrollTop = element.scrollHeight;
+      await scrolled;
+      return element.scrollTop;
+    });
+    expect(scrollTop).toBeGreaterThan(0);
+    await expect(menu).toBeVisible();
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('File tree dismisses a point menu when scrolling moves its source row', async ({ page }) => {
+  const fixture = await startCustomThemeFixture();
+  try {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(`${fixture.url}file-tree.html`);
+    const file = page.getByRole('treeitem', { name: 'notes.txt', exact: true });
+    const scroller = page.locator('.workspace-file-tree');
+    const menu = page.getByRole('menu');
+    await file.click({ button: 'right' });
+    await expect(menu).toBeVisible();
+    await scroller.evaluate((element) => (element.scrollTop += 12));
+    await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(12);
+    await expect(file).toBeInViewport();
+    await expect(menu).toBeHidden();
+
+    await file.press('Shift+F10');
+    await expect(menu).toHaveAttribute('data-arrow');
+    const before = (await menu.boundingBox())!.y;
+    await scroller.evaluate((element) => (element.scrollTop += 12));
+    await expect.poll(async () => (await menu.boundingBox())?.y).toBeCloseTo(before - 12, 0);
+    await page.keyboard.press('Escape');
+    await expect(file).toBeFocused();
+  } finally {
+    await fixture.close();
+  }
+});
+
 test('File tree distinguishes upload regions from internal move targets', async ({ page }) => {
   const fixture = await startCustomThemeFixture();
   try {
@@ -169,7 +274,7 @@ test('File tree updates rendered rows, permissions and locale while keeping its 
     const actions = row.locator('..').locator('.file-tree-more');
     await expect(actions).toBeVisible();
     const englishLabel = await actions.getAttribute('aria-label');
-    await row.click({ button: 'right' });
+    await actions.click();
     const menu = page.getByRole('menu', { name: englishLabel! });
     await expect(menu).toBeVisible();
     const rowBox = await row.locator('..').boundingBox();
@@ -203,8 +308,14 @@ test('File tree updates rendered rows, permissions and locale while keeping its 
     await page.getByRole('button', { name: 'Toggle mutations' }).click();
     await page.getByRole('button', { name: 'Toggle mobile' }).click();
     await expect(row).toHaveAttribute('draggable', 'false');
-    await page.getByRole('button', { name: 'Toggle disabled' }).click();
+    await row.press('Shift+F10');
+    const openMenu = page.getByRole('menu');
+    await expect(openMenu).toBeVisible();
+    await page
+      .getByRole('button', { name: 'Toggle disabled' })
+      .evaluate((button: HTMLButtonElement) => button.click());
     await expect(row).toBeDisabled();
+    await expect(openMenu).toBeHidden();
     await page.getByRole('button', { name: 'Toggle directory' }).click();
     await expect(row).toHaveCount(0);
     await expect(page.locator('[data-file-path="."]')).toHaveAttribute('aria-expanded', 'false');

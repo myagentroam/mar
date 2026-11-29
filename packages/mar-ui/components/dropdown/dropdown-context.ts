@@ -1,8 +1,13 @@
 import type { InjectionKey, Ref, ShallowRef, StyleValue } from 'vue';
 
 export type DropdownCommand = string | number | object;
+export interface DropdownPoint {
+  readonly clientX: number;
+  readonly clientY: number;
+}
 export interface MarDropdownInstance {
   handleOpen(): void;
+  handleOpenAt(anchor: DropdownPoint | HTMLElement, origin?: HTMLElement): Promise<void>;
   handleClose(): void;
 }
 

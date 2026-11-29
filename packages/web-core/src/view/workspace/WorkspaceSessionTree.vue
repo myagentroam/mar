@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRowContextMenu } from '../overlays/row-context-menu.js';
 import '../../styles/region-retry-action.css';
 import '../session/session-markers.css';
 import { MarDropdown } from '@myagentroam/mar-ui/dropdown';
@@ -54,8 +55,7 @@ function retryRead(): void {
     if (props.status !== 'loading') retrying.value = false;
   });
 }
-const parentMenu = ref<{ handleClose: () => void }>();
-const nodeMenus = ref<Array<{ handleClose: () => void }>>([]);
+const contextMenus = useRowContextMenu();
 const hoveredSessionId = ref<string>();
 const focusedSessionId = ref<string>();
 const openMenuSessionId = ref<string>();
@@ -76,6 +76,7 @@ onBeforeUnmount(() => hoverQuery?.removeEventListener('change', updateHoverSuppo
 function actionsVisible(sessionId: string): boolean {
   return (
     !supportsHover.value ||
+    contextMenus.isPending(sessionId) ||
     hoveredSessionId.value === sessionId ||
     focusedSessionId.value === sessionId ||
     openMenuSessionId.value === sessionId
@@ -96,8 +97,7 @@ function updateMenu(sessionId: string, visible: boolean): void {
   emit('menu', openMenuSessionId.value !== undefined);
 }
 function closeMenu(): void {
-  parentMenu.value?.handleClose();
-  for (const menu of nodeMenus.value) menu.handleClose();
+  contextMenus.close(openMenuSessionId.value);
 }
 watch(
   () => props.interactive,
@@ -159,12 +159,6 @@ function activityTitle(node: TreeNode): string | undefined {
     ? translate('presentation.lastActivity', { value: absoluteSessionTime(node.lastActivityAt) })
     : undefined;
 }
-function openContext(event: MouseEvent): void {
-  event.preventDefault();
-  const row = event.currentTarget as HTMLElement;
-  row.querySelector<HTMLButtonElement>('.session-tree-node')?.focus({ preventScroll: true });
-  void nextTick(() => row.querySelector<HTMLButtonElement>('.session-tree-actions')?.click());
-}
 </script>
 
 <template>
@@ -205,7 +199,8 @@ function openContext(event: MouseEvent): void {
       @mouseleave="hoveredSessionId = undefined"
       @focusin="focusedSessionId = tree.parent.id"
       @focusout="clearFocus"
-      @contextmenu="openContext"
+      @contextmenu="interactive && contextMenus.open(tree.parent.id, $event)"
+      @keydown="interactive && contextMenus.open(tree.parent.id, $event)"
     >
       <span>{{ translate('sessionGroups.parent') }}</span>
       <div class="session-tree-item" :class="{ 'is-current': tree.parent.id === mainSessionId }">
@@ -243,7 +238,7 @@ function openContext(event: MouseEvent): void {
         }}</span>
         <MarDropdown
           v-if="actionsVisible(tree.parent.id)"
-          ref="parentMenu"
+          :ref="contextMenus.bind(tree.parent.id)"
           trigger="click"
           popper-class="session-tree-menu"
           :popper-style="menuInteractive(tree.parent.id) ? undefined : { pointerEvents: 'none' }"
@@ -278,7 +273,8 @@ function openContext(event: MouseEvent): void {
         @mouseleave="hoveredSessionId = undefined"
         @focusin="focusedSessionId = row.node.id"
         @focusout="clearFocus"
-        @contextmenu="openContext"
+        @contextmenu="interactive && contextMenus.open(row.node.id, $event)"
+        @keydown="interactive && contextMenus.open(row.node.id, $event)"
       >
         <span v-if="row.branches.length === 0" class="session-tree-origin" aria-hidden="true">
           <span v-if="row.hasPreviousSibling" class="session-tree-origin-stem is-incoming" />
@@ -342,7 +338,7 @@ function openContext(event: MouseEvent): void {
           </button>
           <MarDropdown
             v-if="actionsVisible(row.node.id)"
-            ref="nodeMenus"
+            :ref="contextMenus.bind(row.node.id)"
             trigger="click"
             popper-class="session-tree-menu"
             :popper-style="menuInteractive(row.node.id) ? undefined : { pointerEvents: 'none' }"

@@ -18,6 +18,7 @@ import { usePopup, type PopupAnchor, type PopupPlacement } from '../popup/use-po
 import {
   dropdownContext,
   type DropdownCommand,
+  type DropdownPoint,
   type MarDropdownInstance
 } from './dropdown-context.js';
 
@@ -83,9 +84,10 @@ function canUse(element: HTMLElement) {
   );
 }
 
-function expand(anchor: PopupAnchor, origin?: HTMLElement, last = false) {
+function expand(anchor: PopupAnchor, origin?: HTMLElement, last = false, contextual = false) {
+  // Row context gestures do not pass through the button, so disabled gates the menu itself.
   if (props.disabled || (origin && !canUse(origin) && !props.virtualTriggering)) return;
-  if (!open.value) focusOrigin = origin;
+  if (!open.value || contextual) focusOrigin = origin;
   triggerId.value = props.virtualTriggering ? undefined : trigger?.id;
   const request = Symbol();
   pendingOpen = request;
@@ -100,16 +102,32 @@ function expand(anchor: PopupAnchor, origin?: HTMLElement, last = false) {
       return;
     }
     const wasOpen = open.value;
-    show(anchor, menu, { placement: props.placement, offset: props.offset });
-    if (!open.value || wasOpen) return;
-    announcedOpen = true;
-    emit('visible-change', true);
-    if (open.value)
-      focusItem(props.initialFocus === 'menu' ? undefined : items().at(last ? -1 : 0));
+    // Only the button path uses the button's alignment and arrow gap.
+    show(
+      anchor,
+      menu,
+      contextual
+        ? { placement: 'bottom-start', dismissOnAnchorScroll: !(anchor instanceof HTMLElement) }
+        : {
+            placement: props.placement,
+            offset: props.offset
+          }
+    );
+    if (!open.value) return;
+    if (!wasOpen) {
+      announcedOpen = true;
+      emit('visible-change', true);
+    } else if (menu.contains(menu.ownerDocument.activeElement)) return;
+    const focusMenu = () => {
+      if (open.value && popup.value === menu)
+        focusItem(props.initialFocus === 'menu' ? undefined : items().at(last ? -1 : 0));
+    };
+    // A parent layer can release the menu's inert state in response to visible-change.
+    if (menu.inert) return nextTick(focusMenu);
+    focusMenu();
   }
 
-  if (popup.value) showMenu();
-  else void nextTick(showMenu);
+  return popup.value ? showMenu() : nextTick(showMenu);
 }
 
 function dismiss(restore = false) {
@@ -144,7 +162,20 @@ function handleClose() {
   dismiss(true);
 }
 
-const instance: MarDropdownInstance = { handleOpen, handleClose };
+async function handleOpenAt(anchor: DropdownPoint | HTMLElement, origin?: HTMLElement) {
+  if (typeof HTMLElement === 'undefined') return;
+  if (anchor instanceof HTMLElement) {
+    await expand(anchor, origin ?? anchor, false, true);
+  } else {
+    const rect = new DOMRect(anchor.clientX, anchor.clientY);
+    const reference = origin
+      ? { getBoundingClientRect: () => rect, contextElement: origin }
+      : { getBoundingClientRect: () => rect };
+    await expand(reference, origin, false, true);
+  }
+}
+
+const instance: MarDropdownInstance = { handleOpen, handleOpenAt, handleClose };
 defineExpose(instance);
 onBeforeUnmount(() => {
   pendingOpen = undefined;
@@ -194,7 +225,7 @@ function onTriggerKey(event: KeyboardEvent) {
     (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
   ) {
     event.preventDefault();
-    expand(element, element);
+    void handleOpenAt(element);
   }
 }
 
@@ -230,8 +261,7 @@ const Trigger = defineComponent(() => () => {
         )
           return;
         event.preventDefault();
-        const rect = new DOMRect(event.clientX, event.clientY);
-        expand({ getBoundingClientRect: () => rect, contextElement: element }, element);
+        void handleOpenAt(event, element);
       },
       onKeydown: onTriggerKey
     },
@@ -270,7 +300,7 @@ function onFocusOut(event: FocusEvent) {
   const from = event.target as Node;
   const to = event.relatedTarget as Node | null;
   if (!open.value || !menu || menu.contains(to)) return;
-  if (menu.contains(from) && to === trigger && !tabLeavingMenu) return;
+  if (menu.contains(from) && to === focusOrigin && !tabLeavingMenu) return;
   if (menu.contains(from) || from === trigger) dismiss();
 }
 </script>

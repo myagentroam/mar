@@ -1,12 +1,18 @@
 <script setup lang="ts">
 import { closeTabKeys, shortcutTooltip } from '../../service/console-shortcut-keys.js';
 import '../session/session-markers.css';
-import { MarDropdown, MarDropdownMenu, MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
+import {
+  MarDropdown,
+  MarDropdownMenu,
+  MarDropdownItem,
+  type MarDropdownInstance
+} from '@myagentroam/mar-ui/dropdown';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { WorkspaceTab } from '../../model/workbench.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
+import { readContextMenuTrigger } from '../overlays/row-context-menu.js';
 
 const props = defineProps<{
   readonly placement: 'header' | 'body';
@@ -37,8 +43,8 @@ const canScrollRight = ref(false);
 const hasOverflow = ref(false);
 const pinnedOffsets = ref<Readonly<Record<string, number>>>({});
 const pinnedWidth = ref(0);
-const contextMenu = ref<{ tabId: string; x: number; y: number }>();
-const contextMenuTrigger = ref<HTMLButtonElement>();
+const contextMenu = ref<{ tabId: string }>();
+const contextDropdown = ref<MarDropdownInstance>();
 const contextTabIndex = computed(() =>
   props.tabs.findIndex((tab) => tab.id === contextMenu.value?.tabId)
 );
@@ -166,19 +172,18 @@ function activateFromMenu(tabId: string | number | object): void {
   if (tab !== undefined) emit('activate', tab);
 }
 
-async function openContextMenu(event: MouseEvent, tab: WorkspaceTab): Promise<void> {
-  event.preventDefault();
+async function openContextMenu(
+  event: MouseEvent | KeyboardEvent,
+  tab: WorkspaceTab
+): Promise<void> {
+  const source = readContextMenuTrigger(event);
+  if (!source) return;
   event.stopPropagation();
-  contextMenu.value = undefined;
+  contextMenu.value = { tabId: tab.id };
+  const request = contextMenu.value;
   await nextTick();
-  const menu = {
-    tabId: tab.id,
-    x: Math.max(6, Math.min(event.clientX, window.innerWidth - 180)),
-    y: Math.max(6, Math.min(event.clientY, window.innerHeight - 154))
-  };
-  contextMenu.value = menu;
-  await nextTick();
-  if (contextMenu.value?.tabId === menu.tabId) contextMenuTrigger.value?.click();
+  if (contextMenu.value === request && source.origin.isConnected)
+    await contextDropdown.value?.handleOpenAt(source.anchor, source.origin);
 }
 
 type TabCommand = 'previous' | 'next' | 'close' | 'pin';
@@ -231,6 +236,7 @@ onMounted(() => {
     keys: [{ key: 'Escape' }],
     when: () => contextMenu.value !== undefined,
     execute: () => {
+      contextDropdown.value?.handleClose();
       contextMenu.value = undefined;
       return 'HANDLED';
     }
@@ -397,6 +403,7 @@ function activate(tab: WorkspaceTab): void {
         @pointerup="handlePointerUp"
         @pointercancel="handlePointerCancel"
         @contextmenu="openContextMenu($event, tab)"
+        @keydown="openContextMenu($event, tab)"
         @focusin="revealFocusedTab($event, tab.id)"
       >
         <button
@@ -526,65 +533,40 @@ function activate(tab: WorkspaceTab): void {
         </template>
       </MarDropdown>
     </div>
-    <div
+    <!-- @vue-generic {TabCommand} -->
+    <MarDropdown
       v-if="contextMenu !== undefined"
-      class="workspace-tab-context-anchor"
-      :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
+      ref="contextDropdown"
+      virtual-triggering
+      @command="contextCommand"
+      @visible-change="!$event && (contextMenu = undefined)"
     >
-      <!-- @vue-generic {TabCommand} -->
-      <MarDropdown
-        trigger="click"
-        placement="bottom-start"
-        @command="contextCommand"
-        @visible-change="!$event && (contextMenu = undefined)"
-      >
-        <button
-          ref="contextMenuTrigger"
-          class="workspace-tab-context-trigger"
-          type="button"
-          tabindex="-1"
-        />
-        <template #dropdown>
-          <MarDropdownMenu>
-            <MarDropdownItem command="pin">
-              <MarIcon name="pin" />{{
-                translate(contextTabPinned ? 'workspaceTabs.unpin' : 'workspaceTabs.pin')
-              }}
-            </MarDropdownItem>
-            <MarDropdownItem command="previous" :disabled="contextTabIndex <= 0">
-              <MarIcon name="chevron-left" />{{ translate('workspaceTabs.movePrevious') }}
-            </MarDropdownItem>
-            <MarDropdownItem
-              command="next"
-              :disabled="contextTabIndex < 0 || contextTabIndex >= tabs.length - 1"
-            >
-              <MarIcon name="chevron-right" />{{ translate('workspaceTabs.moveNext') }}
-            </MarDropdownItem>
-            <MarDropdownItem command="close" divided :disabled="contextTabPinned">
-              <MarIcon name="close" />{{ translate('workspaceTabs.close') }}
-            </MarDropdownItem>
-          </MarDropdownMenu>
-        </template>
-      </MarDropdown>
-    </div>
+      <template #dropdown>
+        <MarDropdownMenu :aria-label="tabs[contextTabIndex]?.label">
+          <MarDropdownItem command="pin">
+            <MarIcon name="pin" />{{
+              translate(contextTabPinned ? 'workspaceTabs.unpin' : 'workspaceTabs.pin')
+            }}
+          </MarDropdownItem>
+          <MarDropdownItem command="previous" :disabled="contextTabIndex <= 0">
+            <MarIcon name="chevron-left" />{{ translate('workspaceTabs.movePrevious') }}
+          </MarDropdownItem>
+          <MarDropdownItem
+            command="next"
+            :disabled="contextTabIndex < 0 || contextTabIndex >= tabs.length - 1"
+          >
+            <MarIcon name="chevron-right" />{{ translate('workspaceTabs.moveNext') }}
+          </MarDropdownItem>
+          <MarDropdownItem command="close" divided :disabled="contextTabPinned">
+            <MarIcon name="close" />{{ translate('workspaceTabs.close') }}
+          </MarDropdownItem>
+        </MarDropdownMenu>
+      </template>
+    </MarDropdown>
   </section>
 </template>
 
 <style scoped>
-.workspace-tab-context-anchor {
-  position: fixed;
-  z-index: 5000;
-}
-
-.workspace-tab-context-trigger {
-  /* This anchor represents a pointer coordinate, not a visible trigger. */
-  width: 0;
-  height: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-
 .workspace-tab-strip {
   --workspace-tab-base-bg: var(--mar-bg-chrome);
   --workspace-tab-gap: 3px;

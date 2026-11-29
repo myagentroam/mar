@@ -2,7 +2,12 @@
 // Presents queued work and owns local drag and menu feedback; parents handle queue mutations.
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarInput } from '@myagentroam/mar-ui/input';
-import { MarDropdown, MarDropdownMenu, MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
+import {
+  MarDropdown,
+  MarDropdownMenu,
+  MarDropdownItem,
+  type MarDropdownInstance
+} from '@myagentroam/mar-ui/dropdown';
 import {
   mountMobileDialogReturn,
   unmountMobileDialogReturn
@@ -63,8 +68,8 @@ function setQueueEditor(value: unknown): void {
 function setEditingQueueItem(value: unknown): void {
   editingQueueItem = value instanceof HTMLElement ? value : undefined;
 }
-const contextMenu = ref<{ queueItemId: string; x: number; y: number }>();
-const contextMenuTrigger = ref<HTMLButtonElement>();
+const contextMenu = ref<{ queueItemId: string }>();
+const contextDropdown = ref<MarDropdownInstance>();
 const contextMenuIndex = computed(() =>
   props.items.findIndex((item) => item.queueItemId === contextMenu.value?.queueItemId)
 );
@@ -147,13 +152,14 @@ function onItemPointerDown(event: PointerEvent, item: WorkspaceQueueItem): void 
   pressPointerId = event.pointerId;
   pressStartX = event.clientX;
   pressStartY = event.clientY;
+  const row = event.currentTarget as HTMLElement;
   pressTimer = setTimeout(() => {
     pressTimer = undefined;
     const current = pressItem;
     const pointerId = pressPointerId;
     if (current === undefined || pointerId === undefined) return;
     suppressPostPressClick(pointerId);
-    void openContextMenu(pressStartX, pressStartY, current);
+    void openContextMenu(pressStartX, pressStartY, current, row);
   }, LONG_PRESS_MS);
 }
 
@@ -176,7 +182,7 @@ function onItemContextMenu(event: MouseEvent, item: WorkspaceQueueItem): void {
   clearPress();
   if (heldPointerId !== undefined) suppressPostPressClick(heldPointerId);
   if (openedByPress || contextMenu.value?.queueItemId === item.queueItemId) return;
-  void openContextMenu(event.clientX, event.clientY, item);
+  void openContextMenu(event.clientX, event.clientY, item, event.currentTarget as HTMLElement);
 }
 
 function onNativeDragStart(event: DragEvent, queueItemId: string): void {
@@ -243,20 +249,14 @@ function requestReorder(source: string, target: string): void {
 async function openContextMenu(
   clientX: number,
   clientY: number,
-  item: WorkspaceQueueItem
+  item: WorkspaceQueueItem,
+  row: HTMLElement
 ): Promise<void> {
-  contextMenu.value = undefined;
+  contextMenu.value = { queueItemId: item.queueItemId };
+  const request = contextMenu.value;
   await nextTick();
-  const width = globalThis.innerWidth ?? clientX + 180;
-  const height = globalThis.innerHeight ?? clientY + 96;
-  const menu = {
-    queueItemId: item.queueItemId,
-    x: Math.max(6, Math.min(clientX, width - 180)),
-    y: Math.max(6, Math.min(clientY, height - 96))
-  };
-  contextMenu.value = menu;
-  await nextTick();
-  if (contextMenu.value?.queueItemId === menu.queueItemId) contextMenuTrigger.value?.click();
+  if (contextMenu.value === request)
+    await contextDropdown.value?.handleOpenAt({ clientX, clientY }, row);
 }
 
 function contextCommand(command: string | number | object): void {
@@ -598,38 +598,31 @@ onMounted(() => {
         </li>
       </ol>
     </div>
-    <div
+    <MarDropdown
       v-if="contextMenu !== undefined"
-      class="queue-context-anchor"
-      :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
+      ref="contextDropdown"
+      virtual-triggering
+      @command="contextCommand"
+      @visible-change="!$event && (contextMenu = undefined)"
     >
-      <MarDropdown
-        trigger="click"
-        placement="bottom-start"
-        @command="contextCommand"
-        @visible-change="!$event && (contextMenu = undefined)"
-      >
-        <button
-          ref="contextMenuTrigger"
-          class="queue-context-trigger"
-          type="button"
-          tabindex="-1"
-        />
-        <template #dropdown>
-          <MarDropdownMenu>
-            <MarDropdownItem command="up" :disabled="contextMenuIndex <= 0">
-              <MarIcon name="chevron-up" />{{ translate('generated.composerQueue.moveUp') }}
-            </MarDropdownItem>
-            <MarDropdownItem
-              command="down"
-              :disabled="contextMenuIndex < 0 || contextMenuIndex >= items.length - 1"
-            >
-              <MarIcon name="chevron-down" />{{ translate('generated.composerQueue.moveDown') }}
-            </MarDropdownItem>
-          </MarDropdownMenu>
-        </template>
-      </MarDropdown>
-    </div>
+      <template #dropdown>
+        <MarDropdownMenu
+          :aria-label="
+            translate('generated.composerQueue.queueType', { position: contextMenuIndex + 1 })
+          "
+        >
+          <MarDropdownItem command="up" :disabled="contextMenuIndex <= 0">
+            <MarIcon name="chevron-up" />{{ translate('generated.composerQueue.moveUp') }}
+          </MarDropdownItem>
+          <MarDropdownItem
+            command="down"
+            :disabled="contextMenuIndex < 0 || contextMenuIndex >= items.length - 1"
+          >
+            <MarIcon name="chevron-down" />{{ translate('generated.composerQueue.moveDown') }}
+          </MarDropdownItem>
+        </MarDropdownMenu>
+      </template>
+    </MarDropdown>
   </section>
 </template>
 <style scoped>
@@ -952,21 +945,6 @@ onMounted(() => {
   font-size: 14px;
   line-height: 1;
   user-select: none;
-}
-
-.queue-context-anchor {
-  position: fixed;
-  z-index: 5000;
-  width: 1px;
-  height: 1px;
-}
-
-.queue-context-trigger {
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  border: 0;
-  background: transparent;
 }
 
 .queue-item-actions {

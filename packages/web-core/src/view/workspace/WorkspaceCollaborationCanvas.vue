@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRowContextMenu } from '../overlays/row-context-menu.js';
 import './view-toolbar-control.css';
 import '../session/session-markers.css';
 import { computed, ref, shallowRef, useId, watch, watchEffect } from 'vue';
@@ -198,8 +199,16 @@ function zoom(factor: number, x = size.value.width / 2, y = size.value.height / 
   camera.value = zoomCollaborationGraph(graph.value, size.value, camera.value, { x, y }, factor);
 }
 
+const contextMenus = useRowContextMenu();
+let openNodeMenuId: string | undefined;
+
+function updateNodeMenu(id: string, visible: boolean) {
+  if (visible) openNodeMenuId = id;
+  else if (openNodeMenuId === id) openNodeMenuId = undefined;
+}
+
 function closeNodeMenu() {
-  port.value?.querySelector<HTMLButtonElement>('.network-node-more[aria-expanded="true"]')?.click();
+  contextMenus.close(openNodeMenuId);
 }
 
 function wheel(event: WheelEvent) {
@@ -314,20 +323,6 @@ function nodeTooltip(id: string): string | undefined {
   if (title && title.clientHeight > 0 && title.scrollHeight > title.clientHeight) {
     return title.textContent?.trim() || undefined;
   }
-}
-
-function openNodeMenu(event: MouseEvent | KeyboardEvent) {
-  if (
-    event instanceof KeyboardEvent &&
-    event.key !== 'ContextMenu' &&
-    !(event.shiftKey && event.key === 'F10')
-  )
-    return;
-  const node = (event.currentTarget as HTMLElement).closest('[data-network-node]');
-  const more = node?.querySelector<HTMLButtonElement>('.network-node-more');
-  if (!more || more.disabled) return;
-  event.preventDefault();
-  if (more.getAttribute('aria-expanded') !== 'true') more.click();
 }
 
 function stopDragClick(event: MouseEvent) {
@@ -559,6 +554,8 @@ function showFocusedEdge(event: FocusEvent) {
               width: `${collaborationNodeSize.width}px`,
               height: `${collaborationNodeSize.height}px`
             }"
+            @contextmenu="canOpenSession && contextMenus.open(session.id, $event)"
+            @keydown="canOpenSession && contextMenus.open(session.id, $event)"
           >
             <button
               v-tooltip="() => nodeTooltip(session.id)"
@@ -573,8 +570,6 @@ function showFocusedEdge(event: FocusEvent) {
               :aria-description="descriptions.get(session.id)?.join('; ')"
               @focus="showFocused(session.id)"
               @click="emit('select', session.id)"
-              @contextmenu="openNodeMenu"
-              @keydown="openNodeMenu"
             >
               <span class="network-node-icon">
                 <MarIcon name="agent-session" :size="18" />
@@ -594,10 +589,12 @@ function showFocusedEdge(event: FocusEvent) {
               </span>
             </button>
             <MarDropdown
+              :ref="contextMenus.bind(session.id)"
               class="network-node-actions"
               placement="bottom-end"
               :persistent="false"
               :disabled="!canOpenSession"
+              @visible-change="updateNodeMenu(session.id, $event)"
               @command="
                 ($event === 'aside' || $event === 'main') && emit('open', session.id, $event)
               "
@@ -609,8 +606,6 @@ function showFocusedEdge(event: FocusEvent) {
                 text
                 :aria-label="translate('collaboration.sessionActions', { title: session.title })"
                 @focus="showFocused(session.id)"
-                @contextmenu="openNodeMenu"
-                @keydown="openNodeMenu"
               />
               <template #dropdown>
                 <MarDropdownMenu @pointerdown.stop @wheel.stop>

@@ -4545,7 +4545,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     await expect(next).toHaveAttribute('aria-disabled', 'true');
     await close.click();
     await expect(page.locator('.workspace-tab[data-tab-id]')).toHaveCount(0);
-    await expect(page.locator('.workspace-tab-context-anchor')).toHaveCount(0);
+    await expect(close).toBeHidden();
   });
 }
 

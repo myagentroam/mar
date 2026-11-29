@@ -499,6 +499,7 @@ test('opens the same node menu by More and right click without selecting that no
   await expect(more.locator('[data-mar-icon="more"]')).toBeVisible();
   await more.click();
   await expect(aside).toBeFocused();
+  await expect(menu).toHaveAttribute('data-arrow');
   await expect(aside.locator('[data-mar-icon="split"]')).toBeVisible();
   await expect(main.locator('[data-mar-icon="external-link"]')).toBeVisible();
   await page.keyboard.press('ArrowDown');
@@ -510,6 +511,9 @@ test('opens the same node menu by More and right click without selecting that no
 
   await node.click({ button: 'right' });
   await expect(aside).toBeFocused();
+  await expect(menu).not.toHaveAttribute('data-arrow');
+  const nodeBox = (await node.boundingBox())!;
+  expect(Math.abs((await menu.boundingBox())!.x - nodeBox.x - nodeBox.width / 2)).toBeLessThan(2);
   await expect(current).toHaveAttribute('aria-pressed', 'true');
   await expect(node).toHaveAttribute('aria-pressed', 'false');
   await expect(dialog.getByRole('heading', { name: '共享协作白板 · 安全审查' })).toBeVisible();
