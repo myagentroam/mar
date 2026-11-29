@@ -285,6 +285,9 @@ describe('QuickJS Code Mode', () => {
       'the unmodified result of await tools.NAME(input), or a caught tool error'
     );
     expect(description).toContain('may omit fields from data');
+    expect(description).toContain(
+      'observe.text(r) and observe.image(r) observe the whole original tool result'
+    );
     expect(description).toContain('where image is one object from r.images');
     expect(description).toContain('registering one does not trigger a new model request');
     expect(description).toContain('JavaScript return values are not emitted as observations');
@@ -312,6 +315,27 @@ describe('QuickJS Code Mode', () => {
     expect(applyPatchToolDefinition.description).toContain('data.files');
     expect(applyPatchToolDefinition.description).toContain('data.totals');
     expect(applyPatchToolDefinition.description).not.toContain('resolves on success');
+  });
+
+  it('shows where to find selectable output in the programmatic tool directory', () => {
+    const projected = projectCodeModeTools(BUILTIN_TOOL_DEFINITIONS);
+    const description = projected.find((tool) => tool.name === 'code_exec')!.description;
+    const marker = 'Programmatic tools: ';
+    const directory = JSON.parse(
+      description.slice(description.lastIndexOf(marker) + marker.length)
+    ) as ClientToolDefinition[];
+    const byName = new Map(directory.map((tool) => [tool.name, tool.description]));
+
+    expect(byName.get('read')).toContain('data.results[].content');
+    expect(byName.get('read')).toContain('data.results[].text');
+    for (const name of ['exec', 'exec_wait']) {
+      expect(byName.get(name)).toContain('data.stdout');
+      expect(byName.get(name)).toContain('data.stderr');
+      expect(byName.get(name)).toContain('data.exitCode');
+    }
+    expect(byName.get('view_image')).toContain('images[0]');
+    expect(byName.get('view_image')).toContain('data.width');
+    expect(byName.get('view_image')).toContain('data.height');
   });
 
   it('observes parallel reads and applies a patch after reading its precondition', async () => {

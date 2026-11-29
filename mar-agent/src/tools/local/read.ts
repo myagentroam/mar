@@ -59,7 +59,7 @@ export const readToolDefinition: ClientToolDefinition = {
   },
   description: `Read text files or line ranges by path. Supports strict UTF-8 (BOM optional) and BOM-marked UTF-16LE/BE. When exec is available, the built-in rg can list paths (rg --files) or locate matching lines (rg -n).
 
-Results follow input order; items fail independently. data.results[].text contains the decoded source for the returned range; the numbered preview may show less. To continue, use nextOffset, when present, from the preview or the structured item you are reading. A long line may have a head/tail preview without a cursor, or return an item error if it exceeds the read limit.`,
+Results follow input order; items fail independently. For display, use the item's path and numbered data.results[].content; for processing, use unnumbered data.results[].text. Top-level content may show less. Use nextOffset, if present, from the preview or item you are using. Long lines may show a head/tail preview without a cursor or return an item error.`,
   inputSchema: {
     type: 'object',
     properties: {
