@@ -772,6 +772,59 @@ function acknowledgeContext(proposal: ExtensionRequestContext) {
 }
 
 describe('NodeOrchestration whiteboard context', () => {
+  it('continues the own board across Runs without repeating the snapshot', async () => {
+    const { service, runs } = serviceFixture();
+    addRun(runs, 'run-A1', 'owner-A');
+    let runId = 'run-A1';
+    const context = new NodeOrchestration(service).context(() => runId, { collect: () => [] });
+    const signal = new AbortController().signal;
+    const request = (contextGeneration?: string) =>
+      context.requestContext!({ clientMessageIds: [], contextGeneration, signal });
+    acknowledgeContext(await request());
+    service.update(runId, {
+      expectedBoardId: 'owner-A',
+      ops: [{ op: 'add', content: 'existing entry' }]
+    });
+    const firstDelta = await request();
+    expect(contextBoard(firstDelta.items, 'own')).toMatchObject({
+      kind: 'delta',
+      boardRevision: 1
+    });
+    acknowledgeContext(firstDelta);
+
+    runs.delete(runId);
+    service.release(runId, 'workspace');
+    runId = 'run-A2';
+    addRun(runs, runId, 'owner-A');
+    expect((await request()).items).toEqual([]);
+
+    addRun(runs, 'peer', 'peer');
+    service.inherit('peer', runId);
+    service.update('peer', {
+      expectedBoardId: 'owner-A',
+      ops: [{ op: 'add', content: 'peer entry in the new Run' }]
+    });
+    expect(context.wake?.pending()).toBe(true);
+    const nextDelta = await request();
+    expect(contextBoard(nextDelta.items, 'own')).toMatchObject({
+      kind: 'delta',
+      baseRevision: 1,
+      boardRevision: 2,
+      upsertedEntries: [{ content: 'peer entry in the new Run' }]
+    });
+    acknowledgeContext(nextDelta);
+    expect(context.wake?.pending()).toBe(false);
+
+    const rebuilt = await request('rebuilt');
+    expect(contextBoard(rebuilt.items, 'own')).toMatchObject({
+      kind: 'snapshot',
+      boardRevision: 2,
+      entries: [{ content: 'existing entry' }, { content: 'peer entry in the new Run' }]
+    });
+    acknowledgeContext(rebuilt);
+    expect((await request('rebuilt')).items).toEqual([]);
+  });
+
   it('acknowledges the captured revisions independently when one board changes again', async () => {
     const { service, runs } = serviceFixture();
     addRun(runs, 'A', 'owner-A');
@@ -796,10 +849,13 @@ describe('NodeOrchestration whiteboard context', () => {
     expect(context.wake?.pending()).toBe(true);
 
     const next = await request();
-    expect(contextBoard(next.items, 'own')).toMatchObject({ boardRevision: 2 });
-    expect(next.items?.find(({ id }) => id === 'mar.node.whiteboard')).toEqual(
-      captured.items?.find(({ id }) => id === 'mar.node.whiteboard')
-    );
+    expect(contextBoard(next.items, 'own')).toMatchObject({
+      kind: 'delta',
+      baseRevision: 1,
+      boardRevision: 2,
+      upsertedEntries: [{ content: 'own revision two' }]
+    });
+    expect(contextBoard(next.items, 'followed')).toBeUndefined();
     acknowledgeContext(next);
     expect(context.wake?.pending()).toBe(false);
   });
@@ -872,6 +928,7 @@ describe('NodeOrchestration whiteboard context', () => {
     service.join('B', 'owner-A');
     const rejoined = await request();
     expect(contextBoard(rejoined.items, 'followed')).toMatchObject({
+      kind: 'snapshot',
       entries: [{ content: 'edit while not following' }]
     });
     expect(contextBoard(rejoined.items, 'followed')).not.toHaveProperty('lastChange');
@@ -881,6 +938,7 @@ describe('NodeOrchestration whiteboard context', () => {
       ops: [{ op: 'add', content: 'edit after the new snapshot' }]
     });
     expect(contextBoard((await request()).items, 'followed')).toMatchObject({
+      kind: 'delta',
       lastChange: { actorAgentId: 'owner-A', summary: 'add: 1' }
     });
   });
@@ -915,7 +973,11 @@ describe('NodeOrchestration whiteboard context', () => {
     service.inherit('run-B1', 'run-A1');
     service.update('run-A1', {
       expectedBoardId: 'owner-A',
-      ops: [{ op: 'add', content: 'shared snapshot' }]
+      ops: [
+        { op: 'add', content: 'shared snapshot' },
+        { op: 'add', content: 'unchanged shared entry' },
+        { op: 'add', content: 'entry to remove' }
+      ]
     });
     service.update('run-C1', {
       expectedBoardId: 'agent-C',
@@ -936,9 +998,14 @@ describe('NodeOrchestration whiteboard context', () => {
     });
     const sharedSnapshot = contextBoard(shared.items, 'followed');
     expect(sharedSnapshot).toEqual({
+      kind: 'snapshot',
       boardAgentId: 'owner-A',
       boardRevision: 1,
-      entries: [{ id: 'w1', revision: 1, content: 'shared snapshot' }]
+      entries: [
+        { id: 'w1', revision: 1, content: 'shared snapshot' },
+        { id: 'w2', revision: 1, content: 'unchanged shared entry' },
+        { id: 'w3', revision: 1, content: 'entry to remove' }
+      ]
     });
     expect(sharedSnapshot).not.toHaveProperty('recentChanges');
 
@@ -949,22 +1016,29 @@ describe('NodeOrchestration whiteboard context', () => {
     });
     service.update('run-B1', {
       expectedBoardId: 'owner-A',
-      ops: [{ op: 'update', id: 'w1', expectedRevision: 1, content: 'shared revision' }]
+      ops: [
+        { op: 'update', id: 'w1', expectedRevision: 1, content: 'shared revision' },
+        { op: 'del', id: 'w3', expectedRevision: 1 }
+      ]
     });
     const updated = await context.requestContext!({ clientMessageIds: [], signal });
     expect(contextBoard(updated.items, 'followed')).toEqual({
+      kind: 'delta',
       boardAgentId: 'owner-A',
+      baseRevision: 1,
       boardRevision: 3,
-      entries: [
+      upsertedEntries: [
         { id: 'w1', revision: 2, content: 'shared revision' },
-        { id: 'w2', revision: 1, content: 'an intervening edit' }
+        { id: 'w4', revision: 1, content: 'an intervening edit' }
       ],
-      lastChange: { actorAgentId: 'agent-B', summary: 'update: 1' }
+      removedEntryIds: ['w3'],
+      lastChange: { actorAgentId: 'agent-B', summary: 'update: 1, del: 1' }
     });
-    acknowledgeContext(updated);
     expect((await context.requestContext!({ clientMessageIds: [], signal })).items).toEqual(
       updated.items
     );
+    acknowledgeContext(updated);
+    expect((await context.requestContext!({ clientMessageIds: [], signal })).items).toEqual([]);
 
     runId = 'run-C1';
     const independent = await context.requestContext!({ clientMessageIds: [], signal });
@@ -1011,7 +1085,7 @@ describe('NodeOrchestration whiteboard context', () => {
       signal
     });
     expect(contextBoard(unrelated.items, 'followed')).toBeUndefined();
-    expect(contextBoard(unrelated.items, 'own')).toMatchObject({ boardAgentId: 'agent-B' });
+    expect(contextBoard(unrelated.items, 'own')).toBeUndefined();
 
     const adopted = await context.requestContext!({
       clientMessageIds: ['adopted-message'],
@@ -1026,7 +1100,7 @@ describe('NodeOrchestration whiteboard context', () => {
     expect(service.isDetached('run-B1')).toBe(true);
     expect(adopted.accept?.((id) => id === 'adopted-message')).toBe(true);
     expect(service.isDetached('run-B1')).toBe(false);
-    expect(adopted.items).toHaveLength(2);
+    expect(adopted.items).toHaveLength(1);
     const snapshot = contextBoard(adopted.items, 'followed');
     expect(snapshot).toMatchObject({
       boardAgentId: 'owner-A',
@@ -1036,7 +1110,12 @@ describe('NodeOrchestration whiteboard context', () => {
     expect(snapshot).not.toHaveProperty('lastChange');
 
     // The model request may retain the reconnection message but filter the followed snapshot.
-    adopted.acknowledge?.(new Set(['mar.node.whiteboard.own']));
+    expect(
+      contextBoard(
+        (await context.requestContext!({ clientMessageIds: [], signal })).items,
+        'followed'
+      )
+    ).toEqual(snapshot);
     expect(context.wake?.pending()).toBe(false);
     service.update('run-A2', {
       expectedBoardId: 'owner-A',
@@ -1076,9 +1155,12 @@ describe('NodeOrchestration whiteboard context', () => {
     expect(context.wake?.pending()).toBe(true);
     const cleared = await request();
     expect(contextBoard(cleared.items, 'followed')).toEqual({
+      kind: 'delta',
       boardAgentId: 'owner-A',
+      baseRevision: 1,
       boardRevision: 2,
-      entries: [],
+      upsertedEntries: [],
+      removedEntryIds: ['w1'],
       lastChange: { actorAgentId: 'owner-A', summary: 'clear: 1' }
     });
     expect(cleared.acknowledge).toBeTypeOf('function');

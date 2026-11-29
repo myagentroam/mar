@@ -1162,6 +1162,7 @@ export function createSessionExecutionFactory(ports: {
                       requestContext: async () =>
                         provider.requestContext!({
                           signal: controller.signal,
+                          contextGeneration: modelContext.worldState.generation,
                           clientMessageIds: messages.flatMap((message) => {
                             const id = message.metadata?.clientMessageId;
                             return message.role === 'user' &&

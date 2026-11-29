@@ -27,6 +27,8 @@ export interface ExtensionSessionContextProvider {
     readonly signal: AbortSignal;
     /** Client IDs of messages actually present at this request boundary, not pending inputs. */
     readonly clientMessageIds: readonly string[];
+    /** Opaque world-state generation; Compact and Context GC discard earlier request blocks. */
+    readonly contextGeneration?: string | undefined;
   }): ExtensionRequestContext | Promise<ExtensionRequestContext>;
   /** Wakes an active wait when unread model-visible context becomes available. */
   readonly wake?: {
