@@ -163,6 +163,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 16px;
   padding: 16px;
+  padding-block-end: calc(16px + var(--file-preview-action-clearance, 0px));
   overflow: auto;
   background: var(--mar-fill-subtle);
 }

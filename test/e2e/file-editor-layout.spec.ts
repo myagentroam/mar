@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
+import { onePagePdf, recordWebm } from './support/file-preview-media.js';
 
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.beforeAll(async () => {
@@ -69,7 +70,9 @@ for (const [width, height, theme, reducedMotion] of [
       expect(box.x).toBeGreaterThan(0);
       expect(box.x + box.width).toBeCloseTo(width - 12, 1);
       expect(box.y + box.height).toBeCloseTo(height - 12, 1);
-      expect(body.y + body.height).toBeLessThan(box.y);
+      expect(body.y).toBeLessThan(box.y);
+      expect(body.y + body.height).toBeCloseTo(height, 1);
+      expect(box.y + box.height).toBeLessThan(body.y + body.height);
       const targets = await buttons.evaluateAll((items) =>
         items.map((item) => {
           const { x, y, width, height } = item.getBoundingClientRect();
@@ -95,6 +98,7 @@ for (const [width, height, theme, reducedMotion] of [
       const toggle = dock.getByRole('button', { name: /file toolbar$/u });
       await expect(toggle).toHaveAccessibleName('Collapse file toolbar');
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await expect(toggle.locator('[data-mar-icon="chevrons-right"]')).toBeVisible();
       const toggleBox = await toggle.boundingBox();
       await more.click();
       await expect(menu).toBeVisible();
@@ -135,7 +139,7 @@ for (const [width, height, theme, reducedMotion] of [
 
       await more.click();
       await expect(menu).toBeVisible();
-      const reveal = dock.locator('.file-preview-mobile-reveal');
+      const reveal = dock.locator('.workspace-floating-actions-reveal');
       await reveal.evaluate((element) => {
         element.addEventListener('transitionrun', (event) => {
           if (event.propertyName === 'grid-template-columns')
@@ -154,6 +158,7 @@ for (const [width, height, theme, reducedMotion] of [
       await toggle.click();
       await expect(toggle).toHaveAccessibleName('Expand file toolbar');
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(toggle.locator('[data-mar-icon="chevrons-left"]')).toBeVisible();
       await expect(menu).not.toBeVisible();
       await expect(buttons).toHaveCount(1);
       await expect(reveal).toHaveAttribute('inert', '');
@@ -251,8 +256,11 @@ for (const width of [320, 390, 1280]) {
     if (mobile) {
       const toolbarBox = (await actions.boundingBox())!;
       const viewport = (await surface.locator('.mar-image-preview-viewport').boundingBox())!;
+      const frame = (await surface.locator('.workspace-file-page-frame').boundingBox())!;
       expect(toolbarBox.x).toBeGreaterThan(0);
-      expect(toolbarBox.y).toBeGreaterThanOrEqual(viewport.y + viewport.height - 1);
+      expect(toolbarBox.y).toBeGreaterThan(viewport.y);
+      expect(toolbarBox.y).toBeLessThan(viewport.y + viewport.height);
+      expect(toolbarBox.y + toolbarBox.height).toBeCloseTo(frame.y + frame.height - 12, 1);
     }
     await pan.click();
     const menu = page.getByRole('menu', { name: 'Pan image', exact: true });
@@ -269,6 +277,77 @@ for (const width of [320, 390, 1280]) {
     }
   });
 }
+
+test('The floating download action leaves landscape video controls unobstructed', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 667, height: 375 });
+  await page.goto(`${fixture.url}file-editor-layout.html`);
+  const clip = await recordWebm(page, { width: 640, height: 360 });
+  await page.route('**/preview-fixture.webm', (route) =>
+    route.fulfill({ contentType: 'video/webm', body: clip })
+  );
+  await page.goto(`${fixture.url}file-editor-layout.html?preview-state=video`);
+  const player = page.locator('video[controls]');
+  await expect
+    .poll(() => player.evaluate((element: HTMLVideoElement) => element.videoWidth))
+    .toBe(640);
+  const toolbar = page.locator('.workspace-file-mobile-actions');
+  await expect(toolbar.getByRole('button', { name: 'Download file' })).toBeVisible();
+  const video = (await player.boundingBox())!;
+  const overlay = (await toolbar.boundingBox())!;
+  expect(video.y + video.height).toBeLessThanOrEqual(overlay.y);
+});
+
+test('The last PDF page scrolls clear of the floating download action', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 440 });
+  await page.route('**/preview-fixture.pdf', (route) =>
+    route.fulfill({ contentType: 'application/pdf', body: onePagePdf() })
+  );
+  await page.goto(`${fixture.url}file-editor-layout.html?preview-state=pdf`);
+  const canvas = page.locator('canvas.pdf-file-preview-page');
+  await expect(canvas).toBeVisible();
+  await expect
+    .poll(() => canvas.evaluate((element: HTMLCanvasElement) => element.height))
+    .toBeGreaterThan(150);
+  await expect(page.locator('.file-preview-loading')).toHaveCount(0);
+  const scroll = await canvas.evaluate((element) => {
+    const container = element.closest('.mar-file-preview-content')!;
+    container.scrollTop = container.scrollHeight;
+    return container.scrollTop;
+  });
+  expect(scroll).toBeGreaterThan(0);
+  const pageBox = (await canvas.boundingBox())!;
+  const overlay = (await page.locator('.workspace-file-mobile-actions').boundingBox())!;
+  expect(pageBox.y + pageBox.height).toBeLessThanOrEqual(overlay.y);
+});
+
+test('The mobile file preview counts the dialog safe area only once', async ({
+  page,
+  context,
+  browserName
+}) => {
+  test.skip(browserName !== 'chromium', 'Safe-area emulation uses a Chromium session');
+  const width = 667;
+  const height = 375;
+  const right = 44;
+  const bottom = 21;
+  await page.setViewportSize({ width, height });
+  const session = await context.newCDPSession(page);
+  await session.send('Emulation.setSafeAreaInsetsOverride', {
+    insets: { left: 44, right, top: 0, bottom }
+  });
+  await page.goto(`${fixture.url}file-editor-layout.html?image=landscape`);
+  const frame = page.locator('.workspace-file-page-frame');
+  const toolbar = frame.locator('.workspace-file-mobile-actions');
+  await expect(toolbar).toBeVisible();
+  const panel = (await frame.boundingBox())!;
+  const overlay = (await toolbar.boundingBox())!;
+  expect(panel.x + panel.width).toBeCloseTo(width - right, 1);
+  expect(panel.y + panel.height).toBeCloseTo(height - bottom, 1);
+  expect(overlay.x + overlay.width).toBeCloseTo(width - right - 12, 1);
+  expect(overlay.y + overlay.height).toBeCloseTo(height - bottom - 12, 1);
+});
 
 test('File image pan menu closes when its toolbar is collapsed or hidden at a breakpoint', async ({
   page
@@ -438,10 +517,22 @@ test('Working-tree Diff keeps its minimap inside the content inset across viewpo
         outer.bottom - map.bottom - inset - (code.offsetHeight - code.clientHeight)
       ];
     });
-    for (const gap of gaps) expect(Math.abs(gap)).toBeLessThan(1);
+    for (const gap of gaps.slice(0, -1)) expect(Math.abs(gap)).toBeLessThan(1);
     const bounds = (await minimap.boundingBox())!;
+    if (width < 768) {
+      const toolbar = page.locator('.workspace-file-mobile-actions');
+      await expect(toolbar).toBeVisible();
+      const overlay = (await toolbar.boundingBox())!;
+      expect(bounds.y + bounds.height).toBeCloseTo(overlay.y, 0);
+    } else {
+      expect(Math.abs(gaps.at(-1)!)).toBeLessThan(1);
+    }
     await minimap.click({ position: { x: bounds.width / 2, y: bounds.height - 2 } });
-    await expect.poll(() => code.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    await expect
+      .poll(() =>
+        code.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)
+      )
+      .toBeLessThanOrEqual(1);
     await page.screenshot({ path: testInfo.outputPath(`diff-inset-minimap-${width}.png`) });
   }
 });
@@ -561,7 +652,6 @@ for (const theme of ['light', 'dark']) {
         });
         try {
           const mobile = width < 768;
-          const transparent = 'rgba(0, 0, 0, 0)';
           const page = await context.newPage();
           await page.goto(`${fixture.url}file-editor-layout.html?${mode}&theme=${theme}`);
           const toolbar = page.locator(
@@ -660,6 +750,7 @@ for (const theme of ['light', 'dark']) {
             };
             const result = {
               background: color('--mar-bg-panel'),
+              floatingButtonBackground: color('--mar-fill-soft'),
               border: color('--mar-border-default'),
               hoverBackground: color('--mar-fill-row-hover'),
               iconHoverBackground: color('--mar-action-hover-overlay'),
@@ -675,15 +766,13 @@ for (const theme of ['light', 'dark']) {
           for (const button of await toolbar.locator('.mar-ui-button:visible').all()) {
             await expect(button).toHaveCSS(
               'background-color',
-              mobile ? transparent : tokens.background
+              mobile && !(await button.isDisabled())
+                ? tokens.floatingButtonBackground
+                : tokens.background
             );
             await expect(button).toHaveCSS(
               'border-color',
-              mobile
-                ? transparent
-                : (await button.isDisabled())
-                  ? tokens.disabledBorder
-                  : tokens.border
+              (await button.isDisabled()) ? tokens.disabledBorder : tokens.border
             );
             if (width >= 768 && !(await button.isDisabled())) {
               await button.hover();
@@ -694,7 +783,7 @@ for (const theme of ['light', 'dark']) {
             }
           }
           if (mode.startsWith('text')) {
-            const idleBackground = mobile ? transparent : tokens.background;
+            const idleBackground = mobile ? tokens.floatingButtonBackground : tokens.background;
             await toolbar.getByRole('button', { name: 'Edit file', exact: true }).click();
             const save = toolbar.getByRole('button', { name: 'Save', exact: true });
             await expect(save).toBeEnabled();
@@ -722,11 +811,8 @@ for (const theme of ['light', 'dark']) {
             await expect(save).toHaveCSS('outline-color', tokens.focus);
             await expect(save).toHaveCSS('outline-width', '2px');
             await page.mouse.move(0, 0);
-            await expect(save).toHaveCSS(
-              'background-color',
-              mobile ? tokens.iconHoverBackground : idleBackground
-            );
-            await expect(save).toHaveCSS('color', mobile ? tokens.hoverText : normal.color);
+            await expect(save).toHaveCSS('background-color', idleBackground);
+            await expect(save).toHaveCSS('color', normal.color);
             const enabled = await save.evaluate(
               (element) => getComputedStyle(element).backgroundColor
             );
@@ -736,21 +822,15 @@ for (const theme of ['light', 'dark']) {
               const active = await save.evaluate((element) => element.matches(':active'));
               await expect(save).toHaveCSS(
                 'background-color',
-                active && !mobile ? tokens.pressedBackground : enabled
+                active ? tokens.pressedBackground : enabled
               );
-              await expect(save).toHaveCSS(
-                'color',
-                active || mobile ? tokens.hoverText : normal.color
-              );
+              await expect(save).toHaveCSS('color', active ? tokens.hoverText : normal.color);
             } finally {
               await page.keyboard.up('Space');
             }
             await expect(save).toBeDisabled();
-            await expect(save).toHaveCSS('background-color', idleBackground);
-            await expect(save).toHaveCSS(
-              'border-color',
-              mobile ? transparent : tokens.disabledBorder
-            );
+            await expect(save).toHaveCSS('background-color', tokens.background);
+            await expect(save).toHaveCSS('border-color', tokens.disabledBorder);
             await page.mouse.move(0, 0);
             await toolbar.screenshot({
               path: testInfo.outputPath(`file-tools-${theme}-${width}-disabled.png`)
@@ -974,7 +1054,9 @@ test('Unified Diff keeps only its responsive content inset without an outer fram
   }
 });
 
-test('Text editors and large-file previews have no outer inset', async ({ page }) => {
+test('Text editors and large-file previews have no outer inset around their content', async ({
+  page
+}) => {
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     for (const mode of ['code', 'fallback']) {
@@ -983,33 +1065,50 @@ test('Text editors and large-file previews have no outer inset', async ({ page }
       const editor = page.locator(mode === 'code' ? '.code-file-editor' : '.file-text-preview');
       await expect(editor).toBeVisible();
       await expect(content).toHaveCSS('padding', '0px');
-      const bounds = await editor.evaluate((element) => {
-        const parent = element.parentElement!;
-        const contentRect = parent.getBoundingClientRect();
-        const rect = element.getBoundingClientRect();
-        return {
-          left: rect.left - contentRect.left,
-          top: rect.top - contentRect.top,
-          right: contentRect.right - rect.right,
-          overflow: parent.scrollHeight - parent.clientHeight
-        };
-      });
+      const bounds = await editor.evaluate(
+        (element, noticeAbove) => {
+          const parent = element.parentElement!;
+          const contentRect = parent.getBoundingClientRect();
+          const rect = element.getBoundingClientRect();
+          return {
+            left: rect.left - contentRect.left,
+            top:
+              rect.top -
+              (noticeAbove
+                ? parent.querySelector('.mar-empty')!.getBoundingClientRect().bottom
+                : contentRect.top),
+            right: contentRect.right - rect.right,
+            overflow: parent.scrollHeight - parent.clientHeight
+          };
+        },
+        width < 768 && mode === 'fallback'
+      );
       for (const inset of Object.values(bounds)) expect(Math.abs(inset)).toBeLessThan(1);
       if (mode === 'fallback') {
         await expect(editor).toHaveValue('Original content');
-        await expect(content.locator('.mar-empty')).toBeVisible();
+        const notice = content.locator('.mar-empty');
+        await expect(notice).toBeVisible();
+        const noticeBox = (await notice.boundingBox())!;
+        const editorBox = (await editor.boundingBox())!;
+        if (width >= 768) {
+          expect(editorBox.y + editorBox.height).toBeCloseTo(noticeBox.y, 1);
+        }
       }
     }
   }
 });
 
-test('Long Diff and fallback text scroll inside the preview without moving the header', async ({
+test('Long Diff and text previews scroll above the toolbar without moving the header', async ({
   page
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const mode of ['diff=TOOL_CHANGE', 'text=fallback']) {
+  for (const [mode, scrollerSelector] of [
+    ['diff=TOOL_CHANGE', '.unified-history-diff'],
+    ['text=markdown', 'main:has(.markdown-file-preview)'],
+    ['text=fallback', '.file-text-preview']
+  ] as const) {
     await page.goto(`${fixture.url}file-editor-layout.html?${mode}&long=1`);
-    const scroller = page.locator('.unified-history-diff, .file-text-preview');
+    const scroller = page.locator(scrollerSelector);
     await expect(scroller).toBeVisible();
     const header = page.locator('.workspace-file-page-frame-header');
     const before = await header.boundingBox();
@@ -1028,8 +1127,46 @@ test('Long Diff and fallback text scroll inside the preview without moving the h
     if (mode === 'text=fallback') {
       const notice = page.locator('.mar-file-preview-content > .mar-empty');
       await expect(notice).toBeInViewport();
+      const toolbar = (await page.locator('.workspace-file-mobile-actions').boundingBox())!;
+      const textBottom = await notice.evaluate((element) => {
+        const text = document.createRange();
+        text.selectNodeContents(element);
+        return text.getBoundingClientRect().bottom;
+      });
+      expect(textBottom).toBeLessThanOrEqual(toolbar.y);
+    } else {
+      const lastLine = scroller.getByText(/^Last line of the long file:/u);
+      const line = (await lastLine.boundingBox())!;
+      const toolbar = (await page.locator('.workspace-file-mobile-actions').boundingBox())!;
+      expect(line.y + line.height).toBeLessThanOrEqual(toolbar.y);
     }
   }
+});
+
+test('The end of a long code file can scroll above the mobile toolbar', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${fixture.url}file-editor-layout.html?text=code&long=1`);
+  const editor = page.locator('.code-file-editor');
+  const scroller = editor.locator('.cm-scroller');
+  const end = editor.getByText(/^Last line of the long file:/u);
+  const toolbar = page.locator('.workspace-file-mobile-actions');
+  await expect(scroller).toBeVisible();
+  await expect(toolbar).toBeVisible();
+  await scroller.evaluate((element) => (element.scrollTop = element.scrollHeight));
+  await expect(end).toBeInViewport();
+  const line = (await end.boundingBox())!;
+  const overlay = (await toolbar.boundingBox())!;
+  expect(line.y + line.height).toBeLessThanOrEqual(overlay.y);
+  const input = editor.locator('.cm-content');
+  await input.press('ControlOrMeta+Home');
+  await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(0);
+  await input.press('ControlOrMeta+End');
+  await expect
+    .poll(async () => {
+      const line = await end.boundingBox();
+      return line ? line.y + line.height : Infinity;
+    })
+    .toBeLessThanOrEqual(overlay.y);
 });
 
 test.describe('Touch file toolbar', () => {

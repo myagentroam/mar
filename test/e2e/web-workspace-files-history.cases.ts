@@ -1,6 +1,6 @@
 import { mockWorkspaceUploadRelay } from './support/mock-workspace-upload-relay.js';
 import { expect, test, type Page } from '@playwright/test';
-import { recordWebm, silentWave } from './support/file-preview-media.js';
+import { onePagePdf, recordWebm, silentWave } from './support/file-preview-media.js';
 import {
   fulfillMockWorkspaceWatch,
   json,
@@ -18,31 +18,6 @@ async function openNotifications(page: Page) {
   await notificationsTab.click();
   await expect(notificationsTab).toHaveAttribute('aria-selected', 'true');
   return activity.locator('.workbench-notification-content');
-}
-
-function onePagePdf(): Buffer {
-  const stream = 'BT /F1 18 Tf 72 720 Td (MyAgentRoam PDF) Tj ET';
-  const objects = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-    `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`
-  ];
-  let source = '%PDF-1.4\n';
-  const offsets = [0];
-  for (const [index, object] of objects.entries()) {
-    offsets.push(Buffer.byteLength(source));
-    source += `${index + 1} 0 obj\n${object}\nendobj\n`;
-  }
-  const xrefOffset = Buffer.byteLength(source);
-  source += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-  source += offsets
-    .slice(1)
-    .map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`)
-    .join('');
-  source += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
-  return Buffer.from(source);
 }
 
 function minimalSpreadsheet(): Buffer {

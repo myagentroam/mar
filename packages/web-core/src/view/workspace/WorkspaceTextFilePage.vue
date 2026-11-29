@@ -933,16 +933,14 @@ defineExpose({
     </template>
     <template #mobile-actions>
       <MarButton
-        class="mar-icon-action"
         v-tooltip="shortcutTooltip(translate('inlineFind.label'), contained ? [] : fileKeys.find)"
         v-if="props.kind === 'text'"
-        text
+        circle
         :aria-label="translate('inlineFind.label')"
         @click="openFind"
         ><MarIcon name="search"
       /></MarButton>
       <MarButton
-        class="mar-icon-action"
         v-tooltip="
           shortcutTooltip(
             editing ? translate('fileEditor.readOnly') : translate('fileEditor.edit'),
@@ -950,16 +948,15 @@ defineExpose({
           )
         "
         v-if="canWrite"
-        text
+        circle
         :aria-label="editing ? translate('fileEditor.readOnly') : translate('fileEditor.edit')"
         @click="editing = !editing"
         ><MarIcon name="lock" v-if="editing" /> <MarIcon name="edit" v-else
       /></MarButton>
       <MarButton
-        class="mar-icon-action"
         v-tooltip="shortcutTooltip(translate('common.save'), dirty && !saving ? fileKeys.save : [])"
         v-if="editing"
-        text
+        circle
         :disabled="!dirty"
         :loading="saving"
         :icon="marIcon('document-save')"
@@ -1201,19 +1198,20 @@ defineExpose({
           @navigate-file="emit('navigate-file', $event)"
           @contextmenu="openPreviewMenu"
         />
-        <textarea
-          v-else
-          ref="fallbackTextArea"
-          class="file-text-preview"
-          :value="editorContent"
-          :aria-label="translate('generated.filePreviewDialog.codeEditorPreview')"
-          readonly
-          spellcheck="false"
-          @contextmenu="openPreviewMenu"
-        />
-        <p v-if="!codeEditorEnabled" class="mar-empty">
-          {{ translate('generated.filePreviewDialog.onlyTheFirst512KiBIsShown') }}
-        </p>
+        <template v-else>
+          <p class="mar-empty">
+            {{ translate('generated.filePreviewDialog.onlyTheFirst512KiBIsShown') }}
+          </p>
+          <textarea
+            ref="fallbackTextArea"
+            class="file-text-preview"
+            :value="editorContent"
+            :aria-label="translate('generated.filePreviewDialog.codeEditorPreview')"
+            readonly
+            spellcheck="false"
+            @contextmenu="openPreviewMenu"
+          />
+        </template>
       </template>
     </main>
     <WorkspacePreviewContextMenu
@@ -1279,6 +1277,7 @@ defineExpose({
 
 .mar-file-preview-content {
   flex: 1;
+  padding-block-end: calc(1rem + var(--file-preview-action-clearance, 0px));
 }
 
 .file-preview-content-code {
@@ -1294,6 +1293,7 @@ defineExpose({
 }
 
 .file-preview-content-fallback > .mar-empty {
+  order: 1;
   margin: 0;
   padding: 0.65rem 0.75rem;
 }
@@ -1502,5 +1502,24 @@ defineExpose({
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+@media (max-width: 767px) {
+  .file-preview-content-fallback > .mar-empty {
+    /* Keep the truncation notice outside both the scroll area and the overlay. */
+    order: 0;
+  }
+
+  .file-text-preview {
+    padding-block-end: calc(0.75rem + var(--file-preview-action-clearance, 0px));
+  }
+
+  .file-preview-content-code :deep(.cm-scroller) {
+    scroll-padding-bottom: var(--file-preview-action-clearance, 0px);
+  }
+
+  .file-preview-content-code :deep(.cm-content) {
+    padding-block-end: calc(4px + var(--file-preview-action-clearance, 0px));
+  }
 }
 </style>
