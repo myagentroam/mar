@@ -140,10 +140,10 @@ export class NodeOrchestration {
                 removedEntryIds: [...entryRevisions.keys()],
                 lastChange
               };
-              content = `${header} delta (apply only the listed changes; keep all other entries):\n${JSON.stringify(delta)}`;
+              content = `${header} delta (apply only these changes to this board at baseRevision; keep all other entries):\n${JSON.stringify(delta)}`;
             } else {
               const snapshot = { kind: 'snapshot', boardAgentId: boardId, boardRevision, entries };
-              content = `${header} full snapshot:\n${JSON.stringify(snapshot)}`;
+              content = `${header} full snapshot (use as the new baseline for this block):\n${JSON.stringify(snapshot)}`;
             }
             return [
               {
