@@ -37,6 +37,11 @@ import BrowserTabLabel from './BrowserTabLabel.vue';
 import WorkspaceFloatingActions from '../common/WorkspaceFloatingActions.vue';
 import { browserError } from '../../service/browser-presentation.js';
 import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
+import {
+  browserExitPickerKeys,
+  shortcutKeyLabel,
+  shortcutTooltip
+} from '../../service/console-shortcut-keys.js';
 import { translate as t } from '../../service/locale-preference-service.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 
@@ -71,6 +76,7 @@ const edited = ref(false);
 const invalid = ref(false);
 const answer = ref('');
 const downloadsOpen = ref(false);
+const commandsOpen = ref(false);
 const {
   snapshot,
   status,
@@ -320,7 +326,7 @@ function closePicker() {
   picker.close();
 }
 
-function togglePicker() {
+function togglePicker(event: MouseEvent) {
   if (picking.value) return closePicker();
   if (!canPick.value || !props.quoteTarget || !picker.open(props.quoteTarget)) return;
   closeFind(false);
@@ -328,6 +334,9 @@ function togglePicker() {
   contextMenu.value = undefined;
   releaseControls();
   exitPageKeyboard();
+  // Keep Escape in the browser even on platforms that do not focus clicked buttons.
+  if (event.currentTarget instanceof HTMLElement)
+    event.currentTarget.focus({ preventScroll: true });
 }
 
 watch(
@@ -529,6 +538,7 @@ watch(dialog, (next, previous) => {
 let unregisterInputEscape: (() => void) | undefined;
 let unregisterFind: (() => void) | undefined;
 let unregisterFindEscape: (() => void) | undefined;
+let unregisterPickerEscape: (() => void) | undefined;
 onMounted(() => {
   unregisterFind = consoleKeyboardShortcutService.register({
     command: 'browser.find',
@@ -551,9 +561,22 @@ onMounted(() => {
     priority: 45,
     owner: () => browserSurface.value,
     keys: [{ key: 'Escape' }],
-    when: () => findOpen.value && !contextMenu.value,
-    execute: () => {
-      closeFind(true);
+    when: () => findOpen.value && !commandsOpen.value && !contextMenu.value,
+    execute: (event) => {
+      if (!event.repeat) closeFind(true);
+      return 'HANDLED';
+    }
+  });
+  unregisterPickerEscape = consoleKeyboardShortcutService.register({
+    command: 'browser.exitElementPicker',
+    scope: 'workspace',
+    priority: 40,
+    owner: () => browserSurface.value,
+    keys: browserExitPickerKeys,
+    when: () => picking.value && !commandsOpen.value && !contextMenu.value,
+    execute: (event) => {
+      // An Escape held down after dismissing a popup must not close the picker too.
+      if (!event.repeat) closePicker();
       return 'HANDLED';
     }
   });
@@ -582,6 +605,7 @@ onBeforeUnmount(() => {
   closeFind(false);
   unregisterFind?.();
   unregisterFindEscape?.();
+  unregisterPickerEscape?.();
   lifetime.abort();
   unregisterInputEscape?.();
   releaseControls();
@@ -1308,7 +1332,12 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
         icon="element-picker"
         :aria-label="t('browser.pickElement')"
         :aria-pressed="picking"
-        v-tooltip="t('browser.pickElement')"
+        :aria-keyshortcuts="picking ? shortcutKeyLabel(browserExitPickerKeys[0], true) : undefined"
+        v-tooltip="
+          picking
+            ? shortcutTooltip(t('browser.exitPicker'), browserExitPickerKeys)
+            : t('browser.pickElement')
+        "
         :disabled="!canPick"
         @click="togglePicker"
       />
@@ -1330,7 +1359,12 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
           {{ activeDownloads > 99 ? '99+' : activeDownloads }}
         </span>
       </div>
-      <MarDropdown trigger="click" placement="bottom-end" @command="command">
+      <MarDropdown
+        trigger="click"
+        placement="bottom-end"
+        @command="command"
+        @visible-change="commandsOpen = $event"
+      >
         <MarButton
           class="node-browser-icon"
           icon="more"

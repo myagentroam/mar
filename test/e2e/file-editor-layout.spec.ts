@@ -254,6 +254,14 @@ for (const width of [320, 390, 1280]) {
     const gaps = controls.slice(1).map((box, i) => box.left - controls[i]!.right);
     expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThan(1);
     if (mobile) {
+      const separators = await actions
+        .getByRole('group', { name: 'Image controls' })
+        .evaluate((group) =>
+          Array.from(group.children)
+            .filter((control) => !control.matches('[role="menu"]'))
+            .map((control) => getComputedStyle(control, '::before').content)
+        );
+      expect(separators).toEqual(['none', '""', '""', '""']);
       const toolbarBox = (await actions.boundingBox())!;
       const viewport = (await surface.locator('.mar-image-preview-viewport').boundingBox())!;
       const frame = (await surface.locator('.workspace-file-page-frame').boundingBox())!;
@@ -750,7 +758,7 @@ for (const theme of ['light', 'dark']) {
             };
             const result = {
               background: color('--mar-bg-panel'),
-              floatingButtonBackground: color('--mar-fill-soft'),
+              floatingButtonBackground: 'rgba(0, 0, 0, 0)',
               border: color('--mar-border-default'),
               hoverBackground: color('--mar-fill-row-hover'),
               iconHoverBackground: color('--mar-action-hover-overlay'),
@@ -766,14 +774,14 @@ for (const theme of ['light', 'dark']) {
           for (const button of await toolbar.locator('.mar-ui-button:visible').all()) {
             await expect(button).toHaveCSS(
               'background-color',
-              mobile && !(await button.isDisabled())
-                ? tokens.floatingButtonBackground
-                : tokens.background
+              mobile ? tokens.floatingButtonBackground : tokens.background
             );
-            await expect(button).toHaveCSS(
-              'border-color',
-              (await button.isDisabled()) ? tokens.disabledBorder : tokens.border
-            );
+            if (mobile) await expect(button).toHaveCSS('border-width', '0px');
+            else
+              await expect(button).toHaveCSS(
+                'border-color',
+                (await button.isDisabled()) ? tokens.disabledBorder : tokens.border
+              );
             if (width >= 768 && !(await button.isDisabled())) {
               await button.hover();
               await expect(button).toHaveCSS('background-color', tokens.hoverBackground);
@@ -829,8 +837,9 @@ for (const theme of ['light', 'dark']) {
               await page.keyboard.up('Space');
             }
             await expect(save).toBeDisabled();
-            await expect(save).toHaveCSS('background-color', tokens.background);
-            await expect(save).toHaveCSS('border-color', tokens.disabledBorder);
+            await expect(save).toHaveCSS('background-color', idleBackground);
+            if (mobile) await expect(save).toHaveCSS('border-width', '0px');
+            else await expect(save).toHaveCSS('border-color', tokens.disabledBorder);
             await page.mouse.move(0, 0);
             await toolbar.screenshot({
               path: testInfo.outputPath(`file-tools-${theme}-${width}-disabled.png`)

@@ -29,7 +29,16 @@ test('Desktop browser page actions use compact buttons and matching icons', asyn
     for (const button of [keyboard, copy, paste, info, collapse]) {
       await expectSquare(button, 26);
       await expectSquare(button.locator('svg'), 14);
+      await expect(button).toHaveCSS('border-width', '0px');
     }
+    const separators = await actions.evaluate((group) => {
+      const row = group.querySelector('.workspace-floating-actions-row')!;
+      return [
+        ...Array.from(row.children, (control) => getComputedStyle(control, '::before').content),
+        getComputedStyle(row, '::after').content
+      ];
+    });
+    expect(separators).toEqual(['none', '""', '""', '""', '""']);
     const rootFontSize = await page.evaluate(() =>
       parseFloat(getComputedStyle(document.documentElement).fontSize)
     );

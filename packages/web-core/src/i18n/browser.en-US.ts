@@ -7,6 +7,7 @@ export const browserEnUS = {
   stop: 'Stop loading',
   address: 'Address',
   pickElement: 'Reference element',
+  exitPicker: 'Exit element picking',
   pickMiss: 'No element here. Choose another spot.',
   pickStale: 'The page or element changed. Select it again.',
   pickUnavailable: 'Could not read this element. Select it again.',

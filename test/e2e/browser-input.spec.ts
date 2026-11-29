@@ -126,6 +126,88 @@ test('Browser element picking toggles from the toolbar and clicks only into the 
   }
 });
 
+test('Escape closes browser element picking without affecting the page or existing references', async ({
+  page
+}) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html', {
+    protocolSource: true
+  });
+  const delayed = Promise.withResolvers<BrowserPickResult>();
+  const input: BrowserPageInput[] = [];
+  let confirmations = 0;
+  try {
+    await page.exposeFunction('fixturePick', (operation: BrowserPickOperation) =>
+      operation.action === 'confirm' && ++confirmations === 2
+        ? delayed.promise
+        : pickerResponse(operation)
+    );
+    await page.exposeFunction('fixtureInput', (action: BrowserPageInput) => input.push(action));
+    await page.goto(`${fixture.url}browser-input.html?pick`);
+    const toggle = page.getByRole('button', { name: 'Reference element', exact: true });
+    const highlight = page.locator('.node-browser-pick-outline');
+    const more = page.getByRole('button', { name: 'Browser commands' });
+    await toggle.click();
+    await more.click();
+    await expect(more).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.down('Escape');
+    await expect(more).toHaveAttribute('aria-expanded', 'false');
+    await page.keyboard.down('Escape');
+    await page.keyboard.up('Escape');
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+
+    const { clientX, clientY } = await canvasPoint(page, 145, 138);
+    await page.mouse.move(clientX, clientY);
+    await expect(highlight).toBeVisible();
+    await page.mouse.click(clientX, clientY);
+    const body = page.locator('body');
+    await expect
+      .poll(async () => JSON.parse((await body.getAttribute('data-quotes')) ?? '[]'))
+      .toEqual([{ id: expect.any(String), type: 'quote', source: 'browser', ...pickerSnapshot }]);
+    const existing = (await body.getAttribute('data-quotes'))!;
+    await page.mouse.move(clientX + 2, clientY);
+    await expect(highlight).toBeVisible();
+    await page.mouse.click(clientX + 2, clientY);
+    await expect.poll(() => confirmations).toBe(2);
+    await page.keyboard.press('Escape');
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(highlight).toHaveCount(0);
+    delayed.resolve({ status: 'confirmed', snapshot: { ...pickerSnapshot, label: 'Late result' } });
+    await expect(body).not.toHaveAttribute('data-browser-closed');
+    expect(input).toEqual([]);
+    await page.mouse.click(clientX, clientY);
+    await expect
+      .poll(() => input.filter(({ type }) => type === 'button'))
+      .toMatchObject([{ edge: 'down' }, { edge: 'up' }]);
+    await expect(body).toHaveAttribute('data-quotes', existing);
+  } finally {
+    delayed.resolve({ status: 'stale' });
+    await fixture.close();
+  }
+});
+
+test('Escape still exits element picking after clicking outside the painted page', async ({
+  page
+}) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html', {
+    protocolSource: true
+  });
+  try {
+    await page.setViewportSize({ width: 1280, height: 640 });
+    await page.goto(`${fixture.url}browser-input.html?pick`);
+    const toggle = page.getByRole('button', { name: 'Reference element', exact: true });
+    await toggle.click();
+    const canvas = (await page.locator('canvas').boundingBox())!;
+    const edge = await canvasPoint(page, 0, 300);
+    expect(edge.clientX).toBeGreaterThan(canvas.x + 8);
+    await page.mouse.click(canvas.x + 8, edge.clientY);
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  } finally {
+    await fixture.close();
+  }
+});
+
 test('Touch-only browser hides element picking and forwards ordinary taps', async ({ browser }) => {
   const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html', {
     protocolSource: true

@@ -35,7 +35,7 @@ Press **Ctrl+F** (**⌘F** on macOS) inside the browser, or choose **More → Fi
 
 ## Reference a page element
 
-On a Node that supports element picking, click the **Reference element** icon in the browser toolbar. While the icon is highlighted, hover over a page element, then left-click its outline to add a reference without triggering a click on the page. You can keep picking elements; click the toolbar icon again to resume browsing. Picking is not available by touch.
+On a Node that supports element picking, click the **Reference element** icon in the browser toolbar. While the icon is highlighted, hover over a page element, then left-click its outline to add a reference without triggering a click on the page. You can keep picking elements. To resume browsing, click the icon again or press **Esc** while focused in the browser pane. References already added stay in your draft. Picking is not available by touch.
 
 The reference goes into the current workspace's main session [composer](composer.md), without sending a message. The message keeps a short snapshot of what you picked, even after the page changes or closes. Picking embedded frames or canvas is not supported.
 

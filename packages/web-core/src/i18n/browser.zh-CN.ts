@@ -7,6 +7,7 @@ export const browserZhCN = {
   stop: '停止加载',
   address: '地址栏',
   pickElement: '引用元素',
+  exitPicker: '退出元素选取',
   pickMiss: '这里没有可引用的元素，请换一处。',
   pickStale: '页面或元素已变化，请重新选择。',
   pickUnavailable: '无法读取此元素，请重新选择。',

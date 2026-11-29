@@ -166,7 +166,12 @@ defineExpose({
       </MarButton>
     </template>
     <template #mobile-actions>
-      <ImagePreviewControls v-if="imageControls" :controls="imageControls" animated-menu />
+      <ImagePreviewControls
+        v-if="imageControls"
+        class="workspace-floating-actions-group"
+        :controls="imageControls"
+        animated-menu
+      />
       <MarButton
         v-else
         v-tooltip="translate('generated.filePreviewDialog.downloadFile')"

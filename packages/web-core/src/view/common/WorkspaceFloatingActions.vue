@@ -72,6 +72,9 @@ const toggleLabel = computed(() => (expanded.value ? props.collapseLabel : props
 }
 .workspace-floating-actions :deep(.mar-ui-button) {
   --mar-ui-button-icon-size: var(--mar-ui-action-icon-size);
+  --mar-ui-button-bg: transparent;
+  --mar-ui-button-disabled-bg: transparent;
+  border: 0;
   border-radius: var(--mar-radius-control);
   width: var(--floating-action-size);
   min-width: var(--floating-action-size);
@@ -79,14 +82,52 @@ const toggleLabel = computed(() => (expanded.value ? props.collapseLabel : props
   min-height: var(--floating-action-size);
   margin-inline-start: 0;
 }
+.workspace-floating-actions :deep(.mar-ui-button[aria-pressed='true']) {
+  --mar-ui-button-bg: var(--mar-ui-fill-selection);
+}
 .workspace-floating-actions-row {
   display: flex;
   flex: none;
   align-items: center;
   gap: var(--floating-action-gap);
 }
+/* Separate neighboring controls in the gap, not in their hit areas. */
+.workspace-floating-actions.is-collapsible .workspace-floating-actions-row,
+.workspace-floating-actions
+  :deep(
+    :is(.workspace-floating-actions-row, .workspace-floating-actions-group)
+      > :not(.mar-ui-popup)
+      ~ :not(.mar-ui-popup)
+  ) {
+  position: relative;
+}
+.workspace-floating-actions.is-collapsible .workspace-floating-actions-row::after,
+.workspace-floating-actions
+  :deep(
+    :is(.workspace-floating-actions-row, .workspace-floating-actions-group)
+      > :not(.mar-ui-popup)
+      ~ :not(.mar-ui-popup)::before
+  ) {
+  content: '';
+  position: absolute;
+  inset-block: 25%;
+  inline-size: 1px;
+  background: var(--mar-border-default);
+  pointer-events: none;
+}
+.workspace-floating-actions
+  :deep(
+    :is(.workspace-floating-actions-row, .workspace-floating-actions-group)
+      > :not(.mar-ui-popup)
+      ~ :not(.mar-ui-popup)::before
+  ) {
+  inset-inline-start: calc(var(--floating-action-gap) / -2);
+}
 .workspace-floating-actions.is-collapsible .workspace-floating-actions-row {
   padding-inline-end: var(--floating-action-gap);
+}
+.workspace-floating-actions.is-collapsible .workspace-floating-actions-row::after {
+  inset-inline-end: calc(var(--floating-action-gap) / 2 - 1px);
 }
 .workspace-floating-actions.is-collapsible .workspace-floating-actions-reveal {
   display: grid;
