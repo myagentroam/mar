@@ -94,6 +94,11 @@
     --mar-ui-popup-entry-y: 4px;
   }
 
+  /* A point menu fades in without sliding over its own click point. */
+  .mar-ui-dropdown__popup:not([data-arrow]) {
+    --mar-ui-popup-entry-y: 0px;
+  }
+
   @starting-style {
     .mar-ui-popup:is(:popover-open, [data-open]) {
       opacity: 0;

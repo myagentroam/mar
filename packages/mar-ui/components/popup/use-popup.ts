@@ -27,6 +27,7 @@ export function usePopup(onClose: () => void) {
   let placement: PopupPlacement = 'bottom-start';
   let offset: number | undefined;
   let dismissOutside = true;
+  let dismissOnAnchorScroll = false;
   const pendingExits = new WeakMap<HTMLElement, symbol>();
 
   function place() {
@@ -79,8 +80,15 @@ export function usePopup(onClose: () => void) {
     }
     style.setProperty('--mar-ui-popup-max-height', `${Math.max(0, flip ? above : below)}px`);
     const menuWidth = surface.getBoundingClientRect().width;
+    // Point menus prefer a corner at the pointer; flip horizontally before clamping.
+    const flipPoint =
+      placement === 'bottom-start' &&
+      rect.width === 0 &&
+      rect.height === 0 &&
+      rect.left + menuWidth > width - edge &&
+      rect.left - menuWidth >= edge;
     const left =
-      placement === 'bottom-end' || placement === 'top-end'
+      flipPoint || placement === 'bottom-end' || placement === 'top-end'
         ? rect.right - menuWidth
         : ['bottom', 'top', 'right'].includes(placement)
           ? rect.left + (rect.width - menuWidth) / 2
@@ -151,6 +159,7 @@ export function usePopup(onClose: () => void) {
       placement?: PopupPlacement | undefined;
       offset?: number | undefined;
       outsideDismiss?: boolean;
+      dismissOnAnchorScroll?: boolean;
     }
   ) {
     if (open.value && surface !== popup) close();
@@ -160,6 +169,7 @@ export function usePopup(onClose: () => void) {
     placement = options?.placement ?? 'bottom-start';
     offset = options?.offset;
     dismissOutside = options?.outsideDismiss ?? true;
+    dismissOnAnchorScroll = options?.dismissOnAnchorScroll ?? false;
     // A second programmatic/context-menu open can move the same surface in place.
     if (open.value) {
       if (previousAnchor !== reference) {
@@ -196,7 +206,23 @@ export function usePopup(onClose: () => void) {
     );
     const view = popup.ownerDocument.defaultView;
     view?.addEventListener('resize', place, { signal });
-    view?.addEventListener('scroll', place, { capture: true, signal });
+    view?.addEventListener(
+      'scroll',
+      (event) => {
+        if (dismissOnAnchorScroll) {
+          const target = event.target;
+          if (target instanceof Node && popup.contains(target)) return;
+          const source = anchor && anchorElement(anchor);
+          // A fixed click point no longer describes its source after that context scrolls.
+          if (!source || target === view || (target instanceof Node && target.contains(source))) {
+            dismiss(false);
+            return;
+          }
+        }
+        place();
+      },
+      { capture: true, signal }
+    );
     if (typeof ResizeObserver !== 'undefined') {
       // Async options and wrapping tags can resize either side of the anchor gap.
       resizeObserver = new ResizeObserver(place);

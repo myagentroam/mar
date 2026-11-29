@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRowContextMenu } from '../overlays/row-context-menu.js';
 import '../session/session-create-action.css';
 import '../session/session-markers.css';
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
@@ -608,8 +609,11 @@ function historyActivityLabel(
     : translate(`workbenchNotificationCenter.runStatus.${status}`);
 }
 
+const contextMenus = useRowContextMenu();
+
 function conversationActionsVisible(key: string): boolean {
   return (
+    contextMenus.isPending(key) ||
     hoveredConversationKey.value === key ||
     focusedConversationKey.value === key ||
     (actionMenuVisible.value && actionConversationKey.value === key)
@@ -625,19 +629,6 @@ function clearConversationFocus(event: FocusEvent): void {
   )
     return;
   focusedConversationKey.value = undefined;
-}
-
-function triggerConversationActions(key: string, row: HTMLElement): void {
-  hoveredConversationKey.value = key;
-  actionConversationKey.value = key;
-  void nextTick(() => row.querySelector<HTMLButtonElement>('.history-more-button')?.click());
-}
-
-function openConversationActions(conversation: HostedConversationSummary, event: MouseEvent): void {
-  event.preventDefault();
-  const target = event.currentTarget;
-  if (!(target instanceof HTMLElement)) return;
-  triggerConversationActions(conversationKey(conversation), target);
 }
 
 function openConversationFromList(conversation: HostedConversationSummary): void {
@@ -1107,7 +1098,8 @@ onBeforeUnmount(() => {
           @mouseleave="hoveredConversationKey = undefined"
           @focusin="focusedConversationKey = conversationKey(conversation)"
           @focusout="clearConversationFocus"
-          @contextmenu="openConversationActions(conversation, $event)"
+          @contextmenu="contextMenus.open(conversationKey(conversation), $event)"
+          @keydown="contextMenus.open(conversationKey(conversation), $event)"
         >
           <button
             class="history-open"
@@ -1157,6 +1149,8 @@ onBeforeUnmount(() => {
           </button>
           <MarDropdown
             v-if="conversationActionsVisible(conversationKey(conversation))"
+            :ref="contextMenus.bind(conversationKey(conversation))"
+            :disabled="mutatingConversationKey !== undefined"
             class="history-row-actions"
             placement="bottom-end"
             popper-class="session-action-menu"
@@ -1173,7 +1167,6 @@ onBeforeUnmount(() => {
               "
               class="history-more-button mar-icon-action mar-icon-action--inline"
               type="button"
-              :disabled="mutatingConversationKey !== undefined"
               :aria-label="
                 translate('hostedConversations.moreActions', {
                   title: hostedConversationTitle(conversation)

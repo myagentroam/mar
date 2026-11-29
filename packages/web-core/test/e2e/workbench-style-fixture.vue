@@ -742,6 +742,7 @@ if (composerFixture) {
         <option
           v-for="state in [
             'ready',
+            'busy',
             'main',
             'child',
             'loading',
@@ -758,7 +759,14 @@ if (composerFixture) {
       </select>
       <WorkspaceSessionList
         v-bind="sessionProps"
-        :sessions="listState === 'ready' ? (sessionMarkersFixture ? markerSessions : sessions) : []"
+        :sessions="
+          listState === 'ready' || listState === 'busy'
+            ? sessionMarkersFixture
+              ? markerSessions
+              : sessions
+            : []
+        "
+        :loading="listState === 'busy'"
         :watch-status="listState === 'loading' || listState === 'failed' ? listState : 'ready'"
         :session-group="
           listState === 'child'

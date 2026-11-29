@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRowContextMenu } from '../overlays/row-context-menu.js';
 import '../session/runner-brand-icon.css';
 import '../session/session-create-action.css';
 import '../session/session-markers.css';
@@ -19,7 +20,7 @@ import { MarIcon } from '@myagentroam/mar-ui/icons';
 import SessionGroupTabs from '../session/SessionGroupTabs.vue';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { Session, Workspace } from '../../model/workbench.js';
 import { createEffectiveWorkspaceSkillService } from '../../service/effective-workspace-skill-service.js';
 import { createMcpCenterService } from '../../service/mcp-center-service.js';
@@ -93,6 +94,7 @@ const emit = defineEmits<{
 const draggingPinnedSessionId = ref<string>();
 const asideActionTarget = ref<{ nodeId: string; workspaceId: string; sessionId: string }>();
 function updateSessionActions(visible: boolean, session: Session): void {
+  if (!visible && openSessionActionsId.value !== session.id) return;
   openSessionActionsId.value = visible ? session.id : undefined;
   if (visible)
     asideActionTarget.value = {
@@ -301,8 +303,11 @@ function dropPinned(event: DragEvent, session: Session): void {
   emit('movePinTo', source, session, position);
 }
 
+const contextMenus = useRowContextMenu();
+
 function sessionActionsVisible(sessionId: string): boolean {
   return (
+    contextMenus.isPending(sessionId) ||
     hoveredSessionId.value === sessionId ||
     focusedSessionId.value === sessionId ||
     openSessionActionsId.value === sessionId
@@ -318,17 +323,6 @@ function clearFocus(event: FocusEvent, clear: () => void): void {
   )
     return;
   clear();
-}
-
-function triggerSessionActions(sessionId: string, row: HTMLElement): void {
-  hoveredSessionId.value = sessionId;
-  void nextTick(() => row.querySelector<HTMLButtonElement>('.session-more-button')?.click());
-}
-
-function openSessionActions(sessionId: string, event: MouseEvent): void {
-  event.preventDefault();
-  const row = (event.currentTarget as HTMLElement).closest<HTMLElement>('.session-row');
-  if (row !== null) triggerSessionActions(sessionId, row);
 }
 
 function openSession(sessionId: string): void {
@@ -528,7 +522,8 @@ function submitSessionSearch(): void {
               selected: selectedSessionId === session.id
             }
           ]"
-          @contextmenu="openSessionActions(session.id, $event)"
+          @contextmenu="contextMenus.open(session.id, $event)"
+          @keydown="contextMenus.open(session.id, $event)"
         >
           <button
             v-tooltip="title(session)"
@@ -591,6 +586,8 @@ function submitSessionSearch(): void {
           </button>
           <MarDropdown
             v-if="sessionActionsVisible(session.id)"
+            :ref="contextMenus.bind(session.id)"
+            :disabled="loading"
             class="session-row-actions"
             placement="bottom-end"
             popper-class="session-action-menu"
@@ -601,7 +598,6 @@ function submitSessionSearch(): void {
             <button
               v-tooltip="translate('generated.workspaceSessionList.moreSessionActions2')"
               class="session-more-button mar-icon-action mar-icon-action--inline"
-              :disabled="loading"
               :aria-label="
                 translate('generated.workspaceSessionList.moreSessionActions', {
                   value0: title(session)

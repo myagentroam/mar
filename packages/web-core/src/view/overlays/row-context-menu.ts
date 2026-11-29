@@ -1,0 +1,61 @@
+import type { DropdownPoint, MarDropdownInstance } from '@myagentroam/mar-ui/dropdown';
+import { nextTick, shallowRef } from 'vue';
+
+export function readContextMenuTrigger(event: MouseEvent | KeyboardEvent) {
+  if (
+    event.defaultPrevented ||
+    (event instanceof KeyboardEvent &&
+      (event.repeat || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))))
+  )
+    return;
+  const row = event.currentTarget;
+  const target = event.target;
+  if (
+    !(row instanceof HTMLElement) ||
+    !(target instanceof Element) ||
+    target.closest('[role="menu"]')
+  )
+    return;
+  const control = target.closest<HTMLElement>('button, a[href], [tabindex]');
+  const origin =
+    control && row.contains(control) ? control : row.querySelector<HTMLElement>('button');
+  if (!origin || origin.matches(':disabled, [aria-disabled="true"]') || origin.closest('[inert]'))
+    return;
+  event.preventDefault();
+  const anchor: DropdownPoint | HTMLElement =
+    event instanceof KeyboardEvent ? origin : { clientX: event.clientX, clientY: event.clientY };
+  return { anchor, origin };
+}
+
+/** Connects a row context gesture to its existing, possibly lazily mounted, More menu. */
+export function useRowContextMenu() {
+  const menus = new Map<string, MarDropdownInstance>();
+  const pending = shallowRef<{ key: string }>();
+
+  function bind(key: string) {
+    return (value: unknown) => {
+      if (value) menus.set(key, value as MarDropdownInstance);
+      else menus.delete(key);
+    };
+  }
+
+  async function open(key: string, event: MouseEvent | KeyboardEvent): Promise<void> {
+    const source = readContextMenuTrigger(event);
+    if (!source) return;
+    const request = { key };
+    pending.value = request;
+    if (!menus.has(key)) await nextTick();
+    if (pending.value !== request) return;
+    if (source.origin.isConnected) await menus.get(key)?.handleOpenAt(source.anchor, source.origin);
+    if (pending.value === request) pending.value = undefined;
+  }
+
+  function close(key?: string) {
+    const request = pending.value;
+    pending.value = undefined;
+    if (request && request.key !== key) menus.get(request.key)?.handleClose();
+    if (key !== undefined) menus.get(key)?.handleClose();
+  }
+
+  return { bind, open, close, isPending: (key: string) => pending.value?.key === key };
+}

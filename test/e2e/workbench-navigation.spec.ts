@@ -39,7 +39,13 @@ for (const theme of ['dark', 'daylight']) {
     await close.hover();
     await expect(close).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     expect(await inactive.boundingBox()).toEqual(initial);
-    await button.click({ button: 'right' });
+    await button.click({ button: 'right', position: { x: 20, y: 12 } });
+    const menu = page.getByRole('menu');
+    await expect(menu).toBeVisible();
+    await expect(menu).not.toHaveAttribute('data-arrow');
+    expect(
+      Math.abs((await menu.boundingBox())!.x - (await button.boundingBox())!.x - 20)
+    ).toBeLessThan(2);
     await page.mouse.move(1100, 700);
     await expect(close).toHaveCSS('opacity', '1');
     await page.mouse.click(1100, 700);
@@ -83,6 +89,17 @@ for (const theme of ['dark', 'daylight']) {
     await expect(childCategory).toBeChecked();
     await categories.locator('input[value="MAIN"]').click();
     const otherSession = page.locator('[data-session-id="session-2"]');
+    const link = otherSession.locator('.session-link');
+    await link.click({ button: 'right', position: { x: 30, y: 12 } });
+    await expect(menu).toBeVisible();
+    await expect(menu).not.toHaveAttribute('data-arrow');
+    expect(
+      Math.abs((await menu.boundingBox())!.x - (await link.boundingBox())!.x - 30)
+    ).toBeLessThan(2);
+    await expect(otherSession).not.toHaveClass(/selected/);
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(link).toBeFocused();
     await otherSession.locator('.session-link').click();
     await expect(otherSession).toHaveClass(/selected/);
     await expect(page.locator('[data-session-id="session-1"] .mar-session-activity')).toBeVisible();

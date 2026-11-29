@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRowContextMenu } from '../overlays/row-context-menu.js';
 import '../session/session-markers.css';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarOption, MarSelect } from '@myagentroam/mar-ui/select';
@@ -431,10 +432,14 @@ function moveWorkspaceToGroup(node: NodeSummary, groupName: string | null): void
     emit('moveWorkspaceToGroup', node.id, groupName);
 }
 
+const nodeContextMenus = useRowContextMenu();
+const workspaceContextMenus = useRowContextMenu();
+
 function nodeActionsVisible(nodeId: string): boolean {
   if (props.visible === false) return false;
   return (
     props.mobileViewport ||
+    nodeContextMenus.isPending(nodeId) ||
     hoveredNodeId.value === nodeId ||
     focusedNodeId.value === nodeId ||
     openNodeActionsId.value === nodeId
@@ -446,6 +451,7 @@ function workspaceActionsVisible(nodeId: string, workspaceId: string): boolean {
   const key = workspaceKey(nodeId, workspaceId);
   return (
     props.mobileViewport ||
+    workspaceContextMenus.isPending(key) ||
     hoveredWorkspaceKey.value === key ||
     focusedWorkspaceKey.value === key ||
     openWorkspaceActionsKey.value === key
@@ -463,28 +469,14 @@ function clearFocus(event: FocusEvent, clear: () => void): void {
   clear();
 }
 
-function triggerNodeActions(nodeId: string, target: HTMLElement): void {
-  hoveredNodeId.value = nodeId;
-  void nextTick(() => target.querySelector<HTMLButtonElement>('.tree-more-button')?.click());
+function updateNodeMenu(nodeId: string, visible: boolean): void {
+  if (visible) openNodeActionsId.value = nodeId;
+  else if (openNodeActionsId.value === nodeId) openNodeActionsId.value = undefined;
 }
 
-function triggerWorkspaceActions(nodeId: string, workspaceId: string, target: HTMLElement): void {
-  hoveredWorkspaceKey.value = workspaceKey(nodeId, workspaceId);
-  void nextTick(() => target.querySelector<HTMLButtonElement>('.tree-more-button')?.click());
-}
-
-function openNodeActions(event: MouseEvent, nodeId: string): void {
-  event.preventDefault();
-  const target = event.currentTarget;
-  if (!(target instanceof HTMLElement)) return;
-  triggerNodeActions(nodeId, target);
-}
-
-function openWorkspaceActions(event: MouseEvent, nodeId: string, workspaceId: string): void {
-  event.preventDefault();
-  const target = event.currentTarget;
-  if (!(target instanceof HTMLElement)) return;
-  triggerWorkspaceActions(nodeId, workspaceId, target);
+function updateWorkspaceMenu(key: string, visible: boolean): void {
+  if (visible) openWorkspaceActionsKey.value = key;
+  else if (openWorkspaceActionsKey.value === key) openWorkspaceActionsKey.value = undefined;
 }
 
 function toggleTreeNode(nodeId: string): void {
@@ -542,7 +534,8 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
           @mouseleave="hoveredNodeId = undefined"
           @focusin="focusedNodeId = result.node.id"
           @focusout="clearFocus($event, () => (focusedNodeId = undefined))"
-          @contextmenu="openNodeActions($event, result.node.id)"
+          @contextmenu="visible !== false && nodeContextMenus.open(result.node.id, $event)"
+          @keydown="visible !== false && nodeContextMenus.open(result.node.id, $event)"
           @dragover.stop="dragOverNode($event, result.node)"
           @dragleave="leaveNode($event, result.node.id)"
           @drop.prevent.stop="dropNode($event, result.node)"
@@ -596,10 +589,11 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
           </button>
           <MarDropdown
             v-if="nodeActionsVisible(result.node.id)"
+            :ref="nodeContextMenus.bind(result.node.id)"
             class="tree-row-menu node-tree-actions"
             trigger="click"
             @command="nodeCommand(result.node, $event)"
-            @visible-change="openNodeActionsId = $event ? result.node.id : undefined"
+            @visible-change="updateNodeMenu(result.node.id, $event)"
           >
             <button
               class="tree-more-button mar-icon-action mar-icon-action--inline"
@@ -692,7 +686,14 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
                   @mouseleave="hoveredWorkspaceKey = undefined"
                   @focusin="focusedWorkspaceKey = workspaceKey(result.node.id, workspace.id)"
                   @focusout="clearFocus($event, () => (focusedWorkspaceKey = undefined))"
-                  @contextmenu="openWorkspaceActions($event, result.node.id, workspace.id)"
+                  @contextmenu="
+                    visible !== false &&
+                    workspaceContextMenus.open(workspaceKey(result.node.id, workspace.id), $event)
+                  "
+                  @keydown="
+                    visible !== false &&
+                    workspaceContextMenus.open(workspaceKey(result.node.id, workspace.id), $event)
+                  "
                   @dragend.stop="
                     clearWorkspaceDropTargets();
                     emit('endWorkspaceDrag');
@@ -726,13 +727,12 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
                   </button>
                   <MarDropdown
                     v-if="workspaceActionsVisible(result.node.id, workspace.id)"
+                    :ref="workspaceContextMenus.bind(workspaceKey(result.node.id, workspace.id))"
                     class="tree-row-menu workspace-row-actions"
                     trigger="click"
                     @command="workspaceCommand(result.node, workspace, $event)"
                     @visible-change="
-                      openWorkspaceActionsKey = $event
-                        ? workspaceKey(result.node.id, workspace.id)
-                        : undefined
+                      updateWorkspaceMenu(workspaceKey(result.node.id, workspace.id), $event)
                     "
                   >
                     <button
@@ -875,7 +875,20 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
                       @mouseleave="hoveredWorkspaceKey = undefined"
                       @focusin="focusedWorkspaceKey = workspaceKey(result.node.id, workspace.id)"
                       @focusout="clearFocus($event, () => (focusedWorkspaceKey = undefined))"
-                      @contextmenu="openWorkspaceActions($event, result.node.id, workspace.id)"
+                      @contextmenu="
+                        visible !== false &&
+                        workspaceContextMenus.open(
+                          workspaceKey(result.node.id, workspace.id),
+                          $event
+                        )
+                      "
+                      @keydown="
+                        visible !== false &&
+                        workspaceContextMenus.open(
+                          workspaceKey(result.node.id, workspace.id),
+                          $event
+                        )
+                      "
                       @dragend.stop="
                         clearWorkspaceDropTargets();
                         emit('endWorkspaceDrag');
@@ -909,13 +922,14 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
                       </button>
                       <MarDropdown
                         v-if="workspaceActionsVisible(result.node.id, workspace.id)"
+                        :ref="
+                          workspaceContextMenus.bind(workspaceKey(result.node.id, workspace.id))
+                        "
                         class="tree-row-menu workspace-row-actions"
                         trigger="click"
                         @command="workspaceCommand(result.node, workspace, $event)"
                         @visible-change="
-                          openWorkspaceActionsKey = $event
-                            ? workspaceKey(result.node.id, workspace.id)
-                            : undefined
+                          updateWorkspaceMenu(workspaceKey(result.node.id, workspace.id), $event)
                         "
                       >
                         <button
