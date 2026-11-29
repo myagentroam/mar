@@ -15,6 +15,8 @@ import {
 
 export interface MarAgentRunLifetime {
   readonly runId: string;
+  /** The managed controller exposes the SDK identity only while its handle is live. */
+  readonly sdkExecutionId: () => string | undefined;
   readonly signal: AbortSignal;
   readonly cancel: () => void;
   readonly settled: Promise<void>;
@@ -140,18 +142,26 @@ export class MarAgentSessionRuntimeRegistry {
           const request =
             nativeId === undefined ? input : { ...input, externalSessionId: nativeId };
           const created: { runtime?: MarAgentSessionRuntime } = {};
+          const current = () =>
+            created.runtime !== undefined &&
+            entry.runtime === created.runtime &&
+            entry.release === undefined
+              ? entry.current
+              : undefined;
           created.runtime = await createSessionRuntime(
             request,
             nativeId ?? input.sessionId,
             fingerprint,
             configuration,
             this.resources,
-            () =>
-              created.runtime !== undefined &&
-              entry.runtime === created.runtime &&
-              entry.release === undefined
-                ? entry.current?.runId
-                : undefined,
+            () => current()?.runId,
+            (sdkExecutionId) => {
+              const run = current();
+              // A retained cell keeps its original SDK ID, even when this Runtime is reused.
+              return run && !run.signal.aborted && run.sdkExecutionId() === sdkExecutionId
+                ? run.runId
+                : undefined;
+            },
             lifetime.signal
           );
           uncommitted = created.runtime;

@@ -671,3 +671,197 @@ observe.text("retained fixture result");`
   },
   15_000
 );
+
+it('denies collaboration from a retained cell without borrowing the successor Execution', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mar-collaboration-execution-'));
+  const releaseRead = Promise.withResolvers<void>();
+  const calls = [
+    ['agent_start', "tools.agent_start({title:'Child',content:'work'})"],
+    ['agent_send', "tools.agent_send({agentId:'target',content:'work'})"],
+    [
+      'whiteboard',
+      "tools.whiteboard({action:'update',boardAgentId:'owner',ops:[{op:'add',content:'work'}]})"
+    ]
+  ] as const;
+  const invoke = vi.fn<
+    import('../../src/orchestration/agent-network/agent-network-service.js').AgentNetworkInvoke
+  >(async () => ({}));
+  const whiteboard = vi.fn<
+    import('../../src/orchestration/whiteboard/whiteboard-tool.js').WhiteboardInvoke
+  >(() => ({ data: {} }));
+  const configuration: MarAgentRuntimeModelConfiguration = {
+    id: 'fixture',
+    name: 'Fixture',
+    protocol: 'ANTHROPIC_MESSAGES',
+    baseUrl: 'https://fixture.invalid',
+    credential: { type: 'INLINE_API_KEY', value: 'fixture-only' },
+    modelId: 'fixture',
+    contextWindowTokens: 200_000,
+    maxOutputTokens: 4096,
+    inputCapabilities: ['TEXT'],
+    outputCapabilities: ['TEXT'],
+    reasoningEfforts: [],
+    hostedWebSearch: false,
+    titleGeneration: false,
+    codeMode: true,
+    enabled: true
+  };
+  let phase: 'first' | 'second' = 'first';
+  let round = 0;
+  let cellId: string | undefined;
+  let retainedResult: unknown;
+  let successorResult: unknown;
+  const createAgent: CreateAgent = vi.fn(async (options: Parameters<CreateAgent>[0]) => {
+    const host = options.host as LocalAgentHost;
+    const describe = host.describe.bind(host);
+    host.describe = async () => ({ ...(await describe()), homeDirectory: root });
+    const execute = host.executeTool.bind(host);
+    host.executeTool = async (call, context) => {
+      if (call.name === 'read') await releaseRead.promise;
+      const result = await execute(call, context);
+      if (call.name === 'code_exec' && phase === 'first')
+        cellId = (result.data as { cellId: string }).cellId;
+      else if (call.name === 'code_exec_wait') retainedResult = JSON.parse(result.content);
+      else if (call.name === 'code_exec') successorResult = JSON.parse(result.content);
+      return result;
+    };
+    return createAgentWithAdapter(options, (model) => ({
+      configuration: model,
+      async *start() {
+        const index = round++;
+        if ((phase === 'first' && index === 0) || (phase === 'second' && index === 1)) {
+          const instructions = calls.map(
+            ([name, source]) => `try { await ${source}; observe.text('${name}:ok'); }
+catch (error) { observe.text('${name}:' + error.code); }`
+          );
+          instructions.push(`const result = await tools.agent_send({
+            agentId:'target', content:'approval fixture',
+            permission:{action:'ask',reason:'Confirm the fixture call.'}
+          });
+          observe.text('approval:' + (result.data.error ?? 'ok'));`);
+          yield {
+            type: 'client_tool.call',
+            callId: `${phase}-cell`,
+            name: 'code_exec',
+            arguments: {
+              code: [
+                ...(phase === 'first'
+                  ? [
+                      'cell.yield_control();',
+                      `await tools.read({reads:[{path:${JSON.stringify(join(root, 'gate.txt'))}}]});`
+                    ]
+                  : []),
+                ...instructions
+              ].join('\n')
+            }
+          };
+          yield { type: 'completed', reason: 'tool_use' };
+        } else if (phase === 'second' && index === 0) {
+          releaseRead.resolve();
+          yield {
+            type: 'client_tool.call',
+            callId: 'poll-retained-cell',
+            name: 'code_exec_wait',
+            arguments: { cellId, yieldMs: 5000 }
+          };
+          yield { type: 'completed', reason: 'tool_use' };
+        } else {
+          yield { type: 'text.completed', itemId: 'answer', text: 'done' };
+          yield { type: 'completed', reason: 'completed' };
+        }
+      }
+    }));
+  });
+  const emit = vi.fn();
+  const createApproval = vi.fn();
+  const controller = new MarAgentManagedRunController(
+    new MarAgentRunner(root),
+    {
+      ...executionActivity(),
+      adopt: vi.fn(),
+      promote: vi.fn(),
+      syncTitle: vi.fn(),
+      emit,
+      emitItem: vi.fn(),
+      run: vi.fn(),
+      commandState: vi.fn(),
+      setCommandState: vi.fn(),
+      clearCommandState: vi.fn(),
+      commandStates: vi.fn(() => []),
+      webSearch: vi.fn(),
+      createApproval,
+      publishApproval: ({ runId, approvalId }) => {
+        controller.decideApproval({ runId, approvalId, decision: 'APPROVED' });
+      }
+    },
+    {
+      createAgent,
+      generateTitle: async () => undefined,
+      attachOrchestrationContext: () => ({ collect: () => [], close: () => {}, invoke, whiteboard })
+    }
+  );
+  const run = (
+    controller as unknown as { run(input: Record<string, unknown>): Promise<void> }
+  ).run.bind(controller);
+  const model = resolveRunModels(configuration, [configuration])[0]!;
+  const input = {
+    sessionId: 'session',
+    cwd: root,
+    input: 'fixture',
+    model,
+    models: [model],
+    effort: '',
+    access: 'auto',
+    mode: 'run',
+    mcpServers: [],
+    images: []
+  };
+  try {
+    await writeFile(join(root, 'gate.txt'), 'fixture');
+    await run({ ...input, runId: 'node-first' });
+    expect(emit).toHaveBeenCalledWith(
+      'node-first',
+      'run.completed',
+      expect.anything(),
+      'SUCCEEDED'
+    );
+    expect(cellId).toMatch(/^c_/u);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(whiteboard).not.toHaveBeenCalled();
+    phase = 'second';
+    round = 0;
+    await run({ ...input, runId: 'node-second' });
+
+    expect(createAgent).toHaveBeenCalledOnce();
+    expect(retainedResult).toMatchObject({
+      status: 'completed',
+      observations: [
+        { value: 'agent_start:AGENT_ACTOR_NOT_ACTIVE' },
+        { value: 'agent_send:AGENT_ACTOR_NOT_ACTIVE' },
+        { value: 'whiteboard:WHITEBOARD_UNAVAILABLE' },
+        { value: 'approval:MAR_AGENT_APPROVAL_REJECTED' }
+      ]
+    });
+    expect(successorResult).toMatchObject({
+      status: 'completed',
+      observations: [...calls.map(([name]) => ({ value: `${name}:ok` })), { value: 'approval:ok' }]
+    });
+    expect(invoke.mock.calls.map(([id, action]) => [id, action])).toEqual([
+      ['node-second', 'start'],
+      ['node-second', 'send'],
+      ['node-second', 'send']
+    ]);
+    expect(createApproval).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ runId: 'node-second' })
+    );
+    expect(whiteboard).toHaveBeenCalledExactlyOnceWith('node-second', {
+      action: 'update',
+      boardAgentId: 'owner',
+      ops: [{ op: 'add', content: 'work' }]
+    });
+  } finally {
+    releaseRead.resolve();
+    await controller.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});

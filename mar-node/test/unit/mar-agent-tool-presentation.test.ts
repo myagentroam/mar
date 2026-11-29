@@ -79,6 +79,7 @@ describe('MAR tool presentation projection', () => {
           {
             operationId: 'operation',
             sessionId: 'session',
+            executionId: 'sdk-execution',
             sessionEpoch: 1,
             actor: 'model',
             entry: 'direct',

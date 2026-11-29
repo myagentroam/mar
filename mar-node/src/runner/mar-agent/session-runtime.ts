@@ -133,6 +133,7 @@ export async function createSessionRuntime(
   hostConfiguration: MarAgentHostRuntimeConfiguration,
   dependencies: MarAgentRuntimeResources,
   currentRunId: () => string | undefined,
+  resolveExecution: (sdkExecutionId: string) => string | undefined,
   signal: AbortSignal
 ): Promise<MarAgentSessionRuntime> {
   const sharedMcpServers = input.mcpServers.filter((server) => !isExecutionScopedMcp(server));
@@ -176,7 +177,8 @@ export async function createSessionRuntime(
       },
       approval: dependencies.approval
         ? (request, signal) => {
-            const runId = currentRunId();
+            // Approval precedes the extension handler, so bind it to the same original caller.
+            const runId = resolveExecution(request.source.executionId);
             if (runId === undefined) return Promise.resolve('REJECTED');
             return dependencies.approval!(runId, request, signal);
           }
@@ -231,7 +233,7 @@ export async function createSessionRuntime(
                       : [
                           orchestrationExtension(
                             orchestrationProvider.invoke,
-                            currentRunId,
+                            resolveExecution,
                             orchestrationProvider.whiteboard
                           )
                         ])
