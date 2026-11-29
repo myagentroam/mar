@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue';
-import { MarIcon } from '@myagentroam/mar-ui/icons';
+import { MarButton } from '@myagentroam/mar-ui/button';
 
-// Owns disclosure and presentation; callers supply actions and their behavior.
+// Owns disclosure and presentation within a caller's positioned work surface.
 const props = defineProps<{
   label: string;
   collapseLabel: string;
   expandLabel: string;
-  contained?: boolean;
   compactOnDesktop?: boolean;
+  collapsible?: boolean;
 }>();
 const expanded = ref(true);
 const bodyId = useId();
@@ -19,44 +19,48 @@ const toggleLabel = computed(() => (expanded.value ? props.collapseLabel : props
   <div
     class="workspace-floating-actions"
     :class="{
-      'is-collapsed': !expanded,
-      'is-contained': contained,
+      'is-collapsible': collapsible,
+      'is-collapsed': collapsible && !expanded,
       'is-desktop-compact': compactOnDesktop
     }"
     role="group"
     :aria-label="label"
   >
     <div
-      :id="bodyId"
-      class="workspace-floating-actions-body"
-      :aria-hidden="!expanded"
-      :inert="!expanded"
+      :id="collapsible ? bodyId : undefined"
+      class="workspace-floating-actions-reveal"
+      :aria-hidden="(collapsible && !expanded) || undefined"
+      :inert="collapsible && !expanded"
     >
-      <slot :expanded="expanded" />
+      <div class="workspace-floating-actions-clip">
+        <div class="workspace-floating-actions-row">
+          <slot :expanded="!collapsible || expanded" />
+        </div>
+      </div>
     </div>
-    <button
+    <MarButton
+      v-if="collapsible"
       v-tooltip="toggleLabel"
-      class="workspace-floating-actions-toggle mar-icon-button mar-icon-action"
-      type="button"
+      class="workspace-floating-actions-toggle"
+      circle
       :aria-expanded="expanded"
       :aria-controls="bodyId"
       :aria-label="toggleLabel"
+      :icon="expanded ? 'chevrons-right' : 'chevrons-left'"
       @click="expanded = !expanded"
-    >
-      <MarIcon name="menu" />
-    </button>
+    />
   </div>
 </template>
 
 <style scoped>
 .workspace-floating-actions {
   --floating-action-size: 36px;
-  --floating-action-gap: 0.35rem;
-  --floating-toggle-gap: 0.2rem;
-  position: fixed;
+  --floating-action-gap: 4px;
+  --mar-ui-action-icon-size: 18px;
+  position: absolute;
   z-index: 3;
-  right: max(0.75rem, env(safe-area-inset-right));
-  bottom: calc(0.75rem + env(safe-area-inset-bottom));
+  right: max(0.75rem, var(--floating-actions-safe-right, env(safe-area-inset-right, 0px)));
+  bottom: calc(0.75rem + var(--floating-actions-safe-bottom, env(safe-area-inset-bottom, 0px)));
   display: flex;
   align-items: center;
   gap: 0;
@@ -64,88 +68,100 @@ const toggleLabel = computed(() => (expanded.value ? props.collapseLabel : props
   border-radius: var(--mar-radius-surface);
   background: color-mix(in srgb, var(--mar-bg-panel) 96%, transparent);
   box-shadow: 0 4px 14px var(--mar-shadow-medium);
-  padding: 0.25rem;
-}
-.workspace-floating-actions.is-contained {
-  position: absolute;
+  padding: 4px;
 }
 .workspace-floating-actions :deep(.mar-ui-button) {
+  --mar-ui-button-icon-size: var(--mar-ui-action-icon-size);
+  --mar-ui-button-bg: transparent;
+  --mar-ui-button-disabled-bg: transparent;
+  border: 0;
   border-radius: var(--mar-radius-control);
   width: var(--floating-action-size);
   min-width: var(--floating-action-size);
   height: var(--floating-action-size);
   min-height: var(--floating-action-size);
-}
-.workspace-floating-actions-body {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  max-width: 12rem;
-  max-height: 6rem;
-  gap: var(--floating-action-gap);
-  justify-content: flex-end;
-  overflow: hidden;
-  opacity: 1;
-  transform: translateX(0) scaleX(1);
-  transform-origin: right center;
-  transition:
-    max-width 0.18s ease,
-    max-height 0.18s ease,
-    opacity 0.14s ease,
-    transform 0.18s ease;
-}
-
-.workspace-floating-actions-body :deep(.mar-ui-button + .mar-ui-button) {
   margin-inline-start: 0;
 }
-
-.workspace-floating-actions-toggle {
-  display: grid;
-  align-self: flex-end;
-  width: var(--floating-action-size);
-  min-width: var(--floating-action-size);
-  height: var(--floating-action-size);
-  min-height: var(--floating-action-size);
-  place-items: center;
-  border-radius: var(--mar-radius-control);
-  margin-inline-start: var(--floating-toggle-gap);
-  border: 0;
-  background: transparent;
-  color: var(--mar-text-secondary);
-  cursor: pointer;
-  font-size: 1.1rem;
+.workspace-floating-actions :deep(.mar-ui-button[aria-pressed='true']) {
+  --mar-ui-button-bg: var(--mar-ui-fill-selection);
 }
-
-.workspace-floating-actions.is-collapsed .workspace-floating-actions-body {
-  max-width: 0;
-  max-height: 0;
-  opacity: 0;
-  transform: translateX(0.45rem) scaleX(0.92);
+.workspace-floating-actions-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--floating-action-gap);
+}
+/* Separate neighboring controls in the gap, not in their hit areas. */
+.workspace-floating-actions.is-collapsible .workspace-floating-actions-row,
+.workspace-floating-actions
+  :deep(
+    :is(.workspace-floating-actions-row, .workspace-floating-actions-group)
+      > :not(.mar-ui-popup)
+      ~ :not(.mar-ui-popup)
+  ) {
+  position: relative;
+}
+.workspace-floating-actions.is-collapsible .workspace-floating-actions-row::after,
+.workspace-floating-actions
+  :deep(
+    :is(.workspace-floating-actions-row, .workspace-floating-actions-group)
+      > :not(.mar-ui-popup)
+      ~ :not(.mar-ui-popup)::before
+  ) {
+  content: '';
+  position: absolute;
+  inset-block: 25%;
+  inline-size: 1px;
+  background: var(--mar-border-default);
   pointer-events: none;
 }
-
-.workspace-floating-actions.is-collapsed .workspace-floating-actions-toggle {
-  margin-inline-start: 0;
+.workspace-floating-actions
+  :deep(
+    :is(.workspace-floating-actions-row, .workspace-floating-actions-group)
+      > :not(.mar-ui-popup)
+      ~ :not(.mar-ui-popup)::before
+  ) {
+  inset-inline-start: calc(var(--floating-action-gap) / -2);
+}
+.workspace-floating-actions.is-collapsible .workspace-floating-actions-row {
+  padding-inline-end: var(--floating-action-gap);
+}
+.workspace-floating-actions.is-collapsible .workspace-floating-actions-row::after {
+  inset-inline-end: calc(var(--floating-action-gap) / 2 - 1px);
+}
+.workspace-floating-actions.is-collapsible .workspace-floating-actions-reveal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  opacity: 1;
+}
+.workspace-floating-actions.is-collapsible .workspace-floating-actions-clip {
+  display: flex;
+  min-inline-size: 0;
+  justify-content: flex-end;
+  overflow: clip;
+  overflow-clip-margin: 4px; /* Leave room for the shared keyboard focus outline. */
+}
+.workspace-floating-actions.is-collapsed .workspace-floating-actions-reveal {
+  grid-template-columns: minmax(0, 0fr);
+  opacity: 0;
+}
+.workspace-floating-actions-toggle {
+  flex: none;
 }
 
 @media (min-width: 768px) and (pointer: fine) and (not (any-pointer: coarse)) {
   .workspace-floating-actions.is-desktop-compact {
     --floating-action-size: var(--mar-ui-compact-control-size);
     --floating-action-gap: 0.25rem;
-    --floating-toggle-gap: var(--floating-action-gap);
     --mar-ui-action-icon-size: 14px;
     padding: 0.1875rem;
   }
-  .workspace-floating-actions.is-desktop-compact :deep(.mar-ui-button) {
-    --mar-ui-button-icon-size: var(--mar-ui-action-icon-size);
-  }
-  .is-desktop-compact .workspace-floating-actions-toggle {
-    font-size: var(--mar-ui-action-icon-size);
-  }
 }
-@media (prefers-reduced-motion: reduce) {
-  .workspace-floating-actions-body {
-    transition: none;
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-floating-actions.is-collapsible .workspace-floating-actions-reveal {
+    transition:
+      grid-template-columns 160ms ease-out,
+      opacity 120ms ease-out;
   }
 }
 </style>

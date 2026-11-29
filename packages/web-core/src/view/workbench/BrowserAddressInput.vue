@@ -137,6 +137,7 @@ function keydown(event: KeyboardEvent): void {
       @keydown="keydown"
     >
       <template v-if="$slots.prefix" #prefix><slot name="prefix" /></template>
+      <template v-if="$slots.suffix" #suffix><slot name="suffix" /></template>
     </MarInput>
     <MarPopover
       :virtual-ref="anchor"

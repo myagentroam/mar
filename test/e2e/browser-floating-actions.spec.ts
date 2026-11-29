@@ -24,10 +24,21 @@ test('Desktop browser page actions use compact buttons and matching icons', asyn
     const collapse = actions.getByRole('button', { name: 'Collapse page actions' });
     const expand = actions.getByRole('button', { name: 'Expand page actions' });
     await expect(actions.getByRole('button')).toHaveCount(5);
+    await expect(collapse.locator('[data-mar-icon="chevrons-right"]')).toBeVisible();
+    const toggleBox = await collapse.boundingBox();
     for (const button of [keyboard, copy, paste, info, collapse]) {
       await expectSquare(button, 26);
       await expectSquare(button.locator('svg'), 14);
+      await expect(button).toHaveCSS('border-width', '0px');
     }
+    const separators = await actions.evaluate((group) => {
+      const row = group.querySelector('.workspace-floating-actions-row')!;
+      return [
+        ...Array.from(row.children, (control) => getComputedStyle(control, '::before').content),
+        getComputedStyle(row, '::after').content
+      ];
+    });
+    expect(separators).toEqual(['none', '""', '""', '""', '""']);
     const rootFontSize = await page.evaluate(() =>
       parseFloat(getComputedStyle(document.documentElement).fontSize)
     );
@@ -50,6 +61,9 @@ test('Desktop browser page actions use compact buttons and matching icons', asyn
     await expect(panel).toBeHidden();
     await expect(actions.getByRole('button')).toHaveCount(1);
     await expectSquare(expand, 26);
+    await expect(expand.locator('[data-mar-icon="chevrons-left"]')).toBeVisible();
+    await expect.poll(() => expand.boundingBox()).toEqual(toggleBox);
+    await actions.screenshot({ path: testInfo.outputPath('browser-page-actions-collapsed.png') });
     await expand.press('Enter');
     await expect(copy).toBeVisible();
   } finally {
@@ -58,19 +72,34 @@ test('Desktop browser page actions use compact buttons and matching icons', asyn
 });
 
 test.describe('Browser page actions on a touch device', () => {
-  test.use({ viewport: { width: 390, height: 700 }, hasTouch: true, isMobile: true });
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test('keep the existing button size on narrow and wide touch layouts', async ({ page }) => {
+  test('keep the existing button size on narrow and wide touch layouts', async ({
+    page
+  }, testInfo) => {
     const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html');
     try {
-      await page.goto(`${fixture.url}browser-input.html`);
+      await page.goto(`${fixture.url}browser-input.html?zoom`);
       const actions = page.getByRole('group', { name: 'Remote page actions' });
       const buttons = actions.getByRole('button');
       for (const width of [390, 960]) {
-        await page.setViewportSize({ width, height: 700 });
+        await page.setViewportSize({ width, height: 844 });
         await expect(actions.getByRole('button', { name: 'Page keyboard mode' })).toBeVisible();
         await expect(buttons).toHaveCount(5);
         for (const button of await buttons.all()) await expectSquare(button, 36);
+        if (width === 390) {
+          await page.evaluate(() => {
+            document.documentElement.dataset.theme = 'dark';
+          });
+          await page.screenshot({ path: testInfo.outputPath('browser-touch-expanded.png') });
+          await actions.getByRole('button', { name: 'Collapse page actions' }).tap();
+          await expect(buttons).toHaveCount(1);
+          await page.screenshot({
+            path: testInfo.outputPath('browser-touch-collapsed.png'),
+            animations: 'disabled'
+          });
+          await actions.getByRole('button', { name: 'Expand page actions' }).tap();
+        }
       }
     } finally {
       await fixture.close();

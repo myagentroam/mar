@@ -105,6 +105,9 @@ defineExpose({ close, cancelClose });
 
 @media (max-width: 767px) {
   :global(.file-preview-surface.mar-ui-dialog) {
+    /* The dialog has already inset its content; its toolbar only needs its normal margin. */
+    --floating-actions-safe-right: 0px;
+    --floating-actions-safe-bottom: 0px;
     width: 100%;
     height: 100dvh;
     margin: 0;

@@ -65,12 +65,20 @@ function withActions(view: ReturnType<typeof h>) {
     : view;
 }
 const content = longContent
-  ? 'Long content '.repeat(30).concat('\n').repeat(100)
+  ? 'Long content '.repeat(30).concat('\n').repeat(100) +
+    'Last line of the long file: content must remain readable through the end.'
   : 'Original content';
 createApp({
   setup: () => () => {
     const state = query.get('preview-state');
-    if (state === 'unsupported' || state === 'render-failed') {
+    const format = {
+      unsupported: { path: 'archive.bin', kind: 'unsupported', url: undefined },
+      'render-failed': { path: 'broken.png', kind: 'image', url: 'data:image/png;base64,invalid' },
+      video: { path: 'clip.webm', kind: 'video', url: '/preview-fixture.webm' },
+      pdf: { path: 'sample.pdf', kind: 'pdf', url: '/preview-fixture.pdf' }
+    } as const;
+    const preview = format[state as keyof typeof format];
+    if (preview) {
       return h(
         FilePreviewSurface,
         { overlay: true, label: 'File preview' },
@@ -78,13 +86,13 @@ createApp({
           default: () =>
             h(WorkspaceFormatFilePage, {
               file: {
-                path: state === 'unsupported' ? 'archive.bin' : 'broken.png',
+                path: preview.path,
                 encoding: 'base64',
                 content: '',
                 truncated: false
               },
-              kind: state === 'unsupported' ? 'unsupported' : 'image',
-              contentUrl: state === 'unsupported' ? undefined : 'data:image/png;base64,invalid',
+              kind: preview.kind,
+              contentUrl: preview.url,
               downloading: false,
               onDownload: () => {
                 document.documentElement.dataset.stateAction = 'download';
@@ -121,20 +129,25 @@ createApp({
       );
     }
     const textMode = query.get('text');
-    if (textMode === 'code' || textMode === 'fallback')
+    if (textMode === 'code' || textMode === 'fallback' || textMode === 'markdown')
       return withActions(
         h(WorkspaceTextFilePage, {
           ref: handle,
           style: 'height: 100dvh',
           file: {
-            path: '/workspace/example.txt',
+            path: textMode === 'markdown' ? '/workspace/example.md' : '/workspace/example.txt',
             encoding: 'utf-8',
-            content,
+            content: textMode === 'markdown' ? content.replaceAll('\n', '\n\n') : content,
             revision: 'current-revision',
             size: textMode === 'fallback' ? 709830 : content.length,
             truncated: false
           },
           kind: 'text',
+          ...(textMode === 'markdown' && {
+            markdown: true,
+            renderMarkdown: true,
+            markdownResourceUrl: (path: string) => path
+          }),
           tabIdentity: 'draft-tab',
           initialDirtyDraft: restoreDraft
             ? {

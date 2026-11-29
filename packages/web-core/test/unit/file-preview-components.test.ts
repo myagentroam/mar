@@ -87,7 +87,7 @@ function buttonTag(html: string, label: string): string {
 }
 
 it.each(['text', 'video'] as const)(
-  'replaces the %s download icon in both toolbars while busy',
+  'replaces the %s download icon in desktop and mobile actions while busy',
   async (kind) => {
     stubBrowserEnvironment();
     for (const downloading of [false, true]) {
@@ -103,11 +103,16 @@ it.each(['text', 'video'] as const)(
         targetLine: undefined,
         contentUrl: undefined
       });
-      const buttons = (html.match(/<button\b[^>]*>[\s\S]*?<\/button>/gu) ?? []).filter((button) =>
-        button.includes(`aria-label="${translate('generated.filePreviewDialog.downloadFile')}"`)
+      const label = translate('generated.filePreviewDialog.downloadFile');
+      const buttons = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/gu) ?? [];
+      const direct = buttons.filter((button) => button.includes(`aria-label="${label}"`));
+      const menuItems = buttons.filter(
+        (button) =>
+          button.includes('role="menuitem"') && button.replace(/<[^>]*>/gu, '').trim() === label
       );
-      expect(buttons).toHaveLength(2);
-      for (const button of buttons) {
+      expect(direct).toHaveLength(kind === 'text' ? 1 : 2);
+      expect(menuItems).toHaveLength(kind === 'text' ? 1 : 0);
+      for (const button of [...direct, ...menuItems]) {
         expect(button.match(/data-mar-icon=/gu)).toHaveLength(1);
         expect(button).toContain(`data-mar-icon="${downloading ? 'loading-action' : 'download'}"`);
         expect(/<button\b[^>]*\sdisabled(?:\s|=|>)/u.test(button)).toBe(downloading);
@@ -255,10 +260,9 @@ const filePreviewMessageKeys = [
   'gitDiffViewer.mobileSummary',
   'gitDiffViewer.mobileFileSummary',
   'gitDiffViewer.mobileChangeSummary',
-  'gitDiffViewer.collapseMobileActions',
-  'gitDiffViewer.expandMobileActions',
-  'filePreviewDialog.collapseMobileActions',
-  'filePreviewDialog.expandMobileActions',
+  'filePreviewDialog.collapseToolbar',
+  'filePreviewDialog.expandToolbar',
+  'filePreviewDialog.moreActions',
   'filePreviewDialog.closeFileWindow',
   'generated.filePreviewDialog.filePreview',
   'generated.filePreviewDialog.downloadFile',

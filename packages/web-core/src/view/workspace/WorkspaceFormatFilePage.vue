@@ -166,15 +166,19 @@ defineExpose({
       </MarButton>
     </template>
     <template #mobile-actions>
-      <ImagePreviewControls v-if="imageControls" :controls="imageControls" ghost />
+      <ImagePreviewControls
+        v-if="imageControls"
+        class="workspace-floating-actions-group"
+        :controls="imageControls"
+        animated-menu
+      />
       <MarButton
         v-else
-        class="mar-icon-action"
         v-tooltip="translate('generated.filePreviewDialog.downloadFile')"
         :loading="downloading"
         :icon="marIcon('download')"
         :aria-label="translate('generated.filePreviewDialog.downloadFile')"
-        text
+        circle
         @click="emit('download')"
       />
     </template>
@@ -227,7 +231,7 @@ defineExpose({
         />
         <video
           v-else-if="kind === 'video' && contentUrl"
-          class="file-binary-preview"
+          class="file-binary-preview file-video-preview"
           :src="contentUrl"
           controls
           preload="metadata"
@@ -320,6 +324,13 @@ defineExpose({
 
 .file-audio-preview {
   width: min(36rem, 100%);
+}
+
+@media (max-width: 767px) {
+  /* Keep native controls out of the overlay without adding a toolbar row. */
+  .mar-file-preview-content:has(> :is(.file-video-preview, .file-audio-preview)) {
+    padding-block-end: calc(1rem + var(--file-preview-action-clearance, 0px));
+  }
 }
 
 .file-pdf-preview,

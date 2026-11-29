@@ -39,6 +39,41 @@ test('Workspace address history uses the bounded Node query contract', ({ page }
 test('Workspace address history uses the legacy Node query contract', ({ page }) =>
   expectWorkspaceHistory(page, 'legacy'));
 
+test('External opening is inside the address field and uses the confirmed URL, not the draft', async ({
+  context,
+  page
+}) => {
+  const fixture = await startCustomThemeFixture(path);
+  try {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await context.route('https://site.test/**', (route) =>
+      route.fulfill({ body: 'External page' })
+    );
+    await page.goto(`${fixture.url}browser-address-history.html?workspace=bounded`);
+    const address = page.getByRole('combobox', { name: 'Address' });
+    const field = page.locator('.mar-ui-input').filter({ has: address });
+    const external = field.getByRole('link', { name: 'Open in your device’s browser' });
+    await address.fill('site.test/draft');
+    await address.press('Tab');
+    await expect(external).toBeFocused();
+    const fieldBounds = (await field.boundingBox())!;
+    const linkBounds = (await external.boundingBox())!;
+    const endInset = fieldBounds.x + fieldBounds.width - (linkBounds.x + linkBounds.width);
+    expect(endInset).toBeGreaterThan(0);
+    expect(endInset).toBeLessThanOrEqual(3);
+    expect(linkBounds.width).toBeGreaterThanOrEqual(24);
+    expect(linkBounds.height).toBeGreaterThanOrEqual(24);
+    const popupPromise = page.waitForEvent('popup');
+    await external.press('Enter');
+    const popup = await popupPromise;
+    await expect(popup).toHaveURL('https://site.test/');
+    await popup.close();
+    await expect(address).toHaveValue('site.test/draft');
+  } finally {
+    await fixture.close();
+  }
+});
+
 test('Address history selects with keys or touch and keeps unselected Enter as direct navigation', async ({
   browser
 }) => {

@@ -522,6 +522,10 @@ onMounted(() => {
       extensions: [
         basicSetup,
         vscodeEditorTheme,
+        // Use the scroll surface's CSS inset for caret and selection navigation as well.
+        EditorView.scrollMargins.of(({ scrollDOM }) => ({
+          bottom: Number.parseFloat(getComputedStyle(scrollDOM).scrollPaddingBottom) || 0
+        })),
         syntaxHighlighting(vscodeHighlightStyle),
         language.of([]),
         mode.of(editorMode(props.readOnly, props.accessibleLabel)),

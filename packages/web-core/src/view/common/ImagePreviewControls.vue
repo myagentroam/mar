@@ -21,7 +21,7 @@ import { translate } from '../../service/locale-preference-service.js';
 defineProps<{
   controls: ImagePreviewControlState;
   placement?: 'top' | 'bottom';
-  ghost?: boolean;
+  animatedMenu?: boolean;
 }>();
 
 const directions = [
@@ -39,47 +39,43 @@ const directions = [
     :aria-label="translate('imageViewport.actions')"
   >
     <MarButton
-      :class="ghost ? 'mar-icon-action' : 'image-preview-control'"
+      class="image-preview-control"
       v-tooltip="translate('imageViewport.zoomOut')"
       :aria-label="translate('imageViewport.zoomOut')"
       :icon="marIcon('zoom-out')"
       :disabled="!controls.canZoomOut"
-      :text="ghost"
-      :circle="!ghost"
+      circle
       @click="controls.zoomBy(1 / 1.5)"
     />
     <MarButton
-      :class="ghost ? 'mar-icon-action' : 'image-preview-control'"
+      class="image-preview-control"
       v-tooltip="translate('imageViewport.fit')"
       :aria-label="translate('imageViewport.fit')"
       :icon="marIcon('fit')"
       :disabled="!controls.canZoomOut"
-      :text="ghost"
-      :circle="!ghost"
+      circle
       @click="controls.fit()"
     />
     <MarButton
-      :class="ghost ? 'mar-icon-action' : 'image-preview-control'"
+      class="image-preview-control"
       v-tooltip="translate('imageViewport.zoomIn')"
       :aria-label="translate('imageViewport.zoomIn')"
       :icon="marIcon('zoom-in')"
       :disabled="!controls.canZoomIn"
-      :text="ghost"
-      :circle="!ghost"
+      circle
       @click="controls.zoomBy(1.5)"
     />
     <MarDropdown
       :placement="placement ?? 'top'"
       :disabled="!controls.canPan"
-      :popper-class="ghost ? 'mar-ui-popup--animated-exit' : ''"
+      :popper-class="animatedMenu ? 'mar-ui-popup--animated-exit' : ''"
     >
       <MarButton
-        :class="ghost ? 'mar-icon-action' : 'image-preview-control'"
+        class="image-preview-control"
         v-tooltip="translate('imageViewport.pan.label')"
         :aria-label="translate('imageViewport.pan.label')"
         :icon="marIcon('pan')"
-        :text="ghost"
-        :circle="!ghost"
+        circle
       />
       <template #dropdown>
         <MarDropdownMenu :aria-label="translate('imageViewport.pan.label')">
@@ -103,7 +99,7 @@ const directions = [
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: var(--image-action-gap, 0.375rem);
+  gap: var(--floating-action-gap, var(--image-action-gap, 0.375rem));
 }
 
 .mar-image-preview-controls > .image-preview-control {

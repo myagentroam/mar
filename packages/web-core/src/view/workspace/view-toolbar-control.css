@@ -1,5 +1,6 @@
 /* Shared button surfaces for file previews and workspace view tools. */
-.workspace-file-page-frame :is(.file-toolbar-control, .image-preview-control).mar-ui-button,
+.workspace-file-page-frame .file-toolbar-control.mar-ui-button,
+.workspace-file-page-frame .file-preview-desktop-actions .image-preview-control.mar-ui-button,
 .mar-view-toolbar-control.mar-ui-button {
   --mar-ui-button-bg: var(--mar-bg-panel);
   --mar-ui-button-border: var(--mar-border-default);

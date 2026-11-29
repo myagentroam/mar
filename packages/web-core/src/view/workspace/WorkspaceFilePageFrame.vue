@@ -2,15 +2,16 @@
 import './file-tooltip-trigger.css';
 import './file-preview.css';
 import './view-toolbar-control.css';
-import { computed, nextTick, onBeforeUnmount, ref, useId, useSlots, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, useSlots, watch } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDropdown, MarDropdownMenu } from '@myagentroam/mar-ui/dropdown';
 import { createMobileSurfaceFocusService } from '../../service/mobile-surface-focus-service.js';
 import { translate } from '../../service/locale-preference-service.js';
+import WorkspaceFloatingActions from '../common/WorkspaceFloatingActions.vue';
 import FilePreviewLoading from './FilePreviewLoading.vue';
 import FilePreviewState from './FilePreviewState.vue';
 
-// The frame owns the mobile toolbar and its position; file pages own the actions and state.
+// The frame anchors the mobile actions to the preview; disclosure belongs to the shared toolbar.
 const props = defineProps<{
   readonly fileName: string;
   readonly path: string;
@@ -50,13 +51,6 @@ async function retryRead(): Promise<void> {
   if (!props.loading) retrying.value = false;
 }
 const slots = useSlots();
-const mobileActionsId = useId();
-const mobileActionsExpanded = ref(true);
-const mobileToggleLabel = computed(() =>
-  mobileActionsExpanded.value
-    ? translate('filePreviewDialog.collapseToolbar')
-    : translate('filePreviewDialog.expandToolbar')
-);
 const focus = createMobileSurfaceFocusService({
   isOpen: () => props.fullscreen === true && !props.contained,
   regions: () => [root.value]
@@ -107,67 +101,43 @@ defineExpose({ root });
       />
       <slot v-else-if="!props.loadError" />
     </div>
-    <div v-if="slots['mobile-actions'] || slots['mobile-menu']" class="file-preview-mobile-footer">
-      <div
-        class="workspace-file-mobile-actions mar-compact-overlay"
-        :class="{
-          'is-disclosable': slots['mobile-menu'],
-          'is-collapsed': slots['mobile-menu'] && !mobileActionsExpanded
-        }"
-        role="group"
-        :aria-label="
-          props.mobileActionsLabel ?? translate('generated.filePreviewDialog.filePreviewActions')
-        "
+    <WorkspaceFloatingActions
+      v-if="slots['mobile-actions'] || slots['mobile-menu']"
+      v-slot="{ expanded }"
+      class="workspace-file-mobile-actions"
+      :label="
+        props.mobileActionsLabel ?? translate('generated.filePreviewDialog.filePreviewActions')
+      "
+      :collapse-label="translate('filePreviewDialog.collapseToolbar')"
+      :expand-label="translate('filePreviewDialog.expandToolbar')"
+      :collapsible="!!slots['mobile-menu']"
+    >
+      <slot name="mobile-actions" />
+      <MarDropdown
+        v-if="slots['mobile-menu']"
+        :disabled="!expanded"
+        placement="top-end"
+        popper-class="mar-ui-popup--animated-exit"
       >
-        <div
-          :id="mobileActionsId"
-          class="file-preview-mobile-reveal"
-          :inert="!!slots['mobile-menu'] && !mobileActionsExpanded"
-          :aria-hidden="(!!slots['mobile-menu'] && !mobileActionsExpanded) || undefined"
-        >
-          <div class="file-preview-mobile-clip">
-            <div class="file-preview-mobile-row">
-              <slot name="mobile-actions" />
-              <MarDropdown
-                v-if="slots['mobile-menu']"
-                :disabled="!mobileActionsExpanded"
-                placement="top-end"
-                popper-class="mar-ui-popup--animated-exit"
-              >
-                <MarButton
-                  v-tooltip="translate('filePreviewDialog.moreActions')"
-                  :aria-label="translate('filePreviewDialog.moreActions')"
-                  class="mar-icon-action"
-                  icon="more"
-                  text
-                />
-                <template #dropdown>
-                  <MarDropdownMenu :aria-label="translate('filePreviewDialog.moreActions')">
-                    <slot name="mobile-menu" />
-                  </MarDropdownMenu>
-                </template>
-              </MarDropdown>
-            </div>
-          </div>
-        </div>
         <MarButton
-          v-if="slots['mobile-menu']"
-          v-tooltip="mobileToggleLabel"
-          class="file-preview-mobile-toggle mar-icon-action mar-icon-action--panel-toggle"
-          :aria-label="mobileToggleLabel"
-          :aria-expanded="mobileActionsExpanded"
-          :aria-controls="mobileActionsId"
-          :icon="mobileActionsExpanded ? 'chevrons-right' : 'chevrons-left'"
-          text
-          @click="mobileActionsExpanded = !mobileActionsExpanded"
+          v-tooltip="translate('filePreviewDialog.moreActions')"
+          :aria-label="translate('filePreviewDialog.moreActions')"
+          icon="more"
+          circle
         />
-      </div>
-    </div>
+        <template #dropdown>
+          <MarDropdownMenu :aria-label="translate('filePreviewDialog.moreActions')">
+            <slot name="mobile-menu" />
+          </MarDropdownMenu>
+        </template>
+      </MarDropdown>
+    </WorkspaceFloatingActions>
   </section>
 </template>
 
 <style scoped>
 .workspace-file-page-frame {
+  position: relative;
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -249,7 +219,7 @@ defineExpose({ root });
   border-radius: var(--mar-radius-control);
 }
 
-.file-preview-mobile-footer,
+.workspace-file-page-frame > .workspace-file-mobile-actions,
 .file-preview-mobile-header-actions {
   display: none;
 }
@@ -279,6 +249,13 @@ defineExpose({ root });
 }
 
 @media (max-width: 767px) {
+  .workspace-file-page-frame:has(> .workspace-file-mobile-actions) {
+    /* The surface stays full height; scroll ends and fixed content controls can clear the overlay. */
+    --file-preview-action-clearance: calc(
+      46px + 0.75rem + var(--floating-actions-safe-bottom, env(safe-area-inset-bottom, 0px))
+    );
+  }
+
   .workspace-file-page-frame-header > .file-preview-desktop-actions {
     display: none;
   }
@@ -296,73 +273,16 @@ defineExpose({ root });
     align-self: center;
   }
 
-  /* Keep the reading viewport separate from the dock; opening the menu never resizes it. */
-  .file-preview-mobile-footer {
+  .workspace-file-page-frame > .workspace-file-mobile-actions {
     display: flex;
-    flex: none;
-    justify-content: flex-end;
-    padding: 8px 12px 12px;
   }
 
-  .workspace-file-mobile-actions {
-    --image-action-gap: 4px;
-    display: flex;
-    align-items: center;
-    border-radius: var(--mar-radius-surface);
-  }
-
-  .file-preview-mobile-row {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 4px;
-    padding: 4px;
-  }
-
-  .is-disclosable .file-preview-mobile-row {
-    padding-inline-end: 0;
-  }
-
-  /* Size only the disclosure track. The toggle stays at the footer's right edge;
-     the full-size row stays mounted and is clipped instead of squeezing the icons. */
-  .is-disclosable .file-preview-mobile-reveal {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    justify-content: end;
-    opacity: 1;
-
-    @media (prefers-reduced-motion: no-preference) {
-      transition:
-        grid-template-columns 160ms ease-out,
-        opacity 120ms ease-out;
-    }
-  }
-
-  .is-collapsed .file-preview-mobile-reveal {
-    grid-template-columns: minmax(0, 0fr);
-    opacity: 0;
-  }
-
-  .is-disclosable .file-preview-mobile-clip {
-    display: flex;
-    min-inline-size: 0;
-    justify-content: flex-end;
-    overflow: clip;
-    overflow-clip-margin: 4px; /* Leave room for the shared keyboard focus outline. */
-  }
-
-  .workspace-file-mobile-actions :deep(.mar-icon-action),
   .file-preview-mobile-header-actions :deep(.mar-icon-action) {
     --mar-ui-button-icon-size: 18px;
     inline-size: 36px;
     min-inline-size: 36px;
     block-size: 36px;
     margin-inline-start: 0;
-  }
-
-  .workspace-file-mobile-actions :deep(.file-preview-mobile-toggle) {
-    flex: none;
-    margin: 4px;
   }
 }
 </style>

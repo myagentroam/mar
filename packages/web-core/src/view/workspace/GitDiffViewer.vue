@@ -233,7 +233,7 @@ const minimapViewportStyle = computed(() => {
 });
 const minimapStyle = computed(() => ({
   right: `calc(var(--diff-content-inset) + ${workingTreeScrollbarWidth.value}px)`,
-  bottom: `calc(var(--diff-content-inset) + ${workingTreeScrollbarHeight.value}px)`
+  bottom: `max(var(--file-preview-action-clearance, 0px), var(--diff-content-inset) + ${workingTreeScrollbarHeight.value}px)`
 }));
 
 function textLines(value: string): readonly string[] {
@@ -760,8 +760,7 @@ defineExpose({
     </template>
     <template #mobile-actions>
       <MarButton
-        class="mar-icon-action"
-        text
+        circle
         v-tooltip="
           shortcutTooltip(
             translate('generated.gitDiffViewer.previousFile'),
@@ -774,8 +773,7 @@ defineExpose({
         ><MarIcon name="chevron-left"
       /></MarButton>
       <MarButton
-        class="mar-icon-action"
-        text
+        circle
         v-tooltip="
           shortcutTooltip(
             translate('generated.gitDiffViewer.previousChange'),
@@ -788,8 +786,7 @@ defineExpose({
         ><MarIcon name="chevron-up"
       /></MarButton>
       <MarButton
-        class="mar-icon-action"
-        text
+        circle
         v-tooltip="
           shortcutTooltip(
             translate('generated.gitDiffViewer.nextChange'),
@@ -802,8 +799,7 @@ defineExpose({
         ><MarIcon name="chevron-down"
       /></MarButton>
       <MarButton
-        class="mar-icon-action"
-        text
+        circle
         v-tooltip="
           shortcutTooltip(
             translate('generated.gitDiffViewer.nextFile'),
@@ -1318,6 +1314,9 @@ defineExpose({
     padding-right: 4rem;
     touch-action: pan-x pan-y;
     font-size: calc(0.76rem * var(--mar-preview-zoom, 1));
+  }
+  .mar-file-preview-content pre:is(.unified-diff-code, .unified-history-diff) {
+    padding-block-end: calc(0.55rem + var(--file-preview-action-clearance, 0px));
   }
   .diff-minimap {
     width: 4rem;

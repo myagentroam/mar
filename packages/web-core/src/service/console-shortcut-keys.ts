@@ -17,6 +17,9 @@ export const composerSendKeys = [
 export const composerStopKeys = [
   { key: 'Escape' }
 ] as const satisfies readonly ConsoleShortcutKey[];
+export const browserExitPickerKeys = [
+  { key: 'Escape' }
+] as const satisfies readonly ConsoleShortcutKey[];
 export const composerModelKeys = [
   { key: 'm', code: 'KeyM', alt: true }
 ] as const satisfies readonly ConsoleShortcutKey[];
