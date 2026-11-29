@@ -104,8 +104,10 @@ fs.writeFileSync(${JSON.stringify(join(root, 'pids'))}, JSON.stringify([process.
         }
       }
       expect(leader && worker).toBeTruthy();
+      expect(search.isRunning()).toBe(true);
       process.kill(leader, 'SIGKILL');
       await search.exited;
+      expect(search.isRunning()).toBe(false);
       expect(await alive(worker)).toBe(true);
       if (requireGracefulExit)
         await expect(search.stop({ requireGracefulExit })).rejects.toThrow(

@@ -5,6 +5,7 @@ export function registerWebSearchRoutes(input: {
   app: FastifyInstance;
   database: { authenticateNode(nodeId: string, credential: string): unknown | Promise<unknown> };
   endpoint: string | null;
+  canRequest?: () => boolean;
   request?: typeof fetch;
 }): void {
   input.app.post<{ Body: { query?: unknown; maxResults?: unknown } }>(
@@ -29,6 +30,10 @@ export function registerWebSearchRoutes(input: {
         return sendError(reply, 503, 'WEB_SEARCH_UPSTREAM_FAILED', {
           message: 'Web search is not configured.'
         });
+      if (input.canRequest?.() === false)
+        return sendError(reply, 503, 'WEB_SEARCH_UPSTREAM_FAILED', {
+          message: 'The managed web search process is not running.'
+        });
       try {
         const url = new URL('/search', input.endpoint);
         url.searchParams.set('q', query.trim());
@@ -40,15 +45,21 @@ export function registerWebSearchRoutes(input: {
           return sendError(reply, 502, 'WEB_SEARCH_UPSTREAM_FAILED', {
             parameters: { upstreamStatus: upstream.status }
           });
-        const body = (await upstream.json()) as {
-          results?: Array<{ title?: unknown; url?: unknown; content?: unknown }>;
-        };
-        const results = (body.results ?? [])
-          .filter((item) => typeof item.url === 'string')
+        const body = (await upstream.json().catch((error: unknown) => {
+          // A JSON parser error may quote the raw upstream body.
+          if (error instanceof SyntaxError) return null;
+          throw error;
+        })) as { results?: unknown } | null;
+        if (!Array.isArray(body?.results))
+          return sendError(reply, 502, 'WEB_SEARCH_UPSTREAM_FAILED', {
+            details: 'The upstream response is not a JSON search result.'
+          });
+        const results = body.results
+          .filter(isSearchResult)
           .slice(0, maxResults)
           .map((item) => ({
             title: typeof item.title === 'string' ? item.title : '',
-            url: item.url as string,
+            url: item.url,
             snippet: typeof item.content === 'string' ? item.content.slice(0, 2_000) : ''
           }));
         return reply.send({ query: query.trim(), results });
@@ -60,6 +71,12 @@ export function registerWebSearchRoutes(input: {
       }
     }
   );
+}
+
+function isSearchResult(
+  item: unknown
+): item is { url: string; title?: unknown; content?: unknown } {
+  return typeof item === 'object' && item !== null && 'url' in item && typeof item.url === 'string';
 }
 
 function upstreamFailureDetails(error: unknown): string | undefined {

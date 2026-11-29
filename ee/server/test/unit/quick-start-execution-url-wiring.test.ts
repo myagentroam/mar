@@ -15,7 +15,11 @@ import * as controlFactory from '../../src/composition/node-control-factory.js';
 import * as marctlRoutes from '@myagentroam/server-core/marctl-routes';
 import { hashOpaque } from '../../src/database.js';
 import { createLocalApplicationOptions } from '../../../../mar-server/src/quick-start/application.js';
-import { createQuickStartConfig } from '../../../../mar-server/src/quick-start/config.js';
+import {
+  createQuickStartConfig,
+  type QuickStartConfig
+} from '../../../../mar-server/src/quick-start/config.js';
+import { newSearchInstallation } from '../../../../mar-server/src/quick-start/search-installation.js';
 import { mysql } from './support/server-notification-pools.js';
 
 // Retain production composition, URL resolution, route handlers and signed credentials.
@@ -71,7 +75,13 @@ afterEach(async () => {
   }
 });
 
-async function fixture(mode: 'managed' | 'remote' | 'ordinary', registered = true) {
+async function fixture(
+  mode: 'managed' | 'remote' | 'ordinary',
+  registered = true,
+  search: QuickStartConfig['search'] = { mode: 'disabled' },
+  webSearchFetch?: typeof fetch,
+  isManagedSearchRunning?: () => boolean
+) {
   const root = await mkdtemp(join(tmpdir(), 'mar-quick-start-url-wiring-'));
   directories.push(root);
   const registerIdentity = async () => {
@@ -131,12 +141,21 @@ async function fixture(mode: 'managed' | 'remote' | 'ordinary', registered = tru
   const routes = vi.spyOn(marctlRoutes, 'registerMarctlRoutes');
   const { webRoot: _webRoot, ...options } = createLocalApplicationOptions(
     root,
-    createQuickStartConfig({ serverPort: 5190, mysqlPort: 5191, node: true, search: 'disabled' }),
-    () => false,
-    { MAR_PUBLIC_ORIGIN: PUBLIC, MAR_SERVER_HOST: '0.0.0.0' }
+    {
+      ...createQuickStartConfig({
+        serverPort: 5190,
+        mysqlPort: 5191,
+        node: true,
+        search: 'disabled'
+      }),
+      search
+    },
+    { MAR_PUBLIC_ORIGIN: PUBLIC, MAR_SERVER_HOST: '0.0.0.0' },
+    isManagedSearchRunning
   );
   const { app } = await (mode === 'ordinary' ? createServerApp : createQuickStartServerApp)({
     ...options,
+    ...(webSearchFetch === undefined ? {} : { webSearchFetch }),
     now: () => NOW,
     productUuid: null,
     logger: false
@@ -171,6 +190,90 @@ async function fixture(mode: 'managed' | 'remote' | 'ordinary', registered = tru
     authorize
   };
 }
+
+describe('Quick Start search wiring', () => {
+  const port = 15992;
+  const modes = [
+    {
+      search: { mode: 'managed', installation: newSearchInstallation(port) },
+      origin: `http://127.0.0.1:${port}`
+    },
+    {
+      search: { mode: 'external', url: 'https://search.invalid/' },
+      origin: 'https://search.invalid'
+    },
+    { search: { mode: 'managed' }, origin: undefined },
+    { search: { mode: 'disabled', installation: newSearchInstallation(port) }, origin: undefined }
+  ] satisfies { search: QuickStartConfig['search']; origin?: string | undefined }[];
+
+  it.each(modes)(
+    'projects search from $search and retries upstream on the next request',
+    async ({ search, origin }) => {
+      const request = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(new Response('', { status: 503 }))
+        .mockResolvedValueOnce(
+          Response.json({ results: [{ title: 'Source', url: 'https://example.test/' }] })
+        );
+      let managedRunning = false;
+      const context = await fixture('managed', true, search, request, () => managedRunning);
+      vi.spyOn(MysqlServerDatabase.prototype, 'authenticateNode').mockImplementation(
+        async (id, credential) =>
+          id === context.nodeId && credential === 'fixture-search-credential'
+            ? ({ id } as never)
+            : undefined
+      );
+      const prepare = () =>
+        context.consumers.executionPreparer!(context.nodeId, {
+          userId: 1,
+          workspaceId: WORKSPACE,
+          sessionId: 'session-1',
+          runner: 'codex',
+          modelId: null
+        });
+      expect((await prepare()).searchBackendAvailable).toBe(origin !== undefined);
+      expect(request).not.toHaveBeenCalled();
+      const searchOnce = () =>
+        context.app.inject({
+          method: 'POST',
+          url: '/api/node-tools/web-search',
+          headers: {
+            'x-mar-node-id': context.nodeId,
+            authorization: 'Bearer fixture-search-credential'
+          },
+          payload: { query: 'example' }
+        });
+      if (search.mode === 'managed' && origin !== undefined) {
+        const unavailable = await searchOnce();
+        expect(unavailable.statusCode).toBe(503);
+        expect(unavailable.json()).toMatchObject({ error: { code: 'WEB_SEARCH_UPSTREAM_FAILED' } });
+        expect(request).not.toHaveBeenCalled();
+        managedRunning = true;
+      }
+      const failed = await searchOnce();
+      expect(failed.statusCode).toBe(origin === undefined ? 503 : 502);
+      expect(failed.json()).toMatchObject({ error: { code: 'WEB_SEARCH_UPSTREAM_FAILED' } });
+      expect((await prepare()).searchBackendAvailable).toBe(origin !== undefined);
+      if (origin === undefined) {
+        expect(request).not.toHaveBeenCalled();
+        return;
+      }
+      const recovered = await searchOnce();
+      expect(recovered.statusCode).toBe(200);
+      expect(recovered.json()).toMatchObject({ results: [{ title: 'Source' }] });
+      expect(request.mock.calls.map(([url]) => String(url))).toEqual([
+        `${origin}/search?q=example&format=json`,
+        `${origin}/search?q=example&format=json`
+      ]);
+      if (search.mode === 'managed') {
+        managedRunning = false;
+        expect((await searchOnce()).statusCode).toBe(503);
+        expect((await prepare()).searchBackendAvailable).toBe(true);
+        expect(request).toHaveBeenCalledTimes(2);
+      }
+    }
+  );
+});
 
 async function invoke(context: Awaited<ReturnType<typeof fixture>>, entry: Entry) {
   const { app, nodeId, consumers, requestNode, token } = context;

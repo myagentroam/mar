@@ -74,6 +74,7 @@ export async function startManagedSearch(
   return {
     exited,
     endpoint: `http://127.0.0.1:${installation.port}`,
+    isRunning: () => child.pid !== undefined && !ended,
     async ready(signal?: AbortSignal): Promise<boolean> {
       for (let i = 0; i < 10 && !ended; i++) {
         signal?.throwIfAborted();

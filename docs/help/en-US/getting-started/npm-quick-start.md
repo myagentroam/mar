@@ -1,6 +1,6 @@
 ---
 title: npm Quick Start
-lastUpdated: 2026-11-28
+lastUpdated: 2026-11-29
 ---
 
 # npm Quick Start
@@ -63,6 +63,6 @@ After an unsuccessful first registration, stop and restart `run`. If `node.json`
 
 By default, private configuration, credentials and component data are under `~/.myagentroam/quick-start/`. To use another private location, pass the same `--config /path/to/server.json` to setup and run. Protect and back up this directory. Repeating setup preserves credentials, Node data, Workspace and other component versions. The managed Node program follows Server dependency updates rather than using a separate upgrade or active entrypoint.
 
-The `search` object in `server.json` has one mode: `managed`, `disabled`, or `external`. Managed SearXNG is not supported on Windows; use an external service if search is needed. To use an existing SearXNG service, stop run, change only `search.mode` to `"external"` and `search.url` to the service URL, preserve any existing `search.installation` record, then restart. The endpoint must allow JSON searches. A failed JSON check disables client search for that run; it does not fall back to another endpoint. `web_fetch` and model-hosted search remain separate. `--no-searxng` does not erase an external address.
+The `search` object in `server.json` has one mode: `managed`, `disabled`, or `external`. Managed SearXNG is not supported on Windows; use an external service if search is needed. To use an existing SearXNG service, stop run, change only `search.mode` to `"external"` and `search.url` to the service URL, preserve any existing `search.installation` record, then restart. The endpoint must allow JSON searches. A temporarily unavailable external or installed managed backend causes individual search calls to fail without hiding the tool or switching to another endpoint. Retry once the service recovers; you do not need to restart Server. Client search is not offered when disabled or when managed search has not been installed. `web_fetch` and model-hosted search remain separate. `--no-searxng` does not erase an external address.
 
-To retry local search after disabling it, stop run, set the search mode to `managed`, preserve any existing `installation` record, and rerun setup. On an unsupported platform, leave it disabled and use an external endpoint instead. See [Node installation](../deployment/node-installation.md) for separately managed Nodes and [production deployment](../deployment/production.md) for operational guidance.
+If the managed search process fails to start or exits, Quick Start does not restart it automatically. Resolve the startup problem and restart `run`. To retry local search after disabling it, stop run, set the search mode to `managed`, preserve any existing `installation` record, and rerun setup. On an unsupported platform, leave it disabled and use an external endpoint instead. See [Node installation](../deployment/node-installation.md) for separately managed Nodes and [production deployment](../deployment/production.md) for operational guidance.

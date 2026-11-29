@@ -10,10 +10,9 @@ import {
 import { acquireQuickStartLock } from './lock.js';
 import { startManagedMysql, waitForMysql } from './mysql-runtime.js';
 import { startLocalNode } from './node-runtime.js';
-import { probeSearchEndpoint } from './search-probe.js';
 import { startManagedSearch } from './search-runtime.js';
 
-/** The foreground run owns its application, MySQL child and deployment exclusion. */
+/** The foreground run owns its application, managed children and deployment exclusion. */
 export async function runQuickStart(
   args: Extract<QuickStartArguments, { command: 'setup' | 'run' }>
 ): Promise<void> {
@@ -22,6 +21,15 @@ export async function runQuickStart(
   const root = dirname(path);
   const release = await acquireQuickStartLock(root);
   let releaseLock = true;
+  const stopOwned = async (stop: () => Promise<void> | undefined, reclaimError: string) => {
+    try {
+      await stop();
+    } catch (error) {
+      // Retain exclusion if any owned process may still be using this deployment.
+      if (error instanceof Error && error.message === reclaimError) releaseLock = false;
+      throw error;
+    }
+  };
   let interrupted = false;
   const startupAbort = new AbortController();
   let signalReceived!: () => void;
@@ -50,18 +58,16 @@ export async function runQuickStart(
       }
       await connection.end();
       if (interrupted) return;
-      let searchAvailable = false;
-      if (interrupted) return;
-      const { app, quickStartNode } = await createLocalApplication(
-        root,
-        config,
-        () => searchAvailable
-      );
       let localNode: Awaited<ReturnType<typeof startLocalNode>> | undefined;
       let localSearch: Awaited<ReturnType<typeof startManagedSearch>> | undefined;
       let stoppingSearch = false;
-      const searchAbort = new AbortController();
       let stoppingNode = false;
+      // Admission to the managed port follows the owned process, not its HTTP readiness.
+      const { app, quickStartNode } = await createLocalApplication(
+        root,
+        config,
+        () => !stoppingSearch && localSearch?.isRunning() === true
+      );
       try {
         try {
           await app.listen({ host: network.host, port: config.serverPort });
@@ -72,13 +78,8 @@ export async function runQuickStart(
         }
         if (interrupted) return;
         console.log(cliText('quickStarted', { url: network.publicOrigin, path: root }));
-        if (config.search.mode === 'external') {
-          void probeSearchEndpoint(config.search.url).then((available) => {
-            if (stoppingSearch) return;
-            searchAvailable = available;
-            if (!available) console.error(cliText('quickSearchUnavailable'));
-          });
-        } else if (config.search.mode === 'managed') {
+        // Run owns the managed process but leaves reachability and JSON validation to each query.
+        if (config.search.mode === 'managed') {
           try {
             if (!config.search.installation) throw new Error('QUICK_START_SEARCH_NOT_PREPARED');
             localSearch = await startManagedSearch(
@@ -87,20 +88,8 @@ export async function runQuickStart(
               config.deploymentId
             );
             void localSearch.exited.then(() => {
-              searchAvailable = false;
               if (!stoppingSearch) console.error(cliText('quickManagedSearchUnavailable'));
             });
-            void localSearch
-              .ready(searchAbort.signal)
-              .then((available) => {
-                if (stoppingSearch) return;
-                searchAvailable = available;
-                if (available) console.log(cliText('quickManagedSearchReady'));
-                else console.error(cliText('quickManagedSearchUnavailable'));
-              })
-              .catch(() => {
-                if (!stoppingSearch) console.error(cliText('quickManagedSearchUnavailable'));
-              });
           } catch {
             console.error(cliText('quickManagedSearchUnavailable'));
           }
@@ -149,33 +138,18 @@ export async function runQuickStart(
       } finally {
         stoppingNode = true;
         stoppingSearch = true;
-        searchAbort.abort();
         try {
-          await localNode?.stop();
-        } catch (error) {
-          if (error instanceof Error && error.message === 'QUICK_START_NODE_RECLAIM_FAILED')
-            releaseLock = false;
-          throw error;
+          await stopOwned(() => localNode?.stop(), 'QUICK_START_NODE_RECLAIM_FAILED');
         } finally {
           try {
-            await localSearch?.stop();
-          } catch (error) {
-            if (error instanceof Error && error.message === 'QUICK_START_SEARCH_RECLAIM_FAILED')
-              releaseLock = false;
-            throw error;
+            await stopOwned(() => localSearch?.stop(), 'QUICK_START_SEARCH_RECLAIM_FAILED');
           } finally {
             await app.shutdown();
           }
         }
       }
     } finally {
-      try {
-        await mysql.stop();
-      } catch (error) {
-        if (error instanceof Error && error.message === 'QUICK_START_MYSQL_RECLAIM_FAILED')
-          releaseLock = false;
-        throw error;
-      }
+      await stopOwned(() => mysql.stop(), 'QUICK_START_MYSQL_RECLAIM_FAILED');
     }
   } finally {
     process.off('SIGINT', onSignal);

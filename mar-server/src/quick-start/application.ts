@@ -7,8 +7,8 @@ import { readQuickStartLocalNodeId } from './node-runtime.js';
 export function createLocalApplicationOptions(
   root: string,
   config: QuickStartConfig,
-  searchBackendAvailable: () => boolean = () => false,
-  environment: NodeJS.ProcessEnv = process.env
+  environment: NodeJS.ProcessEnv = process.env,
+  isManagedSearchRunning: () => boolean = () => false
 ): Parameters<typeof createQuickStartServerApp>[0] {
   const databaseUrl = new URL('mysql://127.0.0.1/mar');
   databaseUrl.port = String(config.mysql.port);
@@ -22,11 +22,13 @@ export function createLocalApplicationOptions(
     publicOrigin: network.publicOrigin,
     quickStartLocalServerUrl: network.localServerUrl,
     readQuickStartLocalNodeId: () => readQuickStartLocalNodeId(root),
-    searchBackendAvailable,
     ...(config.search.mode === 'external'
       ? { webSearchEndpoint: config.search.url }
       : config.search.mode === 'managed' && config.search.installation
-        ? { webSearchEndpoint: `http://127.0.0.1:${config.search.installation.port}` }
+        ? {
+            webSearchEndpoint: `http://127.0.0.1:${config.search.installation.port}`,
+            canRequestWebSearch: isManagedSearchRunning
+          }
         : {})
   };
 }
@@ -35,9 +37,9 @@ export function createLocalApplicationOptions(
 export async function createLocalApplication(
   root: string,
   config: QuickStartConfig,
-  searchBackendAvailable: () => boolean = () => false
+  isManagedSearchRunning?: () => boolean
 ) {
   return createQuickStartServerApp(
-    createLocalApplicationOptions(root, config, searchBackendAvailable)
+    createLocalApplicationOptions(root, config, process.env, isManagedSearchRunning)
   );
 }
