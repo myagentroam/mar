@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import './view-toolbar-control.css';
+import '../session/session-markers.css';
 import { computed, ref, shallowRef, useId, watch, watchEffect } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDropdown, MarDropdownItem, MarDropdownMenu } from '@myagentroam/mar-ui/dropdown';
@@ -26,6 +27,7 @@ const props = defineProps<{
   selectedEdge: SessionCollaborationEdge | undefined;
   sessions: readonly NavigationSession[];
   sharing: readonly SessionCollaborationEdge[];
+  showActivity: boolean;
   canOpenSession: boolean;
 }>();
 const emit = defineEmits<{
@@ -37,7 +39,32 @@ const arrow = useId();
 const help = useId();
 const port = ref<HTMLElement>();
 const size = shallowRef({ width: 0, height: 0 });
-const graph = computed(() => buildCollaborationGraph(props.sessions, props.sharing));
+const topology = computed<{
+  sessions: readonly Pick<NavigationSession, 'id' | 'parentSessionId'>[];
+  sharing: readonly SessionCollaborationEdge[];
+}>((previous) => {
+  const { sessions, sharing } = props;
+  // Activity and title updates must not re-layout the canvas or interrupt a gesture.
+  if (
+    previous &&
+    sessions.length === previous.sessions.length &&
+    sharing.length === previous.sharing.length &&
+    sessions.every(
+      ({ id, parentSessionId }, i) =>
+        id === previous.sessions[i]?.id && parentSessionId === previous.sessions[i]?.parentSessionId
+    ) &&
+    sharing.every(
+      ({ ownerSessionId, followerSessionId }, i) =>
+        ownerSessionId === previous.sharing[i]?.ownerSessionId &&
+        followerSessionId === previous.sharing[i]?.followerSessionId
+    )
+  )
+    return previous;
+  return { sessions, sharing };
+});
+const graph = computed(() =>
+  buildCollaborationGraph(topology.value.sessions, topology.value.sharing)
+);
 const labels = computed(() => new Map(props.sessions.map(({ id, title }) => [id, title])));
 const descriptions = computed(() => {
   const descriptions = new Map<string, string[]>();
@@ -46,6 +73,9 @@ const descriptions = computed(() => {
     items.push(description);
     descriptions.set(id, items);
   };
+  for (const session of props.sessions) {
+    if (isRunning(session)) add(session.id, translate('collaboration.running'));
+  }
   for (const { from, to, kind } of graph.value.edges) {
     const source = labels.value.get(from)!;
     const target = labels.value.get(to)!;
@@ -64,6 +94,9 @@ const descriptions = computed(() => {
   }
   return descriptions;
 });
+function isRunning(session: NavigationSession) {
+  return props.showActivity && session.status === 'RUNNING';
+}
 const camera = shallowRef<GraphCamera>({ scale: 1, x: 0, y: 0 });
 const canZoomOut = computed(() => camera.value.scale > MIN_COLLABORATION_SCALE);
 const canZoomIn = computed(() => camera.value.scale < MAX_COLLABORATION_SCALE);
@@ -545,6 +578,11 @@ function showFocusedEdge(event: FocusEvent) {
             >
               <span class="network-node-icon">
                 <MarIcon name="agent-session" :size="18" />
+                <span
+                  v-if="isRunning(session)"
+                  class="network-node-running mar-icon-status-badge"
+                  aria-hidden="true"
+                />
               </span>
               <span class="network-node-copy">
                 <span class="network-node-title" :data-node-title="session.id">{{
@@ -591,12 +629,20 @@ function showFocusedEdge(event: FocusEvent) {
     </div>
     <footer class="network-toolbar">
       <div class="network-legend">
-        <span><i aria-hidden="true" />{{ translate('collaboration.parentEdge') }}</span>
+        <span
+          ><i class="legend-parent" aria-hidden="true" />{{
+            translate('collaboration.parentEdge')
+          }}</span
+        >
         <span
           ><i class="legend-sharing" aria-hidden="true" />{{
             translate('collaboration.sharingEdge')
           }}</span
         >
+        <span>
+          <span class="mar-session-activity" aria-hidden="true"><i /></span>
+          {{ translate('collaboration.running') }}
+        </span>
       </div>
       <div
         class="network-controls"
@@ -768,12 +814,24 @@ function showFocusedEdge(event: FocusEvent) {
   background: var(--mar-fill-row-hover);
 }
 .network-node-icon {
+  position: relative;
   flex: none;
   display: grid;
   place-items: center;
   width: 1.125rem;
   height: 1.125rem;
   color: var(--mar-text-primary);
+}
+.network-node-running {
+  --mar-icon-status-surface: var(--mar-bg-panel);
+  inset-block-end: 0;
+  inset-inline-end: 0;
+}
+.is-selected .network-node-running {
+  --mar-icon-status-surface: var(--mar-fill-selection);
+}
+.network-node:hover:not(.is-selected) .network-node-running {
+  --mar-icon-status-surface: var(--mar-fill-row-hover);
 }
 .network-node-copy {
   display: grid;
@@ -875,13 +933,13 @@ function showFocusedEdge(event: FocusEvent) {
   max-inline-size: 100%;
   gap: 0.3rem;
 }
-.network-legend i {
+.network-legend :is(.legend-parent, .legend-sharing) {
   position: relative;
   flex: none;
   width: 1.25rem;
   border-top: 1px solid var(--mar-border-strong);
 }
-.network-legend i:not(.legend-sharing)::after {
+.legend-parent::after {
   position: absolute;
   inset: -3px 1px auto auto;
   width: 4px;

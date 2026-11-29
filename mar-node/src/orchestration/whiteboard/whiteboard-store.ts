@@ -12,6 +12,37 @@ export interface WhiteboardChange {
   readonly actorSessionId: string;
   readonly at: number;
   readonly summary: string;
+  /** Missing on records written before operation details were introduced. */
+  readonly operations?: readonly WhiteboardChangeOperation[];
+  readonly omittedOperations?: number;
+}
+
+export type WhiteboardChangeOperation =
+  | {
+      readonly op: 'add' | 'update';
+      readonly id: string;
+      readonly content: string | null;
+      readonly contentTruncated?: true;
+    }
+  | { readonly op: 'del'; readonly id: string }
+  | { readonly op: 'clear' };
+
+const MAX_CHANGE_OPERATIONS = 32;
+const MAX_CHANGE_CONTENT_BYTES = 512;
+
+function contentPreview(content: string, byteLimit: number) {
+  const bytes = Buffer.byteLength(content);
+  if (bytes <= byteLimit) return { content, bytes, contentTruncated: false };
+
+  let preview = '';
+  let previewBytes = 0;
+  for (const character of content) {
+    const characterBytes = Buffer.byteLength(character);
+    if (previewBytes + characterBytes > byteLimit) break;
+    preview += character;
+    previewBytes += characterBytes;
+  }
+  return { content: preview, bytes: previewBytes, contentTruncated: true };
 }
 
 export interface WhiteboardSnapshot {
@@ -87,12 +118,19 @@ export class WhiteboardStore {
       const entries = [...board.entries];
       const added = new Set<string>();
       const counts = { add: 0, update: 0, del: 0, clear: 0 };
+      const operations: WhiteboardChangeOperation[] = [];
+      let omittedOperations = 0;
       let nextEntry = board.nextEntry;
+      const recordOperation = (operation: WhiteboardChangeOperation) => {
+        if (operations.length < MAX_CHANGE_OPERATIONS) operations.push(operation);
+        else omittedOperations++;
+      };
       for (const [opIndex, op] of input.ops.entries()) {
         if (op.op === 'add') {
           const id = `w${nextEntry++}`;
           entries.push({ id, revision: 1, content: op.content });
           added.add(id);
+          recordOperation({ op: 'add', id, content: op.content });
         } else if (op.op === 'clear') {
           if (op.expectedBoardRevision !== board.boardRevision) {
             throw new AgentError(
@@ -103,6 +141,7 @@ export class WhiteboardStore {
           }
           if (!entries.length) continue;
           entries.length = 0;
+          recordOperation({ op: 'clear' });
         } else {
           const index = entries.findIndex(({ id }) => id === op.id);
           const entry = entries[index];
@@ -113,10 +152,13 @@ export class WhiteboardStore {
               { details: { opIndex, id: op.id, revision: entry?.revision ?? null } }
             );
           }
-          if (op.op === 'del') entries.splice(index, 1);
-          else {
+          if (op.op === 'del') {
+            entries.splice(index, 1);
+            recordOperation({ op: 'del', id: op.id });
+          } else {
             if (entry.content === op.content) continue;
             entries[index] = { ...entry, revision: entry.revision + 1, content: op.content };
+            recordOperation({ op: 'update', id: op.id, content: op.content });
           }
         }
         counts[op.op]++;
@@ -139,12 +181,35 @@ export class WhiteboardStore {
         entries.some((entry, i) => entry !== board.entries[i]);
       const boardRevision = board.boardRevision + Number(changed);
       if (changed) {
+        const retained = new Set(entries.map(({ id }) => id));
+        let remainingPreviewBytes = MAX_CHANGE_CONTENT_BYTES;
+        const operationDetails = operations.map((operation): WhiteboardChangeOperation => {
+          if (!('content' in operation) || operation.content === null) return operation;
+          // A transaction must not make a transient, removed entry readable through history.
+          if (!retained.has(operation.id))
+            return { op: operation.op, id: operation.id, content: null };
+          const preview = contentPreview(operation.content, remainingPreviewBytes);
+          remainingPreviewBytes -= preview.bytes;
+          return {
+            op: operation.op,
+            id: operation.id,
+            content: preview.content,
+            ...(preview.contentTruncated ? { contentTruncated: true } : {})
+          };
+        });
         const summary = Object.entries(counts)
           .filter(([, count]) => count !== 0)
           .map(([op, count]) => `${op}: ${count}`)
           .join(', ');
         const log = [
-          { boardRevision, actorSessionId, at: Date.now(), summary },
+          {
+            boardRevision,
+            actorSessionId,
+            at: Date.now(),
+            summary,
+            operations: operationDetails,
+            ...(omittedOperations === 0 ? {} : { omittedOperations })
+          },
           ...board.recentChanges
         ].slice(0, 10);
         this.database

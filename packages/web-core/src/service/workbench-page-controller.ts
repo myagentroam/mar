@@ -2348,6 +2348,9 @@ export function createWorkbenchPageController<
       sessionNavigationSnapshot: computed(() => {
         return sessionNavigation.current(workspaceTarget.value, navigationQuery.value);
       }),
+      sessionNavigationSummaries: computed(() =>
+        sessionNavigation.knownSummaries(workspaceTarget.value, navigationQuery.value)
+      ),
       sessionActivity,
       sessionActivityDateTime,
       sessionActivityLabel,

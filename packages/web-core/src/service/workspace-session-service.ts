@@ -4,7 +4,7 @@ import type {
   SessionGroup,
   SessionRunningCounts
 } from '@myagentroam/protocol';
-import type { NavigationSnapshot } from './session-navigation-projection.js';
+import type { NavigationSnapshot, NavigationSummary } from './session-navigation-projection.js';
 import type { MessageFeedback } from '../model/message-feedback.js';
 import { computed, ref, watch, type Ref } from 'vue';
 import { translate } from './locale-preference-service.js';
@@ -698,6 +698,7 @@ export interface WorkbenchSessionListView {
   setSessionTreeAnchor: (sessionId: string | undefined, showBoard?: boolean) => void;
   setCollaborationBoard: (sessionId: string | undefined) => void;
   sessionNavigationSnapshot: NavigationSnapshot | undefined;
+  sessionNavigationSummaries: readonly NavigationSummary[] | undefined;
   sessionActivity: (session: Session) => NonNullable<Session['activity']>;
   sessionActivityDateTime: (session: Session) => string | undefined;
   sessionActivityLabel: (session: Session) => string;

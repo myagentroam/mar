@@ -5,6 +5,42 @@ import {
 } from '../../src/service/session-navigation-projection.js';
 
 describe('Session Navigation projection', () => {
+  it('retains only summaries for currently requested anchors in the same workspace during a board read', () => {
+    const projection = createSessionNavigationProjection(vi.fn());
+    const workspace = { nodeId: 'node', workspaceId: 'workspace' };
+    const query = { sessionIds: [], summaryAnchors: ['main', 'aside'], limit: 100 };
+    const main = {
+      anchorSessionId: 'main',
+      descendantCount: 0,
+      activeCount: 0,
+      runningCount: 0,
+      sleepingCount: 0,
+      hasActiveDescendants: false,
+      hasRunningCollaborators: true
+    };
+    const value = {
+      sessions: [],
+      summaries: [main, { ...main, anchorSessionId: 'aside' }],
+      missingSessionIds: [],
+      tree: null
+    };
+    expect(projection.accept(workspace, query, value)).toBe(true);
+    const selectingBoard = {
+      ...query,
+      summaryAnchors: ['main', 'new'],
+      treeAnchor: 'main',
+      collaboration: { boardSessionId: 'peer' }
+    };
+    expect(projection.current(workspace, selectingBoard)).toBeUndefined();
+    expect(projection.knownSummaries(workspace, selectingBoard)).toEqual([main]);
+    expect(
+      projection.knownSummaries({ ...workspace, nodeId: 'other' }, selectingBoard)
+    ).toBeUndefined();
+    expect(projection.knownSummaries(workspace, undefined)).toBeUndefined();
+    expect(projection.accept(workspace, query, { ...value, summaries: [] })).toBe(true);
+    expect(projection.knownSummaries(workspace, selectingBoard)).toEqual([]);
+  });
+
   it('does not surface a board from a different captured query or a mismatched response', () => {
     const projection = createSessionNavigationProjection(vi.fn());
     const workspace = { nodeId: 'node', workspaceId: 'workspace' };
@@ -50,6 +86,40 @@ describe('Session Navigation projection', () => {
     expect(projection.accept(workspace, readBoard, detail('agent'))).toBe(true);
     expect(projection.current(workspace, withoutBoard)).toBeUndefined();
     expect(projection.current(workspace, readBoard)?.collaboration?.board?.sessionId).toBe('agent');
+
+    const operations = [{ op: 'add', id: 'w1', content: 'Release decision' }];
+    const metadata = {
+      boardChangeDetails: [{ revision: 1, operations }],
+      omittedFollowedBoards: [{ ownerSessionId: 'other', followerSessionId: 'agent' }]
+    };
+    const enriched = {
+      ...payload,
+      collaboration: {
+        ...payload.collaboration,
+        ...metadata,
+        truncated: true,
+        board: {
+          ...board,
+          sessionId: 'agent',
+          revision: 1,
+          recentChanges: [{ revision: 1, at: 1, summary: 'add: 1' }]
+        }
+      }
+    };
+    expect(projection.accept(workspace, readBoard, enriched)).toBe(true);
+    expect(projection.current(workspace, readBoard)?.collaboration).toMatchObject(metadata);
+    expect(
+      projection.accept(workspace, readBoard, {
+        ...enriched,
+        collaboration: { ...enriched.collaboration, board: null }
+      })
+    ).toBe(false);
+    expect(
+      projection.accept(workspace, readBoard, {
+        ...payload,
+        collaboration: { ...payload.collaboration, board: null }
+      })
+    ).toBe(true);
   });
 
   it('omits unsupported topics and does not request descendant summaries for background tabs', () => {
@@ -90,7 +160,8 @@ describe('Session Navigation projection', () => {
           activeCount: 0,
           runningCount: 0,
           sleepingCount: 0,
-          hasActiveDescendants: false
+          hasActiveDescendants: false,
+          hasRunningCollaborators: true
         }
       ],
       tree: null,

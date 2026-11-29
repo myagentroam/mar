@@ -669,7 +669,7 @@ for (const width of [390, 1280]) {
       await expect(trigger).toHaveCSS('border-top-width', '0px');
       const triggerHoverBackground = await trigger.evaluate((element) => {
         const probe = document.createElement('span');
-        probe.style.backgroundColor = 'var(--mar-fill-row-hover)';
+        probe.style.backgroundColor = 'var(--mar-action-hover-overlay)';
         element.append(probe);
         const color = getComputedStyle(probe).backgroundColor;
         probe.remove();

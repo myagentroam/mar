@@ -6,7 +6,10 @@ import type {
   SessionGroup
 } from '@myagentroam/protocol';
 import { sessionGroup } from './session-presentation-service.js';
-import { collectSessionCollaborationScope } from './session-collaboration-scope.js';
+import {
+  collectSessionCollaborationScope,
+  runningCollaborators
+} from './session-collaboration-scope.js';
 import type { NodeAgentSession } from './contracts.js';
 import type { NodeDatabase } from '../database.js';
 import type { NodeConversationTurn } from '../runtime-model.js';
@@ -264,8 +267,23 @@ export class SessionCatalogService {
       }
       return records;
     };
+    const sharing =
+      collaboration && (query.summaryAnchors.length > 0 || query.collaboration)
+        ? collaboration.whiteboard.relationships(query.workspaceId, collaboration.userId)
+        : [];
+    const hasRunningCollaborators =
+      collaboration && query.summaryAnchors.length > 0
+        ? runningCollaborators({
+            get,
+            sharing,
+            running: this.options.runtime
+              .activeWorkspaceSessionIds(query.workspaceId)
+              .filter((id) => status(id) === 'RUNNING')
+          })
+        : undefined;
     const summaries = query.summaryAnchors.flatMap((anchorSessionId) => {
-      if (get(anchorSessionId) === undefined) return [];
+      const entry = get(anchorSessionId);
+      if (entry === undefined) return [];
       let runningCount = 0;
       let sleepingCount = 0;
       const records = descendants(anchorSessionId);
@@ -281,7 +299,10 @@ export class SessionCatalogService {
           activeCount: runningCount + sleepingCount,
           runningCount,
           sleepingCount,
-          hasActiveDescendants: runningCount + sleepingCount > 0
+          hasActiveDescendants: runningCount + sleepingCount > 0,
+          ...(hasRunningCollaborators && {
+            hasRunningCollaborators: hasRunningCollaborators(entry)
+          })
         }
       ];
     });
@@ -292,11 +313,23 @@ export class SessionCatalogService {
         limit: query.limit,
         get,
         children: (id, limit) => database.listChildSessionRecords(query.workspaceId, id, limit),
-        sharing: collaboration.whiteboard.relationships(query.workspaceId, collaboration.userId)
+        sharing
       });
       const requested = query.collaboration.boardSessionId;
       const owner = requested === undefined ? undefined : get(requested);
       const board = owner && collaboration.whiteboard.readPersisted(query.workspaceId, owner.id);
+      const boardChangeDetails =
+        board?.recentChanges.flatMap(({ boardRevision, operations, omittedOperations }) =>
+          operations === undefined
+            ? []
+            : [
+                {
+                  revision: boardRevision,
+                  operations,
+                  ...(omittedOperations === undefined ? {} : { omittedOperations })
+                }
+              ]
+        ) ?? [];
       return {
         sessions,
         summaries,
@@ -311,6 +344,9 @@ export class SessionCatalogService {
           anchor: project(anchor),
           peers: scope.peers.map(project),
           sharing: scope.sharing,
+          ...(scope.omittedFollowedBoards.length > 0 && {
+            omittedFollowedBoards: scope.omittedFollowedBoards
+          }),
           truncated: scope.truncated,
           ...(requested === undefined
             ? {}
@@ -332,7 +368,8 @@ export class SessionCatalogService {
                           };
                         })
                       }
-                    : null
+                    : null,
+                ...(board && boardChangeDetails.length > 0 ? { boardChangeDetails } : {})
               })
         }
       };

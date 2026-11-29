@@ -341,6 +341,11 @@ const treeStatus = computed(() =>
 const collaborationEnabled = computed(
   () => props.page.resources.nodeManifest?.sessionCollaboration === true
 );
+const treeSummaries = computed(() =>
+  collaborationEnabled.value
+    ? props.page.sessionList.sessionNavigationSummaries
+    : props.page.sessionList.sessionNavigationSnapshot?.summaries
+);
 const asideVisible = computed(
   () =>
     props.page.application.view === 'nodes' &&
@@ -982,7 +987,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             :tree-supported="page.aside.asideSupported"
             :collaboration-enabled="collaborationEnabled"
             :tree-open-session-id="openTreeSessionId"
-            :tree-summaries="page.sessionList.sessionNavigationSnapshot?.summaries"
+            :tree-summaries="treeSummaries"
             :tree-status="treeStatus"
             @open-tree="(id, anchor, title) => showSessionTree(id, anchor, title, 'bottom-end')"
             @session-menu-open="closeSessionTree()"
@@ -1218,7 +1223,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                     :tree-supported="page.aside.asideSupported"
                     :collaboration-enabled="collaborationEnabled"
                     :tree-open-session-id="openTreeSessionId"
-                    :tree-summaries="page.sessionList.sessionNavigationSnapshot?.summaries"
+                    :tree-summaries="treeSummaries"
                     :tree-status="treeStatus"
                     @open-tree="
                       (id, anchor, title) => showSessionTree(id, anchor, title, 'bottom-end')

@@ -24,7 +24,7 @@ function sessionState(service: WorkspaceSessionService) {
 }
 
 describe('Node Workspace watch', () => {
-  it('routes a committed whiteboard edit to collaboration navigation only', async () => {
+  it('routes board content, sharing, and sleep transitions to the appropriate navigation watches', async () => {
     const root = await mkdtemp(join(tmpdir(), 'mar-workspace-board-watch-'));
     const database = new NodeDatabase(':memory:', 'node-workspace-board-watch');
     const connector = new NodeConnector({ reconnect: false, database });
@@ -34,6 +34,7 @@ describe('Node Workspace watch', () => {
         runtime: NodeRuntimeState;
         orchestration: NodeOrchestration;
         sessionCatalogService: SessionCatalogService;
+        emitConversationItem(runId: string, item: unknown): void;
         send(type: string, payload: unknown): void;
       };
       const session = core.runtime.createAgentSession({
@@ -113,6 +114,86 @@ describe('Node Workspace watch', () => {
         'watch.event',
         expect.objectContaining(snapshot('summary-page'))
       );
+
+      const peer = core.runtime.createAgentSession({
+        workspaceId: workspace.id,
+        cwd: root,
+        runner: 'mar-agent'
+      });
+      database.saveNativeSessionMetadata({
+        workspaceId: workspace.id,
+        runner: 'mar-agent',
+        externalSessionId: peer.id
+      });
+      const { run: peerRun } = core.runtime.createMessageRun({
+        sessionId: peer.id,
+        clientMessageId: 'peer-run',
+        content: 'Follow the board',
+        initiatedByUserId: 7
+      });
+      core.runtime.transitionRun(peerRun.id, 'RUNNING');
+      async function expectSummary(hasRunningCollaborators: boolean) {
+        await vi.waitFor(() =>
+          expect(send).toHaveBeenCalledWith(
+            'watch.event',
+            expect.objectContaining({
+              ...snapshot('summary-page'),
+              payload: expect.objectContaining({
+                summaries: [
+                  expect.objectContaining({
+                    anchorSessionId: session.id,
+                    hasRunningCollaborators
+                  })
+                ]
+              })
+            })
+          )
+        );
+      }
+      send.mockClear();
+      core.orchestration.whiteboard.join(peerRun.id, session.id);
+      await expectSummary(true);
+
+      async function expectPeerStatus(status: 'SLEEPING' | 'RUNNING') {
+        await vi.waitFor(() =>
+          expect(send).toHaveBeenCalledWith(
+            'watch.event',
+            expect.objectContaining({
+              ...snapshot('collaboration-page'),
+              payload: expect.objectContaining({
+                tree: expect.objectContaining({
+                  nodes: [expect.objectContaining({ id: peer.id, status })]
+                })
+              })
+            })
+          )
+        );
+      }
+      await expectPeerStatus('RUNNING');
+      const sleep = { itemId: 'sleep', kind: 'tool_call' };
+      send.mockClear();
+      core.emitConversationItem(peerRun.id, {
+        ...sleep,
+        status: 'IN_PROGRESS',
+        payload: {
+          toolName: 'sleep',
+          toolPresentation: { kind: 'SLEEP', startedAt: '2026-11-29T00:00:00.000Z' }
+        }
+      });
+      await expectSummary(false);
+      await expectPeerStatus('SLEEPING');
+      send.mockClear();
+      core.emitConversationItem(peerRun.id, {
+        ...sleep,
+        status: 'COMPLETED',
+        payload: { toolName: 'sleep' }
+      });
+      await expectSummary(true);
+      await expectPeerStatus('RUNNING');
+
+      send.mockClear();
+      core.orchestration.whiteboard.leave(peerRun.id);
+      await expectSummary(false);
     } finally {
       connector.stop();
       await rm(root, { recursive: true, force: true });

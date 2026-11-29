@@ -89,6 +89,7 @@ export const iconShapes = {
   'chevron-down': '<path d="m6 9.5 6 6 6-6" />',
   'arrow-up': '<path d="M12 20V4m-6 6 6-6 6 6" />',
   'arrow-down': '<path d="M12 4v16m-6-6 6 6 6-6" />',
+  swap: '<path d="M4 8h16m-4-4 4 4-4 4m4 4H4m4-4-4 4 4 4" />',
   back: '<path d="M20 12H4m6-6-6 6 6 6" />',
   'to-bottom': '<path d="M12 3.5v12m-5-5 5 5 5-5M5 20h14" />',
   'external-link':

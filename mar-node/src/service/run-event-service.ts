@@ -11,6 +11,7 @@ import { NodeMetrics, nodeLog } from '../operational.js';
 import { NodeRuntimeState } from '../runtime-state.js';
 import { isPlainRecord } from '../util/records.js';
 import { isTerminalRunStatus } from '../session/runtime/type-guards.js';
+import { sessionActivityStatus } from './session-recent-activity.js';
 import type {
   ExecutionTerminalInput,
   ExecutionTerminalResult
@@ -31,6 +32,7 @@ export interface RunEventServiceOptions {
   readonly expireImages: (runId: string) => void;
   readonly scheduleContextRefresh: (sessionId: string) => void;
   readonly refreshWorkspaceSessions: (workspaceId: string) => Promise<void>;
+  readonly invalidateSessionNavigation?: (workspaceId: string) => void;
   readonly dispatchQueue: (sessionId: string, delayMs?: number) => Promise<void>;
   readonly executionStarted?: (executionId: string) => void;
   readonly onRunStarted?: (run: import('../runtime-model.js').NodeAgentRun, at: number) => void;
@@ -197,6 +199,13 @@ export class RunEventService {
     if (run === undefined) return;
     // A Runner's startup acknowledgement is not a separate public Run state.
     const status = executionStatus === 'STARTING' ? 'RUNNING' : executionStatus;
+    // Normalized Item updates can enter or exit sleep without transitioning the Run itself.
+    const activityBefore =
+      this.options.invalidateSessionNavigation &&
+      status === undefined &&
+      eventType === 'conversation.item'
+        ? sessionActivityStatus(this.options.runtime, run.sessionId)
+        : undefined;
     const runId = run.id;
     const targetTurn = this.options.runtime.conversationTurnForExecution(executionId);
     const currentTurn = this.options.runtime.conversationTurnForRun(runId);
@@ -344,6 +353,12 @@ export class RunEventService {
       const projectedTurn = this.options.runtime.conversationTurnForExecution(executionId);
       if (projectedTurn !== undefined) this.emitWorkbench('conversation', { turn: projectedTurn });
     }
+    if (
+      recorded !== undefined &&
+      activityBefore !== undefined &&
+      sessionActivityStatus(this.options.runtime, run.sessionId) !== activityBefore
+    )
+      this.options.invalidateSessionNavigation?.(run.workspaceId);
     const occurredAt = recorded?.createdAt ?? Date.now();
     const terminalNotification =
       notificationPayload !== undefined && terminalCurrentExecution && finalStatus !== undefined;

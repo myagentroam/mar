@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import '../session/session-markers.css';
+import { computed } from 'vue';
 import { translate } from '../../service/locale-preference-service.js';
 import type { NavigationSummary } from '../../service/session-navigation-projection.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 
-defineProps<{
+const props = defineProps<{
   sessionId: string;
   open: boolean;
   collaboration?: boolean;
@@ -12,6 +13,17 @@ defineProps<{
   status: 'idle' | 'loading' | 'ready' | 'failed';
 }>();
 const emit = defineEmits<{ show: [sessionId: string, anchor: HTMLElement] }>();
+const activity = computed(() => {
+  if (props.collaboration) {
+    return (props.status === 'ready' || props.status === 'loading') &&
+      props.summary?.hasRunningCollaborators
+      ? translate('collaboration.runningCollaborators')
+      : undefined;
+  }
+  return props.summary?.hasActiveDescendants
+    ? translate('sessionGroups.activeDescendants', { count: props.summary.activeCount })
+    : undefined;
+});
 </script>
 
 <template>
@@ -20,11 +32,7 @@ const emit = defineEmits<{ show: [sessionId: string, anchor: HTMLElement] }>();
     class="mar-icon-button mar-icon-action conversation-tree-button"
     v-tooltip="translate(collaboration ? 'collaboration.entry' : 'sessionGroups.tree')"
     :aria-description="
-      status === 'failed'
-        ? translate('sessionGroups.treeSyncUnavailable')
-        : summary?.hasActiveDescendants
-          ? translate('sessionGroups.activeDescendants', { count: summary.activeCount })
-          : undefined
+      status === 'failed' ? translate('sessionGroups.treeSyncUnavailable') : activity
     "
     :aria-label="translate(collaboration ? 'collaboration.entry' : 'sessionGroups.tree')"
     :aria-expanded="open"
@@ -34,7 +42,7 @@ const emit = defineEmits<{ show: [sessionId: string, anchor: HTMLElement] }>();
     <span class="tree-icon">
       <MarIcon :name="collaboration ? 'collaboration-network' : 'session-tree'" />
       <span
-        v-if="summary?.hasActiveDescendants"
+        v-if="activity"
         class="tree-active-indicator mar-icon-status-badge"
         aria-hidden="true"
       />

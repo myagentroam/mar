@@ -113,7 +113,16 @@ describe('WhiteboardStore', () => {
         { id: 'w1', revision: 1, content: 'first' },
         { id: 'w2', revision: 1, content: 'second' }
       ],
-      recentChanges: [{ boardRevision: 1, actorSessionId: ACTOR }]
+      recentChanges: [
+        {
+          boardRevision: 1,
+          actorSessionId: ACTOR,
+          operations: [
+            { op: 'add', id: 'w1', content: 'first' },
+            { op: 'add', id: 'w2', content: 'second' }
+          ]
+        }
+      ]
     });
   });
 
@@ -158,8 +167,135 @@ describe('WhiteboardStore', () => {
     expect(store.read(OWNER)).toMatchObject({
       boardRevision: 3,
       entries: [{ id: 'w4', revision: 1, content: 'replacement after clear' }],
-      recentChanges: [{ boardRevision: 3 }, { boardRevision: 2 }, { boardRevision: 1 }]
+      recentChanges: [
+        {
+          boardRevision: 3,
+          operations: [{ op: 'clear' }, { op: 'add', id: 'w4', content: 'replacement after clear' }]
+        },
+        {
+          boardRevision: 2,
+          operations: [
+            { op: 'update', id: 'w1', content: 'intermediate' },
+            { op: 'update', id: 'w1', content: 'final' },
+            { op: 'del', id: 'w2' },
+            { op: 'add', id: 'w3', content: 'third' }
+          ]
+        },
+        { boardRevision: 1 }
+      ]
     });
+  });
+
+  it('keeps add and update previews but never stores deleted or cleared entry bodies', () => {
+    const { store } = fixture();
+    update(store, [
+      { op: 'add', content: 'secret to remove' },
+      { op: 'add', content: 'secret to clear' }
+    ]);
+
+    const transient = 'unpublished value '.repeat(40);
+    update(store, [
+      { op: 'update', id: 'w1', expectedRevision: 1, content: transient },
+      { op: 'del', id: 'w2', expectedRevision: 1 },
+      { op: 'add', content: transient },
+      { op: 'del', id: 'w3', expectedRevision: 1 },
+      { op: 'clear', expectedBoardRevision: 1 },
+      { op: 'add', content: 'replacement' }
+    ]);
+
+    const change = store.read(OWNER).recentChanges[0]!;
+    expect(change.operations).toEqual([
+      { op: 'update', id: 'w1', content: null },
+      { op: 'del', id: 'w2' },
+      { op: 'add', id: 'w3', content: null },
+      { op: 'del', id: 'w3' },
+      { op: 'clear' },
+      { op: 'add', id: 'w4', content: 'replacement' }
+    ]);
+    expect(JSON.stringify(change)).not.toContain('secret to');
+    expect(JSON.stringify(change)).not.toContain('unpublished value');
+  });
+
+  it('bounds operation history and preserves a UTF-8-safe truncated content preview', () => {
+    const { store } = fixture();
+    update(store, [{ op: 'add', content: 'é'.repeat(300) }]);
+
+    expect(store.read(OWNER).recentChanges[0]?.operations).toEqual([
+      { op: 'add', id: 'w1', content: 'é'.repeat(256), contentTruncated: true }
+    ]);
+
+    update(
+      store,
+      Array.from({ length: 40 }, (_, index) => ({
+        op: 'update' as const,
+        id: 'w1',
+        expectedRevision: index + 1,
+        content: `revision ${index}`
+      }))
+    );
+    const latest = store.read(OWNER).recentChanges[0]!;
+    expect(latest.operations).toHaveLength(32);
+    expect(latest.omittedOperations).toBe(8);
+    expect(latest.operations?.[0]).toEqual({
+      op: 'update',
+      id: 'w1',
+      content: 'revision 0'
+    });
+  });
+
+  it('caps stored preview content across the ten retained commits', () => {
+    const { store } = fixture();
+    update(store, [{ op: 'add', content: 'x'.repeat(1024) }]);
+    for (let index = 0; index < 10; index++)
+      update(store, [
+        {
+          op: 'update',
+          id: 'w1',
+          expectedRevision: index + 1,
+          content: `${index}${'x'.repeat(1023)}`
+        }
+      ]);
+
+    const recentChanges = store.read(OWNER).recentChanges;
+    expect(recentChanges).toHaveLength(10);
+    expect(
+      recentChanges
+        .flatMap(({ operations }) => operations ?? [])
+        .reduce(
+          (total, operation) =>
+            total +
+            ('content' in operation && operation.content !== null
+              ? Buffer.byteLength(operation.content)
+              : 0),
+          0
+        )
+    ).toBe(10 * 512);
+    expect(recentChanges.every((change) => change.operations?.[0]?.op === 'update')).toBe(true);
+  });
+
+  it('does not synthesize operation details for legacy summaries', () => {
+    const { database, store } = fixture();
+    database.raw
+      .prepare(
+        'INSERT INTO whiteboards (owner_session_id,revision,next_entry,entries,recent_changes) VALUES (?,?,?,?,?)'
+      )
+      .run(
+        OWNER,
+        1,
+        2,
+        JSON.stringify([{ id: 'w1', revision: 1, content: 'existing' }]),
+        JSON.stringify([{ boardRevision: 1, actorSessionId: ACTOR, at: 1, summary: 'add: 1' }])
+      );
+
+    expect(store.read(OWNER).recentChanges).toEqual([
+      { boardRevision: 1, actorSessionId: ACTOR, at: 1, summary: 'add: 1' }
+    ]);
+    update(store, [{ op: 'add', content: 'new' }]);
+    expect(store.read(OWNER).recentChanges).toMatchObject([
+      { boardRevision: 2, operations: [{ op: 'add', id: 'w2', content: 'new' }] },
+      { boardRevision: 1, summary: 'add: 1' }
+    ]);
+    expect(store.read(OWNER).recentChanges[1]).not.toHaveProperty('operations');
   });
 
   it('rolls back every operation, revision, log entry, and allocated ID when a later operation conflicts', () => {
@@ -387,7 +523,12 @@ describe('WhiteboardService', () => {
     expect(service.read('A', 'archived')).toMatchObject({
       boardAgentId: 'archived',
       entries: [{ content: 'previous decision' }],
-      recentChanges: [{ actorAgentId: 'archived' }]
+      recentChanges: [
+        {
+          actorAgentId: 'archived',
+          operations: [{ op: 'add', id: 'w1', content: 'previous decision' }]
+        }
+      ]
     });
     expect(service.read('A')).toMatchObject({ boardAgentId: 'owner-A', entries: [] });
     expect(() => service.read('A', 'outside')).toThrowError(

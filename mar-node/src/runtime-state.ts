@@ -146,6 +146,14 @@ export class NodeRuntimeState {
     return runId === undefined ? undefined : this.runs.get(runId);
   }
 
+  activeWorkspaceSessionIds(workspaceId: string): string[] {
+    const sessionIds: string[] = [];
+    for (const [sessionId, runId] of this.leases) {
+      if (this.runs.get(runId)?.workspaceId === workspaceId) sessionIds.push(sessionId);
+    }
+    return sessionIds;
+  }
+
   hasActiveSessionLease(sessionId: string): boolean {
     return this.leases.has(sessionId);
   }

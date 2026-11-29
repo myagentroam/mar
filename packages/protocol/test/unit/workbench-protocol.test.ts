@@ -4,6 +4,7 @@ import {
   agentOperationPresentationSchema,
   capabilityAvailabilitySchema,
   collaborationWhiteboardSchema,
+  collaborationWhiteboardChangeDetailsSchema,
   codexCredentialSummarySchema,
   conversationItemDeltaSchema,
   conversationItemSchema,
@@ -194,6 +195,50 @@ describe('Workbench protocol contracts', () => {
       recentChanges: []
     };
     expect(collaborationWhiteboardSchema.parse(board)).toEqual(board);
+    const changeDetails = [
+      {
+        revision: 1,
+        operations: [
+          { op: 'add', id: 'w1', content: 'decision' },
+          { op: 'update', id: 'w1', content: 'revised', contentTruncated: true },
+          { op: 'update', id: 'w2', content: null },
+          { op: 'del', id: 'w2' },
+          { op: 'clear' }
+        ],
+        omittedOperations: 2
+      }
+    ];
+    expect(collaborationWhiteboardChangeDetailsSchema.parse(changeDetails)).toEqual(changeDetails);
+    expect(
+      collaborationWhiteboardChangeDetailsSchema.safeParse([
+        {
+          revision: 1,
+          operations: [{ op: 'del', id: 'w2', content: 'deleted body' }]
+        }
+      ]).success
+    ).toBe(false);
+    expect(
+      collaborationWhiteboardChangeDetailsSchema.safeParse([
+        {
+          revision: 1,
+          operations: [{ op: 'add', id: 'w1', content: null, contentTruncated: true }]
+        }
+      ]).success
+    ).toBe(false);
+    // Operation details travel beside the strict legacy board shape, never inside recentChanges.
+    expect(
+      collaborationWhiteboardSchema.safeParse({
+        ...board,
+        recentChanges: [
+          {
+            revision: 1,
+            at: 1,
+            summary: 'add: 1',
+            operations: [{ op: 'add', id: 'w1', content: 'decision' }]
+          }
+        ]
+      }).success
+    ).toBe(false);
     expect(
       collaborationWhiteboardSchema.safeParse({
         ...board,

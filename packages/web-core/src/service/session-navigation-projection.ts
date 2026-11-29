@@ -1,9 +1,11 @@
 import { shallowRef } from 'vue';
 import type { WorkspaceTarget } from '../model/workbench.js';
 import {
+  collaborationWhiteboardChangeDetailsSchema,
   collaborationWhiteboardSchema,
   sessionCollaborationEdgeSchema,
   type CollaborationWhiteboard,
+  type CollaborationWhiteboardChangeDetail,
   type SessionCollaborationEdge,
   type WorkspaceSessionNavigationQuery
 } from '@myagentroam/protocol';
@@ -60,6 +62,7 @@ export interface NavigationSummary {
   readonly runningCount: number;
   readonly sleepingCount: number;
   readonly hasActiveDescendants: boolean;
+  readonly hasRunningCollaborators?: boolean;
 }
 
 export interface NavigationSnapshot extends WorkspaceTarget {
@@ -81,7 +84,9 @@ export interface NavigationCollaboration {
   readonly anchor: NavigationSession;
   readonly peers: readonly NavigationSession[];
   readonly sharing: readonly SessionCollaborationEdge[];
+  readonly omittedFollowedBoards?: readonly SessionCollaborationEdge[];
   readonly board?: CollaborationWhiteboard | null;
+  readonly boardChangeDetails?: readonly CollaborationWhiteboardChangeDetail[];
   readonly truncated: boolean;
 }
 
@@ -110,7 +115,17 @@ function summary(value: unknown): value is NavigationSummary {
     typeof value.activeCount === 'number' &&
     typeof value.runningCount === 'number' &&
     typeof value.sleepingCount === 'number' &&
-    typeof value.hasActiveDescendants === 'boolean'
+    typeof value.hasActiveDescendants === 'boolean' &&
+    (value.hasRunningCollaborators === undefined ||
+      typeof value.hasRunningCollaborators === 'boolean')
+  );
+}
+
+function collaborationEdges(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length <= 134 &&
+    value.every((edge: unknown) => sessionCollaborationEdgeSchema.safeParse(edge).success)
   );
 }
 
@@ -127,12 +142,13 @@ function collaboration(
     Array.isArray(value.peers) &&
     value.peers.length <= 32 &&
     value.peers.every(session) &&
-    Array.isArray(value.sharing) &&
-    value.sharing.length <= 134 &&
-    value.sharing.every(
-      (edge: unknown) => sessionCollaborationEdgeSchema.safeParse(edge).success
-    ) &&
+    collaborationEdges(value.sharing) &&
+    (value.omittedFollowedBoards === undefined ||
+      collaborationEdges(value.omittedFollowedBoards)) &&
     typeof value.truncated === 'boolean' &&
+    (value.boardChangeDetails === undefined ||
+      (record(value.board) &&
+        collaborationWhiteboardChangeDetailsSchema.safeParse(value.boardChangeDetails).success)) &&
     (query.collaboration.boardSessionId === undefined
       ? value.board === undefined
       : value.board === null ||
@@ -192,7 +208,7 @@ export function createSessionNavigationProjection(
       : undefined;
   }
 
-  function knownSessions(workspace: WorkspaceTarget | undefined, sessionIds: readonly string[]) {
+  function inWorkspace(workspace: WorkspaceTarget | undefined) {
     const value = snapshot.value;
     if (
       workspace === undefined ||
@@ -200,7 +216,27 @@ export function createSessionNavigationProjection(
       workspace.nodeId !== value.nodeId ||
       workspace.workspaceId !== value.workspaceId
     )
-      return [];
+      return undefined;
+    return value;
+  }
+
+  function knownSummaries(
+    workspace: WorkspaceTarget | undefined,
+    query: WorkspaceSessionNavigationQuery | undefined
+  ) {
+    // Graph/board reads replace the watch query, but do not change what a retained anchor means.
+    const value = inWorkspace(workspace);
+    return (
+      query &&
+      value?.summaries.filter(({ anchorSessionId }) =>
+        query.summaryAnchors.includes(anchorSessionId)
+      )
+    );
+  }
+
+  function knownSessions(workspace: WorkspaceTarget | undefined, sessionIds: readonly string[]) {
+    const value = inWorkspace(workspace);
+    if (!value) return [];
     const candidates = [
       ...value.sessions,
       ...(value.tree?.parent === null || value.tree?.parent === undefined
@@ -215,5 +251,5 @@ export function createSessionNavigationProjection(
     });
   }
 
-  return { snapshot, accept, current, knownSessions };
+  return { snapshot, accept, current, knownSessions, knownSummaries };
 }

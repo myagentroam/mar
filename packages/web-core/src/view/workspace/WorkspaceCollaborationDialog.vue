@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from 'vue';
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  shallowRef,
+  useTemplateRef,
+  watch
+} from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
@@ -31,10 +39,12 @@ const emit = defineEmits<{
 const currentGraph = shallowRef<{
   readonly sessions: readonly NavigationSession[];
   readonly sharing: NonNullable<NavigationSnapshot['collaboration']>['sharing'];
+  readonly omittedFollowedBoards: NonNullable<NavigationSnapshot['collaboration']>['sharing'];
   readonly truncated: boolean;
 }>();
 type BoardSelection =
-  { kind: 'session'; sessionId: string } | { kind: 'sharing'; edge: SessionCollaborationEdge };
+  | { kind: 'session'; sessionId: string; own?: boolean }
+  | { kind: 'sharing'; edge: SessionCollaborationEdge };
 const selection = shallowRef<BoardSelection>({ kind: 'session', sessionId: props.anchor });
 const selectedSession = computed(() =>
   selection.value.kind === 'session' ? selection.value.sessionId : undefined
@@ -42,11 +52,37 @@ const selectedSession = computed(() =>
 const selectedEdge = computed(() =>
   selection.value.kind === 'sharing' ? selection.value.edge : undefined
 );
+const followedBoard = computed(() => {
+  const graph = currentGraph.value;
+  const sessionId = selectedSession.value;
+  if (graph && sessionId !== undefined) {
+    return (
+      graph.sharing.find((edge) => edge.followerSessionId === sessionId) ??
+      graph.omittedFollowedBoards.find((edge) => edge.followerSessionId === sessionId)
+    )?.ownerSessionId;
+  }
+});
+const showOwnBoard = computed(
+  () => selection.value.kind === 'session' && selection.value.own === true
+);
+const sharedBoard = computed(
+  () =>
+    selectedEdge.value !== undefined || (!showOwnBoard.value && followedBoard.value !== undefined)
+);
 const boardId = computed(
-  () => selectedEdge.value?.ownerSessionId ?? selectedSession.value ?? props.anchor
+  () =>
+    selectedEdge.value?.ownerSessionId ??
+    (showOwnBoard.value ? undefined : followedBoard.value) ??
+    selectedSession.value ??
+    props.anchor
+);
+const switchBoardLabel = computed(() =>
+  translate(showOwnBoard.value ? 'collaboration.showFollowedBoard' : 'collaboration.showOwnBoard')
 );
 const anchorTitle = useTemplateRef<HTMLElement>('anchorTitle');
+const boardHeading = useTemplateRef<HTMLElement>('boardHeading');
 const boardHeadingLabel = useTemplateRef<HTMLElement>('boardHeadingLabel');
+const boardSwitch = useTemplateRef<InstanceType<typeof MarButton>>('boardSwitch');
 const mobileHistory = createMobileLayerHistoryService({
   isOpen: () => true,
   close: () => emit('close')
@@ -72,11 +108,29 @@ watch(
     currentGraph.value = {
       sessions: [...new Map(sessions.map((session) => [session.id, session])).values()],
       sharing: graph.sharing,
+      omittedFollowedBoards: graph.omittedFollowedBoards ?? [],
       truncated: graph.truncated
     };
   },
   { immediate: true }
 );
+// Workspace Watch still reads one board at a time; a live follow change also changes the read target.
+watch(
+  boardId,
+  (id, previous) => {
+    if (id !== (previous ?? props.anchor)) emit('board', id);
+  },
+  { immediate: true }
+);
+watch(followedBoard, async (ownerId) => {
+  const button = boardSwitch.value?.ref;
+  if (ownerId !== undefined || !button || button.ownerDocument.activeElement !== button) return;
+  // A live detach can remove the focused switch. Restore focus after the board title updates.
+  await nextTick();
+  if (button.ownerDocument.activeElement === button.ownerDocument.body) {
+    boardHeading.value?.focus({ preventScroll: true });
+  }
+});
 
 const names = computed(
   () => new Map(currentGraph.value?.sessions.map((session) => [session.id, session]))
@@ -88,11 +142,27 @@ const board = computed(() => {
   return result?.sessionId === boardId.value ? result : result === null ? null : undefined;
 });
 const boardTitle = computed(() => board.value?.title ?? boardOwner.value?.title);
+const boardHistory = computed(() => {
+  const details = new Map(
+    props.snapshot?.collaboration?.boardChangeDetails?.map((change) => [change.revision, change])
+  );
+  return (
+    board.value?.recentChanges.map((change) => ({
+      ...change,
+      detail: details.get(change.revision)
+    })) ?? []
+  );
+});
+const operationLabels = {
+  add: 'collaboration.changeAdd',
+  update: 'collaboration.changeUpdate',
+  del: 'collaboration.changeDelete',
+  clear: 'collaboration.changeClear'
+} as const;
 
-function select(next: BoardSelection) {
-  const previousBoard = boardId.value;
-  selection.value = next;
-  if (boardId.value !== previousBoard) emit('board', boardId.value);
+function switchBoard() {
+  if (selection.value.kind !== 'session' || followedBoard.value === undefined) return;
+  selection.value = { ...selection.value, own: !showOwnBoard.value };
 }
 
 function readClippedBoardTitle() {
@@ -164,9 +234,10 @@ function time(at: number) {
           :selected-edge="selectedEdge"
           :sessions="currentGraph.sessions"
           :sharing="currentGraph.sharing"
+          :show-activity="status !== 'failed'"
           :can-open-session="status === 'ready'"
-          @select="(sessionId) => select({ kind: 'session', sessionId })"
-          @board="(edge) => select({ kind: 'sharing', edge })"
+          @select="(sessionId) => (selection = { kind: 'session', sessionId })"
+          @board="(edge) => (selection = { kind: 'sharing', edge })"
           @open="
             (sessionId, destination) => status === 'ready' && emit('open', sessionId, destination)
           "
@@ -176,21 +247,34 @@ function time(at: number) {
           :aria-label="translate('collaboration.whiteboard')"
         >
           <div class="board-heading">
-            <h3 v-tooltip="readClippedBoardTitle" class="board-title" tabindex="0">
+            <h3
+              ref="boardHeading"
+              v-tooltip="readClippedBoardTitle"
+              class="board-title"
+              tabindex="0"
+            >
               <span class="board-title-icon"><MarIcon name="collection" /></span>
               <span ref="boardHeadingLabel" class="board-title-label">
                 {{
                   boardTitle
                     ? translate(
-                        selectedEdge
-                          ? 'collaboration.sharedBoardTitle'
-                          : 'collaboration.boardTitle',
+                        sharedBoard ? 'collaboration.sharedBoardTitle' : 'collaboration.boardTitle',
                         { title: boardTitle }
                       )
                     : translate('collaboration.whiteboard')
                 }}
               </span>
             </h3>
+            <MarButton
+              v-if="followedBoard"
+              ref="boardSwitch"
+              v-tooltip="switchBoardLabel"
+              class="board-switch mar-icon-action"
+              icon="swap"
+              text
+              :aria-label="switchBoardLabel"
+              @click="switchBoard"
+            />
           </div>
           <p v-if="boardOwner && boardOwner.runner !== 'mar-agent'" role="status">
             {{ translate('collaboration.noBoard') }}
@@ -210,17 +294,43 @@ function time(at: number) {
               <li v-for="entry in board.entries" :key="entry.id">{{ entry.content }}</li>
             </ul>
             <p v-else>{{ translate('collaboration.emptyBoard') }}</p>
-            <section v-if="board.recentChanges.length" class="board-changes">
+            <section v-if="boardHistory.length" class="board-changes">
               <h4>{{ translate('collaboration.recentChanges') }}</h4>
               <ul>
-                <li v-for="change in board.recentChanges" :key="change.revision">
+                <li v-for="change in boardHistory" :key="change.revision">
                   <small
                     >{{ time(change.at)
                     }}<template v-if="change.actorTitle">
                       · {{ change.actorTitle }}</template
                     ></small
                   >
-                  <div>{{ change.summary }}</div>
+                  <template v-if="change.detail">
+                    <ul class="board-change-operations">
+                      <li v-for="(operation, index) in change.detail.operations" :key="index">
+                        <div class="board-change-kind">
+                          {{ translate(operationLabels[operation.op]) }}
+                          <small v-if="'id' in operation">· {{ operation.id }}</small>
+                        </div>
+                        <template v-if="'content' in operation">
+                          <div v-if="operation.content">{{ operation.content }}</div>
+                          <small v-if="operation.content === null">{{
+                            translate('collaboration.changeEntryNotRetained')
+                          }}</small>
+                          <small v-if="operation.contentTruncated">{{
+                            translate('collaboration.changeContentTruncated')
+                          }}</small>
+                        </template>
+                      </li>
+                    </ul>
+                    <small v-if="change.detail.omittedOperations">
+                      {{
+                        translate('collaboration.changeOperationsOmitted', {
+                          count: change.detail.omittedOperations
+                        })
+                      }}
+                    </small>
+                  </template>
+                  <div v-else>{{ change.summary }}</div>
                 </li>
               </ul>
             </section>
@@ -268,16 +378,24 @@ function time(at: number) {
   overflow-wrap: anywhere;
 }
 .board-heading {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 0.375rem;
   margin: 0 0 0.375rem;
 }
 .board-heading .board-title {
   display: flex;
   align-items: start;
   gap: 0.375rem;
+  min-width: 0;
   margin: 0;
   font-size: var(--mar-font-size-body);
   font-weight: 400;
   line-height: 1.5;
+}
+.board-switch {
+  flex: none;
 }
 .board-title-icon {
   flex: none;
@@ -322,10 +440,21 @@ function time(at: number) {
   padding: 0;
 }
 .board-entries li,
-.board-changes li {
+.board-changes > ul > li {
   padding: 0.625rem 0;
   border-bottom: 1px solid var(--mar-border-subtle);
   white-space: pre-wrap;
+}
+.collaboration-inspector .board-change-operations {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.375rem 0 0;
+}
+.board-change-kind {
+  font-weight: 500;
+}
+.board-change-kind small {
+  font-weight: 400;
 }
 .board-changes h4 {
   margin: 0;

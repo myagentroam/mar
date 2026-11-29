@@ -31,6 +31,7 @@ function session(
 }
 
 const titleMode = query.get('titleMode');
+const compact = query.has('compact');
 const anchor = session(
   'release-current',
   titleMode === 'unbroken'
@@ -93,30 +94,53 @@ const Fixture = defineComponent({
     const entry = ref(anchor);
     const aside = ref<NavigationSession>();
     const detached = ref(false);
+    const running = ref(['release-current', 'peer-a']);
     const status = ref<'loading' | 'ready' | 'failed'>('ready');
     const family = [anchor, parent, ...nodes];
     const sessions = [...family, ...peers];
+    function activity(session: NavigationSession) {
+      const status = running.value.includes(session.id)
+        ? 'RUNNING'
+        : session.id === 'branch-2'
+          ? 'SLEEPING'
+          : 'IDLE';
+      return { ...session, status };
+    }
+    const hiddenFollow = { ownerSessionId: 'peer-a', followerSessionId: anchor.id };
+    const visibleSessions = compact
+      ? [anchor.id, parent.id, 'branch-2', 'branch-3', 'peer-a']
+      : sessions.map(({ id }) => id);
+    const shown = (id: string) =>
+      visibleSessions.includes(id) && (!detached.value || id !== 'peer-a');
     const view = computed<NavigationSnapshot>(() => ({
       ...snapshot,
       tree: {
         anchorSessionId: entry.value.id,
-        parent: family.find(({ id }) => id === entry.value.parentSessionId) ?? null,
-        nodes: family.filter(
-          ({ id }) => id !== entry.value.id && id !== entry.value.parentSessionId
-        ),
+        parent:
+          family.filter(({ id }) => id === entry.value.parentSessionId).map(activity)[0] ?? null,
+        nodes: family
+          .filter(
+            ({ id }) => shown(id) && id !== entry.value.id && id !== entry.value.parentSessionId
+          )
+          .map(activity),
         truncated: false
       },
       collaboration: {
         ...snapshot.collaboration!,
-        anchor: entry.value,
-        ...(detached.value
-          ? {
-              peers: peers.filter(({ id }) => id !== 'peer-a'),
-              sharing: snapshot.collaboration!.sharing.filter(
-                ({ ownerSessionId, followerSessionId }) =>
-                  ownerSessionId !== 'peer-a' && followerSessionId !== 'peer-a'
-              )
-            }
+        anchor: activity(entry.value),
+        peers: peers.filter(({ id }) => shown(id)).map(activity),
+        sharing: snapshot.collaboration!.sharing.filter(
+          ({ ownerSessionId, followerSessionId }) =>
+            shown(ownerSessionId) &&
+            shown(followerSessionId) &&
+            !(
+              query.has('truncated') &&
+              ownerSessionId === hiddenFollow.ownerSessionId &&
+              followerSessionId === hiddenFollow.followerSessionId
+            )
+        ),
+        ...(query.has('truncated') && !detached.value
+          ? { omittedFollowedBoards: [hiddenFollow] }
           : {}),
         ...(board.value === undefined
           ? {}
@@ -142,19 +166,44 @@ const Fixture = defineComponent({
                     summary: 'Added 2 entries'
                   }
                 ]
-              }
+              },
+              ...(compact && board.value === 'peer-a'
+                ? {
+                    boardChangeDetails: [
+                      {
+                        revision: 1,
+                        operations: [
+                          { op: 'add' as const, id: 'w1', content: '核对权限审查的结论。' },
+                          { op: 'update' as const, id: 'w2', content: '补充回归测试的验收条件。' },
+                          { op: 'del' as const, id: 'w3' }
+                        ]
+                      }
+                    ]
+                  }
+                : {})
             })
       }
     }));
     window.addEventListener('fixture-board-detached', () => (detached.value = true));
+    window.addEventListener('fixture-board-loading', () => (status.value = 'loading'));
     window.addEventListener('fixture-board-failed', () => (status.value = 'failed'));
     window.addEventListener('fixture-board-recovered', () => (status.value = 'ready'));
+    window.addEventListener('fixture-anchor-only-running', () => (running.value = [anchor.id]));
     const trigger = (session: NavigationSession) =>
       h(WorkspaceSessionTreeButton, {
         collaboration: true,
         sessionId: session.id,
         open: open.value && entry.value.id === session.id,
-        status: 'ready',
+        status: status.value,
+        summary: {
+          anchorSessionId: session.id,
+          activeCount: 1,
+          runningCount: 0,
+          sleepingCount: 1,
+          descendantCount: nodes.length,
+          hasActiveDescendants: true,
+          hasRunningCollaborators: running.value.some((id) => id !== session.id && shown(id))
+        },
         onShow: () => {
           entry.value = session;
           board.value = session.id;
