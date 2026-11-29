@@ -848,6 +848,7 @@ export function createSessionExecutionFactory(ports: {
           const entered = await startInitialInput({
             input,
             internal,
+            notifyInitialUserInput: () => emit({ type: 'input.committed' }),
             restoredImages: hasRestoredUserImages,
             operation,
             admit: (content, call, write) =>
@@ -1162,6 +1163,7 @@ export function createSessionExecutionFactory(ports: {
                       requestContext: async () =>
                         provider.requestContext!({
                           signal: controller.signal,
+                          contextGeneration: modelContext.worldState.generation,
                           clientMessageIds: messages.flatMap((message) => {
                             const id = message.metadata?.clientMessageId;
                             return message.role === 'user' &&

@@ -960,33 +960,43 @@ export class JsonlSessionStore implements SessionStore {
     const normalized = title.trim();
     if (!normalized)
       throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Session title is required.');
-    const release = await this.acquireSessionLease(sessionId, owner);
+    // An execution-bound automatic result joins its Agent's writer, not execution admission.
+    const release =
+      input.automatic === true && input.executionId !== undefined && owner !== undefined
+        ? await this.acquireSessionWriteLease(sessionId, owner)
+        : await this.acquireSessionLease(sessionId, owner);
     try {
-      const meta = this.#shared.index.sessions.find((item) => item.id === sessionId)!;
-      if (input.expectedTitle !== undefined && meta.title !== input.expectedTitle) return false;
-      if (input.automatic || input.executionId !== undefined) {
-        const records = await this.read(sessionId);
-        const latestTitle = records.findLast((record) => record.type === 'session.title.updated');
-        if (
-          input.automatic &&
-          ((records[0]?.payload as { automaticTitle?: boolean })?.automaticTitle !== true ||
-            (latestTitle?.payload as { automatic?: boolean })?.automatic === false)
-        )
-          return false;
-        if (
-          input.executionId !== undefined &&
-          records.findLast((record) => record.type === 'turn.user')?.executionId !==
-            input.executionId
-        )
-          return false;
-      }
-      await this.append(sessionId, {
-        type: 'session.title.updated',
-        payload: { title: normalized, automatic: input.automatic === true },
-        ...(input.executionId ? { executionId: input.executionId } : {}),
-        ...(input.turnId ? { turnId: input.turnId } : {})
-      });
-      return true;
+      return await this.#serializeRecordOperation(sessionId, () =>
+        this.#withWriteAdmission(sessionId, async () => {
+          const meta = this.#shared.index.sessions.find((item) => item.id === sessionId)!;
+          if (input.expectedTitle !== undefined && meta.title !== input.expectedTitle) return false;
+          if (input.automatic || input.executionId !== undefined) {
+            const records = await this.#readRecords(sessionId, meta);
+            const latestTitle = records.findLast(
+              (record) => record.type === 'session.title.updated'
+            );
+            if (
+              input.automatic &&
+              ((records[0]?.payload as { automaticTitle?: boolean })?.automaticTitle !== true ||
+                (latestTitle?.payload as { automatic?: boolean })?.automatic === false)
+            )
+              return false;
+            if (
+              input.executionId !== undefined &&
+              records.findLast((record) => record.type === 'turn.user')?.executionId !==
+                input.executionId
+            )
+              return false;
+          }
+          await this.#appendRecord(sessionId, {
+            type: 'session.title.updated',
+            payload: { title: normalized, automatic: input.automatic === true },
+            ...(input.executionId ? { executionId: input.executionId } : {}),
+            ...(input.turnId ? { turnId: input.turnId } : {})
+          });
+          return true;
+        })
+      );
     } finally {
       await release();
     }

@@ -233,7 +233,7 @@ describe('MAR Agent managed run projection', () => {
         ...executionActivity(),
         adopt: vi.fn(),
         promote: vi.fn(),
-        syncTitle: vi.fn(async () => undefined),
+        syncTitle: vi.fn(async () => false),
         emit: vi.fn((_runId: string, type: string, payload: unknown, status?: string) =>
           publications.push({ type, value: { payload, status } })
         ),

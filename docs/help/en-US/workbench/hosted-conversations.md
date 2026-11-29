@@ -1,6 +1,6 @@
 ---
 title: Start a Conversation from a Template
-lastUpdated: 2026-11-28
+lastUpdated: 2026-11-29
 ---
 
 # Start a Conversation from a Template
@@ -106,7 +106,7 @@ The page shows an action message in these cases:
 
 ## Titles, pinning, and deletion
 
-The new-conversation panel and a newly created conversation initially show the current interface language's **New conversation** label instead of the template name; switching the interface language updates this default title immediately. After the first non-empty message is accepted, the page uses that message as a temporary title; an attachment-only first send keeps the default title. When MAR Agent completes its first automatic title, the history directory and top bar update. Automatic and manual titles remain in their original text instead of being translated with the interface. You can set a manual title from the **More** menu beside a history entry; a manual title takes priority and is not replaced by a late automatic title. Editing the title or changing pin state does not change the last-interaction time. Pinned entries always appear before regular entries.
+The new-conversation panel and a newly created conversation initially show the current interface language's **New conversation** label instead of the template name; switching the interface language updates this default title immediately. After the first non-empty message is accepted, the page uses that message as a temporary title; an attachment-only first send keeps the default title. The history list and top bar update as soon as MAR Agent's automatic title is ready, without waiting for the first run to finish. Automatic and manual titles remain in their original text instead of being translated with the interface. You can set a manual title from the **More** menu beside a history entry; a manual title takes priority and is not replaced by a late automatic title. Editing the title or changing pin state does not change the last-interaction time. Pinned entries always appear before regular entries.
 
 When you select **Delete**, the confirmation states that the action cannot be undone. After confirmation, the Node stops any active Run or upload for that conversation and permanently deletes its history, related files, and hosted directory. Deleting the current conversation clears the selection and opens the new-conversation panel; deleting another history entry keeps the current conversation and realtime subscription unchanged. Both cases refresh the history directory. This is not template archiving, and there is no recovery window or restore action.
 

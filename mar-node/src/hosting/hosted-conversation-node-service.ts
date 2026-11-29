@@ -581,9 +581,10 @@ export class HostedConversationNodeService {
       throw new Error('HOSTED_CONVERSATION_TEMPLATE_CONFLICT');
     return hostedConversationSnapshotSchema.parse({
       nodeAppVersion: this.options.nodeAppVersion?.() ?? 'unknown',
-      conversation: this.runs.summary(conversation),
-      template: templateSummary(conversation, version.draft),
-      run: this.runs.current(conversation.id)?.run ?? null,
+      // History reads can overlap a title update; publish the current persisted summary.
+      conversation: this.runs.summary(current),
+      template: templateSummary(current, version.draft),
+      run: this.runs.current(current.id)?.run ?? null,
       turns: history.turns,
       historyNextCursor: history.nextCursor,
       historyVersion: `${this.historyEpoch}:${this.historyVersions.get(conversationId) ?? 0}`,

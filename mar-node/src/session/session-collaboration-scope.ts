@@ -5,6 +5,61 @@ type Session = ReturnType<NodeDatabase['listSessionRecords']>[number];
 const maxPeers = 32;
 const maxSharing = 134;
 
+/** Connects only relevant ancestor paths and live sharing edges, without scanning idle descendants. */
+export function runningCollaborators(input: {
+  get: (id: string) => Session | undefined;
+  sharing: readonly SessionCollaborationEdge[];
+  running: readonly string[];
+}) {
+  const components = new Map<string, string>();
+  const lineage = new Set<string>();
+  function component(id: string): string {
+    let root = id;
+    while (components.has(root)) root = components.get(root)!;
+    while (id !== root) {
+      const parent = components.get(id)!;
+      components.set(id, root);
+      id = parent;
+    }
+    return root;
+  }
+  function connect(left: string, right: string) {
+    const a = component(left);
+    const b = component(right);
+    if (a !== b) components.set(a, b);
+  }
+  function addLineage(session: Session) {
+    let record: Session | undefined = session;
+    while (record && !lineage.has(record.id)) {
+      lineage.add(record.id);
+      const parentId: string | null | undefined = record.metadata.parentSessionId;
+      const parent: Session | undefined = parentId ? input.get(parentId) : undefined;
+      if (parent) connect(record.id, parent.id);
+      record = parent;
+    }
+  }
+  if (!input.running.length) return () => false;
+  for (const { ownerSessionId, followerSessionId } of input.sharing) {
+    const owner = input.get(ownerSessionId);
+    const follower = input.get(followerSessionId);
+    if (!owner || !follower) continue;
+    addLineage(owner);
+    addLineage(follower);
+    connect(owner.id, follower.id);
+  }
+  const running = input.running.flatMap((id) => {
+    const session = input.get(id);
+    if (!session) return [];
+    addLineage(session);
+    return [id];
+  });
+  return (session: Session) => {
+    addLineage(session);
+    const root = component(session.id);
+    return running.some((id) => id !== session.id && component(id) === root);
+  };
+}
+
 /** Selects a bounded connected network without traversing unrelated Workspace sessions. */
 export function collectSessionCollaborationScope(input: {
   anchor: Session;
@@ -74,14 +129,24 @@ export function collectSessionCollaborationScope(input: {
       visited.has(ownerSessionId) && visited.has(followerSessionId)
   );
   const edgeOverflow = edges.length > maxSharing;
+  // Keep viewport limits from changing which board a visible follower is viewing.
+  const shownSharing = edgeOverflow
+    ? [...connecting, ...edges.filter((edge) => !connecting.has(edge))].slice(0, maxSharing)
+    : edges;
+  const shown = new Set(shownSharing);
+  const omittedFollowedBoards =
+    truncated || edgeOverflow
+      ? sharing.filter(
+          (edge) =>
+            !shown.has(edge) && visited.has(edge.followerSessionId) && get(edge.ownerSessionId)
+        )
+      : [];
   return {
     parent,
     nodes: network.slice(0, limit),
     peers: network.slice(limit),
-    // Preserve the links that brought peer nodes into the network if edges reach their own cap.
-    sharing: edgeOverflow
-      ? [...connecting, ...edges.filter((edge) => !connecting.has(edge))].slice(0, maxSharing)
-      : edges,
+    sharing: shownSharing,
+    omittedFollowedBoards,
     truncated: truncated || edgeOverflow
   };
 }

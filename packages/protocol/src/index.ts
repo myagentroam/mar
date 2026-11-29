@@ -1678,6 +1678,42 @@ export const sessionCollaborationEdgeSchema = z
   .strict();
 export type SessionCollaborationEdge = z.infer<typeof sessionCollaborationEdgeSchema>;
 
+export const collaborationWhiteboardChangeOperationSchema = z
+  .discriminatedUnion('op', [
+    z
+      .object({
+        op: z.enum(['add', 'update']),
+        id: z.string().min(1).max(64),
+        content: z.string().max(512).nullable(),
+        contentTruncated: z.literal(true).optional()
+      })
+      .strict(),
+    z.object({ op: z.literal('del'), id: z.string().min(1).max(64) }).strict(),
+    z.object({ op: z.literal('clear') }).strict()
+  ])
+  .refine((op) => !('content' in op) || op.content !== null || op.contentTruncated === undefined);
+export type CollaborationWhiteboardChangeOperation = z.infer<
+  typeof collaborationWhiteboardChangeOperationSchema
+>;
+
+export const collaborationWhiteboardChangeDetailsSchema = z
+  .array(
+    z
+      .object({
+        revision: z.number().int().nonnegative(),
+        operations: z.array(collaborationWhiteboardChangeOperationSchema).min(1).max(32),
+        omittedOperations: z.number().int().positive().optional()
+      })
+      .strict()
+  )
+  .max(10);
+export type CollaborationWhiteboardChangeDetails = z.infer<
+  typeof collaborationWhiteboardChangeDetailsSchema
+>;
+export type CollaborationWhiteboardChangeDetail = z.infer<
+  typeof collaborationWhiteboardChangeDetailsSchema
+>[number];
+
 export const collaborationWhiteboardSchema = z
   .object({
     sessionId: collaborationSessionIdSchema,

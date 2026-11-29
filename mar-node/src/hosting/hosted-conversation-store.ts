@@ -523,9 +523,12 @@ export class HostedConversationStore {
   ): Promise<HostedConversationManifest> {
     const parsed = hostedConversationManifestSchema.parse(manifest);
     const current = this.requireConversationById(parsed.id);
+    const titleChanged =
+      parsed.title !== current.title || parsed.titleSource !== current.titleSource;
     const next = hostedConversationManifestSchema.parse({
       ...parsed,
-      updatedAt: Math.max(current.updatedAt, parsed.updatedAt),
+      // Watch and RPC responses can arrive out of order even when both writes share one millisecond.
+      updatedAt: Math.max(current.updatedAt + (titleChanged ? 1 : 0), parsed.updatedAt),
       lastActivityAt: Math.max(current.lastActivityAt, parsed.lastActivityAt)
     });
     if (

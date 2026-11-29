@@ -2572,9 +2572,10 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
   }
 });
 
-test('Interrupted hosted chats synchronize automatic titles and use Rollback instead of Rewind to restore input', async ({
+test('Running hosted chats synchronize automatic titles before interruption and use Rollback to restore input', async ({
   page
 }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   const writes: {
     readonly url: string;
     readonly csrf: string | undefined;
@@ -2676,27 +2677,39 @@ test('Interrupted hosted chats synchronize automatic titles and use Rollback ins
     startedAt: 3,
     completedAt: 4
   } as const;
-  const idleConversation = {
+  const activeRun = {
+    id: targetTurn.runId,
+    status: 'RUNNING',
+    startedAt: targetTurn.startedAt,
+    completedAt: null
+  } as const;
+  const generatedTitle = {
     ...conversation,
-    title: '中断任务生成的标题',
+    title: '托管检查的自动标题',
+    updatedAt: conversation.updatedAt + 1
+  } as const;
+  const idleConversation = {
+    ...generatedTitle,
     activity: { status: 'IDLE', version: 2, updatedAt: 4 }
   } as const;
   const initialSnapshot = {
     ...snapshot,
     conversation: {
-      ...idleConversation,
+      ...conversation,
       title: '首轮用户输入的临时标题',
       activity: { status: 'RUNNING', version: 1, updatedAt: 3 }
     },
+    run: activeRun,
     nodeAppVersion: '0.9.55',
     turns: [retainedTurn, targetTurn],
+    historyNextCursor: null,
     snapshotSequence: 1
   };
   const rolledBackSnapshot = {
     ...initialSnapshot,
     conversation: idleConversation,
+    run: null,
     turns: [retainedTurn],
-    historyNextCursor: null,
     snapshotSequence: 2
   };
   let rollbackBody: Record<string, unknown> | undefined;
@@ -2707,6 +2720,9 @@ test('Interrupted hosted chats synchronize automatic titles and use Rollback ins
   );
   await page.route('**/api/conversation-templates', (route) =>
     json(route, { templates: [snapshot.template] })
+  );
+  await page.route('**/api/nodes/node-1/conversation-templates/template-1/model-options', (route) =>
+    json(route, { models: snapshot.models, defaultModelId: 'model-1' })
   );
   await page.route(
     /\/api\/nodes\/node-1\/hosted-conversations\/conversation-1\/watch$/,
@@ -2730,7 +2746,8 @@ test('Interrupted hosted chats synchronize automatic titles and use Rollback ins
   const breadcrumb = page.locator('.workbench-header .breadcrumb');
   const history = page.locator('.hosted-conversation-history .history-list');
   await expect(breadcrumb).toContainText('首轮用户输入的临时标题');
-  await expect(history.getByText('首轮用户输入的临时标题', { exact: true })).toBeVisible();
+  const historyRow = history.locator('button[aria-current="page"]');
+  await expect(historyRow).toContainText('首轮用户输入的临时标题');
   const userMessage = page.locator('.conversation-item.user_message', {
     hasText: '请重新执行托管检查'
   });
@@ -2744,18 +2761,39 @@ test('Interrupted hosted chats synchronize automatic titles and use Rollback ins
   await expect(rollbackButton).toHaveCount(0);
   expect(rollbackBody).toBeUndefined();
   await emitMockHostedConversationEvent(page, {
-    kind: 'run',
-    conversationId: conversation.id,
-    run: { id: 'run-rollback', status: 'INTERRUPTED', startedAt: 3, completedAt: 4 }
-  });
-  await emitMockHostedConversationEvent(page, {
     kind: 'conversation',
     conversationId: conversation.id,
-    conversation: idleConversation
+    conversation: { ...generatedTitle, activity: initialSnapshot.conversation.activity }
   });
-  await expect(breadcrumb).toContainText('中断任务生成的标题');
-  await expect(history.getByText('中断任务生成的标题', { exact: true })).toBeVisible();
-  await expect(history.getByText('首轮用户输入的临时标题', { exact: true })).toHaveCount(0);
+  await expect(breadcrumb).toContainText(generatedTitle.title);
+  await expect(historyRow).toContainText(generatedTitle.title);
+  await expect(historyRow).toHaveAccessibleDescription('运行中');
+  await expect(rollbackButton).toHaveCount(0);
+  await emitMockHostedConversationEvent(page, {
+    kind: 'run',
+    conversationId: conversation.id,
+    run: { ...activeRun, status: 'INTERRUPTED', completedAt: 4 }
+  });
+  await page.evaluate(
+    (message) => {
+      const { instances, OPEN } = (
+        window as unknown as {
+          __consoleMockWorkbenchWebSocket: { instances: WebSocket[]; OPEN: number };
+        }
+      ).__consoleMockWorkbenchWebSocket;
+      const socket = instances.find(
+        (instance) => instance.url.includes('/api/workbench/live') && instance.readyState === OPEN
+      );
+      if (!socket) throw new Error('Mock Workbench socket is not active');
+      socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message) }));
+    },
+    {
+      type: 'hosted-conversation.activity',
+      nodeId: conversation.nodeId,
+      conversationId: conversation.id,
+      activity: idleConversation.activity
+    }
+  );
   expect(watchRequests.filter((request) => request['mode'] === 'initial')).toHaveLength(1);
   await expect(rollbackButton).toBeVisible();
   const composer = page.getByPlaceholder('发送消息给 MAR Agent');
@@ -2778,10 +2816,11 @@ test('Interrupted hosted chats synchronize automatic titles and use Rollback ins
   await expect(page.getByText('这段历史会被保留。', { exact: true })).toBeVisible();
   await expect(composer).toHaveValue('请重新执行托管检查');
   await expect(composer).toBeFocused();
-  await expect(breadcrumb).toContainText('中断任务生成的标题');
-  await expect(history.getByText('中断任务生成的标题', { exact: true })).toBeVisible();
+  await expect(breadcrumb).toContainText(generatedTitle.title);
+  await expect(historyRow).toContainText(generatedTitle.title);
   expect(rollbackBody).toEqual({
     turnId: 'turn-rollback',
-    boundary: 'turn-retained'
+    boundary: 'turn-retained',
+    itemId: 'rollback-user'
   });
 });

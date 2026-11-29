@@ -27,10 +27,11 @@ export interface HostedConversationRuntimeHandle {
     readonly runtimeScopeId?: string;
   }) => Promise<import('@myagentroam/agent').SteerResult>;
   readonly run: HostedConversationRuntimeRun;
+  /** Resolves with the durable SDK title independently of the Run's terminal result. */
+  readonly automaticTitle?: Promise<string | undefined>;
   readonly completion: Promise<{
     readonly status: 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED';
     readonly completedAt: number;
-    readonly title?: string;
   }>;
   /** User interruption preserves the independent title task; shutdown releases it. */
   readonly cancel: (reason?: 'interrupt' | 'shutdown') => boolean;

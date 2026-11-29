@@ -19,7 +19,16 @@ describe('MAR Agent hosted conversation runtime', () => {
   it.each(['shutdown', 'release', 'dispose'] as const)(
     'keeps automatic title on user cancellation and aborts it on %s',
     async (closing) => {
-      const sessionExecution = execution();
+      const sessionExecution = execution([
+        {
+          eventId: 'input-1',
+          sequence: 1,
+          timestamp: '2026-08-31T00:00:00.000Z',
+          sessionId: 'session-1',
+          executionId: 'execution-1',
+          type: 'input.committed'
+        }
+      ]);
       const hostedAgent = agent({
         openSession: async () => session('session-1', sessionExecution)
       });
@@ -263,9 +272,9 @@ describe('MAR Agent hosted conversation runtime', () => {
     });
     await expect(run.completion).resolves.toEqual({
       status: 'SUCCEEDED',
-      completedAt: 2_000,
-      title: 'Generated report'
+      completedAt: 2_000
     });
+    await expect(run.automaticTitle).resolves.toBe('Generated report');
     expect(openCatalog).toHaveBeenCalledWith({ homeDirectory: '/private/home' });
     expect(listCatalog).toHaveBeenCalledWith({ limit: 200 });
     expect(closeCatalog).toHaveBeenCalledOnce();

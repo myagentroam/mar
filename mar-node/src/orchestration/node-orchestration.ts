@@ -1,6 +1,7 @@
 import type { ExtensionSessionContextProvider } from '@myagentroam/agent/extensions';
 import type { OrchestrationInputSource } from './input-source.js';
 import { WhiteboardService } from './whiteboard/whiteboard-service.js';
+import type { WhiteboardSnapshot } from './whiteboard/whiteboard-store.js';
 
 interface DeliveredBoard {
   readonly runId: string;
@@ -8,7 +9,8 @@ interface DeliveredBoard {
   readonly boardId: string;
   readonly revision: number;
   readonly follow: object | undefined;
-  readonly withChange: boolean;
+  readonly contextGeneration: string | undefined;
+  readonly entries: WhiteboardSnapshot['entries'];
 }
 
 /** Connects actual Run admission and applied inputs to Whiteboard. Session/Run state stays in Node Runtime. */
@@ -61,7 +63,7 @@ export class NodeOrchestration {
       );
     };
     return {
-      requestContext: ({ clientMessageIds, signal }) => {
+      requestContext: ({ clientMessageIds, contextGeneration, signal }) => {
         signal.throwIfAborted();
         const runId = currentRun();
         if (!runId) return {};
@@ -92,36 +94,75 @@ export class NodeOrchestration {
         };
         // A missing followed view means no snapshot to deliver. Detachment preserves the follow;
         // leave ends it. Neither clears the board or adds a marker to the model's existing context.
-        const captured = views.map(
-          ({ role, rootRunId, follow, snapshot: { boardId, ...snapshot }, latestChange }) => {
+        const captured = views.flatMap(
+          ({
+            role,
+            rootRunId,
+            follow,
+            snapshot: { boardId, boardRevision, entries },
+            latestChange
+          }) => {
             const prior = delivered.get(role);
-            // Keep an already delivered revision byte-identical so it does not append again.
-            const withChange =
+            // The own board belongs to the Session; only a followed board's baseline belongs
+            // to a Run binding. Run IDs still scope the delivery receipts used by wake.pending.
+            const previous =
               prior?.boardId === boardId &&
-              (prior.revision === snapshot.boardRevision
-                ? prior.withChange
-                : prior.runId === runId &&
-                  prior.rootRunId === rootRunId &&
-                  prior.follow === follow);
+              prior.contextGeneration === contextGeneration &&
+              (role === 'own' ||
+                (prior.runId === runId && prior.rootRunId === rootRunId && prior.follow === follow))
+                ? prior
+                : undefined;
+            if (previous?.revision === boardRevision) return [];
             const lastChange =
-              withChange && latestChange
+              previous && latestChange
                 ? { actorAgentId: latestChange.actorSessionId, summary: latestChange.summary }
                 : undefined;
-            return {
-              role,
-              delivery: {
-                runId,
-                rootRunId,
-                follow,
-                boardId,
-                revision: snapshot.boardRevision,
-                withChange
-              },
-              item: {
-                id: role === 'own' ? 'mar.node.whiteboard.own' : 'mar.node.whiteboard',
-                content: `${role === 'own' ? `Own board (your Agent ID: ${JSON.stringify(boardId)})` : 'Followed board'}:\n${JSON.stringify({ boardAgentId: boardId, ...snapshot, lastChange })}`
+            const header =
+              role === 'own'
+                ? `Own board (your Agent ID: ${JSON.stringify(boardId)})`
+                : 'Followed board';
+            let content: string;
+            if (previous) {
+              const entryRevisions = new Map(
+                previous.entries.map(({ id, revision }) => [id, revision])
+              );
+              const upsertedEntries = entries.filter(({ id, revision }) => {
+                const priorRevision = entryRevisions.get(id);
+                entryRevisions.delete(id);
+                return priorRevision !== revision;
+              });
+              const delta = {
+                kind: 'delta',
+                boardAgentId: boardId,
+                baseRevision: previous.revision,
+                boardRevision,
+                upsertedEntries,
+                removedEntryIds: [...entryRevisions.keys()],
+                lastChange
+              };
+              content = `${header} delta (apply only the listed changes; keep all other entries):\n${JSON.stringify(delta)}`;
+            } else {
+              const snapshot = { kind: 'snapshot', boardAgentId: boardId, boardRevision, entries };
+              content = `${header} full snapshot:\n${JSON.stringify(snapshot)}`;
+            }
+            return [
+              {
+                role,
+                delivery: {
+                  runId,
+                  rootRunId,
+                  follow,
+                  boardId,
+                  revision: boardRevision,
+                  contextGeneration,
+                  entries
+                },
+                item: {
+                  id: role === 'own' ? 'mar.node.whiteboard.own' : 'mar.node.whiteboard',
+                  content
+                }
               }
-            };
+            ];
           }
         );
         return {

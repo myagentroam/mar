@@ -39,7 +39,7 @@ interface WhiteboardServiceOptions {
   activeOwnerRunId(ownerSessionId: string): string | undefined;
   boardInWorkspace(ownerSessionId: string, workspaceId: string): boolean;
   canRecover?(participant: Participant, ownerSessionId: string): boolean;
-  changed?(workspaceId: string): void;
+  changed?(workspaceId: string, kind: 'board' | 'sharing'): void;
 }
 
 /** Owns temporary board bindings and revision notices. The Node Run owner decides liveness. */
@@ -91,7 +91,7 @@ export class WhiteboardService {
     const binding = this.follows.get(source.id)?.[0] ?? this.own(source);
     if (binding.ownerSessionId !== target.sessionId) {
       this.follows.set(targetRunId, [this.newFollow(binding)]);
-      this.options.changed?.(target.workspaceId);
+      this.options.changed?.(target.workspaceId, 'sharing');
     }
   }
 
@@ -199,7 +199,7 @@ export class WhiteboardService {
         'No active whiteboard for that Agent ID can be joined.'
       );
     this.follows.set(runId, [this.newFollow(this.own(root))]);
-    this.options.changed?.(run.workspaceId);
+    this.options.changed?.(run.workspaceId, 'sharing');
     return { boardAgentId: boardId, changed: true };
   }
 
@@ -209,7 +209,7 @@ export class WhiteboardService {
     const binding = this.follows.get(runId)?.[0];
     if (!binding) return { changed: false };
     this.follows.delete(runId);
-    this.options.changed?.(run.workspaceId);
+    this.options.changed?.(run.workspaceId, 'sharing');
     return { boardAgentId: binding.ownerSessionId, changed: true };
   }
 
@@ -251,7 +251,7 @@ export class WhiteboardService {
       // An edit after capture is not in the accepted snapshot and must remain pending.
       if (liveRun && live?.reconnect && captured?.reconnect) {
         this.follows.set(runId, [captured.binding]);
-        this.options.changed?.(liveRun.workspaceId);
+        this.options.changed?.(liveRun.workspaceId, 'sharing');
       }
       return true;
     };
@@ -302,7 +302,7 @@ export class WhiteboardService {
     const binding = this.writable(run, input.expectedBoardId);
     const result = this.options.store().update(binding.ownerSessionId, run.sessionId, input);
     if (result.changed) {
-      this.options.changed?.(run.workspaceId);
+      this.options.changed?.(run.workspaceId, 'board');
       const previous = this.notices.get(binding.rootRunId)?.find(({ writer }) => writer !== runId);
       const latest = { writer: runId, revision: result.boardRevision };
       this.notices.set(binding.rootRunId, previous ? [latest, previous] : [latest]);
@@ -351,6 +351,6 @@ export class WhiteboardService {
     this.follows.delete(runId);
     this.notices.delete(runId);
     this.listenersByRoot.delete(runId);
-    if (hadSharing) this.options.changed?.(workspaceId);
+    if (hadSharing) this.options.changed?.(workspaceId, 'sharing');
   }
 }

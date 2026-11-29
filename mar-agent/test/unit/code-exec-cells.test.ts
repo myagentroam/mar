@@ -630,7 +630,7 @@ observe.text('after');`
     { label: 'null', options: { action: null } },
     { label: 'poll', options: { action: 'poll' } }
   ])(
-    'waits thirty seconds initially and ten seconds for a $label poll action',
+    'uses a thirty-second window for both the initial wait and the subsequent $label poll action',
     async ({ options }) => {
       vi.useFakeTimers();
       const cells = new CodeCells();
@@ -651,6 +651,7 @@ observe.text('after');`
         await vi.advanceTimersByTimeAsync(29999);
         expect(settled).toBe(false);
         await vi.advanceTimersByTimeAsync(1);
+        expect(settled).toBe(true);
         const started = await starting;
         expect(data(started).status).toBe('running');
         settled = false;
@@ -660,10 +661,11 @@ observe.text('after');`
             settled = true;
             return result;
           });
-        await vi.advanceTimersByTimeAsync(9999);
+        await vi.advanceTimersByTimeAsync(29999);
         expect(settled).toBe(false);
         await vi.advanceTimersByTimeAsync(1);
-        expect(data(await waiting).status).toBe('running');
+        expect(settled).toBe(true);
+        expect((await waiting).data).toMatchObject({ status: 'running', waitOutcome: 'timeout' });
       } finally {
         finish?.();
         await cells.dispose();

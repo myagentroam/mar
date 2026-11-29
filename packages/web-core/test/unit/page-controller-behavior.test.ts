@@ -2591,6 +2591,25 @@ describe('Workbench controller composition behavior', () => {
     captured.setDraft!(false);
     captured.setSession!('main');
     const query = () => captured.workspaceWatch!.sessionNavigation!();
+    const summaries = [
+      {
+        anchorSessionId: 'main',
+        descendantCount: 0,
+        activeCount: 0,
+        runningCount: 0,
+        sleepingCount: 0,
+        hasActiveDescendants: false,
+        hasRunningCollaborators: true
+      }
+    ];
+    captured.workspaceWatch?.onSnapshot(
+      workspace.nodeId,
+      workspace.workspaceId,
+      { sessionNavigation: { sessions: [], summaries, tree: null, missingSessionIds: [] } },
+      'sessionNavigation',
+      1,
+      query()
+    );
     page.sessionList.setSessionTreeAnchor('main', true);
     expect(query()).toMatchObject({
       treeAnchor: 'main',
@@ -2601,6 +2620,8 @@ describe('Workbench controller composition behavior', () => {
       treeAnchor: 'main',
       collaboration: { boardSessionId: 'peer' }
     });
+    expect(page.sessionList.sessionNavigationSummaries).toEqual(summaries);
+    expect(page.sessionList.sessionNavigationSnapshot).toBeUndefined();
     page.sessionList.setSessionTreeAnchor(undefined);
     expect(query()?.collaboration).toBeUndefined();
   });

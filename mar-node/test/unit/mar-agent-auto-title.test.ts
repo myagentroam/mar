@@ -47,7 +47,7 @@ const model: MarAgentRuntimeModelConfiguration = {
   enabled: true
 };
 
-async function fixture() {
+async function fixture(commitsInput = true) {
   const home = await mkdtemp(join(tmpdir(), 'mar-node-auto-title-'));
   homes.push(home);
   let pending = true;
@@ -58,7 +58,6 @@ async function fixture() {
     return {
       executionId,
       async *[Symbol.asyncIterator]() {
-        pending = false;
         yield {
           eventId: `started-${ordinal}`,
           sequence: 1,
@@ -68,6 +67,17 @@ async function fixture() {
           type: 'execution.started',
           mode: 'run'
         } as AgentEvent;
+        if (commitsInput) {
+          pending = false;
+          yield {
+            eventId: `input-${ordinal}`,
+            sequence: 2,
+            timestamp: '2026-01-01T00:00:00.000Z',
+            sessionId: 'native-session',
+            executionId,
+            type: 'input.committed'
+          } as AgentEvent;
+        }
       },
       result: async () => ({ executionId, status: 'completed' as const, finalAnswer: 'Done' }),
       cancel: vi.fn()
@@ -121,7 +131,7 @@ async function fixture() {
     ...executionActivity(),
     adopt: vi.fn(),
     promote: vi.fn(),
-    syncTitle: vi.fn(),
+    syncTitle: vi.fn().mockResolvedValue(true),
     emit: vi.fn(),
     emitItem: vi.fn(),
     run: vi.fn(),
@@ -361,7 +371,8 @@ describe('Node host auto title', () => {
     { kind: 'ordinary', cancellation: 'before-title' },
     { kind: 'hosted', cancellation: 'before-title' },
     { kind: 'ordinary', cancellation: 'after-title' },
-    { kind: 'hosted', cancellation: 'after-title' }
+    { kind: 'hosted', cancellation: 'after-title' },
+    { kind: 'ordinary', cancellation: 'after-failed-sync' }
   ] as const)(
     'persists and projects a title through the real $kind SDK with $cancellation cancellation',
     async ({ kind, cancellation }) => {
@@ -441,14 +452,15 @@ describe('Node host auto title', () => {
         }
       ];
       const runner = new MarAgentRunner(f.home);
+      let syncedTitle: string | undefined;
       f.host.syncTitle.mockImplementation(async (nativeSessionId: string) => {
-        expect(
-          await runner.readManagedRunnerTitle(
-            { runner: 'mar-agent', externalSessionId: nativeSessionId } as NodeAgentSession,
-            nativeSessionId
-          )
-        ).toBe('Project inspection');
+        syncedTitle = await runner.readManagedRunnerTitle(
+          { runner: 'mar-agent', externalSessionId: nativeSessionId } as NodeAgentSession,
+          nativeSessionId
+        );
+        return syncedTitle !== undefined;
       });
+      if (cancellation === 'after-failed-sync') f.host.syncTitle.mockResolvedValueOnce(false);
       const ordinary = new MarAgentManagedRunController(runner, f.host, {
         generateTitle,
         createAgent: (options) =>
@@ -461,7 +473,7 @@ describe('Node host auto title', () => {
       const cancelFirst = async (cancel: () => unknown) => {
         if (cancellation === 'none') return;
         await Promise.all([titleRequest, mainRequest]);
-        if (cancellation === 'after-title') await generated;
+        if (cancellation !== 'before-title') await generated;
         expect(cancel()).toBe(true);
         expect(titleSignal?.aborted).toBe(false);
         finishTitle();
@@ -490,11 +502,27 @@ describe('Node host auto title', () => {
             mcpServers: [],
             images: []
           });
+          if (cancellation === 'after-title' || cancellation === 'after-failed-sync') {
+            await mainRequest;
+            // The server is still holding the main response open until we interrupt it.
+            await vi.waitFor(() => expect(f.host.syncTitle).toHaveBeenCalledOnce());
+            if (cancellation === 'after-title')
+              await vi.waitFor(() => expect(syncedTitle).toBe('Project inspection'));
+            expect(f.host.emit).not.toHaveBeenCalledWith(
+              'first',
+              expect.stringMatching(/^run\.(completed|cancelled|failed)$/),
+              expect.anything(),
+              expect.anything()
+            );
+          }
           await cancelFirst(() =>
             ordinary.cancel('first', cancellation === 'after-title' ? 'INTERRUPT' : 'CANCEL')
           );
           await first;
-          expect(f.host.syncTitle).toHaveBeenCalledOnce();
+          expect(f.host.syncTitle).toHaveBeenCalledTimes(
+            cancellation === 'after-failed-sync' ? 2 : 1
+          );
+          expect(syncedTitle).toBe('Project inspection');
           sessionId = f.host.promote.mock.calls[0]![1] as string;
           await managedRun(ordinary)({
             runId: 'second',
@@ -537,10 +565,18 @@ describe('Node host auto title', () => {
             mcpServers: []
           };
           const first = await hosted.startRun(runInput);
+          if (cancellation === 'after-title') {
+            await mainRequest;
+            let hostedTitle: string | undefined;
+            void first.automaticTitle?.then((title) => {
+              hostedTitle = title;
+            });
+            await vi.waitFor(() => expect(hostedTitle).toBe('Project inspection'));
+          }
           await cancelFirst(() => first.cancel());
+          await expect(first.automaticTitle).resolves.toBe('Project inspection');
           await expect(first.completion).resolves.toMatchObject({
-            status: cancellation === 'none' ? 'SUCCEEDED' : 'INTERRUPTED',
-            title: 'Project inspection'
+            status: cancellation === 'none' ? 'SUCCEEDED' : 'INTERRUPTED'
           });
           const second = await hosted.startRun({
             ...runInput,
@@ -549,9 +585,9 @@ describe('Node host auto title', () => {
             userPrompt: 'Continue'
           });
           await expect(second.completion).resolves.toMatchObject({
-            status: 'SUCCEEDED',
-            title: 'Project inspection'
+            status: 'SUCCEEDED'
           });
+          await expect(second.automaticTitle).resolves.toBe('Project inspection');
         }
         const catalog = await openAgentSessionCatalog({ homeDirectory: f.home });
         try {
@@ -649,10 +685,10 @@ describe('Node host auto title', () => {
     }
   );
 
-  it.each(['compact', 'resume', 'failure', 'persist-failure'] as const)(
+  it.each(['compact', 'resume', 'uncommitted', 'failure', 'persist-failure'] as const)(
     'does not let %s produce an automatic title or fail the main task',
     async (scenario) => {
-      const f = await fixture();
+      const f = await fixture(scenario !== 'uncommitted');
       if (scenario === 'failure') f.generateTitle.mockRejectedValue(new Error('title unavailable'));
       if (scenario === 'persist-failure')
         vi.mocked(f.agent.setSessionTitle).mockRejectedValue(new Error('title write unavailable'));

@@ -499,8 +499,12 @@ export class NodeConnector {
         const session = this.database?.getSessionRecord(owner);
         return session?.workspaceId === workspaceId && session.runner === 'mar-agent';
       },
-      changed: (workspaceId) => {
-        void this.workspaceWorkbenchService?.invalidateTopic(workspaceId, 'collaboration');
+      changed: (workspaceId, kind) => {
+        // A sharing change can update the entry badge even with the network dialog closed.
+        void this.workspaceWorkbenchService?.invalidateTopic(
+          workspaceId,
+          kind === 'sharing' ? 'sessionNavigation' : 'collaboration'
+        );
       },
       canRecover: (run, owner) => {
         if (this.database?.getSessionRecord(owner)?.workspaceId !== run.workspaceId) return false;
@@ -691,8 +695,9 @@ export class NodeConnector {
       emitItem: (runId, item) => this.emitConversationItem(runId, item),
       appendImages: (runId, images) =>
         this.runAttachmentService.append(runId, images.filter(isRunnerImageAttachment)),
-      syncTitle: (sessionId, nativeSessionId, cwd) =>
-        this.managedRunnerSessions.refreshTitle(sessionId, nativeSessionId, cwd),
+      syncTitle: async (sessionId, nativeSessionId, cwd) => {
+        await this.managedRunnerSessions.refreshTitle(sessionId, nativeSessionId, cwd);
+      },
       commandState: (sessionId, commandId) => this.commandStates.get(sessionId, commandId),
       setCommandState: (sessionId, state) => this.commandStates.set(sessionId, state),
       clearCommandState: (sessionId, commandId) => this.commandStates.clear(sessionId, commandId),
@@ -958,8 +963,9 @@ export class NodeConnector {
         this.sessionIdentityService.promote(sessionId, nativeSessionId),
       send: (type, payload) => this.send(type, payload),
       emitItem: (runId, item) => this.emitConversationItem(runId, item),
-      syncTitle: (sessionId, nativeSessionId, cwd) =>
-        this.managedRunnerSessions.refreshTitle(sessionId, nativeSessionId, cwd),
+      syncTitle: async (sessionId, nativeSessionId, cwd) => {
+        await this.managedRunnerSessions.refreshTitle(sessionId, nativeSessionId, cwd);
+      },
       setChannelToken: (sessionId, token) => this.runtime.setChannelToken(sessionId, token),
       commandState: (sessionId, commandId) => this.commandStates.get(sessionId, commandId),
       setCommandState: (sessionId, state) => this.commandStates.set(sessionId, state),
@@ -1878,6 +1884,9 @@ export class NodeConnector {
       scheduleContextRefresh: (sessionId) => this.sessionContextService.schedule(sessionId),
       refreshWorkspaceSessions: (workspaceId) =>
         this.workspaceWorkbenchService.ensureTopicSnapshot(workspaceId, 'sessions'),
+      invalidateSessionNavigation: (workspaceId) => {
+        void this.workspaceWorkbenchService.invalidateTopic(workspaceId, 'sessionNavigation');
+      },
       onRunStarted: (run, at) => this.executionLifecycle.started(run, at),
       onTerminalRun: (run, status, at, reason) =>
         this.executionLifecycle.terminal(run, status, at, reason),

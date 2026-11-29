@@ -279,7 +279,6 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
     if (this.#active.has(input.sessionId)) throw new Error('HOSTED_CONVERSATION_RUN_ACTIVE');
     const { agent, mcp, closeImages, models } = await this.#createRuntime(input, input.signal);
     const titleController = new AbortController();
-    let titleTask: Promise<string | undefined> | undefined;
     let metadata: Awaited<ReturnType<Agent['getSession']>> | undefined;
     let execution: ReturnType<Awaited<ReturnType<Agent['openSession']>>['run']>;
     let session: Awaited<ReturnType<Agent['openSession']>>;
@@ -305,32 +304,55 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
     const startedAt = this.#now();
     let settled = false;
     const normalizer = new MarAgentConversationNormalizer();
+    const titleInputCommitted = Promise.withResolvers<string | undefined>();
+    const automaticTitle = titleInputCommitted.promise
+      .then(async (expectedTitle) => {
+        if (expectedTitle !== undefined && !titleController.signal.aborted) {
+          const title = await this.#generateTitle({
+            models: sdkModelConfigurations(
+              models.filter((model) => input.models.some((candidate) => candidate.id === model.id))
+            ),
+            currentModelId: input.modelId,
+            prompt: input.userPrompt,
+            ...(input.onModelUsage === undefined
+              ? {}
+              : {
+                  onModelUsage: (usage: import('@myagentroam/agent').ModelRequestUsage) =>
+                    input.onModelUsage!({
+                      ...usage,
+                      sessionId: input.sessionId,
+                      executionId: execution.executionId,
+                      purpose: 'title',
+                      agentRole: 'root'
+                    })
+                }),
+            signal: titleController.signal
+          }).catch(() => undefined);
+          if (title && !titleController.signal.aborted) {
+            const saved = await agent
+              .setSessionTitle(input.sessionId, title, {
+                automatic: true,
+                expectedTitle,
+                executionId: execution.executionId
+              })
+              .catch(() => false);
+            if (saved && !titleController.signal.aborted) return title;
+          }
+        }
+        if (titleController.signal.aborted) return undefined;
+        // A later Run can restore a native title that was not projected into the manifest.
+        return this.#readGeneratedTitle(input.homeDirectory, input.sessionId);
+      })
+      .catch(() => undefined);
     const completion = (async () => {
       try {
         for await (const event of execution) {
-          if (event.type === 'execution.started' && metadata?.automaticTitlePending && !titleTask)
-            titleTask = this.#generateTitle({
-              models: sdkModelConfigurations(
-                models.filter((model) =>
-                  input.models.some((candidate) => candidate.id === model.id)
-                )
-              ),
-              currentModelId: input.modelId,
-              prompt: input.userPrompt,
-              ...(input.onModelUsage === undefined
-                ? {}
-                : {
-                    onModelUsage: (usage: import('@myagentroam/agent').ModelRequestUsage) =>
-                      input.onModelUsage!({
-                        ...usage,
-                        sessionId: input.sessionId,
-                        executionId: execution.executionId,
-                        purpose: 'title',
-                        agentRole: 'root'
-                      })
-                  }),
-              signal: titleController.signal
-            }).catch(() => undefined);
+          if (
+            event.type === 'input.committed' &&
+            metadata?.automaticTitlePending &&
+            input.userPrompt.trim().length > 0
+          )
+            titleInputCommitted.resolve(metadata.title);
           await this.#onEvent?.(input.conversationId, event);
           for (const projected of projectHostedEvent(
             normalizer,
@@ -344,18 +366,8 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
             await input.onEvent?.(projected);
         }
         const result = await execution.result();
-        const generatedTitle = await titleTask;
-        if (generatedTitle && !titleController.signal.aborted)
-          await agent
-            .setSessionTitle(input.sessionId, generatedTitle, {
-              automatic: true,
-              expectedTitle: metadata!.title,
-              executionId: execution.executionId
-            })
-            .catch(() => undefined);
-        const title = await this.#readGeneratedTitle(input.homeDirectory, input.sessionId).catch(
-          () => undefined
-        );
+        titleInputCommitted.resolve(undefined);
+        await automaticTitle;
         return {
           status:
             result.status === 'completed'
@@ -363,21 +375,17 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
               : result.status === 'cancelled'
                 ? ('INTERRUPTED' as const)
                 : ('FAILED' as const),
-          completedAt: this.#now(),
-          ...(title === undefined ? {} : { title })
+          completedAt: this.#now()
         };
       } catch {
-        const title = await this.#readGeneratedTitle(input.homeDirectory, input.sessionId).catch(
-          () => undefined
-        );
         return {
           status: 'FAILED' as const,
-          completedAt: this.#now(),
-          ...(title === undefined ? {} : { title })
+          completedAt: this.#now()
         };
       } finally {
         titleController.abort();
-        await titleTask;
+        titleInputCommitted.resolve(undefined);
+        await automaticTitle;
         settled = true;
         this.#active.delete(input.sessionId);
         await agent.dispose().catch(() => undefined);
@@ -392,6 +400,7 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
         startedAt,
         completedAt: null
       },
+      automaticTitle,
       completion,
       steer: (request) => {
         if (

@@ -227,9 +227,9 @@ Code Mode 默认关闭。只有在模型配置中开启 **Code Mode** 且 Host �
 
 `code_exec`、`code_exec_wait`、`question` 和仅限直调的工具不能在 cell 内调用。普通外部 MCP 默认支持程序化调用，明确限定直调的工具仍走直调。开启 Code Mode 时用 `tools.tool_search` 搜索延迟加载的工具；SDK 单独提供匹配定义，无需观察结果，也不会改变当前 cell 的工具列表。发现的工具从下一轮模型请求起可用。关闭 Code Mode 时直接调用 `tool_search`。所有工具调用必须等待完成。语言隔离不替代 Host 的文件权限、进程与操作系统沙箱策略，也不使有写入权限的工具变为只读。输入和文本输出各限 1 MiB，每 cell 最多 128 次工具调用；同步 JavaScript 执行预算为 120 秒，异步工具等待不消耗该预算，cell 不设固定墙钟总时限。取消、超时或结果超限可能发生在部分操作完成之后；失败不会回滚已完成修改。
 
-启动后台进程后，使用返回的 `processId` 调用 `exec_wait`，默认等待，也支持 `action: "write"` 与 `action: "cancel"`。cell 内等待仍遵守工具自身超时及 Host 策略。`exec` 不接受旧的 `action` 参数。首次等待默认 10 秒，`exec_wait` 的等待默认 60 秒；两者最多等待 300 秒。显式传入低于 10000 ms 的 `yieldMs`（包括 0）按 10 秒等待窗口处理，进程提前结束则提前返回。取消等待不会终止进程，等待窗口也不会延长执行总超时。
+启动后台进程后，使用返回的 `processId` 调用 `exec_wait`，默认等待，也支持 `action: "write"` 与 `action: "cancel"`。cell 内等待仍遵守工具自身超时及 Host 策略。`exec` 不接受旧的 `action` 参数。首次等待默认 30 秒，`exec_wait` 的等待默认 60 秒；两者最多等待 300 秒。显式传入低于 10000 ms 的 `yieldMs`（包括 0）按 10 秒等待窗口处理，进程提前结束则提前返回。取消等待不会终止进程，等待窗口也不会延长执行总超时。
 
-后台 cell 属于 Session 温资源。`code_exec` 首次默认等待 30 秒，`code_exec_wait` 默认等待 10 秒；显式等待值不改变内部工具的等待窗口。`cell.yield_control()` 只结束当前等待并返回已有输出，JS 继续后台执行；也可通过首行 `// @options: {"yieldMs":30000}` 设置首次等待窗口；输出预算由 Runtime 固定控制。返回 `cellId` 后直接调用 `code_exec_wait` 获取增量或终态，`action` 默认 `poll` 等待，传 `action: "cancel"` 才显式终止。当前 Execution 结束或取消不会终止已登记的 cell；后续 Execution 可从保留资源提示接管。Session 资源回收、超时或 Host 退出会终止 cell，进程重启不恢复 JS 执行状态。终态结果仅有界缓存，重复领取带 `cached: true`。
+后台 cell 属于 Session 温资源。`code_exec` 首次默认等待 30 秒，`code_exec_wait` 也默认等待 30 秒；显式等待值不改变内部工具的等待窗口。`cell.yield_control()` 只结束当前等待并返回已有输出，JS 继续后台执行；也可通过首行 `// @options: {"yieldMs":30000}` 设置首次等待窗口；输出预算由 Runtime 固定控制。返回 `cellId` 后直接调用 `code_exec_wait` 获取增量或终态，`action` 默认 `poll` 等待，传 `action: "cancel"` 才显式终止。当前 Execution 结束或取消不会终止已登记的 cell；后续 Execution 可从保留资源提示接管。Session 资源回收、超时或 Host 退出会终止 cell，进程重启不恢复 JS 执行状态。终态结果仅有界缓存，重复领取带 `cached: true`。
 
 后续 Execution 可以等待后台 cell 并收取结果，但不会把自己的协作身份授予该 cell。原 Execution 结束或取消后，旧 cell 发起的新 `agent_*`、`whiteboard` 调用和新的工具审批请求会被拒绝。
 

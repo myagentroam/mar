@@ -317,6 +317,7 @@ export function createExecutionInput(input: {
     ): Promise<unknown>;
     enqueue(content: ExtensionPromptInput, call: ExtensionOperationContext): Promise<unknown>;
     project(actual: ExtensionPromptInput, metadata: NonNullable<ModelMessage['metadata']>): void;
+    notifyInitialUserInput(): Promise<void>;
   }): Promise<boolean> => {
     if (pendingInputs.size) await appendMailboxMessages(true);
     let entered = false;
@@ -354,6 +355,7 @@ export function createExecutionInput(input: {
           ports.project(actual, metadata);
         }
       );
+      if (internal.inputSource === undefined) await ports.notifyInitialUserInput();
       return {};
     };
     const { input: request, internal } = ports;

@@ -96,10 +96,10 @@ describe('local workspace tools', () => {
     expect(execProperties.timeoutMs?.maximum).toBe(TOOL_EXECUTION_LIMITS.execMaxTimeoutMs);
     expect(execProperties.yieldMs?.default).toBe(TOOL_EXECUTION_LIMITS.execDefaultYieldMs);
     expect(execProperties.yieldMs?.maximum).toBe(300_000);
-    expect(execProperties.yieldMs?.description).toContain('default: 10000; floor: 10000');
+    expect(execProperties.yieldMs?.description).toContain('default: 30000; floor: 10000');
     expect(execToolDefinition.inputSchema.required).toEqual(['command']);
     expect(execProperties.action).toBeUndefined();
-    expect(TOOL_EXECUTION_LIMITS.execDefaultYieldMs).toBe(10_000);
+    expect(TOOL_EXECUTION_LIMITS.execDefaultYieldMs).toBe(30_000);
     expect(TOOL_EXECUTION_LIMITS.execMaxYieldMs).toBe(300_000);
     expect(TOOL_EXECUTION_LIMITS.viewImageMaxBytes).toBe(3_145_728);
     expect(TOOL_EXECUTION_LIMITS.viewImageMaxSourceBytes).toBe(20_971_520);

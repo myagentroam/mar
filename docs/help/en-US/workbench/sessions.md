@@ -1,6 +1,6 @@
 ---
 title: Create and Manage Sessions
-lastUpdated: 2026-11-28
+lastUpdated: 2026-11-29
 ---
 
 # Create and Manage Sessions
@@ -11,7 +11,7 @@ Group tabs show only their names and selected state, without running counts or u
 
 Click or tap the conversation title to share or rename the session, view its collaboration network, or manage its prompt and scheduled task where supported. Use the session list's More menu to pin, reorder, or delete it. **Copy session ID** is available from the title and list menus; the ID is not shown in the header.
 
-Open the **Collaboration Network** dialog from the icon beside the title, the title menu, or the list menu. Open it from any level in Main or Aside to see that session’s ancestors, siblings, and other connected branches. The session you open the dialog from keeps its blue Current session outline even when you view another collaboration whiteboard. Large networks show a notice if the display limit is reached. Solid arrows point from parent sessions to their children; dashed lines indicate a currently shared collaboration whiteboard. Collaboration whiteboards are not nodes. The graph automatically scales and centers the current session. Use the mouse wheel or zoom buttons to zoom from 10% to 100%, and drag to pan. On a phone, drag with one finger or pinch with two fingers to zoom. The right panel starts with the current session’s collaboration whiteboard. Select a node to see its own board, or select a dashed line to highlight the relationship and see its shared board. Select a node again to return to that session’s own board. Board entries and recent changes are shown directly and cannot be edited. Use a session node’s **More** (···) button or right-click the node to open that session in Main or Aside. Closing the dialog leaves the current session unchanged. Older Nodes without network support continue to open the session tree from the same entry points.
+Open the **Collaboration Network** dialog from the icon beside the title, the title menu, or the list menu. Open it from any level in Main or Aside to see that session’s ancestors, siblings, and other connected branches. The session you open the dialog from keeps its blue Current session outline even when you view another collaboration whiteboard. Large networks show a notice if the display limit is reached. A green dot on a session means it is running. A green dot on the network button means another session in that network is running, even if it is not shown in the graph. Solid arrows point from parent sessions to their children; dashed lines indicate a currently shared collaboration whiteboard. Collaboration whiteboards are not nodes. The graph automatically scales and centers the current session. Use the mouse wheel or zoom buttons to zoom from 10% to 100%, and drag to pan. On a phone, drag with one finger or pinch with two fingers to zoom. The right panel shows the board the selected session follows, or its own board if it follows none. Use the swap icon in the panel’s top-right corner to switch between these two boards without changing what the session follows. Select a dashed line to highlight the relationship and see its shared board directly. Board entries and recent operations are read-only; older changes may show only a summary. Use a session node’s **More** (···) button or right-click the node to open that session in Main or Aside. Closing the dialog leaves the current session unchanged. Older Nodes without network support continue to open the session tree from the same entry points.
 
 A session can be open in both the main work area and Aside. Opening either side does not close the other, and reopening the same location does not refresh its conversation. Each Workspace keeps independent Main and Aside drafts for message text, skill tags, and references. Switching sessions or starting a new session on one side preserves its input; switching Workspaces restores that Workspace's draft for each side. Even the same session has independent input on both sides, while concurrent duplicate submissions are still prevented. Queued-message edits remain bound to their original session. Closing an Aside session tab stops displaying the conversation there; it does not end the Agent's task, delete the session, or close the main work area.
 
@@ -50,6 +50,8 @@ Changes do not interrupt the current execution. They apply from the next executi
 Sessions discovered from an external Agent appear normally. Their first message automatically validates and activates a safe continuation path; if validation fails, no Run is created.
 
 After a Node restarts, sessions may appear in batches. A slower Agent does not delay sessions already found. Sessions keep their custom titles when they reappear in the list.
+
+A new MAR Agent session uses the first message as a temporary title. The session list and header update as soon as the automatic title is ready, even while the task is still running. A manual title is never overwritten by an automatic title.
 
 ## Clean up sessions
 

@@ -1369,13 +1369,14 @@ test('Page-level Workbench WebSocket coalesces high-frequency events without tur
       }
     }
   });
+  await expect(page.locator('.session-list')).toContainText('推送后的会话标题');
+  await expect(page.locator('.conversation-title-text')).toHaveText('推送后的会话标题');
   await page.waitForTimeout(400);
   expect(turnRequests).toBe(0);
-  await page.locator('.conversation-item.tool_call summary').click();
+  await page.locator('[data-entry-key="session-1:run-1:tool-24"] summary').click();
   await expect(page.getByText('读取文件 24', { exact: true })).toHaveCount(1);
   await expect(page.locator('.user-input-card')).toHaveCount(1);
   await expect(page.getByText('实时问答不能重复')).toHaveCount(1);
-  await expect(page.locator('.session-list')).toContainText('推送后的会话标题');
   expect(
     await page.evaluate(
       () =>

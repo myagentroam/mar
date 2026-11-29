@@ -220,6 +220,28 @@ describe('Session Navigation bounded tree', () => {
         'sibling'
       ]);
 
+      f.activate('relay');
+      f.activate('sibling', true);
+      const closedNetwork = {
+        workspaceId: f.workspace.id,
+        sessionIds: [],
+        summaryAnchors: ['owner', 'relay', 'root'],
+        limit: 1
+      };
+      expect(f.catalog.navigation(closedNetwork, { userId: 7, whiteboard }).summaries).toEqual([
+        expect.objectContaining({
+          anchorSessionId: 'owner',
+          hasRunningCollaborators: true,
+          runningCount: 0,
+          sleepingCount: 1
+        }),
+        expect.objectContaining({ anchorSessionId: 'relay', hasRunningCollaborators: false }),
+        expect.objectContaining({ anchorSessionId: 'root', hasRunningCollaborators: false })
+      ]);
+      expect(
+        f.catalog.navigation(closedNetwork, { userId: 8, whiteboard }).summaries[0]
+      ).toMatchObject({ hasRunningCollaborators: false });
+
       for (let i = 0; i < 40; i++) {
         const id = `other-${i}`;
         f.database.saveNativeSessionMetadata({
@@ -244,7 +266,10 @@ describe('Session Navigation bounded tree', () => {
       active.delete('owner');
       changed.mockClear();
       whiteboard.release('owner', f.workspace.id);
-      expect(changed).toHaveBeenCalledWith(f.workspace.id);
+      expect(changed).toHaveBeenCalledWith(f.workspace.id, 'sharing');
+      expect(
+        f.catalog.navigation(closedNetwork, { userId: 7, whiteboard }).summaries[0]
+      ).toMatchObject({ hasRunningCollaborators: false });
       const read = (id: string) =>
         f.catalog.navigation(
           { ...request, collaboration: { boardSessionId: id } },
@@ -252,10 +277,70 @@ describe('Session Navigation bounded tree', () => {
         );
       expect(read('owner').collaboration).toMatchObject({
         sharing: [{ ownerSessionId: 'child', followerSessionId: 'other-39' }],
-        board: { entries: [{ content: 'Shared decision' }] }
+        board: {
+          entries: [{ content: 'Shared decision' }],
+          recentChanges: [{ revision: 1, summary: 'add: 1' }]
+        },
+        boardChangeDetails: [
+          {
+            revision: 1,
+            operations: [{ op: 'add', id: 'w1', content: 'Shared decision' }]
+          }
+        ]
       });
-      expect(read('unknown').collaboration?.board).toBeNull();
+      f.database.raw
+        .prepare(
+          'INSERT OR REPLACE INTO whiteboards (owner_session_id,revision,next_entry,entries,recent_changes) VALUES (?,?,?,?,?)'
+        )
+        .run(
+          'owner',
+          1,
+          2,
+          JSON.stringify([{ id: 'w1', revision: 1, content: 'Shared decision' }]),
+          JSON.stringify([{ boardRevision: 1, actorSessionId: 'peer', at: 1, summary: 'add: 1' }])
+        );
+      const legacyRead = read('owner').collaboration;
+      expect(legacyRead?.board?.recentChanges).toEqual([
+        expect.objectContaining({ revision: 1, summary: 'add: 1' })
+      ]);
+      expect(legacyRead).not.toHaveProperty('boardChangeDetails');
+
+      const unavailable = read('unknown').collaboration;
+      expect(unavailable?.board).toBeNull();
+      expect(unavailable).not.toHaveProperty('boardChangeDetails');
       expect(read('foreign-parent').collaboration?.board).toBeNull();
+    } finally {
+      f.database.close();
+    }
+  });
+
+  it('retains a visible follower’s board and the full-network running summary when the canvas omits the owner', () => {
+    const f = fixture();
+    try {
+      for (let i = 0; i < 35; i++) f.register(`idle-${i}`, 'root');
+      f.register('external-board-owner');
+      f.register('external-running', 'external-board-owner');
+      f.activate('external-running');
+      const edge = { ownerSessionId: 'external-board-owner', followerSessionId: 'root' };
+      const whiteboard = { relationships: () => [edge] } as unknown as WhiteboardService;
+      const result = f.catalog.navigation(
+        {
+          workspaceId: f.workspace.id,
+          sessionIds: [],
+          summaryAnchors: ['root'],
+          treeAnchor: 'root',
+          collaboration: {},
+          limit: 1
+        },
+        { userId: 7, whiteboard }
+      );
+      expect(result.collaboration).toMatchObject({
+        truncated: true,
+        sharing: [],
+        omittedFollowedBoards: [edge]
+      });
+      expect(result.collaboration?.peers.map(({ id }) => id)).not.toContain('external-board-owner');
+      expect(result.summaries[0]).toMatchObject({ hasRunningCollaborators: true, runningCount: 0 });
     } finally {
       f.database.close();
     }

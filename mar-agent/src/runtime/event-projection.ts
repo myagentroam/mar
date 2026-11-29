@@ -22,6 +22,7 @@ export function eventForPersistence(event: AgentEvent): AgentEvent | undefined {
   if (
     event.type === 'message.delta' ||
     event.type === 'tool.output' ||
+    event.type === 'input.committed' ||
     event.type === 'input.received' ||
     (event.type === 'context.compacting' && event.async !== true && event.stage === undefined) ||
     event.type === 'model.performance' ||

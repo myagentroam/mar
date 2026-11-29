@@ -110,7 +110,7 @@ async function fixture(phase: Phase, mode: 'run' | 'plan' | 'compact' = 'run') {
     browserUse: vi.fn<BrowserUse>().mockResolvedValue(undefined),
     adopt: vi.fn(),
     promote: vi.fn(),
-    syncTitle: vi.fn(async () => undefined),
+    syncTitle: vi.fn(async () => false),
     emit: vi.fn((runId: string, _type: string, _payload: unknown, status?: string) => {
       if (
         status === 'SUCCEEDED' ||

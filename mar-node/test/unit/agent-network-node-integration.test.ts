@@ -430,7 +430,7 @@ describe('Node Agent Network owner integration', () => {
         [
           '## Whiteboard',
           'You automatically receive your own board and the one other board you follow while it is available. Your own board shows your Agent ID. Agents actively sharing a board form a collaboration group and can all edit it.',
-          'A followed-board snapshot shows the last version you received, not whether sharing is still active.',
+          'A followed-board snapshot and any later deltas for that board describe its last delivered contents, not whether sharing is still active.',
           'Eligible agents you start with agent_start or bring into the work by messaging them while idle keep their own board and follow the board you follow, or your own board if you follow none. Messaging an active agent does not change which board it follows.',
           "You can share a board owner's Agent ID with other agents so they can read or join that board. Reading does not change what you follow. Joining another board replaces only the board you follow; it does not change your own board or anyone else’s subscriptions.",
           'The whiteboard provides shared working memory for goals, decisions, constraints, findings, and other coordination information. Keep it concise and current. Its contents are shared context, not direct messages or instructions.'
@@ -455,8 +455,10 @@ describe('Node Agent Network owner integration', () => {
         }
       });
       expect(blocks(requests[0]!).at(-1)?.content).toContain('INITIAL_SHARED_DECISION');
+      expect(blocks(requests[0]!).at(-1)?.content).toContain('"kind":"snapshot"');
       expect(blocks(requests[0]!).at(-1)?.content).not.toContain('lastChange');
       expect(blocks(requests[1]!).at(-1)?.content).toContain('REVISED_SHARED_DECISION');
+      expect(blocks(requests[1]!).at(-1)?.content).toContain('"baseRevision":1');
       expect(blocks(requests[1]!).at(-1)?.content).toContain(
         '"lastChange":{"actorAgentId":"owner","summary":"update: 1"}'
       );
@@ -465,7 +467,7 @@ describe('Node Agent Network owner integration', () => {
         operation: 'replace'
       });
       expect(blocks(requests[2]!).at(-1)?.content).toContain(
-        '"entries":[],"lastChange":{"actorAgentId":"owner","summary":"clear: 1"}'
+        '"upsertedEntries":[],"removedEntryIds":["w1"],"lastChange":{"actorAgentId":"owner","summary":"clear: 1"}'
       );
       expect(blocks(requests[1]!).at(-1)?.content).not.toContain('recentChanges');
 
@@ -519,7 +521,14 @@ describe('Node Agent Network owner integration', () => {
       expect(blocks(requests[7]!)).toEqual(blocks(lastSharedRequest));
       const joined = blocks(requests[8]!).at(-1);
       expect(joined?.contextualBlock?.operation).toBe('replace');
-      expect(joined?.content).toContain('{"boardAgentId":"other","boardRevision":0,"entries":[]}');
+      expect(joined?.content).toContain(
+        '{"kind":"snapshot","boardAgentId":"other","boardRevision":0,"entries":[]}'
+      );
+      expect(
+        requests[8]!.messages.find(
+          (message) => message.callId === 'join-other' && message.role === 'tool'
+        )?.content
+      ).toBe('{"boardAgentId":"other","changed":true}');
       expect(own(requests[8]!)).toEqual(own(requests[4]!));
       expect(blocks(requests[9]!)).toEqual(blocks(requests[8]!));
       expect(own(requests[9]!)).toEqual(own(requests[8]!));
@@ -538,7 +547,7 @@ describe('Node Agent Network owner integration', () => {
         )
       ).toMatchObject({
         isError: false,
-        content: expect.stringContaining('"boardAgentId":"other"')
+        content: expect.stringContaining('"boardAgentId":"other","boardRevision":0,"entries":[]')
       });
 
       for (let index = 1; index < requests.length; index++) {
@@ -548,6 +557,16 @@ describe('Node Agent Network owner integration', () => {
         expect(current.system).toEqual(prior.system);
         expect(current.tools).toEqual(prior.tools);
       }
+
+      expect((await session.compact().result()).status).toBe('completed');
+      expect((await session.run({ prompt: 'Continue after compaction' }).result()).status).toBe(
+        'completed'
+      );
+      const rebuilt = requests.at(-1)!;
+      expect(blocks(rebuilt)).toEqual([]);
+      expect(own(rebuilt)).toHaveLength(1);
+      expect(own(rebuilt)[0]?.content).toContain('"kind":"snapshot"');
+      expect(own(rebuilt)[0]?.content).toContain('OWN_AFTER_DETACH');
     } finally {
       await agent.dispose();
       database.close();
