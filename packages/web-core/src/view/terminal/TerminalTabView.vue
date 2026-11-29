@@ -11,11 +11,13 @@ import { translate } from '../../service/locale-preference-service.js';
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { Terminal } from '@xterm/xterm';
+import { Terminal, type ITheme } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { TERMINAL_COLOR_FIELDS, TERMINAL_COLOR_TOKENS } from '../../model/terminal-theme.js';
 import { createTerminalService } from '../../service/terminal-service.js';
 import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
+import { themePreferenceService } from '../../service/theme-preference-service.js';
 import type { OpenWorkbenchNodeStream } from '../../service/workbench-node-connection-service.js';
 
 const props = defineProps<{
@@ -36,6 +38,7 @@ const emit = defineEmits<{
 }>();
 
 const host = ref<HTMLElement>();
+const { theme, customThemes } = themePreferenceService();
 const reconnectStatus = ref<string>();
 const contextMenu = ref<{ x: number; y: number; selection: string }>();
 const menu = ref<MarDropdownInstance>();
@@ -177,9 +180,22 @@ function terminalFontSize(): number {
   );
   return Number.isFinite(configured) && configured > 0 ? configured : 12;
 }
-function terminalThemeColor(property: string, fallback: string): string {
-  return getComputedStyle(document.documentElement).getPropertyValue(property).trim() || fallback;
+function readTerminalTheme(): ITheme {
+  const style = getComputedStyle(document.documentElement);
+  const colors: ITheme = {};
+  for (const token of TERMINAL_COLOR_TOKENS) {
+    colors[TERMINAL_COLOR_FIELDS[token]] = style.getPropertyValue(token).trim();
+  }
+  return colors;
 }
+// Read the applied CSS, including same-appearance edits; only the renderer options change.
+watch(
+  [theme, () => customThemes.value.find(({ id }) => id === theme.value)?.source],
+  () => {
+    if (xterm) xterm.options.theme = readTerminalTheme();
+  },
+  { flush: 'post' }
+);
 onMounted(() => {
   if (host.value === undefined) return;
   xterm = new Terminal({
@@ -200,11 +216,7 @@ onMounted(() => {
           }
         }
       : {}),
-    theme: {
-      background: terminalThemeColor('--mar-terminal-background', '#0e1116'),
-      foreground: terminalThemeColor('--mar-terminal-foreground', '#e8eef8'),
-      cursor: terminalThemeColor('--mar-terminal-cursor', '#37c8ff')
-    }
+    theme: readTerminalTheme()
   });
   xterm.loadAddon(new Unicode11Addon());
   xterm.unicode.activeVersion = '11';
@@ -304,8 +316,8 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
   block-size: 229px;
   border-top: 1px solid var(--mar-border-subtle);
-  overflow: hidden;
   background: var(--mar-terminal-background);
+  overflow: hidden;
   padding: 4px;
   position: relative;
 }
@@ -326,8 +338,8 @@ onBeforeUnmount(() => {
   transform: translateX(-50%);
   border: 1px solid var(--mar-overlay-border);
   border-radius: 6px;
-  background: color-mix(in srgb, var(--mar-terminal-surface) 90%, transparent);
-  color: var(--mar-terminal-foreground);
+  background: var(--mar-overlay-surface);
+  color: var(--mar-text-primary);
   padding: 5px 10px;
   font-size: var(--mar-font-size-meta);
   pointer-events: none;
@@ -337,6 +349,5 @@ onBeforeUnmount(() => {
   display: block;
   width: 100%;
   height: 100%;
-  background: var(--mar-terminal-background);
 }
 </style>

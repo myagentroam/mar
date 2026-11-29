@@ -1,4 +1,4 @@
-import { expect, test, type WebSocketRoute } from '@playwright/test';
+import { expect, test, type Page, type WebSocketRoute } from '@playwright/test';
 import { encodeTerminalMessage } from '../../packages/protocol/src/index.js';
 import { writeTerminalRecord } from '../../packages/protocol/src/terminal-stream.js';
 import {
@@ -224,10 +224,8 @@ test('Desktop Git Changes contains both axes without disabling ordinary scrollin
   expect(await header.boundingBox()).toEqual(frame);
 });
 
-test('Desktop Terminal contains gestures and overlays reconnect status without resizing', async ({
-  page
-}) => {
-  await page.setViewportSize({ width: 1440, height: 800 });
+async function openWorkbenchTerminal(page: Page, width: number, height: number, sample?: string) {
+  await page.setViewportSize({ width, height });
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
   await page.route('**/api/auth/me', (route) =>
     json(route, { authenticated: true, userId: 1, username: 'admin', isAdmin: true })
@@ -251,23 +249,51 @@ test('Desktop Terminal contains gestures and overlays reconnect status without r
         )
       );
       connections.push(socket);
+      if (sample && connections.length === 1) {
+        socket.send(
+          Buffer.from(
+            encodeNodeStreamFrame({
+              type: 'DATA',
+              streamId: frame.streamId,
+              bytes: writeTerminalRecord(
+                encodeTerminalMessage({
+                  type: 'output',
+                  terminalId: 'terminal-1',
+                  sequence: 1,
+                  data: new TextEncoder().encode(sample)
+                })
+              )
+            })
+          )
+        );
+      }
     });
     socket.send(Buffer.from(encodeNodeRelayHandshake({ type: 'RELAY_READY' })));
   });
   await page.goto(`${fixture.url}new-session-group.html`);
   const resources = page.locator('.workspace-tree');
+  if (width < 768) await page.getByRole('button', { name: /^(Work|工作)$/u }).click();
   await resources.getByRole('button', { name: /node-1/ }).click();
   await resources.getByRole('button', { name: 'project' }).click();
+  if (width < 768)
+    await page.getByRole('button', { name: /Open auxiliary workspace|打开辅助工作面/u }).click();
   await page.getByRole('button', { name: /^(Add Aside tab|添加辅助面标签页)$/u }).click();
   await page.getByRole('menuitem', { name: /^(Terminal|终端)$/u }).click();
   const body = page.locator('.terminal-dock .admin-terminal-body:visible');
   await expect(body.locator('.xterm')).toBeVisible();
+  await expect.poll(() => connections.length).toBe(1);
+  return { body, connections };
+}
+
+test('Desktop Terminal contains gestures and overlays reconnect status without resizing', async ({
+  page
+}) => {
+  const { body, connections } = await openWorkbenchTerminal(page, 1440, 800);
   await expect(body).toHaveCSS('overscroll-behavior', 'contain');
   await expect(page.locator('html')).toHaveCSS('overscroll-behavior', 'auto');
 
   const host = body.locator('.xterm-host');
   const status = body.getByRole('status');
-  await expect.poll(() => connections.length).toBe(1);
   const outputPosition = () =>
     host.evaluate(({ offsetTop, offsetHeight }: HTMLElement) => [offsetTop, offsetHeight]);
   const original = await outputPosition();
@@ -283,3 +309,127 @@ test('Desktop Terminal contains gestures and overlays reconnect status without r
   await expect(status).toHaveCount(0);
   expect(await outputPosition()).toEqual(original);
 });
+
+const terminalSample = [
+  '\x1b[36m~/project\x1b[0m $ git status --short',
+  '\x1b[32mA \x1b[0m src/terminal.ts',
+  '\x1b[33m M\x1b[0m README.md',
+  '\x1b[31m??\x1b[0m notes.txt',
+  '',
+  '\x1b[36m~/project\x1b[0m $ pnpm test',
+  '\x1b[34m RUN \x1b[0m  Terminal theme checks',
+  '\x1b[92m ✓ \x1b[0m Keeps output when the theme changes',
+  '\x1b[93m ! \x1b[0m Color sample: bright yellow',
+  '\x1b[95m › \x1b[0m Color sample: bright magenta',
+  '\x1b[90m Test Files \x1b[0m 1 passed',
+  '',
+  '\x1b[36m~/project\x1b[0m $ '
+].join('\r\n');
+
+for (const width of [1440, 390]) {
+  test(`Terminal switches its palette in place at ${width}px`, async ({ page }, testInfo) => {
+    const { body, connections } = await openWorkbenchTerminal(page, width, 580, terminalSample);
+    const xterm = body.locator('.xterm');
+    const instance = (await xterm.elementHandle())!;
+    const rows = xterm.locator('.xterm-rows');
+    const brightYellow = rows.getByText('!', { exact: true });
+    await expect(brightYellow).toBeVisible();
+    const darkYellow = await brightYellow.evaluate((element) => getComputedStyle(element).color);
+    const darkBackground = 'rgb(23, 24, 25)';
+    await expect(body).toHaveCSS('background-color', darkBackground);
+    await expect(rows).toHaveCSS('color', 'rgb(234, 234, 234)');
+    const capture = async (name: string) => {
+      if (width >= 768)
+        await page.locator('.workspace-aside').screenshot({ path: testInfo.outputPath(name) });
+    };
+    await capture('terminal-dark.png');
+    if (width >= 768) {
+      const line = rows.getByText('Keeps output when the theme changes');
+      const { left, right, y } = await line.evaluate((element) => {
+        const text = document.createRange();
+        text.selectNodeContents(element);
+        const { left, right, top, height } = text.getBoundingClientRect();
+        return { left, right, y: top + height / 2 };
+      });
+      await page.mouse.move(left + 2, y);
+      await page.mouse.down();
+      await page.mouse.move(right - 2, y, { steps: 8 });
+      await page.mouse.up();
+      const selection = xterm.locator('.xterm-selection div');
+      await expect(selection.first()).toHaveCSS('background-color', 'rgb(42, 56, 71)');
+      await capture('terminal-dark-selection.png');
+      await xterm.locator('.xterm-helper-textarea').evaluate((element) => element.blur());
+      await expect(selection.first()).toHaveCSS('background-color', 'rgb(35, 44, 54)');
+      await page.mouse.click(left + 2, y);
+      await expect(selection).toHaveCount(0);
+    }
+
+    // Use the same preference entry point as Appearance without navigating away from xterm.
+    const themeModule = '/packages/web-core/src/service/theme-preference-service.ts';
+    await page.evaluate(async (modulePath) => {
+      const { themePreferenceService } = await import(modulePath);
+      themePreferenceService().setTheme('daylight');
+    }, themeModule);
+    await expect(body).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await expect(rows).toHaveCSS('color', 'rgb(23, 36, 58)');
+    await expect(brightYellow).not.toHaveCSS('color', darkYellow);
+    await expect(rows).toContainText('1 passed');
+    await capture('terminal-light.png');
+
+    const customId = await page.evaluate(async (modulePath) => {
+      const { themePreferenceService } = await import(modulePath);
+      const service = themePreferenceService();
+      const daylight = JSON.parse(service.builtinSource('daylight', 'Terminal color sample'));
+      const { id } = service.saveCustomTheme(
+        JSON.stringify({
+          ...daylight,
+          colors: {
+            ...daylight.colors,
+            '--mar-bg-page': '#eff2dd',
+            '--mar-bg-panel': '#fbf9e3',
+            '--mar-terminal-background': '#fff4db',
+            '--mar-terminal-foreground': '#3d2c23',
+            '--mar-terminal-cursor': '#7a2053',
+            '--mar-terminal-ansi-bright-yellow': '#802c62'
+          }
+        })
+      );
+      service.setTheme(id);
+      return id;
+    }, themeModule);
+    await expect(page.locator('html')).toHaveCSS('--mar-bg-panel', '#fbf9e3');
+    await expect(body).toHaveCSS('background-color', 'rgb(255, 244, 219)');
+    await expect(rows).toHaveCSS('color', 'rgb(61, 44, 35)');
+    await expect(brightYellow).toHaveCSS('color', 'rgb(128, 44, 98)');
+    await capture('terminal-custom.png');
+    await page.evaluate(
+      async ({ modulePath, id }) => {
+        const { themePreferenceService } = await import(modulePath);
+        themePreferenceService().saveCustomTheme(
+          JSON.stringify({
+            name: 'Light test edited',
+            version: 1,
+            colors: {
+              '--mar-bg-page': '#eff2dd',
+              '--mar-terminal-background': '#e2f2ee',
+              '--mar-terminal-foreground': '#17463a'
+            }
+          }),
+          id
+        );
+      },
+      { modulePath: themeModule, id: customId }
+    );
+    await expect(body).toHaveCSS('background-color', 'rgb(226, 242, 238)');
+    await expect(rows).toHaveCSS('color', 'rgb(23, 70, 58)');
+    await expect(brightYellow).toHaveCSS('color', darkYellow);
+    await page.evaluate(async (modulePath) => {
+      const { themePreferenceService } = await import(modulePath);
+      themePreferenceService().setTheme('dark');
+    }, themeModule);
+    await expect(body).toHaveCSS('background-color', darkBackground);
+    await expect(rows).toContainText('1 passed');
+    expect(await instance.evaluate((element) => element.isConnected)).toBe(true);
+    expect(connections).toHaveLength(1);
+  });
+}

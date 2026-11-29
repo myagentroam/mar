@@ -93,6 +93,7 @@ export function analyzeCustomTheme(source: string): ThemeAnalysis {
     ['--mar-text-secondary', '--mar-bg-chrome'],
     ['--mar-text-muted', '--mar-bg-chrome'],
     ['--mar-text-muted', '--mar-bg-subtle'],
+    ['--mar-terminal-foreground', '--mar-terminal-background'],
     ['--mar-text-primary', '--mar-fill-selection'],
     ['--mar-text-secondary', '--mar-fill-selection'],
     ['--mar-text-muted', '--mar-fill-selection'],

@@ -1,6 +1,6 @@
 ---
 title: Work Mode, Nodes, and Workspaces
-lastUpdated: 2026-11-28
+lastUpdated: 2026-11-29
 ---
 
 # Work Mode, Nodes, and Workspaces
@@ -75,7 +75,7 @@ Only **invalid JSON syntax** blocks saving or exporting. Missing names, unknown 
 
 Git History uses built-in category colors for branch lanes. Success and warning theme colors no longer recolor those lanes. The main lane remains customizable with `--mar-color-git-graph-main`, and file changes still use their corresponding status colors.
 
-Themes do not change layout, fonts, file icon themes, the fixed terminal palette, or public help. The preview is a representative color sample: it does not perform real workbench actions or cover unaffected areas such as terminals.
+The [terminal](terminal.md) uses the active theme's terminal colors. In the color reference, search for `--mar-terminal-` to find 22 optional colors for the background, text, cursor, selection, and 16 ANSI colors. Apply your theme to see these colors in an open terminal without losing its output. Themes do not change layout, fonts, file icon themes, or public help. The preview shows representative colors and does not open a real terminal or perform workbench actions.
 
 ## System notifications
 

@@ -374,7 +374,7 @@ describe('Custom theme validation', () => {
         '--mar-text-primary': '#abcdef88',
         '--mar-conversation-activity-fg': '#abc',
         '--el-color-primary': '#123456',
-        '--mar-terminal-background': '#fff',
+        '--mar-terminal-font-size': '#fff',
         '--mar-font-size-body': '100px',
         '--mar-bg-page': 'url(https://example.test/track)',
         '--mar-text-secondary': 'var(--missing)',
@@ -393,13 +393,42 @@ describe('Custom theme validation', () => {
       result.warnings.filter((item) => item.code === 'unknown').map((item) => item.field)
     ).toEqual([
       '--el-color-primary',
-      '--mar-terminal-background',
+      '--mar-terminal-font-size',
       '--mar-font-size-body',
       '--mar-text-tertiary',
       '--mar-conversation-text',
       '--unknown'
     ]);
     expect(result.warnings.filter((item) => item.code === 'color')).toHaveLength(3);
+  });
+  it('accepts all 22 terminal colors and warns on low contrast without rewriting values', () => {
+    const ansi = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'];
+    const colors = {
+      '--mar-terminal-background': '#fff',
+      '--mar-terminal-foreground': '#eee',
+      '--mar-terminal-cursor': '#1969ac',
+      '--mar-terminal-cursor-accent': '#ffff',
+      '--mar-terminal-selection-background': '#1234',
+      '--mar-terminal-selection-inactive-background': '#12345678',
+      ...Object.fromEntries(
+        ansi.flatMap((name) => [
+          [`--mar-terminal-ansi-${name}`, '#123456'],
+          [`--mar-terminal-ansi-bright-${name}`, '#456789']
+        ])
+      )
+    };
+    expect(analyzeCustomTheme(source(colors))).toMatchObject({
+      colors,
+      warnings: [
+        { code: 'contrast', field: '--mar-terminal-foreground / --mar-terminal-background' }
+      ]
+    });
+    expect(
+      analyzeCustomTheme(source({ '--mar-terminal-ansi-red': 'var(--mar-text-primary)' }))
+    ).toMatchObject({
+      colors: {},
+      warnings: [{ code: 'color', field: '--mar-terminal-ansi-red' }]
+    });
   });
   it('reports unknown metadata, invalid structure and low contrast without rejecting the document', () => {
     const result = analyzeCustomTheme(

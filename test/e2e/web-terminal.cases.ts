@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { mockConsoleApi, mockEmptyWorkspaceFiles, json, write } from './support/web-console-api.js';
 
+import { mockTerminalRelay } from './support/mock-terminal-relay.js';
+
 // Terminal
 
 for (const locale of ['zh-CN', 'en-US'] as const) {
@@ -351,53 +353,8 @@ test('Terminal creation, attachment, resizing, and closure require explicit Node
       configurable: true,
       value: clipboardWrites
     });
-    class MockWebSocket extends EventTarget {
-      static readonly OPEN = 1;
-      static readonly CLOSED = 3;
-      static readonly instances: MockWebSocket[] = [];
-      readonly url: string;
-      readonly sent: string[] = [];
-      readyState = MockWebSocket.OPEN;
-
-      constructor(url: string) {
-        super();
-        this.url = url;
-        MockWebSocket.instances.push(this);
-        queueMicrotask(() => {
-          this.dispatchEvent(
-            new MessageEvent('message', {
-              data: JSON.stringify({ type: 'attach', terminalId: 'terminal-1', afterSequence: 0 })
-            })
-          );
-          this.dispatchEvent(
-            new MessageEvent('message', {
-              data: JSON.stringify({
-                type: 'output',
-                terminalId: 'terminal-1',
-                sequence: 1,
-                data: 'replayed output\\r\\n'
-              })
-            })
-          );
-        });
-      }
-
-      send(value: string): void {
-        this.sent.push(value);
-      }
-
-      close(code = 1000, reason = ''): void {
-        if (this.readyState === MockWebSocket.CLOSED) return;
-        this.readyState = MockWebSocket.CLOSED;
-        this.dispatchEvent(new CloseEvent('close', { code, reason }));
-      }
-    }
-    Object.defineProperty(window, 'WebSocket', { configurable: true, value: MockWebSocket });
-    Object.defineProperty(window, '__terminalWebSockets', {
-      configurable: true,
-      value: MockWebSocket
-    });
   });
+  const relay = await mockTerminalRelay(page);
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], writes);
   await page.route('**/api/nodes', (route) =>
     json(route, {
@@ -485,7 +442,11 @@ test('Terminal creation, attachment, resizing, and closure require explicit Node
         });
         return json(route, { error: { code: 'CSRF_INVALID' } }, 403);
       }
-      return write(route, writes, { ticket: 'single-use-ticket' });
+      const terminalId = path.split('/').at(-2)!;
+      const { afterSequence } = JSON.parse(route.request().postData() ?? '{}') as {
+        afterSequence: number;
+      };
+      return write(route, writes, { ticket: relay.ticket(terminalId, afterSequence) });
     }
     if (path.startsWith('/api/terminals/')) {
       terminals.delete(path.split('/').at(-1) ?? '');
@@ -524,25 +485,6 @@ test('Terminal creation, attachment, resizing, and closure require explicit Node
           shiftKey: true
         })
       )
-    );
-  }
-  async function emitTerminalOutput(data: string, sequence: number): Promise<void> {
-    await page.evaluate(
-      ({ data, sequence }) => {
-        const sockets = (
-          window as unknown as {
-            __terminalWebSockets: {
-              instances: Array<{ dispatchEvent(event: Event): boolean }>;
-            };
-          }
-        ).__terminalWebSockets.instances;
-        sockets.at(-1)?.dispatchEvent(
-          new MessageEvent('message', {
-            data: JSON.stringify({ type: 'output', terminalId: 'terminal-1', sequence, data })
-          })
-        );
-      },
-      { data, sequence }
     );
   }
   async function terminalGeometry(): Promise<{
@@ -650,7 +592,7 @@ test('Terminal creation, attachment, resizing, and closure require explicit Node
   await expect(page.locator('.admin-terminal')).toHaveCSS('background-color', chromeBackground);
   await expect(page.locator('.admin-terminal-body')).toHaveCSS(
     'background-color',
-    'rgb(14, 17, 22)'
+    'rgb(255, 255, 255)'
   );
   await expect(page.locator('.xterm-host')).toBeVisible();
   await expect(page.locator('.xterm-host')).toHaveJSProperty(
@@ -735,98 +677,30 @@ test('Terminal creation, attachment, resizing, and closure require explicit Node
   await expect.poll(async () => (await clipboardWrites()).at(-1)).toContain('replayed');
   await page.locator('.xterm-screen').click({ button: 'right' });
   await expect(terminalMenu).toBeVisible();
-  const inputBeforePaste = await page.evaluate(() => {
-    const sockets = (
-      window as unknown as {
-        __terminalWebSockets: { instances: Array<{ sent: string[] }> };
-      }
-    ).__terminalWebSockets.instances;
-    return sockets.at(-1)?.sent.filter((value) => JSON.parse(value).type === 'input').length ?? 0;
-  });
+  expect(relay.frames().filter((frame) => frame.type === 'input')).toHaveLength(0);
   await terminalMenu.getByRole('menuitem', { name: '粘贴' }).click();
   await expect
     .poll(() =>
-      page.evaluate(() => {
-        const sockets = (
-          window as unknown as {
-            __terminalWebSockets: { instances: Array<{ sent: string[] }> };
-          }
-        ).__terminalWebSockets.instances;
-        return sockets.at(-1)?.sent.some((value) => value.includes('clipboard paste')) ?? false;
-      })
+      relay
+        .frames()
+        .filter((frame) => frame.type === 'input')
+        .map((frame) => new TextDecoder().decode(frame.data))
     )
-    .toBe(true);
-  expect(inputBeforePaste).toBe(0);
+    .toEqual(['clipboard paste']);
   await expect(terminalMenu).toHaveCount(0);
-  await emitTerminalOutput('\r\nabc\nX', 2);
+  await relay.output('terminal-1', '\r\nabc\nX', 2);
   await expect
     .poll(async () => (await terminalGeometry())?.lines.find((line) => line.endsWith('X')))
     .toBe('   X');
 
-  await expect
-    .poll(() =>
-      page.evaluate(() => {
-        const sent = (
-          window as unknown as {
-            __terminalWebSockets: { instances: Array<{ sent: string[] }> };
-          }
-        ).__terminalWebSockets.instances.at(-1)?.sent;
-        return (
-          sent
-            ?.map((value) => JSON.parse(value) as { type?: string })
-            .findLast((frame) => frame.type === 'resize') ?? null
-        );
-      })
-    )
-    .not.toBeNull();
-  const resizeCountBeforeHostChange = await page.evaluate(
-    () =>
-      (
-        window as unknown as {
-          __terminalWebSockets: { instances: Array<{ sent: string[] }> };
-        }
-      ).__terminalWebSockets.instances
-        .at(-1)
-        ?.sent.map((value) => JSON.parse(value) as { type?: string })
-        .filter((frame) => frame.type === 'resize').length ?? 0
-  );
+  const resizeFrames = () => relay.frames().filter((frame) => frame.type === 'resize');
+  await expect.poll(() => resizeFrames().length).toBeGreaterThan(0);
+  const resizeCountBeforeHostChange = resizeFrames().length;
   await page.locator('.admin-terminal-body').evaluate((element) => {
     element.style.width = '620px';
   });
-  await expect
-    .poll(
-      () =>
-        page.evaluate(
-          () =>
-            (
-              window as unknown as {
-                __terminalWebSockets: { instances: Array<{ sent: string[] }> };
-              }
-            ).__terminalWebSockets.instances
-              .at(-1)
-              ?.sent.map((value) => JSON.parse(value) as { type?: string })
-              .filter((frame) => frame.type === 'resize').length ?? 0
-        ),
-      { timeout: 5_000 }
-    )
-    .toBeGreaterThan(resizeCountBeforeHostChange);
-  const resized = await page.evaluate(() => {
-    const sent = (
-      window as unknown as {
-        __terminalWebSockets: { instances: Array<{ sent: string[] }> };
-      }
-    ).__terminalWebSockets.instances.at(-1)?.sent;
-    return sent
-      ?.map(
-        (value) =>
-          JSON.parse(value) as {
-            type?: string;
-            rows?: number;
-            cols?: number;
-          }
-      )
-      .findLast((frame) => frame.type === 'resize');
-  });
+  await expect.poll(() => resizeFrames().length).toBeGreaterThan(resizeCountBeforeHostChange);
+  const resized = resizeFrames().at(-1);
   const resizedGeometry = await terminalGeometry();
   expect(resizedGeometry).not.toBeNull();
   expect(resized).toMatchObject({
@@ -843,7 +717,11 @@ test('Terminal creation, attachment, resizing, and closure require explicit Node
     `${prompt}中文😀` + 'n'.repeat(resizedGeometry!.cols - prompt.length - 6);
   const recalledSecondLine = 'n'.repeat(5);
   const recalledCommand = recalledFirstLine + recalledSecondLine;
-  await emitTerminalOutput(`\x1bc${previousCommand}\r\x1b[2K\x1b[1A\r\x1b[2K${recalledCommand}`, 3);
+  await relay.output(
+    'terminal-1',
+    `\x1bc${previousCommand}\r\x1b[2K\x1b[1A\r\x1b[2K${recalledCommand}`,
+    3
+  );
   await expect
     .poll(async () => {
       const geometry = await terminalGeometry();
@@ -863,7 +741,7 @@ test('Terminal creation, attachment, resizing, and closure require explicit Node
       cursorRow: 1
     });
   const legacyWrappedLine = 'w'.repeat(resizedGeometry!.cols + 8);
-  await emitTerminalOutput(`\x1bc${legacyWrappedLine}\r\n`, 4);
+  await relay.output('terminal-1', `\x1bc${legacyWrappedLine}\r\n`, 4);
   await expect
     .poll(async () => {
       const geometry = await terminalGeometry();
@@ -873,35 +751,11 @@ test('Terminal creation, attachment, resizing, and closure require explicit Node
       legacyWrappedLine.slice(0, resizedGeometry!.cols),
       legacyWrappedLine.slice(resizedGeometry!.cols)
     ]);
-  const resizeCountBeforeConPtyWiden = await page.evaluate(
-    () =>
-      (
-        window as unknown as {
-          __terminalWebSockets: { instances: Array<{ sent: string[] }> };
-        }
-      ).__terminalWebSockets.instances
-        .at(-1)
-        ?.sent.map((value) => JSON.parse(value) as { type?: string })
-        .filter((frame) => frame.type === 'resize').length ?? 0
-  );
+  const resizeCountBeforeConPtyWiden = resizeFrames().length;
   await page.locator('.admin-terminal-body').evaluate((element) => {
     element.style.width = '900px';
   });
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () =>
-          (
-            window as unknown as {
-              __terminalWebSockets: { instances: Array<{ sent: string[] }> };
-            }
-          ).__terminalWebSockets.instances
-            .at(-1)
-            ?.sent.map((value) => JSON.parse(value) as { type?: string })
-            .filter((frame) => frame.type === 'resize').length ?? 0
-      )
-    )
-    .toBeGreaterThan(resizeCountBeforeConPtyWiden);
+  await expect.poll(() => resizeFrames().length).toBeGreaterThan(resizeCountBeforeConPtyWiden);
   await expect
     .poll(async () => {
       const geometry = await terminalGeometry();
@@ -913,27 +767,11 @@ test('Terminal creation, attachment, resizing, and closure require explicit Node
     ]);
   await page.locator('.xterm-screen').click({ button: 'right' });
   await expect(terminalMenu).toBeVisible();
-  const framesBeforeClear = await page.evaluate(() => {
-    const sockets = (
-      window as unknown as {
-        __terminalWebSockets: { instances: Array<{ sent: string[] }> };
-      }
-    ).__terminalWebSockets.instances;
-    return sockets.at(-1)?.sent.length ?? 0;
-  });
+  const framesBeforeClear = relay.frames().length;
   await terminalMenu.getByRole('menuitem', { name: '清屏' }).click();
   await expect(page.locator('.xterm-rows')).not.toContainText(legacyWrappedLine.slice(0, 32));
-  expect(
-    await page.evaluate(() => {
-      const sockets = (
-        window as unknown as {
-          __terminalWebSockets: { instances: Array<{ sent: string[] }> };
-        }
-      ).__terminalWebSockets.instances;
-      return sockets.at(-1)?.sent.length ?? 0;
-    })
-  ).toBe(framesBeforeClear);
-  await emitTerminalOutput('\x1b[?1000h\x1b[?1006h\r\nvim select 12345', 5);
+  expect(relay.frames()).toHaveLength(framesBeforeClear);
+  await relay.output('terminal-1', '\x1b[?1000h\x1b[?1006h\r\nvim select 12345', 5);
   const vimTextRow = page.locator('.xterm-rows > div').filter({ hasText: 'vim select 12345' });
   await expect(vimTextRow).toBeVisible();
   const vimRowBounds = await vimTextRow.boundingBox();
@@ -948,26 +786,10 @@ test('Terminal creation, attachment, resizing, and closure require explicit Node
   });
   await page.mouse.up();
   await page.keyboard.up('Shift');
-  const framesBeforeVimRightClick = await page.evaluate(() => {
-    const sockets = (
-      window as unknown as {
-        __terminalWebSockets: { instances: Array<{ sent: string[] }> };
-      }
-    ).__terminalWebSockets.instances;
-    return sockets.at(-1)?.sent.length ?? 0;
-  });
+  const framesBeforeVimRightClick = relay.frames().length;
   await page.locator('.xterm-screen').click({ button: 'right' });
   await expect(terminalMenu).toBeVisible();
-  expect(
-    await page.evaluate(() => {
-      const sockets = (
-        window as unknown as {
-          __terminalWebSockets: { instances: Array<{ sent: string[] }> };
-        }
-      ).__terminalWebSockets.instances;
-      return sockets.at(-1)?.sent.length ?? 0;
-    })
-  ).toBe(framesBeforeVimRightClick);
+  expect(relay.frames()).toHaveLength(framesBeforeVimRightClick);
   await expect(terminalMenu.getByRole('menuitem', { name: '复制' })).toBeEnabled();
   await terminalMenu.getByRole('menuitem', { name: '复制' }).click();
   await expect.poll(async () => (await clipboardWrites()).at(-1)).toBe('select');
@@ -975,114 +797,25 @@ test('Terminal creation, attachment, resizing, and closure require explicit Node
   await expect(terminalMenu).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(terminalMenu).toHaveCount(0);
-  await emitTerminalOutput('\x1b[?1000l\x1b[?1006l', 6);
-  const socketCountBeforeNetworkDrop = await page.evaluate(
-    () =>
-      (
-        window as unknown as {
-          __terminalWebSockets: { instances: unknown[] };
-        }
-      ).__terminalWebSockets.instances.length
-  );
-  await page.evaluate(() => {
-    const sockets = (
-      window as unknown as {
-        __terminalWebSockets: {
-          instances: Array<{
-            close(code?: number, reason?: string): void;
-            dispatchEvent(event: Event): boolean;
-          }>;
-        };
-      }
-    ).__terminalWebSockets.instances;
-    const stale = sockets.at(-1);
-    stale?.close(1006, 'NETWORK_INTERRUPTED');
-    stale?.dispatchEvent(
-      new MessageEvent('message', {
-        data: JSON.stringify({ type: 'attach', terminalId: 'terminal-1', afterSequence: 0 })
-      })
-    );
-  });
+  await relay.output('terminal-1', '\x1b[?1000l\x1b[?1006l', 6);
+  const socketCountBeforeNetworkDrop = relay.count();
+  relay.drop();
   await expect(page.locator('.admin-terminal-status')).toContainText(
     /终端连接中断，\d+ 秒后自动重连/
   );
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () =>
-          (
-            window as unknown as {
-              __terminalWebSockets: { instances: unknown[] };
-            }
-          ).__terminalWebSockets.instances.length
-      )
-    )
-    .toBe(socketCountBeforeNetworkDrop + 1);
+  await expect.poll(relay.count).toBe(socketCountBeforeNetworkDrop + 1);
   await expect(page.locator('.admin-terminal-status')).toHaveCount(0);
-  const socketCountBeforeHiddenReconnect = await page.evaluate(
-    () =>
-      (
-        window as unknown as {
-          __terminalWebSockets: { instances: unknown[] };
-        }
-      ).__terminalWebSockets.instances.length
-  );
+  const socketCountBeforeHiddenReconnect = relay.count();
   await toggleTerminalShortcut(true);
   await expect(terminalTab).toHaveAttribute('aria-selected', 'false');
   await expect(page.locator('.xterm-host')).toBeHidden();
-  await page.evaluate(() => {
-    const sockets = (
-      window as unknown as {
-        __terminalWebSockets: { instances: Array<{ close(code?: number, reason?: string): void }> };
-      }
-    ).__terminalWebSockets.instances;
-    sockets.at(-1)?.close(1006, 'NETWORK_INTERRUPTED');
-  });
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () =>
-          (
-            window as unknown as {
-              __terminalWebSockets: { instances: unknown[] };
-            }
-          ).__terminalWebSockets.instances.length
-      )
-    )
-    .toBe(socketCountBeforeHiddenReconnect + 1);
+  relay.drop();
+  await expect.poll(relay.count).toBe(socketCountBeforeHiddenReconnect + 1);
   await expect(page.locator('.admin-terminal-status')).toHaveCount(0);
-  expect(
-    await page.evaluate(() => {
-      const sent = (
-        window as unknown as {
-          __terminalWebSockets: { instances: Array<{ sent: string[] }> };
-        }
-      ).__terminalWebSockets.instances.at(-1)?.sent;
-      return (
-        sent
-          ?.map((value) => JSON.parse(value) as { type?: string })
-          .filter((frame) => frame.type === 'resize').length ?? 0
-      );
-    })
-  ).toBe(0);
+  expect(resizeFrames()).toHaveLength(0);
   await toggleTerminalShortcut();
   await expect(page.locator('.xterm-host')).toBeVisible();
-  await expect
-    .poll(() =>
-      page.evaluate(() => {
-        const sent = (
-          window as unknown as {
-            __terminalWebSockets: { instances: Array<{ sent: string[] }> };
-          }
-        ).__terminalWebSockets.instances.at(-1)?.sent;
-        return (
-          sent
-            ?.map((value) => JSON.parse(value) as { type?: string })
-            .some((frame) => frame.type === 'resize') ?? false
-        );
-      })
-    )
-    .toBe(true);
+  await expect.poll(() => resizeFrames().length).toBeGreaterThan(0);
   await expect
     .poll(() =>
       page.locator('.xterm-host').evaluate((host) => host.contains(document.activeElement))

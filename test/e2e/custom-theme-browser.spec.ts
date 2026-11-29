@@ -2614,6 +2614,13 @@ for (const locale of ['en-US', 'zh-CN']) {
       await expect(dialog.locator('.token-row')).toHaveCount(CUSTOM_THEME_TOKENS.length);
       for (const description of await dialog.locator('dd').allTextContents())
         expect(description.trim()).not.toBe('');
+      await dialog.getByRole('textbox', { name: searchLabel }).fill('--mar-terminal-');
+      await expect(dialog.locator('.token-row')).toHaveCount(22);
+      await expect(
+        dialog.getByText(locale === 'en-US' ? 'ANSI bright yellow' : 'ANSI 高亮黄色', {
+          exact: true
+        })
+      ).toBeVisible();
       await dialog
         .getByRole('textbox', { name: searchLabel })
         .fill(locale === 'en-US' ? 'Usage distribution bars' : '用量分布横条');

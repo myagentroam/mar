@@ -8,6 +8,7 @@ export const THEME_TOKEN_GROUPS = [
   'interaction',
   'controls',
   'status',
+  'terminal',
   'overlays'
 ] as const;
 export const THEME_TOKEN_HELP = {
@@ -80,6 +81,55 @@ export const THEME_TOKEN_HELP = {
   '--mar-color-git-graph-main': { group: 'status', description: 'color-git-graph-main' },
   '--mar-color-diff-add-text': { group: 'status', description: 'color-diff-add-text' },
   '--mar-color-diff-del-text': { group: 'status', description: 'color-diff-del-text' },
+  '--mar-terminal-background': { group: 'terminal', description: 'terminal-background' },
+  '--mar-terminal-foreground': { group: 'terminal', description: 'terminal-foreground' },
+  '--mar-terminal-cursor': { group: 'terminal', description: 'terminal-cursor' },
+  '--mar-terminal-cursor-accent': { group: 'terminal', description: 'terminal-cursor-accent' },
+  '--mar-terminal-selection-background': {
+    group: 'terminal',
+    description: 'terminal-selection-background'
+  },
+  '--mar-terminal-selection-inactive-background': {
+    group: 'terminal',
+    description: 'terminal-selection-inactive-background'
+  },
+  '--mar-terminal-ansi-black': { group: 'terminal', description: 'terminal-ansi-black' },
+  '--mar-terminal-ansi-red': { group: 'terminal', description: 'terminal-ansi-red' },
+  '--mar-terminal-ansi-green': { group: 'terminal', description: 'terminal-ansi-green' },
+  '--mar-terminal-ansi-yellow': { group: 'terminal', description: 'terminal-ansi-yellow' },
+  '--mar-terminal-ansi-blue': { group: 'terminal', description: 'terminal-ansi-blue' },
+  '--mar-terminal-ansi-magenta': { group: 'terminal', description: 'terminal-ansi-magenta' },
+  '--mar-terminal-ansi-cyan': { group: 'terminal', description: 'terminal-ansi-cyan' },
+  '--mar-terminal-ansi-white': { group: 'terminal', description: 'terminal-ansi-white' },
+  '--mar-terminal-ansi-bright-black': {
+    group: 'terminal',
+    description: 'terminal-ansi-bright-black'
+  },
+  '--mar-terminal-ansi-bright-red': { group: 'terminal', description: 'terminal-ansi-bright-red' },
+  '--mar-terminal-ansi-bright-green': {
+    group: 'terminal',
+    description: 'terminal-ansi-bright-green'
+  },
+  '--mar-terminal-ansi-bright-yellow': {
+    group: 'terminal',
+    description: 'terminal-ansi-bright-yellow'
+  },
+  '--mar-terminal-ansi-bright-blue': {
+    group: 'terminal',
+    description: 'terminal-ansi-bright-blue'
+  },
+  '--mar-terminal-ansi-bright-magenta': {
+    group: 'terminal',
+    description: 'terminal-ansi-bright-magenta'
+  },
+  '--mar-terminal-ansi-bright-cyan': {
+    group: 'terminal',
+    description: 'terminal-ansi-bright-cyan'
+  },
+  '--mar-terminal-ansi-bright-white': {
+    group: 'terminal',
+    description: 'terminal-ansi-bright-white'
+  },
   '--mar-shadow-soft': { group: 'overlays', description: 'shadow-soft' },
   '--mar-shadow-medium': { group: 'overlays', description: 'shadow-medium' },
   '--mar-overlay-scrim': { group: 'overlays', description: 'overlay-scrim' },
