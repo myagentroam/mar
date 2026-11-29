@@ -42,7 +42,7 @@ describe('Composer quote snapshots', () => {
     };
     const references = appendComposerQuote([], draft, 'Move this button', 'browser-quote');
     expect(normalizeComposerReferences(JSON.parse(JSON.stringify(references)))).toEqual(references);
-    const tag = serializeComposerTag('mar_references', { references });
+    const tag = serializeComposerTag('mar_references', { references: [...references] });
     expect(composerMessagePresentation({ text: `Move this button\n${tag}` })).toMatchObject({
       text: 'Move this button',
       references

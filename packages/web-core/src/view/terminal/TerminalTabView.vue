@@ -313,12 +313,14 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .admin-terminal-body {
+  --terminal-gutter: 4px;
   box-sizing: border-box;
   block-size: 229px;
   border-top: 1px solid var(--mar-border-subtle);
-  background: var(--mar-terminal-background);
+  /* Paint only the gutter here; xterm's scroll surface paints the output background. */
+  box-shadow: inset 0 0 0 var(--terminal-gutter) var(--mar-terminal-background);
   overflow: hidden;
-  padding: 4px;
+  padding: var(--terminal-gutter);
   position: relative;
 }
 
@@ -349,5 +351,19 @@ onBeforeUnmount(() => {
   display: block;
   width: 100%;
   height: 100%;
+}
+
+/* Fill any space below the last whole row without resizing the character grid. */
+.xterm-host :deep(.xterm) {
+  block-size: 100%;
+}
+
+.xterm-host :deep(.xterm-scrollable-element) {
+  min-block-size: 100%;
+}
+
+/* xterm 6's legacy black viewport sits behind its theme-colored scroll surface. */
+.xterm-host :deep(.xterm-viewport) {
+  background-color: transparent;
 }
 </style>

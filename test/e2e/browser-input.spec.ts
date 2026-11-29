@@ -446,7 +446,13 @@ test('Node CDP element picking omits editor text from a containing card and its 
           <span style="-webkit-text-security:disc">masked-note-text</span>
           <div hidden>hidden-mixed-text<span contenteditable>hidden-draft-text</span></div>
           <div style="-webkit-text-security:disc">masked-mixed-text<span contenteditable>masked-draft-text</span></div>
-        </section>`);
+        </section>
+        <div style="text-transform:uppercase">
+          <label id="plain-build">Build ID: qa-17</label>
+          <label id="check-build">Build ID: qa-17 <input type="checkbox" value="internal-value"></label>
+          <label id="textarea-build" style="display:block">Build ID: qa-17 <textarea>default-draft</textarea></label>
+        </div>`);
+      await remote.locator('#textarea-build textarea').fill('current-draft');
       const view = new BrowserPageView(remote);
       const pick = async (selector: string, padding = false) => {
         const { x, y, width, height } = (await remote.locator(selector).boundingBox())!;
@@ -457,6 +463,22 @@ test('Node CDP element picking omits editor text from a containing card and its 
       };
       expect(await pick('h2')).toMatchObject({ snapshot: { text: '<h2> — Account settings' } });
       expect(await pick('#editor')).toMatchObject({ snapshot: { label: '<div>', text: '<div>' } });
+      for (const selector of ['#plain-build', '#check-build', '#textarea-build']) {
+        const build = await pick(selector, true);
+        expect(build).toMatchObject({
+          snapshot: { label: 'BUILD ID: QA-17', text: '<label> — BUILD ID: QA-17' }
+        });
+        const confirmed = await pick(selector, true);
+        if (!build || build === 'unsupported' || !confirmed || confirmed === 'unsupported')
+          throw new Error('Expected to hit the build label');
+        expect(sameBrowserElement(build, confirmed)).toBe(true);
+      }
+      expect(await pick('#check-build input')).toMatchObject({
+        snapshot: { label: '<input>', text: '<input>' }
+      });
+      expect(await pick('#textarea-build textarea')).toMatchObject({
+        snapshot: { label: '<textarea>', text: '<textarea>' }
+      });
       const card = await pick('#card', true);
       if (!card || card === 'unsupported') throw new Error('Expected to hit the card padding');
       expect(card.snapshot.element).toBe('section');
