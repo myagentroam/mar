@@ -71,6 +71,32 @@ test('Desktop browser page actions use compact buttons and matching icons', asyn
   }
 });
 
+test('A blank browser tab exposes its only action even when page actions were collapsed', async ({
+  page
+}) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html');
+  try {
+    await page.goto(`${fixture.url}browser-input.html?blank-tab`);
+    const actions = page.getByRole('group', { name: 'Remote page actions' });
+    const info = actions.getByRole('button', { name: 'Browser streaming performance' });
+    const panel = page.getByRole('region', { name: 'Browser streaming performance' });
+    const expand = actions.getByRole('button', { name: 'Expand page actions' });
+    await actions.getByRole('button', { name: 'Collapse page actions' }).click();
+    await page.getByRole('tab', { name: 'Blank', exact: true }).click();
+    await expect(actions.getByRole('button')).toHaveCount(1);
+    await expect(info).toBeVisible();
+    await info.press('Enter');
+    await expect(panel).toBeVisible();
+    await page.getByRole('tab', { name: 'Example page' }).click();
+    await expect(panel).toBeHidden();
+    await expect(expand).toBeVisible();
+    await expand.click();
+    await expect(actions.getByRole('button')).toHaveCount(5);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test.describe('Browser page actions on a touch device', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 

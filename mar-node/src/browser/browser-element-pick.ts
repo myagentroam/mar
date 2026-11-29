@@ -16,14 +16,56 @@ const pickTarget = `function () {
   return this.closest('a[href], button, input, textarea, select, label, summary, [role="button"], [role="link"], [contenteditable]:not([contenteditable="false"])') || this;
 }`;
 
-// Browser-native text is sufficient for a short snapshot; do not reconstruct CSS visibility.
+// Editable bodies must not enter either snapshot field, even through a containing element.
 const readElement = `function () {
   if (!(this instanceof Element) || !this.isConnected) return null;
   const clean = (value, limit) => (value || '').slice(0, limit * 4).replace(/\\s+/gu, ' ').trim().slice(0, limit);
   const tag = this.localName.toLowerCase();
   const attribute = (name, limit) => clean(this.getAttribute(name), limit);
-  const editable = this.isContentEditable || this.matches('input, textarea, select');
-  const text = editable ? '' : clean(this instanceof HTMLElement ? this.innerText : this.textContent, 380);
+  const editorSelector = 'input, textarea, select, [contenteditable]';
+  const isEditor = (element) => element.isContentEditable || element.matches('input, textarea, select');
+  const nativeText = (element) => element instanceof HTMLElement ? element.innerText : element.textContent;
+  const readBody = (root) => {
+    if (isEditor(root)) return '';
+    const editorAncestors = new Set();
+    for (const editor of root.querySelectorAll(editorSelector)) {
+      if (!isEditor(editor)) continue;
+      for (let parent = editor.parentElement; parent && !editorAncestors.has(parent); parent = parent.parentElement) {
+        editorAncestors.add(parent);
+        if (parent === root) break;
+      }
+    }
+    if (!editorAncestors.size) return nativeText(root);
+    const parts = [];
+    const range = document.createRange();
+    const collect = (element) => {
+      if (isEditor(element)) return;
+      const hasBox = element.getClientRects().length > 0;
+      const style = getComputedStyle(element);
+      // Preserve adjacent inline text; only rendered block boundaries and line breaks separate it.
+      const separatesText = hasBox && (element.localName === 'br' || !style.display.startsWith('inline'));
+      if (separatesText) parts.push(' ');
+      // Keep native rendered text for branches without editors. Do not call innerText on
+      // layout-less children, where it could fall back to unrendered DOM text.
+      if (!editorAncestors.has(element) && element instanceof HTMLElement && hasBox) {
+        parts.push(element.innerText);
+      } else {
+        for (const node of element.childNodes) {
+          if (node instanceof Element) {
+            collect(node);
+          } else if (node instanceof Text && style.visibility === 'visible' && style.webkitTextSecurity === 'none') {
+            // Direct text in a mixed branch has no element-level innerText of its own.
+            range.selectNode(node);
+            if (range.getClientRects().length) parts.push(node.data);
+          }
+        }
+      }
+      if (separatesText) parts.push(' ');
+    };
+    collect(root);
+    return parts.join('');
+  };
+  const text = clean(readBody(this), 380);
   const label = attribute('aria-label', 120) || text.slice(0, 120) || '<' + tag + '>';
   const hint = (name, prefix) => {
     const value = attribute(name, 140);

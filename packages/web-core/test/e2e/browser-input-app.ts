@@ -37,7 +37,8 @@ const browser = createWorkbenchBrowserService({
 });
 browser.snapshot.value = { tabs: [], viewVersion: 1 };
 const picker = fixtureOptions.has('pick');
-if (fixtureOptions.has('zoom') || picker) {
+const blankTab = fixtureOptions.has('blank-tab');
+if (fixtureOptions.has('zoom') || picker || blankTab) {
   browser.snapshot.value = {
     viewVersion: 1,
     tabControls: { zoom: 100, reopen: false },
@@ -50,7 +51,19 @@ if (fixtureOptions.has('zoom') || picker) {
         loading: false,
         canGoBack: false,
         canGoForward: false
-      }
+      },
+      ...(blankTab
+        ? [
+            {
+              id: 'blank',
+              url: 'about:blank',
+              title: 'Blank',
+              loading: false,
+              canGoBack: false,
+              canGoForward: false
+            }
+          ]
+        : [])
     ]
   };
 }
@@ -194,6 +207,8 @@ browser.send = (message) => {
   if (message.type === 'input') void fixtureInput(message.action);
   if (message.type === 'tab.open') document.body.dataset.opened = message.address;
   if (message.type === 'tab.close') document.body.dataset.closePage = message.tabId;
+  if (message.type === 'tab.select' && blankTab && browser.snapshot.value)
+    browser.snapshot.value = { ...browser.snapshot.value, activeId: message.tabId };
   if (message.type === 'context.paste') void fixturePaste(message);
   if (message.type === 'page.zoom') {
     const snapshot = browser.snapshot.value;
