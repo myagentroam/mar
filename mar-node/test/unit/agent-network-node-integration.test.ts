@@ -275,7 +275,10 @@ describe('Node Agent Network owner integration', () => {
     const context = orchestration.context(() => 'worker', { collect: () => [] });
     const edit = (ops: Parameters<typeof board.update>[1]['ops']) =>
       board.update('owner', { expectedBoardId: 'owner', ops });
-    edit([{ op: 'add', content: 'INITIAL_SHARED_DECISION' }]);
+    edit([
+      { op: 'add', content: 'INITIAL_SHARED_DECISION' },
+      { op: 'add', content: 'UNCHANGED_SHARED_ENTRY' }
+    ]);
     const configuration: AgentModelConfiguration = {
       id: 'fixture',
       name: 'Fixture',
@@ -455,8 +458,17 @@ describe('Node Agent Network owner integration', () => {
         }
       });
       expect(blocks(requests[0]!).at(-1)?.content).toContain('INITIAL_SHARED_DECISION');
+      expect(blocks(requests[0]!).at(-1)?.content).toContain('UNCHANGED_SHARED_ENTRY');
       expect(blocks(requests[0]!).at(-1)?.content).toContain('"kind":"snapshot"');
       expect(blocks(requests[0]!).at(-1)?.content).not.toContain('lastChange');
+      expect(blocks(requests[1]!).slice(0, -1)).toEqual(blocks(requests[0]!));
+      expect(blocks(requests[1]!).at(-1)?.content).toContain(
+        'apply only these changes to this board at baseRevision; keep all other entries'
+      );
+      expect(blocks(requests[1]!).at(-1)?.content).not.toContain(
+        'It replaces only earlier versions'
+      );
+      expect(blocks(requests[1]!).at(-1)?.content).not.toContain('UNCHANGED_SHARED_ENTRY');
       expect(blocks(requests[1]!).at(-1)?.content).toContain('REVISED_SHARED_DECISION');
       expect(blocks(requests[1]!).at(-1)?.content).toContain('"baseRevision":1');
       expect(blocks(requests[1]!).at(-1)?.content).toContain(
@@ -467,7 +479,7 @@ describe('Node Agent Network owner integration', () => {
         operation: 'replace'
       });
       expect(blocks(requests[2]!).at(-1)?.content).toContain(
-        '"upsertedEntries":[],"removedEntryIds":["w1"],"lastChange":{"actorAgentId":"owner","summary":"clear: 1"}'
+        '"upsertedEntries":[],"removedEntryIds":["w1","w2"],"lastChange":{"actorAgentId":"owner","summary":"clear: 1"}'
       );
       expect(blocks(requests[1]!).at(-1)?.content).not.toContain('recentChanges');
 
@@ -521,6 +533,7 @@ describe('Node Agent Network owner integration', () => {
       expect(blocks(requests[7]!)).toEqual(blocks(lastSharedRequest));
       const joined = blocks(requests[8]!).at(-1);
       expect(joined?.contextualBlock?.operation).toBe('replace');
+      expect(joined?.content).toContain('full snapshot (use as the new baseline for this block)');
       expect(joined?.content).toContain(
         '{"kind":"snapshot","boardAgentId":"other","boardRevision":0,"entries":[]}'
       );
