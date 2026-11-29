@@ -22,6 +22,29 @@ const quoteFields = {
     .refine((value) => value.trim().length > 0)
 };
 const quoteLine = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const browserQuoteFields = {
+  pageTitle: z.string().min(1).max(160).optional(),
+  origin: z
+    .string()
+    .max(512)
+    .refine((value) => {
+      const url = URL.parse(value);
+      return !!url && ['http:', 'https:'].includes(url.protocol) && url.origin === value;
+    })
+    .optional(),
+  element: z.string().regex(/^[a-z][a-z0-9._:-]{0,79}$/u),
+  locatorHint: z.string().min(1).max(160).optional()
+};
+export const browserQuoteSnapshotSchema = z.strictObject({
+  ...browserQuoteFields,
+  label: name.max(120),
+  text: z
+    .string()
+    .min(1)
+    .max(1024)
+    .refine((value) => value.trim().length > 0)
+});
+export type BrowserQuoteSnapshot = z.infer<typeof browserQuoteSnapshotSchema>;
 /** Explicit snapshots describe a source; they never grant access to a live resource. */
 export const composerQuoteSchema = z
   .discriminatedUnion('source', [
@@ -59,10 +82,15 @@ export const composerQuoteSchema = z
         timestamp: name.optional(),
         streaming: z.boolean().optional()
       })
-      .strict()
+      .strict(),
+    browserQuoteSnapshotSchema.extend({
+      type: quoteFields.type,
+      id: quoteFields.id,
+      source: z.literal('browser')
+    })
   ])
   .refine((quote) => {
-    if (quote.source === 'assistant') return true;
+    if (quote.source === 'assistant' || quote.source === 'browser') return true;
     if ((quote.startLine === undefined) !== (quote.endLine === undefined)) return false;
     if (quote.startLine !== undefined && quote.endLine! < quote.startLine) return false;
     return (

@@ -4,12 +4,341 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type {
   BrowserAttachmentMessage,
-  BrowserPageInput
+  BrowserPageInput,
+  BrowserPickOperation,
+  BrowserPickResult
 } from '../../packages/protocol/src/index.js';
 import { installBrowserContextMenu } from '../../mar-node/src/browser/browser-context-menu.js';
 import { createBrowserLauncher } from '../../mar-node/src/browser/browser-launcher.js';
 import { BrowserPageView } from '../../mar-node/src/browser/browser-page-view.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
+
+const pickRect = { x: 120, y: 110, width: 160, height: 65 };
+const pickerSnapshot = {
+  element: 'button',
+  label: 'Save changes',
+  text: '<button> — Save changes'
+};
+const pickerCandidate = '64d4d952-12f2-4ce4-887f-e887cb9c7da5';
+function pickerResponse(operation: BrowserPickOperation): BrowserPickResult {
+  if (operation.action === 'confirm') return { status: 'confirmed', snapshot: pickerSnapshot };
+  return { status: 'preview', candidateId: pickerCandidate, rect: pickRect };
+}
+
+test('Browser element picking toggles from the toolbar and clicks only into the bound draft', async ({
+  page
+}) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html', {
+    protocolSource: true
+  });
+  const operations: BrowserPickOperation[] = [];
+  const normalInput: BrowserPageInput[] = [];
+  const secondSnapshot = { ...pickerSnapshot, label: 'Cancel', text: '<button> — Cancel' };
+  const secondCandidate = '93ac8667-168b-4d3e-94b8-94984809fbf9';
+  let delayConfirmation = false;
+  const delayed = Promise.withResolvers<BrowserPickResult>();
+  try {
+    await page.exposeFunction('fixturePick', (operation: BrowserPickOperation) => {
+      operations.push(operation);
+      if (operation.action === 'confirm') {
+        if (delayConfirmation) return delayed.promise;
+        if (operation.candidateId === secondCandidate)
+          return { status: 'confirmed', snapshot: secondSnapshot };
+      } else if (operation.point.x > 300) {
+        return {
+          status: 'preview',
+          candidateId: secondCandidate,
+          rect: { ...pickRect, x: 320 }
+        };
+      }
+      return pickerResponse(operation);
+    });
+    await page.exposeFunction('fixtureInput', (input: BrowserPageInput) => normalInput.push(input));
+    await page.goto(`${fixture.url}browser-input.html?pick`);
+    const toolbar = page.getByRole('button', { name: 'Reference element', exact: true });
+    const inactiveBackground = await toolbar.evaluate(
+      (node) => getComputedStyle(node).backgroundColor
+    );
+    await expect(toolbar).toHaveAttribute('aria-pressed', 'false');
+    await toolbar.click();
+    await expect(toolbar).toHaveAttribute('aria-pressed', 'true');
+    const { clientX, clientY } = await canvasPoint(page, 145, 138);
+    await page.mouse.move(clientX, clientY);
+    await expect(toolbar).not.toHaveCSS('background-color', inactiveBackground);
+    const corner = await canvasPoint(page, pickRect.x, pickRect.y);
+    const highlight = page.locator('.node-browser-pick-outline rect');
+    await expect(highlight).toBeVisible();
+    await expect(highlight).not.toHaveCSS('stroke', 'none');
+    // The painted 2px stroke extends 1px beyond the candidate geometry.
+    expect(await highlight.boundingBox()).toMatchObject({
+      x: expect.closeTo(corner.clientX - 1, 0),
+      y: expect.closeTo(corner.clientY - 1, 0)
+    });
+    expect(operations.at(-1)).toEqual({
+      action: 'preview',
+      point: { x: expect.closeTo(145, -1), y: expect.closeTo(138, -1) }
+    });
+    await expect(page.getByRole('group', { name: 'Reference element' })).toHaveCount(0);
+    await page.mouse.click(clientX, clientY);
+    const body = page.locator('body');
+    await expect
+      .poll(async () => JSON.parse((await body.getAttribute('data-quotes')) ?? '[]'))
+      .toMatchObject([{ source: 'browser', ...pickerSnapshot }]);
+    expect(normalInput).toEqual([]);
+    await expect(toolbar).toHaveAttribute('aria-pressed', 'true');
+
+    const second = await canvasPoint(page, 345, 138);
+    await page.mouse.move(second.clientX, second.clientY);
+    await expect(highlight).toBeVisible();
+    await page.mouse.click(second.clientX, second.clientY);
+    await expect
+      .poll(async () => JSON.parse((await body.getAttribute('data-quotes')) ?? '[]'))
+      .toMatchObject([
+        { source: 'browser', ...pickerSnapshot },
+        { source: 'browser', ...secondSnapshot }
+      ]);
+    const original = await body.getAttribute('data-quotes');
+
+    await toolbar.click();
+    await expect(toolbar).toHaveAttribute('aria-pressed', 'false');
+    await page.mouse.click(clientX, clientY);
+    await expect
+      .poll(() => normalInput.filter(({ type }) => type === 'button'))
+      .toMatchObject([{ edge: 'down' }, { edge: 'up' }]);
+    await expect(toolbar).toHaveCSS('background-color', inactiveBackground);
+    await expect(body).toHaveAttribute('data-quotes', original!);
+
+    delayConfirmation = true;
+    await toolbar.click();
+    await page.mouse.move(clientX + 2, clientY);
+    await expect(highlight).toBeVisible();
+    await page.mouse.click(clientX + 2, clientY);
+    await expect.poll(() => operations.filter(({ action }) => action === 'confirm').length).toBe(3);
+    await page.evaluate(() => document.dispatchEvent(new Event('fixture-switch-quote-draft')));
+    delayed.resolve({ status: 'confirmed', snapshot: { ...pickerSnapshot, label: 'Late result' } });
+    await expect(toolbar).toHaveAttribute('aria-pressed', 'false');
+    await expect(highlight).toHaveCount(0);
+    await expect(body).toHaveAttribute('data-quotes', original!);
+    expect(normalInput.filter(({ type }) => type === 'button')).toHaveLength(2);
+  } finally {
+    delayed.resolve({ status: 'stale' });
+    await fixture.close();
+  }
+});
+
+test('Touch-only browser hides element picking and forwards ordinary taps', async ({ browser }) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html', {
+    protocolSource: true
+  });
+  const context = await browser.newContext({
+    hasTouch: true,
+    viewport: { width: 390, height: 740 }
+  });
+  try {
+    const page = await context.newPage();
+    const operations: BrowserPickOperation[] = [];
+    const input: BrowserPageInput[] = [];
+    await page.exposeFunction('fixturePick', (operation: BrowserPickOperation) => {
+      operations.push(operation);
+      return pickerResponse(operation);
+    });
+    await page.exposeFunction('fixtureInput', (action: BrowserPageInput) => input.push(action));
+    await page.goto(`${fixture.url}browser-input.html?pick`);
+    await expect(page.locator('.node-browser-pick-toggle')).toBeHidden();
+    const { clientX, clientY } = await canvasPoint(page, 145, 138);
+    await page.touchscreen.tap(clientX, clientY);
+    await expect
+      .poll(() => input.filter(({ type }) => type === 'touch'))
+      .toMatchObject([{ phase: 'start' }, { phase: 'end' }]);
+    await expect(page.locator('body')).not.toHaveAttribute('data-quotes');
+    expect(operations).toEqual([]);
+  } finally {
+    await context.close();
+    await fixture.close();
+  }
+});
+
+test('Browser element picking cancels a drag and keeps a click bound to the visible preview', async ({
+  page
+}) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html', {
+    protocolSource: true
+  });
+  const nextPreview = Promise.withResolvers<BrowserPickResult>();
+  const confirmations: string[] = [];
+  let previews = 0;
+  let blockHover = false;
+  try {
+    await page.exposeFunction('fixturePick', (operation: BrowserPickOperation) => {
+      if (operation.action === 'confirm') confirmations.push(operation.candidateId);
+      else {
+        previews++;
+        if (blockHover) return nextPreview.promise;
+      }
+      return pickerResponse(operation);
+    });
+    await page.goto(`${fixture.url}browser-input.html?pick`);
+    const toolbar = page.getByRole('button', { name: 'Reference element', exact: true });
+    await toolbar.click();
+    const { clientX, clientY } = await canvasPoint(page, 145, 138);
+    const highlight = page.locator('.node-browser-pick-outline rect');
+    await page.mouse.move(clientX, clientY);
+    await expect(highlight).toBeVisible();
+    await page.mouse.down();
+    await page.mouse.move(clientX + 30, clientY);
+    await page.mouse.move(clientX, clientY);
+    await page.mouse.up();
+    expect(confirmations).toEqual([]);
+
+    blockHover = true;
+    const oldPreviews = previews;
+    await page.mouse.move(clientX + 2, clientY);
+    await expect.poll(() => previews).toBeGreaterThan(oldPreviews);
+    await page.mouse.click(clientX + 2, clientY);
+    await toolbar.hover();
+    await expect(highlight).toHaveCount(0);
+    nextPreview.resolve({
+      status: 'preview',
+      candidateId: '93ac8667-168b-4d3e-94b8-94984809fbf9',
+      rect: pickRect
+    });
+    await expect.poll(() => confirmations).toEqual([pickerCandidate]);
+    await expect(page.locator('body')).toHaveAttribute('data-quotes', /Save changes/u);
+  } finally {
+    nextPreview.resolve({ status: 'stale' });
+    await fixture.close();
+  }
+});
+
+for (const followUp of ['hover', 'scroll', 'stale'] as const) {
+  const description = {
+    hover: 'previews the next hover after a slow confirmation',
+    scroll: 'keeps a confirmed click when scrolling',
+    stale: 'reports a rejected click even when another hover is queued'
+  }[followUp];
+  test(`Browser element picking ${description}`, async ({ page }) => {
+    const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html', {
+      protocolSource: true
+    });
+    const confirmation = Promise.withResolvers<BrowserPickResult>();
+    const operations: BrowserPickOperation[] = [];
+    const normalInput: BrowserPageInput[] = [];
+    try {
+      await page.exposeFunction('fixturePick', (operation: BrowserPickOperation) => {
+        operations.push(operation);
+        if (operation.action === 'confirm') return confirmation.promise;
+        return {
+          status: 'preview',
+          candidateId: pickerCandidate,
+          rect: operation.point.x > 300 ? { ...pickRect, x: 320 } : pickRect
+        };
+      });
+      await page.exposeFunction('fixtureInput', (input: BrowserPageInput) =>
+        normalInput.push(input)
+      );
+      await page.goto(`${fixture.url}browser-input.html?pick`);
+      await page.getByRole('button', { name: 'Reference element', exact: true }).click();
+      const first = await canvasPoint(page, 145, 138);
+      const second = await canvasPoint(page, 345, 138);
+      const highlight = page.locator('.node-browser-pick-outline rect');
+      await page.mouse.move(first.clientX, first.clientY);
+      await expect(highlight).toBeVisible();
+      await page.mouse.click(first.clientX, first.clientY);
+      await expect.poll(() => operations.at(-1)?.action).toBe('confirm');
+      const throughConfirmation = operations.length;
+      await page.mouse.move(second.clientX, second.clientY);
+      if (followUp === 'scroll') {
+        await page.mouse.wheel(0, 100);
+        await expect.poll(() => normalInput.some(({ type }) => type === 'wheel')).toBe(true);
+      }
+      if (followUp === 'stale') {
+        confirmation.resolve({ status: 'stale' });
+        await expect(highlight).toHaveAttribute('x', '320');
+        await expect(page.locator('body')).not.toHaveAttribute('data-quotes');
+        await expect(page.getByText('The page or element changed. Select it again.')).toBeVisible();
+        return;
+      }
+      confirmation.resolve({ status: 'confirmed', snapshot: pickerSnapshot });
+      await expect(page.locator('body')).toHaveAttribute('data-quotes', /Save changes/u);
+      if (followUp === 'scroll') {
+        await expect(highlight).toHaveCount(0);
+        expect(operations.slice(throughConfirmation)).toEqual([]);
+      } else {
+        await expect(highlight).toHaveAttribute('x', '320');
+      }
+    } finally {
+      confirmation.resolve({ status: 'stale' });
+      await fixture.close();
+    }
+  });
+}
+
+test('Node CDP element picking resolves nested controls and uses native text on scrolled, zoomed high-DPI pages', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'mar-browser-pick-'));
+  const launcher = createBrowserLauncher(
+    join(directory, 'runs'),
+    join(directory, 'profiles'),
+    () => {}
+  );
+  try {
+    const launched = await launcher.launch();
+    try {
+      const remote = launched.context.pages()[0]!;
+      await remote.setViewportSize({ width: 600, height: 450 });
+      await remote.route('https://pick.test/**', (route) =>
+        route.fulfill({
+          contentType: 'text/html',
+          body: `
+        <title>Settings</title>
+        <style>body{height:2400px}section{position:absolute;top:980px;left:40px;padding:12px}iframe{width:160px;height:48px}</style>
+        <section id="settings"><button id="save" onclick="this.dataset.clicked='yes'">Save changes<svg width="16" height="12"><rect id="icon" width="16" height="12" /></svg><span hidden>hidden-demo-text</span><span id="masked" style="-webkit-text-security:disc">masked-demo-text</span></button>
+        <input type="password" value="private-form-value"><textarea>private-editor-text</textarea><br><canvas width="32" height="24"></canvas><iframe srcdoc="<button>Inner</button>"></iframe></section>`
+        })
+      );
+      await remote.goto('https://pick.test/settings?token=private-url#secret');
+      const view = new BrowserPageView(remote);
+      await view.zoom('in');
+      await view.zoom('in');
+      await remote.evaluate(() => window.scrollTo(0, 1160));
+      expect(await remote.evaluate(() => devicePixelRatio)).toBe(2);
+      const center = async (selector: string) => {
+        const { x, y, width, height } = (await remote.locator(selector).boundingBox())!;
+        return { x: x + width / 2, y: y + height / 2 };
+      };
+      const hit = await view.pickElement(await center('#icon'));
+      const buttonText = await remote.locator('#save').innerText();
+      expect(buttonText).not.toMatch(/hidden-demo-text|masked-demo-text/u);
+      expect(hit).toMatchObject({
+        snapshot: {
+          element: 'button',
+          text: `<button> — ${buttonText}`,
+          origin: 'https://pick.test',
+          pageTitle: 'Settings',
+          locatorHint: '#save'
+        }
+      });
+      if (!hit || hit === 'unsupported') throw new Error('Expected the button hit');
+      const bound = (await remote.locator('#save').boundingBox())!;
+      expect(hit.rect.x).toBeCloseTo(bound.x);
+      expect(hit.rect.y).toBeCloseTo(bound.y);
+      const password = await view.pickElement(await center('input'));
+      expect(password).toMatchObject({ snapshot: { element: 'input', text: '<input>' } });
+      expect(
+        JSON.stringify(password && password !== 'unsupported' && password.snapshot)
+      ).not.toContain('private');
+      expect(await view.pickElement(await center('textarea'))).toMatchObject({
+        snapshot: { element: 'textarea', text: '<textarea>' }
+      });
+      expect(await view.pickElement(await center('canvas'))).toBe('unsupported');
+      expect(await view.pickElement(await center('iframe'))).toBe('unsupported');
+      await expect(remote.locator('#save')).not.toHaveAttribute('data-clicked');
+    } finally {
+      await launched.close();
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test('Browser address fields only navigate to web addresses', async ({ page }) => {
   const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html', {

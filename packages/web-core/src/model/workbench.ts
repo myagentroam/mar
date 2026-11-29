@@ -305,6 +305,7 @@ export interface NodeWorkbenchManifest {
   readonly browserNativeTouch?: true;
   readonly browserContextMenu?: true;
   readonly browserFind?: true;
+  readonly browserElementPick?: true;
   readonly browserAgentActivity?: true;
   readonly browserForegroundPresence?: true;
   readonly browserDownloadManagement?: true;

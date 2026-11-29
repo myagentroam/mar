@@ -8,10 +8,12 @@ export interface NodeFeatureVersionRange {
 /** Reserved example only; business code must register and query real post-baseline features. */
 export const FEATURE_DEMO = '__feature-demo__';
 export const SESSION_ASIDE = 'sessionAside';
+export const BROWSER_ELEMENT_PICK = 'browserElementPick';
 
 export const NODE_FEATURES: Readonly<Record<string, NodeFeatureVersionRange>> = {
   [FEATURE_DEMO]: { introducedIn: '0.9.119' },
-  [SESSION_ASIDE]: { introducedIn: '0.11.69' }
+  [SESSION_ASIDE]: { introducedIn: '0.11.69' },
+  [BROWSER_ELEMENT_PICK]: { introducedIn: '0.15.36' }
 };
 
 const SEMVER_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
@@ -61,5 +63,14 @@ export function supportsSessionAside(
     nodeAppVersion !== undefined &&
     capability?.apiVersion === 1 &&
     supportsNodeFeature(nodeAppVersion, SESSION_ASIDE)
+  );
+}
+
+export function supportsBrowserElementPick(
+  version: string | undefined,
+  offered: true | undefined
+): boolean {
+  return (
+    offered === true && version !== undefined && supportsNodeFeature(version, BROWSER_ELEMENT_PICK)
   );
 }

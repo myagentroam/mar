@@ -1093,6 +1093,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                       )
                     "
                     :browser="page.browser"
+                    :quote-target="page.browserQuoteTarget()"
                     :requested="
                       atBrowserScope(browserDestination?.scope)
                         ? browserDestination?.target

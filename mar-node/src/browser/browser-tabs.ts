@@ -142,6 +142,11 @@ export class BrowserTabs {
     return this.size;
   }
 
+  canPickElement(tabId: string): boolean {
+    // Admission uses live tab/modal state, not the serialized tab snapshot.
+    return this.activeId === tabId && !this.dialogs.snapshot() && !this.files.snapshot();
+  }
+
   navigationView(version: number): BrowserPageView | undefined {
     // Geometry-only versions share the same toolbar target.
     if (version >= this.navigationVersion && version <= this.viewVersion) return this.activeView;

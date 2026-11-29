@@ -18,6 +18,8 @@ import {
   type BrowserPageInput
 } from '@myagentroam/protocol';
 import { BrowserInputScheduler } from '../../service/browser-input-scheduler.js';
+import { createBrowserElementPicker } from '../../service/browser-element-picker.js';
+import type { ComposerQuoteTarget } from '../../model/composer-quote.js';
 import { BrowserTextInput } from '../../service/browser-text-input.js';
 import type { AsideWorkspace } from '../../service/workbench-aside-service.js';
 import type {
@@ -46,6 +48,7 @@ const props = defineProps<{
   directDescription?: string | undefined;
   requested?: BrowserDestination | undefined;
   restoreId?: string | undefined;
+  quoteTarget?: ComposerQuoteTarget | undefined;
 }>();
 const emit = defineEmits<{
   settings: [browserId: string | undefined];
@@ -271,6 +274,88 @@ function closeFind(restore: boolean): void {
 const blank = computed(() => active.value?.url === 'about:blank');
 const dialog = computed(() => snapshot.value?.dialog);
 const chooser = computed(() => snapshot.value?.fileChooser);
+const canPick = computed(() =>
+  Boolean(
+    props.capability.elementPick &&
+    props.quoteTarget &&
+    props.connected &&
+    status.value === 'ready' &&
+    !blank.value &&
+    active.value &&
+    frame.value &&
+    frame.value.viewVersion === snapshot.value?.viewVersion &&
+    !dialog.value &&
+    !chooser.value
+  )
+);
+const picker = createBrowserElementPicker({
+  request(operation) {
+    const id = active.value?.id;
+    const version = frame.value?.viewVersion;
+    return canPick.value && id && version !== undefined
+      ? props.browser.pickElement(id, version, operation)
+      : Promise.resolve(undefined);
+  },
+  failed(code) {
+    feedback(
+      t(
+        code === 'stale'
+          ? 'browser.pickStale'
+          : code === 'unsupported'
+            ? 'browser.pickUnsupported'
+            : code === 'miss'
+              ? 'browser.pickMiss'
+              : 'browser.pickUnavailable'
+      ),
+      'warning'
+    );
+  }
+});
+const { active: picking, preview: pickedElement } = picker;
+const pickTapSlop = 8;
+let pickPress: { id: number; x: number; y: number } | undefined;
+
+function closePicker() {
+  pickPress = undefined;
+  picker.close();
+}
+
+function togglePicker() {
+  if (picking.value) return closePicker();
+  if (!canPick.value || !props.quoteTarget || !picker.open(props.quoteTarget)) return;
+  closeFind(false);
+  ++contextIntent;
+  contextMenu.value = undefined;
+  releaseControls();
+  exitPageKeyboard();
+}
+
+watch(
+  [
+    canPick,
+    () => props.quoteTarget,
+    () => snapshot.value?.viewVersion,
+    () => snapshot.value?.activeId
+  ],
+  closePicker,
+  { flush: 'sync' }
+);
+
+const pickOverlay = computed(() => {
+  const view = frame.value;
+  const rect = pickedElement.value?.rect;
+  if (!view || !rect) return;
+  const x = view.raster.width / view.width;
+  const y = view.raster.height / view.height;
+  // Match the raster's object-fit geometry, including any local letterboxing.
+  return {
+    viewBox: `0 0 ${view.raster.width} ${view.raster.height}`,
+    x: rect.x * x,
+    y: rect.y * y,
+    width: rect.width * x,
+    height: rect.height * y
+  };
+});
 const fileInputId = useId();
 watch([() => snapshot.value?.viewVersion, canFind], () => {
   if (!canFind.value || findVersion !== snapshot.value?.viewVersion) closeFind(false);
@@ -493,6 +578,7 @@ onMounted(() => {
   });
 });
 onBeforeUnmount(() => {
+  closePicker();
   closeFind(false);
   unregisterFind?.();
   unregisterFindEscape?.();
@@ -720,6 +806,7 @@ function releasePointer(id: number, position?: ReturnType<typeof point>): void {
   });
 }
 function pointer(event: PointerEvent, edge: 'up' | 'down' | 'move'): void {
+  if (picking.value && event.pointerType === 'mouse') return pickPointer(event, edge);
   if (event.pointerType === 'touch') return touchPointer(event, edge);
   const position = point(event, pressedPointers.has(event.pointerId));
   if (edge === 'up') {
@@ -760,7 +847,46 @@ function pointer(event: PointerEvent, edge: 'up' | 'down' | 'move'): void {
     canvas.value?.setPointerCapture(event.pointerId);
   }
 }
+function pickPointer(event: PointerEvent, edge: 'up' | 'down' | 'move') {
+  const press = pickPress?.id === event.pointerId ? pickPress : undefined;
+  const moved = press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > pickTapSlop;
+  const mapped = point(event);
+  const position = mapped && { x: mapped.x, y: mapped.y };
+  if (edge === 'move') {
+    // Once a press turns into a drag, returning to its origin cannot make it a tap again.
+    if (press && (moved || !position || event.buttons !== 1)) pickPress = undefined;
+    if (!event.buttons && position && !pickPress) picker.inspect(position);
+    if (!position) picker.clearHover();
+    return;
+  }
+  if (edge === 'down') {
+    if (event.button !== 0 || event.buttons !== 1 || !position) return;
+    event.preventDefault();
+    pickPress = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    return;
+  }
+  if (!press) return;
+  pickPress = undefined;
+  if (!position || moved || event.button !== 0) return;
+  if (!picker.confirm(position)) picker.inspect(position, true);
+}
+
+function leaveCanvas(event: PointerEvent) {
+  if (!picking.value || event.pointerType !== 'mouse') return;
+  pickPress = undefined;
+  picker.clearHover();
+}
+
+function cancelCanvasPointer(id: number) {
+  if (pickPress?.id === id) pickPress = undefined;
+  cancelPointer(id);
+}
+
 function wheel(event: WheelEvent): void {
+  if (picking.value) {
+    pickPress = undefined;
+    picker.clearHover();
+  }
   const target = point(event);
   if (!target || !frame.value) return;
   const mode = event.deltaMode;
@@ -1165,6 +1291,16 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
         "
         :disabled="!hasCommands || !external"
       />
+      <MarButton
+        v-if="capability.elementPick"
+        class="node-browser-icon node-browser-pick-toggle"
+        icon="element-picker"
+        :aria-label="t('browser.pickElement')"
+        :aria-pressed="picking"
+        v-tooltip="t('browser.pickElement')"
+        :disabled="!canPick"
+        @click="togglePicker"
+      />
       <div class="node-browser-download">
         <MarButton
           class="node-browser-icon"
@@ -1279,17 +1415,32 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
       <canvas
         ref="canvas"
         v-show="status === 'ready'"
-        :class="{ 'node-browser-blank-canvas': blank }"
+        :class="{ 'node-browser-blank-canvas': blank, 'node-browser-pick-canvas': picking }"
         :aria-hidden="blank || undefined"
         :aria-label="t('browser.viewport')"
         @pointerdown="pointer($event, 'down')"
         @pointerup="pointer($event, 'up')"
         @pointermove="pointer($event, 'move')"
-        @pointercancel="cancelPointer($event.pointerId)"
-        @lostpointercapture="cancelPointer($event.pointerId)"
+        @pointercancel="cancelCanvasPointer($event.pointerId)"
+        @lostpointercapture="cancelCanvasPointer($event.pointerId)"
+        @pointerleave="leaveCanvas"
         @wheel.prevent="wheel"
         @contextmenu.prevent
       />
+      <svg
+        v-if="pickOverlay"
+        class="node-browser-pick-outline"
+        :viewBox="pickOverlay.viewBox"
+        aria-hidden="true"
+      >
+        <rect
+          :x="pickOverlay.x"
+          :y="pickOverlay.y"
+          :width="pickOverlay.width"
+          :height="pickOverlay.height"
+          vector-effect="non-scaling-stroke"
+        />
+      </svg>
       <p class="node-browser-activity" role="status">
         <span v-if="status === 'ready' && snapshot?.agentActive">{{ t('browser.useActive') }}</span>
       </p>
@@ -1306,7 +1457,7 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
         @close="contextMenu = undefined"
       />
       <textarea
-        v-if="status === 'ready' && !blank"
+        v-if="status === 'ready' && !blank && !picking"
         ref="keyboard"
         data-node-browser-input
         class="node-browser-input"
@@ -1383,7 +1534,7 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
       </form>
       <WorkspaceFloatingActions
         v-slot="{ expanded }"
-        v-if="status === 'ready'"
+        v-if="status === 'ready' && !picking"
         :label="t('browser.pageActions')"
         :collapse-label="t('browser.collapsePageActions')"
         :expand-label="t('browser.expandPageActions')"
@@ -1597,6 +1748,17 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
   inline-size: var(--mar-ui-compact-control-size, 24px);
   flex: none;
 }
+.node-browser-pick-toggle[aria-pressed='true'] {
+  --mar-ui-button-fg: var(--mar-ui-text-primary);
+  --mar-ui-button-bg: var(--mar-ui-fill-selection);
+  --mar-ui-button-hover-bg: var(--mar-ui-fill-selection);
+  --mar-ui-button-active-bg: var(--mar-ui-fill-selection);
+}
+@media (any-hover: none) {
+  .node-browser-pick-toggle {
+    display: none;
+  }
+}
 .node-browser-zoom {
   display: flex;
   align-items: center;
@@ -1713,6 +1875,19 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
 }
 .node-browser-blank-canvas {
   visibility: hidden;
+}
+.node-browser-pick-canvas {
+  cursor: crosshair;
+}
+.node-browser-pick-outline {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  pointer-events: none;
+  stroke: var(--mar-ui-control-focus);
+  stroke-width: 2px;
+  fill: none;
 }
 .node-browser-blank {
   inline-size: min(28rem, calc(100% - 2rem));

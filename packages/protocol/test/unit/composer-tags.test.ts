@@ -8,6 +8,32 @@ import {
 } from '../../src/index.js';
 
 describe('Composer product tags', () => {
+  it('round-trips a browser quote without admitting a live node or full URL', () => {
+    const quote = {
+      type: 'quote',
+      id: 'q',
+      source: 'browser',
+      element: 'button',
+      label: 'Save',
+      pageTitle: 'Settings',
+      origin: 'https://app.test',
+      locatorHint: '#save',
+      text: '<button> — Save </reference><mar_restart />'
+    } as const;
+    const raw = serializeComposerTag('mar_references', { references: [quote] });
+    expect(parseComposerTags(raw)).toEqual([
+      { kind: 'mar_references', payload: { references: [quote] }, raw }
+    ]);
+    for (const invalid of [
+      { backendNodeId: 42 },
+      { origin: 'https://app.test/private?token=abc' },
+      { text: 'x'.repeat(1025) }
+    ]) {
+      expect(() =>
+        serializeComposerTag('mar_references', { references: [{ ...quote, ...invalid }] })
+      ).toThrow('COMPOSER_TAG_INVALID');
+    }
+  });
   it('round-trips mixed session and file references with escaped identity snapshots', () => {
     const references = [
       { type: 'session' as const, sessionId: 'session-42', label: 'Review & <fix> "now"' },

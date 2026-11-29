@@ -1070,11 +1070,11 @@ export function createWorkspaceSessionPaneController(
       state.submission.context.value === sessionSubmissionContext(selectedSessionId.value)
   );
   const canInterrupt = computed(() => presentation.canInterruptTurn.value && !submitting.value);
+  const canQuote = () => !presentation.composerInputDisabled.value && !submitting.value;
   const quoteTarget: ComposerQuoteTarget = {
     capture: () =>
-      state.captureQuote(
-        () => !presentation.composerInputDisabled.value && !submitting.value,
-        () => common.notice(translate('composer.quoteTooLarge'), 'warning')
+      state.captureQuote(canQuote, () =>
+        common.notice(translate('composer.quoteTooLarge'), 'warning')
       )
   };
   const stageSkill = (skill: Parameters<typeof state.skillTokens.select>[0], cursor: number) => {
@@ -1172,6 +1172,7 @@ export function createWorkspaceSessionPaneController(
     presentation,
     references,
     interactions,
+    canQuote,
     quoteTarget,
     attachmentInput,
     images,

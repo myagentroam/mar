@@ -103,6 +103,7 @@ export const composerZhCN = {
     selectAll: '全选',
     removeQuote: '移除引用 {name}',
     quoteAssistant: '回复片段',
+    quoteBrowser: '浏览器',
     quoteStreaming: '生成中片段',
     quoteHistory: '历史版本',
     quoteToolChange: '当次修改',

@@ -14,10 +14,12 @@ function limitedText(text: string, limit: number): string {
 export function composerReferenceLabel(reference: ComposerReference): string {
   const text =
     reference.type === 'quote'
-      ? (reference.text
-          .split('\n')
-          .find((line) => line.trim())
-          ?.trim() ?? reference.label)
+      ? reference.source === 'browser'
+        ? `${translate('composer.quoteBrowser')} · ${reference.label}`
+        : (reference.text
+            .split('\n')
+            .find((line) => line.trim())
+            ?.trim() ?? reference.label)
       : reference.label;
   return limitedText(text, TAG_CHARACTERS);
 }
@@ -39,6 +41,18 @@ export function composerReferenceDescription(reference: ComposerReference): stri
     return composerReferencePreview(
       reference.type === 'session' ? reference.label : reference.path
     );
+  if (reference.source === 'browser') {
+    return composerReferencePreview(
+      [
+        translate('composer.quoteBrowser'),
+        reference.pageTitle,
+        reference.origin,
+        reference.locatorHint
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    );
+  }
   if (reference.source === 'assistant') {
     const timestamp =
       reference.timestamp && /^\d{4}-\d{2}-\d{2}T/.test(reference.timestamp)
