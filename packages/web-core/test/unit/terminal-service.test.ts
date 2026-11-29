@@ -333,6 +333,10 @@ describe('Unified Terminal entry', () => {
     await vi.advanceTimersByTimeAsync(20_000);
     expect(f.onTerminalUnavailable).toHaveBeenCalledWith('TERMINAL_CLOSED');
     expect(f.request).toHaveBeenCalledTimes(2);
+    // The closed Terminal releases its stream, not the shared carrier's idle lease.
+    expect(socket.readyState).not.toBe(3);
+    f.connections.expireNode('node-a');
+    expect(socket.readyState).toBe(3);
     expect(vi.getTimerCount()).toBe(0);
     f.service.dispose();
     f.connections.reset();

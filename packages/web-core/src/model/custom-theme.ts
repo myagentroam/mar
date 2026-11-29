@@ -1,3 +1,5 @@
+import { TERMINAL_COLOR_TOKENS } from './terminal-theme.js';
+
 export type BuiltinTheme = 'daylight' | 'dark';
 export type ThemePreference = BuiltinTheme | `custom:${string}`;
 
@@ -6,7 +8,7 @@ export interface CustomTheme {
   readonly source: string;
 }
 
-// Only color tokens are editable. Layout, typography and terminal tokens stay fixed.
+// Only registered Console and terminal colors are editable.
 export const CUSTOM_THEME_TOKENS = [
   '--mar-bg-page',
   '--mar-table-header-bg',
@@ -71,5 +73,6 @@ export const CUSTOM_THEME_TOKENS = [
   '--mar-shadow-soft',
   '--mar-shadow-medium',
   '--mar-overlay-scrim',
-  '--mar-overlay-border'
+  '--mar-overlay-border',
+  ...TERMINAL_COLOR_TOKENS
 ] as const;

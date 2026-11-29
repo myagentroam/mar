@@ -1583,7 +1583,7 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
         :label="t('browser.pageActions')"
         :collapse-label="t('browser.collapsePageActions')"
         :expand-label="t('browser.expandPageActions')"
-        collapsible
+        :collapsible="!blank"
         compact-on-desktop
       >
         <MarButton

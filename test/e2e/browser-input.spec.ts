@@ -9,6 +9,7 @@ import type {
   BrowserPickResult
 } from '../../packages/protocol/src/index.js';
 import { installBrowserContextMenu } from '../../mar-node/src/browser/browser-context-menu.js';
+import { sameBrowserElement } from '../../mar-node/src/browser/browser-element-pick.js';
 import { createBrowserLauncher } from '../../mar-node/src/browser/browser-launcher.js';
 import { BrowserPageView } from '../../mar-node/src/browser/browser-page-view.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
@@ -414,6 +415,66 @@ test('Node CDP element picking resolves nested controls and uses native text on 
       expect(await view.pickElement(await center('canvas'))).toBe('unsupported');
       expect(await view.pickElement(await center('iframe'))).toBe('unsupported');
       await expect(remote.locator('#save')).not.toHaveAttribute('data-clicked');
+    } finally {
+      await launched.close();
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('Node CDP element picking omits editor text from a containing card and its fallback label', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'mar-browser-pick-'));
+  const launcher = createBrowserLauncher(
+    join(directory, 'runs'),
+    join(directory, 'profiles'),
+    () => {}
+  );
+  try {
+    const launched = await launcher.launch();
+    try {
+      const remote = launched.context.pages()[0]!;
+      await remote.setContent(`
+        <section id="card" style="margin:20px;padding:24px;width:380px">
+          <h2>Account settings</h2>
+          Review before saving
+          <p>Order <span>AB</span><strong>12</strong><br>Confirmed<span contenteditable>draft-inline-text</span></p>
+          <div><div id="editor" contenteditable="plaintext-only"><span>draft-editor-text</span></div></div>
+          <textarea>draft-textarea-text</textarea><select><option>form-option-text</option></select>
+          <span contenteditable="false">Public note</span>
+          <span hidden>hidden-note-text</span>
+          <span style="-webkit-text-security:disc">masked-note-text</span>
+          <div hidden>hidden-mixed-text<span contenteditable>hidden-draft-text</span></div>
+          <div style="-webkit-text-security:disc">masked-mixed-text<span contenteditable>masked-draft-text</span></div>
+        </section>`);
+      const view = new BrowserPageView(remote);
+      const pick = async (selector: string, padding = false) => {
+        const { x, y, width, height } = (await remote.locator(selector).boundingBox())!;
+        return view.pickElement({
+          x: x + (padding ? 8 : width / 2),
+          y: y + (padding ? 8 : height / 2)
+        });
+      };
+      expect(await pick('h2')).toMatchObject({ snapshot: { text: '<h2> — Account settings' } });
+      expect(await pick('#editor')).toMatchObject({ snapshot: { label: '<div>', text: '<div>' } });
+      const card = await pick('#card', true);
+      if (!card || card === 'unsupported') throw new Error('Expected to hit the card padding');
+      expect(card.snapshot.element).toBe('section');
+      for (const field of [card.snapshot.text, card.snapshot.label]) {
+        expect(field).toContain(
+          'Account settings Review before saving Order AB12 Confirmed Public note'
+        );
+        expect(field).not.toMatch(
+          /draft-(?:editor|inline|textarea)-text|form-option-text|(?:hidden|masked)-(?:note|mixed|draft)-text/u
+        );
+      }
+      await remote.locator('#editor span').evaluate((element) => {
+        element.textContent = 'updated-editor-text';
+      });
+      const confirmed = await pick('#card', true);
+      if (!confirmed || confirmed === 'unsupported')
+        throw new Error('Expected to hit the same card');
+      expect(sameBrowserElement(card, confirmed)).toBe(true);
     } finally {
       await launched.close();
     }

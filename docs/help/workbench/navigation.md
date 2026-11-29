@@ -1,6 +1,6 @@
 ---
 title: 工作模式、Node 与 Workspace
-lastUpdated: 2026-11-28
+lastUpdated: 2026-11-29
 ---
 
 # 工作模式、Node 与 Workspace
@@ -52,7 +52,7 @@ Aside 提供文件、搜索、Git 变更、Git 历史、终端及 [Workspace 浏
 
 Node 旁的绿点表示可用；工作区标签或会话列表里的绿点表示有活动任务，包括停止中；没有活动任务时不显示。会话树按钮上的绿点表示有运行或休眠的子会话；展开后，休眠项用琥珀色区分。切换 Workspace 不会停止正在运行的 Agent 或关闭终端。
 
-移动端再次点击已激活的“工作”可打开 Node → Workspace 资源树，再次点击已激活的“对话”可打开历史抽屉。管理菜单不再提供独立“技能中心”，“技能配置”“技能源管理”“环境密钥”连续排列，“MCP 源管理”仍作为独立管理分区；技能配置页面内可切换 Skill 与 MCP。设置菜单包含“账户安全”“外观”“系统通知”“快捷提示词”“个性化提示词”“快捷键”和“关于”；“个性化提示词”用于为当前账号的后续 Agent 执行提供额外指引，按公共、MAR Agent、Codex、Claude Code、OpenCode 分别保存；MAR Agent 标签在中英文界面中都固定显示为 `MAR Agent`。执行时自动使用公共内容与当前 Agent 的专属内容，不会修改 Node 或 Workspace 的 `AGENTS.md`、`CLAUDE.md`。“外观”默认使用深色配色。**设置 → 外观 → 图标主题** 目前只提供 MAR File Icons；文件图标与界面配色独立，外观偏好只保存在当前浏览器，终端始终保持固定深色配色。“关于”可查看当前 Web 版本、打开文档中心，并按类别查看 Web、Server、Node/MAR Agent、随包工具、图标与可选 Computer Use Runtime 的主要开源组件。这是精选展示，不是完整依赖清单。“查看 Web 第三方许可声明”只覆盖 Web；Server、Node 和可选运行时的许可与声明应查看对应发行包，Node 依赖的 `@myagentroam/binaries` 包内分别通过 `vendor/ripgrep/` 与 `vendor/ctags/` 提供工具材料。外部 Agent、SDK 和单独安装工具仍适用各自条款。系统运行状态和 License 管理位于管理员的“系统信息”。下一步：[创建、查找与管理会话](sessions.md)。
+移动端再次点击已激活的“工作”可打开 Node → Workspace 资源树，再次点击已激活的“对话”可打开历史抽屉。管理菜单不再提供独立“技能中心”，“技能配置”“技能源管理”“环境密钥”连续排列，“MCP 源管理”仍作为独立管理分区；技能配置页面内可切换 Skill 与 MCP。设置菜单包含“账户安全”“外观”“系统通知”“快捷提示词”“个性化提示词”“快捷键”和“关于”；“个性化提示词”用于为当前账号的后续 Agent 执行提供额外指引，按公共、MAR Agent、Codex、Claude Code、OpenCode 分别保存；MAR Agent 标签在中英文界面中都固定显示为 `MAR Agent`。执行时自动使用公共内容与当前 Agent 的专属内容，不会修改 Node 或 Workspace 的 `AGENTS.md`、`CLAUDE.md`。“外观”默认使用深色配色。**设置 → 外观 → 图标主题** 目前只提供 MAR File Icons；文件图标与界面配色独立，外观偏好只保存在当前浏览器。“关于”可查看当前 Web 版本、打开文档中心，并按类别查看 Web、Server、Node/MAR Agent、随包工具、图标与可选 Computer Use Runtime 的主要开源组件。这是精选展示，不是完整依赖清单。“查看 Web 第三方许可声明”只覆盖 Web；Server、Node 和可选运行时的许可与声明应查看对应发行包，Node 依赖的 `@myagentroam/binaries` 包内分别通过 `vendor/ripgrep/` 与 `vendor/ctags/` 提供工具材料。外部 Agent、SDK 和单独安装工具仍适用各自条款。系统运行状态和 License 管理位于管理员的“系统信息”。下一步：[创建、查找与管理会话](sessions.md)。
 
 ## 常见失败
 
@@ -88,7 +88,7 @@ JSON 使用 `version: 1`、`name` 和 `colors`，不再使用 `base`。`colors` 
 
 Git History 的分支轨道使用内置分类色，与成功、警告等主题颜色独立；这些设置不会再改变分支分类色。Git 主轨仍可用 `--mar-color-git-graph-main` 自定义。文件增删等状态继续使用对应的主题状态色。
 
-主题不改变布局、字体、文件图标主题、终端固定配色或公开帮助。预览是代表性颜色样本，不执行真实工作台操作，也不覆盖终端等不受控区域。
+[终端](terminal.md)使用当前主题定义的终端配色。在颜色说明中搜索 `--mar-terminal-`，可找到 22 项可选颜色，涵盖背景、文字、光标、选区及 16 个 ANSI 颜色。应用主题即可在已打开的终端中看到配色变化，已有输出不会丢失。主题不改变布局、字体、文件图标主题或公开帮助。预览展示代表性配色，不打开真实终端，也不执行工作台操作。
 
 ## 系统通知
 
