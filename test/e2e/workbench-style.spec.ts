@@ -2272,11 +2272,10 @@ for (const theme of ['daylight', 'dark']) {
         probe.remove();
         return color;
       });
-      await expect(terminal.locator('.admin-terminal-body')).toHaveCSS(
+      await expect(terminal.locator('.xterm-scrollable-element')).toHaveCSS(
         'background-color',
         background
       );
-      await expect(terminal.locator('.xterm-host')).toHaveCSS('background-color', background);
       await terminal.screenshot({ path: testInfo.outputPath('terminal.png') });
       await terminal.locator('.terminal-tab-add').click();
       await expect(terminal.getByRole('tab', { name: 'Terminal 2', exact: true })).toHaveAttribute(

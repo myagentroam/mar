@@ -310,6 +310,67 @@ test('Desktop Terminal contains gestures and overlays reconnect status without r
   expect(await outputPosition()).toEqual(original);
 });
 
+test('Terminal composites the same background in the output and gutter', async ({ page }) => {
+  const { body } = await openWorkbenchTerminal(page, 1440, 800, 'Terminal color sample');
+  await expect(body.locator('.xterm-rows')).toContainText('Terminal color sample');
+  await body.evaluate((element) => (element.parentElement!.style.backgroundColor = '#fff'));
+  const points = await body.evaluate((element) => {
+    const body = element.getBoundingClientRect();
+    const host = element.querySelector('.xterm-host')!.getBoundingClientRect();
+    const screen = element.querySelector('.xterm-screen')!.getBoundingClientRect();
+    const y = Math.floor(screen.top - body.top + screen.height / 2);
+    const outputX = Math.floor(screen.left - body.left + 24);
+    return [
+      { x: Math.floor((screen.left - body.left) / 2), y },
+      { x: outputX, y },
+      { x: outputX, y: Math.floor(host.bottom - body.top - 1) },
+      { x: outputX, y: Math.floor((host.bottom + body.bottom) / 2 - body.top) }
+    ];
+  });
+  let themeId: string | undefined;
+  for (const [background, channel] of [
+    ['#404040', 64],
+    ['#00000080', 127],
+    ['#00000000', 255]
+  ] as const) {
+    themeId = await page.evaluate(
+      async ({ modulePath, id, background }) => {
+        const { themePreferenceService } = await import(modulePath);
+        const service = themePreferenceService();
+        const saved = service.saveCustomTheme(
+          JSON.stringify({
+            name: 'Terminal background',
+            version: 1,
+            colors: { '--mar-terminal-background': background }
+          }),
+          id
+        );
+        service.setTheme(saved.id);
+        return saved.id;
+      },
+      {
+        modulePath: '/packages/web-core/src/service/theme-preference-service.ts',
+        id: themeId,
+        background
+      }
+    );
+    const png = await body.screenshot({ scale: 'css' });
+    const pixels = await page.evaluate(
+      async ({ png, points }) => {
+        const image = await createImageBitmap(new Blob([Uint8Array.from(png)]));
+        const context = document.createElement('canvas').getContext('2d')!;
+        return points.map(({ x, y }) => {
+          context.drawImage(image, x, y, 1, 1, 0, 0, 1, 1);
+          return [...context.getImageData(0, 0, 1, 1).data];
+        });
+      },
+      { png: [...png], points }
+    );
+    const expected = [channel, channel, channel, 255];
+    expect(pixels, background).toEqual(points.map(() => expected));
+  }
+});
+
 const terminalSample = [
   '\x1b[36m~/project\x1b[0m $ git status --short',
   '\x1b[32mA \x1b[0m src/terminal.ts',
@@ -332,11 +393,13 @@ for (const width of [1440, 390]) {
     const xterm = body.locator('.xterm');
     const instance = (await xterm.elementHandle())!;
     const rows = xterm.locator('.xterm-rows');
+    const viewport = xterm.locator('.xterm-scrollable-element');
     const brightYellow = rows.getByText('!', { exact: true });
     await expect(brightYellow).toBeVisible();
-    const darkYellow = await brightYellow.evaluate((element) => getComputedStyle(element).color);
+    const darkYellow = 'rgb(252, 233, 79)';
     const darkBackground = 'rgb(23, 24, 25)';
-    await expect(body).toHaveCSS('background-color', darkBackground);
+    await expect(brightYellow).toHaveCSS('color', darkYellow);
+    await expect(viewport).toHaveCSS('background-color', darkBackground);
     await expect(rows).toHaveCSS('color', 'rgb(234, 234, 234)');
     const capture = async (name: string) => {
       if (width >= 768)
@@ -370,7 +433,7 @@ for (const width of [1440, 390]) {
       const { themePreferenceService } = await import(modulePath);
       themePreferenceService().setTheme('daylight');
     }, themeModule);
-    await expect(body).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await expect(viewport).toHaveCSS('background-color', 'rgb(255, 255, 255)');
     await expect(rows).toHaveCSS('color', 'rgb(23, 36, 58)');
     await expect(brightYellow).not.toHaveCSS('color', darkYellow);
     await expect(rows).toContainText('1 passed');
@@ -398,7 +461,7 @@ for (const width of [1440, 390]) {
       return id;
     }, themeModule);
     await expect(page.locator('html')).toHaveCSS('--mar-bg-panel', '#fbf9e3');
-    await expect(body).toHaveCSS('background-color', 'rgb(255, 244, 219)');
+    await expect(viewport).toHaveCSS('background-color', 'rgb(255, 244, 219)');
     await expect(rows).toHaveCSS('color', 'rgb(61, 44, 35)');
     await expect(brightYellow).toHaveCSS('color', 'rgb(128, 44, 98)');
     await capture('terminal-custom.png');
@@ -420,14 +483,14 @@ for (const width of [1440, 390]) {
       },
       { modulePath: themeModule, id: customId }
     );
-    await expect(body).toHaveCSS('background-color', 'rgb(226, 242, 238)');
+    await expect(viewport).toHaveCSS('background-color', 'rgb(226, 242, 238)');
     await expect(rows).toHaveCSS('color', 'rgb(23, 70, 58)');
     await expect(brightYellow).toHaveCSS('color', darkYellow);
     await page.evaluate(async (modulePath) => {
       const { themePreferenceService } = await import(modulePath);
       themePreferenceService().setTheme('dark');
     }, themeModule);
-    await expect(body).toHaveCSS('background-color', darkBackground);
+    await expect(viewport).toHaveCSS('background-color', darkBackground);
     await expect(rows).toContainText('1 passed');
     expect(await instance.evaluate((element) => element.isConnected)).toBe(true);
     expect(connections).toHaveLength(1);

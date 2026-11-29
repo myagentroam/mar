@@ -28,8 +28,13 @@ const readElement = `function () {
   const readBody = (root) => {
     if (isEditor(root)) return '';
     const editorAncestors = new Set();
+    let hasRenderedText;
     for (const editor of root.querySelectorAll(editorSelector)) {
       if (!isEditor(editor)) continue;
+      // Rendered innerText already omits input and textarea contents. Only rely on it
+      // for a rendered HTML root: otherwise the native read could return raw DOM text.
+      if ((editor instanceof HTMLInputElement || editor instanceof HTMLTextAreaElement) &&
+          (hasRenderedText ??= root instanceof HTMLElement && root.getClientRects().length > 0)) continue;
       for (let parent = editor.parentElement; parent && !editorAncestors.has(parent); parent = parent.parentElement) {
         editorAncestors.add(parent);
         if (parent === root) break;
