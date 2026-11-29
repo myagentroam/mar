@@ -1,18 +1,24 @@
-import { defineComponent, h, nextTick, ref } from 'vue';
+import { computed, defineComponent, h, nextTick, ref, shallowRef } from 'vue';
 import type {
   BrowserAttachmentMessage,
   BrowserContextOptions,
-  BrowserPageInput
+  BrowserPageInput,
+  BrowserPickOperation,
+  BrowserPickResult,
+  ComposerReference
 } from '@myagentroam/protocol';
 import WorkspaceNodeBrowser from '../../src/view/workbench/WorkspaceNodeBrowser.vue';
+import type { ComposerQuoteTarget } from '../../src/model/composer-quote.js';
 import { createWorkbenchBrowserService } from '../../src/service/workbench-browser-service.js';
 import { consoleKeyboardShortcutService } from '../../src/service/console-keyboard-shortcut-service.js';
 import { i18n, localePreferenceService } from '../../src/service/locale-preference-service.js';
 import { createTooltipApp } from './tooltip-app.js';
+import { appendComposerQuote } from '../../src/util/composer-quote.js';
 import '../../src/styles.css';
 
 declare const fixtureInput: (action: BrowserPageInput) => Promise<void>;
 declare const fixtureCopy: () => Promise<string>;
+declare const fixturePick: (operation: BrowserPickOperation) => Promise<BrowserPickResult>;
 declare const fixtureContext: (
   id: string,
   point?: { x: number; y: number }
@@ -30,7 +36,8 @@ const browser = createWorkbenchBrowserService({
   connectionId: () => undefined
 });
 browser.snapshot.value = { tabs: [], viewVersion: 1 };
-if (fixtureOptions.has('zoom')) {
+const picker = fixtureOptions.has('pick');
+if (fixtureOptions.has('zoom') || picker) {
   browser.snapshot.value = {
     viewVersion: 1,
     tabControls: { zoom: 100, reopen: false },
@@ -148,6 +155,23 @@ if (reconnect) {
   browser.browserId = () => 'old-browser';
 }
 const requested = ref<{ url: string }>();
+const quoteDraft = shallowRef({ sessionId: 'first' });
+const references = shallowRef<readonly ComposerReference[]>([]);
+const quoteTarget = computed<ComposerQuoteTarget>(() => {
+  const draft = quoteDraft.value;
+  return {
+    capture: () => (quote) => {
+      if (draft !== quoteDraft.value) return false;
+      references.value = appendComposerQuote(references.value, quote, '');
+      document.body.dataset.quotes = JSON.stringify(references.value);
+      return true;
+    }
+  };
+});
+document.addEventListener('fixture-switch-quote-draft', () => {
+  quoteDraft.value = { sessionId: 'second' };
+});
+if (picker) browser.pickElement = (_tab, _view, operation) => fixturePick(operation);
 document.addEventListener('fixture-agent-activity', () => {
   browser.snapshot.value = { tabs: [], viewVersion: 1, agentActive: true };
 });
@@ -210,7 +234,8 @@ createTooltipApp(
           requested.value = undefined;
           document.body.dataset.consumed = 'true';
         },
-        connected: reconnect,
+        connected: reconnect || picker,
+        ...(picker && { quoteTarget: quoteTarget.value }),
         ...(reconnect && { restoreId: 'old-browser' }),
         capability: {
           apiVersion: 1,
@@ -218,6 +243,7 @@ createTooltipApp(
           ice: false,
           tabControls: reconnect,
           nativeTouch,
+          elementPick: picker,
           contextMenu: !location.search.includes('legacy')
         }
       })

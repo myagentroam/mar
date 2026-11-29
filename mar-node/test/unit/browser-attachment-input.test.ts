@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { expect, it, vi } from 'vitest';
 import {
   BrowserFrameReceiver,
+  type BrowserAttachmentEvent,
   type BrowserFrame,
   type BrowserPageInput
 } from '@myagentroam/protocol';
@@ -10,6 +12,7 @@ import type { BrowserPageView } from '../../src/browser/browser-page-view.js';
 import { BrowserTabs } from '../../src/browser/browser-tabs.js';
 
 const size = { width: 800, height: 600 };
+const activeId = randomUUID();
 const key = (edge: 'down' | 'up'): Extract<BrowserPageInput, { type: 'key' }> => ({
   type: 'key',
   edge,
@@ -31,12 +34,14 @@ async function fixture(navigation?: {
   let viewport = size;
   let refresh: () => void;
   const failed = vi.fn();
-  const sendControl = vi.fn();
+  const sendControl = vi.fn<(event: BrowserAttachmentEvent) => void>();
   const releaseInput = vi.fn(async () => {});
   const activity = vi.fn(() => true);
+  const snapshot = vi.fn(() => ({ viewVersion, activeId, tabs: [] }));
   const input = vi.fn(async (action: BrowserPageInput) => {
     if (action.type === 'key' && action.edge === 'down') await blocked.promise;
   });
+  const pickElement = vi.fn<BrowserPageView['pickElement']>();
   const resize = vi.fn(navigation?.resize ?? (async (_viewport: typeof size) => {}));
   const startCapture = vi.fn<BrowserPageView['startCapture']>(async (_options, offer) => {
     offer({ ...size, png });
@@ -47,6 +52,7 @@ async function fixture(navigation?: {
     navigate: navigation?.navigate,
     startCapture,
     input,
+    pickElement,
     releaseInput
   } as unknown as BrowserPageView;
   const tabs = {
@@ -56,7 +62,8 @@ async function fixture(navigation?: {
     },
     navigateWithViewport: BrowserTabs.prototype.navigateWithViewport,
     navigationView: (version: number) => (version === viewVersion ? page : undefined),
-    snapshot: () => ({ viewVersion, tabs: [] }),
+    snapshot,
+    canPickElement: (tabId: string) => tabId === activeId,
     observe: (callback: () => void) => {
       refresh = callback;
       return () => {};
@@ -111,6 +118,7 @@ async function fixture(navigation?: {
     attachment,
     send,
     input,
+    pickElement,
     failed,
     sendControl,
     activity,
@@ -119,6 +127,7 @@ async function fixture(navigation?: {
     frames,
     resize,
     startCapture,
+    snapshot,
     switchView,
     acknowledgeView,
     setViewport: (next: typeof size) => {
@@ -127,6 +136,74 @@ async function fixture(navigation?: {
     nextView: () => acknowledgeView(switchView())
   };
 }
+
+it('revalidates an acknowledged browser pick and never confirms changed DOM or a replaced view', async () => {
+  const f = await fixture();
+  const rect = { x: 7, y: 15, width: 24, height: 20 };
+  const element = {
+    frameId: 'root',
+    backendNodeId: 7,
+    url: 'https://app.test/edit?private=yes',
+    rect,
+    snapshot: { label: 'Save', element: 'button', text: 'Save' }
+  };
+  const point = { x: 15, y: 20 };
+  const ask = async (
+    operation: Parameters<BrowserAttachment['receive']>[0] & { type: 'element.pick' }
+  ) => {
+    f.attachment.receive(operation);
+    return vi.waitFor(() => {
+      const response = f.sendControl.mock.calls
+        .map(([event]) => event)
+        .find((event) => event.type === 'element.pick.result' && event.id === operation.id);
+      if (response?.type !== 'element.pick.result') throw new Error('Waiting for the picker reply');
+      return response.result;
+    });
+  };
+  const request = { type: 'element.pick' as const, tabId: activeId, viewVersion: 1 };
+  const preview = () =>
+    ask({ ...request, id: randomUUID(), operation: { action: 'preview', point } });
+  const click = { x: 16, y: 21 };
+  const confirm = (candidateId: string) =>
+    ask({
+      ...request,
+      id: randomUUID(),
+      operation: { action: 'confirm', candidateId, point: click }
+    });
+  try {
+    f.snapshot.mockClear();
+    f.pickElement.mockResolvedValue(element);
+    const first = await preview();
+    if (first.status !== 'preview') throw new Error('Expected an element preview');
+    expect(first).toEqual({ status: 'preview', candidateId: expect.any(String), rect });
+    const failure = { ...element, snapshot: { ...element.snapshot, text: 'Delete' } };
+    f.pickElement.mockResolvedValueOnce(failure);
+    expect(await confirm(first.candidateId)).toEqual({ status: 'stale' });
+
+    const second = await preview();
+    if (second.status !== 'preview') throw new Error('Expected a fresh element preview');
+    expect(await preview()).toMatchObject({ status: 'preview' });
+    expect(await confirm(second.candidateId)).toEqual({
+      status: 'confirmed',
+      snapshot: element.snapshot
+    });
+    expect(f.pickElement).toHaveBeenLastCalledWith(click);
+    expect(await confirm(second.candidateId)).toEqual({ status: 'stale' });
+    expect(f.snapshot).not.toHaveBeenCalled();
+
+    const third = await preview();
+    if (third.status !== 'preview') throw new Error('Expected a new element preview');
+    const suspended = Promise.withResolvers<typeof element>();
+    f.pickElement.mockReturnValueOnce(suspended.promise);
+    const confirmation = confirm(third.candidateId);
+    f.switchView();
+    suspended.resolve(element);
+    expect(await confirmation).toEqual({ status: 'stale' });
+  } finally {
+    f.blocked.resolve();
+    await f.attachment.close();
+  }
+});
 
 it.each(['resize', 'startCapture'] as const)(
   'ignores a superseded capture %s failure but still reports an active one',

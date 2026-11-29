@@ -2,10 +2,13 @@ import { h, reactive, ref } from 'vue';
 import { createTooltipApp } from './tooltip-app.js';
 import WorkspaceFileTree from '../../src/view/workspace/WorkspaceFileTree.vue';
 import { i18n, localePreferenceService } from '../../src/service/locale-preference-service.js';
+import { consoleKeyboardShortcutService } from '../../src/service/console-keyboard-shortcut-service.js';
 import type { WorkspaceFileTreeNode } from '../../src/service/workspace-file-tree-service.js';
 import '../../src/styles.css';
 
 localePreferenceService().setLocale('en-US');
+// Match the product shell: its capture listener runs before the tree menu's own key handler.
+document.addEventListener('keydown', consoleKeyboardShortcutService.handle, { capture: true });
 const file = reactive({
   path: 'notes.txt',
   name: 'notes.txt',

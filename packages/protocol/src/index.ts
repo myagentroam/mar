@@ -2121,6 +2121,7 @@ export const nodeWorkbenchCapabilitiesSchema = z.object({
   browserNativeTouch: z.literal(true).optional(),
   browserContextMenu: z.literal(true).optional(),
   browserFind: z.literal(true).optional(),
+  browserElementPick: z.literal(true).optional(),
   browserDownloadManagement: z.literal(true).optional(),
   browserDownloadProgress: z.literal(true).optional(),
   browserTabControls: z.literal(true).optional(),

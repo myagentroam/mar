@@ -15,6 +15,7 @@ import type { WorkbenchTerminalView } from '../service/terminal-service.js';
 import type { WorkbenchTreeView } from '../service/workbench-workspace-tree-controller.js';
 import type { WorkbenchLayoutView } from '../service/workbench-layout-service.js';
 import type { WorkbenchApplicationView } from '../service/workbench-page-interaction-service.js';
+import type { ComposerQuoteTarget } from '../model/composer-quote.js';
 import type {
   WorkbenchBrowserCapability,
   WorkbenchBrowserService
@@ -50,6 +51,7 @@ export interface WorkbenchSurfaceView<
   readonly browser: WorkbenchBrowserService;
   readonly browserCapability: () => WorkbenchBrowserCapability | undefined;
   readonly browserConnectionReady: () => boolean;
+  readonly browserQuoteTarget: () => ComposerQuoteTarget | undefined;
   readonly files: WorkbenchFilesView;
   readonly hosted: WorkbenchHostedView;
   readonly identity: WorkbenchIdentityView;

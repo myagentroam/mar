@@ -22,11 +22,11 @@ describe('Core structured Prompt composition', () => {
       ['read', 'exec', 'skill'],
       'b32c06d3ac5ba7b89a0b73c31b49dd2d0c178f1e5871961444c1de6fcc315c52'
     ],
-    ['compact', [], 'f7146f8f3f8a7bcb84a0176ca1259b9a5514cf638ed7eb0049972d7787e9dfc0'],
+    ['compact', [], '1b9a602079bfe4339a691b713b0d52ea698e6793099232b57ea1c286c705a5a6'],
     [
       'compact',
       ['read', 'exec', 'skill'],
-      'f7146f8f3f8a7bcb84a0176ca1259b9a5514cf638ed7eb0049972d7787e9dfc0'
+      '1b9a602079bfe4339a691b713b0d52ea698e6793099232b57ea1c286c705a5a6'
     ]
   ] as const)('preserves the current %s Prompt bytes (%j)', (mode, tools, digest) => {
     const input = {

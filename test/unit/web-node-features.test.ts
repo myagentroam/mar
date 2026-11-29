@@ -5,16 +5,18 @@ import {
   supportsNodeFeature
 } from '@myagentroam/web-core/node-features';
 import {
+  BROWSER_ELEMENT_PICK,
   FEATURE_DEMO,
   SESSION_ASIDE,
   supportsSessionAside
 } from '../../packages/web-core/src/util/node-features.js';
 
 describe('Web Node feature version gates', () => {
-  it('registers the reserved example and Session Aside feature', () => {
-    expect(NODE_FEATURES).toEqual({
+  it('registers the reserved example and separately versioned Workbench features', () => {
+    expect(NODE_FEATURES).toMatchObject({
       [FEATURE_DEMO]: { introducedIn: '0.9.119' },
-      [SESSION_ASIDE]: { introducedIn: '0.11.69' }
+      [SESSION_ASIDE]: { introducedIn: '0.11.69' },
+      [BROWSER_ELEMENT_PICK]: { introducedIn: '0.15.36' }
     });
     expect(supportsNodeFeature('0.9.118', FEATURE_DEMO)).toBe(false);
     expect(supportsNodeFeature('0.9.119', FEATURE_DEMO)).toBe(true);

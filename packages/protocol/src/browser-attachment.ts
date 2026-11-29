@@ -2,12 +2,29 @@ import { z } from 'zod';
 import { browserPageInputSchema } from './browser-input.js';
 import { browserFileChooserSchema } from './browser-files.js';
 import { browserSettingsSnapshotSchema } from './browser-settings.js';
+import { browserQuoteSnapshotSchema } from './composer-tags.js';
 
 const positiveUint32 = z.number().int().positive().max(0xffffffff);
 const tabId = z.string().uuid();
 const id = z.string().uuid();
 const opaque = z.string().min(1).max(512);
 const coordinate = z.number().min(0).max(0xffff);
+const pickPoint = z.strictObject({ x: coordinate, y: coordinate });
+const pickOperation = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('preview'), point: pickPoint }),
+  z.strictObject({ action: z.literal('confirm'), candidateId: id, point: pickPoint })
+]);
+export type BrowserPickOperation = z.infer<typeof pickOperation>;
+const pickResult = z.discriminatedUnion('status', [
+  z.strictObject({
+    status: z.literal('preview'),
+    candidateId: id,
+    rect: z.strictObject({ x: coordinate, y: coordinate, width: coordinate, height: coordinate })
+  }),
+  z.strictObject({ status: z.literal('confirmed'), snapshot: browserQuoteSnapshotSchema }),
+  z.strictObject({ status: z.enum(['miss', 'unsupported', 'stale', 'unavailable']) })
+]);
+export type BrowserPickResult = z.infer<typeof pickResult>;
 const browserContextOptionsSchema = z.strictObject({
   copy: z.boolean(),
   paste: z.boolean(),
@@ -137,6 +154,13 @@ export const browserAttachmentMessageSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('input'), action: browserPageInputSchema }),
   z.strictObject({ type: z.literal('selection.copy'), id, viewVersion: positiveUint32 }),
   z.strictObject({
+    type: z.literal('element.pick'),
+    id,
+    tabId,
+    viewVersion: positiveUint32,
+    operation: pickOperation
+  }),
+  z.strictObject({
     type: z.literal('find.update'),
     id,
     viewVersion: positiveUint32,
@@ -238,6 +262,7 @@ export const browserAttachmentEventSchema = z.discriminatedUnion('type', [
       .regex(/^[A-Za-z0-9+/]+={0,2}$/u)
   }),
   z.strictObject({ type: z.literal('selection'), id, text: z.string().max(4096) }),
+  z.strictObject({ type: z.literal('element.pick.result'), id, result: pickResult }),
   z.strictObject({
     type: z.literal('find.result'),
     id,

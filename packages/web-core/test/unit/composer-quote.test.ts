@@ -7,6 +7,7 @@ import {
 import { normalizeComposerReferences } from '../../src/service/file-reference-service.js';
 import { appendComposerQuote } from '../../src/util/composer-quote.js';
 import { composerMessagePresentation } from '../../src/util/composer-message.js';
+import { composerReferenceDescription } from '../../src/util/composer-reference.js';
 import { displayConversationItem } from '../../src/util/conversation-domain.js';
 import { unifiedDiffLines } from '../../src/util/quote-selection.js';
 
@@ -28,6 +29,28 @@ function fileQuote(id: string, text = 'selected excerpt', startLine = 4): Compos
 }
 
 describe('Composer quote snapshots', () => {
+  it('restores a browser quote as message context without accessing the source page', () => {
+    const draft: ComposerQuoteDraft = {
+      type: 'quote',
+      source: 'browser',
+      label: 'Save changes',
+      element: 'button',
+      text: '<button> — Save changes',
+      origin: 'https://app.test',
+      pageTitle: 'Settings',
+      locatorHint: '#save'
+    };
+    const references = appendComposerQuote([], draft, 'Move this button', 'browser-quote');
+    expect(normalizeComposerReferences(JSON.parse(JSON.stringify(references)))).toEqual(references);
+    const tag = serializeComposerTag('mar_references', { references });
+    expect(composerMessagePresentation({ text: `Move this button\n${tag}` })).toMatchObject({
+      text: 'Move this button',
+      references
+    });
+    expect(composerReferenceDescription(references[0]!)).toContain(
+      'Settings · https://app.test · #save'
+    );
+  });
   it('appends multiple same-file quotes with independent IDs without mutating mentions or references', () => {
     const fileReference: ComposerReference = {
       type: 'file',

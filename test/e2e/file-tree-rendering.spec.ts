@@ -30,13 +30,22 @@ test('File tree uses the pointer for its context menu and the button for More', 
     await expect(menu).toHaveAttribute('data-arrow');
     await page.keyboard.press('Escape');
     await expect(file).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(tree.getByRole('treeitem', { name: '.agents', exact: true })).toBeFocused();
+    await expect(menu).toBeHidden();
 
     const more = tree.getByRole('button', { name: 'More actions for notes.txt' });
+    await file.hover();
     await more.click();
     await expect(menu).toHaveAttribute('data-arrow');
     await expect(menu).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(more).toBeFocused();
+
+    await file.press('Shift+F10');
+    await expect(menu).toBeVisible();
+    await more.click();
+    await expect(menu).toBeHidden();
   } finally {
     await fixture.close();
   }

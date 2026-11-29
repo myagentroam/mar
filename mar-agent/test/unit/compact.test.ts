@@ -129,6 +129,9 @@ describe('compaction task retention', () => {
       'do not replace those details with broad references or labels'
     );
     expect(messages[1]!.content).toContain(
+      'Mark work complete only when the available evidence confirms completion.'
+    );
+    expect(messages[1]!.content).toContain(
       'Check for inconsistencies introduced by compression and keep unresolved conflicts explicit.'
     );
     expect(messages[1]!.content).toContain('Output only the notes in compact Markdown.');

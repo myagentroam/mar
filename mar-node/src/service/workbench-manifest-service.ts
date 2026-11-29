@@ -67,6 +67,7 @@ export class WorkbenchManifestService {
       browserNativeTouch: capabilities.browser ? (true as const) : undefined,
       browserContextMenu: capabilities.browser ? (true as const) : undefined,
       browserFind: capabilities.browser ? (true as const) : undefined,
+      browserElementPick: capabilities.browser ? (true as const) : undefined,
       browserDownloadManagement: capabilities.browser ? (true as const) : undefined,
       browserDownloadProgress: capabilities.browser ? (true as const) : undefined,
       browserTabControls: capabilities.browser ? (true as const) : undefined,

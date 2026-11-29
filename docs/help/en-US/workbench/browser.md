@@ -1,6 +1,6 @@
 ---
 title: Use the Workspace browser
-lastUpdated: 2026-11-25
+lastUpdated: 2026-11-29
 ---
 
 # Use the Workspace browser
@@ -32,6 +32,12 @@ Press **Ctrl+F** (**⌘F** on macOS) inside the browser, or choose **More → Fi
 - On supported Nodes, **Save to Workspace** copies a completed download directly into the current Workspace. Enter a relative path including the filename. The folder must already exist, and an existing file will not be overwritten. This does not remove the temporary download. If the save could not be confirmed, check whether the destination file is complete before retrying.
 - Select text on the remote page and choose **Copy selected text** in the lower-right corner to copy it to your device. To paste plain text, focus a field on the remote page, then choose **Paste plain text** or use your device's paste shortcut.
 - On Nodes with context menu support, right-click selected text to copy it, an editable field to paste plain text, or a link to copy its address or open it in a new tab. If the page handles right-click itself, MAR does not show a second menu. To open MAR's menu anyway, select the text or focus the field, then use Shift+right-click, the Menu key, or Shift+F10. If your device browser blocks clipboard access from the menu, use the paste shortcut.
+
+## Reference a page element
+
+On a Node that supports element picking, click the **Reference element** icon in the browser toolbar. While the icon is highlighted, hover over a page element, then left-click its outline to add a reference without triggering a click on the page. You can keep picking elements; click the toolbar icon again to resume browsing. Picking is not available by touch.
+
+The reference goes into the current workspace's main session [composer](composer.md), without sending a message. The message keeps a short snapshot of what you picked, even after the page changes or closes. Picking embedded frames or canvas is not supported.
 
 ## Choose where links open
 

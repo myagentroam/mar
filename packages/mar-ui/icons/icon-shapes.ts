@@ -119,6 +119,8 @@ export const iconShapes = {
     '<path d="M8 5h12M8 12h12M8 19h8" /><circle cx="3.5" cy="5" r="0.9" fill="currentColor" stroke="none"/><circle cx="3.5" cy="12" r="0.9" fill="currentColor" stroke="none"/><circle cx="3.5" cy="19" r="0.9" fill="currentColor" stroke="none"/>',
   quote:
     '<path d="M7 4.5h10a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-6.5L6 20v-2.5a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3Z"/><path d="M7.5 8h2v2a2 2 0 0 1-2 2m6-4h2v2a2 2 0 0 1-2 2"/>',
+  'element-picker':
+    '<path d="M19.5 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v11.5a2 2 0 0 0 2 2h3" stroke-dasharray="1 3.2"/><path d="M12.5 19v-6.5H19m-6.5 0 7.5 7.5"/>',
   adjustments:
     '<path d="M4 7h3m5 0h8M4 17h8m5 0h3" /><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/>',
   reasoning:

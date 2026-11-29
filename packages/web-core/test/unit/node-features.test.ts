@@ -7,6 +7,7 @@ import {
   SESSION_ASIDE,
   NODE_FEATURES,
   isNodeVersionInFeatureRange,
+  supportsBrowserElementPick,
   supportsSessionAside,
   supportsNodeFeature
 } from '../../src/util/node-features.js';
@@ -39,6 +40,13 @@ describe('Public Node Feature Gating', () => {
     expect(supportsSessionAside('unknown', { apiVersion: 1 })).toBe(false);
     expect(supportsSessionAside('0.11.69-beta', { apiVersion: 1 })).toBe(false);
     expect(supportsSessionAside('0.11.69', undefined)).toBe(false);
+  });
+
+  it('only sends browser element queries to Nodes advertising the supported feature', () => {
+    expect(supportsBrowserElementPick('0.15.36', true)).toBe(true);
+    expect(supportsBrowserElementPick('0.15.36', undefined)).toBe(false);
+    for (const version of [undefined, '0.15.35', '0.15.36-beta', 'unknown'])
+      expect(supportsBrowserElementPick(version, true)).toBe(false);
   });
 
   it('Rejects unknown, invalid, prerelease, and out-of-range versions conservatively', () => {

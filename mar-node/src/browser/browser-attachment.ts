@@ -3,20 +3,37 @@ import type {
   BrowserDownloadRequest,
   BrowserAttachmentMessage,
   BrowserPageInput,
+  BrowserPickResult,
   BrowserUpload,
   BrowserUploadStream
 } from '@myagentroam/protocol';
 import type { NodeStream } from '@myagentroam/protocol/node-stream';
 import { setTimeout as delay } from 'node:timers/promises';
+import { randomUUID } from 'node:crypto';
 import { BrowserVncStream } from './browser-vnc-stream.js';
 import type { BrowserPageCapture, BrowserPageView } from './browser-page-view.js';
 import type { BrowserTabs } from './browser-tabs.js';
 import { browserStreamSize, type BrowserSize } from './browser-capture-config.js';
+import { sameBrowserElement, type BrowserElementCandidate } from './browser-element-pick.js';
 
 type Command = Exclude<
   BrowserAttachmentMessage,
-  { type: 'rfb' | 'quality' | 'ack' | 'presence' | 'dialog.respond' | 'agent.activity.observe' }
+  {
+    type:
+      | 'rfb'
+      | 'quality'
+      | 'ack'
+      | 'presence'
+      | 'dialog.respond'
+      | 'agent.activity.observe'
+      | 'element.pick';
+  }
 >;
+type PickCommand = Extract<BrowserAttachmentMessage, { type: 'element.pick' }>;
+type PickCandidate = {
+  id: string;
+  element: BrowserElementCandidate;
+};
 type Button = Extract<BrowserPageInput, { type: 'button' }>['button'];
 const COMMAND_LIMIT = 64;
 // A wheel sample can carry its own pointer move. Budget that burst separately
@@ -35,7 +52,7 @@ const COMMAND_ERRORS = new Set([
   'BROWSER_INVALID_ADDRESS'
 ]);
 
-/** One interactive borrower of a browser session. Owns in-flight commands,
+/** One interactive borrower of a browser session. Owns in-flight commands, pick candidates,
  * pressed input, capture and framebuffer disposal; its caller owns channel lifetime
  * and authorization. The tabs remain owned by the browser session.
  */
@@ -55,6 +72,8 @@ export class BrowserAttachment {
   private icons: Map<string, { url: string }> | undefined;
   private shown: number | undefined;
   private contextPasteId: string | undefined;
+  private picking = false;
+  private pickCandidates: PickCandidate[] = [];
   private findPage: BrowserPageView | undefined;
   private next:
     | {
@@ -172,6 +191,10 @@ export class BrowserAttachment {
       return;
     }
     if (message.type === 'input' && this.shown !== message.action.viewVersion) return;
+    if (message.type === 'element.pick') {
+      void this.receivePick(message);
+      return;
+    }
     const tail = this.queue.at(-1);
     if (
       (message.type === 'viewport.resize' && tail?.type === 'viewport.resize') ||
@@ -235,6 +258,7 @@ export class BrowserAttachment {
     this.unobserve();
     this.stream.close();
     this.queue.length = 0;
+    this.pickCandidates = [];
     this.queuedPointerCommands = 0;
     this.closing = this.dispose();
     return this.closing;
@@ -292,6 +316,7 @@ export class BrowserAttachment {
     void this.clearFind();
     const size = this.borrow.resource.viewport;
     this.contextPasteId = undefined;
+    this.pickCandidates = [];
     this.next = {
       version: snapshot.viewVersion,
       page: this.borrow.resource.activeView,
@@ -535,6 +560,66 @@ export class BrowserAttachment {
     const page = this.findPage;
     this.findPage = undefined;
     await page?.find.update(this, { action: 'clear' }).catch(() => undefined);
+  }
+
+  private async receivePick(command: PickCommand): Promise<void> {
+    // Read-only hit testing has its own credit so a stalled renderer cannot block normal input.
+    let result: BrowserPickResult = { status: 'unavailable' };
+    if (!this.picking) {
+      this.picking = true;
+      try {
+        result = await this.pickElement(command);
+      } catch {
+        // The last known result remains unavailable if the attachment is shutting down.
+      } finally {
+        this.picking = false;
+      }
+    }
+    if (this.closed) return;
+    try {
+      this.options.sendControl({ type: 'element.pick.result', id: command.id, result });
+    } catch {
+      this.fail('BROWSER_FRAME_TRANSPORT_FAILED');
+    }
+  }
+
+  private async pickElement(command: PickCommand): Promise<BrowserPickResult> {
+    const { operation, viewVersion, tabId } = command;
+    const page = this.inputView(viewVersion);
+    if (!page) return { status: 'stale' };
+    const stillValid = () =>
+      this.inputView(viewVersion) === page && this.borrow.resource.canPickElement(tabId);
+    if (!stillValid() || !this.borrow.activity()) return { status: 'stale' };
+    const { point } = operation;
+    const size = this.next!.size;
+    if (point.x >= size.width || point.y >= size.height) return { status: 'miss' };
+    let previous: PickCandidate | undefined;
+    if (operation.action === 'confirm') {
+      previous = this.pickCandidates.find(({ id }) => id === operation.candidateId);
+      if (!previous) return { status: 'stale' };
+      this.pickCandidates = [];
+    }
+    try {
+      const element = await page.pickElement(point);
+      if (!stillValid()) return { status: 'stale' };
+      // A view version does not cover in-document mutations. Confirm only when
+      // the click still hits the candidate that was visible to the user.
+      if (previous) {
+        if (!element || element === 'unsupported' || !sameBrowserElement(previous.element, element))
+          return { status: 'stale' };
+        return { status: 'confirmed', snapshot: element.snapshot };
+      }
+      if (element === 'unsupported') return { status: 'unsupported' };
+      if (!element) return { status: 'miss' };
+      const id = randomUUID();
+      // During one in-flight hover, the client can still confirm the previously
+      // rendered candidate. It must pass a fresh hit test just like the newest one.
+      this.pickCandidates = [{ id, element }, ...this.pickCandidates.slice(0, 1)];
+      return { status: 'preview', candidateId: id, rect: element.rect };
+    } catch {
+      // CDP attachment/geometry can disappear during navigation without breaking the browser stream.
+      return { status: stillValid() ? 'unavailable' : 'stale' };
+    }
   }
 
   private inputView(version: number): BrowserPageView | undefined {

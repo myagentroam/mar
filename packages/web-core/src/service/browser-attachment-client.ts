@@ -37,6 +37,7 @@ export class BrowserAttachmentClient {
       snapshot(snapshot: BrowserTabSnapshot): void;
       selection?(id: string, text: string): void;
       find?(event: Extract<BrowserAttachmentEvent, { type: 'find.result' }>): void;
+      pick?(event: Extract<BrowserAttachmentEvent, { type: 'element.pick.result' }>): void;
       contextMenu?(event: Extract<BrowserAttachmentEvent, { type: 'context.result' }>): void;
       attached?(): void;
       quality?(value: BrowserPictureQuality): void;
@@ -138,6 +139,8 @@ export class BrowserAttachmentClient {
         this.options.selection?.(event.id, event.text);
       } else if (event.type === 'find.result') {
         this.options.find?.(event);
+      } else if (event.type === 'element.pick.result') {
+        this.options.pick?.(event);
       } else if (event.type === 'context.result') {
         this.options.contextMenu?.(event);
       } else if (event.type === 'tab.icon') {

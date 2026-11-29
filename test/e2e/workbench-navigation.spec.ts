@@ -9,6 +9,34 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+test('A primary click activates the target workspace and dismisses its context menu', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1600, height: 800 });
+  await page.goto(`${fixture.url}workbench-navigation.html`);
+  const tabs = page.getByRole('tablist', { name: 'Open workspaces', exact: true });
+  const initial = page.getByRole('tab', { name: 'MyAgentRoam', exact: true });
+  const protocol = page.getByRole('tab', { name: 'Protocol', exact: true });
+  const menu = page.getByRole('menu');
+  await expect(initial).toHaveAttribute('aria-selected', 'true');
+  // A scroll-to-active would also dismiss the point menu, masking a broken outside click.
+  await expect.poll(() => tabs.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  await protocol.click({ button: 'right', position: { x: 20, y: 12 } });
+  await expect(menu).toBeVisible();
+  await expect(protocol).toHaveAttribute('aria-selected', 'false');
+
+  // Click the same tab above the menu surface.
+  await protocol.click({ position: { x: 20, y: 12 } });
+  await expect(protocol).toHaveAttribute('aria-selected', 'true');
+  await expect(menu).toBeHidden();
+
+  await protocol.click({ button: 'right', position: { x: 20, y: 12 } });
+  await expect(menu).toBeVisible();
+  await initial.click();
+  await expect(initial).toHaveAttribute('aria-selected', 'true');
+  await expect(menu).toBeHidden();
+});
+
 for (const theme of ['dark', 'daylight']) {
   test(`Navigation hierarchy preserves selection, focus and actions in ${theme}`, async ({
     page

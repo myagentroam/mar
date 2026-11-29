@@ -13,6 +13,8 @@ import {
   type BrowserProfileCommand,
   type BrowserPictureMode,
   type BrowserPictureQuality,
+  type BrowserPickOperation,
+  type BrowserPickResult,
   type BrowserTabSnapshot
 } from '@myagentroam/protocol';
 import { browserStreamGrant } from '@myagentroam/protocol/browser-stream';
@@ -34,6 +36,7 @@ type Path = 'ice' | 'relay';
 type Connection = {
   selection?: { id: string; finish: (text: string) => void };
   find?: { id: string; finish: (result?: BrowserFindResult) => void };
+  pick?: { id: string; finish: (result?: BrowserPickResult) => void };
   contextMenu?: { id: string; finish: (options?: BrowserContextOptions) => void };
   scope: Scope;
   canvas: HTMLCanvasElement;
@@ -115,6 +118,7 @@ export function createWorkbenchBrowserService(options: {
     delete connection.attachmentId;
     connection.selection?.finish('');
     connection.find?.finish();
+    connection.pick?.finish();
     connection.contextMenu?.finish();
     connection.upload?.abort();
     uploadStatus.value = undefined;
@@ -328,6 +332,7 @@ export function createWorkbenchBrowserService(options: {
             awaitPicture();
           connection.selection?.finish('');
           connection.find?.finish();
+          connection.pick?.finish();
           connection.contextMenu?.finish();
         }
         const currentIcons = tabIcons.value;
@@ -342,6 +347,9 @@ export function createWorkbenchBrowserService(options: {
       },
       find({ id, result }) {
         if (attachedHere() && connection.find?.id === id) connection.find.finish(result);
+      },
+      pick({ id, result }) {
+        if (attachedHere() && connection.pick?.id === id) connection.pick.finish(result);
       },
       contextMenu({ id, options }) {
         if (attachedHere() && connection.contextMenu?.id === id)
@@ -468,6 +476,33 @@ export function createWorkbenchBrowserService(options: {
       };
       connection.find = { id, finish };
       if (!send({ type: 'find.update', id, viewVersion, operation })) finish();
+    });
+  }
+
+  function pickElement(
+    tabId: string,
+    viewVersion: number,
+    operation: BrowserPickOperation
+  ): Promise<BrowserPickResult | undefined> {
+    const connection = current;
+    if (
+      !connection?.capability.elementPick ||
+      connection.pick ||
+      snapshot.value?.activeId !== tabId ||
+      snapshot.value.viewVersion !== viewVersion ||
+      frame.value?.viewVersion !== viewVersion
+    )
+      return Promise.resolve(undefined);
+    return new Promise((resolve) => {
+      const id = createUuid();
+      const timer = setTimeout(() => finish(), 2_000);
+      const finish = (result?: BrowserPickResult): void => {
+        clearTimeout(timer);
+        delete connection.pick;
+        resolve(result);
+      };
+      connection.pick = { id, finish };
+      if (!send({ type: 'element.pick', id, tabId, viewVersion, operation })) finish();
     });
   }
 
@@ -652,6 +687,7 @@ export function createWorkbenchBrowserService(options: {
     send,
     copySelection,
     findInPage,
+    pickElement,
     queryContextMenu,
     upload,
     downloads,
@@ -681,6 +717,7 @@ export type WorkbenchBrowserCapability = BrowserCapability & {
   nativeTouch?: boolean;
   contextMenu?: boolean;
   find?: boolean;
+  elementPick?: boolean;
   downloadManagement?: boolean;
   tabControls?: boolean;
   downloadWorkspace?: boolean;

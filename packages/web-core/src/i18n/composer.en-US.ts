@@ -106,6 +106,7 @@ export const composerEnUS = {
     selectAll: 'Select all',
     removeQuote: 'Remove quote {name}',
     quoteAssistant: 'Reply excerpt',
+    quoteBrowser: 'Browser',
     quoteStreaming: 'In-progress excerpt',
     quoteHistory: 'History',
     quoteToolChange: 'This change',

@@ -110,7 +110,7 @@ import {
   createSessionNavigationProjection,
   sessionNavigationQuery
 } from './session-navigation-projection.js';
-import { supportsSessionAside } from '../util/node-features.js';
+import { supportsBrowserElementPick, supportsSessionAside } from '../util/node-features.js';
 import { createWorkbenchSessionIdentity } from './workbench-session-identity.js';
 import { createWorkbenchSubmissionOwner } from './workbench-submission-service.js';
 import { WORKBENCH_HTTP_KEY } from './workbench-http-service.js';
@@ -2255,11 +2255,26 @@ export function createWorkbenchPageController<
     releaseRunImagePreviews: () => retainRunImagePreviews([])
   });
 
+  const browserQuoteTarget = computed(() => {
+    const draft = draftTarget.value;
+    if (!draft || !mainPaneController.canQuote()) return;
+    // The target's identity also tells the browser when to end an active picker.
+    // The browser never receives the draft; Main owns admission and persistence.
+    return {
+      capture: () =>
+        draftTarget.value === draft ? mainPaneController.quoteTarget.capture() : undefined
+    };
+  });
+
   return {
     layout: navigationPresentation.layoutView,
     browser,
+    browserQuoteTarget: () => browserQuoteTarget.value,
     browserCapability: () => {
       const manifest = nodeManifest.value;
+      const version = nodes.value.find(
+        (node) => node.id === workspaceTarget.value?.nodeId
+      )?.nodeAppVersion;
       if (manifest?.browser)
         return {
           ...manifest.browser,
@@ -2272,6 +2287,7 @@ export function createWorkbenchPageController<
           nativeTouch: manifest.browserNativeTouch === true,
           contextMenu: manifest.browserContextMenu === true,
           find: manifest.browserFind === true,
+          elementPick: supportsBrowserElementPick(version, manifest.browserElementPick),
           tabControls: manifest.browserTabControls === true,
           downloadWorkspace: manifest.browserDownloadWorkspace === true,
           downloadProgress: manifest.browserDownloadProgress === true

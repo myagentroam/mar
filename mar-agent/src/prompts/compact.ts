@@ -38,7 +38,7 @@ Omit reloadable Skill content; retain the names of Skills still needed. Preserve
 
 Do not include secrets, credentials, or private deliberation.
 
-Before emitting, read the notes as if the earlier conversation were unavailable. Can you recover the conditions, order, and exceptions that matter, and tell exactly what the evidence established or left unverified? Restore missing details that could change subsequent reasoning. Check for inconsistencies introduced by compression and keep unresolved conflicts explicit.
+Before emitting, read the notes as if the earlier conversation were unavailable. Can you recover the conditions, order, and exceptions that matter, and tell exactly what the evidence established or left unverified? Mark work complete only when the available evidence confirms completion. Restore missing details that could change subsequent reasoning. Check for inconsistencies introduced by compression and keep unresolved conflicts explicit.
 
 Output only the notes in compact Markdown.`;
 }

@@ -30,7 +30,7 @@ export async function startCustomThemeFixture(
         ...(options?.protocolSource
           ? [
               {
-                find: '@myagentroam/protocol',
+                find: /^@myagentroam\/protocol$/u,
                 replacement: resolve(productRoot, 'packages/protocol/src/index.ts')
               }
             ]

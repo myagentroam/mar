@@ -4,6 +4,7 @@ import type { CDPSession, Page } from 'playwright';
 import { BrowserContextMenu } from './browser-context-menu.js';
 import { BrowserPageFind } from './browser-page-find.js';
 import { BrowserPageZoom } from './browser-page-zoom.js';
+import { pickBrowserElement, type BrowserPickPoint } from './browser-element-pick.js';
 import { BROWSER_DEVICE_SCALE_FACTOR, type BrowserSize } from './browser-capture-config.js';
 
 function pngSize(png: Buffer) {
@@ -108,6 +109,11 @@ export class BrowserPageView {
 
   private navigation(): Promise<CDPSession> {
     return (this.navigationSession ??= this.page.context().newCDPSession(this.page));
+  }
+
+  async pickElement(point: BrowserPickPoint) {
+    await this.pendingViewport;
+    return pickBrowserElement(await this.navigation(), point);
   }
 
   async navigate(value: string): Promise<void> {
