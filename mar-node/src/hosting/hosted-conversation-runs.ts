@@ -132,6 +132,19 @@ export class HostedConversationRuns {
       run: handle.run
     });
     input.events.accept();
+    // The SDK can finish a title before message acceptance writes the temporary title.
+    // Attach only after adoption so acceptance cannot overwrite the generated result.
+    const unprojectedTitle = handle.automaticTitle
+      ?.then(async (value) => {
+        try {
+          await this.applyAutomaticTitle(conversation.id, value, this.options.now());
+          return undefined;
+        } catch {
+          // Reuse the durable SDK result at settlement if the early manifest write failed.
+          return value;
+        }
+      })
+      .catch(() => undefined);
     const settlement = Promise.resolve().then(async () => {
       try {
         const completion = await handle.completion.catch(() => ({
@@ -144,7 +157,8 @@ export class HostedConversationRuns {
           conversation.id,
           input.clientMessageId,
           handle.run,
-          completion
+          completion,
+          unprojectedTitle
         );
       } catch {
         // Settlement failures must not leave the conversation permanently busy.
@@ -694,8 +708,8 @@ export class HostedConversationRuns {
     completion: {
       readonly status: 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED';
       readonly completedAt: number;
-      readonly title?: string;
-    }
+    },
+    unprojectedTitle: Promise<string | undefined> | undefined
   ): Promise<void> {
     const expectedInterruption = this.expectsInterruption(conversationId, run.id);
     let conversation: HostedConversationManifest | undefined;
@@ -735,13 +749,14 @@ export class HostedConversationRuns {
           completedAt: completion.completedAt
         }
       });
+      // A terminal snapshot must not capture the temporary title before this Run's title write.
+      const title = await unprojectedTitle;
+      if (title !== undefined)
+        await this.applyAutomaticTitle(conversationId, title, this.options.now()).catch(
+          () => undefined
+        );
       void this.options.hostedWatch.refreshReadySnapshots(conversationId, run.id);
       await this.options.store.advanceLastActivity(conversationId, completion.completedAt);
-      await this.applyAutomaticTitle(
-        conversationId,
-        completion.title,
-        completion.completedAt
-      ).catch(() => undefined);
       conversation = this.options.store.requireConversation(userId, conversationId);
     } finally {
       this.clearInterruption(conversationId, run.id);

@@ -2,13 +2,13 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAgentWithAdapter as createMarAgent } from '../../src/sdk/agent.js';
 import { LocalAgentHost } from '../../src/host.js';
 import { SecretValue, openAgentSessionCatalog } from '../../src/index.js';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
 import { activeSessionDirectory } from '../support/jsonl-session-path.js';
-import type { Agent, AgentModelConfiguration } from '../../src/index.js';
+import type { Agent, AgentEvent, AgentModelConfiguration } from '../../src/index.js';
 
 const homes: string[] = [];
 const agents: Agent[] = [];
@@ -17,7 +17,7 @@ afterEach(async () => {
   await Promise.all(homes.splice(0).map((home) => rm(home, { recursive: true, force: true })));
 });
 
-async function fixture() {
+async function fixture(beforeAnswer?: () => Promise<void>) {
   const home = await mkdtemp(join(tmpdir(), 'mar-session-title-'));
   homes.push(home);
   const workspace = join(home, 'workspace');
@@ -47,6 +47,7 @@ async function fixture() {
     () => ({
       configuration: model,
       async *start() {
+        await beforeAnswer?.();
         yield { type: 'text.completed' as const, itemId: 'answer', text: 'Done' };
         yield { type: 'completed' as const, reason: 'completed' as const };
       }
@@ -264,6 +265,56 @@ describe('SDK session title metadata', () => {
       title: 'New session',
       automaticTitlePending: false
     });
+  });
+
+  it('persists an automatic title through the active Session writer after initial input commits', async () => {
+    const answer = Promise.withResolvers<void>();
+    const { agent, session, home } = await fixture(() => answer.promise);
+    const execution = session.run({ prompt: 'Inspect project' });
+    const events: AgentEvent[] = [];
+    const collect = (async () => {
+      for await (const event of execution) events.push(event);
+    })();
+    const catalog = await openAgentSessionCatalog({ homeDirectory: home });
+    const other = await JsonlSessionStore.open(home);
+    try {
+      await vi.waitFor(() =>
+        expect(events.slice(0, 2)).toMatchObject([
+          { type: 'execution.started' },
+          { type: 'input.committed', executionId: execution.executionId }
+        ])
+      );
+      const update = {
+        automatic: true,
+        expectedTitle: 'New session',
+        executionId: execution.executionId
+      };
+      await expect(
+        other.updateTitle(session.id, 'Not the owner', update, {})
+      ).rejects.toMatchObject({
+        code: 'MAR_AGENT_SESSION_LOCKED'
+      });
+      await expect(agent.setSessionTitle(session.id, 'Busy')).rejects.toMatchObject({
+        code: 'MAR_AGENT_SESSION_LOCKED'
+      });
+      await expect(
+        agent.setSessionTitle(session.id, 'Wrong source', { ...update, executionId: 'stale' })
+      ).resolves.toBe(false);
+      await expect(agent.setSessionTitle(session.id, 'Project inspection', update)).resolves.toBe(
+        true
+      );
+      expect((await catalog.list()).sessions[0]).toMatchObject({ title: 'Project inspection' });
+      expect((await other.read(session.id)).map(({ type }) => type)).not.toContain(
+        'input.committed'
+      );
+    } finally {
+      answer.resolve();
+      await execution.result();
+      await collect;
+      await other.close();
+      await catalog.close();
+    }
+    await expect(execution.result()).resolves.toMatchObject({ status: 'completed' });
   });
 
   it('persists a caller-generated title and its source through reopen and clear', async () => {

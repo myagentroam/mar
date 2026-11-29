@@ -16,22 +16,25 @@ export class ManagedRunnerSessionService {
     this.runners.require(session.runner).rememberManagedNative(session, nativeSessionId);
   }
 
-  async refreshTitle(sessionId: string, externalSessionId: string, cwd: string): Promise<void> {
-    const session = this.runtime.getAgentSession(sessionId);
-    if (session === undefined || session.nativeControl !== 'MAR_MANAGED') return;
+  async refreshTitle(sessionId: string, externalSessionId: string, cwd: string): Promise<boolean> {
     try {
+      const session = this.runtime.getAgentSession(sessionId);
+      if (session === undefined || session.nativeControl !== 'MAR_MANAGED') return false;
+      if (session.customTitle !== null) return true;
       const title = await this.runners
         .require(session.runner)
         .readManagedRunnerTitle({ ...session, cwd }, externalSessionId);
-      if (title === undefined) return;
+      if (title === undefined) return false;
       const updated = this.runtime.setRunnerTitleFromNative(session.id, title);
       if (
         updated.runnerTitle !== session.runnerTitle ||
         updated.titleSource !== session.titleSource
       )
         this.emitSession(updated);
+      return true;
     } catch {
-      // Native history is a best-effort source and cannot alter the completed Run result.
+      // Native history is best effort; only report failure so callers may refresh at Run end.
+      return false;
     }
   }
 }

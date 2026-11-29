@@ -51,6 +51,8 @@ Sessions discovered from an external Agent appear normally. Their first message 
 
 After a Node restarts, sessions may appear in batches. A slower Agent does not delay sessions already found. Sessions keep their custom titles when they reappear in the list.
 
+A new MAR Agent session uses the first message as a temporary title. The session list and header update as soon as the automatic title is ready, even while the task is still running. A manual title is never overwritten by an automatic title.
+
 ## Clean up sessions
 
 Choose **Clean up sessions** from the current Workspace session list's More menu, enter 1–365 days (30 by default), and confirm. Sessions whose activity predates the selected cutoff and sessions whose activity time is shown as `—` are included. When evaluated individually, pinned, running, queued, recovering after a restart, or currently viewed sessions are kept. If the scan finishes and the Agent is available but a session is not found, cleanup may remove its list entry regardless of its age. This removes only the list entry, not the contents of the session that was not found.

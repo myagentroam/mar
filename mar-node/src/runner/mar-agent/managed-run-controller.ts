@@ -85,7 +85,7 @@ interface MarAgentRunHost {
   }): void;
   promote(sessionId: string, nativeSessionId: string): void;
   customTitle?(sessionId: string): string | null | undefined;
-  syncTitle(nativeSessionId: string, cwd: string): Promise<void>;
+  syncTitle(nativeSessionId: string, cwd: string): Promise<boolean>;
   emit(
     runId: string,
     eventType: string,
@@ -477,7 +477,7 @@ export class MarAgentManagedRunController {
     let executionMcpBinding: LocalAgentExecutionMcpBinding | undefined;
     let computerUseBinding: ComputerUseExecutionBinding | undefined;
     let executionModels: readonly MarAgentRuntimeModel[] = [];
-    let titleTask: Promise<string | undefined> | undefined;
+    let titleTask: Promise<boolean> | undefined;
     let cancelledDuringPreparation = false;
     try {
       this.host.executionAccepted(input.runId);
@@ -652,6 +652,7 @@ export class MarAgentManagedRunController {
         }
       );
       const session = runtime.session;
+      const agent = runtime.agent;
       const reasoningEffort = input.effort
         ? marAgentReasoningEffortSchema.parse(input.effort)
         : undefined;
@@ -711,7 +712,8 @@ export class MarAgentManagedRunController {
       this.host.emit(input.runId, 'run.running', {}, 'RUNNING');
       const consumeEvents = async () => {
         for await (const event of handle) {
-          if (event.type === 'execution.started' && metadata?.automaticTitlePending && !titleTask) {
+          if (event.type === 'input.committed' && metadata?.automaticTitlePending && !titleTask) {
+            // Commit and publish as soon as the independent title request returns, not at Run end.
             titleTask = this.#generateTitle({
               models: sdkModelConfigurations(executionModels),
               currentModelId: input.model.id,
@@ -729,16 +731,37 @@ export class MarAgentManagedRunController {
                   })
                 ),
               signal: titleController.signal
-            }).catch((error) => {
-              if (!titleController.signal.aborted)
-                nodeLog('runner.mar-agent.title.failed', {
-                  sessionId: session.id,
-                  runId: input.runId,
-                  stage: 'generate',
-                  code: runnerErrorProjection(error, 'MAR_AGENT_TITLE_GENERATION_FAILED').code
-                });
-              return undefined;
-            });
+            })
+              .catch((error) => {
+                if (!titleController.signal.aborted)
+                  nodeLog('runner.mar-agent.title.failed', {
+                    sessionId: session.id,
+                    runId: input.runId,
+                    stage: 'generate',
+                    code: runnerErrorProjection(error, 'MAR_AGENT_TITLE_GENERATION_FAILED').code
+                  });
+                return undefined;
+              })
+              .then(async (title) => {
+                if (!title || titleController.signal.aborted) return false;
+                const saved = await agent
+                  .setSessionTitle(session.id, title, {
+                    automatic: true,
+                    expectedTitle: metadata.title,
+                    executionId: handle.executionId
+                  })
+                  .catch((error) => {
+                    nodeLog('runner.mar-agent.title.failed', {
+                      sessionId: session.id,
+                      runId: input.runId,
+                      stage: 'persist',
+                      code: runnerErrorProjection(error, 'MAR_AGENT_TITLE_PERSIST_FAILED').code
+                    });
+                    return false;
+                  });
+                if (!saved || titleController.signal.aborted) return false;
+                return this.host.syncTitle(session.id, input.cwd);
+              });
           }
           this.project(input.runId, event);
         }
@@ -757,23 +780,8 @@ export class MarAgentManagedRunController {
       if (eventsResult.status === 'rejected') throw eventsResult.reason;
       if (executionResult.status === 'rejected') throw executionResult.reason;
       const result = executionResult.value;
-      const title = await titleTask;
-      if (title && !titleController.signal.aborted)
-        await runtime.agent
-          .setSessionTitle(session.id, title, {
-            automatic: true,
-            expectedTitle: metadata!.title,
-            executionId: handle.executionId
-          })
-          .catch((error) => {
-            nodeLog('runner.mar-agent.title.failed', {
-              sessionId: session.id,
-              runId: input.runId,
-              stage: 'persist',
-              code: runnerErrorProjection(error, 'MAR_AGENT_TITLE_PERSIST_FAILED').code
-            });
-          });
-      await this.host.syncTitle(session.id, input.cwd);
+      // A successful native write does not guarantee that the live projection succeeded.
+      if (!(await titleTask)) await this.host.syncTitle(session.id, input.cwd);
       const permissionStop = result.status === 'completed' ? result.permissionStop : undefined;
       const status =
         permissionStop !== undefined

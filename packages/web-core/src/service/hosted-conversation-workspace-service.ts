@@ -256,11 +256,26 @@ export function createHostedConversationWorkspaceService(
         ...page,
         nextCursor: historyExpanded ? projectionNextCursor.value : page.nextCursor
       });
+    const current = snapshotMetadata.value?.conversation;
+    // Snapshot order and metadata order are independent. Keep snapshot activity authoritative
+    // because its version can reset after a Node reconnect.
+    const conversation =
+      current === undefined
+        ? value.conversation
+        : mergeConversationSummary(value.conversation, {
+            ...current,
+            activity: value.conversation.activity
+          });
     replaceSnapshot(
-      { ...value, turns: projectedTurns.value, historyNextCursor: projectionNextCursor.value },
+      {
+        ...value,
+        conversation,
+        turns: projectedTurns.value,
+        historyNextCursor: projectionNextCursor.value
+      },
       true
     );
-    upsertConversation(value.conversation);
+    upsertConversation(conversation);
   }
 
   async function loadOlderHistory(): Promise<void> {
@@ -372,8 +387,9 @@ export function createHostedConversationWorkspaceService(
         parsed.data.nodeId !== current.conversation.nodeId
       )
         return;
-      replaceSnapshot({ ...current, conversation: parsed.data });
-      upsertConversation(parsed.data);
+      const conversation = mergeConversationSummary(parsed.data, current.conversation);
+      replaceSnapshot({ ...current, conversation });
+      upsertConversation(conversation);
       return;
     }
     if (payload.kind === 'upgrade' && record(payload.upgrade)) {
@@ -385,12 +401,13 @@ export function createHostedConversationWorkspaceService(
       )
         return;
       if (payload.upgrade.error !== null && !validSnapshotError(payload.upgrade.error)) return;
+      const conversation = mergeConversationSummary(parsed.data, current.conversation);
       replaceSnapshot({
         ...current,
-        conversation: parsed.data,
+        conversation,
         error: payload.upgrade.error as HostedConversationSnapshot['error']
       });
-      upsertConversation(parsed.data);
+      upsertConversation(conversation);
       return;
     }
     if (payload.kind === 'run') {

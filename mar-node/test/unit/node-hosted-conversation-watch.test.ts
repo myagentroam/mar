@@ -733,7 +733,7 @@ describe('Node hosted conversation watch', () => {
   });
 
   it('publishes one asynchronous snapshot and safe runtime events to the active page lease', async () => {
-    const fixture = await watchFixture();
+    const fixture = await watchFixture(() => 2_000);
     const conversationId = await createConversation(fixture);
     const watch = fixture.service.operations()['conversation.hosted.watch']!;
 
@@ -761,6 +761,7 @@ describe('Node hosted conversation watch', () => {
       fixture.frames.filter((frame) => String(frame.type).startsWith('watch.hosted-conversation.'))
     ).toEqual([expect.objectContaining({ templateId: 'template-1' })]);
 
+    const title = Promise.withResolvers<string>();
     const startRun = fixture.runtime.startRun.getMockImplementation()!;
     fixture.runtime.startRun.mockImplementationOnce(async (input) => {
       await input.onEvent?.({
@@ -778,9 +779,9 @@ describe('Node hosted conversation watch', () => {
           }
         }
       });
-      return startRun(input);
+      return { ...(await startRun(input)), automaticTitle: title.promise };
     });
-    await fixture.service.operations()['conversation.hosted.message']!({
+    const accepted = (await fixture.service.operations()['conversation.hosted.message']!({
       conversationId,
       clientMessageId: 'message-watch-1',
       prompt: 'Stream this run.',
@@ -788,7 +789,10 @@ describe('Node hosted conversation watch', () => {
       __requestUserId: 7,
       __marAgentModel: model,
       __marAgentModels: [model]
-    });
+    })) as {
+      conversation: import('../../../packages/protocol/src/index.js').HostedConversationSummary;
+    };
+    expect(accepted.conversation.title).toBe('Stream this run.');
     const acceptedEvents = fixture.frames
       .filter((frame) => frame.type === 'watch.hosted-conversation.event')
       .map((frame) => (frame.event as WorkbenchEvent).payload as { kind?: string });
@@ -828,15 +832,63 @@ describe('Node hosted conversation watch', () => {
       )
     );
 
+    title.resolve('Generated streamed report');
+    await vi.waitFor(() =>
+      expect(fixture.frames).toContainEqual(
+        expect.objectContaining({
+          type: 'watch.hosted-conversation.event',
+          conversationId,
+          event: expect.objectContaining({
+            category: 'hosted-conversation',
+            payload: expect.objectContaining({
+              kind: 'conversation',
+              conversation: expect.objectContaining({
+                id: conversationId,
+                title: 'Generated streamed report',
+                activity: expect.objectContaining({ status: 'RUNNING' })
+              })
+            })
+          })
+        })
+      )
+    );
+    const generated = fixture.store.requireConversation(7, conversationId);
+    expect(generated.title).toBe('Generated streamed report');
+    expect(generated.updatedAt).toBeGreaterThan(accepted.conversation.updatedAt);
+    expect(generated.lastActivityAt).toBe(accepted.conversation.lastActivityAt);
+
     const paths = fixture.store.pathsForConversation(7, conversationId);
     await writeFile(join(paths.outputDirectory, 'result.txt'), 'result');
     const completedTurn = rollbackTurn('turn-1', 'Stream this run.', null);
-    fixture.runtime.history.mockResolvedValue({ turns: [completedTurn], nextCursor: null });
+    const historyStarted = Promise.withResolvers<void>();
+    const historyMayFinish = Promise.withResolvers<void>();
+    fixture.runtime.history.mockImplementationOnce(async () => {
+      historyStarted.resolve();
+      await historyMayFinish.promise;
+      return { turns: [completedTurn], nextCursor: null };
+    });
     fixture.completeRun({
       status: 'SUCCEEDED',
-      completedAt: 2_200,
-      title: 'Generated streamed report'
+      completedAt: 2_200
     });
+    await historyStarted.promise;
+    const beforeRename = fixture.store.requireConversation(7, conversationId);
+    try {
+      await fixture.service.operations()['conversation.hosted.metadata.update']!({
+        conversationId,
+        title: 'Manual streamed report',
+        __requestUserId: 7
+      });
+      const renamed = fixture.store.requireConversation(7, conversationId);
+      expect(renamed).toMatchObject({
+        title: 'Manual streamed report',
+        titleSource: 'CUSTOM',
+        lastActivityAt: beforeRename.lastActivityAt
+      });
+      expect(renamed.updatedAt).toBeGreaterThan(generated.updatedAt);
+    } finally {
+      historyMayFinish.resolve();
+    }
     await vi.waitFor(() =>
       expect(
         fixture.frames.filter((frame) => frame.type === 'watch.hosted-conversation.event')
@@ -861,25 +913,6 @@ describe('Node hosted conversation watch', () => {
         ])
       )
     );
-    expect(
-      fixture.frames.filter((frame) => frame.type === 'watch.hosted-conversation.event')
-    ).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          conversationId,
-          event: expect.objectContaining({
-            category: 'hosted-conversation',
-            payload: expect.objectContaining({
-              kind: 'conversation',
-              conversation: expect.objectContaining({
-                id: conversationId,
-                title: 'Generated streamed report'
-              })
-            })
-          })
-        })
-      ])
-    );
     await vi.waitFor(() =>
       expect(
         fixture.frames.filter((frame) => frame.type === 'watch.hosted-conversation.snapshot')
@@ -889,6 +922,7 @@ describe('Node hosted conversation watch', () => {
       fixture.frames.filter((frame) => frame.type === 'watch.hosted-conversation.snapshot').at(-1)
         ?.payload
     ).toMatchObject({
+      conversation: { title: 'Manual streamed report', titleSource: 'CUSTOM' },
       run: null,
       turns: [expect.objectContaining({ id: completedTurn.id, status: 'SUCCEEDED' })]
     });
@@ -910,6 +944,54 @@ describe('Node hosted conversation watch', () => {
     expect(
       fixture.frames.filter((frame) => frame.type === 'watch.hosted-conversation.snapshot')
     ).toHaveLength(snapshotsBeforeRenew);
+  });
+
+  it('recovers a transient early title persistence failure before publishing the terminal snapshot', async () => {
+    const fixture = await watchFixture(() => 2_000);
+    const conversationId = await createConversation(fixture);
+    const operations = fixture.service.operations();
+    await operations['conversation.hosted.watch']!({
+      conversationId,
+      mode: 'initial',
+      workbenchConnectionId: 'connection-title-recovery',
+      watchId: 'watch-title-recovery',
+      __workspaceWatchSessionHash: 'session-hash',
+      __requestUserId: 7,
+      __marAgentModels: [model]
+    });
+    await vi.waitFor(() =>
+      expect(
+        fixture.frames.some((frame) => frame.type === 'watch.hosted-conversation.snapshot')
+      ).toBe(true)
+    );
+    const saveTitle = vi
+      .spyOn(fixture.store, 'saveAutomaticTitle')
+      .mockRejectedValueOnce(new Error('write unavailable'));
+    const startRun = fixture.runtime.startRun.getMockImplementation()!;
+    fixture.runtime.startRun.mockImplementationOnce(async (input) => ({
+      ...(await startRun(input)),
+      automaticTitle: Promise.resolve('Recovered title')
+    }));
+    await operations['conversation.hosted.message']!({
+      conversationId,
+      clientMessageId: 'message-title-recovery',
+      prompt: 'First message.',
+      attachmentIds: [],
+      __requestUserId: 7,
+      __marAgentModel: model,
+      __marAgentModels: [model]
+    });
+    await vi.waitFor(() => expect(saveTitle).toHaveBeenCalledOnce());
+    expect(fixture.store.requireConversation(7, conversationId).title).toBe('First message.');
+
+    fixture.completeRun({ status: 'SUCCEEDED', completedAt: 2_200 });
+    await vi.waitFor(() =>
+      expect(
+        fixture.frames.filter((frame) => frame.type === 'watch.hosted-conversation.snapshot').at(-1)
+          ?.payload
+      ).toMatchObject({ conversation: { title: 'Recovered title' }, run: null })
+    );
+    expect(fixture.store.requireConversation(7, conversationId).title).toBe('Recovered title');
   });
 
   it('drops a completed Run snapshot callback after a newer Run becomes active', async () => {
@@ -979,20 +1061,20 @@ describe('Node hosted conversation watch', () => {
     let finishFirst!: (completion: {
       status: 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED';
       completedAt: number;
-      title?: string;
     }) => void;
     const firstCompletion = new Promise<{
       status: 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED';
       completedAt: number;
-      title?: string;
     }>((resolve) => {
       finishFirst = resolve;
     });
     const firstCancel = vi.fn(() => true);
+    const title = Promise.withResolvers<string>();
     fixture.runtime.startRun
       .mockImplementationOnce(async () => ({
         run: { id: 'run-replaced', status: 'RUNNING', startedAt: 2_000, completedAt: null },
         completion: firstCompletion,
+        automaticTitle: title.promise,
         cancel: firstCancel
       }))
       .mockImplementationOnce(async () => ({
@@ -1071,10 +1153,10 @@ describe('Node hosted conversation watch', () => {
       })
     );
 
+    title.resolve('Generated initial task title');
     finishFirst({
       status: 'INTERRUPTED',
-      completedAt: 2_050,
-      title: 'Generated initial task title'
+      completedAt: 2_050
     });
 
     await expect(replacement).resolves.toMatchObject({ run: { id: 'run-replacement' } });
@@ -1692,7 +1774,7 @@ const draft: ConversationTemplateDraft = {
   updatedAt: 1_000
 };
 
-async function watchFixture() {
+async function watchFixture(now?: () => number) {
   const directory = await mkdtemp(join(tmpdir(), 'mar-node-hosted-watch-'));
   directories.push(directory);
   const dataDirectory = join(directory, 'data');
@@ -1708,12 +1790,10 @@ async function watchFixture() {
   let completeRun!: (completion: {
     status: 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED';
     completedAt: number;
-    title?: string;
   }) => void;
   const completion = new Promise<{
     status: 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED';
     completedAt: number;
-    title?: string;
   }>((resolve) => {
     completeRun = resolve;
   });
@@ -1764,6 +1844,7 @@ async function watchFixture() {
     emitWorkbenchEvent: (event) => workbench.publish(event),
     processExecutorFactory: vi.fn(() => ({ spawn: vi.fn() }) as never),
     id: () => `conversation-${++id}`,
+    ...(now === undefined ? {} : { now }),
     readImage: vi.fn(async () => undefined)
   });
   return {

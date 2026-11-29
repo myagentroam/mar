@@ -238,6 +238,53 @@ function recoveryHarness() {
 }
 
 describe('Web Hosted Conversation Workspace Service', () => {
+  it('keeps newer hosted metadata when Watch snapshots and buffered events arrive out of order', async () => {
+    const h = recoveryHarness();
+    await h.begin();
+    const frame = h.frame();
+    const renamed = {
+      ...conversation,
+      title: 'Manual report',
+      titleSource: 'CUSTOM',
+      updatedAt: 4
+    };
+    const older = { ...conversation, title: 'Generated report', titleSource: 'AUTO', updatedAt: 3 };
+    const emitConversation = (summary: typeof renamed, sequence: number) =>
+      h.workspace.handleWatchEvent({
+        ...frame,
+        type: 'watch.hosted-conversation.event',
+        event: {
+          category: 'hosted-conversation',
+          sequence,
+          payload: { kind: 'conversation', conversationId: conversation.id, conversation: summary }
+        }
+      });
+
+    expect(emitConversation(renamed, 1)).toBe(true);
+    expect(
+      h.workspace.handleWatchEvent({
+        ...frame,
+        snapshotSequence: 2,
+        payload: { ...snapshot, conversation: older }
+      })
+    ).toBe(true);
+    expect(h.workspace.snapshot.value?.run).toBeNull();
+    expect(h.workspace.snapshot.value?.conversation.title).toBe(renamed.title);
+
+    const finalTitle = { ...renamed, title: 'Latest report', updatedAt: 5 };
+    expect(
+      h.workspace.handleWatchEvent({
+        ...frame,
+        snapshotSequence: 3,
+        payload: { ...snapshot, conversation: finalTitle }
+      })
+    ).toBe(true);
+    expect(emitConversation(older, 2)).toBe(true);
+    expect(h.workspace.snapshot.value?.conversation.title).toBe(finalTitle.title);
+    expect(h.workspace.conversations.value[0]?.title).toBe(finalTitle.title);
+    h.workspace.stopSelectedConversationWatch();
+  });
+
   it('retains the request timeout instead of a transport AbortError in inline diagnostics', async () => {
     vi.useFakeTimers();
     const workspace = createHostedConversationWorkspaceService({

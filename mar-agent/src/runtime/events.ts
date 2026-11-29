@@ -18,6 +18,10 @@ export interface CompactSnapshotAnchor {
 export type AgentEvent = AgentEventBase &
   (
     | {
+        /** The initial native user input is durable; its content remains in Session history. */
+        type: 'input.committed';
+      }
+    | {
         type: 'input.received';
         entry: import('../session/user-history.js').AgentUserHistoryEntry;
       }
