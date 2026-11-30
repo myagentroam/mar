@@ -41,6 +41,22 @@ function titleLayout(label: Locator) {
   }));
 }
 
+async function expectBoardTagPalette(tag: Locator, kind: 'followed' | 'own') {
+  const { color, backgroundColor } = await tag.evaluate((element, kind) => {
+    const probe = document.createElement('span');
+    probe.style.color =
+      kind === 'followed' ? 'var(--mar-color-accent)' : 'var(--mar-text-secondary)';
+    probe.style.backgroundColor =
+      kind === 'followed' ? 'var(--mar-color-accent-bg)' : 'var(--mar-bg-panel)';
+    element.after(probe);
+    const { color, backgroundColor } = getComputedStyle(probe);
+    probe.remove();
+    return { color, backgroundColor };
+  }, kind);
+  await expect(tag).toHaveCSS('color', color);
+  await expect(tag).toHaveCSS('background-color', backgroundColor);
+}
+
 async function edgeHitPoint(edge: Locator, distance = 0) {
   return edge.evaluate((element, distance) => {
     const path = element as SVGPathElement;
@@ -475,7 +491,9 @@ test('shows running status and concrete board operations with a switch to the se
   await expect(sleeping.locator('.network-node-running')).toHaveCount(0);
   const board = dialog.getByRole('region', { name: '协作白板', exact: true });
   await expect(board.getByRole('heading', { name: '协作白板 · 安全审查' })).toBeVisible();
-  await expect(board.getByText('关注', { exact: true })).toBeVisible();
+  const followedTag = board.getByText('关注', { exact: true });
+  await expect(followedTag).toBeVisible();
+  await expectBoardTagPalette(followedTag, 'followed');
   const switchToOwn = board.getByRole('button', { name: '查看自有白板' });
   await expect(switchToOwn.locator('[data-mar-icon="swap"]')).toBeVisible();
   await expect(switchToOwn).toHaveText('');
@@ -499,7 +517,9 @@ test('shows running status and concrete board operations with a switch to the se
   expect(await camera.getAttribute('style')).toBe(position);
   await board.getByRole('button', { name: '查看自有白板' }).click();
   await expect(board.getByRole('heading', { name: '协作白板 · 发布协调' })).toBeVisible();
-  await expect(board.getByText('自有', { exact: true })).toBeVisible();
+  const ownTag = board.getByText('自有', { exact: true });
+  await expect(ownTag).toBeVisible();
+  await expectBoardTagPalette(ownTag, 'own');
   await expect(changes.getByText('Added 2 entries')).toBeVisible();
   await dialog.screenshot({
     path: info.outputPath('own-whiteboard-desktop.png'),
@@ -735,6 +755,7 @@ test.describe('narrow viewport', () => {
     const dialog = page.getByRole('dialog', { name: '协作网络', exact: true });
     const toggle = dialog.getByRole('button', { name: '查看自有白板' });
     await expect(toggle).toBeInViewport();
+    await expectBoardTagPalette(dialog.getByText('关注', { exact: true }), 'followed');
     await expect(dialog.getByText('新增条目', { exact: false })).toBeInViewport();
     await page.screenshot({
       path: info.outputPath('collaboration-network-updated-mobile.png'),
@@ -742,6 +763,7 @@ test.describe('narrow viewport', () => {
     });
     await toggle.click();
     await expect(dialog.getByRole('heading', { name: '协作白板 · 发布协调' })).toBeVisible();
+    await expectBoardTagPalette(dialog.getByText('自有', { exact: true }), 'own');
   });
   test('wraps an unbroken board title before truncating it', async ({ page }) => {
     const { dialog } = await openNetwork(page, 'daylight', 'unbroken');

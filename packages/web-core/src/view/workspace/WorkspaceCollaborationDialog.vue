@@ -280,6 +280,7 @@ function time(at: number) {
               v-if="boardKind"
               :id="boardKindId"
               class="board-kind"
+              :class="{ 'board-kind--followed': boardKind === 'followedBoard' }"
               type="info"
               effect="plain"
             >
@@ -416,6 +417,16 @@ function time(at: number) {
 .board-switch {
   flex: none;
   margin-inline-start: auto;
+}
+.board-kind.board-kind--followed {
+  /* Use the collaboration accent, not the green reserved for running sessions. */
+  --mar-ui-tag-text-color: var(--mar-color-accent);
+  --mar-ui-tag-border-color: color-mix(
+    in srgb,
+    var(--mar-color-accent) 28%,
+    var(--mar-color-accent-bg)
+  );
+  background: var(--mar-color-accent-bg);
 }
 .board-title-icon {
   flex: none;
