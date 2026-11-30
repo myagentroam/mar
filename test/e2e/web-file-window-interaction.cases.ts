@@ -510,12 +510,24 @@ for (const width of [1280, 390]) {
   }) => {
     await prepareFiles(page);
     await page.setViewportSize({ width, height: 844 });
+    if (width === 390) {
+      await page.getByRole('button', { name: '打开辅助工作面' }).click();
+      await page.getByRole('tab', { name: '文件', exact: true }).click();
+    }
     await openFile(page, 'README.md');
     const preview = page.getByRole('dialog', { name: 'README.md 文件预览' });
     const previewState = await page.evaluate(() => history.state);
-    const settingsButton = preview.getByRole('button', { name: 'Markdown 预览设置' });
+    const settingsButton = preview.getByRole('button', {
+      name: width === 390 ? '更多文件操作' : 'Markdown 预览设置'
+    });
+    const openSettings = async () => {
+      await settingsButton.click();
+      if (width === 390) {
+        await preview.getByRole('menuitem', { name: 'Markdown 预览设置' }).click();
+      }
+    };
     const settings = page.getByRole('dialog', { name: 'Markdown 预览设置', exact: true });
-    await settingsButton.click();
+    await openSettings();
     await expect(settings).toBeVisible();
     await expect(settings.locator('.mar-ui-dialog__header')).toBeVisible();
     await expect(settings.locator('.mar-ui-dialog__close')).toBeVisible();
@@ -526,7 +538,7 @@ for (const width of [1280, 390]) {
     await expect(settingsButton).toBeFocused();
     await expect.poll(() => page.evaluate(() => history.state)).toEqual(previewState);
 
-    await settingsButton.click();
+    await openSettings();
     await settings.getByRole('textbox').focus();
     await page.keyboard.press('Escape');
     await expect(settings).toHaveCount(0);
@@ -534,7 +546,7 @@ for (const width of [1280, 390]) {
     await expect(settingsButton).toBeFocused();
     await expect.poll(() => page.evaluate(() => history.state)).toEqual(previewState);
     if (width === 390) {
-      await settingsButton.click();
+      await openSettings();
       await expect(settings).toBeVisible();
       await page.goBack();
       await expect(settings).toHaveCount(0);
@@ -561,19 +573,22 @@ test('Mobile Back confirms all files, preserves cancelled windows, and can close
   await openFile(page, 'first.ts');
   await openFile(page, 'second.ts');
   expect(await page.evaluate(() => history.length)).toBe(initialHistoryLength + 1);
-  const editor = page
-    .getByRole('region', { name: 'second.ts 文件预览', exact: true })
-    .locator('.cm-content');
+  const secondFile = page.getByRole('region', { name: 'second.ts 文件预览', exact: true });
+  await secondFile.getByRole('button', { name: '编辑文件', exact: true }).click();
+  const editor = secondFile.locator('.cm-content');
   await editor.click();
   await page.keyboard.press('Control+End');
   await page.keyboard.insertText('// dirty');
+  await expect(editor).toContainText('// dirty');
+  const previewState = await page.evaluate(() => history.state);
   await page.evaluate(() => history.back());
   const confirm = page.locator('.mar-message-box');
   await expect(confirm).toContainText('未保存的修改');
   await confirm.getByRole('button', { name: '取消', exact: true }).click();
-  await expect(page.locator('.mar-ui-dialog-overlay[open]')).toHaveCount(0);
+  await expect(confirm).toHaveCount(0);
   await expect(page.getByRole('tablist', { name: '文件预览标签' }).getByRole('tab')).toHaveCount(2);
   await expect(editor).toContainText('// dirty');
+  await expect.poll(() => page.evaluate(() => history.state)).toEqual(previewState);
   await page.evaluate(() => history.back());
   await expect(confirm).toContainText('未保存的修改');
   await confirm.locator('.mar-ui-button--primary').click();

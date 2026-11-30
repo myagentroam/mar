@@ -100,7 +100,7 @@ const allowedOrigin = process.env.MAR_DEV_WEB_EXTERNAL_ORIGIN ?? new URL(serverT
 
 export default defineConfig(({ mode }) => ({
   appType: mode === 'docs-preview' ? 'mpa' : 'spa',
-  cacheDir: process.env.MAR_WEB_DEV_CACHE_DIR,
+  ...(process.env.MAR_WEB_DEV_CACHE_DIR ? { cacheDir: process.env.MAR_WEB_DEV_CACHE_DIR } : {}),
   plugins: [
     vue(),
     directDownloadServiceWorkerPlugin(),
@@ -115,9 +115,10 @@ export default defineConfig(({ mode }) => ({
     // the first preview opens so re-optimization cannot invalidate its imports.
     include: [
       '@myagentroam/web-core > pdfjs-dist',
-      '@myagentroam/web-core > @vue-office/docx',
-      '@myagentroam/web-core > @vue-office/excel',
-      '@myagentroam/web-core > @vue-office/pptx'
+      '@myagentroam/web-core > docx-preview',
+      '@myagentroam/web-core > @file-viewer/pptx',
+      '@myagentroam/web-core > @file-viewer/renderer-spreadsheet',
+      '@myagentroam/web-core > @file-viewer/renderer-spreadsheet > e-virt-table/dist/index.es.js'
     ]
   },
   define: {

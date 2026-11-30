@@ -8,6 +8,46 @@ import {
 } from './support/pwa-offline-fixture.js';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
+test('PWA prepares the offline shell without downloading Office renderers', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const fixture = await startPwaOfflineFixture({ suffix: 'office-assets' });
+  const context = await browser.newContext({ serviceWorkers: 'allow' });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${fixture.origin}/console`, { waitUntil: 'domcontentloaded' });
+    await waitForController(page);
+
+    // Check server requests: install fetches are not page requests.
+    for (const pattern of [/\/docx-preview-/u, /\/sheet\.worker-/u, /\/pptx\.worker-/u]) {
+      const assets = fixture.scriptAssets.filter(({ path }) => pattern.test(path));
+      expect(assets.length).toBeGreaterThan(0);
+      for (const { path } of assets) expect(fixture.requests).not.toContain(path);
+    }
+    // Identify these entries by content: Rollup may rename both, and CodeMirror
+    // also emits a spreadsheet syntax-mode chunk that is part of the shell.
+    const scripts = await Promise.all(
+      fixture.scriptAssets.map(async ({ path }) => ({
+        path,
+        source: await readFile(join(fixture.artifactRoot, path.slice(1)), 'utf8')
+      }))
+    );
+    for (const marker of ['excel-wrapper', 'billboard.js']) {
+      const script = scripts.find(({ source }) => source.includes(marker));
+      expect(script, marker).toBeDefined();
+      expect(fixture.requests).not.toContain(script!.path);
+    }
+
+    await context.setOffline(true);
+    const coldPage = await context.newPage();
+    await disableHttpCache(context, coldPage);
+    await coldPage.goto(`${fixture.origin}/console`, { waitUntil: 'domcontentloaded' });
+    await expect(coldPage.locator('#app')).not.toBeEmpty();
+  } finally {
+    await context.close();
+    await fixture.close();
+  }
+});
+
 test('final PWA artifact cold-starts Console offline without caching docs or nonessential data', async ({
   browser
 }) => {
@@ -55,7 +95,6 @@ test('final PWA artifact cold-starts Console offline without caching docs or non
       degraded: false,
       entry: true
     });
-
     const privateResponses = await page.evaluate(async (privateFilePath) => {
       const apiResponse = await fetch('/api/pwa-fixture/profile');
       const userFileResponse = await fetch(privateFilePath);
@@ -183,7 +222,8 @@ test('final PWA artifact cold-starts Console offline without caching docs or non
     await expect(retryButton).toHaveCSS('align-items', 'center');
     const primaryBackground = await retryButton.evaluate((button) => {
       const probe = document.createElement('span');
-      probe.style.backgroundColor = 'var(--mar-ui-control-primary-bg)';
+      probe.style.backgroundColor =
+        'var(--mar-ui-primary-button-bg, var(--mar-ui-control-primary-bg))';
       button.append(probe);
       const color = getComputedStyle(probe).backgroundColor;
       probe.remove();

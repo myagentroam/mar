@@ -13,9 +13,6 @@ injectWorkspacePackages: true
 allowBuilds:
   # Server images prepare Chromium explicitly after deploying the workspace packages.
   '@myagentroam/node': false
-  '@vue-office/docx': true
-  '@vue-office/excel': true
-  '@vue-office/pptx': true
   esbuild: true
   node-pty: true
   vue-demi: true

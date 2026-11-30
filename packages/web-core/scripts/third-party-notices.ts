@@ -109,7 +109,16 @@ function licenseTexts(packageRoot: string): readonly string[] {
 }
 
 function declaredLicenseText(packageInfo: ThirdPartyPackage): string {
-  const texts = licenseTexts(packageInfo.root);
+  const texts = [...licenseTexts(packageInfo.root)];
+  if (
+    packageInfo.name === '@file-viewer/pptx' ||
+    packageInfo.name === '@file-viewer/renderer-spreadsheet'
+  ) {
+    // Workers are copied as assets; their bundled dependencies are not Rollup modules.
+    texts.push(
+      readFileSync(resolve(packageInfo.root, 'dist/worker.THIRD_PARTY_LICENSES.txt'), 'utf8').trim()
+    );
+  }
   if (packageInfo.name === '@novnc/novnc') {
     const mpl = readFileSync(resolve(packageInfo.root, 'docs/LICENSE.MPL-2.0'), 'utf8').trim();
     const pako = readFileSync(resolve(packageInfo.root, 'vendor/pako/LICENSE'), 'utf8').trim();
