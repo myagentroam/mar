@@ -32,6 +32,8 @@ function session(
 
 const titleMode = query.get('titleMode');
 const compact = query.has('compact');
+const wide = query.has('wide');
+const omittedOwner = query.has('omittedOwner');
 const anchor = session(
   'release-current',
   titleMode === 'unbroken'
@@ -57,7 +59,10 @@ const nodes = [
   ...branches.flatMap((node) =>
     checks.map((title, i) => session(`${node.id}-${i}`, `${node.title} · ${title}`, node.id))
   ),
-  session('final-verification', '发布前冒烟', 'branch-2-1')
+  session('final-verification', '发布前冒烟', 'branch-2-1'),
+  ...(wide
+    ? Array.from({ length: 14 }, (_, i) => session(`archive-${i}`, `历史核对 ${i + 1}`, anchor.id))
+    : [])
 ];
 const peers = [
   session('peer-a', '安全审查'),
@@ -74,7 +79,7 @@ const snapshot: NavigationSnapshot = {
   collaboration: {
     anchor,
     peers,
-    truncated: query.has('truncated'),
+    truncated: query.has('truncated') || omittedOwner,
     sharing: [
       { ownerSessionId: anchor.id, followerSessionId: 'branch-2' },
       { ownerSessionId: anchor.id, followerSessionId: 'peer-a' },
@@ -94,7 +99,9 @@ const Fixture = defineComponent({
     const entry = ref(anchor);
     const aside = ref<NavigationSession>();
     const detached = ref(false);
-    const running = ref(['release-current', 'peer-a']);
+    const running = ref(
+      wide ? ['branch-2-1', 'branch-3', 'peer-a'] : ['release-current', 'peer-a']
+    );
     const status = ref<'loading' | 'ready' | 'failed'>('ready');
     const family = [anchor, parent, ...nodes];
     const sessions = [...family, ...peers];
@@ -111,7 +118,7 @@ const Fixture = defineComponent({
       ? [anchor.id, parent.id, 'branch-2', 'branch-3', 'peer-a']
       : sessions.map(({ id }) => id);
     const shown = (id: string) =>
-      visibleSessions.includes(id) && (!detached.value || id !== 'peer-a');
+      visibleSessions.includes(id) && (!(detached.value || omittedOwner) || id !== 'peer-a');
     const view = computed<NavigationSnapshot>(() => ({
       ...snapshot,
       tree: {
@@ -139,7 +146,7 @@ const Fixture = defineComponent({
               followerSessionId === hiddenFollow.followerSessionId
             )
         ),
-        ...(query.has('truncated') && !detached.value
+        ...((query.has('truncated') || omittedOwner) && !detached.value
           ? { omittedFollowedBoards: [hiddenFollow] }
           : {}),
         ...(board.value === undefined
@@ -189,6 +196,7 @@ const Fixture = defineComponent({
     window.addEventListener('fixture-board-failed', () => (status.value = 'failed'));
     window.addEventListener('fixture-board-recovered', () => (status.value = 'ready'));
     window.addEventListener('fixture-anchor-only-running', () => (running.value = [anchor.id]));
+    window.addEventListener('fixture-none-running', () => (running.value = []));
     const trigger = (session: NavigationSession) =>
       h(WorkspaceSessionTreeButton, {
         collaboration: true,

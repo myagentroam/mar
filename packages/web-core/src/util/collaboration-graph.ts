@@ -12,7 +12,7 @@ export interface GraphCamera extends GraphPoint {
   readonly scale: number;
 }
 interface GraphEdge {
-  readonly kind: 'parent' | 'sharing';
+  readonly kind: 'parent' | 'sharing' | 'group';
   readonly from: string;
   readonly to: string;
   readonly path: string;
@@ -33,10 +33,16 @@ const halfWidth = collaborationNodeSize.width / 2;
 /** Lays out formal parent links as a forest; temporary sharing edges never drive tree depth. */
 export function buildCollaborationGraph(
   sessions: readonly { readonly id: string; readonly parentSessionId: string | null }[],
-  sharing: readonly SessionCollaborationEdge[]
+  sharing: readonly SessionCollaborationEdge[],
+  groups: readonly { readonly id: string; readonly parentSessionId: string | null }[] = []
 ): CollaborationGraph {
-  const ordered = [...new Map(sessions.map((session) => [session.id, session])).values()].sort(
-    (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  const groupIds = new Set(groups.map(({ id }) => id));
+  const ordered = [
+    ...new Map([...sessions, ...groups].map((session) => [session.id, session])).values()
+  ].sort(
+    (a, b) =>
+      Number(groupIds.has(a.id)) - Number(groupIds.has(b.id)) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   );
   const byId = new Map(ordered.map((node) => [node.id, node]));
   const children = new Map<string, string[]>();
@@ -139,7 +145,7 @@ export function buildCollaborationGraph(
     // Keep even wide curves straight for the full depth of the arrowhead.
     const approach = low - 12;
     return {
-      kind: 'parent',
+      kind: groupIds.has(to) ? 'group' : 'parent',
       from,
       to,
       path: `M ${a.x} ${high} C ${a.x} ${mid}, ${b.x} ${mid}, ${b.x} ${approach} V ${low}`

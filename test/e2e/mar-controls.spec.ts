@@ -141,7 +141,9 @@ for (const [theme, width] of [
     await page.keyboard.press('Tab');
     await alertClose.focus();
     const focusColor = theme === 'light' ? 'rgb(23, 78, 158)' : 'rgb(117, 183, 255)';
-    await expect(alertClose).toHaveCSS('outline', `${focusColor} solid 2px`);
+    await expect(alertClose).toHaveCSS('outline-color', focusColor);
+    await expect(alertClose).toHaveCSS('outline-style', 'solid');
+    await expect(alertClose).toHaveCSS('outline-width', '2px');
     await expect(page.getByText('SomePathWithoutSpaces/Segment/AnotherSegment')).toBeVisible();
     const details = page.locator('dl').filter({ hasText: 'Test fixture' });
     const first = details.locator('.mar-ui-descriptions__item').nth(0);
@@ -210,7 +212,9 @@ for (const [theme, width] of [
     await page.getByRole('tab', { name: 'Overview' }).press('ArrowRight');
     const detailsTab = page.getByRole('tab', { name: 'Details' });
     await expect(detailsTab).toBeFocused();
-    await expect(detailsTab).toHaveCSS('outline', `${focusColor} solid 2px`);
+    await expect(detailsTab).toHaveCSS('outline-color', focusColor);
+    await expect(detailsTab).toHaveCSS('outline-style', 'solid');
+    await expect(detailsTab).toHaveCSS('outline-width', '2px');
     await expect(page.getByRole('tabpanel')).toHaveText('Details panel');
     const period = page.getByRole('radiogroup', { name: 'Period' });
     const day = period.getByRole('radio', { name: 'Day' });

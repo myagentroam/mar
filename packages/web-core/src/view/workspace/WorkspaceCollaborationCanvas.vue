@@ -2,7 +2,7 @@
 import { useRowContextMenu } from '../overlays/row-context-menu.js';
 import './view-toolbar-control.css';
 import '../session/session-markers.css';
-import { computed, ref, shallowRef, useId, watch, watchEffect } from 'vue';
+import { computed, nextTick, ref, shallowRef, useId, watch, watchEffect } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDropdown, MarDropdownItem, MarDropdownMenu } from '@myagentroam/mar-ui/dropdown';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
@@ -20,14 +20,21 @@ import {
   type GraphCamera,
   type GraphPoint
 } from '../../util/collaboration-graph.js';
+import {
+  isLargeCollaborationNetwork,
+  projectCollaborationView,
+  type CollaborationViewMode
+} from '../../util/collaboration-view.js';
+import WorkspaceCollaborationToolbar from './WorkspaceCollaborationToolbar.vue';
 
-/** Renders the relationship canvas and owns its view transform, never session or board state. */
+/** Owns the local graph projection, branch expansion and camera, never session or board state. */
 const props = defineProps<{
   anchor: string;
   selected: string | undefined;
   selectedEdge: SessionCollaborationEdge | undefined;
   sessions: readonly NavigationSession[];
   sharing: readonly SessionCollaborationEdge[];
+  truncated: boolean;
   showActivity: boolean;
   canOpenSession: boolean;
 }>();
@@ -63,10 +70,42 @@ const topology = computed<{
     return previous;
   return { sessions, sharing };
 });
-const graph = computed(() =>
-  buildCollaborationGraph(topology.value.sessions, topology.value.sharing)
-);
 const labels = computed(() => new Map(props.sessions.map(({ id, title }) => [id, title])));
+const large = computed(() => isLargeCollaborationNetwork(topology.value.sessions));
+const viewMode = ref<CollaborationViewMode>(large.value ? 'running' : 'all');
+const expanded = shallowRef<ReadonlySet<string | null>>(new Set());
+const running = computed(() =>
+  props.sessions
+    .filter(({ status }) => status === 'RUNNING')
+    .map(({ id, title, parentSessionId }) => ({
+      id,
+      title,
+      parentTitle: parentSessionId === null ? undefined : labels.value.get(parentSessionId)
+    }))
+);
+const runningIds = computed<readonly string[]>((previous) => {
+  const ids = running.value.map(({ id }) => id);
+  return previous?.length === ids.length && ids.every((id, i) => id === previous[i])
+    ? previous
+    : ids;
+});
+const projection = computed(() =>
+  projectCollaborationView({
+    anchor: props.anchor,
+    ...topology.value,
+    running: runningIds.value,
+    mode: viewMode.value,
+    large: large.value,
+    expanded: expanded.value
+  })
+);
+const graph = computed(() =>
+  buildCollaborationGraph(
+    topology.value.sessions.filter(({ id }) => projection.value.visible.has(id)),
+    topology.value.sharing,
+    projection.value.groups
+  )
+);
 const descriptions = computed(() => {
   const descriptions = new Map<string, string[]>();
   const add = (id: string, description: string) => {
@@ -78,6 +117,7 @@ const descriptions = computed(() => {
     if (isRunning(session)) add(session.id, translate('collaboration.running'));
   }
   for (const { from, to, kind } of graph.value.edges) {
+    if (kind === 'group') continue;
     const source = labels.value.get(from)!;
     const target = labels.value.get(to)!;
     add(
@@ -161,12 +201,12 @@ watch(
   }
 );
 
-watch([graph, size], ([next, viewport], [previous, oldViewport]) => {
+watch([graph, size, viewMode], ([next, viewport, mode], [previous, oldViewport, oldMode]) => {
   const current = next.nodes.get(props.anchor);
   if (!current || !viewport.width || !viewport.height) return;
   const old = previous.nodes.get(props.anchor);
-  if (!initialized.value || !manual) {
-    camera.value = focusCollaborationGraph(next, viewport, props.anchor);
+  if (!initialized.value || mode !== oldMode || (!manual && previous === next)) {
+    camera.value = focusCollaborationGraph(next, viewport, large.value ? undefined : props.anchor);
     initialized.value = true;
   } else {
     camera.value = boundCollaborationGraph(next, viewport, {
@@ -192,6 +232,27 @@ function position(id?: string, keepScale = false) {
     id,
     keepScale ? camera.value.scale : undefined
   );
+}
+
+async function locateRunning(id: string) {
+  if (!graph.value.nodes.has(id) || !size.value.width) return;
+  manual = true;
+  camera.value = focusCollaborationGraph(graph.value, size.value, id, MAX_COLLABORATION_SCALE);
+  // The dropdown restores focus on command before the canvas transfers it to the located node.
+  await nextTick();
+  port.value
+    ?.querySelector<HTMLElement>(`[data-network-node='${CSS.escape(id)}'] .network-node`)
+    ?.focus({ preventScroll: true });
+}
+
+async function toggleGroup(parent: string | null, id: string, event: MouseEvent) {
+  const next = new Set(expanded.value);
+  if (!next.delete(parent)) next.add(parent);
+  expanded.value = next;
+  if (event.detail === 0) {
+    await nextTick();
+    showFocused(id);
+  }
 }
 
 function zoom(factor: number, x = size.value.width / 2, y = size.value.height / 2) {
@@ -350,7 +411,9 @@ function keyboard(event: KeyboardEvent) {
   event.preventDefault();
 }
 
-function showFocused(id: string) {
+function showFocused(id: string, event?: FocusEvent) {
+  // A pointer can focus a partially visible node before click. Keep that hit target in place.
+  if (event && !(event.currentTarget as HTMLElement).matches(':focus-visible')) return;
   if (gesture || dragging.value) return;
   const point = graph.value.nodes.get(id);
   if (!point || !size.value.width) return;
@@ -456,6 +519,14 @@ function showFocusedEdge(event: FocusEvent) {
 
 <template>
   <section class="network" :aria-label="translate('collaboration.relationships')">
+    <WorkspaceCollaborationToolbar
+      :mode="viewMode"
+      :running="running"
+      :show-activity="showActivity"
+      :truncated="truncated"
+      @mode="viewMode = $event"
+      @locate="locateRunning"
+    />
     <div
       ref="port"
       class="network-viewport"
@@ -568,7 +639,7 @@ function showFocusedEdge(event: FocusEvent) {
               :aria-pressed="session.id === selected"
               :aria-current="session.id === anchor ? 'true' : undefined"
               :aria-description="descriptions.get(session.id)?.join('; ')"
-              @focus="showFocused(session.id)"
+              @focus="showFocused(session.id, $event)"
               @click="emit('select', session.id)"
             >
               <span class="network-node-icon">
@@ -586,6 +657,12 @@ function showFocusedEdge(event: FocusEvent) {
                 <span v-if="session.id === anchor" class="network-node-badge">{{
                   translate('collaboration.current')
                 }}</span>
+                <span
+                  v-else-if="isRunning(session)"
+                  class="network-node-badge"
+                  aria-hidden="true"
+                  >{{ translate('collaboration.running') }}</span
+                >
               </span>
             </button>
             <MarDropdown
@@ -605,7 +682,7 @@ function showFocusedEdge(event: FocusEvent) {
                 icon="more"
                 text
                 :aria-label="translate('collaboration.sessionActions', { title: session.title })"
-                @focus="showFocused(session.id)"
+                @focus="showFocused(session.id, $event)"
               />
               <template #dropdown>
                 <MarDropdownMenu @pointerdown.stop @wheel.stop>
@@ -620,6 +697,42 @@ function showFocusedEdge(event: FocusEvent) {
             </MarDropdown>
           </div>
         </template>
+        <div
+          v-for="group in projection.groups"
+          :key="group.id"
+          class="network-node-shell"
+          :data-network-node="group.id"
+          :style="{
+            left: `${graph.nodes.get(group.id)!.x}px`,
+            top: `${graph.nodes.get(group.id)!.y}px`,
+            width: `${collaborationNodeSize.width}px`,
+            height: `${collaborationNodeSize.height}px`
+          }"
+        >
+          <button
+            type="button"
+            class="network-node network-group"
+            :aria-expanded="group.expanded"
+            :aria-description="
+              group.parentSessionId === null
+                ? undefined
+                : translate('collaboration.parentRelation', {
+                    title: labels.get(group.parentSessionId)!
+                  })
+            "
+            @focus="showFocused(group.id, $event)"
+            @click="toggleGroup(group.parentSessionId, group.id, $event)"
+          >
+            <MarIcon name="collection" :size="18" />
+            <span>{{
+              translate(
+                group.expanded ? 'collaboration.expandedBranch' : 'collaboration.collapsedBranch',
+                { count: group.count }
+              )
+            }}</span>
+            <MarIcon :name="group.expanded ? 'chevron-up' : 'chevron-down'" :size="12" />
+          </button>
+        </div>
       </div>
     </div>
     <footer class="network-toolbar">
@@ -632,6 +745,11 @@ function showFocusedEdge(event: FocusEvent) {
         <span
           ><i class="legend-sharing" aria-hidden="true" />{{
             translate('collaboration.sharingEdge')
+          }}</span
+        >
+        <span v-if="projection.groups.some(({ parentSessionId }) => parentSessionId !== null)"
+          ><i class="legend-group" aria-hidden="true" />{{
+            translate('collaboration.groupEdge')
           }}</span
         >
         <span>
@@ -726,7 +844,7 @@ function showFocusedEdge(event: FocusEvent) {
   overflow: visible;
   pointer-events: none;
 }
-.network-edges :is(.edge-parent, .edge-sharing) {
+.network-edges :is(.edge-parent, .edge-sharing, .edge-group) {
   fill: none;
   stroke-width: 1.35;
 }
@@ -736,6 +854,11 @@ function showFocusedEdge(event: FocusEvent) {
 .network-edges .edge-sharing {
   stroke: var(--network-sharing-stroke);
   stroke-dasharray: 4 5;
+}
+.network-edges .edge-group {
+  stroke: var(--mar-border-strong);
+  stroke-dasharray: 1 4;
+  stroke-linecap: round;
 }
 .network-edges .is-related {
   stroke-width: 1.65;
@@ -807,6 +930,15 @@ function showFocusedEdge(event: FocusEvent) {
 }
 .network-node:hover:not(.is-selected) {
   background: var(--mar-fill-row-hover);
+}
+.network-group {
+  padding-inline-end: 0.5rem;
+  color: var(--mar-text-secondary);
+  border-style: dashed;
+}
+.network-group > span {
+  flex: 1;
+  min-inline-size: 0;
 }
 .network-node-icon {
   position: relative;
@@ -928,7 +1060,7 @@ function showFocusedEdge(event: FocusEvent) {
   max-inline-size: 100%;
   gap: 0.3rem;
 }
-.network-legend :is(.legend-parent, .legend-sharing) {
+.network-legend :is(.legend-parent, .legend-sharing, .legend-group) {
   position: relative;
   flex: none;
   width: 1.25rem;
@@ -947,5 +1079,8 @@ function showFocusedEdge(event: FocusEvent) {
 .network-legend .legend-sharing {
   border-top-color: var(--network-sharing-stroke);
   border-top-style: dashed;
+}
+.network-legend .legend-group {
+  border-top-style: dotted;
 }
 </style>

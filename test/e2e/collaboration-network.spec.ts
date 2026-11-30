@@ -3,6 +3,7 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 // @test-covers packages/web-core/src/view/workspace/WorkspaceCollaborationDialog.vue
 // @test-covers packages/web-core/src/view/workspace/WorkspaceCollaborationCanvas.vue
+// @test-covers packages/web-core/src/view/workspace/WorkspaceCollaborationToolbar.vue
 // @test-covers packages/web-core/src/view/workspace/WorkspaceSessionTreeButton.vue
 
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
@@ -97,11 +98,14 @@ test('shows clipped titles on demand and distinguishes shared boards from the se
   await expect(tooltip).toHaveText(childName);
   await expect(child.locator('.network-node-title')).toHaveCSS('font-weight', '400');
   await child.press('Enter');
-  await expect(board.getByRole('heading', { name: `共享协作白板 · ${anchorName}` })).toBeVisible();
+  const followedHeading = board.getByRole('heading', { name: `协作白板 · ${anchorName}` });
+  await expect(followedHeading).toBeVisible();
+  await expect(followedHeading).toHaveAccessibleDescription('关注');
   const showOwn = board.getByRole('button', { name: '查看自有白板' });
   await showOwn.press('Space');
   await expect(board.getByRole('button', { name: '查看关注的白板' })).toBeFocused();
   const heading = board.getByRole('heading', { name: `协作白板 · ${childName}`, exact: true });
+  await expect(heading).toHaveAccessibleDescription('自有');
   await expect(heading).toHaveCSS('font-weight', '400');
   const clippedTitle = heading.getByText(`协作白板 · ${childName}`, { exact: true });
   await expect.poll(() => titleLayout(clippedTitle)).toEqual({ lines: 2, clipped: true });
@@ -131,8 +135,9 @@ test('shows clipped titles on demand and distinguishes shared boards from the se
   await page.keyboard.press('Tab');
   await expect(shared).toBeFocused();
   await page.keyboard.press('Space');
-  const sharedHeading = board.getByRole('heading', { name: `共享协作白板 · ${anchorName}` });
+  const sharedHeading = board.getByRole('heading', { name: `协作白板 · ${anchorName}` });
   await expect(sharedHeading).toBeVisible();
+  await expect(sharedHeading).toHaveAccessibleDescription('关注');
   await expect(shared).toBeFocused();
   await expect(shared).toHaveAttribute('aria-pressed', 'true');
   await expect(child).toHaveAttribute('aria-pressed', 'false');
@@ -143,7 +148,7 @@ test('shows clipped titles on demand and distinguishes shared boards from the se
     animations: 'disabled'
   });
   await sharedHeading.hover();
-  await expect(tooltip).toHaveText(`共享协作白板 · ${anchorName}`);
+  await expect(tooltip).toHaveText(`协作白板 · ${anchorName}`);
   await page.screenshot({
     path: info.outputPath('collaboration-network-long-titles.png'),
     animations: 'disabled'
@@ -308,11 +313,27 @@ test('explains that the display limit can omit relationships as well as sessions
   await expect(dialog.locator('.collaboration-feedback')).toHaveText(
     '此网络超过显示上限，部分会话或连线已省略。'
   );
+  await expect(dialog.getByRole('button', { name: '已载入的运行会话 · 2' })).toBeVisible();
   await expect(dialog.locator('.network-node')).toHaveCount(31);
   await expect(
     dialog.getByRole('button', { name: '安全审查 向 发布协调 共享协作白板' })
   ).toHaveCount(0);
-  await expect(dialog.getByRole('heading', { name: '共享协作白板 · 安全审查' })).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: '协作白板 · 安全审查' })).toBeVisible();
+});
+
+test('can return to a followed whiteboard whose owner is outside the loaded graph', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}collaboration-network.html?omittedOwner`);
+  await page.getByRole('button', { name: '查看协作网络' }).click();
+  const dialog = page.getByRole('dialog', { name: '协作网络', exact: true });
+  const board = dialog.getByRole('region', { name: '协作白板', exact: true });
+  await expect(dialog.getByRole('button', { name: '安全审查', exact: true })).toHaveCount(0);
+  await expect(board.getByRole('heading', { name: '协作白板 · 安全审查' })).toBeVisible();
+  await board.getByRole('button', { name: '查看自有白板' }).click();
+  await expect(board.getByRole('heading', { name: '协作白板 · 发布协调' })).toBeVisible();
+  await board.getByRole('button', { name: '查看关注的白板' }).click();
+  await expect(board.getByRole('heading', { name: '协作白板 · 安全审查' })).toBeVisible();
 });
 
 test('keeps the collaboration entry badge during a navigation load but hides it on failure', async ({
@@ -330,6 +351,108 @@ test('keeps the collaboration entry badge during a navigation load but hides it 
   await page.evaluate(() => window.dispatchEvent(new Event('fixture-anchor-only-running')));
   await page.evaluate(() => window.dispatchEvent(new Event('fixture-board-recovered')));
   await expect(badge).toHaveCount(0);
+});
+
+test('filters a wide network, locates running sessions and expands branches without switching boards', async ({
+  page
+}, info) => {
+  await page.setViewportSize({ width: 1480, height: 940 });
+  await page.goto(`${fixture.url}collaboration-network.html?theme=dark&wide`);
+  await page.getByRole('button', { name: '查看协作网络' }).click();
+  const dialog = page.getByRole('dialog', { name: '协作网络', exact: true });
+  const panel = dialog.locator('.mar-ui-dialog');
+  const modes = dialog.getByRole('radiogroup', { name: '协作网络视图' });
+  const runningOnly = modes.getByRole('radio', { name: '只看运行' });
+  const all = modes.getByRole('radio', { name: '查看全部' });
+  const canvas = dialog.locator('.network-viewport');
+  const board = dialog.getByRole('region', { name: '协作白板', exact: true });
+  const target = canvas.getByRole('button', { name: '回归测试 · 执行', exact: true });
+  await expect(runningOnly).toBeChecked();
+  await expect(modes.locator('[data-mar-icon]')).toHaveCount(0);
+  await expect(target).toBeInViewport();
+  await expect(canvas.getByRole('button', { name: '回归测试', exact: true })).toBeVisible();
+  await expect(canvas.getByRole('button', { name: '历史核对 1', exact: true })).toHaveCount(0);
+  await expect(canvas.getByRole('button', { name: /另有 .* 个会话/ })).toHaveCount(0);
+  await expect(board.getByText('核对权限审查的结论。')).toBeVisible();
+  await panel.screenshot({ path: info.outputPath('running-only.png'), animations: 'disabled' });
+
+  const running = dialog.getByRole('button', { name: '运行中 · 3' });
+  await expect(running.locator('.network-running-label')).toHaveText('运行中 · 3');
+  const centers = await running
+    .locator('.network-running-trigger-content > *')
+    .evaluateAll((items) =>
+      items.map((item) => {
+        const { top, height } = item.getBoundingClientRect();
+        return top + height / 2;
+      })
+    );
+  expect(centers).toHaveLength(3);
+  expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(0.5);
+  await running.click();
+  const item = dialog.getByRole('menuitem', { name: /回归测试 · 执行/ });
+  await expect(item).toBeVisible();
+  await panel.screenshot({ path: info.outputPath('running-list.png'), animations: 'disabled' });
+  await item.click();
+  await expect(target).toBeFocused();
+  await expect(dialog.locator('output')).toHaveText('100%');
+  await expect(board.getByText('核对权限审查的结论。')).toBeVisible();
+  await expect(canvas.locator('[aria-current="true"]')).toHaveAttribute('aria-pressed', 'true');
+
+  await runningOnly.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(all).toBeChecked();
+  const group = canvas.getByRole('button', { name: '另有 29 个会话' });
+  await expect(group).toBeInViewport();
+  await expect(group).toHaveAttribute('aria-expanded', 'false');
+  await expect(canvas.getByRole('button', { name: '历史核对 1', exact: true })).toHaveCount(0);
+  await expect(board.getByText('核对权限审查的结论。')).toBeVisible();
+  await dialog.getByRole('heading', { name: '协作网络', exact: true }).click();
+  await page.mouse.move(2, 2);
+  await panel.screenshot({ path: info.outputPath('view-all.png'), animations: 'disabled' });
+
+  await group.focus();
+  await page.keyboard.press('Enter');
+  const fold = canvas.getByRole('button', { name: '收起分支' });
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
+  await expect(canvas.getByRole('button', { name: '历史核对 1', exact: true })).toBeVisible();
+  await expect(canvas.getByRole('button', { name: '依赖检查 · 执行', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(group).toHaveAttribute('aria-expanded', 'false');
+  await expect(canvas.getByRole('button', { name: '历史核对 1', exact: true })).toHaveCount(0);
+
+  await runningOnly.check();
+  await expect(target).toBeVisible();
+  const scale = await dialog.locator('output').innerText();
+  await page.evaluate(() => window.dispatchEvent(new Event('fixture-none-running')));
+  await expect(dialog.getByText('运行中 · 0')).toBeVisible();
+  await expect(target).toHaveCount(0);
+  await expect(runningOnly).toBeChecked();
+  await expect(dialog.locator('output')).toHaveText(scale);
+  await expect(board.getByText('核对权限审查的结论。')).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('fixture-board-failed')));
+  await expect(dialog.getByText('运行状态未知')).toBeVisible();
+  await expect(dialog.getByText('运行中 · 0')).toHaveCount(0);
+});
+
+test('keeps keyboard focus when the live running list loses its focused item or closes', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}collaboration-network.html?wide`);
+  await page.getByRole('button', { name: '查看协作网络' }).click();
+  const dialog = page.getByRole('dialog', { name: '协作网络', exact: true });
+  const runningOnly = dialog.getByRole('radio', { name: '只看运行' });
+  await dialog.getByRole('button', { name: '运行中 · 3' }).press('Enter');
+  await expect(dialog.getByRole('menuitem', { name: /制品构建/ })).toBeFocused();
+  await page.evaluate(() => window.dispatchEvent(new Event('fixture-anchor-only-running')));
+  const trigger = dialog.getByRole('button', { name: '运行中 · 1' });
+  await expect(trigger).toBeFocused();
+  await expect(dialog.getByRole('menu')).toHaveCount(0);
+  await trigger.press('Enter');
+  await expect(dialog.getByRole('menuitem', { name: /发布协调/ })).toBeFocused();
+  await page.evaluate(() => window.dispatchEvent(new Event('fixture-none-running')));
+  await expect(dialog.getByText('运行中 · 0')).toBeVisible();
+  await expect(dialog.getByRole('menu')).toHaveCount(0);
+  await expect(runningOnly).toBeFocused();
 });
 
 test('shows running status and concrete board operations with a switch to the session’s own board', async ({
@@ -351,7 +474,11 @@ test('shows running status and concrete board operations with a switch to the se
   }
   await expect(sleeping.locator('.network-node-running')).toHaveCount(0);
   const board = dialog.getByRole('region', { name: '协作白板', exact: true });
-  await expect(board.getByRole('heading', { name: '共享协作白板 · 安全审查' })).toBeVisible();
+  await expect(board.getByRole('heading', { name: '协作白板 · 安全审查' })).toBeVisible();
+  await expect(board.getByText('关注', { exact: true })).toBeVisible();
+  const switchToOwn = board.getByRole('button', { name: '查看自有白板' });
+  await expect(switchToOwn.locator('[data-mar-icon="swap"]')).toBeVisible();
+  await expect(switchToOwn).toHaveText('');
   const changes = board.locator('.board-changes');
   await expect(changes).toContainText('新增条目 · w1');
   await expect(changes).toContainText('核对权限审查的结论。');
@@ -372,7 +499,12 @@ test('shows running status and concrete board operations with a switch to the se
   expect(await camera.getAttribute('style')).toBe(position);
   await board.getByRole('button', { name: '查看自有白板' }).click();
   await expect(board.getByRole('heading', { name: '协作白板 · 发布协调' })).toBeVisible();
+  await expect(board.getByText('自有', { exact: true })).toBeVisible();
   await expect(changes.getByText('Added 2 entries')).toBeVisible();
+  await dialog.screenshot({
+    path: info.outputPath('own-whiteboard-desktop.png'),
+    animations: 'disabled'
+  });
   await board.getByRole('button', { name: '查看关注的白板' }).click();
   await expect(changes).toContainText('新增条目 · w1');
   const boardSwitch = board.getByRole('button', { name: '查看自有白板' });
@@ -463,7 +595,7 @@ test('focuses the current session in a complex network, zooms at the pointer and
   await expect(board.getByText('Added 2 entries')).toBeVisible();
   await clickEdge('发布协调 向 安全审查 共享协作白板');
   await expect(board.getByText('发布前先核对回归结果。')).toBeVisible();
-  await expect(board.getByRole('heading', { name: '共享协作白板 · 发布协调' })).toBeVisible();
+  await expect(board.getByRole('heading', { name: '协作白板 · 发布协调' })).toBeVisible();
   await expect(dialog.getByText('Added 2 entries')).toBeVisible();
   await page.screenshot({
     path: info.outputPath('collaboration-network-whiteboard.png'),
@@ -483,7 +615,8 @@ test('focuses the current session in a complex network, zooms at the pointer and
   await expect(port).toBeFocused();
   await expect(board.getByText('核对权限审查的结论。')).toBeVisible();
   await expect(port.locator('.is-selected-edge')).toHaveCount(0);
-  await expect(board.getByRole('heading', { name: '共享协作白板 · 安全审查' })).toBeVisible();
+  await expect(board.getByRole('heading', { name: '协作白板 · 安全审查' })).toBeVisible();
+  await expect(board.locator('.board-kind')).toHaveCount(0);
 });
 
 test('opens the same node menu by More and right click without selecting that node', async ({
@@ -516,7 +649,7 @@ test('opens the same node menu by More and right click without selecting that no
   expect(Math.abs((await menu.boundingBox())!.x - nodeBox.x - nodeBox.width / 2)).toBeLessThan(2);
   await expect(current).toHaveAttribute('aria-pressed', 'true');
   await expect(node).toHaveAttribute('aria-pressed', 'false');
-  await expect(dialog.getByRole('heading', { name: '共享协作白板 · 安全审查' })).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: '协作白板 · 安全审查' })).toBeVisible();
   await page.screenshot({
     path: info.outputPath('collaboration-network-node-menu.png'),
     animations: 'disabled'
@@ -534,8 +667,10 @@ test('keeps the three zoom controls together and fits the network at 320px in En
   await page.getByRole('button', { name: 'View collaboration network' }).click();
   const dialog = page.getByRole('dialog', { name: 'Collaboration network', exact: true });
   await expect(
-    dialog.getByRole('heading', { name: 'Shared collaboration whiteboard · 安全审查' })
+    dialog.getByRole('heading', { name: 'Collaboration whiteboard · 安全审查' })
   ).toBeVisible();
+  await expect(dialog.getByText('Followed', { exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'View own whiteboard' })).toBeVisible();
   const legendLineCounts = await dialog.locator('.network-legend > span').evaluateAll((items) =>
     items.map((item) => {
       const label = document.createRange();
@@ -584,6 +719,10 @@ test('keeps the three zoom controls together and fits the network at 320px in En
     path: info.outputPath('collaboration-network-zoom-mobile.png'),
     animations: 'disabled'
   });
+  const mode = dialog.getByRole('radiogroup', { name: 'Collaboration network view' });
+  await mode.getByRole('radio', { name: 'Running only' }).check();
+  await expect(mode.getByRole('radio', { name: 'Running only' })).toBeChecked();
+  await expect(mode.getByRole('radio', { name: 'View all' })).toBeInViewport({ ratio: 1 });
 });
 
 test.describe('narrow viewport', () => {
@@ -630,7 +769,7 @@ test.describe('narrow viewport', () => {
     await expect.poll(() => titleLayout(label)).toEqual({ lines: 2, clipped: true });
     const edge = port.getByRole('button', { name: /^安全审查 向 发布协调/ });
     await edge.press('Enter');
-    const short = board.getByRole('heading', { name: '共享协作白板 · 安全审查' });
+    const short = board.getByRole('heading', { name: '协作白板 · 安全审查' });
     await expect
       .poll(() => titleLayout(short.locator('.board-title-label')))
       .toEqual({
@@ -888,12 +1027,12 @@ test.describe('touch viewport', () => {
     const reverseHit = await edgeHitPoint(reverse);
     await page.touchscreen.tap(reverseHit.x, reverseHit.y);
     await expect(reverse).toHaveAttribute('aria-pressed', 'true');
-    await expect(dialog.getByRole('heading', { name: '共享协作白板 · 发布协调' })).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: '协作白板 · 发布协调' })).toBeVisible();
     const edge = port.getByRole('button', { name: '安全审查 向 发布协调 共享协作白板' });
     const hit = await edgeHitPoint(edge, 9);
     await page.touchscreen.tap(hit.x, hit.y);
     await expect(edge).toHaveAttribute('aria-pressed', 'true');
-    await expect(dialog.getByRole('heading', { name: '共享协作白板 · 安全审查' })).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: '协作白板 · 安全审查' })).toBeVisible();
     await page.screenshot({
       path: info.outputPath('collaboration-network-mobile.png'),
       animations: 'disabled'

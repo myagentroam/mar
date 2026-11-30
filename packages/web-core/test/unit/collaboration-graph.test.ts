@@ -4,6 +4,122 @@ import {
   focusCollaborationGraph,
   zoomCollaborationGraph
 } from '../../src/util/collaboration-graph.js';
+import {
+  isLargeCollaborationNetwork,
+  projectCollaborationView
+} from '../../src/util/collaboration-view.js';
+
+function graphSession(id: string, parentSessionId: string | null = null) {
+  return { id, parentSessionId };
+}
+
+it('keeps real parent and whiteboard paths to running sessions without pulling in unrelated branches', () => {
+  const sessions = [
+    graphSession('main'),
+    graphSession('current', 'main'),
+    graphSession('bridge', 'main'),
+    graphSession('idle', 'current'),
+    graphSession('work'),
+    graphSession('active', 'work'),
+    graphSession('sleeping', 'work')
+  ];
+  const sharing = [
+    { ownerSessionId: 'bridge', followerSessionId: 'work' },
+    { ownerSessionId: 'idle', followerSessionId: 'sleeping' }
+  ];
+  const result = projectCollaborationView({
+    anchor: 'current',
+    sessions,
+    sharing,
+    running: ['active'],
+    mode: 'running',
+    large: true,
+    expanded: new Set()
+  });
+  expect([...result.visible]).toEqual(
+    expect.arrayContaining(['main', 'current', 'bridge', 'work', 'active'])
+  );
+  expect(result.visible.size).toBe(5);
+  expect(result.groups).toEqual([]);
+  const layout = buildCollaborationGraph(
+    sessions.filter(({ id }) => result.visible.has(id)),
+    sharing
+  );
+  expect(layout.edges.filter(({ kind }) => kind === 'sharing')).toMatchObject([
+    { from: 'bridge', to: 'work' }
+  ]);
+});
+
+it('folds large sibling sets by parent and progressively reveals groups without fake whiteboard edges', () => {
+  const sessions = [
+    graphSession('root'),
+    graphSession('active', 'root'),
+    ...Array.from({ length: 8 }, (_, i) => graphSession(`child-${i}`, 'root')),
+    graphSession('deep', 'child-0'),
+    graphSession('peer')
+  ];
+  expect(isLargeCollaborationNetwork(sessions)).toBe(true);
+  expect(isLargeCollaborationNetwork(sessions.slice(0, 9))).toBe(false);
+  expect(
+    isLargeCollaborationNetwork(
+      Array.from({ length: 33 }, (_, i) => graphSession(`${i}`, `${i - 1}`))
+    )
+  ).toBe(true);
+  const input = {
+    anchor: 'root',
+    sessions,
+    sharing: [{ ownerSessionId: 'root', followerSessionId: 'peer' }],
+    running: ['active'],
+    mode: 'all' as const,
+    large: true
+  };
+  const folded = projectCollaborationView({ ...input, expanded: new Set() });
+  expect(folded.visible).toEqual(new Set(['root', 'active']));
+  expect(folded.groups).toEqual([
+    expect.objectContaining({ parentSessionId: null, count: 1, expanded: false }),
+    expect.objectContaining({ parentSessionId: 'root', count: 9, expanded: false })
+  ]);
+  const expanded = projectCollaborationView({ ...input, expanded: new Set(['root', null]) });
+  expect(expanded.visible).toEqual(
+    new Set(sessions.filter(({ id }) => id !== 'deep').map(({ id }) => id))
+  );
+  expect(expanded.groups).toContainEqual(
+    expect.objectContaining({ parentSessionId: 'child-0', count: 1, expanded: false })
+  );
+  const layout = buildCollaborationGraph(
+    sessions.filter(({ id }) => folded.visible.has(id)),
+    input.sharing,
+    folded.groups
+  );
+  expect(layout.edges.map(({ from, kind }) => [from, kind])).toEqual([
+    ['root', 'parent'],
+    ['root', 'group']
+  ]);
+});
+
+it('retains the current path when nobody is running, while small networks are not folded in all mode', () => {
+  const sessions = [
+    graphSession('parent'),
+    graphSession('current', 'parent'),
+    graphSession('other', 'parent')
+  ];
+  const input = {
+    anchor: 'current',
+    sessions,
+    sharing: [],
+    running: [],
+    large: false,
+    expanded: new Set<string>()
+  };
+  expect(projectCollaborationView({ ...input, mode: 'running' })).toEqual({
+    visible: new Set(['current', 'parent']),
+    groups: []
+  });
+  expect(projectCollaborationView({ ...input, mode: 'all' })).toEqual({
+    visible: new Set(['parent', 'current', 'other']),
+    groups: []
+  });
+});
 
 it('keeps parent and board edges distinct in a bounded mixed graph', () => {
   const nodes = [

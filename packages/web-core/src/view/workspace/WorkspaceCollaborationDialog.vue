@@ -5,6 +5,7 @@ import {
   onBeforeUnmount,
   onMounted,
   shallowRef,
+  useId,
   useTemplateRef,
   watch
 } from 'vue';
@@ -12,6 +13,7 @@ import { MarButton } from '@myagentroam/mar-ui/button';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
+import { MarTag } from '@myagentroam/mar-ui/tag';
 import { readOverflowText } from '@myagentroam/mar-ui/tooltip';
 import type { SessionCollaborationEdge } from '@myagentroam/protocol';
 import type {
@@ -65,10 +67,6 @@ const followedBoard = computed(() => {
 const showOwnBoard = computed(
   () => selection.value.kind === 'session' && selection.value.own === true
 );
-const sharedBoard = computed(
-  () =>
-    selectedEdge.value !== undefined || (!showOwnBoard.value && followedBoard.value !== undefined)
-);
 const boardId = computed(
   () =>
     selectedEdge.value?.ownerSessionId ??
@@ -76,12 +74,10 @@ const boardId = computed(
     selectedSession.value ??
     props.anchor
 );
-const switchBoardLabel = computed(() =>
-  translate(showOwnBoard.value ? 'collaboration.showFollowedBoard' : 'collaboration.showOwnBoard')
-);
 const anchorTitle = useTemplateRef<HTMLElement>('anchorTitle');
 const boardHeading = useTemplateRef<HTMLElement>('boardHeading');
 const boardHeadingLabel = useTemplateRef<HTMLElement>('boardHeadingLabel');
+const boardKindId = useId();
 const boardSwitch = useTemplateRef<InstanceType<typeof MarButton>>('boardSwitch');
 const mobileHistory = createMobileLayerHistoryService({
   isOpen: () => true,
@@ -142,6 +138,24 @@ const board = computed(() => {
   return result?.sessionId === boardId.value ? result : result === null ? null : undefined;
 });
 const boardTitle = computed(() => board.value?.title ?? boardOwner.value?.title);
+const boardKind = computed(() => {
+  const edge = selectedEdge.value;
+  if (!edge) {
+    return !showOwnBoard.value && followedBoard.value ? 'followedBoard' : 'ownBoard';
+  }
+  // A previously selected edge can keep its board open after sharing ends.
+  const graph = currentGraph.value;
+  const active = [graph?.sharing, graph?.omittedFollowedBoards].some((edges) =>
+    edges?.some(
+      ({ ownerSessionId, followerSessionId }) =>
+        ownerSessionId === edge.ownerSessionId && followerSessionId === edge.followerSessionId
+    )
+  );
+  return active ? 'followedBoard' : undefined;
+});
+const switchBoardLabel = computed(() =>
+  translate(showOwnBoard.value ? 'collaboration.showFollowedBoard' : 'collaboration.showOwnBoard')
+);
 const boardHistory = computed(() => {
   const details = new Map(
     props.snapshot?.collaboration?.boardChangeDetails?.map((change) => [change.revision, change])
@@ -234,6 +248,7 @@ function time(at: number) {
           :selected-edge="selectedEdge"
           :sessions="currentGraph.sessions"
           :sharing="currentGraph.sharing"
+          :truncated="currentGraph.truncated"
           :show-activity="status !== 'failed'"
           :can-open-session="status === 'ready'"
           @select="(sessionId) => (selection = { kind: 'session', sessionId })"
@@ -251,20 +266,25 @@ function time(at: number) {
               ref="boardHeading"
               v-tooltip="readClippedBoardTitle"
               class="board-title"
+              :aria-describedby="boardKind ? boardKindId : undefined"
               tabindex="0"
             >
               <span class="board-title-icon"><MarIcon name="collection" /></span>
-              <span ref="boardHeadingLabel" class="board-title-label">
-                {{
-                  boardTitle
-                    ? translate(
-                        sharedBoard ? 'collaboration.sharedBoardTitle' : 'collaboration.boardTitle',
-                        { title: boardTitle }
-                      )
-                    : translate('collaboration.whiteboard')
-                }}
-              </span>
+              <span ref="boardHeadingLabel" class="board-title-label">{{
+                boardTitle
+                  ? translate('collaboration.boardTitle', { title: boardTitle })
+                  : translate('collaboration.whiteboard')
+              }}</span>
             </h3>
+            <MarTag
+              v-if="boardKind"
+              :id="boardKindId"
+              class="board-kind"
+              type="info"
+              effect="plain"
+            >
+              {{ translate(`collaboration.${boardKind}`) }}
+            </MarTag>
             <MarButton
               v-if="followedBoard"
               ref="boardSwitch"
@@ -380,7 +400,6 @@ function time(at: number) {
 .board-heading {
   display: flex;
   align-items: start;
-  justify-content: space-between;
   gap: 0.375rem;
   margin: 0 0 0.375rem;
 }
@@ -396,6 +415,7 @@ function time(at: number) {
 }
 .board-switch {
   flex: none;
+  margin-inline-start: auto;
 }
 .board-title-icon {
   flex: none;
