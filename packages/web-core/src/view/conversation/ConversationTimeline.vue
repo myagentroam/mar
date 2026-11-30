@@ -2189,7 +2189,6 @@ details.conversation-record-group[open] > details:last-child {
 }
 
 .conversation-item .collaboration-message-content :deep(.conversation-message) {
-  margin-block: 0;
   font-size: inherit;
   line-height: inherit;
 }
@@ -2242,7 +2241,6 @@ details.conversation-record-group[open] > details:last-child {
 }
 
 .conversation-item p,
-.conversation-item :deep(.conversation-message),
 .conversation-item summary {
   margin: 0.25rem 0 0;
   white-space: pre-wrap;
@@ -2255,6 +2253,9 @@ details.conversation-record-group[open] > details:last-child {
   display: flex;
   flex-wrap: wrap;
   gap: 0.45rem;
+}
+
+.conversation-user-image-attachments {
   margin-top: 0.55rem;
 }
 

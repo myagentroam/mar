@@ -143,9 +143,11 @@ test('copying a user message with an image only copies the message text', async 
   await grantClipboardPermissions(page.context());
   await page.goto(`${fixture.url}conversation-style.html?user-message-copy`);
   const messages = page.locator('.conversation-timeline .user_message');
-  await expect(messages).toHaveCount(2);
+  await expect(messages).toHaveCount(3);
   for (const message of await messages.all()) {
-    const image = message.locator('.conversation-file-attachment img');
+    const image = message.locator(
+      '.conversation-file-attachments img, .conversation-user-image-attachments img'
+    );
     await expect(image).toBeVisible();
     await expect(image).toHaveJSProperty('naturalWidth', 1);
   }
@@ -155,8 +157,60 @@ test('copying a user message with an image only copies the message text', async 
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     'Review the **screenshot**.'
   );
-  await expect(messages.last().locator('.conversation-message-action')).toHaveCount(0);
+  for (const message of [messages.nth(1), messages.nth(2)]) {
+    await expect(message.locator('.conversation-message-action')).toHaveCount(0);
+    const attachmentOffset = await message.evaluate((card) => {
+      const attachments = card.querySelector(
+        '.conversation-file-attachments, .conversation-user-image-attachments'
+      )!;
+      const { borderTopWidth, paddingTop } = getComputedStyle(card);
+      return (
+        attachments.getBoundingClientRect().top -
+        card.getBoundingClientRect().top -
+        parseFloat(borderTopWidth) -
+        parseFloat(paddingTop)
+      );
+    });
+    expect(attachmentOffset).toBeCloseTo(0, 1);
+  }
 });
+
+for (const [width, theme] of [
+  [1280, 'dark'],
+  [320, 'daylight']
+] as const) {
+  test(`Goal heading, references, body and attachments are evenly spaced at ${width}px`, async ({
+    page
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${fixture.url}conversation-style.html?goal-references&theme=${theme}`);
+    const message = page.locator('.conversation-timeline .user_message');
+    const heading = message.locator('.conversation-item-heading');
+    const references = message.locator('.message-reference-tags');
+    const tags = references.locator('.message-reference-tag');
+    const quote = references.locator('blockquote');
+    const body = message.locator('.conversation-message');
+    const attachments = message.locator('.conversation-file-attachments');
+    await expect(heading).toHaveText('Goal started');
+    await expect(tags).toHaveText([/Review workspace updates/u, 'tasks.ts', 'components']);
+    await expect(quote).toContainText('Check the initialization order.');
+    await expect(body).toHaveText('Follow up on the review.');
+    await expect(attachments.getByRole('button', { name: /checklist\.txt/u })).toBeVisible();
+    const [card, title, context, text, files] = await Promise.all(
+      [message, heading, references, body, attachments].map((locator) => locator.boundingBox())
+    );
+    const headingGap = context!.y - (title!.y + title!.height);
+    const bodyGap = text!.y - (context!.y + context!.height);
+    expect(headingGap).toBeGreaterThan(0);
+    expect(bodyGap).toBeCloseTo(headingGap, 1);
+    expect(files!.y - (text!.y + text!.height)).toBeCloseTo(headingGap, 1);
+    for (const reference of [...(await tags.all()), quote]) {
+      const box = (await reference.boundingBox())!;
+      expect(box.x + box.width).toBeLessThan(card!.x + card!.width);
+    }
+    await message.screenshot({ path: testInfo.outputPath(`goal-references-${width}.png`) });
+  });
+}
 
 test('Conversation binary attachment renders its own file icon in both color themes', async ({
   page

@@ -64,7 +64,7 @@ async function action(page: Page, name: 'changeTarget' | 'lock') {
   );
 }
 
-test('desktop selection adds only a tag and quote-only history preserves its public XML for copy', async ({
+test('desktop selection adds only a tag and quote-only history copies readable text', async ({
   page
 }, testInfo) => {
   await selectReply(page);
@@ -115,7 +115,7 @@ test('desktop selection adds only a tag and quote-only history preserves its pub
     .locator('.user_message button')
     .filter({ has: page.locator('[data-mar-icon="copy"]') })
     .click();
-  expect(await result(page, 'copied')).toEqual(await result(page, 'payload'));
+  expect(await result(page, 'copied')).toBe('Reply excerpt\nSelect this reply excerpt.');
   expect(await result(page, 'payload')).toContain('<mar_references>');
 });
 
@@ -730,6 +730,7 @@ test('an oversized file quote leaves the source and opinion unchanged', async ({
 
 test('a successful quote respects the unsaved-file close guard', async ({ page }) => {
   await page.getByRole('button', { name: 'File', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit file', exact: true }).click();
   const editor = page.locator('.cm-content');
   await expect(editor).toHaveAttribute('contenteditable', 'true');
   await editor.click();
