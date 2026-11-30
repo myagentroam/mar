@@ -1,6 +1,7 @@
 import { ref, toRaw } from 'vue';
 import { isComposerAttachmentResourcePath } from '@myagentroam/protocol';
 import { errorCode } from '../util/api-error.js';
+import type { FileTreeViewMode } from './file-tree-view-preference-service.js';
 
 export interface WorkspaceFileTreeEntry {
   readonly path: string;
@@ -38,6 +39,7 @@ export interface WorkspaceFileTreeVisibleRow {
   readonly node: WorkspaceFileTreeNode;
   readonly depth: number;
   readonly loadMore: boolean;
+  readonly compactedFrom?: string;
 }
 
 export interface WorkspaceFileTreeWindow {
@@ -289,11 +291,37 @@ export function matchesWorkspaceDisplayFilter(value: string, query: string): boo
 
 export function visibleWorkspaceFileTreeRows(
   root: WorkspaceFileTreeNode,
-  query: string
+  query: string,
+  mode: FileTreeViewMode = 'tree',
+  stopCompactionAt?: string
 ): WorkspaceFileTreeVisibleRow[] {
   const rows: WorkspaceFileTreeVisibleRow[] = [];
-  const visit = (node: WorkspaceFileTreeNode, depth: number) => {
-    rows.push({ node, depth, loadMore: false });
+  const visit = (start: WorkspaceFileTreeNode, depth: number) => {
+    let node = start;
+    if (mode === 'compact' && start !== root) {
+      // Only an authoritative, fully read parent can hide an intermediate level.
+      while (
+        node.path !== stopCompactionAt &&
+        node.kind === 'DIRECTORY' &&
+        node.expanded &&
+        node.loaded &&
+        !node.loading &&
+        !node.placeholder &&
+        node.nextCursor === null &&
+        node.failedAppend === undefined &&
+        node.children.length === 1
+      ) {
+        const child = node.children[0];
+        if (child?.kind !== 'DIRECTORY' || child.placeholder) break;
+        node = child;
+      }
+    }
+    rows.push({
+      node,
+      depth,
+      loadMore: false,
+      ...(node !== start ? { compactedFrom: start.path } : {})
+    });
     if (node.kind !== 'DIRECTORY' || !node.expanded) return;
     for (const child of node.children) visit(child, depth + 1);
     if (
@@ -319,6 +347,21 @@ export function visibleWorkspaceFileTreeRows(
     }
   }
   return rows.filter((row) => includedPaths.has(row.node.path));
+}
+
+export function workspaceFileTreeRowRepresentsPath(
+  row: WorkspaceFileTreeVisibleRow,
+  path: string | undefined
+): boolean {
+  const { node, compactedFrom } = row;
+  return (
+    !row.loadMore &&
+    path !== undefined &&
+    (node.path === path ||
+      (compactedFrom !== undefined &&
+        (path === compactedFrom || path.startsWith(`${compactedFrom}/`)) &&
+        node.path.startsWith(`${path}/`)))
+  );
 }
 
 export function workspaceFileTreeWindow(

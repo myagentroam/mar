@@ -7,6 +7,8 @@ lastUpdated: 2026-11-30
 
 Files shows the selected Workspace as a lazily loaded tree. Files and folders are clickable, and more actions appear when you hover over a row.
 
+Use **File view** in the Files toolbar to switch between **Directory tree** (default) and **Compact folders**. Compact folders combines expanded single-child folder paths into one row, such as `src/main/java`. The combined row's `…` menu acts on the last folder. Switching keeps expanded folders and open previews intact, and the browser remembers your choice.
+
 ## Prerequisites
 
 The Workspace must be online and readable. Creating, renaming, moving, or deleting also requires file-system permission for the Node service account and run access to the resource.

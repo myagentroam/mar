@@ -16,6 +16,7 @@ import '../../src/styles.css';
 const parameters = new URL(location.href).searchParams;
 const scrollFeedback = parameters.has('scroll-feedback');
 const rowStyles = parameters.has('row-styles');
+const compactFolders = parameters.has('compact-folders');
 localePreferenceService().setLocale(parameters.get('locale') === 'zh-CN' ? 'zh-CN' : 'en-US');
 themePreferenceService().setTheme(parameters.get('theme') === 'daylight' ? 'daylight' : 'dark');
 const target = { nodeId: 'node', workspaceId: 'workspace' };
@@ -53,7 +54,9 @@ const source = treeNode('src', 'DIRECTORY');
 const nested = treeNode('src/nested', 'DIRECTORY');
 nested.children = [treeNode('src/nested/existing.ts', 'FILE')];
 source.children = [treeNode('src/existing.ts', 'FILE'), nested];
-if (rowStyles) {
+if (compactFolders) {
+  source.children = [nested];
+} else if (rowStyles) {
   nested.expanded = false;
 } else {
   nested.failedAppend = true;
@@ -70,6 +73,7 @@ files.tree.root.value.children = scrollFeedback
         treeNode('package.json', 'FILE')
       ]
     : [source];
+if (compactFolders) files.tree.selectPath('src/nested/existing.ts');
 const watchStatus = ref<'ready' | 'failed'>('ready');
 const changesWatchStatus = ref<'ready' | 'loading'>('ready');
 const search = createWorkspaceContentSearchService({ http, onFailure: noop });

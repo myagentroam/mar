@@ -9,6 +9,57 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+test('Files switches directory views without rereading the tree and remembers the choice', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 375, height: 720 });
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  const reads: string[] = [];
+  await page.route('**/api/fixture/files?*', (route) => {
+    reads.push(route.request().url());
+    return route.fulfill({ json: { entries: [], nextCursor: null } });
+  });
+  const url = `${fixture.url}inspector-read-state.html?compact-folders`;
+  await page.goto(`${url}&theme=dark`);
+  const panel = page.getByTestId('Files');
+  const trigger = panel.getByRole('button', { name: 'File view' });
+  const menu = page.getByRole('menu', { name: 'File view' });
+  const treeOption = menu.getByRole('menuitemradio', { name: 'Directory tree' });
+  const compactOption = menu.getByRole('menuitemradio', { name: 'Compact folders' });
+  const source = panel.getByRole('treeitem', { name: 'src', exact: true });
+  const nested = panel.getByRole('treeitem', { name: 'src/nested', exact: true });
+  const selectedFile = panel.getByRole('treeitem', { name: 'src/nested/existing.ts' });
+  await expect(source).toBeVisible();
+  await expect(nested).toHaveText('nested');
+  await expect(selectedFile).toHaveAttribute('aria-selected', 'true');
+
+  await trigger.press('Enter');
+  await expect(treeOption).toBeFocused();
+  await expect(treeOption).toHaveAttribute('aria-checked', 'true');
+  const darkSurface = await menu.evaluate((element) => getComputedStyle(element).backgroundColor);
+  await treeOption.press('ArrowDown');
+  await expect(compactOption).toBeFocused();
+  await compactOption.press('Enter');
+  await expect(trigger).toBeFocused();
+  await expect(nested).toHaveText('src/nested');
+  await expect(source).toHaveCount(0);
+  await expect(selectedFile).toHaveAttribute('aria-selected', 'true');
+  await nested.locator('..').getByRole('button', { name: 'More actions for nested' }).click();
+  await page.getByRole('menuitem', { name: 'Copy relative path' }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('src/nested');
+
+  await page.goto(`${url}&theme=daylight`);
+  await expect(nested).toHaveText('src/nested');
+  await trigger.click();
+  await expect(compactOption).toHaveAttribute('aria-checked', 'true');
+  await expect(menu).not.toHaveCSS('background-color', darkSurface);
+  await treeOption.click();
+  await expect(source).toBeVisible();
+  await expect(nested).toHaveText('nested');
+  await expect(selectedFile).toHaveAttribute('aria-selected', 'true');
+  expect(reads).toEqual([]);
+});
+
 async function expectStatusToScrollWithRows(status: Locator, firstRow: Locator) {
   await expect(status).toBeVisible();
   const rowTop = (await firstRow.boundingBox())!.y;

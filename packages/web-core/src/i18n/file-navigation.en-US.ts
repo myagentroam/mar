@@ -1,5 +1,6 @@
 export const fileNavigationEnUS = {
   workspaceDisplayFilter: { empty: 'No matching files or folders.' },
+  fileTreeView: { label: 'File view', tree: 'Directory tree', compact: 'Compact folders' },
   settings: {
     iconThemeMar: 'MAR File Icons'
   },

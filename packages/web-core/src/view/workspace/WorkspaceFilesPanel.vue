@@ -7,6 +7,7 @@ import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarOption, MarSelect } from '@myagentroam/mar-ui/select';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarButton } from '@myagentroam/mar-ui/button';
+import { MarDropdown, MarDropdownMenu, MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
 import { createUuid } from '../../util/uuid.js';
 import { computed, ref, watch } from 'vue';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
@@ -17,6 +18,10 @@ import { errorMessage } from '../../util/error-presentation.js';
 import { fileSizeLabel, workspaceAbsolutePath } from '../../util/file-presentation.js';
 import { MarMessageBox } from '../../service/message-box-service.js';
 import { translate } from '../../service/locale-preference-service.js';
+import {
+  fileTreeViewPreferenceService,
+  type FileTreeViewMode
+} from '../../service/file-tree-view-preference-service.js';
 import {
   mountMobileDialogReturn,
   unmountMobileDialogReturn
@@ -56,6 +61,12 @@ const emit = defineEmits<{
 }>();
 const filesController = props.service;
 const fileTree = filesController.tree;
+const { mode: viewMode, setMode: setViewMode } = fileTreeViewPreferenceService();
+const viewModes = ['tree', 'compact'] as const satisfies readonly FileTreeViewMode[];
+const viewModeLabels = {
+  tree: 'fileTreeView.tree',
+  compact: 'fileTreeView.compact'
+} as const;
 const filesBusy = filesController.refreshing;
 const rootReady = computed(() => fileTree.root.value.loaded);
 const retryingWatch = ref(false);
@@ -375,6 +386,29 @@ defineExpose({
         <MarIcon name="loading-action" v-if="preparingUploads" />
         <MarIcon name="document-add" v-else />
       </button>
+      <!-- @vue-generic {FileTreeViewMode} -->
+      <MarDropdown placement="bottom-end" :persistent="false" @command="setViewMode">
+        <button
+          v-tooltip="translate('fileTreeView.label')"
+          class="file-explorer-utility-button mar-icon-button mar-icon-action"
+          :aria-label="translate('fileTreeView.label')"
+          type="button"
+        >
+          <MarIcon name="adjustments" />
+        </button>
+        <template #dropdown>
+          <MarDropdownMenu>
+            <MarDropdownItem
+              v-for="mode in viewModes"
+              :key="mode"
+              :command="mode"
+              :checked="viewMode === mode"
+            >
+              {{ translate(viewModeLabels[mode]) }}
+            </MarDropdownItem>
+          </MarDropdownMenu>
+        </template>
+      </MarDropdown>
     </div>
     <WorkspaceFileTree
       v-if="visible"
@@ -383,6 +417,7 @@ defineExpose({
       :root="fileTree.root.value"
       :root-path="workspacePath"
       :filter="fileDisplayFilter"
+      :view-mode="viewMode"
       :selected-path="fileTree.selectedPath.value"
       :disabled="filesBusy"
       :mutations-enabled="true"

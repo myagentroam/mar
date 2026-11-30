@@ -60,7 +60,9 @@ const { open, show, close } = usePopup(() => {
 });
 
 const items = () => [
-  ...(popup.value?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:enabled') ?? [])
+  ...(popup.value?.querySelectorAll<HTMLButtonElement>(
+    ':is([role="menuitem"], [role="menuitemradio"]):enabled'
+  ) ?? [])
 ];
 
 function focusItem(item?: HTMLButtonElement) {

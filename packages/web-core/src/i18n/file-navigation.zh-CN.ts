@@ -1,5 +1,6 @@
 export const fileNavigationZhCN = {
   workspaceDisplayFilter: { empty: '没有匹配的文件或目录。' },
+  fileTreeView: { label: '显示方式', tree: '目录树', compact: '紧凑目录' },
   settings: {
     iconThemeMar: 'MAR File Icons'
   },

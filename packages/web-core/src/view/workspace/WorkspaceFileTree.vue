@@ -7,10 +7,12 @@ import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
 import {
   visibleWorkspaceFileTreeRows,
+  workspaceFileTreeRowRepresentsPath,
   workspaceFileTreeWindow,
   type WorkspaceFileTreeNode,
   type WorkspaceFileTreeVisibleRow
 } from '../../service/workspace-file-tree-service.js';
+import type { FileTreeViewMode } from '../../service/file-tree-view-preference-service.js';
 import { localePreferenceService, translate } from '../../service/locale-preference-service.js';
 import FileTypeIcon from './FileTypeIcon.vue';
 import { errorMessage } from '../../util/error-presentation.js';
@@ -21,6 +23,7 @@ const props = defineProps<{
   readonly root: WorkspaceFileTreeNode;
   readonly rootPath?: string | undefined;
   readonly filter: string;
+  readonly viewMode?: FileTreeViewMode;
   readonly selectedPath: string | undefined;
   readonly disabled: boolean;
   readonly mutationsEnabled: boolean;
@@ -67,7 +70,20 @@ const contextMenus = useRowContextMenu();
 const actionNodePath = ref<string>();
 const hoveredActionNodePath = ref<string>();
 const focusedActionNodePath = ref<string>();
-const rows = computed(() => visibleWorkspaceFileTreeRows(props.root, props.filter));
+const hoveredDropDirectory = computed(() =>
+  dropTarget.value?.kind === 'directory-move' || dropTarget.value?.kind === 'directory-upload'
+    ? dropTarget.value.rowPath
+    : undefined
+);
+const rows = computed(() =>
+  visibleWorkspaceFileTreeRows(
+    props.root,
+    props.filter,
+    props.viewMode,
+    // Hover expansion may add rows, but must not change the destination under the pointer.
+    props.viewMode === 'compact' ? hoveredDropDirectory.value : undefined
+  )
+);
 const scrollTop = ref(0);
 const viewportHeight = ref(0);
 const rowHeight = ref(24);
@@ -155,7 +171,7 @@ async function reveal(path: string, needed: () => boolean = () => true): Promise
 }
 
 function revealRow(path: string): void {
-  const index = rows.value.findIndex((row) => !row.loadMore && row.node.path === path);
+  const index = rows.value.findIndex((row) => workspaceFileTreeRowRepresentsPath(row, path));
   const element = container.value;
   if (index < 0 || element === undefined || props.hideRows) return;
   const top = rowsStart(element) + index * rowHeight.value;
@@ -164,6 +180,16 @@ function revealRow(path: string): void {
   else if (bottom > element.scrollTop + element.clientHeight)
     element.scrollTop = bottom - element.clientHeight;
   updateViewport();
+}
+
+function rowLabel(row: WorkspaceFileTreeVisibleRow): string {
+  return row.compactedFrom === undefined
+    ? row.node.name
+    : row.node.path.slice(row.compactedFrom.lastIndexOf('/') + 1);
+}
+
+function rowStartPath(row: WorkspaceFileTreeVisibleRow): string {
+  return row.compactedFrom ?? row.node.path;
 }
 
 function rowsStart(element: HTMLElement): number {
@@ -226,15 +252,56 @@ watch(
   () => rows.value.length,
   () => void nextTick(updateViewport)
 );
+watch(
+  () => props.viewMode,
+  () => revealRow(props.selectedPath ?? focusedPath.value),
+  { flush: 'post' }
+);
+watch(rows, async (nextRows, previousRows) => {
+  const active = document.activeElement;
+  if (!active || !container.value?.contains(active)) return;
+  const rowControl = active
+    .closest('.file-tree-row-shell')
+    ?.querySelector<HTMLButtonElement>('[data-file-path]');
+  const path = rowControl?.dataset.filePath;
+  if (path === undefined) return;
+  const before = previousRows.find((row) => !row.loadMore && row.node.path === path);
+  const after = nextRows.find((row) => workspaceFileTreeRowRepresentsPath(row, path));
+  if (before === undefined || after === undefined) return;
+  if (rowStartPath(before) === rowStartPath(after) && after.node.path === path) return;
+  // A reused row can represent another folder and its old menu may unmount.
+  // Restore either kind of focus by the original real path, not the reused DOM key.
+  await nextTick();
+  const stillOwnsFocus = () =>
+    document.activeElement === active ||
+    (!active.isConnected &&
+      (document.activeElement === rowControl || document.activeElement === document.body));
+  if (!stillOwnsFocus() || props.disabled || props.hideRows) return;
+  focusedPath.value = path;
+  focusedActionNodePath.value = after.node.path;
+  revealRow(path);
+  await nextTick();
+  if (stillOwnsFocus()) rowElement(after.node.path)?.focus({ preventScroll: true });
+});
 
 function drop(event: DragEvent, node?: WorkspaceFileTreeNode): void {
   cancelDirectoryHoverExpansion();
+  const changedDirectory =
+    props.viewMode === 'compact' &&
+    (hoveredDropDirectory.value !== undefined ||
+      (node?.kind === 'DIRECTORY' && node.path !== '.')) &&
+    hoveredDropDirectory.value !== node?.path;
   dropTarget.value = undefined;
   if (!acceptsTreeDrop(event)) {
     movingNode.value = undefined;
     return;
   }
   event.preventDefault();
+  if (changedDirectory) {
+    movingNode.value = undefined;
+    emit('invalidDrop');
+    return;
+  }
   if (movingNode.value !== undefined) {
     const source = movingNode.value;
     movingNode.value = undefined;
@@ -460,7 +527,7 @@ defineExpose({ reveal });
       >
         <template
           v-for="row in windowedRows.rows"
-          :key="`${row.node.path}:${row.loadMore ? 'more' : 'node'}`"
+          :key="`${rowStartPath(row)}:${row.loadMore ? 'more' : 'node'}`"
           v-memo="[
             row.node,
             row.node.name,
@@ -471,9 +538,10 @@ defineExpose({ reveal });
             row.node.failedAppend,
             row.depth,
             row.loadMore,
-            selectedPath === row.node.path,
+            row.compactedFrom,
+            workspaceFileTreeRowRepresentsPath(row, selectedPath),
             dropTarget?.rowPath === row.node.path ? dropTarget.kind : undefined,
-            focusedPath === row.node.path,
+            workspaceFileTreeRowRepresentsPath(row, focusedPath),
             nodeActionsVisible(row.node.path),
             disabled,
             mutationsEnabled,
@@ -486,7 +554,7 @@ defineExpose({ reveal });
             class="file-tree-row-shell"
             :class="{
               'mar-inspector-row': !disabled,
-              selected: selectedPath === row.node.path,
+              selected: workspaceFileTreeRowRepresentsPath(row, selectedPath),
               'drop-target':
                 dropTarget?.rowPath === row.node.path && dropTarget.kind !== 'root-upload',
               'is-upload-drop-target':
@@ -511,10 +579,10 @@ defineExpose({ reveal });
               role="treeitem"
               :data-file-path="row.node.path"
               :aria-expanded="row.node.kind === 'DIRECTORY' ? row.node.expanded : undefined"
-              :aria-selected="selectedPath === row.node.path"
+              :aria-selected="workspaceFileTreeRowRepresentsPath(row, selectedPath)"
               :aria-level="row.depth + 1"
               :disabled="disabled"
-              :tabindex="focusedPath === row.node.path ? 0 : -1"
+              :tabindex="workspaceFileTreeRowRepresentsPath(row, focusedPath) ? 0 : -1"
               :style="{ '--tree-depth': row.depth }"
               :draggable="fileMoveEnabled(row.node)"
               @click="activate(row.node, $event)"
@@ -530,10 +598,12 @@ defineExpose({ reveal });
               />
               <span v-else class="tree-chevron"></span>
               <FileTypeIcon class="tree-kind" :name="row.node.name" :kind="row.node.kind" />
-              <span class="tree-name">{{ row.node.name }}</span>
+              <span class="tree-name">{{ rowLabel(row) }}</span>
             </button>
+            <!-- The row keeps its visual identity, but the menu belongs to its real target. -->
             <MarDropdown
               v-if="nodeActionsVisible(row.node.path)"
+              :key="row.node.path"
               :ref="contextMenus.bind(row.node.path)"
               :disabled="disabled"
               trigger="click"

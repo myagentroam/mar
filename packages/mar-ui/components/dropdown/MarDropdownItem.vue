@@ -5,12 +5,16 @@ import { resolveMarIcon } from '../../icons/mar-icons.js';
 import { marUiTooltipDirectiveKey, readOverflowText } from '../tooltip/tooltip-directive.js';
 import { dropdownContext, type DropdownCommand } from './dropdown-context.js';
 
-const props = defineProps<{
-  command?: DropdownCommand;
-  disabled?: boolean;
-  divided?: boolean;
-  icon?: MarIconName | Component;
-}>();
+const props = withDefaults(
+  defineProps<{
+    command?: DropdownCommand;
+    disabled?: boolean;
+    divided?: boolean;
+    icon?: MarIconName | Component;
+    checked?: boolean | undefined;
+  }>(),
+  { checked: undefined }
+);
 const emit = defineEmits<{ click: [event: MouseEvent] }>();
 const dropdown = inject(dropdownContext);
 const tooltip = inject(marUiTooltipDirectiveKey, undefined);
@@ -51,7 +55,8 @@ function activate(event: MouseEvent) {
   <button
     v-overflow-tooltip="overflowText"
     type="button"
-    role="menuitem"
+    :role="checked === undefined ? 'menuitem' : 'menuitemradio'"
+    :aria-checked="checked"
     tabindex="-1"
     class="mar-ui-dropdown-item"
     :class="{ 'mar-ui-dropdown-item--divided': divided }"
@@ -59,6 +64,12 @@ function activate(event: MouseEvent) {
     :aria-disabled="disabled || undefined"
     @click="activate"
   >
+    <component
+      v-if="checked !== undefined"
+      :is="resolveMarIcon('check')"
+      class="mar-ui-dropdown-item__check"
+      aria-hidden="true"
+    />
     <component :is="resolveMarIcon(icon)" v-if="icon" aria-hidden="true" />
     <span
       ref="label"
@@ -112,11 +123,17 @@ function activate(event: MouseEvent) {
   pointer-events: none;
   content: '';
 }
-.mar-ui-dropdown-item:enabled:is(:hover, :focus-visible):not([aria-current='true']) {
+.mar-ui-dropdown-item[aria-checked='false'] .mar-ui-dropdown-item__check {
+  visibility: hidden;
+}
+.mar-ui-dropdown-item:enabled:is(:hover, :focus-visible):not(
+    [aria-current='true'],
+    [aria-checked='true']
+  ) {
   background: var(--mar-ui-overlay-row-hover, var(--mar-ui-fill-row-hover));
   color: var(--mar-ui-text-primary);
 }
-.mar-ui-dropdown-item:enabled[aria-current='true'] {
+.mar-ui-dropdown-item:enabled:is([aria-current='true'], [aria-checked='true']) {
   background: var(--mar-ui-fill-selection);
   color: var(--mar-ui-text-primary);
 }

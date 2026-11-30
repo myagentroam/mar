@@ -5,6 +5,8 @@ import {
   workspaceFileTreeWindow,
   matchesWorkspaceDisplayFilter,
   visibleWorkspaceFileTreeRows,
+  workspaceFileTreeRowRepresentsPath,
+  type WorkspaceFileTreeNode,
   type WorkspaceFileTreePage
 } from '../../src/service/workspace-file-tree-service.js';
 
@@ -301,6 +303,75 @@ describe('Workspace file tree state', () => {
       ['package.json', false],
       ['.', true]
     ]);
+  });
+
+  it('compacts known expanded chains without changing selection, folder state, or filtering', async () => {
+    const path = 'src/main/java/App.java';
+    const pages: Record<string, WorkspaceFileTreePage['entries']> = {
+      '.': [directory('src')],
+      src: [directory('src/main')],
+      'src/main': [directory('src/main/java')],
+      'src/main/java': [file(path)]
+    };
+    const list = vi.fn(async (directoryPath: string) => ({
+      entries: pages[directoryPath] ?? [],
+      nextCursor: null
+    }));
+    const tree = createWorkspaceFileTreeService({ workspaceName: () => 'project', list });
+    await tree.reveal(path);
+    tree.selectPath(path);
+    list.mockClear();
+
+    const compact = visibleWorkspaceFileTreeRows(tree.root.value, 'MAIN', 'compact');
+    expect(compact.map(({ node, depth }) => [node.path, depth])).toEqual([
+      ['.', 0],
+      ['src/main/java', 1],
+      [path, 2]
+    ]);
+    expect(workspaceFileTreeRowRepresentsPath(compact[1]!, 'src/main')).toBe(true);
+    expect(workspaceFileTreeRowRepresentsPath(compact[1]!, 'src/main/other')).toBe(false);
+    expect(
+      visibleWorkspaceFileTreeRows(tree.root.value, '', 'tree').map(({ node }) => node.path)
+    ).toEqual(['.', 'src', 'src/main', 'src/main/java', path]);
+    expect(tree.selectedPath.value).toBe(path);
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it('retains unknown, paginated, failed and branched directory levels in compact mode', () => {
+    const folder = (
+      path: string,
+      children: WorkspaceFileTreeNode[] = []
+    ): WorkspaceFileTreeNode => ({
+      ...directory(path),
+      children,
+      expanded: true,
+      loaded: true,
+      loading: false,
+      nextCursor: null,
+      placeholder: false
+    });
+    const child = folder('src/nested');
+    const source = folder('src', [child]);
+    const root = folder('.', [source]);
+    const rows = () => visibleWorkspaceFileTreeRows(root, '', 'compact');
+
+    child.loaded = false;
+    child.expanded = false;
+    expect(rows().map(({ node }) => node.path)).toEqual(['.', 'src/nested']);
+    for (const state of [
+      { loaded: false },
+      { nextCursor: 'more' },
+      { failedAppend: true },
+      { children: [{ ...child, placeholder: true }] },
+      { children: [child, folder('src/extra')] },
+      { children: [child, { ...folder('src/file.txt'), ...file('src/file.txt') }] }
+    ]) {
+      Object.assign(source, folder('src', [child]), { failedAppend: undefined }, state);
+      expect(rows()[1]).toMatchObject({ node: source, depth: 1, loadMore: false });
+      expect(rows().some((row) => row.loadMore && row.node === source)).toBe(
+        source.nextCursor !== null || source.failedAppend !== undefined
+      );
+    }
   });
 
   it('loads directories lazily with independent pagination and keeps directories before files', async () => {

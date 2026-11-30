@@ -93,6 +93,7 @@ export const commonMessages = {
       ...fileNavigationEnUS.workspaceDisplayFilter,
       ...workspaceInspectorEnUS.workspaceDisplayFilter
     },
+    fileTreeView: fileNavigationEnUS.fileTreeView,
     runnerProfiles: composerEnUS.runnerProfiles,
     nodeMessages: {
       ...workbenchCompositionEnUS.nodeMessages,
@@ -223,6 +224,7 @@ export const commonMessages = {
       ...fileNavigationZhCN.workspaceDisplayFilter,
       ...workspaceInspectorZhCN.workspaceDisplayFilter
     },
+    fileTreeView: fileNavigationZhCN.fileTreeView,
     runnerProfiles: composerZhCN.runnerProfiles,
     nodeMessages: {
       ...workbenchCompositionZhCN.nodeMessages,

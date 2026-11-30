@@ -22,7 +22,17 @@ const file = reactive({
   placeholder: false
 });
 const dropTargets = new URLSearchParams(location.search).has('drop-targets');
-const root = reactive({
+const compactFolders = new URLSearchParams(location.search).has('compact-folders');
+const nested = {
+  ...file,
+  path: 'src/nested',
+  name: 'nested',
+  kind: 'DIRECTORY' as const,
+  children: compactFolders
+    ? [{ ...file, path: 'src/nested/deeper', name: 'deeper', kind: 'DIRECTORY' as const }]
+    : []
+};
+const root = reactive<WorkspaceFileTreeNode>({
   ...file,
   path: '.',
   name: 'workspace',
@@ -35,10 +45,10 @@ const root = reactive({
       path: name,
       name,
       kind: 'DIRECTORY' as const,
-      ...(dropTargets && name === 'src'
+      ...((dropTargets || compactFolders) && name === 'src'
         ? {
             expanded: true,
-            children: [{ ...file, path: 'src/nested', name: 'nested', kind: 'DIRECTORY' as const }]
+            children: [nested]
           }
         : {})
     })),
@@ -63,6 +73,12 @@ const root = reactive({
     }))
   ]
 });
+if (compactFolders)
+  document.addEventListener('fixture:add-sibling', () => {
+    root.children
+      .find((node) => node.path === 'src')!
+      .children.push({ ...nested, path: 'src/sibling', name: 'sibling', children: [] });
+  });
 const state = reactive({
   selectedPath: '',
   disabled: false,
@@ -142,7 +158,9 @@ createTooltipApp({
         h(WorkspaceFileTree, {
           root,
           filter: '',
+          viewMode: compactFolders ? 'compact' : 'tree',
           ...state,
+          onToggle: (node: WorkspaceFileTreeNode) => (node.expanded = !node.expanded),
           onMove: (source: WorkspaceFileTreeNode, target: WorkspaceFileTreeNode) =>
             (dropOutcome.value = `${source.path} → ${target.path}`),
           onInvalidDrop: () => (dropOutcome.value = 'Invalid drop')
