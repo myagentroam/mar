@@ -2,11 +2,12 @@ import { expect, it } from 'vitest';
 import {
   buildCollaborationGraph,
   focusCollaborationGraph,
+  minimumCollaborationScale,
   zoomCollaborationGraph
 } from '../../src/util/collaboration-graph.js';
 import {
-  isLargeCollaborationNetwork,
-  projectCollaborationView
+  collectRunningCollaborationSessions,
+  isLargeCollaborationNetwork
 } from '../../src/util/collaboration-view.js';
 
 function graphSession(id: string, parentSessionId: string | null = null) {
@@ -27,22 +28,15 @@ it('keeps real parent and whiteboard paths to running sessions without pulling i
     { ownerSessionId: 'bridge', followerSessionId: 'work' },
     { ownerSessionId: 'idle', followerSessionId: 'sleeping' }
   ];
-  const result = projectCollaborationView({
+  const visible = collectRunningCollaborationSessions({
     anchor: 'current',
     sessions,
     sharing,
-    running: ['active'],
-    mode: 'running',
-    large: true,
-    expanded: new Set()
+    running: ['active']
   });
-  expect([...result.visible]).toEqual(
-    expect.arrayContaining(['main', 'current', 'bridge', 'work', 'active'])
-  );
-  expect(result.visible.size).toBe(5);
-  expect(result.groups).toEqual([]);
+  expect(visible).toEqual(new Set(['main', 'current', 'bridge', 'work', 'active']));
   const layout = buildCollaborationGraph(
-    sessions.filter(({ id }) => result.visible.has(id)),
+    sessions.filter(({ id }) => visible.has(id)),
     sharing
   );
   expect(layout.edges.filter(({ kind }) => kind === 'sharing')).toMatchObject([
@@ -50,75 +44,31 @@ it('keeps real parent and whiteboard paths to running sessions without pulling i
   ]);
 });
 
-it('folds large sibling sets by parent and progressively reveals groups without fake whiteboard edges', () => {
+it('recognizes a large network by sibling count or total loaded sessions', () => {
   const sessions = [
     graphSession('root'),
-    graphSession('active', 'root'),
-    ...Array.from({ length: 8 }, (_, i) => graphSession(`child-${i}`, 'root')),
-    graphSession('deep', 'child-0'),
-    graphSession('peer')
+    ...Array.from({ length: 9 }, (_, i) => graphSession(`child-${i}`, 'root'))
   ];
   expect(isLargeCollaborationNetwork(sessions)).toBe(true);
   expect(isLargeCollaborationNetwork(sessions.slice(0, 9))).toBe(false);
-  expect(
-    isLargeCollaborationNetwork(
-      Array.from({ length: 33 }, (_, i) => graphSession(`${i}`, `${i - 1}`))
-    )
-  ).toBe(true);
-  const input = {
-    anchor: 'root',
-    sessions,
-    sharing: [{ ownerSessionId: 'root', followerSessionId: 'peer' }],
-    running: ['active'],
-    mode: 'all' as const,
-    large: true
-  };
-  const folded = projectCollaborationView({ ...input, expanded: new Set() });
-  expect(folded.visible).toEqual(new Set(['root', 'active']));
-  expect(folded.groups).toEqual([
-    expect.objectContaining({ parentSessionId: null, count: 1, expanded: false }),
-    expect.objectContaining({ parentSessionId: 'root', count: 9, expanded: false })
-  ]);
-  const expanded = projectCollaborationView({ ...input, expanded: new Set(['root', null]) });
-  expect(expanded.visible).toEqual(
-    new Set(sessions.filter(({ id }) => id !== 'deep').map(({ id }) => id))
-  );
-  expect(expanded.groups).toContainEqual(
-    expect.objectContaining({ parentSessionId: 'child-0', count: 1, expanded: false })
-  );
-  const layout = buildCollaborationGraph(
-    sessions.filter(({ id }) => folded.visible.has(id)),
-    input.sharing,
-    folded.groups
-  );
-  expect(layout.edges.map(({ from, kind }) => [from, kind])).toEqual([
-    ['root', 'parent'],
-    ['root', 'group']
-  ]);
+  const chain = Array.from({ length: 33 }, (_, i) => graphSession(`${i}`, `${i - 1}`));
+  expect(isLargeCollaborationNetwork(chain.slice(0, 32))).toBe(false);
+  expect(isLargeCollaborationNetwork(chain)).toBe(true);
 });
 
-it('retains the current path when nobody is running, while small networks are not folded in all mode', () => {
+it('retains the current path when nobody is running', () => {
   const sessions = [
     graphSession('parent'),
     graphSession('current', 'parent'),
     graphSession('other', 'parent')
   ];
-  const input = {
+  const visible = collectRunningCollaborationSessions({
     anchor: 'current',
     sessions,
     sharing: [],
-    running: [],
-    large: false,
-    expanded: new Set<string>()
-  };
-  expect(projectCollaborationView({ ...input, mode: 'running' })).toEqual({
-    visible: new Set(['current', 'parent']),
-    groups: []
+    running: []
   });
-  expect(projectCollaborationView({ ...input, mode: 'all' })).toEqual({
-    visible: new Set(['parent', 'current', 'other']),
-    groups: []
-  });
+  expect(visible).toEqual(new Set(['current', 'parent']));
 });
 
 it('keeps parent and board edges distinct in a bounded mixed graph', () => {
@@ -166,10 +116,32 @@ it('bounds zoom to 10–100% and follows a moving pinch center', () => {
   expect(camera.scale).toBe(1);
   expect(zoomCollaborationGraph(graph, port, camera, origin, 8).scale).toBe(1);
   expect(zoomCollaborationGraph(graph, port, camera, origin, 0.01).scale).toBe(0.1);
-  expect(focusCollaborationGraph(graph, { width: 25, height: 25 }).scale).toBe(0.1);
+  expect(minimumCollaborationScale(graph, port)).toBe(0.1);
   const pinched = zoomCollaborationGraph(graph, port, camera, origin, 0.75, destination);
   expect((destination.x - pinched.x) / pinched.scale).toBeCloseTo(origin.x - camera.x);
   expect((destination.y - pinched.y) / pinched.scale).toBeCloseTo(origin.y - camera.y);
+});
+
+it('allows zooming below 10% only as needed to fit an oversized graph', () => {
+  const graph = buildCollaborationGraph(
+    [graphSession('root'), ...Array.from({ length: 40 }, (_, i) => graphSession(`${i}`, 'root'))],
+    []
+  );
+  const narrow = { width: 320, height: 500 };
+  const minimum = minimumCollaborationScale(graph, narrow);
+  const camera = focusCollaborationGraph(graph, narrow, undefined, undefined, minimum);
+  const origin = { x: 160, y: 250 };
+  expect(camera.scale).toBeLessThan(0.1);
+  expect(camera.scale).toBe(minimum);
+  expect(graph.width * camera.scale).toBeCloseTo(narrow.width - 24);
+  expect(zoomCollaborationGraph(graph, narrow, camera, origin, 0.5, origin, minimum).scale).toBe(
+    camera.scale
+  );
+  const wider = { width: 1200, height: 500 };
+  expect(minimumCollaborationScale(graph, wider)).toBe(0.1);
+  expect(zoomCollaborationGraph(graph, wider, camera, origin, 1.2).scale).toBeCloseTo(
+    camera.scale * 1.2
+  );
 });
 
 it.each([null, 'a'])(

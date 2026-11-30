@@ -12,7 +12,7 @@ export interface GraphCamera extends GraphPoint {
   readonly scale: number;
 }
 interface GraphEdge {
-  readonly kind: 'parent' | 'sharing' | 'group';
+  readonly kind: 'parent' | 'sharing';
   readonly from: string;
   readonly to: string;
   readonly path: string;
@@ -33,16 +33,10 @@ const halfWidth = collaborationNodeSize.width / 2;
 /** Lays out formal parent links as a forest; temporary sharing edges never drive tree depth. */
 export function buildCollaborationGraph(
   sessions: readonly { readonly id: string; readonly parentSessionId: string | null }[],
-  sharing: readonly SessionCollaborationEdge[],
-  groups: readonly { readonly id: string; readonly parentSessionId: string | null }[] = []
+  sharing: readonly SessionCollaborationEdge[]
 ): CollaborationGraph {
-  const groupIds = new Set(groups.map(({ id }) => id));
-  const ordered = [
-    ...new Map([...sessions, ...groups].map((session) => [session.id, session])).values()
-  ].sort(
-    (a, b) =>
-      Number(groupIds.has(a.id)) - Number(groupIds.has(b.id)) ||
-      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  const ordered = [...new Map(sessions.map((session) => [session.id, session])).values()].sort(
+    (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   );
   const byId = new Map(ordered.map((node) => [node.id, node]));
   const children = new Map<string, string[]>();
@@ -145,7 +139,7 @@ export function buildCollaborationGraph(
     // Keep even wide curves straight for the full depth of the arrowhead.
     const approach = low - 12;
     return {
-      kind: groupIds.has(to) ? 'group' : 'parent',
+      kind: 'parent',
       from,
       to,
       path: `M ${a.x} ${high} C ${a.x} ${mid}, ${b.x} ${mid}, ${b.x} ${approach} V ${low}`
@@ -203,18 +197,10 @@ export function focusCollaborationGraph(
   graph: CollaborationGraph,
   port: GraphSize,
   anchor?: string,
-  scale?: number
+  scale?: number,
+  minimum = MIN_COLLABORATION_SCALE
 ): GraphCamera {
-  const fitted =
-    scale ??
-    Math.max(
-      MIN_COLLABORATION_SCALE,
-      Math.min(
-        MAX_COLLABORATION_SCALE,
-        (port.width - 24) / graph.width,
-        (port.height - 24) / graph.height
-      )
-    );
+  const fitted = scale ?? Math.max(minimum, fitCollaborationScale(graph, port));
   const center = (anchor === undefined ? undefined : graph.nodes.get(anchor)) ?? {
     x: graph.width / 2,
     y: graph.height / 2
@@ -226,17 +212,32 @@ export function focusCollaborationGraph(
   };
 }
 
+function fitCollaborationScale(graph: GraphSize, port: GraphSize): number {
+  return Math.min(
+    MAX_COLLABORATION_SCALE,
+    Math.max(1, port.width - 24) / graph.width,
+    Math.max(1, port.height - 24) / graph.height
+  );
+}
+
+export function minimumCollaborationScale(graph: GraphSize, port: GraphSize): number {
+  // The full graph must remain reachable on narrow screens even when 10% would clip it.
+  return Math.min(MIN_COLLABORATION_SCALE, fitCollaborationScale(graph, port));
+}
+
 export function zoomCollaborationGraph(
   graph: GraphSize,
   port: GraphSize,
   camera: GraphCamera,
   origin: GraphPoint,
   factor: number,
-  destination = origin
+  destination = origin,
+  minimum = MIN_COLLABORATION_SCALE
 ): GraphCamera {
+  // Resizing may raise the floor while the camera is below it. Let users zoom back in without a jump.
   const scale = Math.min(
     MAX_COLLABORATION_SCALE,
-    Math.max(MIN_COLLABORATION_SCALE, camera.scale * factor)
+    Math.max(Math.min(camera.scale, minimum), camera.scale * factor)
   );
   const ratio = scale / camera.scale;
   return boundCollaborationGraph(graph, port, {

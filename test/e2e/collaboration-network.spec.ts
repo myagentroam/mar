@@ -369,7 +369,7 @@ test('keeps the collaboration entry badge during a navigation load but hides it 
   await expect(badge).toHaveCount(0);
 });
 
-test('filters a wide network, locates running sessions and expands branches without switching boards', async ({
+test('shows every loaded session in View all and locates running sessions without switching boards', async ({
   page
 }, info) => {
   await page.setViewportSize({ width: 1480, height: 940 });
@@ -417,27 +417,29 @@ test('filters a wide network, locates running sessions and expands branches with
   await runningOnly.focus();
   await page.keyboard.press('ArrowRight');
   await expect(all).toBeChecked();
-  const group = canvas.getByRole('button', { name: '另有 29 个会话' });
-  await expect(group).toBeInViewport();
-  await expect(group).toHaveAttribute('aria-expanded', 'false');
-  await expect(canvas.getByRole('button', { name: '历史核对 1', exact: true })).toHaveCount(0);
+  await expect(all).toBeFocused();
+  const zoomLevel = dialog.locator('output');
+  await expect(zoomLevel).toHaveText('100%');
+  await expect(canvas.locator('[aria-current="true"]')).toBeInViewport({ ratio: 1 });
+  const history = canvas.getByRole('button', { name: '历史核对 1', exact: true });
+  await expect(history).toBeVisible();
+  await expect(canvas.getByRole('button', { name: '依赖检查 · 执行', exact: true })).toBeVisible();
+  await expect(canvas.getByRole('button', { name: '发布观察', exact: true })).toBeVisible();
+  await expect(canvas.locator('[data-network-node]')).toHaveCount(45);
+  await expect(
+    canvas.getByRole('button', { name: '发布协调 向 发布观察 共享协作白板' })
+  ).toBeVisible();
+  await expect(canvas.getByRole('button', { name: /另有 .* 个会话|收起分支/ })).toHaveCount(0);
   await expect(board.getByText('核对权限审查的结论。')).toBeVisible();
   await dialog.getByRole('heading', { name: '协作网络', exact: true }).click();
   await page.mouse.move(2, 2);
   await panel.screenshot({ path: info.outputPath('view-all.png'), animations: 'disabled' });
-
-  await group.focus();
-  await page.keyboard.press('Enter');
-  const fold = canvas.getByRole('button', { name: '收起分支' });
-  await expect(fold).toHaveAttribute('aria-expanded', 'true');
-  await expect(canvas.getByRole('button', { name: '历史核对 1', exact: true })).toBeVisible();
-  await expect(canvas.getByRole('button', { name: '依赖检查 · 执行', exact: true })).toHaveCount(0);
-  await page.keyboard.press('Enter');
-  await expect(group).toHaveAttribute('aria-expanded', 'false');
-  await expect(canvas.getByRole('button', { name: '历史核对 1', exact: true })).toHaveCount(0);
+  await dialog.getByRole('button', { name: '适应全图' }).click();
+  await expect(zoomLevel).not.toHaveText('100%');
 
   await runningOnly.check();
   await expect(target).toBeVisible();
+  await expect(history).toHaveCount(0);
   const scale = await dialog.locator('output').innerText();
   await page.evaluate(() => window.dispatchEvent(new Event('fixture-none-running')));
   await expect(dialog.getByText('运行中 · 0')).toBeVisible();
@@ -448,6 +450,41 @@ test('filters a wide network, locates running sessions and expands branches with
   await page.evaluate(() => window.dispatchEvent(new Event('fixture-board-failed')));
   await expect(dialog.getByText('运行状态未知')).toBeVisible();
   await expect(dialog.getByText('运行中 · 0')).toHaveCount(0);
+});
+
+test('fits every loaded node of a wide network at a narrow viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto(`${fixture.url}collaboration-network.html?theme=dark&wide`);
+  await page.getByRole('button', { name: '查看协作网络' }).click();
+  const dialog = page.getByRole('dialog', { name: '协作网络', exact: true });
+  const canvas = dialog.locator('.network-viewport');
+  await dialog.getByRole('radio', { name: '查看全部' }).check();
+  const nodes = canvas.locator('[data-network-node]');
+  await expect(nodes).toHaveCount(45);
+  const fit = dialog.getByRole('button', { name: '适应全图' });
+  await fit.press('Enter');
+  const scale = dialog.locator('output');
+  await expect.poll(async () => Number.parseInt(await scale.innerText())).toBeLessThan(10);
+  await expect(fit).toBeFocused();
+  const zoomOut = dialog.getByRole('button', { name: '缩小' });
+  await expect(zoomOut).toBeDisabled();
+  await dialog.getByRole('button', { name: '放大' }).click();
+  await expect(zoomOut).toBeEnabled();
+  await fit.press('Enter');
+  await expect(zoomOut).toBeDisabled();
+  await expect
+    .poll(() =>
+      nodes.evaluateAll((items) => {
+        const port = items[0]!.closest('.network-viewport')!.getBoundingClientRect();
+        return items.every((item) => {
+          const { left, right, top, bottom } = item.getBoundingClientRect();
+          return (
+            left >= port.left && right <= port.right && top >= port.top && bottom <= port.bottom
+          );
+        });
+      })
+    )
+    .toBe(true);
 });
 
 test('keeps keyboard focus when the live running list loses its focused item or closes', async ({
