@@ -17,17 +17,19 @@ const requireFromConsumer = createRequire(
   new URL('../../packages/web-core/package.json', import.meta.url)
 );
 
-const test = base.extend<{ preview: Locator }>({
+const test = base.extend<{ preview: { surface: Locator; requestedPaths: ReadonlySet<string> } }>({
   preview: async ({ page, context }, use) => {
     const fixture = await startCustomThemeFixture('test/e2e/support/file-preview-package.html', {
       aliases: [{ find: packageName, replacement: requireFromConsumer.resolve(packageName) }]
     });
     const { origin } = new URL(fixture.url);
+    const requestedPaths = new Set<string>();
     const unexpectedRequests: string[] = [];
     const downloads: string[] = [];
     const onRequest = (request: Request) => {
       const url = new URL(request.url());
       if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
+      if (url.origin === origin) requestedPaths.add(url.pathname);
       if (
         url.origin !== origin ||
         /^\/(api|console)(\/|$)/u.test(url.pathname) ||
@@ -41,7 +43,7 @@ const test = base.extend<{ preview: Locator }>({
     page.on('download', onDownload);
     try {
       await page.goto(`${fixture.url}file-preview-package.html`);
-      await use(page.locator('#preview'));
+      await use({ surface: page.locator('#preview'), requestedPaths });
       expect(unexpectedRequests).toEqual([]);
       expect(downloads).toEqual([]);
     } finally {
@@ -55,7 +57,7 @@ const test = base.extend<{ preview: Locator }>({
 // @test-covers packages/mar-file-preview/src/FilePreviewView.vue
 test('Local files preview without a MAR app, authentication or download handler', async ({
   page,
-  preview: content
+  preview: { surface: content }
 }) => {
   const input = page.getByLabel('Local file');
   const status = page.locator('#preview-status');
@@ -126,7 +128,7 @@ test('Local files preview without a MAR app, authentication or download handler'
 
 test('Local Office files render document text, spreadsheet images, and slides with charts', async ({
   page,
-  preview
+  preview: { surface: preview, requestedPaths }
 }) => {
   const input = page.getByLabel('Local file');
   const status = page.locator('#preview-status');
@@ -134,13 +136,20 @@ test('Local Office files render document text, spreadsheet images, and slides wi
     input.setInputFiles(fileURLToPath(new URL(`./support/fixtures/${filename}`, import.meta.url)));
   const wordFrame = preview.locator('iframe[title="preview.docx"]');
   const workbook = preview.locator('.excel-wrapper');
+  const requestedProviders = () =>
+    Array.from(requestedPaths).flatMap((path) => {
+      const match = /\/(Docx|Xlsx|Pptx)Preview\.vue$/u.exec(path);
+      return match ? [match[1]] : [];
+    });
 
+  expect(requestedProviders()).toEqual([]);
   await test.step('Word renders readable text in its document frame', async () => {
     await select('preview.docx');
     const word = wordFrame.contentFrame();
     await expect(word.getByText('MAR Word preview fixture', { exact: true })).toBeVisible();
     await expect(word.getByText('Read on without pagination', { exact: true })).toBeVisible();
     await expect(status).toHaveText('ready');
+    expect(requestedProviders()).toEqual(['Docx']);
     const frame = await wordFrame.elementHandle();
     await page.getByRole('button', { name: 'Recreate metadata' }).click();
     expect(await frame.evaluate((element) => element.isConnected)).toBe(true);
@@ -158,19 +167,28 @@ test('Local Office files render document text, spreadsheet images, and slides wi
       .poll(() => enlarged.evaluate((element: HTMLImageElement) => element.naturalWidth))
       .toBeGreaterThan(0);
     await expect(status).toHaveText('ready');
+    expect(requestedProviders()).toEqual(['Docx', 'Xlsx']);
   });
 
-  await test.step('PowerPoint renders chart data and replaces the previous renderer', async () => {
+  await test.step('PowerPoint renders chart data and releases the workbook worker', async () => {
+    const hasWorkbookWorker = () =>
+      page.workers().some((worker) => new URL(worker.url()).pathname.endsWith('/sheet.worker.js'));
+    expect(hasWorkbookWorker()).toBe(true);
     await select('preview-chart.pptx');
     await expect(preview.getByText('Revenue by region', { exact: true })).toBeVisible();
     await expect(preview.locator('.bb-bar')).toHaveCount(2);
     await expect(workbook).toHaveCount(0);
     await expect(preview.getByRole('button', { name: /download/i })).toHaveCount(0);
     await expect(status).toHaveText('ready');
+    expect(requestedProviders()).toEqual(['Docx', 'Xlsx', 'Pptx']);
+    await expect.poll(hasWorkbookWorker).toBe(false);
   });
 });
 
-test('Replacing a playing file releases its media source', async ({ page, preview }) => {
+test('Replacing a playing file releases its media source', async ({
+  page,
+  preview: { surface: preview }
+}) => {
   const input = page.getByLabel('Local file');
   const status = page.locator('#preview-status');
   await input.setInputFiles({
