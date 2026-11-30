@@ -74,7 +74,7 @@ test('the published Node package includes its postinstall entrypoint and pins Pl
   );
   assert.equal(manifest.scripts.postinstall, 'node scripts/install-web-browser.mjs');
   assert.ok(manifest.files.includes('scripts/install-web-browser.mjs'));
-  assert.equal(manifest.dependencies.playwright, '1.62.1');
+  assert.equal(manifest.dependencies.playwright, '1.65.1');
 });
 
 test('preparation rejects unusable executables even when the CLI reports success', async () => {

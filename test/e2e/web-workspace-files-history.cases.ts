@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
 import { mockWorkspaceUploadRelay } from './support/mock-workspace-upload-relay.js';
 import { expect, test, type Page } from '@playwright/test';
 import { onePagePdf, recordWebm, silentWave } from './support/file-preview-media.js';
@@ -868,94 +870,46 @@ test('Ctrl-click opens linked-worktree files without diffs in standalone preview
 test('Supported binary files render in bounded preview windows and unknown types offer download only', async ({
   page
 }) => {
-  const writes: {
-    readonly url: string;
-    readonly csrf: string | undefined;
-    readonly body: string;
-  }[] = [];
-  const archiveReadLimits: number[] = [];
-  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], writes);
+  const fixtures = new Map([
+    [
+      'photo.png',
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        'base64'
+      )
+    ],
+    ['manual.pdf', onePagePdf()],
+    ['broken.pdf', Buffer.from('invalid')],
+    ['sheet.xlsx', minimalSpreadsheet()],
+    ['deck.pptx', await readFile(new URL('./support/fixtures/preview.pptx', import.meta.url))],
+    ['archive.bin', Buffer.alloc(8192)]
+  ]);
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
   await page.route(/\/api\/workspaces\/workspace-1\/files(?:\?.*)?$/, (route) =>
     json(route, {
       files: {
-        entries: [
-          { path: 'photo.png', name: 'photo.png', kind: 'FILE', size: 68, modifiedAt: 1 },
-          { path: 'manual.pdf', name: 'manual.pdf', kind: 'FILE', size: 512, modifiedAt: 1 },
-          { path: 'broken.pdf', name: 'broken.pdf', kind: 'FILE', size: 7, modifiedAt: 1 },
-          { path: 'sheet.xlsx', name: 'sheet.xlsx', kind: 'FILE', size: 64, modifiedAt: 1 },
-          { path: 'deck.pptx', name: 'deck.pptx', kind: 'FILE', size: 64, modifiedAt: 1 },
-          { path: 'archive.bin', name: 'archive.bin', kind: 'FILE', size: 3, modifiedAt: 1 }
-        ],
+        entries: [...fixtures].map(([name, bytes]) => ({
+          path: name,
+          name,
+          kind: 'FILE',
+          size: bytes.byteLength,
+          modifiedAt: 1
+        })),
         nextCursor: null,
         truncated: false
       }
     })
   );
-  await page.route(/\/api\/workspaces\/workspace-1\/files\/read(?:\?.*)?$/, async (route) => {
-    const path = new URL(route.request().url()).searchParams.get('path');
-    if (path === 'archive.bin') {
-      archiveReadLimits.push(Number(new URL(route.request().url()).searchParams.get('limit')));
-      return json(route, {
-        file: {
-          path,
-          encoding: 'base64',
-          size: 3,
-          content: 'AAEC',
-          truncated: false,
-          nextOffset: null
-        }
-      });
-    }
-    return json(route, {
-      file: {
-        path,
-        encoding: 'base64',
-        size: 68,
-        content:
-          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-        truncated: false,
-        nextOffset: null
-      }
-    });
+  const relay = await mockWorkspaceFileRelay(page, 'node-1', 'workspace-1', (path) => {
+    const bytes = fixtures.get(path);
+    if (bytes === undefined) throw new Error(`Unexpected binary preview fixture: ${path}`);
+    return bytes;
   });
-  let releasePresentationRead: (() => void) | undefined;
-  const presentationRead = new Promise<void>((resolve) => {
-    releasePresentationRead = resolve;
-  });
-  await page.route(/\/api\/workspaces\/workspace-1\/files\/content(?:\?.*)?$/, (route) => {
-    const path = new URL(route.request().url()).searchParams.get('path');
-    if (path === 'sheet.xlsx') {
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        body: minimalSpreadsheet()
-      });
-    }
-    if (path === 'deck.pptx')
-      return presentationRead.then(() =>
-        route.fulfill({
-          status: 200,
-          contentType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-          body: Buffer.from('invalid')
-        })
-      );
-    return route.fulfill(
-      path?.endsWith('.pdf') === true
-        ? {
-            status: 200,
-            contentType: 'application/pdf',
-            body: path === 'manual.pdf' ? onePagePdf() : Buffer.from('invalid')
-          }
-        : {
-            status: 200,
-            contentType: 'image/png',
-            body: Buffer.from(
-              'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-              'base64'
-            )
-          }
-    );
-  });
+
+  await page.route(
+    /\/api\/workspaces\/workspace-1\/files\/content\?.*\bpath=photo\.png(?:&|$)/,
+    (route) => route.fulfill({ contentType: 'image/png', body: fixtures.get('photo.png')! })
+  );
 
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
@@ -972,24 +926,28 @@ test('Supported binary files render in bounded preview windows and unknown types
   await page.getByRole('treeitem', { name: 'photo.png' }).click();
   const photoPreview = page.getByRole('dialog', { name: 'photo.png 文件预览' });
   await expect(photoPreview.locator('img')).toBeVisible();
-  expect(archiveReadLimits).toEqual([4096]);
+  expect(
+    relay()
+      .descriptors.filter(({ resource }) => resource.path === 'archive.bin')
+      .map(({ range }) => range)
+  ).toEqual([{ offset: 0, length: 4096 }]);
   await expect(photoPreview).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(photoPreview).toBeHidden();
   await page.getByRole('treeitem', { name: 'archive.bin' }).click();
-  await expect(
-    page.getByText('此文件类型暂不支持浏览器预览；你仍可使用右上角按钮下载文件。')
-  ).toBeVisible();
+  await expect(archivePreview.getByRole('status')).toHaveText('此文件类型不支持预览。');
+  await expect(archivePreview.getByRole('button', { name: '下载文件' }).first()).toBeVisible();
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
   await page.getByRole('treeitem', { name: 'manual.pdf' }).click();
   const pdfPreview = page.getByRole('dialog', { name: 'manual.pdf 文件预览' });
   await expect(pdfPreview).toBeVisible();
+  const originalViewport = page.viewportSize()!;
   await page.setViewportSize({ width: 1180, height: 760 });
   await page.setViewportSize({ width: 980, height: 720 });
   const pdfCanvas = pdfPreview.locator('canvas.pdf-file-preview-page');
   await expect(pdfCanvas).toBeVisible();
-  await expect(pdfPreview.getByText('文件预览失败；你仍可使用右上角按钮下载文件。')).toHaveCount(0);
-  await expect(pdfPreview.getByText('正在加载预览…')).toHaveCount(0);
+  await expect(pdfPreview.getByText('无法预览此文件。')).toHaveCount(0);
+  await expect(pdfPreview.getByText('正在加载中…')).toHaveCount(0);
   await expect
     .poll(() =>
       pdfCanvas.evaluate(
@@ -1000,11 +958,10 @@ test('Supported binary files render in bounded preview windows and unknown types
     .toBe(true);
   await expect(pdfPreview.locator('iframe')).toHaveCount(0);
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.setViewportSize(originalViewport);
   await page.getByRole('treeitem', { name: 'broken.pdf' }).click();
   const brokenPreview = page.getByRole('dialog', { name: 'broken.pdf 文件预览' });
-  await expect(
-    brokenPreview.getByText('文件预览失败；你仍可使用右上角按钮下载文件。')
-  ).toBeVisible();
+  await expect(brokenPreview.getByText('无法预览此文件。')).toBeVisible();
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
   await page.getByRole('treeitem', { name: 'sheet.xlsx' }).click();
   const spreadsheetPreview = page.getByRole('dialog', { name: 'sheet.xlsx 文件预览' });
@@ -1027,6 +984,7 @@ test('Supported binary files render in bounded preview windows and unknown types
   await page.setViewportSize({ width: 1600, height: 600 });
   await page.getByRole('treeitem', { name: 'deck.pptx' }).click();
   const presentationPreview = page.getByRole('dialog', { name: 'deck.pptx 文件预览' });
+  await expect(presentationPreview.getByText('MAR preview fixture', { exact: true })).toBeVisible();
   const presentationLayout = await presentationPreview
     .locator('.file-presentation-renderer')
     .evaluate((element) => {
@@ -1044,7 +1002,6 @@ test('Supported binary files render in bounded preview windows and unknown types
     (presentationLayout.officeHeight * 16) / 9 + 2
   );
   expect(presentationLayout.rendererWidth).toBeLessThan(presentationLayout.officeWidth - 100);
-  releasePresentationRead?.();
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
 });
 

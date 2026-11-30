@@ -3,7 +3,7 @@ import { directDownloadServiceWorkerPlugin } from '@myagentroam/web-core/build/d
 import vue from '@vitejs/plugin-vue';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { extname, resolve } from 'node:path';
+import { extname, resolve, sep } from 'node:path';
 import { defineConfig, type Plugin, type ProxyOptions } from 'vite';
 import { SUPPORTED_LOCALES, localeFromLanguages } from '@myagentroam/web-core/locale-config';
 import { pwaBuildMetadata } from './scripts/pwa-build-metadata.js';
@@ -55,6 +55,8 @@ function docsRootRedirectPlugin(): Plugin {
     name: 'myagentroam-docs-root-redirect',
     configureServer: redirectRoot,
     configurePreviewServer(server) {
+      const outputRoot = resolve(server.config.root, server.config.build.outDir);
+      const docsOutputRoot = resolve(outputRoot, 'docs');
       server.middlewares.use((request, response, next) => {
         const pathname = request.url?.split('?')[0] ?? '';
         if (pathname === '/docs' || pathname === '/docs/' || pathname === '/docs/index.html') {
@@ -68,9 +70,8 @@ function docsRootRedirectPlugin(): Plugin {
           next();
           return;
         }
-        const documentPath = resolve(import.meta.dirname, `dist${pathname}.html`);
-        const docsOutputRoot = resolve(import.meta.dirname, 'dist/docs');
-        if (!documentPath.startsWith(`${docsOutputRoot}/`) || !existsSync(documentPath)) {
+        const documentPath = resolve(outputRoot, `.${pathname}.html`);
+        if (!documentPath.startsWith(`${docsOutputRoot}${sep}`) || !existsSync(documentPath)) {
           response.statusCode = 404;
           response.end('Not Found');
           return;
@@ -96,9 +97,10 @@ const proxy = (target: string, allowedOrigin: string): Record<string, string | P
 
 const serverTarget = process.env.MAR_WEB_CONSOLE_SERVER_URL ?? 'http://127.0.0.1:5090';
 const allowedOrigin = process.env.MAR_DEV_WEB_EXTERNAL_ORIGIN ?? new URL(serverTarget).origin;
-const docsTarget = `http://127.0.0.1:${process.env.MAR_DOCS_PORT ?? '5092'}`;
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  appType: mode === 'docs-preview' ? 'mpa' : 'spa',
+  cacheDir: process.env.MAR_WEB_DEV_CACHE_DIR,
   plugins: [
     vue(),
     directDownloadServiceWorkerPlugin(),
@@ -108,6 +110,16 @@ export default defineConfig({
     thirdPartyNoticesPlugin({ outputDirectory: resolve(import.meta.dirname, 'dist') })
   ],
   build: { sourcemap: false },
+  optimizeDeps: {
+    // These lazy imports are outside the initial module graph. Discover them before
+    // the first preview opens so re-optimization cannot invalidate its imports.
+    include: [
+      '@myagentroam/web-core > pdfjs-dist',
+      '@myagentroam/web-core > @vue-office/docx',
+      '@myagentroam/web-core > @vue-office/excel',
+      '@myagentroam/web-core > @vue-office/pptx'
+    ]
+  },
   define: {
     'import.meta.env.MAR_WEB_VERSION': JSON.stringify(webVersion),
     __MAR_WEB_VERSION__: JSON.stringify(webVersion),
@@ -117,19 +129,28 @@ export default defineConfig({
     alias: { '@': new URL('../ee/web/src/', import.meta.url).pathname }
   },
   server: {
-    host: true,
+    host: '127.0.0.1',
     port: 5093,
     allowedHosts: (process.env.MAR_DEV_ALLOWED_HOSTS ?? '').split(',').filter(Boolean),
     proxy: {
-      '/docs/': { target: docsTarget, changeOrigin: true, ws: true },
+      // Only the launcher supplies a static preview port; never proxy VitePress HMR.
+      ...(process.env.MAR_DOCS_PREVIEW_PORT && {
+        '/docs/': {
+          target: `http://127.0.0.1:${process.env.MAR_DOCS_PREVIEW_PORT}`,
+          changeOrigin: true
+        }
+      }),
       ...proxy(serverTarget, allowedOrigin)
     }
   },
   preview: {
     port: 5193,
-    proxy: proxy(
-      process.env.MAR_WEB_CONSOLE_SERVER_URL ?? 'http://127.0.0.1:5190',
-      process.env.MAR_DEV_WEB_EXTERNAL_ORIGIN ?? 'http://127.0.0.1:5190'
-    )
+    proxy:
+      mode === 'docs-preview'
+        ? {}
+        : proxy(
+            process.env.MAR_WEB_CONSOLE_SERVER_URL ?? 'http://127.0.0.1:5190',
+            process.env.MAR_DEV_WEB_EXTERNAL_ORIGIN ?? 'http://127.0.0.1:5190'
+          )
   }
-});
+}));
