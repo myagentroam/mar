@@ -1,0 +1,34 @@
+{
+  "name": "@myagentroam/mar-file-preview",
+  "version": "0.15.42",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./formats": "./src/formats.ts",
+    "./image-viewport": "./src/providers/ImagePreviewViewport.vue",
+    "./image-controls": "./src/providers/ImagePreviewControls.vue",
+    "./image-geometry": "./src/providers/image-preview-geometry.ts",
+    "./image-labels": "./src/providers/image-preview-labels.ts"
+  },
+  "dependencies": {
+    "@file-viewer/pptx": "3.3.7",
+    "@file-viewer/renderer-spreadsheet": "3.3.7",
+    "@myagentroam/mar-ui": "workspace:*",
+    "billboard.js": "4.1.4",
+    "d3-format": "3.1.3",
+    "docx-preview": "0.4.1",
+    "dompurify": "^3.5.0",
+    "markdown-it": "^15.0.3",
+    "markdown-it-task-lists": "^2.1.1",
+    "mermaid": "^11.17.1",
+    "pdfjs-dist": "^6.2.108"
+  },
+  "peerDependencies": {
+    "vue": "^3.5.46"
+  },
+  "devDependencies": {
+    "@types/markdown-it": "^14.1.2",
+    "@types/d3-format": "3.0.4"
+  }
+}

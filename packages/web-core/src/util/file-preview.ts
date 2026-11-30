@@ -1,3 +1,4 @@
+import { resolvePreviewKind, type PreviewKind } from '@myagentroam/mar-file-preview/formats';
 import hljs from 'highlight.js/lib/common';
 import dockerfile from 'highlight.js/lib/languages/dockerfile';
 import powershell from 'highlight.js/lib/languages/powershell';
@@ -7,16 +8,7 @@ hljs.registerLanguage('dockerfile', dockerfile);
 hljs.registerLanguage('powershell', powershell);
 hljs.registerLanguage('typescript', typescript);
 
-export type FilePreviewKind =
-  | 'text'
-  | 'image'
-  | 'pdf'
-  | 'document'
-  | 'spreadsheet'
-  | 'presentation'
-  | 'video'
-  | 'audio'
-  | 'unsupported';
+export type FilePreviewKind = 'text' | Exclude<PreviewKind, 'markdown'> | 'unsupported';
 
 // Shared by workbench, standalone and hosted previews. This selects a renderer,
 // not a data source or permissions; each caller retains its existing read policy.
@@ -65,20 +57,6 @@ const MAX_INLINE_TEXT_SEARCH_MATCHES = 5_000;
 export const TEXT_FILE_PREVIEW_LIMIT_BYTES = 512 * 1024;
 export const MAX_BINARY_PREVIEW_BYTES = 20 * 1024 * 1024;
 export const FILE_TYPE_PROBE_LIMIT_BYTES = 4 * 1024;
-
-const IMAGE_EXTENSIONS = new Set([
-  'avif',
-  'bmp',
-  'gif',
-  'ico',
-  'jpeg',
-  'jpg',
-  'png',
-  'svg',
-  'webp'
-]);
-const VIDEO_EXTENSIONS = new Set(['m4v', 'mov', 'mp4', 'ogv', 'webm']);
-const AUDIO_EXTENSIONS = new Set(['aac', 'flac', 'm4a', 'mp3', 'oga', 'ogg', 'wav', 'webm']);
 
 const CODE_LANGUAGES: Readonly<Record<string, string>> = {
   bash: 'bash',
@@ -326,15 +304,8 @@ function splitHighlightedLines(value: string): readonly string[] {
 }
 
 export function binaryFilePreviewKind(path: string): Exclude<FilePreviewKind, 'text'> {
-  const extension = fileExtension(path);
-  if (IMAGE_EXTENSIONS.has(extension)) return 'image';
-  if (extension === 'pdf') return 'pdf';
-  if (extension === 'docx') return 'document';
-  if (extension === 'xlsx') return 'spreadsheet';
-  if (extension === 'pptx') return 'presentation';
-  if (VIDEO_EXTENSIONS.has(extension)) return 'video';
-  if (AUDIO_EXTENSIONS.has(extension)) return 'audio';
-  return 'unsupported';
+  const kind = resolvePreviewKind({ name: path });
+  return kind === 'markdown' ? 'unsupported' : (kind ?? 'unsupported');
 }
 
 export function filePreviewKind(path: string, encoding: 'utf-8' | 'base64'): FilePreviewKind {
@@ -344,7 +315,7 @@ export function filePreviewKind(path: string, encoding: 'utf-8' | 'base64'): Fil
 // Markdown and HTML are opt-in views of the source route, not replacements for it.
 function renderedTextPreviewRenderer(path: string): 'markdown' | 'html' | undefined {
   const extension = fileExtension(path);
-  if (extension === 'md' || extension === 'markdown') return 'markdown';
+  if (resolvePreviewKind({ name: path }) === 'markdown') return 'markdown';
   if (extension === 'html' || extension === 'htm') return 'html';
   return undefined;
 }

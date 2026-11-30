@@ -21,6 +21,7 @@ const productPaths = [
   'marctl',
   'packages/server-core',
   'packages/web-core',
+  'packages/mar-file-preview',
   'mar-agent/extensions/subagent'
 ];
 export const MAIN_PACKAGE_PATHS = [...productPaths, ...commonPaths].map((path) =>
@@ -87,6 +88,8 @@ export async function readReleaseVersions(directory = root) {
     'RELEASE_MARCTL_VERSION_LINE_MISMATCH'
   );
   check(codeNavigation.private === true, 'RELEASE_CODE_NAVIGATION_PUBLIC');
+  const filePreview = products.find((pkg) => pkg.name === '@myagentroam/mar-file-preview');
+  check(filePreview?.private === true, 'RELEASE_FILE_PREVIEW_PUBLIC');
   const binaries = await json(resolve(directory, 'packages/binaries/package.json'));
   check(
     binaries.name === '@myagentroam/binaries' &&

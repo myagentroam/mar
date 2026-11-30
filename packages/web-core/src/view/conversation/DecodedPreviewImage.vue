@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { computed, ref, shallowRef, watch } from 'vue';
-import { translate } from '../../service/locale-preference-service.js';
-import ImagePreviewViewport from '../common/ImagePreviewViewport.vue';
+import { currentLocale, translate } from '../../service/locale-preference-service.js';
+import ImagePreviewViewport from '@myagentroam/mar-file-preview/image-viewport';
 import FilePreviewLoading from '../workspace/FilePreviewLoading.vue';
 import {
   loadConversationImagePreview,
@@ -90,6 +90,7 @@ async function loaded(element: HTMLImageElement): Promise<void> {
       v-if="preview && !failed"
       :key="generation"
       :src="preview.url"
+      :locale="currentLocale()"
       :alt="name"
       :ready="ready"
       image-class="attachment-preview-image"
