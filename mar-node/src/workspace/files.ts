@@ -1,4 +1,5 @@
 import { isUtf8ContinuationByte, isValidUtf8 } from './utf8.js';
+import { WORKSPACE_SINGLE_CHILD_PAGE_LIMIT } from '@myagentroam/protocol';
 import type { WorkspaceFileEntry, WorkspaceFilePage } from './contracts.js';
 import {
   assertWorkspaceMutationPathHasNoSymlinks,
@@ -137,11 +138,48 @@ export async function listWorkspaceFiles(
   workspaceRoot: string,
   requestedPath = '.',
   cursor?: string,
-  limit = DIRECTORY_PAGE_LIMIT
-): Promise<WorkspaceFilePage> {
+  limit = DIRECTORY_PAGE_LIMIT,
+  followSingleChild = false
+): Promise<
+  WorkspaceFilePage & {
+    readonly descendantPages?: readonly (WorkspaceFilePage & { readonly path: string })[];
+  }
+> {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > DIRECTORY_PAGE_LIMIT)
     throw new Error('DIRECTORY_CURSOR_INVALID');
   const root = await resolveRegisteredWorkspaceRoot(workspaceRoot);
+  const first = await readWorkspaceDirectoryPage(root, requestedPath, cursor, limit);
+  if (!followSingleChild || requestedPath === '.' || cursor !== undefined) return first;
+  const descendantPages: (WorkspaceFilePage & { path: string })[] = [];
+  let page = first;
+  let parentPath = requestedPath;
+  while (descendantPages.length + 1 < WORKSPACE_SINGLE_CHILD_PAGE_LIMIT) {
+    const child = page.entries[0];
+    if (
+      page.truncated ||
+      page.entries.length !== 1 ||
+      child?.kind !== 'DIRECTORY' ||
+      child.path !== `${parentPath}/${child.name}`
+    )
+      break;
+    // A failure further down the chain must not discard the directory the user opened.
+    const next = await readWorkspaceDirectoryPage(root, child.path, undefined, limit).catch(
+      () => undefined
+    );
+    if (next === undefined) break;
+    descendantPages.push({ path: child.path, ...next });
+    page = next;
+    parentPath = child.path;
+  }
+  return descendantPages.length === 0 ? first : { ...first, descendantPages };
+}
+
+async function readWorkspaceDirectoryPage(
+  root: string,
+  requestedPath: string,
+  cursor: string | undefined,
+  limit: number
+): Promise<WorkspaceFilePage> {
   const directory = await resolveWorkspaceEntryFromCanonicalRoot(root, requestedPath, true);
   const entries = await readdir(directory, { withFileTypes: true });
   const cursorValue = decodeDirectoryCursor(cursor, requestedPath);

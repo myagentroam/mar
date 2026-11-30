@@ -60,6 +60,7 @@ export class WorkspaceFileService {
     if (
       (input.path !== undefined && typeof input.path !== 'string') ||
       (input.cursor !== undefined && typeof input.cursor !== 'string') ||
+      (input.followSingleChild !== undefined && input.followSingleChild !== true) ||
       (input.limit !== undefined &&
         (!Number.isInteger(input.limit) ||
           (input.limit as number) < 1 ||
@@ -70,7 +71,8 @@ export class WorkspaceFileService {
       workspace.path,
       typeof input.path === 'string' ? input.path : '.',
       typeof input.cursor === 'string' ? input.cursor : undefined,
-      typeof input.limit === 'number' ? input.limit : undefined
+      typeof input.limit === 'number' ? input.limit : undefined,
+      input.followSingleChild === true
     );
   }
 

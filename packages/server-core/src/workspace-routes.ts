@@ -406,7 +406,13 @@ export function registerWorkspaceRoutes(input: {
 
   app.get<{
     Params: { workspaceId: string };
-    Querystring: { nodeId?: string; path?: string; cursor?: string; limit?: string };
+    Querystring: {
+      nodeId?: string;
+      path?: string;
+      cursor?: string;
+      limit?: string;
+      followSingleChild?: string;
+    };
   }>('/api/workspaces/:workspaceId/files', async (request, reply) => {
     const admin = protectedAdmin(database, request, reply);
     if (admin === undefined) return;
@@ -414,6 +420,11 @@ export function registerWorkspaceRoutes(input: {
     if (!isNonEmptyString(request.query.nodeId)) return sendError(reply, 400, 'NODE_ID_REQUIRED');
     if (
       page === undefined ||
+      (request.query.followSingleChild !== undefined &&
+        (request.query.followSingleChild !== 'true' ||
+          page.cursor !== undefined ||
+          request.query.path === undefined ||
+          request.query.path === '.')) ||
       (request.query.path !== undefined && !isSafeResourceText(request.query.path))
     )
       return sendError(reply, 400, 'DIRECTORY_CURSOR_INVALID');
@@ -423,7 +434,8 @@ export function registerWorkspaceRoutes(input: {
           workspaceId: request.params.workspaceId,
           ...(request.query.path === undefined ? {} : { path: request.query.path }),
           ...(page.cursor === undefined ? {} : { cursor: page.cursor }),
-          ...(page.limit === undefined ? {} : { limit: page.limit })
+          ...(page.limit === undefined ? {} : { limit: page.limit }),
+          ...(request.query.followSingleChild === 'true' ? { followSingleChild: true } : {})
         })
       );
     } catch (error) {

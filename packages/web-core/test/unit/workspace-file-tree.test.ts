@@ -305,6 +305,38 @@ describe('Workspace file tree state', () => {
     ]);
   });
 
+  it('expands a returned chain without requesting its descendants separately', async () => {
+    const list = vi.fn(async (path: string): Promise<WorkspaceFileTreePage> =>
+      path === '.'
+        ? { entries: [directory('src'), directory('legacy')], nextCursor: null }
+        : path === 'src'
+          ? {
+              entries: [directory('src/main')],
+              nextCursor: null,
+              descendantPages: [
+                { path: 'src/main', entries: [file('src/main/index.ts')], nextCursor: null }
+              ]
+            }
+          : { entries: [directory('legacy/child')], nextCursor: null }
+    );
+    const tree = createWorkspaceFileTreeService({ workspaceName: () => 'project', list });
+    await tree.refresh();
+    const src = tree.root.value.children.find((node) => node.path === 'src')!;
+    await tree.toggle(src, true);
+    const compact = visibleWorkspaceFileTreeRows(tree.root.value, '', 'compact');
+    expect(
+      compact.find((row) => row.node.path === 'src/main')?.segments?.map((node) => node.path)
+    ).toEqual(['src', 'src/main']);
+    expect(compact.some((row) => row.node.path === 'src/main/index.ts')).toBe(true);
+    expect(list.mock.calls).toEqual([
+      ['.', undefined],
+      ['src', undefined, true]
+    ]);
+    const legacy = tree.root.value.children.find((node) => node.path === 'legacy')!;
+    await tree.toggle(legacy, true);
+    expect(legacy.children[0]?.loaded).toBe(false);
+  });
+
   it('compacts known expanded chains without changing selection, folder state, or filtering', async () => {
     const path = 'src/main/java/App.java';
     const pages: Record<string, WorkspaceFileTreePage['entries']> = {
@@ -590,22 +622,26 @@ describe('Workspace file tree state', () => {
       releaseRefresh = resolve;
     });
     const list = vi.fn(async (): Promise<WorkspaceFileTreePage> => {
-      if (!refreshStarted) return { entries: [file('before.ts')], nextCursor: null };
+      if (!refreshStarted)
+        return { entries: [file('before.ts'), file('keep.ts')], nextCursor: null };
       await refreshBlocked;
-      return { entries: [file('after.ts')], nextCursor: null };
+      return { entries: [file('after.ts'), file('keep.ts')], nextCursor: null };
     });
     const tree = createWorkspaceFileTreeService({ workspaceName: () => 'project', list });
     await tree.refresh();
+    tree.selectPath('before.ts');
 
     refreshStarted = true;
     const refreshing = tree.refresh();
     await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
 
-    expect(tree.root.value.children.map((node) => node.path)).toEqual(['before.ts']);
+    expect(tree.root.value.children.map((node) => node.path)).toEqual(['before.ts', 'keep.ts']);
+    tree.selectPath('keep.ts');
 
     releaseRefresh();
     await refreshing;
-    expect(tree.root.value.children.map((node) => node.path)).toEqual(['after.ts']);
+    expect(tree.root.value.children.map((node) => node.path)).toEqual(['after.ts', 'keep.ts']);
+    expect(tree.selectedPath.value).toBe('keep.ts');
   });
 
   it('keeps the current file tree when refresh fails', async () => {
@@ -621,6 +657,35 @@ describe('Workspace file tree state', () => {
     await tree.refresh();
 
     expect(tree.root.value.children.map((node) => node.path)).toEqual(['before.ts']);
+  });
+
+  it('allows retrying an in-flight compact expansion invalidated by a failed refresh', async () => {
+    let failRefresh = false;
+    let finishExpansion!: (page: WorkspaceFileTreePage) => void;
+    const pending = new Promise<WorkspaceFileTreePage>((resolve) => (finishExpansion = resolve));
+    const list = vi.fn(async (path: string): Promise<WorkspaceFileTreePage> => {
+      if (path === '.') {
+        if (failRefresh) throw new Error('FILES_REFRESH_FAILED');
+        return { entries: [directory('src')], nextCursor: null };
+      }
+      return failRefresh ? { entries: [file('src/current.ts')], nextCursor: null } : pending;
+    });
+    const tree = createWorkspaceFileTreeService({ workspaceName: () => 'project', list });
+    await tree.refresh();
+    const src = tree.root.value.children[0]!;
+    const expanding = tree.toggle(src, true);
+    expect(src.loading).toBe(true);
+
+    failRefresh = true;
+    await expect(tree.refresh()).resolves.toBeUndefined();
+    finishExpansion({ entries: [file('src/stale.ts')], nextCursor: null });
+    await expanding;
+
+    expect(src.loading).toBe(false);
+    expect(src.children).toEqual([]);
+    await tree.toggle(src);
+    await tree.toggle(src, true);
+    expect(src.children.map(({ path }) => path)).toEqual(['src/current.ts']);
   });
 
   it('does not commit a refresh when root metadata succeeds but an expanded directory fails', async () => {

@@ -47,7 +47,8 @@ export function createWorkspaceFilesController(options: {
   readonly list: (
     target: WorkspaceFileOperationTarget,
     path: string,
-    cursor?: string
+    cursor?: string,
+    followSingleChild?: true
   ) => Promise<WorkspaceFileTreePage>;
   readonly onWorkspace: (workspace: WorkspaceFileTreeWorkspace) => void;
   readonly onDeletedSelection: () => void;
@@ -126,10 +127,10 @@ export function createWorkspaceFilesController(options: {
   }
   const tree = createWorkspaceFileTreeService({
     workspaceName: options.workspaceName,
-    async list(path, cursor) {
+    async list(path, cursor, followSingleChild) {
       const target = options.target();
       if (target === undefined) throw new Error('FILE_TREE_NOT_READY');
-      return options.list({ ...target }, path, cursor);
+      return options.list({ ...target }, path, cursor, followSingleChild);
     }
   });
   async function refresh(): Promise<void> {

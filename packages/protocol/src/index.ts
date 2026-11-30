@@ -3837,6 +3837,17 @@ export const workspaceFileListSchema = z.object({
   truncated: z.boolean(),
   indexState: z.enum(['BUILDING', 'READY']).optional()
 });
+export const WORKSPACE_SINGLE_CHILD_PAGE_LIMIT = 8;
+export const workspaceSingleChildPagesSchema = z
+  .array(
+    workspaceFileListSchema.pick({ nextCursor: true, truncated: true }).extend({
+      path: z.string().min(1).max(4096),
+      entries: z
+        .array(workspaceFileEntrySchema.pick({ path: true, name: true, kind: true, size: true }))
+        .max(200)
+    })
+  )
+  .max(WORKSPACE_SINGLE_CHILD_PAGE_LIMIT - 1);
 export const workspaceContentMatchSchema = z.object({
   path: z.string().min(1).max(4096),
   line: z.number().int().positive(),

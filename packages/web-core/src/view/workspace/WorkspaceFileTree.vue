@@ -33,7 +33,7 @@ const props = defineProps<{
 }>();
 const locale = localePreferenceService().locale;
 const emit = defineEmits<{
-  toggle: [node: WorkspaceFileTreeNode];
+  toggle: [node: WorkspaceFileTreeNode, followSingleChild?: true];
   open: [node: WorkspaceFileTreeNode];
   openExternal: [node: WorkspaceFileTreeNode];
   action: [
@@ -63,16 +63,21 @@ const readState = ref<HTMLElement>();
 const focusedPath = ref('.');
 const dropTarget = ref<{
   rowPath?: string;
+  segmentPath?: string;
   kind: 'root-upload' | 'directory-upload' | 'directory-move';
 }>();
 const movingNode = ref<WorkspaceFileTreeNode>();
+let pressedSegment: WorkspaceFileTreeNode | undefined;
+let dragPoint: { x: number; y: number } | undefined;
+let refreshedDrop: { path: string; x: number; y: number } | undefined;
 const contextMenus = useRowContextMenu();
 const actionNodePath = ref<string>();
+const menuTargetPath = ref<string>();
 const hoveredActionNodePath = ref<string>();
 const focusedActionNodePath = ref<string>();
 const hoveredDropDirectory = computed(() =>
   dropTarget.value?.kind === 'directory-move' || dropTarget.value?.kind === 'directory-upload'
-    ? dropTarget.value.rowPath
+    ? (dropTarget.value.segmentPath ?? dropTarget.value.rowPath)
     : undefined
 );
 const rows = computed(() =>
@@ -81,7 +86,9 @@ const rows = computed(() =>
     props.filter,
     props.viewMode,
     // Hover expansion may add rows, but must not change the destination under the pointer.
-    props.viewMode === 'compact' ? hoveredDropDirectory.value : undefined
+    props.viewMode === 'compact' && hoveredDropDirectory.value !== undefined
+      ? dropTarget.value?.rowPath
+      : undefined
   )
 );
 const scrollTop = ref(0);
@@ -124,9 +131,66 @@ function activate(node: WorkspaceFileTreeNode, event?: MouseEvent): void {
   focusedPath.value = node.path;
   if (node.kind === 'DIRECTORY') {
     emit('select', node);
-    emit('toggle', node);
+    toggleFromControl(node);
   } else if (event?.ctrlKey === true || event?.metaKey === true) emit('openExternal', node);
   else emit('open', node);
+}
+
+function toggleFromControl(node: WorkspaceFileTreeNode): void {
+  emit('toggle', node, props.viewMode === 'compact' && !node.expanded ? true : undefined);
+}
+
+function segmentAt(row: WorkspaceFileTreeVisibleRow, target: EventTarget | null) {
+  const path =
+    target instanceof Element
+      ? target.closest('[data-segment-path]')?.getAttribute('data-segment-path')
+      : undefined;
+  return row.segments?.find((segment) => segment.path === path);
+}
+
+function activeSegment(row: WorkspaceFileTreeVisibleRow): WorkspaceFileTreeNode {
+  return (
+    row.segments?.find(({ path }) => path === focusedPath.value) ??
+    row.segments?.find(({ path }) => path === props.selectedPath) ??
+    row.node
+  );
+}
+
+function menuSegment(row: WorkspaceFileTreeVisibleRow): WorkspaceFileTreeNode | undefined {
+  if (actionNodePath.value !== row.node.path) return activeSegment(row);
+  return (
+    row.segments?.find(({ path }) => path === menuTargetPath.value) ??
+    (row.node.path === menuTargetPath.value ? row.node : undefined)
+  );
+}
+
+function selectSegment(node: WorkspaceFileTreeNode): void {
+  focusedPath.value = node.path;
+  emit('select', node);
+}
+
+function clickRow(event: MouseEvent, row: WorkspaceFileTreeVisibleRow): void {
+  const segment = segmentAt(row, event.target);
+  if (segment !== undefined) selectSegment(segment);
+  else if (
+    row.segments !== undefined &&
+    event.target instanceof Element &&
+    event.target.closest('.tree-chevron')
+  )
+    toggleFromControl(row.node);
+  else activate(row.node, event);
+}
+
+function openRowMenu(event: MouseEvent | KeyboardEvent, row: WorkspaceFileTreeVisibleRow): void {
+  if (props.disabled) return;
+  if (event instanceof MouseEvent) {
+    const segment = segmentAt(row, event.target);
+    if (segment !== undefined) {
+      selectSegment(segment);
+      if (actionNodePath.value === row.node.path) menuTargetPath.value = segment.path;
+    }
+  }
+  void contextMenus.open(row.node.path, event);
 }
 
 function onKeydown(event: KeyboardEvent, row: WorkspaceFileTreeVisibleRow): void {
@@ -139,15 +203,28 @@ function onKeydown(event: KeyboardEvent, row: WorkspaceFileTreeVisibleRow): void
     if (target !== undefined) focus(target.node.path);
     return;
   }
+  const segment = activeSegment(row);
+  if (row.segments && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+    const offset = event.key === 'ArrowLeft' ? -1 : 1;
+    const adjacent = row.segments[row.segments.indexOf(segment) + offset];
+    if (adjacent) {
+      event.preventDefault();
+      selectSegment(adjacent);
+      return;
+    }
+  }
   if (event.key === 'ArrowRight' && row.node.kind === 'DIRECTORY' && !row.node.expanded) {
     event.preventDefault();
-    emit('toggle', row.node);
+    toggleFromControl(row.node);
   } else if (event.key === 'ArrowLeft' && row.node.kind === 'DIRECTORY' && row.node.expanded) {
     event.preventDefault();
-    emit('toggle', row.node);
+    toggleFromControl(row.node);
   } else if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault();
-    activate(row.node);
+    if (row.segments) {
+      if (event.key === ' ') selectSegment(segment);
+      else toggleFromControl(row.node);
+    } else activate(row.node);
   }
 }
 
@@ -180,12 +257,6 @@ function revealRow(path: string): void {
   else if (bottom > element.scrollTop + element.clientHeight)
     element.scrollTop = bottom - element.clientHeight;
   updateViewport();
-}
-
-function rowLabel(row: WorkspaceFileTreeVisibleRow): string {
-  return row.compactedFrom === undefined
-    ? row.node.name
-    : row.node.path.slice(row.compactedFrom.lastIndexOf('/') + 1);
 }
 
 function rowStartPath(row: WorkspaceFileTreeVisibleRow): string {
@@ -257,18 +328,33 @@ watch(
   () => revealRow(props.selectedPath ?? focusedPath.value),
   { flush: 'post' }
 );
+watch(
+  () => props.root,
+  () => {
+    if (props.viewMode !== 'compact') return;
+    const path = dropTarget.value?.kind === 'root-upload' ? '.' : hoveredDropDirectory.value;
+    if (path !== undefined && dragPoint !== undefined && refreshedDrop === undefined) {
+      // Browsers repeat dragover even when the pointer hasn't moved. A refreshed row
+      // must not silently replace the directory last highlighted by this gesture.
+      refreshedDrop = { path, ...dragPoint };
+      cancelDirectoryHoverExpansion();
+    }
+  },
+  { flush: 'sync' }
+);
 watch(rows, async (nextRows, previousRows) => {
   const active = document.activeElement;
   if (!active || !container.value?.contains(active)) return;
   const rowControl = active
     .closest('.file-tree-row-shell')
     ?.querySelector<HTMLButtonElement>('[data-file-path]');
-  const path = rowControl?.dataset.filePath;
-  if (path === undefined) return;
-  const before = previousRows.find((row) => !row.loadMore && row.node.path === path);
-  const after = nextRows.find((row) => workspaceFileTreeRowRepresentsPath(row, path));
-  if (before === undefined || after === undefined) return;
-  if (rowStartPath(before) === rowStartPath(after) && after.node.path === path) return;
+  const rowPath = rowControl?.dataset.filePath;
+  const before = previousRows.find((row) => !row.loadMore && row.node.path === rowPath);
+  if (before === undefined) return;
+  const originalPath = activeSegment(before).path;
+  const after = nextRows.find((row) => workspaceFileTreeRowRepresentsPath(row, originalPath));
+  if (after && rowStartPath(before) === rowStartPath(after) && after.node.path === rowPath) return;
+  const path = after === undefined ? '.' : originalPath;
   // A reused row can represent another folder and its old menu may unmount.
   // Restore either kind of focus by the original real path, not the reused DOM key.
   await nextTick();
@@ -278,23 +364,28 @@ watch(rows, async (nextRows, previousRows) => {
       (document.activeElement === rowControl || document.activeElement === document.body));
   if (!stillOwnsFocus() || props.disabled || props.hideRows) return;
   focusedPath.value = path;
-  focusedActionNodePath.value = after.node.path;
+  focusedActionNodePath.value = after?.node.path ?? '.';
   revealRow(path);
   await nextTick();
-  if (stillOwnsFocus()) rowElement(after.node.path)?.focus({ preventScroll: true });
+  if (stillOwnsFocus()) rowElement(after?.node.path ?? '.')?.focus({ preventScroll: true });
 });
 
 function drop(event: DragEvent, node?: WorkspaceFileTreeNode): void {
   cancelDirectoryHoverExpansion();
   const source = movingNode.value;
+  const markedDirectory = hoveredDropDirectory.value;
+  const destination =
+    node?.kind === 'DIRECTORY' ? node.path : source === undefined ? '.' : undefined;
   // Compact rows can regroup between hover and drop; never redirect to the new row's path.
   const changedDirectory =
     props.viewMode === 'compact' &&
-    (hoveredDropDirectory.value !== undefined ||
-      (node?.kind === 'DIRECTORY' && node.path !== '.')) &&
-    hoveredDropDirectory.value !== node?.path;
+    (refreshedDrop !== undefined
+      ? refreshedDrop.path !== destination
+      : (markedDirectory !== undefined || (destination !== undefined && destination !== '.')) &&
+        markedDirectory !== destination);
   dropTarget.value = undefined;
   movingNode.value = undefined;
+  releasedDropPoint();
   if (!acceptsTreeDrop(event)) return;
   event.preventDefault();
   if (source !== undefined) {
@@ -370,8 +461,17 @@ function acceptsTreeDrop(event: DragEvent): boolean {
   );
 }
 
-function allowRootDrop(event: DragEvent): void {
-  if (acceptsTreeDrop(event)) event.preventDefault();
+function updateDropPoint(event: DragEvent): boolean {
+  if (refreshedDrop && refreshedDrop.x === event.clientX && refreshedDrop.y === event.clientY)
+    return false;
+  refreshedDrop = undefined;
+  dragPoint = { x: event.clientX, y: event.clientY };
+  return true;
+}
+
+function releasedDropPoint(): void {
+  refreshedDrop = undefined;
+  dragPoint = undefined;
 }
 
 function enterRootDropTarget(event: DragEvent): void {
@@ -381,6 +481,7 @@ function enterRootDropTarget(event: DragEvent): void {
     return;
   }
   event.preventDefault();
+  if (!updateDropPoint(event)) return;
   cancelDirectoryHoverExpansion();
   dropTarget.value =
     movingNode.value === undefined && isFileUploadDrag(event) ? { kind: 'root-upload' } : undefined;
@@ -389,19 +490,31 @@ function enterRootDropTarget(event: DragEvent): void {
 function leaveRootDropTarget(event: DragEvent): void {
   if (event.relatedTarget instanceof Node && container.value?.contains(event.relatedTarget)) return;
   if (dropTarget.value?.rowPath !== undefined) return;
+  if (event.relatedTarget instanceof Node) releasedDropPoint();
   dropTarget.value = undefined;
 }
 
-function enterDropTarget(event: DragEvent, node: WorkspaceFileTreeNode): void {
+function enterDropTarget(event: DragEvent, row: WorkspaceFileTreeVisibleRow): void {
+  if (!updateDropPoint(event)) return;
+  const node = segmentAt(row, event.target) ?? row.node;
+  const address = {
+    rowPath: row.node.path,
+    ...(row.segments === undefined ? {} : { segmentPath: node.path })
+  };
   const source = movingNode.value;
+  if (
+    dropTarget.value?.rowPath === address.rowPath &&
+    dropTarget.value.segmentPath === address.segmentPath
+  )
+    return;
   if (source !== undefined) {
     dropTarget.value = canDropIntoDirectory(source, node)
-      ? { rowPath: node.path, kind: 'directory-move' }
+      ? { ...address, kind: 'directory-move' }
       : undefined;
   } else {
     dropTarget.value = isFileUploadDrag(event)
       ? {
-          rowPath: node.path,
+          ...address,
           kind: node.kind === 'DIRECTORY' && node.path !== '.' ? 'directory-upload' : 'root-upload'
         }
       : undefined;
@@ -424,8 +537,12 @@ function leaveDropTarget(event: DragEvent, path: string): void {
     currentTarget.contains(relatedTarget)
   )
     return;
-  cancelDirectoryHoverExpansion(path);
-  if (dropTarget.value?.rowPath === path) dropTarget.value = undefined;
+  if (dropTarget.value?.rowPath === path) {
+    cancelDirectoryHoverExpansion();
+    dropTarget.value = undefined;
+  }
+  if (relatedTarget instanceof Node && !container.value?.contains(relatedTarget))
+    releasedDropPoint();
 }
 
 function fileMoveEnabled(node: WorkspaceFileTreeNode): boolean {
@@ -433,23 +550,29 @@ function fileMoveEnabled(node: WorkspaceFileTreeNode): boolean {
 }
 
 function startMove(event: DragEvent, node: WorkspaceFileTreeNode): void {
+  pressedSegment = undefined;
   if (!fileMoveEnabled(node)) {
     event.preventDefault();
     return;
   }
   cancelDirectoryHoverExpansion();
+  releasedDropPoint();
+  dropTarget.value = undefined;
   movingNode.value = node;
   event.dataTransfer?.setData('application/x-mar-workspace-path', node.path);
   if (event.dataTransfer !== null) event.dataTransfer.effectAllowed = 'move';
 }
 
 function endDrag(): void {
+  pressedSegment = undefined;
   cancelDirectoryHoverExpansion();
+  releasedDropPoint();
   movingNode.value = undefined;
   dropTarget.value = undefined;
 }
 
-function action(command: string, node: WorkspaceFileTreeNode): void {
+function action(command: string, node: WorkspaceFileTreeNode | undefined): void {
+  if (node === undefined) return;
   if (
     command === 'OPEN' ||
     command === 'OPEN_EXTERNAL' ||
@@ -488,9 +611,10 @@ function clearFocus(event: FocusEvent): void {
   focusedActionNodePath.value = undefined;
 }
 
-function setActionMenuVisible(visible: boolean, path: string): void {
-  if (!visible && actionNodePath.value !== path) return;
-  actionNodePath.value = visible ? path : undefined;
+function setActionMenuVisible(visible: boolean, row: WorkspaceFileTreeVisibleRow): void {
+  if (!visible && actionNodePath.value !== row.node.path) return;
+  actionNodePath.value = visible ? row.node.path : undefined;
+  menuTargetPath.value = visible ? activeSegment(row).path : undefined;
 }
 
 defineExpose({ reveal });
@@ -503,7 +627,7 @@ defineExpose({ reveal });
     :class="{ 'is-root-drop-target': !hideRows && dropTarget?.kind === 'root-upload' }"
     @dragenter="enterRootDropTarget"
     @dragleave="leaveRootDropTarget"
-    @dragover="allowRootDrop"
+    @dragover="enterRootDropTarget"
     @drop="drop($event)"
     @scroll="updateViewport"
   >
@@ -535,9 +659,11 @@ defineExpose({ reveal });
             row.depth,
             row.loadMore,
             row.compactedFrom,
-            workspaceFileTreeRowRepresentsPath(row, selectedPath),
+            workspaceFileTreeRowRepresentsPath(row, selectedPath) ? selectedPath : undefined,
             dropTarget?.rowPath === row.node.path ? dropTarget.kind : undefined,
-            workspaceFileTreeRowRepresentsPath(row, focusedPath),
+            dropTarget?.rowPath === row.node.path ? dropTarget.segmentPath : undefined,
+            workspaceFileTreeRowRepresentsPath(row, focusedPath) ? focusedPath : undefined,
+            actionNodePath === row.node.path ? menuTargetPath : undefined,
             nodeActionsVisible(row.node.path),
             disabled,
             mutationsEnabled,
@@ -550,26 +676,34 @@ defineExpose({ reveal });
             class="file-tree-row-shell"
             :class="{
               'mar-inspector-row': !disabled,
-              selected: workspaceFileTreeRowRepresentsPath(row, selectedPath),
+              selected: row.segments === undefined && row.node.path === selectedPath,
               'drop-target':
-                dropTarget?.rowPath === row.node.path && dropTarget.kind !== 'root-upload',
+                row.segments === undefined &&
+                dropTarget?.rowPath === row.node.path &&
+                dropTarget.kind !== 'root-upload',
               'is-upload-drop-target':
-                dropTarget?.rowPath === row.node.path && dropTarget.kind === 'directory-upload'
+                row.segments === undefined &&
+                dropTarget?.rowPath === row.node.path &&
+                dropTarget.kind === 'directory-upload'
             }"
-            @dragenter.stop.prevent="enterDropTarget($event, row.node)"
+            @dragenter.stop.prevent="enterDropTarget($event, row)"
             @dragleave.stop="leaveDropTarget($event, row.node.path)"
-            @dragover.stop.prevent
-            @drop.stop="drop($event, row.node)"
+            @dragover.stop.prevent="enterDropTarget($event, row)"
+            @drop.stop="drop($event, segmentAt(row, $event.target) ?? row.node)"
             @mouseenter="hoveredActionNodePath = row.node.path"
             @mouseleave="hoveredActionNodePath = undefined"
             @focusin="focusedActionNodePath = row.node.path"
             @focusout="clearFocus"
-            @contextmenu="!disabled && contextMenus.open(row.node.path, $event)"
-            @keydown="!disabled && contextMenus.open(row.node.path, $event)"
+            @contextmenu="openRowMenu($event, row)"
+            @keydown="openRowMenu($event, row)"
           >
             <button
-              v-tooltip="row.node.path === '.' ? (rootPath ?? row.node.name) : row.node.path"
-              :aria-label="row.node.path === '.' ? (rootPath ?? row.node.name) : row.node.path"
+              v-tooltip="
+                row.node.path === '.' ? (rootPath ?? row.node.name) : activeSegment(row).path
+              "
+              :aria-label="
+                row.node.path === '.' ? (rootPath ?? row.node.name) : activeSegment(row).path
+              "
               class="file-tree-row mar-inspector-row-action"
               type="button"
               role="treeitem"
@@ -581,9 +715,17 @@ defineExpose({ reveal });
               :tabindex="workspaceFileTreeRowRepresentsPath(row, focusedPath) ? 0 : -1"
               :style="{ '--tree-depth': row.depth }"
               :draggable="fileMoveEnabled(row.node)"
-              @click="activate(row.node, $event)"
+              @click="clickRow($event, row)"
               @keydown="onKeydown($event, row)"
-              @dragstart="startMove($event, row.node)"
+              @pointerdown="pressedSegment = segmentAt(row, $event.target)"
+              @pointerup="pressedSegment = undefined"
+              @pointercancel="pressedSegment = undefined"
+              @dragstart="
+                startMove(
+                  $event,
+                  pressedSegment ?? segmentAt(row, $event.target) ?? activeSegment(row)
+                )
+              "
               @dragend="endDrag"
             >
               <MarIcon
@@ -594,9 +736,32 @@ defineExpose({ reveal });
               />
               <span v-else class="tree-chevron"></span>
               <FileTypeIcon class="tree-kind" :name="row.node.name" :kind="row.node.kind" />
-              <span class="tree-name">{{ rowLabel(row) }}</span>
+              <span class="tree-name">
+                <template v-if="row.segments">
+                  <template v-for="(segment, index) in row.segments" :key="segment.path">
+                    <span v-if="index" class="tree-separator">/</span>
+                    <span
+                      class="tree-segment"
+                      :data-segment-path="segment.path"
+                      :class="{
+                        'is-selected': selectedPath === segment.path,
+                        'is-focused': focusedPath === segment.path,
+                        'drop-target':
+                          hoveredDropDirectory === segment.path &&
+                          dropTarget?.rowPath === row.node.path,
+                        'is-upload-drop-target':
+                          hoveredDropDirectory === segment.path &&
+                          dropTarget?.rowPath === row.node.path &&
+                          dropTarget.kind === 'directory-upload'
+                      }"
+                      >{{ segment.name }}</span
+                    >
+                  </template>
+                </template>
+                <template v-else>{{ row.node.name }}</template>
+              </span>
             </button>
-            <!-- The row keeps its visual identity, but the menu belongs to its real target. -->
+            <!-- Menu visibility follows the rendered row; commands follow the active real path. -->
             <MarDropdown
               v-if="nodeActionsVisible(row.node.path)"
               :key="row.node.path"
@@ -606,18 +771,22 @@ defineExpose({ reveal });
               placement="bottom-start"
               :offset="12"
               :persistent="false"
-              @command="action($event, row.node)"
-              @visible-change="setActionMenuVisible($event, row.node.path)"
+              @command="action($event, menuSegment(row))"
+              @visible-change="setActionMenuVisible($event, row)"
             >
               <button
                 class="file-tree-more mar-icon-action mar-icon-action--inline"
                 :class="{ 'is-visible': nodeActionsVisible(row.node.path) }"
                 type="button"
                 v-tooltip="
-                  translate('generated.workspaceFileTree.moreActionsFor', { value0: row.node.name })
+                  translate('generated.workspaceFileTree.moreActionsFor', {
+                    value0: (menuSegment(row) ?? activeSegment(row)).name
+                  })
                 "
                 :aria-label="
-                  translate('generated.workspaceFileTree.moreActionsFor', { value0: row.node.name })
+                  translate('generated.workspaceFileTree.moreActionsFor', {
+                    value0: (menuSegment(row) ?? activeSegment(row)).name
+                  })
                 "
                 :tabindex="nodeActionsVisible(row.node.path) ? 0 : -1"
                 @click.stop
@@ -844,13 +1013,15 @@ defineExpose({ reveal });
   color: var(--mar-text-primary);
 }
 
-.file-tree-row-shell.drop-target {
+.file-tree-row-shell.drop-target,
+.tree-segment.drop-target {
   background-color: var(--mar-fill-soft);
   outline: 1px solid var(--mar-drop-indicator);
   outline-offset: -1px;
 }
 
-.file-tree-row-shell.is-upload-drop-target {
+.file-tree-row-shell.is-upload-drop-target,
+.tree-segment.is-upload-drop-target {
   outline-style: dashed;
   outline-width: 2px;
   outline-offset: -2px;
@@ -912,6 +1083,20 @@ defineExpose({ reveal });
   color: var(--mar-text-primary);
   line-height: 1.5;
   text-overflow: ellipsis;
+}
+
+.tree-segment {
+  border-radius: var(--mar-radius-selection);
+}
+
+.tree-segment.is-selected {
+  background-color: var(--mar-fill-selection);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.file-tree-row:focus-visible .tree-segment.is-focused:not(.drop-target) {
+  outline: 1px solid currentColor;
 }
 
 .file-tree-load-more > button,

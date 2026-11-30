@@ -1025,6 +1025,28 @@ describe('Shared Workspace HTTP routes', () => {
       undefined
     );
   });
+  it('relays single-child expansion only on a non-root first page with the existing Workspace grant', async () => {
+    const { app, requestNode, headers } = fixture();
+    const url = '/api/workspaces/workspace-1/files?nodeId=node-1';
+    expect(
+      (await app.inject({ url: `${url}&path=src&followSingleChild=true`, headers })).statusCode
+    ).toBe(200);
+    expect(requestNode).toHaveBeenCalledExactlyOnceWith(
+      'node-1',
+      'workspace.files.list',
+      { workspaceId: 'workspace-1', path: 'src', followSingleChild: true },
+      { userId: 1, sessionHash: 'session-hash', workspaceId: 'workspace-1' },
+      undefined
+    );
+    for (const query of [
+      'path=.&followSingleChild=true',
+      'path=src&cursor=cursor&followSingleChild=true',
+      'path=src&followSingleChild=foo'
+    ])
+      expect((await app.inject({ url: `${url}&${query}`, headers })).statusCode).toBe(400);
+    expect(requestNode).toHaveBeenCalledTimes(1);
+  });
+
   it('relays only explicitly enabled nonblocking file searches and preserves legacy defaults', async () => {
     const { app, requestNode, headers } = fixture();
     requestNode.mockResolvedValue({

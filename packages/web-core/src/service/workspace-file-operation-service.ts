@@ -1,4 +1,5 @@
 import type { ScopedHttpService } from './scoped-http-service.js';
+import { workspaceSingleChildPagesSchema } from '@myagentroam/protocol';
 import type {
   WorkspaceFileTreePage,
   WorkspaceFileTreeWorkspace
@@ -20,15 +21,30 @@ export function createWorkspaceFileOperationService(input: {
     current?: () => boolean
   ) => Promise<void>;
 }) {
-  async function list(target: WorkspaceFileOperationTarget, path: string, cursor?: string) {
+  async function list(
+    target: WorkspaceFileOperationTarget,
+    path: string,
+    cursor?: string,
+    followSingleChild?: true
+  ) {
     const parameters = new URLSearchParams({ nodeId: target.nodeId, path, limit: '200' });
     if (cursor !== undefined) parameters.set('cursor', cursor);
+    if (followSingleChild) parameters.set('followSingleChild', 'true');
     const result = await input.http.request(
       `/api/workspaces/${encodeURIComponent(target.workspaceId)}/files?${parameters}`
     );
     if (!isFilePage(result)) throw new Error('NODE_RESPONSE_INVALID');
     const workspace = filePageWorkspace(result.workspace);
-    return { ...result.files, ...(workspace === undefined ? {} : { workspace }) };
+    const { descendantPages, ...files } = result.files;
+    const chain =
+      followSingleChild && descendantPages !== undefined
+        ? workspaceSingleChildPagesSchema.safeParse(descendantPages)
+        : undefined;
+    return {
+      ...files,
+      ...(chain?.success ? { descendantPages: chain.data } : {}),
+      ...(workspace === undefined ? {} : { workspace })
+    };
   }
   async function preflight(
     target: WorkspaceFileOperationTarget,

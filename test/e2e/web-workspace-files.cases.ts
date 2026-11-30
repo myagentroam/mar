@@ -1976,10 +1976,32 @@ test('Files warns when a compact drag target changes without attempting a move',
     ],
     ['src', [{ path: 'src/nested', name: 'nested', kind: 'DIRECTORY' }]]
   ]);
+  const reads: (readonly [string, string | null])[] = [];
   await page.route(/\/api\/workspaces\/workspace-1\/files(?:\?.*)?$/, (route) => {
-    const path = new URL(route.request().url()).searchParams.get('path') ?? '.';
+    const query = new URL(route.request().url()).searchParams;
+    const path = query.get('path') ?? '.';
+    const follow = query.get('followSingleChild');
+    reads.push([path, follow]);
     return json(route, {
-      files: { entries: directories.get(path) ?? [], nextCursor: null, truncated: false }
+      files: {
+        entries: directories.get(path) ?? [],
+        nextCursor: null,
+        truncated: false,
+        ...(path === 'src' && follow === 'true'
+          ? {
+              descendantPages: [
+                {
+                  path: 'src/nested',
+                  nextCursor: null,
+                  truncated: false,
+                  entries: [
+                    { path: 'src/nested/inside.txt', name: 'inside.txt', kind: 'FILE', size: 1 }
+                  ]
+                }
+              ]
+            }
+          : {})
+      }
     });
   });
   await page.goto('/console');
@@ -1995,14 +2017,18 @@ test('Files warns when a compact drag target changes without attempting a move',
 
   const tree = page.getByRole('tree', { name: '文件树' });
   await tree.getByRole('treeitem', { name: 'src', exact: true }).click();
-  const target = tree.getByRole('treeitem', { name: 'src/nested', exact: true });
+  const target = tree.locator('[data-segment-path="src/nested"]');
   const file = tree.getByRole('treeitem', { name: 'notes.txt', exact: true });
   const other = tree.getByRole('treeitem', { name: 'test', exact: true });
+  await expect(
+    tree.getByRole('treeitem', { name: 'src/nested/inside.txt', exact: true })
+  ).toBeVisible();
+  expect(reads.filter(([path]) => path !== '.')).toEqual([['src', 'true']]);
   await expect(target).toBeVisible();
   const move = await page.evaluateHandle(() => new DataTransfer());
   await file.dispatchEvent('dragstart', { dataTransfer: move });
-  await target.locator('..').dispatchEvent('dragenter', { dataTransfer: move });
-  await expect(target.locator('..')).toHaveClass(/\bdrop-target\b/u);
+  await target.dispatchEvent('dragenter', { dataTransfer: move });
+  await expect(target).toHaveClass(/\bdrop-target\b/u);
   await other.locator('..').dispatchEvent('drop', { dataTransfer: move });
   await expect(page.locator('.mar-message--warning')).toHaveText(
     '放置目标已变化，未执行操作。请重新拖到目标文件夹。'

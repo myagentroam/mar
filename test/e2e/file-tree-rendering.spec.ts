@@ -217,8 +217,9 @@ test('File tree keeps keyboard focus on the same folder when a compact row split
     await expect(nested).toBeFocused();
     await expect(nested).toHaveAttribute('tabindex', '0');
     await page.keyboard.press('ArrowRight');
-    const deeper = tree.getByRole('treeitem', { name: 'src/nested/deeper', exact: true });
+    const deeper = tree.locator('[data-file-path="src/nested/deeper"]');
     await expect(deeper).toHaveText('nested/deeper');
+    await expect(deeper).toHaveAccessibleName('src/nested');
     await expect(deeper).toBeFocused();
     await expect(deeper).toHaveAttribute('tabindex', '0');
   } finally {
@@ -286,6 +287,121 @@ test('File tree keeps a compact drag target stable while it expands', async ({ p
     await page.locator('.workspace-file-tree').dispatchEvent('drop', { dataTransfer: text });
     expect(await outcome.textContent()).toBe('invalid-move-target');
     await Promise.all([dataTransfer.dispose(), text.dispose()]);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('File tree selects, moves, uploads and opens menus on individual compact segments', async ({
+  page
+}) => {
+  const fixture = await startCustomThemeFixture();
+  try {
+    await page.goto(`${fixture.url}file-tree.html?compact-folders&drop-targets`);
+    const tree = page.getByRole('tree');
+    const row = tree.locator('[data-file-path="src/nested"]');
+    const parent = row.locator('[data-segment-path="src"]');
+    const last = row.locator('[data-segment-path="src/nested"]');
+    const menu = tree.getByRole('menu');
+    const file = tree.getByRole('treeitem', { name: 'notes.txt', exact: true });
+    const outcome = page.getByRole('status', { name: 'Drop outcome' });
+    const files = await page.evaluateHandle(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['x'], 'upload.txt'));
+      return transfer;
+    });
+    const move = await page.evaluateHandle(() => new DataTransfer());
+
+    await parent.click();
+    await expect(parent).toHaveClass(/is-selected/u);
+    await expect(last).not.toHaveClass(/is-selected/u);
+    await expect(row.locator('..')).not.toHaveClass(/\bselected\b/u);
+    await expect(row).toHaveAttribute('aria-expanded', 'false');
+    await expect(row).toHaveAccessibleName('src');
+    await row.press('ArrowRight');
+    await expect(last).toHaveClass(/is-selected/u);
+    await row.press('ArrowLeft');
+    await row
+      .locator('..')
+      .getByRole('button', { name: 'More actions for src', exact: true })
+      .click();
+    await menu.getByRole('menuitem', { name: 'New folder' }).click();
+    await expect(page.getByRole('status', { name: 'Menu outcome' })).toHaveText(
+      'CREATE_DIRECTORY: src'
+    );
+    await parent.click({ button: 'right' });
+    await menu.getByRole('menuitem', { name: 'Copy relative path' }).click();
+    await expect(page.getByRole('status', { name: 'Menu outcome' })).toHaveText('COPY_PATH: src');
+
+    await file.dispatchEvent('dragstart', { dataTransfer: move });
+    await parent.dispatchEvent('dragover', { dataTransfer: move });
+    await expect(parent).toHaveClass(/\bdrop-target\b/u);
+    await expect(last).not.toHaveClass(/\bdrop-target\b/u);
+    await expect(row.locator('..')).not.toHaveClass(/\bdrop-target\b/u);
+    await parent.dispatchEvent('drop', { dataTransfer: move });
+    await expect(outcome).toHaveText('notes.txt → src');
+
+    await parent.dispatchEvent('dragover', { dataTransfer: files });
+    await expect(parent).toHaveClass(/is-upload-drop-target/u);
+    await parent.dispatchEvent('drop', { dataTransfer: files });
+    await expect(outcome).toHaveText('upload.txt ⇢ src');
+
+    await parent.dispatchEvent('pointerdown');
+    await row.dispatchEvent('dragstart', { dataTransfer: move });
+    const other = tree.getByRole('treeitem', { name: 'test', exact: true }).locator('..');
+    await other.dispatchEvent('dragenter', { dataTransfer: move });
+    await other.dispatchEvent('drop', { dataTransfer: move });
+    await expect(outcome).toHaveText('src → test');
+
+    await file.dispatchEvent('dragstart', { dataTransfer: move });
+    await parent.dispatchEvent('dragover', { dataTransfer: move, clientX: 30, clientY: 80 });
+    await page.evaluate(() => document.dispatchEvent(new Event('fixture:refresh-tree')));
+    const refreshedTarget = tree.locator('[data-file-path="src/nested"]');
+    await refreshedTarget.dispatchEvent('dragover', {
+      dataTransfer: move,
+      clientX: 30,
+      clientY: 80
+    });
+    await refreshedTarget.dispatchEvent('drop', { dataTransfer: move, clientX: 30, clientY: 80 });
+    await expect(outcome).toHaveText('target-changed');
+    await expect(tree.locator('[data-file-path="src"]')).toHaveAttribute('aria-selected', 'true');
+    await Promise.all([move.dispose(), files.dispose()]);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('File tree does not redirect a compact root upload after refresh', async ({ page }) => {
+  const fixture = await startCustomThemeFixture();
+  try {
+    await page.goto(`${fixture.url}file-tree.html?compact-folders&drop-targets`);
+    const tree = page.locator('.workspace-file-tree');
+    const files = await page.evaluateHandle(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['x'], 'upload.txt'));
+      return transfer;
+    });
+    const outcome = page.getByRole('status', { name: 'Drop outcome' });
+    const stationary = { dataTransfer: files, clientX: 30, clientY: 80 };
+    await tree.dispatchEvent('dragenter', stationary);
+    await expect(tree).toHaveClass(/is-root-drop-target/u);
+    await page.evaluate(() => document.dispatchEvent(new Event('fixture:refresh-tree')));
+    const target = tree.locator('[data-file-path="src/nested"]');
+    await target.dispatchEvent('dragover', stationary);
+    await target.dispatchEvent('drop', stationary);
+    await expect(outcome).toHaveText('target-changed');
+
+    await tree.dispatchEvent('dragenter', stationary);
+    await expect(tree).toHaveClass(/is-root-drop-target/u);
+    await page.evaluate(() => document.dispatchEvent(new Event('fixture:refresh-tree')));
+    await target.dispatchEvent('dragover', stationary);
+    await expect(tree).toHaveClass(/is-root-drop-target/u);
+    const moved = { ...stationary, clientY: 90 };
+    await target.dispatchEvent('dragover', moved);
+    await expect(tree).not.toHaveClass(/is-root-drop-target/u);
+    await target.dispatchEvent('drop', moved);
+    await expect(outcome).toHaveText('upload.txt ⇢ src/nested');
+    await files.dispose();
   } finally {
     await fixture.close();
   }

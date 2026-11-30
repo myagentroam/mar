@@ -14,6 +14,11 @@ export interface WorkspaceFileTreePage {
   readonly entries: readonly WorkspaceFileTreeEntry[];
   readonly nextCursor: string | null;
   readonly workspace?: WorkspaceFileTreeWorkspace;
+  readonly descendantPages?: readonly {
+    readonly path: string;
+    readonly entries: readonly WorkspaceFileTreeEntry[];
+    readonly nextCursor: string | null;
+  }[];
 }
 
 export interface WorkspaceFileTreeWorkspace {
@@ -40,6 +45,7 @@ export interface WorkspaceFileTreeVisibleRow {
   readonly depth: number;
   readonly loadMore: boolean;
   readonly compactedFrom?: string;
+  readonly segments?: readonly WorkspaceFileTreeNode[];
 }
 
 export interface WorkspaceFileTreeWindow {
@@ -56,7 +62,11 @@ export interface WorkspaceFileTreeSnapshot {
 
 interface WorkspaceFileTreeOptions {
   readonly workspaceName: () => string;
-  readonly list: (path: string, cursor?: string) => Promise<WorkspaceFileTreePage>;
+  readonly list: (
+    path: string,
+    cursor?: string,
+    followSingleChild?: true
+  ) => Promise<WorkspaceFileTreePage>;
 }
 
 export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions) {
@@ -72,11 +82,12 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
 
   async function load(
     node: WorkspaceFileTreeNode,
-    append = false
+    append = false,
+    followSingleChild?: true
   ): Promise<WorkspaceFileTreePage | undefined> {
     const pending = pendingLoads.get(node);
     if (pending !== undefined) return pending;
-    const request = loadPage(node, append);
+    const request = loadPage(node, append, followSingleChild);
     pendingLoads.set(node, request);
     try {
       return await request;
@@ -87,19 +98,19 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
 
   async function loadPage(
     node: WorkspaceFileTreeNode,
-    append = false
+    append: boolean,
+    followSingleChild?: true
   ): Promise<WorkspaceFileTreePage | undefined> {
     if (node.kind !== 'DIRECTORY' || node.loading) return undefined;
     const current = generation;
     const rootRequest = node === root.value ? rootRevision : undefined;
-    const valid = () =>
-      current === generation && (rootRequest === undefined || rootRequest === rootRevision);
+    const ownsLoading = () => rootRequest === undefined || rootRequest === rootRevision;
+    const valid = () => current === generation && ownsLoading();
     node.loading = true;
     try {
-      const page = await options.list(
-        node.path,
-        append ? (node.nextCursor ?? undefined) : undefined
-      );
+      const page = followSingleChild
+        ? await options.list(node.path, undefined, true)
+        : await options.list(node.path, append ? (node.nextCursor ?? undefined) : undefined);
       if (!valid()) return undefined;
       node.children = mergeChildren(append ? node.children : [], page.entries);
       node.nextCursor = page.nextCursor;
@@ -107,6 +118,7 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
       node.failedAppend = undefined;
       node.failure = undefined;
       node.placeholder = false;
+      if (followSingleChild) applyDirectoryChain(node, page.descendantPages ?? []);
       return page;
     } catch (error) {
       if (valid()) {
@@ -115,16 +127,40 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
       }
       return undefined;
     } finally {
-      if (valid()) {
-        node.loading = false;
-      }
+      // A failed refresh can keep this node visible after invalidating its results.
+      // Finish its spinner unless a newer root page already took over the load.
+      if (ownsLoading()) node.loading = false;
     }
   }
 
-  async function toggle(node: WorkspaceFileTreeNode): Promise<void> {
+  function applyDirectoryChain(
+    start: WorkspaceFileTreeNode,
+    pages: NonNullable<WorkspaceFileTreePage['descendantPages']>
+  ): void {
+    let parent = start;
+    for (const page of pages) {
+      const child = parent.children[0];
+      if (
+        parent.nextCursor !== null ||
+        parent.children.length !== 1 ||
+        child?.kind !== 'DIRECTORY' ||
+        child.path !== page.path ||
+        child.path !== `${parent.path}/${child.name}`
+      )
+        break;
+      child.children = mergeChildren([], page.entries);
+      child.nextCursor = page.nextCursor;
+      child.loaded = true;
+      child.expanded = true;
+      parent = child;
+    }
+  }
+
+  async function toggle(node: WorkspaceFileTreeNode, followSingleChild?: true): Promise<void> {
     if (node.kind !== 'DIRECTORY') return;
     node.expanded = !node.expanded;
-    if (node.expanded && !node.loaded) await load(node);
+    if (node.expanded && !node.loaded)
+      await load(node, false, node.path === '.' ? undefined : followSingleChild);
   }
 
   function reset(): void {
@@ -137,7 +173,6 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
   async function refresh(): Promise<WorkspaceFileTreePage | undefined> {
     const expanded = expandedPaths(root.value);
     const loadedCounts = directoryChildCounts(root.value);
-    const selected = selectedPath.value;
     generation += 1;
     const current = generation;
     const nextRoot = createRoot(options.workspaceName());
@@ -156,6 +191,7 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
       if (!(await loadToCount(node, loadedCounts.get(path) ?? 0))) return failed(node);
     }
     if (current !== generation) return undefined;
+    const selected = selectedPath.value;
     // Workspace metadata can arrive while the replacement tree is loading.
     nextRoot.name = options.workspaceName();
     root.value = nextRoot;
@@ -298,6 +334,7 @@ export function visibleWorkspaceFileTreeRows(
   const rows: WorkspaceFileTreeVisibleRow[] = [];
   const visit = (start: WorkspaceFileTreeNode, depth: number) => {
     let node = start;
+    let segments: WorkspaceFileTreeNode[] | undefined;
     if (mode === 'compact' && start !== root) {
       // Only an authoritative, fully read parent can hide an intermediate level.
       while (
@@ -314,13 +351,14 @@ export function visibleWorkspaceFileTreeRows(
         const child = node.children[0];
         if (child?.kind !== 'DIRECTORY' || child.placeholder) break;
         node = child;
+        (segments ??= [start]).push(node);
       }
     }
     rows.push({
       node,
       depth,
       loadMore: false,
-      ...(node !== start ? { compactedFrom: start.path } : {})
+      ...(segments === undefined ? {} : { compactedFrom: start.path, segments })
     });
     if (node.kind !== 'DIRECTORY' || !node.expanded) return;
     for (const child of node.children) visit(child, depth + 1);

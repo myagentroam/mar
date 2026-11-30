@@ -32,7 +32,7 @@ const nested = {
     ? [{ ...file, path: 'src/nested/deeper', name: 'deeper', kind: 'DIRECTORY' as const }]
     : []
 };
-const root = reactive<WorkspaceFileTreeNode>({
+const root = ref<WorkspaceFileTreeNode>({
   ...file,
   path: '.',
   name: 'workspace',
@@ -73,12 +73,22 @@ const root = reactive<WorkspaceFileTreeNode>({
     }))
   ]
 });
-if (compactFolders)
+if (compactFolders) {
+  const sibling = { ...nested, path: 'src/sibling', name: 'sibling', children: [] };
   document.addEventListener('fixture:add-sibling', () => {
-    root.children
-      .find((node) => node.path === 'src')!
-      .children.push({ ...nested, path: 'src/sibling', name: 'sibling', children: [] });
+    root.value.children.find((node) => node.path === 'src')!.children.push(sibling);
   });
+  document.addEventListener('fixture:refresh-tree', () => {
+    root.value = {
+      ...root.value,
+      children: root.value.children.map((node) =>
+        node.path === 'src' && !node.children.some(({ path }) => path === sibling.path)
+          ? { ...node, children: [...node.children, sibling] }
+          : node
+      )
+    };
+  });
+}
 const state = reactive({
   selectedPath: '',
   disabled: false,
@@ -86,6 +96,7 @@ const state = reactive({
   mobileViewport: false
 });
 const dropOutcome = ref('');
+const menuOutcome = ref('');
 createTooltipApp({
   render: () =>
     h('main', [
@@ -129,8 +140,8 @@ createTooltipApp({
         'button',
         {
           onClick: () => {
-            root.loading = !root.loading;
-            root.loaded = !root.loading;
+            root.value.loading = !root.value.loading;
+            root.value.loaded = !root.value.loading;
           }
         },
         'Toggle loading'
@@ -148,7 +159,7 @@ createTooltipApp({
         'button',
         {
           onClick: () => {
-            root.expanded = !root.expanded;
+            root.value.expanded = !root.value.expanded;
           }
         },
         'Toggle directory'
@@ -156,17 +167,23 @@ createTooltipApp({
       h('button', { onClick: () => localePreferenceService().setLocale('zh-CN') }, 'Change locale'),
       h('section', { style: 'width:240px;height:491px;display:flex;margin-top:12px' }, [
         h(WorkspaceFileTree, {
-          root,
+          root: root.value,
           filter: '',
           viewMode: compactFolders ? 'compact' : 'tree',
           ...state,
+          onSelect: (node: WorkspaceFileTreeNode) => (state.selectedPath = node.path),
+          onAction: (command: string, node: WorkspaceFileTreeNode) =>
+            (menuOutcome.value = `${command}: ${node.path}`),
           onToggle: (node: WorkspaceFileTreeNode) => (node.expanded = !node.expanded),
           onMove: (source: WorkspaceFileTreeNode, target: WorkspaceFileTreeNode) =>
             (dropOutcome.value = `${source.path} → ${target.path}`),
+          onDropFiles: (path: string, files: readonly File[]) =>
+            (dropOutcome.value = `${files[0]?.name} ⇢ ${path}`),
           onInvalidDrop: (reason: string) => (dropOutcome.value = reason)
         })
       ]),
-      dropTargets ? h('output', { 'aria-label': 'Drop outcome' }, dropOutcome.value) : undefined
+      dropTargets ? h('output', { 'aria-label': 'Drop outcome' }, dropOutcome.value) : undefined,
+      compactFolders ? h('output', { 'aria-label': 'Menu outcome' }, menuOutcome.value) : undefined
     ])
 })
   .use(i18n)

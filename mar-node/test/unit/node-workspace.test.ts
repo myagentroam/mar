@@ -284,6 +284,37 @@ describe('Node path and reconnection safety', () => {
     expect(exclude).not.toContain('# BEGIN MyAgentRoam Skills');
   });
 
+  it('returns a bounded single-child directory chain in one listing and stops at the first branch or page', async () => {
+    const root = await temporaryDirectory();
+    await mkdir(join(root, 'src/main/java/pkg'), { recursive: true });
+    await writeFile(join(root, 'src/main/java/App.java'), '');
+    await expect(listWorkspaceFiles(root, 'src', undefined, 200, true)).resolves.toMatchObject({
+      entries: [{ path: 'src/main', kind: 'DIRECTORY' }],
+      descendantPages: [
+        { path: 'src/main', entries: [{ path: 'src/main/java' }], nextCursor: null },
+        {
+          path: 'src/main/java',
+          entries: [{ path: 'src/main/java/App.java' }, { path: 'src/main/java/pkg' }],
+          nextCursor: null
+        }
+      ]
+    });
+    const paginated = await listWorkspaceFiles(root, 'src', undefined, 1, true);
+    expect(paginated.descendantPages?.at(-1)).toMatchObject({
+      path: 'src/main/java',
+      truncated: true,
+      nextCursor: expect.any(String)
+    });
+    expect((await listWorkspaceFiles(root, 'src')).descendantPages).toBeUndefined();
+    expect(
+      (await listWorkspaceFiles(root, '.', undefined, 200, true)).descendantPages
+    ).toBeUndefined();
+    await mkdir(join(root, 'deep', ...Array.from({ length: 10 }, () => 'd')), { recursive: true });
+    expect(
+      (await listWorkspaceFiles(root, 'deep', undefined, 200, true)).descendantPages
+    ).toHaveLength(7);
+  });
+
   it('lists only regular files under the root and rejects .git, escapes, and binary reads', async () => {
     const root = await temporaryDirectory();
     const nested = join(root, 'src');
