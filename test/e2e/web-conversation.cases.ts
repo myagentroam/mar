@@ -518,7 +518,7 @@ test('Ctrl-click attachment previews do not navigate Workspace directories or sh
     const popup = await popupPromise;
     await expect(popup).toHaveURL(/standaloneFile=1/);
     expect(new URL(popup.url()).searchParams.get('path')).toBe(path);
-    const preview = popup.getByRole('dialog', { name: `${path} 文件预览` });
+    const preview = popup.getByRole('region', { name: `${path} 文件预览`, exact: true });
     await expect(preview).toBeVisible();
     await expect
       .poll(() => preview.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth))

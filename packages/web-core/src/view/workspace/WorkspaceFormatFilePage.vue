@@ -1,11 +1,18 @@
 <script setup lang="ts">
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
+import {
+  FilePreviewView,
+  type PreviewKind,
+  type PreviewStatus
+} from '@myagentroam/mar-file-preview';
 import './file-preview.css';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { translate } from '../../service/locale-preference-service.js';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
+import { createMobileLayerHistoryService } from '../../service/mobile-layer-history-service.js';
+import { currentLocale, translate } from '../../service/locale-preference-service.js';
 import { createFilePreviewWindowInteractionService } from '../../service/file-preview-window-interaction-service.js';
 import {
   closeAllTabsKeys,
@@ -14,14 +21,9 @@ import {
 } from '../../service/console-shortcut-keys.js';
 import { type FilePreviewKind } from '../../util/file-preview.js';
 import { fileSizeLabel } from '../../util/file-presentation.js';
-import ImagePreviewControls from '../common/ImagePreviewControls.vue';
-import ImagePreviewViewport from '../common/ImagePreviewViewport.vue';
-import FilePreviewLoading from './FilePreviewLoading.vue';
-import PdfFilePreview from './PdfFilePreview.vue';
+import ImagePreviewControls from '@myagentroam/mar-file-preview/image-controls';
 import WorkspaceFilePageFrame from './WorkspaceFilePageFrame.vue';
 import FilePreviewState from './FilePreviewState.vue';
-
-import OfficeFilePreview from './OfficeFilePreview.vue';
 
 interface FileContent {
   readonly path: string;
@@ -54,29 +56,35 @@ const emit = defineEmits<{
 }>();
 
 const root = ref<{ readonly root: HTMLElement | undefined }>();
-const imageViewport = ref<InstanceType<typeof ImagePreviewViewport>>();
-const imageControls = computed(() => imageViewport.value?.controls);
-const rendererError = ref(false);
-const rendererLoading = ref(false);
-const officeKind = computed(() => {
-  const kind = props.kind;
-  return kind === 'document' || kind === 'spreadsheet' || kind === 'presentation'
-    ? kind
-    : undefined;
+// The caller owns the authorized URL; this page owns window and download actions.
+// The preview service borrows the URL and owns renderer selection and teardown.
+const preview = ref<InstanceType<typeof FilePreviewView>>();
+const imageControls = computed(() => preview.value?.imageControls);
+const rendererStatus = ref<PreviewStatus>('idle');
+const closeChild = shallowRef<() => void>();
+const childHistory = createMobileLayerHistoryService({
+  isOpen: () => props.active && closeChild.value !== undefined,
+  close: () => closeChild.value?.()
+});
+const metadata = computed(() => {
+  if (props.kind === 'text' || props.kind === 'unsupported') return undefined;
+  return {
+    name:
+      props.kind === 'image'
+        ? props.file.path
+        : (props.file.path.split('/').at(-1) ?? props.file.path),
+    kind: props.kind satisfies PreviewKind
+  };
+});
+const source = computed(() =>
+  props.contentUrl ? { type: 'url' as const, url: props.contentUrl } : undefined
+);
+watch([source, metadata], () => {
+  rendererStatus.value = 'idle';
 });
 
-watch(
-  () => [props.contentUrl, props.kind],
-  () => {
-    rendererError.value = false;
-    rendererLoading.value = ['pdf', 'document', 'spreadsheet', 'presentation'].includes(props.kind);
-  },
-  { immediate: true }
-);
-
-function rendererFailed(): void {
-  rendererError.value = true;
-  rendererLoading.value = false;
+function onEmbeddedKeydown(event: KeyboardEvent): void {
+  consoleKeyboardShortcutService.handle(event, 'file-preview');
 }
 
 function focus(): void {
@@ -97,8 +105,12 @@ const windowInteraction = createFilePreviewWindowInteractionService({
 onMounted(() => {
   if (props.active !== false) focus();
   if (props.fullscreen) windowInteraction.mount();
+  if (props.kind === 'spreadsheet') childHistory.start();
 });
-onBeforeUnmount(() => windowInteraction.dispose());
+onBeforeUnmount(() => {
+  childHistory.dispose();
+  windowInteraction.dispose();
+});
 
 defineExpose({
   focus,
@@ -131,6 +143,7 @@ defineExpose({
       <ImagePreviewControls
         class="file-image-controls"
         :controls="imageControls"
+        :locale="currentLocale()"
         placement="bottom"
       />
     </template>
@@ -165,6 +178,7 @@ defineExpose({
         v-if="imageControls"
         class="workspace-floating-actions-group"
         :controls="imageControls"
+        :locale="currentLocale()"
         animated-menu
       />
       <MarButton
@@ -204,65 +218,27 @@ defineExpose({
     </template>
     <main class="mar-file-preview-content">
       <template v-if="!loading">
+        <FilePreviewView
+          v-if="metadata && source && rendererStatus !== 'error'"
+          ref="preview"
+          :metadata="metadata"
+          :source="source"
+          :locale="currentLocale()"
+          :active="active"
+          external-image-controls
+          @status-change="rendererStatus = $event"
+          @embedded-keydown="onEmbeddedKeydown"
+          @transient-layer-change="closeChild = $event"
+        />
         <FilePreviewState
-          v-if="rendererError"
-          :message="translate('generated.filePreviewDialog.previewFailedDownloadInstead')"
-        >
-          <template #actions
-            ><MarButton :loading="downloading" @click="emit('download')">{{
-              translate('generated.filePreviewDialog.downloadFile')
-            }}</MarButton></template
-          >
-        </FilePreviewState>
-        <ImagePreviewViewport
-          v-else-if="kind === 'image' && contentUrl"
-          ref="imageViewport"
-          :key="contentUrl"
-          external-controls
-          image-class="file-binary-preview"
-          :src="contentUrl"
-          :alt="file.path"
-          @error="rendererFailed"
-        />
-        <video
-          v-else-if="kind === 'video' && contentUrl"
-          class="file-binary-preview file-video-preview"
-          :src="contentUrl"
-          controls
-          preload="metadata"
-          @error="rendererFailed"
-        />
-        <audio
-          v-else-if="kind === 'audio' && contentUrl"
-          class="file-audio-preview"
-          :src="contentUrl"
-          controls
-          preload="metadata"
-          @error="rendererFailed"
-        />
-        <div v-else-if="kind === 'pdf' && contentUrl" class="file-pdf-preview">
-          <PdfFilePreview
-            :src="contentUrl"
-            @rendered="rendererLoading = false"
-            @error="rendererFailed"
-          />
-          <FilePreviewLoading v-if="rendererLoading" overlay />
-        </div>
-        <div v-else-if="officeKind && contentUrl" class="file-office-preview">
-          <OfficeFilePreview
-            :key="`${officeKind}:${contentUrl}`"
-            :kind="officeKind"
-            :src="contentUrl"
-            :filename="file.path.split('/').at(-1) ?? file.path"
-            :active="active !== false"
-            @rendered="rendererLoading = false"
-            @error="rendererFailed"
-          />
-          <FilePreviewLoading v-if="rendererLoading" overlay />
-        </div>
-        <FilePreviewState
-          v-else
-          :message="translate('generated.filePreviewDialog.thisFileTypeCannotBePreviewedIn')"
+          v-if="rendererStatus === 'error' || !metadata || !source"
+          :message="
+            translate(
+              rendererStatus === 'error'
+                ? 'generated.filePreviewDialog.previewFailedDownloadInstead'
+                : 'generated.filePreviewDialog.thisFileTypeCannotBePreviewedIn'
+            )
+          "
         >
           <template #actions
             ><MarButton :loading="downloading" @click="emit('download')">{{
@@ -285,38 +261,15 @@ defineExpose({
   overflow: auto;
 }
 
-.file-binary-preview {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-}
-
 .file-image-controls {
   border-inline-end: 1px solid var(--mar-border-subtle);
   padding-inline-end: var(--image-action-gap, 0.375rem);
 }
 
-.file-audio-preview {
-  width: min(36rem, 100%);
-}
-
 @media (max-width: 767px) {
   /* Keep native controls out of the overlay without adding a toolbar row. */
-  .mar-file-preview-content:has(> :is(.file-video-preview, .file-audio-preview)) {
+  .mar-file-preview-content:has(> .is-native-media) {
     padding-block-end: calc(1rem + var(--file-preview-action-clearance, 0px));
   }
-}
-
-.file-pdf-preview,
-.file-office-preview {
-  position: relative;
-  isolation: isolate;
-  width: 100%;
-  height: 100%;
-}
-
-.file-office-preview {
-  container-type: size;
-  overflow: hidden;
 }
 </style>

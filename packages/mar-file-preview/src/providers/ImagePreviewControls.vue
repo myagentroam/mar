@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { ImagePreviewPoint } from '../../util/image-preview-geometry.js';
+import type { ImagePreviewPoint } from './image-preview-geometry.js';
 
 export interface ImagePreviewControlState {
   readonly canZoomOut: boolean;
@@ -15,14 +15,20 @@ export interface ImagePreviewControlState {
 <script setup lang="ts">
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDropdown, MarDropdownItem, MarDropdownMenu } from '@myagentroam/mar-ui/dropdown';
+import { inject } from 'vue';
+import { marUiTooltipDirectiveKey } from '@myagentroam/mar-ui/tooltip';
 import { marIcon } from '@myagentroam/mar-ui/icons';
-import { translate } from '../../service/locale-preference-service.js';
+import { imagePreviewLabels } from './image-preview-labels.js';
+import type { PreviewLocale } from '../types.js';
 
 defineProps<{
   controls: ImagePreviewControlState;
+  locale?: PreviewLocale;
   placement?: 'top' | 'bottom';
   animatedMenu?: boolean;
 }>();
+
+const vTooltip = inject(marUiTooltipDirectiveKey, undefined) ?? {};
 
 const directions = [
   { key: 'up', icon: 'chevron-up', x: 0, y: 1 },
@@ -36,12 +42,12 @@ const directions = [
   <div
     class="mar-image-preview-controls"
     role="group"
-    :aria-label="translate('imageViewport.actions')"
+    :aria-label="imagePreviewLabels[locale ?? 'en-US'].actions"
   >
     <MarButton
       class="image-preview-control"
-      v-tooltip="translate('imageViewport.zoomOut')"
-      :aria-label="translate('imageViewport.zoomOut')"
+      v-tooltip="imagePreviewLabels[locale ?? 'en-US'].zoomOut"
+      :aria-label="imagePreviewLabels[locale ?? 'en-US'].zoomOut"
       :icon="marIcon('zoom-out')"
       :disabled="!controls.canZoomOut"
       circle
@@ -49,8 +55,8 @@ const directions = [
     />
     <MarButton
       class="image-preview-control"
-      v-tooltip="translate('imageViewport.fit')"
-      :aria-label="translate('imageViewport.fit')"
+      v-tooltip="imagePreviewLabels[locale ?? 'en-US'].fit"
+      :aria-label="imagePreviewLabels[locale ?? 'en-US'].fit"
       :icon="marIcon('fit')"
       :disabled="!controls.canZoomOut"
       circle
@@ -58,8 +64,8 @@ const directions = [
     />
     <MarButton
       class="image-preview-control"
-      v-tooltip="translate('imageViewport.zoomIn')"
-      :aria-label="translate('imageViewport.zoomIn')"
+      v-tooltip="imagePreviewLabels[locale ?? 'en-US'].zoomIn"
+      :aria-label="imagePreviewLabels[locale ?? 'en-US'].zoomIn"
       :icon="marIcon('zoom-in')"
       :disabled="!controls.canZoomIn"
       circle
@@ -72,13 +78,13 @@ const directions = [
     >
       <MarButton
         class="image-preview-control"
-        v-tooltip="translate('imageViewport.pan.label')"
-        :aria-label="translate('imageViewport.pan.label')"
+        v-tooltip="imagePreviewLabels[locale ?? 'en-US'].pan.label"
+        :aria-label="imagePreviewLabels[locale ?? 'en-US'].pan.label"
         :icon="marIcon('pan')"
         circle
       />
       <template #dropdown>
-        <MarDropdownMenu :aria-label="translate('imageViewport.pan.label')">
+        <MarDropdownMenu :aria-label="imagePreviewLabels[locale ?? 'en-US'].pan.label">
           <MarDropdownItem
             v-for="direction in directions"
             :key="direction.key"
@@ -86,7 +92,7 @@ const directions = [
             :disabled="!controls.canPanToward(direction)"
             @click="controls.panByViewportStep(direction)"
           >
-            {{ translate(`imageViewport.pan.${direction.key}`) }}
+            {{ imagePreviewLabels[locale ?? 'en-US'].pan[direction.key] }}
           </MarDropdownItem>
         </MarDropdownMenu>
       </template>

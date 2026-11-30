@@ -5,7 +5,7 @@ import {
   fitPreviewImage,
   MAX_IMAGE_ZOOM,
   zoomPreviewTransform
-} from '../../src/util/image-preview-geometry.js';
+} from '@myagentroam/mar-file-preview/image-geometry';
 
 describe('image preview geometry', () => {
   it('fits both axes proportionally without enlarging small images', () => {

@@ -18,7 +18,14 @@ test('PWA prepares the offline shell without downloading Office renderers', asyn
     await waitForController(page);
 
     // Check server requests: install fetches are not page requests.
-    for (const pattern of [/\/docx-preview-/u, /\/sheet\.worker-/u, /\/pptx\.worker-/u]) {
+    for (const pattern of [
+      /\/DocxPreview-/u,
+      /\/XlsxPreview-/u,
+      /\/PptxPreview-/u,
+      /\/docx-preview-/u,
+      /\/sheet\.worker-/u,
+      /\/pptx\.worker-/u
+    ]) {
       const assets = fixture.scriptAssets.filter(({ path }) => pattern.test(path));
       expect(assets.length).toBeGreaterThan(0);
       for (const { path } of assets) expect(fixture.requests).not.toContain(path);

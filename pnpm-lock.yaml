@@ -347,6 +347,52 @@ importers:
 
   packages/computer-runtime-win32-x64: {}
 
+  packages/mar-file-preview:
+    dependencies:
+      '@file-viewer/pptx':
+        specifier: 3.3.7
+        version: 3.3.7
+      '@file-viewer/renderer-spreadsheet':
+        specifier: 3.3.7
+        version: 3.3.7
+      '@myagentroam/mar-ui':
+        specifier: workspace:*
+        version: link:../mar-ui
+      billboard.js:
+        specifier: 4.1.4
+        version: 4.1.4
+      d3-format:
+        specifier: 3.1.3
+        version: 3.1.3
+      docx-preview:
+        specifier: 0.4.1
+        version: 0.4.1
+      dompurify:
+        specifier: ^3.5.0
+        version: 3.5.0
+      markdown-it:
+        specifier: ^15.0.3
+        version: 15.0.3
+      markdown-it-task-lists:
+        specifier: ^2.1.1
+        version: 2.1.1
+      mermaid:
+        specifier: ^11.17.1
+        version: 11.17.1
+      pdfjs-dist:
+        specifier: ^6.2.108
+        version: 6.2.108
+      vue:
+        specifier: ^3.5.46
+        version: 3.5.46(typescript@5.9.3)
+    devDependencies:
+      '@types/d3-format':
+        specifier: 3.0.4
+        version: 3.0.4
+      '@types/markdown-it':
+        specifier: ^14.1.2
+        version: 14.1.2
+
   packages/mar-ui:
     dependencies:
       async-validator:
@@ -428,18 +474,15 @@ importers:
       '@codemirror/view':
         specifier: ^6.43.9
         version: 6.43.9
-      '@file-viewer/pptx':
-        specifier: 3.3.7
-        version: 3.3.7
-      '@file-viewer/renderer-spreadsheet':
-        specifier: 3.3.7
-        version: 3.3.7
       '@lezer/highlight':
         specifier: ^1.2.3
         version: 1.2.3
       '@myagentroam/code-navigation':
         specifier: workspace:*
         version: link:../code-navigation
+      '@myagentroam/mar-file-preview':
+        specifier: workspace:*
+        version: link:../mar-file-preview
       '@myagentroam/mar-ui':
         specifier: workspace:*
         version: link:../mar-ui
@@ -461,18 +504,9 @@ importers:
       '@xterm/xterm':
         specifier: 6.0.0
         version: 6.0.0
-      billboard.js:
-        specifier: 4.1.4
-        version: 4.1.4
       codemirror:
         specifier: ^6.0.2
         version: 6.0.2
-      d3-format:
-        specifier: 3.1.3
-        version: 3.1.3
-      docx-preview:
-        specifier: 0.4.1
-        version: 0.4.1
       dompurify:
         specifier: ^3.5.0
         version: 3.5.0
@@ -491,9 +525,6 @@ importers:
       mermaid:
         specifier: ^11.17.1
         version: 11.17.1
-      pdfjs-dist:
-        specifier: ^6.2.108
-        version: 6.2.108
       vue:
         specifier: ^3.5.46
         version: 3.5.46(typescript@5.9.3)
@@ -504,9 +535,6 @@ importers:
         specifier: ^7.4.1
         version: 7.4.1
     devDependencies:
-      '@types/d3-format':
-        specifier: 3.0.4
-        version: 3.0.4
       '@types/markdown-it':
         specifier: ^14.1.2
         version: 14.1.2

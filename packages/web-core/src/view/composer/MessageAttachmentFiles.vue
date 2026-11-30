@@ -64,7 +64,6 @@ const emit = defineEmits<{
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 0.4rem;
-  margin-top: 0.5rem;
 }
 .conversation-file-chip {
   display: inline-flex;

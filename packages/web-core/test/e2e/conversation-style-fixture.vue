@@ -64,6 +64,7 @@ const markdownPresentationFixture = new URL(location.href).searchParams.has(
 const markdownBlocksFixture =
   markdownPresentationFixture || new URL(location.href).searchParams.has('markdown-blocks');
 const userMessageCopyFixture = new URL(location.href).searchParams.has('user-message-copy');
+const goalReferencesFixture = new URL(location.href).searchParams.has('goal-references');
 const binaryAttachmentFixture = new URL(location.href).searchParams.has('binary-attachment');
 const userMessageCopyImage =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMI6LkHAALqAbuJ9q1aAAAAAElFTkSuQmCC';
@@ -244,9 +245,38 @@ if (userMessageCopyFixture) {
       ...turns.value[0]!,
       items: [
         { ...items[0]!, payload: { text: `Review the **screenshot**.\n${attachment}` } },
-        { ...items[0]!, id: 'attachment-only', payload: { text: attachment } }
+        { ...items[0]!, id: 'attachment-only', payload: { text: attachment } },
+        { ...items[0]!, id: 'image-only', payload: { text: '', fixtureImage: true } }
       ]
     }
+  ];
+}
+if (goalReferencesFixture) {
+  const goal = serializeComposerTag('mar_goal_start', { objective: 'Follow up on the review.' });
+  const references = serializeComposerTag('mar_references', {
+    references: [
+      {
+        type: 'session',
+        sessionId: 'review',
+        label: 'Review workspace updates and initialize submodules'
+      },
+      { type: 'file', path: 'src/tasks.ts', label: 'tasks.ts' },
+      { type: 'directory', path: 'src/components', label: 'components' },
+      {
+        type: 'quote',
+        id: 'review-quote',
+        source: 'assistant',
+        messageId: 'review-reply',
+        label: 'Review notes',
+        text: 'Check the initialization order.'
+      }
+    ]
+  });
+  const attachment = serializeComposerTag('mar_attachments', {
+    files: [{ name: 'checklist.txt', mime: 'text/plain', path: '.mar/temp-files/checklist.txt' }]
+  });
+  turns.value[0]!.items = [
+    { ...items[0]!, payload: { text: `${goal}${references}${attachment}` } }
   ];
 }
 if (binaryAttachmentFixture) {
@@ -831,16 +861,18 @@ function announceFixtureUpdate() {
       :image-resource-url="userMessageCopyFixture ? () => userMessageCopyImage : undefined"
       :image-attachments="
         (_runId, payload) =>
-          detailSurfaceFixture &&
-          (payload as { toolCategory?: string }).toolCategory === 'IMAGE_GENERATION'
-            ? [
-                {
-                  name: 'generated.svg',
-                  previewUrl:
-                    'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2216%22 height=%2216%22%3E%3Crect width=%2216%22 height=%2216%22 fill=%22green%22/%3E%3C/svg%3E'
-                }
-              ]
-            : []
+          userMessageCopyFixture && (payload as { fixtureImage?: boolean }).fixtureImage
+            ? [{ name: 'input.png', previewUrl: userMessageCopyImage }]
+            : detailSurfaceFixture &&
+                (payload as { toolCategory?: string }).toolCategory === 'IMAGE_GENERATION'
+              ? [
+                  {
+                    name: 'generated.svg',
+                    previewUrl:
+                      'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2216%22 height=%2216%22%3E%3Crect width=%2216%22 height=%2216%22 fill=%22green%22/%3E%3C/svg%3E'
+                  }
+                ]
+              : []
       "
       :user-input-questions="() => []"
       :user-input-answer="() => ''"
@@ -949,6 +981,7 @@ function announceFixtureUpdate() {
         !readFilesFixture &&
         !detailSurfaceFixture &&
         !markdownBlocksFixture &&
+        !goalReferencesFixture &&
         !binaryAttachmentFixture
       "
       v-model:input="input"

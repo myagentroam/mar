@@ -69,57 +69,62 @@ function openPlainUrl(event: MouseEvent, url: string): void {
 </script>
 
 <template>
-  <div v-if="heading" class="conversation-item-heading">
-    <strong
-      v-tooltip="{
-        content: heading?.title,
-        disabled: !heading?.title
-      }"
-      :aria-description="heading?.title"
-      >{{ heading?.label }}</strong
-    >
-  </div>
-  <MessageReferenceTags :references="message.references" />
-  <p v-if="text" class="conversation-message">
-    <template v-if="openUrl"
-      ><template v-for="(part, index) in conversationUrlSegments(text)" :key="index"
-        ><a
-          v-if="part.url"
-          :href="part.url"
-          target="_blank"
-          rel="noopener noreferrer"
-          @click="openPlainUrl($event, part.url)"
-          >{{ part.text }}</a
-        ><template v-else>{{ part.text }}</template></template
-      ></template
-    ><template v-else>{{ text }}</template>
-  </p>
-  <MessageAttachmentFiles
-    :files="message.files"
-    :image-resource-url="props.imageResourceUrl"
-    @open-file="
-      (path, line, column, external, attachment) =>
-        emit('openFile', path, line, column, external, attachment)
-    "
-  />
-  <div v-if="!message.files.length && images.length" class="conversation-user-image-attachments">
-    <template v-for="attachment in images" :key="attachment.name">
-      <ConversationImageThumbnail
-        v-if="attachment.previewUrl"
-        :source="attachment.previewUrl"
-        :direct="attachment.direct"
-        :name="attachment.name"
-        :aria-label="
-          translate('generated.conversationTimeline.enlarge', { value0: attachment.name })
-        "
-        @click="emit('openImage', attachment)"
-        @unavailable="emit('imageUnavailable', $event)"
-      />
-      <span v-else class="conversation-user-image-placeholder"
-        >{{ translate('generated.conversationTimeline.imageAttachment') }}:
-        {{ attachment.name }}</span
+  <div
+    v-if="heading || message.references.length || text || message.files.length || images.length"
+    class="conversation-user-message-body"
+  >
+    <div v-if="heading" class="conversation-item-heading">
+      <strong
+        v-tooltip="{
+          content: heading.title,
+          disabled: !heading.title
+        }"
+        :aria-description="heading.title"
+        >{{ heading.label }}</strong
       >
-    </template>
+    </div>
+    <MessageReferenceTags :references="message.references" />
+    <p v-if="text" class="conversation-message">
+      <template v-if="openUrl"
+        ><template v-for="(part, index) in conversationUrlSegments(text)" :key="index"
+          ><a
+            v-if="part.url"
+            :href="part.url"
+            target="_blank"
+            rel="noopener noreferrer"
+            @click="openPlainUrl($event, part.url)"
+            >{{ part.text }}</a
+          ><template v-else>{{ part.text }}</template></template
+        ></template
+      ><template v-else>{{ text }}</template>
+    </p>
+    <MessageAttachmentFiles
+      :files="message.files"
+      :image-resource-url="props.imageResourceUrl"
+      @open-file="
+        (path, line, column, external, attachment) =>
+          emit('openFile', path, line, column, external, attachment)
+      "
+    />
+    <div v-if="!message.files.length && images.length" class="conversation-user-image-attachments">
+      <template v-for="attachment in images" :key="attachment.name">
+        <ConversationImageThumbnail
+          v-if="attachment.previewUrl"
+          :source="attachment.previewUrl"
+          :direct="attachment.direct"
+          :name="attachment.name"
+          :aria-label="
+            translate('generated.conversationTimeline.enlarge', { value0: attachment.name })
+          "
+          @click="emit('openImage', attachment)"
+          @unavailable="emit('imageUnavailable', $event)"
+        />
+        <span v-else class="conversation-user-image-placeholder"
+          >{{ translate('generated.conversationTimeline.imageAttachment') }}:
+          {{ attachment.name }}</span
+        >
+      </template>
+    </div>
   </div>
   <div
     v-if="timestamp !== undefined || copyText || canRewind || canRollback"
@@ -182,3 +187,19 @@ function openPlainUrl(event: MouseEvent, url: string): void {
     </button>
   </div>
 </template>
+
+<style scoped>
+.conversation-user-message-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.conversation-message {
+  margin: 0;
+  white-space: pre-wrap;
+  font-size: var(--mar-font-size-body);
+  line-height: 1.65;
+  word-break: break-word;
+}
+</style>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue';
-import { translate } from '../../service/locale-preference-service.js';
+import { imagePreviewLabels } from './image-preview-labels.js';
+import type { PreviewLocale } from '../types.js';
 import ImagePreviewControls, { type ImagePreviewControlState } from './ImagePreviewControls.vue';
 import {
   boundPreviewTransform,
@@ -11,13 +12,14 @@ import {
   zoomPreviewTransform,
   type ImagePreviewPoint,
   type ImagePreviewTransform
-} from '../../util/image-preview-geometry.js';
+} from './image-preview-geometry.js';
 
 // Owns viewport geometry and gestures. Callers own the image source, decoding
 // policy and surrounding preview lifecycle; each source is a keyed instance.
 const props = withDefaults(
   defineProps<{
     src: string;
+    locale?: PreviewLocale;
     alt: string;
     ready?: boolean;
     imageClass?: string;
@@ -198,7 +200,7 @@ function onKeyDown(event: KeyboardEvent): void {
       :class="{ 'can-pan': canPan, 'is-panning': canPan && pointerCount === 1 }"
       :tabindex="canPan ? 0 : undefined"
       role="group"
-      :aria-label="canPan ? translate('imageViewport.panWithArrows') : undefined"
+      :aria-label="canPan ? imagePreviewLabels[locale ?? 'en-US'].panWithArrows : undefined"
       @wheel="onWheel"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
@@ -230,7 +232,7 @@ function onKeyDown(event: KeyboardEvent): void {
       <div v-if="$slots.actions" class="mar-image-preview-source-actions">
         <slot name="actions" />
       </div>
-      <ImagePreviewControls :controls="controls" />
+      <ImagePreviewControls :controls="controls" :locale="locale ?? 'en-US'" />
     </div>
   </div>
 </template>

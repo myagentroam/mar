@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Independent file preview</title>
+    <style>
+      #preview {
+        width: min(100%, 640px);
+        height: 500px;
+        overflow: auto;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      import { createApp, h, shallowRef } from 'vue';
+      import { FilePreviewView } from '@myagentroam/mar-file-preview';
+      const file = shallowRef();
+      const metadata = shallowRef();
+      const status = shallowRef('idle');
+      const showPreview = shallowRef(true);
+      createApp({
+        setup() {
+          return () => [
+            h('label', [
+              'Local file',
+              h('input', {
+                type: 'file',
+                onChange: (event) => {
+                  file.value = event.target.files[0];
+                  metadata.value = file.value?.name.endsWith('.docx')
+                    ? { name: file.value.name }
+                    : undefined;
+                }
+              })
+            ]),
+            h(
+              'button',
+              { type: 'button', onClick: () => (metadata.value = { ...metadata.value }) },
+              'Recreate metadata'
+            ),
+            h('button', { type: 'button', onClick: () => (showPreview.value = false) }, 'Unmount'),
+            h('output', { id: 'preview-status' }, status.value),
+            h(
+              'section',
+              { id: 'preview' },
+              showPreview.value
+                ? [
+                    h(FilePreviewView, {
+                      source: file.value,
+                      metadata: metadata.value,
+                      onStatusChange: (value) => {
+                        status.value = value;
+                      }
+                    })
+                  ]
+                : []
+            )
+          ];
+        }
+      }).mount('#app');
+    </script>
+  </body>
+</html>

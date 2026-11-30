@@ -16,32 +16,17 @@ export function pwaBuildMetadata(prefix: '/'): Plugin {
       const immutable: string[] = [];
       const files: string[] = [];
       const modules = new Set<string>();
-      // Office needs an online file read. Keep its exclusive renderer chunks and workers
-      // out of the install path without removing any dependencies used by the app shell.
-      const officeImports = new Set<string>();
-      const officeAdapters = new Set<string>();
-      for (const id of this.getModuleIds()) {
-        if (!id.endsWith('/view/workspace/office-preview-renderer.ts')) continue;
-        officeAdapters.add(id);
-        for (const imported of this.getModuleInfo(id)?.dynamicallyImportedIds ?? []) {
-          if (this.getModuleInfo(imported)?.dynamicImporters.every((importer) => importer === id)) {
-            officeImports.add(imported);
-          }
-        }
-      }
+      // Office needs an online file read. Cut the three lazy provider entries from
+      // the install graph; dependencies also reachable from the shell stay cached.
       const chunks = Object.values(bundle).filter((output) => output.type === 'chunk');
-      const officeImporters = new Set(
-        chunks.filter((chunk) => chunk.moduleIds.some((id) => officeAdapters.has(id)))
-      );
-      const officeTargets = new Set([...officeImporters].flatMap((chunk) => chunk.dynamicImports));
       const officeRoots = new Set(
         chunks
           .filter(
             (chunk) =>
-              officeTargets.has(chunk.fileName) &&
-              // Rollup may merge a dynamic entry into a shared chunk without a facade.
-              ((chunk.facadeModuleId !== null && officeImports.has(chunk.facadeModuleId)) ||
-                chunk.moduleIds.some((id) => officeImports.has(id)))
+              chunk.facadeModuleId !== null &&
+              /\/mar-file-preview\/src\/providers\/(?:Docx|Xlsx|Pptx)Preview\.vue$/u.test(
+                chunk.facadeModuleId
+              )
           )
           .map((chunk) => chunk.fileName)
       );
@@ -56,8 +41,7 @@ export function pwaBuildMetadata(prefix: '/'): Plugin {
           pending.push(...output.imports, ...output.referencedFiles);
           pending.push(
             ...output.dynamicImports.filter(
-              (target) =>
-                !skipOfficeImports || !officeImporters.has(output) || !officeRoots.has(target)
+              (target) => !skipOfficeImports || !officeRoots.has(target)
             )
           );
           const metadata = output.viteMetadata;
