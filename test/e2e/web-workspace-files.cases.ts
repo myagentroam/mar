@@ -1641,17 +1641,12 @@ test('Ctrl+Shift+F searches Workspace file contents and jumps to matching lines'
       }
     });
   });
-  await page.route(/\/api\/workspaces\/workspace-1\/files\/read(?:\?.*)?$/, (route) =>
-    json(route, {
-      file: {
-        path: 'src/main.ts',
-        encoding: 'utf-8',
-        size: 37,
-        content: 'export {};\nconst 中文内容 = true;',
-        truncated: false,
-        nextOffset: null
-      }
-    })
+  const relay = await mockWorkspaceFileRelay(page, 'node-1', 'workspace-1', (path) => {
+    expect(path).toBe('src/main.ts');
+    return Buffer.from('export {};\nconst 中文内容 = true;');
+  });
+  await page.route('**/api/workspaces/workspace-1/symbols/prepare?**', (route) =>
+    json(route, { preparation: { state: 'UNAVAILABLE' } })
   );
 
   await page.goto('/console');
@@ -1711,6 +1706,7 @@ test('Ctrl+Shift+F searches Workspace file contents and jumps to matching lines'
   await expect(preview.getByRole('heading')).toHaveAttribute('aria-description', 'src/main.ts');
   await expect(preview.locator('.cm-content')).toContainText('export {}');
   await expect(preview.locator('.cm-activeLine')).toContainText('const 中文内容 = true;');
+  expect(relay().descriptors.at(-1)?.resource.path).toBe('src/main.ts');
 });
 
 test('Text files default to read-only and support editing, saving, replacement, symbols, and unsaved-close confirmation', async ({

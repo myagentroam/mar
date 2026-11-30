@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
@@ -39,7 +40,7 @@ describe('Node bundled ripgrep', () => {
   });
 
   it('ships executable resources and the upstream license', async () => {
-    expect(BUNDLED_RIPGREP_VERSION).toBe('15.1.0');
+    expect(BUNDLED_RIPGREP_VERSION).toBe('15.2.0');
     for (const [platform, arch] of [
       ['linux', 'x64'],
       ['linux', 'arm64'],
@@ -65,6 +66,14 @@ describe('Node bundled ripgrep', () => {
           .update(await readFile(resolve(bundledRipgrepDirectory(root), target.executable)))
           .digest('hex')
       ).toBe(target.executableSha256);
+  });
+
+  it('runs the advertised ripgrep version from the installed platform package', () => {
+    const output = execFileSync(bundledRipgrepPath(), ['--version'], {
+      encoding: 'utf8',
+      timeout: 3000
+    });
+    expect(output.split(/\s+/u).slice(0, 2)).toEqual(['ripgrep', BUNDLED_RIPGREP_VERSION]);
   });
 
   it('uses the bundled ripgrep binary for case-insensitive regular expressions', async () => {

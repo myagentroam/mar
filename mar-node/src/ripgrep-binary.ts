@@ -2,7 +2,7 @@ import { dirname, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { managedBinariesPlatformDirectory } from './managed-binaries.js';
 
-export const BUNDLED_RIPGREP_VERSION = '15.1.0';
+export const BUNDLED_RIPGREP_VERSION = '15.2.0';
 
 const TARGETS = {
   'linux-x64': ['linux-x64', 'rg'],
