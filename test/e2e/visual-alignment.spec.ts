@@ -1188,7 +1188,7 @@ test('Workspace Tab context menu fits its short commands without an anchor arrow
 });
 
 for (const theme of ['daylight', 'dark']) {
-  test(`Workspace pinned boundary masks scrolled tabs and preserves keyboard focus: ${theme}`, async ({
+  test(`Workspace pinned and ordinary tabs scroll together and preserve keyboard focus: ${theme}`, async ({
     page
   }, testInfo) => {
     await page.setViewportSize({ width: 1280, height: 850 });
@@ -1199,76 +1199,44 @@ for (const theme of ['daylight', 'dark']) {
       if (theme === 'dark') await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       else await expect(page.locator('html')).not.toHaveAttribute('data-theme');
       const list = page.getByRole('tablist');
-      const pinned = list.locator('.sticky-pinned');
-      await expect(pinned).toHaveCount(2);
-      const lastPinned = pinned.last();
-      await page.evaluate(() => {
-        document.documentElement.style.setProperty('--mar-fill-selection', '#34567880');
-        document.documentElement.style.setProperty('--mar-fill-row-hover', '#98765440');
+      const previous = page.getByRole('button', { name: 'Browse previous workspace tabs' });
+      const next = page.getByRole('button', { name: 'Browse next workspace tabs' });
+      const pin = list.getByRole('button', { name: 'Unpin Workspace two' });
+      const tab = list.getByRole('tab', { name: 'Workspace three', exact: true });
+      const positions = () =>
+        list.evaluate((element) => ({
+          scrollLeft: element.scrollLeft,
+          left: [...element.querySelectorAll('[role="tab"]')].map(
+            (tab) => tab.getBoundingClientRect().left
+          )
+        }));
+      await expect(next).toBeEnabled();
+      await expect(previous).toBeDisabled();
+      const start = await positions();
+      await list.hover();
+      await page.mouse.wheel(52, 0);
+      await expect.poll(() => list.evaluate((element) => element.scrollLeft)).toBeGreaterThan(20);
+      const scrolled = await positions();
+      for (const [index, left] of scrolled.left.entries()) {
+        expect(start.left[index]! - left).toBeCloseTo(scrolled.scrollLeft - start.scrollLeft, 0);
+      }
+      await expect(pin).toHaveCSS('opacity', '1');
+      await list.screenshot({ path: testInfo.outputPath(`${placement}-scrolled.png`) });
+      await previous.click();
+      await expect(previous).toBeDisabled();
+
+      await page.locator('main').evaluate((element) => {
+        element.style.maxWidth = '440px';
       });
-      await page.mouse.move(1200, 800);
-      await expect(lastPinned.getByRole('tab')).toHaveAttribute('aria-selected', 'false');
-      await expect(lastPinned.locator('.tab-pin')).toHaveCSS('opacity', '1');
-      const normal = list.locator('.workspace-tab:not(.pinned)');
-      await normal.evaluateAll((elements) => {
-        for (const element of elements)
-          (element as HTMLElement).style.background = 'rgb(255, 0, 255)';
-      });
-      await list.evaluate((element) => {
-        element.scrollLeft = 52;
-      });
-      await expect.poll(() => list.evaluate((element) => element.scrollLeft)).toBe(52);
-      await lastPinned.getByRole('tab').hover();
-      await expect(lastPinned.locator('.tab-pin')).toHaveCSS('opacity', '1');
-      await expect(lastPinned.getByRole('tab')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      const bounds = (await list.boundingBox())!;
-      const edge = (await lastPinned.boundingBox())!;
-      const clip = {
-        x: bounds.x,
-        y: bounds.y,
-        width: edge.x + edge.width + 3 - bounds.x,
-        height: bounds.height
-      };
-      const visible = await page.screenshot({
-        clip,
-        animations: 'disabled',
-        path: testInfo.outputPath(`${placement}-boundary.png`)
-      });
-      await normal.evaluateAll((elements) => {
-        for (const element of elements) (element as HTMLElement).style.visibility = 'hidden';
-      });
-      const hidden = await page.screenshot({ clip, animations: 'disabled' });
-      expect(
-        visible.equals(hidden),
-        'Ordinary tabs must not bleed through the fixed region or its corners'
-      ).toBe(true);
-      await normal.evaluateAll((elements) => {
-        for (const element of elements) {
-          (element as HTMLElement).style.removeProperty('visibility');
-          (element as HTMLElement).style.removeProperty('background');
-        }
-      });
-      const firstNormal = page.getByRole('tab', { name: 'Workspace three', exact: true });
-      await lastPinned.getByRole('button', { name: /Unpin/ }).focus();
+      await expect(tab).not.toBeInViewport({ ratio: 0.99 });
+      await pin.focus();
       await page.keyboard.press('Tab');
-      await expect(firstNormal).toBeFocused();
-      await expect(firstNormal).toHaveAttribute('aria-selected', 'false');
-      await expect
-        .poll(async () => {
-          const tabBounds = (await firstNormal.boundingBox())!;
-          const pinnedBounds = (await lastPinned.boundingBox())!;
-          return tabBounds.x - (pinnedBounds.x + pinnedBounds.width);
-        })
-        .toBeGreaterThanOrEqual(3 - 1 / 64);
+      await expect(tab).toBeFocused();
+      await expect(tab).toBeInViewport({ ratio: 0.99 });
+      await expect(tab).toHaveAttribute('aria-selected', 'false');
       await page.keyboard.press('Tab');
-      await expect(normal.first().getByRole('button', { name: /Close/ })).toBeFocused();
-      await expect(firstNormal).toHaveAttribute('aria-selected', 'false');
-      await list.evaluate((element) => {
-        element.scrollLeft = 0;
-      });
-      const tab = page.getByRole('tab', { name: 'Workspace three', exact: true });
-      await tab.focus();
-      await tab.press('Tab');
+      await expect(list.getByRole('button', { name: 'Close Workspace three' })).toBeFocused();
+      await expect(tab).toHaveAttribute('aria-selected', 'false');
       await page.keyboard.press('Shift+Tab');
       await expect(tab).toBeFocused();
       await tab.press('Enter');
@@ -1291,25 +1259,96 @@ for (const theme of ['daylight', 'dark']) {
         animations: 'disabled'
       });
     }
-    for (const width of [1280, 390]) {
-      await page.setViewportSize({ width, height: 850 });
-      await page.locator('main').evaluate((element) => {
-        element.style.maxWidth = '440px';
+  });
+}
+
+for (const [placement, width] of [
+  ['header', 1280],
+  ['body', 390]
+] as const) {
+  test(`Workspace background updates do not scroll back to an offscreen active tab: ${placement}`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(
+      `${fixture.url}workspace-tabs.html?locale=en-US&layout=boundary&placement=${placement}`
+    );
+    const list = page.getByRole('tablist');
+    const active = list.getByRole('tab', { name: 'Workspace one', exact: true });
+    await expect(active).toBeInViewport({ ratio: 0.99 });
+    const tabWidth = () => active.evaluate((element) => element.getBoundingClientRect().width);
+    const initialWidth = await tabWidth();
+    const browsingOffset = await list.evaluate((element) => {
+      element.scrollLeft = element.scrollWidth;
+      return element.scrollLeft;
+    });
+    await expect(active).not.toBeInViewport();
+    const offsetAfterLayout = () =>
+      list.evaluate(async (element) => {
+        // Let resize notifications and any resulting scroll render before checking the offset.
+        for (let frame = 0; frame < 5; frame++) await new Promise(requestAnimationFrame);
+        return element.scrollLeft;
       });
-      const list = page.getByRole('tablist');
-      await expect(list.locator('.sticky-pinned')).toHaveCount(0);
-      await list.evaluate((element) => {
-        element.scrollLeft = 0;
-      });
-      const first = list.locator('.pinned').first();
-      const before = (await first.boundingBox())!;
-      await list.evaluate((element) => {
-        element.scrollLeft = 52;
-      });
-      await expect.poll(async () => (await first.boundingBox())!.x).toBeLessThan(before.x - 40);
+    await page.getByRole('button', { name: 'Toggle status', exact: true }).click();
+    await expect.poll(tabWidth).toBeGreaterThan(initialWidth);
+    expect(await offsetAfterLayout()).toBeCloseTo(browsingOffset, 0);
+
+    await page.getByRole('button', { name: 'Remember session', exact: true }).click();
+    expect(await offsetAfterLayout()).toBeCloseTo(browsingOffset, 0);
+    await expect(active).not.toBeInViewport();
+    await expect(active).toHaveAttribute('aria-selected', 'true');
+    if (placement === 'header') {
+      await page.getByRole('button', { name: 'All open workspaces' }).click();
+      await page.getByRole('menuitem', { name: /^Workspace one\b/u }).click();
+      await expect(active).toBeInViewport({ ratio: 0.99 });
     }
   });
 }
+
+test.describe('Mobile Workspace tabs', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test('Scroll pinned and ordinary tabs in the same strip', async ({ page, browserName }) => {
+    await page.goto(`${fixture.url}workspace-tabs.html?locale=en-US&layout=boundary`);
+    const list = page.getByRole('tablist');
+    const first = list.getByRole('tab', { name: 'Workspace one', exact: true });
+    const last = list.getByRole('tab', { name: 'Workspace 6', exact: true });
+    await expect(first).toBeInViewport({ ratio: 0.99 });
+    await expect(page.getByRole('button', { name: 'All open workspaces' })).toBeHidden();
+    const box = (await list.boundingBox())!;
+    const x = box.x + box.width * 0.8;
+    const y = box.y + box.height / 2;
+    if (browserName === 'chromium') {
+      const touch = await page.context().newCDPSession(page);
+      try {
+        await touch.send('Input.dispatchTouchEvent', {
+          type: 'touchStart',
+          touchPoints: [{ x, y }]
+        });
+        for (let step = 1; step <= 8; step++) {
+          await touch.send('Input.dispatchTouchEvent', {
+            type: 'touchMove',
+            touchPoints: [{ x: x - (box.width * 0.6 * step) / 8, y }]
+          });
+        }
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      } finally {
+        await touch.detach();
+      }
+    } else {
+      await page.mouse.move(x, y);
+      await page.mouse.wheel(box.width * 0.6, 0);
+    }
+    await expect(first).not.toBeInViewport();
+    await expect(first).toHaveAttribute('aria-selected', 'true');
+    await list.evaluate((element) => {
+      element.scrollLeft = element.scrollWidth;
+    });
+    await expect(last).toBeInViewport({ ratio: 0.99 });
+    await last.tap();
+    await expect(last).toHaveAttribute('aria-selected', 'true');
+  });
+});
 
 test('Performance details toggle on click without a tooltip or arrow', async ({ page }) => {
   await page.goto(`${fixture.url}visual-alignment.html?performance=1`);

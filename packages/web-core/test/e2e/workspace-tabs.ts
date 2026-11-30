@@ -21,7 +21,7 @@ const longMenuLabel = parameters.get('long-menu-label');
 const longMenuNode = parameters.get('long-menu-node');
 const hasStatus = ref(!dynamicLayout);
 localePreferenceService().setLocale(locale === 'en-US' ? 'en-US' : 'zh-CN');
-const tabs = [
+const tabs = ref<WorkspaceTab[]>([
   {
     id: 'node-1:workspace-1',
     nodeId: 'node-1',
@@ -38,9 +38,9 @@ const tabs = [
     lastActiveAt: 2,
     pinned: dynamicLayout
   }
-];
+]);
 if (dynamicLayout) {
-  tabs.push({
+  tabs.value.push({
     id: 'node-1:workspace-3',
     nodeId: 'node-1',
     workspaceId: 'workspace-3',
@@ -51,7 +51,7 @@ if (dynamicLayout) {
 }
 if (boundaryLayout) {
   for (let index = 4; index <= 6; index++) {
-    tabs.push({
+    tabs.value.push({
       id: `node-1:workspace-${index}`,
       nodeId: 'node-1',
       workspaceId: `workspace-${index}`,
@@ -86,6 +86,19 @@ const app = createApp({
           'Toggle connection'
         ),
         h('button', { onClick: () => (hasStatus.value = !hasStatus.value) }, 'Toggle status'),
+        boundaryLayout
+          ? h(
+              'button',
+              {
+                onClick: () => {
+                  tabs.value = tabs.value.map((tab) =>
+                    tab.id === activeTabId.value ? { ...tab, selectedSessionId: 'session-1' } : tab
+                  );
+                }
+              },
+              'Remember session'
+            )
+          : null,
         renderWorkspaceTabs()
       ]
     )
@@ -94,7 +107,7 @@ const app = createApp({
 function renderWorkspaceTabs() {
   const content = h(WorkspaceTabs, {
     placement: inHeader ? 'header' : 'body',
-    tabs,
+    tabs: tabs.value,
     activeTabId: activeTabId.value,
     nodeLabel: (tab: WorkspaceTab) =>
       longMenuNode && tab.workspaceId !== 'workspace-3'

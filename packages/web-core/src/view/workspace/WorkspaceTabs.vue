@@ -8,7 +8,7 @@ import {
   type MarDropdownInstance
 } from '@myagentroam/mar-ui/dropdown';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 import type { WorkspaceTab } from '../../model/workbench.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
@@ -37,12 +37,12 @@ const emit = defineEmits<{
 const draggingTabId = ref<string | undefined>();
 const tabDrop = ref<{ id: string; edge: 'before' | 'after' }>();
 const suppressActivation = ref(false);
-const tabList = ref<HTMLElement>();
+const tabStrip = useTemplateRef<HTMLElement>('tabStrip');
+// Pinning does not reserve space in the scroll viewport shared by all tabs.
+const tabList = useTemplateRef<HTMLElement>('tabList');
 const canScrollLeft = ref(false);
 const canScrollRight = ref(false);
 const hasOverflow = ref(false);
-const pinnedOffsets = ref<Readonly<Record<string, number>>>({});
-const pinnedWidth = ref(0);
 const contextMenu = ref<{ tabId: string }>();
 const contextDropdown = ref<MarDropdownInstance>();
 const contextTabIndex = computed(() =>
@@ -73,7 +73,7 @@ function mobileViewport(): boolean {
 
 function updateOverflowState(): void {
   const element = tabList.value;
-  if (element === undefined) return;
+  if (element === null) return;
   const overflow = element.scrollWidth > element.clientWidth + 1;
   hasOverflow.value = overflow;
   canScrollLeft.value = overflow && element.scrollLeft > 1;
@@ -81,65 +81,35 @@ function updateOverflowState(): void {
     overflow && element.scrollLeft + element.clientWidth < element.scrollWidth - 1;
 }
 
-function updateTabLayout(): void {
-  const element = tabList.value;
-  const offsets: Record<string, number> = {};
-  let width = 0;
-  if (element !== undefined && !mobileViewport()) {
-    const normal = element.querySelector<HTMLElement>('.workspace-tab:not(.pinned)');
-    const style = getComputedStyle(element);
-    const gap = Number.parseFloat(style.columnGap) || 0;
-    const paddingLeft = Number.parseFloat(style.paddingLeft) || 0;
-    width = paddingLeft;
-    for (const pinned of element.querySelectorAll<HTMLElement>('.workspace-tab.pinned')) {
-      if (pinned.dataset.tabId === undefined) continue;
-      offsets[pinned.dataset.tabId] = width - paddingLeft;
-      width += pinned.getBoundingClientRect().width + gap;
-    }
-    const normalMinimum =
-      normal === null ? 0 : Number.parseFloat(getComputedStyle(normal).minWidth);
-    if (
-      normal === null ||
-      Object.keys(offsets).length === 0 ||
-      element.clientWidth - width - (Number.parseFloat(style.paddingRight) || 0) < normalMinimum
-    ) {
-      width = 0;
-      for (const id of Object.keys(offsets)) delete offsets[id];
-    }
-  }
-  pinnedOffsets.value = offsets;
-  pinnedWidth.value = width;
-  updateOverflowState();
-}
-
 function observeTabList(): void {
   const element = tabList.value;
+  const strip = tabStrip.value;
   resizeObserver?.disconnect();
-  if (element === undefined) return;
-  resizeObserver ??= new ResizeObserver(() => {
-    updateTabLayout();
-    scrollActiveTabIntoView();
+  if (element === null || strip === null) return;
+  let stripWidth = strip.clientWidth;
+  resizeObserver = new ResizeObserver(() => {
+    updateOverflowState();
+    // Status markers can resize tabs and overflow controls without resizing the whole strip.
+    // Keep the user's browsing position unless the available width actually changed.
+    const width = strip.clientWidth;
+    if (width === stripWidth) return;
+    stripWidth = width;
+    void nextTick(scrollActiveTabIntoView);
   });
+  resizeObserver.observe(strip);
   resizeObserver.observe(element);
   for (const tab of element.querySelectorAll('.workspace-tab')) resizeObserver.observe(tab);
 }
 
 function scrollTabIntoView(id: string | undefined): void {
-  const element =
-    id === undefined
-      ? undefined
-      : tabList.value?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(id)}"]`);
   const list = tabList.value;
-  if (element === undefined || element === null || list === undefined) return;
-  if (id !== undefined && pinnedOffsets.value[id] !== undefined) return;
+  if (id === undefined || list === null) return;
+  const element = list.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(id)}"]`);
+  if (element === null) return;
   const bounds = element.getBoundingClientRect();
   const viewport = list.getBoundingClientRect();
   const style = getComputedStyle(list);
-  const pinned = list.querySelectorAll<HTMLElement>('.workspace-tab.sticky-pinned');
-  const lastPinned = pinned.item(pinned.length - 1);
-  const left = lastPinned
-    ? lastPinned.getBoundingClientRect().right + (Number.parseFloat(style.columnGap) || 0)
-    : viewport.left + (Number.parseFloat(style.paddingLeft) || 0);
+  const left = viewport.left + (Number.parseFloat(style.paddingLeft) || 0);
   const right = viewport.right - (Number.parseFloat(style.paddingRight) || 0);
   const delta =
     bounds.left < left ? bounds.left - left : bounds.right > right ? bounds.right - right : 0;
@@ -159,9 +129,9 @@ function revealFocusedTab(event: FocusEvent, tabId: string): void {
 
 function scrollTabs(direction: -1 | 1): void {
   const element = tabList.value;
-  if (element === undefined) return;
+  if (element === null) return;
   element.scrollBy({
-    left: direction * Math.max(180, Math.floor((element.clientWidth - pinnedWidth.value) * 0.7)),
+    left: direction * Math.max(180, Math.floor(element.clientWidth * 0.7)),
     behavior: 'smooth'
   });
 }
@@ -169,7 +139,7 @@ function scrollTabs(direction: -1 | 1): void {
 function activateFromMenu(tabId: string | number | object): void {
   if (typeof tabId !== 'string') return;
   const tab = props.tabs.find((candidate) => candidate.id === tabId);
-  if (tab !== undefined) emit('activate', tab);
+  if (tab !== undefined) activate(tab);
 }
 
 async function openContextMenu(
@@ -204,26 +174,21 @@ function contextCommand(command: TabCommand): void {
 
 let unregisterContextMenuShortcut: (() => void) | undefined;
 
-function syncTabList(scrollActive = false): void {
-  void nextTick(() => {
-    observeTabList();
-    updateTabLayout();
-    if (scrollActive) scrollActiveTabIntoView();
-  });
-}
-
 watch(
-  () => props.tabs,
-  () => {
+  [tabList, () => props.tabs, () => props.activeTabId],
+  ([list, tabs, activeId], [previousList, previousTabs, previousActiveId]) => {
     if (contextTabIndex.value < 0) contextMenu.value = undefined;
-    syncTabList(true);
+    // Tab records also change when session selection is saved; only order changes affect the list.
+    const listChanged =
+      list !== previousList ||
+      tabs.length !== previousTabs.length ||
+      tabs.some((tab, index) => tab.id !== previousTabs[index]?.id);
+    if (listChanged) {
+      observeTabList();
+      updateOverflowState();
+    }
+    if (listChanged || activeId !== previousActiveId) void nextTick(scrollActiveTabIntoView);
   },
-  { flush: 'post', immediate: true }
-);
-
-watch(
-  () => props.activeTabId,
-  () => syncTabList(true),
   { flush: 'post' }
 );
 
@@ -344,6 +309,7 @@ function handlePointerCancel(event: PointerEvent): void {
 
 function activate(tab: WorkspaceTab): void {
   if (suppressActivation.value) return;
+  if (tab.id === props.activeTabId) scrollTabIntoView(tab.id);
   emit('activate', tab);
 }
 </script>
@@ -351,6 +317,7 @@ function activate(tab: WorkspaceTab): void {
 <template>
   <section
     v-if="tabs.length > 0 || (placement === 'header' && emptyLabel !== undefined)"
+    ref="tabStrip"
     :class="['workspace-tab-strip', `workspace-tab-strip-${placement}`]"
   >
     <button
@@ -391,13 +358,9 @@ function activate(tab: WorkspaceTab): void {
           active: activeTabId === tab.id,
           'menu-open': contextMenu?.tabId === tab.id,
           pinned: tab.pinned === true,
-          'sticky-pinned': pinnedOffsets[tab.id] !== undefined,
           dragging: draggingTabId === tab.id
         }"
         :data-drop-edge="tabDrop?.id === tab.id ? tabDrop.edge : undefined"
-        :style="
-          pinnedOffsets[tab.id] === undefined ? undefined : { left: `${pinnedOffsets[tab.id]}px` }
-        "
         @pointerdown="handlePointerDown($event, tab)"
         @pointermove="handlePointerMove"
         @pointerup="handlePointerUp"
@@ -569,7 +532,6 @@ function activate(tab: WorkspaceTab): void {
 <style scoped>
 .workspace-tab-strip {
   --workspace-tab-base-bg: var(--mar-bg-chrome);
-  --workspace-tab-gap: 3px;
   display: flex;
   min-width: 0;
   min-height: 34px;
@@ -613,7 +575,7 @@ function activate(tab: WorkspaceTab): void {
   flex: 1 1 auto;
   min-height: 34px;
   align-items: stretch;
-  gap: var(--workspace-tab-gap);
+  gap: 3px;
   overflow-x: auto;
   overflow-y: hidden;
   margin: 0;
@@ -685,29 +647,7 @@ function activate(tab: WorkspaceTab): void {
   opacity: 0.55;
 }
 
-.workspace-tab[data-drop-edge='before']::after {
-  border-left: 2px solid var(--mar-drop-indicator);
-}
-
-.workspace-tab[data-drop-edge='after']::after {
-  border-right: 2px solid var(--mar-drop-indicator);
-}
-
-.workspace-tab.sticky-pinned {
-  position: sticky;
-  z-index: 2;
-}
-
-.workspace-tab.sticky-pinned::before {
-  content: '';
-  position: absolute;
-  z-index: -2;
-  inset: calc(-1 * var(--workspace-tab-gap));
-  background: var(--workspace-tab-base-bg);
-  pointer-events: none;
-}
-
-.workspace-tab:is(.sticky-pinned, [data-drop-edge])::after {
+.workspace-tab[data-drop-edge]::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -715,13 +655,12 @@ function activate(tab: WorkspaceTab): void {
   pointer-events: none;
 }
 
-.workspace-tab.sticky-pinned::after {
-  z-index: -1;
-  background: inherit;
+.workspace-tab[data-drop-edge='before']::after {
+  border-left: 2px solid var(--mar-drop-indicator);
 }
 
-.workspace-tab.sticky-pinned.dragging {
-  z-index: 3;
+.workspace-tab[data-drop-edge='after']::after {
+  border-right: 2px solid var(--mar-drop-indicator);
 }
 
 .workspace-tab.active {
