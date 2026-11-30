@@ -50,7 +50,8 @@ function makeLinksInert(target: Element): void {
 }
 
 async function renderSpreadsheet(request: OfficePreviewRequest) {
-  const { bytes, target, filename, signal, locale, onImageDialogChange, ready, fail } = request;
+  const { bytes, target, shadow, filename, signal, locale, onImageDialogChange, ready, fail } =
+    request;
   // This route accepts XLSX only. The general-purpose parser otherwise sniffs
   // plain text as a one-cell workbook, masking damaged or misnamed files.
   if (bytes.byteLength < 4 || new DataView(bytes).getUint32(0) !== 0x504b0304) {
@@ -99,6 +100,18 @@ async function renderSpreadsheet(request: OfficePreviewRequest) {
     const imageDialog = target.querySelector('.excel-image-lightbox');
     const close = imageDialog?.querySelector<HTMLButtonElement>('button');
     if (imageDialog && close) {
+      let previousFocus: HTMLElement | undefined;
+      close.addEventListener(
+        'focus',
+        ({ relatedTarget }) => {
+          // Upstream remembers document.activeElement, which is the shadow host
+          // rather than the focused grid when a spreadsheet opens the lightbox.
+          if (relatedTarget instanceof HTMLElement && target.contains(relatedTarget)) {
+            previousFocus ??= relatedTarget;
+          }
+        },
+        { signal }
+      );
       // The vendor focuses its close button but does not keep Tab inside the
       // lightbox. Its only control must retain focus while the dialog is open.
       close.addEventListener(
@@ -117,7 +130,19 @@ async function renderSpreadsheet(request: OfficePreviewRequest) {
         { signal }
       );
       const observer = new MutationObserver(() => {
-        onImageDialogChange(imageDialog.getAttribute('data-open') === 'true' ? close : undefined);
+        const open = imageDialog.getAttribute('data-open') === 'true';
+        onImageDialogChange(open ? close : undefined);
+        if (open) return;
+        const focus = previousFocus;
+        previousFocus = undefined;
+        // Do not steal focus if the user has already moved to another control.
+        if (
+          focus?.isConnected &&
+          (shadow.activeElement === close ||
+            target.ownerDocument.activeElement === target.ownerDocument.body)
+        ) {
+          focus.focus({ preventScroll: true });
+        }
       });
       observer.observe(imageDialog, { attributes: true, attributeFilter: ['data-open'] });
       signal.addEventListener('abort', () => observer.disconnect(), { once: true });

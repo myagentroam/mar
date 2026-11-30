@@ -1010,6 +1010,7 @@ test('Supported binary files render in bounded preview windows and unknown types
   await page.getByRole('treeitem', { name: 'image.xlsx' }).click();
   const workbookWithImage = page.getByRole('dialog', { name: 'image.xlsx 文件预览' });
   const lightbox = workbookWithImage.locator('.excel-image-lightbox');
+  const focusedGrid = workbookWithImage.locator('.e-virt-table-container:focus-within');
   // Images are painted above the grid with pointer-events disabled; the grid
   // handles real double clicks at the image's location.
   const openImage = () =>
@@ -1025,6 +1026,7 @@ test('Supported binary files render in bounded preview windows and unknown types
   await page.keyboard.press('Escape');
   await expect(lightbox).toBeHidden();
   await expect(workbookWithImage).toBeVisible();
+  await expect(focusedGrid).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(workbookWithImage).toBeHidden();
 
@@ -1039,6 +1041,7 @@ test('Supported binary files render in bounded preview windows and unknown types
   await page.evaluate(() => history.back());
   await expect(lightbox).toBeHidden();
   await expect(workbookWithImage).toBeVisible();
+  await expect(focusedGrid).toBeVisible();
   await expect.poll(() => page.evaluate(() => history.state)).toEqual(workbookState);
   await page.evaluate(() => history.back());
   await expect(workbookWithImage).toBeHidden();
