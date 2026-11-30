@@ -1956,6 +1956,81 @@ test('File tree More menus remain open while the pointer enters the menu', async
   await expect(menuItem).toBeHidden();
 });
 
+test('Files warns when a compact drag target changes without attempting a move', async ({
+  page
+}) => {
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  let mutations = 0;
+  await page.route('**/api/workspaces/workspace-1/files/mutate', (route) => {
+    mutations++;
+    return route.abort();
+  });
+  const directories = new Map([
+    [
+      '.',
+      [
+        { path: 'src', name: 'src', kind: 'DIRECTORY' },
+        { path: 'test', name: 'test', kind: 'DIRECTORY' },
+        { path: 'notes.txt', name: 'notes.txt', kind: 'FILE', size: 1 }
+      ]
+    ],
+    ['src', [{ path: 'src/nested', name: 'nested', kind: 'DIRECTORY' }]]
+  ]);
+  await page.route(/\/api\/workspaces\/workspace-1\/files(?:\?.*)?$/, (route) => {
+    const path = new URL(route.request().url()).searchParams.get('path') ?? '.';
+    return json(route, {
+      files: { entries: directories.get(path) ?? [], nextCursor: null, truncated: false }
+    });
+  });
+  await page.goto('/console');
+  await page.getByRole('button', { name: '进入控制台' }).click();
+  await page.getByRole('button', { name: '工作', exact: true }).click();
+  await page
+    .locator('.workspace-tree')
+    .getByRole('button', { name: /node-1/ })
+    .click();
+  await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
+  await page.getByRole('button', { name: '显示方式', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: '紧凑目录' }).click();
+
+  const tree = page.getByRole('tree', { name: '文件树' });
+  await tree.getByRole('treeitem', { name: 'src', exact: true }).click();
+  const target = tree.getByRole('treeitem', { name: 'src/nested', exact: true });
+  const file = tree.getByRole('treeitem', { name: 'notes.txt', exact: true });
+  const other = tree.getByRole('treeitem', { name: 'test', exact: true });
+  await expect(target).toBeVisible();
+  const move = await page.evaluateHandle(() => new DataTransfer());
+  await file.dispatchEvent('dragstart', { dataTransfer: move });
+  await target.locator('..').dispatchEvent('dragenter', { dataTransfer: move });
+  await expect(target.locator('..')).toHaveClass(/\bdrop-target\b/u);
+  await other.locator('..').dispatchEvent('drop', { dataTransfer: move });
+  await expect(page.locator('.mar-message--warning')).toHaveText(
+    '放置目标已变化，未执行操作。请重新拖到目标文件夹。'
+  );
+  await expect(file).toBeVisible();
+  expect(mutations).toBe(0);
+
+  const folder = await page.evaluateHandle(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([''], 'test-drop-folder'));
+    const getAsEntry = DataTransferItem.prototype.webkitGetAsEntry;
+    // Iterating DataTransfer.items can return new wrappers, not the item returned by add().
+    Object.defineProperty(DataTransferItem.prototype, 'webkitGetAsEntry', {
+      value(this: DataTransferItem) {
+        return this.getAsFile()?.name === 'test-drop-folder'
+          ? { isDirectory: true }
+          : getAsEntry?.call(this);
+      }
+    });
+    return transfer;
+  });
+  await other.locator('..').dispatchEvent('dragenter', { dataTransfer: folder });
+  await other.locator('..').dispatchEvent('drop', { dataTransfer: folder });
+  await expect(
+    page.locator('.mar-message--warning').filter({ hasText: '请先压缩后上传' })
+  ).toHaveText('不支持拖入文件夹，请先压缩后上传。');
+});
+
 test('Files filtering affects only loaded tree entries and clearing restores them', async ({
   page
 }) => {

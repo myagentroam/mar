@@ -55,6 +55,8 @@ export const workspaceInspectorZhCN = {
       uploadFiles: '上传文件',
       uploadFiles2: '上传文件',
       foldersCannotBeDroppedCompressThemBefore: '不支持拖入文件夹，请先压缩后上传。',
+      dropTargetChanged: '放置目标已变化，未执行操作。请重新拖到目标文件夹。',
+      invalidMoveTarget: '无法移动到此位置。请选择其他文件夹。',
       searchFileContents: '搜索文件内容',
       searchFileContents2: '搜索文件内容',
       useRegularExpression: '使用正则表达式',

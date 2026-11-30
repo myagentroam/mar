@@ -189,7 +189,7 @@ test('File tree distinguishes upload regions from internal move targets', async 
     await nested.dispatchEvent('dragenter', { dataTransfer: other });
     await expect(nested).not.toHaveClass(/drop-target/);
     await nested.dispatchEvent('drop', { dataTransfer: other });
-    await expect(outcome).toHaveText('Invalid drop');
+    await expect(outcome).toHaveText('invalid-move-target');
 
     await file.dispatchEvent('dragstart', { dataTransfer: other });
     await folder.dispatchEvent('dragenter', { dataTransfer: other });
@@ -271,7 +271,21 @@ test('File tree keeps a compact drag target stable while it expands', async ({ p
     await deeper.locator('..').dispatchEvent('dragenter', { dataTransfer });
     const otherFolder = tree.getByRole('treeitem', { name: 'test', exact: true });
     await otherFolder.locator('..').dispatchEvent('drop', { dataTransfer });
-    await expect(outcome).toHaveText('Invalid drop');
+    await expect(outcome).toHaveText('target-changed');
+
+    await otherFolder.dispatchEvent('dragstart', { dataTransfer });
+    await otherFolder.locator('..').dispatchEvent('dragenter', { dataTransfer });
+    await otherFolder.locator('..').dispatchEvent('drop', { dataTransfer });
+    await expect(outcome).toHaveText('invalid-move-target');
+
+    const text = await page.evaluateHandle(() => {
+      const transfer = new DataTransfer();
+      transfer.setData('text/plain', 'Plain text');
+      return transfer;
+    });
+    await page.locator('.workspace-file-tree').dispatchEvent('drop', { dataTransfer: text });
+    expect(await outcome.textContent()).toBe('invalid-move-target');
+    await Promise.all([dataTransfer.dispose(), text.dispose()]);
   } finally {
     await fixture.close();
   }

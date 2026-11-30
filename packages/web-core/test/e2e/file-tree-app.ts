@@ -163,7 +163,7 @@ createTooltipApp({
           onToggle: (node: WorkspaceFileTreeNode) => (node.expanded = !node.expanded),
           onMove: (source: WorkspaceFileTreeNode, target: WorkspaceFileTreeNode) =>
             (dropOutcome.value = `${source.path} → ${target.path}`),
-          onInvalidDrop: () => (dropOutcome.value = 'Invalid drop')
+          onInvalidDrop: (reason: string) => (dropOutcome.value = reason)
         })
       ]),
       dropTargets ? h('output', { 'aria-label': 'Drop outcome' }, dropOutcome.value) : undefined

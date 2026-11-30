@@ -61,6 +61,9 @@ export const workspaceInspectorEnUS = {
       uploadFiles2: 'Upload files',
       foldersCannotBeDroppedCompressThemBefore:
         'Folders cannot be dropped. Compress them before uploading.',
+      dropTargetChanged:
+        'The drop target changed. Nothing was moved or uploaded. Drop it on the intended folder again.',
+      invalidMoveTarget: 'Cannot move to this location. Choose another folder.',
       searchFileContents: 'Search file contents',
       searchFileContents2: 'Search file contents',
       useRegularExpression: 'Use regular expression',

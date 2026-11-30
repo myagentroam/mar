@@ -67,6 +67,12 @@ const viewModeLabels = {
   tree: 'fileTreeView.tree',
   compact: 'fileTreeView.compact'
 } as const;
+const invalidDropMessages = {
+  'target-changed': 'generated.workspaceInspector.dropTargetChanged',
+  'invalid-move-target': 'generated.workspaceInspector.invalidMoveTarget',
+  'unsupported-directory-upload':
+    'generated.workspaceInspector.foldersCannotBeDroppedCompressThemBefore'
+} as const;
 const filesBusy = filesController.refreshing;
 const rootReady = computed(() => fileTree.root.value.loaded);
 const retryingWatch = ref(false);
@@ -431,13 +437,7 @@ defineExpose({
       @load-more="fileTree.loadMore"
       @select="fileTree.select"
       @drop-files="onTreeFileDrop"
-      @invalid-drop="
-        emit(
-          'notice',
-          translate('generated.workspaceInspector.foldersCannotBeDroppedCompressThemBefore'),
-          'warning'
-        )
-      "
+      @invalid-drop="(reason) => emit('notice', translate(invalidDropMessages[reason]), 'warning')"
     >
       <template #read-state>
         <MarRegionStatus

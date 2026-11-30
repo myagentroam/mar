@@ -56,7 +56,7 @@ const emit = defineEmits<{
   loadMore: [node: WorkspaceFileTreeNode];
   select: [node: WorkspaceFileTreeNode];
   dropFiles: [directory: string, files: readonly File[]];
-  invalidDrop: [];
+  invalidDrop: [reason: 'target-changed' | 'invalid-move-target' | 'unsupported-directory-upload'];
 }>();
 const container = ref<HTMLElement>();
 const readState = ref<HTMLElement>();
@@ -286,28 +286,23 @@ watch(rows, async (nextRows, previousRows) => {
 
 function drop(event: DragEvent, node?: WorkspaceFileTreeNode): void {
   cancelDirectoryHoverExpansion();
+  const source = movingNode.value;
+  // Compact rows can regroup between hover and drop; never redirect to the new row's path.
   const changedDirectory =
     props.viewMode === 'compact' &&
     (hoveredDropDirectory.value !== undefined ||
       (node?.kind === 'DIRECTORY' && node.path !== '.')) &&
     hoveredDropDirectory.value !== node?.path;
   dropTarget.value = undefined;
-  if (!acceptsTreeDrop(event)) {
-    movingNode.value = undefined;
-    return;
-  }
+  movingNode.value = undefined;
+  if (!acceptsTreeDrop(event)) return;
   event.preventDefault();
-  if (changedDirectory) {
-    movingNode.value = undefined;
-    emit('invalidDrop');
-    return;
-  }
-  if (movingNode.value !== undefined) {
-    const source = movingNode.value;
-    movingNode.value = undefined;
+  if (source !== undefined) {
     if (props.mobileViewport) return;
-    if (node !== undefined && canDropIntoDirectory(source, node)) emit('move', source, node);
-    else emit('invalidDrop');
+    if (node === undefined || !canDropIntoDirectory(source, node))
+      emit('invalidDrop', 'invalid-move-target');
+    else if (changedDirectory) emit('invalidDrop', 'target-changed');
+    else emit('move', source, node);
     return;
   }
   const hasDirectory = [...(event.dataTransfer?.items ?? [])].some((item) => {
@@ -317,12 +312,13 @@ function drop(event: DragEvent, node?: WorkspaceFileTreeNode): void {
     return entry?.isDirectory === true;
   });
   if (hasDirectory) {
-    emit('invalidDrop');
+    emit('invalidDrop', 'unsupported-directory-upload');
     return;
   }
   const files = [...(event.dataTransfer?.files ?? [])];
-  if (files.length === 0) {
-    emit('invalidDrop');
+  if (files.length === 0) return;
+  if (changedDirectory) {
+    emit('invalidDrop', 'target-changed');
     return;
   }
   const directory = node?.kind === 'DIRECTORY' ? node.path : '.';

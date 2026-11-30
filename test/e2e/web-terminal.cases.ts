@@ -581,18 +581,24 @@ test('Terminal creation, attachment, resizing, and closure require explicit Node
     )
     .toBe(true);
   await expect(page.locator('.admin-terminal-status')).toHaveCount(0);
-  const chromeBackground = await page.evaluate(() => {
+  const backgrounds = await page.evaluate(() => {
     const probe = document.createElement('span');
-    probe.style.backgroundColor = 'var(--mar-bg-chrome)';
+    probe.style.color = 'var(--mar-bg-chrome)';
+    probe.style.backgroundColor = 'var(--mar-terminal-background)';
     document.body.append(probe);
-    const color = getComputedStyle(probe).backgroundColor;
+    const style = getComputedStyle(probe);
+    const colors = { chrome: style.color, terminal: style.backgroundColor };
     probe.remove();
-    return color;
+    return colors;
   });
-  await expect(page.locator('.admin-terminal')).toHaveCSS('background-color', chromeBackground);
+  await expect(page.locator('.admin-terminal')).toHaveCSS('background-color', backgrounds.chrome);
   await expect(page.locator('.admin-terminal-body')).toHaveCSS(
+    'box-shadow',
+    `${backgrounds.terminal} 0px 0px 0px 4px inset`
+  );
+  await expect(page.locator('.admin-terminal-body .xterm-scrollable-element')).toHaveCSS(
     'background-color',
-    'rgb(255, 255, 255)'
+    backgrounds.terminal
   );
   await expect(page.locator('.xterm-host')).toBeVisible();
   await expect(page.locator('.xterm-host')).toHaveJSProperty(

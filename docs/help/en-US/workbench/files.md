@@ -1,6 +1,6 @@
 ---
 title: Browse, Search, and Manage Files
-lastUpdated: 2026-11-30
+lastUpdated: 2026-12-01
 ---
 
 # Browse, Search, and Manage Files
@@ -44,6 +44,7 @@ Image files open fitted to the window without changing their aspect ratio. On de
 
 ## Troubleshooting
 
+- If Compact folders reports that the drop target changed, nothing was moved or uploaded. Drag the item again and release it once the intended folder is highlighted.
 - If canceling or removing a task reports that temporary upload cleanup could not be confirmed, the task stays visible instead of silently disappearing. Retry or ask an administrator to check the Node's temporary uploads. Refreshing the page does not confirm cleanup.
 - Once an upload stream opens, the file transfer list shows the route in use: peer-to-peer or Server relay. The direct connection indicator next to the Node name does not identify the route for that file. A peer-to-peer connection does not necessarily use a LAN.
 - Workspace uploads verify the complete file's SHA-256; a mismatch leaves the target unchanged. If the stream is interrupted after it opens, the upload reports an error rather than retrying or switching routes automatically. Select Retry. After refreshing the page, select the same unchanged source file with the same name and size. The upload resumes from the offset confirmed by the Node. Expired temporary uploads and Node restarts require a new upload.
