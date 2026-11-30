@@ -41,6 +41,148 @@ import { WhiteboardService } from '../../src/orchestration/whiteboard/whiteboard
 import { WhiteboardStore } from '../../src/orchestration/whiteboard/whiteboard-store.js';
 
 describe('Node Agent Network owner integration', () => {
+  it.each([false, true])(
+    'reports the fourth-level rejection through the SDK tool boundary (codeMode=%s)',
+    async (codeMode) => {
+      const directory = await mkdtemp(join(tmpdir(), 'mar-network-depth-'));
+      const database = new NodeDatabase(':memory:', 'network-depth');
+      const workspace = database.saveWorkspace({
+        path: directory,
+        kind: 'DIRECTORY',
+        gitSummary: null
+      });
+      const connector = new NodeConnector({ reconnect: false, database });
+      const { runtime, agentNetworkService, agentNetworkObservations } = connector as unknown as {
+        runtime: NodeRuntimeState;
+        agentNetworkService: AgentNetworkService;
+        agentNetworkObservations: AgentNetworkObservations;
+      };
+      const create = (externalSessionId: string, parentSessionId?: string) =>
+        runtime.createAgentSession({
+          workspaceId: workspace.id,
+          runner: 'codex',
+          cwd: directory,
+          externalSessionId,
+          ...(parentSessionId === undefined ? {} : { parentSessionId })
+        });
+      const parent = create('root');
+      const child = create('child', parent.id);
+      const grandchild = create('grandchild', child.id);
+      const observer = agentNetworkObservations.attach(grandchild.id);
+      const actor = { sessionId: grandchild.id, requestUserId: 7 };
+      const input = { title: 'Fourth level', content: 'Must not start', modelId: 'fixture' };
+      const configuration: AgentModelConfiguration = {
+        id: 'fixture',
+        name: 'Fixture',
+        protocol: 'OPENAI_RESPONSES',
+        baseUrl: 'https://example.test',
+        apiKey: new SecretValue('fixture'),
+        modelId: 'fixture',
+        contextWindowTokens: 200000,
+        maxOutputTokens: 4096,
+        inputCapabilities: ['TEXT'],
+        outputCapabilities: ['TEXT'],
+        reasoningEfforts: [],
+        titleGeneration: false,
+        codeMode,
+        hostedWebSearch: false,
+        responsesPreviousResponseId: false,
+        enabled: true
+      };
+      const requests: ModelRequest[] = [];
+      const agent = await createAgentWithAdapter(
+        {
+          mode: 'node',
+          host: new LocalAgentHost({
+            mode: 'node',
+            homeDirectory: directory,
+            workspace: directory
+          }),
+          models: [configuration],
+          extensions: [
+            orchestrationExtension(
+              (_execution, action, args, context, onResolved) =>
+                invokeAgentNetwork(
+                  agentNetworkService,
+                  actor,
+                  action,
+                  args,
+                  context,
+                  undefined,
+                  onResolved
+                ),
+              () => 'execution'
+            )
+          ]
+        },
+        () => ({
+          configuration,
+          async *start(request: ModelRequest): AsyncIterable<ModelEvent> {
+            requests.push(request);
+            if (requests.length === 1) {
+              yield {
+                type: 'client_tool.call',
+                callId: 'depth-call',
+                name: codeMode ? 'code_exec' : 'agent_start',
+                arguments: codeMode
+                  ? {
+                      code: `try { await tools.agent_start(${JSON.stringify(input)}); } catch (error) { observe.text(error.code); }`
+                    }
+                  : input
+              };
+              yield { type: 'completed', reason: 'tool_use' };
+            } else {
+              yield { type: 'text.completed', itemId: 'answer', text: 'Done.' };
+              yield { type: 'completed', reason: 'completed' };
+            }
+          }
+        })
+      );
+      try {
+        const session = await agent.createSession({ workspace: directory });
+        const execution = session.run({ prompt: 'Try delegating.', permissionMode: 'full-access' });
+        const events = [];
+        for await (const event of execution) events.push(event);
+        expect(await execution.result()).toMatchObject({ status: 'completed' });
+        expect(
+          events.find((event) => event.type === 'tool.failed' && event.toolName === 'agent_start')
+        ).toMatchObject({
+          type: 'tool.failed',
+          toolName: 'agent_start',
+          code: 'SESSION_DEPTH_EXCEEDED',
+          message: 'A third-level Session cannot create another child Session.',
+          ...(codeMode ? { parentCallId: 'depth-call' } : { callId: 'depth-call' })
+        });
+        if (codeMode) {
+          const cell = events.find(
+            (event) => event.type === 'tool.completed' && event.toolName === 'code_exec'
+          );
+          if (cell?.type !== 'tool.completed') throw new Error('Missing cell result');
+          expect(cell.data).toMatchObject({ observations: [{ value: 'SESSION_DEPTH_EXCEEDED' }] });
+        } else {
+          const result = requests[1]?.messages.find(
+            (message) => message.role === 'tool' && message.callId === 'depth-call'
+          );
+          expect(JSON.parse(result?.content ?? 'null')).toMatchObject({
+            error: 'SESSION_DEPTH_EXCEEDED',
+            message: 'A third-level Session cannot create another child Session.'
+          });
+        }
+        expect(
+          runtime
+            .listAgentSessions()
+            .map(({ id }) => id)
+            .sort()
+        ).toEqual([parent.id, child.id, grandchild.id].sort());
+      } finally {
+        await agent.dispose();
+        observer.close();
+        await connector.stop();
+        await rm(directory, { recursive: true, force: true });
+      }
+    }
+  );
+
   it('inherits the board through child, peer, Goal and idle-send admission without switching an already active board', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'mar-orchestration-admission-'));
     const database = new NodeDatabase(':memory:', 'orchestration-admission');
@@ -164,7 +306,7 @@ describe('Node Agent Network owner integration', () => {
           relation: 'child',
           modelId: model.id
         })
-      ).rejects.toThrow('SESSION_DEPTH_EXCEEDED');
+      ).rejects.toMatchObject({ code: 'SESSION_DEPTH_EXCEEDED' });
       await expect(
         core.agentNetworkService.start(actor(c), { ...peerInput, modelId: 'ungranted' })
       ).rejects.toMatchObject({ code: 'MAR_AGENT_CONVERSATION_MODEL_UNAVAILABLE' });

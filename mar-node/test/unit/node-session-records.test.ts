@@ -564,7 +564,10 @@ describe('Node session records and external discovery merge', () => {
       const grandchild = await create(child.session.id);
       expect(grandchild.session.parentSessionId).toBe('fixer');
       internals.sessionIdentityService.promote(grandchild.session.id, 'reviewer');
-      await expect(create('reviewer')).rejects.toThrow('SESSION_DEPTH_EXCEEDED');
+      await expect(create('reviewer')).rejects.toMatchObject({
+        code: 'SESSION_DEPTH_EXCEEDED',
+        publicMessage: 'A third-level Session cannot create another child Session.'
+      });
       expect(database.getSessionRecord('fixer')?.metadata.parentSessionId).toBe('coordinator');
       internals.runtime.removeAgentSession('fixer');
       internals.runtime.removeAgentSession('reviewer');

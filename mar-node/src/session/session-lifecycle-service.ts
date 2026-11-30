@@ -262,7 +262,12 @@ export class SessionLifecycleService {
         const ancestorWorkspace = live?.workspaceId ?? stored?.workspaceId;
         if (ancestorWorkspace !== workspace.id) throw new Error('SESSION_RELATION_INVALID');
         depth += 1;
-        if (depth >= 3) throw new Error('SESSION_DEPTH_EXCEEDED');
+        // Keep the admission code at the source so the tool boundary can distinguish it from a host failure.
+        if (depth >= 3)
+          throw new AgentError(
+            'SESSION_DEPTH_EXCEEDED',
+            'A third-level Session cannot create another child Session.'
+          );
         ancestorId = live?.parentSessionId ?? stored?.metadata.parentSessionId ?? null;
       }
     }
