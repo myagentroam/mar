@@ -10,7 +10,13 @@ const cacheName = 'mar-static-precache';
 const controller = new PrecacheController({ cacheName });
 const manifest = __MAR_PRECACHE_MANIFEST__;
 controller.addToCacheList(manifest);
-let updateSourceId: string | undefined;
+const updateSourceIds = new Set<string>();
+let activationRequest: Promise<void> | undefined;
+
+// Chromium can leave the worker waiting if skipWaiting races with the reload
+// that requested it. Give that navigation a short handoff window in the new
+// worker, so this also works when the requesting page runs the previous build.
+const ACTIVATION_HANDOFF_MS = 100;
 
 async function hasEntry(): Promise<boolean> {
   const key = controller.getCacheKeyForURL(new URL('/index.html', worker.location.origin).href);
@@ -26,12 +32,12 @@ worker.addEventListener('activate', (event) => {
     (async () => {
       await controller.activate(event);
       await worker.clients.claim();
-      if (updateSourceId === undefined) return;
+      if (updateSourceIds.size === 0) return;
       const clients = await worker.clients.matchAll({ type: 'window', includeUncontrolled: true });
       for (const client of clients) {
         const url = new URL(client.url);
         if (
-          client.id !== updateSourceId &&
+          !updateSourceIds.has(client.id) &&
           url.origin === worker.location.origin &&
           (['/', '/index.html', '/console'].includes(url.pathname) ||
             url.pathname.startsWith('/console/'))
@@ -112,9 +118,12 @@ worker.addEventListener('message', (event) => {
       if (!(await hasEntry())) {
         port.postMessage({ applied: false, reason: 'UNAVAILABLE' });
       } else {
-        // The requesting page reloads itself after controllerchange; refresh its peers here.
-        updateSourceId = source.id;
-        const activationRequest = worker.skipWaiting();
+        // Requesting pages reload themselves after controllerchange. Coalesce
+        // requests during the handoff without navigating those pages twice.
+        updateSourceIds.add(source.id);
+        activationRequest ??= new Promise<void>((resolve) =>
+          setTimeout(resolve, ACTIVATION_HANDOFF_MS)
+        ).then(() => worker.skipWaiting());
         port.postMessage({ applied: true });
         await activationRequest;
       }

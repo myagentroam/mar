@@ -18,6 +18,32 @@ export type FilePreviewKind =
   | 'audio'
   | 'unsupported';
 
+// Shared by workbench, standalone and hosted previews. This selects a renderer,
+// not a data source or permissions; each caller retains its existing read policy.
+const FILE_PREVIEW_RENDERERS = {
+  text: 'source',
+  image: 'image',
+  pdf: 'pdf',
+  document: 'office',
+  spreadsheet: 'office',
+  presentation: 'office',
+  video: 'video',
+  audio: 'audio',
+  unsupported: 'download'
+} as const satisfies Record<FilePreviewKind, string>;
+
+export function filePreviewRenderer(kind: FilePreviewKind) {
+  return FILE_PREVIEW_RENDERERS[kind];
+}
+
+export type OfficePreviewKind = {
+  [Kind in FilePreviewKind]: (typeof FILE_PREVIEW_RENDERERS)[Kind] extends 'office' ? Kind : never;
+}[FilePreviewKind];
+
+export function isOfficePreviewKind(kind: FilePreviewKind): kind is OfficePreviewKind {
+  return filePreviewRenderer(kind) === 'office';
+}
+
 export interface InlineTextSearchSegment {
   readonly text: string;
   readonly matchIndex?: number;
@@ -315,12 +341,20 @@ export function filePreviewKind(path: string, encoding: 'utf-8' | 'base64'): Fil
   return encoding === 'utf-8' ? 'text' : binaryFilePreviewKind(path);
 }
 
+// Markdown and HTML are opt-in views of the source route, not replacements for it.
+function renderedTextPreviewRenderer(path: string): 'markdown' | 'html' | undefined {
+  const extension = fileExtension(path);
+  if (extension === 'md' || extension === 'markdown') return 'markdown';
+  if (extension === 'html' || extension === 'htm') return 'html';
+  return undefined;
+}
+
 export function isMarkdownFile(path: string): boolean {
-  return ['md', 'markdown'].includes(fileExtension(path));
+  return renderedTextPreviewRenderer(path) === 'markdown';
 }
 
 export function isHtmlFile(path: string): boolean {
-  return ['html', 'htm'].includes(fileExtension(path));
+  return renderedTextPreviewRenderer(path) === 'html';
 }
 
 export function isTextFilePreview(path: string, mimeType: string): boolean {

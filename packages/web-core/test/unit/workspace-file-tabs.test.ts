@@ -532,6 +532,24 @@ describe('File preview window interaction', () => {
     expect(f.closeWindow).toHaveBeenCalledOnce();
   });
 
+  it('leaves Escape to a focused renderer dialog inside a shadow root', () => {
+    const f = fixture();
+    const dialog = {
+      nodeType: 1,
+      matches: (selector: string) => selector.startsWith('[role="dialog"]'),
+      getRootNode: () => ({ nodeType: 11, host: {} })
+    };
+    const event = keyEvent('Escape', {
+      composedPath: () => [dialog] as unknown as EventTarget[]
+    });
+    f.service.handleEscape(event);
+    expect(f.closeWindow).not.toHaveBeenCalled();
+    expect(event.preventDefault).not.toHaveBeenCalled();
+
+    f.service.handleEscape(keyEvent('Escape'));
+    expect(f.closeWindow).toHaveBeenCalledOnce();
+  });
+
   it('lets the focused dropdown consume Escape before the file window', () => {
     const f = fixture(false, false, true);
     const menu = {

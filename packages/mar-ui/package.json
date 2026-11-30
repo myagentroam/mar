@@ -60,6 +60,6 @@
   },
   "dependencies": {
     "async-validator": "4.2.5",
-    "vue": "^3.5.41"
+    "vue": "^3.5.46"
   }
 }

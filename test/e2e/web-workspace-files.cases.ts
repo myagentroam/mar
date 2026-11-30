@@ -1641,17 +1641,12 @@ test('Ctrl+Shift+F searches Workspace file contents and jumps to matching lines'
       }
     });
   });
-  await page.route(/\/api\/workspaces\/workspace-1\/files\/read(?:\?.*)?$/, (route) =>
-    json(route, {
-      file: {
-        path: 'src/main.ts',
-        encoding: 'utf-8',
-        size: 37,
-        content: 'export {};\nconst 中文内容 = true;',
-        truncated: false,
-        nextOffset: null
-      }
-    })
+  const relay = await mockWorkspaceFileRelay(page, 'node-1', 'workspace-1', (path) => {
+    expect(path).toBe('src/main.ts');
+    return Buffer.from('export {};\nconst 中文内容 = true;');
+  });
+  await page.route('**/api/workspaces/workspace-1/symbols/prepare?**', (route) =>
+    json(route, { preparation: { state: 'UNAVAILABLE' } })
   );
 
   await page.goto('/console');
@@ -1711,6 +1706,7 @@ test('Ctrl+Shift+F searches Workspace file contents and jumps to matching lines'
   await expect(preview.getByRole('heading')).toHaveAttribute('aria-description', 'src/main.ts');
   await expect(preview.locator('.cm-content')).toContainText('export {}');
   await expect(preview.locator('.cm-activeLine')).toContainText('const 中文内容 = true;');
+  expect(relay().descriptors.at(-1)?.resource.path).toBe('src/main.ts');
 });
 
 test('Text files default to read-only and support editing, saving, replacement, symbols, and unsaved-close confirmation', async ({
@@ -2221,20 +2217,29 @@ test('Standalone Markdown previews render Mermaid and allow HTTP images', async 
     localStorage.setItem('mar.theme', 'dark');
     localStorage.setItem(
       'mar.markdown-preview',
-      JSON.stringify({ watermarkEnabled: false, watermarkText: '', theme: 'light' })
+      JSON.stringify({ watermarkEnabled: false, watermarkText: '' })
     );
   });
-  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
-  const preview = {
-    file: {
-      path: 'README.md',
-      encoding: 'utf-8',
-      content:
-        '# Preview\n\n![Remote](https://example.test/image.png)\n\n```mermaid\ngraph TD\n  A --> B\n```',
-      truncated: false,
-      nextOffset: null
-    }
-  } as const;
+  await mockConsoleApi(
+    page,
+    'MANAGED',
+    ['history.read', 'turn.start'],
+    [],
+    'GIT_WORKSPACE',
+    true,
+    undefined,
+    undefined,
+    '0.9.6',
+    true
+  );
+  const previewPath = 'README.md';
+  const previewContent =
+    '# Preview\n\n![Remote](http://example.test/image.png)\n\n```mermaid\ngraph TD\n  A --> B\n```';
+  await page
+    .context()
+    .route('**/api/workspaces/workspace-1/symbols/prepare?**', (route) =>
+      json(route, { preparation: { state: 'UNAVAILABLE' } })
+    );
   await page.route(/\/api\/workspaces\/workspace-1\/files(?:\?.*)?$/, (route) =>
     json(route, {
       files: {
@@ -2244,13 +2249,18 @@ test('Standalone Markdown previews render Mermaid and allow HTTP images', async 
       }
     })
   );
-  const fileReadRoute = /\/api\/workspaces\/workspace-1\/files\/read(?:\?.*)?$/;
-  await page.unroute(fileReadRoute);
-  await page.context().route(fileReadRoute, (route) => json(route, preview));
-  await mockWorkspaceFileRelay(page.context(), 'node-1', 'workspace-1', (path) => {
-    expect(path).toBe(preview.file.path);
-    return Buffer.from(preview.file.content);
+  const relay = await mockWorkspaceFileRelay(page.context(), 'node-1', 'workspace-1', (path) => {
+    expect(path).toBe(previewPath);
+    return Buffer.from(previewContent);
   });
+  let legacyReads = 0;
+  await page.context().route(/\/api\/workspaces\/workspace-1\/files\/read(?:\?.*)?$/, (route) => {
+    legacyReads++;
+    return route.abort();
+  });
+  await page
+    .context()
+    .route('http://example.test/image.png', (route) => route.fulfill({ status: 204 }));
 
   await page.goto('/console');
   await page.getByLabel('密码').fill('test-password');
@@ -2263,13 +2273,12 @@ test('Standalone Markdown previews render Mermaid and allow HTTP images', async 
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
   await page.getByRole('treeitem', { name: /README\.md/ }).click();
   const dialog = page.getByRole('dialog', { name: 'README.md 文件预览' });
-  await expect(dialog.getByRole('button', { name: '打开 Markdown 预览' })).toBeVisible();
-  let releaseCapabilities: (() => void) | undefined;
-  const capabilitiesReleased = new Promise<void>((resolve) => {
-    releaseCapabilities = resolve;
-  });
+  const openPreview = dialog.getByRole('button', { name: '打开 Markdown 预览' });
+  await expect(openPreview).toBeVisible();
+  await openPreview.focus();
+  const capabilities = Promise.withResolvers<void>();
   await page.context().route('**/api/nodes/node-1/workbench-capabilities', async (route) => {
-    await capabilitiesReleased;
+    await capabilities.promise;
     await json(route, {
       manifest: {
         nodeGeneration: 'generation-1',
@@ -2280,11 +2289,17 @@ test('Standalone Markdown previews render Mermaid and allow HTTP images', async 
   const popupPromise = page.waitForEvent('popup');
   await page.keyboard.press('Control+Shift+v');
   const popup = await popupPromise;
-  await expect(popup.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(popup.getByRole('heading', { name: 'Preview' })).toBeVisible({ timeout: 2_500 });
-  releaseCapabilities?.();
-  await expect(popup.locator('img[src="https://example.test/image.png"]')).toHaveCount(1);
+  try {
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(popup.locator('.standalone-file-preview')).toHaveCSS('color-scheme', 'light');
+    await expect(popup.getByRole('heading', { name: 'Preview' })).toBeVisible({ timeout: 2_500 });
+  } finally {
+    capabilities.resolve();
+  }
+  await expect(popup.locator('img[src="http://example.test/image.png"]')).toHaveCount(1);
   await expect(popup.locator('.markdown-mermaid svg')).toHaveCount(1);
+  expect(relay().descriptors.at(-1)?.resource.path).toBe(previewPath);
+  expect(legacyReads).toBe(0);
   const closed = popup.waitForEvent('close');
   await popup.keyboard.press('Escape').catch((error: unknown) => {
     if (!popup.isClosed()) throw error;

@@ -4,7 +4,7 @@ import { MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
 import './file-preview.css';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { translate } from '../../service/locale-preference-service.js';
 import { createFilePreviewWindowInteractionService } from '../../service/file-preview-window-interaction-service.js';
 import {
@@ -21,15 +21,7 @@ import PdfFilePreview from './PdfFilePreview.vue';
 import WorkspaceFilePageFrame from './WorkspaceFilePageFrame.vue';
 import FilePreviewState from './FilePreviewState.vue';
 
-const VueOfficeDocx = defineAsyncComponent(async () => {
-  await import('@vue-office/docx/lib/index.css');
-  return (await import('@vue-office/docx')).default;
-});
-const VueOfficeExcel = defineAsyncComponent(async () => {
-  await import('@vue-office/excel/lib/index.css');
-  return (await import('@vue-office/excel')).default;
-});
-const VueOfficePptx = defineAsyncComponent(async () => (await import('@vue-office/pptx')).default);
+import OfficeFilePreview from './OfficeFilePreview.vue';
 
 interface FileContent {
   readonly path: string;
@@ -66,9 +58,12 @@ const imageViewport = ref<InstanceType<typeof ImagePreviewViewport>>();
 const imageControls = computed(() => imageViewport.value?.controls);
 const rendererError = ref(false);
 const rendererLoading = ref(false);
-const hasRenderableContent = computed(
-  () => props.contentUrl !== undefined && props.kind !== 'unsupported'
-);
+const officeKind = computed(() => {
+  const kind = props.kind;
+  return kind === 'document' || kind === 'spreadsheet' || kind === 'presentation'
+    ? kind
+    : undefined;
+});
 
 watch(
   () => [props.contentUrl, props.kind],
@@ -253,34 +248,13 @@ defineExpose({
           />
           <FilePreviewLoading v-if="rendererLoading" overlay />
         </div>
-        <div
-          v-else-if="
-            hasRenderableContent && ['document', 'spreadsheet', 'presentation'].includes(kind)
-          "
-          class="file-office-preview"
-          :class="{
-            'is-spreadsheet': kind === 'spreadsheet',
-            'is-presentation': kind === 'presentation'
-          }"
-        >
-          <VueOfficeDocx
-            v-if="kind === 'document'"
-            class="file-document-renderer"
+        <div v-else-if="officeKind && contentUrl" class="file-office-preview">
+          <OfficeFilePreview
+            :key="`${officeKind}:${contentUrl}`"
+            :kind="officeKind"
             :src="contentUrl"
-            @rendered="rendererLoading = false"
-            @error="rendererFailed"
-          />
-          <VueOfficeExcel
-            v-else-if="kind === 'spreadsheet'"
-            class="file-spreadsheet-renderer"
-            :src="contentUrl"
-            @rendered="rendererLoading = false"
-            @error="rendererFailed"
-          />
-          <VueOfficePptx
-            v-else
-            class="file-presentation-renderer"
-            :src="contentUrl"
+            :filename="file.path.split('/').at(-1) ?? file.path"
+            :active="active !== false"
             @rendered="rendererLoading = false"
             @error="rendererFailed"
           />
@@ -344,27 +318,5 @@ defineExpose({
 .file-office-preview {
   container-type: size;
   overflow: hidden;
-}
-
-.file-office-preview.is-spreadsheet {
-  overflow: auto;
-}
-
-.file-office-preview.is-presentation {
-  container-type: size;
-  overflow: hidden;
-}
-
-.file-document-renderer,
-.file-spreadsheet-renderer,
-.file-presentation-renderer {
-  width: 100%;
-  height: 100%;
-}
-
-.file-presentation-renderer {
-  width: min(100%, calc(100cqh * 16 / 9));
-  height: 100%;
-  margin: 0 auto;
 }
 </style>

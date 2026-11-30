@@ -6,6 +6,7 @@ import type { WorkspaceFilePreviewTarget } from '../../src/model/workspace-file-
 import type { ScopedHttpService } from '../../src/service/scoped-http-service.js';
 import type { WorkspaceDirectFileRange } from '../../src/model/workspace-direct-file.js';
 import { createWorkspaceFilePreviewService } from '../../src/service/workspace-file-preview-service.js';
+import { MAX_BINARY_PREVIEW_BYTES } from '../../src/util/file-preview.js';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -97,15 +98,26 @@ afterEach(() => {
 });
 
 describe('Workspace file preview service', () => {
-  it.each([defaultTarget.path, 'mar-attachment://00000000-0000-4000-8000-000000000001/notes.txt'])(
-    'keeps one stream snapshot and does not retry a failed range over HTTP (%s)',
-    async (path) => {
+  it.each([
+    { path: defaultTarget.path, privateAttachment: false },
+    {
+      path: 'mar-attachment://00000000-0000-4000-8000-000000000001/notes.txt',
+      privateAttachment: true
+    }
+  ])(
+    'keeps one stream snapshot and does not retry a failed range over HTTP ($path)',
+    async ({ path, privateAttachment }) => {
       const failure = new Error('DIRECT_FILE_REVISION_CHANGED');
       const readPreviewRange = vi
         .fn<NonNullable<WorkspaceFilePreviewTransfers['readPreviewRange']>>()
         .mockResolvedValueOnce(directRange('first', 100, 5, 'snapshot'))
         .mockRejectedValueOnce(failure);
-      const { preview, request, fetchContent } = createHarness({ transfers: { readPreviewRange } });
+      const { preview, request, fetchContent } = createHarness({
+        transfers: { readPreviewRange },
+        request: async () => ({
+          file: { encoding: 'utf-8', size: 100, content: 'f', nextOffset: 1 }
+        })
+      });
       const page = preview.page(1);
       await preview.open(1, fileTarget({ path }));
       expect(readPreviewRange).toHaveBeenCalledTimes(2);
@@ -113,7 +125,13 @@ describe('Workspace file preview service', () => {
       expect(readPreviewRange.mock.calls[1]?.[2]).toEqual({ revision: 'snapshot', size: 100 });
       expect(page.error.value).toBe(failure);
       expect(page.fileContent.value?.content).toBe('');
-      expect(request).not.toHaveBeenCalled();
+      if (privateAttachment) {
+        const params = new URLSearchParams({ nodeId: 'node-1', path, offset: '0', limit: '1' });
+        expect(request).toHaveBeenCalledExactlyOnceWith(
+          `/api/workspaces/workspace-1/files/read?${params}`,
+          { signal: expect.any(AbortSignal) }
+        );
+      } else expect(request).not.toHaveBeenCalled();
       expect(fetchContent).not.toHaveBeenCalled();
     }
   );
@@ -541,17 +559,21 @@ describe('Workspace file preview service', () => {
     expect(preview.page(1).error.value).toBeUndefined();
   });
 
-  it('keeps metadata and no content URL for an oversized binary preview', async () => {
-    const readPreviewObject = vi.fn().mockResolvedValue({ size: 25_000_000, revision: 'r' });
-    const { preview, fetchContent } = createHarness({ transfers: { readPreviewObject } });
+  it.each(['pdf', 'docx', 'xlsx', 'pptx'])(
+    'keeps metadata and no content URL for an oversized %s preview',
+    async (extension) => {
+      const size = MAX_BINARY_PREVIEW_BYTES + 1;
+      const readPreviewObject = vi.fn().mockResolvedValue({ size, revision: 'r' });
+      const { preview, fetchContent } = createHarness({ transfers: { readPreviewObject } });
 
-    await preview.open(1, fileTarget({ path: 'large.pdf' }));
+      await preview.open(1, fileTarget({ path: `large.${extension}` }));
 
-    expect(preview.page(1).fileContent.value).toMatchObject({ size: 25_000_000, content: '' });
-    expect(preview.page(1).contentUrl.value).toBeUndefined();
-    expect(preview.page(1).error.value).toBeUndefined();
-    expect(fetchContent).not.toHaveBeenCalled();
-  });
+      expect(preview.page(1).fileContent.value).toMatchObject({ size, content: '' });
+      expect(preview.page(1).contentUrl.value).toBeUndefined();
+      expect(preview.page(1).error.value).toBeUndefined();
+      expect(fetchContent).not.toHaveBeenCalled();
+    }
+  );
 
   it('downloads through the file service even when a preview object URL exists', async () => {
     const readPreviewObject = vi.fn().mockResolvedValue({ url: 'blob:preview', size: 4 });

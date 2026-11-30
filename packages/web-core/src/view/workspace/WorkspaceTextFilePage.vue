@@ -1449,38 +1449,6 @@ defineExpose({
   min-height: 0;
 }
 
-.file-office-preview {
-  position: relative;
-  height: 100%;
-  min-height: 0;
-  box-sizing: border-box;
-  overflow: auto;
-  border: 1px solid var(--mar-border-medium);
-  border-radius: 4px;
-  background: var(--mar-bg-panel);
-}
-
-.file-office-preview.is-spreadsheet {
-  overflow: hidden;
-}
-
-.file-office-preview.is-presentation {
-  container-type: size;
-  overflow: hidden;
-}
-
-.file-spreadsheet-renderer,
-.file-spreadsheet-renderer :deep(.vue-office-excel-main) {
-  height: 100%;
-  min-height: 0;
-}
-
-.file-presentation-renderer {
-  width: min(100%, calc(100cqh * 16 / 9));
-  height: 100%;
-  margin: 0 auto;
-}
-
 .file-text-preview {
   display: block;
   width: 100%;

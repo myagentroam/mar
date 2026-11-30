@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam-enterprise/web-implementation",
-  "version": "0.15.39",
+  "version": "0.15.40",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,8 +10,8 @@
     "@myagentroam/mar-ui": "workspace:*",
     "@myagentroam/web-core": "workspace:*",
     "@myagentroam/protocol": "workspace:*",
-    "vue": "^3.5.41",
-    "vue-i18n": "^11.4.8"
+    "vue": "^3.5.46",
+    "vue-i18n": "^11.4.24"
   },
   "devDependencies": {
     "vue-tsc": "^3.3.9"

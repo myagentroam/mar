@@ -133,6 +133,7 @@ export default defineConfig({
             },
             {
               command: `pnpm --filter @myagentroam/web-console dev --host 127.0.0.1 --port ${webPort} --strictPort`,
+              timeout: 180_000,
               env: {
                 MAR_TEST_RUN_ID: testRunId,
                 MAR_DEV_WEB_EXTERNAL_ORIGIN: origin,

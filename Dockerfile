@@ -1,13 +1,13 @@
 # syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 
-FROM node:24.15.0-bookworm@sha256:f22d6a1f082c02f292e86929b5b0442ac2e5eaf438a5dea9b1566601c3e05940 AS dependencies
+FROM node:24.22.3-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS dependencies
 
 WORKDIR /workspace
 
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 
 RUN corepack enable \
-  && corepack install --global pnpm@11.21.0
+ && corepack install --global pnpm@11.29.0
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY patches patches
@@ -59,7 +59,7 @@ RUN --mount=type=cache,id=myagentroam-pnpm-store-v11,target=/root/.local/share/p
 RUN find /runtime/server -type f -name '*.map' -delete \
   && find /runtime/server -type f -name '*.d.ts' -delete
 
-FROM node:24.15.0-bookworm-slim@sha256:4e6b70dd6cbfc88c8157ba19aa3d9f9cce6ba4703576d55459e45efcbc9c5f5d AS server
+FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS server
 
 WORKDIR /opt/myagentroam
 

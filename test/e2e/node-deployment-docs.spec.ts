@@ -10,6 +10,8 @@ test('Public documentation requires no login and supports stable deep links', as
   const response = await request.get('/docs/getting-started/overview');
   expect(response.ok()).toBe(true);
   expect(response.headers()['content-type']).toContain('text/html');
+  expect(await response.text()).not.toContain('/@vite/client');
+  expect((await request.get('/docs/@vite/client')).status()).toBe(404);
   if (test.info().config.metadata['marWebSource'] === 'server-build') {
     const web = new URL('../../mar-server/web/', import.meta.url);
     const consoleResponse = await request.get('/console');

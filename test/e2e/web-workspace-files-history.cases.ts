@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
 import { mockWorkspaceUploadRelay } from './support/mock-workspace-upload-relay.js';
 import { expect, test, type Page } from '@playwright/test';
 import { onePagePdf, recordWebm, silentWave } from './support/file-preview-media.js';
@@ -18,13 +20,6 @@ async function openNotifications(page: Page) {
   await notificationsTab.click();
   await expect(notificationsTab).toHaveAttribute('aria-selected', 'true');
   return activity.locator('.workbench-notification-content');
-}
-
-function minimalSpreadsheet(): Buffer {
-  return Buffer.from(
-    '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',
-    'base64'
-  );
 }
 
 for (const language of [
@@ -868,94 +863,79 @@ test('Ctrl-click opens linked-worktree files without diffs in standalone preview
 test('Supported binary files render in bounded preview windows and unknown types offer download only', async ({
   page
 }) => {
-  const writes: {
-    readonly url: string;
-    readonly csrf: string | undefined;
-    readonly body: string;
-  }[] = [];
-  const archiveReadLimits: number[] = [];
-  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], writes);
+  const fixtures = new Map([
+    [
+      'photo.png',
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        'base64'
+      )
+    ],
+    ['manual.pdf', onePagePdf()],
+    ['broken.pdf', Buffer.from('invalid')],
+    ['letter.docx', await readFile(new URL('./support/fixtures/preview.docx', import.meta.url))],
+    ['sheet.xlsx', await readFile(new URL('./support/fixtures/preview.xlsx', import.meta.url))],
+    [
+      'image.xlsx',
+      await readFile(new URL('./support/fixtures/preview-image.xlsx', import.meta.url))
+    ],
+    ['broken.xlsx', Buffer.from('invalid')],
+    ['truncated.xlsx', Buffer.from('504b0304', 'hex')],
+    ['deck.pptx', await readFile(new URL('./support/fixtures/preview.pptx', import.meta.url))],
+    [
+      'chart.pptx',
+      await readFile(new URL('./support/fixtures/preview-chart.pptx', import.meta.url))
+    ],
+    ['legacy.ppt', Buffer.from('d0cf11e0a1b11ae1', 'hex')],
+    ['archive.bin', Buffer.alloc(8192)]
+  ]);
+  const externalRequests: string[] = [];
+  await page.route('https://office-preview.example.invalid/**', (route) => {
+    externalRequests.push(route.request().url());
+    return route.abort();
+  });
+  const officeHttpReads: string[] = [];
+  await page.route(/\/files\/content\?.*\bpath=[^&]*\.(docx|xlsx|pptx)(?:&|$)/, (route) => {
+    officeHttpReads.push(route.request().url());
+    return route.abort();
+  });
+  // The virtual grid paints cells on canvas; observe its actual text draw calls.
+  await page.addInitScript(() => {
+    const original = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth?) {
+      const root = this.canvas.getRootNode();
+      if (root instanceof ShadowRoot && root.host.classList.contains('file-spreadsheet-renderer')) {
+        this.canvas.dataset.previewCellText = `${this.canvas.dataset.previewCellText ?? ''}|${text}`;
+      }
+      return original.call(this, text, x, y, maxWidth);
+    };
+  });
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
   await page.route(/\/api\/workspaces\/workspace-1\/files(?:\?.*)?$/, (route) =>
     json(route, {
       files: {
-        entries: [
-          { path: 'photo.png', name: 'photo.png', kind: 'FILE', size: 68, modifiedAt: 1 },
-          { path: 'manual.pdf', name: 'manual.pdf', kind: 'FILE', size: 512, modifiedAt: 1 },
-          { path: 'broken.pdf', name: 'broken.pdf', kind: 'FILE', size: 7, modifiedAt: 1 },
-          { path: 'sheet.xlsx', name: 'sheet.xlsx', kind: 'FILE', size: 64, modifiedAt: 1 },
-          { path: 'deck.pptx', name: 'deck.pptx', kind: 'FILE', size: 64, modifiedAt: 1 },
-          { path: 'archive.bin', name: 'archive.bin', kind: 'FILE', size: 3, modifiedAt: 1 }
-        ],
+        entries: [...fixtures].map(([name, bytes]) => ({
+          path: name,
+          name,
+          kind: 'FILE',
+          size: bytes.byteLength,
+          modifiedAt: 1
+        })),
         nextCursor: null,
         truncated: false
       }
     })
   );
-  await page.route(/\/api\/workspaces\/workspace-1\/files\/read(?:\?.*)?$/, async (route) => {
-    const path = new URL(route.request().url()).searchParams.get('path');
-    if (path === 'archive.bin') {
-      archiveReadLimits.push(Number(new URL(route.request().url()).searchParams.get('limit')));
-      return json(route, {
-        file: {
-          path,
-          encoding: 'base64',
-          size: 3,
-          content: 'AAEC',
-          truncated: false,
-          nextOffset: null
-        }
-      });
-    }
-    return json(route, {
-      file: {
-        path,
-        encoding: 'base64',
-        size: 68,
-        content:
-          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-        truncated: false,
-        nextOffset: null
-      }
-    });
+  const relay = await mockWorkspaceFileRelay(page, 'node-1', 'workspace-1', (path) => {
+    const bytes = fixtures.get(path);
+    if (bytes === undefined) throw new Error(`Unexpected binary preview fixture: ${path}`);
+    return bytes;
   });
-  let releasePresentationRead: (() => void) | undefined;
-  const presentationRead = new Promise<void>((resolve) => {
-    releasePresentationRead = resolve;
-  });
-  await page.route(/\/api\/workspaces\/workspace-1\/files\/content(?:\?.*)?$/, (route) => {
-    const path = new URL(route.request().url()).searchParams.get('path');
-    if (path === 'sheet.xlsx') {
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        body: minimalSpreadsheet()
-      });
-    }
-    if (path === 'deck.pptx')
-      return presentationRead.then(() =>
-        route.fulfill({
-          status: 200,
-          contentType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-          body: Buffer.from('invalid')
-        })
-      );
-    return route.fulfill(
-      path?.endsWith('.pdf') === true
-        ? {
-            status: 200,
-            contentType: 'application/pdf',
-            body: path === 'manual.pdf' ? onePagePdf() : Buffer.from('invalid')
-          }
-        : {
-            status: 200,
-            contentType: 'image/png',
-            body: Buffer.from(
-              'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-              'base64'
-            )
-          }
-    );
-  });
+
+  await page.route(
+    /\/api\/workspaces\/workspace-1\/files\/content\?.*\bpath=photo\.png(?:&|$)/,
+    (route) => route.fulfill({ contentType: 'image/png', body: fixtures.get('photo.png')! })
+  );
 
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
@@ -972,24 +952,28 @@ test('Supported binary files render in bounded preview windows and unknown types
   await page.getByRole('treeitem', { name: 'photo.png' }).click();
   const photoPreview = page.getByRole('dialog', { name: 'photo.png 文件预览' });
   await expect(photoPreview.locator('img')).toBeVisible();
-  expect(archiveReadLimits).toEqual([4096]);
+  expect(
+    relay()
+      .descriptors.filter(({ resource }) => resource.path === 'archive.bin')
+      .map(({ range }) => range)
+  ).toEqual([{ offset: 0, length: 4096 }]);
   await expect(photoPreview).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(photoPreview).toBeHidden();
   await page.getByRole('treeitem', { name: 'archive.bin' }).click();
-  await expect(
-    page.getByText('此文件类型暂不支持浏览器预览；你仍可使用右上角按钮下载文件。')
-  ).toBeVisible();
+  await expect(archivePreview.getByRole('status')).toHaveText('此文件类型不支持预览。');
+  await expect(archivePreview.getByRole('button', { name: '下载文件' }).first()).toBeVisible();
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
   await page.getByRole('treeitem', { name: 'manual.pdf' }).click();
   const pdfPreview = page.getByRole('dialog', { name: 'manual.pdf 文件预览' });
   await expect(pdfPreview).toBeVisible();
+  const originalViewport = page.viewportSize()!;
   await page.setViewportSize({ width: 1180, height: 760 });
   await page.setViewportSize({ width: 980, height: 720 });
   const pdfCanvas = pdfPreview.locator('canvas.pdf-file-preview-page');
   await expect(pdfCanvas).toBeVisible();
-  await expect(pdfPreview.getByText('文件预览失败；你仍可使用右上角按钮下载文件。')).toHaveCount(0);
-  await expect(pdfPreview.getByText('正在加载预览…')).toHaveCount(0);
+  await expect(pdfPreview.getByText('无法预览此文件。')).toHaveCount(0);
+  await expect(pdfPreview.getByText('正在加载中…')).toHaveCount(0);
   await expect
     .poll(() =>
       pdfCanvas.evaluate(
@@ -1000,15 +984,85 @@ test('Supported binary files render in bounded preview windows and unknown types
     .toBe(true);
   await expect(pdfPreview.locator('iframe')).toHaveCount(0);
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.setViewportSize(originalViewport);
   await page.getByRole('treeitem', { name: 'broken.pdf' }).click();
   const brokenPreview = page.getByRole('dialog', { name: 'broken.pdf 文件预览' });
-  await expect(
-    brokenPreview.getByText('文件预览失败；你仍可使用右上角按钮下载文件。')
-  ).toBeVisible();
+  await expect(brokenPreview.getByText('无法预览此文件。')).toBeVisible();
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.getByRole('treeitem', { name: 'letter.docx' }).click();
+  const word = page.frameLocator('.file-document-renderer');
+  await expect(word.getByText('MAR Word preview fixture')).toBeVisible();
+  await expect(word.getByText('Read on without pagination')).toBeInViewport();
+  await expect(word.locator('section.docx')).toHaveCount(1);
+  await expect(word.getByText('Imported HTML must not render')).toHaveCount(0);
+  await expect(word.locator('a[href]')).toHaveCount(0);
+  await word.getByText('External reference').click();
+  expect(externalRequests).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.file-document-renderer')).toHaveCount(0);
+  for (const filename of ['broken.xlsx', 'truncated.xlsx']) {
+    await page.getByRole('treeitem', { name: filename }).click();
+    const badWorkbook = page.getByRole('dialog', { name: `${filename} 文件预览` });
+    await expect(badWorkbook.getByText('无法预览此文件。')).toBeVisible();
+    await expect(badWorkbook.getByRole('button', { name: '下载文件' }).first()).toBeVisible();
+    await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  }
+  await page.getByRole('treeitem', { name: 'image.xlsx' }).click();
+  const workbookWithImage = page.getByRole('dialog', { name: 'image.xlsx 文件预览' });
+  const lightbox = workbookWithImage.locator('.excel-image-lightbox');
+  const focusedGrid = workbookWithImage.locator('.e-virt-table-container:focus-within');
+  // Images are painted above the grid with pointer-events disabled; the grid
+  // handles real double clicks at the image's location.
+  const openImage = () =>
+    workbookWithImage.locator('.excel-image').first().dblclick({ force: true });
+  await openImage();
+  await expect(lightbox).toBeVisible();
+  const closeImage = lightbox.getByRole('button');
+  await expect(closeImage).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(closeImage).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(closeImage).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(lightbox).toBeHidden();
+  await expect(workbookWithImage).toBeVisible();
+  await expect(focusedGrid).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(workbookWithImage).toBeHidden();
+
+  await page.getByRole('treeitem', { name: 'image.xlsx' }).click();
+  const desktopState = await page.evaluate(() => history.state);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => page.evaluate(() => history.state)).not.toEqual(desktopState);
+  const workbookState = await page.evaluate(() => history.state);
+  await openImage();
+  await expect(lightbox).toBeVisible();
+  await expect.poll(() => page.evaluate(() => history.state)).not.toEqual(workbookState);
+  await page.evaluate(() => history.back());
+  await expect(lightbox).toBeHidden();
+  await expect(workbookWithImage).toBeVisible();
+  await expect(focusedGrid).toBeVisible();
+  await expect.poll(() => page.evaluate(() => history.state)).toEqual(workbookState);
+  await page.evaluate(() => history.back());
+  await expect(workbookWithImage).toBeHidden();
+  await page.setViewportSize(originalViewport);
+
   await page.getByRole('treeitem', { name: 'sheet.xlsx' }).click();
   const spreadsheetPreview = page.getByRole('dialog', { name: 'sheet.xlsx 文件预览' });
-  await expect(spreadsheetPreview.locator('.x-spreadsheet')).toBeVisible();
+  await expect(spreadsheetPreview.locator('.excel-wrapper')).toHaveAttribute(
+    'data-spreadsheet-theme',
+    'light'
+  );
+  await expect(
+    spreadsheetPreview.locator('canvas[data-preview-cell-text*="MAR Excel fixture"]')
+  ).toBeVisible();
+  await expect(
+    spreadsheetPreview.locator('canvas[data-preview-cell-text*="|42|"]').first()
+  ).toBeVisible();
+  await spreadsheetPreview.getByRole('button', { name: 'Second Sheet' }).click();
+  await expect(
+    spreadsheetPreview.locator('canvas[data-preview-cell-text*="Second sheet fixture"]')
+  ).toBeVisible();
   const [contentHeight, officeHeight, excelHeight] = await Promise.all([
     spreadsheetPreview
       .locator('.mar-file-preview-content')
@@ -1017,7 +1071,7 @@ test('Supported binary files render in bounded preview windows and unknown types
       .locator('.file-office-preview')
       .evaluate((element) => element.getBoundingClientRect().height),
     spreadsheetPreview
-      .locator('.x-spreadsheet')
+      .locator('.excel-wrapper')
       .evaluate((element) => element.getBoundingClientRect().height)
   ]);
   const spreadsheetLayout = { contentHeight, officeHeight, excelHeight };
@@ -1027,6 +1081,7 @@ test('Supported binary files render in bounded preview windows and unknown types
   await page.setViewportSize({ width: 1600, height: 600 });
   await page.getByRole('treeitem', { name: 'deck.pptx' }).click();
   const presentationPreview = page.getByRole('dialog', { name: 'deck.pptx 文件预览' });
+  await expect(presentationPreview.getByText('MAR preview fixture', { exact: true })).toBeVisible();
   const presentationLayout = await presentationPreview
     .locator('.file-presentation-renderer')
     .evaluate((element) => {
@@ -1044,8 +1099,32 @@ test('Supported binary files render in bounded preview windows and unknown types
     (presentationLayout.officeHeight * 16) / 9 + 2
   );
   expect(presentationLayout.rendererWidth).toBeLessThan(presentationLayout.officeWidth - 100);
-  releasePresentationRead?.();
+  await presentationPreview.locator('.file-presentation-renderer').hover();
+  await page.mouse.wheel(0, 10_000);
+  await expect(presentationPreview.getByText('MAR slide 8', { exact: true })).toBeInViewport();
+  await page.mouse.wheel(0, -10_000);
+  await expect(
+    presentationPreview.getByText('MAR preview fixture', { exact: true })
+  ).toBeInViewport();
+  await expect(presentationPreview.locator('.bb-bar')).toHaveCount(0);
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.getByRole('treeitem', { name: 'chart.pptx' }).click();
+  const chartPreview = page.getByRole('dialog', { name: 'chart.pptx 文件预览' });
+  await expect(chartPreview.getByText('Revenue by region', { exact: true })).toBeVisible();
+  // Both data bars must be rendered, not just the chart frame and axes.
+  await expect(chartPreview.locator('.bb-bar')).toHaveCount(2);
+  // Preview does not create an HTML tooltip from document-provided labels.
+  await chartPreview.locator('.bb-bar').first().hover({ force: true });
+  await expect(chartPreview.locator('.bb-tooltip')).toHaveCount(0);
+  await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.getByRole('treeitem', { name: 'legacy.ppt' }).click();
+  const legacyPreview = page.getByRole('dialog', { name: 'legacy.ppt 文件预览' });
+  await expect(legacyPreview.getByRole('status')).toHaveText('此文件类型不支持预览。');
+  await expect(legacyPreview.getByRole('button', { name: '下载文件' }).first()).toBeVisible();
+  for (const path of ['letter.docx', 'sheet.xlsx', 'image.xlsx', 'deck.pptx', 'chart.pptx']) {
+    expect(relay().descriptors.some(({ resource }) => resource.path === path)).toBe(true);
+  }
+  expect(officeHttpReads).toEqual([]);
 });
 
 test('Audio and video previews use HTTP Range and support playback and audio seeking', async ({

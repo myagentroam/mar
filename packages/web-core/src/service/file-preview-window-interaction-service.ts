@@ -83,11 +83,15 @@ export function createFilePreviewWindowInteractionService(
       // propagation path still identifies a dialog after it has been removed.
       event.composedPath().some((target) => {
         const element = target as Element;
-        return (
-          element.nodeType === 1 &&
-          element.matches('.mar-ui-dialog-overlay[open]') &&
-          !isOwnOverlay(element)
-        );
+        if (element.nodeType !== 1) return false;
+        if (element.matches('.mar-ui-dialog-overlay[open]')) return !isOwnOverlay(element);
+        // Renderer-owned dialogs in open shadow trees are invisible to the
+        // document-wide overlay query. Leave Escape to the focused child dialog.
+        if (!element.matches('[role="dialog"][aria-modal="true"]:not([aria-hidden="true"])')) {
+          return false;
+        }
+        const root = element.getRootNode();
+        return root.nodeType === 11 && 'host' in root;
       }) ||
       hasOverlay()
     );

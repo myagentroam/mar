@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/web-console",
-  "version": "0.15.39",
+  "version": "0.15.40",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,12 +13,12 @@
     "dev:app": "vite",
     "docs:assets": "node scripts/prepare-docs-assets.mjs",
     "docs:validate": "node ../scripts/validate-help-docs.mjs",
-    "docs:dev": "pnpm docs:assets && vitepress dev docs",
+    "docs:dev": "pnpm docs:assets && vitepress dev docs --host 127.0.0.1",
     "preview": "vite preview"
   },
   "dependencies": {
     "@myagentroam-enterprise/web-implementation": "workspace:*",
-    "vue": "^3.5.41"
+    "vue": "^3.5.46"
   },
   "devDependencies": {
     "@myagentroam/web-core": "workspace:*",

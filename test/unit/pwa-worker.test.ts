@@ -226,6 +226,17 @@ describe('PWA worker app shell and user-requested updates', () => {
     expect(waiting.skipWaiting).toHaveBeenCalledOnce();
   });
 
+  it('coalesces concurrent activation requests during the browser handoff', async () => {
+    const cache = new FixtureCache();
+    await cache.put(`${origin}/index.html?__WB_REVISION__=index`, new Response('entry'));
+    const waiting = await workerFixture(cache, 'C');
+    await expect(Promise.all([waiting.apply('B'), waiting.apply('B')])).resolves.toEqual([
+      { applied: true },
+      { applied: true }
+    ]);
+    expect(waiting.skipWaiting).toHaveBeenCalledOnce();
+  });
+
   it('activates on request and refreshes other app windows after taking control', async () => {
     const cache = new FixtureCache();
     await cache.put(`${origin}/index.html?__WB_REVISION__=index`, new Response('entry'));
