@@ -2280,7 +2280,7 @@ test('Workspace tab direct Link icon preserves hover and compact status layout',
   }
 });
 
-test('Workspace tab status width changes update pinned offsets and overflow controls', async ({
+test('Workspace tab status width changes preserve tab spacing and update overflow controls', async ({
   page
 }) => {
   await page.setViewportSize({ width: 1000, height: 800 });
@@ -2289,29 +2289,25 @@ test('Workspace tab status width changes update pinned offsets and overflow cont
   );
   const tabs = page.locator('.workspace-tab');
   const first = tabs.first();
-  const second = tabs.nth(1);
-  await expect(first).toHaveClass(/sticky-pinned/);
-  await expect(second).toHaveClass(/sticky-pinned/);
+  await expect(first.getByRole('button', { name: 'Unpin Workspace one' })).toBeVisible();
+  await expect(tabs.nth(1).getByRole('button', { name: 'Unpin Workspace two' })).toBeVisible();
   await expect(first.locator('.workspace-tab-content > span')).toHaveCSS('font-size', '13px');
   await expect(first.locator('.workspace-tab-content > span')).toHaveCSS('font-weight', '400');
   await expect(first.locator('small')).toHaveCSS('font-size', '11px');
   const initialWidth = (await first.boundingBox())!.width;
-  const pinnedGap = () =>
+  const pinnedGapDifference = () =>
     tabs.evaluateAll(([first, second]) => {
-      const expected =
-        parseFloat(getComputedStyle(first!).left) +
-        first!.getBoundingClientRect().width +
-        parseFloat(getComputedStyle(first!.parentElement!).columnGap);
-      return Math.abs(parseFloat(getComputedStyle(second!).left) - expected);
+      const gap = second!.getBoundingClientRect().left - first!.getBoundingClientRect().right;
+      return Math.abs(gap - parseFloat(getComputedStyle(first!.parentElement!).columnGap));
     });
-  await expect.poll(pinnedGap).toBeLessThan(1);
+  await expect.poll(pinnedGapDifference).toBeLessThan(1);
   await page.getByRole('button', { name: 'Toggle status', exact: true }).click();
   await expect(first.locator('.workspace-tab-running')).toBeVisible();
   expect((await first.boundingBox())!.width).toBeGreaterThan(initialWidth + 4);
-  await expect.poll(pinnedGap).toBeLessThan(1);
+  await expect.poll(pinnedGapDifference).toBeLessThan(1);
   await page.getByRole('button', { name: 'Toggle status', exact: true }).click();
   await expect(first.locator('.workspace-tab-running')).toHaveCount(0);
-  await expect.poll(pinnedGap).toBeLessThan(1);
+  await expect.poll(pinnedGapDifference).toBeLessThan(1);
 
   await page.locator('.workspace-tabs').evaluate((element) => {
     const style = getComputedStyle(element);
@@ -4362,12 +4358,16 @@ test('Workspace Tabs support Alt switching and Alt+W closure while bulk close pr
   await expect(page.getByText('工作区：新建会话')).toBeVisible();
   await expect(
     page.locator('.shortcut-list > div').filter({ hasText: '工作区：新建会话' }).locator('dt')
-  ).toHaveText('Ctrl/Alt+N');
+  ).toHaveText('Alt+N / Ctrl+N');
   await expect(
-    page.getByText('工作区：关闭当前非固定标签（Composer 内也生效；其他输入框、终端或弹窗除外）')
+    page.getByText(
+      '标签：优先关闭焦点所在 Aside 的会话/Browser，否则关闭当前非固定工作区（Composer 内也生效；其他输入框、终端或弹窗除外）'
+    )
   ).toBeVisible();
   await expect(
-    page.getByText('工作区：关闭全部非固定标签（Composer 内也生效；其他输入框、终端或弹窗除外）')
+    page.getByText(
+      '工作区：关闭全部非固定标签（Aside 内不执行；Main Composer 内也生效；其他输入框、终端或弹窗除外）'
+    )
   ).toBeVisible();
   await expect(page.getByText('文本文件或 Diff：切换编辑/只读，或打开文本标签')).toBeVisible();
 });
@@ -4434,7 +4434,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     const originalActivity = await activity();
     await tab(1).click({ button: 'right' });
     await expect(previous).toHaveAttribute('aria-disabled', 'true');
-    await expect(next).toHaveAttribute('aria-disabled', 'false');
+    await expect(next).toBeEnabled();
     await expect(tab(3)).toHaveAttribute('aria-selected', 'true');
     await next.click();
     await expect.poll(order).toEqual(['project-2', 'project-1', 'project-3']);
@@ -4478,27 +4478,22 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     await tab(2).click({ button: 'right' });
     const pinMenuIcon = page
       .getByRole('menuitem', { name: labels.pin, exact: true })
-      .locator('svg path');
+      .locator('svg');
     await expect(pinMenuIcon).toBeVisible();
-    const pinIconPath = await pinMenuIcon.evaluate((path) => path.outerHTML);
+    const pinIconMarkup = await pinMenuIcon.innerHTML();
     await page.getByRole('menuitem', { name: labels.pin, exact: true }).click();
     await tab(3).click({ button: 'right' });
     await page.getByRole('menuitem', { name: labels.pin, exact: true }).click();
     await expect.poll(order).toEqual(['project-2', 'project-3', 'project-1']);
     await expect(tab(2).locator('..').locator('.tab-close')).toHaveCount(0);
     await expect(tab(2).locator('..').locator('.tab-pin')).toBeVisible();
-    expect(
-      await tab(2)
-        .locator('..')
-        .locator('.tab-pin svg path')
-        .evaluate((path) => path.outerHTML)
-    ).toBe(pinIconPath);
+    expect(await tab(2).locator('..').locator('.tab-pin svg').innerHTML()).toBe(pinIconMarkup);
     await tab(2).click({ button: 'right' });
     const unpinMenuIcon = page
       .getByRole('menuitem', { name: labels.unpin, exact: true })
-      .locator('svg path');
+      .locator('svg');
     await expect(unpinMenuIcon).toBeVisible();
-    expect(await unpinMenuIcon.evaluate((path) => path.outerHTML)).toBe(pinIconPath);
+    expect(await unpinMenuIcon.innerHTML()).toBe(pinIconMarkup);
     await expect(close).toHaveAttribute('aria-disabled', 'true');
     await page.keyboard.press('Escape');
     await dragTab(2, 3, true);
@@ -4582,13 +4577,15 @@ for (const theme of ['daylight', 'dark'] as const) {
     await tab(1).click({ button: 'right' });
     await page.getByRole('menuitem', { name: '固定', exact: true }).click();
     const pin = tab(1).locator('..');
-    await expect(pin).toHaveClass(/sticky-pinned/);
+    await expect(pin.locator('.tab-pin')).toBeVisible();
     await page.mouse.move(0, 0);
     expect(await colors(1)).toEqual(await colors(2));
     const separatorWidths = await pin.evaluate((element) =>
-      ['::before', '::after'].map((pseudo) => getComputedStyle(element, pseudo).borderRightWidth)
+      [null, '::before', '::after'].map(
+        (pseudo) => getComputedStyle(element, pseudo).borderRightWidth
+      )
     );
-    expect(separatorWidths).toEqual(['0px', '0px']);
+    expect(separatorWidths).toEqual(['0px', '0px', '0px']);
     await tab(1).hover();
     const hoverColors = await colors(1);
     await tab(2).hover();
@@ -4616,19 +4613,6 @@ for (const theme of ['daylight', 'dark'] as const) {
     });
     await expect.poll(() => tabList.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
     await tab(2).hover();
-    const mask = await pin.evaluate((element) => {
-      const style = getComputedStyle(element, '::before');
-      return {
-        width: Number.parseFloat(style.width),
-        tabWidth: element.getBoundingClientRect().width,
-        color: style.backgroundColor,
-        backdrop: getComputedStyle(document.querySelector('.workbench-header')!).backgroundColor,
-        pointerEvents: style.pointerEvents
-      };
-    });
-    expect(mask.width).toBeGreaterThan(mask.tabWidth);
-    expect(mask.color).toBe(mask.backdrop);
-    expect(mask.pointerEvents).toBe('none');
     await page.locator('.workspace-tabs').screenshot({
       path: test.info().outputPath(`uniform-pinned-tabs-${theme}.png`),
       animations: 'disabled'
@@ -4690,52 +4674,24 @@ test('Pinned Workspace Tabs do not consume the eight-tab LRU quota and survive r
       .locator('..')
       .locator('.tab-pin')
   ).toBeVisible();
-  await page.setViewportSize({ width: 1200, height: 900 });
-  const strip = page.locator('.workspace-tabs');
-  const pin = page.getByRole('tab', { name: /^project-1(?:\s|$)/ }).locator('..');
-  await expect(pin).toHaveClass(/sticky-pinned/);
-  expect(await pin.evaluate((element) => getComputedStyle(element, '::after').content)).toBe(
-    'none'
-  );
-  await page.getByRole('button', { name: '全部已打开工作区', exact: true }).click();
-  await page.getByRole('menuitem', { name: /^project-3(?:\s|$)/ }).click();
-  await expect.poll(() => strip.evaluate((element) => element.scrollLeft)).toBeLessThan(2);
-  const pinnedX = (await pin.boundingBox())!.x;
-  await strip.evaluate((element) => {
-    element.scrollLeft = element.scrollWidth;
-  });
-  await expect.poll(() => strip.evaluate((element) => element.scrollLeft)).toBeGreaterThan(20);
-  expect(Math.abs((await pin.boundingBox())!.x - pinnedX)).toBeLessThan(2);
-  expect(
-    await pin.evaluate((element) => {
-      const rect = element.getBoundingClientRect();
-      return (
-        document
-          .elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
-          ?.closest('.workspace-tab') === element
-      );
-    })
-  ).toBe(true);
-  await page.getByRole('button', { name: '全部已打开工作区', exact: true }).click();
+  await page.setViewportSize({ width: 1000, height: 900 });
+  const first = page.getByRole('tab', { name: 'project-1', exact: true });
+  const last = page.getByRole('tab', { name: 'project-10', exact: true });
+  const allTabs = page.getByRole('button', { name: '全部已打开工作区', exact: true });
+  await expect(last).toBeInViewport({ ratio: 0.99 });
+  await expect(first).not.toBeInViewport();
+  await allTabs.click();
+  await page.getByRole('menuitem', { name: /^project-1(?:\s|$)/ }).click();
+  await expect(first).toHaveAttribute('aria-selected', 'true');
+  await expect(first).toBeInViewport({ ratio: 0.99 });
+  await expect(last).not.toBeInViewport();
+  await allTabs.click();
   await page.getByRole('menuitem', { name: /^project-10(?:\s|$)/ }).click();
-  await expect(page.getByRole('tab', { name: /^project-10(?:\s|$)/ })).toHaveAttribute(
-    'aria-selected',
-    'true'
-  );
-  await expect
-    .poll(() =>
-      page.getByRole('tab', { name: /^project-10(?:\s|$)/ }).evaluate((element) => {
-        const bounds = element.getBoundingClientRect();
-        const pinned = document
-          .querySelector('.workspace-tab.sticky-pinned')!
-          .getBoundingClientRect();
-        const viewport = element.closest('.workspace-tabs')!.getBoundingClientRect();
-        return bounds.left >= pinned.right && bounds.right <= viewport.right + 1;
-      })
-    )
-    .toBe(true);
+  await expect(last).toHaveAttribute('aria-selected', 'true');
+  await expect(last).toBeInViewport({ ratio: 0.99 });
+  await expect(first).not.toBeInViewport();
   await page.screenshot({
-    path: test.info().outputPath('sticky-workspace-tabs.png'),
+    path: test.info().outputPath('scrolled-workspace-tabs.png'),
     animations: 'disabled'
   });
   await page.evaluate(() => {
@@ -4749,10 +4705,13 @@ test('Pinned Workspace Tabs do not consume the eight-tab LRU quota and survive r
   });
   await page.reload();
   await expect(page.locator('.workspace-tab.pinned')).toHaveCount(8);
-  await expect(page.locator('.workspace-tab.sticky-pinned')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '全部已打开工作区', exact: true })).toBeVisible();
+  await expect(allTabs).toBeVisible();
+  await expect(last).toBeInViewport({ ratio: 0.99 });
+  await expect(first).not.toBeInViewport();
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator('.workspace-tab.sticky-pinned')).toHaveCount(0);
+  await expect(allTabs).toBeHidden();
+  await expect(last).toBeInViewport({ ratio: 0.99 });
+  await expect(first).not.toBeInViewport();
   await page.screenshot({
     path: test.info().outputPath('mobile-workspace-tabs.png'),
     animations: 'disabled'

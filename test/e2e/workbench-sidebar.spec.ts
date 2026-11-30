@@ -83,12 +83,17 @@ for (const theme of ['dark', 'daylight']) {
     const next = menu.getByRole('menuitem', { name: /^Workspace two\b/u });
     const palette = await menu.evaluate((element) => {
       const style = getComputedStyle(element);
+      const probe = document.createElement('div');
+      probe.style.backgroundColor = 'var(--mar-ui-overlay-row-hover)';
+      element.append(probe);
+      const hover = getComputedStyle(probe).backgroundColor;
+      probe.remove();
       return {
         selection: style.getPropertyValue('--mar-fill-selection').trim(),
-        hover: style.getPropertyValue('--mar-fill-row-hover').trim(),
+        hover,
         surface: style.backgroundColor,
         text: style.getPropertyValue('--mar-text-primary').trim(),
-        focus: style.getPropertyValue('--mar-text-muted').trim()
+        focus: style.getPropertyValue('--mar-control-focus').trim()
       };
     });
     const background = (item: Locator) =>
@@ -107,8 +112,8 @@ for (const theme of ['dark', 'daylight']) {
     await current.hover();
     expect(resolvedColorToHex(await background(current))).toBe(palette.selection);
     await next.hover();
-    expect(resolvedColorToHex(await background(next))).toBe(palette.hover);
-    expect(palette.hover).not.toBe(resolvedColorToHex(palette.surface));
+    await expect(next).toHaveCSS('background-color', palette.hover);
+    expect(resolvedColorToHex(palette.hover)).not.toBe(resolvedColorToHex(palette.surface));
     expect(resolvedColorToHex(await background(current))).toBe(palette.selection);
 
     await next.click();
@@ -731,7 +736,7 @@ for (const theme of ['daylight', 'dark']) {
         return { primary, secondary };
       });
       const title = (tab: Locator) => tab.locator('.workspace-tab-content > span');
-      await expect(pinned).toHaveClass(/sticky-pinned/);
+      await expect(pinned.getByRole('button', { name: 'Unpin Workspace two' })).toBeVisible();
       await page.mouse.move(1200, 800);
       for (const tab of [pinned, inactive]) {
         await expect(title(tab)).toHaveCSS('color', secondary);
@@ -758,18 +763,11 @@ for (const theme of ['daylight', 'dark']) {
         element.scrollLeft = 120;
       });
       await expect.poll(() => strip.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
-      const pinBounds = (await pinned.boundingBox())!;
-      const tabBounds = (await inactive.boundingBox())!;
-      const overlap = Math.min(pinBounds.x + pinBounds.width - 1, tabBounds.x + 12);
       expect(
-        await page.evaluate(
-          ({ x, y }) =>
-            document
-              .elementFromPoint(x, y)
-              ?.closest('.workspace-tab')
-              ?.classList.contains('sticky-pinned'),
-          { x: overlap, y: pinBounds.y + pinBounds.height / 2 }
-        )
+        await inactive.evaluate((element) => {
+          const box = element.getBoundingClientRect();
+          return element.contains(document.elementFromPoint(box.left + 12, box.y + box.height / 2));
+        })
       ).toBe(true);
       await page.locator('.workspace-tab-strip').screenshot({
         path: testInfo.outputPath(`workspace-tabs-${placement}-${theme}.png`)

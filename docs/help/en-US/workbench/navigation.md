@@ -1,6 +1,6 @@
 ---
 title: Work Mode, Nodes, and Workspaces
-lastUpdated: 2026-11-29
+lastUpdated: 2026-11-30
 ---
 
 # Work Mode, Nodes, and Workspaces
@@ -27,7 +27,7 @@ Aside keeps Workspace tools, including Files, Search, Git Changes, Git History, 
 
 On desktop, drag the divider at the right edge of the left sidebar to resize it. **Work**, **Scheduled tasks**, **Settings**, and **Admin** share one width, which stays the same when you switch menus and is restored after a refresh. In Work mode, you can also drag the divider at the left edge of Aside. Aside keeps a compact width for tools such as Files and a separate content width for sessions, Terminal, and Browser. Widths are limited by the available space and each panel's minimum and maximum. Preferences are saved in the current browser; first use or invalid values use the corresponding defaults. Aside temporarily hides when desktop space is too limited, and mobile drawers cannot be resized. Neither changes your saved desktop widths.
 
-Right-click a Workspace tab and choose **Pin** to move it to the end of the pinned section. Pinned tabs replace the close button with an always-visible pin icon; click it or choose **Unpin** to return the tab to the start of the normal section. Pinned tabs can be reordered among themselves. Dragging a pinned tab after a normal tab automatically unpins it; dragging a normal tab into the pinned section pins it automatically, while dropping it at the section boundary keeps it normal. Pin state and order survive a refresh. When desktop space permits, pinned tabs stay visible while normal tabs scroll. If too many pins leave insufficient space for a normal tab, or on mobile, the full strip scrolls; use the all-open-Workspaces menu on desktop or swipe horizontally on mobile to reach overflow tabs.
+Right-click a Workspace tab and choose **Pin** to move it to the end of the pinned section. Pinned tabs replace the close button with an always-visible pin icon; click it or choose **Unpin** to return the tab to the start of the normal section. Pinned tabs can be reordered among themselves. Dragging a pinned tab after a normal tab automatically unpins it; dragging a normal tab into the pinned section pins it automatically, while dropping it at the section boundary keeps it normal. Pin state and order survive a refresh. Pinned and normal tabs scroll together. To reach tabs that don’t fit, use the left and right arrows or the **All open workspaces** menu on desktop, or swipe horizontally on mobile.
 
 **Move left** and **Move right** move a tab one position, with invalid moves disabled at the ends; crossing the section boundary also pins or unpins the tab automatically. Opening the menu, pinning, or reordering does not switch the active Workspace or change LRU activity times. Up to eight normal tabs are retained; opening more evicts the least recently used normal tab. Pinned tabs do not count toward this quota and are never evicted. If unpinning exceeds the quota, the newly unpinned tab remains and another least recently used normal tab is evicted.
 
