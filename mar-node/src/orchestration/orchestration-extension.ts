@@ -217,7 +217,7 @@ export function orchestrationExtension(
     apiVersion: '1.0',
     attachSession(context) {
       const board = whiteboard && whiteboardTool(whiteboard, resolveExecution);
-      // Preserve strict input contracts before generic unknown-field normalization.
+      // Validate owned tools before normalization without intercepting unrelated direct execs.
       context.hooks.intercept(
         'tool.invoke',
         (input, _call, next) => {
@@ -244,7 +244,10 @@ export function orchestrationExtension(
             );
           return next(input);
         },
-        { reentry: 'allow' }
+        {
+          reentry: 'allow',
+          toolNames: ['agent_wait', 'agent_start', 'agent_send', ...(board ? ['whiteboard'] : [])]
+        }
       );
       context.hooks.intercept('prompt.sections', (input, _call, next) => {
         const available = new Set(input.facts?.tools);

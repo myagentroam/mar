@@ -241,7 +241,7 @@ export class ExtensionSessionTools {
     });
     return this.operations.continue(effective, () =>
       this.toolAttempt(call, effective, 'result', async () => {
-        if (admitEarlyHandler && this.hooks.hasInterceptors('tool.invoke'))
+        if (admitEarlyHandler && this.hooks.hasInterceptors('tool.invoke', call))
           throw new AgentError(
             'MAR_AGENT_TOOL_NOT_AVAILABLE',
             'Tool interception changed during early dispatch.'

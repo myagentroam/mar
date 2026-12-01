@@ -261,7 +261,7 @@ export function createExecutionToolScope(input: {
           !call.callId ||
           call.callId === 'unknown' ||
           roundBindings.get('exec')?.source.kind !== 'builtin' ||
-          coreExtensions.hooks.hasInterceptors('tool.invoke') ||
+          coreExtensions.hooks.hasInterceptors('tool.invoke', call) ||
           !call.arguments ||
           typeof call.arguments !== 'object' ||
           Array.isArray(call.arguments)

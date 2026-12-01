@@ -50,7 +50,11 @@ export type {
   ExtensionFileType,
   ExtensionFileWrite
 } from './extensions/files.js';
-export type { ExtensionHookOptions, ExtensionInterceptor } from './extensions/hooks.js';
+export type {
+  ExtensionHookOptions,
+  ExtensionInterceptor,
+  ExtensionInterceptorOptions
+} from './extensions/hooks.js';
 export type {
   ExtensionMcpApi,
   ExtensionMcpBackend,

@@ -32,6 +32,54 @@ describe('Extension domain hooks', () => {
     await scope.dispose();
   });
 
+  it('matches scoped tool interceptors against the current target in registration order', async () => {
+    const hooks = new ExtensionHooks<
+      { 'tool.invoke': { input: { name: string }; output: string } },
+      Facts
+    >();
+    const scope = new ExtensionResourceScope();
+    const toolNames = ['agent_send'];
+    const validate = vi.fn<(name: string) => void>();
+    const registered = hooks.intercept(
+      scope,
+      'tool.invoke',
+      (input, _call, next) => {
+        validate(input.name);
+        return next(input);
+      },
+      { toolNames }
+    );
+    toolNames.push('exec');
+    scope.activate();
+    const exec = { name: 'exec' };
+    const send = { name: 'agent_send' };
+    const leaf = async (input: { name: string }) => input.name;
+    expect(hooks.hasInterceptors('tool.invoke', exec)).toBe(false);
+    expect(hooks.hasInterceptors('tool.invoke', send)).toBe(true);
+    expect(await hooks.invoke('tool.invoke', exec, call(), leaf)).toBe('exec');
+    expect(validate).not.toHaveBeenCalled();
+
+    const redirect = hooks.intercept(scope, 'tool.invoke', (_input, _call, next) => next(send));
+    expect(hooks.hasInterceptors('tool.invoke', exec)).toBe(true);
+    expect(await hooks.invoke('tool.invoke', exec, call(), leaf)).toBe('agent_send');
+    expect(validate).not.toHaveBeenCalled();
+
+    await registered.dispose();
+    hooks.intercept(
+      scope,
+      'tool.invoke',
+      (input, _call, next) => {
+        validate(input.name);
+        return next(input);
+      },
+      { toolNames: ['agent_send'] }
+    );
+    expect(await hooks.invoke('tool.invoke', exec, call(), leaf)).toBe('agent_send');
+    expect(validate).toHaveBeenCalledExactlyOnceWith('agent_send');
+    await redirect.dispose();
+    await scope.dispose();
+  });
+
   it('skips only the active ancestor observer registration, not other fact observers', async () => {
     const hooks = new ExtensionHooks<Operations, Facts>();
     const scope = new ExtensionResourceScope();
