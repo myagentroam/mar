@@ -1956,7 +1956,7 @@ test('File tree context menus remain open while the pointer enters the menu', as
   await expect(menuItem).toBeHidden();
 });
 
-test('Files warns when a compact drag target changes without attempting a move', async ({
+test('Files refreshes compact paths in one chain and warns when a drag target changes', async ({
   page
 }) => {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
@@ -1977,6 +1977,7 @@ test('Files warns when a compact drag target changes without attempting a move',
     ['src', [{ path: 'src/nested', name: 'nested', kind: 'DIRECTORY' }]]
   ]);
   const reads: (readonly [string, string | null])[] = [];
+  let nestedFile = 'inside.txt';
   await page.route(/\/api\/workspaces\/workspace-1\/files(?:\?.*)?$/, (route) => {
     const query = new URL(route.request().url()).searchParams;
     const path = query.get('path') ?? '.';
@@ -1995,7 +1996,7 @@ test('Files warns when a compact drag target changes without attempting a move',
                   nextCursor: null,
                   truncated: false,
                   entries: [
-                    { path: 'src/nested/inside.txt', name: 'inside.txt', kind: 'FILE', size: 1 }
+                    { path: `src/nested/${nestedFile}`, name: nestedFile, kind: 'FILE', size: 1 }
                   ]
                 }
               ]
@@ -2024,6 +2025,19 @@ test('Files warns when a compact drag target changes without attempting a move',
     tree.getByRole('treeitem', { name: 'src/nested/inside.txt', exact: true })
   ).toBeVisible();
   expect(reads.filter(([path]) => path !== '.')).toEqual([['src', 'true']]);
+
+  await test.step('Refresh the expanded chain without requesting its descendant again', async () => {
+    const before = reads.length;
+    nestedFile = 'updated.txt';
+    await page.getByRole('button', { name: '刷新文件', exact: true }).click();
+    await expect(
+      tree.getByRole('treeitem', { name: 'src/nested/updated.txt', exact: true })
+    ).toBeVisible();
+    expect(reads.slice(before)).toEqual([
+      ['.', null],
+      ['src', 'true']
+    ]);
+  });
   await expect(target).toBeVisible();
   const move = await page.evaluateHandle(() => new DataTransfer());
   await file.dispatchEvent('dragstart', { dataTransfer: move });
@@ -2082,7 +2096,7 @@ test('Files filtering affects only loaded tree entries and clearing restores the
   await expect(rows.first()).toHaveCSS('border-bottom-width', '1px');
   const geometry = await rows.evaluateAll((elements) => {
     const height = Number.parseFloat(
-      getComputedStyle(elements[0]!).getPropertyValue('--mar-compact-row-size')
+      getComputedStyle(elements[0]!).getPropertyValue('--file-tree-row-size')
     );
     return elements.every((element, index) => {
       const bounds = element.getBoundingClientRect();
@@ -2096,7 +2110,7 @@ test('Files filtering affects only loaded tree entries and clearing restores the
   expect(geometry).toBe(true);
   await filter.fill('missing');
   await expect(tree.getByRole('treeitem', { name: /main\.ts/ })).toHaveCount(0);
-  await expect(tree.getByText('没有匹配的文件或目录。')).toBeVisible();
+  await expect(page.locator('.file-explorer').getByText('没有匹配的文件或目录。')).toBeVisible();
   await filter.clear();
   await expect(tree.getByRole('treeitem', { name: /main\.ts/ })).toBeVisible();
 });

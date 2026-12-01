@@ -1,4 +1,5 @@
 import { readonly, ref } from 'vue';
+import { fileTreeViewPreferenceService } from './file-tree-view-preference-service.js';
 import type {
   WorkspaceFileOperationTarget,
   WorkspaceUploadCandidate
@@ -71,6 +72,7 @@ export function createWorkspaceFilesController(options: {
   let generation = 0;
   const preparing = ref(false);
   const refreshing = ref(false);
+  const { mode: viewMode } = fileTreeViewPreferenceService();
   let treeGeneration = 0;
   function captureTarget(): WorkspaceFilesTarget | undefined {
     const target = options.target();
@@ -137,7 +139,7 @@ export function createWorkspaceFilesController(options: {
     const generation = treeGeneration;
     const target = options.target();
     if (target === undefined) return;
-    const page = await tree.refresh();
+    const page = await tree.refresh(viewMode.value);
     const active = options.target();
     if (
       generation === treeGeneration &&

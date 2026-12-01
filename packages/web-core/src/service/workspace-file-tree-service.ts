@@ -69,6 +69,9 @@ interface WorkspaceFileTreeOptions {
   ) => Promise<WorkspaceFileTreePage>;
 }
 
+// Explicit expansion opens the whole returned chain; refresh restores only paths in its snapshot.
+type DirectoryChainScope = true | ReadonlySet<string>;
+
 export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions) {
   const root = ref(createRoot(options.workspaceName()));
   const selectedPath = ref<string>();
@@ -83,11 +86,11 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
   async function load(
     node: WorkspaceFileTreeNode,
     append = false,
-    followSingleChild?: true
+    chain?: DirectoryChainScope
   ): Promise<WorkspaceFileTreePage | undefined> {
     const pending = pendingLoads.get(node);
     if (pending !== undefined) return pending;
-    const request = loadPage(node, append, followSingleChild);
+    const request = loadPage(node, append, chain);
     pendingLoads.set(node, request);
     try {
       return await request;
@@ -99,7 +102,7 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
   async function loadPage(
     node: WorkspaceFileTreeNode,
     append: boolean,
-    followSingleChild?: true
+    chain?: DirectoryChainScope
   ): Promise<WorkspaceFileTreePage | undefined> {
     if (node.kind !== 'DIRECTORY' || node.loading) return undefined;
     const current = generation;
@@ -108,7 +111,7 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
     const valid = () => current === generation && ownsLoading();
     node.loading = true;
     try {
-      const page = followSingleChild
+      const page = chain
         ? await options.list(node.path, undefined, true)
         : await options.list(node.path, append ? (node.nextCursor ?? undefined) : undefined);
       if (!valid()) return undefined;
@@ -118,7 +121,7 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
       node.failedAppend = undefined;
       node.failure = undefined;
       node.placeholder = false;
-      if (followSingleChild) applyDirectoryChain(node, page.descendantPages ?? []);
+      if (chain) applyDirectoryChain(node, page.descendantPages ?? [], chain);
       return page;
     } catch (error) {
       if (valid()) {
@@ -135,7 +138,8 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
 
   function applyDirectoryChain(
     start: WorkspaceFileTreeNode,
-    pages: NonNullable<WorkspaceFileTreePage['descendantPages']>
+    pages: NonNullable<WorkspaceFileTreePage['descendantPages']>,
+    scope: DirectoryChainScope
   ): void {
     let parent = start;
     for (const page of pages) {
@@ -145,7 +149,8 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
         parent.children.length !== 1 ||
         child?.kind !== 'DIRECTORY' ||
         child.path !== page.path ||
-        child.path !== `${parent.path}/${child.name}`
+        child.path !== `${parent.path}/${child.name}` ||
+        (scope !== true && !scope.has(child.path))
       )
         break;
       child.children = mergeChildren([], page.entries);
@@ -170,8 +175,18 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
     refreshError.value = undefined;
   }
 
-  async function refresh(): Promise<WorkspaceFileTreePage | undefined> {
-    const expanded = expandedPaths(root.value);
+  async function refresh(
+    mode: FileTreeViewMode = 'tree'
+  ): Promise<WorkspaceFileTreePage | undefined> {
+    const expanded = new Set(expandedPaths(root.value));
+    const chainStarts = new Set<string>();
+    if (mode === 'compact') {
+      // Request a chain only when it could satisfy at least one previously expanded child.
+      for (const path of expanded) {
+        const separator = path.lastIndexOf('/');
+        if (separator > 0) chainStarts.add(path.slice(0, separator));
+      }
+    }
     const loadedCounts = directoryChildCounts(root.value);
     generation += 1;
     const current = generation;
@@ -183,11 +198,13 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
     const rootPage = await load(nextRoot);
     if (rootPage === undefined) return failed(nextRoot);
     if (!(await loadToCount(nextRoot, loadedCounts.get('.') ?? 0))) return failed(nextRoot);
-    for (const path of expanded.filter((value) => value !== '.')) {
+    for (const path of expanded) {
+      if (path === '.') continue;
       const node = findNode(nextRoot, path);
       if (node?.kind !== 'DIRECTORY') continue;
       node.expanded = true;
-      if ((await load(node)) === undefined) return failed(node);
+      const chain = chainStarts.has(path) ? expanded : undefined;
+      if (!node.loaded && (await load(node, false, chain)) === undefined) return failed(node);
       if (!(await loadToCount(node, loadedCounts.get(path) ?? 0))) return failed(node);
     }
     if (current !== generation) return undefined;

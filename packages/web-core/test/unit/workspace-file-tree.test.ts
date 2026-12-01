@@ -615,6 +615,150 @@ describe('Workspace file tree state', () => {
     expect(tree.selectedPath.value).toBeUndefined();
   });
 
+  it('reuses a returned chain during compact refresh and supplements paginated descendants', async () => {
+    let refreshing = false;
+    const list = vi.fn(
+      async (path: string, cursor?: string, follow?: true): Promise<WorkspaceFileTreePage> => {
+        if (path === '.') return { entries: [directory('src')], nextCursor: null };
+        const main = [directory('src/main/impl')];
+        const impl = [file(`src/main/impl/${refreshing ? 'after' : 'before'}.ts`)];
+        const nextCursor = refreshing ? 'fresh-cursor' : 'old-cursor';
+        if (path === 'src')
+          return {
+            entries: [directory('src/main')],
+            nextCursor: null,
+            ...(follow && {
+              descendantPages: [
+                { path: 'src/main', entries: main, nextCursor: null },
+                { path: 'src/main/impl', entries: impl, nextCursor }
+              ]
+            })
+          };
+        if (path === 'src/main') return { entries: main, nextCursor: null };
+        return cursor === nextCursor
+          ? { entries: [file('src/main/impl/selected.ts')], nextCursor: null }
+          : { entries: impl, nextCursor };
+      }
+    );
+    const tree = createWorkspaceFileTreeService({ workspaceName: () => 'project', list });
+    await tree.refresh();
+    await tree.toggle(tree.root.value.children[0]!, true);
+    await tree.loadMore(tree.root.value.children[0]!.children[0]!.children[0]!);
+    tree.selectPath('src/main/impl/selected.ts');
+
+    refreshing = true;
+    list.mockClear();
+    await tree.refresh('compact');
+
+    expect(list.mock.calls).toEqual([
+      ['.', undefined],
+      ['src', undefined, true],
+      ['src/main/impl', 'fresh-cursor']
+    ]);
+    expect(tree.root.value.children[0]?.children[0]?.children[0]).toMatchObject({
+      expanded: true,
+      nextCursor: null,
+      children: [
+        expect.objectContaining({ path: 'src/main/impl/after.ts' }),
+        expect.objectContaining({ path: 'src/main/impl/selected.ts' })
+      ]
+    });
+    expect(tree.selectedPath.value).toBe('src/main/impl/selected.ts');
+  });
+
+  it('does not expand a previously collapsed directory returned by a compact refresh', async () => {
+    const list = vi.fn(
+      async (path: string, _cursor?: string, follow?: true): Promise<WorkspaceFileTreePage> => {
+        if (path === '.') return { entries: [directory('src')], nextCursor: null };
+        if (path === 'src/main')
+          return { entries: [directory('src/main/closed')], nextCursor: null };
+        return {
+          entries: [directory('src/main')],
+          nextCursor: null,
+          ...(follow && {
+            descendantPages: [
+              { path: 'src/main', entries: [directory('src/main/closed')], nextCursor: null },
+              {
+                path: 'src/main/closed',
+                entries: [file('src/main/closed/file.ts')],
+                nextCursor: null
+              }
+            ]
+          })
+        };
+      }
+    );
+    const tree = createWorkspaceFileTreeService({ workspaceName: () => 'project', list });
+    await tree.refresh();
+    await tree.toggle(tree.root.value.children[0]!);
+    await tree.toggle(tree.root.value.children[0]!.children[0]!);
+    tree.selectPath('src/main');
+
+    list.mockClear();
+    await tree.refresh('compact');
+
+    expect(list.mock.calls).toEqual([
+      ['.', undefined],
+      ['src', undefined, true]
+    ]);
+    const main = tree.root.value.children[0]?.children[0];
+    expect(main).toMatchObject({ expanded: true, loaded: true });
+    expect(main?.children[0]).toMatchObject({ expanded: false, loaded: false, children: [] });
+    expect(tree.selectedPath.value).toBe('src/main');
+  });
+
+  it.each([false, true])(
+    'reads an expanded directory omitted from a compact response (fails: %s)',
+    async (fails) => {
+      let refreshing = false;
+      const failure = new Error('DIRECTORY_READ_FAILED');
+      const list = vi.fn(
+        async (path: string, _cursor?: string, follow?: true): Promise<WorkspaceFileTreePage> => {
+          if (path === '.') return { entries: [directory('src')], nextCursor: null };
+          const main = { entries: [directory('src/main/impl')], nextCursor: null };
+          if (path === 'src')
+            return {
+              entries: [directory('src/main')],
+              nextCursor: null,
+              ...(follow && { descendantPages: [{ path: 'src/main', ...main }] })
+            };
+          if (path === 'src/main') return main;
+          if (refreshing && fails) throw failure;
+          return {
+            entries: [file(`src/main/impl/${refreshing ? 'after' : 'before'}.ts`)],
+            nextCursor: null
+          };
+        }
+      );
+      const tree = createWorkspaceFileTreeService({ workspaceName: () => 'project', list });
+      await tree.refresh();
+      await tree.toggle(tree.root.value.children[0]!, true);
+      await tree.toggle(tree.root.value.children[0]!.children[0]!.children[0]!);
+      const previousRoot = tree.root.value;
+
+      refreshing = true;
+      list.mockClear();
+      const page = await tree.refresh('compact');
+
+      expect(list.mock.calls).toEqual([
+        ['.', undefined],
+        ['src', undefined, true],
+        ['src/main/impl', undefined]
+      ]);
+      if (fails) {
+        expect(page).toBeUndefined();
+        expect(tree.root.value).toBe(previousRoot);
+        expect(tree.refreshError.value?.cause).toBe(failure);
+      } else {
+        expect(page).toBeDefined();
+        expect(tree.root.value.children[0]?.children[0]?.children[0]).toMatchObject({
+          expanded: true,
+          children: [expect.objectContaining({ path: 'src/main/impl/after.ts' })]
+        });
+      }
+    }
+  );
+
   it('keeps the current file tree until refresh completes, then replaces it atomically', async () => {
     let refreshStarted = false;
     let releaseRefresh!: () => void;
