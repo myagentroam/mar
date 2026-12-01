@@ -112,7 +112,7 @@ export function collectCodeModeCandidates(
           group.result.message.observations
             ? retainedCodeInputs(
                 input.records,
-                group.callId,
+                { callId: group.callId, executionId: group.call.record.executionId },
                 (original, successor) => {
                   const maturity = input.protection!.after(
                     Math.max(

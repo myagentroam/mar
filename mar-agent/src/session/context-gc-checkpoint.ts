@@ -2,6 +2,7 @@ import { posix, win32 } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { inlineMediaGcAnchored, parseInlineMediaGc } from './inline-media.js';
 import { buildContextGcProtection, contextGcProtectionMature } from './context-gc-protection.js';
+import { findEarlyExecCompletion } from './context-gc-tool-evidence.js';
 import {
   completedTodoWrite,
   todoWriteForCall,
@@ -290,13 +291,18 @@ export function validateContextGcCheckpoint(
     payload.trigger.contextWindowTokens
   );
   for (const replacement of changed) {
-    for (const target of [
-      replacement.target,
-      ...(replacement.kind === 'TOOL_CALL_INPUT' ? replacement.providerAliasTargets : [])
-    ]) {
-      const source = recordsBySequence.get(target.sequence);
-      if (!source || !targetMatchesRecord(target, source)) return undefined;
-    }
+    const source = recordsBySequence.get(replacement.target.sequence);
+    if (!source || !targetMatchesRecord(replacement.target, source)) return undefined;
+    if (replacement.kind === 'TOOL_CALL_INPUT')
+      for (const target of replacement.providerAliasTargets) {
+        const alias = recordsBySequence.get(target.sequence);
+        if (
+          !alias ||
+          alias.executionId !== source.executionId ||
+          !targetMatchesRecord(target, alias)
+        )
+          return undefined;
+      }
     const evidence =
       replacement.kind === 'READ_OUTPUT_ITEMS'
         ? replacement.evidenceSequences
@@ -341,8 +347,10 @@ export function validateContextGcCheckpoint(
         const terminal = records.findLast(
           (item) =>
             item.sequence < result.sequence &&
+            item.executionId === result.executionId &&
             item.type === 'tool.completed' &&
             isRecord(item.payload) &&
+            (item.payload.toolName === 'code_exec' || item.payload.toolName === 'code_exec_wait') &&
             item.payload.callId === callId
         );
         const completion = terminal && codeCellCompletionSequence(records, terminal);
@@ -478,7 +486,7 @@ function replacementMatchesRecords(
   }
   if (!isRecord(source.payload)) return false;
   if (replacement.kind === 'READ_OUTPUT_ITEMS') {
-    if (!workspace || toolNameForCallId(records, replacement.callId, source.sequence) !== 'read')
+    if (!workspace || toolNameForCallId(records, replacement.callId, source) !== 'read')
       return false;
     const parsed =
       typeof source.payload.content === 'string'
@@ -611,7 +619,7 @@ function replacementMatchesRecords(
           observationsFromRecord(evidence.result)
             ? retainedCodeInputs(
                 records,
-                replacement.callId,
+                { callId: replacement.callId, executionId: evidence.call.executionId },
                 (original, successor) => {
                   const count = protection.after(
                     Math.max(
@@ -669,7 +677,7 @@ function replacementMatchesRecords(
         source.payload.callId === replacement.callId &&
         replacement.evidenceSequence === source.sequence &&
         ['code_exec', 'code_exec_wait'].includes(
-          toolNameForCallId(records, replacement.callId, source.sequence) ?? ''
+          toolNameForCallId(records, replacement.callId, source) ?? ''
         ) &&
         replacement.replacementContent ===
           contextGcCodeModeOutputReplacement(
@@ -1017,9 +1025,9 @@ function replacementMatchesRecords(
 function toolNameForCallId(
   records: readonly SessionRecord[],
   callId: string,
-  beforeSequence: number
+  result: SessionRecord
 ): string | undefined {
-  const call = modelToolCallForCallId(records, callId, beforeSequence);
+  const call = modelToolCallForCallId(records, callId, result);
   return call && isRecord(call.payload) && typeof call.payload.name === 'string'
     ? call.payload.name
     : undefined;
@@ -1048,7 +1056,7 @@ function successfulToolEvidence(
   )
     return undefined;
   const callId = result.payload.callId;
-  const call = modelToolCallForCallId(records, callId, result.sequence);
+  const call = modelToolCallForCallId(records, callId, result);
   if (
     !call ||
     !isRecord(call.payload) ||
@@ -1075,16 +1083,18 @@ function successfulToolEvidence(
     }
     return undefined;
   }
-  const completed = records.findLast(
-    (record) =>
-      record.sequence > call.sequence &&
-      record.sequence < result.sequence &&
-      record.type === 'tool.completed' &&
-      isRecord(record.payload) &&
-      record.payload.type === 'tool.completed' &&
-      record.payload.callId === callId &&
-      record.payload.toolName === toolName
-  );
+  const completed =
+    records.findLast(
+      (record) =>
+        record.sequence > call.sequence &&
+        record.sequence < result.sequence &&
+        record.executionId === call.executionId &&
+        record.type === 'tool.completed' &&
+        isRecord(record.payload) &&
+        record.payload.type === 'tool.completed' &&
+        record.payload.callId === callId &&
+        record.payload.toolName === toolName
+    ) ?? (toolName === 'exec' ? findEarlyExecCompletion(records, call, result) : undefined);
   return completed ? { callId, call, completed, result } : undefined;
 }
 
@@ -1110,6 +1120,7 @@ function hasFailedToolEvidence(
     (record) =>
       record.sequence > call.sequence &&
       record.sequence < result.sequence &&
+      record.executionId === call.executionId &&
       record.type === 'tool.failed' &&
       isRecord(record.payload) &&
       record.payload.type === 'tool.failed' &&
@@ -1121,11 +1132,12 @@ function hasFailedToolEvidence(
 function modelToolCallForCallId(
   records: readonly SessionRecord[],
   callId: string,
-  beforeSequence: number
+  result: SessionRecord
 ): SessionRecord | undefined {
   const direct = records.findLast(
     (record) =>
-      record.sequence < beforeSequence &&
+      record.sequence < result.sequence &&
+      record.executionId === result.executionId &&
       record.type === 'model.context' &&
       isRecord(record.payload) &&
       record.payload.role === 'tool_call' &&
@@ -1134,7 +1146,8 @@ function modelToolCallForCallId(
   if (direct) return direct;
   const started = records.findLast(
     (record) =>
-      record.sequence < beforeSequence &&
+      record.sequence < result.sequence &&
+      record.executionId === result.executionId &&
       record.type === 'tool.started' &&
       isRecord(record.payload) &&
       record.payload.callId === callId &&
@@ -1164,6 +1177,7 @@ function modelToolResultForCall(
     (record) =>
       record.sequence > call.sequence &&
       record.sequence <= beforeSequence &&
+      record.executionId === call.executionId &&
       record.type === 'model.context' &&
       isRecord(record.payload) &&
       record.payload.role === 'tool' &&
@@ -1186,7 +1200,7 @@ function partialPatchEvidence(
   )
     return undefined;
   const callId = result.payload.callId;
-  const call = modelToolCallForCallId(records, callId, result.sequence);
+  const call = modelToolCallForCallId(records, callId, result);
   if (
     !call ||
     !isRecord(call.payload) ||
@@ -1204,6 +1218,7 @@ function partialPatchEvidence(
     (record) =>
       record.sequence > call.sequence &&
       record.sequence < result.sequence &&
+      record.executionId === call.executionId &&
       record.type === 'tool.failed' &&
       isRecord(record.payload) &&
       record.payload.callId === callId &&
@@ -1294,7 +1309,7 @@ function execReplacementResult(
   const targetCall =
     replacement.kind === 'TOOL_CALL_INPUT'
       ? source
-      : modelToolCallForCallId(records, replacement.callId, source.sequence);
+      : modelToolCallForCallId(records, replacement.callId, source);
   if (
     !targetCall ||
     targetCall.sequence > evidence.call.sequence ||
@@ -1321,8 +1336,7 @@ function execReplacementResult(
     targetResult.payload.content,
     targetEvidence.completed.payload
   );
-  if (targetEvidence.callId === evidence.callId)
-    return targetEvidence.call.sequence === evidence.call.sequence ? targetOutput : undefined;
+  if (targetEvidence.call.sequence === evidence.call.sequence) return targetOutput;
   const evidenceInput = evidence.call.payload.arguments;
   const targetInput = targetCall.payload.arguments;
   if (!isRecord(evidenceInput) || !isRecord(targetInput)) return undefined;

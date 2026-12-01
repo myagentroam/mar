@@ -48,7 +48,7 @@ export function collectExecCandidates(
         (left.call?.record.sequence ?? Number.MAX_SAFE_INTEGER) -
         (right.call?.record.sequence ?? Number.MAX_SAFE_INTEGER)
     );
-  const invocations = new Map<string, ExecInvocation>();
+  const invocations = new Map<ToolGroup, ExecInvocation>();
   for (const group of execGroups) {
     if (
       !group.call ||
@@ -65,7 +65,7 @@ export function collectExecCandidates(
       group.completed.payload
     );
     if (result)
-      invocations.set(group.callId, {
+      invocations.set(group, {
         group,
         input: group.call.message.arguments,
         result
@@ -77,10 +77,10 @@ export function collectExecCandidates(
     toolName: group.toolName,
     sequence: group.call?.record.sequence ?? Number.MAX_SAFE_INTEGER,
     ...(isRecord(group.call?.message.arguments) ? { input: group.call.message.arguments } : {}),
-    ...(invocations.get(group.callId) ? { result: invocations.get(group.callId)!.result } : {})
+    ...(invocations.get(group) ? { result: invocations.get(group)!.result } : {})
   }));
   for (const selected of terminalExecLifecycles(facts, input.activeProcessIds)) {
-    const lifecycle = selected.map((fact) => invocations.get(fact.callId)!);
+    const lifecycle = selected.map((fact) => invocations.get(fact.value)!);
     const final = lifecycle.at(-1)!;
     const evidenceSequence = final.group.result!.record.sequence;
     const terminalCallId = final.group.callId;

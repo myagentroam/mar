@@ -30,13 +30,13 @@ import {
 function records() {
   const values: SessionRecord[] = [];
   let sequence = 0;
-  const add = (type: string, payload: unknown) => {
+  const add = (type: string, payload: unknown, executionId = 'execution') => {
     const record: SessionRecord = {
       recordId: `record-${++sequence}`,
       sequence,
       timestamp: new Date().toISOString(),
       sessionId: 'session',
-      executionId: 'execution',
+      executionId,
       turnId: 'turn',
       type,
       payload
@@ -1476,14 +1476,18 @@ describe('Code Mode observation GC parity', () => {
       input: { reads: [{ path: 'src/a.ts' }, { path: 'src/b.ts' }] },
       result: { content: 'PRIVATE_RESULT' }
     });
-    expect(retainedCodeInputs(fixture.values, 'code')).toContainEqual({
+    expect(
+      retainedCodeInputs(fixture.values, { callId: 'code', executionId: 'execution' })
+    ).toContainEqual({
       callId: 'read',
       toolName: 'read',
       input: { reads: [{ path: 'src/a.ts' }, { path: 'src/b.ts' }] }
     });
-    expect(JSON.stringify(retainedCodeInputs(fixture.values, 'code'))).not.toContain(
-      'PRIVATE_RESULT'
-    );
+    expect(
+      JSON.stringify(
+        retainedCodeInputs(fixture.values, { callId: 'code', executionId: 'execution' })
+      )
+    ).not.toContain('PRIVATE_RESULT');
   });
   it('associates retained wait snapshots with the correct cell, not a later unrelated cell', () => {
     const fixture = records();
@@ -1514,9 +1518,9 @@ describe('Code Mode observation GC parity', () => {
         calls: [{ callId: 'nested', toolName: 'read', status: 'completed', input: { path } }]
       });
     }
-    expect(retainedCodeInputs(fixture.values, 'parent')).toEqual([
-      { callId: 'nested', toolName: 'read', input: { path: 'correct' } }
-    ]);
+    expect(
+      retainedCodeInputs(fixture.values, { callId: 'parent', executionId: 'execution' })
+    ).toEqual([{ callId: 'nested', toolName: 'read', input: { path: 'correct' } }]);
   });
   it('uses a later direct wait for a nested process without treating another process as terminal', () => {
     const fixture = records();
@@ -1552,35 +1556,54 @@ describe('Code Mode observation GC parity', () => {
       content: '',
       calls: [{ callId: 'nested', toolName: 'exec', status: 'completed', input: { command } }]
     });
-    const wait = (callId: string, processId: string) => {
-      modelContext(fixture.add, {
-        role: 'tool_call',
-        name: 'exec_wait',
-        callId,
-        content: '',
-        arguments: { processId }
-      });
-      fixture.add('tool.completed', {
-        type: 'tool.completed',
-        toolName: 'exec_wait',
-        callId,
-        truncated: false
-      });
-      modelContext(fixture.add, {
-        role: 'tool',
-        name: 'exec_wait',
-        callId,
-        content: JSON.stringify({ status: 'completed', processId, stdout: '', stderr: '' })
-      });
+    const wait = (callId: string, processId: string, executionId = 'execution') => {
+      fixture.add(
+        'model.context',
+        {
+          role: 'tool_call',
+          name: 'exec_wait',
+          callId,
+          content: '',
+          arguments: { processId }
+        },
+        executionId
+      );
+      fixture.add(
+        'tool.completed',
+        {
+          type: 'tool.completed',
+          toolName: 'exec_wait',
+          callId,
+          truncated: false
+        },
+        executionId
+      );
+      fixture.add(
+        'model.context',
+        {
+          role: 'tool',
+          name: 'exec_wait',
+          callId,
+          content: JSON.stringify({ status: 'completed', processId, stdout: '', stderr: '' })
+        },
+        executionId
+      );
     };
     const selected = (activeProcessIds: ReadonlySet<string> = new Set()) =>
-      retainedCodeInputs(fixture.values, 'parent', undefined, {
-        activeProcessIds,
-        evidenceMature: () => true
-      });
+      retainedCodeInputs(
+        fixture.values,
+        { callId: 'parent', executionId: 'execution' },
+        undefined,
+        {
+          activeProcessIds,
+          evidenceMature: () => true
+        }
+      );
     wait('other-wait', 'other-process');
     expect(JSON.stringify(selected())).toContain(command);
     wait('right-wait', 'nested-process');
+    expect(JSON.stringify(selected())).not.toContain(command);
+    wait('right-wait', 'other-process', 'later-execution');
     expect(JSON.stringify(selected())).not.toContain(command);
     modelContext(fixture.add, {
       role: 'tool_call',
@@ -1676,10 +1699,15 @@ describe('Code Mode observation GC parity', () => {
               }
             })
         );
-        const inputs = retainedCodeInputs(observed, 'parent', undefined, {
-          activeProcessIds: new Set(),
-          evidenceMature: () => true
-        });
+        const inputs = retainedCodeInputs(
+          observed,
+          { callId: 'parent', executionId: 'execution' },
+          undefined,
+          {
+            activeProcessIds: new Set(),
+            evidenceMature: () => true
+          }
+        );
         if (withNestedExec) {
           expect(inputs).toHaveLength(1);
           expect(JSON.stringify(inputs)).not.toContain('x'.repeat(5000));
@@ -1792,7 +1820,9 @@ describe('Code Mode observation GC parity', () => {
         (record.payload as { toolName: string }).toolName === 'apply_patch'
     )!;
     (completed.payload as { data?: unknown }).data = data;
-    expect(retainedCodeInputs(fixture.values, 'code')).toEqual(
+    expect(
+      retainedCodeInputs(fixture.values, { callId: 'code', executionId: 'execution' })
+    ).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ callId: 'patch', toolName: 'apply_patch' })
       ])
@@ -1800,13 +1830,13 @@ describe('Code Mode observation GC parity', () => {
   });
   it('drops successful patch inputs only with validated file evidence', () => {
     const { fixture } = scenario(false);
-    expect(retainedCodeInputs(fixture.values, 'code')).toEqual([
-      expect.objectContaining({ callId: 'read', toolName: 'read' })
-    ]);
+    expect(
+      retainedCodeInputs(fixture.values, { callId: 'code', executionId: 'execution' })
+    ).toEqual([expect.objectContaining({ callId: 'read', toolName: 'read' })]);
     fixture.add('tool.failed', { callId: 'patch', toolName: 'apply_patch', parentCallId: 'code' });
-    expect(retainedCodeInputs(fixture.values, 'code')).toEqual(
-      expect.arrayContaining([expect.objectContaining({ callId: 'patch' })])
-    );
+    expect(
+      retainedCodeInputs(fixture.values, { callId: 'code', executionId: 'execution' })
+    ).toEqual(expect.arrayContaining([expect.objectContaining({ callId: 'patch' })]));
   });
   it.each(
     ['cell', 'unrelated-cell'].flatMap((cellId) =>

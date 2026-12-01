@@ -494,7 +494,9 @@ describe('partial patch stale-read GC', () => {
       failurePayload.code = 'MAR_AGENT_PATCH_CONFLICT';
       expect(validateContextGcCheckpoint(fixture.values, checkpoint)).toBeUndefined();
       if (codeMode)
-        expect(retainedCodeInputs(fixture.values, 'code')).toContainEqual({
+        expect(
+          retainedCodeInputs(fixture.values, { callId: 'code', executionId: 'execution' })
+        ).toContainEqual({
           callId: 'patch',
           toolName: 'apply_patch',
           input: patch
@@ -517,7 +519,9 @@ describe('partial patch stale-read GC', () => {
           checkpointId: 'failed-cell'
         });
         expect(validateContextGcCheckpoint(fixture.values, checkpoint)).toBeDefined();
-        expect(retainedCodeInputs(fixture.values, 'code')).toContainEqual({
+        expect(
+          retainedCodeInputs(fixture.values, { callId: 'code', executionId: 'execution' })
+        ).toContainEqual({
           callId: 'patch',
           toolName: 'apply_patch',
           input: patch
@@ -540,7 +544,9 @@ describe('partial patch stale-read GC', () => {
       expect(planned.draft.replacements.map((replacement) => replacement.kind)).toEqual([
         'READ_OUTPUT_ITEMS'
       ]);
-      expect(retainedCodeInputs(fixture.values, 'code')).toContainEqual({
+      expect(
+        retainedCodeInputs(fixture.values, { callId: 'code', executionId: 'execution' })
+      ).toContainEqual({
         callId: 'patch',
         toolName: 'apply_patch',
         input: patch
