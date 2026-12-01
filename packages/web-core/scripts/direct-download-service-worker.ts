@@ -7,6 +7,13 @@ export function directDownloadServiceWorkerSource(legacyLifecycle = true): strin
 const directDownloads = new Map();
 const desktopNotificationAttempts = new Map();
 
+function isWorkbenchClient(client) {
+  if (typeof client?.url !== 'string') return false;
+  const url = new URL(client.url);
+  // Client.url is the creation URL; the page's replaceState does not change it.
+  return url.origin === self.location.origin && ['/', '/index.html', '/console'].includes(url.pathname);
+}
+
 function notificationClientState(client, account, projectionId) {
   return new Promise((resolve) => {
     const channel = new MessageChannel();
@@ -32,17 +39,13 @@ function showDesktopNotification(event) {
       typeof value.title !== 'string' || value.title.length > 4000 ||
       typeof value.body !== 'string' || value.body.length > 4000 ||
       !Number.isSafeInteger(value.expiresAt) || value.expiresAt <= Date.now()) return;
-  if (typeof source.url !== 'string') return;
-  const sourceUrl = new URL(source.url);
-  if (sourceUrl.origin !== self.location.origin || sourceUrl.pathname !== '/console') return;
+  if (!isWorkbenchClient(source)) return;
   event.waitUntil((async () => {
     try {
       const client = await self.clients.get(source.id);
-      if (!client) return;
-      const url = new URL(client.url);
-      if (url.origin !== self.location.origin || url.pathname !== '/console') return;
+      if (!isWorkbenchClient(client)) return;
       const windows = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
-        .filter((entry) => { const candidate = new URL(entry.url); return candidate.origin === self.location.origin && candidate.pathname === '/console'; });
+        .filter(isWorkbenchClient);
       if (windows.length > 32) return;
       const states = await Promise.all(windows.map((entry) => notificationClientState(entry, value.account, entry.id === client.id ? value.projectionId : undefined)));
       if (!states.some((state, index) => windows[index].id === client.id && state.valid) ||
@@ -150,7 +153,7 @@ self.addEventListener('notificationclick', (event) => {
       return;
     }
     const windows = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
-      .filter((client) => new URL(client.url).pathname === '/console')
+      .filter(isWorkbenchClient)
       .sort((left, right) => Number(right.url === data.clientUrl) - Number(left.url === data.clientUrl));
     for (const client of windows) {
       const accepted = await new Promise((resolve) => {
