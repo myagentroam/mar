@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { SessionExtensionContext } from '@myagentroam/agent/extensions';
 import { LocalAgentHost } from '../../../mar-agent/dist/host.js';
+import { directLocalProcessExecutor } from '../../../mar-agent/dist/host/local-process-executor.js';
 import {
   SecretValue,
   type AgentEvent,
@@ -22,7 +23,7 @@ afterEach(async () => {
 
 async function fixture(
   codeMode = false,
-  toolCall?: { name: string; input: unknown },
+  toolCall?: { name: string; input: unknown; expectEarlyExec?: boolean },
   additionalModels: readonly Partial<AgentModelConfiguration>[] = [],
   receipt?: { result: unknown; resolved: readonly unknown[] },
   networkEnabled = true,
@@ -48,6 +49,7 @@ async function fixture(
     enabled: true
   };
   const requests: ModelRequest[] = [];
+  const processStarted = vi.fn<() => void>();
   const invoke = vi.fn(async (...args: unknown[]) => {
     if (receipt && typeof args[4] === 'function') await args[4](receipt.resolved);
     return receipt?.result ?? {};
@@ -57,7 +59,22 @@ async function fixture(
   const agent = await createAgentWithAdapter(
     {
       mode: 'node',
-      host: new LocalAgentHost({ mode: 'node', homeDirectory: directory, workspace: directory }),
+      host: new LocalAgentHost({
+        mode: 'node',
+        homeDirectory: directory,
+        workspace: directory,
+        ...(toolCall?.expectEarlyExec
+          ? {
+              processExecutor: {
+                async spawn(request) {
+                  const child = await directLocalProcessExecutor.spawn(request);
+                  processStarted();
+                  return child;
+                }
+              }
+            }
+          : {})
+      }),
       models: [configuration, ...additionalModels.map((model) => ({ ...configuration, ...model }))],
       extensions: {
         async resolve(request) {
@@ -96,6 +113,8 @@ async function fixture(
                 }
               : toolCall.input
           };
+          if (toolCall.expectEarlyExec)
+            await vi.waitFor(() => expect(processStarted).toHaveBeenCalled(), { timeout: 1500 });
           yield { type: 'completed', reason: 'tool_use' };
           return;
         }
@@ -124,8 +143,33 @@ async function fixture(
   })();
   expect((await run.result()).status).toBe('completed');
   await events;
+  if (toolCall?.expectEarlyExec) expect(processStarted).toHaveBeenCalledOnce();
   return { agent, configuration, session, context, requests, invoke, failures, publicEvents };
 }
+
+it('dispatches direct exec before the model terminal with orchestration attached', async () => {
+  vi.stubEnv('MAR_AGENT_EARLY_EXEC', undefined);
+  try {
+    const test = await fixture(false, {
+      name: 'exec',
+      input: { command: 'echo node-early-exec', login: false },
+      expectEarlyExec: true
+    });
+    expect(test.requests).toHaveLength(2);
+    expect(test.requests[1]?.messages).toContainEqual(
+      expect.objectContaining({
+        role: 'tool',
+        callId: 'operation',
+        name: 'exec',
+        content: expect.stringContaining('node-early-exec')
+      })
+    );
+    expect(test.failures).toEqual([]);
+    expect(test.invoke).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 
 it.each([false, true])(
   'provides file preview guidance independently of Agent Network (%s)',

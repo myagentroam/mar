@@ -40,7 +40,8 @@ describe('image previews', () => {
       files.readContent(workspace, { path: request.path, limit: 6 })
     ).resolves.toMatchObject({
       size: limit + 1,
-      contentBase64: signature.toString('base64')
+      bytes: signature,
+      nextOffset: signature.length
     });
     const service = new ImagePreviewService();
     const dataBase64 = (await readFile(path)).toString('base64');

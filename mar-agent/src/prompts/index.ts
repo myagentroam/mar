@@ -7,12 +7,13 @@ import {
   identityPrompt,
   instructionPriorityPrompt,
   progressCommunicationPrompt,
-  securityPrompt
+  securityPrompt,
+  toolCallPreferencePrompt
 } from './core.js';
 import { modePrompt } from './modes.js';
 import { reasoningPrompt } from './reasoning.js';
 
-export const MAR_AGENT_PROMPT_VERSION = '1.87';
+export const MAR_AGENT_PROMPT_VERSION = '1.88';
 
 interface SystemPromptInput {
   mode: ExecutionMode;
@@ -44,6 +45,13 @@ export function buildSystemPromptSections(input: SystemPromptInput): readonly Pr
       (input.directTools ?? input.tools).includes(THOUGHT_TOOL_NAME) ? reasoningPrompt : ''
     ],
     ['interaction', input.mode === 'compact' ? null : progressCommunicationPrompt],
+    // This model preference belongs to tool-using requests, not the fixed system prefix.
+    [
+      'tool-call-preference',
+      input.mode !== 'compact' && (input.directTools ?? input.tools).length > 0
+        ? toolCallPreferencePrompt
+        : null
+    ],
     [
       'mode',
       modePrompt(input.mode, {

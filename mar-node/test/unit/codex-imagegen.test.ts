@@ -1,3 +1,4 @@
+import { imageProviderAdapter } from '../../src/runner/mar-agent/image-generation-providers.js';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,7 +13,6 @@ import type {
   ModelRequest
 } from '../../../mar-agent/dist/model/contracts.js';
 import {
-  openAiImageGenToolDefinition,
   executeImageGeneration,
   type ImageGenerationConfiguration
 } from '../../src/runner/mar-agent/image-generation.js';
@@ -114,7 +114,7 @@ afterEach(async () => {
 });
 
 describe('openai_imagegen', () => {
-  it('rejects GIF on the API-key backend before sending a request and never replays or exposes a 401 body', async () => {
+  it('never replays or exposes a 401 body on the API-key backend', async () => {
     const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       Response.json(
         { error: { message: 'fixture key echoed', code: 'edit-token' } },
@@ -134,10 +134,6 @@ describe('openai_imagegen', () => {
       readImage: vi.fn(),
       recentImages: []
     };
-    await expect(executeImageGeneration({ prompt: 'Generate', gif: {} }, input)).rejects.toThrow(
-      'does not support GIF output'
-    );
-    expect(fetch).not.toHaveBeenCalled();
     const failed = executeImageGeneration({ prompt: 'Generate' }, input);
     await expect(failed).rejects.toMatchObject({
       code: 'MAR_AGENT_IMAGE_GENERATION_FAILED',
@@ -623,18 +619,18 @@ describe('openai_imagegen', () => {
         if (
           !request.messages.some(
             (message) =>
-              message.contextualBlock?.id === 'runtime:loaded-skill:openai-imagegen' &&
-              message.content.includes('<mar_skill name="openai-imagegen" source="Host-provided">')
+              message.contextualBlock?.id === 'runtime:loaded-skill:imagegen' &&
+              message.content.includes('<mar_skill name="imagegen" source="Host-provided">')
           )
         ) {
           expect(this.skillRequests++).toBe(0);
-          expect(request.system).not.toContain('openai-imagegen');
-          expect(skillCatalog(request)).toContain('openai-imagegen');
+          expect(request.system).not.toContain('imagegen');
+          expect(skillCatalog(request)).toContain('imagegen');
           yield {
             type: 'client_tool.call',
             callId: 'load-imagegen',
             name: 'skill_load',
-            arguments: { name: 'openai-imagegen' }
+            arguments: { name: 'imagegen' }
           };
           yield { type: 'completed', reason: 'tool_use' };
           return;
@@ -644,7 +640,6 @@ describe('openai_imagegen', () => {
           const tool = request.tools.find((candidate) => candidate.name === 'openai_imagegen');
           expect(tool).toBeDefined();
           expect(Object.keys(tool!.inputSchema.properties ?? {}).sort()).toEqual([
-            'gif',
             'num_last_images_to_include',
             'prompt',
             'referenced_image_paths',
@@ -993,12 +988,11 @@ describe('openai_imagegen', () => {
   });
 
   it('rejects conflicting selectors, bounds, relative paths, and unavailable recent images', async () => {
-    expect(Object.keys(openAiImageGenToolDefinition.inputSchema.properties ?? {})).toEqual([
+    expect(Object.keys(imageProviderAdapter('CODEX').tool.inputSchema.properties ?? {})).toEqual([
       'prompt',
       'referenced_image_paths',
       'num_last_images_to_include',
-      'transparent_background',
-      'gif'
+      'transparent_background'
     ]);
     const provider = credentialProvider();
     const configuration = imageModelConfiguration(1, provider);

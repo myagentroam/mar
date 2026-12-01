@@ -194,8 +194,10 @@ describe('Workbench Run Actions', () => {
       sessionId: 'session-1',
       content: 'Second item'
     };
-    const queue = { value: { version: 4, paused: false, items: [first, second] } };
+    const third = { ...second, queueItemId: 'queue-3', content: 'Third item' };
+    const queue = { value: { version: 4, paused: false, items: [first, second, third] } };
     const requests: Array<{ path: string; method?: string }> = [];
+    const reorderBodies: unknown[] = [];
     const finishEditing = vi.fn();
     const service = createWorkspaceQueueService({
       queue: queue as never,
@@ -203,10 +205,11 @@ describe('Workbench Run Actions', () => {
       workspaceTarget: workspaceTargetRef({ value: 'node-1' }, { value: 'workspace-1' }),
       selectedSessionId: { value: 'session-1' } as never,
       currentSelectionRevision: () => 0,
-      draggingQueueItemId: { value: 'queue-1' } as never,
+      draggingQueueItemId: { value: 'queue-3' } as never,
       editingContent: { value: 'Edited' } as never,
       request: async (path, init) => {
         requests.push({ path, ...(init?.method === undefined ? {} : { method: init.method }) });
+        if (init?.method === 'PUT') reorderBodies.push(JSON.parse(String(init.body)));
         return { queue: { version: 99, paused: true, items: [] } } as never;
       },
       finishEditing,
@@ -216,7 +219,7 @@ describe('Workbench Run Actions', () => {
       missingQueueItemError: () => false
     });
 
-    await service.reorder('queue-2');
+    await service.reorder('queue-1');
     await service.save('queue-1');
     await service.remove('queue-2');
 
@@ -225,7 +228,15 @@ describe('Workbench Run Actions', () => {
       { path: '/api/queue-items/queue-1', method: 'PATCH' },
       { path: '/api/queue-items/queue-2', method: 'DELETE' }
     ]);
-    expect(queue.value).toEqual({ version: 4, paused: false, items: [first, second] });
+    expect(reorderBodies).toEqual([
+      {
+        nodeId: 'node-1',
+        sessionId: 'session-1',
+        expectedVersion: 4,
+        queueItemIds: ['queue-3', 'queue-1', 'queue-2']
+      }
+    ]);
+    expect(queue.value).toEqual({ version: 4, paused: false, items: [first, second, third] });
     expect(finishEditing).toHaveBeenCalledOnce();
   });
 

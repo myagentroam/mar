@@ -211,9 +211,9 @@ Select **Adjust order**, drag the order handles, then select **Save order** to a
 
 ### Request generation or editing
 
-Each Run selects the first enabled image model available to both the user and the Node. If none is available, text tasks still work. Changes apply to the next Run; failed requests do not switch providers. Both OpenAI modes use `openai_imagegen` / `openai-imagegen`; Ark uses `ark_imagegen` / `ark-imagegen`. Only the selected tool and Skill are available, and only to the root Agent. Request an image or edit directly: there is no Skill to install and no need to name a tool. The Agent loads the built-in guidance on demand and only acts when asked or explicitly authorized; it does not fall back to a separate CLI or credentials.
+Each Run selects the first enabled image model available to both the user and the Node. If none is available, text tasks still work. Changes apply to the next Run; failed requests do not switch providers. Both OpenAI modes use `openai_imagegen`; Ark uses `ark_imagegen`. They share the built-in `imagegen` Skill. Only the root Agent can use the selected tool and its supported controls. Request an image or edit directly: there is no Skill to install and no need to name a tool. The Agent loads the guidance on demand and only acts when asked or explicitly authorized; it does not fall back to a separate CLI or credentials.
 
-OpenAI can request a transparent background when the selected model supports it. API-key mode returns one PNG per call. Codex OAuth mode can also request a simple looping GIF, subject to model support and access. A GIF can have 2–16 frames at 20–2000 ms per frame, defaulting to 9 frames at 200 ms. A static thumbnail does not verify animation. Ark returns one 2K PNG and does not support image groups.
+Each call generates or edits one still PNG. GIF generation and editing are not supported; previously saved GIFs remain viewable. OpenAI can request a transparent background when the selected model supports it. Ark returns one 2K PNG and does not support image groups.
 
 ## Code Mode tool orchestration
 

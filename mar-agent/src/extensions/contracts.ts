@@ -12,7 +12,11 @@ import type { ExtensionProcessesApi } from './processes.js';
 import type { ExtensionNetworkApi } from './network.js';
 import type { ExtensionSessionApi } from './session-input.js';
 import type { ToolExecutionResult } from '../tools/contracts.js';
-import type { ExtensionHookOptions, ExtensionInterceptor } from './hooks.js';
+import type {
+  ExtensionHookOptions,
+  ExtensionInterceptor,
+  ExtensionInterceptorOptions
+} from './hooks.js';
 import type { ExtensionOperationContext } from './operation.js';
 import type {
   ExtensionDisposer,
@@ -81,7 +85,7 @@ export interface ExtensionHookRegistrar {
       ExtensionDomainOperations[Key]['input'],
       ExtensionDomainOperations[Key]['output']
     >,
-    options?: ExtensionHookOptions
+    options?: ExtensionInterceptorOptions<Key>
   ): ExtensionResourceRegistration;
   observe<Key extends keyof ExtensionDomainFacts>(
     key: Key,

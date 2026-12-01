@@ -172,7 +172,7 @@ describe('Streaming direct exec', () => {
     expect(messages.map(({ content }) => content).join('\n')).not.toContain('private command');
   });
 
-  it.each(['approval', 'interceptor', 'opt-out'] as const)(
+  it.each(['approval', 'interceptor', 'scoped-interceptor', 'opt-out'] as const)(
     'defers exec to the batch boundary for %s',
     async (reason) => {
       vi.stubEnv('MAR_AGENT_EARLY_EXEC', reason === 'opt-out' ? '0' : '1');
@@ -184,6 +184,8 @@ describe('Streaming direct exec', () => {
         expect(streamExited).toBe(true);
         return 'APPROVED' as const;
       });
+      const intercept = vi.fn(() => expect(streamExited).toBe(true));
+      const hasInterceptor = reason === 'interceptor' || reason === 'scoped-interceptor';
       const host = new LocalAgentHost({ homeDirectory: home, workspace, approval });
       const invoke = vi.spyOn(host, 'executeTool').mockImplementation(async () => {
         expect(streamExited).toBe(true);
@@ -218,17 +220,21 @@ describe('Streaming direct exec', () => {
           mode: 'normal',
           models: [model],
           host,
-          ...(reason === 'interceptor'
+          ...(hasInterceptor
             ? {
                 extensions: [
                   {
                     id: 'defer-exec-fixture',
                     apiVersion: '1.0' as const,
                     attachSession(session) {
-                      session.hooks.intercept('tool.invoke', (tool, _context, next) => {
-                        expect(streamExited).toBe(true);
-                        return next(tool);
-                      });
+                      session.hooks.intercept(
+                        'tool.invoke',
+                        (tool, _context, next) => {
+                          intercept();
+                          return next(tool);
+                        },
+                        reason === 'scoped-interceptor' ? { toolNames: ['exec'] } : undefined
+                      );
                     }
                   }
                 ]
@@ -249,6 +255,7 @@ describe('Streaming direct exec', () => {
         expect(events).toContain('tool.completed');
         expect(invoke).toHaveBeenCalledOnce();
         expect(approval).toHaveBeenCalledTimes(reason === 'approval' ? 1 : 0);
+        expect(intercept).toHaveBeenCalledTimes(hasInterceptor ? 1 : 0);
         const directory = await activeSessionDirectory(home, session.id);
         expect(await readFile(join(directory, 'events-000001.jsonl'), 'utf8')).not.toContain(
           'tool.early_admitted'

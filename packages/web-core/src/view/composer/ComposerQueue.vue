@@ -12,7 +12,6 @@ import {
   mountMobileDialogReturn,
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
-import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
 import { queueKeys } from '../../service/console-shortcut-keys.js';
@@ -262,10 +261,13 @@ async function openContextMenu(
 function contextCommand(command: string | number | object): void {
   const menu = contextMenu.value;
   contextMenu.value = undefined;
-  if (menu === undefined || props.loading || (command !== 'up' && command !== 'down')) return;
+  if (menu === undefined || props.loading) return;
+  if (command !== 'top' && command !== 'up' && command !== 'down') return;
   const index = props.items.findIndex((item) => item.queueItemId === menu.queueItemId);
-  const target = props.items[index + (command === 'up' ? -1 : 1)];
-  if (index < 0 || target === undefined) return;
+  if (index < 0) return;
+  // Reorder inserts at the target index; using the head moves the item in a single request.
+  const target = props.items[command === 'top' ? 0 : index + (command === 'up' ? -1 : 1)];
+  if (target === undefined || target.queueItemId === menu.queueItemId) return;
   requestReorder(menu.queueItemId, target.queueItemId);
 }
 
@@ -616,14 +618,18 @@ onMounted(() => {
             translate('generated.composerQueue.queueType', { position: contextMenuIndex + 1 })
           "
         >
-          <MarDropdownItem command="up" :disabled="contextMenuIndex <= 0">
-            <MarIcon name="chevron-up" />{{ translate('generated.composerQueue.moveUp') }}
+          <MarDropdownItem command="top" icon="arrow-up" :disabled="contextMenuIndex <= 0">
+            {{ translate('generated.composerQueue.moveToTop') }}
+          </MarDropdownItem>
+          <MarDropdownItem command="up" icon="chevron-up" :disabled="contextMenuIndex <= 0">
+            {{ translate('generated.composerQueue.moveUp') }}
           </MarDropdownItem>
           <MarDropdownItem
             command="down"
+            icon="chevron-down"
             :disabled="contextMenuIndex < 0 || contextMenuIndex >= items.length - 1"
           >
-            <MarIcon name="chevron-down" />{{ translate('generated.composerQueue.moveDown') }}
+            {{ translate('generated.composerQueue.moveDown') }}
           </MarDropdownItem>
         </MarDropdownMenu>
       </template>

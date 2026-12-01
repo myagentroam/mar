@@ -16,6 +16,9 @@ export const securityPrompt =
 export const progressCommunicationPrompt =
   '# Progress communication\nIn user-facing conversations, not during context compaction, send a brief update on your approach before the first tool call for work beyond a quick lookup. During extended work, share meaningful progress, findings, changes of direction, or blockers when useful to the user. Do not narrate routine tool calls or repeat unchanged status. Reasoning summaries do not replace user-visible updates.';
 
+export const toolCallPreferencePrompt =
+  '# Tool calls\nWhen you already know which tool calls are needed and none needs to wait for another, prefer issuing them together.';
+
 export function environmentPrompt(input: { mode: ExecutionMode; worktreeRoot?: string }): string {
   const worktreeFact = input.worktreeRoot
     ? ` Worktree root: ${JSON.stringify(input.worktreeRoot)}.`

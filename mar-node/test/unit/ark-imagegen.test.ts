@@ -157,9 +157,9 @@ describe('BYTED_ARK image generation', () => {
           const other = provider === 'CODEX' ? 'ark' : 'openai';
           expect(toolNames).toContain(`${selected}_imagegen`);
           expect(toolNames).not.toContain(`${other}_imagegen`);
-          expect(system).not.toContain(`${selected}-imagegen`);
-          expect(catalog).toContain(`${selected}-imagegen`);
-          expect(catalog).not.toContain(`${other}-imagegen`);
+          expect(system).not.toContain('Guidance for generating or editing one still PNG');
+          expect(catalog).toContain('imagegen');
+          expect(catalog).not.toMatch(/(?:openai|ark)-imagegen/u);
         } finally {
           await agent.dispose();
         }

@@ -1,3 +1,4 @@
+import { imageProviderAdapter } from '../../src/runner/mar-agent/image-generation-providers.js';
 import { describe, expect, it } from 'vitest';
 import { whiteboardTool } from '../../src/orchestration/whiteboard/whiteboard-tool.js';
 import { createBrowserUseExtensions } from '../../src/runner/mar-agent/browser-use-extensions.js';
@@ -5,10 +6,6 @@ import {
   computerUseToolDefinition,
   computerUseWaitToolDefinition
 } from '../../src/runner/mar-agent/computer-use.js';
-import {
-  bytedArkImageGenToolDefinition,
-  openAiImageGenToolDefinition
-} from '../../src/runner/mar-agent/image-generation.js';
 import {
   webFetchToolDefinition,
   webSearchToolDefinition
@@ -135,8 +132,8 @@ describe('Node-owned MAR Agent model tool schemas', () => {
     ),
     computerUseToolDefinition,
     computerUseWaitToolDefinition,
-    openAiImageGenToolDefinition,
-    bytedArkImageGenToolDefinition,
+    imageProviderAdapter('CODEX').tool,
+    imageProviderAdapter('BYTED_ARK').tool,
     webSearchToolDefinition,
     webFetchToolDefinition
   ])('$name is an object without unsupported OpenAI composition', ({ name, inputSchema }) => {

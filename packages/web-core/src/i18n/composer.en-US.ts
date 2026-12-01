@@ -151,6 +151,7 @@ export const composerEnUS = {
       save: 'Save',
       edit: 'Edit',
       runNow: 'Steer',
+      moveToTop: 'Move to top',
       moveUp: 'Move up',
       moveDown: 'Move down',
       delete: 'Remove'

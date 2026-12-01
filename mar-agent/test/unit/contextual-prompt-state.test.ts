@@ -1148,6 +1148,46 @@ describe('Contextual prompt state', () => {
     expect(f.adapter.requests[0]!.system).toBe(f.adapter.requests[3]!.system);
   });
 
+  it('adds the tool-call preference once when resuming from a prompt without it', async () => {
+    const id = 'core:tool-call-preference';
+    let upgraded = false;
+    const f = await fixture(
+      [
+        {
+          id: 'old-prompt-fixture',
+          apiVersion: '1.0',
+          attachSession(context) {
+            context.hooks.intercept('prompt.sections', (input, _call, next) =>
+              next(
+                upgraded
+                  ? input
+                  : { ...input, sections: input.sections.filter((section) => section.id !== id) }
+              )
+            );
+          }
+        }
+      ],
+      answer
+    );
+    expect((await f.session.run({ prompt: 'before upgrade' }).result()).status).toBe('completed');
+    upgraded = true;
+    expect((await f.session.run({ prompt: 'after upgrade' }).result()).status).toBe('completed');
+    expect((await f.session.run({ prompt: 'continue' }).result()).status).toBe('completed');
+
+    const [before, after, continued] = f.adapter.requests;
+    expect(after!.system).toBe(before!.system);
+    expect(continued!.system).toBe(before!.system);
+    const blocks = (request: ModelRequest) =>
+      request.messages.filter((message) => message.contextualBlock?.id === id);
+    expect(blocks(before!)).toHaveLength(0);
+    expect(blocks(after!)).toEqual([
+      expect.objectContaining({
+        contextualBlock: expect.objectContaining({ source: 'sdk', operation: 'replace' })
+      })
+    ]);
+    expect(blocks(continued!)).toEqual(blocks(after!));
+  });
+
   it('clears private contextual history and rebuilds only the current Host snapshot', async () => {
     const f = await fixture([], answer);
     f.agent.setSystemInstruction('BEFORE_CLEAR');

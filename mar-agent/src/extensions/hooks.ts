@@ -6,6 +6,10 @@ import { ExtensionResourceScope } from './resources.js';
 export interface ExtensionHookOptions {
   readonly reentry?: 'skip-active' | 'allow';
 }
+export type ExtensionInterceptorOptions<Key> = ExtensionHookOptions & {
+  /** Exact tool names, matched against the current input at each step of the chain. */
+  readonly toolNames?: Key extends 'tool.invoke' ? readonly string[] : never;
+};
 export interface ExtensionHookDiagnostic {
   readonly code: 'MAR_AGENT_EXTENSION_OBSERVER_FAILED';
   readonly operationId: string;
@@ -20,6 +24,7 @@ interface Interception {
   readonly owner: ExtensionResourceScope;
   readonly handler: ExtensionInterceptor<unknown, unknown>;
   readonly reentry: 'skip-active' | 'allow';
+  readonly toolNames?: ReadonlySet<string>;
 }
 interface Observation {
   readonly owner: ExtensionResourceScope;
@@ -54,20 +59,33 @@ export class ExtensionHooks<
   }
 
   /** Avoid materializing public views when no active interceptor can consume them. */
-  hasInterceptors(key: keyof Operations): boolean {
-    return this.#interceptors.get(key)?.some((entry) => entry.owner.state === 'ACTIVE') ?? false;
+  hasInterceptors<Key extends keyof Operations>(
+    key: Key,
+    input?: Operations[Key]['input']
+  ): boolean {
+    return (
+      this.#interceptors
+        .get(key)
+        ?.some(
+          (entry) =>
+            entry.owner.state === 'ACTIVE' && (input === undefined || matchesInput(entry, input))
+        ) ?? false
+    );
   }
 
   intercept<Key extends keyof Operations>(
     owner: ExtensionResourceScope,
     key: Key,
     handler: ExtensionInterceptor<Operations[Key]['input'], Operations[Key]['output']>,
-    options: ExtensionHookOptions = {}
+    options: ExtensionInterceptorOptions<Key> = {}
   ): ExtensionResourceRegistration {
     const entry: Interception = {
       owner,
       handler: handler as ExtensionInterceptor<unknown, unknown>,
-      reentry: options.reentry ?? 'skip-active'
+      reentry: options.reentry ?? 'skip-active',
+      ...(key === 'tool.invoke' && options.toolNames !== undefined
+        ? { toolNames: new Set<string>(options.toolNames) }
+        : {})
     };
     const entries = this.#interceptors.get(key) ?? [];
     const registration = owner.effect(() => () => {
@@ -124,8 +142,9 @@ export class ExtensionHooks<
         return leaf(value as Operations[Key]['input'], Object.freeze({ ...call, signal }));
       const ancestors = this.#active.getStore() ?? [];
       if (
-        entry.reentry === 'skip-active' &&
-        ancestors.some((frame) => frame.active && frame.entry === entry)
+        !matchesInput(entry, value) ||
+        (entry.reentry === 'skip-active' &&
+          ancestors.some((frame) => frame.active && frame.entry === entry))
       )
         return dispatch(index + 1, value, signal);
       return entry.owner.run(async (signal) => {
@@ -215,4 +234,10 @@ export class ExtensionHooks<
       }
     }
   }
+}
+
+function matchesInput(entry: Interception, input: unknown): boolean {
+  if (entry.toolNames === undefined) return true;
+  const name = (input as { name?: unknown } | null | undefined)?.name;
+  return typeof name === 'string' && entry.toolNames.has(name);
 }

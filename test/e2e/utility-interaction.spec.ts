@@ -28,6 +28,9 @@ test('Queue touch hold opens the reorder commands at the press point', async ({ 
   const pointer = { pointerType: 'touch', pointerId: 42, isPrimary: true, clientX, clientY };
   await row.dispatchEvent('pointerdown', pointer);
   const menu = page.getByRole('menu', { name: 'Queue 1' });
+  const moveToTop = menu.getByRole('menuitem', { name: 'Move to top' });
+  await expect(menu.getByRole('menuitem').first()).toHaveText('Move to top');
+  await expect(moveToTop).toBeDisabled();
   const moveDown = menu.getByRole('menuitem', { name: 'Move down' });
   await expect(moveDown).toBeFocused();
   await expect(menu).not.toHaveAttribute('data-arrow');
@@ -36,6 +39,40 @@ test('Queue touch hold opens the reorder commands at the press point', async ({ 
   await page.keyboard.press('Enter');
   await expect(menu).toBeHidden();
   await expect(page.getByTestId('events')).toContainText('reorder:');
+});
+
+test.describe('Queue on a touch screen', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  // @test-covers packages/web-core/src/view/composer/ComposerQueue.vue
+  test('Queue touch hold can move the last item straight to the top', async ({ page }) => {
+    await page.goto(`${fixture.url}visual-alignment.html?utility-interaction&queue-count=3`);
+    const row = page.locator('.composer-queue .queue-item').last();
+    await row.scrollIntoViewIfNeeded();
+    const bounds = (await row.boundingBox())!;
+    const pointer = {
+      pointerType: 'touch',
+      pointerId: 42,
+      isPrimary: true,
+      clientX: Math.floor(bounds.x + 30),
+      clientY: Math.floor(bounds.y + 10)
+    };
+    await row.dispatchEvent('pointerdown', pointer);
+    const menu = page.getByRole('menu', { name: 'Queue 3' });
+    await expect(menu.getByRole('menuitem')).toHaveText(['Move to top', 'Move up', 'Move down']);
+    const moveToTop = menu.getByRole('menuitem', { name: 'Move to top' });
+    await expect(moveToTop).toBeFocused();
+    await row.evaluate((element, pointer) => {
+      element.dispatchEvent(new PointerEvent('pointerup', { ...pointer, bubbles: true }));
+      // Dispatched pointers do not produce the compatibility click on release.
+      element.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })
+      );
+    }, pointer);
+    await moveToTop.tap();
+    await expect(menu).toBeHidden();
+    await expect(page.getByTestId('events')).toHaveText('drag:queue-3|reorder:queue-one');
+  });
 });
 
 // @test-covers packages/web-core/src/view/composer/ComposerQueue.vue

@@ -4,6 +4,38 @@ import { MarAgentConversationNormalizer } from '../../src/runner/mar-agent/conve
 import type { AgentEvent } from '@myagentroam/agent';
 
 describe('public tool output reduction', () => {
+  it.each(['openai_imagegen', 'codex_image_gen'])(
+    'still projects saved GIF attachments from historical %s events',
+    (toolName) => {
+      const normalizer = new MarAgentConversationNormalizer();
+      const [item] = normalizer.normalize({
+        eventId: 'event',
+        sequence: 1,
+        timestamp: '2026-01-01T00:00:00.000Z',
+        sessionId: 'session',
+        executionId: 'execution',
+        turnId: 'turn',
+        callId: 'call',
+        type: 'tool.completed',
+        toolName,
+        summary: 'Saved an image.',
+        artifacts: [
+          {
+            kind: 'image',
+            name: 'image_saved.gif',
+            mimeType: 'image/gif',
+            byteSize: 12,
+            sha256: '0'.repeat(64),
+            fileName: 'image_saved.gif'
+          }
+        ]
+      });
+      expect(item?.generatedImages).toEqual([
+        { name: 'image_saved.gif', mime: 'image/gif', byteSize: 12, fileName: 'image_saved.gif' }
+      ]);
+    }
+  );
+
   it.each(['code_exec', 'code_exec_wait'])(
     'does not replace %s output with failure diagnostics',
     (name) => {
