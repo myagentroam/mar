@@ -121,7 +121,10 @@ describe('Web unified file preview classification', () => {
     expect(codeHighlightLanguage('Dockerfile')).toBe('dockerfile');
     expect(codeHighlightLanguage('Makefile')).toBe('makefile');
     expect(codeHighlightLanguage('.env.local')).toBe('ini');
+    expect(codeHighlightLanguage('src\\API.TS')).toBe('typescript');
     expect(codeHighlightLanguage('logs/server.log')).toBe('plaintext');
+    expect(codeHighlightLanguage('bin/go')).toBe('plaintext');
+    expect(codeHighlightLanguage('notes.constructor')).toBe('plaintext');
   });
 
   it('Safely highlights code and creates independently renderable lines for cross-line syntax', () => {
@@ -148,6 +151,12 @@ describe('Web unified file preview classification', () => {
 
   it('Escapes plain text without producing misleading syntax colors', () => {
     expect(highlightCodeLines('<plain> & text', 'notes.txt')).toEqual(['&lt;plain&gt; &amp; text']);
+  });
+
+  it('Highlights recognized TOML configuration without language guessing', () => {
+    const lines = highlightCodeLines('[package]\nname = "example"', 'Cargo.toml');
+    expect(lines[0]).toContain('<span class="hljs-section">[package]</span>');
+    expect(lines[1]).toContain('<span class="hljs-attr">name</span>');
   });
 
   it('keeps large or truncated text out of the CodeMirror editor', () => {

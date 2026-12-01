@@ -6,11 +6,12 @@
     "components",
     "icons",
     "locale",
+    "syntax",
     "styles"
   ],
   "exports": {
     "./code-syntax.css": "./styles/code-syntax-theme.css",
-    "./code-highlighter": "./styles/code-highlighter.ts",
+    "./code-highlighter": "./syntax/code-highlighter.ts",
     "./styles.css": "./styles/base.css",
     "./alert": "./components/alert/index.ts",
     "./button": "./components/button/index.ts",

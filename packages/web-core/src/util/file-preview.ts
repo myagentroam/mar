@@ -53,7 +53,6 @@ const TEXT_EXTENSIONS = new Set([
   'log',
   'properties',
   'text',
-  'toml',
   'txt'
 ]);
 

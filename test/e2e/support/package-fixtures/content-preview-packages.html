@@ -28,6 +28,23 @@
 
       const original = 'const before = 1;';
       const updated = 'const after = 2;';
+      const minimapSample = new URLSearchParams(location.search).get('minimap');
+      const literalSample = '<b>literal</b> & text';
+      const minimapFixture =
+        minimapSample === 'vue'
+          ? {
+              path: 'src/App.vue',
+              model: projectCodeDiff({ afterText: '<script>\n/* first\nsecond */\n<\/script>' })
+            }
+          : minimapSample === 'plain'
+            ? {
+                path: 'example.log',
+                model: projectCodeDiff({
+                  text: `@@ -1 +1 @@\n-${literalSample}\n+${updated}\n`,
+                  afterText: `${updated}\n${literalSample}`
+                })
+              }
+            : undefined;
       const gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
       const content = [
         '# Heading',
@@ -137,18 +154,19 @@
             ]),
             h('div', { id: 'diff' }, [
               h(CodeDiffView, {
-                path: 'example.ts',
+                path: minimapFixture?.path ?? 'example.ts',
                 fullTextLabel: 'Full text diff',
                 minimapLabel: 'Diff minimap',
                 emptyFileLabel: 'Empty file',
                 model:
-                  diffContent.value === 'long'
+                  minimapFixture?.model ??
+                  (diffContent.value === 'long'
                     ? longDiff
                     : diffContent.value === 'removed'
                       ? removedDiff
                       : showDiff.value
                         ? model
-                        : projectCodeDiff({ text }),
+                        : projectCodeDiff({ text })),
                 activeChange: 0,
                 find: showDiff.value && diffContent.value === 'short' ? find : undefined,
                 activeMatch: 0

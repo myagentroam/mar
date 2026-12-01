@@ -88,6 +88,33 @@ test('The working-tree Diff shows deleted lines when the new file is empty', asy
   await expect(diff.locator('.unified-diff-line.is-deleted')).toContainText('const before = 1;');
 });
 
+test('The Diff minimap preserves embedded multiline syntax without changing the main text', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}${entry}?minimap=vue`);
+  const minimap = page.getByLabel('Diff minimap');
+  await expect(minimap.locator('.language-javascript .hljs-comment')).toHaveText([
+    '/* first',
+    'second */'
+  ]);
+  const body = page.getByLabel('Full text diff');
+  await expect(body).toContainText('second */');
+  await expect(body.locator('.hljs-comment')).toHaveCount(0);
+});
+
+test('The Diff minimap treats unsupported files and deleted rows as literal text', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}${entry}?minimap=plain`);
+  const minimap = page.getByLabel('Diff minimap');
+  await expect(minimap.locator('.diff-minimap-row')).toHaveText([
+    '<b>literal</b> & text',
+    'const after = 2;',
+    '<b>literal</b> & text'
+  ]);
+  await expect(minimap.locator('b, .hljs-keyword')).toHaveCount(0);
+});
+
 test('Changing a Markdown tooltip adapter releases the original registration', async ({ page }) => {
   await page.goto(fixture.url + entry);
   const copy = page.locator('#rich').getByRole('button', { name: 'Copy code' });

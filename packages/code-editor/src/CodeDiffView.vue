@@ -3,8 +3,8 @@ import '@myagentroam/mar-ui/code-syntax.css';
 import 'highlight.js/styles/github.css';
 import { computed, ref, watch } from 'vue';
 import DOMPurify from 'dompurify';
-import { codeHighlighter } from '@myagentroam/mar-ui/code-highlighter';
 import type { CodeDiffModel, DiffRow } from './util/code-diff.js';
+import { highlightCodeLines } from './util/code-highlight.js';
 import { selectedTextOffsets } from './util/diff-selection.js';
 import type { InlineTextSearchResult } from './util/text-search.js';
 import {
@@ -34,7 +34,8 @@ const emit = defineEmits<{
 
 interface MinimapRow {
   readonly kind: 'context' | 'added' | 'deleted' | 'mixed';
-  readonly html: string;
+  readonly text: string;
+  readonly html: string | undefined;
 }
 interface DiffNavigationTarget {
   readonly rowIndex: number;
@@ -63,7 +64,7 @@ const minimapRows = computed(() => {
   if (!model?.hasFullText) return [];
   const rows = workingTreeRows.value;
   if (rows.length === 0) return [];
-  const highlighted = highlightWorkingTree(model.afterLines.join('\n'), props.path);
+  const highlighted = highlightCodeLines(model.afterLines.join('\n'), props.path);
   const bucketCount = Math.min(MAX_MINIMAP_ROWS, rows.length);
   return Array.from({ length: bucketCount }, (_, index): MinimapRow => {
     const start = Math.floor((index * rows.length) / bucketCount);
@@ -72,14 +73,17 @@ const minimapRows = computed(() => {
     const hasAdded = bucket.some((row) => row.kind === 'added');
     const hasDeleted = bucket.some((row) => row.kind === 'deleted');
     const representative = bucket.find((row) => row.lineNumber !== null) ?? bucket[0];
+    const lineNumber = representative?.lineNumber ?? null;
+    const html = lineNumber === null ? undefined : highlighted[lineNumber - 1];
     return {
       kind:
         hasAdded && hasDeleted ? 'mixed' : hasAdded ? 'added' : hasDeleted ? 'deleted' : 'context',
+      text: representative?.text ?? '',
+      // Restrict the HTML sink to syntax spans and only sanitize rows actually displayed.
       html:
-        representative?.lineNumber === null
-          ? escapeHtml(representative.text)
-          : (highlighted[(representative?.lineNumber ?? 1) - 1] ??
-            escapeHtml(representative?.text ?? ''))
+        html === undefined
+          ? undefined
+          : DOMPurify.sanitize(html, { ALLOWED_TAGS: ['span'], ALLOWED_ATTR: ['class'] })
     };
   });
 });
@@ -101,46 +105,6 @@ const minimapStyle = computed(() => ({
   right: `calc(var(--diff-content-inset) + ${workingTreeScrollbarWidth.value}px)`,
   bottom: `max(var(--file-preview-action-clearance, 0px), var(--diff-content-inset) + ${workingTreeScrollbarHeight.value}px)`
 }));
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
-
-function highlightWorkingTree(source: string, path: string): readonly string[] {
-  const extension = path.split('.').at(-1)?.toLocaleLowerCase();
-  const language =
-    {
-      ts: 'typescript',
-      tsx: 'typescript',
-      js: 'javascript',
-      jsx: 'javascript',
-      vue: 'xml',
-      html: 'xml',
-      css: 'css',
-      scss: 'scss',
-      json: 'json',
-      md: 'markdown',
-      py: 'python',
-      java: 'java',
-      go: 'go',
-      rs: 'rust',
-      sh: 'bash',
-      yml: 'yaml',
-      yaml: 'yaml'
-    }[extension ?? ''] ?? undefined;
-  const highlighted =
-    language !== undefined && codeHighlighter.getLanguage(language)
-      ? codeHighlighter.highlight(source, { language, ignoreIllegals: true }).value
-      : codeHighlighter.highlightAuto(source).value;
-  return highlighted
-    .split('\n')
-    .map((line) => DOMPurify.sanitize(line, { ALLOWED_TAGS: ['span'], ALLOWED_ATTR: ['class'] }));
-}
 
 function isActiveDiffRow(row: DiffRow): boolean {
   return row.diffIndex !== undefined && row.diffIndex === props.activeChange;
@@ -393,8 +357,9 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
           :key="index"
           class="diff-minimap-row"
           :class="`is-${row.kind}`"
-          ><span v-html="row.html"
-        /></span>
+          ><span v-if="row.html !== undefined" v-html="row.html" />
+          <span v-else>{{ row.text }}</span></span
+        >
       </div>
       <span class="diff-minimap-viewport" aria-hidden="true" :style="minimapViewportStyle" />
     </aside>

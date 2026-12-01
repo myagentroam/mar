@@ -38,6 +38,7 @@ export const CODE_LANGUAGES: Readonly<Record<string, string>> = {
   sh: 'bash',
   sql: 'sql',
   swift: 'swift',
+  toml: 'ini',
   ts: 'typescript',
   tsx: 'typescript',
   vue: 'xml',
@@ -53,9 +54,12 @@ export function codeHighlightLanguage(path: string): string {
   if (filename === '.gitignore' || filename === '.gitattributes') return 'bash';
   if (filename === '.editorconfig' || filename === '.npmrc' || filename.startsWith('.env'))
     return 'ini';
-  return CODE_LANGUAGES[fileExtension(filename)] ?? 'plaintext';
+  const dot = filename.lastIndexOf('.');
+  const extension = dot < 0 ? '' : filename.slice(dot + 1);
+  return Object.hasOwn(CODE_LANGUAGES, extension) ? CODE_LANGUAGES[extension]! : 'plaintext';
 }
 
+// Tokenize the whole source so each independently rendered line retains its open syntax spans.
 export function highlightCodeLines(source: string, path: string): readonly string[] {
   const language = codeHighlightLanguage(path);
   const highlighted = codeHighlighter.highlight(source, {
@@ -84,8 +88,4 @@ function splitHighlightedLines(value: string): readonly string[] {
   }
   lines.push(`${line}${'</span>'.repeat(openSpans.length)}`);
   return lines;
-}
-
-function fileExtension(path: string): string {
-  return path.split('.').at(-1)?.toLowerCase() ?? '';
 }
