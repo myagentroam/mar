@@ -26,7 +26,7 @@ afterEach(() => {
 
 describe('Public environment secret management', () => {
   it.each([
-    { scope: 'PERSONAL', nodeId: undefined, workspaceId: undefined, sortable: 3 },
+    { scope: 'PERSONAL', nodeId: undefined, workspaceId: undefined, sortable: 2 },
     { scope: 'NODE', nodeId: 'node-fixture', workspaceId: undefined, sortable: 0 },
     { scope: 'WORKSPACE', nodeId: 'node-fixture', workspaceId: 'workspace-fixture', sortable: 0 }
   ])(
@@ -111,6 +111,52 @@ describe('Public environment secret management', () => {
       filtered.resolve(result);
       await flushComponent();
       expect(table()['aria-busy']).toBe(false);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('reads a secret only on reveal and discards a response from a closed detail', async () => {
+    vi.stubGlobal('window', {
+      location: { search: '', href: 'http://fixture/console' },
+      history: { replaceState: vi.fn() },
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+    });
+    const row = { id: 'secret-1', name: 'FIXTURE_KEY', scope: 'PERSONAL' };
+    const pending = Promise.withResolvers<{ value: string }>();
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ secrets: [row], page: 1, pageSize: 20, total: 1, hasMore: false })
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ value: 'current-fixture-value' });
+    const view = renderComponent(SecretManager, { request, scopes: ['PERSONAL'] });
+    const open = () => trigger(view.findAll('MarTable')[0]!, 'onRowClick', row);
+    const toggle = () => view.findAll('button').find((node) => 'aria-pressed' in node.props)!;
+    try {
+      await flushComponent();
+      await open();
+      expect(request).toHaveBeenCalledOnce();
+      expect(toggle().props['aria-pressed']).toBe(false);
+      const reveal = trigger(toggle(), 'onClick');
+      await flushComponent();
+      expect(request).toHaveBeenLastCalledWith('/api/environment-secrets/secret-1/value', {
+        cache: 'no-store',
+        signal: expect.any(AbortSignal)
+      });
+      const signal = request.mock.calls[1]![1].signal as AbortSignal;
+      await trigger(view.findAll('MarDialog')[0]!, 'onUpdate:modelValue', false);
+      expect(signal.aborted).toBe(true);
+      await open();
+      pending.resolve({ value: 'discarded-fixture-value' });
+      await reveal;
+      expect(textContent(view.root)).not.toContain('discarded-fixture-value');
+      expect(toggle().props['aria-pressed']).toBe(false);
+      await trigger(toggle(), 'onClick');
+      expect(textContent(view.root)).toContain('current-fixture-value');
+      expect(toggle().props['aria-pressed']).toBe(true);
+      await trigger(toggle(), 'onClick');
+      expect(textContent(view.root)).not.toContain('current-fixture-value');
+      expect(request).toHaveBeenCalledTimes(3);
     } finally {
       view.unmount();
     }

@@ -33,11 +33,17 @@ export abstract class EnvironmentSecretStore {
     user: Actor,
     input: Pick<EnvironmentSecretInput, 'scope' | 'nodeId' | 'organizationId' | 'workspaceId'>
   ): Promise<ResourceOwnership>;
-  protected abstract writableRow(
+  protected abstract managedRow(
     connection: Pool | PoolConnection,
     user: Actor,
     id: string
   ): Promise<RowDataPacket>;
+
+  async reveal(user: Actor, id: string): Promise<string> {
+    // Value access follows the same per-secret management boundary as mutation.
+    return String((await this.managedRow(this.database.raw, user, id))['secret_value']);
+  }
+
   async create(user: Actor, input: EnvironmentSecretInput): Promise<EnvironmentSecretSummary> {
     if (input.scope !== 'ORGANIZATION' && input.visibility !== undefined)
       throw new Error('SECRET_SCOPE_INVALID');
@@ -118,7 +124,6 @@ export abstract class EnvironmentSecretStore {
         id,
         scope: input.scope,
         name: input.name,
-        value: input.value,
         nodeId,
         workspaceId,
         organizationId,
@@ -137,7 +142,7 @@ export abstract class EnvironmentSecretStore {
 
   async replace(user: Actor, id: string, value: string): Promise<EnvironmentSecretSummary> {
     assertValue(value);
-    const authorizedRow = await this.writableRow(this.database.raw, user, id);
+    const authorizedRow = await this.managedRow(this.database.raw, user, id);
     const connection = await this.database.raw.getConnection();
     try {
       await connection.beginTransaction();
@@ -170,7 +175,7 @@ export abstract class EnvironmentSecretStore {
       );
       await connection.commit();
       commitMysqlAudits(connection);
-      return { ...secretSummary(row), value, updatedAt: now };
+      return { ...secretSummary(row), updatedAt: now };
     } catch (error) {
       discardMysqlAudits(connection);
       await connection.rollback();
@@ -181,7 +186,7 @@ export abstract class EnvironmentSecretStore {
   }
 
   async remove(user: Actor, id: string): Promise<boolean> {
-    const authorizedRow = await this.writableRow(this.database.raw, user, id);
+    const authorizedRow = await this.managedRow(this.database.raw, user, id);
     const connection = await this.database.raw.getConnection();
     try {
       await connection.beginTransaction();
@@ -282,7 +287,6 @@ export function secretSummary(row: RowDataPacket): EnvironmentSecretSummary {
     id: String(row['id']),
     scope: row['scope'] as EnvironmentSecretScope,
     name: String(row['name']),
-    value: String(row['secret_value']),
     nodeId: row['node_id'] === null ? null : String(row['node_id']),
     workspaceId: row['workspace_id'] == null ? null : String(row['workspace_id']),
     organizationId: row['organization_id'] === null ? null : Number(row['organization_id']),

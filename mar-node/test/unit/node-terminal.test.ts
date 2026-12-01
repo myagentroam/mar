@@ -378,8 +378,12 @@ describe('Node Admin Terminal', () => {
         });
         await connector.start();
         await vi.waitFor(() => expect(relays).toHaveLength(1));
-        const original = manager.open();
+        const principal = { __requestUserId: 1 };
+        const { terminal: original } = (await operation(connector, 'terminal.open', principal)) as {
+          terminal: { id: string };
+        };
         const { grant } = (await operation(connector, 'terminal.attach.authorize', {
+          ...principal,
           terminalId: original.id
         })) as { grant: string };
         const stream = (await relays[0]!.openStream({ kind: 'terminal', grant }))!;
@@ -1411,6 +1415,7 @@ process.stdout.write('ready');`
           gitSummary: null
         });
         const opened = (await operation(connector, 'terminal.open', {
+          __requestUserId: 1,
           workspaceId: workspace.id
         })) as { terminal: { id: string } };
         const pty = holder.value!;
@@ -1475,9 +1480,10 @@ process.stdout.write('ready');`
     });
     for (const extra of [{ binary: false }, { unexpected: true }])
       await expect(
-        operation(connector, 'terminal.open', { rows: 20, cols: 90, ...extra })
+        operation(connector, 'terminal.open', { __requestUserId: 1, rows: 20, cols: 90, ...extra })
       ).rejects.toThrow('TERMINAL_OPEN_INVALID');
     const opened = (await operation(connector, 'terminal.open', {
+      __requestUserId: 1,
       rows: 20,
       cols: 90,
       workspaceId: workspace.id
@@ -1510,7 +1516,10 @@ process.stdout.write('ready');`
         supportsTakeover: false
       })
     );
-    await operation(connector, 'terminal.close', { terminalId: opened.terminal.id });
+    await operation(connector, 'terminal.close', {
+      __requestUserId: 1,
+      terminalId: opened.terminal.id
+    });
     expect(database.getTerminalSession(opened.terminal.id)).toMatchObject({ state: 'CLOSED' });
     expect(
       database.raw.prepare("SELECT sql FROM sqlite_master WHERE name = 'terminal_sessions'").get()

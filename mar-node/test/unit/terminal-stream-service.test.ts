@@ -13,7 +13,6 @@ describe('Terminal stream attachments', () => {
         platform: 'linux',
         profiles: [{ id: 'default', label: 'sh', shell: '/bin/sh', args: [], isDefault: true }]
       });
-      const terminal = manager.openCommand({}, 'cat; exit 17');
       const terminalService = new TerminalService(() => {
         throw new Error('Unexpected database access');
       }, manager);
@@ -34,7 +33,13 @@ describe('Terminal stream attachments', () => {
       });
 
       try {
+        const actor = { __requestUserId: 7 };
+        const { terminal } = (await terminalService.operations()['terminal.command.open']!({
+          ...actor,
+          command: 'cat; exit 17'
+        })) as { terminal: { id: string } };
         const prepared = await terminalService.operations()['terminal.attach.authorize']!({
+          ...actor,
           terminalId: terminal.id,
           afterSequence: 0,
           readonly: false,

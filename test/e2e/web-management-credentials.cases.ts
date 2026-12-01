@@ -22,8 +22,16 @@ test('Personal secret validation and CRUD reuse authoritative lists without subm
   let failedCreates = 0;
   await page.route('**/api/environment-secrets**', (route) => {
     const method = route.request().method();
-    if (method === 'GET')
-      return json(route, { secrets, page: 1, pageSize: 20, total: secrets.length, hasMore: false });
+    if (method === 'GET') {
+      const summaries = secrets.map(({ value: _value, ...summary }) => summary);
+      return json(route, {
+        secrets: summaries,
+        page: 1,
+        pageSize: 20,
+        total: summaries.length,
+        hasMore: false
+      });
+    }
     const body = method === 'DELETE' ? null : route.request().postDataJSON();
     if (method === 'POST' && failedCreates === 0) {
       failedCreates += 1;
@@ -74,7 +82,8 @@ test('Personal secret validation and CRUD reuse authoritative lists without subm
     ]);
   const table = page.locator('.secret-table');
   const row = table.locator('.mar-ui-table__row').filter({ hasText: 'PERSONAL_KEY' });
-  await expect(row).toContainText('personal-test-fixture');
+  await expect(row).toBeVisible();
+  await expect(row).not.toContainText('personal-test-fixture');
   const nameHeader = table.getByRole('columnheader', { name: '环境变量名' });
   const [sortedRead] = await Promise.all([
     page.waitForResponse((response) => {
@@ -95,9 +104,11 @@ test('Personal secret validation and CRUD reuse authoritative lists without subm
   await row.getByRole('button', { name: '更新', exact: true }).click();
   const replace = page.getByRole('dialog', { name: '更新密钥值' });
   await expect(replace.getByPlaceholder('请输入环境变量名')).toBeDisabled();
+  await expect(replace.getByPlaceholder('请输入密钥值')).toHaveValue('');
   await replace.getByPlaceholder('请输入密钥值').fill('replacement-test-fixture');
   await replace.getByRole('button', { name: '保存', exact: true }).click();
-  await expect(row).toContainText('replacement-test-fixture');
+  await expect(replace).toBeHidden();
+  await expect(row).not.toContainText('replacement-test-fixture');
   expect(writes[1]).toEqual({ method: 'PUT', body: { value: 'replacement-test-fixture' } });
   await row.getByRole('button', { name: '删除', exact: true }).click();
   const confirm = page.getByRole('dialog', { name: '删除环境密钥' });
@@ -164,10 +175,15 @@ test('Secret and OAuth management show read-only row details and organization se
   );
   await page.route('**/api/enterprise/users**', (route) => json(route, { users: [] }));
   let createdSecret: Record<string, unknown> | undefined;
+  let reveals = 0;
   await page.route('**/api/environment-secrets**', (route) => {
     if (route.request().method() === 'POST') {
       createdSecret = route.request().postDataJSON() as Record<string, unknown>;
       return json(route, {});
+    }
+    if (new URL(route.request().url()).pathname.endsWith('/secret-1/value')) {
+      reveals += 1;
+      return json(route, { value: 'visible-secret' });
     }
     return json(route, {
       secrets: [
@@ -175,7 +191,6 @@ test('Secret and OAuth management show read-only row details and organization se
           id: 'secret-1',
           scope: 'ORGANIZATION',
           name: 'API_TOKEN',
-          value: 'visible-secret',
           nodeId: null,
           organizationId: 3,
           visibility: 'PUBLIC',
@@ -231,10 +246,19 @@ test('Secret and OAuth management show read-only row details and organization se
   await expect(page.locator('.secret-table')).toHaveClass(/clickable-rows/);
   await expect(secretRow.getByRole('button', { name: '详情', exact: true })).toHaveCount(0);
   await expect(secretRow.locator('.mar-row-actions .mar-ui-button__icon').first()).toBeVisible();
+  await expect(secretRow).not.toContainText('visible-secret');
   await secretRow.click();
   const secretDetails = page.getByRole('dialog', { name: 'API_TOKEN' });
   await expect(secretDetails).toContainText('企业根 / 研发 / 平台');
   await expect(secretDetails).toContainText('公开');
+  await expect(secretDetails).not.toContainText('visible-secret');
+  expect(reveals).toBe(0);
+  const eye = secretDetails.getByRole('button', { name: '显示密钥值' });
+  await eye.press('Enter');
+  await expect(secretDetails).toContainText('visible-secret');
+  await expect(eye).toHaveAttribute('aria-pressed', 'true');
+  await eye.click();
+  await expect(secretDetails).not.toContainText('visible-secret');
   await secretDetails.getByRole('button', { name: '关闭', exact: true }).click();
 
   await page.getByRole('button', { name: '新增环境密钥', exact: true }).click();
@@ -426,7 +450,9 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       if (method === 'GET') {
         queries.push(url.search);
         return json(route, {
-          secrets: secrets.get(url.searchParams.get('workspaceId') ?? '') ?? []
+          secrets: (secrets.get(url.searchParams.get('workspaceId') ?? '') ?? []).map(
+            ({ value: _value, ...summary }) => summary
+          )
         });
       }
       const body =
@@ -483,7 +509,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       .locator('.secret-table .mar-ui-table__row')
       .filter({ hasText: 'PROJECT_TOKEN' });
     await expect(row).toContainText(text.scope);
-    await expect(row).toContainText('workspace-a-fixture');
+    await expect(row).not.toContainText('workspace-a-fixture');
     await expect(
       details.locator('.secret-table').getByRole('columnheader').getByRole('button')
     ).toHaveCount(0);
@@ -492,7 +518,8 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     await expect(replace.getByPlaceholder(text.name)).toBeDisabled();
     await replace.getByPlaceholder(text.value).fill('workspace-a-replacement-fixture');
     await replace.getByRole('button', { name: text.save, exact: true }).click();
-    await expect(row).toContainText('workspace-a-replacement-fixture');
+    await expect(replace).toBeHidden();
+    await expect(row).not.toContainText('workspace-a-replacement-fixture');
     await row.getByRole('button', { name: text.remove, exact: true }).click();
     const confirm = page.getByRole('dialog', { name: text.confirm, exact: true });
     await confirm.getByRole('button', { name: text.cancel, exact: true }).click();
@@ -503,7 +530,8 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     expect(writes[2]?.method).toBe('DELETE');
     await details.getByRole('button', { name: text.close, exact: true }).click();
     await page.getByRole('cell', { name: 'Project B', exact: true }).click();
-    await expect(details).toContainText('workspace-b-fixture');
+    await expect(details.getByRole('button', { name: 'PROJECT_TOKEN', exact: true })).toBeVisible();
+    await expect(details).not.toContainText('workspace-b-fixture');
     await expect(details).not.toContainText('workspace-a-replacement-fixture');
     expect(queries.every((query) => query.includes('workspaceId='))).toBe(true);
     expect(page.url()).not.toContain('fixture');
@@ -515,7 +543,8 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     writable = false;
     await page.reload();
     await page.getByRole('cell', { name: 'Project B', exact: true }).click();
-    await expect(details).toContainText('workspace-b-fixture');
+    await expect(details.getByRole('button', { name: 'PROJECT_TOKEN', exact: true })).toBeVisible();
+    await expect(details).not.toContainText('workspace-b-fixture');
     await expect(details.getByRole('button', { name: text.add, exact: true })).toHaveCount(0);
     await expect(details.getByRole('button', { name: text.update, exact: true })).toBeDisabled();
     await expect(details.getByRole('button', { name: text.remove, exact: true })).toBeDisabled();

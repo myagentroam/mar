@@ -1760,7 +1760,6 @@ const generatedEnUSFlat: Readonly<Record<string, string>> = {
   'environmentSecretManager.environmentSecretList':
     environmentSecretsEnUS.generated.environmentSecretManager.environmentSecretList,
   'environmentSecretManager.name': environmentSecretsEnUS.generated.environmentSecretManager.name,
-  'environmentSecretManager.value': environmentSecretsEnUS.generated.environmentSecretManager.value,
   'environmentSecretManager.scope': environmentSecretsEnUS.generated.environmentSecretManager.scope,
   'environmentSecretManager.personal':
     environmentSecretsEnUS.generated.environmentSecretManager.personal,

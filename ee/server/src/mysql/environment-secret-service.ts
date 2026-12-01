@@ -24,6 +24,10 @@ import type {
 import type { MysqlServerDatabase } from './server-database.js';
 import type { ResourceOwnership } from '@myagentroam/protocol';
 
+// Collection queries never select the stored secret value.
+const SECRET_SUMMARY_COLUMNS =
+  'id,scope,name,node_id,workspace_id,organization_id,visibility,created_at,updated_at';
+
 interface Actor {
   readonly userId: number;
   readonly isAdmin: boolean;
@@ -87,7 +91,7 @@ export class MysqlEnvironmentSecretService extends EnvironmentSecretStore {
       if (!(await this.access.canManageWorkspace(user.userId, nodeId, workspaceId)))
         throw new Error('WORKSPACE_FORBIDDEN');
       const [rows] = await this.database.raw.execute<RowDataPacket[]>(
-        "SELECT * FROM environment_secrets WHERE scope='WORKSPACE' AND node_id=? AND workspace_id=? ORDER BY name,id",
+        `SELECT ${SECRET_SUMMARY_COLUMNS} FROM environment_secrets WHERE scope='WORKSPACE' AND node_id=? AND workspace_id=? ORDER BY name,id`,
         [nodeId, workspaceId]
       );
       return rows.map(secretSummary);
@@ -96,7 +100,7 @@ export class MysqlEnvironmentSecretService extends EnvironmentSecretStore {
       throw new Error('NODE_FORBIDDEN');
     const organizationIds = await this.access.managedOrganizationIds(user.userId);
     const [rows] = await this.database.raw.query<RowDataPacket[]>(
-      `SELECT id,scope,name,secret_value,node_id,workspace_id,organization_id,visibility,created_at,updated_at
+      `SELECT ${SECRET_SUMMARY_COLUMNS}
        FROM environment_secrets
        WHERE owner_user_id=?
           OR (scope='ORGANIZATION' AND organization_id IN (?))
@@ -146,7 +150,7 @@ export class MysqlEnvironmentSecretService extends EnvironmentSecretStore {
     );
     const { rows, ...metadata } = await readManagementPage(this.database.raw, paging, {
       countSql: `SELECT COUNT(*) AS total${where}`,
-      rowsSql: `SELECT *${where} ORDER BY ${order},id`,
+      rowsSql: `SELECT ${SECRET_SUMMARY_COLUMNS}${where} ORDER BY ${order},id`,
       params
     });
     return { secrets: rows.map(secretSummary), ...metadata };
@@ -226,7 +230,7 @@ export class MysqlEnvironmentSecretService extends EnvironmentSecretStore {
     }
   }
 
-  protected override async writableRow(
+  protected override async managedRow(
     connection: Pool | PoolConnection,
     user: Actor,
     id: string

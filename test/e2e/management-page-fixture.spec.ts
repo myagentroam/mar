@@ -9,6 +9,59 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+// @test-covers packages/web-core/src/view/settings/EnvironmentSecretManager.vue
+for (const area of ['secrets', 'node-secrets'] as const) {
+  test(`Environment secret values stay out of ${area} lists and require explicit reveal`, async ({
+    page
+  }, testInfo) => {
+    await page.setViewportSize({ width: 1120, height: 790 });
+    const demoValue = 'demo-token-not-a-real-secret';
+    await page.goto(`${fixture.url}management-page.html?area=${area}`);
+    const calls = () => page.evaluate(() => window.managementPageFixture.calls());
+    await expect
+      .poll(calls)
+      .toEqual([
+        area === 'secrets'
+          ? expect.stringMatching(/^\/api\/environment-secrets\?page=1&/u)
+          : '/api/environment-secrets?nodeId=demo-node'
+      ]);
+    await page.evaluate(() => window.managementPageFixture.settle(0, true));
+    const list = page.locator('.secret-table').getByRole('table');
+    const name = list.getByRole('button', { name: 'DEMO_API_TOKEN', exact: true });
+    await expect(name).toBeVisible();
+    await expect(list.getByRole('columnheader', { name: '密钥值' })).toHaveCount(0);
+    await expect(list).not.toContainText(demoValue);
+    const screenshot = (state: string) =>
+      page.screenshot({
+        path: testInfo.outputPath(`${area}-${state}.png`),
+        animations: 'disabled'
+      });
+    await screenshot('list');
+    await name.press('Enter');
+    const detail = page.getByRole('dialog', { name: 'DEMO_API_TOKEN' });
+    const eye = detail.getByRole('button', { name: '显示密钥值' });
+    await expect(eye).toHaveAttribute('aria-pressed', 'false');
+    await expect(detail).not.toContainText(demoValue);
+    expect(await calls()).toHaveLength(1);
+    await screenshot('masked');
+    await eye.click();
+    await expect
+      .poll(calls)
+      .toEqual([expect.any(String), '/api/environment-secrets/fixture-secret/value']);
+    await page.evaluate(() => window.managementPageFixture.settle(1, true));
+    await expect(detail).toContainText(demoValue);
+    await expect(eye).toHaveAttribute('aria-pressed', 'true');
+    await page.mouse.move(0, 0);
+    await screenshot('revealed');
+    await eye.click();
+    await expect(detail).not.toContainText(demoValue);
+    await detail.getByRole('button', { name: '关闭', exact: true }).click();
+    await name.click();
+    await expect(detail).not.toContainText(demoValue);
+    expect(await calls()).toHaveLength(2);
+  });
+}
+
 // @test-covers ee/web/src/view/settings/OAuthManagementPage.vue
 // @test-covers ee/web/src/view/settings/OrganizationManagementPage.vue
 for (const [area, section, endpoint] of [

@@ -19,16 +19,16 @@ const TERMINAL_OPEN_FIELDS = new Set([
   '__requestAbortSignal'
 ]);
 
-/** Owns Terminal operation validation and user-scoped environment leases; the manager owns processes. */
+/** Owns Terminal authorization and environment leases; the manager owns processes. */
 export class TerminalService {
   readonly streams: TerminalStreamService;
   private readonly terminalOwners = new Map<
     string,
     {
       readonly userId: number;
-      readonly release: () => void;
-      readonly kind: 'GIT' | 'COMMAND' | 'COMPUTER';
-      readonly sessionHash?: string;
+      readonly release?: () => void;
+      // Desktop pipes require an explicit Computer Use attachment, not a shell attachment.
+      readonly computer?: true;
     }
   >();
   constructor(
@@ -41,28 +41,17 @@ export class TerminalService {
     this.streams = new TerminalStreamService(terminalManager);
     terminalManager.onSummary((summary) => {
       if (summary.state !== 'RUNNING') {
-        this.terminalOwners.get(summary.id)?.release();
+        const owner = this.terminalOwners.get(summary.id);
         this.terminalOwners.delete(summary.id);
+        owner?.release?.();
       }
     });
   }
 
   openComputer(data: unknown, open: Parameters<TerminalManager['openComputer']>[0]): unknown {
-    const actor = data as Record<string, unknown> | undefined;
-    if (
-      !Number.isSafeInteger(actor?.__requestUserId) ||
-      Number(actor?.__requestUserId) <= 0 ||
-      typeof actor?.__workspaceWatchSessionHash !== 'string' ||
-      actor.__workspaceWatchSessionHash.length === 0
-    )
-      throw new Error('USER_AUTHORIZATION_REQUIRED');
+    const userId = requireUserId(data);
     const terminal = this.terminalManager.openComputer(open);
-    this.terminalOwners.set(terminal.id, {
-      userId: Number(actor.__requestUserId),
-      sessionHash: actor.__workspaceWatchSessionHash,
-      release: () => undefined,
-      kind: 'COMPUTER'
-    });
+    this.terminalOwners.set(terminal.id, { userId, computer: true });
     return { terminal };
   }
 
@@ -71,16 +60,17 @@ export class TerminalService {
       'terminal.open': (data) => this.open(data),
       'terminal.command.open': (data) => this.open(data, true),
       'terminal.copy.open': (data) => this.openCopy(data),
-      'terminal.list': (data) => ({
-        terminals: this.database()
-          .listTerminalSessions()
-          .filter(
-            (terminal) =>
-              !this.terminalOwners.has(terminal.id) ||
-              this.terminalOwners.get(terminal.id)?.userId ===
-                (data as Record<string, unknown> | null | undefined)?.__requestUserId
-          )
-      }),
+      'terminal.list': (data) => {
+        const userId = (data as Record<string, unknown> | null | undefined)?.__requestUserId;
+        return {
+          terminals: this.database()
+            .listTerminalSessions()
+            .filter((terminal) => {
+              const owner = this.terminalOwners.get(terminal.id);
+              return owner !== undefined && owner.userId === userId;
+            })
+        };
+      },
       'terminal.close': (data) => this.close(data),
       'terminal.attach.authorize': (data) => this.authorizeAttach(data),
       'computer.use.attach': (data) => this.authorizeAttach(data, true),
@@ -90,13 +80,12 @@ export class TerminalService {
 
   private openCopy(data: unknown): unknown {
     if (data === null || typeof data !== 'object') throw new Error('SCP_OPEN_INVALID');
-    const { __requestUserId: userId, copy } = data as Record<string, unknown>;
-    if (typeof userId !== 'number' || !Number.isSafeInteger(userId) || userId <= 0)
-      throw new Error('USER_AUTHORIZATION_REQUIRED');
+    const userId = requireUserId(data);
+    const { copy } = data as Record<string, unknown>;
     const parsed = terminalCopySchema.safeParse(copy);
     if (!parsed.success || !isAbsolute(parsed.data.path)) throw new Error('SCP_OPEN_INVALID');
     const terminal = this.terminalManager.openCopy(parsed.data);
-    this.terminalOwners.set(terminal.id, { userId, release: () => undefined, kind: 'COMMAND' });
+    this.terminalOwners.set(terminal.id, { userId });
     return { terminal };
   }
 
@@ -117,12 +106,8 @@ export class TerminalService {
         input.command.trim().length === 0)
     )
       throw new Error('TERMINAL_COMMAND_INVALID');
+    const userId = requireUserId(input);
     const secretEnvironment = parseSecretEnvironment(input.secretEnvironment);
-    if (
-      (commandMode || secretEnvironment.MAR_GIT_TOKEN !== undefined) &&
-      (!Number.isSafeInteger(input.__requestUserId) || Number(input.__requestUserId) <= 0)
-    )
-      throw new Error('USER_AUTHORIZATION_REQUIRED');
     let cwd: string | undefined;
     if (input.workspaceId !== undefined) {
       if (typeof input.workspaceId !== 'string') throw new Error('TERMINAL_OPEN_INVALID');
@@ -143,11 +128,11 @@ export class TerminalService {
       const terminal = commandMode
         ? this.terminalManager.openCommand(options, input.command)
         : this.terminalManager.open(options);
-      if (commandMode || secretEnvironment.MAR_GIT_TOKEN !== undefined)
+      // Live terminals belong to the creating account, not to its login or injected environment.
+      if (terminal.state === 'RUNNING')
         this.terminalOwners.set(terminal.id, {
-          userId: Number(input.__requestUserId),
-          release: release ?? (() => undefined),
-          kind: commandMode ? 'COMMAND' : 'GIT'
+          userId,
+          ...(release === undefined ? {} : { release })
         });
       else release?.();
       return { terminal };
@@ -160,16 +145,15 @@ export class TerminalService {
   private async close(data: unknown): Promise<unknown> {
     const input = data as Record<string, unknown>;
     if (typeof input.terminalId !== 'string') throw new Error('TERMINAL_NOT_FOUND');
-    this.assertOwner(input);
+    this.requireOwner(input);
     return { terminal: await this.terminalManager.close(input.terminalId) };
   }
 
   private authorizeAttach(data: unknown, computer = false): unknown {
     if (data === null || typeof data !== 'object') throw new Error('TERMINAL_ATTACH_INVALID');
     const input = data as Record<string, unknown>;
-    this.assertOwner(input);
-    if ((this.terminalOwners.get(String(input.terminalId))?.kind === 'COMPUTER') !== computer)
-      throw new Error('TERMINAL_ATTACH_INVALID');
+    const owner = this.requireOwner(input);
+    if ((owner.computer === true) !== computer) throw new Error('TERMINAL_ATTACH_INVALID');
     if (computer && (input.readonly === true || (input.afterSequence ?? 0) !== 0))
       throw new Error('TERMINAL_ATTACH_INVALID');
     const terminal = this.terminalManager.get(String(input.terminalId));
@@ -198,11 +182,8 @@ export class TerminalService {
   private preflightDirect(data: unknown): unknown {
     if (data === null || typeof data !== 'object') throw new Error('TERMINAL_ATTACH_INVALID');
     const input = data as Record<string, unknown>;
-    this.assertOwner(input);
-    if (
-      (this.terminalOwners.get(String(input.terminalId))?.kind === 'COMPUTER') !==
-      (input.computer === true)
-    )
+    const owner = this.requireOwner(input);
+    if ((owner.computer === true) !== (input.computer === true))
       throw new Error('TERMINAL_ATTACH_INVALID');
     const terminal = this.terminalManager.get(String(input.terminalId));
     if (terminal.state !== 'RUNNING') throw new Error('TERMINAL_CLOSED');
@@ -211,15 +192,24 @@ export class TerminalService {
     return { terminalId: terminal.id, workspaceId: terminal.workspaceId };
   }
 
-  private assertOwner(input: Record<string, unknown>): void {
-    const owner = this.terminalOwners.get(String(input.terminalId));
-    if (
-      owner !== undefined &&
-      (owner.userId !== input.__requestUserId ||
-        (owner.kind === 'COMPUTER' && owner.sessionHash !== input.__workspaceWatchSessionHash))
-    )
-      throw new Error(
-        owner.kind === 'GIT' ? 'TERMINAL_GIT_OWNER_REQUIRED' : 'TERMINAL_OWNER_REQUIRED'
-      );
+  private requireOwner(input: Record<string, unknown>) {
+    const terminalId = String(input.terminalId);
+    const owner = this.terminalOwners.get(terminalId);
+    if (owner === undefined) {
+      // Missing ownership never grants access. Preserve the terminal-ended result without
+      // returning its historical summary after the owner and environment lease were released.
+      if (this.terminalManager.get(terminalId).state !== 'RUNNING')
+        throw new Error('TERMINAL_CLOSED');
+      throw new Error('TERMINAL_OWNER_REQUIRED');
+    }
+    if (owner.userId !== input.__requestUserId) throw new Error('TERMINAL_OWNER_REQUIRED');
+    return owner;
   }
+}
+
+function requireUserId(data: unknown): number {
+  const userId = (data as Record<string, unknown> | null | undefined)?.__requestUserId;
+  if (typeof userId !== 'number' || !Number.isSafeInteger(userId) || userId <= 0)
+    throw new Error('USER_AUTHORIZATION_REQUIRED');
+  return userId;
 }

@@ -1319,7 +1319,7 @@ test('ADMIN enables hosting only on organization Nodes and can disable existing 
   await expect(maintenanceCard).toHaveCount(0);
 });
 
-test('Node environment secrets use default controls, compact layout, and plain-text display', async ({
+test('Node environment secrets use compact metadata lists and reveal values only in details', async ({
   page
 }) => {
   const writes: {
@@ -1357,13 +1357,15 @@ test('Node environment secrets use default controls, compact layout, and plain-t
           id: 'secret-1',
           scope: 'NODE',
           name: 'API_TOKEN',
-          value: 'visible-secret',
           nodeId: 'node-1',
           createdAt: 1,
           updatedAt: 1
         }
       ]
     })
+  );
+  await page.route('**/api/environment-secrets/secret-1/value', (route) =>
+    json(route, { value: 'visible-secret' })
   );
 
   await page.goto('/console');
@@ -1382,16 +1384,16 @@ test('Node environment secrets use default controls, compact layout, and plain-t
   const secretTable = details.locator('.secret-table');
   await expect(secretTable).toBeVisible();
   await expect(secretTable.getByRole('table')).toHaveCSS('font-size', '13px');
-  await expect(secretTable.locator('thead th')).toHaveText([
-    '环境变量名',
-    '密钥值',
-    '范围',
-    '操作'
-  ]);
+  await expect(secretTable.locator('thead th')).toHaveText(['环境变量名', '范围', '操作']);
   await expect(secretTable.getByRole('columnheader').getByRole('button')).toHaveCount(0);
-  await expect(details).toContainText('visible-secret');
+  await expect(details).not.toContainText('visible-secret');
   await expect(details.getByRole('button', { name: '删除', exact: true })).toBeDisabled();
   await expect(details.getByRole('button', { name: '更新' })).toBeDisabled();
+  await secretTable.getByRole('button', { name: 'API_TOKEN', exact: true }).click();
+  const secret = page.getByRole('dialog', { name: 'API_TOKEN', exact: true });
+  await expect(secret).not.toContainText('visible-secret');
+  await secret.getByRole('button', { name: '显示密钥值' }).click();
+  await expect(secret).toContainText('visible-secret');
   expect(writes.some((entry) => entry.url.includes('/api/environment-secrets/'))).toBe(false);
 });
 
