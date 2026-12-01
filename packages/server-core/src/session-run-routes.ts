@@ -30,7 +30,7 @@ import { requireMarAgentAutoSupport } from './mar-agent-auto-support.js';
 import { SessionInputService } from './session-input-service.js';
 import { prepareRunnerProfileContext } from './runner-profile-context.js';
 
-const SESSION_REWIND_TIMEOUT_MS = 60_000;
+const SESSION_HISTORY_MUTATION_TIMEOUT_MS = 60_000;
 
 export function registerSessionRunRoutes(input: {
   readonly app: FastifyInstance;
@@ -517,7 +517,7 @@ export function registerSessionRunRoutes(input: {
             boundary: body.boundary
           },
           undefined,
-          SESSION_REWIND_TIMEOUT_MS
+          SESSION_HISTORY_MUTATION_TIMEOUT_MS
         )
       );
     } catch (error) {
@@ -552,12 +552,20 @@ export function registerSessionRunRoutes(input: {
       return sendError(reply, 400, 'SESSION_ROLLBACK_INVALID');
     try {
       return reply.send(
-        await requestUserNode(nodeControl, admin, body.nodeId, 'session.rollback', {
-          sessionId: request.params.sessionId,
-          turnId: body.turnId,
-          ...(body.itemId === undefined ? {} : { itemId: body.itemId }),
-          boundary: body.boundary
-        })
+        await requestUserNode(
+          nodeControl,
+          admin,
+          body.nodeId,
+          'session.rollback',
+          {
+            sessionId: request.params.sessionId,
+            turnId: body.turnId,
+            ...(body.itemId === undefined ? {} : { itemId: body.itemId }),
+            boundary: body.boundary
+          },
+          undefined,
+          SESSION_HISTORY_MUTATION_TIMEOUT_MS
+        )
       );
     } catch (error) {
       return databaseError(reply, error);

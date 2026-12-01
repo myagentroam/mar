@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { appendFile, mkdtemp, open, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
 import { createSessionCatalog } from '../../src/session/catalog.js';
 import * as segmentRecords from '../../src/session/store/jsonl/records.js';
 import { activeSessionDirectory } from '../support/jsonl-session-path.js';
+import { segmentedSession } from '../support/segmented-session.js';
+
+vi.mock('node:fs/promises', { spy: true });
 
 const homes: string[] = [];
 afterEach(async () => {
@@ -30,6 +33,43 @@ it('creates an empty fork without reading the source history', async () => {
     expect(read).not.toHaveBeenCalled();
     expect((await store.read(fork.id)).map((record) => record.type)).toEqual(['session.created']);
     expect(await store.read(source.id)).toHaveLength(2);
+  } finally {
+    await store.close();
+  }
+});
+
+it('finds the last physical Rewind boundary before collecting the prefix without rereading segments', async () => {
+  const note = (turnId: string, text: string) => ({ type: 'test.note', turnId, payload: { text } });
+  const { home, store, session, directory } = await segmentedSession([
+    [note('boundary', 'first occurrence')],
+    [note('other', 'kept between occurrences')],
+    [note('boundary', 'last occurrence'), note('tail', 'excluded in the boundary segment')],
+    [note('tail', 'excluded in a later segment')]
+  ]);
+  homes.push(home);
+  try {
+    const read = vi.mocked(readFile);
+    read.mockClear();
+    const branch = await store.forkSession(session.id, {
+      boundaryTurnId: 'boundary',
+      title: 'Branch'
+    });
+    const sourceReads = read.mock.calls.flatMap(([path]) =>
+      typeof path === 'string' && path.startsWith(join(directory, 'events-'))
+        ? [basename(path)]
+        : []
+    );
+    expect(sourceReads).toEqual([
+      'events-000004.jsonl',
+      'events-000003.jsonl',
+      'events-000001.jsonl',
+      'events-000002.jsonl'
+    ]);
+    expect((await store.read(branch.id)).slice(1).map((record) => record.payload)).toEqual([
+      { text: 'first occurrence' },
+      { text: 'kept between occurrences' },
+      { text: 'last occurrence' }
+    ]);
   } finally {
     await store.close();
   }

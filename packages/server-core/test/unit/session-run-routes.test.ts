@@ -135,7 +135,7 @@ describe('shared ordinary Session and Run routes', () => {
     );
   });
 
-  it('allows 60 seconds for Rewind without changing the Rollback deadline', async () => {
+  it('allows 60 seconds for both history mutation responses', async () => {
     const { app, requestNode, headers } = fixture();
     const base = { nodeId: 'node-one', turnId: 'turn-one', boundary: 'native-turn' };
     const rewind = await app.inject({
@@ -164,7 +164,7 @@ describe('shared ordinary Session and Run routes', () => {
       'session.rollback',
       expect.objectContaining({ sessionId: 'session-one' }),
       expect.objectContaining({ userId: 1 }),
-      undefined
+      60_000
     );
   });
 

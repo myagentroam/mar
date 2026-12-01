@@ -1,4 +1,7 @@
-import { resolveSessionRollbackTarget } from '../service/session-rollback-target.js';
+import {
+  resolveSessionRollbackTarget,
+  terminalConversationStatus
+} from '../service/session-rollback-target.js';
 import type { NodeOperationHandler } from '../application/node-operation-contracts.js';
 import type {
   WorkspaceSessionCleanupResult,
@@ -634,34 +637,33 @@ export class SessionCatalogService {
     if (source === undefined) throw new Error('SESSION_NOT_FOUND');
     const runner = this.options.runners.require(source.runner);
     if (!runner.supportsRollback(source)) throw new Error('SESSION_ROLLBACK_UNAVAILABLE');
-    if (
-      this.options.runtime
-        .listRunsForSession(source.id)
-        .some((run) => !isTerminalRunStatus(run.status))
-    )
-      throw new Error('SESSION_ACTIVE');
-    const turn = await this.findTurn(source, input.turnId);
-    const target =
-      turn === undefined
-        ? undefined
-        : resolveSessionRollbackTarget(turn, input.itemId as string | undefined);
-    if (
-      turn === undefined ||
-      !terminalConversationStatus(turn.status) ||
-      target === undefined ||
-      turn.rewind?.before !== input.boundary
-    )
-      throw new Error('SESSION_ROLLBACK_TARGET_INVALID');
     const releaseMutation = this.options.runtime.beginSessionHistoryMutation(source.id, {
       allowQueued: true
     });
     try {
-      const lastActivityAt = await runner.rollbackNative(
-        source,
-        input.boundary as string | null,
-        turn.rewind?.after,
-        target.clientMessageId
-      );
+      const itemId = input.itemId as string | undefined;
+      const lastActivityAt =
+        runner.rollbackUserMessage !== undefined
+          ? await runner.rollbackUserMessage(
+              source,
+              {
+                turnId: input.turnId,
+                boundary: input.boundary,
+                ...(itemId === undefined ? {} : { itemId })
+              },
+              source.nativeControl === 'MAR_MANAGED'
+                ? this.options.runtime
+                    .conversationTail(source.id)
+                    .find((turn) => turn.id === input.turnId)
+                : undefined
+            )
+          : await this.rollbackProjectedTarget(
+              runner,
+              source,
+              input.turnId,
+              input.boundary,
+              itemId
+            );
       const runtimeSession = this.options.runtime.getAgentSession(source.id);
       const session =
         runtimeSession === undefined
@@ -676,6 +678,25 @@ export class SessionCatalogService {
       releaseMutation();
       this.options.onHistoryMutationSettled?.(source.id);
     }
+  }
+
+  private async rollbackProjectedTarget(
+    runner: ReturnType<RunnerRegistry['require']>,
+    source: NodeAgentSession,
+    turnId: string,
+    boundary: string | null,
+    itemId?: string
+  ): Promise<number> {
+    const turn = await this.findTurn(source, turnId);
+    const target = turn === undefined ? undefined : resolveSessionRollbackTarget(turn, itemId);
+    if (
+      turn === undefined ||
+      !terminalConversationStatus(turn.status) ||
+      target === undefined ||
+      turn.rewind?.before !== boundary
+    )
+      throw new Error('SESSION_ROLLBACK_TARGET_INVALID');
+    return runner.rollbackNative(source, boundary, turn.rewind.after, target.clientMessageId);
   }
 
   private async rewind(input: Record<string, unknown>): Promise<unknown> {
@@ -731,7 +752,7 @@ export class SessionCatalogService {
       if (turn !== undefined || page.nextCursor === null) return turn;
       cursor = page.nextCursor;
     }
-    throw new Error('SESSION_REWIND_TARGET_INVALID');
+    return undefined;
   }
 
   private async remove(input: Record<string, unknown>): Promise<unknown> {
@@ -1130,10 +1151,6 @@ export function rewindTitle(sourceTitle: string, existingTitles: readonly string
 
 function validRewindId(value: unknown, maximum: number): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= maximum;
-}
-
-function terminalConversationStatus(value: string): boolean {
-  return ['SUCCEEDED', 'FAILED', 'CANCELLED', 'INTERRUPTED', 'LOST'].includes(value);
 }
 
 function isString(value: string | null): value is string {

@@ -99,6 +99,26 @@ export async function readRecords(path: string, encoding = 1): Promise<SessionRe
   return records;
 }
 
+/** Find the last physical occurrence; discard later segments before retaining the prefix. */
+export async function readRecordsThroughTurn(
+  paths: readonly string[],
+  encoding: number,
+  turnId: string
+): Promise<SessionRecord[]> {
+  for (let index = paths.length - 1; index >= 0; index--) {
+    const segment = await readRecords(paths[index]!, encoding);
+    const boundary = segment.findLastIndex((record) => record.turnId === turnId);
+    if (boundary < 0) continue;
+    segment.length = boundary + 1;
+    const prefix: SessionRecord[] = [];
+    for (let earlier = 0; earlier < index; earlier++)
+      prefix.push(...(await readRecords(paths[earlier]!, encoding)));
+    prefix.push(...segment);
+    return prefix;
+  }
+  throw new AgentError('MAR_AGENT_REWIND_TARGET_INVALID', 'Session rewind target was not found.');
+}
+
 /** Repair only the final record under the Session writer lock; never skip middle damage. */
 export async function repairSegmentTail(path: string, encoding = 1): Promise<void> {
   const data = await readFile(path);

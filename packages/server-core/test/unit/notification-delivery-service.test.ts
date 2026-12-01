@@ -90,7 +90,7 @@ describe('account delivery policy', () => {
     f.announce();
     await Promise.resolve();
     expect(f.preferences.read).toHaveBeenCalledOnce();
-    f.state.email = f.state.push = true;
+    f.state.email = true;
     f.state.online = true;
     f.announce();
     f.state.online = false;
@@ -103,7 +103,13 @@ describe('account delivery policy', () => {
 
   it('preserves configured Push for existing non-interactive kinds without expanding email', async () => {
     const f = fixture();
-    f.state.email = f.state.push = true;
+    f.state.email = true;
+    f.announce({ ...agent, kind: 'run' });
+    await f.preferences.read.mock.results[0]!.value;
+    expect(f.push.enqueue).not.toHaveBeenCalled();
+    expect(f.mail.send).not.toHaveBeenCalled();
+    f.state.email = false;
+    f.state.push = true;
     f.announce({ ...agent, kind: 'run' });
     await vi.waitFor(() => expect(f.push.enqueue).toHaveBeenCalledOnce());
     expect(f.mail.send).not.toHaveBeenCalled();
@@ -114,7 +120,6 @@ describe('account delivery policy', () => {
     'validates the live %s, current preference, and online state before outbox delivery',
     async (kind) => {
       const f = fixture();
-      f.state.email = f.state.push = true;
       const attention = {
         kind,
         id: 'request-1',
@@ -123,37 +128,78 @@ describe('account delivery policy', () => {
         workspaceId: 'workspace-1',
         sessionId: 'session-1'
       };
-      f.announce({ ...agent, kind }, attention);
-      await vi.waitFor(() => expect(f.mail.send).toHaveBeenCalledOnce());
-      const mailGuard = f.mail.send.mock.calls[0]![3];
-      const pushGuard = f.push.enqueue.mock.calls[0]![2];
-      expect(await mailGuard()).toBe(true);
-      expect(await pushGuard()).toBe(true);
-      expect(f.pending).toHaveBeenCalledWith('node-1', attention);
-      f.state.pending = false;
-      expect(await mailGuard()).toBe(false);
-      expect(await pushGuard()).toBe(false);
-      f.state.pending = true;
-      f.state.eligible = false;
-      expect(await mailGuard()).toBe(false);
-      f.state.email = f.state.push = false;
-      expect(await mailGuard()).toBe(false);
-      expect(await pushGuard()).toBe(false);
-      f.state.email = f.state.push = f.state.eligible = true;
-      f.state.online = true;
-      expect(await mailGuard()).toBe(false);
-      expect(await pushGuard()).toBe(false);
-      f.state.online = false;
-      f.state.authorized = false;
-      expect(await mailGuard()).toBe(false);
-      expect(await pushGuard()).toBe(false);
+      for (const channel of ['email', 'push'] as const) {
+        f.state[channel] = true;
+        f.announce({ ...agent, kind }, attention);
+        await vi.waitFor(() =>
+          expect(channel === 'email' ? f.mail.send : f.push.enqueue).toHaveBeenCalledOnce()
+        );
+        const guard =
+          channel === 'email' ? f.mail.send.mock.calls[0]![3] : f.push.enqueue.mock.calls[0]![2];
+        expect(await guard()).toBe(true);
+        expect(f.pending).toHaveBeenCalledWith('node-1', attention);
+        f.state.pending = false;
+        expect(await guard()).toBe(false);
+        f.state.pending = true;
+        if (channel === 'email') {
+          f.state.eligible = false;
+          expect(await guard()).toBe(false);
+          f.state.eligible = true;
+        }
+        f.state.online = true;
+        expect(await guard()).toBe(false);
+        f.state.online = false;
+        f.state.authorized = false;
+        expect(await guard()).toBe(false);
+        f.state.authorized = true;
+        f.state[channel] = false;
+        expect(await guard()).toBe(false);
+      }
+      await f.service.close();
+    }
+  );
+
+  it.each(['email', 'push'] as const)(
+    'suppresses queued %s when the channel changes during the pending approval check',
+    async (channel) => {
+      const f = fixture();
+      f.state[channel] = true;
+      f.announce(
+        { ...agent, kind: 'approval' },
+        {
+          kind: 'approval',
+          id: 'request-1',
+          runId,
+          userId,
+          workspaceId: 'workspace-1',
+          sessionId: 'session-1'
+        }
+      );
+      await vi.waitFor(() =>
+        expect(channel === 'email' ? f.mail.send : f.push.enqueue).toHaveBeenCalledOnce()
+      );
+      const guard =
+        channel === 'email' ? f.mail.send.mock.calls[0]![3] : f.push.enqueue.mock.calls[0]![2];
+      const checking = Promise.withResolvers<void>();
+      const pending = Promise.withResolvers<boolean>();
+      f.pending.mockImplementationOnce(() => {
+        checking.resolve();
+        return pending.promise;
+      });
+      const decision = guard();
+      await checking.promise;
+      f.state[channel] = false;
+      f.state[channel === 'email' ? 'push' : 'email'] = true;
+      pending.resolve(true);
+      expect(await decision).toBe(false);
+      expect(channel === 'email' ? f.push.enqueue : f.mail.send).not.toHaveBeenCalled();
       await f.service.close();
     }
   );
 
   it('bounds email backlog, leaves Push independent, and drains in-flight email before close', async () => {
     const f = fixture();
-    f.state.email = f.state.push = true;
+    f.state.email = true;
     const gate = Promise.withResolvers<boolean>();
     f.mail.send.mockReturnValue(gate.promise);
     for (let i = 0; i < 128; i++) f.announce({ ...agent, id: `notice-${i}` });
@@ -162,7 +208,11 @@ describe('account delivery policy', () => {
     await vi.waitFor(() =>
       expect(f.report).toHaveBeenCalledWith('email', 'NOTIFICATION_DELIVERY_QUEUE_FULL')
     );
-    expect(f.push.enqueue).toHaveBeenCalledTimes(129);
+    expect(f.push.enqueue).not.toHaveBeenCalled();
+    f.state.email = false;
+    f.state.push = true;
+    f.announce({ ...agent, id: 'after-channel-switch' });
+    await vi.waitFor(() => expect(f.push.enqueue).toHaveBeenCalledOnce());
     const closed = vi.fn();
     const closing = f.service.close().then(closed);
     await Promise.resolve();
@@ -174,7 +224,7 @@ describe('account delivery policy', () => {
 
   it('audits only safe channel outcomes, independently of notification submission', async () => {
     const f = fixture();
-    f.state.email = f.state.push = true;
+    f.state.email = true;
     f.mail.send.mockRejectedValueOnce(new Error('MAIL_DELIVERY_UNCERTAIN'));
     f.announce();
     await vi.waitFor(() => expect(f.audit).toHaveBeenCalledOnce());
@@ -188,6 +238,10 @@ describe('account delivery policy', () => {
       errorCode: 'MAIL_DELIVERY_UNCERTAIN',
       metadata: JSON.stringify({ notificationChannel: 'email', notificationOutcome: 'uncertain' })
     });
+    f.state.email = false;
+    f.state.push = true;
+    f.announce();
+    await vi.waitFor(() => expect(f.push.enqueue).toHaveBeenCalledOnce());
     f.push.enqueue.mock.calls[0]![3]({
       status: 'accepted',
       eligible: 1,

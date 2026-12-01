@@ -12,7 +12,9 @@ import {
 } from '../../packages/protocol/src/index.js';
 import { createTestServerApp as createServerApp } from '../support/create-test-server-app.js';
 import { NodeUpgradeService } from '../../packages/server-core/src/node-upgrade-service.js';
+import { reportedPlatform } from '../../mar-node/src/capabilities.js';
 import { NodeConnector } from '../../mar-node/src/connector.js';
+import { JsonlSessionStore } from '../../mar-agent/src/session/store/jsonl/jsonl-store.js';
 import { createEnterpriseTestServer } from './support/enterprise-test-server.js';
 import { createPlaywrightTestLicenseDocument } from './support/playwright-test-license.js';
 import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
@@ -686,6 +688,115 @@ test('NodeConnector reconnects with credentials and restores online status', asy
     await expect.poll(() => nodeOnline(app, adminCookie, nodeId)).toBe(true);
     second.stop();
   } finally {
+    await app.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('Server relays Rewind and Rollback to a persisted MAR Agent history', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'mar-node-history-relay-'));
+  const homeVariable = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
+  const previousHome = process.env[homeVariable];
+  const app = createServerApp({
+    databasePath: join(directory, 'server.sqlite'),
+    dataDirectory: join(directory, 'server'),
+    secureCookies: false
+  });
+  let connector: NodeConnector | undefined;
+  try {
+    process.env[homeVariable] = directory;
+    const store = await JsonlSessionStore.open(directory);
+    let sessionId: string;
+    try {
+      sessionId = (await store.createSession({ workspace: directory, title: 'Two turns' })).id;
+      for (const turnId of ['first', 'second']) {
+        await store.append(sessionId, {
+          type: 'turn.user',
+          turnId,
+          executionId: turnId,
+          payload: { prompt: turnId, clientMessageId: turnId }
+        });
+      }
+    } finally {
+      await store.close();
+    }
+
+    const baseUrl = await app.listen({ host: '127.0.0.1', port: 0 });
+    const login = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+    });
+    expect(login.statusCode).toBe(200);
+    const changed = await app.inject({
+      method: 'POST',
+      url: '/api/auth/change-password',
+      headers: {
+        cookie: cookieFrom(login.headers['set-cookie']),
+        'x-csrf-token': login.json<{ csrfToken: string }>().csrfToken
+      },
+      payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: 'history-relay-password-123' }
+    });
+    expect(changed.statusCode).toBe(200);
+    const headers = {
+      cookie: cookieFrom(changed.headers['set-cookie']),
+      'x-csrf-token': changed.json<{ csrfToken: string }>().csrfToken
+    };
+    const post = (url: string, payload: Record<string, unknown> = {}) =>
+      app.inject({ method: 'POST', url, headers, payload });
+    const token = await post('/api/node-registration-tokens');
+    expect(token.statusCode).toBe(200);
+    connector = new NodeConnector({
+      configPath: join(directory, 'node.json'),
+      config: {
+        serverUrl: baseUrl,
+        allowedRoots: [directory],
+        dataDirectory: join(directory, 'node'),
+        registrationToken: token.json<{ token: string }>().token
+      },
+      capabilities: {
+        platform: reportedPlatform(),
+        architecture: process.arch,
+        nodeVersion: process.version,
+        nodeAppVersion: nodePackage.version,
+        codex: { available: false },
+        claudeCode: { available: false },
+        marAgent: { available: true, version: nodePackage.version }
+      },
+      reconnect: false
+    });
+    await connector.start();
+    const nodeId = await waitForConnectedNode(app, headers.cookie);
+    const workspace = await post('/api/workspaces', { nodeId, path: directory });
+    expect(workspace.statusCode, workspace.body).toBe(201);
+
+    const url = (id: string) => `/api/agent-sessions/${id}`;
+    async function readTurnIds(id: string) {
+      const page = await app.inject({ url: `${url(id)}/turns?nodeId=${nodeId}`, headers });
+      expect(page.statusCode, page.body).toBe(200);
+      return page.json<{ turns: { id: string }[] }>().turns.map((turn) => turn.id);
+    }
+    expect(await readTurnIds(sessionId)).toEqual(['first', 'second']);
+    const target = { nodeId, turnId: 'second', boundary: 'first' };
+    const fork = await post(`${url(sessionId)}/rewind`, { ...target, position: 'BEFORE' });
+    expect(fork.statusCode, fork.body).toBe(201);
+    const branchId = fork.json<{ session: { id: string } }>().session.id;
+    expect(branchId).not.toBe(sessionId);
+    expect(await readTurnIds(branchId)).toEqual(['first']);
+    expect(await readTurnIds(sessionId)).toEqual(['first', 'second']);
+
+    const rollbackTarget = { ...target, itemId: 'second:user' };
+    const rollback = await post(`${url(sessionId)}/rollback`, rollbackTarget);
+    expect(rollback.statusCode, rollback.body).toBe(200);
+    expect(rollback.json()).toMatchObject({ session: { id: sessionId } });
+    const stale = await post(`${url(sessionId)}/rollback`, rollbackTarget);
+    expect(stale.statusCode, stale.body).toBe(400);
+    expect(stale.json()).toMatchObject({ error: { code: 'SESSION_ROLLBACK_TARGET_INVALID' } });
+    expect(await readTurnIds(sessionId)).toEqual(['first']);
+  } finally {
+    await connector?.stop();
+    if (previousHome === undefined) delete process.env[homeVariable];
+    else process.env[homeVariable] = previousHome;
     await app.close();
     await rm(directory, { recursive: true, force: true });
   }

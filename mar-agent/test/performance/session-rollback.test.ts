@@ -52,7 +52,7 @@ async function measure(keep: number, fullRewrite = false) {
     const turnId = index < keep ? 'keep' : 'drop';
     const input: SessionRecordInput =
       index === 0 || index === keep
-        ? { type: 'turn.user', turnId, payload: { prompt: turnId } }
+        ? { type: 'turn.user', turnId, executionId: turnId, payload: { prompt: turnId } }
         : { type: 'test.record', turnId, payload: { text } };
     if (index === 25_001) {
       input.type = 'responses.continuation';
@@ -108,7 +108,9 @@ async function measure(keep: number, fullRewrite = false) {
     profile.fullRewrite = fullRewrite;
     profile.writtenBytes = 0;
     const started = performance.now();
-    await store.rollbackSession(session.id, { boundaryTurnId: 'keep' });
+    await store.rollbackSession(session.id, {
+      beforeUserInput: { turn: { id: 'drop' }, previousTurnId: 'keep' }
+    });
     const durationMs = Math.round(performance.now() - started);
     const writtenBytes = profile.writtenBytes;
     const totalBytes = segments.reduce((total, segment) => total + segment.bytes, 0);

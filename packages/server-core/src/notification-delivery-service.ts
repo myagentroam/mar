@@ -54,7 +54,6 @@ export class NotificationDeliveryService {
         if (
           this.closed ||
           this.input.online(userId) ||
-          !(await this.input.preferences.read(userId))[channel] ||
           !(await authorize()) ||
           (channel === 'email' &&
             (await this.input.notifications.resolveExternalDelivery(userId, notification.id)) ===
@@ -63,7 +62,9 @@ export class NotificationDeliveryService {
             !(await this.input.pending(target.nodeId, context.attention)))
         )
           return false;
-        return !this.closed && !this.input.online(userId);
+        // The Node check can outlast a settings change; authorize the channel after it.
+        const selected = (await this.input.preferences.read(userId))[channel];
+        return selected && !this.closed && !this.input.online(userId);
       };
       if (preferences.push) {
         const result = this.input.push.enqueue(
@@ -76,8 +77,7 @@ export class NotificationDeliveryService {
           }
         );
         if (result === 'queue_full') this.input.report('push', 'NOTIFICATION_DELIVERY_QUEUE_FULL');
-      }
-      if (mayEmail && preferences.email)
+      } else if (mayEmail && preferences.email)
         this.enqueueMail(userId, notification, () =>
           this.input.mail.send(userId, context.runId, notification, eligible('email'))
         );

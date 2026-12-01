@@ -33,12 +33,11 @@ export const notificationsZhCN = {
     sessionSource: '会话：{name}',
     preferences: {
       title: '通知偏好',
-      summary:
-        '通知始终会出现在工作台。所有工作台离线时，Agent 通知、审批与待回答请求可以发邮件；Push 还可用于其他活动通知。',
-      channels: '离线渠道',
-      email: '发送到我的账号邮箱',
-      push: '推送到我已订阅的移动设备',
-      save: '保存偏好',
+      summary: '通知始终保留在站内，邮件和推送仅在离线时发送。',
+      channel: '离线接收方式',
+      inApp: '仅站内',
+      email: '邮件',
+      push: '推送',
       saved: '已保存通知偏好。',
       retry: '重试',
       loading: '正在加载通知偏好…'

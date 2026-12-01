@@ -98,6 +98,46 @@ async function fixture(groups: SessionRecordInput[][]) {
   return value;
 }
 
+it('locates a guarded user message from the same stored prefix used to commit', async () => {
+  const { store, session, records } = await fixture([
+    [{ ...user('first'), executionId: 'first' }, event('first')],
+    [
+      { type: 'test.record', turnId: 'private', payload: {} },
+      {
+        ...user('second'),
+        executionId: 'second',
+        payload: { prompt: 'second', clientMessageId: 'selected' }
+      }
+    ],
+    [event('second')]
+  ]);
+  const turn = { firstClientMessageId: 'selected' };
+  await expect(
+    store.rollbackSession(session.id, {
+      beforeUserInput: { turn, previousTurnId: 'private' }
+    })
+  ).rejects.toMatchObject({ code: 'MAR_AGENT_ROLLBACK_TARGET_INVALID' });
+  expect(await store.read(session.id)).toEqual(records);
+  await store.rollbackSession(session.id, { beforeUserInput: { turn, previousTurnId: 'first' } });
+  expect(await store.read(session.id)).toEqual(records.slice(0, 3));
+});
+
+it('does not use a repeated initial client message ID as a runtime Turn alias', async () => {
+  const { store, session, records } = await fixture([
+    ['first', 'second'].map((turnId) => ({
+      ...user(turnId),
+      executionId: turnId,
+      payload: { prompt: turnId, clientMessageId: 'same' }
+    }))
+  ]);
+  await expect(
+    store.rollbackSession(session.id, {
+      beforeUserInput: { turn: { firstClientMessageId: 'same' }, previousTurnId: null }
+    })
+  ).rejects.toMatchObject({ code: 'MAR_AGENT_ROLLBACK_TARGET_INVALID' });
+  expect(await store.read(session.id)).toEqual(records);
+});
+
 it('reuses an unchanged prefix and rewrites only the partial boundary segment', async () => {
   const { home, store, session, directory, records } = await fixture([
     [user('first'), event('first')],

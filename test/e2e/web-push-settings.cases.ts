@@ -8,8 +8,8 @@ for (const device of ['desktop', 'mobile'] as const) {
       open: '进入控制台',
       settings: '设置',
       notifications: '通知偏好',
-      emailPreference: '发送到我的账号邮箱',
-      pushPreference: '推送到我已订阅的移动设备',
+      channel: '离线接收方式',
+      inApp: '仅站内',
       push: '离线推送',
       disable: '关闭离线推送',
       enabled: '已开启',
@@ -21,8 +21,8 @@ for (const device of ['desktop', 'mobile'] as const) {
       open: 'Open console',
       settings: 'Settings',
       notifications: 'Notification preferences',
-      emailPreference: 'Email my account address',
-      pushPreference: 'Push to my subscribed mobile devices',
+      channel: 'Offline delivery',
+      inApp: 'In-app only',
       push: 'Offline Push',
       disable: 'Disable offline Push',
       enabled: 'Enabled',
@@ -81,10 +81,9 @@ for (const device of ['desktop', 'mobile'] as const) {
       await page.getByRole('button', { name: language.open, exact: true }).click();
       await page.getByRole('button', { name: language.settings, exact: true }).click();
       await page.getByRole('button', { name: language.notifications, exact: true }).click();
-      await expect(
-        page.getByRole('checkbox', { name: language.emailPreference })
-      ).not.toBeChecked();
-      await expect(page.getByRole('checkbox', { name: language.pushPreference })).not.toBeChecked();
+      await expect(page.getByRole('combobox', { name: language.channel })).toHaveText(
+        language.inApp
+      );
       const panel = page.locator('.system-notification-control');
       if (device === 'desktop') {
         await expect(panel).toHaveCount(0);

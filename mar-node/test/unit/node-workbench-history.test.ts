@@ -415,13 +415,7 @@ describe('Node Workbench history projection and pagination', () => {
       });
       const internals = connector as unknown as {
         conversationHistoryService: ConversationHistoryService;
-        marAgentClient: {
-          rollbackNative(
-            session: NodeAgentSession,
-            boundary: string | null,
-            target?: string
-          ): Promise<number>;
-        };
+        marAgentClient: MarAgentRunner;
         codexClient: {
           supportsRollback(session: NodeAgentSession): boolean;
           rollbackNative(
@@ -492,8 +486,9 @@ describe('Node Workbench history projection and pagination', () => {
       });
       internals.runtime.pauseSessionQueue(queuedSource.id);
       const pausedQueue = internals.runtime.sessionQueue(queuedSource.id);
-      vi.spyOn(internals.conversationHistoryService, 'read').mockImplementation(
-        async (session) => ({
+      const history = vi
+        .spyOn(internals.conversationHistoryService, 'read')
+        .mockImplementation(async (session) => ({
           turns: [
             {
               id: `turn-${session.id}`,
@@ -533,20 +528,18 @@ describe('Node Workbench history projection and pagination', () => {
           source: 'official',
           readAt: 1,
           latestVisibleAt: 1
-        })
-      );
+        }));
       let completeRollback!: (value: number) => void;
-      const rollback = vi
-        .spyOn(
-          runner === 'codex' ? internals.codexClient : internals.marAgentClient,
-          'rollbackNative'
-        )
-        .mockImplementation(
-          () =>
-            new Promise<number>((resolve) => {
-              completeRollback = resolve;
-            })
-        );
+      const rollback =
+        runner === 'codex'
+          ? vi.spyOn(internals.codexClient, 'rollbackNative')
+          : vi.spyOn(internals.marAgentClient, 'rollbackUserMessage');
+      rollback.mockImplementation(
+        () =>
+          new Promise<number>((resolve) => {
+            completeRollback = resolve;
+          })
+      );
       const invalidateHistory = vi.spyOn(internals.nativeSessionWatchService, 'invalidate');
       const invalidateWorkspace = vi.spyOn(internals.workspaceSessionService, 'invalidateCache');
       const invalidatePrediction = vi.spyOn(internals.promptCompletion, 'invalidateSession');
@@ -559,13 +552,32 @@ describe('Node Workbench history projection and pagination', () => {
             boundary: `before-${otherRunner.id}`
           })
         ).rejects.toThrow('SESSION_ROLLBACK_UNAVAILABLE');
-        await expect(
-          operation(connector, 'session.rollback', {
-            sessionId: source.id,
-            turnId: `turn-${source.id}`,
-            boundary: 'forged'
-          })
-        ).rejects.toThrow('SESSION_ROLLBACK_TARGET_INVALID');
+        if (runner === 'codex') {
+          await expect(
+            operation(connector, 'session.rollback', {
+              sessionId: source.id,
+              turnId: `turn-${source.id}`,
+              boundary: 'forged'
+            })
+          ).rejects.toThrow('SESSION_ROLLBACK_TARGET_INVALID');
+          const read = history.getMockImplementation()!;
+          history.mockImplementation(async (...args) => ({
+            ...(await read(...args)),
+            nextCursor: 'older-page'
+          }));
+          try {
+            await expect(
+              operation(connector, 'session.rollback', {
+                sessionId: source.id,
+                turnId: 'missing-turn',
+                boundary: before
+              })
+            ).rejects.toThrow('SESSION_ROLLBACK_TARGET_INVALID');
+            expect(rollback).not.toHaveBeenCalled();
+          } finally {
+            history.mockImplementation(read);
+          }
+        }
         await expect(
           operation(connector, 'session.rollback', {
             sessionId: activeSource.id,
@@ -592,12 +604,21 @@ describe('Node Workbench history projection and pagination', () => {
         await expect(pending).resolves.toMatchObject({
           session: { id: source.id, lastActivityAt: 1_789_000_000_000 }
         });
-        expect(rollback).toHaveBeenCalledWith(
-          expect.objectContaining({ id: source.id, runner }),
-          before,
-          `after-${source.id}`,
-          undefined
-        );
+        if (runner === 'codex') {
+          expect(rollback).toHaveBeenCalledWith(
+            expect.objectContaining({ id: source.id, runner }),
+            before,
+            `after-${source.id}`,
+            undefined
+          );
+        } else {
+          expect(rollback).toHaveBeenCalledWith(
+            expect.objectContaining({ id: source.id, runner }),
+            { turnId: `turn-${source.id}`, itemId: `user-${source.id}`, boundary: before },
+            undefined
+          );
+          expect(history).not.toHaveBeenCalled();
+        }
         expect(internals.runtime.listConversationTurns({ sessionId: source.id }).turns).toEqual([]);
         expect(invalidateHistory).toHaveBeenCalledWith(source.id);
         expect(invalidateWorkspace).toHaveBeenCalledWith(workspace.id);
@@ -1083,6 +1104,9 @@ describe('Node Workbench history projection and pagination', () => {
   });
 
   it('uses the native boundary for a stopped managed SDK Turn and rolls back that message', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'mar-stopped-rollback-'));
+    const previousHome = process.env.HOME;
+    process.env.HOME = home;
     const database = new NodeDatabase(':memory:', 'node-sdk-stopped-rollback');
     const workspace = database.saveWorkspace({
       path: '/workspace/sdk-stopped-rollback',
@@ -1092,9 +1116,6 @@ describe('Node Workbench history projection and pagination', () => {
     const connector = new NodeConnector({ reconnect: false, database });
     const internals = connector as unknown as {
       conversationHistoryService: ConversationHistoryService;
-      marAgentClient: {
-        rollbackNative(session: NodeAgentSession, boundary: string | null): Promise<number>;
-      };
       runtime: {
         createAgentSession(input: Record<string, unknown>): NodeAgentSession;
         createMessageRun(input: Record<string, unknown>): { run: { id: string } };
@@ -1103,11 +1124,31 @@ describe('Node Workbench history projection and pagination', () => {
       };
     };
     try {
+      const store = await JsonlSessionStore.open(home);
+      const native = await store.createSession({
+        title: 'Stopped SDK turn',
+        workspace: workspace.path
+      });
+      try {
+        for (const [turnId, clientMessageId] of [
+          ['native-previous', 'earlier-submission'],
+          ['native-current', 'stopped-submission']
+        ] as const) {
+          await store.append(native.id, {
+            type: 'turn.user',
+            turnId,
+            executionId: turnId,
+            payload: { prompt: turnId, clientMessageId }
+          });
+        }
+      } finally {
+        await store.close();
+      }
       const session = internals.runtime.createAgentSession({
         workspaceId: workspace.id,
         runner: 'mar-agent',
         cwd: workspace.path,
-        externalSessionId: 'sdk-stopped-rollback',
+        externalSessionId: native.id,
         nativeControl: 'MAR_MANAGED'
       });
       const run = internals.runtime.createMessageRun({
@@ -1151,10 +1192,6 @@ describe('Node Workbench history projection and pagination', () => {
         .spyOn(internals.conversationHistoryService, 'readOfficial')
         .mockResolvedValue({ turns: [nativePrevious, nativeCurrent], nextCursor: null });
       vi.spyOn(internals.conversationHistoryService, 'readNative').mockResolvedValue(undefined);
-      const rollback = vi
-        .spyOn(internals.marAgentClient, 'rollbackNative')
-        .mockResolvedValue(Date.now());
-
       readOfficial.mockResolvedValueOnce({
         turns: [
           nativePrevious,
@@ -1188,21 +1225,30 @@ describe('Node Workbench history projection and pagination', () => {
         after: 'native-current'
       });
       expect(readOfficial).toHaveBeenCalled();
+      readOfficial.mockClear();
       await expect(
         operation(connector, 'session.rollback', {
           sessionId: session.id,
           turnId: local.id,
+          itemId: local.userItemId!,
           boundary: 'native-previous'
         })
       ).resolves.toMatchObject({ session: { id: session.id } });
-      expect(rollback).toHaveBeenCalledWith(
-        expect.objectContaining({ id: session.id }),
-        'native-previous',
-        'native-current',
-        undefined
-      );
+      expect(readOfficial).not.toHaveBeenCalled();
+      const reopened = await JsonlSessionStore.open(home);
+      try {
+        expect((await reopened.read(native.id)).map((record) => record.turnId)).toEqual([
+          undefined,
+          'native-previous'
+        ]);
+      } finally {
+        await reopened.close();
+      }
     } finally {
       await connector.stop();
+      if (previousHome === undefined) delete process.env.HOME;
+      else process.env.HOME = previousHome;
+      await rm(home, { recursive: true, force: true });
     }
   });
 

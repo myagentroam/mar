@@ -164,6 +164,12 @@ export interface RunnerConversationRewindInput {
   }) => Promise<RunnerConversationHistoryPage | undefined>;
 }
 
+export interface RunnerRollbackUserMessageTarget {
+  readonly turnId: string;
+  readonly itemId?: string;
+  readonly boundary: string | null;
+}
+
 export interface RunnerSessionPresentationContext {
   readonly hasActiveRun: boolean;
   readonly commandStates: readonly RunnerCommandState[];
