@@ -760,6 +760,7 @@ export class NodeConnector {
         customTitle: (sessionId) => this.runtime.getAgentSession(sessionId)?.customTitle,
         syncTitle: (nativeSessionId, cwd) =>
           this.managedRunnerSessions.refreshTitle(nativeSessionId, nativeSessionId, cwd),
+        captureTitleUsage: (runId) => this.modelUsage.captureRecorder(runId),
         emit: (runId, eventType, payload, status) =>
           this.runEventBridge.emitRun(runId, eventType, payload, status),
         emitItem: (runId, item) => this.emitConversationItem(runId, item),

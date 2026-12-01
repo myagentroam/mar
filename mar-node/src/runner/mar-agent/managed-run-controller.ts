@@ -64,6 +64,11 @@ import {
 import { isExecutionScopedMcp, type MarAgentSessionRuntime } from './session-runtime.js';
 import type { ComputerUseExecutionBinding, ComputerUseExecutionProvider } from './computer-use.js';
 
+interface TitleUsageRecorder {
+  readonly record: (payload: unknown) => void;
+  readonly release: () => void;
+}
+
 interface MarAgentRunHost {
   createApproval?(input: {
     runId: string;
@@ -89,6 +94,7 @@ interface MarAgentRunHost {
   promote(sessionId: string, nativeSessionId: string): void;
   customTitle?(sessionId: string): string | null | undefined;
   syncTitle(nativeSessionId: string, cwd: string): Promise<boolean>;
+  captureTitleUsage?(runId: string): TitleUsageRecorder | undefined;
   emit(
     runId: string,
     eventType: string,
@@ -757,8 +763,9 @@ export class MarAgentManagedRunController {
             metadata?.automaticTitlePending &&
             !titleStarted
           ) {
+            // Capture attribution before dispatching work that can outlive this Run.
+            const usage = this.host.captureTitleUsage?.(input.runId);
             titleStarted = runtimeUse.startTitle(async (signal, modelSignal, priorRefresh) => {
-              if (signal.aborted) return;
               const saved = await this.#generateAndSaveTitle({
                 agent,
                 sessionId: session.id,
@@ -768,8 +775,10 @@ export class MarAgentManagedRunController {
                 models: executionModels,
                 currentModelId: input.model.id,
                 prompt: input.input,
-                modelSignal
+                modelSignal,
+                usage
               });
+              if (signal.aborted) return;
               // Publish immediately when possible. Recovery may depend on the SDK's final flush,
               // but only the title task waits for that flush; the Run never waits in return.
               await priorRefresh;
@@ -778,6 +787,7 @@ export class MarAgentManagedRunController {
               await sdkSettled.promise;
               await syncTitle(signal);
             });
+            if (!titleStarted) usage?.release();
           }
           this.project(input.runId, event);
         }
@@ -931,27 +941,28 @@ export class MarAgentManagedRunController {
     currentModelId: string;
     prompt: string;
     modelSignal: AbortSignal;
+    usage: TitleUsageRecorder | undefined;
   }): Promise<boolean> {
-    const { agent, sessionId, executionId, runId, modelSignal } = input;
-    if (modelSignal.aborted) return false;
+    const { agent, sessionId, executionId, runId, modelSignal, usage } = input;
     let title: string | undefined;
     try {
+      if (modelSignal.aborted) return false;
       title = await this.#generateTitle({
         models: sdkModelConfigurations(input.models),
         currentModelId: input.currentModelId,
         prompt: input.prompt,
-        onModelUsage: (usage) =>
-          this.host.emit(
-            runId,
-            'run.usage',
-            normalizeMarAgentUsage({
-              ...usage,
-              sessionId,
-              executionId,
-              purpose: 'title',
-              agentRole: 'root'
-            })
-          ),
+        ...(usage && {
+          onModelUsage: (observation) =>
+            usage.record(
+              normalizeMarAgentUsage({
+                ...observation,
+                sessionId,
+                executionId,
+                purpose: 'title',
+                agentRole: 'root'
+              })
+            )
+        }),
         signal: modelSignal
       });
     } catch (error) {
@@ -963,6 +974,8 @@ export class MarAgentManagedRunController {
           code: runnerErrorProjection(error, 'MAR_AGENT_TITLE_GENERATION_FAILED').code
         });
       return false;
+    } finally {
+      usage?.release();
     }
     if (!title || modelSignal.aborted) return false;
     try {

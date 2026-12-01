@@ -24,7 +24,7 @@ export class NodeModelUsageService {
   private readonly scope = new AsyncLocalStorage<unknown>();
   private readonly bindings = new Map<string, UsageBinding>();
   constructor(
-    private readonly outbox: () => ModelUsageOutbox | undefined,
+    private readonly outbox: () => Pick<ModelUsageOutbox, 'record'> | undefined,
     private readonly nodeId: () => string | undefined
   ) {}
   withGrant<T>(grant: unknown, action: () => T): T {
@@ -67,6 +67,22 @@ export class NodeModelUsageService {
   release(runId: string): void {
     this.bindings.delete(runId);
   }
+  /** Keep only a private recorder for a request that can settle after its Execution. */
+  captureRecorder(runId: string):
+    | {
+        readonly record: (value: unknown) => void;
+        readonly release: () => void;
+      }
+    | undefined {
+    let binding = this.bindings.get(runId);
+    if (binding === undefined) return undefined;
+    return {
+      record: (value) => this.recordWithBinding(runId, binding, value),
+      release: () => {
+        binding = undefined;
+      }
+    };
+  }
   completion(
     executionId: string,
     grant: unknown,
@@ -105,7 +121,14 @@ export class NodeModelUsageService {
     this.bindings.clear();
   }
   record(runId: string, value: unknown): void {
-    const binding = this.bindings.get(runId);
+    this.recordWithBinding(runId, this.bindings.get(runId), value);
+  }
+
+  private recordWithBinding(
+    runId: string,
+    binding: UsageBinding | undefined,
+    value: unknown
+  ): void {
     if (!binding || !value || typeof value !== 'object') return;
     const parsed = modelUsageRecordSchema.safeParse({
       ...value,
