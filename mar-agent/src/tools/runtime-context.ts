@@ -83,8 +83,8 @@ export interface ToolRuntimeContext {
     caller?: import('./contracts.js').ToolCaller
   ) => Promise<import('./contracts.js').ToolExecutionResult>;
   expectedMcpTool?: import('./contracts.js').McpToolCallContext['expectedTool'];
-  /** Private round timing; only the top-level direct invocation forwards this probe. */
-  onHandlerDispatch?: (eligible: boolean) => void;
+  /** Durably admit an early invocation after permission and before its physical handler. */
+  admitEarlyHandler?: (eligible: boolean) => Promise<void>;
   invokeTool?: (
     call: import('./contracts.js').ToolCall,
     context: ToolRuntimeContext,

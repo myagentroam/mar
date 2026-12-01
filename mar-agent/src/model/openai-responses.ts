@@ -403,9 +403,6 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
           latestCredentialRevision = credential.revision;
           diagnosticSecrets = modelCredentialSensitiveValues(credential);
           return {
-            ...(request.onRequestDispatched
-              ? { onRequestDispatched: request.onRequestDispatched }
-              : {}),
             request: {
               method: 'POST',
               headers: responsesHeaders(
@@ -441,9 +438,6 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
           signal,
           continuation,
           turn,
-          ...(request.onRequestDispatched
-            ? { onRequestDispatched: request.onRequestDispatched }
-            : {}),
           credentialAcquired: (credential) => {
             latestCredentialRevision = credential.revision;
             diagnosticSecrets = modelCredentialSensitiveValues(credential);
@@ -1471,7 +1465,6 @@ async function* webSocketResponseEvents(input: {
   readonly signal: AbortSignal;
   readonly continuation: boolean;
   readonly turn: OpenAiResponsesTurnSession;
-  readonly onRequestDispatched?: () => void;
   readonly credentialAcquired: (credential: ModelCredential) => void;
 }): AsyncIterable<unknown> {
   const body = input.turn.withTurnStateMetadata(input.body);
@@ -1491,15 +1484,9 @@ async function* webSocketResponseEvents(input: {
   });
   try {
     diagnostic.webSocketPhase = 'SEND';
-    await sendWebSocketMessage(
-      socket,
-      payload,
-      input.signal,
-      () => {
-        diagnostic.sentFrameCount = (diagnostic.sentFrameCount ?? 0) + 1;
-      },
-      input.onRequestDispatched
-    );
+    await sendWebSocketMessage(socket, payload, input.signal, () => {
+      diagnostic.sentFrameCount = (diagnostic.sentFrameCount ?? 0) + 1;
+    });
     diagnostic.webSocketPhase = 'RECEIVE';
     let terminal = false;
     for await (const item of messages) {
@@ -1668,8 +1655,7 @@ async function sendWebSocketMessage(
   socket: WebSocket,
   payload: Buffer,
   signal: AbortSignal,
-  frameSent: () => void,
-  requestDispatched?: () => void
+  frameSent: () => void
 ): Promise<void> {
   for (let offset = 0; offset < payload.length; offset += WEBSOCKET_SEND_FRAME_BYTES) {
     if (signal.aborted) throw signal.reason;
@@ -1696,9 +1682,6 @@ async function sendWebSocketMessage(
       socket.once('error', error);
       socket.once('close', close);
       try {
-        // A closed reused socket can fail here without handing off a request.
-        if (requestDispatched && offset === 0 && socket.readyState === WebSocket.OPEN)
-          requestDispatched();
         socket.send(
           payload.subarray(offset, end),
           { binary: false, fin: end === payload.length },

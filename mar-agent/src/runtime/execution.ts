@@ -7,14 +7,17 @@ import type { ModelEvent, ModelRetryState, ModelUsage } from '../model/contracts
 import { isProviderContextOverflow, recoverModelStream } from '../model/recovery.js';
 import { modelStreamEventObservedAt } from '../model/sse.js';
 import { THOUGHT_TOOL_NAME } from './context/thought-contract.js';
-import type { ClientToolCall, ExecutedToolCall } from './tool-round-contract.js';
+import type {
+  ClientToolCall,
+  ExecutedToolCall,
+  StreamingToolRound
+} from './tool-round-contract.js';
 import type { AuthoritativeModelUsage } from './context/usage.js';
 import type { ExecutionMode } from './contracts.js';
 import { publicHostedToolEvents, publicModelUsage } from './event-projection.js';
 import type { EventPayload } from './events.js';
 import { PlanOutputPrefix, splitPlanOutput } from './plan-output.js';
 import { ModelGenerationTiming } from './model-generation-timing.js';
-import type { ToolOverlapRoundTiming, ToolOverlapTiming } from './tool-overlap-timing.js';
 
 export interface PreparedExecutionRound<TScope = unknown> {
   readonly request: ModelRequest;
@@ -36,10 +39,9 @@ export interface ExecutionLoopInput<TScope = unknown> {
   readonly prepareRound: () => Promise<PreparedExecutionRound<TScope>>;
   readonly runTools: (
     calls: readonly ClientToolCall[],
-    scope: TScope,
-    timing?: ToolOverlapRoundTiming
+    scope: TScope
   ) => Promise<ExecutedToolCall[]>;
-  readonly toolOverlapTiming?: ToolOverlapTiming;
+  readonly openToolRound?: (scope: TScope) => StreamingToolRound;
   readonly startModel: (request: ModelRequest) => AsyncIterable<ModelEvent>;
   readonly recoverySignal: () => AbortSignal;
   readonly compactContext: () => Promise<boolean>;
@@ -77,6 +79,19 @@ export class ExecutionLoop<TScope = unknown> {
   constructor(private readonly input: ExecutionLoopInput<TScope>) {}
 
   async run(): Promise<{ finalAnswer: string; usage?: ModelUsage }> {
+    let drain: (() => Promise<void>) | undefined;
+    try {
+      return await this.runRounds((next) => {
+        drain = next;
+      });
+    } catch (error) {
+      // Preserve the original failure even if the writer is no longer usable.
+      await drain?.().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private async runRounds(setDrain: (drain?: () => Promise<void>) => void) {
     const input = this.input;
     const { mode, messages } = input;
     let recoveringFromContextOverflow = false;
@@ -89,8 +104,12 @@ export class ExecutionLoop<TScope = unknown> {
       let roundServerUsage: Omit<AuthoritativeModelUsage, 'historyMessages'> | undefined;
       const pendingTools: ClientToolCall[] = [];
       let incompleteToolCall = false;
+      let discardedToolResults: Promise<ExecutedToolCall[]> | undefined;
       const round = await input.prepareRound();
-      const overlap = mode === 'compact' ? undefined : input.toolOverlapTiming?.beginRound();
+      const streaming = mode === 'run' ? input.openToolRound?.(round.toolScope) : undefined;
+      const callIds = streaming ? new Set<string>() : undefined;
+      const recordedCalls = new Set<ClientToolCall>();
+      const recordedResults = new Set<ClientToolCall>();
       const reasoningScope = randomUUID();
       const publishedReasoning = new Set<string>();
       const startedMessages = new Set<string>();
@@ -134,6 +153,7 @@ export class ExecutionLoop<TScope = unknown> {
       };
       const persistToolCalls = async (calls: readonly ClientToolCall[]) => {
         for (const call of calls) {
+          if (recordedCalls.has(call)) continue;
           const message: ModelMessage = {
             role: 'tool_call',
             callId: call.callId,
@@ -142,20 +162,41 @@ export class ExecutionLoop<TScope = unknown> {
             ...(call.inputMode ? { inputMode: call.inputMode } : {}),
             content: ''
           };
-          messages.push(message);
           await input.appendContext(message);
+          messages.push(message);
+          recordedCalls.add(call);
         }
       };
+      const persistToolResults = async (results: readonly ExecutedToolCall[]) => {
+        for (const result of results) {
+          if (recordedResults.has(result.call)) continue;
+          await this.persistToolResult(result);
+          recordedResults.add(result.call);
+        }
+      };
+      const stopTools =
+        streaming === undefined
+          ? undefined
+          : async (cancelInFlight?: boolean) => {
+              const results = await streaming.stop(cancelInFlight);
+              await persistToolCalls(results.map(({ call }) => call));
+              await persistToolResults(results);
+            };
+      setDrain(stopTools);
       const requestStartedAt = performance.now();
       const tpsStartedAt = retryTpsStartedAt ?? requestStartedAt;
       retryTpsStartedAt = undefined;
       try {
         for await (const event of input.startModel({
           ...round.request,
-          ...(overlap ? { onRequestDispatched: overlap.requestDispatched } : {}),
           retryState: modelRetryState
         })) {
           if (event.type === 'output.reset') {
+            if (streaming && pendingTools.length)
+              throw new AgentError(
+                'MAR_AGENT_MODEL_PROTOCOL_ERROR',
+                'Model reset after emitting a complete tool call.'
+              );
             generation = new ModelGenerationTiming();
             requestCompletedAt = undefined;
             requestOutputTokens = undefined;
@@ -330,15 +371,25 @@ export class ExecutionLoop<TScope = unknown> {
                 'Compaction returned a tool call while tools were disabled.'
               );
             sawTool = true;
-            overlap?.round.ready(event);
+            if (callIds?.has(event.callId)) continue;
+            callIds?.add(event.callId);
             pendingTools.push(event);
+            streaming?.enqueue(event);
           } else if (event.type === 'completed') {
             stop = event.reason;
             requestCompletedAt = observedAt;
+            // An adapter can still await cleanup after yielding its terminal event.
+            if (stop === 'cancelled') discardedToolResults = streaming?.stop();
+            else if (
+              stop === 'max_output' &&
+              pendingTools.some((call) => call.argumentError !== undefined)
+            )
+              discardedToolResults = streaming?.stop(false);
           }
           if (isFirstModelResponse) await emitLatency();
         }
-        overlap?.round.streamExit(stop === 'tool_use' || stop === 'completed');
+        incompleteToolCall = pendingTools.some((call) => call.argumentError !== undefined);
+        if (stop === 'max_output' && incompleteToolCall) pendingTools.length = 0;
         if (
           mode !== 'compact' &&
           stop !== 'cancelled' &&
@@ -346,20 +397,23 @@ export class ExecutionLoop<TScope = unknown> {
           requestCompletedAt !== undefined
         )
           await emitFinalPerformance(requestCompletedAt);
-        incompleteToolCall = pendingTools.some((call) => call.argumentError !== undefined);
-        if (!(stop === 'max_output' && incompleteToolCall)) {
-          await persistToolCalls(pendingTools);
-        } else pendingTools.splice(0, pendingTools.length);
+        if (!streaming || stop !== 'cancelled') await persistToolCalls(pendingTools);
       } catch (error) {
-        overlap?.round.streamExit(false);
         this.planOutputPrefixes.clear();
+        const mixedBatch = pendingTools.some((call) => call.argumentError !== undefined);
+        // A queued exec must not become an admitted side effect while model recovery is backing off.
+        const discardedOnDisconnect = mixedBatch ? streaming?.stop(false) : undefined;
         if (await recoverModelStream(error, modelRetryState, input.recoverySignal())) {
           this.finalAnswer = '';
           if (mode === 'compact') messages.splice(roundMessageCount);
-          if (pendingTools.some((call) => call.argumentError !== undefined))
+          if (mixedBatch) {
+            await discardedOnDisconnect;
+            // The outer failure drain preserves any already admitted results without replaying.
+            if (streaming?.hasAdmitted()) throw error;
             pendingTools.splice(0, pendingTools.length);
-          else if (pendingTools.length > 0) await persistToolCalls(pendingTools);
+          } else if (pendingTools.length > 0) await persistToolCalls(pendingTools);
           if (pendingTools.length === 0) {
+            await stopTools?.();
             // Runtime recovery continues the same logical request unless it runs a tool.
             retryTpsStartedAt = tpsStartedAt;
             continue;
@@ -393,59 +447,24 @@ export class ExecutionLoop<TScope = unknown> {
       recoveringFromContextOverflow = false;
       const outputLimitReached = mode !== 'compact' && stop === 'max_output';
       if (outputLimitReached) this.finalAnswer = '';
+      if (streaming && (stop === 'cancelled' || input.signal.aborted))
+        throw new AgentError('MAR_AGENT_EXECUTION_CANCELLED', 'Execution cancelled.');
       input.observeUsage(roundServerUsage);
       const emptyCompletion = stop === 'completed' && !sawTool && !this.finalAnswer.trim();
       await input.afterModel?.(
-        pendingTools.length ? roundMessageCount : messages.length,
-        emptyCompletion || stop === 'cancelled' ? undefined : round.request
+        pendingTools.length || discardedToolResults ? roundMessageCount : messages.length,
+        emptyCompletion || stop === 'cancelled' || discardedToolResults ? undefined : round.request
       );
-      overlap?.round.afterModel();
-      const toolResults = overlap
-        ? await input.runTools(pendingTools, round.toolScope, overlap.round)
-        : await input.runTools(pendingTools, round.toolScope);
-      overlap?.round.batchReady();
-      for (const result of toolResults) {
-        if ('sourceImages' in result && result.sourceImages?.length)
-          input.toolImages.push(
-            ...result.sourceImages
-              .filter((image) => image.dataBase64 !== undefined)
-              .map((image) => ({
-                mimeType: image.mimeType,
-                data: Buffer.from(image.dataBase64!, 'base64')
-              }))
-          );
-        const toolSearchTools =
-          result.call.name === 'tool_search' && !result.failed
-            ? result.output.toolSearchTools
-            : undefined;
-        const message: ModelMessage = {
-          role: 'tool',
-          callId: result.call.callId,
-          name: result.call.name,
-          isError: result.failed,
-          content: result.content,
-          ...(result.calls ? { calls: result.calls } : {}),
-          ...(result.observations ? { observations: result.observations } : {}),
-          ...(toolSearchTools === undefined ? {} : { toolSearchTools }),
-          ...('images' in result && result.images?.length ? { images: result.images } : {})
-        };
-        messages.push(message);
-        await input.appendContext({
-          role: message.role,
-          callId: result.call.callId,
-          name: result.call.name,
-          isError: result.failed,
-          content: message.content,
-          ...(message.calls ? { calls: message.calls } : {}),
-          ...(message.observations ? { observations: message.observations } : {}),
-          ...(message.images?.length
-            ? { images: message.images.map(({ dataBase64: _bytes, ...image }) => image) }
-            : {}),
-          ...(message.toolSearchTools === undefined
-            ? {}
-            : { toolSearchTools: message.toolSearchTools })
-        });
-      }
+      const toolResults = discardedToolResults
+        ? await discardedToolResults
+        : streaming
+          ? pendingTools.length
+            ? await streaming.finish()
+            : []
+          : await input.runTools(pendingTools, round.toolScope);
+      if (discardedToolResults) await persistToolCalls(toolResults.map(({ call }) => call));
+      await persistToolResults(toolResults);
+      setDrain();
       if (sawTool) {
         modelRetryState.attempts = 0;
         if (input.sourceType === 'subagent') this.finalAnswer = '';
@@ -516,6 +535,48 @@ export class ExecutionLoop<TScope = unknown> {
         );
       modelRetryState.attempts = 0;
     }
+  }
+
+  private async persistToolResult(result: ExecutedToolCall): Promise<void> {
+    const input = this.input;
+    if ('sourceImages' in result && result.sourceImages?.length)
+      input.toolImages.push(
+        ...result.sourceImages
+          .filter((image) => image.dataBase64 !== undefined)
+          .map((image) => ({
+            mimeType: image.mimeType,
+            data: Buffer.from(image.dataBase64!, 'base64')
+          }))
+      );
+    const toolSearchTools =
+      result.call.name === 'tool_search' && !result.failed
+        ? result.output.toolSearchTools
+        : undefined;
+    const message: ModelMessage = {
+      role: 'tool',
+      callId: result.call.callId,
+      name: result.call.name,
+      isError: result.failed,
+      content: result.content,
+      ...(result.calls ? { calls: result.calls } : {}),
+      ...(result.observations ? { observations: result.observations } : {}),
+      ...(toolSearchTools === undefined ? {} : { toolSearchTools }),
+      ...('images' in result && result.images?.length ? { images: result.images } : {})
+    };
+    await input.appendContext({
+      role: message.role,
+      callId: result.call.callId,
+      name: result.call.name,
+      isError: result.failed,
+      content: message.content,
+      ...(message.calls ? { calls: message.calls } : {}),
+      ...(message.observations ? { observations: message.observations } : {}),
+      ...(message.images?.length
+        ? { images: message.images.map(({ dataBase64: _bytes, ...image }) => image) }
+        : {}),
+      ...(message.toolSearchTools === undefined ? {} : { toolSearchTools: message.toolSearchTools })
+    });
+    input.messages.push(message);
   }
 }
 

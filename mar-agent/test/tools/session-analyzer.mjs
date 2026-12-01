@@ -103,7 +103,6 @@ sum(inputTokens) + sum(outputTokens).
 Code Mode concurrency uses overlapping tool execution intervals, not JavaScript source text.
 Nonzero process exits and model cancellations are not automatically runtime faults.
 Adjacent GC input changes are observations, not isolated savings or a Direct-mode comparison.
-When present, opt-in tool overlap traces are replayed with assumed admission costs, not measured gains.
 Checkpoint validation is opt-in, retains raw records in memory, and uses the locally built SDK;
 the build may differ from the source checkout or deployed SDK version.
 `);

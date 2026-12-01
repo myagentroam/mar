@@ -3,10 +3,8 @@ import { readFile, readdir } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createSessionToolAnalysis } from './session-tool-analysis.mjs';
-import { createToolOverlapAnalysis } from './tool-overlap-analysis.mjs';
 
 const EVENT_FILE_PATTERN = /^events-(\d+)\.jsonl$/u;
-const TOOL_OVERLAP_FILE_PATTERN = /^tool-overlap-([0-9a-f-]{36})\.json$/iu;
 const EXECUTION_TERMINALS = new Set([
   'execution.completed',
   'execution.failed',
@@ -68,7 +66,6 @@ export async function analyzeSessionDirectory(
   }
   const checkpointRecords = checkpointValidator ? [] : undefined;
   const toolAnalysis = createSessionToolAnalysis({ exampleLimit: timelineLimit });
-  const toolOverlapAnalysis = createToolOverlapAnalysis();
   const executions = new Map();
   const recordIds = new Set();
   const duplicateRecordIds = new Set();
@@ -99,9 +96,7 @@ export async function analyzeSessionDirectory(
   let lastTimestamp;
   let previousSequence;
 
-  const eventFiles = await sessionEventFiles(sessionDirectory);
-  const clippedToolOverlapExecutions = new Set();
-  for await (const item of readSessionRecords(eventFiles)) {
+  for await (const item of readSessionRecords(sessionDirectory)) {
     if (item.error) {
       diagnostics.malformedLines.push({
         file: item.file,
@@ -130,15 +125,7 @@ export async function analyzeSessionDirectory(
     // or change its request ownership at or after the half-open window's upper bound.
     const atOrAfterWindowEnd = timestampWindow && timestamp >= timestampWindow.end;
     if (!atOrAfterWindowEnd) usageCollector.observe(record, payload, selected);
-    if (!selected) {
-      // Retained tool resources can still emit events after the Execution ended.
-      if (
-        eventFiles.toolOverlapFiles.has(record.executionId) &&
-        !executions.get(record.executionId)?.terminal
-      )
-        clippedToolOverlapExecutions.add(record.executionId);
-      continue;
-    }
+    if (!selected) continue;
 
     recordCount += 1;
     firstSequence ??= record.sequence;
@@ -280,19 +267,6 @@ export async function analyzeSessionDirectory(
     });
   }
 
-  for (const [id, path] of eventFiles.toolOverlapFiles) {
-    // A trace covers the entire execution, not a window or a retained rollback prefix.
-    if (!executions.get(id)?.terminal || clippedToolOverlapExecutions.has(id)) continue;
-    let trace;
-    try {
-      trace = JSON.parse(await readFile(path, 'utf8'));
-    } catch {
-      // Diagnostics are optional and do not affect history analysis if removed or damaged.
-      continue;
-    }
-    toolOverlapAnalysis.observe(trace);
-  }
-  const toolOverlap = toolOverlapAnalysis.finish();
   return {
     sessionDirectory,
     range: {
@@ -310,7 +284,6 @@ export async function analyzeSessionDirectory(
     checkpointValidationSource,
     subagents,
     ...toolAnalysis.finish(),
-    ...(toolOverlap === undefined ? {} : { toolOverlap }),
     timeline,
     diagnostics
   };
@@ -347,21 +320,6 @@ export function formatSessionAnalysis(report, { lastExecutions = 10 } = {}) {
   lines.push(
     `Observations: ${report.codeMode.observations.tool_result ?? 0} tool results | ${report.codeMode.observations.value ?? 0} values | ${report.codeMode.unobservedCompletedCallCount} unobserved completed calls`
   );
-  if (report.toolOverlap) {
-    const { traces, excludedRounds, droppedRounds, cohorts } = report.toolOverlap;
-    lines.push(
-      `Tool overlap replay (not measured speedup): ${traces} traces | ${excludedRounds} excluded | ${droppedRounds} dropped`
-    );
-    for (const { provider, shape, rounds, eligibleRounds, scenarios } of cohorts) {
-      const estimates = scenarios.map(
-        ({ admissionMs, nextRequestAdvanceMs }) =>
-          `${admissionMs}ms admission: ${nextRequestAdvanceMs.p50.toFixed(1)}/${nextRequestAdvanceMs.p95.toFixed(1)}ms`
-      );
-      lines.push(
-        `  ${provider} ${shape}: ${eligibleRounds}/${rounds} eligible | P50/P95 advance ${estimates.join(' | ')}`
-      );
-    }
-  }
   lines.push(
     `Failures: ${report.failures.distinctToolFailureCount} distinct tool failures (${report.failures.correlatedCellFailureCount} correlated cell failures) | ${report.failures.nonzeroProcessCount} nonzero processes | ${report.failures.modelAttemptFailureCount} failed model attempts (${report.failures.cancelledModelAttemptCount} cancelled, ${report.failures.recoveredModelAttemptCount} subsequently succeeded)`
   );
@@ -438,7 +396,8 @@ export function formatSessionAnalysis(report, { lastExecutions = 10 } = {}) {
   return `${lines.join('\n')}\n`;
 }
 
-async function* readSessionRecords({ directory, fileNames, expectRecords }) {
+async function* readSessionRecords(sessionDirectory) {
+  const { directory, fileNames, expectRecords } = await sessionEventFiles(sessionDirectory);
   let hasRecords = false;
   for (const file of fileNames) {
     const input = createReadStream(join(directory, file), { encoding: 'utf8' });
@@ -467,12 +426,6 @@ async function* readSessionRecords({ directory, fileNames, expectRecords }) {
 async function sessionEventFiles(sessionDirectory) {
   let directory = resolve(sessionDirectory);
   let entries = await readdir(directory);
-  // Traces live beside the Session, independently of its published event generation.
-  const toolOverlapFiles = new Map();
-  for (const name of entries) {
-    const id = TOOL_OVERLAP_FILE_PATTERN.exec(name)?.[1];
-    if (id) toolOverlapFiles.set(id, join(directory, name));
-  }
   let rawIndex;
   try {
     rawIndex = await readFile(join(dirname(directory), 'index.json'), 'utf8');
@@ -517,7 +470,7 @@ async function sessionEventFiles(sessionDirectory) {
     );
   if (fileNames.length === 0 && !emptySession)
     throw new Error('No event segments found; expected a Session or event segment directory.');
-  return { directory, fileNames, expectRecords, toolOverlapFiles };
+  return { directory, fileNames, expectRecords };
 }
 
 function getExecution(executions, executionId, record) {

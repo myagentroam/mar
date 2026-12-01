@@ -34,7 +34,7 @@ export class ExtensionSessionTools {
     private readonly operations: Pick<ExtensionOperations, 'callback' | 'continue'>,
     private readonly hooks: Pick<
       ExtensionHooks<DomainToolOperations, DomainToolFacts>,
-      'invoke' | 'emit'
+      'invoke' | 'emit' | 'hasInterceptors'
     >,
     private readonly baseTools: (
       context?: ExtensionOperationContext
@@ -204,7 +204,7 @@ export class ExtensionSessionTools {
     call: ToolCall,
     context: ExtensionOperationContext,
     snapshot = this.capture(context),
-    onHandlerDispatch?: (eligible: boolean) => void
+    admitEarlyHandler?: (eligible: boolean) => Promise<void>
   ): Promise<ToolExecutionResult> {
     this.assertLive();
     const permissionPolicy = this.toolRuntime.currentPermissions(context);
@@ -240,8 +240,13 @@ export class ExtensionSessionTools {
       ...(call.callId === undefined ? {} : { toolCallId: call.callId })
     });
     return this.operations.continue(effective, () =>
-      this.toolAttempt(call, effective, 'result', () =>
-        this.hooks.invoke('tool.invoke', call, effective, async (target, effective) => {
+      this.toolAttempt(call, effective, 'result', async () => {
+        if (admitEarlyHandler && this.hooks.hasInterceptors('tool.invoke'))
+          throw new AgentError(
+            'MAR_AGENT_TOOL_NOT_AVAILABLE',
+            'Tool interception changed during early dispatch.'
+          );
+        return this.hooks.invoke('tool.invoke', call, effective, async (target, effective) => {
           const binding = snapshot.get(target.name);
           if (!binding)
             throw new AgentError('MAR_AGENT_TOOL_NOT_AVAILABLE', 'Tool source is unavailable.');
@@ -257,15 +262,19 @@ export class ExtensionSessionTools {
               normalized,
               this.toolRuntime.normalizeInput(approved.arguments, binding.definition.inputSchema)
             );
-          // The terminal binding is selected only after permission and the invocation Hook chain.
-          onHandlerDispatch?.(
-            context.entry === 'direct' &&
-              call.name === 'exec' &&
-              target.name === call.name &&
-              target.callId === call.callId &&
-              binding.source.kind === 'builtin' &&
-              approved === undefined
-          );
+          if (admitEarlyHandler) {
+            // Only the validated terminal binding can leave an irreversible admission record.
+            await admitEarlyHandler(
+              context.entry === 'direct' &&
+                call.name === 'exec' &&
+                target.name === call.name &&
+                target.callId === call.callId &&
+                binding.source.kind === 'builtin' &&
+                approved === undefined
+            );
+            effective.signal?.throwIfAborted();
+            permissionPolicy?.assertDispatch();
+          }
           return binding.invoke(
             {
               ...target,
@@ -278,8 +287,8 @@ export class ExtensionSessionTools {
                 })
               : effective
           );
-        })
-      )
+        });
+      })
     );
   }
 

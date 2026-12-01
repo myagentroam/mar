@@ -1,14 +1,15 @@
 import { activeSessionDirectory } from '../support/jsonl-session-path.js';
-import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { LocalAgentHost } from '../../src/host.js';
 import { SecretValue, type AgentModelConfiguration } from '../../src/index.js';
 import { createAgentWithAdapter } from '../../src/sdk/agent.js';
 import type { ModelAdapter, ModelEvent } from '../../src/model/contracts.js';
 import { RecoverableModelError } from '../../src/model/errors/common.js';
+import { restoreMessages } from '../../src/runtime/context/restore.js';
 import type { SessionRecord } from '../../src/session/store/contracts.js';
 import {
   observeModelStreamEvent,
@@ -18,8 +19,6 @@ import {
 import { AnthropicMessagesAdapter } from '../../src/model/anthropic-messages.js';
 import { OpenAiResponsesAdapter } from '../../src/model/openai-responses.js';
 import { startResponsesWebSocketServer } from './support/responses-transport-servers.js';
-
-afterEach(() => vi.unstubAllEnvs());
 
 const model: AgentModelConfiguration = {
   id: 'performance',
@@ -128,17 +127,12 @@ const answer: ModelEvent = { type: 'text.completed', itemId: 'answer', text: 'Do
 const usage = (outputTokens: number): ModelEvent => ({ type: 'usage', usage: { outputTokens } });
 const complete: ModelEvent = { type: 'completed', reason: 'completed' };
 
-describe('Tool overlap diagnostics', () => {
-  it.each([
-    { enabled: false, ask: false, blockTrace: false },
-    { enabled: true, ask: false, blockTrace: false },
-    { enabled: true, ask: true, blockTrace: false },
-    { enabled: true, ask: false, blockTrace: true }
-  ])(
-    'keeps the batch boundary with tracing = $enabled, approval = $ask, trace rename failure = $blockTrace',
-    async ({ enabled, ask, blockTrace }) => {
-      vi.stubEnv('MAR_AGENT_TRACE_TOOL_OVERLAP', enabled ? '1' : '0');
-      const home = await mkdtemp(join(tmpdir(), 'mar-tool-overlap-'));
+describe('Streaming direct exec', () => {
+  it.each(['approval', 'interceptor', 'opt-out'] as const)(
+    'defers exec to the batch boundary for %s',
+    async (reason) => {
+      vi.stubEnv('MAR_AGENT_EARLY_EXEC', reason === 'opt-out' ? '0' : '1');
+      const home = await mkdtemp(join(tmpdir(), 'mar-deferred-exec-'));
       const workspace = join(home, 'workspace');
       await mkdir(workspace);
       let streamExited = false;
@@ -147,39 +141,134 @@ describe('Tool overlap diagnostics', () => {
         return 'APPROVED' as const;
       });
       const host = new LocalAgentHost({ homeDirectory: home, workspace, approval });
-      const actualTool = vi
-        .spyOn(host, 'executeTool')
-        .mockImplementation(async (_call, context) => {
-          expect(streamExited).toBe(true);
-          if (blockTrace)
-            await mkdir(
-              join(
-                await activeSessionDirectory(home, context.sessionId!),
-                `tool-overlap-${context.executionId}.json`
-              )
-            );
-          return { content: 'PRIVATE-RESULT' };
-        });
-      let starts = 0;
+      const invoke = vi.spyOn(host, 'executeTool').mockImplementation(async () => {
+        expect(streamExited).toBe(true);
+        return { content: 'DEFERRED-RESULT' };
+      });
+      let rounds = 0;
       const adapter: ModelAdapter = {
         configuration: model,
-        async *start({ onRequestDispatched }) {
-          onRequestDispatched?.();
-          if (starts++ === 0) {
+        async *start() {
+          if (rounds++ === 0) {
             yield {
               type: 'client_tool.call',
-              callId: 'PRIVATE-ID',
+              callId: 'deferred-exec',
               name: 'exec',
               arguments: {
-                command: 'PRIVATE-COMMAND',
-                ...(ask ? { permission: { action: 'ask', reason: 'PRIVATE-REASON' } } : {})
+                command: 'echo DEFERRED-RESULT',
+                ...(reason === 'approval'
+                  ? { permission: { action: 'ask', reason: 'Fixture approval.' } }
+                  : {})
               }
             };
-            expect(actualTool).not.toHaveBeenCalled();
             yield { type: 'completed', reason: 'tool_use' };
-            expect(actualTool).not.toHaveBeenCalled();
             streamExited = true;
           } else {
+            yield answer;
+            yield complete;
+          }
+        }
+      };
+      const agent = await createAgentWithAdapter(
+        {
+          mode: 'normal',
+          models: [model],
+          host,
+          ...(reason === 'interceptor'
+            ? {
+                extensions: [
+                  {
+                    id: 'defer-exec-fixture',
+                    apiVersion: '1.0' as const,
+                    attachSession(session) {
+                      session.hooks.intercept('tool.invoke', (tool, _context, next) => {
+                        expect(streamExited).toBe(true);
+                        return next(tool);
+                      });
+                    }
+                  }
+                ]
+              }
+            : {})
+        },
+        () => adapter
+      );
+      try {
+        const session = await agent.createSession({ workspace });
+        const execution = session.run({
+          prompt: 'Fixture',
+          permissionMode: reason === 'approval' ? 'auto' : 'full-access'
+        });
+        const events = [];
+        for await (const event of execution) events.push(event.type);
+        expect((await execution.result()).status).toBe('completed');
+        expect(events).toContain('tool.completed');
+        expect(invoke).toHaveBeenCalledOnce();
+        expect(approval).toHaveBeenCalledTimes(reason === 'approval' ? 1 : 0);
+        const directory = await activeSessionDirectory(home, session.id);
+        expect(await readFile(join(directory, 'events-000001.jsonl'), 'utf8')).not.toContain(
+          'tool.early_admitted'
+        );
+      } finally {
+        await agent.dispose();
+        await rm(home, { recursive: true, force: true });
+        vi.unstubAllEnvs();
+      }
+    }
+  );
+
+  it.each(['normal', 'recovered', 'truncated', 'failed', 'cancelled'] as const)(
+    'dispatches a complete exec once before the model leaves (%s)',
+    async (ending) => {
+      vi.stubEnv('MAR_AGENT_EARLY_EXEC', '1');
+      const home = await mkdtemp(join(tmpdir(), 'mar-early-exec-'));
+      const workspace = join(home, 'workspace');
+      await mkdir(workspace);
+      const host = new LocalAgentHost({ homeDirectory: home, workspace });
+      const execute = host.executeTool.bind(host);
+      const actual = vi.spyOn(host, 'executeTool').mockImplementation(async (call, context) => {
+        const directory = await activeSessionDirectory(home, context.sessionId!);
+        expect(await readFile(join(directory, 'events-000001.jsonl'), 'utf8')).toContain(
+          'tool.early_admitted'
+        );
+        return ending === 'normal' ? await execute(call, context) : { content: 'EARLY-RESULT' };
+      });
+      let cancel = () => {};
+      let starts = 0;
+      const call = {
+        type: 'client_tool.call',
+        callId: 'early-exec',
+        name: 'exec',
+        arguments: { command: 'echo EARLY-RESULT', login: false }
+      } as const;
+      const adapter: ModelAdapter = {
+        configuration: model,
+        async *start(request) {
+          if (starts++ === 0) {
+            yield call;
+            await vi.waitFor(() => expect(actual).toHaveBeenCalledOnce());
+            yield { ...call };
+            if (ending === 'failed') throw new Error('Fixture protocol failure');
+            if (ending === 'recovered') {
+              request.retryState!.retryDelayMs = 0;
+              throw new RecoverableModelError(
+                'MAR_AGENT_MODEL_PROTOCOL_ERROR',
+                'Fixture stream disconnected.'
+              );
+            }
+            if (ending === 'cancelled') cancel();
+            if (ending === 'truncated') {
+              yield { ...call, callId: 'incomplete', argumentError: 'Truncated fixture' };
+              yield { type: 'completed', reason: 'max_output' };
+            } else yield { type: 'completed', reason: 'tool_use' };
+          } else {
+            expect(request.messages.filter((message) => message.role === 'tool')).toEqual([
+              expect.objectContaining({
+                callId: call.callId,
+                content: expect.stringContaining('EARLY-RESULT'),
+                isError: false
+              })
+            ]);
             yield answer;
             yield complete;
           }
@@ -190,51 +279,73 @@ describe('Tool overlap diagnostics', () => {
         () => adapter
       );
       try {
-        const session = await agent.createSession({ workspace, title: 'Tool overlap' });
-        const execution = session.run({
-          prompt: 'Exercise the existing tool boundary.',
-          ...(ask ? { permissionMode: 'auto' } : {})
-        });
-        const eventTypes = [];
-        for await (const event of execution) eventTypes.push(event.type);
-        const result = await execution.result();
-        expect(result).toMatchObject({ status: 'completed' });
-        expect(actualTool).toHaveBeenCalledTimes(1);
-        expect(approval).toHaveBeenCalledTimes(ask ? 1 : 0);
-        expect(starts).toBe(2);
-        expect(eventTypes).not.toContain('diagnostic.tool_overlap');
-        const directory = await activeSessionDirectory(home, session.id);
-        const lines = await readFile(join(directory, 'events-000001.jsonl'), 'utf8');
-        expect(lines).toContain('execution.completed');
-        expect(lines).not.toContain('diagnostic.tool_overlap');
-        const sidecars = await readdir(directory, { withFileTypes: true });
-        expect(
-          sidecars.filter((file) => file.name.startsWith('tool-overlap-') && file.isFile())
-        ).toHaveLength(enabled && !blockTrace ? 1 : 0);
-        if (!enabled || blockTrace) return;
-        const trace = await readFile(
-          join(directory, `tool-overlap-${execution.executionId}.json`),
-          'utf8'
+        const session = await agent.createSession({ workspace });
+        const execution = session.run({ prompt: 'Fixture', permissionMode: 'full-access' });
+        cancel = () => execution.cancel();
+        const events = [];
+        for await (const event of execution) events.push(event.type);
+        const completes = ending === 'normal' || ending === 'recovered';
+        expect((await execution.result()).status).toBe(
+          completes ? 'completed' : ending === 'cancelled' ? 'cancelled' : 'failed'
         );
-        expect(trace).not.toContain('PRIVATE-');
-        const [round] = JSON.parse(trace).rounds;
-        const [call] = round.calls;
-        expect(call).toMatchObject({ kind: 'exec', eligible: !ask, serial: false });
-        const times = [
-          call.readyAtMs,
-          round.streamExitAtMs,
-          round.afterModelAtMs,
-          call.workAtMs,
-          call.handlerAtMs,
-          call.resultAtMs,
-          round.batchResultAtMs,
-          round.nextRequestAtMs
-        ];
-        expect(times.every(Number.isFinite)).toBe(true);
-        expect(times).toEqual([...times].sort((left, right) => left - right));
+        expect(starts).toBe(completes ? 2 : 1);
+        expect(actual).toHaveBeenCalledOnce();
+        const directory = await activeSessionDirectory(home, session.id);
+        const records: SessionRecord[] = (
+          await readFile(join(directory, 'events-000001.jsonl'), 'utf8')
+        )
+          .trim()
+          .split('\n')
+          .map((line) => JSON.parse(line));
+        const modelResults = records.filter(
+          (record) =>
+            record.type === 'model.context' && (record.payload as { role?: string }).role === 'tool'
+        );
+        expect(modelResults).toEqual([
+          expect.objectContaining({ payload: expect.objectContaining({ callId: call.callId }) })
+        ]);
+        expect(
+          events.filter((type) => type === 'tool.completed' || type === 'tool.failed')
+        ).toHaveLength(1);
+        if (ending === 'failed') {
+          const store = {
+            readResource: async () => {
+              throw new Error('Unexpected resource read');
+            },
+            readInputImages: async () => []
+          };
+          const restored = await restoreMessages(store, session.id, records, {
+            includeImages: false
+          });
+          expect(
+            restored.messages.some((message) => message.content.includes('may have run'))
+          ).toBe(false);
+          const afterCrash = await restoreMessages(
+            store,
+            session.id,
+            records.slice(
+              0,
+              records.findIndex((record) => record.type === 'tool.early_admitted') + 1
+            ),
+            { includeImages: false }
+          );
+          expect(afterCrash.messages).toContainEqual(
+            expect.objectContaining({
+              role: 'user',
+              contextKind: 'contextual',
+              content: expect.stringContaining('may have run')
+            })
+          );
+          expect(
+            afterCrash.messages.some(
+              (message) => message.role === 'tool_call' || message.role === 'tool'
+            )
+          ).toBe(false);
+        }
       } finally {
         await agent.dispose();
         await rm(home, { recursive: true, force: true });
+        vi.unstubAllEnvs();
       }
     }
   );
@@ -721,7 +832,6 @@ async function nativeEvents(
   protocol: AgentModelConfiguration['protocol'],
   source: readonly unknown[]
 ) {
-  let dispatches = 0;
   const server = createServer((request, response) => {
     request.resume();
     request.on('end', () => {
@@ -740,17 +850,11 @@ async function nativeEvents(
         : new OpenAiResponsesAdapter(configuration);
     const events: ModelEvent[] = [];
     for await (const event of adapter.start(
-      {
-        system: 'Timing fixture',
-        messages: [],
-        tools: [],
-        onRequestDispatched: () => dispatches++
-      },
+      { system: 'Timing fixture', messages: [], tools: [] },
       new AbortController().signal
     ))
       events.push(event);
     await adapter.close?.();
-    expect(dispatches).toBe(1);
     return events;
   } finally {
     await new Promise<void>((resolve, reject) =>
@@ -779,10 +883,9 @@ describe('Native generation timing normalization', () => {
       responsesTransport: { transport: 'WEBSOCKET' }
     });
     try {
-      const dispatched = vi.fn();
       const deltas: ModelEvent[] = [];
       for await (const event of adapter.start(
-        { system: 'Timing fixture', messages: [], tools: [], onRequestDispatched: dispatched },
+        { system: 'Timing fixture', messages: [], tools: [] },
         new AbortController().signal
       )) {
         if (event.type === 'text.delta') {
@@ -791,7 +894,6 @@ describe('Native generation timing normalization', () => {
         }
       }
       expect(deltas).toHaveLength(2);
-      expect(dispatched).toHaveBeenCalledTimes(1);
       expect(deltas.map((event) => modelStreamEventObservedAt(event))).toEqual([100, 100]);
     } finally {
       await adapter.close();

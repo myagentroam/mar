@@ -328,9 +328,9 @@ export class ExtensionSession {
     call: ToolCall,
     context: ExtensionOperationContext,
     snapshot?: ReadonlyMap<string, ExtensionToolBinding>,
-    onHandlerDispatch?: (eligible: boolean) => void
+    admitEarlyHandler?: (eligible: boolean) => Promise<void>
   ): Promise<ToolExecutionResult> {
-    return this.#toolDomain.invoke(call, context, snapshot, onHandlerDispatch);
+    return this.#toolDomain.invoke(call, context, snapshot, admitEarlyHandler);
   }
 
   async modelEvent(

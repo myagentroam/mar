@@ -10,6 +10,7 @@ import type { ClientToolDefinition } from '../tools/contracts.js';
 import type { ModelImage } from '../model/image.js';
 import type { ToolRuntimeContext } from '../tools/runtime-context.js';
 import type { RoundToolScope } from '../tools/execution.js';
+import { parseExecInput } from '../tools/local/exec.js';
 import type { SessionRuntime } from './session-runtime.js';
 import type { ExecutionToolSources } from './extension-tools.js';
 import type { ExtensionSession } from '../extensions/session.js';
@@ -60,6 +61,7 @@ export function createExecutionToolScope(input: {
     | 'diagnose'
     | 'composeModelSystem'
     | 'services'
+    | 'hooks'
   >;
   readonly operations: Pick<ExtensionOperations, 'enter'>;
   readonly scheduleTool: SessionRuntime['scheduleTool'];
@@ -222,7 +224,7 @@ export function createExecutionToolScope(input: {
                     operation,
                     roundBindings,
                     caller === 'direct' && context.parentCallId === undefined
-                      ? context.onHandlerDispatch
+                      ? context.admitEarlyHandler
                       : undefined
                   )
               )
@@ -252,6 +254,27 @@ export function createExecutionToolScope(input: {
     const toolScope: RoundToolScope = {
       context: toolContext,
       tools: roundTools,
+      canDispatchEarly: (call) => {
+        if (
+          call.name !== 'exec' ||
+          call.argumentError !== undefined ||
+          !call.callId ||
+          call.callId === 'unknown' ||
+          roundBindings.get('exec')?.source.kind !== 'builtin' ||
+          coreExtensions.hooks.hasInterceptors('tool.invoke') ||
+          !call.arguments ||
+          typeof call.arguments !== 'object' ||
+          Array.isArray(call.arguments)
+        )
+          return false;
+        if (!permissionPolicy.canDispatchWhileStreaming(call.arguments as Record<string, unknown>))
+          return false;
+        try {
+          return 'command' in parseExecInput(call.arguments);
+        } catch {
+          return false;
+        }
+      },
       expectations: roundMcpExpectations,
       extensionToolNames: new Set(
         [...roundBindings.values()]

@@ -145,6 +145,26 @@ export class ExecutionToolPermissions {
   get stop(): PermissionStop | undefined {
     return this.#stop;
   }
+  /** Preview only; never ask for approval or alter the permission-stop state here. */
+  canDispatchWhileStreaming(args: Record<string, unknown>): boolean {
+    if (this.#stop) return false;
+    if (this.mode !== 'auto') return args.permission == null;
+    try {
+      const permission = parsePermission(args.permission);
+      return permission === undefined || permission.action === 'allow';
+    } catch {
+      return false;
+    }
+  }
+  /** An unhandled ask stops the Execution; later calls must not run ahead of that decision. */
+  canStopAtApprovalBoundary(args: unknown): boolean {
+    if (this.mode !== 'auto' || this.approval || !record(args)) return false;
+    try {
+      return parsePermission(args.permission)?.action === 'ask';
+    } catch {
+      return false;
+    }
+  }
   assertDispatch(): void {
     if (this.#stop)
       throw new AgentError(

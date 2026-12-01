@@ -11,8 +11,11 @@ import type {
 import type { SessionStore } from '../session/store/contracts.js';
 import { MCP_DISCOVERY_DELIVERED } from '../session/mcp-discovery.js';
 import type { ClientToolDefinition } from '../tools/contracts.js';
-import { executeRoundTools, type RoundToolScope } from '../tools/execution.js';
-import { ToolOverlapTiming } from '../runtime/tool-overlap-timing.js';
+import {
+  createStreamingToolRound,
+  executeRoundTools,
+  type RoundToolScope
+} from '../tools/execution.js';
 import { pairedMcpToolNames } from '../tools/mcp/history.js';
 import {
   ExecutionToolPermissions,
@@ -121,7 +124,6 @@ export function createSessionExecutionFactory(ports: {
     >;
   store: Pick<
     SessionStore,
-    | 'writeToolOverlapTrace'
     | 'acquireSessionLease'
     | 'append'
     | 'readExecutionState'
@@ -358,7 +360,6 @@ export function createSessionExecutionFactory(ports: {
         return operation;
       });
     let finalAnswer = '';
-    let saveToolOverlapTrace: (() => Promise<void>) | undefined;
     let executionToolSources: ExecutionToolSources | undefined;
     let releaseImageBytes: (() => void) | undefined;
     const contextGc = new ContextGcRuntime();
@@ -1271,28 +1272,8 @@ export function createSessionExecutionFactory(ports: {
               return { round: { request: prepared, toolScope } };
             }
           });
-          const toolOverlapTiming =
-            process.env.MAR_AGENT_TRACE_TOOL_OVERLAP === '1' && store.writeToolOverlapTrace
-              ? new ToolOverlapTiming()
-              : undefined;
-          if (toolOverlapTiming) {
-            saveToolOverlapTrace = async () => {
-              // Even a caught history-write error can poison the writer. Keep traces separate.
-              try {
-                const trace = toolOverlapTiming.snapshot();
-                if (trace.rounds.length)
-                  await store.writeToolOverlapTrace?.(sessionId, executionId, {
-                    protocol: selectedModel.protocol,
-                    ...trace
-                  });
-              } catch {
-                // Best-effort diagnostic only.
-              }
-            };
-          }
           const completed = await executionOwner.runMainLoop({
             mode,
-            ...(toolOverlapTiming === undefined ? {} : { toolOverlapTiming }),
             sourceType: sessionSource.type,
             permissionStop: () => permissionPolicy.stop,
             signal: controller.signal,
@@ -1312,6 +1293,21 @@ export function createSessionExecutionFactory(ports: {
               }),
             prepareRound,
             runTools: executeRoundTools,
+            ...(mode === 'run' && process.env.MAR_AGENT_EARLY_EXEC !== '0'
+              ? {
+                  openToolRound: (scope) =>
+                    createStreamingToolRound(scope, async (call) => {
+                      await withRecordProjection(() =>
+                        store.append(sessionId, {
+                          type: 'tool.early_admitted',
+                          payload: { callId: call.callId },
+                          executionId,
+                          turnId
+                        })
+                      );
+                    })
+                }
+              : {}),
             startModel: async function* (request) {
               let contextAcknowledgementFailed = false;
               yield* modelLifecycle.start(request, async () => {
@@ -1396,10 +1392,8 @@ export function createSessionExecutionFactory(ports: {
         ),
       emit,
       endParent: () => {},
-      finalize: async (failed) => {
-        // The terminal outcome and Compact boundary are already decided; retain the lease for the sidecar.
-        if (saveToolOverlapTrace) await saveToolOverlapTrace();
-        return executionOwner.finish({
+      finalize: (failed) =>
+        executionOwner.finish({
           failed,
           reason:
             controller.signal.reason ?? new AgentError('MAR_AGENT_CANCELLED', 'Execution ended.'),
@@ -1418,8 +1412,7 @@ export function createSessionExecutionFactory(ports: {
             sessionRuntime.deactivateExecution(executionOwner);
             sessionRuntime.sessionBackend?.kick();
           }
-        });
-      },
+        }),
       settle: (status) => {
         inputs.settleExecution(executionId, status);
         sessionRuntime.unregisterExecution(executionOwner);

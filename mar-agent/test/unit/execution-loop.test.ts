@@ -13,7 +13,14 @@ import type { ToolRuntimeContext } from '../../src/tools/runtime-context.js';
 import { ExecutionLoop, type ExecutionLoopInput } from '../../src/runtime/execution.js';
 import { TodoStore } from '../../src/tools/agent/todo.js';
 import { sleepToolDefinition } from '../../src/tools/agent/sleep.js';
-import { executeRoundTools, type RoundToolScope } from '../../src/tools/execution.js';
+import {
+  createStreamingToolRound,
+  executeRoundTools,
+  type RoundToolScope
+} from '../../src/tools/execution.js';
+import { execToolDefinition } from '../../src/tools/local/exec.js';
+import { ExecutionToolPermissions } from '../../src/tools/permissions.js';
+import { RecoverableModelError } from '../../src/model/errors/common.js';
 import { createSessionToolScheduler } from '../../src/tools/scheduler.js';
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -94,6 +101,170 @@ async function fixture(
 }
 
 describe('Execution loop boundaries', () => {
+  it.each(['disconnect', 'output limit', 'provider cancellation'] as const)(
+    'does not admit a queued exec after %s requires discarding the tool batch',
+    async (ending) => {
+      const queued = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const admit = vi.fn(async () => {});
+      const invoke = vi.fn(async () => ({ content: 'must not execute' }));
+      let starts = 0;
+      const f = await fixture(
+        async function* ({ retryState }) {
+          if (starts++ > 0) {
+            yield { type: 'text.completed', itemId: 'answer', text: 'Recovered.' };
+            yield { type: 'completed', reason: 'completed' };
+            return;
+          }
+          yield { type: 'client_tool.call', callId: 'queued', name: 'exec', arguments: {} };
+          await queued.promise;
+          if (ending !== 'provider cancellation')
+            yield {
+              type: 'client_tool.call',
+              callId: 'partial',
+              name: 'exec',
+              arguments: {},
+              argumentError: 'Incomplete arguments.'
+            };
+          if (ending === 'disconnect') {
+            retryState!.retryDelayMs = 25;
+            // The Session lock becomes available after the disconnect, during the retry delay.
+            setImmediate(() => release.resolve());
+            throw new RecoverableModelError(
+              'MAR_AGENT_MODEL_PROTOCOL_ERROR',
+              'Fixture disconnect.'
+            );
+          }
+          yield { type: 'usage', usage: { outputTokens: 32 } };
+          yield {
+            type: 'completed',
+            reason: ending === 'output limit' ? 'max_output' : 'cancelled'
+          };
+          // An adapter can do asynchronous cleanup after yielding its terminal event.
+          release.resolve();
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        },
+        [execToolDefinition]
+      );
+      const loop = new ExecutionLoop({
+        ...f.input,
+        openToolRound: (scope) =>
+          createStreamingToolRound(
+            {
+              ...scope,
+              canDispatchEarly: (call) => call.argumentError === undefined,
+              schedule: async (_tool, run) => {
+                queued.resolve();
+                await release.promise;
+                return run();
+              },
+              context: {
+                ...scope.context,
+                invokeTool: async (_call, context) => {
+                  await context.admitEarlyHandler?.(true);
+                  return invoke();
+                }
+              }
+            },
+            admit
+          )
+      });
+      if (ending === 'disconnect') {
+        expect(await loop.run()).toMatchObject({ finalAnswer: 'Recovered.' });
+        expect(starts).toBe(2);
+      } else {
+        await expect(loop.run()).rejects.toMatchObject({
+          code:
+            ending === 'output limit'
+              ? 'MAR_AGENT_MODEL_OUTPUT_INCOMPLETE'
+              : 'MAR_AGENT_EXECUTION_CANCELLED'
+        });
+        expect(starts).toBe(1);
+      }
+      expect(admit).not.toHaveBeenCalled();
+      expect(invoke).not.toHaveBeenCalled();
+      expect(f.input.messages.some((message) => message.role === 'tool_call')).toBe(false);
+    }
+  );
+
+  it.each(['serial', 'unhandled approval'] as const)(
+    'runs an early exec without letting a later exec overtake %s',
+    async (boundary) => {
+      const first = Promise.withResolvers<void>();
+      const afterModel = vi.fn(async () => {});
+      const invoke = vi.fn(async (id: string) => {
+        if (id === 'a') first.resolve();
+      });
+      const admission = vi.fn(async () => {});
+      const serial = {
+        ...execToolDefinition,
+        name: 'serial_fixture',
+        parallelSafety: boundary === 'serial' ? 'serial' : 'safe'
+      } as const;
+      let round = 0;
+      const f = await fixture(
+        async function* () {
+          if (round++ === 0) {
+            for (const [callId, name] of [
+              ['a', 'exec'],
+              ['b', serial.name],
+              ['c', 'exec']
+            ] as const)
+              yield {
+                type: 'client_tool.call',
+                callId,
+                name,
+                arguments:
+                  callId === 'b' && boundary === 'unhandled approval'
+                    ? { permission: { action: 'ask', reason: 'Fixture approval' } }
+                    : {}
+              };
+            await first.promise;
+            expect(invoke.mock.calls).toEqual([['a']]);
+            expect(afterModel).not.toHaveBeenCalled();
+            yield { type: 'completed', reason: 'tool_use' };
+          } else {
+            yield { type: 'text.completed', itemId: 'answer', text: 'Done.' };
+            yield { type: 'completed', reason: 'completed' };
+          }
+        },
+        [execToolDefinition, serial]
+      );
+      const loop = new ExecutionLoop({
+        ...f.input,
+        afterModel,
+        openToolRound: (scope) =>
+          createStreamingToolRound(
+            {
+              ...scope,
+              canDispatchEarly: (call) => call.name === 'exec',
+              context: {
+                ...scope.context,
+                permissionPolicy: new ExecutionToolPermissions('auto', {
+                  sessionId: 'fixture-session',
+                  executionId: 'fixture-execution'
+                }),
+                invokeTool: async (call, context) => {
+                  await context.admitEarlyHandler?.(true);
+                  await invoke(call.callId!);
+                  return { content: call.callId! };
+                }
+              }
+            },
+            admission
+          )
+      });
+      expect((await loop.run()).finalAnswer).toBe('Done.');
+      expect(invoke.mock.calls).toEqual([['a'], ['b'], ['c']]);
+      expect(admission.mock.calls).toEqual([[expect.objectContaining({ callId: 'a' })]]);
+      expect(
+        f.input.messages
+          .filter((message) => message.role === 'tool')
+          .map((message) => message.callId)
+      ).toEqual(['a', 'b', 'c']);
+    }
+  );
+
   it('keeps compaction output transient and never invokes the completed-output writer', async () => {
     const f = await fixture(async function* () {
       yield { type: 'text.completed', itemId: 'summary', text: 'Transient summary' };

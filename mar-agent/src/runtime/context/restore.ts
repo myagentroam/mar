@@ -15,6 +15,7 @@ import { restoreCompactTail } from '../compaction/retained-context.js';
 import type { EnvironmentContextState } from './contracts.js';
 import { environmentContextUpdate, restoreEnvironmentState } from './environment.js';
 import { buildContextProjection, type ContextProjection } from './projection.js';
+import type { SessionRecord } from '../../session/record-contract.js';
 
 type RestoreStore = Pick<SessionStore, 'readResource' | 'readInputImages'>;
 
@@ -42,7 +43,7 @@ export async function readResourceImages(
 export async function restoreMessages(
   store: RestoreStore,
   sessionId: string,
-  records: readonly import('../../session/record-contract.js').SessionRecord[],
+  records: readonly SessionRecord[],
   options: {
     includeImages: boolean;
     strictImages?: boolean;
@@ -67,6 +68,7 @@ export async function restoreMessages(
   let currentTurnUserIndex: number | undefined;
   let environmentState: EnvironmentContextState | undefined;
   const pendingInputs = pendingDeferredInputs(records);
+  const unresolved = unresolvedEarlyDispatches(records);
   for (const record of records) {
     const messageStart = messages.length;
     const applied = appliedInputRecord(record);
@@ -193,6 +195,14 @@ export async function restoreMessages(
         if (message) messages.push(message);
         environmentState = current;
       }
+    } else if (unresolved.has(record.recordId)) {
+      // The provider may never have sent the native call item. Do not synthesize a protocol item.
+      messages.push({
+        role: 'user',
+        contextKind: 'contextual',
+        content:
+          'A previously admitted exec may have run, but no tool result was committed. Verify its effects before attempting the operation again.'
+      });
     } else if (record.type === 'model.context') {
       const message = modelProjection.get(record.recordId);
       if (message) {
@@ -228,4 +238,18 @@ export async function restoreMessages(
     ignoredImages,
     currentTurnUserIndex
   };
+}
+
+/** Recover bounded unresolved admissions without retaining command text or replaying calls. */
+function unresolvedEarlyDispatches(records: readonly SessionRecord[]): Set<string> {
+  const pending = new Map<string, string>();
+  for (const record of records) {
+    if (record.type !== 'tool.early_admitted' && record.type !== 'model.context') continue;
+    const payload = record.payload as Record<string, unknown>;
+    if (typeof payload.callId !== 'string') continue;
+    const key = JSON.stringify([record.executionId, payload.callId]);
+    if (record.type === 'tool.early_admitted') pending.set(key, record.recordId);
+    else if (payload.role === 'tool') pending.delete(key);
+  }
+  return new Set([...pending.values()].slice(-16));
 }

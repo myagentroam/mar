@@ -1,7 +1,10 @@
 import { AgentError, describeAgentError } from '../error.js';
 import { THOUGHT_TOOL_NAME } from '../runtime/context/thought-contract.js';
-import type { ClientToolCall, ExecutedToolCall } from '../runtime/tool-round-contract.js';
-import type { ToolOverlapRoundTiming } from '../runtime/tool-overlap-timing.js';
+import type {
+  ClientToolCall,
+  ExecutedToolCall,
+  StreamingToolRound
+} from '../runtime/tool-round-contract.js';
 export type { ClientToolCall, ExecutedToolCall } from '../runtime/tool-round-contract.js';
 import type { EventPayload } from '../runtime/events.js';
 import { toolEventSummary } from '../runtime/event-projection.js';
@@ -29,7 +32,11 @@ import { publishModelResources } from '../runtime/resource-publication.js';
 import { executeRegisteredTool } from './runtime.js';
 import { failedToolResultExtensions } from './result-extensions.js';
 import { permissionStopFromError } from './permissions.js';
-import { scheduleToolCallBatch, type createSessionToolScheduler } from './scheduler.js';
+import {
+  createToolCallScheduler,
+  scheduleToolCallBatch,
+  type createSessionToolScheduler
+} from './scheduler.js';
 import type { ToolCall } from './contracts.js';
 import { readThoughtInput, thoughtToolDefinition } from './agent/thought.js';
 
@@ -40,6 +47,7 @@ export interface RoundToolScope {
     'codeMode' | 'expectedMcpTool' | 'searchMcpTools' | 'recentImages'
   >;
   readonly tools: readonly ClientToolDefinition[];
+  readonly canDispatchEarly?: (call: ClientToolCall) => boolean;
   readonly expectations: ReadonlyMap<string, McpToolCallContext['expectedTool']>;
   readonly extensionToolNames: ReadonlySet<string>;
   readonly schedule: ReturnType<typeof createSessionToolScheduler>;
@@ -137,18 +145,13 @@ export async function createRoundToolRuntimeContext(
   };
 }
 
-/** Complete every call in model order even if individual execution fails. */
-export async function executeRoundTools(
-  calls: readonly ClientToolCall[],
-  scope: RoundToolScope,
-  timing?: ToolOverlapRoundTiming
-): Promise<ExecutedToolCall[]> {
-  const executeCall = async (
+function createRoundToolExecutor(scope: RoundToolScope) {
+  const run = async (
     call: ClientToolCall,
     signal: AbortSignal = scope.context.signal,
-    caller: ToolCaller = 'direct',
-    parentCallId?: string
+    admitEarlyHandler?: NonNullable<ToolRuntimeContext['admitEarlyHandler']>
   ): Promise<ExecutedToolCall> => {
+    const caller: ToolCaller = 'direct';
     const inputFields =
       call.name === THOUGHT_TOOL_NAME
         ? thoughtToolDefinition.eventInputFields
@@ -161,7 +164,6 @@ export async function executeRoundTools(
       type: 'tool.started',
       toolName: call.name,
       callId: call.callId,
-      ...(parentCallId === undefined ? {} : { parentCallId }),
       input: publicInput
     });
     try {
@@ -179,7 +181,7 @@ export async function executeRoundTools(
         arguments_ = structuredClone(arguments_);
       }
       const context = await createRoundToolRuntimeContext(scope, call, signal);
-      if (timing) context.onHandlerDispatch = (eligible) => timing.handlerStarted(call, eligible);
+      if (admitEarlyHandler) context.admitEarlyHandler = admitEarlyHandler;
       const runTool = () => {
         signal.throwIfAborted();
         return executeRegisteredTool(call.name, arguments_, call.callId, context);
@@ -233,7 +235,6 @@ export async function executeRoundTools(
         ...(output.resultExtensions ? { resultExtensions: output.resultExtensions } : {}),
         toolName: call.name,
         callId: call.callId,
-        ...(parentCallId === undefined ? {} : { parentCallId }),
         summary: eventSummary.summary,
         truncated: output.truncated === true || modelOutput.truncated,
         ...(eventSummary.truncated ? { summaryTruncated: true } : {}),
@@ -283,7 +284,6 @@ export async function executeRoundTools(
           : {}),
         toolName: call.name,
         callId: call.callId,
-        ...(parentCallId === undefined ? {} : { parentCallId }),
         code: diagnostic.code,
         message: diagnostic.message,
         ...(permissionStopFromError(error)
@@ -322,14 +322,116 @@ export async function executeRoundTools(
     }
   };
 
-  if (!timing) return scheduleToolCallBatch(calls, scope.tools, executeCall);
-  const serialNames = new Set(
-    scope.tools.filter((tool) => tool.parallelSafety === 'serial').map((tool) => tool.name)
+  return run;
+}
+
+/** Complete every call in model order even if individual execution fails. */
+export function executeRoundTools(
+  calls: readonly ClientToolCall[],
+  scope: RoundToolScope
+): Promise<ExecutedToolCall[]> {
+  return scheduleToolCallBatch(calls, scope.tools, createRoundToolExecutor(scope));
+}
+
+/** A deferred entry occupies its round barrier immediately, but not the Session tool lock. */
+export function createStreamingToolRound(
+  scope: RoundToolScope,
+  admit: (call: ClientToolCall) => Promise<void>
+): StreamingToolRound {
+  const execute = createRoundToolExecutor(scope);
+  const gate = Promise.withResolvers<void>();
+  const controller = new AbortController();
+  const signal = AbortSignal.any([scope.context.signal, controller.signal]);
+  let released = false;
+  let stopped = false;
+  let admitted = false;
+  let approvalBoundaryQueued = false;
+  const stop = (cancelInFlight = true) => {
+    stopped = true;
+    if (cancelInFlight) controller.abort();
+    gate.resolve();
+  };
+  type Entry = {
+    name: string;
+    call: ClientToolCall;
+    admitted: boolean;
+    blockedByApproval: boolean;
+  };
+  const schedule = createToolCallScheduler<Entry, ExecutedToolCall | undefined>(
+    scope.tools,
+    async (entry) => {
+      const early =
+        !released && !entry.blockedByApproval && scope.canDispatchEarly?.(entry.call) === true;
+      if (!early) await gate.promise;
+      if (stopped || signal.aborted) return undefined;
+      return execute(
+        entry.call,
+        signal,
+        early
+          ? async (eligible) => {
+              signal.throwIfAborted();
+              if (stopped) throw new AgentError('MAR_AGENT_CANCELLED', 'Tool round is closed.');
+              if (!eligible)
+                throw new AgentError(
+                  'MAR_AGENT_TOOL_NOT_AVAILABLE',
+                  'Early tool binding is no longer eligible.'
+                );
+              if (!released) {
+                await admit(entry.call);
+                entry.admitted = admitted = true;
+                if (stopped) throw new AgentError('MAR_AGENT_CANCELLED', 'Tool round is closed.');
+              }
+            }
+          : undefined
+      );
+    }
   );
-  return scheduleToolCallBatch(calls, scope.tools, async (call) => {
-    timing.workStarted(call, serialNames.has(call.name));
-    const result = await executeCall(call);
-    timing.resultReady(call, result.failed);
-    return result;
-  });
+  const entries: {
+    entry: Entry;
+    result: Promise<PromiseSettledResult<ExecutedToolCall | undefined>>;
+  }[] = [];
+  return {
+    enqueue(call) {
+      const entry = {
+        name: call.name,
+        call,
+        admitted: false,
+        blockedByApproval: approvalBoundaryQueued
+      };
+      if (scope.context.permissionPolicy?.canStopAtApprovalBoundary(call.arguments))
+        approvalBoundaryQueued = true;
+      entries.push({
+        entry,
+        result: schedule(entry).then(
+          (value) => ({ status: 'fulfilled', value }),
+          (reason: unknown) => {
+            stop();
+            return { status: 'rejected', reason };
+          }
+        )
+      });
+    },
+    hasAdmitted: () => admitted,
+    async finish() {
+      released = true;
+      gate.resolve();
+      const settled = await Promise.all(entries.map(({ result }) => result));
+      const failure = settled.find((result) => result.status === 'rejected');
+      if (failure) throw failure.reason;
+      return settled.flatMap((result) =>
+        result.status === 'fulfilled' && result.value ? [result.value] : []
+      );
+    },
+    async stop(cancelInFlight) {
+      stop(cancelInFlight);
+      const settled = await Promise.all(entries.map(({ result }) => result));
+      return settled.flatMap((result, index) =>
+        result.status === 'fulfilled' &&
+        result.value &&
+        (released || entries[index]!.entry.admitted)
+          ? [result.value]
+          : []
+      );
+    }
+  };
 }

@@ -131,8 +131,6 @@ export interface ModelRequest {
   images?: readonly ModelImage[];
   /** Awaited by the request; cancel via its signal rather than awaiting a close that joins it. */
   onAttemptDiagnostic?: (diagnostic: ModelAttemptDiagnostic) => Promise<void> | void;
-  /** Internal monotonic timing probe at transport dispatch; never serialized upstream. */
-  onRequestDispatched?: () => void;
 }
 export type ModelStopReason = 'completed' | 'tool_use' | 'pause' | 'max_output' | 'cancelled';
 export type ModelEvent =
