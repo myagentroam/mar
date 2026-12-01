@@ -28,13 +28,22 @@ export const notificationsZhCN = {
     webPushConfiguration: {
       title: 'Web Push 离线推送',
       description:
-        '允许用户为移动端开启离线推送。同一账号任意工作台连接在线时不发送 Push；不影响站内通知、在线系统通知或邮件。实际送达受浏览器、系统和网络限制。'
+        '允许用户为移动端开启离线推送。同一账号任意工作台连接在线时不发送 Push；不影响站内通知或邮件。实际送达受浏览器、系统和网络限制。'
+    },
+    sessionSource: '会话：{name}',
+    preferences: {
+      title: '通知偏好',
+      summary:
+        '通知始终会出现在工作台。所有工作台离线时，Agent 通知、审批与待回答请求可以发邮件；Push 还可用于其他活动通知。',
+      channels: '离线渠道',
+      email: '发送到我的账号邮箱',
+      push: '推送到我已订阅的移动设备',
+      save: '保存偏好',
+      saved: '已保存通知偏好。',
+      retry: '重试',
+      loading: '正在加载通知偏好…'
     },
     systemNotifications: {
-      title: '系统通知',
-      enable: '开启系统通知',
-      disable: '关闭系统通知',
-      summary: '切换到其他页面或应用时，仍可收到通知。关闭工作台后不再提醒。',
       enabled: '已开启',
       disabled: '未开启',
       denied: '通知权限已被拒绝，请在浏览器通知设置中允许当前网站。',

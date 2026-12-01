@@ -20,6 +20,7 @@ import {
   directNodeEventSchema,
   marctlExecutionCredentialRequestSchema,
   modelUsageBatchSchema,
+  notificationChannelsApiVersion,
   scheduledTasksApiVersion,
   terminalDirectNodeEventSchema,
   remoteDesktopDirectNodeEventSchema,
@@ -64,8 +65,6 @@ import {
   type ExecutionPreparer,
   type ScheduledRunAuthorizer
 } from '@myagentroam/server-core/scheduled-run-authorization-channel';
-import { resolveMailNotification } from '@myagentroam/server-core/mail-notification-channel';
-import type { MailNotificationService } from '@myagentroam/server-core/mail-notification-service';
 import {
   resolveNotificationChannels,
   type NotificationChannelService
@@ -123,7 +122,6 @@ export interface NodeControlConsumers extends NodeMessageConsumers {
   ) => Promise<boolean>;
   readonly recentRunDisconnected: (nodeId: string) => Promise<void>;
   readonly modelUsage: Pick<ModelUsageStore, 'consume'>;
-  readonly mailNotifications: Pick<MailNotificationService, 'send'>;
   readonly notificationChannels: Pick<NotificationChannelService, 'send'>;
   readonly scheduleAuthorizer: ScheduledRunAuthorizer;
   readonly scheduledTaskConnectionChanged?: (nodeId: string) => void;
@@ -153,7 +151,7 @@ export class NodeControl extends NodeIdentityControl {
       ...(this.consumers.nodeUpgradeProgress === undefined
         ? {}
         : { nodeUpgradeProgress: { apiVersion: 1 } }),
-      notificationChannels: { apiVersion: 1 }
+      notificationChannels: { apiVersion: notificationChannelsApiVersion }
     };
   }
 
@@ -813,6 +811,21 @@ export class NodeControl extends NodeIdentityControl {
     return this.requestBroker.request(nodeId, operation, data, user, timeoutMs, signal);
   }
 
+  async notificationAttentionPending(
+    nodeId: string,
+    data: import('@myagentroam/protocol').NotificationAttentionRequest
+  ): Promise<boolean> {
+    const socket = this.sockets.get(nodeId);
+    if (socket === undefined) return false;
+    const result = await this.requestBroker
+      .requestNotificationAttention(nodeId, data)
+      .catch(() => undefined);
+    return (
+      this.sockets.get(nodeId) === socket &&
+      (result as { pending?: unknown } | undefined)?.pending === true
+    );
+  }
+
   supportsScheduledTasks(nodeId: string): boolean {
     return this.nodeCapabilities(nodeId)?.scheduledTasks?.apiVersion === scheduledTasksApiVersion;
   }
@@ -869,20 +882,6 @@ export class NodeControl extends NodeIdentityControl {
         {
           error: {
             code: 'NOTIFICATION_ACCESS_DENIED',
-            message: 'The Node connection is no longer valid.'
-          }
-        },
-        envelope.id
-      );
-      return;
-    }
-    if (envelope.type === 'mail.notification.send') {
-      this.send(
-        socket,
-        'mail.notification.response',
-        {
-          error: {
-            code: 'MAIL_SERVER_UNAVAILABLE',
             message: 'The Node connection is no longer valid.'
           }
         },
@@ -1006,19 +1005,6 @@ export class NodeControl extends NodeIdentityControl {
             this.sendError(socket, 'USAGE_STORAGE_UNAVAILABLE', envelope.id);
         }
       });
-      return true;
-    }
-    if (envelope.type === 'mail.notification.send') {
-      await this.messageProjector.enqueueSessionProjection(nodeId, () =>
-        resolveMailNotification({
-          nodeId,
-          envelope,
-          isCurrentConnection: () => this.sockets.get(nodeId) === socket,
-          service: this.consumers.mailNotifications,
-          respond: (payload) =>
-            this.send(socket, 'mail.notification.response', payload, envelope.id)
-        })
-      );
       return true;
     }
     if (envelope.type === 'notification.channels.send') {

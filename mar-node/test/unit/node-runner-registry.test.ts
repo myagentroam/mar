@@ -68,8 +68,7 @@ describe('Node Runner registry', () => {
       name: 'mar_schedule',
       tools: ['get_scheduled_task', 'create_scheduled_task', 'update_scheduled_task']
     },
-    { name: 'mar_notification', tools: ['send_email_notification'] },
-    { name: 'mar_notification', tools: ['send_email_notification', 'send_notification'] }
+    { name: 'mar_notification', tools: ['send_notification'] }
   ])(
     'preserves trusted direct/programmatic policy for $name ($tools) and Execution scope',
     ({ name, tools }) => {

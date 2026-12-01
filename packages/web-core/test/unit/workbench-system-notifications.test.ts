@@ -87,11 +87,11 @@ async function fixture(
   const workerEvents = new EventTarget();
   const displayed: {
     tag: string;
-    data: { type: string; account: string; projectionId?: string };
+    data: { type: string; account: string };
     close: ReturnType<typeof vi.fn>;
   }[] = [];
   const registration = {
-    active: { postMessage: (_value: unknown, _ports: unknown[]) => {} },
+    active: {},
     showNotification: vi.fn(
       async (_title: string, _options: NotificationOptions): Promise<void> => undefined
     ),
@@ -100,47 +100,6 @@ async function fixture(
     )
   };
   const getRegistration = vi.fn(async () => registration);
-  let workerSource = '';
-  (directDownloadServiceWorkerPlugin().generateBundle as (...args: unknown[]) => void).call({
-    emitFile: (asset: { source: string }) => {
-      workerSource = asset.source;
-    }
-  });
-  const listeners = new Map<string, (event: unknown) => void>();
-  const client = {
-    id: 'page-1',
-    url: location.href,
-    postMessage: (data: unknown, ports: unknown[]) => {
-      const event = new Event('message');
-      Object.assign(event, { data, ports });
-      workerEvents.dispatchEvent(event);
-    }
-  };
-  const windows = [client];
-  const reloadWorker = () =>
-    runInNewContext(workerSource, {
-      self: {
-        addEventListener: (name: string, callback: (event: unknown) => void) =>
-          listeners.set(name, callback),
-        location: { origin: location.origin },
-        registration,
-        clients: { get: async () => client, matchAll: async () => windows }
-      },
-      URL,
-      MessageChannel,
-      setTimeout,
-      clearTimeout
-    });
-  reloadWorker();
-  registration.active.postMessage = (data, ports) =>
-    listeners.get('message')!({
-      data,
-      ports,
-      source: client,
-      waitUntil: (pending: Promise<void>) => {
-        void pending;
-      }
-    });
   vi.stubGlobal('navigator', {
     userAgent: options.userAgent ?? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
     platform: options.platform ?? 'Win32',
@@ -189,8 +148,6 @@ async function fixture(
     windowEvents,
     location,
     workerEvents,
-    reloadWorker,
-    windows,
     displayed,
     registration,
     getRegistration,
@@ -203,32 +160,6 @@ async function fixture(
 }
 
 describe('Workbench system notifications', () => {
-  it('deduplicates simultaneous PC system requests in the existing Worker', async () => {
-    const f = await fixture({ enabled: true });
-    f.browser.focused = false;
-    await Promise.all([f.system.show(notification()), f.system.show(notification())]);
-    expect(f.registration.showNotification).toHaveBeenCalledOnce();
-    await f.system.show(notification());
-    expect(f.registration.showNotification).toHaveBeenCalledOnce();
-  });
-
-  it('suppresses a background PC system request when another same-account workbench is foreground', async () => {
-    const f = await fixture({ enabled: true });
-    f.browser.focused = false;
-    f.windows.push({
-      id: 'page-2',
-      url: f.location.href,
-      postMessage: (_data, ports) => {
-        const port = ports[0] as { postMessage(value: unknown): void; close(): void };
-        port.postMessage({ valid: true, foreground: true });
-        port.close();
-      }
-    });
-    await f.system.show(notification());
-    expect(f.registration.showNotification).not.toHaveBeenCalled();
-    expect(f.state.notificationRevision.value).toBe(0);
-  });
-
   it('requests permission only on explicit opt-in and shares the account preference across pages', async () => {
     const f = await fixture();
     expect(f.system.status.value).toBe('disabled');
@@ -285,8 +216,8 @@ describe('Workbench system notifications', () => {
     ['hidden', 'hidden', false, true],
     ['foreground', 'visible', true, false]
   ] as const)(
-    'projects a confirmed notification with the page %s',
-    async (_label, visibility, focused, shouldShow) => {
+    'keeps a connected notification in-app with the page %s',
+    async (_label, visibility, focused, staysUnread) => {
       const f = await fixture({ enabled: true });
       f.browser.visibility = visibility;
       f.browser.focused = focused;
@@ -297,16 +228,7 @@ describe('Workbench system notifications', () => {
         notification: { ...canonical, title: 'Stale event title' }
       });
       await vi.waitFor(() => expect(f.state.notifications.value[0]).toBeDefined());
-      if (shouldShow) {
-        await vi.waitFor(() => expect(f.registration.showNotification).toHaveBeenCalledOnce());
-        expect(f.registration.showNotification).toHaveBeenCalledWith(
-          canonical.title,
-          expect.objectContaining({
-            body: canonical.message,
-            tag: 'mar.workbench:admin:new-run',
-            data: expect.objectContaining({ account: 'admin', id: 'new-run' })
-          })
-        );
+      if (staysUnread) {
         expect(f.state.unreadCount.value).toBe(1);
         expect(f.request.mock.calls.filter(([, init]) => init?.method === 'POST')).toEqual([]);
       } else {
@@ -315,7 +237,7 @@ describe('Workbench system notifications', () => {
       }
       f.state.projectServerMessage({ type: 'notification.created', notification: canonical });
       await f.state.load();
-      expect(f.registration.showNotification).toHaveBeenCalledTimes(shouldShow ? 1 : 0);
+      expect(f.registration.showNotification).not.toHaveBeenCalled();
     }
   );
 
@@ -340,16 +262,16 @@ describe('Workbench system notifications', () => {
     ['touchscreen desktop', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Win32', 10, true],
     ['Mac desktop', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15)', 'MacIntel', 0, true]
   ] as const)(
-    'applies online display policy without changing the notification preference: %s',
-    async (_label, userAgent, platform, maxTouchPoints, shouldShow) => {
+    'limits offline Push settings to mobile platforms: %s',
+    async (_label, userAgent, platform, maxTouchPoints, desktop) => {
       const f = await fixture({ enabled: true, userAgent, platform, maxTouchPoints });
       f.browser.visibility = 'hidden';
       f.browser.focused = false;
       const canonical = notification();
       f.server.entries = [canonical];
       await f.state.load();
-      await f.system.show(canonical);
-      expect(f.registration.showNotification).toHaveBeenCalledTimes(shouldShow ? 1 : 0);
+      expect(f.system.mode).toBe(desktop ? 'desktop-system' : 'mobile-push');
+      expect(f.registration.showNotification).not.toHaveBeenCalled();
       expect(f.system.enabled.value).toBe(true);
       expect(f.system.status.value).toBe('enabled');
       expect(f.storage.get('mar.workbench.system-notifications.v1.admin')).toBe('true');
@@ -375,67 +297,14 @@ describe('Workbench system notifications', () => {
     expect(f.registration.showNotification).not.toHaveBeenCalled();
   });
 
-  it('keeps unread notifications when display fails or permission is revoked', async () => {
+  it('keeps background notifications unread even with browser permission denied', async () => {
     const f = await fixture({ enabled: true });
     f.browser.focused = false;
-    f.registration.showNotification.mockRejectedValueOnce(new Error('OS notification failed'));
-    f.server.entries = [notification()];
-    f.state.projectServerMessage({
-      type: 'notification.created',
-      notification: f.server.entries[0]
-    });
-    await vi.waitFor(() => expect(f.registration.showNotification).toHaveBeenCalledOnce());
-    expect(f.state.unreadCount.value).toBe(1);
     f.browser.permission = 'denied';
-    f.server.entries = [notification('revoked')];
-    f.state.projectServerMessage({
-      type: 'notification.created',
-      notification: f.server.entries[0]
-    });
-    await f.state.load();
-    expect(f.system.status.value).toBe('denied');
-    expect(f.registration.showNotification).toHaveBeenCalledOnce();
-  });
-
-  it.each(['read', 'removed'] as const)(
-    'does not display a notification that becomes %s while registration is pending',
-    async (change) => {
-      const f = await fixture({ enabled: true });
-      f.browser.focused = false;
-      let resolveRegistration!: (registration: typeof f.registration) => void;
-      f.getRegistration.mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolveRegistration = resolve;
-          })
-      );
-      const entry = notification();
-      f.server.entries = [entry];
-      f.state.projectServerMessage({ type: 'notification.created', notification: entry });
-      await vi.waitFor(() => expect(resolveRegistration).toBeDefined());
-      f.server.entries = change === 'read' ? [{ ...entry, read: true }] : [];
-      await f.state.load();
-      resolveRegistration(f.registration);
-      await vi.waitFor(() => expect(f.getRegistration).toHaveResolved());
-      expect(f.registration.showNotification).not.toHaveBeenCalled();
-    }
-  );
-
-  it('cancels a pending display across an off/on cycle', async () => {
-    const f = await fixture({ enabled: true });
-    f.browser.focused = false;
-    let resolveRegistration!: (registration: typeof f.registration) => void;
-    f.getRegistration.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveRegistration = resolve;
-        })
-    );
-    const displaying = f.system.show(notification());
-    await f.system.setEnabled(false);
-    await f.system.setEnabled(true);
-    resolveRegistration(f.registration);
-    await displaying;
+    const entry = notification();
+    f.server.entries = [entry];
+    f.state.projectServerMessage({ type: 'notification.created', notification: entry });
+    await vi.waitFor(() => expect(f.state.unreadCount.value).toBe(1));
     expect(f.registration.showNotification).not.toHaveBeenCalled();
   });
 
@@ -462,31 +331,6 @@ describe('Workbench system notifications', () => {
     expect(f.storage.get('mar.workbench.system-notifications.v1.admin')).not.toBe('true');
   });
 
-  it('closes its own late projection when disabled while the display API is pending', async () => {
-    const f = await fixture({ enabled: true });
-    f.browser.focused = false;
-    let completeDisplay!: () => void;
-    f.registration.showNotification.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          completeDisplay = resolve;
-        })
-    );
-    const displaying = f.system.show(notification());
-    await vi.waitFor(() => expect(completeDisplay).toBeDefined());
-    await f.system.setEnabled(false);
-    const options = f.registration.showNotification.mock.calls[0]![1];
-    const late = {
-      tag: options.tag!,
-      data: options.data as (typeof f.displayed)[number]['data'],
-      close: vi.fn()
-    };
-    f.displayed.push(late);
-    completeDisplay();
-    await displaying;
-    expect(late.close).toHaveBeenCalledOnce();
-  });
-
   it('does not close a new projection when delayed off cleanup follows re-enabling', async () => {
     const f = await fixture({ enabled: true });
     let resolveNotifications!: (entries: typeof f.displayed) => void;
@@ -509,35 +353,6 @@ describe('Workbench system notifications', () => {
     expect(current.close).not.toHaveBeenCalled();
   });
 
-  it('does not close another display with the same tag when an old display completes after re-login', async () => {
-    const f = await fixture({ enabled: true });
-    f.browser.focused = false;
-    let completeOldDisplay!: () => void;
-    f.registration.showNotification.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          completeOldDisplay = resolve;
-        })
-    );
-    const oldDisplay = f.system.show(notification());
-    await vi.waitFor(() => expect(completeOldDisplay).toBeDefined());
-    f.state.dispose();
-    await f.state.start();
-    // A restarted Worker may attempt the same ID; old cleanup must not close its projection.
-    f.reloadWorker();
-    await f.system.show(notification());
-    const options = f.registration.showNotification.mock.calls[1]![1];
-    const current = {
-      tag: options.tag!,
-      data: options.data as (typeof f.displayed)[number]['data'],
-      close: vi.fn()
-    };
-    f.displayed.push(current);
-    completeOldDisplay();
-    await oldDisplay;
-    expect(current.close).not.toHaveBeenCalled();
-  });
-
   it('does not retry an automatic read after the foreground page loses focus', async () => {
     const f = await fixture({ enabled: true });
     const entry = notification();
@@ -552,7 +367,7 @@ describe('Workbench system notifications', () => {
     expect(f.state.unreadCount.value).toBe(1);
   });
 
-  it('ignores a permission grant or delayed display after logout and account replacement', async () => {
+  it('ignores a permission grant after logout and account replacement', async () => {
     const f = await fixture();
     let approve!: (value: NotificationPermission) => void;
     f.requestPermission.mockImplementationOnce(
@@ -569,22 +384,6 @@ describe('Workbench system notifications', () => {
     expect(f.system.enabled.value).toBe(false);
     expect(f.storage.has('mar.workbench.system-notifications.v1.admin')).toBe(false);
     expect(f.storage.has('mar.workbench.system-notifications.v1.other')).toBe(false);
-    await f.state.start();
-    await f.system.setEnabled(true);
-    f.browser.focused = false;
-    let release!: (value: typeof f.registration) => void;
-    f.getRegistration.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          release = resolve;
-        })
-    );
-    const showing = f.system.show(notification());
-    f.state.dispose();
-    f.account.value = 'third';
-    release(f.registration);
-    await showing;
-    expect(f.registration.showNotification).not.toHaveBeenCalled();
   });
 
   it('closes only the owning account notifications on disable and logout', async () => {

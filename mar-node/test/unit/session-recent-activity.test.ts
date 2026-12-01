@@ -11,10 +11,11 @@ import {
   sessionActivitySummary,
   sessionActivityStatus
 } from '../../src/service/session-recent-activity.js';
+import { RunWorkbenchService } from '../../src/service/run-workbench-service.js';
 import { projectWorkbenchPayload } from '../../src/service/workbench-event-projection.js';
 import type { ConversationHistoryService } from '../../src/service/conversation-history-service.js';
 
-function fixture(start = true) {
+function fixture(start = true, initiatedByUserId?: number) {
   let now = 1_000;
   let sequence = 0;
   const runtime = new NodeRuntimeState(
@@ -37,7 +38,8 @@ function fixture(start = true) {
   const { run } = runtime.createMessageRun({
     sessionId: session.id,
     clientMessageId: 'input',
-    content: 'Private user input'
+    content: 'Private user input',
+    ...(initiatedByUserId === undefined ? {} : { initiatedByUserId })
   });
   if (start) runtime.transitionRun(run.id, 'RUNNING');
   const emit = (itemId: string, kind: string, status: string, payload: unknown, extra = {}) => {
@@ -96,6 +98,47 @@ describe('bounded marctl Session views', () => {
     runtime.finishRun(run.id, 'INTERRUPTED');
     expect(sessionActivityStatus(runtime, session.id)).toBe('IDLE');
     expect(content).not.toHaveBeenCalled();
+  });
+
+  it('only confirms scoped active approval and question requests for offline delivery', () => {
+    const { runtime, session, run, emit } = fixture(true, 7);
+    const check = new RunWorkbenchService({ runtime } as never).operations()[
+      'notification.attention.pending'
+    ]!;
+    const scope = {
+      userId: 7,
+      runId: run.id,
+      workspaceId: session.workspaceId,
+      sessionId: session.id
+    };
+    runtime.createApproval({
+      runId: run.id,
+      approvalId: 'approval',
+      payload: { secret: 'not returned' },
+      expiresAt: 1200
+    });
+    const approval = { ...scope, kind: 'approval', id: 'approval' };
+    const question = { ...scope, kind: 'user-input', id: 'question' };
+    emit('question', 'user_input_request', 'PENDING', {
+      requestId: 'question',
+      questions: [{ id: 'q' }]
+    });
+    expect(check(approval)).toEqual({ pending: true });
+    expect(check(question)).toEqual({ pending: true });
+    expect(check({ ...question, userId: 8 })).toEqual({ pending: false });
+    emit('question', 'user_input_request', 'COMPLETED', { requestId: 'question' });
+    expect(check(question)).toEqual({ pending: false });
+    expect(check(approval)).toEqual({ pending: false });
+    runtime.createApproval({
+      runId: run.id,
+      approvalId: 'cancelled',
+      payload: {},
+      expiresAt: 100_000
+    });
+    const cancelled = { ...approval, id: 'cancelled' };
+    expect(check(cancelled)).toEqual({ pending: true });
+    runtime.transitionRun(run.id, 'CANCELLING');
+    expect(check(cancelled)).toEqual({ pending: false });
   });
 
   it('projects only live pending approvals with public Run IDs and no raw input', () => {

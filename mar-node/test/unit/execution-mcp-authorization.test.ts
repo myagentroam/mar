@@ -99,7 +99,10 @@ describe.each(['goal', 'schedule', 'notification'] as const)(
                 )
               : new NotificationMcpBridge(
                   (capability) => resolveNotificationCapability(f.runtime, capability),
-                  async () => undefined
+                  {
+                    supported: () => true,
+                    send: async ({ callId }) => ({ callId, submitted: true })
+                  }
                 );
         try {
           const descriptor = await bridge.prepare({
@@ -117,7 +120,7 @@ describe.each(['goal', 'schedule', 'notification'] as const)(
               ? 'get_goal'
               : domain === 'schedule'
                 ? 'list_scheduled_tasks'
-                : 'send_email_notification';
+                : 'send_notification';
           const invoke = (credential: string): Promise<Record<string, unknown>> =>
             new Promise((resolve, reject) => {
               const socket = connect(endpoint);
@@ -142,14 +145,14 @@ describe.each(['goal', 'schedule', 'notification'] as const)(
             });
           expect(await invoke(token)).toHaveProperty('result');
           expect(await invoke('invalid')).toEqual({
-            error: `${domain === 'notification' ? 'MAIL' : domain.toUpperCase()}_CAPABILITY_INVALID`
+            error: `${domain.toUpperCase()}_CAPABILITY_INVALID`
           });
           if (action === 'release') f.runtime.revokeExecutionMcps(f.execution.id);
           if (action === 'interrupt') f.runtime.requestExecutionInterrupt(f.execution.id);
           if (action === 'cancelling') f.runtime.transitionRun(f.run.id, 'CANCELLING');
           if (action === 'terminal') f.runtime.finishRun(f.run.id, 'SUCCEEDED');
           expect(await invoke(token)).toEqual({
-            error: `${domain === 'notification' ? 'MAIL' : domain.toUpperCase()}_CAPABILITY_STALE`
+            error: `${domain.toUpperCase()}_CAPABILITY_STALE`
           });
         } finally {
           await bridge.close();

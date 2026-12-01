@@ -12,7 +12,7 @@ afterEach(() => localePreferenceService().setLocale(originalLocale));
 
 describe('Shared notification center', () => {
   it.each(['en-US', 'zh-CN'] as const)(
-    'renders the desktop notification action and unsupported status without repeating the page title: %s',
+    'renders the mobile Push action and unsupported status: %s',
     async (locale) => {
       localePreferenceService().setLocale(locale);
       const service = createWorkbenchNotificationService(ref('user'));
@@ -22,10 +22,8 @@ describe('Shared notification center', () => {
       app.use(i18n);
       app.directive('tooltip', { getSSRProps: () => ({}) });
       const html = await renderToString(app);
-      expect(html).not.toMatch(/<h3\b/u);
-      expect(html).toContain(
-        commonMessages[locale].workbenchNotificationCenter.systemNotifications.enable
-      );
+      expect(html).toContain(commonMessages[locale].workbenchNotificationCenter.webPush.title);
+      expect(html).toContain(commonMessages[locale].workbenchNotificationCenter.webPush.enable);
       expect(html).toContain(
         commonMessages[locale].workbenchNotificationCenter.systemNotifications.unsupported
       );

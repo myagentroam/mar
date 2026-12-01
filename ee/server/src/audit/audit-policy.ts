@@ -27,7 +27,7 @@ const securityEvents = new Set([
   'user_password_reset'
 ]);
 const systemPrefixes = ['license_', 'system_setting', 'oauth_provider', 'mail_', 'smtp_'];
-const systemEvents = new Set(['mail.test.executed']);
+const systemEvents = new Set(['mail.test.executed', 'notification.delivery.completed']);
 export function auditsPersonalServerEvent(eventType: string): boolean {
   return (
     securityEvents.has(eventType) ||

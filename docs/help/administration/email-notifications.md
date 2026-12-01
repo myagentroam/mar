@@ -1,6 +1,6 @@
 ---
 title: 配置 SMTP 邮件与通知模板
-lastUpdated: 2026-11-13
+lastUpdated: 2026-12-01
 ---
 
 # 配置 SMTP 邮件与通知模板
@@ -30,36 +30,14 @@ lastUpdated: 2026-11-13
 
 密码不应粘贴到对话或提交到仓库。连接失败时先检查主机可达性、端口、TLS 模式、证书和服务商提供的应用密码；保存配置本身不会发邮件。
 
-## Agent 的通知 MCP
+## Agent 的通知工具
 
-普通 Workspace 会话的 Agent 可使用内建 `mar_notification` 的 `send_email_notification`，提供正文和可选标题，收件邮箱 `recipientEmail` 可省略：默认发送到本次执行发起账号在 Server 保存的邮箱。“给我的账号发邮件”不需要查询或传入邮箱；只有发送到其他获授权地址时才指定 `recipientEmail`。账号没有有效邮箱时返回 `MAIL_RECIPIENT_NOT_CONFIGURED`，请先配置账号邮箱或显式提供收件地址；显式地址无效时不会回退到账号邮箱。通知模板 ID 可以不填或留空，此时根据发起用户当前保存的界面语言使用内置中文或英文通知模板；也可显式指定模板；标题留空时使用所选模板语言对应的默认标题，不受发起用户界面语言影响。Agent 的工作环境是获授权 **MAR Node 上的当前 Workspace 会话**；邮件实际通过 Server 配置的 SMTP 发出，而不是由浏览器、Node 的本地邮箱或仓库 cron/CI 发出。
-
-收件邮箱不必是当前用户或系统账号，但发起人仍需有权使用当前 Node 和 Workspace，且不能读取 SMTP 凭据。手动 Run 与定时 Run 都可显式调用；工作区会话列表的“已加载 MCP”会将邮件通知标记为“执行时注入”，这不代表当前已配置 SMTP 或具备发送条件。现有通知中心消息不会自动转为邮件，托管对话不提供该 MCP。每次执行最多发送 50 封；结果不确定时不要盲目重试，以免重复发送。
-
-Node 与 Server 暂时断线时通知发送不可用；重连后，只要本次执行仍有效且当前权限校验通过，即可继续使用通知工具，无须因普通断线重启执行。已结束、取消或撤权的执行不会因重连恢复权限。在途发送遇到断线仍可能结果不确定，系统不会自动重发。
-
-## 多渠道通知
-
-Server 声明兼容能力时，同一执行注入的 `mar_notification` 还提供 `send_notification`。省略 `channels` 等于 `["push"]`；可指定 `["email"]` 或 `["push","email"]`。邮件渠道省略 `recipientEmail` 时使用发起账号邮箱，也可显式提供获授权的单个地址，可选 `templateId`；省略渠道仍只发送 Push，不自动发送邮件。只请求 Push 时不要提交邮件字段。Push 收件人固定为本次执行的发起账号，不通过邮箱选择用户或设备。
+在获授权的普通 Workspace 会话中，`mar_notification.send_notification` 只接受 `message` 和可选的 `title`（默认 MyAgentRoam）。通知会写入站内并关联原会话，工具不能选择外部渠道、收件人或邮件模板。
 
 ```json
-{ "message": "The requested task is complete." }
+{ "title": "构建完成", "message": "请求的任务已完成。" }
 ```
 
-发送给自己的账号邮箱，无须传入收件地址：
+在[设置 → 通知偏好](../workbench/navigation.md#通知偏好)开启邮件后，所有工作台离线时才会发往账号已保存的邮箱；待审批和待回答通知也适用。`{ "submitted": true }` 只确认站内写入，外送失败不影响站内记录。提交结果不确定时请勿自动重发，不要在通知中包含凭据。
 
-```json
-{ "channels": ["email"], "message": "The requested task is complete." }
-```
-
-向其他获授权地址发邮件并同时推送：
-
-```json
-{
-  "channels": ["push", "email"],
-  "recipientEmail": "recipient@example.test",
-  "message": "The requested task is complete."
-}
-```
-
-Push 会创建一条关联当前普通会话的显式 Agent 通知，并向该账号所有符合条件的独立客户端尽力分发；[个人设置、在线抑制和平台限制](../workbench/navigation.md#系统通知)同样适用。各渠道独立尝试，返回持久化事实、分设备汇总和邮件结果；厂商或 SMTP 接受不代表设备显示或进入收件箱。部分成功或结果不确定时，不要以新调用盲目重试。旧 `send_email_notification` 仍然只发邮件，纯邮件不会额外创建站内通知。两种工具都会产生真实外部副作用，不能发送凭据或未经许可的项目敏感内容。
+企业版的“操作审计”可查看外部渠道投递结果，不显示通知内容、收件地址或订阅信息。

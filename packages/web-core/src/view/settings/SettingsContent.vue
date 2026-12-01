@@ -59,6 +59,7 @@ import PersonalInstructionsSettings from './PersonalInstructionsSettings.vue';
 import PromptCompletionPreferences from './PromptCompletionPreferences.vue';
 import PersonalGitSettings from './PersonalGitSettings.vue';
 import UsageStatisticsSettings from './UsageStatisticsSettings.vue';
+import NotificationPreferenceSettings from './NotificationPreferenceSettings.vue';
 import SystemNotificationControl from './SystemNotificationControl.vue';
 import type { WorkbenchNotificationService } from '../../service/workbench-notification-service.js';
 import type { PwaApplicationState } from '../../service/pwa-application-service.js';
@@ -489,21 +490,14 @@ async function confirmLogout(): Promise<void> {
         <PromptCompletionPreferences />
       </div>
     </section>
-    <section
-      v-else-if="section === 'notifications' && systemNotifications"
-      class="full settings-panel"
-    >
-      <h2>{{ t('workbenchNotificationCenter.systemNotifications.title') }}</h2>
-      <p class="account-summary">
-        {{
-          t(
-            systemNotifications.mode === 'mobile-push'
-              ? 'workbenchNotificationCenter.webPush.summary'
-              : 'workbenchNotificationCenter.systemNotifications.summary'
-          )
-        }}
-      </p>
-      <SystemNotificationControl :service="systemNotifications" />
+    <section v-else-if="section === 'notifications'" class="full settings-panel">
+      <h2>{{ t('workbenchNotificationCenter.preferences.title') }}</h2>
+      <p class="account-summary">{{ t('workbenchNotificationCenter.preferences.summary') }}</p>
+      <NotificationPreferenceSettings :request="request" />
+      <SystemNotificationControl
+        v-if="systemNotifications?.mode === 'mobile-push'"
+        :service="systemNotifications"
+      />
     </section>
     <QuickPromptSettings
       v-else-if="section === 'quick-prompts'"

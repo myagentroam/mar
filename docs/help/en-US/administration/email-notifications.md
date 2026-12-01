@@ -1,6 +1,6 @@
 ---
 title: Configure SMTP Email and Notification Templates
-lastUpdated: 2026-11-13
+lastUpdated: 2026-12-01
 ---
 
 # Configure SMTP Email and Notification Templates
@@ -30,36 +30,14 @@ An administrator can configure one deployment-wide SMTP connection under **Admin
 
 Do not paste your password into a conversation or commit it to a repository. If delivery fails, check network access from the Server, the SMTP port, TLS mode, certificate, and provider-specific application password. Saving the configuration does not send an email.
 
-## Agent notification MCP
+## Agent notification tool
 
-An Agent in an ordinary Workspace conversation can call `mar_notification` → `send_email_notification` with a message and optional title. Omit `recipientEmail` to use the initiating account’s email address saved on the Server. A request to “email my account” does not require looking up or passing an address; specify `recipientEmail` only for another authorized recipient. If the account has no valid email address, the tool returns `MAIL_RECIPIENT_NOT_CONFIGURED`; configure an account email or specify a recipient. An invalid explicit address never falls back to the account email. The notification template ID can be omitted or left empty; the built-in Chinese or English template is then selected using the sender's saved interface language. A template can also be selected explicitly. An empty title uses the default title in the selected template's language, independently of the sender's interface language. The Agent works in the **current authorized Workspace on its MAR Node**. The Server sends the email using its configured SMTP connection; this is not browser or Node local email, and it does not change the repository cron or CI.
-
-The recipient does not have to belong to the current user or any account, but the initiator must still have access to the current Node and Workspace. The Agent cannot access SMTP credentials. Manual and scheduled Runs can explicitly call the tool. The Workspace session list labels email notification “Injected during execution” under “Loaded MCP”; this does not mean SMTP is configured or sending is available. Existing workbench notifications are not forwarded automatically, and hosted conversations do not provide the tool. Sending has a real external effect and is limited to 50 emails per execution. Do not blindly retry an uncertain result.
-
-Notification sending is unavailable while the Node is disconnected from the Server. After reconnection, the same execution can continue using the tools if it is still valid and current authorization checks pass; a temporary disconnect does not require restarting the execution. Reconnection does not restore access for an execution that has ended, been cancelled, or had its authorization revoked. A disconnect during an in-flight send can still leave the outcome uncertain, and the system does not resend automatically.
-
-## Multi-channel notifications
-
-When the Server advertises a compatible capability, the same execution-scoped `mar_notification` also offers `send_notification`. Omitting `channels` means `["push"]`; `["email"]` and `["push","email"]` are also accepted. The email channel uses the initiating account’s email when `recipientEmail` is omitted; a single authorized address can override it. An optional `templateId` is accepted. Omitting channels still sends only Push, not email. Do not submit email fields for Push-only requests. Push always targets the initiating account, not an account or device selected by email.
+In an authorized ordinary Workspace session, `mar_notification.send_notification` accepts `message` and an optional `title` (default: MyAgentRoam). It creates an in-app notification linked to the source session. It cannot select channels, recipients, or templates.
 
 ```json
-{ "message": "The requested task is complete." }
+{ "title": "Build complete", "message": "The requested task is complete." }
 ```
 
-Email your own account without passing a recipient address:
+To receive email, enable it in [Settings → Notification preferences](../workbench/navigation.md#notification-preferences). Email goes to the signed-in account’s saved address only when all workbenches are offline. Approval and question prompts can also use this setting. `{ "submitted": true }` confirms only the in-app record; delivery may fail without affecting the record. Do not automatically resubmit after an uncertain result or include secrets.
 
-```json
-{ "channels": ["email"], "message": "The requested task is complete." }
-```
-
-Email another authorized address and send Push at the same time:
-
-```json
-{
-  "channels": ["push", "email"],
-  "recipientEmail": "recipient@example.test",
-  "message": "The requested task is complete."
-}
-```
-
-Push creates an explicit Agent notification for the current ordinary session and attempts delivery to all eligible independent clients of that account. The same [personal settings, online suppression, and platform limits](../workbench/navigation.md#system-notifications) apply. Channels run independently and return persistence facts, client-count summaries, and email results. Push-provider or SMTP acceptance does not mean device display or inbox delivery. Do not blindly retry a partial or uncertain result as a new call. The existing `send_email_notification` remains email-only; email-only calls do not create workbench notifications. Both tools have real external effects: never send credentials or unauthorized project-sensitive content.
+Enterprise administrators can review external delivery outcomes in the Audit Log without exposing notification content, recipient addresses, or subscription details.

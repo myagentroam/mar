@@ -37,7 +37,7 @@ const menus = [
       ['用量统计', 'bar-chart'],
       ['外观', 'sun'],
       ['主题', 'palette'],
-      ['系统通知', 'notification'],
+      ['通知偏好', 'notification'],
       ['快捷提示词', 'quote'],
       ['个性化提示词', 'document'],
       ['Git 配置', 'branch'],

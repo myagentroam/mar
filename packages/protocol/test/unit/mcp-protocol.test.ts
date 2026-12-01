@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  mailNotificationRequestSchema,
+  notificationChannelsRequestSchema,
+  notificationPreferencesSchema,
   mcpCatalogEntrySchema,
   mcpInstallationInputSchema,
   mcpRuntimeDescriptorSchema,
@@ -129,42 +130,41 @@ describe('MCP protocol', () => {
       expect(workbenchNodeOperationSchema.safeParse(operation).success).toBe(true);
   });
 
-  it('allows an omitted recipient for the initiating account and bounds explicit recipient addresses', () => {
+  it('keeps account settings out of notification submissions', () => {
     const request = {
+      apiVersion: 3,
+      eventType: 'notification',
+      kind: 'AGENT_MESSAGE',
+      occurredAt: 1,
       executionId: 'run-1',
       sessionId: 'session-1',
+      sessionTitle: 'Session',
       workspaceId: 'workspace-1',
       userId: 7,
       source: 'MANUAL',
       callId: '8e1668db-88e7-4a28-9ccd-cda8814a4e73',
-      templateId: 'notification-en-US',
       title: 'Build completed',
-      recipientEmail: 'external@example.test',
       message: 'Done'
     };
-    expect(mailNotificationRequestSchema.parse(request).recipientEmail).toBe(
-      'external@example.test'
+    expect(notificationChannelsRequestSchema.parse(request)).toEqual(request);
+    for (const invalid of [
+      { recipientEmail: 'external@example.test' },
+      { channels: ['email'] },
+      { templateId: '' },
+      { title: 'bad\r\ntitle' },
+      { title: 'x'.repeat(161) },
+      { message: 'x'.repeat(4001) }
+    ]) {
+      expect(notificationChannelsRequestSchema.safeParse({ ...request, ...invalid }).success).toBe(
+        false
+      );
+    }
+    expect(notificationPreferencesSchema.parse({ email: true, push: true })).toEqual({
+      email: true,
+      push: true
+    });
+    expect(notificationPreferencesSchema.safeParse({ email: true, push: 'true' }).success).toBe(
+      false
     );
-    expect(mailNotificationRequestSchema.parse({ ...request, templateId: '' }).templateId).toBe('');
-    expect(mailNotificationRequestSchema.parse(request).title).toBe('Build completed');
-    expect(
-      mailNotificationRequestSchema.safeParse({ ...request, title: 'bad\r\ntitle' }).success
-    ).toBe(false);
-    expect(
-      mailNotificationRequestSchema.safeParse({ ...request, title: 'x'.repeat(161) }).success
-    ).toBe(false);
-    expect(
-      mailNotificationRequestSchema.safeParse({ ...request, templateId: undefined }).success
-    ).toBe(false);
-    expect(
-      mailNotificationRequestSchema.safeParse({ ...request, recipientEmail: undefined }).success
-    ).toBe(true);
-    expect(
-      mailNotificationRequestSchema.safeParse({ ...request, recipientEmail: '' }).success
-    ).toBe(false);
-    expect(
-      mailNotificationRequestSchema.safeParse({ ...request, recipientEmail: 'x'.repeat(321) })
-        .success
-    ).toBe(false);
   });
 });

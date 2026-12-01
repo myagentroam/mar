@@ -23,16 +23,14 @@ const blocked = computed(
   () =>
     !props.service.enabled.value &&
     (['unsupported', 'denied'].includes(props.service.status.value) ||
-      (props.service.mode === 'mobile-push' &&
-        !props.service.pushReady() &&
-        props.service.pushStatus.value !== 'unavailable'))
+      (!props.service.pushReady() && props.service.pushStatus.value !== 'unavailable'))
 );
 </script>
 
 <template>
   <div class="system-notification-control">
     <div class="notification-channel">
-      <h3 v-if="service.mode === 'mobile-push'">
+      <h3>
         {{ translate('workbenchNotificationCenter.webPush.title') }}
       </h3>
       <div class="notification-channel-actions">
@@ -44,13 +42,9 @@ const blocked = computed(
         >
           {{
             translate(
-              service.mode === 'mobile-push'
-                ? service.enabled.value
-                  ? 'workbenchNotificationCenter.webPush.disable'
-                  : 'workbenchNotificationCenter.webPush.enable'
-                : service.enabled.value
-                  ? 'workbenchNotificationCenter.systemNotifications.disable'
-                  : 'workbenchNotificationCenter.systemNotifications.enable'
+              service.enabled.value
+                ? 'workbenchNotificationCenter.webPush.disable'
+                : 'workbenchNotificationCenter.webPush.enable'
             )
           }}
         </MarButton>
@@ -69,7 +63,6 @@ const blocked = computed(
         </p>
         <MarButton
           v-if="
-            service.mode === 'mobile-push' &&
             service.enabled.value &&
             (enablingPush || ['actionRequired', 'unavailable'].includes(service.pushStatus.value))
           "
@@ -79,7 +72,7 @@ const blocked = computed(
           >{{ translate('workbenchNotificationCenter.webPush.enable') }}</MarButton
         >
       </div>
-      <p v-if="service.mode === 'mobile-push'" class="notification-channel-detail" role="status">
+      <p class="notification-channel-detail" role="status">
         {{ translate(`workbenchNotificationCenter.webPush.${service.pushStatus.value}`) }}
       </p>
     </div>

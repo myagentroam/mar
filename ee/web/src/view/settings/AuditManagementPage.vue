@@ -114,6 +114,7 @@ const targetTypeLabels = computed<Record<string, string>>(() => ({
   CREDENTIAL: translate('audit.business.credential'),
   SYSTEM_SETTING: translate('audit.business.setting'),
   MAIL_TEMPLATE: translate('audit.targets.mailTemplate'),
+  NOTIFICATION: translate('audit.targets.notification'),
   LICENSE: translate('audit.business.license'),
   FILE: translate('audit.targets.file'),
   TERMINAL: translate('audit.targets.terminal'),

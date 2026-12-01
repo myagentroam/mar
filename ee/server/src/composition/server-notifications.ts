@@ -1,3 +1,8 @@
+import { NotificationPreferenceStore } from '@myagentroam/server-core/notification-preferences';
+import { NotificationDeliveryService } from '@myagentroam/server-core/notification-delivery-service';
+import { MailNotificationService } from '@myagentroam/server-core/mail-notification-service';
+import type { MailSmtpService } from '@myagentroam/server-core/mail-smtp-service';
+import type { MailTemplateService } from '@myagentroam/server-core/mail-template-service';
 import type { FastifyInstance } from 'fastify';
 import type { NodeRequestAuthorization } from '@myagentroam/server-core/node-access-contracts';
 import type { RecentRunService } from '@myagentroam/server-core/recent-run-service';
@@ -20,6 +25,8 @@ export function composeServerNotifications(input: {
   database: MysqlServerDatabase;
   nodeControl: NodeControl;
   recentRuns: RecentRunService;
+  smtp: MailSmtpService;
+  mailTemplates: MailTemplateService;
   authorize: NodeRequestAuthorization;
   authorizeHosted: (userId: number, nodeId: string, templateId: string) => Promise<boolean>;
   readonly runtimeCredentialHmacKey: Buffer;
@@ -37,25 +44,44 @@ export function composeServerNotifications(input: {
     () => true
   );
   const clients = new WebPushClients(database, now);
-  let dispatcher: WebPushDispatcher;
+  const preferences = new NotificationPreferenceStore(database);
+  let delivery: NotificationDeliveryService;
   const notifications = new WorkbenchNotificationService(
     database,
     authorize,
     (userId, message) => nodeControl.pushUserWorkbench(userId, message),
     now,
     authorizeHosted,
-    (userId, notification, reauthorize) => dispatcher.enqueue(userId, notification.id, reauthorize)
+    (...args) => delivery.created(...args)
   );
-  dispatcher = new WebPushDispatcher({
+  const dispatcher = new WebPushDispatcher({
     configuration,
     clients,
     online: (userId) => nodeControl.hasUserWorkbenchConnection(userId),
-    resolve: (userId, id) => notifications.forPush(userId, id),
+    resolve: (userId, id) => notifications.resolveExternalDelivery(userId, id),
     transport: input.transport ?? createWebPushTransport(),
     now,
     report: (code) => app.log.warn({ code }, 'Web Push operation failed')
   });
+  delivery = new NotificationDeliveryService({
+    online: (userId) => nodeControl.hasUserWorkbenchConnection(userId),
+    preferences,
+    notifications,
+    pending: (nodeId, request) => nodeControl.notificationAttentionPending(nodeId, request),
+    push: dispatcher,
+    mail: new MailNotificationService(database, input.smtp, input.mailTemplates, publicOrigin),
+    audit: database,
+    report: (channel, code) =>
+      app.log.warn({ channel, code }, 'Notification operation did not complete')
+  });
   registerWebPushRoutes({ app, database, clients, configuration, publicOrigin, now });
-  registerNotificationRoutes({ app, database, notifications, recentRuns, publicOrigin });
-  return { notifications, configuration, dispatcher };
+  registerNotificationRoutes({
+    app,
+    database,
+    notifications,
+    recentRuns,
+    preferences,
+    publicOrigin
+  });
+  return { notifications, configuration, dispatcher, delivery };
 }

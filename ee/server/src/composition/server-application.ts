@@ -55,7 +55,6 @@ import { MailSmtpService } from '@myagentroam/server-core/mail-smtp-service';
 import type { WebPushTransport } from '@myagentroam/server-core/web-push-dispatcher';
 import { MailTemplateService } from '@myagentroam/server-core/mail-template-service';
 import { registerMailRoutes } from '@myagentroam/server-core/mail-routes';
-import { MailNotificationService } from '@myagentroam/server-core/mail-notification-service';
 import { NotificationChannelService } from '@myagentroam/server-core/notification-channel-service';
 import { HtmlPreviewOrigin } from '@myagentroam/server-core/html-preview-origin';
 import { registerHtmlPreviewRoutes } from '@myagentroam/server-core/html-preview-routes';
@@ -177,8 +176,7 @@ export async function composeServerApplication(
   let constructedScheduleProjection: ScheduledTaskIndexProjection | undefined;
   let constructedRecentRuns: RecentRunService | undefined;
   let constructedMaintenance: ServerMaintenance | undefined;
-  let constructedPush:
-    Awaited<ReturnType<typeof composeServerNotifications>>['dispatcher'] | undefined;
+  let constructedNotifications: ReturnType<typeof composeServerNotifications> | undefined;
   try {
     const nodeUpgrades = options.nodeUpgrades ?? new NodeUpgradeService(serverVersion);
     const {
@@ -250,7 +248,6 @@ export async function composeServerApplication(
       new ModelUsageGrants(runtimeCredentialHmacKey, now),
       now
     );
-    let mailNotifications: MailNotificationService;
     let notificationChannels: NotificationChannelService;
     nodeControl = createNodeControl(
       database,
@@ -260,7 +257,6 @@ export async function composeServerApplication(
         authorizeHostedConversation: (userId, nodeId, templateId) =>
           authorizeHostedConversation(userId, nodeId, templateId),
         modelUsage,
-        mailNotifications: { send: (...args) => mailNotifications.send(...args) },
         notificationChannels: { send: (...args) => notificationChannels.send(...args) },
         scheduleAuthorizer: (nodeId, request) =>
           executionPreparation.prepareSchedule(nodeId, request),
@@ -413,15 +409,20 @@ export async function composeServerApplication(
         return false;
       }
     };
+    const smtp = new MailSmtpService(database, runtimeCredentialHmacKey);
+    const mailTemplates = new MailTemplateService(database);
     const {
       notifications,
       configuration: webPushConfiguration,
-      dispatcher: webPushDispatcher
-    } = composeServerNotifications({
+      dispatcher: webPushDispatcher,
+      delivery: notificationDelivery
+    } = (constructedNotifications = composeServerNotifications({
       app,
       database,
       nodeControl,
       recentRuns,
+      smtp,
+      mailTemplates,
       authorize: authorizeNodeRequest,
       authorizeHosted: authorizeHostedConversation,
       runtimeCredentialHmacKey,
@@ -430,8 +431,7 @@ export async function composeServerApplication(
       transport: options.webPushTransport,
       webPushSubject:
         options.webPushSubject ?? (process.env['MAR_WEB_PUSH_SUBJECT'] || publicOrigin)
-    });
-    constructedPush = webPushDispatcher;
+    }));
     const hostedConversationActivity = new HostedConversationActivityService(
       conversationTemplates,
       (userId, message) => nodeControl.pushUserWorkbench(userId, message)
@@ -789,20 +789,10 @@ export async function composeServerApplication(
       });
     }
     {
-      const smtp = new MailSmtpService(database, runtimeCredentialHmacKey);
-      const mailTemplates = new MailTemplateService(database);
-      mailNotifications = new MailNotificationService(
-        database,
-        authorizeNodeRequest,
-        smtp,
-        mailTemplates
-      );
       notificationChannels = new NotificationChannelService({
         database,
         authorize: authorizeNodeRequest,
         notifications,
-        mail: mailNotifications,
-        dispatcher: webPushDispatcher,
         now
       });
       registerSystemSettingsRoutes({
@@ -929,7 +919,11 @@ export async function composeServerApplication(
       admissionStopped = true;
       releaseScheduleEvents();
       scheduleProjection.stop();
-      for (const stop of [() => maintenance.stop(), () => webPushDispatcher.close()]) {
+      for (const stop of [
+        () => maintenance.stop(),
+        () => notificationDelivery.stop(),
+        () => webPushDispatcher.close()
+      ]) {
         try {
           stop();
         } catch (error) {
@@ -951,7 +945,10 @@ export async function composeServerApplication(
         }
       };
       await attempt(() => maintenance.stop());
-      await attempt(() => webPushDispatcher.close());
+      await Promise.all([
+        attempt(() => notificationDelivery.close()),
+        attempt(() => webPushDispatcher.close())
+      ]);
       await attempt(() => traffic.close());
       await attempt(() => nodeControl.drainProjections());
       await attempt(() => scheduleProjection.drain());
@@ -989,7 +986,8 @@ export async function composeServerApplication(
     const errors: unknown[] = [error];
     for (const cleanup of [
       () => constructedMaintenance?.stop(),
-      () => constructedPush?.close(),
+      () => constructedNotifications?.delivery.close(),
+      () => constructedNotifications?.dispatcher.close(),
       () => constructedScheduleProjection?.stop(),
       () => constructedNodeControl?.close(),
       () => traffic.close(),
@@ -997,7 +995,7 @@ export async function composeServerApplication(
       () => constructedScheduleProjection?.drain(),
       () => constructedRecentRuns?.dispose(),
       () => constructedMaintenance?.drain(),
-      () => constructedPush?.flush(),
+      () => constructedNotifications?.dispatcher.flush(),
       () => app.close()
     ]) {
       try {

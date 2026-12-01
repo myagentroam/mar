@@ -36,7 +36,6 @@ export * from './browser-data.js';
 export * from './browser-control.js';
 export * from './browser-settings.js';
 export * from './browser-files.js';
-export * from './mail-notification.js';
 export * from './marctl-execution-credential.js';
 export * from './notification-channels.js';
 export * from './web-push.js';

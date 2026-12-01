@@ -16,7 +16,7 @@ export const NODE_MCP = {
   },
   notification: {
     name: 'mar_notification',
-    tools: { send: 'send_notification', email: 'send_email_notification' }
+    tools: { send: 'send_notification' }
   },
   computer: { name: 'mar_computer', tools: { exec: 'exec', wait: 'wait' } },
   channel: { name: 'mar_channel', tools: { reply: 'reply' } }

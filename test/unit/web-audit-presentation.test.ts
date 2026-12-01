@@ -88,6 +88,7 @@ const eventClasses = [
   ['terminal.attach.authorize', 'workspace', 'terminalOpen'],
   ['terminal.connected', 'workspace', 'terminalOpen'],
   ['mail.test.executed', 'mail', 'test'],
+  ['notification.delivery.completed', 'notification', 'deliver'],
   ['node.skills.install', 'node', 'installSkill'],
   ['node.skills.remove', 'node', 'removeSkill'],
   ['node.mcps.install', 'node', 'installMcp'],

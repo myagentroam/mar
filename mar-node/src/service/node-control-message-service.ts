@@ -23,7 +23,7 @@ interface NodeControlMessageServiceOptions {
   readonly cancelNodeWait?: (requestId: string) => void;
   readonly handleRuntimeCredentialResponse: (envelope: NodeEnvelope) => boolean;
   readonly handleScheduledRunAuthorizeResponse?: (envelope: NodeEnvelope) => boolean;
-  readonly handleMailNotificationResponse?: (envelope: NodeEnvelope) => boolean;
+  readonly handleNotificationResponse?: (envelope: NodeEnvelope) => boolean;
   readonly handleMarctlExecutionCredentialResponse?: (envelope: NodeEnvelope) => boolean;
   readonly handleBrowserUseResponse?: (envelope: NodeEnvelope) => boolean;
   readonly handleUpgradeCredentialResponse?: (envelope: NodeEnvelope) => boolean;
@@ -76,7 +76,7 @@ export class NodeControlMessageService {
     }
     if (this.options.handleRuntimeCredentialResponse(envelope)) return;
     if (this.options.handleScheduledRunAuthorizeResponse?.(envelope) === true) return;
-    if (this.options.handleMailNotificationResponse?.(envelope) === true) return;
+    if (this.options.handleNotificationResponse?.(envelope) === true) return;
     if (this.options.handleMarctlExecutionCredentialResponse?.(envelope) === true) return;
     if (this.options.handleBrowserUseResponse?.(envelope) === true) return;
     if (this.options.handleUpgradeCredentialResponse?.(envelope) === true) return;

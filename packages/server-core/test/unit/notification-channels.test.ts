@@ -3,13 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   notificationInputSchema,
   notificationChannelsResultSchema,
-  type MailNotificationRequest
+  notificationChannelsApiVersion
 } from '@myagentroam/protocol';
 import {
   NotificationChannelService,
   resolveNotificationChannels
 } from '../../src/notification-channel-service.js';
-import { emptyPushResult } from '../../src/web-push-dispatcher.js';
 
 function fixture() {
   const receipts = new Map<string, { payload_hash: string; notification_result: unknown }>();
@@ -45,35 +44,18 @@ function fixture() {
     raw: { execute, getConnection: async () => connection },
     userCanRequestNode: vi.fn(async () => true)
   };
-  const notification = { id: randomUUID() };
   const notifications = {
     consume: vi.fn(async () => true),
-    bySource: vi.fn(async () => notification)
-  };
-  const mail = {
-    send: vi.fn(
-      async (_nodeId: string, _request: MailNotificationRequest, _isCurrent: () => boolean) =>
-        undefined
-    )
-  };
-  const dispatcher = {
-    dispatch: vi.fn(async () => ({
-      ...emptyPushResult('accepted', 'WEB_PUSH_ACCEPTED'),
-      eligible: 2,
-      attempted: 2,
-      accepted: 2
-    }))
+    hasCommittedAgentNotification: vi.fn(async () => true)
   };
   const service = new NotificationChannelService({
     database: database as never,
     authorize: database.userCanRequestNode,
     notifications: notifications as never,
-    mail,
-    dispatcher,
     now: () => 1000
   });
   const request = {
-    apiVersion: 1,
+    apiVersion: notificationChannelsApiVersion,
     eventType: 'notification',
     kind: 'AGENT_MESSAGE',
     occurredAt: 900,
@@ -90,8 +72,6 @@ function fixture() {
     state,
     receipts,
     notifications,
-    mail,
-    dispatcher,
     service,
     request,
     database,
@@ -99,208 +79,89 @@ function fixture() {
   };
 }
 
-describe('explicit notification channels', () => {
-  it('passes the connection guard to email after channel admission', async () => {
+describe('notification submission', () => {
+  it('persists the agent notification before acknowledging, and does not publish again on replay', async () => {
     const f = fixture();
-    let resume!: () => void;
-    let entered!: () => void;
-    const gate = new Promise<void>((resolve) => (resume = resolve));
-    const started = new Promise<void>((resolve) => (entered = resolve));
-    const deliver = vi.fn();
-    f.mail.send.mockImplementationOnce(async (_node, _request, isCurrent) => {
-      entered();
-      await gate;
-      if (!isCurrent()) throw new Error('MAIL_ACCESS_DENIED');
-      deliver();
-    });
-    const sending = f.send({ ...f.request, channels: ['email'] });
-    await started;
-    f.state.current = false;
-    resume();
-    expect((await sending).email).toMatchObject({ status: 'failed' });
-    expect(deliver).not.toHaveBeenCalled();
-  });
-
-  it('defaults only to Push and reports aggregated multi-client acceptance after persistence', async () => {
-    const f = fixture();
-    const result = await f.send();
-    expect(notificationChannelsResultSchema.safeParse(result).success).toBe(true);
-    expect(result.push).toMatchObject({
-      persisted: true,
-      delivery: { accepted: 2, status: 'accepted' }
-    });
-    expect(result.email).toBeUndefined();
+    const result = { callId: f.request.callId, submitted: true };
+    expect(await f.send()).toEqual(result);
     expect(f.notifications.consume).toHaveBeenCalledWith(
       'node-1',
       expect.objectContaining({
         kind: 'AGENT_MESSAGE',
-        userId: 1,
-        targetType: 'WORKSPACE_SESSION'
-      }),
-      false
+        message: f.request.message,
+        targetType: 'WORKSPACE_SESSION',
+        sessionId: f.request.sessionId,
+        userId: f.request.userId
+      })
     );
-    expect(f.mail.send).not.toHaveBeenCalled();
-    expect(JSON.stringify(result)).not.toContain('endpoint');
-  });
-
-  it('keeps email-only calls out of the notification center', async () => {
-    const f = fixture();
-    const result = await f.send({
-      ...f.request,
-      channels: ['email'],
-      recipientEmail: 'other@example.test'
-    });
-    expect(result).toMatchObject({ email: { status: 'accepted' } });
-    expect(result.push).toBeUndefined();
-    expect(f.notifications.consume).not.toHaveBeenCalled();
-    expect(f.mail.send).toHaveBeenCalledWith(
-      'node-1',
-      expect.objectContaining({ recipientEmail: 'other@example.test', templateId: '' }),
-      expect.any(Function)
+    expect(await f.send({ ...f.request, occurredAt: 999, sessionTitle: 'Renamed' })).toEqual(
+      result
     );
-  });
-
-  it.each([{ channels: ['email'] }, { channels: ['push', 'email'] }])(
-    'allows account-email delivery for channels $channels without a model-supplied address',
-    async ({ channels }) => {
-      const f = fixture();
-      expect(notificationInputSchema.safeParse({ channels, message: 'Done' }).success).toBe(true);
-      const request = { ...f.request, channels };
-      const result = await f.send(request);
-      expect(result.email).toEqual({ status: 'accepted' });
-      expect(f.mail.send).toHaveBeenCalledWith(
-        'node-1',
-        expect.objectContaining({ userId: 1 }),
-        expect.any(Function)
-      );
-      expect(f.mail.send.mock.calls[0]![1]).not.toHaveProperty('recipientEmail');
-      expect(await f.send(request)).toEqual(result);
-      expect(f.mail.send).toHaveBeenCalledOnce();
-      if (channels.includes('push')) expect(result.push?.persisted).toBe(true);
-      else expect(f.notifications.consume).not.toHaveBeenCalled();
-    }
-  );
-
-  it('continues Push when the account email is missing and returns an actionable email error', async () => {
-    const f = fixture();
-    f.mail.send.mockRejectedValue(new Error('MAIL_RECIPIENT_NOT_CONFIGURED'));
-    const result = await f.send({ ...f.request, channels: ['push', 'email'] });
-    expect(result).toMatchObject({
-      email: {
-        status: 'failed',
-        error: {
-          code: 'MAIL_RECIPIENT_NOT_CONFIGURED',
-          message: expect.stringContaining('account email')
-        }
-      },
-      push: { persisted: true }
-    });
-  });
-
-  it('continues Push when email fails and replays reordered channels without sending again', async () => {
-    const f = fixture();
-    f.mail.send.mockRejectedValue(new Error('MAIL_NOT_CONFIGURED'));
-    const request = {
-      ...f.request,
-      channels: ['email', 'push'],
-      recipientEmail: 'other@example.test'
-    };
-    const result = await f.send(request);
-    expect(result).toMatchObject({
-      email: { status: 'failed', error: { code: 'MAIL_NOT_CONFIGURED' } },
-      push: { persisted: true }
-    });
-    expect(await f.send({ ...request, channels: ['push', 'email'] })).toEqual(result);
-    expect(f.mail.send).toHaveBeenCalledOnce();
-    expect(f.dispatcher.dispatch).toHaveBeenCalledOnce();
-    await expect(f.send({ ...request, message: 'Changed' })).rejects.toThrow(
+    expect(f.notifications.consume).toHaveBeenCalledOnce();
+    await expect(f.send({ ...f.request, message: 'Changed' })).rejects.toThrow(
       'NOTIFICATION_CALL_CONFLICT'
     );
   });
 
-  it('retains uncertainty on replay after a result-write failure instead of repeating side effects', async () => {
-    const f = fixture();
-    f.state.writeFailure = true;
-    const request = {
-      ...f.request,
-      channels: ['push', 'email'],
-      recipientEmail: 'other@example.test'
-    };
-    expect(await f.send(request)).toMatchObject({ email: { status: 'accepted' } });
-    expect(await f.send(request)).toMatchObject({
-      email: { status: 'uncertain' },
-      push: { persisted: false, delivery: { status: 'uncertain' } }
-    });
-    expect(f.mail.send).toHaveBeenCalledOnce();
-    expect(f.dispatcher.dispatch).toHaveBeenCalledOnce();
+  it('does not confirm a failed persistence or uncertain receipt, or replay the side effect', async () => {
+    const failed = fixture();
+    failed.notifications.consume.mockResolvedValue(false);
+    await expect(failed.send()).rejects.toThrow('NOTIFICATION_ACCESS_DENIED');
+    const notCommitted = fixture();
+    notCommitted.notifications.hasCommittedAgentNotification.mockResolvedValue(false);
+    await expect(notCommitted.send()).rejects.toThrow('NOTIFICATION_SUBMISSION_UNCERTAIN');
+    const uncertain = fixture();
+    uncertain.state.writeFailure = true;
+    await expect(uncertain.send()).rejects.toThrow('Database temporarily unavailable');
+    uncertain.state.writeFailure = false;
+    await expect(uncertain.send()).rejects.toThrow('NOTIFICATION_SUBMISSION_UNCERTAIN');
+    expect(uncertain.notifications.consume).toHaveBeenCalledOnce();
   });
 
-  it('does not restart an in-flight multi-client dispatch on duplicate requests', async () => {
+  it('rejects legacy channel selection, invalid content, revoked authorization and excess calls', async () => {
     const f = fixture();
-    let finish!: (value: ReturnType<typeof emptyPushResult>) => void;
-    f.dispatcher.dispatch.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        })
-    );
-    const first = f.send();
-    await vi.waitFor(() => expect(f.dispatcher.dispatch).toHaveBeenCalledOnce());
-    expect(await f.send()).toMatchObject({
-      push: { persisted: true, delivery: { status: 'uncertain' } }
-    });
-    finish(emptyPushResult('suppressed', 'WEB_PUSH_ONLINE'));
-    expect(await first).toMatchObject({ push: { delivery: { status: 'suppressed' } } });
-    expect(f.dispatcher.dispatch).toHaveBeenCalledOnce();
-  });
-
-  it('validates all input and common authorization before either channel has side effects', async () => {
-    const f = fixture();
-    for (const input of [
-      { channels: [] },
-      { channels: ['push', 'push'] },
-      { channels: ['email'], recipientEmail: 'invalid-address' },
-      { channels: ['email'], recipientEmail: '' },
-      { channels: ['push'], recipientEmail: 'other@example.test' },
-      { channels: ['sms'] },
-      { userId: 0 }
+    for (const fields of [
+      { channels: ['email'] },
+      { recipientEmail: 'other@example.test' },
+      { templateId: '' },
+      { message: '' },
+      { title: 'Invalid\nTitle' },
+      { apiVersion: 2 }
     ]) {
-      await expect(f.send({ ...f.request, ...input })).rejects.toThrow(
+      await expect(f.send({ ...f.request, ...fields })).rejects.toThrow(
         'NOTIFICATION_INPUT_INVALID'
       );
     }
-    expect(
-      notificationInputSchema.safeParse({ message: 'x', recipientEmail: 'other@example.test' })
-        .success
-    ).toBe(false);
-    f.state.enabled = 0;
+    expect(notificationInputSchema.safeParse({ title: 'Ready', message: 'Done' }).success).toBe(
+      true
+    );
+    f.database.userCanRequestNode.mockResolvedValueOnce(false);
     await expect(f.send()).rejects.toThrow('NOTIFICATION_ACCESS_DENIED');
-    f.state.enabled = 1;
     f.state.current = false;
     await expect(f.send()).rejects.toThrow('NOTIFICATION_ACCESS_DENIED');
     f.state.current = true;
     f.state.total = 50;
     await expect(f.send()).rejects.toThrow('NOTIFICATION_RATE_LIMITED');
     expect(f.notifications.consume).not.toHaveBeenCalled();
-    expect(f.mail.send).not.toHaveBeenCalled();
   });
 
-  it('exposes bounded English errors without forwarding raw exceptions', async () => {
+  it('returns a bounded public error instead of exposing an internal failure', async () => {
+    const f = fixture();
+    f.notifications.consume.mockRejectedValueOnce(new Error('private driver details'));
     const respond = vi.fn();
     await resolveNotificationChannels({
       nodeId: 'node-1',
-      envelope: { payload: {} } as never,
+      envelope: { payload: f.request } as never,
       isCurrentConnection: () => true,
-      service: {
-        send: async () => {
-          throw new Error('secret raw diagnostic');
-        }
-      },
+      service: f.service,
       respond
     });
     expect(respond).toHaveBeenCalledWith({
-      error: { code: 'NOTIFICATION_DELIVERY_UNCERTAIN', message: expect.any(String) }
+      error: { code: 'NOTIFICATION_SUBMISSION_UNCERTAIN', message: expect.any(String) }
     });
-    expect(JSON.stringify(respond.mock.calls)).not.toContain('secret');
+    expect(JSON.stringify(respond.mock.calls)).not.toContain('private driver');
+    expect(
+      notificationChannelsResultSchema.safeParse({ ...f.request, submitted: true }).success
+    ).toBe(false);
   });
 });

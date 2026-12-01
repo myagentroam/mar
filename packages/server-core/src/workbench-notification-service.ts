@@ -15,6 +15,7 @@ import {
   NOTIFICATION_TARGET_READ_ID_LIMIT,
   scheduledTaskNotificationPayloadSchema,
   serverNotificationSchema,
+  type NotificationAttentionRequest,
   type NotificationTarget as StoredWorkbenchNotificationTarget,
   type ServerNotification as StoredWorkbenchNotification
 } from '@myagentroam/protocol';
@@ -27,6 +28,11 @@ export type {
 
 const TTL_MS = 24 * 60 * 60_000;
 const CLEANUP_INTERVAL_MS = 5 * 60_000;
+
+export interface NotificationDeliveryContext {
+  readonly runId: string;
+  readonly attention?: NotificationAttentionRequest;
+}
 
 /** Persists authorized Workbench notifications and dispatches new ones after commit. */
 export class WorkbenchNotificationService {
@@ -42,14 +48,15 @@ export class WorkbenchNotificationService {
       nodeId: string,
       templateId: string
     ) => Promise<boolean>,
-    private readonly offline?: (
+    private readonly onCreated?: (
       userId: number,
       notification: StoredWorkbenchNotification,
-      authorize: () => Promise<boolean>
+      authorize: () => Promise<boolean>,
+      context: NotificationDeliveryContext
     ) => void
   ) {}
 
-  async consume(nodeId: string, value: unknown, dispatchOffline = true): Promise<boolean> {
+  async consume(nodeId: string, value: unknown): Promise<boolean> {
     const payload = parsePayload(value);
     if (payload === undefined) return false;
     const authorize = async () =>
@@ -179,23 +186,34 @@ export class WorkbenchNotificationService {
       (payload.targetType !== 'SCHEDULED_TASK' || (await authorize()))
     ) {
       this.push(payload.userId, { type: 'notification.created', notification });
-      if (dispatchOffline) this.offline?.(payload.userId, notification, authorize);
+      const attention =
+        payload.targetType !== 'WORKSPACE_SESSION' ||
+        payload.attentionId === undefined ||
+        (notification.kind !== 'approval' && notification.kind !== 'user-input')
+          ? undefined
+          : {
+              kind: notification.kind,
+              id: payload.attentionId,
+              runId: payload.runId,
+              workspaceId: payload.workspaceId,
+              sessionId: payload.sessionId,
+              userId: payload.userId
+            };
+      this.onCreated?.(payload.userId, notification, authorize, {
+        runId: payload.runId,
+        ...(attention === undefined ? {} : { attention })
+      });
     }
     return true;
   }
 
-  async bySource(
-    userId: number,
-    sourceId: string
-  ): Promise<StoredWorkbenchNotification | undefined> {
+  /** Submission depends on the committed row, not its current visibility in the list. */
+  async hasCommittedAgentNotification(userId: number, sourceId: string): Promise<boolean> {
     const [rows] = await this.database.raw.execute<RowDataPacket[]>(
-      'SELECT * FROM workbench_notifications WHERE user_id=? AND source_key=? AND deleted_at IS NULL AND expires_at>?',
-      [userId, sha256(sourceId), this.now()]
+      "SELECT 1 FROM workbench_notifications WHERE user_id=? AND source_key=? AND kind='agent'",
+      [userId, sha256(sourceId)]
     );
-    const notification = rows[0] === undefined ? undefined : mapRow(rows[0]);
-    return notification && (await this.canReadTaskTarget(userId, notification))
-      ? notification
-      : undefined;
+    return rows.length !== 0;
   }
 
   async reclassify(change: import('@myagentroam/protocol').SessionGroupChanged): Promise<void> {
@@ -230,7 +248,7 @@ export class WorkbenchNotificationService {
     }
   }
 
-  async forPush(userId: number, id: string) {
+  async resolveExternalDelivery(userId: number, id: string) {
     const [rows] = await this.database.raw.execute<RowDataPacket[]>(
       'SELECT * FROM workbench_notifications WHERE id=? AND user_id=? AND deleted_at IS NULL AND read_at IS NULL AND expires_at>?',
       [id, userId, this.now()]
@@ -559,6 +577,7 @@ function parsePayload(value: unknown) {
   return {
     ...base,
     targetType: 'WORKSPACE_SESSION' as const,
+    attentionId: bounded(value.attentionId, 256) ? value.attentionId : undefined,
     workspaceId: value.workspaceId,
     sessionGroup: value.sessionGroup === 'CHILD' ? ('CHILD' as const) : ('MAIN' as const),
     sessionId: value.sessionId,

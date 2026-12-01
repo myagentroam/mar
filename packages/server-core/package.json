@@ -475,6 +475,16 @@
       "types": "./dist/mail-routes.d.ts",
       "import": "./dist/mail-routes.js"
     },
+    "./notification-delivery-service": {
+      "development": "./src/notification-delivery-service.ts",
+      "types": "./dist/notification-delivery-service.d.ts",
+      "import": "./dist/notification-delivery-service.js"
+    },
+    "./notification-preferences": {
+      "development": "./src/notification-preferences.ts",
+      "types": "./dist/notification-preferences.d.ts",
+      "import": "./dist/notification-preferences.js"
+    },
     "./notification-channel-service": {
       "development": "./src/notification-channel-service.ts",
       "types": "./dist/notification-channel-service.d.ts",
@@ -484,11 +494,6 @@
       "development": "./src/mail-notification-service.ts",
       "types": "./dist/mail-notification-service.d.ts",
       "import": "./dist/mail-notification-service.js"
-    },
-    "./mail-notification-channel": {
-      "development": "./src/mail-notification-channel.ts",
-      "types": "./dist/mail-notification-channel.d.ts",
-      "import": "./dist/mail-notification-channel.js"
     },
     "./html-preview-origin": {
       "development": "./src/html-preview-origin.ts",

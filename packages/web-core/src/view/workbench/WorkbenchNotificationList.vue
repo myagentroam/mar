@@ -202,6 +202,19 @@ async function retrySnapshot(): Promise<void> {
                   >{{ translate('generated.workbenchNotificationCenter.unread') }}</span
                 >
               </span>
+              <small
+                v-if="
+                  notification.kind === 'agent' &&
+                  notification.target.targetType === 'WORKSPACE_SESSION' &&
+                  notification.target.sessionName
+                "
+              >
+                {{
+                  translate('workbenchNotificationCenter.sessionSource', {
+                    name: notification.target.sessionName
+                  })
+                }}
+              </small>
               <small>{{
                 notification.kind === 'web-update'
                   ? translate('webUpdate.message', { value0: notification.version })

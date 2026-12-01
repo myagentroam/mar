@@ -248,6 +248,19 @@ export class NodeRequestBroker {
     return this.channel.requestScheduledTaskIndex(nodeId, data);
   }
 
+  requestNotificationAttention(
+    nodeId: string,
+    data: import('@myagentroam/protocol').NotificationAttentionRequest
+  ): Promise<unknown> {
+    const socket = this.socketFor(nodeId);
+    if (
+      socket === undefined ||
+      !this.connectionPolicy.allows(socket, 'notification.attention.pending')
+    )
+      return Promise.reject(new NodeRequestAdmissionError('NODE_OFFLINE'));
+    return this.channel.requestNotificationAttention(nodeId, data);
+  }
+
   /** Calls the closed Browser RPC surface after the Browser owner authorizes it.
    * These operations are deliberately not on the generic Workbench allowlist. */
   async requestBrowser(

@@ -22,13 +22,6 @@ for (const language of [
   {
     locale: 'zh-CN',
     login: '进入控制台',
-    settings: '设置',
-    title: '系统通知',
-    enable: '开启系统通知',
-    disable: '关闭系统通知',
-    enabled: '已开启',
-    disabled: '未开启',
-    summary: '切换到其他页面或应用时，仍可收到通知。关闭工作台后不再提醒。',
     work: '工作',
     center: '会话与通知',
     notifications: '通知'
@@ -36,32 +29,19 @@ for (const language of [
   {
     locale: 'en-US',
     login: 'Open console',
-    settings: 'Settings',
-    title: 'System notifications',
-    enable: 'Enable system notifications',
-    disable: 'Disable system notifications',
-    enabled: 'Enabled',
-    disabled: 'Disabled',
-    summary:
-      'Receive notifications when you switch to another page or app. Notifications stop when you close the workbench.',
     work: 'Work',
     center: 'Sessions & notifications',
     notifications: 'Notifications'
   }
 ]) {
   systemNotificationTest(
-    `System notifications opt in from settings and remind a visible unfocused window: ${language.locale}`,
+    `Agent notifications in an unfocused workbench remain in-app and unread: ${language.locale}`,
     async ({ page, notificationProxy }) => {
       await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
       const initializeNotifications = (locale: string) => {
         localStorage.setItem('mar.locale.v2', locale);
         const state = {
           focused: true,
-          permission: (localStorage.getItem('mar.workbench.system-notifications.v1.admin') ===
-          'true'
-            ? 'granted'
-            : 'default') as NotificationPermission,
-          permissionRequests: 0,
           records: [] as { title: string; options: NotificationOptions }[]
         };
         Object.assign(window, { __systemNotificationTest: state });
@@ -69,19 +49,12 @@ for (const language of [
           configurable: true,
           value: () => state.focused
         });
-        // Mock the permission boundary; the headless shell has no OS notifier.
-        Object.defineProperty(Notification, 'permission', {
-          configurable: true,
-          get: () => state.permission
-        });
-        Object.defineProperty(Notification, 'requestPermission', {
-          configurable: true,
-          value: () => {
-            state.permissionRequests += 1;
-            state.permission = 'granted';
-            return Promise.resolve(state.permission);
-          }
-        });
+        // Even a previous desktop opt-in must not trigger an OS notification.
+        localStorage.setItem(
+          'mar.account.v1.1.mar.workbench.system-notifications.v1.admin',
+          'true'
+        );
+        Object.defineProperty(Notification, 'permission', { get: () => 'granted' });
         navigator.serviceWorker.addEventListener('message', (event) => {
           if (event.data?.type === 'test.system-notification.shown')
             state.records.push(event.data.record);
@@ -91,9 +64,9 @@ for (const language of [
       const now = Date.now();
       const entry = (id: string) => ({
         id,
-        kind: 'run',
-        title: `Completed ${id}`,
-        message: 'Run completed',
+        kind: 'agent',
+        title: `Agent: ${id}`,
+        message: 'Agent notification body',
         createdAt: now,
         updatedAt: now,
         expiresAt: now + 60_000,
@@ -102,7 +75,8 @@ for (const language of [
           targetType: 'WORKSPACE_SESSION',
           nodeId: 'node-1',
           workspaceId: 'workspace-1',
-          sessionId: 'session-1'
+          sessionId: 'session-1',
+          sessionName: 'Fixture session'
         }
       });
       let notifications: ReturnType<typeof entry>[] = [entry('initial-unread')];
@@ -135,11 +109,6 @@ for (const language of [
       });
       await page.goto(`${notificationProxy.origin}/console`);
       await page.getByRole('button', { name: language.login, exact: true }).click();
-      await page.getByRole('button', { name: language.settings, exact: true }).click();
-      await page.getByRole('button', { name: language.title, exact: true }).click();
-      await expect(
-        page.getByRole('heading', { name: language.title, level: 2, exact: true })
-      ).toBeVisible();
       await expect
         .poll(() =>
           page.evaluate(
@@ -154,38 +123,11 @@ for (const language of [
               window as unknown as {
                 __systemNotificationTest: {
                   focused: boolean;
-                  permissionRequests: number;
                   records: { title: string; options: NotificationOptions }[];
                 };
               }
             ).__systemNotificationTest
         );
-      expect((await testState()).permissionRequests).toBe(0);
-      const settingsPanel = page.locator('.settings-panel').filter({
-        has: page.getByRole('heading', { name: language.title, exact: true })
-      });
-      await expect(settingsPanel.locator('p.account-summary')).toHaveText([language.summary]);
-      await expect(settingsPanel.getByRole('status').first()).toHaveText(language.disabled);
-      await expect(
-        settingsPanel.getByRole('status').first().locator('.mar-ui-tag')
-      ).toHaveAttribute('data-type', 'info');
-      const enable = page.getByRole('button', { name: language.enable, exact: true });
-      await enable.click();
-      await expect(page.getByRole('button', { name: language.disable, exact: true })).toBeVisible();
-      await expect(settingsPanel.getByRole('status').first()).toHaveText(language.enabled);
-      expect((await testState()).permissionRequests).toBe(1);
-      expect(
-        await page.evaluate(() =>
-          localStorage.getItem('mar.workbench.system-notifications.v1.admin')
-        )
-      ).toBe('true');
-      await page.setViewportSize({ width: 390, height: 844 });
-      const bounds = await page
-        .getByRole('button', { name: language.disable, exact: true })
-        .boundingBox();
-      expect(bounds?.x).toBeGreaterThanOrEqual(0);
-      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
-      await page.setViewportSize({ width: 1280, height: 900 });
       await page.getByRole('button', { name: language.work, exact: true }).click();
       await page
         .locator('.workspace-tree')
@@ -219,57 +161,16 @@ for (const language of [
           })
         );
       }, notifications[0]);
-      await expect.poll(async () => (await testState()).records.length).toBe(1);
-      expect(await page.evaluate(() => document.visibilityState)).toBe('visible');
-      expect((await testState()).records[0]?.title).toBe('Completed unfocused');
-      const sibling = await page.context().newPage();
-      await mockConsoleApi(sibling, 'MANAGED', ['history.read', 'turn.start'], []);
-      await sibling.addInitScript(initializeNotifications, language.locale);
-      await sibling.route('**/api/notifications', (route) => json(route, { notifications }));
-      await sibling.goto(page.url());
-      await sibling.getByRole('button', { name: language.login, exact: true }).click();
-      await sibling.getByRole('button', { name: language.settings, exact: true }).click();
-      await sibling.getByRole('button', { name: language.title, exact: true }).click();
-      await expect(
-        sibling.getByRole('button', { name: language.disable, exact: true })
-      ).toBeVisible();
-      const duplicate = entry('two-background-tabs');
-      notifications = [duplicate, ...notifications];
-      // Both windows must be backgrounded before either can ask the Worker to show this event.
-      await Promise.all(
-        [page, sibling].map((target) =>
-          target.evaluate(() => {
-            const state = window as unknown as { __systemNotificationTest: { focused: boolean } };
-            state.__systemNotificationTest.focused = false;
-          })
-        )
-      );
-      await Promise.all(
-        [page, sibling].map((target) =>
-          target.evaluate((value) => {
-            const w = window as unknown as {
-              __systemNotificationTest: { focused: boolean };
-              __consoleMockWorkbenchWebSocket: {
-                instances: { url: string; readyState: number; dispatchEvent(event: Event): void }[];
-              };
-            };
-            const socket = w.__consoleMockWorkbenchWebSocket.instances.find(
-              (item) => item.url.includes('/api/workbench/live') && item.readyState === 1
-            );
-            if (socket === undefined) throw new Error('Mock workbench connection is not ready');
-            socket.dispatchEvent(
-              new MessageEvent('message', {
-                data: JSON.stringify({ type: 'notification.created', notification: value })
-              })
-            );
-          }, duplicate)
-        )
-      );
-      await expect.poll(async () => (await testState()).records.length).toBe(2);
-      expect(
-        (await testState()).records.filter((record) => record.title === duplicate.title)
-      ).toHaveLength(1);
-      await sibling.close();
+      await page.getByRole('button', { name: language.center, exact: true }).click();
+      const notificationPanel = page.locator('.workbench-activity-panel:visible');
+      await notificationPanel
+        .getByRole('tab', { name: language.notifications, exact: true })
+        .click();
+      const item = notificationPanel.getByRole('listitem').filter({ hasText: 'Agent: unfocused' });
+      await expect(item).toContainText('Agent notification body');
+      await expect(item).toContainText('Fixture session');
+      await expect(item).toHaveClass(/unread/u);
+      expect((await testState()).records).toEqual([]);
       const readsBeforeClick = reads.length;
       await page.evaluate(() => {
         const w = window as unknown as {
@@ -287,32 +188,6 @@ for (const language of [
         .poll(() => reads.slice(readsBeforeClick))
         .toEqual(['/api/notifications/unfocused/read']);
       expect(notifications.find((value) => value.id === 'same-session')?.read).toBe(false);
-      await page.getByRole('button', { name: language.center, exact: true }).click();
-      const notificationPanel = page.locator('.workbench-activity-panel:visible');
-      await expect(notificationPanel).toBeVisible();
-      await notificationPanel
-        .getByRole('tab', { name: language.notifications, exact: true })
-        .click();
-      await expect(
-        notificationPanel.getByRole('tab', { name: language.notifications, exact: true })
-      ).toHaveAttribute('aria-selected', 'true');
-      await expect(
-        notificationPanel.getByRole('button', { name: language.disable, exact: true })
-      ).toHaveCount(0);
-      await expect(
-        notificationPanel.getByRole('button', { name: language.enable, exact: true })
-      ).toHaveCount(0);
-      await expect(notificationPanel.getByRole('status')).toHaveCount(0);
-      await page.getByRole('button', { name: language.settings, exact: true }).click();
-      await page.getByRole('button', { name: language.title, exact: true }).click();
-      await expect(page.getByRole('button', { name: language.disable, exact: true })).toBeVisible();
-      await page.getByRole('button', { name: language.disable, exact: true }).click();
-      await expect(page.getByRole('button', { name: language.enable, exact: true })).toBeVisible();
-      expect(
-        await page.evaluate(() =>
-          localStorage.getItem('mar.workbench.system-notifications.v1.admin')
-        )
-      ).toBe('false');
     }
   );
 }

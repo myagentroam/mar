@@ -1,3 +1,5 @@
+import { notificationPreferencesSchema } from '@myagentroam/protocol';
+import type { NotificationPreferenceStore } from './notification-preferences.js';
 import type { FastifyInstance } from 'fastify';
 import { isAllowedOrigin } from './auth.js';
 import type { SessionLookup } from './session.js';
@@ -11,9 +13,30 @@ export function registerNotificationRoutes(input: {
   readonly database: SessionLookup;
   readonly notifications: WorkbenchNotificationService;
   readonly recentRuns?: RecentRunService;
+  readonly preferences?: NotificationPreferenceStore;
   readonly publicOrigin: string | undefined;
 }): void {
   const { app, database, notifications, recentRuns, publicOrigin } = input;
+  const preferences = input.preferences;
+  if (preferences !== undefined) {
+    app.get('/api/notifications/preferences', async (request, reply) => {
+      const user = currentSession(database, request);
+      if (user === undefined || user.mustChangePassword)
+        return sendError(reply, 401, 'UNAUTHENTICATED');
+      return reply.send(await preferences.read(user.userId));
+    });
+    app.put('/api/notifications/preferences', async (request, reply) => {
+      const user = writable(request, reply);
+      if (user === undefined) return;
+      const parsed = notificationPreferencesSchema.safeParse(request.body);
+      if (!parsed.success)
+        return sendError(reply, 400, 'NOTIFICATION_PREFERENCES_INVALID', {
+          message: 'Specify boolean email and push preferences.'
+        });
+      await preferences.write(user.userId, parsed.data);
+      return reply.send(parsed.data);
+    });
+  }
   app.get('/api/notifications', async (request, reply) => {
     const user = currentSession(database, request);
     if (user === undefined || user.mustChangePassword)

@@ -235,7 +235,7 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
     { id: 'custom-themes', label: translate('customThemes.title') },
     {
       id: 'notifications',
-      label: translate('workbenchNotificationCenter.systemNotifications.title')
+      label: translate('workbenchNotificationCenter.preferences.title')
     },
     { id: 'quick-prompts', label: translate('quickPrompts.title') },
     { id: 'personal-instructions', label: translate('navigation.personalInstructions') },
