@@ -1,3 +1,4 @@
+import { CONTEXT_GC_TEXT_PROTECTION_ROLLOUTS as TEXT_PROTECTION_ROLLOUTS } from '../../src/session/context-gc-protection.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -108,7 +109,7 @@ it.each(['input', 'patch'])(
         observations: [],
         calls
       });
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) {
         await append('model.attempt', { purpose: 'EXECUTION', state: 'STARTED' });
         await append('model.context', {
           role: 'provider',

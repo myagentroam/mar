@@ -274,13 +274,17 @@ describe('Core Session active message views', () => {
                 ...call('read', { reads: [{ path: 'input.txt' }] }).slice(0, 1),
                 {
                   type: 'usage',
-                  usage: { inputTokens: 100, contextInputTokens: 100, outputTokens: 1 }
+                  usage: { inputTokens: 120_000, contextInputTokens: 120_000, outputTokens: 1 }
                 },
                 { type: 'completed', reason: 'tool_use' }
               ]
             : answer(),
         false,
-        true
+        true,
+        {},
+        undefined,
+        undefined,
+        { contextGcMode: 'auto' }
       );
       const run = vi
         .spyOn(ContextGcRuntime.prototype, 'run')

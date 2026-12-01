@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CONTEXT_GC_TEXT_PROTECTION_ROLLOUTS as TEXT_PROTECTION_ROLLOUTS } from '../../src/session/context-gc-protection.js';
 import type { ModelMessage, ModelUsage } from '../../src/model/contracts.js';
 import { planContextGc } from '../../src/runtime/context/gc.js';
 import { buildContextProjection } from '../../src/runtime/context/projection.js';
@@ -223,7 +224,7 @@ describe('ordinary GC and legacy child-result checkpoints', () => {
         content: 'large content '.repeat(2000)
       });
       const result = modelContext(f.add, { role: 'tool', callId: 'call', content: original });
-      for (let i = 0; i < 9; i++) successfulRollout(f.add);
+      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS - 1; i++) successfulRollout(f.add);
       expect(
         planContextGc(plannerInput(f.values))?.draft.replacements.some(
           (item) => item.kind === 'TOOL_OUTPUT'

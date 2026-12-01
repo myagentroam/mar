@@ -1,3 +1,4 @@
+import { CONTEXT_GC_TEXT_PROTECTION_ROLLOUTS as TEXT_PROTECTION_ROLLOUTS } from '../../src/session/context-gc-protection.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -108,7 +109,7 @@ it.each(['unrelated observation first', 'target observation first', 'only call l
         calls,
         observations
       });
-      for (let index = 0; index < 10; index++) {
+      for (let index = 0; index < TEXT_PROTECTION_ROLLOUTS; index++) {
         await append('model.attempt', { purpose: 'EXECUTION', state: 'STARTED' });
         await append('usage.updated', { type: 'usage.updated', ...usage });
         await append('model.attempt', { purpose: 'EXECUTION', state: 'SUCCEEDED' });

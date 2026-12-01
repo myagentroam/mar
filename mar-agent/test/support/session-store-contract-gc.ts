@@ -1,3 +1,4 @@
+import { CONTEXT_GC_TEXT_PROTECTION_ROLLOUTS as TEXT_PROTECTION_ROLLOUTS } from '../../src/session/context-gc-protection.js';
 import type { SessionStore } from '../../src/session/store/contracts.js';
 import type {
   ContextGcCheckpointDraft,
@@ -11,7 +12,7 @@ const metrics: ContextGcMetrics = {
   afterTokens: 500,
   reclaimedTokens: 1_500,
   minimumRequiredReclaimedTokens: 1_001,
-  minimumObservedRollouts: 10,
+  minimumObservedRollouts: TEXT_PROTECTION_ROLLOUTS,
   protectedCandidateTokens: 0,
   eligibleCandidateCount: 1,
   eligibleTargetCount: 1
@@ -133,7 +134,7 @@ async function appendPatchDraft(
     payload: { role: 'tool', callId: input.callId, content: JSON.stringify(data) },
     ...recordInput
   });
-  for (let i = 0; i < 9; i++)
+  for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS - 1; i++)
     await appendSuccessfulRollout(store, sessionId, input.contextInputTokens);
   const latest = await appendSuccessfulRollout(store, sessionId, input.contextInputTokens);
   const draft: ContextGcCheckpointDraft = {
@@ -197,7 +198,7 @@ export async function prepareContractGcDraft(store: SessionStore, sessionId: str
     callId: 'patch-1',
     path: 'src/a.ts',
     contextInputTokens: 6_000,
-    normalRolloutOrdinal: 10,
+    normalRolloutOrdinal: TEXT_PROTECTION_ROLLOUTS,
     turnId: 'turn-1'
   });
 }

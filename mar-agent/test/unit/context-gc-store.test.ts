@@ -1,4 +1,5 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { CONTEXT_GC_TEXT_PROTECTION_ROLLOUTS as TEXT_PROTECTION_ROLLOUTS } from '../../src/session/context-gc-protection.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -182,7 +183,7 @@ async function appendPatchDraft(
     payload: { role: 'tool', callId: input.callId, content: JSON.stringify(data) },
     ...recordInput
   });
-  for (let i = 1; i < (input.rollouts ?? 10); i++)
+  for (let i = 1; i < (input.rollouts ?? TEXT_PROTECTION_ROLLOUTS); i++)
     await appendSuccessfulRollout(store, sessionId, input.contextInputTokens);
   const latest = await appendSuccessfulRollout(store, sessionId, input.contextInputTokens);
   const draft: ContextGcCheckpointDraft = {
@@ -229,7 +230,7 @@ async function appendPatchDraft(
   return draft;
 }
 
-async function createFixture(title: string, rollouts = 10) {
+async function createFixture(title: string, rollouts: number = TEXT_PROTECTION_ROLLOUTS) {
   const home = await mkdtemp(join(tmpdir(), 'mar-context-gc-store-'));
   homes.push(home);
   const store = await JsonlSessionStore.open(home);
@@ -258,8 +259,11 @@ async function createFixture(title: string, rollouts = 10) {
 }
 
 describe('context GC checkpoint store', () => {
-  it('rejects a new checkpoint below ten rollouts even if its draft records six', async () => {
-    const fixture = await createFixture('Current protection cannot be lowered by a draft', 6);
+  it('rejects a new checkpoint one rollout early despite a lower legacy protection value', async () => {
+    const fixture = await createFixture(
+      'Current protection cannot be lowered by a draft',
+      TEXT_PROTECTION_ROLLOUTS - 1
+    );
     try {
       await expect(
         fixture.store.commitContextGc(fixture.session.id, {
@@ -267,6 +271,20 @@ describe('context GC checkpoint store', () => {
           economics
         })
       ).rejects.toMatchObject({ code: 'MAR_AGENT_SESSION_CORRUPT' });
+    } finally {
+      await fixture.store.close();
+    }
+  });
+
+  it('commits a new checkpoint at the text protection boundary', async () => {
+    const fixture = await createFixture('Current protection met');
+    try {
+      await expect(
+        fixture.store.commitContextGc(fixture.session.id, fixture.draft)
+      ).resolves.toMatchObject({
+        type: 'context.gc.completed',
+        payload: { replacements: fixture.draft.replacements }
+      });
     } finally {
       await fixture.store.close();
     }
@@ -377,7 +395,8 @@ describe('context GC checkpoint store', () => {
           { callId: 'exec', toolName: 'exec', input, status: 'completed', result: { content: '' } }
         ]
       });
-      for (let i = 0; i < 9; i++) await appendSuccessfulRollout(store, session.id, 6000);
+      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS - 1; i++)
+        await appendSuccessfulRollout(store, session.id, 6000);
       const { usage } = await appendSuccessfulRollout(store, session.id, 6000);
       // A Compact attempt can report usage without installing a new context base.
       await append('usage.updated', {
@@ -491,7 +510,7 @@ describe('context GC checkpoint store', () => {
       });
     };
     const mature = async (tag: string, usage: number) => {
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) {
         await append('model.attempt', { purpose: 'EXECUTION', state: 'STARTED' });
         await append('model.context', {
           role: 'provider',
@@ -731,7 +750,7 @@ describe('context GC checkpoint store', () => {
           callId: 'read',
           content: JSON.stringify({ revision: 2, items })
         });
-        for (let i = 0; i < 10; i++) {
+        for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) {
           await append('model.attempt', { purpose: 'EXECUTION', state: 'STARTED' });
           await append('model.context', {
             role: 'provider',
@@ -910,7 +929,7 @@ describe('context GC checkpoint store', () => {
         observations,
         content: renderObservations(observations)
       });
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) {
         await append('model.attempt', { purpose: 'EXECUTION', state: 'STARTED' });
         await append('model.context', {
           role: 'provider',
@@ -1081,7 +1100,7 @@ describe('context GC checkpoint store', () => {
           }
         ]
       });
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) {
         await append('model.attempt', { purpose: 'EXECUTION', state: 'STARTED' });
         await append('model.context', {
           role: 'provider',
@@ -1231,7 +1250,7 @@ describe('context GC checkpoint store', () => {
           observations: [observation]
         });
       }
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) {
         await append('model.attempt', { purpose: 'EXECUTION', state: 'STARTED' });
         await append('model.context', {
           role: 'provider',
@@ -1466,7 +1485,7 @@ describe('context GC checkpoint store', () => {
           callId: 'patch-2',
           path: 'src/b.ts',
           contextInputTokens: 8_000,
-          normalRolloutOrdinal: 20
+          normalRolloutOrdinal: TEXT_PROTECTION_ROLLOUTS * 2
         });
         const records = (await store.readExecutionState(session.id)).contextRecords;
         const archived = records.find(
@@ -1542,7 +1561,7 @@ describe('context GC checkpoint store', () => {
         callId: 'patch-2',
         path: 'src/b.ts',
         contextInputTokens: 8_000,
-        normalRolloutOrdinal: 20
+        normalRolloutOrdinal: TEXT_PROTECTION_ROLLOUTS * 2
       });
       const evidence = firstDraft.replacements.find(
         (replacement) => replacement.kind === 'TOOL_CALL_INPUT'
@@ -1573,7 +1592,7 @@ describe('context GC checkpoint store', () => {
         callId: 'patch-3',
         path: 'src/c.ts',
         contextInputTokens: 10_000,
-        normalRolloutOrdinal: 30
+        normalRolloutOrdinal: TEXT_PROTECTION_ROLLOUTS * 3
       });
       const nextEvidence = next.replacements.find(
         (replacement) => replacement.kind === 'TOOL_CALL_INPUT'
@@ -1653,7 +1672,7 @@ describe('context GC checkpoint store', () => {
           callId: 'patch-2',
           path: 'src/b.ts',
           contextInputTokens: 8_000,
-          normalRolloutOrdinal: 10
+          normalRolloutOrdinal: TEXT_PROTECTION_ROLLOUTS
         });
         const records = (await store.readExecutionState(session.id)).contextRecords;
         expect(records[0]?.type).toBe('compact.completed');
@@ -1724,7 +1743,7 @@ describe('context GC checkpoint store', () => {
       callId: 'patch-2',
       path: 'src/b.ts',
       contextInputTokens: 8_000,
-      normalRolloutOrdinal: 20
+      normalRolloutOrdinal: TEXT_PROTECTION_ROLLOUTS * 2
     });
     const second = await store.commitContextGc(session.id, secondDraft);
     expect(second).toMatchObject({
@@ -1797,7 +1816,7 @@ describe('context GC checkpoint store', () => {
         callId: 'patch-2',
         path: 'src/b.ts',
         contextInputTokens: 8000,
-        normalRolloutOrdinal: 20
+        normalRolloutOrdinal: TEXT_PROTECTION_ROLLOUTS * 2
       });
       await store.commitContextGc(session.id, second);
       await reportUsage(7000);
@@ -1819,7 +1838,7 @@ describe('context GC checkpoint store', () => {
         callId: 'patch-after-compact',
         path: 'src/c.ts',
         contextInputTokens: 8000,
-        normalRolloutOrdinal: 10
+        normalRolloutOrdinal: TEXT_PROTECTION_ROLLOUTS
       });
       await store.commitContextGc(session.id, {
         ...nextWindow,
@@ -1908,7 +1927,7 @@ describe('context GC checkpoint store', () => {
       callId: 'patch-2',
       path: 'src/b.ts',
       contextInputTokens: 8_000,
-      normalRolloutOrdinal: 20
+      normalRolloutOrdinal: TEXT_PROTECTION_ROLLOUTS * 2
     });
     await store.commitContextGc(session.id, secondDraft);
 

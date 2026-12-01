@@ -80,12 +80,16 @@ export async function fixture(
     | 'callMcp'
   > = {},
   protocol: AgentModelConfiguration['protocol'] = model.protocol,
-  inputCapabilities: AgentModelConfiguration['inputCapabilities'] = model.inputCapabilities
+  inputCapabilities: AgentModelConfiguration['inputCapabilities'] = model.inputCapabilities,
+  modelOptions: Pick<AgentModelConfiguration, 'contextGcMode'> = {}
 ) {
   const home = await mkdtemp(join(tmpdir(), 'mar-core-sdk-'));
   homes.push(home);
   await writeFile(join(home, 'input.txt'), 'extension-data');
-  const adapter = new Adapter({ ...model, codeMode, protocol, inputCapabilities }, script);
+  const adapter = new Adapter(
+    { ...model, codeMode, protocol, inputCapabilities, ...modelOptions },
+    script
+  );
   if (retainAdapter)
     Object.assign(adapter, {
       createTurnSession: () => ({ start: adapter.start.bind(adapter), close: async () => {} })
