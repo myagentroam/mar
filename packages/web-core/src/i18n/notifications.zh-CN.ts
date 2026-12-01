@@ -22,8 +22,8 @@ export const notificationsZhCN = {
       ready: '当前浏览器离线推送已就绪，不保证送达。',
       disabled: '当前浏览器离线推送已关闭。',
       unavailable: '离线推送同步失败，请登录后重试；关闭后本地仍会隐藏账号内容。',
-      enable: '启用 / 重试离线推送',
-      disable: '关闭离线推送'
+      enable: '启用离线推送',
+      retry: '重试离线推送'
     },
     webPushConfiguration: {
       title: 'Web Push 离线推送',
@@ -44,11 +44,7 @@ export const notificationsZhCN = {
     },
     systemNotifications: {
       title: '系统通知',
-      enable: '开启系统通知',
-      disable: '关闭系统通知',
       summary: '工作台在后台时，提醒新通知。',
-      enabled: '已开启',
-      disabled: '未开启',
       denied: '通知权限已被拒绝，请在浏览器通知设置中允许当前网站。',
       unsupported: '当前浏览器不支持通过 Service Worker 显示系统通知。',
       unavailable: '系统通知暂不可用，请刷新页面后重试。'

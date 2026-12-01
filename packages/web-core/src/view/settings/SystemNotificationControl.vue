@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { MarTag } from '@myagentroam/mar-ui/tag';
 import { MarButton } from '@myagentroam/mar-ui/button';
-import { computed, ref } from 'vue';
+import { MarCheckbox } from '@myagentroam/mar-ui/checkbox';
+import { computed, ref, useId } from 'vue';
 import type { WorkbenchNotificationService } from '../../service/workbench-notification-service.js';
 import { translate } from '../../service/locale-preference-service.js';
 
@@ -10,15 +10,25 @@ const props = defineProps<{
 }>();
 const mobilePush = computed(() => props.service.mode === 'mobile-push');
 const channel = computed(() => (mobilePush.value ? 'webPush' : 'systemNotifications'));
-const hasStateTag = computed(() => ['enabled', 'disabled'].includes(props.service.status.value));
-const enablingPush = ref(false);
+const id = useId();
+const problem = computed(() => {
+  const status = props.service.status.value;
+  if (status === 'unsupported' && mobilePush.value) return undefined;
+  return status === 'enabled' || status === 'disabled' ? undefined : status;
+});
+const pushAction = computed(() => {
+  if (!mobilePush.value || !props.service.enabled.value) return undefined;
+  if (props.service.pushStatus.value === 'actionRequired') return 'enable';
+  if (props.service.pushStatus.value === 'unavailable') return 'retry';
+});
+const pendingPushAction = ref<'enable' | 'retry'>();
 async function enablePush(): Promise<void> {
-  if (enablingPush.value) return;
-  enablingPush.value = true;
+  if (pendingPushAction.value || !pushAction.value) return;
+  pendingPushAction.value = pushAction.value;
   try {
     await props.service.enablePush();
   } finally {
-    enablingPush.value = false;
+    pendingPushAction.value = undefined;
   }
 }
 const blocked = computed(
@@ -32,87 +42,35 @@ const blocked = computed(
 </script>
 
 <template>
-  <div class="system-notification-control">
-    <div class="notification-channel">
-      <h3>
-        {{ translate(`workbenchNotificationCenter.${channel}.title`) }}
-      </h3>
-      <div class="notification-channel-actions">
-        <MarButton
-          :icon="service.enabled.value ? 'power' : 'notification'"
-          :loading="service.requesting.value"
-          :disabled="blocked || enablingPush"
-          @click="service.setEnabled(!service.enabled.value)"
-        >
-          {{
-            translate(
-              `workbenchNotificationCenter.${channel}.${service.enabled.value ? 'disable' : 'enable'}`
-            )
-          }}
-        </MarButton>
-        <p role="status" :class="{ 'notification-channel-detail': !hasStateTag }">
-          <MarTag
-            v-if="hasStateTag"
-            :type="service.status.value === 'enabled' ? 'success' : 'info'"
-            effect="plain"
-            >{{
-              translate(`workbenchNotificationCenter.systemNotifications.${service.status.value}`)
-            }}</MarTag
-          >
-          <template v-else>{{
-            translate(`workbenchNotificationCenter.systemNotifications.${service.status.value}`)
-          }}</template>
-        </p>
-        <MarButton
-          v-if="
-            mobilePush &&
-            service.enabled.value &&
-            (enablingPush || ['actionRequired', 'unavailable'].includes(service.pushStatus.value))
-          "
-          icon="notification"
-          :loading="enablingPush"
-          @click="enablePush"
-          >{{ translate('workbenchNotificationCenter.webPush.enable') }}</MarButton
-        >
-      </div>
-      <p v-if="mobilePush" class="notification-channel-detail" role="status">
+  <section class="system-notification-control">
+    <MarCheckbox
+      :model-value="service.enabled.value"
+      :disabled="blocked || service.requesting.value || Boolean(pendingPushAction)"
+      :aria-busy="service.requesting.value || undefined"
+      :aria-describedby="mobilePush ? `${id}-status` : `${id}-help ${id}-status`"
+      @update:model-value="service.setEnabled"
+      >{{ translate(`workbenchNotificationCenter.${channel}.title`) }}</MarCheckbox
+    >
+    <p v-if="!mobilePush" :id="`${id}-help`" class="mar-settings-group-help">
+      {{ translate('workbenchNotificationCenter.systemNotifications.summary') }}
+    </p>
+    <!-- Keep the live region mounted so permission and subscription changes are announced. -->
+    <div :id="`${id}-status`" role="status">
+      <p v-if="mobilePush" class="mar-settings-group-help">
         {{ translate(`workbenchNotificationCenter.webPush.${service.pushStatus.value}`) }}
       </p>
-      <p v-else class="notification-channel-detail">
-        {{ translate('workbenchNotificationCenter.systemNotifications.summary') }}
+      <p v-if="problem" class="mar-settings-group-help">
+        {{ translate(`workbenchNotificationCenter.systemNotifications.${problem}`) }}
       </p>
     </div>
-  </div>
+    <MarButton
+      v-if="pendingPushAction || pushAction"
+      link
+      :loading="Boolean(pendingPushAction)"
+      @click="enablePush"
+      >{{
+        translate(`workbenchNotificationCenter.webPush.${pendingPushAction ?? pushAction}`)
+      }}</MarButton
+    >
+  </section>
 </template>
-
-<style scoped>
-.system-notification-control {
-  margin-block-start: 0.875rem;
-  font-size: var(--mar-font-size-body);
-}
-.notification-channel {
-  display: grid;
-  gap: 0.5rem;
-}
-.notification-channel h3 {
-  margin: 0;
-  font-size: inherit;
-  font-weight: 600;
-}
-.notification-channel p {
-  margin: 0;
-}
-.notification-channel-detail {
-  flex-basis: 100%;
-  min-inline-size: 0;
-  color: var(--mar-text-secondary);
-  line-height: 1.5;
-  overflow-wrap: break-word;
-}
-.notification-channel-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-}
-</style>

@@ -110,7 +110,7 @@ function save(kind: 'local' | 'web', value: unknown): void {
 
 <template>
   <div class="settings-content">
-    <section class="browser-settings" :aria-labelledby="`${id}-title`">
+    <section class="browser-settings mar-settings-grouped-page" :aria-labelledby="`${id}-title`">
       <header>
         <h1 :id="`${id}-title`" class="mar-settings-page-title">{{ t('browser.settings') }}</h1>
         <p class="mar-settings-page-summary">{{ t('browser.settingsSummary') }}</p>
@@ -123,7 +123,7 @@ function save(kind: 'local' | 'web', value: unknown): void {
           @update:model-value="saveBrowserUse"
           >{{ t('browser.use') }}</MarCheckbox
         >
-        <p :id="`${id}-use-help`" class="browser-setting-help">{{ t('browser.useHelp') }}</p>
+        <p :id="`${id}-use-help`" class="mar-settings-group-help">{{ t('browser.useHelp') }}</p>
         <p v-if="useError" role="alert">
           {{ t(useError === 'load' ? 'browser.useLoadFailed' : 'browser.useSaveFailed') }}
           <MarButton v-if="useError === 'load'" link @click="loadBrowserUse">{{
@@ -135,7 +135,7 @@ function save(kind: 'local' | 'web', value: unknown): void {
         <BrowserCacheSettings :user-id="userId" :request="request" />
       </section>
       <section>
-        <h2 class="browser-setting-heading">{{ t('browser.preferences') }}</h2>
+        <h2 class="mar-settings-group-heading">{{ t('browser.preferences') }}</h2>
         <div
           v-for="(label, kind) in { web: 'browser.webLinks', local: 'browser.localLinks' } as const"
           :key="kind"
@@ -152,37 +152,9 @@ function save(kind: 'local' | 'web', value: unknown): void {
             <MarOption value="external" :label="t('browser.device')" />
           </MarSelect>
         </div>
-        <p class="browser-setting-help">{{ t('browser.linkHelp') }}</p>
+        <p class="mar-settings-group-help">{{ t('browser.linkHelp') }}</p>
         <p v-if="saveFailed" role="alert">{{ t('browser.saveFailed') }}</p>
       </section>
     </section>
   </div>
 </template>
-
-<style scoped>
-.browser-settings {
-  display: grid;
-  gap: 0.65rem;
-  padding: var(--mar-settings-page-padding);
-}
-.browser-settings > section {
-  max-inline-size: 34rem;
-  min-inline-size: 0;
-}
-.browser-settings > section + section {
-  padding-block-start: 0.65rem;
-  border-block-start: 1px solid var(--mar-border-subtle);
-}
-.browser-settings :deep(.browser-setting-heading) {
-  margin: 0;
-  font-size: var(--mar-font-size-body);
-  font-weight: 600;
-  line-height: 1.4;
-}
-.browser-settings :deep(.browser-setting-help) {
-  margin: 0.35rem 0 0;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  line-height: 1.5;
-}
-</style>

@@ -24,8 +24,7 @@ for (const language of [
     login: '进入控制台',
     settings: '设置',
     preferences: '通知偏好',
-    enable: '开启系统通知',
-    disable: '关闭系统通知',
+    system: '系统通知',
     work: '工作',
     center: '会话与通知',
     notifications: '通知'
@@ -35,8 +34,7 @@ for (const language of [
     login: 'Open console',
     settings: 'Settings',
     preferences: 'Notification preferences',
-    enable: 'Enable system notifications',
-    disable: 'Disable system notifications',
+    system: 'System notifications',
     work: 'Work',
     center: 'Sessions & notifications',
     notifications: 'Notifications'
@@ -148,8 +146,10 @@ for (const language of [
       await page.getByRole('button', { name: language.settings, exact: true }).click();
       await page.getByRole('button', { name: language.preferences, exact: true }).click();
       expect((await testState()).permissionRequests).toBe(0);
-      await page.getByRole('button', { name: language.enable, exact: true }).click();
-      await expect(page.getByRole('button', { name: language.disable, exact: true })).toBeVisible();
+      const system = page.getByRole('checkbox', { name: language.system, exact: true });
+      await expect(system).not.toBeChecked();
+      await system.click();
+      await expect(system).toBeChecked();
       expect((await testState()).permissionRequests).toBe(1);
       await page.getByRole('button', { name: language.work, exact: true }).click();
       await page

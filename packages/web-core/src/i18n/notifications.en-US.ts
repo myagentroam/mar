@@ -26,8 +26,8 @@ export const notificationsEnUS = {
       disabled: 'Offline Push is disabled for this browser.',
       unavailable:
         'Offline Push could not be synchronized. Retry while signed in; disabling still hides account content locally.',
-      enable: 'Enable / retry offline Push',
-      disable: 'Disable offline Push'
+      enable: 'Enable offline Push',
+      retry: 'Retry offline Push'
     },
     webPushConfiguration: {
       title: 'Web Push notifications',
@@ -49,11 +49,7 @@ export const notificationsEnUS = {
     },
     systemNotifications: {
       title: 'System notifications',
-      enable: 'Enable system notifications',
-      disable: 'Disable system notifications',
       summary: 'Show new notifications while the workbench is in the background.',
-      enabled: 'Enabled',
-      disabled: 'Disabled',
       denied: 'Notifications are blocked. Allow this site in your browser notification settings.',
       unsupported: 'This browser does not support system notifications with a Service Worker.',
       unavailable: 'System notifications are unavailable. Reload the page and try again.'
