@@ -47,6 +47,7 @@ export interface MarAgentSessionRuntime {
   readonly agent: Awaited<ReturnType<typeof createAgent>>;
   readonly session: Awaited<ReturnType<Awaited<ReturnType<typeof createAgent>>['openSession']>>;
   readonly host: LocalAgentHost;
+  readonly commandPath: string | undefined;
   readonly normalizer: MarAgentConversationNormalizer;
   readonly mcpLease: MarAgentMcpClientLease;
   readonly releaseEnvironment: (() => void) | undefined;
@@ -256,6 +257,9 @@ export async function createSessionRuntime(
       agent,
       session,
       host: localHost,
+      commandPath:
+        hostConfiguration.environment[process.platform === 'win32' ? 'Path' : 'PATH'] ??
+        hostConfiguration.environment['PATH'],
       normalizer: new MarAgentConversationNormalizer(),
       mcpLease,
       releaseEnvironment,

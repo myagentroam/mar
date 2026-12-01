@@ -1,6 +1,6 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { LocalAgentHost } from '@myagentroam/agent/host';
 import { createEnvelope } from '@myagentroam/protocol';
 import { describe, expect, it, vi } from 'vitest';
@@ -45,9 +45,11 @@ describe('Browser Use account authorization', () => {
 
 it('publishes a model-compatible shared tool for access and tab selection, not page commands', async () => {
   const execute = vi.fn().mockResolvedValue({ content: 'current page' });
+  const commandPath = ['bundled-rg', 'node-cli', 'system-bin'].join(delimiter);
   const extensions = createBrowserUseExtensions({
     runId: 'execution-a',
     cliScope: 'a'.repeat(32),
+    commandPath,
     execute
   });
   const [definition] = extensions.tools!;
@@ -55,6 +57,9 @@ it('publishes a model-compatible shared tool for access and tab selection, not p
   expect(skill!.description).toContain('even if they do not mention a browser');
   expect(await skill!.load()).toContain('playwright-cli --mar-resource=<resourceId> tab-list');
   expect(extensions.environment?.['PLAYWRIGHT_CLI_SESSION']).toBe('mar-execution-a');
+  const [browserBin, ...hostPaths] = extensions.environment!.PATH!.split(delimiter);
+  expect(browserBin).toMatch(/browser-bin$/u);
+  expect(hostPaths.join(delimiter)).toBe(commandPath);
   expect(extensions.skills?.[0]).toMatchObject({
     name: 'mar-browser-use',
     requiredTools: ['exec', 'mar_browser']
@@ -96,7 +101,12 @@ it('exposes mar_browser and its skill through the execution Host only while boun
   const execute = vi.fn().mockResolvedValue({ content: 'shared page' });
   const context = { sessionId: 'session-a', executionId: 'execution-a', claimExecutionScope: true };
   const binding = host.bindExecutionExtensions(
-    createBrowserUseExtensions({ runId: context.executionId, cliScope: 'b'.repeat(32), execute })
+    createBrowserUseExtensions({
+      runId: context.executionId,
+      cliScope: 'b'.repeat(32),
+      commandPath: undefined,
+      execute
+    })
   );
   try {
     const { skills, tools } = await host.listExecutionExtensions(context);
@@ -123,3 +133,47 @@ it('exposes mar_browser and its skill through the execution Host only while boun
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+it.runIf(process.platform !== 'win32')(
+  'keeps Node commands executable by name with Browser Use enabled',
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mar-browser-command-path-'));
+    const commandPath = [directory, '/usr/bin', '/bin'].join(delimiter);
+    const host = new LocalAgentHost({
+      homeDirectory: directory,
+      workspace: directory,
+      environment: { HOME: directory, PATH: commandPath, SHELL: '/bin/sh' }
+    });
+    const context = {
+      sessionId: 'session-a',
+      executionId: 'execution-a',
+      claimExecutionScope: true,
+      mode: 'run',
+      signal: new AbortController().signal
+    } as const;
+    const binding = host.bindExecutionExtensions(
+      createBrowserUseExtensions({
+        runId: context.executionId,
+        cliScope: 'c'.repeat(32),
+        commandPath,
+        execute: vi.fn()
+      })
+    );
+    try {
+      await writeFile(join(directory, 'marctl'), '#!/bin/sh\nprintf "fixture marctl\\n"\n', {
+        mode: 0o755
+      });
+      await host.listExecutionExtensions(context);
+      await expect(
+        host.executeTool(
+          { name: 'exec', arguments: { command: 'marctl --version', login: false, yieldMs: 5000 } },
+          context
+        )
+      ).resolves.toMatchObject({ data: { exitCode: 0, stdout: 'fixture marctl\n' } });
+    } finally {
+      host.unbindExecutionMcp(binding);
+      await host.dispose();
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+);

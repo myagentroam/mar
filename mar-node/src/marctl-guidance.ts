@@ -35,6 +35,7 @@ const marctlComputer =
 
 export const marctlManagementInstructions = [
   '## MAR Workspace management',
+  'Run the bundled marctl through exec with login: false to keep the Node-provided PATH.',
   'Use native agent_* tools for Agent discovery, creation, communication, observation, waiting and stopping. Do not switch to marctl when a native operation fails.',
   marctlHistory,
   marctlSessionSettings,

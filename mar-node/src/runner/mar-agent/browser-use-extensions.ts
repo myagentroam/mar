@@ -31,13 +31,13 @@ const tool: ClientToolDefinition = {
 export function createBrowserUseExtensions(input: {
   runId: string;
   cliScope: string;
+  commandPath: string | undefined;
   execute: (command: BrowserAgentAction, signal: AbortSignal) => Promise<ToolExecutionResult>;
 }): LocalAgentExecutionExtensions {
   return {
     environment: {
-      PATH: [binDirectory, process.env['PATH'] ?? process.env['Path']]
-        .filter(Boolean)
-        .join(delimiter),
+      // This execution overlay must extend the Host's PATH, including the Node CLI and rg.
+      PATH: [binDirectory, input.commandPath].filter(Boolean).join(delimiter),
       PLAYWRIGHT_CLI_SESSION: `mar-${input.runId}`,
       MAR_PLAYWRIGHT_CLI_ROOT: browserCliRoot(input.cliScope)
     },

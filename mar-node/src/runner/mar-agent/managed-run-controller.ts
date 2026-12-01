@@ -591,6 +591,7 @@ export class MarAgentManagedRunController {
         createBrowserUseExtensions({
           runId: input.runId,
           cliScope: browserCliScope,
+          commandPath: runtime.commandPath,
           execute: browserUse
         });
       const extensions = combineExecutionExtensions(

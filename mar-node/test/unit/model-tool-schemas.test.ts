@@ -55,6 +55,7 @@ function incompatibleComposition(value: unknown, path: string): string[] {
 const browserTool = createBrowserUseExtensions({
   runId: 'schema-check',
   cliScope: 'a'.repeat(32),
+  commandPath: undefined,
   execute: async () => ({ content: '' })
 }).tools![0]!;
 
@@ -174,6 +175,7 @@ describe('Node-owned MAR Agent model tool schemas', () => {
     const extensions = createBrowserUseExtensions({
       runId: 'schema-check',
       cliScope: 'a'.repeat(32),
+      commandPath: undefined,
       execute: async (command) => ({ content: command.action })
     });
     const context = {
