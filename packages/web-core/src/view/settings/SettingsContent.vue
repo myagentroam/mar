@@ -494,10 +494,7 @@ async function confirmLogout(): Promise<void> {
       <h2>{{ t('workbenchNotificationCenter.preferences.title') }}</h2>
       <p class="account-summary">{{ t('workbenchNotificationCenter.preferences.summary') }}</p>
       <NotificationPreferenceSettings :request="request" />
-      <SystemNotificationControl
-        v-if="systemNotifications?.mode === 'mobile-push'"
-        :service="systemNotifications"
-      />
+      <SystemNotificationControl v-if="systemNotifications" :service="systemNotifications" />
     </section>
     <QuickPromptSettings
       v-else-if="section === 'quick-prompts'"

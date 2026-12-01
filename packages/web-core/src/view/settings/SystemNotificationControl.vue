@@ -8,6 +8,8 @@ import { translate } from '../../service/locale-preference-service.js';
 const props = defineProps<{
   readonly service: WorkbenchNotificationService['systemNotifications'];
 }>();
+const mobilePush = computed(() => props.service.mode === 'mobile-push');
+const channel = computed(() => (mobilePush.value ? 'webPush' : 'systemNotifications'));
 const hasStateTag = computed(() => ['enabled', 'disabled'].includes(props.service.status.value));
 const enablingPush = ref(false);
 async function enablePush(): Promise<void> {
@@ -23,7 +25,9 @@ const blocked = computed(
   () =>
     !props.service.enabled.value &&
     (['unsupported', 'denied'].includes(props.service.status.value) ||
-      (!props.service.pushReady() && props.service.pushStatus.value !== 'unavailable'))
+      (mobilePush.value &&
+        !props.service.pushReady() &&
+        props.service.pushStatus.value !== 'unavailable'))
 );
 </script>
 
@@ -31,7 +35,7 @@ const blocked = computed(
   <div class="system-notification-control">
     <div class="notification-channel">
       <h3>
-        {{ translate('workbenchNotificationCenter.webPush.title') }}
+        {{ translate(`workbenchNotificationCenter.${channel}.title`) }}
       </h3>
       <div class="notification-channel-actions">
         <MarButton
@@ -42,9 +46,7 @@ const blocked = computed(
         >
           {{
             translate(
-              service.enabled.value
-                ? 'workbenchNotificationCenter.webPush.disable'
-                : 'workbenchNotificationCenter.webPush.enable'
+              `workbenchNotificationCenter.${channel}.${service.enabled.value ? 'disable' : 'enable'}`
             )
           }}
         </MarButton>
@@ -63,6 +65,7 @@ const blocked = computed(
         </p>
         <MarButton
           v-if="
+            mobilePush &&
             service.enabled.value &&
             (enablingPush || ['actionRequired', 'unavailable'].includes(service.pushStatus.value))
           "
@@ -72,8 +75,11 @@ const blocked = computed(
           >{{ translate('workbenchNotificationCenter.webPush.enable') }}</MarButton
         >
       </div>
-      <p class="notification-channel-detail" role="status">
+      <p v-if="mobilePush" class="notification-channel-detail" role="status">
         {{ translate(`workbenchNotificationCenter.webPush.${service.pushStatus.value}`) }}
+      </p>
+      <p v-else class="notification-channel-detail">
+        {{ translate('workbenchNotificationCenter.systemNotifications.summary') }}
       </p>
     </div>
   </div>
