@@ -31,7 +31,7 @@ const PROJECTED_TYPES = new Set([
   'session.group.changed'
 ]);
 
-/** Projects admitted Node messages and owns the drain of their asynchronous database work. */
+/** Orders Node projections and drains their database work. */
 export class NodeMessageProjector {
   private readonly sessionProjectionTails = new Map<string, Promise<void>>();
   private readonly detachedProjections = new Set<Promise<void>>();
@@ -40,16 +40,23 @@ export class NodeMessageProjector {
 
   /** Orders classification-bearing projections without blocking other Node traffic. */
   enqueueSessionProjection(nodeId: string, project: () => Promise<unknown>): Promise<void> {
+    return this.enqueue(this.sessionProjectionTails, nodeId, project);
+  }
+
+  private enqueue(
+    tails: Map<string, Promise<void>>,
+    nodeId: string,
+    project: () => Promise<unknown>
+  ): Promise<void> {
     const run = async () => {
       await project();
     };
-    const previous = this.sessionProjectionTails.get(nodeId);
+    const previous = tails.get(nodeId);
     const current = previous === undefined ? run() : previous.then(run);
     const settled = current.catch(() => undefined);
-    this.sessionProjectionTails.set(nodeId, settled);
+    tails.set(nodeId, settled);
     void settled.then(() => {
-      if (this.sessionProjectionTails.get(nodeId) === settled)
-        this.sessionProjectionTails.delete(nodeId);
+      if (tails.get(nodeId) === settled) tails.delete(nodeId);
     });
     return current;
   }
