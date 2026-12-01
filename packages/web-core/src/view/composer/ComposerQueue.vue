@@ -500,20 +500,25 @@ onMounted(() => {
           :class="{ editing: editingQueueItemId === item.queueItemId }"
           :data-queue-item-id="item.queueItemId"
           :data-drop-edge="nativeDragTarget === item.queueItemId ? nativeDropEdge : undefined"
-          draggable="true"
           @pointerdown="onItemPointerDown($event, item)"
           @pointermove="onItemPointerMove"
           @pointerup="onItemPointerUp"
           @pointercancel="onItemPointerUp"
           @contextmenu="onItemContextMenu($event, item)"
-          @dragstart="onNativeDragStart($event, item.queueItemId)"
           @dragover="onNativeDragOver($event, item.queueItemId)"
           @dragleave="onNativeDragLeave($event, item.queueItemId)"
-          @dragend="clearNativeDrag"
           @drop="onNativeDrop($event, item.queueItemId)"
         >
           <span class="queue-item-label">
-            <span class="queue-drag" aria-hidden="true">⠿</span>
+            <!-- Only the grip starts a queue drag; a draggable row can steal textarea selection. -->
+            <span
+              class="queue-drag"
+              aria-hidden="true"
+              draggable="true"
+              @dragstart="onNativeDragStart($event, item.queueItemId)"
+              @dragend="clearNativeDrag"
+              >⠿</span
+            >
             <span class="work-item-kind">{{
               composerMessagePresentation({ text: item.content }).restarted
                 ? translate('presentation.systemRestart')
@@ -944,6 +949,7 @@ onMounted(() => {
   color: var(--mar-text-secondary);
   font-size: 14px;
   line-height: 1;
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -993,10 +999,6 @@ onMounted(() => {
     gap: 4px;
   }
 
-  .queue-drag {
-    display: none;
-  }
-
   .queue-item {
     grid-template-columns: max-content minmax(0, 1fr) max-content;
     gap: 0 6px;
@@ -1031,6 +1033,12 @@ onMounted(() => {
 
   .goal-details > div {
     grid-template-columns: 96px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 767px) and (not (any-pointer: fine)) {
+  .queue-drag {
+    display: none;
   }
 }
 </style>

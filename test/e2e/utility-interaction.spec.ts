@@ -38,6 +38,41 @@ test('Queue touch hold opens the reorder commands at the press point', async ({ 
   await expect(page.getByTestId('events')).toContainText('reorder:');
 });
 
+// @test-covers packages/web-core/src/view/composer/ComposerQueue.vue
+test('Queue editing permits mouse text selection while the drag handle still reorders', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.goto(`${fixture.url}visual-alignment.html?utility-interaction&queue-count=3`);
+  const rows = page.locator('.composer-queue .queue-item');
+  const row = rows.first();
+  await row.getByRole('button', { name: 'Edit', exact: true }).click();
+  const editor = row.getByRole('textbox');
+  await editor.fill('Select this part of the message\nLeave the second line alone');
+  await editor.scrollIntoViewIfNeeded();
+  const { x, y, width } = (await editor.boundingBox())!;
+  await page.mouse.move(x + 8, y + 12);
+  await page.mouse.down();
+  await page.mouse.move(x + Math.min(300, width - 10), y + 12, { steps: 10 });
+  await page.mouse.up();
+
+  const selected = await editor.evaluate((element: HTMLTextAreaElement) =>
+    element.value.slice(element.selectionStart, element.selectionEnd)
+  );
+  expect(selected).toContain('this part of the message');
+  expect(selected).not.toContain('\n');
+  const events = page.getByTestId('events');
+  await expect(events).toHaveText('edit');
+  await expect(page.locator('.composer-queue [data-drop-edge]')).toHaveCount(0);
+
+  await row.getByText('Queue 1', { exact: true }).dragTo(rows.last());
+  await expect(events).toHaveText('edit');
+
+  await page.setViewportSize({ width: 700, height: 844 });
+  await row.locator('.queue-drag').dragTo(rows.last());
+  await expect(events).toHaveText('edit|drag:queue-one|reorder:queue-3');
+});
+
 // @test-covers packages/web-core/src/view/composer/ComposerAttachments.vue
 test('Composer attachment thumbnails distinguish hover from keyboard focus', async ({ page }) => {
   await page.goto(`${fixture.url}icon-system.html?attachment-icons&attachment-preview&theme=light`);
@@ -127,8 +162,11 @@ for (const theme of ['light', 'dark', 'custom']) {
     const marker = page.locator('.composer-queue [data-drop-edge]');
     const events = page.getByTestId('events');
     const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
-    const drag = (index: number, type: string) =>
-      rows.nth(index).dispatchEvent(type, { dataTransfer });
+    const drag = (index: number, type: string) => {
+      const row = rows.nth(index);
+      const target = type === 'dragstart' || type === 'dragend' ? row.locator('.queue-drag') : row;
+      return target.dispatchEvent(type, { dataTransfer });
+    };
 
     async function expectMarker(index: number, edge: 'before' | 'after') {
       const row = rows.nth(index);
@@ -563,36 +601,44 @@ for (const width of [1280, 390]) {
   });
 
   test(`Queue drag label stays compact without crowding content at ${width}px`, async ({
-    page
+    browser
   }) => {
-    await page.setViewportSize({ width, height: 844 });
-    await page.goto(`${fixture.url}visual-alignment.html?utility-interaction`);
-    const row = page.locator('.queue-item');
-    await expect(row).toBeVisible();
-    const drag = row.locator('.queue-drag');
-    if (width < 768) await expect(drag).toBeHidden();
-    else await expect(drag).toBeVisible();
-    const layout = await row.evaluate((element) => {
-      const drag = element.querySelector('.queue-drag')!.getBoundingClientRect();
-      const label = element.querySelector('.work-item-kind')!.getBoundingClientRect();
-      const content = element.querySelector('.queue-item-content')!.getBoundingClientRect();
-      const actions = element.querySelector('.queue-item-actions')!.getBoundingClientRect();
-      return {
-        dragWidth: drag.width,
-        dragGap: label.left - drag.right,
-        contentGap: content.left - label.right,
-        actionGap: actions.left - content.right,
-        right: element.getBoundingClientRect().right,
-        actionsRight: actions.right
-      };
+    const page = await browser.newPage({
+      viewport: { width, height: 844 },
+      isMobile: width < 768,
+      hasTouch: width < 768
     });
-    if (width >= 768) {
-      expect(layout.dragWidth).toBe(12);
-      expect(layout.dragGap).toBeCloseTo(4, 0);
+    try {
+      await page.goto(`${fixture.url}visual-alignment.html?utility-interaction`);
+      const row = page.locator('.queue-item');
+      await expect(row).toBeVisible();
+      const drag = row.locator('.queue-drag');
+      if (width < 768) await expect(drag).toBeHidden();
+      else await expect(drag).toBeVisible();
+      const layout = await row.evaluate((element) => {
+        const drag = element.querySelector('.queue-drag')!.getBoundingClientRect();
+        const label = element.querySelector('.work-item-kind')!.getBoundingClientRect();
+        const content = element.querySelector('.queue-item-content')!.getBoundingClientRect();
+        const actions = element.querySelector('.queue-item-actions')!.getBoundingClientRect();
+        return {
+          dragWidth: drag.width,
+          dragGap: label.left - drag.right,
+          contentGap: content.left - label.right,
+          actionGap: actions.left - content.right,
+          right: element.getBoundingClientRect().right,
+          actionsRight: actions.right
+        };
+      });
+      if (width >= 768) {
+        expect(layout.dragWidth).toBe(12);
+        expect(layout.dragGap).toBeCloseTo(4, 0);
+      }
+      expect(layout.contentGap).toBeCloseTo(width < 768 ? 6 : 8, 0);
+      expect(layout.actionGap).toBeCloseTo(width < 768 ? 6 : 8, 0);
+      expect(layout.actionsRight).toBeLessThanOrEqual(layout.right);
+    } finally {
+      await page.close();
     }
-    expect(layout.contentGap).toBeCloseTo(width < 768 ? 6 : 8, 0);
-    expect(layout.actionGap).toBeCloseTo(width < 768 ? 6 : 8, 0);
-    expect(layout.actionsRight).toBeLessThanOrEqual(layout.right);
   });
 
   test(`Queue and Goal editors cancel only their own draft with Escape at ${width}px`, async ({

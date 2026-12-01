@@ -1,6 +1,6 @@
 ---
 title: Messages and Composer
-lastUpdated: 2026-11-27
+lastUpdated: 2026-12-01
 ---
 
 # Messages and Composer
@@ -29,7 +29,7 @@ In an existing ordinary session, a timeout or unknown network outcome preserves 
 
 An idle session starts a sent message immediately and displays it in the conversation. During a run, an ordinary message first appears in the queue above the editor and enters the conversation when execution begins. Selecting Stop enters the stopping state and pauses the session queue; confirm the outcome before resuming or changing the queue.
 
-On desktop, drag a queued message to change its order. On mobile, press and hold a queue item, then choose Move up or Move down.
+On desktop, use the handle to the left of a queued message to drag it into a new position. On mobile, press and hold a queue item, then choose Move up or Move down.
 
 While editing a queued message, press `Esc` to discard unsaved changes and exit that editor without stopping the run.
 
