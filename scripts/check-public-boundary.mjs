@@ -61,7 +61,7 @@ function decodeText(buffer) {
 export function publicSourceViolations(path, source, directory = root) {
   const failures = [];
   const name = path.split('/').at(-1);
-  const core = /^(?:packages\/|mar-agent\/|mar-node\/|marctl\/)/u.test(path);
+  const core = /^(?:packages\/|mar-agent\/|mar-node\/)/u.test(path);
   if (privatePath.test(path) || privateRepoPath.test(path))
     failures.push('PUBLIC_PRIVATE_FILE_FORBIDDEN');
   if (name?.toLowerCase() === 'agents.md') failures.push('PUBLIC_AGENT_INSTRUCTIONS_FORBIDDEN');

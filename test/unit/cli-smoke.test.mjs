@@ -25,7 +25,9 @@ test('compiled Agent CLI exposes help without model credentials', () => {
   assert.match(runCli('mar-agent/dist/cli/main.js', ['--help']), /^maragent - MAR coding agent/u);
 });
 
-test('compiled Node marctl entrypoint resolves the workspace CLI without a Server', () => {
-  const { version } = JSON.parse(readFileSync(new URL('marctl/package.json', root), 'utf8'));
-  assert.equal(runCli('mar-node/dist/marctl.js', ['--version']).trim(), `marctl ${version}`);
+test('compiled Node commands report the Node version without a Server', () => {
+  const { bin, version } = JSON.parse(readFileSync(new URL('mar-node/package.json', root), 'utf8'));
+  for (const command of ['marctl', 'marnodes', 'marssh', 'marscp']) {
+    assert.equal(runCli(`mar-node/${bin[command]}`, ['--version']).trim(), `marctl ${version}`);
+  }
 });

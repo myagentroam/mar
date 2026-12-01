@@ -21,10 +21,10 @@ import { MarctlUserCredentials } from '../../packages/server-core/src/marctl-use
 const Fastify = createRequire(join(__dirname, '../../packages/server-core/package.json'))(
   'fastify'
 ) as typeof import('../../packages/server-core/node_modules/fastify/fastify.js').default;
-const { WebSocketServer } = createRequire(join(__dirname, '../../marctl/package.json'))(
+const { WebSocketServer } = createRequire(join(__dirname, '../../packages/marctl/package.json'))(
   'ws'
 ) as typeof import('../../mar-node/node_modules/@types/ws/index.js');
-const cliPath = join(__dirname, '../../marctl/bin/marctl.mjs');
+const cliPath = join(__dirname, '../../packages/marctl/bin/marctl.mjs');
 
 async function fixture(title?: string) {
   const directory = await mkdtemp(join(tmpdir(), 'marctl-agent-network-'));

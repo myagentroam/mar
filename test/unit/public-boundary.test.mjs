@@ -111,7 +111,7 @@ test('Chinese text in test assertions is allowed while other public source stays
   const chinese = '中文';
   for (const path of [
     'test/unit/example.test.ts',
-    'marctl/test/unit/example.test.mjs',
+    'packages/marctl/test/unit/example.test.mjs',
     'test/e2e/example.spec.ts',
     'test/support/example.ts',
     'test/e2e/example.cases.ts'

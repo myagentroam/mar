@@ -20,7 +20,7 @@ const Fastify = requireServer(
 const WebSocket = requireServer(
   'ws'
 ) as typeof import('../../ee/server/node_modules/@types/ws/index.js');
-const cli = resolve('marctl/bin/marctl.mjs');
+const cli = resolve('packages/marctl/bin/marctl.mjs');
 const host = '127.0.0.1';
 const teardown: (() => void | Promise<void>)[] = [];
 

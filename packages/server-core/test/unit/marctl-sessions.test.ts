@@ -769,7 +769,7 @@ describe('Workspace-bound marctl agents', () => {
         : request(...args);
     });
     const baseUrl = await app.listen({ host: '127.0.0.1', port: 0 });
-    const cli = fileURLToPath(new URL('../../../../marctl/bin/marctl.mjs', import.meta.url));
+    const cli = fileURLToPath(new URL('../../../marctl/bin/marctl.mjs', import.meta.url));
     const root = await mkdtemp(join(tmpdir(), 'marctl-schedule-http-'));
     const triggersFile = join(root, 'triggers.json');
     const hourlyTriggers = [...scheduleTriggers, { kind: 'hourly', minutes: [15, 45] }];

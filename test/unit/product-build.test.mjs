@@ -140,7 +140,7 @@ test('public product build and version checks remain separate from release orche
   assert.equal(scripts['test:build'], 'node --test test/unit/*.test.mjs');
 });
 
-test('product build and unit gates include the independent subagent and marctl packages', async () => {
+test('product build and unit gates include the subagent and internal marctl packages', async () => {
   const { scripts } = JSON.parse(await readFile(join(ossRoot, 'package.json'), 'utf8'));
   assert.match(scripts.build, /--filter @myagentroam\/agent-extension-subagent(?:\.\.\.)?\s/u);
   assert.match(scripts['test:unit'], /--filter @myagentroam\/marctl test:unit(?:\s|$)/u);
@@ -262,7 +262,7 @@ test('Node pins binaries while navigation, Web features and CLI remain private w
         `packages/${name}`,
         { name: `@myagentroam/${name}`, version: '1.0.0', private: true }
       ]),
-      ['marctl', { name: '@myagentroam/marctl', version: '1.0.0', private: true }]
+      ['packages/marctl', { name: '@myagentroam/marctl', version: '1.0.0', private: true }]
     ];
     for (const [path, pkg] of packages) {
       await mkdir(join(directory, path), { recursive: true });
@@ -273,6 +273,19 @@ test('Node pins binaries while navigation, Web features and CLI remain private w
       commonVersion: '1.0.0',
       binariesVersion: '0.9.7'
     });
+    const marctlFile = join(directory, 'packages/marctl/package.json');
+    const marctl = JSON.parse(await readFile(marctlFile, 'utf8'));
+    await writeFile(marctlFile, JSON.stringify({ ...marctl, private: false }));
+    await assert.rejects(readReleaseVersions(directory), /RELEASE_MARCTL_PACKAGE_PUBLIC/u);
+    await writeFile(marctlFile, JSON.stringify({ ...marctl, version: '1.0.1' }));
+    await assert.rejects(readReleaseVersions(directory), /RELEASE_VERSION_GROUP_MISMATCH/u);
+    const rootFile = join(directory, 'package.json');
+    const rootManifest = await readFile(rootFile, 'utf8');
+    await writeFile(rootFile, JSON.stringify(marctl));
+    await writeFile(marctlFile, JSON.stringify({ ...marctl, name: '@myagentroam/not-marctl' }));
+    await assert.rejects(readReleaseVersions(directory), /RELEASE_PACKAGE_NAME_INVALID/u);
+    await writeFile(rootFile, rootManifest);
+    await writeFile(marctlFile, JSON.stringify(marctl));
     const targetFile = join(directory, binariesTargets[0].path, 'package.json');
     const target = JSON.parse(await readFile(targetFile, 'utf8'));
     target.version = '0.9.8';

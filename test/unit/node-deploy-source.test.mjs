@@ -37,8 +37,8 @@ test('Node deploy source verifies binaries and embedded navigation and CLI again
   for (const [original, target] of [
     ['packages/browser-vnc/dist/index.js', 'dist/browser-vnc/index.js'],
     ['packages/code-navigation/dist/index.js', 'dist/code-navigation/index.js'],
-    ['marctl/bin/marctl.mjs', 'dist/marctl/bin/marctl.mjs'],
-    ['marctl/src/scp-worker.cjs', 'dist/marctl/src/scp-worker.cjs']
+    ['packages/marctl/bin/marctl.mjs', 'dist/marctl/bin/marctl.mjs'],
+    ['packages/marctl/src/scp-worker.cjs', 'dist/marctl/src/scp-worker.cjs']
   ]) {
     await put(join(source, original), 'fixture');
     await put(join(stage, target), 'fixture');
