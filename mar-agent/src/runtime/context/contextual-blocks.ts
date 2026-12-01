@@ -43,6 +43,7 @@ const SDK_CONTEXTUAL_IDS = new Set([
   'core:environment-rules',
   'core:reasoning',
   'core:interaction',
+  'core:tool-call-preference',
   'core:mode',
   'core:compaction',
   'core:subagent',

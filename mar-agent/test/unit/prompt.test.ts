@@ -13,6 +13,7 @@ import { readToolDefinition } from '../../src/tools/local/read.js';
 import { todoToolDefinition } from '../../src/tools/agent/todo-tool.js';
 import { buildEnvironmentContext } from '../../src/prompts/core.js';
 import { retainedSessionResourcesSnapshot } from '../../src/prompts/resources.js';
+import { splitContextualPrompt } from '../../src/runtime/context/contextual-blocks.js';
 
 const shortWaitToolFixture = {
   name: 'short_wait_probe',
@@ -288,7 +289,33 @@ describe('system prompt', () => {
     expect(normalized).not.toContain('resolve pending work needed for this task');
     expect(normalized).not.toContain('terminal caches need no cleanup');
     expect(normalized).not.toContain('# output and communication style');
-    expect(MAR_AGENT_PROMPT_VERSION).toBe('1.87');
+    expect(MAR_AGENT_PROMPT_VERSION).toBe('1.88');
+  });
+
+  it('adds the default tool-call preference as an SDK instruction outside the fixed prefix', () => {
+    const input = {
+      mode: 'run',
+      platform: 'linux',
+      workspace: '/workspace',
+      tools: ['exec']
+    } as const;
+    const id = 'core:tool-call-preference';
+    const preference =
+      'When you already know which tool calls are needed and none needs to wait for another, prefer issuing them together.';
+    const request = splitContextualPrompt({
+      text: buildSystemPrompt(input),
+      sections: buildSystemPromptSections(input)
+    });
+    expect(request.parts.find((part) => part.id === id)).toEqual({
+      id,
+      source: 'sdk',
+      authority: 'instruction',
+      content: `# Tool calls\n${preference}`
+    });
+    expect(request.system).not.toContain(preference);
+    expect(buildSystemPrompt({ ...input, mode: 'plan' })).toContain(preference);
+    expect(buildSystemPrompt({ ...input, mode: 'compact' })).not.toContain(preference);
+    expect(buildSystemPrompt({ ...input, directTools: [] })).not.toContain(preference);
   });
 
   it('adds the reasoning guidance only when Thought is directly available', () => {

@@ -14,13 +14,13 @@ describe('Core structured Prompt composition', () => {
     [
       'run',
       ['read', 'exec', 'skill'],
-      'd0c3ed4a015f8c84bec4dc29095f57fb0bfcf439f50506a8866124c9504b1d71'
+      'be20e016112e3cb492d0fbfbd192a3611d16fca71d424756acac451eebb2394a'
     ],
     ['plan', [], 'b32c06d3ac5ba7b89a0b73c31b49dd2d0c178f1e5871961444c1de6fcc315c52'],
     [
       'plan',
       ['read', 'exec', 'skill'],
-      'b32c06d3ac5ba7b89a0b73c31b49dd2d0c178f1e5871961444c1de6fcc315c52'
+      'fc73742b77f2e36c7744cf1afcc657da646c5c6c407da78e5694e342b52df8cf'
     ],
     ['compact', [], '1b9a602079bfe4339a691b713b0d52ea698e6793099232b57ea1c286c705a5a6'],
     [
