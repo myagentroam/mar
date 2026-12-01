@@ -33,6 +33,7 @@ import type {
   ExternalResumeResult,
   NativeSessionRemovalResult,
   RunnerDiscoveryContext,
+  RunnerRollbackUserMessageTarget,
   RunnerSessionPresentation,
   RunnerSessionPresentationContext
 } from './contracts.js';
@@ -42,7 +43,15 @@ import {
   marAgentGeneratedImageSources,
   marAgentGeneratedImagesDirectory
 } from './mar-agent/generated-images.js';
-import { projectMarAgentHistory } from './mar-agent/history-projection.js';
+import {
+  marAgentHistoryUserItemId,
+  projectMarAgentHistory
+} from './mar-agent/history-projection.js';
+import { conversationClientMessageId } from '../session/conversation-identity.js';
+import {
+  resolveSessionRollbackTarget,
+  terminalConversationStatus
+} from '../service/session-rollback-target.js';
 import {
   captureMarAgentExecutionInput,
   marAgentEnvelopeInput
@@ -497,30 +506,53 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
       await catalog.close().catch(() => undefined);
     }
   }
-  override async rollbackNative(
+  override async rollbackUserMessage(
     session: NodeAgentSession,
-    boundary: string | null,
-    targetTurnBoundary?: string,
-    targetClientMessageId?: string
+    target: RunnerRollbackUserMessageTarget,
+    localTurn?: NodeConversationTurn
   ): Promise<number> {
     if (session.externalSessionId === null) throw new Error('SESSION_ROLLBACK_UNAVAILABLE');
+    const firstClientMessageId =
+      localTurn === undefined ? null : conversationClientMessageId(localTurn);
+    const localInput =
+      localTurn === undefined ? undefined : resolveSessionRollbackTarget(localTurn, target.itemId);
+    if (
+      localTurn !== undefined &&
+      (!terminalConversationStatus(localTurn.status) ||
+        firstClientMessageId === null ||
+        localInput === undefined)
+    )
+      throw new Error('SESSION_ROLLBACK_TARGET_INVALID');
     await this.#releaseSessionResources?.(session.externalSessionId);
     const catalog = await openAgentSessionCatalog({ homeDirectory: this.homeDirectory });
     try {
-      if (targetClientMessageId !== undefined && targetTurnBoundary === undefined)
-        throw new Error('SESSION_ROLLBACK_TARGET_INVALID');
-      const rolledBack = await catalog.rollback(
-        session.externalSessionId,
-        targetClientMessageId === undefined
-          ? { boundaryTurnId: boundary }
-          : {
-              beforeInput: { turnId: targetTurnBoundary!, clientMessageId: targetClientMessageId }
-            }
-      );
+      const rolledBack = await catalog.rollback(session.externalSessionId, {
+        beforeUserInput: {
+          // The Runtime Turn may alias a native Turn. Match the shared original input instead.
+          turn: firstClientMessageId === null ? { id: target.turnId } : { firstClientMessageId },
+          previousTurnId: target.boundary,
+          ...(target.itemId === undefined
+            ? {}
+            : {
+                matchesInput: (input, first) =>
+                  localInput === undefined
+                    ? marAgentHistoryUserItemId(target.turnId, input, first) === target.itemId
+                    : localInput.clientMessageId === undefined
+                      ? first
+                      : input.clientMessageId === localInput.clientMessageId
+              })
+        }
+      });
       this.#invalidateWebSession?.(session.externalSessionId);
       return Date.parse(rolledBack.lastActivityAt);
     } catch (error) {
-      if (error instanceof AgentError) throw new Error(error.code, { cause: error });
+      if (error instanceof AgentError)
+        throw new Error(
+          error.code === 'MAR_AGENT_ROLLBACK_TARGET_INVALID'
+            ? 'SESSION_ROLLBACK_TARGET_INVALID'
+            : error.code,
+          { cause: error }
+        );
       throw error;
     } finally {
       await catalog.close().catch(() => undefined);

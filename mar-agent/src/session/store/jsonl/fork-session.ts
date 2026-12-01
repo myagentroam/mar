@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { AgentError } from '../../../error.js';
 import { inlineMediaHistory } from '../../inline-media.js';
 import {
   prepareToolResultResources,
@@ -17,8 +16,8 @@ import { copyResources } from './resources.js';
 
 export async function forkSessionOperation(
   source: SessionMeta,
-  records: readonly SessionRecord[],
-  input: { readonly boundaryTurnId: string | null; readonly title: string },
+  prefix: readonly SessionRecord[],
+  title: string,
   sourceRoot: string,
   sourceDirectory: string,
   owner: {
@@ -28,18 +27,12 @@ export async function forkSessionOperation(
   }
 ) {
   const sourceSessionId = source.id;
-  const boundaryIndex =
-    input.boundaryTurnId === null
-      ? -1
-      : records.findLastIndex((record) => record.turnId === input.boundaryTurnId);
-  if (input.boundaryTurnId !== null && boundaryIndex < 0)
-    throw new AgentError('MAR_AGENT_REWIND_TARGET_INVALID', 'Session rewind target was not found.');
   const createdAt = new Date().toISOString();
   const targetId = randomUUID();
   const generation = randomUUID();
   const target: SessionMeta = {
     id: targetId,
-    title: input.title,
+    title,
     workspace: source.workspace,
     createdAt,
     lastActivityAt: createdAt,
@@ -80,7 +73,7 @@ export async function forkSessionOperation(
         }
       }
     ];
-    const retained = input.boundaryTurnId === null ? [] : records.slice(1, boundaryIndex + 1);
+    const retained = prefix.slice(1);
     const resourcesByOwner = new Map<string, Array<{ resourceRef: string; bytes: Buffer }>>();
     for (const [resourceRef, { owner, bytes }] of await prepareToolResultResources(
       sourceDirectory,
@@ -149,7 +142,7 @@ export async function forkSessionOperation(
             : record.payload,
           sourceSessionId,
           target.id,
-          input.title,
+          title,
           forkIdentities
         ),
         ...(record.executionId === undefined ? {} : { executionId: record.executionId }),

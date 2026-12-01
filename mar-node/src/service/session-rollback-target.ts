@@ -1,5 +1,9 @@
 import type { NodeConversationItem } from '../runtime-model.js';
 
+export function terminalConversationStatus(value: string): boolean {
+  return ['SUCCEEDED', 'FAILED', 'CANCELLED', 'INTERRUPTED', 'LOST'].includes(value);
+}
+
 /** A missing message selector is unambiguous only when the Turn has one user input. */
 export function resolveSessionRollbackTarget(
   turn: {

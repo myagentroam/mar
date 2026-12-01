@@ -14,7 +14,11 @@ const INPUT_IMAGE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 
 import type { AgentSessionSummary, AgentSessionPage } from './summary.js';
 export type { AgentSessionSummary, AgentSessionPage } from './summary.js';
 
-import type { AgentSessionHistoryImageMetadata, AgentUserHistoryEntry } from './user-history.js';
+import {
+  isHistoryUserInput,
+  type AgentSessionHistoryImageMetadata,
+  type AgentUserHistoryEntry
+} from './user-history.js';
 export type { AgentSessionHistoryImageMetadata } from './user-history.js';
 export type AgentSessionHistoryEntry =
   AgentUserHistoryEntry | { kind: 'event'; sequence: number; event: AgentEvent };
@@ -239,13 +243,7 @@ export function createSessionCatalog(
         ...(beforeSequence === undefined ? {} : { beforeSequence })
       });
       const entries = page.records.flatMap((record): AgentSessionHistoryEntry[] => {
-        if (
-          record.type === 'turn.user' &&
-          record.executionId !== undefined &&
-          record.turnId !== undefined &&
-          isRecord(record.payload) &&
-          typeof record.payload.prompt === 'string'
-        ) {
+        if (isHistoryUserInput(record)) {
           const images = imageMetadata(record.payload.images);
           return [
             {

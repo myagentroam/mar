@@ -78,11 +78,7 @@ export function projectMarAgentHistory(
       const turn = ensure(entry.turnId, at);
       // SDK mailbox messages are persisted as additional turn.user records in the same Turn.
       // The first input keeps its existing identity; later inputs use their storage sequence.
-      const id = entry.recordId
-        ? boundedConversationItemId('mar-agent-input', entry.recordId)
-        : turn.userItemId === null
-          ? `${entry.turnId}:user`
-          : `${entry.turnId}:user:${entry.sequence}`;
+      const id = marAgentHistoryUserItemId(entry.turnId, entry, turn.userItemId === null);
       const images = entry.images;
       const registeredImages =
         images === undefined ? [] : (options.registerInputImages?.(entry) ?? []);
@@ -165,6 +161,15 @@ export function projectMarAgentHistory(
     ...turn,
     items: [...itemsById.values()]
   }));
+}
+
+export function marAgentHistoryUserItemId(
+  turnId: string,
+  input: { readonly recordId?: string; readonly sequence: number },
+  first: boolean
+): string {
+  if (input.recordId) return boundedConversationItemId('mar-agent-input', input.recordId);
+  return first ? `${turnId}:user` : `${turnId}:user:${input.sequence}`;
 }
 
 function mergeCompactLifecycleFacts(

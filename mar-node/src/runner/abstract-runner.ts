@@ -36,6 +36,7 @@ import type {
   RunnerConversationHistoryReaders,
   RunnerConversationHistoryPage,
   RunnerConversationRewindInput,
+  RunnerRollbackUserMessageTarget,
   RunnerSessionPresentationContext,
   RunnerSessionPresentation,
   ChannelDelivery
@@ -225,6 +226,13 @@ export abstract class AbstractRunner<TName extends RegisteredRunnerName = Regist
     void session;
     return false;
   }
+
+  /** Runners with native message targeting validate and commit without reading a display page. */
+  rollbackUserMessage?(
+    session: NodeAgentSession,
+    target: RunnerRollbackUserMessageTarget,
+    localTurn?: NodeConversationTurn
+  ): Promise<number>;
 
   async rollbackNative(
     session: NodeAgentSession,

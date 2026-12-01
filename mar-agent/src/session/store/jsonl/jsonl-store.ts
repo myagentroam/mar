@@ -114,7 +114,8 @@ import {
   SessionHistoryPageReader,
   readRecords,
   readRecordsFromHead,
-  readRecordsFromTail
+  readRecordsFromTail,
+  readRecordsThroughTurn
 } from './records.js';
 import type {
   RestoredSessionInputImage,
@@ -831,13 +832,17 @@ export class JsonlSessionStore implements SessionStore {
         if (input.boundaryTurnId !== null && source.storage?.encoding !== 2)
           await preflightV1Session(sourceRoot);
         await this.#ensureRootV2();
-        const records =
-          input.boundaryTurnId === null ? [] : await this.#readRecords(sourceSessionId, source);
+        const prefix =
+          input.boundaryTurnId === null
+            ? []
+            : await this.#readRecords(sourceSessionId, source, {
+                throughTurn: input.boundaryTurnId
+              });
         let publicationConfirmed = false;
         return await forkSessionOperation(
           source,
-          records,
-          input,
+          prefix,
+          input.title,
           sourceRoot,
           this.#sessionDirectory(sourceSessionId),
           {
@@ -920,14 +925,16 @@ export class JsonlSessionStore implements SessionStore {
       let matchingSegments = indexedSegments !== undefined;
       // Check optional cache bounds during the history read already required by rollback.
       const records = await this.#serializeRecordOperation(sessionId, () =>
-        this.#readRecords(sessionId, undefined, (path, segment) => {
-          const indexed = indexedSegments?.[segmentIndex];
-          segmentIndex++;
-          matchingSegments &&=
-            indexed !== undefined &&
-            path === this.#segmentPath(sessionId, indexed.number, meta) &&
-            segment[0]?.sequence === indexed.firstSequence &&
-            segment.at(-1)?.sequence === indexed.lastSequence;
+        this.#readRecords(sessionId, undefined, {
+          onSegment: (path, segment) => {
+            const indexed = indexedSegments?.[segmentIndex];
+            segmentIndex++;
+            matchingSegments &&=
+              indexed !== undefined &&
+              path === this.#segmentPath(sessionId, indexed.number, meta) &&
+              segment[0]?.sequence === indexed.firstSequence &&
+              segment.at(-1)?.sequence === indexed.lastSequence;
+          }
         })
       );
       if (records[0]?.type !== 'session.created')
@@ -1376,7 +1383,9 @@ export class JsonlSessionStore implements SessionStore {
   async #readRecords(
     sessionId: string,
     selectedMeta?: SessionMeta,
-    onSegment?: (path: string, records: readonly SessionRecord[]) => void
+    options?:
+      | { throughTurn: string }
+      | { onSegment: (path: string, records: readonly SessionRecord[]) => void }
   ): Promise<SessionRecord[]> {
     return withSessionReadPin(this.#sessionRoot(sessionId), async () => {
       this.#assertOpen();
@@ -1386,13 +1395,16 @@ export class JsonlSessionStore implements SessionStore {
       const migrationFailure = this.#shared.migrationFailures.get(sessionId);
       if (migrationFailure?.unreadable) throw migrationFailure.error;
       try {
-        const records: SessionRecord[] = [];
         const meta =
           selectedMeta ?? this.#shared.index.sessions.find((item) => item.id === sessionId);
         const encoding = meta?.storage?.encoding ?? 1;
-        for (const path of await this.#segmentPaths(sessionId, meta)) {
+        const paths = await this.#segmentPaths(sessionId, meta);
+        if (options !== undefined && 'throughTurn' in options)
+          return await readRecordsThroughTurn(paths, encoding, options.throughTurn);
+        const records: SessionRecord[] = [];
+        for (const path of paths) {
           const segment = await readRecords(path, encoding);
-          onSegment?.(path, segment);
+          options?.onSegment(path, segment);
           records.push(...segment);
         }
         return records;
