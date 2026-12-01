@@ -184,26 +184,30 @@ export function filterPairedContext(
 ): { readonly messages: ModelMessage[]; readonly messageSources: SessionRecord[] } {
   if (messages.length !== messageSources.length)
     throw new Error('Context projection message sources are not aligned.');
-  const entries = messages.map((message, index) => ({
-    message,
-    source: messageSources[index]!
-  }));
-  const completedToolCalls = new Set(
-    entries
-      .filter(({ message }) => message.role === 'tool')
-      .map(({ message }) => message.callId)
-      .filter((callId): callId is string => callId !== undefined)
-  );
-  const paired = entries.filter(({ message }) => {
-    if (message.role === 'tool_call') return completedToolCalls.has(message.callId ?? '');
-    if (message.role !== 'provider' || message.provider !== 'OPENAI_RESPONSES') return true;
-    const callId = providerToolCallId(message);
-    return callId === undefined || completedToolCalls.has(callId);
-  });
-  return {
-    messages: paired.map(({ message }) => message),
-    messageSources: paired.map(({ source }) => source)
-  };
+  // A result cannot settle another Execution's interrupted call, even if the provider reuses its ID.
+  const completedByExecution = new Map<string | undefined, Set<string>>();
+  for (const [index, message] of messages.entries()) {
+    if (message.role !== 'tool' || !message.callId) continue;
+    const { executionId } = messageSources[index]!;
+    let completed = completedByExecution.get(executionId);
+    if (completed === undefined) {
+      completed = new Set();
+      completedByExecution.set(executionId, completed);
+    }
+    completed.add(message.callId);
+  }
+  const pairedMessages: ModelMessage[] = [];
+  const pairedSources: SessionRecord[] = [];
+  for (const [index, message] of messages.entries()) {
+    const source = messageSources[index]!;
+    const callId =
+      message.role === 'tool_call' ? (message.callId ?? '') : providerToolCallId(message);
+    if (callId !== undefined && !completedByExecution.get(source.executionId)?.has(callId))
+      continue;
+    pairedMessages.push(message);
+    pairedSources.push(source);
+  }
+  return { messages: pairedMessages, messageSources: pairedSources };
 }
 
 export function restoreModelContext(
@@ -323,7 +327,7 @@ export function providerToolCallId(message: ModelMessage): string | undefined {
   if (
     message.item.type !== 'function_call' &&
     message.item.type !== 'custom_tool_call' &&
-    message.item.type !== 'tool_search_call'
+    (message.item.type !== 'tool_search_call' || message.item.execution === 'server')
   )
     return undefined;
   return typeof message.item.call_id === 'string' ? message.item.call_id : undefined;

@@ -86,6 +86,7 @@ async function fixture(commitsInput: boolean | ((ordinal: number) => boolean) = 
   const session: AgentSession = {
     id: 'native-session',
     subscribe: vi.fn(() => ({ unsubscribe: vi.fn() })),
+    openRun: vi.fn(),
     joinExecution: () => undefined,
     run: vi.fn(handle),
     steer: vi.fn(async () => ({ status: 'notAccepted' as const })),

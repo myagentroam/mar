@@ -200,10 +200,17 @@ export type ModelEvent =
   | { type: 'unknown'; nativeType: string }
   | { type: 'completed'; reason: ModelStopReason };
 
+export interface ModelTurnSessionOptions {
+  /** Permits transport reuse beyond this Turn; not a request cancellation signal. */
+  readonly runLifetime?: AbortSignal | undefined;
+  /** Generation of the restored model history, including replacements and replay differences. */
+  readonly contextGeneration?: string | undefined;
+}
+
 export interface ModelAdapter {
   readonly configuration: AgentModelConfiguration;
   start(request: ModelRequest, signal: AbortSignal): AsyncIterable<ModelEvent>;
-  createTurnSession?(): ModelTurnSession;
+  createTurnSession?(options?: ModelTurnSessionOptions): ModelTurnSession;
   /**
    * Prepares an equivalent model rebind without mutating live state.
    * The returned commit callback must be synchronous and non-throwing.

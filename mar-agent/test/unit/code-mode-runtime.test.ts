@@ -328,7 +328,7 @@ describe('Code Mode SDK and protocol integration', () => {
               expect.objectContaining({
                 name: 'exec_wait',
                 description: expect.stringContaining(
-                  'Wait for or control a managed process by processId.'
+                  'Wait for or control a Session-owned exec process by processId.'
                 ),
                 inputSchema: expect.objectContaining({ required: ['processId'] })
               })

@@ -471,7 +471,10 @@ export class NodeConnector {
     Date.now,
     (run, session, userMessage) => {
       this.recentRunProjectionService.record(run, session, userMessage);
-      if (run.completedAt !== null) this.orchestration.release(run.id, run.workspaceId);
+      if (run.completedAt !== null) {
+        if (run.runner === 'mar-agent') this.marAgentRunController.closeRun(run.id);
+        this.orchestration.release(run.id, run.workspaceId);
+      }
     }
   );
   private readonly orchestration = new NodeOrchestration(

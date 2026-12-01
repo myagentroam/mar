@@ -760,6 +760,37 @@ describe('OpenAI Responses tool namespace on STANDARD transport', () => {
     }
   );
 
+  it('limits native call aliases to their pending pair in the request history', () => {
+    const callId = 'reused-id';
+    const native = {
+      type: 'custom_tool_call',
+      call_id: callId,
+      name: 'apply_patch',
+      input: 'patch'
+    };
+    expect(
+      openAiInput(
+        [
+          { role: 'tool_call', callId, name: 'read', arguments: { path: 'older' }, content: '' },
+          { role: 'tool', callId, content: 'Read result.' },
+          { role: 'user', content: 'Continue with a patch.' },
+          providerMessage(native, 'standard'),
+          { role: 'tool_call', callId, name: 'apply_patch', inputMode: 'freeform', content: '' },
+          { role: 'tool', callId, content: 'Patch result.' }
+        ],
+        undefined,
+        'standard',
+        true
+      )
+    ).toEqual([
+      { type: 'function_call', call_id: callId, name: 'read', arguments: '{"path":"older"}' },
+      { type: 'function_call_output', call_id: callId, output: 'Read result.' },
+      { role: 'user', content: 'Continue with a patch.' },
+      native,
+      { type: 'custom_tool_call_output', call_id: callId, output: 'Patch result.' }
+    ]);
+  });
+
   it('strips obsolete encoding without changing the standard SDK model configuration', () => {
     const model = {
       ...configuration('https://api.openai.com/v1'),
@@ -823,6 +854,39 @@ describe('OpenAI Responses tool namespace on STANDARD transport', () => {
     ]);
     expect(tools[1]).toEqual({ type: 'web_search' });
     expect(JSON.stringify(tools[0])).not.toContain('"type":"web_search"');
+  });
+
+  it('keeps server Tool Search in native history without dispatching a client call', async () => {
+    const item = {
+      type: 'tool_search_call',
+      id: 'server-search-item',
+      call_id: 'server-search-call',
+      execution: 'server',
+      status: 'completed',
+      arguments: { query: 'records' }
+    };
+    const fixture = await startHttpResponsesServer(completedEvents('response', [item]));
+    httpFixtures.push(fixture);
+    const adapter = registerAdapter(
+      new OpenAiResponsesAdapter(
+        configuration(fixture.baseUrl, {
+          responsesTransport: { transport: 'HTTP', httpVersion: '1.1' },
+          responsesPreviousResponseId: false
+        })
+      )
+    );
+    const events = await collect(
+      adapter.start(
+        {
+          ...toolRequest([]),
+          messages: [providerMessage(item, 'standard'), { role: 'user', content: 'Continue' }]
+        },
+        new AbortController().signal
+      )
+    );
+    expect(events).toContainEqual(expect.objectContaining({ type: 'response.item', item }));
+    expect(events).not.toContainEqual(expect.objectContaining({ type: 'client_tool.call' }));
+    expect(fixture.requests[0]!.input).toContainEqual(item);
   });
 
   it.each([false, true])(
@@ -1084,6 +1148,7 @@ describe('OpenAI Responses tool namespace on STANDARD transport', () => {
             messages: [
               { role: 'user', content: 'Inspect.' },
               providerMessage(functionCall, 'standard'),
+              { role: 'tool', callId: functionCall.call_id, content: 'File contents' },
               { role: 'user', content: 'Now use the changed catalog.' }
             ]
           },
@@ -1097,6 +1162,7 @@ describe('OpenAI Responses tool namespace on STANDARD transport', () => {
         { role: 'developer', content: [{ type: 'input_text', text: 'Preserve task state.' }] },
         { role: 'user', content: 'Inspect.' },
         functionCall,
+        { type: 'function_call_output', call_id: functionCall.call_id, output: 'File contents' },
         { role: 'user', content: 'Now use the changed catalog.' }
       ]);
       expect(fixture.requests[1]?.tools).toEqual([

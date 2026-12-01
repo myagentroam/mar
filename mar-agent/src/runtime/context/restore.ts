@@ -14,7 +14,11 @@ import { compactedHistoryMessages, continuationMessage } from '../compaction/his
 import { restoreCompactTail } from '../compaction/retained-context.js';
 import type { EnvironmentContextState } from './contracts.js';
 import { environmentContextUpdate, restoreEnvironmentState } from './environment.js';
-import { buildContextProjection, type ContextProjection } from './projection.js';
+import {
+  buildContextProjection,
+  providerToolCallId,
+  type ContextProjection
+} from './projection.js';
 import type { SessionRecord } from '../../session/record-contract.js';
 
 type RestoreStore = Pick<SessionStore, 'readResource' | 'readInputImages'>;
@@ -67,6 +71,7 @@ export async function restoreMessages(
   let ignoredImages = 0;
   let currentTurnUserIndex: number | undefined;
   let environmentState: EnvironmentContextState | undefined;
+  let lastReprojectedContextRecordId: string | undefined;
   const pendingInputs = pendingDeferredInputs(records);
   const unresolved = unresolvedEarlyDispatches(records);
   for (const record of records) {
@@ -136,9 +141,12 @@ export async function restoreMessages(
     } else if (
       (record.type === 'message.completed' || record.type === 'plan.completed') &&
       typeof payload.text === 'string'
-    )
+    ) {
+      // A live plan answer is one assistant message; its persisted display is split.
+      if (record.type === 'plan.completed') lastReprojectedContextRecordId = record.recordId;
       messages.push({ role: 'assistant', content: payload.text });
-    else if (compactSummary !== undefined) {
+    } else if (compactSummary !== undefined) {
+      lastReprojectedContextRecordId = undefined;
       environmentState = restoreEnvironmentState({ version: 1, state: payload.environment });
       if (environmentState) messages.push(environmentContextUpdate(environmentState)!);
       const history = replacementHistoryFromCheckpoint(record);
@@ -216,7 +224,7 @@ export async function restoreMessages(
           const outcome = outcomes.get(JSON.stringify([record.executionId, message.callId]));
           if (outcome) toolOutcomes.set(message, outcome);
         }
-      }
+      } else lastReprojectedContextRecordId = record.recordId;
     }
     for (const message of messages.slice(messageStart)) {
       if (!options.includeImages) delete message.images;
@@ -225,20 +233,21 @@ export async function restoreMessages(
       options.messageSources?.set(message, record);
     }
   }
-  const completedToolCalls = new Set(
-    messages.filter((message) => message.role === 'tool').map((message) => message.callId)
-  );
+  const completedToolCalls = new Set<string>();
+  for (const message of messages)
+    if (message.role === 'tool' && message.callId !== undefined)
+      completedToolCalls.add(message.callId);
   return {
     toolOutcomes,
     pendingInputs,
     environmentState,
+    lastReprojectedContextRecordId,
     userMessages,
     messages: messages.filter((message) => {
-      if (message.role === 'tool_call') return completedToolCalls.has(message.callId);
-      if (message.role !== 'provider' || message.provider !== 'OPENAI_RESPONSES') return true;
-      const item = message.item as Record<string, unknown>;
-      if (item.type !== 'function_call' && item.type !== 'custom_tool_call') return true;
-      return typeof item.call_id !== 'string' || completedToolCalls.has(item.call_id);
+      if (message.role === 'tool_call')
+        return message.callId !== undefined && completedToolCalls.has(message.callId);
+      const callId = providerToolCallId(message);
+      return callId === undefined || completedToolCalls.has(callId);
     }),
     ignoredImages,
     currentTurnUserIndex

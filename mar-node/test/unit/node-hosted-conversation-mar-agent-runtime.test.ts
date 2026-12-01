@@ -1107,6 +1107,7 @@ function session(id: string, handle: ReturnType<typeof execution>): AgentSession
   return {
     id,
     subscribe: vi.fn(() => ({ unsubscribe: vi.fn() })),
+    openRun: vi.fn(),
     joinExecution: () => undefined,
     run: vi.fn(() => handle),
     steer: vi.fn(async () => ({ status: 'notAccepted' as const })),

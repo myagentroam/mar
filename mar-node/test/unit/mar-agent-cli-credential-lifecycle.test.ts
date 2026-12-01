@@ -55,6 +55,7 @@ const runCredentialLifecycle = async (usesGit: boolean, explicitLifecycle: boole
     const session = {
       id: 'native-session',
       subscribe: vi.fn(() => ({ unsubscribe: vi.fn() })),
+      openRun: vi.fn(),
       joinExecution: () => undefined,
       run: vi.fn(() => {
         const executionId = `sdk-${++execution}`;

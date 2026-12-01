@@ -599,6 +599,32 @@ it.each([false, true])(
   }
 );
 
+it('defers idle eviction while a Run awaits its next Execution', async () => {
+  const f = await fixture();
+  vi.useFakeTimers();
+  try {
+    const first = f.run('first');
+    const use = await f.registry.acquire(f.request, first);
+    const releaseRun = use.retainForRun();
+    first.finish(use);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(f.agent.dispose).not.toHaveBeenCalled();
+
+    const next = f.run('next');
+    const continued = await f.registry.acquire({ ...f.request, runId: 'next' }, next);
+    expect(continued.runtime).toBe(use.runtime);
+    next.finish(continued);
+
+    releaseRun();
+    await vi.advanceTimersByTimeAsync(599_999);
+    expect(f.agent.dispose).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.agent.dispose).toHaveBeenCalledOnce();
+  } finally {
+    await f.close();
+  }
+});
+
 it('does not revive a waiting idle-expiry acquisition after explicit Session release', async () => {
   const f = await fixture();
   const gate = deferred();

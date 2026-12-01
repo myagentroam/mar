@@ -211,8 +211,9 @@ describe('Responses Turn lifecycle', () => {
     });
     servers.push(server.server);
     const adapter = new OpenAiResponsesAdapter(config(server.baseUrl));
-    const first = adapter.createTurnSession();
-    const second = adapter.createTurnSession();
+    const runLifetime = new AbortController().signal;
+    const first = adapter.createTurnSession({ runLifetime });
+    const second = adapter.createTurnSession({ runLifetime });
     try {
       await Promise.all([
         collect(first.start(request, new AbortController().signal)),
@@ -250,7 +251,8 @@ describe('Responses Turn lifecycle', () => {
       });
       servers.push(server.server);
       const adapter = new OpenAiResponsesAdapter(config(server.baseUrl));
-      const first = adapter.createTurnSession();
+      const runLifetime = new AbortController().signal;
+      const first = adapter.createTurnSession({ runLifetime });
       const iterator = first.start(request, new AbortController().signal)[Symbol.asyncIterator]();
       const next = iterator.next();
       const settled = next.then(
@@ -263,10 +265,10 @@ describe('Responses Turn lifecycle', () => {
         await first.close();
         await settled;
         await vi.waitFor(() => expect(server.closedConnections()).toBe(1));
-        const second = adapter.createTurnSession();
+        const second = adapter.createTurnSession({ runLifetime });
         await collect(second.start(request, new AbortController().signal));
         await second.close();
-        const third = adapter.createTurnSession();
+        const third = adapter.createTurnSession({ runLifetime });
         await collect(third.start(request, new AbortController().signal));
         await third.close();
         expect(server.connections()).toBe(2);

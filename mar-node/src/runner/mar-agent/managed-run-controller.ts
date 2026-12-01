@@ -19,6 +19,8 @@ import {
   type ToolApprovalRequest,
   type ToolApprovalDecision,
   type AgentEvent,
+  type AgentRun,
+  type AgentSession,
   type RunInput
 } from '@myagentroam/agent';
 import type { LocalAgentExecutionMcpBinding } from '@myagentroam/agent/host';
@@ -30,6 +32,7 @@ import {
 } from '@myagentroam/protocol';
 import type { RunnerCommandDescriptor, RunnerCommandState } from '@myagentroam/protocol';
 import type { NodeAgentSession } from '../../session/contracts.js';
+import type { NodeAgentRun } from '../../runtime-model.js';
 import { boundedConversationItemId } from '../normalization.js';
 import { MarAgentRunner } from '../mar-agent-runner.js';
 import { parseSecretEnvironment } from '../../mcp/secret-environment.js';
@@ -115,7 +118,7 @@ interface MarAgentRunHost {
     }
   ): void;
   refreshContext?(runId: string): void;
-  run(runId: string): unknown;
+  run(runId: string): NodeAgentRun | undefined;
   commandState(sessionId: string, commandId: string): RunnerCommandState | undefined;
   setCommandState(sessionId: string, state: RunnerCommandState): void;
   clearCommandState(sessionId: string, commandId: string): void;
@@ -159,9 +162,13 @@ type ManagedSteer = (
   input: import('../contracts.js').RunnerSteerInput
 ) => Promise<import('../contracts.js').RunnerSteerResult>;
 
-/** Owns each Node execution's SDK binding and teardown; input admission remains in the SDK. */
+/** Owns SDK bindings for Node Runs and Executions; transport and input admission remain in the SDK. */
 export class MarAgentManagedRunController {
   readonly #mcpClients = new MarAgentMcpClientCache();
+  readonly #runs = new Map<
+    string,
+    { session: AgentSession; handle: AgentRun; releaseRuntime: () => void }
+  >();
   readonly #executions = new Map<
     string,
     {
@@ -240,6 +247,7 @@ export class MarAgentManagedRunController {
         this.#runtimes.dispose(),
         ...[...this.#executions.values()].map((execution) => execution.settled)
       ]);
+      for (const runId of this.#runs.keys()) this.closeRun(runId);
       results.push(...(await Promise.allSettled([this.#mcpClients.close()])));
       results.push(...(await Promise.allSettled([this.#computerUse?.dispose()])));
       const failure = results.find((result) => result.status === 'rejected');
@@ -250,6 +258,30 @@ export class MarAgentManagedRunController {
 
   releaseSession(sessionId: string): Promise<void> {
     return this.#runtimes.releaseSession(sessionId);
+  }
+
+  closeRun(runId: string): void {
+    const binding = this.#runs.get(runId);
+    if (!binding) return;
+    this.#runs.delete(runId);
+    try {
+      binding.handle.close();
+    } finally {
+      binding.releaseRuntime();
+    }
+  }
+
+  #executionTarget(executionId: string, use: MarAgentRuntimeUse): AgentSession | AgentRun {
+    const { session } = use.runtime;
+    const run = this.host.run(executionId);
+    if (run === undefined || run.completedAt !== null || run.status === 'CANCELLING')
+      return session;
+    const binding = this.#runs.get(run.id);
+    if (binding?.session === session) return binding.handle;
+    if (binding !== undefined) this.closeRun(run.id);
+    const handle = session.openRun();
+    this.#runs.set(run.id, { session, handle, releaseRuntime: use.retainForRun() });
+    return handle;
   }
 
   async executeCommand(
@@ -661,14 +693,14 @@ export class MarAgentManagedRunController {
           ? undefined
           : await runtime.agent.getSession(session.id).catch(() => undefined);
       use.assertUsable();
+      controller.signal.throwIfAborted();
+      const target = input.mode === 'compact' ? session : this.#executionTarget(input.runId, use);
       const handle =
         input.mode === 'plan'
-          ? session.plan({
-              ...runInput
-            })
+          ? target.plan(runInput)
           : input.mode === 'compact'
             ? session.compact(runInput)
-            : session.run(runInput);
+            : target.run(runInput);
       sdkExecutionId = handle.executionId;
       cancelExecution = () => handle.cancel();
       const steerNormalizer = runtime.normalizer;

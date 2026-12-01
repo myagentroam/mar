@@ -275,6 +275,13 @@ async function expectWebSocketContinuationFallback(input: {
               item: callItem
             },
             {
+              role: 'tool_call',
+              callId: 'exec-1',
+              name: 'exec',
+              arguments: JSON.parse(callItem.arguments),
+              content: ''
+            },
+            {
               role: 'tool',
               callId: 'exec-1',
               content: '/workspace'
@@ -292,7 +299,10 @@ async function expectWebSocketContinuationFallback(input: {
     expect(server.connections()).toBe(input.expectedConnections ?? 2);
     expect(server.requests).toHaveLength(input.continuationRequestSent ? 3 : 2);
     if (input.continuationRequestSent)
-      expect(server.requests[1]).toHaveProperty('previous_response_id', 'response-tool');
+      expect(server.requests[1]).toMatchObject({
+        previous_response_id: 'response-tool',
+        input: [{ type: 'function_call_output', call_id: 'exec-1', output: '/workspace' }]
+      });
     const fallbackRequest = server.requests[input.continuationRequestSent ? 2 : 1];
     expect(fallbackRequest).not.toHaveProperty('previous_response_id');
     expect(fallbackRequest).toMatchObject({

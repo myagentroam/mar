@@ -7,7 +7,11 @@ import {
   type AgentReasoningEffort,
   type ModelCredentialProvider
 } from '../model/configuration.js';
-import type { ModelAdapter, ModelTurnSession } from '../model/contracts.js';
+import type {
+  ModelAdapter,
+  ModelTurnSession,
+  ModelTurnSessionOptions
+} from '../model/contracts.js';
 import { observeModelProgress } from '../runtime/model-progress.js';
 import { projectModelRequest } from './model-input-projection.js';
 export type ResolvedModelConfiguration = AgentModelConfiguration & {
@@ -52,8 +56,11 @@ export function resolveAgentModels(
   return { models, defaultModelId, credentialProviders };
 }
 
-export function createModelTurnSession(adapter: ModelAdapter): ModelTurnSession {
-  const turn = adapter.createTurnSession?.() ?? {
+export function createModelTurnSession(
+  adapter: ModelAdapter,
+  options?: ModelTurnSessionOptions
+): ModelTurnSession {
+  const turn = adapter.createTurnSession?.(options) ?? {
     start: (request: ModelRequest, signal: AbortSignal) => adapter.start(request, signal),
     close: async () => undefined
   };
@@ -86,12 +93,16 @@ export function createExecutionModelResources(activeAdapters: {
   let turn: ModelTurnSession | undefined;
   const ownedAdapters = new Set<ModelAdapter>();
   return {
-    openTurn(adapter: ModelAdapter, ownsAdapter: boolean): ModelTurnSession {
+    openTurn(
+      adapter: ModelAdapter,
+      ownsAdapter: boolean,
+      options?: ModelTurnSessionOptions
+    ): ModelTurnSession {
       if (ownsAdapter) {
         ownedAdapters.add(adapter);
         activeAdapters.add(adapter);
       }
-      turn = createModelTurnSession(adapter);
+      turn = createModelTurnSession(adapter, options);
       return turn;
     },
     async close(): Promise<void> {

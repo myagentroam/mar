@@ -677,10 +677,15 @@ describe('Responses retry boundaries', () => {
       );
       try {
         const session = await agent.createSession({ workspace: directory, title: 'Retry' });
-        expect((await session.run({ prompt: 'Seed state.' }).result()).status).toBe('completed');
+        const run = session.openRun();
+        expect((await run.run({ prompt: 'Seed state.' }).result()).status).toBe('completed');
         expect(server.requests).toHaveLength(mode === 'compact' ? 0 : 1);
         expect(server.connections()).toBe(mode === 'compact' ? 0 : 1);
-        const result = await session[mode]({ prompt: 'Continue.' }).result();
+        const execution =
+          mode === 'compact'
+            ? session.compact({ prompt: 'Continue.' })
+            : run[mode]({ prompt: 'Continue.' });
+        const result = await execution.result();
         expect(result).toMatchObject({
           status: 'completed',
           finalAnswer: mode === 'compact' ? '' : 'Recovered'

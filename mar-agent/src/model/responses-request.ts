@@ -32,11 +32,75 @@ export interface ResponsesToolProjection {
   deferred: Map<string, ToolPlaceholders>;
 }
 
+type ResponsesClientCallType = 'function_call' | 'custom_tool_call' | 'tool_search_call';
+
+// Pair the actual protocol items, after model compatibility and tool-family lowering.
+function unpairedResponsesItems(
+  items: readonly unknown[],
+  suffix?: readonly unknown[]
+): Set<number> | undefined {
+  let calls: Map<string, number> | undefined;
+  let unpaired: Set<number> | undefined;
+  const scan = (sequence: readonly unknown[], offset: number) => {
+    for (let i = 0; i < sequence.length; i++) {
+      const item = record(sequence[i]);
+      const type = item.type;
+      let family: string;
+      switch (type) {
+        case 'function_call':
+        case 'function_call_output':
+          family = 'function_call';
+          break;
+        case 'custom_tool_call':
+        case 'custom_tool_call_output':
+          family = 'custom_tool_call';
+          break;
+        case 'tool_search_call':
+        case 'tool_search_output':
+          if (item.execution === 'server') continue;
+          family = 'tool_search';
+          break;
+        default:
+          continue;
+      }
+      const index = offset + i;
+      if (typeof item.call_id !== 'string' || !item.call_id) {
+        (unpaired ??= new Set()).add(index);
+        continue;
+      }
+      const key = `${family}:${item.call_id}`;
+      if (type.endsWith('_output')) {
+        if (!calls?.delete(key)) (unpaired ??= new Set()).add(index);
+      } else {
+        const previous = (calls ??= new Map()).get(key);
+        if (previous !== undefined) (unpaired ??= new Set()).add(previous);
+        calls.set(key, index);
+      }
+    }
+  };
+  scan(items, 0);
+  if (suffix !== undefined) scan(suffix, items.length);
+  if (calls !== undefined) for (const index of calls.values()) (unpaired ??= new Set()).add(index);
+  return unpaired;
+}
+
+function pairedResponsesInput<T>(input: T[]): T[] {
+  const unpaired = unpairedResponsesItems(input);
+  return unpaired === undefined ? input : input.filter((_, index) => !unpaired.has(index));
+}
+
+export function responsesToolContinuationPaired(
+  previousOutputItems: readonly unknown[],
+  suffix: readonly unknown[]
+): boolean {
+  return unpairedResponsesItems(previousOutputItems, suffix) === undefined;
+}
+
 export function responsesRequestBody(
   configuration: AgentModelConfiguration,
   request: ModelRequest,
   messages: ModelRequest['messages'],
-  previousOutputItems: readonly Record<string, unknown>[] = [],
+  previousOutputItems?: readonly Record<string, unknown>[],
   placeholders?: ResponsesToolProjection
 ): ResponsesRequestBody {
   const systemBlocks = resolveModelTextBlocks(request.system, request.systemBlocks ?? []);
@@ -116,7 +180,7 @@ export function responsesRequestBody(
         : {}),
     tools,
     ...(tools.length > 0 ? { tool_choice: toolChoice, parallel_tool_calls: true } : {}),
-    input,
+    input: previousOutputItems === undefined ? pairedResponsesInput(input) : input,
     stream: true,
     store:
       configuration.responsesPreviousResponseId === true &&
@@ -307,29 +371,25 @@ export function openAiInput(
           typeof message.item.encrypted_content === 'string'))
   );
   const lastUser = compatibleMessages.findLast(isRealUserMessage);
-  const providerCallIds = new Set<string>();
-  const functionCallIds = new Set<string>();
-  const customCallIds = new Set<string>();
-  const searchCallIds = new Set<string>();
+  const pendingCalls = new Map<string, { type: ResponsesClientCallType; provider: boolean }>();
   const providerMessageTexts = new Set<string>();
   const rememberProviderCall = (item: Record<string, unknown>) => {
-    const ids =
-      item.type === 'function_call'
-        ? functionCallIds
-        : nativeTools && item.type === 'custom_tool_call'
-          ? customCallIds
-          : nativeTools && item.type === 'tool_search_call'
-            ? searchCallIds
-            : undefined;
-    if (!ids || typeof item.call_id !== 'string') return;
-    ids.add(item.call_id);
-    providerCallIds.add(item.call_id);
+    const { call_id: callId, type } = item;
+    if (typeof callId !== 'string' || !callId) return;
+    if (
+      type === 'function_call' ||
+      (nativeTools &&
+        (type === 'custom_tool_call' ||
+          (type === 'tool_search_call' && item.execution !== 'server')))
+    )
+      pendingCalls.set(callId, { type, provider: true });
+    else if (type === 'tool_search_output' && item.execution !== 'server')
+      pendingCalls.delete(callId);
   };
   // The logical suffix can include a generic call already held by the WebSocket response.
   for (const item of previousOutputItems) rememberProviderCall(item);
   for (const message of compatibleMessages) {
     if (message.role !== 'provider' || !message.item) continue;
-    rememberProviderCall(message.item);
     if (message.item.type === 'message') {
       const content = Array.isArray(message.item.content) ? message.item.content : [];
       const value = content
@@ -340,19 +400,6 @@ export function openAiInput(
         .join('');
       if (value) providerMessageTexts.add(value);
     }
-  }
-  for (const message of compatibleMessages) {
-    // Only reconstructed calls contribute type information; skipped generic calls cannot
-    // change the result family of a retained native call.
-    if (
-      !nativeTools ||
-      message.role !== 'tool_call' ||
-      !message.callId ||
-      providerCallIds.has(message.callId)
-    )
-      continue;
-    if (message.inputMode === 'freeform') customCallIds.add(message.callId);
-    else if (message.name === 'tool_search') searchCallIds.add(message.callId);
   }
   const orderedMessages: typeof compatibleMessages = [];
   for (const message of compatibleMessages) {
@@ -374,14 +421,30 @@ export function openAiInput(
       input.push({ role: 'user', content: searchDiagnostics.splice(0).join('\n\n') });
   };
   for (let message of orderedMessages) {
-    if (message.role === 'tool_call' && message.callId && providerCallIds.has(message.callId))
-      continue;
+    let resultType: ResponsesClientCallType | undefined;
+    if (message.role === 'provider' && message.item) rememberProviderCall(message.item);
+    if (message.role === 'tool_call' && message.callId) {
+      // Native items are recorded before their generic aliases. Only a still-pending
+      // call may suppress an alias or select the result type for this occurrence of its ID.
+      if (pendingCalls.get(message.callId)?.provider) continue;
+      pendingCalls.set(message.callId, {
+        type:
+          nativeTools && message.inputMode === 'freeform'
+            ? 'custom_tool_call'
+            : nativeTools && message.name === 'tool_search'
+              ? 'tool_search_call'
+              : 'function_call',
+        provider: false
+      });
+    } else if (message.role === 'tool' && message.callId) {
+      resultType = pendingCalls.get(message.callId)?.type;
+      pendingCalls.delete(message.callId);
+    }
     if (message.role === 'assistant' && providerMessageTexts.has(message.content)) continue;
     if (message.role !== 'tool') flushSearchDiagnostics();
     else if (
       message.callId &&
-      searchCallIds.has(message.callId) &&
-      !functionCallIds.has(message.callId) &&
+      resultType === 'tool_search_call' &&
       message.toolSearchTools === undefined
     ) {
       // Native search output has no text field; send the diagnostic after the tool batch.
@@ -394,8 +457,7 @@ export function openAiInput(
       openAiInputItem(
         message,
         message === lastUser ? images : undefined,
-        customCallIds,
-        functionCallIds,
+        resultType,
         nativeTools,
         tools,
         deferredPlaceholders
@@ -409,8 +471,7 @@ export function openAiInput(
 function openAiInputItem(
   message: ModelRequest['messages'][number],
   images?: ModelRequest['images'],
-  customCallIds: ReadonlySet<string> = new Set(),
-  functionCallIds: ReadonlySet<string> = new Set(),
+  resultType?: ResponsesClientCallType,
   nativeTools = true,
   tools: ModelRequest['tools'] = [],
   deferredPlaceholders?: ResponsesToolProjection['deferred']
@@ -466,8 +527,7 @@ function openAiInputItem(
     message.role === 'tool' &&
     nativeTools &&
     message.toolSearchTools &&
-    !functionCallIds.has(message.callId ?? '') &&
-    !customCallIds.has(message.callId ?? '')
+    (resultType === undefined || resultType === 'tool_search_call')
   ) {
     const placeholders: ToolPlaceholders | undefined = deferredPlaceholders ? new Map() : undefined;
     const projectedTools = message.toolSearchTools.map((tool) =>
@@ -484,9 +544,7 @@ function openAiInputItem(
   }
   if (message.role === 'tool')
     return {
-      type: customCallIds.has(message.callId ?? '')
-        ? 'custom_tool_call_output'
-        : 'function_call_output',
+      type: resultType === 'custom_tool_call' ? 'custom_tool_call_output' : 'function_call_output',
       call_id: message.callId,
       output:
         (message.textBlocks === undefined ? message.contentParts : undefined)?.map((part) =>

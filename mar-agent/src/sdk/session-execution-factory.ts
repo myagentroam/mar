@@ -521,7 +521,17 @@ export function createSessionExecutionFactory(ports: {
         releaseImageBytes = () => resourceInput.releaseBytes();
         const selected = executionOwner.openMainTurn(
           selectedAdapter,
-          hasCustomAdapters && selectedAdapter.createTurnSession === undefined
+          hasCustomAdapters && selectedAdapter.createTurnSession === undefined,
+          internal.modelRunLifetime === undefined
+            ? undefined
+            : {
+                runLifetime: internal.modelRunLifetime,
+                // Restoration can change the live prefix even without a Compact/GC checkpoint.
+                contextGeneration: JSON.stringify([
+                  contextualWorldStateGeneration,
+                  restored.lastReprojectedContextRecordId
+                ])
+              }
         );
         const initialUsage = latestModelUsage(contextRecords, selectedModel.id);
         const initialSmartTokens = latestSmartContextTokens(
