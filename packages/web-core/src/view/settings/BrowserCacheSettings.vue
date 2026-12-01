@@ -97,8 +97,8 @@ onBeforeUnmount(() => lifetime.abort());
 </script>
 
 <template>
-  <h2 class="browser-setting-heading">{{ t('browser.cacheCycleSection') }}</h2>
-  <p class="browser-setting-help">{{ t('browser.cacheCycleHelp', { min, max }) }}</p>
+  <h2 class="mar-settings-group-heading">{{ t('browser.cacheCycleSection') }}</h2>
+  <p class="mar-settings-group-help">{{ t('browser.cacheCycleHelp', { min, max }) }}</p>
   <MarForm
     v-if="saved !== undefined"
     ref="form"

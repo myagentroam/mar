@@ -134,7 +134,7 @@ const sections = [
   { id: 'account', selector: '.full', title: 'h2' },
   { id: 'usage', selector: '.usage-content', title: 'h2' },
   { id: 'custom-themes', selector: '.theme-settings', title: 'h2' },
-  { id: 'notifications', selector: '.full', title: 'h2' },
+  { id: 'notifications', selector: '.notification-settings', title: 'h1' },
   { id: 'quick-prompts', selector: '.quick-prompts-content', title: 'h2' },
   { id: 'personal-instructions', selector: '.personal-instructions', title: 'h2' },
   { id: 'browser', selector: '.browser-settings', title: 'h1' },
@@ -160,6 +160,9 @@ for (const theme of ['daylight', 'dark']) {
       await page.setViewportSize({ width, height: 900 });
       await page.route('**/api/auth/preferences/browser-settings', (route) =>
         route.fulfill({ json: { revision: 1, cacheCleanupDays: 30 } })
+      );
+      await page.route('**/api/notifications/preferences', (route) =>
+        route.fulfill({ json: { email: false, push: false } })
       );
       for (const section of sections) {
         await test.step(section.id, async () => {
@@ -191,6 +194,14 @@ for (const theme of ['daylight', 'dark']) {
               };
             })
             .toEqual({ left: 0, right: 0, textInset: inset, overflow: false });
+
+          if (section.id === 'notifications') {
+            await expect(
+              panel.getByRole('combobox', {
+                name: locale === 'zh-CN' ? '离线接收方式' : 'Offline delivery'
+              })
+            ).toHaveText(locale === 'zh-CN' ? '仅站内' : 'In-app only');
+          }
 
           if (section.id === 'appearance' || section.id === 'browser') {
             const rows = panel.locator('.mar-settings-option-row');
@@ -334,6 +345,10 @@ for (const theme of ['dark', 'daylight']) {
     await expect(content.getByRole('heading', { name: '通知偏好', exact: true })).toHaveCount(1);
     const channel = content.getByRole('combobox', { name: '离线接收方式' });
     const status = content.getByRole('status').filter({ hasText: '已保存通知偏好。' });
+    const system = content.getByRole('checkbox', { name: '系统通知' });
+    await expect(system).toBeEnabled();
+    await expect(system).not.toBeChecked();
+    await expect(system).toHaveAccessibleDescription('工作台在后台时，提醒新通知。');
     await expect(channel).toHaveText('仅站内');
     const label = await content.getByText('离线接收方式', { exact: true }).evaluate((node) => {
       const range = document.createRange();
@@ -363,11 +378,11 @@ for (const theme of ['dark', 'daylight']) {
     response.resolve();
     await expect(status).toBeVisible();
     expect((await channel.boundingBox())!.width).toBeLessThan(initialChannel.width);
-    const field = content.locator('.notification-preference');
-    await expect(field).toHaveCSS('border-bottom-style', 'solid');
+    const device = content.locator('.system-notification-control');
+    await expect(device).toHaveCSS('border-top-style', 'solid');
     const feedback = (await status.boundingBox())!;
-    const fieldBox = (await field.boundingBox())!;
-    expect(feedback.y + feedback.height).toBeLessThan(fieldBox.y + fieldBox.height);
+    const deviceBox = (await device.boundingBox())!;
+    expect(feedback.y + feedback.height).toBeLessThan(deviceBox.y);
     await expect(channel).toBeFocused();
     await channel.click();
     await page.getByRole('option', { name: '推送' }).click();
@@ -399,6 +414,32 @@ for (const theme of ['dark', 'daylight']) {
   });
 }
 
+test('Notification preferences announce desktop permission denial in the existing status region', async ({
+  page
+}) => {
+  await page.addInitScript(() => {
+    let permission: NotificationPermission = 'default';
+    Object.defineProperty(Notification, 'permission', { get: () => permission });
+    Notification.requestPermission = async () => (permission = 'denied');
+  });
+  await page.route('**/api/notifications/preferences', (route) =>
+    route.fulfill({ json: { email: false, push: false } })
+  );
+  await page.goto(`${fixture.url}settings-layout.html?section=notifications&locale=en-US`);
+  const device = page.locator('.system-notification-control');
+  const checkbox = device.getByRole('checkbox', { name: 'System notifications' });
+  const status = device.getByRole('status');
+  await expect(status).toBeEmpty();
+  const announcement = await status.elementHandle();
+
+  await checkbox.press('Space');
+  await expect(checkbox).not.toBeChecked();
+  await expect(checkbox).toBeDisabled();
+  await expect(checkbox).toHaveAccessibleDescription(/Notifications are blocked/);
+  await expect(status).toHaveText(/Notifications are blocked/);
+  expect(await status.evaluate((current, before) => current === before, announcement)).toBe(true);
+});
+
 test.describe('Notification preferences on a touch device', () => {
   test.beforeEach(async ({ page }) => {
     await page.route('**/api/notifications/preferences', (route) =>
@@ -412,37 +453,45 @@ test.describe('Notification preferences on a touch device', () => {
     userAgent: 'Mozilla/5.0 (Linux; Android 15)'
   });
 
-  test('Offline Push retry keeps the busy state on its own action', async ({ page }, info) => {
-    const pending = Promise.withResolvers<void>();
-    let requests = 0;
-    await page.route('**/fixture-push-subscription', async (route) => {
-      requests++;
-      await pending.promise;
-      await route.fulfill({ status: 204 });
+  for (const [action, label] of [
+    ['enable', 'Enable offline Push'],
+    ['retry', 'Retry offline Push']
+  ] as const) {
+    test(`Offline Push ${action} keeps the busy state on its own action`, async ({
+      page
+    }, info) => {
+      const pending = Promise.withResolvers<void>();
+      let requests = 0;
+      await page.route('**/fixture-push-subscription', async (route) => {
+        requests++;
+        await pending.promise;
+        await route.fulfill({ status: 204 });
+      });
+      await page.goto(
+        `${fixture.url}settings-layout.html?section=notifications&locale=en-US&theme=daylight&push-action=${action}`
+      );
+      const content = page.locator('.settings-content');
+      const enable = content.getByRole('button', { name: label, exact: true });
+      const disable = content.getByRole('checkbox', { name: 'Offline Push', exact: true });
+      await expect(enable).toBeVisible();
+      await expect(disable).toBeChecked();
+      await page.screenshot({
+        path: info.outputPath('push-unavailable.png'),
+        animations: 'disabled'
+      });
+      await enable.click();
+      await expect(enable).toHaveAttribute('aria-busy', 'true');
+      await expect(disable).toBeDisabled();
+      await expect(disable).not.toHaveAttribute('aria-busy', 'true');
+      await expect.poll(() => requests).toBe(1);
+      await page.screenshot({ path: info.outputPath('push-enabling.png'), animations: 'disabled' });
+      pending.resolve();
+      await expect(content.getByText(/Offline Push is ready/)).toBeVisible();
+      await expect(disable).toBeEnabled();
+      await expect(enable).toHaveCount(0);
+      await page.screenshot({ path: info.outputPath('push-ready.png'), animations: 'disabled' });
     });
-    await page.goto(
-      `${fixture.url}settings-layout.html?section=notifications&locale=en-US&theme=daylight&push-retry`
-    );
-    const content = page.locator('.settings-content');
-    const enable = content.getByRole('button', { name: 'Enable / retry offline Push' });
-    const disable = content.getByRole('button', { name: 'Disable offline Push' });
-    await expect(enable).toBeVisible();
-    expect((await enable.boundingBox())!.height).toBeCloseTo((await disable.boundingBox())!.height);
-    await page.screenshot({
-      path: info.outputPath('push-unavailable.png'),
-      animations: 'disabled'
-    });
-    await enable.click();
-    await expect(enable).toHaveAttribute('aria-busy', 'true');
-    await expect(disable).toBeDisabled();
-    await expect(disable).not.toHaveAttribute('aria-busy', 'true');
-    await expect.poll(() => requests).toBe(1);
-    await page.screenshot({ path: info.outputPath('push-enabling.png'), animations: 'disabled' });
-    pending.resolve();
-    await expect(content.getByText(/Offline Push is ready/)).toBeVisible();
-    await expect(disable).toBeEnabled();
-    await page.screenshot({ path: info.outputPath('push-ready.png'), animations: 'disabled' });
-  });
+  }
 
   test('keeps the offline Push status and touch action readable', async ({ page }) => {
     await page.addInitScript(() => {
@@ -451,15 +500,13 @@ test.describe('Notification preferences on a touch device', () => {
     });
     await page.goto(`${fixture.url}settings-layout.html?section=notifications&locale=en-US`);
     const content = page.locator('.settings-content');
-    const action = content.getByRole('button', { name: 'Disable offline Push', exact: true });
-    const status = content.getByRole('status').filter({ hasText: /^Enabled$/ });
+    const action = content.getByRole('checkbox', { name: 'Offline Push', exact: true });
     const detail = content.getByRole('status').filter({ hasText: 'Offline Push is not supported' });
-    await expect(content.getByRole('heading', { name: 'Offline Push', exact: true })).toBeVisible();
     await expect(action).toBeInViewport({ ratio: 1 });
-    await expect(status).toBeInViewport({ ratio: 1 });
+    await expect(action).toBeChecked();
     await expect(detail).toBeInViewport({ ratio: 1 });
+    await expect(action).toHaveAccessibleDescription(/Offline Push is not supported/);
     const actionBox = (await action.boundingBox())!;
-    const statusBox = (await status.boundingBox())!;
     const detailBox = (await detail.boundingBox())!;
     const channel = content.getByRole('combobox', { name: 'Offline delivery' });
     await expect(channel).toHaveText('In-app only');
@@ -467,13 +514,9 @@ test.describe('Notification preferences on a touch device', () => {
     const channelBox = (await channel.boundingBox())!;
     expect(channelBox.x).toBeGreaterThan(labelBox.x + labelBox.width);
     expect(channelBox.y).toBeLessThan(labelBox.y + labelBox.height);
-    expect(actionBox.height).toBeCloseTo(channelBox.height, 0);
-    expect(statusBox.x).toBeGreaterThan(actionBox.x + actionBox.width);
     expect(detailBox.x).toBeCloseTo(actionBox.x, 0);
     expect(detailBox.y).toBeGreaterThan(actionBox.y + actionBox.height);
     await action.tap();
-    await expect(
-      content.locator('.system-notification-control').getByText('Disabled', { exact: true })
-    ).toBeVisible();
+    await expect(action).not.toBeChecked();
   });
 });

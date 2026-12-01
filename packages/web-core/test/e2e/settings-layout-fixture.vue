@@ -118,9 +118,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 const notifications = createWorkbenchNotificationService(ref('settings-layout-fixture'));
 notifications.systemNotifications.start();
-const pushFixture = new URL(location.href).searchParams.has('push-retry');
-const pushStatus = ref<'unavailable' | 'ready'>('unavailable');
-const systemNotifications = pushFixture
+const pushAction = new URL(location.href).searchParams.get('push-action');
+const pushStatus = ref<'actionRequired' | 'unavailable' | 'ready'>(
+  pushAction === 'enable' ? 'actionRequired' : 'unavailable'
+);
+const systemNotifications = pushAction
   ? {
       ...notifications.systemNotifications,
       enabled: ref(true),

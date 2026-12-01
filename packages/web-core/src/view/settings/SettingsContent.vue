@@ -16,7 +16,7 @@ import { showMessage } from '../../service/message-feedback-service.js';
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { MarMessageBox } from '../../service/message-box-service.js';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 import { useDocumentationAvailability } from '../../service/documentation-availability.js';
 import {
   activityToggleKeys,
@@ -69,6 +69,7 @@ import './settings-layout.css';
 const documentationAvailable = useDocumentationAvailability();
 const uiLocale = useMarUiLocale();
 
+const notificationTitleId = useId();
 const props = defineProps<{
   readonly section: SettingsSection;
   readonly webVersion: string;
@@ -490,9 +491,19 @@ async function confirmLogout(): Promise<void> {
         <PromptCompletionPreferences />
       </div>
     </section>
-    <section v-else-if="section === 'notifications'" class="full settings-panel">
-      <h2>{{ t('workbenchNotificationCenter.preferences.title') }}</h2>
-      <p class="account-summary">{{ t('workbenchNotificationCenter.preferences.summary') }}</p>
+    <section
+      v-else-if="section === 'notifications'"
+      class="notification-settings mar-settings-grouped-page"
+      :aria-labelledby="notificationTitleId"
+    >
+      <header>
+        <h1 :id="notificationTitleId" class="mar-settings-page-title">
+          {{ t('workbenchNotificationCenter.preferences.title') }}
+        </h1>
+        <p class="mar-settings-page-summary">
+          {{ t('workbenchNotificationCenter.preferences.summary') }}
+        </p>
+      </header>
       <NotificationPreferenceSettings :request="request" />
       <SystemNotificationControl v-if="systemNotifications" :service="systemNotifications" />
     </section>

@@ -7,6 +7,37 @@
   background: var(--mar-bg-panel);
 }
 
+.mar-settings-grouped-page {
+  display: grid;
+  gap: 0.65rem;
+  padding: var(--mar-settings-page-padding);
+}
+
+.mar-settings-grouped-page > section {
+  max-inline-size: 34rem;
+  min-inline-size: 0;
+}
+
+.mar-settings-grouped-page > section + section {
+  padding-block-start: 0.65rem;
+  border-block-start: 1px solid var(--mar-border-subtle);
+}
+
+.mar-settings-group-heading {
+  margin: 0;
+  font-size: var(--mar-font-size-body);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.mar-settings-group-help {
+  margin: 0.35rem 0 0;
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-meta);
+  line-height: 1.5;
+  overflow-wrap: break-word;
+}
+
 .settings-content .mar-settings-option-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 18rem);

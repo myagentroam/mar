@@ -21,7 +21,11 @@ describe('Shared notification center', () => {
     async (locale, mode, channel) => {
       localePreferenceService().setLocale(locale);
       const service = createWorkbenchNotificationService(ref('user'));
-      const device = { ...service.systemNotifications, mode };
+      const device = {
+        ...service.systemNotifications,
+        mode,
+        pushStatus: ref('unsupported' as const)
+      };
       const app = createSSRApp({
         render: () => h(SystemNotificationControl, { service: device })
       });
@@ -29,11 +33,10 @@ describe('Shared notification center', () => {
       app.directive('tooltip', { getSSRProps: () => ({}) });
       const html = await renderToString(app);
       expect(html).toContain(commonMessages[locale].workbenchNotificationCenter[channel].title);
-      expect(html).toContain(commonMessages[locale].workbenchNotificationCenter[channel].enable);
       expect(html).toContain(
-        commonMessages[locale].workbenchNotificationCenter.systemNotifications.unsupported
+        commonMessages[locale].workbenchNotificationCenter[channel].unsupported
       );
-      expect(html).toContain('disabled');
+      expect(html).toMatch(/<input [^>]*type="checkbox"[^>]*disabled/);
       service.dispose();
     }
   );

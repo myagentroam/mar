@@ -71,7 +71,7 @@ async function select(next: Channel): Promise<void> {
 </script>
 
 <template>
-  <div class="notification-preference">
+  <section class="notification-preference">
     <p v-if="loading" role="status">{{ t('workbenchNotificationCenter.preferences.loading') }}</p>
     <div v-else-if="channel" class="notification-preference-field">
       <label :for="channelId">{{ t('workbenchNotificationCenter.preferences.channel') }}</label>
@@ -90,22 +90,17 @@ async function select(next: Channel): Promise<void> {
         />
       </MarSelect>
     </div>
-    <p class="notification-preference-feedback" role="status">
+    <p class="notification-preference-feedback mar-settings-group-help" role="status">
       <span v-if="savedFeedback">{{ t('workbenchNotificationCenter.preferences.saved') }}</span>
     </p>
     <p v-if="error" class="notification-preference-error" role="alert">{{ error }}</p>
     <MarButton v-if="!loading && !channel" icon="refresh" @click="load">
       {{ t('workbenchNotificationCenter.preferences.retry') }}
     </MarButton>
-  </div>
+  </section>
 </template>
 
 <style scoped>
-.notification-preference {
-  max-inline-size: 34rem;
-  padding-block: 0.875rem;
-  border-block-end: 1px solid var(--mar-border-subtle);
-}
 .notification-preference-field {
   display: flex;
   flex-wrap: wrap;
@@ -120,7 +115,6 @@ async function select(next: Channel): Promise<void> {
 }
 .notification-preference-feedback {
   margin: 0;
-  color: var(--mar-text-secondary);
 }
 .notification-preference-feedback > span {
   display: block;

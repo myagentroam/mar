@@ -12,9 +12,6 @@ for (const device of ['desktop', 'mobile'] as const) {
       inApp: '仅站内',
       push: '离线推送',
       desktopSystem: '系统通知',
-      disableSystem: '关闭系统通知',
-      disable: '关闭离线推送',
-      enabled: '已开启',
       serverUnavailable: '服务器尚未配置离线推送，请联系管理员。',
       systemDisabled: '管理员未开启离线推送。'
     },
@@ -27,9 +24,6 @@ for (const device of ['desktop', 'mobile'] as const) {
       inApp: 'In-app only',
       push: 'Offline Push',
       desktopSystem: 'System notifications',
-      disableSystem: 'Disable system notifications',
-      disable: 'Disable offline Push',
-      enabled: 'Enabled',
       serverUnavailable:
         'This Server is not configured for offline Push. Contact your administrator.',
       systemDisabled: 'Offline Push is disabled by the administrator.'
@@ -90,35 +84,35 @@ for (const device of ['desktop', 'mobile'] as const) {
       );
       const panel = page.locator('.system-notification-control');
       if (device === 'desktop') {
-        await expect(panel.getByRole('heading', { name: language.desktopSystem })).toBeVisible();
-        await expect(panel.getByRole('button', { name: language.disableSystem })).toBeEnabled();
-        await expect(panel.getByRole('heading', { name: language.push })).toHaveCount(0);
+        const checkbox = panel.getByRole('checkbox', { name: language.desktopSystem, exact: true });
+        await expect(checkbox).toBeEnabled();
+        await expect(checkbox).toBeChecked();
+        await expect(panel.getByRole('checkbox', { name: language.push, exact: true })).toHaveCount(
+          0
+        );
         expect(capabilityReads).toBe(0);
         expect(registrations).toBe(0);
+        await page.screenshot({
+          path: test.info().outputPath(`notification-preferences-${language.locale}-desktop.png`),
+          animations: 'disabled'
+        });
         return;
       }
-      const push = panel.locator('.notification-channel');
-      const action = push.getByRole('button', { name: language.disable, exact: true });
-      await expect(push).toHaveCount(1);
-      await expect(push.getByRole('status').first()).toHaveText(language.enabled);
-      await expect(push.getByRole('status').first().locator('.mar-ui-tag')).toHaveAttribute(
-        'data-type',
-        'success'
-      );
+      const action = panel.getByRole('checkbox', { name: language.push, exact: true });
+      const status = panel.getByRole('status');
       await expect(action).toBeEnabled();
-      await expect(action).toHaveCSS('border-top-width', '1px');
-      await expect(action).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
-      await expect(push.getByRole('heading', { name: language.push, exact: true })).toBeVisible();
-      await expect(push.getByRole('status').last()).toHaveText(language.serverUnavailable);
+      await expect(action).toBeChecked();
+      await expect(status).toHaveText(language.serverUnavailable);
+      await expect(action).toHaveAccessibleDescription(language.serverUnavailable);
       expect(capabilityReads).toBeGreaterThan(0);
       const assertLayout = async () => {
-        const first = await push.boundingBox();
+        const first = await panel.boundingBox();
         expect(first!.x).toBeGreaterThanOrEqual(0);
         expect(first!.x + first!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
         expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-        const button = await action.boundingBox();
-        expect(button!.x).toBeCloseTo(first!.x, 0);
-        expect(button!.x + button!.width).toBeLessThanOrEqual(first!.x + first!.width + 1);
+        const control = await action.boundingBox();
+        expect(control!.x).toBeCloseTo(first!.x, 0);
+        expect(control!.x + control!.width).toBeLessThanOrEqual(first!.x + first!.width + 1);
       };
       await assertLayout();
       await page.screenshot({
@@ -144,10 +138,10 @@ for (const device of ['desktop', 'mobile'] as const) {
       {
         capability.available = true;
         await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-        await expect(push.getByRole('status').last()).toHaveText(language.systemDisabled);
+        await expect(status).toHaveText(language.systemDisabled);
         capability.enabled = true;
         await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-        await expect(push.getByRole('status').last()).toHaveText(language.serverUnavailable);
+        await expect(status).toHaveText(language.serverUnavailable);
       }
       expect(registrations).toBe(0);
     });
@@ -247,10 +241,13 @@ test('Web Push settings use real browser storage and a gesture-bound mocked subs
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Notification preferences', exact: true }).click();
   const panel = page.locator('.system-notification-control');
+  const devicePush = panel.getByRole('checkbox', { name: 'Offline Push', exact: true });
   await expect(panel.getByRole('status').last()).toHaveText(
     'Offline Push is disabled for this browser.'
   );
-  await page.getByRole('button', { name: 'Enable / retry offline Push', exact: true }).click();
+  await expect(devicePush).not.toBeChecked();
+  await devicePush.click();
+  await expect(devicePush).toBeChecked();
   await expect(panel.getByRole('status').last()).toHaveText(
     'Offline Push is ready for this browser. Delivery is best effort.'
   );
@@ -278,7 +275,8 @@ test('Web Push settings use real browser storage and a gesture-bound mocked subs
       }
     });
   expect(await display()).toMatchObject({ account: 'admin', enabled: true, bindingVersion: 1 });
-  await page.getByRole('button', { name: 'Disable offline Push', exact: true }).click();
+  await devicePush.click();
+  await expect(devicePush).not.toBeChecked();
   await expect.poll(() => writes.length).toBe(2);
   expect(writes[1]).toMatchObject({
     clientToken: writes[0]!.clientToken,
@@ -298,7 +296,7 @@ test('Web Push settings use real browser storage and a gesture-bound mocked subs
   );
   expect(writes).toHaveLength(2);
   expect(await display()).toBeUndefined();
-  await panel.getByRole('button', { name: 'Enable / retry offline Push', exact: true }).click();
+  await panel.getByRole('button', { name: 'Enable offline Push', exact: true }).click();
   await expect(panel.getByRole('status').last()).toHaveText(
     'Offline Push is ready for this browser. Delivery is best effort.'
   );
