@@ -169,10 +169,14 @@ export class ExecutionLoop<TScope = unknown> {
         }
       };
       const persistToolResults = async (results: readonly ExecutedToolCall[]) => {
-        for (const result of results) {
-          if (recordedResults.has(result.call)) continue;
+        const byCall = new Map(results.map((result) => [result.call, result]));
+        // A committed streaming batch can be interrupted before every entry starts.
+        // Close its journal slots in model order without publishing synthetic tool events.
+        for (const call of streaming ? recordedCalls : byCall.keys()) {
+          if (recordedResults.has(call)) continue;
+          const result = byCall.get(call) ?? missingToolResult(call);
           await this.persistToolResult(result);
-          recordedResults.add(result.call);
+          recordedResults.add(call);
         }
       };
       const stopTools =
@@ -398,7 +402,7 @@ export class ExecutionLoop<TScope = unknown> {
           requestCompletedAt !== undefined
         )
           await emitFinalPerformance(requestCompletedAt);
-        if (!streaming || stop !== 'cancelled') await persistToolCalls(pendingTools);
+        if (!streaming) await persistToolCalls(pendingTools);
       } catch (error) {
         this.planOutputPrefixes.clear();
         const mixedBatch = pendingTools.some((call) => call.argumentError !== undefined);
@@ -412,7 +416,7 @@ export class ExecutionLoop<TScope = unknown> {
             // The outer failure drain preserves any already admitted results without replaying.
             if (streaming?.hasAdmitted()) throw error;
             pendingTools.splice(0, pendingTools.length);
-          } else if (pendingTools.length > 0) await persistToolCalls(pendingTools);
+          } else if (!streaming && pendingTools.length > 0) await persistToolCalls(pendingTools);
           if (pendingTools.length === 0) {
             await stopTools?.();
             // Runtime recovery continues the same logical request unless it runs a tool.
@@ -457,6 +461,10 @@ export class ExecutionLoop<TScope = unknown> {
         pendingTools.length || discardedToolResults ? roundMessageCount : messages.length,
         emptyCompletion || stop === 'cancelled' || discardedToolResults ? undefined : round.request
       );
+      if (streaming && pendingTools.length) {
+        input.signal.throwIfAborted();
+        await persistToolCalls(pendingTools);
+      }
       const toolResults = discardedToolResults
         ? await discardedToolResults
         : streaming
@@ -580,6 +588,19 @@ export class ExecutionLoop<TScope = unknown> {
     });
     input.messages.push(message);
   }
+}
+
+function missingToolResult(call: ClientToolCall): ExecutedToolCall {
+  const error = new AgentError(
+    'MAR_AGENT_TOOL_RESULT_UNAVAILABLE',
+    'The tool round ended without a recorded result for this call.'
+  );
+  return {
+    call,
+    failed: true,
+    error,
+    content: JSON.stringify({ error: error.code, message: error.message })
+  };
 }
 
 function isModelResponseEvent(event: ModelEvent): boolean {

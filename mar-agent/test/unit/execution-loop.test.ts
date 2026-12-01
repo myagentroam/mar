@@ -101,6 +101,65 @@ async function fixture(
 }
 
 describe('Execution loop boundaries', () => {
+  it('does not record a deferred call when the model boundary fails before releasing it', async () => {
+    const failure = new Error('Fixture model boundary failed.');
+    const f = await fixture(async function* () {
+      yield { type: 'client_tool.call', callId: 'deferred', name: 'sleep', arguments: {} };
+      yield { type: 'completed', reason: 'tool_use' };
+    });
+    const loop = new ExecutionLoop({
+      ...f.input,
+      openToolRound: (scope) => createStreamingToolRound(scope, async () => {}),
+      afterModel: async () => {
+        throw failure;
+      }
+    });
+
+    await expect(loop.run()).rejects.toBe(failure);
+    expect(f.appendContext.mock.calls.map(([message]) => message)).toEqual([]);
+    expect(f.publish.mock.calls.some(([event]) => event.type === 'tool.started')).toBe(false);
+  });
+
+  it('keeps tool history paired when cancellation prevents later calls from starting', async () => {
+    const f = await fixture(
+      async function* () {
+        yield { type: 'client_tool.call', callId: 'first', name: 'sleep', arguments: {} };
+        yield { type: 'client_tool.call', callId: 'second', name: 'sleep', arguments: {} };
+        yield { type: 'completed', reason: 'tool_use' };
+      },
+      [{ ...sleepToolDefinition, parallelSafety: 'serial' }]
+    );
+    f.publish.mockImplementation(async (event) => {
+      if (event.type === 'tool.started' && event.callId === 'first') f.controller.abort();
+    });
+    const loop = new ExecutionLoop({
+      ...f.input,
+      openToolRound: (scope) => createStreamingToolRound(scope, async () => {})
+    });
+
+    await expect(loop.run()).rejects.toThrow();
+    expect(
+      f.appendContext.mock.calls.map(([message]) => [
+        message.role,
+        'callId' in message && message.callId
+      ])
+    ).toEqual([
+      ['tool_call', 'first'],
+      ['tool_call', 'second'],
+      ['tool', 'first'],
+      ['tool', 'second']
+    ]);
+    expect(f.appendContext.mock.lastCall?.[0]).toMatchObject({
+      isError: true,
+      content: expect.stringContaining('MAR_AGENT_TOOL_RESULT_UNAVAILABLE')
+    });
+    expect(
+      f.publish.mock.calls.flatMap(([event]) =>
+        event.type === 'tool.started' ? [event.callId] : []
+      )
+    ).toEqual(['first']);
+  });
+
   it.each(['disconnect', 'output limit', 'provider cancellation'] as const)(
     'does not admit a queued exec after %s requires discarding the tool batch',
     async (ending) => {
