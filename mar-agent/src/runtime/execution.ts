@@ -14,6 +14,7 @@ import { publicHostedToolEvents, publicModelUsage } from './event-projection.js'
 import type { EventPayload } from './events.js';
 import { PlanOutputPrefix, splitPlanOutput } from './plan-output.js';
 import { ModelGenerationTiming } from './model-generation-timing.js';
+import type { ToolOverlapRoundTiming, ToolOverlapTiming } from './tool-overlap-timing.js';
 
 export interface PreparedExecutionRound<TScope = unknown> {
   readonly request: ModelRequest;
@@ -35,8 +36,10 @@ export interface ExecutionLoopInput<TScope = unknown> {
   readonly prepareRound: () => Promise<PreparedExecutionRound<TScope>>;
   readonly runTools: (
     calls: readonly ClientToolCall[],
-    scope: TScope
+    scope: TScope,
+    timing?: ToolOverlapRoundTiming
   ) => Promise<ExecutedToolCall[]>;
+  readonly toolOverlapTiming?: ToolOverlapTiming;
   readonly startModel: (request: ModelRequest) => AsyncIterable<ModelEvent>;
   readonly recoverySignal: () => AbortSignal;
   readonly compactContext: () => Promise<boolean>;
@@ -87,6 +90,7 @@ export class ExecutionLoop<TScope = unknown> {
       const pendingTools: ClientToolCall[] = [];
       let incompleteToolCall = false;
       const round = await input.prepareRound();
+      const overlap = mode === 'compact' ? undefined : input.toolOverlapTiming?.beginRound();
       const reasoningScope = randomUUID();
       const publishedReasoning = new Set<string>();
       const startedMessages = new Set<string>();
@@ -148,6 +152,7 @@ export class ExecutionLoop<TScope = unknown> {
       try {
         for await (const event of input.startModel({
           ...round.request,
+          ...(overlap ? { onRequestDispatched: overlap.requestDispatched } : {}),
           retryState: modelRetryState
         })) {
           if (event.type === 'output.reset') {
@@ -325,6 +330,7 @@ export class ExecutionLoop<TScope = unknown> {
                 'Compaction returned a tool call while tools were disabled.'
               );
             sawTool = true;
+            overlap?.round.ready(event);
             pendingTools.push(event);
           } else if (event.type === 'completed') {
             stop = event.reason;
@@ -332,6 +338,7 @@ export class ExecutionLoop<TScope = unknown> {
           }
           if (isFirstModelResponse) await emitLatency();
         }
+        overlap?.round.streamExit(stop === 'tool_use' || stop === 'completed');
         if (
           mode !== 'compact' &&
           stop !== 'cancelled' &&
@@ -344,6 +351,7 @@ export class ExecutionLoop<TScope = unknown> {
           await persistToolCalls(pendingTools);
         } else pendingTools.splice(0, pendingTools.length);
       } catch (error) {
+        overlap?.round.streamExit(false);
         this.planOutputPrefixes.clear();
         if (await recoverModelStream(error, modelRetryState, input.recoverySignal())) {
           this.finalAnswer = '';
@@ -391,7 +399,11 @@ export class ExecutionLoop<TScope = unknown> {
         pendingTools.length ? roundMessageCount : messages.length,
         emptyCompletion || stop === 'cancelled' ? undefined : round.request
       );
-      const toolResults = await input.runTools(pendingTools, round.toolScope);
+      overlap?.round.afterModel();
+      const toolResults = overlap
+        ? await input.runTools(pendingTools, round.toolScope, overlap.round)
+        : await input.runTools(pendingTools, round.toolScope);
+      overlap?.round.batchReady();
       for (const result of toolResults) {
         if ('sourceImages' in result && result.sourceImages?.length)
           input.toolImages.push(

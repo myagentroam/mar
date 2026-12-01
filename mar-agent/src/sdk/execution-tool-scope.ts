@@ -216,7 +216,15 @@ export function createExecutionToolScope(input: {
                       }),
                   signal: context.signal
                 },
-                (operation) => coreExtensions.invoke(call, operation, roundBindings)
+                (operation) =>
+                  coreExtensions.invoke(
+                    call,
+                    operation,
+                    roundBindings,
+                    caller === 'direct' && context.parentCallId === undefined
+                      ? context.onHandlerDispatch
+                      : undefined
+                  )
               )
             )
           );

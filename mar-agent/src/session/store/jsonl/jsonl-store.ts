@@ -1205,6 +1205,21 @@ export class JsonlSessionStore implements SessionStore {
       true
     );
   }
+  /** An opt-in diagnostic cannot poison the history writer if its write or rename fails. */
+  async writeToolOverlapTrace(sessionId: string, executionId: string, payload: unknown) {
+    if (!/^[0-9a-f-]{36}$/iu.test(executionId)) return;
+    const directory = this.#sessionDirectory(sessionId);
+    const file = join(directory, `tool-overlap-${executionId}.json`);
+    const temporary = `${file}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temporary, JSON.stringify(payload), { flag: 'wx', mode: 0o600 });
+      await rename(temporary, file);
+    } catch (error) {
+      await rm(temporary, { force: true }).catch(() => undefined);
+      throw error;
+    }
+  }
+
   /** Serialize physical writes and honor cancellation before entering the writer. */
   async append(
     sessionId: string,

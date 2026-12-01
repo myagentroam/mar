@@ -1,6 +1,7 @@
 import { AgentError, describeAgentError } from '../error.js';
 import { THOUGHT_TOOL_NAME } from '../runtime/context/thought-contract.js';
 import type { ClientToolCall, ExecutedToolCall } from '../runtime/tool-round-contract.js';
+import type { ToolOverlapRoundTiming } from '../runtime/tool-overlap-timing.js';
 export type { ClientToolCall, ExecutedToolCall } from '../runtime/tool-round-contract.js';
 import type { EventPayload } from '../runtime/events.js';
 import { toolEventSummary } from '../runtime/event-projection.js';
@@ -139,7 +140,8 @@ export async function createRoundToolRuntimeContext(
 /** Complete every call in model order even if individual execution fails. */
 export async function executeRoundTools(
   calls: readonly ClientToolCall[],
-  scope: RoundToolScope
+  scope: RoundToolScope,
+  timing?: ToolOverlapRoundTiming
 ): Promise<ExecutedToolCall[]> {
   const executeCall = async (
     call: ClientToolCall,
@@ -177,6 +179,7 @@ export async function executeRoundTools(
         arguments_ = structuredClone(arguments_);
       }
       const context = await createRoundToolRuntimeContext(scope, call, signal);
+      if (timing) context.onHandlerDispatch = (eligible) => timing.handlerStarted(call, eligible);
       const runTool = () => {
         signal.throwIfAborted();
         return executeRegisteredTool(call.name, arguments_, call.callId, context);
@@ -319,5 +322,14 @@ export async function executeRoundTools(
     }
   };
 
-  return scheduleToolCallBatch(calls, scope.tools, executeCall);
+  if (!timing) return scheduleToolCallBatch(calls, scope.tools, executeCall);
+  const serialNames = new Set(
+    scope.tools.filter((tool) => tool.parallelSafety === 'serial').map((tool) => tool.name)
+  );
+  return scheduleToolCallBatch(calls, scope.tools, async (call) => {
+    timing.workStarted(call, serialNames.has(call.name));
+    const result = await executeCall(call);
+    timing.resultReady(call, result.failed);
+    return result;
+  });
 }

@@ -50,6 +50,7 @@ export class ExtensionRequestSnapshots {
   record(modelId: string, request: ModelRequest): ExtensionRequestSnapshot {
     const {
       onAttemptDiagnostic: _diagnostic,
+      onRequestDispatched: _dispatch,
       onModelUsage: _usage,
       onModelUsageFailure: _usageFailure,
       usageRequestId: _usageRequestId,

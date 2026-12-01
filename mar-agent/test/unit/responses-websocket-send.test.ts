@@ -121,6 +121,7 @@ describe('Responses WebSocket request framing', () => {
       servers.push(server.server);
       const adapter = new OpenAiResponsesAdapter(configuration(server.baseUrl));
       const diagnostics: ModelAttemptDiagnostic[] = [];
+      const dispatched = vi.fn();
       const image = {
         mimeType: 'image/png',
         dataBase64: Buffer.alloc((8 * 1024 * 1024 * 3) / 4).toString('base64')
@@ -131,6 +132,7 @@ describe('Responses WebSocket request framing', () => {
           adapter.start(
             {
               ...request(diagnostics),
+              onRequestDispatched: dispatched,
               messages: [{ role: 'user', content: `Inspect.${padding}` }],
               images: [image]
             },
@@ -138,6 +140,7 @@ describe('Responses WebSocket request framing', () => {
           )
         );
         expect(server.requests).toHaveLength(1);
+        expect(dispatched).toHaveBeenCalledTimes(1);
         const body = server.requests[0] as Record<string, unknown>;
         expect(JSON.stringify(body).includes(`data:image/png;base64,${image.dataBase64}`)).toBe(
           true
@@ -188,6 +191,35 @@ describe('Responses WebSocket request framing', () => {
         imageBytes: 0,
         state: 'SUCCEEDED'
       });
+    } finally {
+      await adapter.close();
+    }
+  });
+
+  it('does not record a dispatch if the socket starts closing before the first frame', async () => {
+    const server = await startResponsesWebSocketServer(completed);
+    servers.push(server.server);
+    const adapter = new OpenAiResponsesAdapter(configuration(server.baseUrl));
+    const dispatched = vi.fn();
+    const originalOn = WebSocket.prototype.on;
+    vi.spyOn(WebSocket.prototype, 'on').mockImplementation(function (
+      this: WebSocket,
+      ...args: unknown[]
+    ) {
+      if (args[0] === 'message') this.close();
+      return Reflect.apply(originalOn, this, args);
+    } as WebSocket['on']);
+    try {
+      await expect(
+        collect(
+          adapter.start(
+            { ...request([]), onRequestDispatched: dispatched },
+            AbortSignal.timeout(1000)
+          )
+        )
+      ).rejects.toThrow();
+      expect(dispatched).not.toHaveBeenCalled();
+      expect(server.requests).toHaveLength(0);
     } finally {
       await adapter.close();
     }

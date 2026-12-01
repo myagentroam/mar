@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { analyzeSessionDirectory, formatSessionAnalysis } from '../tools/session-analysis.mjs';
+import { replayToolOverlapRound } from '../tools/tool-overlap-analysis.mjs';
 
 const execFileAsync = promisify(execFile);
 const temporaryDirectories: string[] = [];
@@ -16,6 +17,127 @@ afterEach(async () => {
 });
 
 describe('session analyzer', () => {
+  it('does not count an early exec that is off the next-request critical path', () => {
+    const estimate = replayToolOverlapRound(
+      {
+        normalStreamExit: true,
+        streamExitAtMs: 90,
+        afterModelAtMs: 100,
+        batchResultAtMs: 200,
+        nextRequestAtMs: 210,
+        calls: [
+          {
+            kind: 'exec',
+            readyAtMs: 10,
+            serial: false,
+            workAtMs: 100,
+            handlerAtMs: 100,
+            resultAtMs: 120,
+            eligible: true
+          },
+          {
+            kind: 'other',
+            readyAtMs: 89,
+            serial: false,
+            workAtMs: 100,
+            handlerAtMs: 100,
+            resultAtMs: 200
+          }
+        ]
+      },
+      0
+    );
+    expect(estimate).toMatchObject({ firstCandidateTailMs: 80, nextRequestAdvanceMs: 0 });
+  });
+
+  it('keeps deferred serial tools in the replay and separates unsuitable observations', async () => {
+    const directory = await createSessionDirectory();
+    const round = {
+      normalStreamExit: true,
+      streamExitAtMs: 9,
+      afterModelAtMs: 10,
+      batchResultAtMs: 21,
+      nextRequestAtMs: 30,
+      calls: [
+        {
+          kind: 'exec',
+          readyAtMs: 2,
+          serial: false,
+          workAtMs: 10,
+          handlerAtMs: 11,
+          resultAtMs: 15,
+          eligible: true
+        },
+        { kind: 'other', readyAtMs: 4, serial: true, workAtMs: 15, resultAtMs: 20 },
+        {
+          kind: 'exec',
+          readyAtMs: 6,
+          serial: false,
+          workAtMs: 20,
+          handlerAtMs: 20,
+          resultAtMs: 21,
+          eligible: true
+        }
+      ]
+    };
+    const notEligible = {
+      ...round,
+      calls: round.calls.map((call) => ({ ...call, eligible: false }))
+    };
+    expect(replayToolOverlapRound(round, 0)?.nextRequestAdvanceMs).toBe(5);
+    expect(replayToolOverlapRound(round, 5)?.nextRequestAdvanceMs).toBe(-2);
+    expect(replayToolOverlapRound(round, 25)?.nextRequestAdvanceMs).toBe(-42);
+    expect(replayToolOverlapRound(notEligible, 25)?.nextRequestAdvanceMs).toBe(0);
+    const executionId = '00000000-0000-0000-0000-000000000001';
+    const brokenId = '00000000-0000-0000-0000-000000000002';
+    await writeRecords(directory, 'events-000001.jsonl', [
+      record(1, 'execution.completed', {}, executionId),
+      record(2, 'execution.completed', {}, brokenId)
+    ]);
+    await writeFile(
+      join(directory, `tool-overlap-${executionId}.json`),
+      JSON.stringify({
+        protocol: 'ANTHROPIC_MESSAGES',
+        droppedRounds: 2,
+        rounds: [
+          round,
+          notEligible,
+          { ...round, normalStreamExit: false },
+          { ...round, nextRequestAtMs: undefined }
+        ]
+      })
+    );
+    await writeFile(join(directory, `tool-overlap-${brokenId}.json`), '{"unclosed"');
+    const report = await analyzeSessionDirectory(directory);
+    expect(report.toolOverlap).toMatchObject({
+      traces: 1,
+      droppedRounds: 2,
+      excludedRounds: 2,
+      cohorts: [
+        {
+          provider: 'ANTHROPIC_MESSAGES',
+          shape: 'mixed',
+          rounds: 2,
+          eligibleRounds: 1,
+          scenarios: [
+            {
+              admissionMs: 0,
+              roundsFaster: 1,
+              roundsSlower: 0,
+              nextRequestAdvanceMs: { p50: 0, p95: 5 }
+            },
+            { admissionMs: 5, roundsFaster: 0, roundsSlower: 1 },
+            { admissionMs: 25, roundsFaster: 0, roundsSlower: 1 }
+          ]
+        }
+      ]
+    });
+    expect(formatSessionAnalysis(report)).toContain('Tool overlap replay (not measured speedup)');
+    expect(
+      (await analyzeSessionDirectory(directory, { executionId: 'other' })).toolOverlap
+    ).toBeUndefined();
+  });
+
   it('separates handled external Compact snapshots and retains concurrent and following usage', async () => {
     const directory = await createSessionDirectory();
     const progress = {

@@ -17,6 +17,55 @@ afterEach(async () => {
 });
 
 describe('session analysis storage selection', () => {
+  it('reads session-root overlap traces with the indexed generation, only for whole executions', async () => {
+    const { directory } = await fixture();
+    const executionId = '00000000-0000-4000-8000-000000000004';
+    const truncatedId = '00000000-0000-4000-8000-000000000005';
+    const start = '2026-11-15T00:00:00.000Z';
+    const end = '2026-11-15T00:01:00.000Z';
+    const after = '2026-11-15T00:02:00.000Z';
+    const current = join(directory, 'v2', generation);
+    await index(directory, 2, { encoding: 2, generation }, 5);
+    await mkdir(current, { recursive: true });
+    await writeFile(
+      join(current, 'events-000001.jsonl'),
+      [
+        { sequence: 1, executionId, timestamp: start, type: 'execution.header' },
+        { sequence: 2, executionId, timestamp: end, type: 'execution.completed' },
+        { sequence: 3, executionId: truncatedId, timestamp: end, type: 'execution.header' },
+        { sequence: 4, executionId, timestamp: after, type: 'tool.completed' }
+      ]
+        .map((record) => JSON.stringify(record) + '\n')
+        .join('')
+    );
+    const trace = { rounds: [], droppedRounds: 2 };
+    await writeFile(join(directory, `tool-overlap-${executionId}.json`), JSON.stringify(trace));
+    await writeFile(join(directory, `tool-overlap-${truncatedId}.json`), JSON.stringify(trace));
+    await writeFile(
+      join(current, `tool-overlap-${executionId}.json`),
+      JSON.stringify({ rounds: [], droppedRounds: 9 })
+    );
+
+    expect((await analyzeSessionDirectory(directory)).toolOverlap).toMatchObject({
+      traces: 1,
+      droppedRounds: 2
+    });
+    expect((await analyzeSessionDirectory(directory, { executionId })).toolOverlap?.traces).toBe(1);
+    expect(
+      (await analyzeSessionDirectory(directory, { windowStart: start, windowEnd: after }))
+        .toolOverlap?.traces
+    ).toBe(1);
+    expect(
+      (await analyzeSessionDirectory(directory, { sinceSequence: 2 })).toolOverlap
+    ).toBeUndefined();
+    expect(
+      (await analyzeSessionDirectory(directory, { windowStart: end, windowEnd: after })).toolOverlap
+    ).toBeUndefined();
+    expect(
+      (await analyzeSessionDirectory(directory, { windowStart: start, windowEnd: end })).toolOverlap
+    ).toBeUndefined();
+  });
+
   it('reads only the indexed V2 generation through the API and CLI without changing storage', async () => {
     const { home, directory } = await fixture();
     await index(directory, 2, { encoding: 2, generation });

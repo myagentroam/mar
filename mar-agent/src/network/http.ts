@@ -19,6 +19,7 @@ export interface HttpAttempt {
   readonly request: RequestInit;
   readonly httpVersion: '1.1' | '2';
   readonly socks5Url?: string;
+  readonly onRequestDispatched?: () => void;
 }
 
 export type HttpRequestInit =
@@ -63,8 +64,10 @@ async function fetchHttpAttempt(
   attempt: HttpAttempt,
   signal: AbortSignal
 ): Promise<Response> {
-  if (attempt.httpVersion === '1.1' && attempt.socks5Url === undefined)
+  if (attempt.httpVersion === '1.1' && attempt.socks5Url === undefined) {
+    attempt.onRequestDispatched?.();
     return await fetch(url, { ...attempt.request, signal });
+  }
 
   const dispatcher =
     attempt.socks5Url === undefined
@@ -73,6 +76,7 @@ async function fetchHttpAttempt(
         ? http2SocksClient(url, attempt.socks5Url, signal)
         : new Socks5ProxyAgent(attempt.socks5Url, { connect: socks5Http1Connector() });
   try {
+    attempt.onRequestDispatched?.();
     const response = await undiciFetch(url, {
       ...(attempt.request as Parameters<typeof undiciFetch>[1]),
       signal,

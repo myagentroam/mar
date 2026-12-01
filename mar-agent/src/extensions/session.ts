@@ -327,9 +327,10 @@ export class ExtensionSession {
   invoke(
     call: ToolCall,
     context: ExtensionOperationContext,
-    snapshot?: ReadonlyMap<string, ExtensionToolBinding>
+    snapshot?: ReadonlyMap<string, ExtensionToolBinding>,
+    onHandlerDispatch?: (eligible: boolean) => void
   ): Promise<ToolExecutionResult> {
-    return this.#toolDomain.invoke(call, context, snapshot);
+    return this.#toolDomain.invoke(call, context, snapshot, onHandlerDispatch);
   }
 
   async modelEvent(

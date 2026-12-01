@@ -161,6 +161,9 @@ export class AnthropicMessagesAdapter implements ModelAdapter {
       `${this.configuration.baseUrl.replace(/\/$/, '')}/v1/messages`,
       {
         httpVersion: '1.1',
+        ...(request.onRequestDispatched
+          ? { onRequestDispatched: request.onRequestDispatched }
+          : {}),
         ...(credential.socks5Url === undefined ? {} : { socks5Url: credential.socks5Url.reveal() }),
         request: {
           method: 'POST',

@@ -1,9 +1,9 @@
 import { activeSessionDirectory } from '../support/jsonl-session-path.js';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocalAgentHost } from '../../src/host.js';
 import { SecretValue, type AgentModelConfiguration } from '../../src/index.js';
 import { createAgentWithAdapter } from '../../src/sdk/agent.js';
@@ -18,6 +18,8 @@ import {
 import { AnthropicMessagesAdapter } from '../../src/model/anthropic-messages.js';
 import { OpenAiResponsesAdapter } from '../../src/model/openai-responses.js';
 import { startResponsesWebSocketServer } from './support/responses-transport-servers.js';
+
+afterEach(() => vi.unstubAllEnvs());
 
 const model: AgentModelConfiguration = {
   id: 'performance',
@@ -125,6 +127,118 @@ const delta = (text: string): ModelEvent => ({
 const answer: ModelEvent = { type: 'text.completed', itemId: 'answer', text: 'Done.' };
 const usage = (outputTokens: number): ModelEvent => ({ type: 'usage', usage: { outputTokens } });
 const complete: ModelEvent = { type: 'completed', reason: 'completed' };
+
+describe('Tool overlap diagnostics', () => {
+  it.each([
+    { enabled: false, ask: false, blockTrace: false },
+    { enabled: true, ask: false, blockTrace: false },
+    { enabled: true, ask: true, blockTrace: false },
+    { enabled: true, ask: false, blockTrace: true }
+  ])(
+    'keeps the batch boundary with tracing = $enabled, approval = $ask, trace rename failure = $blockTrace',
+    async ({ enabled, ask, blockTrace }) => {
+      vi.stubEnv('MAR_AGENT_TRACE_TOOL_OVERLAP', enabled ? '1' : '0');
+      const home = await mkdtemp(join(tmpdir(), 'mar-tool-overlap-'));
+      const workspace = join(home, 'workspace');
+      await mkdir(workspace);
+      let streamExited = false;
+      const approval = vi.fn(async () => {
+        expect(streamExited).toBe(true);
+        return 'APPROVED' as const;
+      });
+      const host = new LocalAgentHost({ homeDirectory: home, workspace, approval });
+      const actualTool = vi
+        .spyOn(host, 'executeTool')
+        .mockImplementation(async (_call, context) => {
+          expect(streamExited).toBe(true);
+          if (blockTrace)
+            await mkdir(
+              join(
+                await activeSessionDirectory(home, context.sessionId!),
+                `tool-overlap-${context.executionId}.json`
+              )
+            );
+          return { content: 'PRIVATE-RESULT' };
+        });
+      let starts = 0;
+      const adapter: ModelAdapter = {
+        configuration: model,
+        async *start({ onRequestDispatched }) {
+          onRequestDispatched?.();
+          if (starts++ === 0) {
+            yield {
+              type: 'client_tool.call',
+              callId: 'PRIVATE-ID',
+              name: 'exec',
+              arguments: {
+                command: 'PRIVATE-COMMAND',
+                ...(ask ? { permission: { action: 'ask', reason: 'PRIVATE-REASON' } } : {})
+              }
+            };
+            expect(actualTool).not.toHaveBeenCalled();
+            yield { type: 'completed', reason: 'tool_use' };
+            expect(actualTool).not.toHaveBeenCalled();
+            streamExited = true;
+          } else {
+            yield answer;
+            yield complete;
+          }
+        }
+      };
+      const agent = await createAgentWithAdapter(
+        { mode: 'normal', models: [model], host },
+        () => adapter
+      );
+      try {
+        const session = await agent.createSession({ workspace, title: 'Tool overlap' });
+        const execution = session.run({
+          prompt: 'Exercise the existing tool boundary.',
+          ...(ask ? { permissionMode: 'auto' } : {})
+        });
+        const eventTypes = [];
+        for await (const event of execution) eventTypes.push(event.type);
+        const result = await execution.result();
+        expect(result).toMatchObject({ status: 'completed' });
+        expect(actualTool).toHaveBeenCalledTimes(1);
+        expect(approval).toHaveBeenCalledTimes(ask ? 1 : 0);
+        expect(starts).toBe(2);
+        expect(eventTypes).not.toContain('diagnostic.tool_overlap');
+        const directory = await activeSessionDirectory(home, session.id);
+        const lines = await readFile(join(directory, 'events-000001.jsonl'), 'utf8');
+        expect(lines).toContain('execution.completed');
+        expect(lines).not.toContain('diagnostic.tool_overlap');
+        const sidecars = await readdir(directory, { withFileTypes: true });
+        expect(
+          sidecars.filter((file) => file.name.startsWith('tool-overlap-') && file.isFile())
+        ).toHaveLength(enabled && !blockTrace ? 1 : 0);
+        if (!enabled || blockTrace) return;
+        const trace = await readFile(
+          join(directory, `tool-overlap-${execution.executionId}.json`),
+          'utf8'
+        );
+        expect(trace).not.toContain('PRIVATE-');
+        const [round] = JSON.parse(trace).rounds;
+        const [call] = round.calls;
+        expect(call).toMatchObject({ kind: 'exec', eligible: !ask, serial: false });
+        const times = [
+          call.readyAtMs,
+          round.streamExitAtMs,
+          round.afterModelAtMs,
+          call.workAtMs,
+          call.handlerAtMs,
+          call.resultAtMs,
+          round.batchResultAtMs,
+          round.nextRequestAtMs
+        ];
+        expect(times.every(Number.isFinite)).toBe(true);
+        expect(times).toEqual([...times].sort((left, right) => left - right));
+      } finally {
+        await agent.dispose();
+        await rm(home, { recursive: true, force: true });
+      }
+    }
+  );
+});
 
 describe('Model output performance', () => {
   it.each([
@@ -607,6 +721,7 @@ async function nativeEvents(
   protocol: AgentModelConfiguration['protocol'],
   source: readonly unknown[]
 ) {
+  let dispatches = 0;
   const server = createServer((request, response) => {
     request.resume();
     request.on('end', () => {
@@ -625,11 +740,17 @@ async function nativeEvents(
         : new OpenAiResponsesAdapter(configuration);
     const events: ModelEvent[] = [];
     for await (const event of adapter.start(
-      { system: 'Timing fixture', messages: [], tools: [] },
+      {
+        system: 'Timing fixture',
+        messages: [],
+        tools: [],
+        onRequestDispatched: () => dispatches++
+      },
       new AbortController().signal
     ))
       events.push(event);
     await adapter.close?.();
+    expect(dispatches).toBe(1);
     return events;
   } finally {
     await new Promise<void>((resolve, reject) =>
@@ -658,9 +779,10 @@ describe('Native generation timing normalization', () => {
       responsesTransport: { transport: 'WEBSOCKET' }
     });
     try {
+      const dispatched = vi.fn();
       const deltas: ModelEvent[] = [];
       for await (const event of adapter.start(
-        { system: 'Timing fixture', messages: [], tools: [] },
+        { system: 'Timing fixture', messages: [], tools: [], onRequestDispatched: dispatched },
         new AbortController().signal
       )) {
         if (event.type === 'text.delta') {
@@ -669,6 +791,7 @@ describe('Native generation timing normalization', () => {
         }
       }
       expect(deltas).toHaveLength(2);
+      expect(dispatched).toHaveBeenCalledTimes(1);
       expect(deltas.map((event) => modelStreamEventObservedAt(event))).toEqual([100, 100]);
     } finally {
       await adapter.close();

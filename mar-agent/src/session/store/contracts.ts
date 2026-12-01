@@ -103,6 +103,8 @@ export interface SessionStoreMaintenance {
  * Owned handles are closed by their creator; injected instances are borrowed.
  */
 export interface SessionStore {
+  /** Optional diagnostic sidecar. It must not participate in the history writer or recovery. */
+  writeToolOverlapTrace?(sessionId: string, executionId: string, payload: unknown): Promise<void>;
   createSession(input: {
     title?: string;
     workspace: string;

@@ -203,7 +203,8 @@ export class ExtensionSessionTools {
   async invoke(
     call: ToolCall,
     context: ExtensionOperationContext,
-    snapshot = this.capture(context)
+    snapshot = this.capture(context),
+    onHandlerDispatch?: (eligible: boolean) => void
   ): Promise<ToolExecutionResult> {
     this.assertLive();
     const permissionPolicy = this.toolRuntime.currentPermissions(context);
@@ -256,6 +257,15 @@ export class ExtensionSessionTools {
               normalized,
               this.toolRuntime.normalizeInput(approved.arguments, binding.definition.inputSchema)
             );
+          // The terminal binding is selected only after permission and the invocation Hook chain.
+          onHandlerDispatch?.(
+            context.entry === 'direct' &&
+              call.name === 'exec' &&
+              target.name === call.name &&
+              target.callId === call.callId &&
+              binding.source.kind === 'builtin' &&
+              approved === undefined
+          );
           return binding.invoke(
             {
               ...target,

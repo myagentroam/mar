@@ -322,7 +322,7 @@ describe('tool call scheduler', () => {
     );
 
     for (const name of [
-      'skill',
+      'skill_load',
       'read',
       'view_image',
       'exec',
