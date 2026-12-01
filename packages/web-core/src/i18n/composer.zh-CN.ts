@@ -148,6 +148,7 @@ export const composerZhCN = {
       save: '保存',
       edit: '编辑',
       runNow: '执行',
+      moveToTop: '置顶',
       moveUp: '上移',
       moveDown: '下移',
       delete: '移除'

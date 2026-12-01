@@ -295,6 +295,20 @@ describe('queue interactions', () => {
     }
   });
 
+  it('moves a queued item directly to the head with one reorder intent', () => {
+    const queue = mountQueue();
+    try {
+      queue.props.items.push({ ...queue.props.items[1]!, queueItemId: 'q3' });
+      queue.getState().contextMenu = { queueItemId: 'q3' };
+      (queue.getState().contextCommand as (command: string) => void)('top');
+      expect(queue.dragStart).toHaveBeenCalledExactlyOnceWith('q3');
+      expect(queue.reorder).toHaveBeenCalledExactlyOnceWith('q1');
+      expect(queue.getState().contextMenu).toBeUndefined();
+    } finally {
+      queue.app.unmount();
+    }
+  });
+
   it('opens the menu from a touch contextmenu without waiting', async () => {
     const queue = mountQueue();
     try {
@@ -381,14 +395,14 @@ describe('queue interactions', () => {
     }
   });
 
-  it('does not move past the ends of the queue', async () => {
+  it.each(['up', 'top'])('does not reorder the head with %s', async (command) => {
     const queue = mountQueue();
     try {
       queue.fire('onItemPointerDown');
       await vi.advanceTimersByTimeAsync(500);
       await nextTick();
       await nextTick();
-      (queue.getState().contextCommand as (command: string) => void)('up');
+      (queue.getState().contextCommand as (command: string) => void)(command);
       expect(queue.dragStart).not.toHaveBeenCalled();
       expect(queue.reorder).not.toHaveBeenCalled();
     } finally {
