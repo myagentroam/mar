@@ -139,7 +139,8 @@ export class MarctlClient {
     validateTerminalId(terminalId, this.#translate);
     await this.#request('/api/marctl/terminals/' + encodeURIComponent(terminalId), {
       method: 'DELETE',
-      body: { nodeId }
+      body: { nodeId },
+      preserveError: true
     });
   }
 

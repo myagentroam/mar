@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { resolveNodeId } from '../../src/cli.mjs';
+import { MarctlClient } from '../../src/client.mjs';
 import { runScp } from '../../src/scp.mjs';
 import { parseScpEndpoint, scpSourceBasename } from '../../src/scp-endpoint.mjs';
 import { createTranslator } from '../../src/i18n/index.mjs';
@@ -162,6 +163,23 @@ function copy(client, source, destination) {
     resolveNodeId: (host) => resolveNodeId(client, host, translate),
     translate
   });
+}
+
+function withCloseResponse(client, status, error) {
+  const http = new MarctlClient({
+    serverUrl: 'https://server.test',
+    key: 'test-key',
+    fetchImpl: async (_url, { method }) => {
+      assert.equal(method, 'DELETE');
+      return Response.json({ error }, { status });
+    }
+  });
+  const close = client.deleteTerminal;
+  client.deleteTerminal = async (input) => {
+    await close(input);
+    await http.deleteTerminal(input);
+  };
+  return client;
 }
 
 test('parses absolute Node paths and local paths without interpreting commands', () => {
@@ -490,8 +508,12 @@ test('refuses a symlink source and rejects an invalid binary output', async () =
     await assert.rejects(copy(fakeNodeClient(), `linux://${alias}`, path.join(dir, 'nope')));
     const original = path.join(dir, 'original');
     await writeFile(original, 'unchanged');
+    const client = withCloseResponse(fakeNodeClient({ corrupt: true }), 500, {
+      code: 'TERMINAL_CLEANUP_FAILED',
+      message: 'Terminal cleanup failed.'
+    });
     await assert.rejects(
-      copy(fakeNodeClient({ corrupt: true }), `linux://${source}`, original),
+      copy(client, `linux://${source}`, original),
       /terminal connection failed/i
     );
     assert.equal((await readFile(original)).toString(), 'unchanged');
@@ -749,9 +771,12 @@ test(
   }
 );
 
-test('preserves a successful exit when the relay closes before the peer completes verification', async () => {
+test('preserves a verified copy when the relay closes on exit and DELETE reports TERMINAL_CLOSED', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'marctl-scp-normal-close-'));
-  const client = fakeNodeClient({ closeAfterExit: true });
+  const client = withCloseResponse(fakeNodeClient({ closeAfterExit: true }), 400, {
+    code: 'TERMINAL_CLOSED',
+    message: 'Terminal closed.'
+  });
   try {
     const source = path.join(dir, 'source');
     const target = path.join(dir, 'target');
@@ -764,6 +789,38 @@ test('preserves a successful exit when the relay closes before the peer complete
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+for (const [status, code] of [
+  [403, 'RESOURCE_ACCESS_DENIED'],
+  [500, 'TERMINAL_CLEANUP_FAILED']
+]) {
+  test(`reports ${code} from DELETE after a verified copy`, async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'marctl-scp-close-error-'));
+    const client = withCloseResponse(fakeNodeClient(), status, {
+      code,
+      message: 'Remote terminal cleanup rejected.',
+      requestId: 'server-request',
+      upstreamRequestId: 'node-request'
+    });
+    try {
+      const source = path.join(dir, 'source');
+      const target = path.join(dir, 'target');
+      await writeFile(source, 'verified payload');
+      await assert.rejects(copy(client, `linux://${source}`, target), {
+        code,
+        statusCode: status,
+        requestId: 'server-request',
+        upstreamRequestId: 'node-request',
+        // The non-JSON CLI prints this message directly to stderr.
+        message: `The remote terminal could not be closed. Remote terminal cleanup rejected. [${code}, requestId=server-request, upstreamRequestId=node-request]`
+      });
+      assert.equal(await readFile(target, 'utf8'), 'verified payload');
+      assert.equal(client.deleted, 1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+}
 
 test(
   'rejects a disconnect without an exit and preserves the destination during a blocked write',
