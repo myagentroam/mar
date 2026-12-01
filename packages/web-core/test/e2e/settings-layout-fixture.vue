@@ -30,7 +30,7 @@ const settingsItems = computed(() => [
   { id: 'custom-themes' as const, label: translate('customThemes.title') },
   {
     id: 'notifications' as const,
-    label: translate('workbenchNotificationCenter.systemNotifications.title')
+    label: translate('workbenchNotificationCenter.preferences.title')
   },
   { id: 'quick-prompts' as const, label: translate('quickPrompts.title') },
   { id: 'personal-instructions' as const, label: translate('navigation.personalInstructions') },
@@ -50,7 +50,10 @@ const browserSettingsHttp = createWorkbenchHttpService({
 });
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (path === '/api/auth/preferences/browser-use') return { enabled: true } as T;
-  if (path === '/api/auth/preferences/browser-settings')
+  if (
+    path === '/api/notifications/preferences' ||
+    path === '/api/auth/preferences/browser-settings'
+  )
     return browserSettingsHttp.request<T>(path, init);
   if (path.startsWith('/api/me/usage/records?'))
     return { total: '0', records: [], nextCursor: null } as T;

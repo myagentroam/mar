@@ -40,11 +40,6 @@ export function createTestNodeControl(
         throw new Error('TEST_USAGE_NOT_CONFIGURED');
       }
     },
-    mailNotifications: {
-      send: async () => {
-        throw new Error('TEST_MAIL_NOT_CONFIGURED');
-      }
-    },
     notificationChannels: {
       send: async () => {
         throw new Error('TEST_NOTIFICATION_NOT_CONFIGURED');
@@ -75,7 +70,6 @@ export function createTestNodeControl(
       recentRunDisconnected: (...args) => consumers.recentRunDisconnected(...args),
       sessionGroupChanged: (...args) => consumers.sessionGroupChanged(...args),
       modelUsage: { consume: (...args) => consumers.modelUsage.consume(...args) },
-      mailNotifications: { send: (...args) => consumers.mailNotifications.send(...args) },
       notificationChannels: { send: (...args) => consumers.notificationChannels.send(...args) },
       scheduleAuthorizer: (...args) => consumers.scheduleAuthorizer(...args),
       marctlExecutionCredential: (...args) => consumers.marctlExecutionCredential(...args),

@@ -6,7 +6,6 @@ export interface EnvironmentSecretSummary {
   readonly id: string;
   readonly scope: EnvironmentSecretScope;
   readonly name: string;
-  readonly value: string;
   readonly nodeId: string | null;
   readonly workspaceId: string | null;
   readonly organizationId: number | null;
@@ -39,6 +38,7 @@ export interface EnvironmentSecretOperations {
     nodeId?: string,
     workspaceId?: string
   ): readonly EnvironmentSecretSummary[] | Promise<readonly EnvironmentSecretSummary[]>;
+  reveal(user: EnvironmentSecretActor, id: string): string | Promise<string>;
   create(
     user: EnvironmentSecretActor,
     input: EnvironmentSecretInput

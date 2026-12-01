@@ -1,59 +1,56 @@
 import { z } from 'zod';
 import { sessionGroupSchema } from './session-group.js';
-import { mailNotificationRequestSchema } from './mail-notification.js';
 
-const notificationInput = z
+export const notificationChannelsApiVersion = 3;
+
+export const notificationPreferencesSchema = z
+  .object({ email: z.boolean(), push: z.boolean() })
+  .strict();
+export type NotificationPreferences = z.infer<typeof notificationPreferencesSchema>;
+
+export const notificationTitleMaxLength = 160;
+export const notificationMessageMaxLength = 4000;
+export const notificationTitlePattern = /^[^\r\n]*$/u;
+
+export const notificationInputSchema = z
   .object({
-    channels: z
-      .array(z.enum(['push', 'email']))
-      .min(1)
-      .max(2)
-      .default(['push']),
-    title: z
-      .string()
-      .max(160)
-      .regex(/^[^\r\n]*$/u)
-      .optional(),
-    message: z.string().min(1).max(4000),
-    recipientEmail: z.string().email().max(320).optional(),
-    templateId: z.enum(['', 'notification-en-US', 'notification-zh-CN']).optional()
+    title: z.string().max(notificationTitleMaxLength).regex(notificationTitlePattern).optional(),
+    message: z.string().min(1).max(notificationMessageMaxLength)
   })
   .strict();
-function validateChannels(
-  input: z.infer<typeof notificationInput>,
-  context: z.RefinementCtx
-): void {
-  if (new Set(input.channels).size !== input.channels.length)
-    context.addIssue({ code: 'custom', message: 'Duplicate notification channels.' });
-  if (
-    !input.channels.includes('email') &&
-    (input.recipientEmail !== undefined || input.templateId !== undefined)
-  )
-    context.addIssue({
-      code: 'custom',
-      message: 'Email parameters must match the requested channels.'
-    });
-}
-export const notificationInputSchema = notificationInput.superRefine(validateChannels);
-export const notificationChannelsRequestSchema = notificationInput
-  .extend({
-    ...mailNotificationRequestSchema.pick({
-      executionId: true,
-      sessionId: true,
-      workspaceId: true,
-      userId: true,
-      source: true,
-      callId: true
-    }).shape,
-    apiVersion: z.literal(1),
-    eventType: z.literal('notification'),
-    kind: z.literal('AGENT_MESSAGE'),
-    occurredAt: z.number().int().nonnegative().safe(),
-    sessionTitle: z.string().min(1).max(160),
-    sessionGroup: sessionGroupSchema.optional()
-  })
-  .superRefine(validateChannels);
+
+const executionIdentity = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9_-]+$/u);
+export const notificationChannelsRequestSchema = notificationInputSchema.extend({
+  executionId: executionIdentity,
+  sessionId: executionIdentity,
+  workspaceId: executionIdentity,
+  userId: z.number().int().positive().safe(),
+  source: z.enum(['MANUAL', 'SCHEDULED']),
+  callId: z.string().uuid(),
+  apiVersion: z.literal(notificationChannelsApiVersion),
+  eventType: z.literal('notification'),
+  kind: z.literal('AGENT_MESSAGE'),
+  occurredAt: z.number().int().nonnegative().safe(),
+  sessionTitle: z.string().min(1).max(160),
+  sessionGroup: sessionGroupSchema.optional()
+});
 export type NotificationChannelsRequest = z.infer<typeof notificationChannelsRequestSchema>;
+
+export const notificationAttentionRequestSchema = z
+  .object({
+    kind: z.enum(['approval', 'user-input']),
+    id: z.string().min(1).max(256),
+    runId: z.string().min(1).max(128),
+    workspaceId: z.string().min(1).max(128),
+    sessionId: z.string().min(1).max(128),
+    userId: z.number().int().positive().safe()
+  })
+  .strict();
+export type NotificationAttentionRequest = z.infer<typeof notificationAttentionRequestSchema>;
 
 const count = z.number().int().min(0).max(32);
 export const pushDeliveryResultSchema = z
@@ -81,21 +78,7 @@ const channelError = z
 export const notificationChannelsResultSchema = z
   .object({
     callId: z.string().uuid(),
-    push: z
-      .object({
-        notificationId: z.string().uuid().optional(),
-        persisted: z.boolean(),
-        delivery: pushDeliveryResultSchema
-      })
-      .strict()
-      .optional(),
-    email: z
-      .object({
-        status: z.enum(['accepted', 'failed', 'uncertain']),
-        error: channelError.optional()
-      })
-      .strict()
-      .optional()
+    submitted: z.literal(true)
   })
   .strict();
 export type NotificationChannelsResult = z.infer<typeof notificationChannelsResultSchema>;

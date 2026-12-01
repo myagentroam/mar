@@ -110,7 +110,9 @@ describe('Server Workbench notification service', () => {
         });
         const notification = expect.objectContaining({ id: stored?.id, title });
         expect(push).toHaveBeenCalledWith(userId, { type: 'notification.created', notification });
-        expect(offline).toHaveBeenCalledWith(userId, notification, expect.any(Function));
+        expect(offline).toHaveBeenCalledWith(userId, notification, expect.any(Function), {
+          runId: `run-${userId}`
+        });
       }
     } finally {
       pool.stop();
@@ -171,7 +173,7 @@ describe('Server Workbench notification service', () => {
       runId: 'run-1',
       occurredAt: 900
     };
-    await service.consume('node-1', event, false);
+    await service.consume('node-1', event);
     expect(row).toMatchObject({ kind: 'agent', title: 'Agent report', message: event.message });
     expect(push).toHaveBeenCalledWith(
       7,
@@ -180,9 +182,9 @@ describe('Server Workbench notification service', () => {
         notification: expect.objectContaining({ kind: 'agent', message: event.message })
       })
     );
-    expect(offline).not.toHaveBeenCalled();
+    expect(offline).toHaveBeenCalledOnce();
     execute.mockClear();
-    await service.consume('node-1', { ...event, message: event.message + 'x' }, false);
+    await service.consume('node-1', { ...event, message: event.message + 'x' });
     expect(execute).not.toHaveBeenCalled();
   });
 
@@ -592,12 +594,11 @@ describe('Server Workbench notification service', () => {
     const id = String(row!.id);
     expect(await service.list(7)).toHaveLength(1);
     expect(await service.list(8)).toEqual([]);
-    expect(await service.forPush(7, id)).toBeDefined();
+    expect(await service.resolveExternalDelivery(7, id)).toBeDefined();
     accessible = false;
     expect(await offline.mock.calls[0]![2]()).toBe(false);
     expect(await service.list(7)).toEqual([]);
-    expect(await service.bySource(7, event.notificationId)).toBeUndefined();
-    expect(await service.forPush(7, id)).toBeUndefined();
+    expect(await service.resolveExternalDelivery(7, id)).toBeUndefined();
     expect(await service.consume('node-1', { ...event, notificationId: 'new' })).toBe(false);
   });
 

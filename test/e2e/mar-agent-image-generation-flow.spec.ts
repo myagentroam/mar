@@ -10,17 +10,83 @@ import mysql from 'mysql2/promise';
 import { NodeConnector } from '../../mar-node/src/connector.js';
 import { unavailableCapabilities } from '../../mar-node/src/capabilities.js';
 import { createServerApp } from '../../ee/server/src/app.js';
+import { prepareMysqlDatabase } from '../../ee/server/src/mysql/connection.js';
+import { MysqlServerDatabase } from '../../ee/server/src/mysql/server-database.js';
+import { AuthorizationService } from '../../ee/server/src/rbac/authorization-service.js';
+import { ResourceAccessService } from '../../ee/server/src/rbac/resource-access-service.js';
 import {
   createPlaywrightTestDatabase,
   dropPlaywrightTestDatabase,
   resolvePlaywrightTestDatabase
 } from './support/playwright-test-database.js';
 import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
+import { ImageGenerationConfigurationService } from '../../packages/server-core/src/image-generation-configuration-service.js';
 import { ModelSettingsStore } from '../../packages/server-core/src/model-settings.js';
 
 const executeFile = promisify(execFile);
 const PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+test('runtime image selection rejects a new organization grant for an old configuration', async () => {
+  test.setTimeout(150_000);
+  const target = resolvePlaywrightTestDatabase(
+    `${requiredEnvironment('MAR_TEST_RUN_ID')}-image-owner`
+  );
+  await createPlaywrightTestDatabase(target);
+  const pool = mysql.createPool(target.databaseUrl);
+  try {
+    await prepareMysqlDatabase(pool);
+    const database = new MysqlServerDatabase(pool);
+    await database.initialize();
+    await pool.execute(`INSERT INTO organizations(id,name,parent_organization_id,created_at,updated_at)
+      VALUES (2,'Original',1,1,1),(3,'Replacement',1,1,1)`);
+    await pool.execute(`INSERT INTO users(id,username,role,organization_id,created_at,updated_at)
+      VALUES (2,'image-user','MEMBER',3,1,1)`);
+    const insertModel = (owner: number, apiKey: string) =>
+      pool.execute(
+        `INSERT INTO mar_agent_image_models
+           (id,name,normalized_name,owner_type,owner_organization_id,provider,config,created_by,created_at,updated_at)
+         VALUES ('shared-image','Shared image','shared image','ORGANIZATION',?,'OPENAI',?,1,1,1)`,
+        [owner, JSON.stringify({ authType: 'API_KEY', modelId: 'fixture-image', apiKey })]
+      );
+    await insertModel(2, 'old-fixture-key');
+    const authorization = new AuthorizationService(database);
+    const isPersonalAdmin = authorization.isPersonalAdmin.bind(authorization);
+    let replaced = false;
+    // Replace the row just before grant lookup, after any separate ownership read would have run.
+    authorization.isPersonalAdmin = async (userId) => {
+      if (!replaced) {
+        replaced = true;
+        await pool.execute("DELETE FROM mar_agent_image_models WHERE id='shared-image'");
+        await insertModel(3, 'new-fixture-key');
+        await pool.execute(`INSERT INTO resource_grants
+          (id,resource_type,image_model_id,target_type,target_user_id,grant_scope_organization_id,
+           created_by_user_id,created_by_role,created_at,resource_key,target_key)
+          VALUES ('image-grant','IMAGE_MODEL','shared-image','USER',2,1,1,'ADMIN',1,'IMAGE_MODEL:shared-image','USER:2')`);
+      }
+      return isPersonalAdmin(userId);
+    };
+    const catalog = new ImageGenerationConfigurationService(
+      database,
+      {
+        assertUserInScope: async () => undefined,
+        details: async () => undefined,
+        status: async () => 'ACTIVE'
+      },
+      Date.now,
+      new ResourceAccessService(database, authorization)
+    );
+
+    await expect(catalog.forUser(2)).resolves.toBeNull();
+    await expect(catalog.forUser(2)).resolves.toMatchObject({
+      id: 'shared-image',
+      config: { apiKey: 'new-fixture-key' }
+    });
+  } finally {
+    await pool.end();
+    await dropPlaywrightTestDatabase(target);
+  }
+});
 
 for (const provider of ['CODEX_OAUTH', 'API_KEY', 'BYTED_ARK'] as const) {
   test(`Independent image settings generate images for a static TEXT model through real Server, Node, and MAR Agent ${provider}`, async ({

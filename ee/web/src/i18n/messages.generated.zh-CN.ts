@@ -1746,7 +1746,6 @@ const generatedZhCNFlat: Readonly<Record<string, string>> = {
   'environmentSecretManager.environmentSecretList':
     environmentSecretsZhCN.generated.environmentSecretManager.environmentSecretList,
   'environmentSecretManager.name': environmentSecretsZhCN.generated.environmentSecretManager.name,
-  'environmentSecretManager.value': environmentSecretsZhCN.generated.environmentSecretManager.value,
   'environmentSecretManager.scope': environmentSecretsZhCN.generated.environmentSecretManager.scope,
   'environmentSecretManager.personal':
     environmentSecretsZhCN.generated.environmentSecretManager.personal,

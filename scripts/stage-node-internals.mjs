@@ -25,11 +25,12 @@ await cp(resolve(root, 'packages/code-navigation/dist'), navigation, {
   recursive: true,
   filter: (path) => !path.endsWith('.d.ts')
 });
-await cp(resolve(root, 'marctl/src'), resolve(cli, 'src'), {
+// The private CLI is embedded in Node; installed commands never resolve a registry copy.
+await cp(resolve(root, 'packages/marctl/src'), resolve(cli, 'src'), {
   recursive: true,
   filter: (path) => !path.endsWith('.d.mts')
 });
-await cp(resolve(root, 'marctl/bin'), resolve(cli, 'bin'), { recursive: true });
+await cp(resolve(root, 'packages/marctl/bin'), resolve(cli, 'bin'), { recursive: true });
 const nodePackage = JSON.parse(await readFile(resolve(root, 'mar-node/package.json'), 'utf8'));
 await writeFile(
   resolve(cli, 'package.json'),

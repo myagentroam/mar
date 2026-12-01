@@ -3,6 +3,8 @@ import { setImmediate } from 'node:timers/promises';
 import { queryObjects } from 'node:v8';
 import { TerminalManager, type TerminalPty, type TerminalPlatform } from '../../src/terminal.js';
 import { TerminalPtyPool } from '../../src/terminal-pty-pool.js';
+import type { NodeDatabase, NodeTerminalSession } from '../../src/database.js';
+import { TerminalService } from '../../src/service/terminal-service.js';
 import * as operational from '../../src/operational.js';
 
 class RetainedPty implements TerminalPty {
@@ -488,6 +490,68 @@ describe('terminal resource lifecycle', () => {
       expect(() => pty.exit(0)).toThrow(failure);
       expect(pty.data.size + pty.exits.size).toBe(0);
       expect(frames).toContainEqual({ type: 'exit', terminalId: terminal.id, exitCode: 0 });
+    } finally {
+      await manager.shutdown();
+    }
+  });
+
+  it.each(['close', 'exit'] as const)(
+    'releases the Terminal owner and environment on %s when metadata persistence fails',
+    async (end) => {
+      const { manager, pty } = fixture();
+      const failure = new Error('summary persistence failed');
+      const persisted: NodeTerminalSession[] = [];
+      manager.onSummary((summary) => {
+        if (summary.state !== 'RUNNING') throw failure;
+        persisted.push(summary);
+      });
+      const database = { listTerminalSessions: () => persisted };
+      const release = vi.fn();
+      const operations = new TerminalService(
+        () => database as unknown as NodeDatabase,
+        manager,
+        () => release
+      ).operations();
+      const actor = { __requestUserId: 7 };
+      try {
+        const { terminal } = (await operations['terminal.open']!(actor)) as {
+          terminal: { id: string };
+        };
+        const request = { ...actor, terminalId: terminal.id };
+        expect(operations['terminal.list']!(actor)).toEqual({ terminals: persisted });
+        expect(persisted).toHaveLength(1);
+        if (end === 'close')
+          await expect(operations['terminal.close']!(request)).rejects.toBe(failure);
+        else expect(() => pty.exit(0)).toThrow(failure);
+
+        expect(release).toHaveBeenCalledOnce();
+        expect(operations['terminal.list']!(actor)).toEqual({ terminals: [] });
+        await expect(operations['terminal.close']!(request)).rejects.toThrow('TERMINAL_CLOSED');
+      } finally {
+        await manager.shutdown();
+      }
+    }
+  );
+
+  it('closes a Terminal whose initial summary cannot be persisted before ownership is registered', async () => {
+    const { manager, pty } = fixture();
+    const failure = new Error('summary persistence failed');
+    manager.onSummary((summary) => {
+      if (summary.state === 'RUNNING') throw failure;
+    });
+    const release = vi.fn();
+    const { 'terminal.open': open } = new TerminalService(
+      () => {
+        throw new Error('Unexpected database access');
+      },
+      manager,
+      () => release
+    ).operations();
+    try {
+      expect(() => open!({ __requestUserId: 7 })).toThrow(failure);
+      expect(manager.list().map((terminal) => terminal.state)).toEqual(['CLOSED']);
+      expect(pty.kill).toHaveBeenCalledOnce();
+      expect(release).toHaveBeenCalledOnce();
     } finally {
       await manager.shutdown();
     }

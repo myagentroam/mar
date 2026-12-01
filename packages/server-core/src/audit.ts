@@ -198,6 +198,8 @@ const metadataKeys = new Set([
   'name',
   'scope',
   'deliveryIntent',
+  'notificationChannel',
+  'notificationOutcome',
   'expiresAt',
   'licenseId',
   'nodeId',

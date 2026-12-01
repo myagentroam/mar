@@ -470,7 +470,8 @@ export class RunEventService {
       return {
         ...base,
         notificationId: `approval:${run.workspaceId}:${runId}:${approvalId}`,
-        kind: 'APPROVAL_REQUIRED'
+        kind: 'APPROVAL_REQUIRED',
+        attentionId: approvalId
       };
     }
     if (eventType !== 'conversation.item' || !isPlainRecord(payload)) return undefined;
@@ -482,6 +483,7 @@ export class RunEventService {
       };
     if (
       payload.kind === 'user_input_request' &&
+      payload.status === 'PENDING' &&
       typeof payload.itemId === 'string' &&
       isPlainRecord(payload.payload) &&
       Array.isArray(payload.payload.questions) &&
@@ -490,7 +492,8 @@ export class RunEventService {
       return {
         ...base,
         notificationId: `user-input:${run.workspaceId}:${runId}:${payload.itemId}`,
-        kind: 'USER_INPUT_REQUIRED'
+        kind: 'USER_INPUT_REQUIRED',
+        attentionId: payload.itemId
       };
     return undefined;
   }

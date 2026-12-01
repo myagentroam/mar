@@ -42,6 +42,7 @@ describe('Node message projection boundaries', () => {
     await done;
     expect(drained).toBe(true);
   });
+
   it('accepts only a strictly scoped Main-session classification change', () => {
     const change = {
       nodeId: 'node-1',

@@ -13,6 +13,7 @@ import { ModelUsageStore } from '@myagentroam/server-core/model-usage-store';
 import * as modelComposition from '../../src/composition/server-models.js';
 import { NodeControl } from '../../src/node-control.js';
 import type { ServerApplication } from '../../src/app.js';
+import { NotificationPreferenceStore } from '@myagentroam/server-core/notification-preferences';
 import { MailNotificationService } from '@myagentroam/server-core/mail-notification-service';
 import { RuntimeCredentialService } from '@myagentroam/server-core/runtime-credential-service';
 import { createEnvelope, encodeFileRelayFrame } from '@myagentroam/protocol';
@@ -395,8 +396,12 @@ describe('Server notification dependency close order', () => {
     );
     expect(old.send.mock.calls.some(([raw]) => JSON.parse(raw).type === 'usage.ack')).toBe(false);
   });
-  it('drains an admitted mail request and its result write before closing the pools', async () => {
+  it('acknowledges the submission and drains external mail before closing the pools', async () => {
     const { app, pending, control } = await ready();
+    vi.spyOn(NotificationPreferenceStore.prototype, 'read').mockResolvedValue({
+      email: true,
+      push: false
+    });
     const active = gate();
     const started = gate();
     const sender = vi
@@ -405,6 +410,7 @@ describe('Server notification dependency close order', () => {
         started.release();
         await active.promise;
         mysql.events.push('mail-result-written');
+        return true;
       });
     vi.spyOn(MysqlServerDatabase.prototype, 'authenticateNode').mockResolvedValue({
       id: 'node-1',
@@ -457,22 +463,44 @@ describe('Server notification dependency close order', () => {
         )
       ).toBe(true)
     );
-    socket.emit(
-      'message',
-      JSON.stringify(
-        createEnvelope('mail.notification.send', {
-          executionId: 'run-1',
-          sessionId: 'session-1',
-          workspaceId: 'workspace-1',
-          userId: 1,
-          source: 'MANUAL',
-          callId: '8e1668db-88e7-4a28-9ccd-cda8814a4e73',
-          message: 'Done',
-          templateId: ''
-        })
-      )
-    );
+    const submit = (callId: string) => {
+      socket.emit(
+        'message',
+        JSON.stringify(
+          createEnvelope('notification.channels.send', {
+            apiVersion: 3,
+            eventType: 'notification',
+            kind: 'AGENT_MESSAGE',
+            occurredAt: Date.now(),
+            sessionTitle: 'Fixture session',
+            executionId: 'run-1',
+            sessionId: 'session-1',
+            workspaceId: 'workspace-1',
+            userId: 1,
+            source: 'MANUAL',
+            callId,
+            message: 'Done'
+          })
+        )
+      );
+    };
+    const receipts = () =>
+      socket.send.mock.calls
+        .map(([raw]) => JSON.parse(raw))
+        .filter((message) => message.type === 'notification.channels.response')
+        .map((message) => message.payload);
+    const first = '8e1668db-88e7-4a28-9ccd-cda8814a4e73';
+    const second = 'ef7f7f1a-e96d-45e4-a039-8ee6c9ff04a6';
+    submit(first);
     await started.promise;
+    await vi.waitFor(() => expect(receipts()).toEqual([{ callId: first, submitted: true }]));
+    submit(second);
+    await vi.waitFor(() =>
+      expect(receipts()).toEqual([
+        { callId: first, submitted: true },
+        { callId: second, submitted: true }
+      ])
+    );
     const closing = app.close();
     pending.release();
     await nextTurn();

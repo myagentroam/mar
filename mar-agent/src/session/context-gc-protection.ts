@@ -1,6 +1,7 @@
 import type { SessionRecord } from './record-contract.js';
 
-export const CONTEXT_GC_TEXT_PROTECTION_ROLLOUTS = 10;
+/** Shared by planning and commit validation; persisted checkpoints are restored without re-aging. */
+export const CONTEXT_GC_TEXT_PROTECTION_ROLLOUTS = 8;
 
 export function contextGcProtectionMature(rollouts: number): boolean {
   return rollouts >= CONTEXT_GC_TEXT_PROTECTION_ROLLOUTS;

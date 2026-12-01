@@ -303,50 +303,53 @@ test('Settings navigation and theme editor respond to the available content widt
 });
 
 for (const theme of ['dark', 'daylight']) {
-  test(`System notification settings keep status and action clear in ${theme}`, async ({
-    page
-  }) => {
-    await page.addInitScript(() => {
-      Object.defineProperty(Notification, 'permission', { get: () => 'granted' });
-      localStorage.setItem('mar.workbench.system-notifications.v1.settings-layout-fixture', 'true');
+  test(`Notification preferences save independent channels in ${theme}`, async ({ page }) => {
+    let preferences = { email: false, push: false };
+    const writes: unknown[] = [];
+    await page.route('**/api/notifications/preferences', async (route) => {
+      if (route.request().method() === 'PUT') {
+        preferences = route.request().postDataJSON();
+        writes.push(preferences);
+      }
+      await route.fulfill({ json: preferences });
     });
     await page.setViewportSize({ width: 1360, height: 600 });
     await page.goto(
       `${fixture.url}settings-layout.html?section=notifications&theme=${theme}&locale=zh-CN`
     );
     const content = page.locator('.settings-content');
-    const heading = content.getByRole('heading', { name: '系统通知', exact: true });
-    await expect(heading).toHaveCount(1);
-    const status = content.getByRole('status');
-    const disable = content.getByRole('button', { name: '关闭系统通知', exact: true });
-    await expect(status).toHaveText('已开启');
-    await expect(disable).toHaveCSS('border-top-width', '1px');
-    await expect(disable).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
-    const headingBox = (await heading.boundingBox())!;
-    const statusBox = (await status.boundingBox())!;
-    const actionBox = (await disable.boundingBox())!;
-    expect(actionBox.x).toBeCloseTo(headingBox.x, 0);
-    const gap = statusBox.x - actionBox.x - actionBox.width;
-    expect(gap).toBeGreaterThan(0);
-    expect(gap).toBeLessThanOrEqual(16);
-    expect(
-      Math.abs(actionBox.y + actionBox.height / 2 - statusBox.y - statusBox.height / 2)
-    ).toBeLessThan(2);
-    await page.screenshot({ path: test.info().outputPath(`system-notifications-${theme}.png`) });
-
+    await expect(content.getByRole('heading', { name: '通知偏好', exact: true })).toHaveCount(1);
+    const email = content.getByRole('checkbox', { name: '发送到我的账号邮箱' });
+    const push = content.getByRole('checkbox', { name: '推送到我已订阅的移动设备' });
+    const save = content.getByRole('button', { name: '保存偏好' });
+    await expect(email).not.toBeChecked();
+    await expect(push).not.toBeChecked();
+    await expect(save).toBeDisabled();
+    await email.focus();
+    await page.keyboard.press('Space');
+    await push.check();
+    expect(writes).toEqual([]);
+    await save.click();
+    await expect(content.getByRole('status').filter({ hasText: '已保存通知偏好。' })).toBeVisible();
+    expect(writes).toEqual([{ email: true, push: true }]);
+    await expect(save).toBeDisabled();
     await page.setViewportSize({ width: 320, height: 660 });
-    await expect(disable).toBeInViewport();
+    await expect(save).toBeInViewport();
     await expect
       .poll(() => content.evaluate((element) => element.scrollWidth <= element.clientWidth))
       .toBe(true);
-    await disable.focus();
-    await page.keyboard.press('Enter');
-    await expect(status).toHaveText('未开启');
-    await expect(content.getByRole('button', { name: '开启系统通知', exact: true })).toBeEnabled();
+    await page.reload();
+    await expect(email).toBeChecked();
+    await expect(push).toBeChecked();
   });
 }
 
-test.describe('System notification settings on a touch device', () => {
+test.describe('Notification preferences on a touch device', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/api/notifications/preferences', (route) =>
+      route.fulfill({ json: { email: false, push: false } })
+    );
+  });
   test.use({
     viewport: { width: 320, height: 660 },
     isMobile: true,

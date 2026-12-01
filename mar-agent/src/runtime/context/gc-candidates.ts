@@ -7,6 +7,7 @@ import {
 } from '../../session/context-gc-observations.js';
 
 import { type ContextGcTarget } from '../../session/context-gc-checkpoint.js';
+import { findEarlyExecCompletion } from '../../session/context-gc-tool-evidence.js';
 
 import type { SessionRecord } from '../../session/record-contract.js';
 
@@ -20,45 +21,54 @@ export function buildToolGroups(
   sources: readonly SessionRecord[]
 ): Map<string, ToolGroup> {
   const groups = new Map<string, ToolGroup>();
-  const group = (callId: string, toolName = '') => {
-    const current = groups.get(callId);
+  // Provider call IDs may be reused by a later execution in the same context.
+  const group = (record: SessionRecord, callId: string, toolName = '') => {
+    const key = JSON.stringify(['direct', record.executionId, callId]);
+    const current = groups.get(key);
     if (current) {
       if (!current.toolName && toolName) current.toolName = toolName;
       return current;
     }
     const created: ToolGroup = { callId, toolName, aliases: [] };
-    groups.set(callId, created);
+    groups.set(key, created);
     return created;
   };
   for (const [index, message] of messages.entries()) {
     const record = sources[index]!;
     if (message.role === 'tool_call' && message.callId && message.name) {
-      const current = group(message.callId, message.name);
+      const current = group(record, message.callId, message.name);
       current.toolName = message.name;
       current.call = { message, record };
     } else if (message.role === 'tool' && message.callId)
-      group(message.callId).result = { message, record };
+      group(record, message.callId).result = { message, record };
     else if (message.role === 'provider') {
       const callId = providerToolCallId(message);
-      if (callId) group(callId, providerToolName(message)).aliases.push({ message, record });
+      if (callId)
+        group(record, callId, providerToolName(message)).aliases.push({ message, record });
     }
   }
   for (const record of records) {
     if (!isRecord(record.payload)) continue;
     const type = record.payload.type;
+    if (type !== 'tool.completed' && type !== 'tool.failed') continue;
     const callId = record.payload.callId;
     const toolName = record.payload.toolName;
     if (typeof callId !== 'string' || typeof toolName !== 'string') continue;
-    const current = group(callId, toolName);
-    if (
-      current.call &&
-      (record.sequence <= current.call.record.sequence ||
-        record.executionId !== current.call.record.executionId ||
-        toolName !== current.toolName)
-    )
-      continue;
+    const current = group(record, callId, toolName);
+    if (current.call) {
+      if (
+        toolName !== current.toolName ||
+        (current.result && record.sequence >= current.result.record.sequence)
+      )
+        continue;
+      if (record.sequence <= current.call.record.sequence) {
+        if (type !== 'tool.completed' || toolName !== 'exec' || !current.result) continue;
+        if (findEarlyExecCompletion(records, current.call.record, current.result.record) !== record)
+          continue;
+      }
+    }
     if (type === 'tool.completed') current.completed = record;
-    else if (type === 'tool.failed') current.failed = record;
+    else current.failed = record;
   }
   for (const [index, message] of messages.entries()) {
     if (!message.observations || message.role !== 'tool') continue;
@@ -76,7 +86,7 @@ export function buildToolGroups(
         codeCallEvidence(records, record, entry) ??
         codePartialPatchCallEvidence(records, record, entry);
       if (!evidence) continue;
-      groups.set(`execution:${evidence.callId}`, {
+      groups.set(JSON.stringify(['code-call', evidence.call.sequence]), {
         evidenceOnly: true,
         callId: evidence.callId,
         toolName: entry.toolName,
@@ -108,7 +118,7 @@ export function buildToolGroups(
       if (observation.type !== 'tool_result') continue;
       const evidence = codeObservationEvidence(records, record, observation);
       if (!evidence) continue;
-      groups.set(`${evidence.callId}:${observation.id}`, {
+      groups.set(JSON.stringify(['code-observation', evidence.call.sequence, observation.id]), {
         callId: evidence.callId,
         toolName: observation.source.toolName,
         aliases: [],

@@ -33,6 +33,10 @@ afterEach(async () => {
 });
 
 describe('model usage outbox schema', () => {
+  const expectedMigrations = [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26].map(
+    (version) => ({ version })
+  );
+
   it('migrates an existing Node database with the released ledger SQL layout', () => {
     const database = new DatabaseSync(':memory:');
     try {
@@ -55,7 +59,7 @@ describe('model usage outbox schema', () => {
       migrate(database);
       expect(
         database.prepare('SELECT version FROM node_schema_migrations ORDER BY version').all()
-      ).toEqual([13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23].map((version) => ({ version })));
+      ).toEqual(expectedMigrations);
     } finally {
       database.close();
     }
@@ -66,19 +70,7 @@ describe('model usage outbox schema', () => {
     try {
       expect(
         database.raw.prepare('SELECT version FROM node_schema_migrations ORDER BY version').all()
-      ).toEqual([
-        { version: 13 },
-        { version: 14 },
-        { version: 15 },
-        { version: 16 },
-        { version: 17 },
-        { version: 18 },
-        { version: 19 },
-        { version: 20 },
-        { version: 21 },
-        { version: 22 },
-        { version: 23 }
-      ]);
+      ).toEqual(expectedMigrations);
       expect(
         database.raw
           .prepare(
@@ -385,36 +377,51 @@ describe('ModelUsageOutbox', () => {
 });
 
 describe('NodeModelUsageService', () => {
-  it('does not bind a grant whose outer scope differs from its signed claims', () => {
-    const recorded: { grant: ModelUsageGrant; record: ModelUsageRecord }[] = [];
-    const service = new NodeModelUsageService(
-      () =>
-        ({
-          record: (grant: ModelUsageGrant, record: ModelUsageRecord) =>
-            recorded.push({ grant, record })
-        }) as never,
-      () => 'node-1'
-    );
-    const claims = {
-      audience: 'model-usage-v1',
-      scopeId: SCOPE_ID,
-      nodeId: 'node-1',
-      userId: 42,
-      mode: 'work',
-      issuedAt: 1_000,
-      expiresAt: 2_000
-    };
-    const body = Buffer.from(JSON.stringify(claims)).toString('base64url');
+  const claims = {
+    audience: 'model-usage-v1',
+    scopeId: SCOPE_ID,
+    nodeId: 'node-1',
+    userId: 42,
+    mode: 'work',
+    issuedAt: 1_000,
+    expiresAt: 2_000
+  };
+  const grant = {
+    scopeId: SCOPE_ID,
+    token: `${Buffer.from(JSON.stringify(claims)).toString('base64url')}.signature`
+  };
 
-    service.bind(
-      'run-1',
-      { scopeId: OTHER_SCOPE_ID, token: `${body}.signature` },
-      'session-1',
-      'mar-agent'
+  it('does not bind a grant whose outer scope differs from its signed claims', () => {
+    const record = vi.fn();
+    const service = new NodeModelUsageService(
+      () => ({ record }),
+      () => claims.nodeId
     );
+    service.bind('run-1', { ...grant, scopeId: OTHER_SCOPE_ID }, 'session-1', 'mar-agent');
     service.record('run-1', usageRecord());
 
-    expect(recorded).toEqual([]);
+    expect(service.captureRecorder('run-1')).toBeUndefined();
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it('keeps captured attribution out of the active Run bindings and releases it on close', () => {
+    const record = vi.fn();
+    const service = new NodeModelUsageService(
+      () => ({ record }),
+      () => claims.nodeId
+    );
+    service.bind('run-1', grant, 'session-1', 'mar-agent');
+    const captured = service.captureRecorder('run-1')!;
+    service.release('run-1');
+
+    expect(service.grantForRun('run-1', 'session-1')).toBeUndefined();
+    service.record('run-1', usageRecord());
+    const title = usageRecord({ purpose: 'title' });
+    captured.record(title);
+    captured.release();
+    captured.record(usageRecord({ purpose: 'title', revision: 2 }));
+
+    expect(record.mock.calls).toEqual([[grant, title]]);
   });
 });
 

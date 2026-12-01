@@ -12,10 +12,9 @@ import { fileURLToPath } from 'node:url';
 import {
   notificationInputSchema,
   notificationChannelsRequestSchema,
+  notificationChannelsApiVersion,
   type NotificationChannelsRequest,
-  type NotificationChannelsResult,
-  mailNotificationRequestSchema,
-  type MailNotificationRequest
+  type NotificationChannelsResult
 } from '@myagentroam/protocol';
 import type { NodeRuntimeState } from '../runtime-state.js';
 import { sessionGroup } from '../session/session-presentation-service.js';
@@ -28,9 +27,15 @@ const capabilitySchema = z.object({
   source: z.enum(['MANUAL', 'SCHEDULED'])
 });
 
-interface Capability extends z.infer<typeof capabilitySchema> {
+type Capability = z.infer<typeof capabilitySchema>;
+
+interface CurrentCapability extends Capability {
   readonly sessionGroup?: import('@myagentroam/protocol').SessionGroup;
+  readonly sessionTitle?: string;
 }
+
+// A valid title and message can expand to six JSON characters per UTF-16 code unit.
+const maxRequestLength = 32_000;
 
 /** Owns notification IPC and signed scope; live authorization belongs to Runtime and Server. */
 export class NotificationMcpBridge {
@@ -43,9 +48,8 @@ export class NotificationMcpBridge {
   private listening?: Promise<Server>;
 
   constructor(
-    private readonly resolve: (capability: Capability) => Capability | undefined,
-    private readonly send: (input: MailNotificationRequest) => Promise<void>,
-    private readonly channels?: {
+    private readonly resolve: (capability: Capability) => CurrentCapability | undefined,
+    private readonly channels: {
       readonly supported: () => boolean;
       readonly send: (input: NotificationChannelsRequest) => Promise<NotificationChannelsResult>;
     }
@@ -55,7 +59,6 @@ export class NotificationMcpBridge {
     await this.listen();
     const args = notificationMcpStdioArgs();
     const token = this.tokens.sign(capability);
-    const notificationChannels = this.channels?.supported() === true;
     return {
       name: NODE_MCP.notification.name,
       origin: 'BUILTIN',
@@ -65,14 +68,10 @@ export class NotificationMcpBridge {
       args,
       environment: {
         MAR_NOTIFICATION_MCP_ENDPOINT: this.endpoint,
-        MAR_NOTIFICATION_MCP_TOKEN: token,
-        MAR_NOTIFICATION_MCP_CHANNELS: notificationChannels ? '1' : '0'
+        MAR_NOTIFICATION_MCP_TOKEN: token
       },
       allowedToolCallers: {
-        [NODE_MCP.notification.tools.email]: ['direct', 'programmatic'],
-        ...(notificationChannels
-          ? { [NODE_MCP.notification.tools.send]: ['direct', 'programmatic'] as const }
-          : {})
+        [NODE_MCP.notification.tools.send]: ['direct', 'programmatic']
       }
     };
   }
@@ -106,7 +105,7 @@ export class NotificationMcpBridge {
     socket.on('data', (chunk) => {
       if (received) return;
       body += chunk;
-      if (body.length > 16_000) {
+      if (body.length > maxRequestLength) {
         socket.destroy();
         return;
       }
@@ -121,70 +120,36 @@ export class NotificationMcpBridge {
     try {
       const request = JSON.parse(body) as Record<string, unknown>;
       const capability = this.tokens.verify(request['token']);
-      if (capability === undefined) throw new Error('MAIL_CAPABILITY_INVALID');
+      if (capability === undefined) throw new Error('NOTIFICATION_CAPABILITY_INVALID');
       const current = this.resolve(capability);
-      if (current === undefined) throw new Error('MAIL_CAPABILITY_STALE');
-      if (request['tool'] === NODE_MCP.notification.tools.send) {
-        if (this.channels?.supported() !== true) throw new Error('NOTIFICATION_UNSUPPORTED');
-        const args = request['arguments'] as Record<string, unknown>;
-        if (args === null || typeof args !== 'object' || Array.isArray(args))
-          throw new Error('NOTIFICATION_INPUT_INVALID');
-        const { callId, ...input } = args;
-        const parsed = notificationInputSchema.safeParse(input);
-        if (!parsed.success) throw new Error('NOTIFICATION_INPUT_INVALID');
-        const value = notificationChannelsRequestSchema.safeParse({
-          ...parsed.data,
-          ...current,
-          callId,
-          apiVersion: 1,
-          eventType: 'notification',
-          kind: 'AGENT_MESSAGE',
-          occurredAt: Date.now(),
-          sessionTitle: current.sessionId
-        });
-        if (!value.success) throw new Error('NOTIFICATION_INPUT_INVALID');
-        const result = await this.channels.send(value.data);
-        socket.end(`${JSON.stringify({ result })}\n`);
-        return;
-      }
-      if (request['tool'] !== NODE_MCP.notification.tools.email)
-        throw new Error('MAIL_TOOL_INVALID');
-      const args = request['arguments'];
+      if (current === undefined) throw new Error('NOTIFICATION_CAPABILITY_STALE');
+      if (request['tool'] !== NODE_MCP.notification.tools.send)
+        throw new Error('NOTIFICATION_TOOL_INVALID');
+      if (!this.channels.supported()) throw new Error('NOTIFICATION_UNSUPPORTED');
+      const args = request['arguments'] as Record<string, unknown>;
       if (args === null || typeof args !== 'object' || Array.isArray(args))
-        throw new Error('MAIL_INPUT_INVALID');
-      const { templateId, title, recipientEmail, message, callId } = args as Record<
-        string,
-        unknown
-      >;
-      if (
-        (templateId !== undefined && typeof templateId !== 'string') ||
-        (title !== undefined &&
-          (typeof title !== 'string' || title.length > 160 || /[\r\n]/u.test(title))) ||
-        (recipientEmail !== undefined && typeof recipientEmail !== 'string') ||
-        typeof message !== 'string' ||
-        typeof callId !== 'string'
-      )
-        throw new Error('MAIL_INPUT_INVALID');
-      const parsed = mailNotificationRequestSchema.safeParse({
-        executionId: current.executionId,
-        sessionId: current.sessionId,
-        workspaceId: current.workspaceId,
-        userId: current.userId,
-        source: current.source,
-        templateId: templateId ?? '',
-        ...(title === undefined ? {} : { title }),
-        ...(recipientEmail === undefined ? {} : { recipientEmail }),
-        message,
-        callId
+        throw new Error('NOTIFICATION_INPUT_INVALID');
+      const { callId, ...input } = args;
+      const parsed = notificationInputSchema.safeParse(input);
+      if (!parsed.success) throw new Error('NOTIFICATION_INPUT_INVALID');
+      const value = notificationChannelsRequestSchema.safeParse({
+        ...parsed.data,
+        ...current,
+        callId,
+        apiVersion: notificationChannelsApiVersion,
+        eventType: 'notification',
+        kind: 'AGENT_MESSAGE',
+        occurredAt: Date.now(),
+        sessionTitle: current.sessionTitle ?? current.sessionId
       });
-      if (!parsed.success) throw new Error('MAIL_INPUT_INVALID');
-      await this.send(parsed.data);
-      socket.end(`${JSON.stringify({ result: { accepted: true } })}\n`);
+      if (!value.success) throw new Error('NOTIFICATION_INPUT_INVALID');
+      const result = await this.channels.send(value.data);
+      socket.end(`${JSON.stringify({ result: { submitted: result.submitted } })}\n`);
     } catch (error) {
       const code =
-        error instanceof Error && /^(MAIL|NOTIFICATION)_[A-Z0-9_]+$/u.test(error.message)
+        error instanceof Error && /^NOTIFICATION_[A-Z0-9_]+$/u.test(error.message)
           ? error.message
-          : 'MAIL_DELIVERY_UNCERTAIN';
+          : 'NOTIFICATION_SUBMISSION_UNCERTAIN';
       socket.end(`${JSON.stringify({ error: code })}\n`);
     }
   }
@@ -193,7 +158,7 @@ export class NotificationMcpBridge {
 export function resolveNotificationCapability(
   runtime: Pick<NodeRuntimeState, 'resolveMcpExecution' | 'getAgentSession'>,
   capability: Capability
-): Capability | undefined {
+): CurrentCapability | undefined {
   const run = runtime.resolveMcpExecution(capability);
   const session = runtime.getAgentSession(capability.sessionId);
   if (
@@ -202,7 +167,12 @@ export function resolveNotificationCapability(
     (run.source === 'SCHEDULED' ? 'SCHEDULED' : 'MANUAL') !== capability.source
   )
     return undefined;
-  return { ...capability, sessionId: session.id, sessionGroup: sessionGroup(session) };
+  return {
+    ...capability,
+    sessionId: session.id,
+    sessionGroup: sessionGroup(session),
+    sessionTitle: session.customTitle ?? session.runnerTitle ?? session.id
+  };
 }
 
 function notificationMcpStdioArgs(): readonly string[] {

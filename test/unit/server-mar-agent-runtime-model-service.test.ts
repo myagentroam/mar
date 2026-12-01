@@ -26,6 +26,7 @@ function model(
     reasoningEfforts: ['high'],
     defaultReasoningEffort: 'high',
     hostedWebSearch: false,
+    contextGcMode: 'auto',
     ...(responsesTransport === undefined ? {} : { responsesTransport }),
     responsesPreviousResponseId: responsesTransport?.transport === 'WEBSOCKET',
     enabled: true
@@ -229,8 +230,12 @@ describe('Server MAR Agent runtime model service', () => {
           id: 'image-1',
           name: 'Image',
           enabled: true,
-          provider: 'CODEX' as const,
-          config: { credentialId: 'credential-1', modelId: 'gpt-image-2' }
+          provider: 'OPENAI' as const,
+          config: {
+            authType: 'CODEX_OAUTH' as const,
+            credentialId: 'credential-1',
+            modelId: 'gpt-image-2'
+          }
         }))
       },
       tickets: { issue },

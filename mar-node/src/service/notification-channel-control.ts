@@ -4,21 +4,18 @@ import {
   notificationChannelsResponseSchema,
   type NotificationChannelsRequest,
   type NotificationChannelsResult,
-  mailNotificationRequestSchema,
-  mailNotificationResponseSchema,
-  type MailNotificationRequest,
+  notificationChannelsApiVersion,
   type NodeEnvelope
 } from '@myagentroam/protocol';
 
 interface Pending {
   readonly generation: number;
-  readonly resolve: (value?: NotificationChannelsResult) => void;
-  readonly channel: string;
+  readonly resolve: (value: NotificationChannelsResult) => void;
   readonly reject: (error: Error) => void;
   readonly timer: NodeJS.Timeout;
 }
 
-export class MailNotificationControl {
+export class NotificationChannelControl {
   private readonly pending = new Map<string, Pending>();
   private generation = 0;
   private connectedToServer = false;
@@ -31,7 +28,8 @@ export class MailNotificationControl {
 
   setFeatures(payload: unknown): void {
     const features = payload as { notificationChannels?: { apiVersion?: unknown } } | undefined;
-    this.channelsAvailable = features?.notificationChannels?.apiVersion === 1;
+    this.channelsAvailable =
+      features?.notificationChannels?.apiVersion === notificationChannelsApiVersion;
   }
 
   constructor(private readonly sendEnvelope: (envelope: NodeEnvelope) => void) {}
@@ -46,7 +44,7 @@ export class MailNotificationControl {
     this.channelsAvailable = false;
     this.generation++;
     for (const pending of [...this.pending.values()])
-      pending.reject(new Error('MAIL_DELIVERY_UNCERTAIN'));
+      pending.reject(new Error('NOTIFICATION_SUBMISSION_UNCERTAIN'));
   }
 
   close(): void {
@@ -55,33 +53,14 @@ export class MailNotificationControl {
   }
 
   handle(envelope: NodeEnvelope): boolean {
-    if (!['mail.notification.response', 'notification.channels.response'].includes(envelope.type))
-      return false;
+    if (envelope.type !== 'notification.channels.response') return false;
     const pending = envelope.replyTo === undefined ? undefined : this.pending.get(envelope.replyTo);
-    if (
-      pending === undefined ||
-      pending.generation !== this.generation ||
-      pending.channel !== envelope.type
-    )
-      return true;
-    if (envelope.type === 'notification.channels.response') {
-      const result = notificationChannelsResponseSchema.safeParse(envelope.payload);
-      if (!result.success) pending.reject(new Error('NOTIFICATION_RESPONSE_INVALID'));
-      else if ('error' in result.data) pending.reject(new Error(result.data.error.code));
-      else pending.resolve(result.data);
-      return true;
-    }
-    const parsed = mailNotificationResponseSchema.safeParse(envelope.payload);
-    if (!parsed.success) pending.reject(new Error('MAIL_RESPONSE_INVALID'));
-    else if ('error' in parsed.data) pending.reject(new Error(parsed.data.error.code));
-    else pending.resolve();
+    if (pending === undefined || pending.generation !== this.generation) return true;
+    const result = notificationChannelsResponseSchema.safeParse(envelope.payload);
+    if (!result.success) pending.reject(new Error('NOTIFICATION_RESPONSE_INVALID'));
+    else if ('error' in result.data) pending.reject(new Error(result.data.error.code));
+    else pending.resolve(result.data);
     return true;
-  }
-
-  request(input: MailNotificationRequest): Promise<void> {
-    return this.requestEnvelope(
-      createEnvelope('mail.notification.send', mailNotificationRequestSchema.parse(input))
-    ).then(() => undefined);
   }
 
   notification(input: NotificationChannelsRequest): Promise<NotificationChannelsResult> {
@@ -89,15 +68,14 @@ export class MailNotificationControl {
     return this.requestEnvelope(
       createEnvelope('notification.channels.send', notificationChannelsRequestSchema.parse(input))
     ).then((result) => {
-      if (result === undefined) throw new Error('NOTIFICATION_RESPONSE_INVALID');
       if (result.callId !== input.callId) throw new Error('NOTIFICATION_RESPONSE_INVALID');
       return result;
     });
   }
 
-  private requestEnvelope(envelope: NodeEnvelope): Promise<NotificationChannelsResult | undefined> {
+  private requestEnvelope(envelope: NodeEnvelope): Promise<NotificationChannelsResult> {
     if (!this.connectedToServer || this.closed)
-      return Promise.reject(new Error('MAIL_SERVER_UNAVAILABLE'));
+      return Promise.reject(new Error('NOTIFICATION_UNAVAILABLE'));
     return new Promise((resolve, reject) => {
       const settle = (action: () => void) => {
         const pending = this.pending.get(envelope.id);
@@ -107,16 +85,12 @@ export class MailNotificationControl {
         action();
       };
       const timer = setTimeout(
-        () => settle(() => reject(new Error('MAIL_DELIVERY_UNCERTAIN'))),
+        () => settle(() => reject(new Error('NOTIFICATION_SUBMISSION_UNCERTAIN'))),
         30_000
       );
       timer.unref();
       this.pending.set(envelope.id, {
         generation: this.generation,
-        channel:
-          envelope.type === 'mail.notification.send'
-            ? 'mail.notification.response'
-            : 'notification.channels.response',
         resolve: (result) => settle(() => resolve(result)),
         reject: (error) => settle(() => reject(error)),
         timer
@@ -124,7 +98,7 @@ export class MailNotificationControl {
       try {
         this.sendEnvelope(envelope);
       } catch {
-        settle(() => reject(new Error('MAIL_SERVER_UNAVAILABLE')));
+        settle(() => reject(new Error('NOTIFICATION_UNAVAILABLE')));
       }
     });
   }

@@ -35,9 +35,11 @@ describe('EnvironmentSecretService', () => {
     );
 
     expect(service.resolve(admin.id, node.nodeId)).toEqual({ API_KEY: 'personal' });
-    expect(service.list({ userId: admin.id, isAdmin: true }).map((secret) => secret.value)).toEqual(
-      ['personal', 'node']
-    );
+    const actor = { userId: admin.id, isAdmin: true };
+    const listed = service.list(actor);
+    expect(listed.map((secret) => secret.scope)).toEqual(['PERSONAL', 'NODE']);
+    expect(listed.every((secret) => !Object.hasOwn(secret, 'value'))).toBe(true);
+    expect(listed.map((secret) => service.reveal(actor, secret.id))).toEqual(['personal', 'node']);
     database.close();
   });
 
@@ -59,7 +61,11 @@ describe('EnvironmentSecretService', () => {
       { scope: 'PERSONAL', name: 'TOKEN', value: 'hidden' }
     );
 
-    expect(service.list({ userId: admin.id, isAdmin: true })[0]?.value).toBe('hidden');
+    const actor = { userId: admin.id, isAdmin: true };
+    const secret = service.list(actor)[0]!;
+    expect(secret).not.toHaveProperty('value');
+    expect(service.reveal(actor, secret.id)).toBe('hidden');
+    expect(() => service.reveal({ userId, isAdmin: false }, secret.id)).toThrow('SECRET_NOT_FOUND');
     expect(() =>
       service.create({ userId, isAdmin: false }, { scope: 'ORGANIZATION', name: 'X', value: 'x' })
     ).toThrow('SECRET_SCOPE_INVALID');
@@ -143,26 +149,56 @@ describe('EnvironmentSecretService', () => {
         })
       ).json()
     ).toMatchObject({ error: { code: 'CSRF_INVALID', message: expect.any(String) } });
-    expect(
-      (
-        await app.inject({
-          method: 'POST',
-          url: '/api/environment-secrets',
-          headers: { cookie, 'x-csrf-token': csrf },
-          payload
-        })
-      ).statusCode
-    ).toBe(201);
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/environment-secrets',
+      headers: { cookie, 'x-csrf-token': csrf },
+      payload
+    });
+    expect(created.statusCode).toBe(201);
+    expect(created.body).not.toContain(payload.value);
     const listed = await app.inject({
       method: 'GET',
       url: '/api/environment-secrets',
       headers: { cookie }
     });
     expect(listed.statusCode).toBe(200);
-    expect(listed.body).toContain('never-return-this');
+    expect(listed.body).not.toContain(payload.value);
     expect(listed.json()).toMatchObject({
-      secrets: [{ scope: 'PERSONAL', name: 'API_TOKEN', value: 'never-return-this' }]
+      secrets: [{ scope: 'PERSONAL', name: 'API_TOKEN' }]
     });
+    const secretPath = `/api/environment-secrets/${created.json().secret.id}`;
+    const url = `${secretPath}/value`;
+    expect((await app.inject({ method: 'HEAD', url, headers: { cookie } })).statusCode).toBe(404);
+    const revealed = await app.inject({ url, headers: { cookie } });
+    expect(revealed.statusCode).toBe(200);
+    expect(revealed.headers['cache-control']).toBe('private, no-store');
+    expect(revealed.json()).toEqual({ value: payload.value });
+    const unauthorized = await app.inject({ url });
+    expect(unauthorized.statusCode).toBe(401);
+    expect(unauthorized.body).not.toContain(payload.value);
+    const crossOrigin = await app.inject({
+      url,
+      headers: { cookie, origin: 'https://example.test' }
+    });
+    expect(crossOrigin.statusCode).toBe(403);
+    expect(crossOrigin.body).not.toContain(payload.value);
+    const missing = await app.inject({
+      url: '/api/environment-secrets/missing/value',
+      headers: { cookie }
+    });
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json()).toMatchObject({ error: { code: 'SECRET_NOT_FOUND' } });
+    const replacement = { value: 'replacement-fixture' };
+    const updated = await app.inject({
+      method: 'PUT',
+      url: secretPath,
+      headers: { cookie, 'x-csrf-token': csrf },
+      payload: replacement
+    });
+    expect(updated.statusCode).toBe(200);
+    expect(updated.json().secret).not.toHaveProperty('value');
+    expect((await app.inject({ url, headers: { cookie } })).json()).toEqual(replacement);
     expect(
       (
         await app.inject({

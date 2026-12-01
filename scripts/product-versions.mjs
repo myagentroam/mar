@@ -12,13 +12,14 @@ const commonNames = [
 ];
 const commonPaths = ['packages/protocol', 'mar-agent', 'mar-node'];
 const codeNavigationPath = 'packages/code-navigation';
+const marctlPath = 'packages/marctl';
 const productPaths = [
   '.',
   'mar-server',
   'ee/server',
   'ee/web',
   'mar-web-console',
-  'marctl',
+  marctlPath,
   'packages/server-core',
   'packages/web-core',
   'packages/file-preview',
@@ -34,22 +35,6 @@ const check = (value, code) => {
   if (!value) throw new Error(code);
 };
 const json = async (path) => JSON.parse(await readFile(path, 'utf8'));
-
-export function validateMarctlVersionLine(marctlVersion, commonVersion) {
-  check(
-    typeof marctlVersion === 'string' &&
-      stable.test(marctlVersion) &&
-      typeof commonVersion === 'string' &&
-      stable.test(commonVersion),
-    'RELEASE_VERSION_INVALID'
-  );
-  check(
-    marctlVersion.split('.').slice(0, 2).join('.') ===
-      commonVersion.split('.').slice(0, 2).join('.'),
-    'RELEASE_MARCTL_VERSION_LINE_MISMATCH'
-  );
-  return { marctlVersion, commonVersion };
-}
 
 export function validateVersionGroups(products, common) {
   check(
@@ -83,12 +68,10 @@ export async function readReleaseVersions(directory = root) {
       stable.test(codeNavigation.version),
     'RELEASE_CODE_NAVIGATION_VERSION_INVALID'
   );
-  const marctl = await json(resolve(directory, 'marctl/package.json'));
+  // Validate the manifest Node embeds, not another package with the same name.
+  const marctl = products[productPaths.indexOf(marctlPath)];
   check(marctl.name === '@myagentroam/marctl', 'RELEASE_PACKAGE_NAME_INVALID');
-  check(
-    marctl.private === true && marctl.version === versions.commonVersion,
-    'RELEASE_MARCTL_VERSION_LINE_MISMATCH'
-  );
+  check(marctl.private === true, 'RELEASE_MARCTL_PACKAGE_PUBLIC');
   check(codeNavigation.private === true, 'RELEASE_CODE_NAVIGATION_PUBLIC');
   const filePreview = products.find((pkg) => pkg.name === '@myagentroam/file-preview');
   check(filePreview?.private === true, 'RELEASE_FILE_PREVIEW_PUBLIC');

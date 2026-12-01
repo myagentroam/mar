@@ -24,8 +24,8 @@ test('Node internal staging rewrites supported imports and rejects unknown inter
     await put('packages/browser-vnc/dist/index.js', 'export {};');
     await put('packages/code-navigation/dist/index.js', 'export {};');
     await put('packages/code-navigation/dist/symbol-navigation.js', 'export {};');
-    await put('marctl/src/cli.mjs', 'export {};');
-    await put('marctl/bin/marctl.mjs', 'export {};');
+    await put('packages/marctl/src/cli.mjs', 'export {};');
+    await put('packages/marctl/bin/marctl.mjs', 'export {};');
     const entry = join(root, 'mar-node/dist/entry.js');
     await put(
       'mar-node/dist/entry.js',

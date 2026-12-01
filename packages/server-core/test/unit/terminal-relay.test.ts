@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { NodeRequestError } from '../../src/node-request-error.js';
 import { TerminalRelayService } from '../../src/terminal-relay-service.js';
 
 describe('public Terminal relay', () => {
@@ -117,6 +118,35 @@ describe('public Terminal relay', () => {
     } finally {
       relay.close();
       vi.useRealTimers();
+    }
+  });
+
+  it('preserves a Node ownership denial without granting a read-only stream', async () => {
+    const nodeId = 'node-1';
+    const workspaceId = 'workspace-1';
+    const user = { userId: 2, sessionHash: 'login' };
+    const requestNode = vi.fn(async () => {
+      throw new NodeRequestError(
+        { error: 'TERMINAL_OWNER_REQUIRED', message: 'The caller does not own the terminal.' },
+        'request-1234',
+        'node'
+      );
+    });
+    const relay = new TerminalRelayService({ authorizeNodeRequest: async () => true, requestNode });
+    try {
+      const { ticket } = relay.createTicket({
+        nodeId,
+        workspaceId,
+        terminalId: 'shell',
+        user,
+        readonly: true
+      });
+      expect(
+        await relay.authorizeStream(ticket, nodeId, user, false, new AbortController().signal)
+      ).toEqual({ code: 'TERMINAL_OWNER_REQUIRED' });
+      expect(relay.countSession(user.sessionHash)).toBe(0);
+    } finally {
+      relay.close();
     }
   });
 

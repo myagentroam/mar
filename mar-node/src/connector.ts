@@ -145,7 +145,7 @@ import {
 import { NodeUpgradeCredentialControl } from './service/node-upgrade-credential-control.js';
 import { RestartSessionRestorer } from './service/restart-session-restorer.js';
 import { ScheduleMcpBridge } from './service/schedule-mcp-bridge.js';
-import { MailNotificationControl } from './service/mail-notification-control.js';
+import { NotificationChannelControl } from './service/notification-channel-control.js';
 import { MarctlExecutionCredentialControl } from './service/marctl-execution-credential-control.js';
 import { authorizeMarctlExecutionOperation, resolveMarctlCaller } from './service/marctl-caller.js';
 import {
@@ -271,7 +271,7 @@ export class NodeConnector {
   private readonly operationAdmission: NodeOperationAdmission;
   private readonly executionLifecycle: ExecutionLifecycle;
   private readonly pendingSessionGroups = new Map<string, SessionGroupChanged>();
-  private readonly mailNotificationControl = new MailNotificationControl((envelope) =>
+  private readonly notificationChannelControl = new NotificationChannelControl((envelope) =>
     this.sendEnvelope(envelope)
   );
   private readonly marctlExecutionCredentials = new MarctlExecutionCredentialControl((envelope) =>
@@ -424,10 +424,9 @@ export class NodeConnector {
   );
   private readonly notificationMcpBridge = new NotificationMcpBridge(
     (capability) => resolveNotificationCapability(this.runtime, capability),
-    (request) => this.mailNotificationControl.request(request),
     {
-      supported: () => this.mailNotificationControl.supportsChannels(),
-      send: (request) => this.mailNotificationControl.notification(request)
+      supported: () => this.notificationChannelControl.supportsChannels(),
+      send: (request) => this.notificationChannelControl.notification(request)
     }
   );
   private readonly runnerUsageReader: RunnerUsageReader;
@@ -760,6 +759,7 @@ export class NodeConnector {
         customTitle: (sessionId) => this.runtime.getAgentSession(sessionId)?.customTitle,
         syncTitle: (nativeSessionId, cwd) =>
           this.managedRunnerSessions.refreshTitle(nativeSessionId, nativeSessionId, cwd),
+        captureTitleUsage: (runId) => this.modelUsage.captureRecorder(runId),
         emit: (runId, eventType, payload, status) =>
           this.runEventBridge.emitRun(runId, eventType, payload, status),
         emitItem: (runId, item) => this.emitConversationItem(runId, item),
@@ -1206,7 +1206,11 @@ export class NodeConnector {
       },
       notificationMcp: async (input) => {
         const run = this.runtime.getRun(input.runId);
-        if (run?.initiatedByUserId === undefined) return undefined;
+        if (
+          run?.initiatedByUserId === undefined ||
+          !this.notificationChannelControl.supportsChannels()
+        )
+          return undefined;
         return this.notificationMcpBridge.prepare({
           executionId: input.runId,
           sessionId: input.sessionId,
@@ -1696,7 +1700,7 @@ export class NodeConnector {
         this.runtimeCredentials.disconnected();
         this.chatgptLogins.close();
         this.scheduledRunAuthorization.disconnected();
-        this.mailNotificationControl.disconnected();
+        this.notificationChannelControl.disconnected();
         this.marctlExecutionCredentials.disconnected();
         this.browserUse.disconnect();
         this.upgradeCredentials.disconnect();
@@ -1719,7 +1723,7 @@ export class NodeConnector {
       config: () => this.config,
       register: async (nodeId, credential, payload) => {
         await this.configMutations.run(() => this.connectionLifecycle.register(nodeId, credential));
-        this.mailNotificationControl.setFeatures(payload);
+        this.notificationChannelControl.setFeatures(payload);
         this.marctlExecutionCredentials.setFeatures(payload);
         this.browserUse.setFeatures(payload);
         this.upgradeCredentials.setFeatures(payload);
@@ -1754,7 +1758,7 @@ export class NodeConnector {
         this.connectionLifecycle.connected();
         for (const change of this.pendingSessionGroups.values())
           this.send('session.group.changed', change);
-        this.mailNotificationControl.setFeatures(payload);
+        this.notificationChannelControl.setFeatures(payload);
         this.marctlExecutionCredentials.setFeatures(payload);
         this.browserUse.setFeatures(payload);
         this.upgradeCredentials.setFeatures(payload);
@@ -1772,7 +1776,7 @@ export class NodeConnector {
       handleRuntimeCredentialResponse: (envelope) => this.runtimeCredentials.handle(envelope),
       handleScheduledRunAuthorizeResponse: (envelope) =>
         this.scheduledRunAuthorization.handle(envelope),
-      handleMailNotificationResponse: (envelope) => this.mailNotificationControl.handle(envelope),
+      handleNotificationResponse: (envelope) => this.notificationChannelControl.handle(envelope),
       handleMarctlExecutionCredentialResponse: (envelope) =>
         this.marctlExecutionCredentials.handle(envelope),
       handleBrowserUseResponse: (envelope) => this.browserUse.handle(envelope),
@@ -1944,7 +1948,7 @@ export class NodeConnector {
         this.scheduledRunAuthorization.connected();
         this.scheduledSessions.connected();
         if (!this.stopped) void this.restartHandoff.recover();
-        this.mailNotificationControl.connected();
+        this.notificationChannelControl.connected();
         this.marctlExecutionCredentials.connected();
         this.recentRunProjectionService.publishSnapshot();
       }
@@ -2730,7 +2734,7 @@ export class NodeConnector {
     this.chatgptLogins.close();
     const scheduledDrain = this.scheduledSessions.stop();
     this.scheduledRunAuthorization.close();
-    this.mailNotificationControl.close();
+    this.notificationChannelControl.close();
     this.marctlExecutionCredentials.disconnected();
     this.browserUse.disconnect();
     this.upgradeCredentials.disconnect();

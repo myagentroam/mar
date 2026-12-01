@@ -24,7 +24,10 @@ import type { SessionRecord } from '../../src/session/store/index.js';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
 import { ContextGcRuntime } from '../../src/runtime/context/gc-runtime.js';
 import { ResourceInputProjection } from '../../src/sdk/resource-input.js';
-import { buildContextGcProtection } from '../../src/session/context-gc-protection.js';
+import {
+  buildContextGcProtection,
+  CONTEXT_GC_TEXT_PROTECTION_ROLLOUTS as TEXT_PROTECTION_ROLLOUTS
+} from '../../src/session/context-gc-protection.js';
 
 function records() {
   let sequence = 0;
@@ -297,26 +300,26 @@ describe('context GC checkpoint eligibility across planner, runtime and store', 
     (scope) => {
       const fixture = records();
       addPatchCandidate(fixture);
-      for (let i = 0; i < 9; i++) successfulRollout(fixture.add, 6_000);
+      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS - 1; i++) successfulRollout(fixture.add, 6_000);
       expect(plan(fixture.values, { contextInputTokens: 6_000 })).toBeUndefined();
       successfulRollout(fixture.add, 6_000);
       expect(plan(fixture.values, { contextInputTokens: 6_000 })).toBeDefined();
       fixture.add('execution.header', { ...scope, mode: 'run' });
       const usage = Math.floor(scope.contextWindowTokens * 0.6);
-      for (let i = 0; i < 9; i++) successfulRollout(fixture.add, usage);
+      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS - 1; i++) successfulRollout(fixture.add, usage);
       const anchor = fixture.values.find((record) => record.type === 'tool.completed')!.sequence;
       expect(
         buildContextGcProtection(fixture.values, scope.modelId, scope.contextWindowTokens).after(
           anchor
         )
-      ).toBe(9);
+      ).toBe(TEXT_PROTECTION_ROLLOUTS - 1);
       successfulRollout(fixture.add, usage);
       const protection = buildContextGcProtection(
         fixture.values,
         scope.modelId,
         scope.contextWindowTokens
       ).after(anchor);
-      expect(protection).toBe(10);
+      expect(protection).toBe(TEXT_PROTECTION_ROLLOUTS);
     }
   );
 
@@ -327,7 +330,7 @@ describe('context GC checkpoint eligibility across planner, runtime and store', 
       const session = await store.createSession({ workspace: '/workspace' });
       const fixture = records();
       addTerminalExec(fixture, 'small-mature', 'line '.repeat(400));
-      for (let i = 0; i < 10; i++) successfulRollout(fixture.add, 6_000);
+      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) successfulRollout(fixture.add, 6_000);
       for (const record of fixture.values.slice(1))
         await store.append(session.id, {
           type: record.type,
@@ -366,7 +369,7 @@ describe('context GC checkpoint eligibility across planner, runtime and store', 
       const session = await store.createSession({ workspace: '/workspace' });
       const fixture = records();
       addPatchCandidate(fixture);
-      for (let i = 0; i < 8; i++) successfulRollout(fixture.add, 6_000);
+      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS - 2; i++) successfulRollout(fixture.add, 6_000);
       addTerminalExec(fixture, 'pending-output', 'pending '.repeat(1_600));
       for (let i = 0; i < 2; i++) successfulRollout(fixture.add, 6_000);
       let copied = 1;
@@ -401,7 +404,7 @@ describe('context GC checkpoint eligibility across planner, runtime and store', 
         getActiveProcessIds: vi.fn(async () => new Set<string>())
       };
       expect(await runtime.run(input)).toBe(false);
-      for (let i = 0; i < 7; i++) {
+      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS - 3; i++) {
         successfulRollout(fixture.add, 6_000);
         await append();
         expect(await runtime.run(input)).toBe(false);
@@ -433,7 +436,8 @@ describe('context GC checkpoint eligibility across planner, runtime and store', 
         addPatchCandidate(fixture);
         successfulRollout(fixture.add, 6_000);
         addPatchCandidate(fixture, 'second');
-        for (let i = 0; i < 9; i++) successfulRollout(fixture.add, 6_000);
+        for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS - 1; i++)
+          successfulRollout(fixture.add, 6_000);
         let copied = 1;
         const append = async () => {
           for (const record of fixture.values.slice(copied))
@@ -459,7 +463,7 @@ describe('context GC checkpoint eligibility across planner, runtime and store', 
         expect(selected?.draft.replacements.some((r) => r.callId === 'patch-second')).toBe(true);
         const isolated = records();
         addPatchCandidate(isolated, 'second');
-        for (let i = 0; i < 10; i++) successfulRollout(isolated.add, usage);
+        for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) successfulRollout(isolated.add, usage);
         const isolatedPlan = plan(isolated.values, { contextInputTokens: usage });
         expect(isolatedPlan).toBeDefined();
         expect(selected?.metrics.reclaimedTokens).toBe(isolatedPlan?.metrics.reclaimedTokens);
@@ -562,7 +566,8 @@ describe('context GC high-water policy', () => {
   it('recovers a model-truncated terminal exec result with deterministic evidence', () => {
     const fixture = records();
     const exec = addTruncatedExec(fixture, { toolResultTruncated: true });
-    for (let index = 0; index < 10; index++) successfulRollout(fixture.add, 8_000);
+    for (let index = 0; index < TEXT_PROTECTION_ROLLOUTS; index++)
+      successfulRollout(fixture.add, 8_000);
 
     const selected = plan(fixture.values, {
       contextInputTokens: 8_000,
@@ -605,7 +610,8 @@ describe('context GC high-water policy', () => {
   it('does not trust malformed exec text without an explicit model-result truncation marker', () => {
     const fixture = records();
     addTruncatedExec(fixture, { toolResultTruncated: false });
-    for (let index = 0; index < 10; index++) successfulRollout(fixture.add, 8_000);
+    for (let index = 0; index < TEXT_PROTECTION_ROLLOUTS; index++)
+      successfulRollout(fixture.add, 8_000);
 
     expect(
       plan(fixture.values, {
@@ -629,7 +635,8 @@ describe('context GC high-water policy', () => {
         data: { stdoutBytes: number };
       }
     ).data.stdoutBytes = -1;
-    for (let index = 0; index < 10; index++) successfulRollout(fixture.add, 8_000);
+    for (let index = 0; index < TEXT_PROTECTION_ROLLOUTS; index++)
+      successfulRollout(fixture.add, 8_000);
 
     expect(
       plan(fixture.values, {
@@ -717,7 +724,8 @@ describe('context GC high-water policy', () => {
           20_000
         )}\n...[tool output omitted middle]...\n${'y'.repeat(20_000)}","exitCode":0}`
       });
-      for (let index = 0; index < 10; index++) successfulRollout(fixture.add, 8_000);
+      for (let index = 0; index < TEXT_PROTECTION_ROLLOUTS; index++)
+        successfulRollout(fixture.add, 8_000);
 
       const selected = plan(fixture.values, {
         contextInputTokens: 8_000,
@@ -761,7 +769,7 @@ describe('context GC high-water policy', () => {
   it('rejects exactly ten percent but admits the same net reclaim just above ten percent', () => {
     const fixture = records();
     addPatchCandidate(fixture);
-    for (let i = 0; i < 10; i++) successfulRollout(fixture.add, 6_000);
+    for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) successfulRollout(fixture.add, 6_000);
     const baseline = plan(fixture.values, { contextInputTokens: 6_000 });
     expect(baseline).toBeDefined();
     const reclaimed = baseline!.metrics.reclaimedTokens;
@@ -788,7 +796,7 @@ describe('context GC high-water policy', () => {
     (length, retry) => {
       const fixture = records();
       addTerminalExec(fixture, 'protected', 'line '.repeat(length));
-      for (let i = 0; i < 9; i++) successfulRollout(fixture.add, 6_000);
+      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS - 1; i++) successfulRollout(fixture.add, 6_000);
       const projection = buildContextProjection(fixture.values);
       const inspection = inspectContextGc({
         records: fixture.values,
@@ -850,7 +858,8 @@ describe('context GC high-water policy', () => {
         stderr: ''
       })
     });
-    for (let index = 0; index < 10; index++) successfulRollout(fixture.add, 8_000);
+    for (let index = 0; index < TEXT_PROTECTION_ROLLOUTS; index++)
+      successfulRollout(fixture.add, 8_000);
 
     expect(
       plan(fixture.values, {
@@ -874,7 +883,7 @@ describe('context GC high-water policy', () => {
       const fixture = records();
       addTerminalExec(fixture, 'tiny', '');
       for (let i = 0; i < 4; i++) addTerminalExec(fixture, `medium-${i}`, 'line '.repeat(700));
-      for (let i = 0; i < 9; i++) successfulRollout(fixture.add, 6_000);
+      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS - 1; i++) successfulRollout(fixture.add, 6_000);
       const usage = { contextInputTokens: 6_000, cacheReadTokens: 0, outputTokens: 10 };
       expect(plan(fixture.values, usage, { modelProtocol })).toBeUndefined();
       successfulRollout(fixture.add, 6_000);
@@ -921,14 +930,14 @@ describe('context GC high-water policy', () => {
   it('does not collect a medium terminal output that fails the aggregate gross gate', () => {
     const fixture = records();
     addTerminalExec(fixture, 'only-medium', 'line '.repeat(600));
-    for (let i = 0; i < 10; i++) successfulRollout(fixture.add, 6_000);
+    for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) successfulRollout(fixture.add, 6_000);
     expect(plan(fixture.values, { contextInputTokens: 6_000, cacheReadTokens: 0 })).toBeUndefined();
   });
 
   it('collects a single mature terminal output when it clears the window threshold', () => {
     const fixture = records();
     addTerminalExec(fixture, 'only-medium', 'line '.repeat(1_500));
-    for (let i = 0; i < 10; i++) successfulRollout(fixture.add, 6_000);
+    for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) successfulRollout(fixture.add, 6_000);
     const selected = plan(fixture.values, { contextInputTokens: 6_000, cacheReadTokens: 0 });
     expect(selected?.metrics.reclaimedTokens).toBeGreaterThan(1_000);
     expect(selected?.draft.replacements.some((item) => item.kind === 'EXEC_OUTPUT')).toBe(true);
@@ -940,7 +949,7 @@ describe('context GC high-water policy', () => {
       const fixture = records();
       addWebResult(fixture, 'tiny-web', 'KEEP');
       for (let i = 0; i < 4; i++) addWebResult(fixture, `web-${i}`, 'evidence '.repeat(700));
-      for (let i = 0; i < 9; i++) successfulRollout(fixture.add, 6_000);
+      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS - 1; i++) successfulRollout(fixture.add, 6_000);
       const usage = { contextInputTokens: 6_000, cacheReadTokens: 0 };
       expect(plan(fixture.values, usage, { modelProtocol })).toBeUndefined();
       successfulRollout(fixture.add, 6_000);
@@ -975,7 +984,7 @@ describe('context GC high-water policy', () => {
       addTerminalExec(fixture, `tiny-${i}`, '');
       addWebResult(fixture, `tiny-web-${i}`, 'KEEP');
     }
-    for (let i = 0; i < 9; i++) successfulRollout(fixture.add, 6_000);
+    for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS - 1; i++) successfulRollout(fixture.add, 6_000);
     const projection = buildContextProjection(fixture.values);
     expect(
       inspectContextGc({
@@ -998,7 +1007,7 @@ describe('context GC high-water policy', () => {
   it('keeps dependent stale-read and patch replacements grouped when patch input expands', () => {
     const fixture = records();
     addPatchCandidate(fixture);
-    for (let i = 0; i < 10; i++) successfulRollout(fixture.add, 6_000);
+    for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) successfulRollout(fixture.add, 6_000);
     const selected = plan(fixture.values, { contextInputTokens: 6_000, cacheReadTokens: 0 });
     const patch = selected?.draft.replacements.find((r) => r.kind === 'TOOL_CALL_INPUT');
     expect(patch).toBeDefined();
@@ -1057,7 +1066,7 @@ describe('context GC high-water policy', () => {
       callId: 'later-patch',
       content: JSON.stringify(data)
     });
-    for (let i = 0; i < 10; i++) successfulRollout(fixture.add, 6_000);
+    for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) successfulRollout(fixture.add, 6_000);
     const selected = plan(fixture.values, { contextInputTokens: 6_000, cacheReadTokens: 0 });
     expect(selected).toBeDefined();
     expect(selected!.draft.replacements.some((r) => r.callId === 'patch-source')).toBe(false);
@@ -1079,14 +1088,14 @@ describe('context GC high-water policy', () => {
   it('does not collect a zero-reclaim candidate', () => {
     const fixture = records();
     addTerminalExec(fixture, 'empty', '');
-    for (let i = 0; i < 10; i++) successfulRollout(fixture.add, 6_000);
+    for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) successfulRollout(fixture.add, 6_000);
     expect(plan(fixture.values, { contextInputTokens: 6_000 })).toBeUndefined();
   });
 
   it('makes the same combined capacity decision regardless of cache reads', () => {
     const fixture = records();
     addPatchCandidate(fixture);
-    for (let i = 0; i < 10; i++) successfulRollout(fixture.add, 8_000);
+    for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) successfulRollout(fixture.add, 8_000);
     const uncached = plan(fixture.values, { contextInputTokens: 8_000, cacheReadTokens: 0 });
     const cached = plan(fixture.values, { contextInputTokens: 8_000, cacheReadTokens: 8_000 });
     expect(uncached).toBeDefined();
@@ -1116,7 +1125,8 @@ describe('unified inline media GC', () => {
       });
     if (text) addPatchCandidate(fixture);
     const tokens = text ? 6_000 : 1_000;
-    for (let i = 0; i < (text ? 10 : 2); i++) successfulRollout(fixture.add, tokens);
+    for (let i = 0; i < (text ? TEXT_PROTECTION_ROLLOUTS : 2); i++)
+      successfulRollout(fixture.add, tokens);
     fixture.add('resource.window', {
       version: 1,
       consideredThrough: { sourceId: 'tool:b', imageIndex: 0 }
@@ -1138,7 +1148,7 @@ describe('unified inline media GC', () => {
       const { fixture, candidate } = await mediaFixture(3 * 1_048_576, withText);
       expect(candidate?.reason).toBe('SOFT_LIMIT');
       addTerminalExec(fixture, 'next-rollout', 'pending '.repeat(1_600));
-      for (let i = 0; i < 9; i++) successfulRollout(fixture.add, 6_000);
+      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS - 1; i++) successfulRollout(fixture.add, 6_000);
       const projection = buildContextProjection(fixture.values);
       const input: ContextGcPlannerInput = {
         records: fixture.values,
@@ -1224,7 +1234,7 @@ describe('unified inline media GC', () => {
       const { fixture, candidate } = await mediaFixture();
       if (gate === 'size') addTerminalExec(fixture, 'small', 'line '.repeat(600));
       else addPatchCandidate(fixture);
-      for (let i = 0; i < (gate === 'protection' ? 9 : 10); i++)
+      for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS - (gate === 'protection' ? 1 : 0); i++)
         successfulRollout(fixture.add, 6_000);
       const usage = { contextInputTokens: 6_000, cacheReadTokens: 6_000 };
       expect(plan(fixture.values, usage)).toBeUndefined();

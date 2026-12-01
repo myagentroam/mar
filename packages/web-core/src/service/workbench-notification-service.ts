@@ -461,16 +461,6 @@ export function createWorkbenchNotificationService(
       if (notification?.source === 'server' && !notification.read) {
         if (foreground === true && isWorkbenchForeground() && !isActiveTarget(notification.target))
           preview(id);
-        if (foreground === false && !isWorkbenchForeground())
-          void systemNotifications.show(notification, () =>
-            notifications.value.some(
-              (item) =>
-                item.source === 'server' &&
-                item.id === notification.id &&
-                !item.read &&
-                item.expiresAt > Date.now()
-            )
-          );
       }
       handledCreatedNotificationIds.set(id, expiresAt);
     }

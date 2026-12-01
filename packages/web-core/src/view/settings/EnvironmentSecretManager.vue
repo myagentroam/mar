@@ -16,7 +16,7 @@ import {
 } from '../../service/mobile-dialog-return-service.js';
 import { watchManagementPageFailure } from '../../service/management-page-feedback.js';
 import { showMessage } from '../../service/message-feedback-service.js';
-import { marIcon } from '@myagentroam/mar-ui/icons';
+import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
 import { MarMessageBox } from '../../service/message-box-service.js';
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import {
@@ -67,6 +67,9 @@ const editorDialog = ref<InstanceType<typeof MarDialog>>();
 const editing = shallowRef<Secret>();
 const secretDetailsOpen = ref(false);
 const secretDetails = shallowRef<Secret>();
+const revealedValue = ref<string>();
+const revealingValue = ref(false);
+let revealRequest: AbortController | undefined;
 const scope = ref<string>(props.scopes[0] ?? 'PERSONAL');
 const name = ref('');
 const value = ref('');
@@ -196,13 +199,45 @@ function openReplace(secret: Secret): void {
   editing.value = secret;
   scope.value = secret.scope;
   name.value = secret.name;
-  value.value = secret.value;
+  value.value = '';
   dialogOpen.value = true;
 }
 
 function openSecretDetails(secret: Secret): void {
+  clearRevealedValue();
   secretDetails.value = secret;
   secretDetailsOpen.value = true;
+}
+
+function clearRevealedValue(): void {
+  revealRequest?.abort();
+  revealRequest = undefined;
+  revealingValue.value = false;
+  revealedValue.value = undefined;
+}
+
+async function toggleRevealedValue(): Promise<void> {
+  if (revealedValue.value !== undefined || revealRequest !== undefined) {
+    clearRevealedValue();
+    return;
+  }
+  const target = secretDetails.value;
+  if (target === undefined || !secretDetailsOpen.value) return;
+  const request = new AbortController();
+  revealRequest = request;
+  revealingValue.value = true;
+  // The dialog owns the value; a response after hide or close must not restore it.
+  try {
+    const result = await service.reveal(target.id, request.signal);
+    if (revealRequest === request) revealedValue.value = result.value;
+  } catch (caught) {
+    if (revealRequest === request) showMessage(message(caught), 'error', caught);
+  } finally {
+    if (revealRequest === request) {
+      revealRequest = undefined;
+      revealingValue.value = false;
+    }
+  }
 }
 
 function scopeLabel(scope: string): string {
@@ -301,12 +336,21 @@ function clearForm(): void {
 }
 
 watch(
+  secretDetailsOpen,
+  (open) => {
+    if (!open) {
+      clearRevealedValue();
+      secretDetails.value = undefined;
+    }
+  },
+  { flush: 'sync' }
+);
+watch(
   () => [props.nodeId, props.workspaceId] as const,
   () => {
     secrets.value = [];
     dialogOpen.value = false;
     secretDetailsOpen.value = false;
-    secretDetails.value = undefined;
     clearForm();
     void load();
   }
@@ -317,7 +361,6 @@ watch(
     if (active === false) {
       dialogOpen.value = false;
       secretDetailsOpen.value = false;
-      secretDetails.value = undefined;
       clearForm();
     }
   }
@@ -327,6 +370,7 @@ onMounted(() => {
   void load();
 });
 onUnmounted(() => {
+  clearRevealedValue();
   targetLoadSequence += 1;
   pagination.dispose();
 });
@@ -386,17 +430,9 @@ function message(error: unknown): string {
         min-width="150"
       >
         <template #default="{ row }">
-          <span v-tooltip="row.name">{{ row.name }}</span>
-        </template>
-      </MarTableColumn>
-      <MarTableColumn
-        prop="value"
-        :label="translate('generated.environmentSecretManager.value')"
-        :sortable="columnSortable"
-        min-width="170"
-      >
-        <template #default="{ row }">
-          <code v-tooltip="row.value" class="secret-value">{{ row.value }}</code>
+          <MarButton link v-tooltip="row.name" @click.stop="openSecretDetails(row)">{{
+            row.name
+          }}</MarButton>
         </template>
       </MarTableColumn>
       <MarTableColumn
@@ -472,11 +508,35 @@ function message(error: unknown): string {
       :title="secretDetails.name"
       width="min(720px, calc(100vw - 32px))"
       append-to-body
-      @closed="secretDetails = undefined"
+      @close="clearRevealedValue"
     >
       <MarDescriptions :column="1" border>
         <MarDescriptionsItem :label="translate('generated.environmentSecretManager.name')">
           <code>{{ secretDetails.name }}</code>
+        </MarDescriptionsItem>
+        <MarDescriptionsItem :label="translate('generated.environmentSecretManager.secretValue')">
+          <div class="secret-value-field">
+            <code v-if="revealedValue !== undefined" class="secret-value">{{ revealedValue }}</code>
+            <span v-else aria-hidden="true">••••••••</span>
+            <button
+              class="mar-icon-button mar-icon-action mar-icon-action--inline"
+              type="button"
+              :aria-label="translate('generated.environmentSecretManager.showSecretValue')"
+              :aria-pressed="revealedValue !== undefined"
+              :aria-busy="revealingValue"
+              v-tooltip="
+                translate(
+                  revealedValue !== undefined
+                    ? 'generated.environmentSecretManager.hideSecretValue'
+                    : 'generated.environmentSecretManager.showSecretValue'
+                )
+              "
+              @click="toggleRevealedValue"
+            >
+              <MarBusyIndicator v-if="revealingValue" />
+              <MarIcon v-else :name="revealedValue === undefined ? 'view' : 'view-off'" />
+            </button>
+          </div>
         </MarDescriptionsItem>
         <MarDescriptionsItem :label="translate('generated.environmentSecretManager.scope')">
           {{ secretScopeLabel(secretDetails) }}
@@ -600,15 +660,19 @@ function message(error: unknown): string {
   font-size: var(--mar-font-size-meta);
   line-height: 1.45;
 }
-.secret-value {
-  display: block;
-  max-width: 100%;
+.secret-value-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
   min-width: 0;
-  overflow: hidden;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.secret-value-field > :first-child {
+  align-self: center;
+}
+.secret-value {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 .clickable-rows :deep(.mar-ui-table__row) {
   cursor: pointer;

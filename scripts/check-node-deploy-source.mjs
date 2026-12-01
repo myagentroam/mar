@@ -77,7 +77,7 @@ export async function checkNodeDeploySource(source, deployed) {
   );
   for (const part of ['bin', 'src'])
     await sameFiles(
-      resolve(source, 'marctl', part),
+      resolve(source, 'packages/marctl', part),
       resolve(deployed, 'dist/marctl', part),
       (path) => /\.(?:mjs|cjs)$/u.test(path)
     );

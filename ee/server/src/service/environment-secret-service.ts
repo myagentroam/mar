@@ -28,13 +28,17 @@ export class EnvironmentSecretService {
   }): readonly EnvironmentSecretSummary[] {
     const rows = this.database.raw
       .prepare(
-        `SELECT id, scope, name, value, node_id, created_at, updated_at
+        `SELECT id, scope, name, node_id, created_at, updated_at
          FROM environment_secrets
          WHERE owner_user_id = ?
          ORDER BY CASE scope WHEN 'PERSONAL' THEN 1 WHEN 'NODE' THEN 2 ELSE 3 END, name, id`
       )
       .all(user.userId) as SecretRow[];
     return rows.map(summary);
+  }
+
+  reveal(user: { readonly userId: number; readonly isAdmin: boolean }, id: string): string {
+    return stringValue(this.requireManaged(user, id), 'value');
   }
 
   create(
@@ -72,7 +76,6 @@ export class EnvironmentSecretService {
       id,
       scope: input.scope,
       name: input.name,
-      value: input.value,
       nodeId,
       workspaceId: null,
       organizationId: null,
@@ -88,7 +91,7 @@ export class EnvironmentSecretService {
     value: string
   ): EnvironmentSecretSummary {
     assertValue(value);
-    const row = this.requireWritable(user, id);
+    const row = this.requireManaged(user, id);
     const scope = scopeValue(row.scope);
     const nodeId = typeof row.node_id === 'string' ? row.node_id : null;
     const name = stringValue(row, 'name');
@@ -107,7 +110,6 @@ export class EnvironmentSecretService {
       id,
       scope,
       name,
-      value,
       nodeId,
       workspaceId: null,
       organizationId: null,
@@ -118,7 +120,7 @@ export class EnvironmentSecretService {
   }
 
   remove(user: { readonly userId: number; readonly isAdmin: boolean }, id: string): boolean {
-    const row = this.requireWritable(user, id);
+    const row = this.requireManaged(user, id);
     this.transaction(() => {
       const result = this.database.raw
         .prepare('DELETE FROM environment_secrets WHERE id = ?')
@@ -195,7 +197,7 @@ export class EnvironmentSecretService {
       throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
   }
 
-  private requireWritable(
+  private requireManaged(
     user: { readonly userId: number; readonly isAdmin: boolean },
     id: string
   ): SecretRow {
@@ -275,7 +277,6 @@ function summary(row: SecretRow): EnvironmentSecretSummary {
     id: stringValue(row, 'id'),
     scope: scopeValue(row.scope),
     name: stringValue(row, 'name'),
-    value: stringValue(row, 'value'),
     nodeId: typeof row.node_id === 'string' ? row.node_id : null,
     workspaceId: null,
     organizationId: null,

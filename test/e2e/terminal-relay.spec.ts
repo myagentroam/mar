@@ -199,7 +199,7 @@ test('marctl executes and copies through isolated Server and Node, with real dir
     })().catch(() => {});
 
     const product = process.cwd();
-    const entry = (file: string) => pathToFileURL(join(product, 'marctl', file)).href;
+    const entry = (file: string) => pathToFileURL(join(product, 'packages/marctl', file)).href;
     const resultPath = join(directory, 'result.json');
     const source = join(directory, "source 'quoted' 字节.bin");
     const remote = join(directory, "remote 'quoted' 字节.bin");
@@ -239,8 +239,8 @@ setTimeout(() => {
       const result = {};
       try {
         const node = ${JSON.stringify(nodeId)};
-        const cli = ${JSON.stringify(join(product, 'marctl/bin/marssh.mjs'))};
-        const scp = ${JSON.stringify(join(product, 'marctl/bin/marscp.mjs'))};
+        const cli = ${JSON.stringify(join(product, 'packages/marctl/bin/marssh.mjs'))};
+        const scp = ${JSON.stringify(join(product, 'packages/marctl/bin/marscp.mjs'))};
         const run = (bin, args) => exec(process.execPath, [bin, ...args], { timeout: 30000, maxBuffer: 1024 * 1024 });
         result.cli = (await run(cli, [node, ${JSON.stringify(`printf x >> ${JSON.stringify(starts)}; printf cli-ok`)}])).stdout;
         const deadline = Date.now() + 15000;

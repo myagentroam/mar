@@ -245,6 +245,9 @@ const IMAGE_MODEL_PROVIDER_V43_SCHEMA = {
   )
 };
 
+const NOTIFICATION_PREFERENCES_COLUMN =
+  'ALTER TABLE users ADD COLUMN notification_preferences json DEFAULT NULL';
+
 export const CORE_MYSQL_SCHEMA: MysqlSchema = mysqlSchemaWithoutForeignKeys({
   ...CORE_MYSQL_SCHEMA_V19,
   nodes: CORE_MYSQL_SCHEMA_V19['nodes']!.replace(
@@ -275,7 +278,7 @@ export const CORE_MYSQL_SCHEMA: MysqlSchema = mysqlSchemaWithoutForeignKeys({
     .join('\n'),
   users: CORE_MYSQL_SCHEMA_V19['users']!.replace(
     '  PRIMARY KEY',
-    "  `browser_use_enabled` tinyint(1) NOT NULL DEFAULT '1',\n  `browser_settings` json DEFAULT NULL,\n  PRIMARY KEY"
+    "  `browser_use_enabled` tinyint(1) NOT NULL DEFAULT '1',\n  `browser_settings` json DEFAULT NULL,\n  `notification_preferences` json DEFAULT NULL,\n  PRIMARY KEY"
   ),
   model_usage_records: MODEL_USAGE_CURRENT_SQL,
   ...MYSQL_PROMPT_COMPLETION_SCHEMA,
@@ -841,6 +844,18 @@ export const CORE_MYSQL_MIGRATIONS = [
         await connection.query('ROLLBACK');
         throw error;
       }
+    }
+  },
+  {
+    version: 44,
+    name: 'user_notification_preferences',
+    checksum: createHash('sha256').update(NOTIFICATION_PREFERENCES_COLUMN).digest('hex'),
+    up: async (connection: MysqlMigrationConnection) => {
+      const [rows] = (await connection.execute(
+        "SELECT COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='users' AND COLUMN_NAME='notification_preferences'"
+      )) as [readonly Record<string, unknown>[], unknown];
+      if (rows.length === 0) await connection.execute(NOTIFICATION_PREFERENCES_COLUMN);
+      await validateMysqlSchema(connection, { users: CORE_MYSQL_SCHEMA.users! });
     }
   }
 ] as const;

@@ -73,6 +73,7 @@ export const zhCN = {
   },
   audit: {
     targets: {
+      notification: '通知',
       skillSource: 'Skill 来源',
       mcpSource: 'MCP 来源',
       mailTemplate: '邮件模板',
@@ -80,6 +81,7 @@ export const zhCN = {
       terminal: '终端'
     },
     business: {
+      notification: '通知',
       authentication: '认证',
       organization: '组织',
       user: '用户',
@@ -102,6 +104,7 @@ export const zhCN = {
       other: '其他'
     },
     actions: {
+      deliver: '投递通知',
       registrationToken: '创建登记令牌',
       storageInspect: '查看托管存储',
       cleanupPreview: '预览托管清理',

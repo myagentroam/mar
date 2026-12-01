@@ -85,6 +85,19 @@ export class NodeRequestChannel {
     );
   }
 
+  requestNotificationAttention(
+    nodeId: string,
+    data: import('@myagentroam/protocol').NotificationAttentionRequest
+  ): Promise<unknown> {
+    return this.sendRequest(
+      nodeId,
+      'notification.attention.pending',
+      data,
+      { userId: 0, sessionHash: 'notification-attention' },
+      5_000
+    );
+  }
+
   private sendRequest(
     nodeId: string,
     operation: string,

@@ -1,7 +1,6 @@
 import { computed, ref, type Ref } from 'vue';
 import { unboundAccountStorage } from './account-storage-service.js';
 import { isMobileNotificationClient } from '../util/notification-capability.js';
-import type { ServerNotification } from '@myagentroam/protocol';
 import { createWebPushSubscriptionService } from './web-push-subscription-service.js';
 
 export function isWorkbenchForeground(): boolean {
@@ -20,15 +19,12 @@ export function createWorkbenchSystemNotificationService(
   let storage: Storage = typeof localStorage === 'undefined' ? unboundAccountStorage : localStorage;
   let physicalKey: (key: string) => string = (key) => key;
   const mode = isMobileNotificationClient() ? 'mobile-push' : 'desktop-system';
-  const pendingDisplays = new Map<string, () => boolean>();
   const enabled = ref(false);
   const permission = ref<NotificationPermission>('default');
   const unavailable = ref(false);
   const requesting = ref(false);
   let generation = 0;
   let activeAccount: string | undefined;
-  const projectionOwner = Math.random().toString(36).slice(2);
-  let projectionSequence = 0;
 
   function supported(): boolean {
     return (
@@ -129,72 +125,8 @@ export function createWorkbenchSystemNotificationService(
     }
   }
 
-  async function show(
-    notification: ServerNotification,
-    isCurrent: () => boolean = () => true
-  ): Promise<void> {
-    refreshPermission();
-    const account = username.value;
-    const currentGeneration = generation;
-    const canShow = () =>
-      generation === currentGeneration &&
-      username.value === account &&
-      account !== undefined &&
-      activeAccount === account &&
-      status.value === 'enabled' &&
-      mode === 'desktop-system' &&
-      !isWorkbenchForeground() &&
-      !notification.read &&
-      notification.expiresAt > Date.now() &&
-      isCurrent();
-    if (!canShow()) return;
-    try {
-      const registration = await navigator.serviceWorker.getRegistration('/console');
-      if (!canShow() || registration?.active == null) return;
-      const projectionId = `${projectionOwner}:${++projectionSequence}`;
-      pendingDisplays.set(projectionId, canShow);
-      try {
-        await new Promise<void>((resolve) => {
-          const channel = new MessageChannel();
-          const finish = () => {
-            clearTimeout(timeout);
-            channel.port1.close();
-            resolve();
-          };
-          const timeout = setTimeout(finish, 2500);
-          channel.port1.onmessage = finish;
-          registration.active!.postMessage(
-            {
-              type: 'mar.workbench.notification.show',
-              account,
-              id: notification.id,
-              title: notification.title,
-              body: notification.message,
-              expiresAt: notification.expiresAt,
-              projectionId
-            },
-            [channel.port2]
-          );
-        });
-      } finally {
-        pendingDisplays.delete(projectionId);
-      }
-    } catch {
-      // Notifications are an optional projection; the Server list remains authoritative.
-    }
-  }
-
   function onMessage(event: MessageEvent): void {
     const data = event.data;
-    if (data?.type === 'mar.workbench.notification.state') {
-      const accepted = data.account === activeAccount && data.account === username.value;
-      const valid =
-        accepted &&
-        (data.projectionId === undefined || pendingDisplays.get(data.projectionId)?.() === true);
-      event.ports?.[0]?.postMessage({ valid, foreground: accepted && isWorkbenchForeground() });
-      event.ports?.[0]?.close();
-      return;
-    }
     if (data?.type !== 'mar.workbench.notification.click') return;
     const accepted =
       typeof data.account === 'string' &&
@@ -272,7 +204,6 @@ export function createWorkbenchSystemNotificationService(
 
   function dispose(): void {
     generation += 1;
-    pendingDisplays.clear();
     enabled.value = false;
     requesting.value = false;
     if (supported()) navigator.serviceWorker.removeEventListener('message', onMessage);
@@ -300,7 +231,6 @@ export function createWorkbenchSystemNotificationService(
     enablePush: push.enable,
     invalidatePush: push.invalidate,
     setEnabled,
-    show,
     start,
     dispose,
     openPending,

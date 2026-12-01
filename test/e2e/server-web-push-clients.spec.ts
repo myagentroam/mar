@@ -8,7 +8,11 @@ import { openMysqlDatabase } from '../../ee/server/src/mysql/connection.js';
 import { createServerApp } from '../../ee/server/src/app.js';
 import { WebPushClients } from '../../packages/server-core/src/web-push-clients.js';
 import { CORE_MYSQL_MIGRATIONS } from '../../packages/server-core/src/mysql-schema.js';
+import { MailNotificationService } from '../../packages/server-core/src/mail-notification-service.js';
+import { MailTemplateService } from '../../packages/server-core/src/mail-template-service.js';
 import { NotificationChannelService } from '../../packages/server-core/src/notification-channel-service.js';
+import { NotificationDeliveryService } from '../../packages/server-core/src/notification-delivery-service.js';
+import { NotificationPreferenceStore } from '../../packages/server-core/src/notification-preferences.js';
 import { WorkbenchNotificationService } from '../../packages/server-core/src/workbench-notification-service.js';
 import {
   createPlaywrightTestDatabase,
@@ -86,6 +90,8 @@ test('Server notifications persist without browser clients and retain occurrence
 });
 
 test('Product Web Push enables with the default transport and retains its VAPID key after restart', async () => {
+  // Fresh MySQL schemas run the full migration chain before the assertions.
+  test.setTimeout(120_000);
   const runId = process.env['MAR_TEST_RUN_ID'];
   if (!runId) throw new Error('MAR_TEST_RUN_ID_REQUIRED');
   const database = resolvePlaywrightTestDatabase(`${runId}-web-push-product-${randomUUID()}`);
@@ -137,6 +143,35 @@ test('Product Web Push enables with the default transport and retains its VAPID 
       payload: { document: createPlaywrightTestLicenseDocument() }
     });
     expect(licensed.statusCode).toBe(200);
+    const preferenceUrl = '/api/notifications/preferences';
+    expect((await app.inject({ url: preferenceUrl })).statusCode).toBe(401);
+    expect((await app.inject({ url: preferenceUrl, headers })).json()).toEqual({
+      email: false,
+      push: false
+    });
+    const change = {
+      method: 'PUT' as const,
+      url: preferenceUrl,
+      payload: { email: true, push: false }
+    };
+    expect(
+      (
+        await app.inject({
+          ...change,
+          headers: { ...headers, origin: 'https://invalid.example.test' }
+        })
+      ).statusCode
+    ).toBe(403);
+    expect(
+      (await app.inject({ ...change, headers: { ...headers, 'x-csrf-token': 'invalid' } }))
+        .statusCode
+    ).toBe(403);
+    expect(
+      (await app.inject({ ...change, headers, payload: { email: true, push: 'false' } })).statusCode
+    ).toBe(400);
+    const saved = await app.inject({ ...change, headers });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json()).toEqual(change.payload);
     const before = await app.inject({ url: '/api/notifications/push', headers });
     expect(before.json()).toEqual({
       account: 'admin',
@@ -165,6 +200,7 @@ test('Product Web Push enables with the default transport and retains its VAPID 
     await app.close();
     app = (await createServerApp(options)).app;
     await app.ready();
+    expect((await app.inject({ url: preferenceUrl, headers })).json()).toEqual(change.payload);
     const restored = await app.inject({ url: '/api/notifications/push', headers });
     expect(restored.statusCode).toBe(200);
     expect(restored.json()).toEqual({
@@ -409,21 +445,80 @@ test('Core v27 initializes web-push storage idempotently and isolates MySQL clie
     expect(
       (await clients.eligible(userA)).map(({ subscription }) => subscription.endpoint)
     ).toEqual([endpointA2]);
-    // Exercise the real v28 receipt columns and JSON round-trip; SMTP remains a fake boundary.
+  } finally {
+    await pool?.end();
+    await dropPlaywrightTestDatabase(database);
+  }
+});
+
+test('Account email preference does not affect durable notification submission', async () => {
+  // Fresh MySQL schemas run the full migration chain before the assertions.
+  test.setTimeout(120_000);
+  const runId = process.env['MAR_TEST_RUN_ID'];
+  if (!runId) throw new Error('MAR_TEST_RUN_ID_REQUIRED');
+  const database = resolvePlaywrightTestDatabase(
+    `${runId}-notification-submission-${randomUUID()}`
+  );
+  await createPlaywrightTestDatabase(database);
+  let pool: Awaited<ReturnType<typeof openMysqlDatabase>> | undefined;
+  try {
+    pool = await test.step('Initialize the isolated MySQL schema', () =>
+      openMysqlDatabase({ url: database.databaseUrl }));
+    const now = Date.now();
+    const createUser = async () => {
+      const [result] = await pool!.execute<ResultSetHeader>(
+        `INSERT INTO users
+         (username,must_change_password,enabled,is_fixed_admin,created_at,updated_at)
+         VALUES (?,FALSE,TRUE,FALSE,?,?)`,
+        [`notification-${randomUUID()}`, now, now]
+      );
+      return Number(result.insertId);
+    };
+    const userA = await createUser();
+    const userB = await createUser();
+    // Exercise the real notification and receipt tables; SMTP remains a fake boundary.
     let emailAttempts = 0;
-    const channelDependencies = {
-      database: { raw: pool },
-      authorize: async () => true,
-      notifications: { consume: async () => true, bySource: async () => undefined },
-      mail: {
-        send: async () => {
-          emailAttempts++;
+    const store = { raw: pool, userCanRequestNode: async () => true };
+    const prefs = new NotificationPreferenceStore(store);
+    expect(await prefs.read(userB)).toEqual({ email: false, push: false });
+    await prefs.write(userB, { email: true, push: false });
+    expect(await prefs.read(userA)).toEqual({ email: false, push: false });
+    const notifications = new WorkbenchNotificationService(
+      store,
+      store.userCanRequestNode,
+      () => undefined,
+      () => now,
+      undefined,
+      (...args) => delivery.created(...args)
+    );
+    const failures: string[] = [];
+    const delivery = new NotificationDeliveryService({
+      online: () => false,
+      preferences: prefs,
+      notifications,
+      pending: async () => false,
+      push: {
+        enqueue: () => {
+          throw new Error('Unexpected Push');
         }
       },
+      mail: {
+        send: async (_userId, _runId, _notification, eligible) => {
+          expect(await eligible()).toBe(true);
+          emailAttempts++;
+          throw new Error('MAIL_NOT_CONFIGURED');
+        }
+      },
+      report: (_channel, code) => failures.push(code)
+    });
+    const channelDependencies = {
+      database: store,
+      authorize: store.userCanRequestNode,
+      notifications,
       now: () => now
     };
     const request = {
-      apiVersion: 1,
+      apiVersion: 3,
       eventType: 'notification',
       kind: 'AGENT_MESSAGE',
       occurredAt: now,
@@ -434,8 +529,7 @@ test('Core v27 initializes web-push storage idempotently and isolates MySQL clie
       userId: userB,
       source: 'MANUAL',
       callId: randomUUID(),
-      channels: ['email'],
-      recipientEmail: 'recipient@example.test',
+      title: 'Receipt title',
       message: 'Receipt round-trip'
     };
     const result = await new NotificationChannelService(channelDependencies).send(
@@ -443,7 +537,26 @@ test('Core v27 initializes web-push storage idempotently and isolates MySQL clie
       request,
       () => true
     );
-    expect(result.email).toEqual({ status: 'accepted' });
+    expect(result).toEqual({ callId: request.callId, submitted: true });
+    await expect.poll(() => failures).toEqual(['MAIL_NOT_CONFIGURED']);
+    const expectedNotifications = [
+      expect.objectContaining({
+        kind: 'agent',
+        title: request.title,
+        message: request.message,
+        read: false,
+        target: {
+          targetType: 'WORKSPACE_SESSION',
+          nodeId: 'receipt-node',
+          workspaceId: request.workspaceId,
+          sessionId: request.sessionId,
+          sessionName: request.sessionTitle,
+          sessionGroup: 'MAIN'
+        }
+      })
+    ];
+    expect(await notifications.list(userB)).toEqual(expectedNotifications);
+    expect(await notifications.list(userA)).toEqual([]);
     expect(
       await new NotificationChannelService(channelDependencies).send(
         'receipt-node',
@@ -452,6 +565,7 @@ test('Core v27 initializes web-push storage idempotently and isolates MySQL clie
       )
     ).toEqual(result);
     expect(emailAttempts).toBe(1);
+    expect(await notifications.list(userB)).toEqual(expectedNotifications);
     const [receipts] = await pool.execute<RowDataPacket[]>(
       'SELECT call_id,notification_result FROM mail_deliveries WHERE user_id=?',
       [userB]
@@ -466,6 +580,73 @@ test('Core v27 initializes web-push storage idempotently and isolates MySQL clie
       )
     ).rejects.toThrow('NOTIFICATION_CALL_CONFLICT');
     expect(emailAttempts).toBe(1);
+    await delivery.close();
+
+    // Exercise mail ledger ownership against MySQL itself (not an affectedRows mock).
+    await pool.execute("UPDATE users SET email='fixture@example.test' WHERE id=?", [userB]);
+    await pool.execute(
+      `INSERT INTO nodes (id,registered_by_user_id,owner_type,owner_user_id,display_name,registered_address,metadata,disabled,created_at,updated_at)
+       VALUES ('receipt-node',?,'PERSONAL',?,'Fixture node','127.0.0.1',JSON_OBJECT(),FALSE,?,?)`,
+      [userB, userB, now, now]
+    );
+    await pool.execute(
+      `INSERT INTO workspaces (workspace_id,display_name,node_id,owner_type,owner_user_id,registered_at)
+       VALUES (?,'Fixture workspace','receipt-node','PERSONAL',?,?)`,
+      [request.workspaceId, userB, now]
+    );
+    const mail = new MailNotificationService(
+      store,
+      {
+        send: async (_mail, eligible) => {
+          if (eligible && !(await eligible())) throw new Error('MAIL_ACCESS_DENIED');
+          emailAttempts++;
+        }
+      },
+      new MailTemplateService(store)
+    );
+    const stored = (await notifications.list(userB))[0]!;
+    const send = () => mail.send(userB, request.executionId, stored, async () => true);
+    expect((await Promise.all([send(), send()])).sort()).toEqual([false, true]);
+    expect(
+      await mail.send(
+        userB,
+        request.executionId,
+        { ...stored, id: randomUUID() },
+        async () => false
+      )
+    ).toBe(false);
+    expect(emailAttempts).toBe(2);
+    const [mailRows] = await pool.execute<RowDataPacket[]>(
+      'SELECT status,call_id FROM mail_deliveries WHERE user_id=? AND notification_result IS NULL',
+      [userB]
+    );
+    expect(mailRows).toEqual([{ status: 'SENT', call_id: stored.id }]);
+
+    const removedImmediately = { ...request, callId: randomUUID(), title: 'Removed immediately' };
+    const channel = new NotificationChannelService({
+      ...channelDependencies,
+      notifications: {
+        hasCommittedAgentNotification:
+          notifications.hasCommittedAgentNotification.bind(notifications),
+        consume: async (nodeId, event) => {
+          const consumed = await notifications.consume(nodeId, event);
+          const created = (await notifications.list(userB)).find(
+            (notice) => notice.title === removedImmediately.title
+          );
+          expect(created).toBeDefined();
+          await notifications.remove(userB, created!.id);
+          return consumed;
+        }
+      }
+    });
+    const removedReceipt = { callId: removedImmediately.callId, submitted: true };
+    expect(await channel.send('receipt-node', removedImmediately, () => true)).toEqual(
+      removedReceipt
+    );
+    expect(await channel.send('receipt-node', removedImmediately, () => true)).toEqual(
+      removedReceipt
+    );
+    expect(await notifications.list(userB)).toEqual(expectedNotifications);
   } finally {
     await pool?.end();
     await dropPlaywrightTestDatabase(database);

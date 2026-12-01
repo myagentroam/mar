@@ -32,14 +32,22 @@ export const notificationsEnUS = {
     webPushConfiguration: {
       title: 'Web Push notifications',
       description:
-        'Let users enable offline Push on mobile devices. Any online workbench connection suppresses Push for that account, without affecting in-app notifications, online system notifications, or email. Delivery depends on the browser, operating system, and network.'
+        'Let users enable offline Push on mobile devices. Any online workbench connection suppresses Push for that account, without affecting in-app notifications or email. Delivery depends on the browser, operating system, and network.'
+    },
+    sessionSource: 'Session: {name}',
+    preferences: {
+      title: 'Notification preferences',
+      summary:
+        'New notifications always appear in the workbench. When all your workbenches are offline, email is available for Agent notifications and approval or answer requests; Push also covers other activity notifications.',
+      channels: 'Offline channels',
+      email: 'Email my account address',
+      push: 'Push to my subscribed mobile devices',
+      save: 'Save preferences',
+      saved: 'Preferences saved.',
+      retry: 'Retry',
+      loading: 'Loading notification preferences…'
     },
     systemNotifications: {
-      title: 'System notifications',
-      enable: 'Enable system notifications',
-      disable: 'Disable system notifications',
-      summary:
-        'Receive notifications when you switch to another page or app. Notifications stop when you close the workbench.',
       enabled: 'Enabled',
       disabled: 'Disabled',
       denied: 'Notifications are blocked. Allow this site in your browser notification settings.',

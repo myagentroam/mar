@@ -237,7 +237,7 @@ importers:
         version: link:../packages/code-navigation
       '@myagentroam/marctl':
         specifier: workspace:*
-        version: link:../marctl
+        version: link:../packages/marctl
       '@types/js-yaml':
         specifier: ^4.0.9
         version: 4.0.9
@@ -285,18 +285,6 @@ importers:
       workbox-build:
         specifier: ^7.4.1
         version: 7.4.1(supports-color@7.2.0)
-
-  marctl:
-    dependencies:
-      '@myagentroam/protocol':
-        specifier: workspace:*
-        version: link:../packages/protocol
-      node-datachannel:
-        specifier: 0.33.4
-        version: 0.33.4
-      ws:
-        specifier: 8.23.1
-        version: 8.23.1
 
   packages/binaries:
     optionalDependencies:
@@ -459,6 +447,18 @@ importers:
       '@types/markdown-it':
         specifier: ^14.1.2
         version: 14.1.2
+
+  packages/marctl:
+    dependencies:
+      '@myagentroam/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      node-datachannel:
+        specifier: 0.33.4
+        version: 0.33.4
+      ws:
+        specifier: 8.23.1
+        version: 8.23.1
 
   packages/protocol:
     dependencies:

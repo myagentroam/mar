@@ -493,9 +493,10 @@ describe('Server Node/Workspace ownership and grants', () => {
       organizationId: 4
     }));
 
-    await expect(service.canUseImageModel(8, 'image-model-1')).resolves.toBe(false);
+    const owner = { ownerType: 'ORGANIZATION', ownerOrganizationId: 4 } as const;
+    await expect(service.canUseImageModel(8, 'image-model-1', owner)).resolves.toBe(false);
     fixture.imageModelGranted = true;
-    await expect(service.canUseImageModel(8, 'image-model-1')).resolves.toBe(true);
+    await expect(service.canUseImageModel(8, 'image-model-1', owner)).resolves.toBe(true);
 
     fixture.authorization.actorContext = vi.fn(async () => ({
       role: 'ADMIN' as const,
@@ -544,6 +545,25 @@ describe('Server Node/Workspace ownership and grants', () => {
     ).rejects.toThrow('PERSONAL_RESOURCE_NOT_SHAREABLE');
   });
 
+  it('does not apply a replacement organization image model grant to the old owner', async () => {
+    const fixture = resourceFixture();
+    fixture.imageModelGranted = true;
+    const service = new ResourceAccessService(fixture.database, fixture.authorization);
+
+    await expect(
+      service.canUseImageModel(8, 'image-model-1', {
+        ownerType: 'ORGANIZATION',
+        ownerOrganizationId: 3
+      })
+    ).resolves.toBe(false);
+    await expect(
+      service.canUseImageModel(8, 'image-model-1', {
+        ownerType: 'ORGANIZATION',
+        ownerOrganizationId: 4
+      })
+    ).resolves.toBe(true);
+  });
+
   it('keeps personal text and image models private even from system administrators', async () => {
     const fixture = resourceFixture();
     const service = new ResourceAccessService(fixture.database, fixture.authorization);
@@ -565,7 +585,15 @@ describe('Server Node/Workspace ownership and grants', () => {
       })
     ).resolves.toBe(false);
     await expect(service.canUseModel(1, 'model-1')).resolves.toBe(false);
-    await expect(service.canUseImageModel(1, 'image-model-1')).resolves.toBe(false);
+    await expect(
+      service.canUseImageModel(1, 'image-model-1', { ownerType: 'PERSONAL', ownerUserId: 8 })
+    ).resolves.toBe(false);
+    await expect(
+      service.canUseImageModel(8, 'image-model-1', { ownerType: 'PERSONAL', ownerUserId: 9 })
+    ).resolves.toBe(false);
+    await expect(
+      service.canUseImageModel(8, 'image-model-1', { ownerType: 'PERSONAL', ownerUserId: 8 })
+    ).resolves.toBe(true);
     expect(fixture.authorization.authorize).not.toHaveBeenCalledWith(
       1,
       'RESOURCE_MANAGE',
@@ -1833,6 +1861,13 @@ function resourceFixture() {
         return [fixture.grant === undefined ? [] : [fixture.grant], []];
       if (sql.includes('FROM resource_grants WHERE resource_key=?'))
         return [fixture.listedGrants ?? [], []];
+      if (sql.includes('WITH RECURSIVE actor_organizations') && params?.[1] === 'IMAGE_MODEL') {
+        const matchesOwner =
+          !sql.includes('image_model.owner_organization_id=?') ||
+          (fixture.imageModel.owner_type === 'ORGANIZATION' &&
+            fixture.imageModel.owner_organization_id === params[4]);
+        return [fixture.imageModelGranted && matchesOwner ? [{ granted: 1 }] : [], []];
+      }
       if (sql.includes('FROM mar_agent_models'))
         return [
           fixture.modelExists
@@ -1895,7 +1930,6 @@ function resourceFixture() {
           (fixture.workspaceGranted && params?.[1] === 'WORKSPACE') ||
           ((fixture.directNodeGranted || fixture.nodeGranted) && params?.[1] === 'NODE') ||
           (fixture.modelGranted && params?.[1] === 'MODEL') ||
-          (fixture.imageModelGranted && params?.[1] === 'IMAGE_MODEL') ||
           (fixture.templateGranted &&
             (params?.[1] === 'TEMPLATE' || sql.includes("resource_type='TEMPLATE'")))
             ? [{ granted: 1 }]

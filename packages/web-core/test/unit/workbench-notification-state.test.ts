@@ -574,26 +574,33 @@ describe('Workspace session unread queries', () => {
     ]);
   });
 
-  it('automatically reads new notifications in both visible panes but previews a hidden one', async () => {
-    const first = notification('first', 'session-1');
-    const second = notification('second', 'session-2');
-    const background = notification('background', 'session-3');
-    const f = recoveryFixture([first, second, background]);
-    f.active.target = first.target;
-    f.active.others = [second.target];
-    f.state.projectServerMessage({ type: 'notification.created', notification: first });
-    f.state.projectServerMessage({ type: 'notification.created', notification: second });
-    f.state.projectServerMessage({ type: 'notification.created', notification: background });
-    await vi.waitFor(() => expect(f.reads().length).toBe(2));
-    expect(
-      f
-        .reads()
-        .map(([path]) => path)
-        .sort()
-    ).toEqual(['/api/notifications/first/read', '/api/notifications/second/read']);
-    await vi.waitFor(() => expect(f.state.notificationRevision.value).toBe(1));
-    expect(f.state.unreadCount.value).toBe(1);
-  });
+  it.each(['run', 'agent'] as const)(
+    'automatically reads %s notifications in both visible panes but leaves the hidden session unread',
+    async (kind) => {
+      const first = { ...notification('first', 'session-1'), kind };
+      const second = { ...notification('second', 'session-2'), kind };
+      const background = { ...notification('background', 'session-3'), kind };
+      const f = recoveryFixture([first, second, background]);
+      f.active.target = first.target;
+      f.active.others = [second.target];
+      f.state.projectServerMessage({ type: 'notification.created', notification: first });
+      f.state.projectServerMessage({ type: 'notification.created', notification: second });
+      f.state.projectServerMessage({ type: 'notification.created', notification: background });
+      await vi.waitFor(() => expect(f.reads().length).toBe(2));
+      expect(
+        f
+          .reads()
+          .map(([path]) => path)
+          .sort()
+      ).toEqual(['/api/notifications/first/read', '/api/notifications/second/read']);
+      await vi.waitFor(() => expect(f.state.notificationRevision.value).toBe(1));
+      expect(f.state.unreadCount.value).toBe(1);
+      expect(f.state.hasUnreadSession('node-1', 'workspace-1', 'session-3')).toBe(true);
+      expect(f.state.hasUnreadSession('node-1', 'workspace-1', 'session-1')).toBe(false);
+      expect(f.state.hasUnreadSession('node-1', 'workspace-1', 'session-2')).toBe(false);
+      expect(f.onWorkspaceRunCompleted).toHaveBeenCalledTimes(kind === 'run' ? 3 : 0);
+    }
+  );
   it('isolates session identities and excludes read, expired, local and hosted notifications', () => {
     const state = createWorkbenchNotificationService({ value: 'admin' } as never);
     const target = notification('target').target;

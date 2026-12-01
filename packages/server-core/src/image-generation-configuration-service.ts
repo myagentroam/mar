@@ -13,7 +13,11 @@ import {
 type ImageAccess = {
   lockOwnership?(connection: PoolConnection, ownership: ResourceOwnership): Promise<void>;
   cleanupImageModelResources?(connection: PoolConnection, modelId: string): Promise<void>;
-  canUseImageModel(userId: number, modelId: string): Promise<boolean>;
+  canUseImageModel(
+    userId: number,
+    modelId: string,
+    expectedOwnership: ResourceOwnership
+  ): Promise<boolean>;
   canManageImageModel?(
     userId: number,
     modelId: string,
@@ -351,8 +355,11 @@ export class ImageGenerationConfigurationService {
   }
 
   private async canUse(userId: number, model: ImageGenerationModel): Promise<boolean> {
-    if (this.access !== undefined) return this.access.canUseImageModel(userId, model.id);
-    return model.ownership?.ownerType === 'PERSONAL' && model.ownership.ownerUserId === userId;
+    const ownership = model.ownership;
+    if (ownership === undefined) return false;
+    // Bind the grant check to the same snapshot that carries the runtime credential.
+    if (this.access !== undefined) return this.access.canUseImageModel(userId, model.id, ownership);
+    return ownership.ownerType === 'PERSONAL' && ownership.ownerUserId === userId;
   }
 }
 

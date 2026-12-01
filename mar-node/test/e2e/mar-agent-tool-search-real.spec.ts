@@ -183,7 +183,7 @@ describe.runIf(process.env['MAR_AGENT_REAL_E2E'] === '1')(
               'This is an isolated real-model test.',
               'Call mcp__mar_goal__get_goal with {} exactly once.',
               'Call mcp__mar_schedule__get_scheduled_task with {} exactly once.',
-              'Do not call mcp__mar_notification__send_email_notification.',
+              'Do not call mcp__mar_notification__send_notification.',
               'Use tool_search with the exact query "mcp__playwright__browser_navigate".',
               `On the next model response, call that discovered tool with {"url":${JSON.stringify(pageUrl)}} exactly once.`,
               'Do not use any other tools. Then answer PLAYWRIGHT_OK.'
@@ -195,7 +195,7 @@ describe.runIf(process.env['MAR_AGENT_REAL_E2E'] === '1')(
               'mcp__mar_goal__get_goal',
               'mcp__mar_goal__update_goal',
               'mcp__mar_schedule__get_scheduled_task',
-              'mcp__mar_notification__send_email_notification',
+              'mcp__mar_notification__send_notification',
               'tool_search'
             ])
           );
@@ -214,7 +214,7 @@ describe.runIf(process.env['MAR_AGENT_REAL_E2E'] === '1')(
               'mcp__playwright__browser_navigate'
             ])
           );
-          expect(toolCalls).not.toContain('mcp__mar_notification__send_email_notification');
+          expect(toolCalls).not.toContain('mcp__mar_notification__send_notification');
           expect(
             events.some(
               (event) => event.type === 'tool.completed' && event.toolName === 'tool_search'
@@ -267,7 +267,7 @@ describe.runIf(process.env['MAR_AGENT_REAL_E2E'] === '1')(
             expect.arrayContaining([
               'mcp__mar_goal__get_goal',
               'mcp__mar_schedule__get_scheduled_task',
-              'mcp__mar_notification__send_email_notification'
+              'mcp__mar_notification__send_notification'
             ])
           );
         } finally {
@@ -317,8 +317,8 @@ async function builtinFixture(root: string): Promise<{
           ? { objective: 'Verify MAR built-in MCP', status: 'active' }
           : request.tool === 'get_scheduled_task'
             ? null
-            : request.tool === 'send_email_notification'
-              ? { accepted: true }
+            : request.tool === 'send_notification'
+              ? { submitted: true }
               : undefined;
       socket.end(
         `${JSON.stringify(result === undefined ? { error: 'FIXTURE_TOOL_INVALID' } : { result })}\n`

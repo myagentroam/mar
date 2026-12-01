@@ -6,6 +6,7 @@ import {
 } from '../../src/runtime/context/gc-candidates.js';
 import {
   buildContextGcProtection,
+  CONTEXT_GC_TEXT_PROTECTION_ROLLOUTS as TEXT_PROTECTION_ROLLOUTS,
   contextGcProtectionMature
 } from '../../src/session/context-gc-protection.js';
 
@@ -60,7 +61,7 @@ describe('GC protection evidence', () => {
   ])('keeps Compact-era text protection scoped to its original configuration: %j', (next) => {
     const f = fixture();
     const compact = f.add('compact.completed', { modelId: 'm', contextWindowTokens: 10000 });
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) {
       f.attempt('STARTED');
       f.attempt('SUCCEEDED');
     }
@@ -79,17 +80,17 @@ describe('GC protection evidence', () => {
     expect(current.after(compact)).toBe(1);
     expect(contextGcProtectionMature(current.after(compact))).toBe(false);
     const previous = buildContextGcProtection(records, 'm', 10000);
-    expect(previous.after(compact)).toBe(10);
+    expect(previous.after(compact)).toBe(TEXT_PROTECTION_ROLLOUTS);
     expect(contextGcProtectionMature(previous.after(compact))).toBe(true);
   });
 
-  it('matures after ten successful normal requests even without thinking blocks', () => {
+  it('matures at the configured number of successful normal requests even without thinking blocks', () => {
     const f = fixture();
     f.attempt('STARTED');
     const anchor = f.add('model.context', { role: 'tool', content: 'target' });
     // Finishing after the anchor is not enough: the request must start after it.
     f.attempt('SUCCEEDED');
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS - 1; i++) {
       f.attempt('STARTED');
       f.attempt('SUCCEEDED');
     }
@@ -100,11 +101,12 @@ describe('GC protection evidence', () => {
     f.attempt('SUCCEEDED', 'COMPACTION');
     f.attempt('STARTED');
     const before = buildContextGcProtection(f.records, 'm', 10000).after(anchor);
-    expect(before).toBe(9);
+    expect(before).toBe(TEXT_PROTECTION_ROLLOUTS - 1);
     expect(contextGcProtectionMature(before)).toBe(false);
     f.attempt('SUCCEEDED');
     const after = buildContextGcProtection(f.records, 'm', 10000).after(anchor);
-    expect(after).toBe(10);
+    expect(after).toBe(TEXT_PROTECTION_ROLLOUTS);
+    expect(TEXT_PROTECTION_ROLLOUTS).toBe(8);
     expect(contextGcProtectionMature(after)).toBe(true);
   });
 

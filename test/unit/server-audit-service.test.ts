@@ -1,3 +1,4 @@
+import { safeAuditMetadata } from '../../packages/server-core/src/audit.js';
 import { describe, expect, it, vi } from 'vitest';
 import { MysqlServerDatabase } from '../../ee/server/src/mysql/server-database.js';
 import type { AuthorizationService } from '../../ee/server/src/rbac/authorization-service.js';
@@ -5,6 +6,31 @@ import { AUDIT_PAGE_SIZE, AuditService } from '../../ee/server/src/audit/audit-s
 import { scopedAuditEvent } from '../../ee/server/src/audit/audit-policy.js';
 
 describe('Server structured audit', () => {
+  it('keeps external notification delivery results in system audit without resource disclosure', async () => {
+    const execute = vi.fn();
+    const event = await scopedAuditEvent({ execute } as never, {
+      eventType: 'notification.delivery.completed',
+      targetType: 'NOTIFICATION',
+      targetId: 'notice-1',
+      authenticationMethod: 'SYSTEM',
+      result: 'SUCCESS',
+      metadata: safeAuditMetadata(
+        JSON.stringify({
+          notificationChannel: 'push',
+          notificationOutcome: 'accepted',
+          message: 'Private'
+        })
+      )
+    });
+    expect(event).toMatchObject({ targetId: 'notice-1', result: 'SUCCESS' });
+    expect(JSON.parse(event!.metadata!)).toEqual({
+      notificationChannel: 'push',
+      notificationOutcome: 'accepted',
+      category: 'SECURITY'
+    });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
   it('captures linked resource names without replacing existing historical snapshots', async () => {
     const execute = vi.fn(async (sql: string) => {
       if (sql.includes('FROM workspaces')) return [[{ display_name: 'Team workspace' }], []];

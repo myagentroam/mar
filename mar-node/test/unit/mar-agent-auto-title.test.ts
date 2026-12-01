@@ -14,13 +14,19 @@ import {
 } from '@myagentroam/agent';
 import { LocalAgentHost } from '@myagentroam/agent/host';
 import type { NodeAgentSession } from '../../src/database.js';
-import type { MarAgentRuntimeModelConfiguration } from '@myagentroam/protocol';
+import type {
+  MarAgentRuntimeModelConfiguration,
+  ModelUsageGrant,
+  ModelUsageRecord
+} from '@myagentroam/protocol';
 import { MarAgentManagedRunController } from '../../src/runner/mar-agent/managed-run-controller.js';
 import { MarAgentHostedConversationRuntime } from '../../src/runner/mar-agent/hosted-conversation-runtime.js';
 import { MarAgentRunner } from '../../src/runner/mar-agent-runner.js';
 import { NodeConnector } from '../../src/connector.js';
 import { NodeDatabase } from '../../src/database.js';
 import type { NodeRuntimeState } from '../../src/runtime-state.js';
+import { ModelUsageOutbox } from '../../src/service/model-usage-outbox.js';
+import { NodeModelUsageService } from '../../src/service/model-usage-service.js';
 import * as operational from '../../src/operational.js';
 import { executeNodeOperation as operation } from './support/node-connector.js';
 
@@ -464,14 +470,68 @@ describe('Node host auto title', () => {
         return syncedTitle !== undefined;
       });
       if (cancellation === 'after-failed-sync') f.host.syncTitle.mockResolvedValueOnce(false);
-      const ordinary = new MarAgentManagedRunController(runner, f.host, {
-        generateTitle,
-        createAgent: (options) =>
-          createAgent({
-            ...options,
-            host: new LocalAgentHost({ mode: 'node', homeDirectory: f.home, workspace: f.home })
-          })
+      const nodeId = 'node-title-usage';
+      const database = new NodeDatabase(':memory:', nodeId);
+      const diagnose = vi.fn();
+      const outbox = new ModelUsageOutbox({
+        database: () => database.raw,
+        namespace: () => nodeId,
+        send: vi.fn(),
+        diagnose
       });
+      const usage = new NodeModelUsageService(
+        () => outbox,
+        () => nodeId
+      );
+      const scopeId = '00000000-0000-0000-0000-000000000001';
+      const issuedAt = Date.now();
+      const claims = {
+        audience: 'model-usage-v1',
+        scopeId,
+        nodeId,
+        userId: 42,
+        mode: 'work',
+        issuedAt,
+        expiresAt: issuedAt + 60_000
+      };
+      const grant = {
+        scopeId,
+        token: `${Buffer.from(JSON.stringify(claims)).toString('base64url')}.signature`
+      };
+      f.host.promote.mockImplementation((previousId, nextId) =>
+        usage.promoteSession(previousId, nextId)
+      );
+      f.host.emit.mockImplementation((runId, type, payload, status) => {
+        if (runId === 'first' && type === 'run.started')
+          usage.bind(runId, grant, 'draft', 'mar-agent');
+        if (type === 'run.usage') usage.record(runId, payload);
+        if (status === 'SUCCEEDED' || status === 'CANCELLED') usage.release(runId);
+      });
+      const readTitleUsage = () =>
+        database.raw
+          .prepare(
+            "SELECT payload FROM model_usage_outbox WHERE json_extract(payload, '$.record.purpose') = 'title'"
+          )
+          .all()
+          .map(
+            ({ payload }) =>
+              JSON.parse(String(payload)) as { grant: ModelUsageGrant; record: ModelUsageRecord }
+          );
+      const ordinary = new MarAgentManagedRunController(
+        runner,
+        {
+          ...f.host,
+          captureTitleUsage: (runId) => usage.captureRecorder(runId)
+        },
+        {
+          generateTitle,
+          createAgent: (options) =>
+            createAgent({
+              ...options,
+              host: new LocalAgentHost({ mode: 'node', homeDirectory: f.home, workspace: f.home })
+            })
+        }
+      );
       const hosted = new MarAgentHostedConversationRuntime({ generateTitle });
       const cancelFirst = async (cancel: () => unknown) => {
         if (cancellation === 'none') return;
@@ -493,6 +553,7 @@ describe('Node host auto title', () => {
       let sessionId: string;
       try {
         if (kind === 'ordinary') {
+          let runningTitle: ModelUsageRecord | undefined;
           const first = managedRun(ordinary)({
             runId: 'first',
             sessionId: 'draft',
@@ -533,11 +594,16 @@ describe('Node host auto title', () => {
               )
             );
             expect(f.host.syncTitle).not.toHaveBeenCalled();
-            expect(f.host.emit).not.toHaveBeenCalledWith(
-              'first',
-              'run.usage',
-              expect.objectContaining({ purpose: 'title', state: 'succeeded' })
-            );
+            const nativeSessionId = f.host.promote.mock.calls[0]![1] as string;
+            expect(usage.grantForRun('first', nativeSessionId)).toBeUndefined();
+            const rows = readTitleUsage();
+            expect(rows).toEqual([
+              {
+                grant,
+                record: expect.objectContaining({ runId: 'first', state: 'running', revision: 1 })
+              }
+            ]);
+            runningTitle = rows[0]!.record;
             expect(titleSignal?.aborted).toBe(false);
             finishTitle();
           }
@@ -546,12 +612,26 @@ describe('Node host auto title', () => {
           expect(f.host.syncTitle).toHaveBeenCalledTimes(
             cancellation === 'after-failed-sync' ? 2 : 1
           );
-          expect(f.host.emit).toHaveBeenCalledWith(
-            'first',
-            'run.usage',
-            expect.objectContaining({ purpose: 'title', state: 'succeeded' })
-          );
           sessionId = f.host.promote.mock.calls[0]![1] as string;
+          expect(readTitleUsage()).toEqual([
+            {
+              grant,
+              record: expect.objectContaining({
+                ...(runningTitle && {
+                  recordId: runningTitle.recordId,
+                  requestId: runningTitle.requestId,
+                  revision: runningTitle.revision + 1
+                }),
+                runId: 'first',
+                sessionId,
+                scopeId,
+                state: 'succeeded',
+                inputTokens: '10',
+                outputTokens: '2'
+              })
+            }
+          ]);
+          expect(diagnose).not.toHaveBeenCalled();
           await managedRun(ordinary)({
             runId: 'second',
             sessionId,
@@ -651,6 +731,7 @@ describe('Node host auto title', () => {
       } finally {
         finishTitle();
         await Promise.all([ordinary.dispose(), hosted.dispose()]);
+        database.close();
         server.closeAllConnections();
         await new Promise<void>((resolve, reject) =>
           server.close((error) => (error ? reject(error) : resolve()))

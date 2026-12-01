@@ -36,7 +36,6 @@ export interface EnvironmentSecretSummary<Scope extends string = EnvironmentSecr
   readonly id: string;
   readonly scope: Scope;
   readonly name: string;
-  readonly value: string;
   readonly nodeId: string | null;
   readonly workspaceId?: string | null;
   readonly createdAt: number;
@@ -60,6 +59,7 @@ export interface EnvironmentSecretService<
     filters: Readonly<Record<string, string | undefined>>
   ): Promise<ManagementPage<Summary>>;
   list(nodeId?: string, workspaceId?: string): Promise<{ readonly secrets: readonly Summary[] }>;
+  reveal(id: string, signal: AbortSignal): Promise<{ readonly value: string }>;
   create(input: Input): Promise<void>;
   replace(id: string, value: string): Promise<void>;
   remove(id: string): Promise<void>;
@@ -86,6 +86,11 @@ export function createEnvironmentSecretService<
           ? '/api/environment-secrets'
           : `/api/environment-secrets?nodeId=${encodeURIComponent(nodeId)}${workspaceId === undefined ? '' : `&workspaceId=${encodeURIComponent(workspaceId)}`}`
       ),
+    reveal: (id, signal) =>
+      request(`/api/environment-secrets/${encodeURIComponent(id)}/value`, {
+        cache: 'no-store',
+        signal
+      }),
     async create(input) {
       await request('/api/environment-secrets', { method: 'POST', body: JSON.stringify(input) });
     },

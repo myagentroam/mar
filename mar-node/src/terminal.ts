@@ -412,8 +412,14 @@ export class TerminalManager {
       detachedAt: createdAt
     };
     this.terminals.set(terminal.id, terminal);
-    if (pty !== undefined) this.listenToPty(terminal, pty);
-    return this.notifySummary(terminal);
+    try {
+      if (pty !== undefined) this.listenToPty(terminal, pty);
+      return this.notifySummary(terminal);
+    } catch (error) {
+      // Open did not return, so the caller cannot register ownership or close this Terminal.
+      if (terminal.state === 'RUNNING') this.closeInBackground(terminal.id, 'open');
+      throw error;
+    }
   }
 
   list(): readonly TerminalSummary[] {
@@ -906,8 +912,19 @@ export class TerminalManager {
 
   private notifySummary(terminal: ManagedTerminal): TerminalSummary {
     const summary = this.summary(terminal);
-    for (const listener of this.summaryListeners)
-      listener(summary, terminal.openComputer === undefined ? 'terminal' : 'computer');
+    const kind = terminal.openComputer === undefined ? 'terminal' : 'computer';
+    const failures: unknown[] = [];
+    // A metadata observer's failure must not skip owner and environment lease cleanup.
+    for (const listener of this.summaryListeners) {
+      try {
+        listener(summary, kind);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1)
+      throw new AggregateError(failures, 'Terminal summary delivery failed.');
     return summary;
   }
 
@@ -941,11 +958,15 @@ export class TerminalManager {
         (left, right) => left.lastUsedAt - right.lastUsedAt || left.createdAt - right.createdAt
       )[0];
     if (candidate === undefined) throw new Error('TERMINAL_LIMIT_REACHED');
-    void this.close(candidate.id).catch((error: unknown) => {
+    this.closeInBackground(candidate.id, 'capacity');
+  }
+
+  private closeInBackground(terminalId: string, source: 'open' | 'capacity'): void {
+    void this.close(terminalId).catch((error: unknown) => {
       try {
         nodeLog('terminal.cleanup.failed', {
-          source: 'capacity',
-          terminalId: candidate.id,
+          source,
+          terminalId,
           errorCode: safeErrorCode(error, 'TERMINAL_CLEANUP_FAILED')
         });
       } catch {

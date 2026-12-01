@@ -242,12 +242,16 @@ test('Personal and enterprise Workspace secrets cover CRUD, isolation, permissio
         .map((secret) => secret.name)
         .sort()
     ).toEqual(['RESOLUTION_ORDER', 'WORKSPACE_ONLY']);
-    expect(
-      await personal.replace(admin, personalOtherWorkspace.id, 'workspace-b-replaced')
-    ).toMatchObject({
-      value: 'workspace-b-replaced',
-      workspaceId: 'personal-ws-b'
-    });
+    const personalReplacement = await personal.replace(
+      admin,
+      personalOtherWorkspace.id,
+      'workspace-b-replaced'
+    );
+    expect(personalReplacement.workspaceId).toBe('personal-ws-b');
+    expect(personalReplacement).not.toHaveProperty('value');
+    await expect(personal.reveal(admin, personalOtherWorkspace.id)).resolves.toBe(
+      'workspace-b-replaced'
+    );
     expect(await personal.remove(admin, personalOtherWorkspace.id)).toBe(true);
     await expect(
       personal.create(admin, {
@@ -269,10 +273,13 @@ test('Personal and enterprise Workspace secrets cover CRUD, isolation, permissio
     await expect(
       personal.replace({ userId: 7, isAdmin: false }, personalWorkspace.id, 'x')
     ).rejects.toThrow('SECRET_NOT_FOUND');
+    await expect(
+      personal.reveal({ userId: 7, isAdmin: false }, personalWorkspace.id)
+    ).rejects.toThrow('SECRET_NOT_FOUND');
     expect(personalNodeOverride.scope).toBe('NODE');
 
     const enterprise = createEnterpriseService(pool);
-    await enterprise.create(admin, {
+    const organizationSecret = await enterprise.create(admin, {
       scope: 'ORGANIZATION',
       organizationId: 11,
       name: 'ORG_ONLY',
@@ -319,7 +326,7 @@ test('Personal and enterprise Workspace secrets cover CRUD, isolation, permissio
       name: 'RESOLUTION_ORDER',
       value: 'workspace-b'
     });
-    await enterprise.create(member, {
+    const memberSecret = await enterprise.create(member, {
       scope: 'PERSONAL',
       name: 'RESOLUTION_ORDER',
       value: 'member-personal'
@@ -333,11 +340,25 @@ test('Personal and enterprise Workspace secrets cover CRUD, isolation, permissio
       RESOLUTION_ORDER: 'member-personal'
     });
     await expect(enterprise.resolve(7, 'enterprise-node')).rejects.toThrow('NODE_FORBIDDEN');
+    expect(enterpriseWorkspace).not.toHaveProperty('value');
+    const workspaceSecrets = await enterprise.list(admin, 'enterprise-node', 'enterprise-ws-a');
     expect(
-      (await enterprise.list(admin, 'enterprise-node', 'enterprise-ws-a')).every(
-        (secret) => secret.scope === 'WORKSPACE'
+      workspaceSecrets.every(
+        (secret) => secret.scope === 'WORKSPACE' && !Object.hasOwn(secret, 'value')
       )
     ).toBe(true);
+    const page = await enterprise.listPage(admin, { page: '1', limit: '20' });
+    expect(page.secrets).toContainEqual(organizationSecret);
+    expect(page.secrets.every((secret) => !Object.hasOwn(secret, 'value'))).toBe(true);
+    await expect(enterprise.reveal(admin, organizationSecret.id)).resolves.toBe('organization');
+    await expect(enterprise.reveal(member, organizationSecret.id)).rejects.toThrow(
+      'SECRET_NOT_FOUND'
+    );
+    await expect(enterprise.reveal(admin, memberSecret.id)).rejects.toThrow('SECRET_NOT_FOUND');
+    await expect(enterprise.reveal(member, memberSecret.id)).resolves.toBe('member-personal');
+    await expect(enterprise.reveal(member, enterpriseWorkspace.id)).rejects.toThrow(
+      'SECRET_NOT_FOUND'
+    );
     const workspaceListOnlyManager = createTestMysqlEnvironmentSecretService(
       new MysqlServerDatabase(pool),
       async () => false,
@@ -359,6 +380,9 @@ test('Personal and enterprise Workspace secrets cover CRUD, isolation, permissio
         .map((secret) => secret.name)
         .sort()
     ).toEqual(['RESOLUTION_ORDER', 'WORKSPACE_ONLY']);
+    await expect(
+      workspaceListOnlyManager.reveal({ userId: 9, isAdmin: false }, enterpriseWorkspace.id)
+    ).resolves.toBe('workspace');
     expect(
       (await enterprise.list(admin, 'enterprise-node')).some(
         (secret) => secret.scope === 'WORKSPACE'
@@ -385,12 +409,16 @@ test('Personal and enterprise Workspace secrets cover CRUD, isolation, permissio
         value: 'duplicate'
       })
     ).rejects.toMatchObject({ code: 'ER_DUP_ENTRY' });
-    expect(
-      await enterprise.replace(admin, enterpriseOtherWorkspace.id, 'workspace-b-replaced')
-    ).toMatchObject({
-      workspaceId: 'enterprise-ws-b',
-      value: 'workspace-b-replaced'
-    });
+    const enterpriseReplacement = await enterprise.replace(
+      admin,
+      enterpriseOtherWorkspace.id,
+      'workspace-b-replaced'
+    );
+    expect(enterpriseReplacement.workspaceId).toBe('enterprise-ws-b');
+    expect(enterpriseReplacement).not.toHaveProperty('value');
+    await expect(enterprise.reveal(admin, enterpriseOtherWorkspace.id)).resolves.toBe(
+      'workspace-b-replaced'
+    );
     expect(await enterprise.remove(admin, enterpriseOtherWorkspace.id)).toBe(true);
     await pool.execute("DELETE FROM workspaces WHERE workspace_id='enterprise-ws-a'");
     const [workspaceRows] = await pool.query<RowDataPacket[]>(
@@ -527,10 +555,10 @@ test('Workspace secret transactions create, update, and delete with a single-con
           name: 'SINGLE_POOL_TOKEN',
           value: 'fixture-value'
         });
-        expect(await service.replace(admin, secret.id, 'updated-fixture')).toMatchObject({
-          scope: input.scope,
-          value: 'updated-fixture'
-        });
+        const updated = await service.replace(admin, secret.id, 'updated-fixture');
+        expect(updated.scope).toBe(input.scope);
+        expect(updated).not.toHaveProperty('value');
+        await expect(service.reveal(admin, secret.id)).resolves.toBe('updated-fixture');
         expect(await service.remove(admin, secret.id)).toBe(true);
       }
     }

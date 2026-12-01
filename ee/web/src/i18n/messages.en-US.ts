@@ -76,6 +76,7 @@ export const enUS = {
   },
   audit: {
     targets: {
+      notification: 'Notification',
       skillSource: 'Skill source',
       mcpSource: 'MCP source',
       mailTemplate: 'Mail template',
@@ -83,6 +84,7 @@ export const enUS = {
       terminal: 'Terminal'
     },
     business: {
+      notification: 'Notification',
       authentication: 'Authentication',
       organization: 'Organization',
       user: 'User',
@@ -105,6 +107,7 @@ export const enUS = {
       other: 'Other'
     },
     actions: {
+      deliver: 'Deliver notification',
       registrationToken: 'Create registration token',
       storageInspect: 'Inspect hosting storage',
       cleanupPreview: 'Preview hosting cleanup',

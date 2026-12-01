@@ -7,11 +7,11 @@ for (const device of ['desktop', 'mobile'] as const) {
       locale: 'zh-CN',
       open: '进入控制台',
       settings: '设置',
-      notifications: '系统通知',
-      summary: '切换到其他页面或应用时，仍可收到通知。关闭工作台后不再提醒。',
-      pushSummary: '所有设备上的工作台都离线时，向当前设备发送通知。实际送达受浏览器和系统限制。',
+      notifications: '通知偏好',
+      emailPreference: '发送到我的账号邮箱',
+      pushPreference: '推送到我已订阅的移动设备',
       push: '离线推送',
-      disable: '关闭系统通知',
+      disable: '关闭离线推送',
       enabled: '已开启',
       serverUnavailable: '服务器尚未配置离线推送，请联系管理员。',
       systemDisabled: '管理员未开启离线推送。'
@@ -20,24 +20,25 @@ for (const device of ['desktop', 'mobile'] as const) {
       locale: 'en-US',
       open: 'Open console',
       settings: 'Settings',
-      notifications: 'System notifications',
-      summary:
-        'Receive notifications when you switch to another page or app. Notifications stop when you close the workbench.',
-      pushSummary:
-        'Receive notifications on this device when all your workbenches are offline. Delivery depends on your browser and system.',
+      notifications: 'Notification preferences',
+      emailPreference: 'Email my account address',
+      pushPreference: 'Push to my subscribed mobile devices',
       push: 'Offline Push',
-      disable: 'Disable system notifications',
+      disable: 'Disable offline Push',
       enabled: 'Enabled',
       serverUnavailable:
         'This Server is not configured for offline Push. Contact your administrator.',
       systemDisabled: 'Offline Push is disabled by the administrator.'
     }
   ]) {
-    test(`System notification channels match device capability: ${device} ${language.locale}`, async ({
+    test(`Notification preferences match device capability: ${device} ${language.locale}`, async ({
       page
     }) => {
       await page.setViewportSize({ width: 1920, height: 1080 });
       await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+      await page.route('**/api/notifications/preferences', (route) =>
+        json(route, { email: false, push: false })
+      );
       const capability: { enabled: boolean; available: boolean; publicKey: string | null } = {
         enabled: false,
         available: false,
@@ -69,7 +70,10 @@ for (const device of ['desktop', 'mobile'] as const) {
             get: () => 'granted'
           });
           localStorage.setItem('mar.locale.v2', locale);
-          localStorage.setItem('mar.workbench.system-notifications.v1.admin', 'true');
+          localStorage.setItem(
+            'mar.account.v1.1.mar.workbench.system-notifications.v1.admin',
+            'true'
+          );
         },
         { locale: language.locale, device }
       );
@@ -78,37 +82,32 @@ for (const device of ['desktop', 'mobile'] as const) {
       await page.getByRole('button', { name: language.settings, exact: true }).click();
       await page.getByRole('button', { name: language.notifications, exact: true }).click();
       await expect(
-        page.getByText(device === 'desktop' ? language.summary : language.pushSummary, {
-          exact: true
-        })
-      ).toBeVisible();
+        page.getByRole('checkbox', { name: language.emailPreference })
+      ).not.toBeChecked();
+      await expect(page.getByRole('checkbox', { name: language.pushPreference })).not.toBeChecked();
       const panel = page.locator('.system-notification-control');
-      const online = panel.locator('.notification-channel').first();
-      const push = online;
-      await expect(panel.locator('.notification-channel')).toHaveCount(1);
-      await expect(online.getByRole('status').first()).toHaveText(language.enabled);
-      await expect(online.getByRole('status').first().locator('.mar-ui-tag')).toHaveAttribute(
+      if (device === 'desktop') {
+        await expect(panel).toHaveCount(0);
+        expect(capabilityReads).toBe(0);
+        expect(registrations).toBe(0);
+        return;
+      }
+      const push = panel.locator('.notification-channel');
+      const action = push.getByRole('button', { name: language.disable, exact: true });
+      await expect(push).toHaveCount(1);
+      await expect(push.getByRole('status').first()).toHaveText(language.enabled);
+      await expect(push.getByRole('status').first().locator('.mar-ui-tag')).toHaveAttribute(
         'data-type',
         'success'
       );
-      const action = online.getByRole('button').first();
       await expect(action).toBeEnabled();
       await expect(action).toHaveCSS('border-top-width', '1px');
       await expect(action).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
-      if (device === 'desktop') {
-        await expect(
-          online.getByRole('button', { name: language.disable, exact: true })
-        ).toBeVisible();
-        await expect(panel.getByRole('heading', { name: language.push, exact: true })).toHaveCount(
-          0
-        );
-      } else {
-        await expect(push.getByRole('heading', { name: language.push, exact: true })).toBeVisible();
-        await expect(push.getByRole('status').last()).toHaveText(language.serverUnavailable);
-        expect(capabilityReads).toBeGreaterThan(0);
-      }
+      await expect(push.getByRole('heading', { name: language.push, exact: true })).toBeVisible();
+      await expect(push.getByRole('status').last()).toHaveText(language.serverUnavailable);
+      expect(capabilityReads).toBeGreaterThan(0);
       const assertLayout = async () => {
-        const first = await online.boundingBox();
+        const first = await push.boundingBox();
         expect(first!.x).toBeGreaterThanOrEqual(0);
         expect(first!.x + first!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
         expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
@@ -137,7 +136,7 @@ for (const device of ['desktop', 'mobile'] as const) {
         path: test.info().outputPath(`notification-channels-${language.locale}-mobile.png`),
         animations: 'disabled'
       });
-      if (device === 'mobile') {
+      {
         capability.available = true;
         await page.evaluate(() => window.dispatchEvent(new Event('focus')));
         await expect(push.getByRole('status').last()).toHaveText(language.systemDisabled);
@@ -154,6 +153,9 @@ test('Web Push settings use real browser storage and a gesture-bound mocked subs
   page
 }) => {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await page.route('**/api/notifications/preferences', (route) =>
+    json(route, { email: false, push: false })
+  );
   const writes: { clientToken: string; enabled: boolean; bindingVersion?: number }[] = [];
   let resolves = 0;
   await page.route('**/api/notifications/push', (route) =>
@@ -238,7 +240,7 @@ test('Web Push settings use real browser storage and a gesture-bound mocked subs
     .toBe(true);
   await page.getByRole('button', { name: 'Open console', exact: true }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'System notifications', exact: true }).click();
+  await page.getByRole('button', { name: 'Notification preferences', exact: true }).click();
   const panel = page.locator('.system-notification-control');
   await expect(panel.getByRole('status').last()).toHaveText(
     'Offline Push is disabled for this browser.'
@@ -282,7 +284,7 @@ test('Web Push settings use real browser storage and a gesture-bound mocked subs
   expect(resolves).toBe(0);
   // A stale enabled preference from another tab must not reopen the durable closed binding.
   await page.evaluate(() => {
-    const key = 'mar.workbench.system-notifications.v1.admin';
+    const key = 'mar.account.v1.1.mar.workbench.system-notifications.v1.admin';
     localStorage.setItem(key, 'true');
     window.dispatchEvent(new StorageEvent('storage', { key, newValue: 'true' }));
   });

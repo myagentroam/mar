@@ -91,6 +91,7 @@ const eventClasses: Readonly<Record<string, readonly [string, string]>> = {
   'terminal.attach.authorize': ['workspace', 'terminalOpen'],
   'terminal.connected': ['workspace', 'terminalOpen'],
   'mail.test.executed': ['mail', 'test'],
+  'notification.delivery.completed': ['notification', 'deliver'],
   'mar-agent.model.test': ['model', 'test'],
   'node.skills.install': ['node', 'installSkill'],
   'node.skills.remove': ['node', 'removeSkill'],

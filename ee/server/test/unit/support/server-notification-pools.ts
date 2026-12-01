@@ -8,6 +8,9 @@ function pool() {
   const connection = {
     execute: vi.fn(async (sql: string, values: unknown[] = []) => {
       if (closed) throw new Error('POOL_CLOSED');
+      if (sql.includes('SELECT notification_preferences FROM users'))
+        return [[{ notification_preferences: { email: false, push: true } }], []];
+      if (sql.includes('SELECT enabled FROM users')) return [[{ enabled: 1 }], []];
       if (sql.includes('SELECT id FROM users')) return [[{ id: 1 }], []];
       if (sql.includes('SELECT locale')) return [[{ locale: 'en-US' }], []];
       if (sql.includes('SELECT username')) return [[{ username: 'admin' }], []];
@@ -32,6 +35,8 @@ function pool() {
         };
         return [{ affectedRows: 1 }, []];
       }
+      if (sql.includes('SELECT 1 FROM workbench_notifications'))
+        return [notification?.kind === 'agent' ? [{ 1: 1 }] : [], []];
       if (sql.includes('SELECT * FROM workbench_notifications')) return [[notification], []];
       if (sql.includes('SELECT p.* FROM web_push_clients'))
         return [

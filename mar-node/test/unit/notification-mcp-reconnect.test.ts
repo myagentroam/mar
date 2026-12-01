@@ -4,7 +4,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createEnvelope, type NodeEnvelope } from '@myagentroam/protocol';
+import {
+  createEnvelope,
+  type NodeEnvelope,
+  type NotificationChannelsRequest
+} from '@myagentroam/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { NodeConnector } from '../../src/connector.js';
@@ -22,7 +26,7 @@ function invoke(endpoint: string, token: string): Promise<unknown> {
       socket.write(
         `${JSON.stringify({
           token,
-          tool: 'send_email_notification',
+          tool: 'send_notification',
           arguments: { message: 'Isolated fixture, never real email', callId: randomUUID() }
         })}\n`
       )
@@ -59,16 +63,23 @@ describe('notification capability across control reconnection', () => {
         if (message.type === 'authenticate') {
           controls.push(socket);
           if (controls.length === 1 || resume)
-            socket.send(JSON.stringify(createEnvelope('authenticated', {})));
+            socket.send(
+              JSON.stringify(
+                createEnvelope('authenticated', { notificationChannels: { apiVersion: 3 } })
+              )
+            );
         }
-        if (message.type === 'mail.notification.send') {
+        if (message.type === 'notification.channels.send') {
           sends.push(message);
           if (!holdResponse)
             socket.send(
               JSON.stringify(
                 createEnvelope(
-                  'mail.notification.response',
-                  { accepted: true },
+                  'notification.channels.response',
+                  {
+                    callId: (message.payload as NotificationChannelsRequest).callId,
+                    submitted: true
+                  },
                   { replyTo: message.id }
                 )
               )
@@ -121,31 +132,33 @@ describe('notification capability across control reconnection', () => {
       });
       const endpoint = descriptor.environment!.MAR_NOTIFICATION_MCP_ENDPOINT!;
       const token = descriptor.environment!.MAR_NOTIFICATION_MCP_TOKEN!;
-      expect(await invoke(endpoint, token)).toEqual({ result: { accepted: true } });
+      expect(await invoke(endpoint, token)).toEqual({ result: { submitted: true } });
       expect(sends).toHaveLength(1);
 
       controls[0]!.close(1001, 'fixture Server restart');
       await vi.waitFor(() => expect(internal.controlChannel.connected()).toBe(false));
-      expect(await invoke(endpoint, token)).toEqual({ error: 'MAIL_SERVER_UNAVAILABLE' });
+      expect(await invoke(endpoint, token)).toEqual({ error: 'NOTIFICATION_UNSUPPORTED' });
       expect(sends).toHaveLength(1);
       await vi.waitFor(() => expect(controls).toHaveLength(2), { timeout: 5000 });
       resume = true;
-      controls[1]!.send(JSON.stringify(createEnvelope('authenticated', {})));
+      controls[1]!.send(
+        JSON.stringify(createEnvelope('authenticated', { notificationChannels: { apiVersion: 3 } }))
+      );
       await vi.waitFor(() => expect(internal.controlChannel.connected()).toBe(true));
-      expect(await invoke(endpoint, token)).toEqual({ result: { accepted: true } });
+      expect(await invoke(endpoint, token)).toEqual({ result: { submitted: true } });
       expect(sends).toHaveLength(2);
 
       holdResponse = true;
       const uncertain = invoke(endpoint, token);
       await vi.waitFor(() => expect(sends).toHaveLength(3));
       controls[1]!.close(1001, 'fixture in-flight disconnect');
-      expect(await uncertain).toEqual({ error: 'MAIL_DELIVERY_UNCERTAIN' });
+      expect(await uncertain).toEqual({ error: 'NOTIFICATION_SUBMISSION_UNCERTAIN' });
       await vi.waitFor(() => expect(controls).toHaveLength(3), { timeout: 5000 });
       await vi.waitFor(() => expect(internal.controlChannel.connected()).toBe(true));
       expect(sends).toHaveLength(3);
 
       internal.runtime.revokeExecutionMcps(execution.id);
-      expect(await invoke(endpoint, token)).toEqual({ error: 'MAIL_CAPABILITY_STALE' });
+      expect(await invoke(endpoint, token)).toEqual({ error: 'NOTIFICATION_CAPABILITY_STALE' });
       expect(sends).toHaveLength(3);
     } finally {
       internal.runtime.finishRun(run.id, 'INTERRUPTED');

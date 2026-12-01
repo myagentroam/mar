@@ -1,4 +1,7 @@
-import { defineAsyncComponent, h, nextTick } from 'vue';
+import { defineAsyncComponent, h, nextTick, shallowRef } from 'vue';
+import { marUiLocaleKey } from '../../../packages/mar-ui/locale/index.js';
+import en from '../../../packages/mar-ui/locale/en.js';
+import zhCn from '../../../packages/mar-ui/locale/zh-cn.js';
 import { createTooltipApp } from '../../../packages/web-core/test/e2e/tooltip-app.js';
 import {
   i18n,
@@ -18,6 +21,12 @@ const OrganizationManagementPage = defineAsyncComponent(
 const ResourceManagementPanel = defineAsyncComponent(
   () => import('../../../packages/web-core/src/view/settings/ResourceManagementPanel.vue')
 );
+const SecretManagementPage = defineAsyncComponent(
+  () => import('../../../packages/web-core/src/view/settings/SecretManagementPage.vue')
+);
+const NodeDetailsDialogs = defineAsyncComponent(
+  () => import('../../../packages/web-core/src/view/settings/NodeDetailsDialogs.vue')
+);
 const UsageStatisticsSettings = defineAsyncComponent(
   () => import('../../../packages/web-core/src/view/settings/UsageStatisticsSettings.vue')
 );
@@ -25,6 +34,7 @@ const UsageStatisticsSettings = defineAsyncComponent(
 const area = new URLSearchParams(location.search).get('area');
 const audit = area === 'audit';
 const usage = area === 'usage';
+const secrets = area === 'secrets' || area === 'node-secrets';
 const tall = new URLSearchParams(location.search).has('tall');
 const many = new URLSearchParams(location.search).has('many');
 const pending: {
@@ -58,7 +68,29 @@ window.managementPageFixture = {
     else {
       const url = new URL(entry.path, location.origin);
       const page = Number(url.searchParams.get('page') ?? '1');
-      if (audit) {
+      if (secrets) {
+        if (url.pathname.endsWith('/fixture-secret/value')) {
+          entry.resolve({ value: 'demo-token-not-a-real-secret' });
+        } else {
+          const nodeId = url.searchParams.get('nodeId');
+          entry.resolve({
+            secrets: [
+              {
+                id: 'fixture-secret',
+                name: 'DEMO_API_TOKEN',
+                scope: nodeId ? 'NODE' : 'PERSONAL',
+                nodeId,
+                createdAt: 1,
+                updatedAt: 1
+              }
+            ],
+            page: 1,
+            pageSize: 20,
+            total: 1,
+            hasMore: false
+          });
+        }
+      } else if (audit) {
         const total = new URLSearchParams(location.search).has('pages') ? 45 : 0;
         const start = (page - 1) * 20;
         const events = Array.from({ length: Math.max(0, Math.min(20, total - start)) }, (_, i) => ({
@@ -170,6 +202,7 @@ window.managementPageFixture = {
 async function request<T>(path: string): Promise<T> {
   if (
     path.startsWith('/api/resources?') ||
+    path.startsWith('/api/environment-secrets') ||
     path.startsWith('/api/audit-events?') ||
     path.startsWith('/api/me/usage/') ||
     path === '/api/oauth-providers' ||
@@ -182,7 +215,7 @@ async function request<T>(path: string): Promise<T> {
   throw new Error(`Unexpected fixture request: ${path}`);
 }
 
-localePreferenceService().setLocale('en-US');
+localePreferenceService().setLocale(secrets ? 'zh-CN' : 'en-US');
 createTooltipApp({
   render: () =>
     h(
@@ -195,6 +228,7 @@ createTooltipApp({
     )
 })
   .use(i18n)
+  .provide(marUiLocaleKey, shallowRef(secrets ? zhCn : en))
   .mount('#app');
 
 function renderPage() {
@@ -207,6 +241,26 @@ function renderPage() {
       return h(OAuthManagementPage, { request, writable: false });
     case 'organization':
       return h(OrganizationManagementPage, { request, writable: false });
+    case 'secrets':
+      return h(SecretManagementPage, { request, writable: true });
+    case 'node-secrets':
+      return h(NodeDetailsDialogs, {
+        request,
+        nodeOpen: true,
+        workspaceOpen: false,
+        usageOpen: false,
+        node: {
+          id: 'demo-node',
+          label: '研发节点（演示）',
+          platform: 'linux',
+          architecture: 'x64',
+          nodeVersion: '24',
+          connected: true,
+          secretManageable: true
+        },
+        usageDisabledReason: () => '',
+        secretWritable: true
+      });
     default:
       return h(ResourceManagementPanel, { request, resourceType: 'NODE', writable: false });
   }

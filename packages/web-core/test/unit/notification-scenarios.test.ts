@@ -49,14 +49,14 @@ describe('notification scenario routing', () => {
             finish = resolve as typeof finish;
           })
       });
-      const show = vi.spyOn(service.systemNotifications, 'show');
       const created = record('focus-change');
       service.projectServerMessage({ type: 'notification.created', notification: created });
       browser.foreground = !foreground;
       finish({ notifications: [created] });
       await vi.waitFor(() => expect(service.notifications.value).toHaveLength(1));
       expect(service.notificationRevision.value).toBe(0);
-      expect(show).not.toHaveBeenCalled();
+      expect(service.previewNotificationId.value).toBeUndefined();
+      expect(service.unreadCount.value).toBe(1);
       service.dispose();
     }
   );

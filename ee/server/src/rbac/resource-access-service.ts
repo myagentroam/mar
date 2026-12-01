@@ -125,17 +125,26 @@ export class ResourceAccessService {
     ).allowed;
   }
 
-  async canUseImageModel(actorUserId: number, modelId: string): Promise<boolean> {
+  async canUseImageModel(
+    actorUserId: number,
+    modelId: string,
+    expectedOwnership: ResourceOwnership
+  ): Promise<boolean> {
     if (
       (await this.authorization.actorContext(actorUserId)) === undefined &&
       !(await this.authorization.isPersonalAdmin(actorUserId))
     )
       return false;
+    if (expectedOwnership.ownerType === 'ORGANIZATION')
+      return this.hasGrant(
+        actorUserId,
+        'IMAGE_MODEL',
+        resourceKey('IMAGE_MODEL', modelId, null),
+        expectedOwnership.ownerOrganizationId
+      );
+    if (expectedOwnership.ownerUserId !== actorUserId) return false;
     const resource = await this.ownership.imageModel(modelId);
-    if (resource === undefined) return false;
-    return resource.ownerType === 'PERSONAL'
-      ? resource.ownerUserId === actorUserId
-      : this.hasGrant(actorUserId, 'IMAGE_MODEL', resourceKey('IMAGE_MODEL', modelId, null));
+    return resource?.ownerType === 'PERSONAL' && resource.ownerUserId === actorUserId;
   }
 
   async canManageImageModel(
@@ -555,9 +564,19 @@ export class ResourceAccessService {
   private async hasGrant(
     actorUserId: number,
     resourceType: GrantResourceType,
-    key: string
+    key: string,
+    expectedImageOwnerOrganizationId?: number
   ): Promise<boolean> {
     if (await this.authorization.isPersonalAdmin(actorUserId)) return false;
+    // Read the image owner and its grant together; a replacement can otherwise race between them.
+    const imageOwnershipPredicate =
+      expectedImageOwnerOrganizationId === undefined
+        ? ''
+        : `AND EXISTS (
+             SELECT 1 FROM mar_agent_image_models image_model
+             WHERE image_model.id=grant_record.image_model_id
+               AND image_model.owner_type='ORGANIZATION' AND image_model.owner_organization_id=?
+           )`;
     const [rows] = await this.database.raw.execute<RowDataPacket[]>(
       `WITH RECURSIVE actor_organizations AS (
         SELECT o.id,o.parent_organization_id FROM users u
@@ -568,8 +587,17 @@ export class ResourceAccessService {
        WHERE grant_record.resource_type=? AND grant_record.resource_key=?
          AND ((grant_record.target_type='USER' AND grant_record.target_user_id=?)
            OR (grant_record.target_type='ORGANIZATION' AND grant_record.target_organization_id IN
-             (SELECT id FROM actor_organizations))) LIMIT 1`,
-      [actorUserId, resourceType, key, actorUserId]
+             (SELECT id FROM actor_organizations)))
+         ${imageOwnershipPredicate} LIMIT 1`,
+      [
+        actorUserId,
+        resourceType,
+        key,
+        actorUserId,
+        ...(expectedImageOwnerOrganizationId === undefined
+          ? []
+          : [expectedImageOwnerOrganizationId])
+      ]
     );
     return rows.length === 1;
   }

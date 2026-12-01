@@ -61,10 +61,11 @@ function codeToolEvidence(
   );
   if (!started || !isRecord(started.payload)) return undefined;
   const parentId = started.payload.parentCallId;
-  const parent = records.find(
+  const parent = records.findLast(
     (record) =>
       record.type === 'model.context' &&
       record.sequence < started.sequence &&
+      record.executionId === started.executionId &&
       isRecord(record.payload) &&
       record.payload.role === 'tool_call' &&
       record.payload.callId === parentId &&
@@ -76,25 +77,28 @@ function codeToolEvidence(
   const outerId = original.payload.callId;
   const outer = records.findLast(
     (record) =>
+      record.sequence > parent.sequence &&
       record.sequence < result.sequence &&
+      record.executionId === result.executionId &&
       (record.type === 'tool.completed' || record.type === 'tool.failed') &&
       isRecord(record.payload) &&
       record.payload.callId === outerId &&
       (record.payload.toolName === 'code_exec' || record.payload.toolName === 'code_exec_wait')
   );
-  if (!outer) return undefined;
-  if (original.payload.callId !== parentId) {
-    const initial = records.find(
+  if (!outer || !isRecord(outer.payload)) return undefined;
+  if (outer.payload.toolName === 'code_exec_wait') {
+    const initial = records.findLast(
       (record) =>
+        record.sequence > parent.sequence &&
         record.sequence < outer.sequence &&
+        record.executionId === parent.executionId &&
         record.type === 'tool.completed' &&
         isRecord(record.payload) &&
-        record.payload.callId === parentId
+        record.payload.callId === parentId &&
+        record.payload.toolName === 'code_exec'
     );
     if (
       !initial ||
-      !isRecord(outer.payload) ||
-      outer.payload.toolName !== 'code_exec_wait' ||
       !isRecord(initial.payload) ||
       !isRecord(outer.payload.data) ||
       !isRecord(initial.payload.data) ||
@@ -102,11 +106,12 @@ function codeToolEvidence(
       outer.payload.data.cellId !== initial.payload.data.cellId
     )
       return undefined;
-  }
+  } else if (outerId !== parentId || outer.executionId !== parent.executionId) return undefined;
   const completed = records.findLast(
     (record) =>
       record.sequence > started.sequence &&
       record.sequence < result.sequence &&
+      record.executionId === started.executionId &&
       record.type === `tool.${outcome}` &&
       isRecord(record.payload) &&
       record.payload.callId === source.callId &&
@@ -119,6 +124,7 @@ function codeToolEvidence(
       (record) =>
         record.sequence > started.sequence &&
         record.sequence < result.sequence &&
+        record.executionId === started.executionId &&
         record.type === (outcome === 'completed' ? 'tool.failed' : 'tool.completed') &&
         isRecord(record.payload) &&
         record.payload.callId === source.callId
@@ -192,7 +198,7 @@ export function callsFromRecord(record: SessionRecord): CodeToolCallRecord[] | u
 
 export function retainedCodeInputs(
   records: readonly SessionRecord[],
-  parentCallId: string,
+  parent: { readonly callId: string; readonly executionId: string | undefined },
   todoEvidenceMature?: (original: SessionRecord, successor: SessionRecord) => boolean,
   execOptions?: {
     readonly activeProcessIds: ReadonlySet<string>;
@@ -200,9 +206,11 @@ export function retainedCodeInputs(
     readonly selected?: (callId: string, toolName: string, summary: unknown) => boolean;
   }
 ) {
+  const { callId: parentCallId, executionId } = parent;
   const initial = records.findLast(
     (record) =>
       record.type === 'tool.completed' &&
+      record.executionId === executionId &&
       isRecord(record.payload) &&
       record.payload.callId === parentCallId &&
       record.payload.toolName === 'code_exec'
@@ -214,15 +222,18 @@ export function retainedCodeInputs(
   const cellId = initialData?.cellId;
   const inputs = new Map<string, unknown>();
   const nestedExecCallIds = new Set<string>();
+  const nestedStarts: { record: SessionRecord; call: Record<string, unknown> }[] = [];
   const nestedCallIds = new Set<string>();
   for (const record of records) {
     if (
       record.type !== 'tool.started' ||
+      record.executionId !== executionId ||
       !isRecord(record.payload) ||
       record.payload.parentCallId !== parentCallId ||
       typeof record.payload.callId !== 'string'
     )
       continue;
+    nestedStarts.push({ record, call: record.payload });
     nestedCallIds.add(record.payload.callId);
     if (record.payload.toolName === 'exec' || record.payload.toolName === 'exec_wait')
       nestedExecCallIds.add(record.payload.callId);
@@ -235,7 +246,7 @@ export function retainedCodeInputs(
       snapshot.payload.toolName === 'code_exec_wait' &&
       typeof snapshot.payload.callId === 'string'
     )
-      waits.set(snapshot.payload.callId, snapshot);
+      waits.set(executionCallKey(snapshot, snapshot.payload.callId), snapshot);
     if (
       snapshot.type !== 'model.context' ||
       !isRecord(snapshot.payload) ||
@@ -248,8 +259,13 @@ export function retainedCodeInputs(
     );
     if (calls.length === 0) continue;
     const outerId = snapshot.payload.callId;
-    if (outerId !== parentCallId) {
-      const outer = typeof outerId === 'string' ? waits.get(outerId) : undefined;
+    if (
+      outerId !== parentCallId ||
+      snapshot.executionId !== executionId ||
+      snapshot.payload.name === 'code_exec_wait'
+    ) {
+      const outer =
+        typeof outerId === 'string' ? waits.get(executionCallKey(snapshot, outerId)) : undefined;
       if (
         !outer ||
         outer.sequence >= snapshot.sequence ||
@@ -284,19 +300,13 @@ export function retainedCodeInputs(
         for (const fact of lifecycle) terminalExecs.set(fact.callId, boundary);
     }
   }
-  return records.flatMap((record) => {
-    if (
-      !isRecord(record.payload) ||
-      record.type !== 'tool.started' ||
-      record.payload.parentCallId !== parentCallId
-    )
-      return [];
-    const call = record.payload;
+  return nestedStarts.flatMap(({ record, call }) => {
     const completedPatch =
       call.toolName === 'apply_patch' &&
       records.some(
         (next) =>
           next.sequence > record.sequence &&
+          next.executionId === executionId &&
           next.type === 'tool.completed' &&
           isRecord(next.payload) &&
           next.payload.callId === call.callId &&
@@ -307,6 +317,7 @@ export function retainedCodeInputs(
       !records.some(
         (next) =>
           next.sequence > record.sequence &&
+          next.executionId === executionId &&
           next.type === 'tool.failed' &&
           isRecord(next.payload) &&
           next.payload.callId === call.callId
@@ -369,17 +380,22 @@ function execFactsFromRecords(
   relevantProcessIds: ReadonlySet<string>
 ): ContextGcExecFact<{ resultSequence?: number }>[] {
   const facts = new Map<string, ContextGcExecFact<{ resultSequence?: number }>>();
-  const completedByCallId = new Map<string, SessionRecord>();
-  const startedByCallId = new Map<string, SessionRecord>();
+  const directCompletions = new Map<string, SessionRecord>();
+  const nestedCompletions = new Map<string, SessionRecord>();
+  const nestedStarts = new Map<string, SessionRecord>();
   for (const record of records) {
     if (
       isRecord(record.payload) &&
       typeof record.payload.callId === 'string' &&
       typeof record.payload.toolName === 'string'
     ) {
-      const key = `${record.payload.toolName}:${record.payload.callId}`;
-      if (record.type === 'tool.completed') completedByCallId.set(key, record);
-      if (record.type === 'tool.started') startedByCallId.set(key, record);
+      if (typeof record.payload.parentCallId === 'string') {
+        // Nested Code Mode call IDs are assigned by the SDK, not by the provider.
+        if (record.type === 'tool.completed') nestedCompletions.set(record.payload.callId, record);
+        if (record.type === 'tool.started') nestedStarts.set(record.payload.callId, record);
+      } else if (record.type === 'tool.completed') {
+        directCompletions.set(executionCallKey(record, record.payload.callId), record);
+      }
     }
     if (record.type !== 'model.context' || !isRecord(record.payload)) continue;
     const payload = record.payload;
@@ -388,7 +404,7 @@ function execFactsFromRecords(
       (payload.name === 'exec' || payload.name === 'exec_wait') &&
       typeof payload.callId === 'string'
     ) {
-      facts.set(payload.callId, {
+      facts.set(executionCallKey(record, payload.callId), {
         value: {},
         callId: payload.callId,
         toolName: payload.name,
@@ -398,16 +414,21 @@ function execFactsFromRecords(
     }
     if (payload.role !== 'tool') continue;
     if (typeof payload.callId === 'string') {
-      const fact = facts.get(payload.callId);
-      const completed = fact && completedByCallId.get(`${fact.toolName}:${fact.callId}`);
-      const result = completed && normalizeContextGcExecResult(payload.content, completed.payload);
+      const key = executionCallKey(record, payload.callId);
+      const fact = facts.get(key);
+      const completed = directCompletions.get(key);
+      const result =
+        completed &&
+        isRecord(completed.payload) &&
+        completed.payload.toolName === fact?.toolName &&
+        normalizeContextGcExecResult(payload.content, completed.payload);
       if (fact && result)
-        facts.set(fact.callId, { ...fact, value: { resultSequence: record.sequence }, result });
+        facts.set(key, { ...fact, value: { resultSequence: record.sequence }, result });
     }
     for (const call of callsFromRecord(record) ?? []) {
       if (call.toolName !== 'exec' && call.toolName !== 'exec_wait') continue;
-      const started = startedByCallId.get(`${call.toolName}:${call.callId}`);
-      const completed = completedByCallId.get(`${call.toolName}:${call.callId}`);
+      const started = nestedStarts.get(call.callId);
+      const completed = nestedCompletions.get(call.callId);
       const data = completed && isRecord(completed.payload) ? completed.payload.data : undefined;
       const inputProcess = isRecord(call.input) ? call.input.processId : undefined;
       const resultProcess = isRecord(data) ? data.processId : undefined;
@@ -423,7 +444,7 @@ function execFactsFromRecords(
       const content =
         evidence && isRecord(evidence.result.payload) ? evidence.result.payload.content : undefined;
       const result = evidence && normalizeContextGcExecResult(content, evidence.completed.payload);
-      facts.set(call.callId, {
+      facts.set(`nested:${started.sequence}`, {
         value: result ? { resultSequence: record.sequence } : {},
         callId: call.callId,
         toolName: call.toolName,
@@ -439,6 +460,10 @@ function execFactsFromRecords(
       (typeof fact.input?.processId === 'string' && relevantProcessIds.has(fact.input.processId)) ||
       (typeof fact.result?.processId === 'string' && relevantProcessIds.has(fact.result.processId))
   );
+}
+
+function executionCallKey(record: SessionRecord, callId: string): string {
+  return JSON.stringify([record.executionId, callId]);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

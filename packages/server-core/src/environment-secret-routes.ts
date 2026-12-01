@@ -37,6 +37,24 @@ export function registerEnvironmentSecretRoutes(input: {
     }
   );
 
+  app.get<{ Params: { secretId: string } }>(
+    '/api/environment-secrets/:secretId/value',
+    // The automatic HEAD handler would also read the secret to compute response metadata.
+    { exposeHeadRoute: false },
+    async (request, reply) => {
+      reply.header('cache-control', 'private, no-store');
+      if (!isAllowedOrigin(request, publicOrigin))
+        return sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
+      const user = protectedAdmin(database, request, reply);
+      if (user === undefined) return;
+      try {
+        return reply.send({ value: await secrets.reveal(user, request.params.secretId) });
+      } catch (error) {
+        return databaseError(reply, error);
+      }
+    }
+  );
+
   app.post<{
     Body: {
       scope?: unknown;

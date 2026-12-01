@@ -5,15 +5,15 @@ import {
   type NodeEnvelope,
   type NotificationChannelsRequest
 } from '@myagentroam/protocol';
-import { MailNotificationControl } from '../../src/service/mail-notification-control.js';
+import { NotificationChannelControl } from '../../src/service/notification-channel-control.js';
 
 function fixture() {
   const envelopes: NodeEnvelope[] = [];
-  const control = new MailNotificationControl((envelope) => {
+  const control = new NotificationChannelControl((envelope) => {
     envelopes.push(envelope);
   });
   const request: NotificationChannelsRequest = {
-    apiVersion: 1,
+    apiVersion: 3,
     eventType: 'notification',
     kind: 'AGENT_MESSAGE',
     executionId: 'run-1',
@@ -23,7 +23,6 @@ function fixture() {
     userId: 1,
     source: 'MANUAL',
     callId: randomUUID(),
-    channels: ['push'],
     message: 'Done',
     occurredAt: 1000
   };
@@ -35,9 +34,9 @@ describe('negotiated notification control', () => {
     const f = fixture();
     f.control.connected();
     await expect(f.control.notification(f.request)).rejects.toThrow('NOTIFICATION_UNSUPPORTED');
-    f.control.setFeatures({ notificationChannels: { apiVersion: 2 } });
-    expect(f.control.supportsChannels()).toBe(false);
     f.control.setFeatures({ notificationChannels: { apiVersion: 1 } });
+    expect(f.control.supportsChannels()).toBe(false);
+    f.control.setFeatures({ notificationChannels: { apiVersion: 3 } });
     const pending = f.control.notification(f.request);
     const request = f.envelopes[0]!;
     expect(request.type).toBe('notification.channels.send');
@@ -46,21 +45,21 @@ describe('negotiated notification control', () => {
       f.control.handle(
         createEnvelope(
           'notification.channels.response',
-          { callId: f.request.callId },
+          { callId: f.request.callId, submitted: true },
           { replyTo: request.id }
         )
       )
     ).toBe(true);
-    expect(await pending).toEqual({ callId: f.request.callId });
+    expect(await pending).toEqual({ callId: f.request.callId, submitted: true });
     f.control.close();
   });
 
   it('does not settle a multi-channel call with a legacy response and revokes on reconnect', async () => {
     const f = fixture();
     f.control.connected();
-    f.control.setFeatures({ notificationChannels: { apiVersion: 1 } });
+    f.control.setFeatures({ notificationChannels: { apiVersion: 3 } });
     const pending = f.control.notification(f.request);
-    const rejected = expect(pending).rejects.toThrow('MAIL_DELIVERY_UNCERTAIN');
+    const rejected = expect(pending).rejects.toThrow('NOTIFICATION_SUBMISSION_UNCERTAIN');
     const settled = vi.fn();
     void pending.then(settled, () => undefined);
     f.control.handle(

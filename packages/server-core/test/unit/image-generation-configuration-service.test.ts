@@ -144,18 +144,22 @@ function fixture(
   const type = vi.fn(async (): Promise<CodexCredentialSummary['type']> => 'CODEX_OAUTH');
   const assertUserInScope = vi.fn(async () => undefined);
   const status = vi.fn(async () => 'ACTIVE');
-  const canUseImageModel = vi.fn(async (userId: number, modelId: string) => {
-    const model = Array.isArray(models)
-      ? models.find((item) => (item as Record<string, unknown>).id === modelId)
-      : undefined;
-    const ownership = (model as Record<string, unknown> | undefined)?.ownership as
-      | { ownerType: 'PERSONAL'; ownerUserId: number }
-      | { ownerType: 'ORGANIZATION'; ownerOrganizationId: number }
-      | undefined;
-    return ownership?.ownerType === 'PERSONAL'
-      ? ownership.ownerUserId === userId
-      : options.grantedImageModelIds?.includes(modelId) === true;
-  });
+  const canUseImageModel = vi.fn(
+    async (userId: number, modelId: string, expected?: ResourceOwnership) => {
+      const model = Array.isArray(models)
+        ? models.find((item) => (item as Record<string, unknown>).id === modelId)
+        : undefined;
+      const ownership = (model as Record<string, unknown> | undefined)?.ownership as
+        | { ownerType: 'PERSONAL'; ownerUserId: number }
+        | { ownerType: 'ORGANIZATION'; ownerOrganizationId: number }
+        | undefined;
+      if (expected !== undefined && JSON.stringify(expected) !== JSON.stringify(ownership))
+        return false;
+      return ownership?.ownerType === 'PERSONAL'
+        ? ownership.ownerUserId === userId
+        : options.grantedImageModelIds?.includes(modelId) === true;
+    }
+  );
   const canManageImageModel = vi.fn(async (userId: number, modelId: string) => {
     if (options.manageAll) return true;
     const model = Array.isArray(models)
@@ -408,6 +412,29 @@ describe('Ordered image generation catalog', () => {
     expect((await f.service.forUser(7))?.provider).toBe('BYTED_ARK');
     await f.service.update(7, [codex, ark]);
     expect((await f.service.forUser(7))?.provider).toBe('OPENAI');
+  });
+  it('skips a runtime configuration whose ID now belongs to another owner', async () => {
+    const original = { ...ark, ownership: { ownerType: 'PERSONAL', ownerUserId: 8 } };
+    const fallback = {
+      ...ark,
+      id: 'fallback',
+      name: 'Fallback',
+      config: { ...ark.config, apiKey: 'fallback-key' }
+    };
+    const f = fixture([original, fallback]);
+
+    await expect(
+      f.service.forUser(7, (model) => {
+        if (model.id === original.id) {
+          (f.document() as unknown[])[0] = {
+            ...original,
+            ownership: { ownerType: 'PERSONAL', ownerUserId: 7 },
+            config: { ...ark.config, apiKey: 'replacement-key' }
+          };
+        }
+        return true;
+      })
+    ).resolves.toMatchObject({ id: fallback.id, config: fallback.config });
   });
   it('skips disabled and out-of-scope entries', async () => {
     const f = fixture(

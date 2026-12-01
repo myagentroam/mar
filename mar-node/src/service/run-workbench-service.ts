@@ -1,8 +1,13 @@
 import type { NodeOperationHandler } from '../application/node-operation-contracts.js';
-import { modelResourceReadInputSchema, runImageReadInputSchema } from '@myagentroam/protocol';
+import {
+  modelResourceReadInputSchema,
+  notificationAttentionRequestSchema,
+  runImageReadInputSchema
+} from '@myagentroam/protocol';
 import { nodeOperationData } from '../connection/node-operation-data.js';
 import type { NodeAgentRun } from '../runtime-model.js';
 import type { NodeRuntimeState } from '../runtime-state.js';
+import { runConversationItemId } from '../session/runtime/conversation-projection.js';
 import { isTerminalRunStatus } from '../session/runtime/type-guards.js';
 import { isPlainRecord } from '../util/records.js';
 import { isHostedConversationImageRunId } from '../runner/mar-agent/generated-images.js';
@@ -42,6 +47,7 @@ export class RunWorkbenchService {
 
   operations(): Readonly<Record<string, NodeOperationHandler>> {
     return {
+      'notification.attention.pending': (data) => this.notificationAttentionPending(data),
       'run.get': (data) => this.get(record(data)),
       'run.image.read': (data) => this.image(record(data)),
       'model.resource.read': (data) => this.modelResource(record(data)),
@@ -82,6 +88,33 @@ export class RunWorkbenchService {
     const image = await this.options.readModelResource?.(parsed.data);
     if (image === undefined) throw new Error('RUN_IMAGE_NOT_FOUND');
     return { image };
+  }
+
+  /** Reuse authoritative interaction state; a notification is never authority to act. */
+  private notificationAttentionPending(value: unknown): { pending: boolean } {
+    const parsed = notificationAttentionRequestSchema.safeParse(nodeOperationData(record(value)));
+    if (!parsed.success) return { pending: false };
+    const { runtime } = this.options;
+    const input = parsed.data;
+    const run = runtime.getWorkspaceRun(input.runId, input.workspaceId);
+    if (
+      run?.status !== 'RUNNING' ||
+      run.sessionId !== input.sessionId ||
+      run.initiatedByUserId !== input.userId
+    )
+      return { pending: false };
+    if (input.kind === 'approval') {
+      const approval = runtime.getApproval(input.id);
+      return {
+        pending:
+          approval?.status === 'PENDING' &&
+          (approval.runId === run.id || approval.runId === runtime.currentExecutionId(run.id))
+      };
+    }
+    const item = runtime
+      .conversationTurnForRun(run.id)
+      ?.items.find((entry) => entry.id === runConversationItemId(run.id, input.id));
+    return { pending: item?.kind === 'user_input_request' && item.status === 'PENDING' };
   }
 
   private get(input: Record<string, unknown>): { run: NodeAgentRun } {

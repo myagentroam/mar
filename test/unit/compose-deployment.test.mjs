@@ -38,7 +38,10 @@ test('unified Compose and Dockerfile pin upstream images while reusing internal 
 
 test('unified Server serves Web directly while preserving the site port', async () => {
   const compose = await readFile(resolve(root, 'compose.yaml'), 'utf8');
-  assert.match(compose, /127\.0\.0\.1:5190:5190/u);
+  assert.match(
+    compose,
+    /\$\{MAR_SERVER_BIND_ADDRESS:-127\.0\.0\.1\}:\$\{MAR_SERVER_PUBLIC_PORT:-5190\}:5190/u
+  );
   assert.doesNotMatch(compose, /5191/u);
   assert.doesNotMatch(compose, /^ {2}web:/mu);
 });
@@ -50,7 +53,7 @@ test('Server installation and image do not bundle a Node execution domain', asyn
   ]);
   assert.equal(manifest.dependencies['@myagentroam/node'], undefined);
   assert.doesNotMatch(dockerfile, /bubblewrap|install-deps.*chromium|installWebBrowser/u);
-  assert.doesNotMatch(dockerfile, /COPY mar-node|COPY mar-agent|COPY marctl/u);
+  assert.doesNotMatch(dockerfile, /COPY (?:mar-node|mar-agent|packages\/marctl)/u);
 });
 
 test('Server runtime image includes the Git clients required by Skill repositories', async () => {
