@@ -269,11 +269,7 @@ function revealName(path: string): void {
   if (!labelElement) return;
   const label = labelElement.getBoundingClientRect();
   const left = scroller.getBoundingClientRect().left + scroller.clientLeft;
-  const action = labelElement.closest('.file-tree-row-shell')?.querySelector('.file-tree-more');
-  const right = Math.min(
-    left + scroller.clientWidth,
-    action?.getBoundingClientRect().left ?? Infinity
-  );
+  const right = left + scroller.clientWidth;
   // Keep reveal on the tree's own inline axis, without scrolling the surrounding pane.
   if (label.left < left || label.width > right - left) scroller.scrollLeft += label.left - left;
   else if (label.right > right) scroller.scrollLeft += label.right - right;
@@ -1095,14 +1091,10 @@ defineExpose({ reveal });
   display: contents;
 }
 
-/* The touch fallback must stay within reach when the shared tree is panned.
-   Pin the placeholder too so keyboard reveal can reserve the same space before focus. */
+/* Reserve the same row-end space when the action is hidden, without covering the label. */
 .file-tree-more {
   --mar-ui-action-icon-size: 14px;
   display: inline-flex;
-  position: sticky;
-  inset-inline-end: 0;
-  width: 22px;
   height: 20px;
   align-items: center;
   justify-content: center;
@@ -1112,15 +1104,6 @@ defineExpose({ reveal });
   color: var(--mar-text-secondary);
   align-self: center;
   flex: 0 0 22px;
-}
-
-button.file-tree-more {
-  background-color: var(--mar-bg-panel);
-  cursor: pointer;
-}
-
-.file-tree-row-shell.selected button.file-tree-more {
-  background-color: var(--mar-fill-selection);
 }
 
 .tree-chevron,
@@ -1157,7 +1140,6 @@ button.file-tree-more {
 }
 
 .tree-segment.is-selected {
-  background-color: var(--mar-fill-selection);
   text-decoration: underline;
   text-underline-offset: 0.15em;
 }

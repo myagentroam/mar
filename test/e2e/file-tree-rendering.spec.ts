@@ -35,8 +35,10 @@ test('File tree anchors context menus to the pointer or the focused row', async 
     const more = file.locator('..').getByRole('button', { name: 'More actions for notes.txt' });
     await file.hover();
     await expect(more).toBeVisible();
+    await expect(more).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await more.click();
     await expect(menu).toHaveAttribute('data-arrow');
+    await expect(more).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     const menuItem = menu.getByRole('menuitem', { name: 'Copy relative path' });
     await menuItem.hover();
     await expect(menuItem).toBeVisible();
@@ -312,12 +314,20 @@ test('File tree selects, moves, uploads and opens menus on individual compact se
 
     await parent.click();
     await expect(parent).toHaveClass(/is-selected/u);
+    await expect(parent).toHaveCSS('text-decoration-line', 'underline');
+    await expect(parent).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(last).not.toHaveClass(/is-selected/u);
+    await expect(last).toHaveCSS('text-decoration-line', 'none');
     await expect(row.locator('..')).not.toHaveClass(/\bselected\b/u);
     await expect(row).toHaveAttribute('aria-expanded', 'false');
     await expect(row).toHaveAccessibleName('src');
+    // Enter keyboard focus mode before checking the segment's focus-visible outline.
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    await expect(row).toBeFocused();
     await row.press('ArrowRight');
     await expect(last).toHaveClass(/is-selected/u);
+    await expect(last).toHaveCSS('outline-style', 'solid');
     await row.press('ArrowLeft');
     await row.press('Shift+F10');
     await menu.getByRole('menuitem', { name: 'New folder' }).click();
@@ -331,6 +341,7 @@ test('File tree selects, moves, uploads and opens menus on individual compact se
     await file.dispatchEvent('dragstart', { dataTransfer: move });
     await parent.dispatchEvent('dragover', { dataTransfer: move });
     await expect(parent).toHaveClass(/\bdrop-target\b/u);
+    await expect(parent).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(last).not.toHaveClass(/\bdrop-target\b/u);
     await expect(row.locator('..')).not.toHaveClass(/\bdrop-target\b/u);
     await parent.dispatchEvent('drop', { dataTransfer: move });
@@ -386,8 +397,9 @@ test.describe('Compact paths on touch', () => {
       await expect(path).toHaveCSS('text-overflow', 'clip');
       await expect(path).toHaveCSS('overflow-x', 'visible');
       const more = row.locator('..').locator('button.file-tree-more');
-      await expect(more).toBeInViewport({ ratio: 1 });
-      const moreBounds = await more.boundingBox();
+      await expect(more).toBeVisible();
+      await expect(more).not.toBeInViewport();
+      const moreBounds = (await more.boundingBox())!;
       const chevronBounds = (await chevron.boundingBox())!;
       const otherBounds = (await other.boundingBox())!;
       const toolbarBounds = await toolbarControl.boundingBox();
@@ -396,13 +408,10 @@ test.describe('Compact paths on touch', () => {
       const treeTop = await scroller.evaluate((element) => element.scrollTop);
       const lastVisible = () =>
         last.evaluate((element) => {
-          const viewport = element.closest('.workspace-file-tree')!.getBoundingClientRect();
+          const scroller = element.closest('.workspace-file-tree')!;
+          const left = scroller.getBoundingClientRect().left + scroller.clientLeft;
           const label = element.getBoundingClientRect();
-          const action = element.closest('.file-tree-row-shell')!.querySelector('.file-tree-more')!;
-          return (
-            label.left >= viewport.left - 1 &&
-            label.right <= action.getBoundingClientRect().left + 1
-          );
+          return label.left >= left - 1 && label.right <= left + scroller.clientWidth + 1;
         });
       expect(await lastVisible()).toBe(false);
       const cdp = await page.context().newCDPSession(page);
@@ -439,7 +448,7 @@ test.describe('Compact paths on touch', () => {
       expect(horizontalOffset).toBeGreaterThan(0);
       expect(chevronX).toBeCloseTo(chevronBounds.x - horizontalOffset, 0);
       expect(otherX).toBeCloseTo(otherBounds.x - horizontalOffset, 0);
-      expect(moreX).toBeCloseTo(moreBounds!.x, 0);
+      expect(moreX).toBeCloseTo(moreBounds.x - horizontalOffset, 0);
       expect(await toolbarControl.boundingBox()).toEqual(toolbarBounds);
       expect(await scroller.evaluate((element) => element.scrollTop)).toBe(treeTop);
       await expect(page.getByRole('menu')).toBeHidden();
@@ -476,6 +485,10 @@ test.describe('Compact paths on touch', () => {
       await expect(page.getByRole('status', { name: 'Menu outcome' })).toHaveText(
         'COPY_PATH: src/main/enterprise-workspace/common-infrastructure/application-services'
       );
+      await scroller.evaluate((element) => (element.scrollLeft = element.scrollWidth));
+      await expect(more).toBeInViewport({ ratio: 1 });
+      await expect.poll(lastVisible).toBe(true);
+      await expect(more).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       await more.tap();
       await expect(tree.getByRole('menu')).toHaveAttribute('data-arrow');
       await tree.getByRole('menuitem', { name: 'New folder' }).tap();
@@ -615,7 +628,12 @@ test('File tree updates rendered rows, permissions and locale while keeping its 
     await row.press('Shift+F10');
     const menu = page.getByRole('menu', { name: 'More actions for Renamed.ts' });
     await expect(menu).toBeVisible();
-    const rowBox = await row.locator('..').boundingBox();
+    const rowShell = row.locator('..');
+    await expect(rowShell.getByRole('button', { name: 'More actions for Renamed.ts' })).toHaveCSS(
+      'background-color',
+      'rgba(0, 0, 0, 0)'
+    );
+    const rowBox = await rowShell.boundingBox();
     await expect
       .poll(async () => {
         const menuBox = await menu.boundingBox();

@@ -9,7 +9,7 @@ Files shows the selected Workspace as a lazily loaded tree. On desktop, right-cl
 
 Use **File view** in the Files toolbar to switch between **Directory tree** (default) and **Compact folders**. Compact folders can load a chain of single-child folders in one expansion and show it as one row, such as `src/main/java`. Click a segment to select just that folder. Opening the action menu from a segment applies to that folder only. The chevron expands or collapses the last folder. Use Left or Right Arrow to select a segment, and Enter to expand or collapse the last folder. Switching keeps expanded folders and open previews intact, and the browser remembers your choice.
 
-If a name or combined path is too long to fit, swipe across the file tree or use its horizontal scrollbar to read it in full. The toolbar stays in place, and the **More** buttons stay in reach. The arrow keys bring the selected segment into view as you move along the path.
+If a name or combined path is too long to fit, swipe across the file tree or use its horizontal scrollbar to read it in full. The toolbar stays in place. If **More** is offscreen, scroll horizontally to the end of the row. The arrow keys bring the selected segment into view as you move along the path.
 
 To move a file to `src/main`, drag it over the `main` segment and release when that segment alone is highlighted. Refreshing the Files list keeps selection and focus on the same paths when they still exist, even if a combined row splits.
 
