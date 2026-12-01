@@ -10,7 +10,6 @@ import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarSwitch } from '@myagentroam/mar-ui/switch';
-import { MarCheckbox } from '@myagentroam/mar-ui/checkbox';
 import { createUuid } from '../../util/uuid.js';
 import {
   mountMobileDialogReturn,
@@ -19,7 +18,7 @@ import {
 import { showMessage } from '../../service/message-feedback-service.js';
 
 import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
-import { onMounted, reactive, ref, computed } from 'vue';
+import { onBeforeUnmount, onMounted, reactive, ref, computed, watch } from 'vue';
 import { MarMessageBox } from '../../service/message-box-service.js';
 import { imageGenerationUrlSchema, modelSocks5UrlSchema } from '@myagentroam/protocol';
 import type { CodexCredentialSummary, ImageGenerationModel } from '@myagentroam/protocol';
@@ -42,6 +41,9 @@ const busy = ref(false);
 const ready = ref(false);
 const tableLoading = ref(false);
 const dialog = ref(false);
+const loadingConnectionId = ref<string>();
+let connectionRequest: AbortController | undefined;
+let editSequence = 0;
 const detailOpen = ref(false);
 const selectedDetail = ref<ImageGenerationModel>();
 const providerLabelKeys = {
@@ -57,7 +59,7 @@ function credentialName(credentialId: string) {
   );
 }
 function openDetails(model: ImageGenerationModel): void {
-  if (sorting.value) return;
+  if (sorting.value || loadingConnectionId.value !== undefined) return;
   selectedDetail.value = model;
   detailOpen.value = true;
 }
@@ -83,17 +85,39 @@ const draft = reactive({
   url: '',
   apiKey: '',
   hasApiKey: false,
-  socks5Url: '',
-  hasSocks5Url: false,
-  removeSocks5: false
+  socks5Url: ''
 });
+// Keep the baseline only for this edit so unrelated changes never resend an old proxy.
+let savedProxy = '';
 const usesCodex = computed(() => draft.provider === 'OPENAI' && draft.authType === 'CODEX_OAUTH');
 const usesOpenAiKey = computed(() => draft.provider === 'OPENAI' && draft.authType === 'API_KEY');
 function clearCredentialInputs() {
   draft.apiKey = '';
   draft.socks5Url = '';
-  draft.removeSocks5 = false;
 }
+function discardEdit() {
+  editSequence++;
+  connectionRequest?.abort();
+  clearCredentialInputs();
+  savedProxy = '';
+}
+watch(
+  dialog,
+  (open) => {
+    if (!open) discardEdit();
+  },
+  { flush: 'sync' }
+);
+watch(
+  () => props.writable,
+  (writable) => {
+    if (writable) return;
+    if (dialog.value) dialog.value = false;
+    else discardEdit();
+  },
+  { flush: 'sync' }
+);
+onBeforeUnmount(discardEdit);
 const rules = computed<FormRules>(() => ({
   name: [
     {
@@ -141,10 +165,7 @@ const rules = computed<FormRules>(() => ({
       // Clear the error while editing so a blur cannot move the Save button during a click.
       trigger: 'change',
       validator: (_rule, value: string, callback) =>
-        !usesOpenAiKey.value ||
-        draft.removeSocks5 ||
-        !value.trim() ||
-        modelSocks5UrlSchema.safeParse(value).success
+        !usesOpenAiKey.value || !value.trim() || modelSocks5UrlSchema.safeParse(value).success
           ? callback()
           : callback(new Error(translate('marAgentModels.codexProxyInvalid')))
     }
@@ -170,9 +191,30 @@ async function load() {
     tableLoading.value = false;
   }
 }
-function edit(model?: ImageGenerationModel) {
-  if (sorting.value || !props.writable || busy.value) return;
-  clearCredentialInputs();
+async function edit(model?: ImageGenerationModel) {
+  if (sorting.value || !props.writable || busy.value || dialog.value) return;
+  discardEdit();
+  if (model?.provider === 'OPENAI' && model.config.authType === 'API_KEY') {
+    const controller = new AbortController();
+    connectionRequest = controller;
+    loadingConnectionId.value = model.id;
+    busy.value = true;
+    try {
+      const { socks5Url } = await service.imageGenerationConnectionDetails(
+        model.id,
+        controller.signal
+      );
+      if (controller.signal.aborted) return;
+      savedProxy = socks5Url ?? '';
+    } catch (error) {
+      if (!controller.signal.aborted) showMessage(errorMessage(error), 'error', error);
+      return;
+    } finally {
+      connectionRequest = undefined;
+      loadingConnectionId.value = undefined;
+      busy.value = false;
+    }
+  }
   Object.assign(draft, {
     id: model?.id ?? createUuid(),
     name: model?.name ?? '',
@@ -187,10 +229,7 @@ function edit(model?: ImageGenerationModel) {
     url: model?.provider === 'BYTED_ARK' ? (model.config.url ?? '') : '',
     hasApiKey:
       model !== undefined && 'hasApiKey' in model.config && Boolean(model.config.hasApiKey),
-    hasSocks5Url:
-      model?.provider === 'OPENAI' &&
-      model.config.authType === 'API_KEY' &&
-      Boolean(model.config.hasSocks5Url)
+    socks5Url: savedProxy
   });
   dialog.value = true;
 }
@@ -212,7 +251,7 @@ function authChanged() {
       ? saved.config.hasApiKey
       : usesOpenAiKey.value && savedOpenAiKey?.hasApiKey
   );
-  draft.hasSocks5Url = Boolean(usesOpenAiKey.value && savedOpenAiKey?.hasSocks5Url);
+  if (usesOpenAiKey.value) draft.socks5Url = savedProxy;
   form.value?.clearValidate();
 }
 async function persist(next: ImageGenerationModel[]) {
@@ -230,10 +269,12 @@ async function persist(next: ImageGenerationModel[]) {
   }
 }
 async function save() {
+  const sequence = editSequence;
   if (!(await form.value?.validate().catch(() => false))) return;
+  if (sequence !== editSequence) return;
   const common = { id: draft.id, name: draft.name.trim(), enabled: draft.enabled };
   const apiKey = draft.apiKey.trim();
-  const proxy = draft.removeSocks5 ? null : draft.socks5Url.trim() || undefined;
+  const proxy = draft.socks5Url.trim();
   const keyConfig = { modelId: draft.modelId.trim(), ...(apiKey ? { apiKey } : {}) };
   const model: ImageGenerationModel = usesCodex.value
     ? {
@@ -253,16 +294,13 @@ async function save() {
           config: {
             authType: 'API_KEY',
             ...keyConfig,
-            ...(proxy === undefined ? {} : { socks5Url: proxy })
+            ...(proxy === savedProxy ? {} : { socks5Url: proxy || null })
           }
         };
   const next = models.value.some((item) => item.id === model.id)
     ? models.value.map((item) => (item.id === model.id ? model : item))
     : [...models.value, model];
-  if (await persist(next)) {
-    dialog.value = false;
-    clearCredentialInputs();
-  }
+  if ((await persist(next)) && sequence === editSequence) dialog.value = false;
 }
 async function remove(model: ImageGenerationModel) {
   try {
@@ -390,9 +428,14 @@ onMounted(load);
       >
         <template #default="{ row }">
           <div class="mar-row-actions" @click.stop>
-            <MarButton link :icon="marIcon('edit')" :disabled="busy" @click="edit(row)">{{
-              translate('marAgentModels.edit')
-            }}</MarButton>
+            <MarButton
+              link
+              :icon="marIcon('edit')"
+              :disabled="busy"
+              :loading="loadingConnectionId === row.id"
+              @click="edit(row)"
+              >{{ translate('marAgentModels.edit') }}</MarButton
+            >
             <MarButton
               link
               type="danger"
@@ -412,7 +455,6 @@ onMounted(load);
       v-model="dialog"
       :title="translate('marAgentModels.imageGenerationEdit')"
       width="min(720px, calc(100vw - 32px))"
-      @closed="clearCredentialInputs"
     >
       <MarForm
         ref="form"
@@ -491,48 +533,31 @@ onMounted(load);
         >
           <MarInput v-model="draft.url" maxlength="2048" />
         </MarFormItem>
-        <template v-if="usesOpenAiKey">
-          <MarFormItem prop="socks5Url" :label="translate('marAgentModels.codexProxy')">
-            <MarInput
-              v-model="draft.socks5Url"
-              name="imageSocks5Url"
-              type="password"
-              autocomplete="new-password"
-              autocapitalize="none"
-              autocorrect="off"
-              :spellcheck="false"
-              maxlength="2048"
-              :disabled="draft.removeSocks5"
-              :placeholder="translate('marAgentModels.codexProxyPlaceholder')"
-            />
-            <div>
-              {{
-                translate(
-                  draft.hasSocks5Url
-                    ? 'marAgentModels.imageGenerationKeepProxy'
-                    : 'marAgentModels.imageGenerationOptionalProxy'
-                )
-              }}
-            </div>
-          </MarFormItem>
-          <MarFormItem v-if="draft.hasSocks5Url">
-            <MarCheckbox v-model="draft.removeSocks5">{{
-              translate('marAgentModels.imageGenerationRemoveProxy')
-            }}</MarCheckbox>
-          </MarFormItem>
-        </template>
+        <MarFormItem
+          v-if="usesOpenAiKey"
+          prop="socks5Url"
+          :label="translate('marAgentModels.codexProxy')"
+        >
+          <MarInput
+            v-model="draft.socks5Url"
+            name="imageSocks5Url"
+            autocomplete="off"
+            autocapitalize="none"
+            autocorrect="off"
+            :spellcheck="false"
+            maxlength="2048"
+            :placeholder="translate('marAgentModels.codexProxyPlaceholder')"
+          />
+          <p class="form-hint">{{ translate('marAgentModels.modelProxyHint') }}</p>
+        </MarFormItem>
         <MarFormItem prop="modelId" :label="translate('marAgentModels.imageGenerationModel')"
           ><MarInput v-model="draft.modelId" maxlength="256"
         /></MarFormItem>
       </MarForm>
       <template #footer
-        ><MarButton
-          :disabled="busy"
-          @click="
-            dialog = false;
-            clearCredentialInputs();
-          "
-          >{{ translate('marAgentModels.cancel') }}</MarButton
+        ><MarButton :disabled="busy" @click="dialog = false">{{
+          translate('marAgentModels.cancel')
+        }}</MarButton
         ><MarButton type="primary" :loading="busy" @click="save">{{
           translate('marAgentModels.save')
         }}</MarButton></template
@@ -641,6 +666,12 @@ onMounted(load);
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-body);
   margin: 0 0 12px;
+}
+.form-hint {
+  margin: 6px 0 0;
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-meta);
+  line-height: 1.5;
 }
 .image-generation-management {
   min-width: 0;

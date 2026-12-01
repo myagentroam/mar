@@ -26,6 +26,7 @@ export function domainErrorStatus(code: string): number {
     code === 'HOSTED_CONVERSATION_UPLOAD_NOT_FOUND' ||
     code === 'USER_NOT_FOUND' ||
     code === 'ORGANIZATION_NOT_FOUND' ||
+    code === 'IMAGE_MODEL_NOT_FOUND' ||
     code === 'SECRET_NOT_FOUND' ||
     code === 'SKILL_SOURCE_NOT_FOUND' ||
     code === 'SKILL_FAVORITE_NOT_FOUND' ||
@@ -112,6 +113,7 @@ export function domainErrorStatus(code: string): number {
             code === 'RBAC_DENIED' ||
             code === 'ADMIN_REQUIRED' ||
             code === 'MODEL_RESOURCE_ADMIN_REQUIRED' ||
+            code === 'IMAGE_MODEL_RESOURCE_ADMIN_REQUIRED' ||
             code === 'MAR_AGENT_MODEL_FORBIDDEN' ||
             code === 'PERSONAL_RESOURCE_FORBIDDEN' ||
             code === 'SKILL_SOURCE_FORBIDDEN' ||
