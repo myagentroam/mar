@@ -312,27 +312,24 @@ export function openAiInput(
   const customCallIds = new Set<string>();
   const searchCallIds = new Set<string>();
   const providerMessageTexts = new Set<string>();
-  // Incremental input omits the calls already retained by the WebSocket response.
-  for (const item of previousOutputItems) {
-    if (typeof item.call_id !== 'string') continue;
-    if (item.type === 'function_call') functionCallIds.add(item.call_id);
-    if (nativeTools && item.type === 'custom_tool_call') customCallIds.add(item.call_id);
-    if (nativeTools && item.type === 'tool_search_call') searchCallIds.add(item.call_id);
-  }
+  const rememberProviderCall = (item: Record<string, unknown>) => {
+    const ids =
+      item.type === 'function_call'
+        ? functionCallIds
+        : nativeTools && item.type === 'custom_tool_call'
+          ? customCallIds
+          : nativeTools && item.type === 'tool_search_call'
+            ? searchCallIds
+            : undefined;
+    if (!ids || typeof item.call_id !== 'string') return;
+    ids.add(item.call_id);
+    providerCallIds.add(item.call_id);
+  };
+  // The logical suffix can include a generic call already held by the WebSocket response.
+  for (const item of previousOutputItems) rememberProviderCall(item);
   for (const message of compatibleMessages) {
     if (message.role !== 'provider' || !message.item) continue;
-    if (message.item.type === 'function_call' && typeof message.item.call_id === 'string') {
-      providerCallIds.add(message.item.call_id);
-      functionCallIds.add(message.item.call_id);
-    }
-    if (message.item.type === 'tool_search_call' && typeof message.item.call_id === 'string') {
-      providerCallIds.add(message.item.call_id);
-      searchCallIds.add(message.item.call_id);
-    }
-    if (message.item.type === 'custom_tool_call' && typeof message.item.call_id === 'string') {
-      providerCallIds.add(message.item.call_id);
-      customCallIds.add(message.item.call_id);
-    }
+    rememberProviderCall(message.item);
     if (message.item.type === 'message') {
       const content = Array.isArray(message.item.content) ? message.item.content : [];
       const value = content
@@ -345,7 +342,15 @@ export function openAiInput(
     }
   }
   for (const message of compatibleMessages) {
-    if (!nativeTools || message.role !== 'tool_call' || !message.callId) continue;
+    // Only reconstructed calls contribute type information; skipped generic calls cannot
+    // change the result family of a retained native call.
+    if (
+      !nativeTools ||
+      message.role !== 'tool_call' ||
+      !message.callId ||
+      providerCallIds.has(message.callId)
+    )
+      continue;
     if (message.inputMode === 'freeform') customCallIds.add(message.callId);
     else if (message.name === 'tool_search') searchCallIds.add(message.callId);
   }
@@ -461,7 +466,8 @@ function openAiInputItem(
     message.role === 'tool' &&
     nativeTools &&
     message.toolSearchTools &&
-    !functionCallIds.has(message.callId ?? '')
+    !functionCallIds.has(message.callId ?? '') &&
+    !customCallIds.has(message.callId ?? '')
   ) {
     const placeholders: ToolPlaceholders | undefined = deferredPlaceholders ? new Map() : undefined;
     const projectedTools = message.toolSearchTools.map((tool) =>

@@ -74,6 +74,7 @@ export async function restoreMessages(
     const applied = appliedInputRecord(record);
     const inputRecord = applied ?? record;
     const payload = inputRecord.payload as Record<string, unknown>;
+    const unresolvedDispatch = unresolved.get(record.recordId);
     if (
       (record.type === 'tool.completed' || record.type === 'tool.failed') &&
       typeof payload.callId === 'string'
@@ -195,13 +196,17 @@ export async function restoreMessages(
         if (message) messages.push(message);
         environmentState = current;
       }
-    } else if (unresolved.has(record.recordId)) {
+    } else if (unresolvedDispatch) {
       // The provider may never have sent the native call item. Do not synthesize a protocol item.
+      const call = JSON.stringify(unresolvedDispatch.callId);
+      const location =
+        unresolvedDispatch.startedSequence === undefined
+          ? `tool.early_admitted session record #${unresolvedDispatch.admittedSequence}`
+          : `tool.started session record #${unresolvedDispatch.startedSequence}`;
       messages.push({
         role: 'user',
         contextKind: 'contextual',
-        content:
-          'A previously admitted exec may have run, but no tool result was committed. Verify its effects before attempting the operation again.'
+        content: `A previously admitted exec (call ID ${call}; ${location}) may have run, but no tool result was committed. Verify its effects before attempting the operation again.`
       });
     } else if (record.type === 'model.context') {
       const message = modelProjection.get(record.recordId);
@@ -240,16 +245,43 @@ export async function restoreMessages(
   };
 }
 
-/** Recover bounded unresolved admissions without retaining command text or replaying calls. */
-function unresolvedEarlyDispatches(records: readonly SessionRecord[]): Set<string> {
-  const pending = new Map<string, string>();
+/** Locate unresolved admissions using existing record identities, never event input or command text. */
+function unresolvedEarlyDispatches(records: readonly SessionRecord[]) {
+  const pending = new Map<
+    string,
+    { record: SessionRecord; callId: string; startedSequence?: number }
+  >();
   for (const record of records) {
     if (record.type !== 'tool.early_admitted' && record.type !== 'model.context') continue;
     const payload = record.payload as Record<string, unknown>;
     if (typeof payload.callId !== 'string') continue;
     const key = JSON.stringify([record.executionId, payload.callId]);
-    if (record.type === 'tool.early_admitted') pending.set(key, record.recordId);
+    if (record.type === 'tool.early_admitted') pending.set(key, { record, callId: payload.callId });
     else if (payload.role === 'tool') pending.delete(key);
   }
-  return new Set([...pending.values()].slice(-16));
+  const unresolved = new Map([...pending].slice(-16));
+  if (unresolved.size > 0)
+    for (const record of records) {
+      if (record.type !== 'tool.started') continue;
+      const payload = record.payload as Record<string, unknown>;
+      if (
+        payload.toolName !== 'exec' ||
+        typeof payload.callId !== 'string' ||
+        payload.parentCallId !== undefined
+      )
+        continue;
+      const dispatch = unresolved.get(JSON.stringify([record.executionId, payload.callId]));
+      if (dispatch && record.sequence < dispatch.record.sequence)
+        dispatch.startedSequence = record.sequence;
+    }
+  return new Map(
+    [...unresolved.values()].map(({ record, callId, startedSequence }) => [
+      record.recordId,
+      {
+        callId: callId.length > 128 ? `${callId.slice(0, 128)}…` : callId,
+        admittedSequence: record.sequence,
+        startedSequence
+      }
+    ])
+  );
 }

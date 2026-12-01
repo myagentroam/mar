@@ -664,17 +664,7 @@ describe('OpenAI Responses tool namespace on STANDARD transport', () => {
             )
           ]
         : []),
-      ...(path !== 'incremental'
-        ? [
-            {
-              role: 'tool_call' as const,
-              name: 'tool_search',
-              callId,
-              arguments: arguments_,
-              content: ''
-            }
-          ]
-        : []),
+      { role: 'tool_call', name: 'tool_search', callId, arguments: arguments_, content: '' },
       { role: 'tool_call', name: 'read', callId: 'read-call', arguments: {}, content: '' },
       path === 'no-match'
         ? { role: 'tool', callId, content: '{"tools":[]}', toolSearchTools: [] }
@@ -714,6 +704,61 @@ describe('OpenAI Responses tool namespace on STANDARD transport', () => {
       { role: 'assistant', content: 'Search could not complete.' }
     ]);
   });
+
+  it.each(['incremental', 'full'] as const)(
+    'uses the native call type for %s results when generic tool metadata disagrees',
+    (path) => {
+      const native = [
+        { type: 'function_call', call_id: 'function-call', name: 'read', arguments: '{}' },
+        { type: 'custom_tool_call', call_id: 'custom-call', name: 'apply_patch', input: 'patch' },
+        { type: 'tool_search_call', call_id: 'search-call', execution: 'client', arguments: {} }
+      ];
+      const messages: ModelRequest['messages'] = [
+        ...(path === 'full' ? native.map((item) => providerMessage(item, 'standard')) : []),
+        {
+          role: 'tool_call',
+          callId: 'function-call',
+          name: 'read',
+          inputMode: 'freeform',
+          content: ''
+        },
+        { role: 'tool_call', callId: 'custom-call', name: 'tool_search', content: '' },
+        {
+          role: 'tool_call',
+          callId: 'search-call',
+          name: 'tool_search',
+          inputMode: 'freeform',
+          content: ''
+        },
+        { role: 'tool', callId: 'function-call', content: 'Read result.' },
+        { role: 'tool', callId: 'custom-call', content: 'Patch result.', toolSearchTools: [] },
+        { role: 'tool', callId: 'search-call', content: 'Search result.', toolSearchTools: [] }
+      ];
+      expect(
+        openAiInput(
+          messages,
+          undefined,
+          'standard',
+          true,
+          true,
+          true,
+          [],
+          path === 'incremental' ? native : []
+        )
+      ).toEqual([
+        ...(path === 'full' ? native : []),
+        { type: 'function_call_output', call_id: 'function-call', output: 'Read result.' },
+        { type: 'custom_tool_call_output', call_id: 'custom-call', output: 'Patch result.' },
+        {
+          type: 'tool_search_output',
+          call_id: 'search-call',
+          status: 'completed',
+          execution: 'client',
+          tools: []
+        }
+      ]);
+    }
+  );
 
   it('strips obsolete encoding without changing the standard SDK model configuration', () => {
     const model = {
@@ -911,7 +956,7 @@ describe('OpenAI Responses tool namespace on STANDARD transport', () => {
     }
   );
 
-  it('reconciles function and freeform tool results in a WebSocket continuation', async () => {
+  it.each([3, 5])('reconciles function and freeform results after WS cursor %i', async (cursor) => {
     const functionCall = {
       type: 'function_call',
       id: 'function-item',
@@ -945,8 +990,8 @@ describe('OpenAI Responses tool namespace on STANDARD transport', () => {
 
     try {
       await collect(turn.start(toolRequest(tools), new AbortController().signal));
-      // The runtime commits native output and all tool calls before executing the tools.
-      turn.commitContinuationInput(5);
+      // Depending on round settlement, generic calls can be on either side of the cursor.
+      turn.commitContinuationInput(cursor);
       await collect(
         turn.start(
           {

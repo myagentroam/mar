@@ -128,6 +128,50 @@ const usage = (outputTokens: number): ModelEvent => ({ type: 'usage', usage: { o
 const complete: ModelEvent = { type: 'completed', reason: 'completed' };
 
 describe('Streaming direct exec', () => {
+  it('locates unresolved admissions within their execution without copying tool input', async () => {
+    const record = (
+      sequence: number,
+      executionId: string,
+      type: string,
+      payload: unknown
+    ): SessionRecord => ({
+      sequence,
+      recordId: `record-${sequence}`,
+      sessionId: 'fixture-session',
+      executionId,
+      timestamp: '2026-12-01T00:00:00.000Z',
+      type,
+      payload
+    });
+    const callId = 'call'.repeat(40);
+    const records = [
+      record(1, 'first', 'tool.started', {
+        callId,
+        toolName: 'exec',
+        input: { command: 'private command' }
+      }),
+      record(2, 'first', 'tool.started', { callId, toolName: 'exec', parentCallId: 'cell' }),
+      record(3, 'first', 'tool.early_admitted', { callId }),
+      record(4, 'second', 'tool.early_admitted', { callId }),
+      record(5, 'second', 'tool.started', { callId, toolName: 'exec' })
+    ];
+    const { messages } = await restoreMessages(
+      { readResource: async () => undefined, readInputImages: async () => [] },
+      'fixture-session',
+      records,
+      { includeImages: false }
+    );
+    expect(messages).toHaveLength(2);
+    const boundedId = `${callId.slice(0, 128)}…`;
+    expect(messages[0]?.content).toContain(
+      `call ID "${boundedId}"; tool.started session record #1`
+    );
+    expect(messages[1]?.content).toContain(
+      `call ID "${boundedId}"; tool.early_admitted session record #4) may have run`
+    );
+    expect(messages.map(({ content }) => content).join('\n')).not.toContain('private command');
+  });
+
   it.each(['approval', 'interceptor', 'opt-out'] as const)(
     'defers exec to the batch boundary for %s',
     async (reason) => {
@@ -329,12 +373,18 @@ describe('Streaming direct exec', () => {
             ),
             { includeImages: false }
           );
+          const started = records.find((record) => record.type === 'tool.started')!;
           expect(afterCrash.messages).toContainEqual(
             expect.objectContaining({
               role: 'user',
               contextKind: 'contextual',
-              content: expect.stringContaining('may have run')
+              content: expect.stringContaining(
+                `(call ID "${call.callId}"; tool.started session record #${started.sequence}) may have run`
+              )
             })
+          );
+          expect(afterCrash.messages.map((message) => message.content).join('\n')).not.toContain(
+            call.arguments.command
           );
           expect(
             afterCrash.messages.some(

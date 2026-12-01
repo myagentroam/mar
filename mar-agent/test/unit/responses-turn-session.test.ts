@@ -171,6 +171,83 @@ async function collect(source: AsyncIterable<ModelEvent>) {
 }
 
 describe('OpenAI Responses turn sessions', () => {
+  it.each([false, true])(
+    'sends only the tool result in the WS suffix (full replay: %s)',
+    async (replay) => {
+      const call = {
+        type: 'function_call',
+        id: 'exec-item',
+        call_id: 'exec-call',
+        name: 'exec',
+        arguments: '{"command":"echo fixture","login":false}',
+        status: 'completed'
+      };
+      const server = await startResponsesWebSocketServer([], {
+        responsesByRequest: [
+          [
+            { type: 'response.created', response: { id: 'exec-response' } },
+            { type: 'response.output_item.done', item: call },
+            { type: 'response.completed', response: { id: 'exec-response' } }
+          ],
+          ...(replay
+            ? [
+                [
+                  {
+                    type: 'error',
+                    status: 404,
+                    error: { code: 'previous_response_not_found', message: 'Response expired.' }
+                  }
+                ]
+              ]
+            : []),
+          completedResponse('answer-response', 'Done').events
+        ]
+      });
+      servers.push(server.server);
+      const home = await mkdtemp(join(tmpdir(), 'mar-responses-exec-continuation-'));
+      homes.push(home);
+      const workspace = join(home, 'workspace');
+      await mkdir(workspace);
+      const host = new LocalAgentHost({ homeDirectory: home, workspace });
+      const execute = vi.spyOn(host, 'executeTool').mockResolvedValue({ content: 'exec result' });
+      vi.stubEnv('MAR_AGENT_EARLY_EXEC', '1');
+      const agent = await createMarAgent({
+        mode: 'normal',
+        host,
+        models: [configuration(server.baseUrl, provider())]
+      });
+      try {
+        const session = await agent.createSession({ workspace });
+        await expect(session.run({ prompt: 'Run the fixture.' }).result()).resolves.toMatchObject({
+          status: 'completed',
+          finalAnswer: 'Done'
+        });
+        expect(execute).toHaveBeenCalledOnce();
+        expect(server.handshakes).toHaveLength(replay ? 2 : 1);
+        expect(server.requests).toHaveLength(replay ? 3 : 2);
+        expect(server.requests[1]).toMatchObject({
+          previous_response_id: 'exec-response',
+          input: [{ type: 'function_call_output', call_id: 'exec-call', output: 'exec result' }]
+        });
+        if (replay) {
+          const request = server.requests[2]!;
+          expect(request).not.toHaveProperty('previous_response_id');
+          expect(
+            (request.input as Array<Record<string, unknown>>).filter(
+              (item) => item.call_id === call.call_id
+            )
+          ).toEqual([
+            call,
+            { type: 'function_call_output', call_id: call.call_id, output: 'exec result' }
+          ]);
+        }
+      } finally {
+        vi.unstubAllEnvs();
+        await agent.dispose();
+      }
+    }
+  );
+
   it('preserves a GPT-6 request effort across changes, replay, and Compact', async () => {
     const responses = Array.from({ length: 8 }, (_, index) =>
       completedResponse(`response-effort-${index}`, `Answer ${index}`)
