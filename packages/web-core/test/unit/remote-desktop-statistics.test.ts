@@ -9,7 +9,12 @@ it('samples painted updates and actual channel bytes, idles at zero, and stops w
   let bytes = { receivedBytes: 20, sentBytes: 10 };
   let latency: number | undefined;
   const statistics = createRemoteDesktopStatistics({
-    frames,
+    frames: {
+      onUpdate(listener) {
+        frames.addEventListener('frame', listener);
+        return () => frames.removeEventListener('frame', listener);
+      }
+    },
     channel: { getStatistics: () => bytes },
     path: 'relay',
     controlRoundTripMs: () => latency

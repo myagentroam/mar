@@ -1,5 +1,6 @@
 import { readonly, shallowRef } from 'vue';
 import type { RemoteDesktopChannel } from './remote-desktop-channel.js';
+import type { VncClient } from './vnc-client.js';
 
 export interface RemoteDesktopStatistics {
   readonly path: 'direct' | 'relay';
@@ -9,9 +10,9 @@ export interface RemoteDesktopStatistics {
   readonly sentBytesPerSecond: number | undefined;
 }
 
-/** Samples one attachment's painted updates and RFB bytes; never drives its lifecycle. */
+/** Samples one attachment's RFB update completions and bytes; never drives its lifecycle. */
 export function createRemoteDesktopStatistics(options: {
-  readonly frames: EventTarget;
+  readonly frames: Pick<VncClient, 'onUpdate'>;
   readonly channel: Pick<RemoteDesktopChannel, 'getStatistics'>;
   readonly path: 'direct' | 'relay';
   readonly controlRoundTripMs: () => number | undefined;
@@ -26,10 +27,9 @@ export function createRemoteDesktopStatistics(options: {
   let frames = 0;
   let previous = options.channel.getStatistics();
   let sampledAt = performance.now();
-  const painted = () => {
+  const unsubscribe = options.frames.onUpdate(() => {
     frames++;
-  };
-  options.frames.addEventListener('frame', painted);
+  });
   const timer = setInterval(() => {
     const now = performance.now();
     const seconds = (now - sampledAt) / 1000;
@@ -50,7 +50,7 @@ export function createRemoteDesktopStatistics(options: {
     value: readonly(value),
     close() {
       clearInterval(timer);
-      options.frames.removeEventListener('frame', painted);
+      unsubscribe();
     }
   };
 }

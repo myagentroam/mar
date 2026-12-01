@@ -1,5 +1,5 @@
-import RFB from '@novnc/novnc';
 import { BrowserFrameReceiver } from '@myagentroam/protocol';
+import { createVncClient, type VncClient } from './vnc-client.js';
 
 export type BrowserDrawnView = {
   viewVersion: number;
@@ -11,13 +11,14 @@ export type BrowserDrawnView = {
 /** Bridges only RFB display traffic. Browser input stays on the MAR control path. */
 export class BrowserViewport {
   private readonly channel;
-  private readonly decoder: RFB;
+  private readonly decoder: VncClient;
   private readonly target = document.createElement('div');
   private readonly assembler = new BrowserFrameReceiver();
   private readonly context: CanvasRenderingContext2D;
   private version: number | undefined;
   private activeId: string | undefined;
-  private pending: { remaining: number; drawn: () => void; cancel: () => void } | undefined;
+  private pending: { remaining: number; complete: () => void } | undefined;
+  private closed = false;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -29,8 +30,8 @@ export class BrowserViewport {
     this.context = context;
     this.channel = {
       protocol: '',
-      binaryType: 'arraybuffer',
-      readyState: 'open',
+      binaryType: 'arraybuffer' as const,
+      readyState: 'open' as 'open' | 'closed',
       onopen: null as ((event: Event) => void) | null,
       onclose: null as ((event: Event) => void) | null,
       onerror: null as ((event: Event) => void) | null,
@@ -41,17 +42,14 @@ export class BrowserViewport {
         this.onclose?.(new Event('close'));
       }
     };
-    this.decoder = new RFB(this.target, this.channel, {
-      manualClipboard: true,
-      requestDrivenUpdates: true,
+    this.decoder = createVncClient(this.target, this.channel, {
       allowedEncodings: [0, 1, 7, -223, -26]
     });
-    this.decoder.viewOnly = true;
-    this.decoder.addEventListener('frame', () => {
+    this.decoder.onUpdate(() => {
       const pending = this.pending;
-      if (pending && --pending.remaining === 0) pending.drawn();
+      if (pending && --pending.remaining === 0) pending.complete();
     });
-    this.decoder.addEventListener('disconnect', ended);
+    this.decoder.onDisconnect(ended);
   }
 
   handshake(data: string): void {
@@ -72,20 +70,22 @@ export class BrowserViewport {
   async receive(
     bytes: Uint8Array
   ): Promise<{ sequence: number; viewport?: BrowserDrawnView } | undefined> {
+    if (this.closed) return;
     const frame = this.assembler.push(bytes);
     if (!frame) return;
     if (this.pending) throw new Error('Browser frame exceeded credit');
-    const { promise, resolve } = Promise.withResolvers<boolean>();
+    const { promise, resolve } = Promise.withResolvers<void>();
     // A resize is encoded as a DesktopSize-only update followed by pixels.
     // Wait for both flips so size changes cannot acknowledge blank pixels.
     this.pending = {
       remaining: frame.key ? 2 : 1,
-      drawn: () => resolve(true),
-      cancel: () => resolve(false)
+      complete: resolve
     };
     try {
       this.channel.onmessage?.(new MessageEvent('message', { data: frame.data.buffer }));
-      if (!(await promise)) return;
+      await promise;
+      // A decoder update can finish before the attachment closes in the same turn.
+      if (this.closed) return;
       if (frame.viewVersion !== this.version) return { sequence: frame.sequence };
       const image = this.target.querySelector('canvas');
       if (!image?.width || !image.height) throw new Error('Browser framebuffer missing');
@@ -109,7 +109,9 @@ export class BrowserViewport {
   }
 
   close(): void {
-    this.pending?.cancel();
+    if (this.closed) return;
+    this.closed = true;
+    this.pending?.complete();
     this.decoder.disconnect();
     this.context.clearRect(0, 0, this.canvas.width, this.canvas.height);
   }

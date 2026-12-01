@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
+import type {} from '../../packages/web-core/test/e2e/remote-desktop-controls-fakes.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 let server: Awaited<ReturnType<typeof startCustomThemeFixture>>;

@@ -2,7 +2,6 @@
 import { MarOption, MarSelect } from '@myagentroam/mar-ui/select';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarButton } from '@myagentroam/mar-ui/button';
-import RFB from '@novnc/novnc';
 import { publicErrorMessage } from '@myagentroam/protocol';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import { translate } from '../../service/locale-preference-service.js';
@@ -13,6 +12,7 @@ import {
 import { remoteDesktopViewport } from '../../service/remote-desktop-viewport.js';
 import { remoteDesktopEncodings } from '../../service/remote-desktop-encodings.js';
 import { createRemoteDesktopStatistics } from '../../service/remote-desktop-statistics.js';
+import { createVncClient, type VncClient } from '../../service/vnc-client.js';
 import { ApiError } from '../../util/api-error.js';
 import { errorMessage } from '../../util/error-presentation.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
@@ -66,7 +66,7 @@ const errorText = computed(() => {
 });
 let service: ReturnType<typeof createStandaloneRemoteDesktopService> | undefined;
 let attachment: Attachment | undefined;
-let rfb: RFB | undefined;
+let rfb: VncClient | undefined;
 let opening: AbortController | undefined;
 let observer: ResizeObserver | undefined;
 let generation = 0;
@@ -102,7 +102,7 @@ function detachDisplay(): void {
   const previous = rfb;
   rfb = undefined;
   if (previous) {
-    previous.viewOnly = true;
+    previous.setViewOnly(true);
     previous.disconnect();
   }
 }
@@ -148,9 +148,8 @@ async function connect(): Promise<void> {
       await next.close();
       return;
     }
-    const client = new RFB(target.value, next.channel, {
-      manualClipboard: true,
-      requestDrivenUpdates: true,
+    const client = createVncClient(target.value, next.channel, {
+      scaleViewport: true,
       allowedEncodings: remoteDesktopEncodings(authorizationMode)
     });
     rfb = client;
@@ -160,28 +159,18 @@ async function connect(): Promise<void> {
       path: next.path,
       controlRoundTripMs: () => next.controlRoundTripMs
     });
-    client.viewOnly = true;
-    client.scaleViewport = true;
-    client.qualityLevel = quality.value;
-    client.addEventListener(
-      'firstframe',
-      () => {
-        if (disposed || token !== generation || rfb !== client) return;
-        next.ready();
-        if (disposed || token !== generation || rfb !== client) return;
-        state.value = 'ready';
-      },
-      { once: true }
-    );
-    client.addEventListener(
-      'disconnect',
-      () => {
-        if (disposed || token !== generation || rfb !== client) return;
-        void next.close();
-        failed('DESKTOP_UNAVAILABLE', token);
-      },
-      { once: true }
-    );
+    client.setQuality(quality.value);
+    client.onFirstPixels(() => {
+      if (disposed || token !== generation || rfb !== client) return;
+      next.ready();
+      if (disposed || token !== generation || rfb !== client) return;
+      state.value = 'ready';
+    });
+    client.onDisconnect(() => {
+      if (disposed || token !== generation || rfb !== client) return;
+      void next.close();
+      failed('DESKTOP_UNAVAILABLE', token);
+    });
   } catch (error) {
     if (token === generation && !disposed) failed(error, token);
   } finally {
@@ -245,7 +234,7 @@ function setInputMode(nextMode: Mode): void {
     return;
   ++inputRevision;
   mode.value = nextMode;
-  rfb.viewOnly = nextMode === 'VIEW';
+  rfb.setViewOnly(nextMode === 'VIEW');
   pasteError.value = false;
   softKeyboardOpen.value = false;
   softText.value = '';
@@ -278,7 +267,7 @@ function releaseControl(): void {
   setInputMode('VIEW');
 }
 function changeQuality(): void {
-  if (rfb) rfb.qualityLevel = quality.value;
+  rfb?.setQuality(quality.value);
 }
 function visibilityChanged(): void {
   if (document.hidden) stopActivity();
@@ -297,7 +286,7 @@ async function paste(): Promise<void> {
       !document.hasFocus()
     )
       return;
-    client.clipboardPasteFrom(text);
+    client.pasteText(text);
     pasteError.value = false;
   } catch {
     if (token === inputRevision && rfb === client) pasteError.value = true;

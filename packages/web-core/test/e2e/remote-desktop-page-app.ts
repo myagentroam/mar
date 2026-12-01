@@ -5,23 +5,15 @@ import { tooltipPlugin } from '../../src/directive/tooltip.js';
 import RFB from '@novnc/novnc';
 import '../../src/styles.css';
 
-// Hold a real noVNC firstframe callback to exercise page replacement races.
+// Hold a real noVNC firstframe event without changing listener identity.
 if (new URLSearchParams(window.location.search).has('holdFrame')) {
-  const add = RFB.prototype.addEventListener;
-  RFB.prototype.addEventListener = function (type, callback, options) {
-    if (type === 'firstframe')
-      return add.call(
-        this,
-        type,
-        (event) => {
-          (window as unknown as { releaseLateFrame: () => void }).releaseLateFrame = () => {
-            if (typeof callback === 'function') callback.call(this, event);
-            else callback?.handleEvent(event);
-          };
-        },
-        options
-      );
-    return add.call(this, type, callback, options);
+  const dispatch = RFB.prototype.dispatchEvent;
+  RFB.prototype.dispatchEvent = function (event) {
+    if (event.type !== 'firstframe') return dispatch.call(this, event);
+    (window as Window & { releaseLateFrame?: () => void }).releaseLateFrame = () => {
+      dispatch.call(this, event);
+    };
+    return true;
   };
 }
 

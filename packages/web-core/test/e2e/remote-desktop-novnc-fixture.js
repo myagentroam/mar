@@ -116,7 +116,7 @@ function handshake(peer) {
   ]);
 }
 
-window.fixture = {
+export const fixture = {
   events,
   nativeConnected: false,
   connectNative(url) {
@@ -276,3 +276,5 @@ window.fixture = {
     releaseImage();
   }
 };
+
+window.fixture = fixture;

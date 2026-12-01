@@ -91,3 +91,13 @@ it('closes without accepting an old connection paint or returning credit', async
   expect(drawImage).not.toHaveBeenCalled();
   expect(clearRect).toHaveBeenCalledOnce();
 });
+
+it('does not copy decoded pixels if the viewport closes before the visible draw', async () => {
+  const { viewport, receive, drawImage, clearRect } = fixture();
+  const { draw } = await receive();
+  decoder.paint();
+  viewport.close();
+  expect(await draw).toBeUndefined();
+  expect(drawImage).not.toHaveBeenCalled();
+  expect(clearRect).toHaveBeenCalledOnce();
+});
