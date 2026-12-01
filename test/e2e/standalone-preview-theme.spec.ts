@@ -6,11 +6,11 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
 
 // @test-covers packages/web-core/src/view/workspace/StandaloneFilePreviewPage.vue
-// @test-covers packages/web-core/src/styles/code-syntax-theme.css
+// @test-covers packages/mar-ui/styles/code-syntax-theme.css
 
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.beforeAll(async () => {
-  fixture = await startCustomThemeFixture();
+  fixture = await startCustomThemeFixture('test/e2e/support/standalone-preview.html');
 });
 test.afterAll(async () => {
   await fixture?.close();
@@ -141,7 +141,8 @@ test('Standalone Hosted preview and download share a Relay without HTTP file bod
           const { offset, length } = descriptor.range ?? { offset: 0, length: bytes.byteLength };
           await stream.write(bytes.subarray(offset, offset + length));
           await stream.endWrite();
-          for await (const _chunk of stream) throw new Error('Unexpected reverse DATA');
+          for await (const chunk of stream)
+            throw new Error(`Unexpected reverse DATA (${chunk.byteLength} bytes)`);
         };
       }
     });

@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Independent code and Markdown packages</title>
+    <style>
+      #editor {
+        display: flex;
+        height: 180px;
+      }
+      #diff {
+        display: flex;
+        height: 250px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      import { createApp, h, ref } from 'vue';
+      import CodeFileEditor from '@myagentroam/code-editor/editor';
+      import CodeDiffView from '@myagentroam/code-editor/diff';
+      import { projectCodeDiff } from '@myagentroam/code-editor/diff-model';
+      import { inlineTextSearch } from '@myagentroam/code-editor/text-search';
+      import MarkdownPreview from '@myagentroam/markdown-preview/document';
+      import RichMarkdownPreview from '@myagentroam/markdown-preview/rich';
+
+      const original = 'const before = 1;';
+      const updated = 'const after = 2;';
+      const gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+      const content = [
+        '# Heading',
+        '',
+        '- [x] Ready',
+        '',
+        '[Open notes](notes.md)',
+        '',
+        '<strong data-test="raw-html">Literal HTML</strong>',
+        '',
+        '[Unsafe link](javascript:void%280%29)',
+        '',
+        '```mermaid',
+        'graph TD',
+        '  Start --> Finish',
+        '```'
+      ].join('\n');
+      createApp({
+        setup() {
+          const code = ref(original);
+          const opened = ref('');
+          const readOnly = ref(true);
+          const locale = ref('en-US');
+          const rendered = ref(false);
+          const showDiff = ref(false);
+          const diffContent = ref('short');
+          const tooltipOwner = ref('first');
+          const tooltipRemoved = ref('');
+          const imageOwner = ref('first');
+          let finishOriginalImage;
+          const text = `@@ -1 +1 @@\n-${original}\n+${updated}\n`;
+          const model = projectCodeDiff({ text, afterText: updated });
+          const longDiff = projectCodeDiff({
+            text,
+            afterText: [
+              updated,
+              ...Array.from({ length: 250 }, (_, index) => `Line ${index}`)
+            ].join('\n')
+          });
+          const removedDiff = projectCodeDiff({
+            text: `@@ -1 +0,0 @@\n-${original}\n`,
+            afterText: ''
+          });
+          const find = inlineTextSearch(
+            model.workingTreeRows.map(({ text }) => text),
+            'after'
+          );
+          const tooltipOwners = Object.fromEntries(
+            ['first', 'second'].map((name) => [
+              name,
+              {
+                update: (button) => {
+                  button.dataset.tooltipOwner = name;
+                },
+                remove: () => {
+                  tooltipRemoved.value = name;
+                }
+              }
+            ])
+          );
+          const resolveFile = (target) => (target === 'notes.md' ? 'docs/notes.md' : undefined);
+          const resolveRichFile = (target) => {
+            const path = resolveFile(target);
+            return path ? { path } : undefined;
+          };
+          const richLabels = {
+            codeBlock: 'Code block',
+            copyCode: 'Copy code',
+            copiedCode: 'Copied',
+            imageAttachment: 'Image',
+            enlarge: (name) => `Enlarge ${name}`
+          };
+          const imageObservers = {
+            first: (_image, source, setUrl) => {
+              finishOriginalImage = () => setUrl(`${source}#first`);
+              return () => {};
+            },
+            second: (_image, source, setUrl) => {
+              setUrl(`${source}#second`);
+              return () => {};
+            }
+          };
+          const resolveImage = () => ({ path: 'sample.gif' });
+          const imageResourceUrl = () => gif;
+          const deferImage = () => true;
+          return () => [
+            h('button', { onClick: () => (readOnly.value = false) }, 'Enable editing'),
+            h('button', { onClick: () => (locale.value = 'zh-CN') }, 'Switch editor language'),
+            h('button', { onClick: () => (showDiff.value = !showDiff.value) }, 'Toggle Diff'),
+            h('button', { onClick: () => (diffContent.value = 'long') }, 'Load longer Diff'),
+            h('button', { onClick: () => (diffContent.value = 'removed') }, 'Load deletion Diff'),
+            h('button', { onClick: () => (tooltipOwner.value = 'second') }, 'Switch tooltip owner'),
+            h('button', { onClick: () => (imageOwner.value = 'second') }, 'Switch image observer'),
+            h('button', { onClick: () => finishOriginalImage?.() }, 'Finish original image'),
+            h('button', { onClick: () => (imageOwner.value = 'none') }, 'Remove image observer'),
+            h('output', { id: 'tooltip-removed' }, tooltipRemoved.value),
+            h('output', { id: 'source-value' }, code.value),
+            h('div', { id: 'editor' }, [
+              h(CodeFileEditor, {
+                accessibleLabel: 'Source editor',
+                path: 'example.ts',
+                locale: locale.value,
+                readOnly: readOnly.value,
+                modelValue: code.value,
+                'onUpdate:modelValue': (value) => (code.value = value)
+              })
+            ]),
+            h('div', { id: 'diff' }, [
+              h(CodeDiffView, {
+                path: 'example.ts',
+                fullTextLabel: 'Full text diff',
+                minimapLabel: 'Diff minimap',
+                emptyFileLabel: 'Empty file',
+                model:
+                  diffContent.value === 'long'
+                    ? longDiff
+                    : diffContent.value === 'removed'
+                      ? removedDiff
+                      : showDiff.value
+                        ? model
+                        : projectCodeDiff({ text }),
+                activeChange: 0,
+                find: showDiff.value && diffContent.value === 'short' ? find : undefined,
+                activeMatch: 0
+              })
+            ]),
+            h('output', { id: 'opened-file' }, opened.value),
+            h('output', { id: 'render-status' }, rendered.value ? 'ready' : 'pending'),
+            h('section', { id: 'document' }, [
+              h(MarkdownPreview, {
+                content,
+                resolveLink: resolveFile,
+                onRendered: () => (rendered.value = true),
+                onOpenFile: (path) => (opened.value = `document:${path}`)
+              })
+            ]),
+            h('section', { id: 'rich' }, [
+              h(RichMarkdownPreview, {
+                content,
+                tooltips: tooltipOwners[tooltipOwner.value],
+                labels: richLabels,
+                resolveFile: resolveRichFile,
+                onOpenFile: (path) => (opened.value = `rich:${path}`)
+              })
+            ]),
+            h('section', { id: 'rich-image' }, [
+              h(RichMarkdownPreview, {
+                content: '![Sample](sample.gif)',
+                labels: richLabels,
+                resolveFile: resolveImage,
+                imageResourceUrl,
+                deferImage,
+                observeImage: imageObservers[imageOwner.value]
+              })
+            ])
+          ];
+        }
+      }).mount('#app');
+    </script>
+  </body>
+</html>

@@ -1,0 +1,725 @@
+<script setup lang="ts">
+import '@myagentroam/mar-ui/icon.css';
+import '@myagentroam/mar-ui/code-syntax.css';
+import { codeHighlighter } from '@myagentroam/mar-ui/code-highlighter';
+import { computed, onBeforeUnmount, onMounted, onUpdated, ref } from 'vue';
+import { marIconSvg } from '@myagentroam/mar-ui/icon-shapes';
+import { createMarkdownRenderer, renderMarkdown } from './util/markdown-renderer.js';
+import type {
+  MarkdownFileTarget,
+  MarkdownImagePreview,
+  RichMarkdownLabels,
+  MarkdownTooltips
+} from './types.js';
+
+// Owns generated HTML and the controls attached to it. The host supplies access, routing and feedback policies.
+const props = defineProps<{
+  readonly content: string;
+  readonly labels: RichMarkdownLabels;
+  readonly resolveFile?: ((target: string) => MarkdownFileTarget | undefined) | undefined;
+  readonly imageResourceUrl?: ((path: string) => string) | undefined;
+  readonly thumbnailUrl?: ((source: string, direct: boolean) => string) | undefined;
+  readonly deferImage?: ((source: string) => boolean) | undefined;
+  readonly observeImage?:
+    | ((image: HTMLImageElement, source: string, setUrl: (url: string) => void) => () => void)
+    | undefined;
+  readonly openUrl?: ((url: string, alternate: boolean) => boolean) | undefined;
+  readonly renderCached?: ((render: () => string) => string) | undefined;
+  readonly tooltips?: MarkdownTooltips | undefined;
+}>();
+const emit = defineEmits<{
+  'open-image': [image: MarkdownImagePreview];
+  'open-file': [
+    path: string,
+    line: number | undefined,
+    column: number | undefined,
+    external: boolean
+  ];
+  'copy-failed': [];
+}>();
+
+const renderer = createMarkdownRenderer((source, language) => {
+  if (language.length > 0 && codeHighlighter.getLanguage(language))
+    return codeHighlighter.highlight(source, { language, ignoreIllegals: true }).value;
+  return '';
+});
+
+const copyIconSvg = marIconSvg('copy').replace(
+  'class="mar-icon"',
+  'class="mar-icon agent-markdown-code-icon agent-markdown-code-icon--copy"'
+);
+const checkIconSvg = marIconSvg('check').replace(
+  'class="mar-icon"',
+  'class="mar-icon agent-markdown-code-icon agent-markdown-code-icon--check"'
+);
+
+const defaultFenceRenderer = renderer.renderer.rules.fence ?? (() => '');
+renderer.renderer.rules.fence = (tokens, index, options, environment, self) => {
+  const rendered = defaultFenceRenderer(tokens, index, options, environment, self);
+  const label = renderer.utils.escapeHtml(props.labels.copyCode);
+  const language = renderer.utils.escapeHtml(
+    renderer.utils.unescapeAll(tokens[index]!.info).trim().split(/\s+/u)[0] ||
+      props.labels.codeBlock
+  );
+  return `<div class="agent-markdown-code" data-code-block><div class="agent-markdown-code-header"><span class="agent-markdown-code-language">${language}</span><button type="button" class="agent-markdown-code-copy mar-icon-button mar-icon-action" data-code-copy aria-label="${label}">${copyIconSvg}${checkIconSvg}</button></div>${rendered}</div>`;
+};
+
+renderer.core.ruler.after('linkify', 'workspace-file-locations', (state) => {
+  if (props.resolveFile === undefined) return false;
+  for (const token of state.tokens) {
+    if (token.type !== 'inline' || token.children === null) continue;
+    const children = [];
+    let insideLink = false;
+    for (const child of token.children) {
+      if (child.type === 'link_open') insideLink = true;
+      if (child.type !== 'text' || insideLink) {
+        children.push(child);
+        if (child.type === 'link_close') insideLink = false;
+        continue;
+      }
+      const pattern =
+        /(^|[\s(])((?:(?:[\p{L}\p{N}_$@.-]+\/)+[\p{L}\p{N}_$.-]+|[\p{L}\p{N}_$@-]*\.[\p{L}\p{N}_$@.-]+):[1-9]\d*(?::[1-9]\d*)?)/gu;
+      let cursor = 0;
+      for (const match of child.content.matchAll(pattern)) {
+        const index = match.index ?? 0;
+        const prefix = match[1] ?? '';
+        const location = match[2] ?? '';
+        if (index > cursor) {
+          const text = new state.Token('text', '', 0);
+          text.content = child.content.slice(cursor, index);
+          children.push(text);
+        }
+        if (prefix.length > 0) {
+          const text = new state.Token('text', '', 0);
+          text.content = prefix;
+          children.push(text);
+        }
+        const open = new state.Token('link_open', 'a', 1);
+        open.attrSet('href', location);
+        const text = new state.Token('text', '', 0);
+        text.content = location;
+        children.push(open, text, new state.Token('link_close', 'a', -1));
+        cursor = index + match[0].length;
+      }
+      if (cursor === 0) {
+        children.push(child);
+        continue;
+      }
+      if (cursor < child.content.length) {
+        const text = new state.Token('text', '', 0);
+        text.content = child.content.slice(cursor);
+        children.push(text);
+      }
+    }
+    token.children = children;
+  }
+  return false;
+});
+
+renderer.renderer.rules.link_open = (tokens, index, options, environment, self) => {
+  const token = tokens[index]!;
+  const href = String(token.attrGet('href') ?? '');
+  const sandboxReference = /^sandbox:/iu.test(href);
+  const fileTarget = props.resolveFile?.(href);
+  if (fileTarget !== undefined) {
+    token.attrSet('href', '#');
+    token.attrSet('data-workspace-file', fileTarget.path);
+    if (fileTarget.line !== undefined)
+      token.attrSet('data-workspace-line', String(fileTarget.line));
+    if (fileTarget.column !== undefined)
+      token.attrSet('data-workspace-column', String(fileTarget.column));
+  } else if (sandboxReference) {
+    token.attrSet('href', '#');
+  } else {
+    token.attrSet('target', '_blank');
+    token.attrSet('rel', 'noopener noreferrer');
+  }
+  return self.renderToken(tokens, index, options);
+};
+const defaultImageRenderer = renderer.renderer.rules.image;
+renderer.renderer.rules.image = (tokens, index, options, environment, self) => {
+  const token = tokens[index]!;
+  const source = String(token.attrGet('src') ?? '');
+  const label = self.renderInlineAsText(token.children ?? [], options, environment);
+  const renderImage = (direct = false) => {
+    const fullSource = String(token.attrGet('src') ?? '');
+    if (direct && props.observeImage && props.deferImage?.(fullSource)) {
+      token.attrs?.splice(token.attrIndex('src'), 1);
+      token.attrSet('data-image-deferred', 'true');
+    } else token.attrSet('src', props.thumbnailUrl?.(fullSource, direct) ?? fullSource);
+    token.attrSet('data-image-source', fullSource);
+    if (direct) token.attrSet('data-image-direct', 'true');
+    token.attrSet('loading', 'lazy');
+    const image = defaultImageRenderer?.(tokens, index, options, environment, self) ?? '';
+    // Preserve explicit image links rather than nesting a button inside an anchor.
+    for (let previous = index - 1; previous >= 0; previous -= 1) {
+      if (tokens[previous]!.type === 'link_close') break;
+      if (tokens[previous]!.type === 'link_open') return image;
+    }
+    const name = label || props.labels.imageAttachment;
+    const accessibleLabel = renderer.utils.escapeHtml(props.labels.enlarge(name));
+    return `<button type="button" class="agent-markdown-image" data-image-preview aria-label="${accessibleLabel}">${image}</button>`;
+  };
+  if (/^(?:https?:\/\/|data:image\/)/iu.test(source)) return renderImage();
+  const fileTarget = props.resolveFile?.(source);
+  if (props.imageResourceUrl !== undefined) {
+    if (fileTarget === undefined) return renderer.utils.escapeHtml(label || source);
+    const resourceUrl = props.imageResourceUrl(fileTarget.path);
+    if (!resourceUrl) return renderer.utils.escapeHtml(label || source);
+    token.attrSet('src', resourceUrl);
+    return renderImage(/\.gif$/iu.test(fileTarget.path));
+  }
+  if (fileTarget === undefined) {
+    if (!/^sandbox:/iu.test(source)) return renderImage();
+    return renderer.utils.escapeHtml(label || source);
+  }
+  if (!/^sandbox:/iu.test(source)) return renderImage();
+  const lineAttribute =
+    fileTarget.line === undefined
+      ? ''
+      : ` data-workspace-line="${renderer.utils.escapeHtml(String(fileTarget.line))}"`;
+  const columnAttribute =
+    fileTarget.column === undefined
+      ? ''
+      : ` data-workspace-column="${renderer.utils.escapeHtml(String(fileTarget.column))}"`;
+  return `<a href="#" data-workspace-file="${renderer.utils.escapeHtml(fileTarget.path)}"${lineAttribute}${columnAttribute}>${renderer.utils.escapeHtml(label || fileTarget.path)}</a>`;
+};
+
+const markdownRoot = ref<HTMLElement>();
+let codeCopyButtons = new Set<HTMLButtonElement>();
+let tooltipOwner: MarkdownTooltips | undefined;
+const copyResetTimers = new Map<HTMLButtonElement, ReturnType<typeof setTimeout>>();
+const gifThumbnails = new Map<HTMLImageElement, () => void>();
+let imageObserver: typeof props.observeImage;
+
+// Each binding belongs to its rendered node and the adapter that started it.
+function syncGifThumbnails(): void {
+  const nextObserver = props.observeImage;
+  const images = new Set(
+    markdownRoot.value?.querySelectorAll<HTMLImageElement>('img[data-image-deferred]') ?? []
+  );
+  for (const [image, release] of gifThumbnails) {
+    if (imageObserver === nextObserver && images.has(image)) continue;
+    release();
+    gifThumbnails.delete(image);
+    if (images.has(image)) image.removeAttribute('src');
+  }
+  imageObserver = nextObserver;
+  if (!nextObserver) return;
+  for (const image of images) {
+    const source = image.dataset.imageSource;
+    if (!source || gifThumbnails.has(image)) continue;
+    let active = true;
+    const release = nextObserver(image, source, (url) => {
+      if (active) image.src = url;
+    });
+    gifThumbnails.set(image, () => {
+      active = false;
+      release();
+    });
+  }
+}
+
+// v-html buttons cannot use Vue directives; register only this rendered markdown's controls.
+function syncCodeTooltips(): void {
+  const nextOwner = props.tooltips;
+  const nextButtons = new Set(
+    markdownRoot.value?.querySelectorAll<HTMLButtonElement>('[data-code-copy]') ?? []
+  );
+  for (const button of codeCopyButtons) {
+    if (tooltipOwner !== nextOwner || !nextButtons.has(button)) tooltipOwner?.remove(button);
+    if (nextButtons.has(button)) continue;
+    const timer = copyResetTimers.get(button);
+    if (timer !== undefined) clearTimeout(timer);
+    copyResetTimers.delete(button);
+  }
+  codeCopyButtons = nextButtons;
+  tooltipOwner = nextOwner;
+  for (const button of codeCopyButtons)
+    tooltipOwner?.update(button, button.getAttribute('aria-label'));
+}
+
+onMounted(syncCodeTooltips);
+onUpdated(syncCodeTooltips);
+onMounted(syncGifThumbnails);
+onUpdated(syncGifThumbnails);
+onBeforeUnmount(() => {
+  for (const release of gifThumbnails.values()) release();
+  gifThumbnails.clear();
+  for (const button of codeCopyButtons) tooltipOwner?.remove(button);
+  codeCopyButtons.clear();
+  for (const timer of copyResetTimers.values()) clearTimeout(timer);
+  copyResetTimers.clear();
+});
+
+const html = computed(() => {
+  const render = () =>
+    renderMarkdown(renderer, props.content, [
+      'data-code-block',
+      'data-code-copy',
+      'data-image-preview',
+      'data-image-source',
+      'data-image-direct',
+      'data-image-deferred',
+      'data-workspace-file',
+      'data-workspace-line',
+      'data-workspace-column'
+    ]);
+  return props.renderCached ? props.renderCached(render) : render();
+});
+
+async function onCopyClick(event: MouseEvent): Promise<void> {
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  const button = target.closest<HTMLButtonElement>('[data-code-copy]');
+  if (button === null) return;
+  event.preventDefault();
+  const code = button.closest('[data-code-block]')?.querySelector('pre code');
+  const text = code?.textContent ?? '';
+  try {
+    if (navigator.clipboard?.writeText === undefined) throw new Error('CLIPBOARD_UNAVAILABLE');
+    await navigator.clipboard.writeText(text);
+    if (!codeCopyButtons.has(button)) return;
+    const previous = copyResetTimers.get(button);
+    if (previous !== undefined) clearTimeout(previous);
+    button.dataset.copied = 'true';
+    button.setAttribute('aria-label', props.labels.copiedCode);
+    tooltipOwner?.update(button, props.labels.copiedCode);
+    copyResetTimers.set(
+      button,
+      setTimeout(() => {
+        delete button.dataset.copied;
+        button.setAttribute('aria-label', props.labels.copyCode);
+        tooltipOwner?.update(button, props.labels.copyCode);
+        copyResetTimers.delete(button);
+      }, 500)
+    );
+  } catch {
+    emit('copy-failed');
+  }
+}
+
+function onMarkdownClick(event: MouseEvent): void {
+  if (event.target instanceof Element) {
+    const image = event.target.closest('[data-image-preview]')?.querySelector('img');
+    const source = image?.getAttribute('data-image-source');
+    if (source) {
+      event.preventDefault();
+      emit('open-image', {
+        name: image?.alt || props.labels.imageAttachment,
+        previewUrl: source,
+        direct: image?.getAttribute('data-image-direct') === 'true'
+      });
+      return;
+    }
+  }
+  onLinkClick(event);
+  void onCopyClick(event);
+}
+
+function onLinkClick(event: MouseEvent): void {
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  const link = target.closest<HTMLAnchorElement>('a[data-workspace-file]');
+  const path = link?.dataset.workspaceFile;
+  if (path === undefined) {
+    const href = target.closest<HTMLAnchorElement>('a[href]')?.getAttribute('href');
+    if (
+      !event.defaultPrevented &&
+      event.button === 0 &&
+      href &&
+      /^https?:\/\//iu.test(href) &&
+      props.openUrl?.(href, event.ctrlKey || event.metaKey)
+    )
+      event.preventDefault();
+    return;
+  }
+  event.preventDefault();
+  const parsedLine = Number(link?.dataset.workspaceLine);
+  const parsedColumn = Number(link?.dataset.workspaceColumn);
+  emit(
+    'open-file',
+    path,
+    Number.isSafeInteger(parsedLine) && parsedLine > 0 ? parsedLine : undefined,
+    Number.isSafeInteger(parsedColumn) && parsedColumn > 0 ? parsedColumn : undefined,
+    event.ctrlKey || event.metaKey
+  );
+}
+</script>
+
+<template>
+  <div
+    ref="markdownRoot"
+    class="agent-markdown mar-code-syntax"
+    v-html="html"
+    @click="onMarkdownClick"
+  ></div>
+</template>
+
+<style scoped>
+.agent-markdown {
+  min-width: 0;
+  color: var(--mar-text-primary);
+  font-size: var(--mar-font-size-body);
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.agent-markdown :deep(> :first-child) {
+  margin-top: 0;
+}
+
+.agent-markdown :deep(:is(img, svg)) {
+  max-width: 100%;
+  height: auto;
+}
+
+.agent-markdown :deep(.agent-markdown-image) {
+  display: inline-flex;
+  max-width: min(160px, 100%);
+  max-height: 120px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.agent-markdown :deep(img) {
+  display: inline-block;
+  box-sizing: border-box;
+  width: auto;
+  height: auto;
+  max-width: min(160px, 100%);
+  max-height: 120px;
+  border: 1px solid var(--mar-conversation-border);
+  border-radius: 6px;
+  object-fit: contain;
+}
+
+.agent-markdown :deep(img[data-image-direct]:not([src])) {
+  min-width: 2.5rem;
+  min-height: 1.5rem;
+}
+
+.agent-markdown :deep(> :last-child) {
+  margin-bottom: 0;
+}
+
+.agent-markdown :deep(p) {
+  margin: 0 0 0.65rem;
+}
+
+.agent-markdown :deep(> p),
+.agent-markdown :deep(> :is(ul, ol, blockquote):not(:has(:is(table, pre)))) {
+  max-inline-size: 76ch;
+}
+
+.agent-markdown :deep(> p:has(+ :is(ul, ol))) {
+  margin-block-end: 0.35rem;
+}
+
+.agent-markdown :deep(strong) {
+  font-weight: 700;
+  font-synthesis: weight;
+}
+
+.agent-markdown :deep(:is(h1, h2, h3, h4, h5, h6)) {
+  margin: 1.35rem 0 0.4rem;
+  color: var(--mar-text-primary);
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.agent-markdown :deep(:is(h1, h2, h3, h4, h5, h6) + :is(table, .agent-markdown-code, ol, ul)) {
+  margin-top: 0.4rem;
+}
+
+.agent-markdown :deep(h1) {
+  font-size: 1.12rem;
+}
+
+.agent-markdown :deep(h2) {
+  font-size: 1rem;
+}
+
+.agent-markdown :deep(h3) {
+  font-size: 0.92rem;
+}
+
+.agent-markdown :deep(h4),
+.agent-markdown :deep(h5),
+.agent-markdown :deep(h6) {
+  font-size: inherit;
+}
+
+.agent-markdown :deep(ul),
+.agent-markdown :deep(ol) {
+  margin: 0.45rem 0 0.6rem;
+  padding-left: 1.35rem;
+}
+
+.agent-markdown :deep(li + li) {
+  margin-top: 0.2rem;
+}
+
+.agent-markdown :deep(li::marker) {
+  color: var(--mar-text-secondary);
+}
+
+.agent-markdown :deep(li > :last-child) {
+  margin-bottom: 0;
+}
+
+.agent-markdown :deep(.task-list-item) {
+  list-style: none;
+  margin-left: -1.2rem;
+}
+
+.agent-markdown :deep(.task-list-item input) {
+  margin: 0 0.36rem 0 0;
+  accent-color: var(--mar-control-primary-bg);
+  pointer-events: none;
+}
+
+.agent-markdown :deep(blockquote) {
+  margin: 0.8rem 0;
+  border-inline-start: 2px solid var(--mar-border-medium);
+  color: var(--mar-text-secondary);
+  padding: 0.1rem 0.75rem;
+}
+
+.agent-markdown :deep(blockquote > :first-child) {
+  margin-top: 0;
+}
+
+.agent-markdown :deep(blockquote > :last-child) {
+  margin-bottom: 0;
+}
+
+.agent-markdown :deep(table) {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 0.8rem 0;
+  border: 1px solid var(--mar-conversation-table-border);
+  border-radius: 6px;
+  border-spacing: 0;
+  border-collapse: separate;
+}
+
+.agent-markdown :deep(th),
+.agent-markdown :deep(td) {
+  min-width: 5.5rem;
+  border-bottom: 1px solid var(--mar-conversation-table-border);
+  padding: 0.45rem 0.7rem;
+  text-align: left;
+  vertical-align: top;
+  /* Tables own horizontal overflow; do not split identifiers to fit the prose width. */
+  overflow-wrap: normal;
+}
+
+.agent-markdown :deep(th) {
+  background: color-mix(in srgb, var(--mar-conversation-table-header), var(--mar-link-text) 8%);
+  color: var(--mar-text-primary);
+  font-weight: 650;
+}
+
+.agent-markdown :deep(tbody tr:nth-child(even)) {
+  background: var(--mar-fill-subtle);
+}
+
+.agent-markdown :deep(tr:last-child td) {
+  border-bottom: 0;
+}
+
+.agent-markdown :deep(:not(pre) > code) {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--mar-conversation-code), var(--mar-text-primary) 8%);
+  padding: 0.08rem 0.25rem;
+  color: var(--mar-text-primary);
+  font-size: var(--mar-font-size-meta);
+  word-break: normal;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.agent-markdown :deep(a[href] > code) {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+}
+
+.agent-markdown :deep(pre) {
+  margin: 0.8rem 0;
+  border: 1px solid var(--mar-border-default);
+  border-radius: 6px;
+  background: var(--mar-fill-subtle);
+  padding: 0.75rem 0.85rem;
+  overflow: auto;
+  white-space: pre;
+  word-break: normal;
+}
+
+.agent-markdown :deep(pre code) {
+  display: block;
+  padding: 0;
+  background: transparent;
+  color: var(--mar-text-primary);
+  font-size: var(--mar-font-size-meta);
+  word-break: normal;
+}
+
+.agent-markdown :deep(hr) {
+  margin: 1rem 0;
+  border: 0;
+  border-top: 1px solid var(--mar-border-default);
+}
+
+.agent-markdown :deep(a[href]) {
+  color: var(--mar-link-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.agent-markdown :deep(a[href]:hover) {
+  color: var(--mar-link-hover);
+}
+
+.agent-markdown :deep(.task-list-item label) {
+  display: inline;
+  color: inherit;
+  font: inherit;
+}
+
+.agent-markdown :deep(.agent-markdown-code) {
+  margin: 0.8rem 0;
+  min-width: 0;
+  border: 1px solid var(--mar-border-default);
+  border-radius: var(--mar-radius-control);
+  background: var(--mar-fill-subtle);
+}
+
+.agent-markdown :deep(.agent-markdown-code-header) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.25rem 0.75rem;
+  border-bottom: 1px solid var(--mar-border-default);
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-meta);
+  line-height: 1.5;
+}
+
+.agent-markdown :deep(.agent-markdown-code-language) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-markdown :deep(.agent-markdown-code > pre) {
+  margin: 0;
+  padding: 0.75rem;
+  border: 0;
+  border-radius: 0 0 var(--mar-radius-control) var(--mar-radius-control);
+  background: transparent;
+}
+
+.agent-markdown :deep(.agent-markdown-code-copy) {
+  display: inline-flex;
+  flex: none;
+  width: var(--mar-utility-control-size);
+  height: var(--mar-utility-control-size);
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: var(--mar-radius-control);
+  transition: color 0.12s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-markdown :deep(.agent-markdown-code-copy) {
+    transition: none;
+  }
+}
+
+.agent-markdown :deep(.agent-markdown-code-icon) {
+  width: 1em;
+  height: 1em;
+}
+
+.agent-markdown :deep(.agent-markdown-code-icon--check),
+.agent-markdown
+  :deep(.agent-markdown-code-copy[data-copied='true'] .agent-markdown-code-icon--copy) {
+  display: none;
+}
+
+.agent-markdown
+  :deep(.agent-markdown-code-copy[data-copied='true'] .agent-markdown-code-icon--check) {
+  display: block;
+}
+
+/* Keep syntax scoped above legacy global hljs themes, including asynchronously loaded Diff CSS. */
+.agent-markdown
+  :deep(pre code :is(.hljs-keyword, .hljs-name, .hljs-selector-tag, .hljs-meta .hljs-keyword)) {
+  color: var(--mar-editor-keyword);
+}
+
+.agent-markdown :deep(pre code :is(.hljs-variable, .hljs-template-variable)) {
+  color: var(--mar-editor-variable);
+}
+
+.agent-markdown :deep(pre code :is(.hljs-attr, .hljs-attribute, .hljs-property)) {
+  color: var(--mar-editor-property);
+}
+
+.agent-markdown :deep(pre code :is(.hljs-title, .hljs-title.function_)) {
+  color: var(--mar-editor-function);
+}
+
+.agent-markdown :deep(pre code :is(.hljs-type, .hljs-built_in, .hljs-title.class_)) {
+  color: var(--mar-editor-type);
+}
+
+.agent-markdown :deep(pre code :is(.hljs-string, .hljs-meta .hljs-string)) {
+  color: var(--mar-editor-string);
+}
+
+.agent-markdown :deep(pre code :is(.hljs-number, .hljs-literal, .hljs-symbol, .hljs-bullet)) {
+  color: var(--mar-editor-number);
+}
+
+.agent-markdown :deep(pre code :is(.hljs-comment, .hljs-quote, .hljs-doctag)) {
+  color: var(--mar-editor-comment);
+}
+
+.agent-markdown :deep(pre code .hljs-regexp) {
+  color: var(--mar-editor-regexp);
+}
+
+.agent-markdown :deep(pre code :is(.hljs-operator, .hljs-punctuation, .hljs-subst)) {
+  color: var(--mar-editor-operator);
+}
+
+.agent-markdown :deep(pre code .hljs-section) {
+  color: var(--mar-editor-heading);
+}
+
+.agent-markdown :deep(pre code .hljs-link) {
+  color: var(--mar-editor-link);
+}
+
+.agent-markdown :deep(pre code .hljs-emphasis) {
+  font-style: italic;
+}
+
+.agent-markdown :deep(pre code .hljs-strong) {
+  font-weight: 600;
+}
+</style>

@@ -1,0 +1,146 @@
+import { unifiedDiffLines, type UnifiedDiffLine } from './diff-selection.js';
+
+interface DiffHunk {
+  readonly addedLines: readonly number[];
+  readonly deletedLines: readonly {
+    readonly text: string;
+    readonly insertBefore: number;
+    readonly oldLine: number;
+  }[];
+}
+
+export interface DiffRow {
+  readonly kind: 'context' | 'added' | 'deleted';
+  readonly lineNumber: number | null;
+  readonly oldLine?: number;
+  readonly text: string;
+  readonly diffIndex: number | undefined;
+}
+
+export interface CodeDiffInput {
+  readonly text?: string;
+  readonly afterText?: string;
+  readonly afterTruncated?: boolean;
+}
+
+/** Project unified text and optional full new text into one model for painting and selection. */
+export function projectCodeDiff({ text = '', afterText, afterTruncated }: CodeDiffInput) {
+  const afterLines = afterText === undefined ? [] : textLines(afterText);
+  const unifiedLines = unifiedDiffLines(text);
+  const hunks = parseDiffHunks(unifiedLines);
+  const deletedBefore = new Map<number, DiffRow[]>();
+  const addedAt = new Map<number, number>();
+  hunks.forEach((hunk, diffIndex) => {
+    for (const line of hunk.addedLines) if (!addedAt.has(line)) addedAt.set(line, diffIndex);
+    for (const deleted of hunk.deletedLines) {
+      const rows = deletedBefore.get(deleted.insertBefore) ?? [];
+      rows.push({
+        kind: 'deleted',
+        lineNumber: null,
+        oldLine: deleted.oldLine,
+        text: deleted.text,
+        diffIndex
+      });
+      deletedBefore.set(deleted.insertBefore, rows);
+    }
+  });
+  const rows: DiffRow[] = [];
+  afterLines.forEach((text, index) => {
+    const lineNumber = index + 1;
+    rows.push(...(deletedBefore.get(lineNumber) ?? []));
+    const diffIndex = addedAt.get(lineNumber);
+    rows.push({
+      kind: diffIndex === undefined ? 'context' : 'added',
+      lineNumber,
+      text,
+      diffIndex
+    });
+  });
+  rows.push(...(deletedBefore.get(afterLines.length + 1) ?? []));
+  return {
+    hasFullText: afterText !== undefined,
+    hasUnifiedText: text.length > 0,
+    afterLines,
+    afterTruncated: afterTruncated === true,
+    changeCount: hunks.length,
+    workingTreeRows: rows,
+    unifiedLines,
+    unifiedLineKinds: historyDiffLineKindsFor(unifiedLines)
+  };
+}
+
+export type CodeDiffModel = ReturnType<typeof projectCodeDiff>;
+
+function textLines(value: string): readonly string[] {
+  if (value.length === 0) return [];
+  return value.endsWith('\n') ? value.slice(0, -1).split('\n') : value.split('\n');
+}
+
+function parseDiffHunks(lines: readonly UnifiedDiffLine[]): readonly DiffHunk[] {
+  const hunks: DiffHunk[] = [];
+  let current:
+    | {
+        addedLines: number[];
+        deletedLines: { text: string; insertBefore: number; oldLine: number }[];
+      }
+    | undefined;
+  let afterLine = 1;
+  for (const line of lines) {
+    if (line.hunk) {
+      current = { addedLines: [], deletedLines: [] };
+      hunks.push(current);
+      const newRange = /\+(\d+)(?:,(\d+))? @@/.exec(line.text);
+      // A zero-length new range denotes the line before the deletion point.
+      afterLine = Number(newRange?.[1] ?? 1) + (newRange?.[2] === '0' ? 1 : 0);
+    } else if (current && line.oldLine !== undefined && line.newLine === undefined) {
+      current.deletedLines.push({
+        text: line.text.slice(1),
+        insertBefore: afterLine,
+        oldLine: line.oldLine
+      });
+    } else if (line.newLine !== undefined) {
+      if (line.oldLine === undefined) current?.addedLines.push(line.newLine);
+      afterLine = line.newLine + 1;
+    }
+  }
+  return hunks;
+}
+
+function historyDiffLineKindsFor(
+  lines: readonly UnifiedDiffLine[]
+): readonly (string | undefined)[] {
+  let hunkPrefixWidth = 0;
+  return lines.map(({ text: line }) => {
+    if (line.startsWith('diff ')) {
+      hunkPrefixWidth = 0;
+      return 'is-meta';
+    }
+    const hunk = /^(@{2,})\s/u.exec(line);
+    if (hunk !== null) {
+      const hunkPrefix = hunk[1];
+      if (hunkPrefix === undefined) return 'is-meta';
+      hunkPrefixWidth = hunkPrefix.length - 1;
+      return 'is-hunk';
+    }
+    if (line.startsWith('\\ No newline')) return 'is-meta';
+    if (hunkPrefixWidth > 0) {
+      const prefixes = line.slice(0, hunkPrefixWidth);
+      if (prefixes.includes('+') && prefixes.includes('-')) return 'is-mixed';
+      if (prefixes.includes('+')) return 'is-added';
+      if (prefixes.includes('-')) return 'is-deleted';
+      return undefined;
+    }
+    if (/^\+\+\+\s/u.test(line)) return 'is-added';
+    if (/^---\s/u.test(line)) return 'is-deleted';
+    if (line.startsWith('index ') || line.startsWith('mode ') || line.startsWith('old mode ')) {
+      return 'is-meta';
+    }
+    if (line.startsWith('new mode ') || line.startsWith('new file ')) return 'is-meta';
+    if (line.startsWith('deleted file ') || line.startsWith('similarity ')) return 'is-meta';
+    if (line.startsWith('dissimilarity ') || line.startsWith('rename ')) return 'is-meta';
+    if (line.startsWith('copy ') || line.startsWith('Binary files ')) return 'is-meta';
+    if (line.startsWith('GIT binary patch') || line.startsWith('literal ')) return 'is-meta';
+    if (line.startsWith('delta ')) return 'is-meta';
+    return undefined;
+  });
+}

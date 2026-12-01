@@ -214,7 +214,7 @@ test('all main packages require one stable release version', () => {
   assert.throws(() => validateVersionGroups(['1.2.0-rc.1'], commonVersions));
 });
 
-test('Node pins binaries while navigation, file preview and CLI remain private workspace modules', async () => {
+test('Node pins binaries while navigation, Web features and CLI remain private workspace modules', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'mar-release-version-lines-'));
   try {
     const packages = [
@@ -258,10 +258,10 @@ test('Node pins binaries while navigation, file preview and CLI remain private w
         'packages/code-navigation',
         { name: '@myagentroam/code-navigation', version: '0.9.7', private: true }
       ],
-      [
-        'packages/file-preview',
-        { name: '@myagentroam/file-preview', version: '1.0.0', private: true }
-      ],
+      ...['file-preview', 'code-editor', 'markdown-preview'].map((name) => [
+        `packages/${name}`,
+        { name: `@myagentroam/${name}`, version: '1.0.0', private: true }
+      ]),
       ['marctl', { name: '@myagentroam/marctl', version: '1.0.0', private: true }]
     ];
     for (const [path, pkg] of packages) {

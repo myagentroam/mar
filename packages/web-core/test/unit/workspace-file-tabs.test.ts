@@ -20,7 +20,7 @@ import { createWorkspaceFileNavigationHistoryService } from '../../src/service/w
 
 import { i18n } from '../../src/service/locale-preference-service.js';
 import WorkspaceFileTabs from '../../src/view/workspace/WorkspaceFileTabs.vue';
-import { navigationTargetAtTextPosition } from '../../src/util/code-navigation-target.js';
+import { navigationTargetAtTextPosition } from '@myagentroam/code-editor/navigation';
 
 function worktree(path: string) {
   return {

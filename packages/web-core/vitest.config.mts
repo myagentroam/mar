@@ -51,6 +51,14 @@ const componentFixtures: Plugin = {
       return entry && { ...entry, id: `${entry.id}?unit-render` };
     }
     if (
+      importer &&
+      componentFixtureQuery.test(importer) &&
+      /^@myagentroam\/(?:code-editor\/diff|markdown-preview\/(?:document|rich))$/u.test(source)
+    ) {
+      const entry = await this.resolve(source, importer, { skipSelf: true });
+      return entry && { ...entry, id: `${entry.id}?unit-render` };
+    }
+    if (
       !importer ||
       !componentFixtureQuery.test(importer) ||
       !/\.vue(?:\?|$)/u.test(source) ||

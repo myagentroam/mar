@@ -1,13 +1,12 @@
 import { resolvePreviewKind, type PreviewKind } from '@myagentroam/file-preview/formats';
-import hljs from 'highlight.js/lib/common';
-import dockerfile from 'highlight.js/lib/languages/dockerfile';
-import powershell from 'highlight.js/lib/languages/powershell';
-import typescript from 'highlight.js/lib/languages/typescript';
+import { CODE_LANGUAGES } from '@myagentroam/code-editor/highlight';
 
-hljs.registerLanguage('dockerfile', dockerfile);
-hljs.registerLanguage('powershell', powershell);
-hljs.registerLanguage('typescript', typescript);
-
+export { codeHighlightLanguage, highlightCodeLines } from '@myagentroam/code-editor/highlight';
+export { inlineTextSearch } from '@myagentroam/code-editor/text-search';
+export type {
+  InlineTextSearchResult,
+  InlineTextSearchSegment
+} from '@myagentroam/code-editor/text-search';
 export type FilePreviewKind = 'text' | Exclude<PreviewKind, 'markdown'> | 'unsupported';
 
 // Shared by workbench, standalone and hosted previews. This selects a renderer,
@@ -36,74 +35,16 @@ export function isOfficePreviewKind(kind: FilePreviewKind): kind is OfficePrevie
   return filePreviewRenderer(kind) === 'office';
 }
 
-export interface InlineTextSearchSegment {
-  readonly text: string;
-  readonly matchIndex?: number;
-}
-
-export interface InlineTextSearchResult {
-  readonly lines: readonly (readonly InlineTextSearchSegment[])[];
-  readonly total: number;
-  readonly truncated: boolean;
-}
-
 export interface WorkspaceFileTarget {
   readonly path: string;
   readonly line?: number;
   readonly column?: number;
 }
 
-const MAX_INLINE_TEXT_SEARCH_MATCHES = 5_000;
 export const TEXT_FILE_PREVIEW_LIMIT_BYTES = 512 * 1024;
 export const MAX_BINARY_PREVIEW_BYTES = 20 * 1024 * 1024;
 export const FILE_TYPE_PROBE_LIMIT_BYTES = 4 * 1024;
 
-const CODE_LANGUAGES: Readonly<Record<string, string>> = {
-  bash: 'bash',
-  c: 'c',
-  cc: 'cpp',
-  cpp: 'cpp',
-  cs: 'csharp',
-  css: 'css',
-  cxx: 'cpp',
-  diff: 'diff',
-  go: 'go',
-  h: 'c',
-  hpp: 'cpp',
-  html: 'xml',
-  htm: 'xml',
-  ini: 'ini',
-  java: 'java',
-  js: 'javascript',
-  json: 'json',
-  jsx: 'javascript',
-  kt: 'kotlin',
-  kts: 'kotlin',
-  less: 'less',
-  lua: 'lua',
-  md: 'markdown',
-  markdown: 'markdown',
-  mjs: 'javascript',
-  cjs: 'javascript',
-  php: 'php',
-  pl: 'perl',
-  ps1: 'powershell',
-  py: 'python',
-  r: 'r',
-  rb: 'ruby',
-  rs: 'rust',
-  scss: 'scss',
-  sh: 'bash',
-  sql: 'sql',
-  swift: 'swift',
-  ts: 'typescript',
-  tsx: 'typescript',
-  vue: 'xml',
-  wasm: 'wasm',
-  xml: 'xml',
-  yml: 'yaml',
-  yaml: 'yaml'
-};
 const TEXT_EXTENSIONS = new Set([
   ...Object.keys(CODE_LANGUAGES),
   'conf',
@@ -201,16 +142,6 @@ export function workspaceFileTarget(
     : { path, line, ...(column === undefined ? {} : { column }) };
 }
 
-export function codeHighlightLanguage(path: string): string {
-  const filename = path.replaceAll('\\', '/').split('/').at(-1)?.toLowerCase() ?? '';
-  if (filename === 'dockerfile' || filename.startsWith('dockerfile.')) return 'dockerfile';
-  if (filename === 'makefile' || filename.startsWith('makefile.')) return 'makefile';
-  if (filename === '.gitignore' || filename === '.gitattributes') return 'bash';
-  if (filename === '.editorconfig' || filename === '.npmrc' || filename.startsWith('.env'))
-    return 'ini';
-  return CODE_LANGUAGES[fileExtension(filename)] ?? 'plaintext';
-}
-
 export function canUseCodeEditor(file: {
   readonly content: string;
   readonly size?: number;
@@ -221,50 +152,6 @@ export function canUseCodeEditor(file: {
     (file.size ?? new TextEncoder().encode(file.content).byteLength) <=
       TEXT_FILE_PREVIEW_LIMIT_BYTES
   );
-}
-
-export function highlightCodeLines(source: string, path: string): readonly string[] {
-  const language = codeHighlightLanguage(path);
-  const highlighted = hljs.highlight(source, {
-    language: hljs.getLanguage(language) === undefined ? 'plaintext' : language,
-    ignoreIllegals: true
-  }).value;
-  return splitHighlightedLines(highlighted);
-}
-
-export function inlineTextSearch(lines: readonly string[], query: string): InlineTextSearchResult {
-  if (query.length === 0)
-    return { lines: lines.map((text) => [{ text }]), total: 0, truncated: false };
-  const expression = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
-  let total = 0;
-  let truncated = false;
-  const resultLines = lines.map((line) => {
-    if (total >= MAX_INLINE_TEXT_SEARCH_MATCHES) {
-      expression.lastIndex = 0;
-      if (expression.test(line)) truncated = true;
-      expression.lastIndex = 0;
-      return [{ text: line }];
-    }
-    const segments: InlineTextSearchSegment[] = [];
-    let offset = 0;
-    for (const match of line.matchAll(expression)) {
-      if (total >= MAX_INLINE_TEXT_SEARCH_MATCHES) {
-        truncated = true;
-        break;
-      }
-      const index = match.index;
-      if (index > offset) segments.push({ text: line.slice(offset, index) });
-      segments.push({ text: match[0], matchIndex: total++ });
-      offset = index + match[0].length;
-    }
-    if (offset < line.length || segments.length === 0) segments.push({ text: line.slice(offset) });
-    return segments;
-  });
-  return {
-    lines: resultLines,
-    total,
-    truncated
-  };
 }
 
 export function isInlineFindShortcut(event: {
@@ -280,27 +167,6 @@ export function isInlineFindShortcut(event: {
     event.altKey !== true &&
     event.shiftKey !== true
   );
-}
-
-function splitHighlightedLines(value: string): readonly string[] {
-  const lines: string[] = [];
-  const openSpans: string[] = [];
-  let line = '';
-  for (const part of value.split(/(<span class="[^"]+">|<\/span>|\n)/)) {
-    if (part === '') continue;
-    if (part === '\n') {
-      lines.push(`${line}${'</span>'.repeat(openSpans.length)}`);
-      line = openSpans.join('');
-    } else if (part.startsWith('<span class="')) {
-      openSpans.push(part);
-      line += part;
-    } else if (part === '</span>') {
-      openSpans.pop();
-      line += part;
-    } else line += part;
-  }
-  lines.push(`${line}${'</span>'.repeat(openSpans.length)}`);
-  return lines;
 }
 
 export function binaryFilePreviewKind(path: string): Exclude<FilePreviewKind, 'text'> {

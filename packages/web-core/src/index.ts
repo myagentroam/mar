@@ -104,7 +104,7 @@ export { default as WorkspaceTextFilePage } from './view/workspace/WorkspaceText
 export { default as WorkspaceFormatFilePage } from './view/workspace/WorkspaceFormatFilePage.vue';
 export { default as WorkspaceFilePageFrame } from './view/workspace/WorkspaceFilePageFrame.vue';
 export { default as GitDiffViewer } from './view/workspace/GitDiffViewer.vue';
-export { default as CodeFileEditor } from './view/workspace/CodeFileEditor.vue';
+export { default as CodeFileEditor } from '@myagentroam/code-editor/editor';
 export { default as MarkdownFilePreview } from './view/workspace/MarkdownFilePreview.vue';
 export { default as PdfFilePreview } from './view/workspace/PdfFilePreview.vue';
 export { default as InlineFindBar } from './view/workspace/InlineFindBar.vue';

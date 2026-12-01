@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import '../../styles/code-syntax-theme.css';
+import '@myagentroam/mar-ui/code-syntax.css';
 import { basicSetup } from 'codemirror';
 import {
   autocompletion,
@@ -13,19 +13,12 @@ import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/lang
 import { tags } from '@lezer/highlight';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { FileReference } from '@myagentroam/code-navigation';
-import { translate } from '../../service/locale-preference-service.js';
-import { codeEditorLanguage } from '../../util/code-editor-language.js';
-import { navigationTargetAtTextPosition } from '../../util/code-navigation-target.js';
+import { codeEditorSearchLabels } from './i18n/search-labels.js';
+import type { EditorSymbol, FileNavigationRequest } from './types.js';
+import { codeEditorLanguage } from './util/code-editor-language.js';
+import { navigationTargetAtTextPosition } from './util/code-navigation-target.js';
 
-export interface EditorSymbol {
-  readonly name: string;
-  readonly kind: string;
-  readonly from: number;
-  readonly depth: number;
-}
-export type { FileNavigationRequest } from '../../model/workspace-navigation.js';
-import type { FileNavigationRequest } from '../../model/workspace-navigation.js';
-
+// Owns the CodeMirror instance and DOM navigation; file reads, writes and target resolution belong to the host.
 type EditorNavigationTarget =
   | {
       readonly kind: 'symbol';
@@ -48,6 +41,7 @@ const props = defineProps<{
   readonly targetLine?: number | undefined;
   readonly targetColumn?: number | undefined;
   readonly codeNavigationEnabled?: boolean;
+  readonly locale?: 'en-US' | 'zh-CN' | undefined;
 }>();
 const emit = defineEmits<{
   viewed: [range: { startLine: number; endLine: number }];
@@ -59,6 +53,7 @@ const emit = defineEmits<{
 const host = ref<HTMLElement>();
 const mode = new Compartment();
 const language = new Compartment();
+const searchPhrases = new Compartment();
 const navigationTarget = new Compartment();
 const navigationDestination = new Compartment();
 let view: EditorView | undefined;
@@ -466,7 +461,24 @@ function decorateSearchPanel(): void {
   queueMicrotask(() => {
     const panel = view?.dom.querySelector('.cm-search');
     panel?.setAttribute('role', 'search');
-    panel?.setAttribute('aria-label', translate('inlineFind.label'));
+    panel?.setAttribute('aria-label', codeEditorSearchLabels(props.locale).label);
+  });
+}
+
+function editorSearchPhrases(locale: typeof props.locale): Extension {
+  const labels = codeEditorSearchLabels(locale);
+  return EditorState.phrases.of({
+    Find: labels.placeholder,
+    Replace: labels.replacePlaceholder,
+    next: labels.next,
+    previous: labels.previous,
+    all: labels.selectAll,
+    'match case': labels.matchCase,
+    regexp: labels.regexp,
+    'by word': labels.wholeWord,
+    replace: labels.replace,
+    'replace all': labels.replaceAll,
+    close: labels.close
   });
 }
 
@@ -531,19 +543,7 @@ onMounted(() => {
         mode.of(editorMode(props.readOnly, props.accessibleLabel)),
         navigationTarget.of([]),
         navigationDestination.of([]),
-        EditorState.phrases.of({
-          Find: translate('inlineFind.placeholder'),
-          Replace: translate('inlineFind.replacePlaceholder'),
-          next: translate('inlineFind.next'),
-          previous: translate('inlineFind.previous'),
-          all: translate('inlineFind.selectAll'),
-          'match case': translate('inlineFind.matchCase'),
-          regexp: translate('inlineFind.regexp'),
-          'by word': translate('inlineFind.wholeWord'),
-          replace: translate('inlineFind.replace'),
-          'replace all': translate('inlineFind.replaceAll'),
-          close: translate('inlineFind.close')
-        }),
+        searchPhrases.of(editorSearchPhrases(props.locale)),
         autocompletion(),
         EditorState.languageData.of(() => [{ autocomplete: documentCompletions }]),
         keymap.of([
@@ -606,6 +606,15 @@ watch(
   () => [props.readOnly, props.accessibleLabel] as const,
   ([readOnly, accessibleLabel]) =>
     view?.dispatch({ effects: mode.reconfigure(editorMode(readOnly, accessibleLabel)) })
+);
+watch(
+  () => props.locale,
+  (locale) => {
+    if (!view) return;
+    // Change only the phrases; CodeMirror redraws the panel while keeping its search state.
+    view.dispatch({ effects: searchPhrases.reconfigure(editorSearchPhrases(locale)) });
+    decorateSearchPanel();
+  }
 );
 watch(
   () => props.path,

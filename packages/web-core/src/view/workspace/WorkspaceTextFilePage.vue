@@ -5,7 +5,7 @@ import { MarSwitch } from '@myagentroam/mar-ui/switch';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
-import '../../styles/code-syntax-theme.css';
+import '@myagentroam/mar-ui/code-syntax.css';
 import './file-preview.css';
 import type { ComposerQuoteTarget } from '../../model/composer-quote.js';
 import {
@@ -38,7 +38,7 @@ import {
   ref,
   watch
 } from 'vue';
-import { translate } from '../../service/locale-preference-service.js';
+import { currentLocale, translate } from '../../service/locale-preference-service.js';
 import { createFilePreviewWindowInteractionService } from '../../service/file-preview-window-interaction-service.js';
 import {
   consoleKeyboardShortcutService,
@@ -54,14 +54,14 @@ import {
   type FilePreviewKind
 } from '../../util/file-preview.js';
 import { fileSizeLabel } from '../../util/file-presentation.js';
-import type { EditorSymbol, FileNavigationRequest } from './CodeFileEditor.vue';
+import type { EditorSymbol, FileNavigationRequest } from '@myagentroam/code-editor/navigation';
 import type { WorkspaceNavigationNotice } from '../../model/workspace-navigation.js';
 import type { DirtyTextDraft } from '../../model/workspace-file-workbench.js';
 import InlineFindBar from './InlineFindBar.vue';
 import WorkspaceFilePageFrame from './WorkspaceFilePageFrame.vue';
 import WorkspacePreviewContextMenu from './WorkspacePreviewContextMenu.vue';
 
-const CodeFileEditor = defineAsyncComponent(() => import('./CodeFileEditor.vue'));
+const CodeFileEditor = defineAsyncComponent(() => import('@myagentroam/code-editor/editor'));
 const MarkdownFilePreview = defineAsyncComponent(() => import('./MarkdownFilePreview.vue'));
 
 interface FileContent {
@@ -1182,6 +1182,7 @@ defineExpose({
           ref="codeEditor"
           v-model="editorContent"
           :accessible-label="translate('generated.filePreviewDialog.codeEditorPreview')"
+          :locale="currentLocale()"
           :path="file.path"
           :read-only="!editing"
           :target-line="targetLine"

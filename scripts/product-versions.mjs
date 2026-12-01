@@ -22,6 +22,8 @@ const productPaths = [
   'packages/server-core',
   'packages/web-core',
   'packages/file-preview',
+  'packages/code-editor',
+  'packages/markdown-preview',
   'mar-agent/extensions/subagent'
 ];
 export const MAIN_PACKAGE_PATHS = [...productPaths, ...commonPaths].map((path) =>
@@ -90,6 +92,10 @@ export async function readReleaseVersions(directory = root) {
   check(codeNavigation.private === true, 'RELEASE_CODE_NAVIGATION_PUBLIC');
   const filePreview = products.find((pkg) => pkg.name === '@myagentroam/file-preview');
   check(filePreview?.private === true, 'RELEASE_FILE_PREVIEW_PUBLIC');
+  for (const name of ['code-editor', 'markdown-preview']) {
+    const pkg = products.find((product) => product.name === `@myagentroam/${name}`);
+    check(pkg?.private === true, 'RELEASE_WEB_FEATURE_PACKAGE_PUBLIC');
+  }
   const binaries = await json(resolve(directory, 'packages/binaries/package.json'));
   check(
     binaries.name === '@myagentroam/binaries' &&

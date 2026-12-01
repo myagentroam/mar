@@ -9,7 +9,7 @@ import { appendComposerQuote } from '../../src/util/composer-quote.js';
 import { composerMessagePresentation } from '../../src/util/composer-message.js';
 import { composerReferenceDescription } from '../../src/util/composer-reference.js';
 import { displayConversationItem } from '../../src/util/conversation-domain.js';
-import { unifiedDiffLines } from '../../src/util/quote-selection.js';
+import { unifiedDiffLines } from '@myagentroam/code-editor/diff-lines';
 
 function fileQuoteDraft(text = 'selected excerpt', startLine = 4): ComposerQuoteDraft {
   return {

@@ -1,3 +1,4 @@
+import { codeEditorSearchLabels } from '@myagentroam/code-editor/search-labels';
 import { imagePreviewLabels } from '@myagentroam/file-preview/image-labels';
 
 export const filePreviewEnUS = {
@@ -135,21 +136,7 @@ export const filePreviewEnUS = {
     saving: 'Wait for file saving to finish before previewing.',
     unavailable: 'Unable to start the HTML preview. Check file access and the preview origin.'
   },
-  inlineFind: {
-    label: 'Find in file',
-    placeholder: 'Find',
-    shortcutDescription: 'Find in a text file preview or Diff',
-    previous: 'Previous match',
-    next: 'Next match',
-    close: 'Close find',
-    replacePlaceholder: 'Replace with',
-    selectAll: 'Select all matches',
-    matchCase: 'Match case',
-    regexp: 'Regular expression',
-    wholeWord: 'Whole word',
-    replace: 'Replace',
-    replaceAll: 'Replace all'
-  },
+  inlineFind: codeEditorSearchLabels('en-US'),
   gitDiffViewer: {
     mobileSummary: 'Diff summary',
     mobileFileSummary: 'Files {value0} / {value1}',

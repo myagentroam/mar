@@ -1,14 +1,6 @@
-import type { FileReference } from '@myagentroam/code-navigation';
+export type { FileNavigationRequest } from '@myagentroam/code-editor/navigation';
 
 export type WorkspaceNavigationNotice = 'LIMITED' | 'UNAVAILABLE';
-
-export interface FileNavigationRequest {
-  readonly reference: FileReference;
-  readonly sourceContext: {
-    readonly text: string;
-    readonly position: number;
-  };
-}
 
 export interface WorkspaceNavigationTarget {
   readonly source: 'DEFINITION' | 'REFERENCE' | 'FILE';

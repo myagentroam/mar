@@ -3,7 +3,7 @@ import type { ComposerQuoteTarget } from '../../model/composer-quote.js';
 import { onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { filePreviewErrorSummary } from '../../util/error-presentation.js';
 import type { WorkspaceFileTab } from '../../util/workspace-file-tab.js';
-import type { FileNavigationRequest } from './CodeFileEditor.vue';
+import type { FileNavigationRequest } from '@myagentroam/code-editor/navigation';
 import GitDiffViewer from './GitDiffViewer.vue';
 
 const props = defineProps<{

@@ -333,6 +333,48 @@ importers:
 
   packages/browser-vnc: {}
 
+  packages/code-editor:
+    dependencies:
+      '@codemirror/autocomplete':
+        specifier: ^6.20.3
+        version: 6.20.3
+      '@codemirror/language':
+        specifier: ^6.12.4
+        version: 6.12.4
+      '@codemirror/language-data':
+        specifier: ^6.5.2
+        version: 6.5.2
+      '@codemirror/search':
+        specifier: ^6.7.1
+        version: 6.7.1
+      '@codemirror/state':
+        specifier: ^6.7.1
+        version: 6.7.1
+      '@codemirror/view':
+        specifier: ^6.43.9
+        version: 6.43.9
+      '@lezer/highlight':
+        specifier: ^1.2.3
+        version: 1.2.3
+      '@myagentroam/code-navigation':
+        specifier: workspace:*
+        version: link:../code-navigation
+      '@myagentroam/mar-ui':
+        specifier: workspace:*
+        version: link:../mar-ui
+      codemirror:
+        specifier: ^6.0.2
+        version: 6.0.2
+      dompurify:
+        specifier: ^3.5.0
+        version: 3.5.0
+      highlight.js:
+        specifier: ^11.12.0
+        version: 11.12.0
+      vue:
+        specifier: ^3.5.46
+        version: 3.5.46(typescript@5.9.3)
+
   packages/code-navigation: {}
 
   packages/computer-runtime-darwin-arm64: {}
@@ -358,6 +400,9 @@ importers:
       '@myagentroam/mar-ui':
         specifier: workspace:*
         version: link:../mar-ui
+      '@myagentroam/markdown-preview':
+        specifier: workspace:*
+        version: link:../markdown-preview
       billboard.js:
         specifier: 4.1.4
         version: 4.1.4
@@ -367,6 +412,34 @@ importers:
       docx-preview:
         specifier: 0.4.1
         version: 0.4.1
+      pdfjs-dist:
+        specifier: ^6.2.108
+        version: 6.2.108
+      vue:
+        specifier: ^3.5.46
+        version: 3.5.46(typescript@5.9.3)
+    devDependencies:
+      '@types/d3-format':
+        specifier: 3.0.4
+        version: 3.0.4
+
+  packages/mar-ui:
+    dependencies:
+      async-validator:
+        specifier: 4.2.5
+        version: 4.2.5
+      highlight.js:
+        specifier: ^11.12.0
+        version: 11.12.0
+      vue:
+        specifier: ^3.5.46
+        version: 3.5.46(typescript@5.9.3)
+
+  packages/markdown-preview:
+    dependencies:
+      '@myagentroam/mar-ui':
+        specifier: workspace:*
+        version: link:../mar-ui
       dompurify:
         specifier: ^3.5.0
         version: 3.5.0
@@ -379,28 +452,13 @@ importers:
       mermaid:
         specifier: ^11.17.1
         version: 11.17.1
-      pdfjs-dist:
-        specifier: ^6.2.108
-        version: 6.2.108
       vue:
         specifier: ^3.5.46
         version: 3.5.46(typescript@5.9.3)
     devDependencies:
-      '@types/d3-format':
-        specifier: 3.0.4
-        version: 3.0.4
       '@types/markdown-it':
         specifier: ^14.1.2
         version: 14.1.2
-
-  packages/mar-ui:
-    dependencies:
-      async-validator:
-        specifier: 4.2.5
-        version: 4.2.5
-      vue:
-        specifier: ^3.5.46
-        version: 3.5.46(typescript@5.9.3)
 
   packages/protocol:
     dependencies:
@@ -456,27 +514,9 @@ importers:
 
   packages/web-core:
     dependencies:
-      '@codemirror/autocomplete':
-        specifier: ^6.20.3
-        version: 6.20.3
-      '@codemirror/language':
-        specifier: ^6.12.4
-        version: 6.12.4
-      '@codemirror/language-data':
-        specifier: ^6.5.2
-        version: 6.5.2
-      '@codemirror/search':
-        specifier: ^6.7.1
-        version: 6.7.1
-      '@codemirror/state':
-        specifier: ^6.7.1
-        version: 6.7.1
-      '@codemirror/view':
-        specifier: ^6.43.9
-        version: 6.43.9
-      '@lezer/highlight':
-        specifier: ^1.2.3
-        version: 1.2.3
+      '@myagentroam/code-editor':
+        specifier: workspace:*
+        version: link:../code-editor
       '@myagentroam/code-navigation':
         specifier: workspace:*
         version: link:../code-navigation
@@ -486,6 +526,9 @@ importers:
       '@myagentroam/mar-ui':
         specifier: workspace:*
         version: link:../mar-ui
+      '@myagentroam/markdown-preview':
+        specifier: workspace:*
+        version: link:../markdown-preview
       '@myagentroam/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -504,27 +547,9 @@ importers:
       '@xterm/xterm':
         specifier: 6.0.0
         version: 6.0.0
-      codemirror:
-        specifier: ^6.0.2
-        version: 6.0.2
-      dompurify:
-        specifier: ^3.5.0
-        version: 3.5.0
       github-markdown-css:
         specifier: 5.9.0
         version: 5.9.0
-      highlight.js:
-        specifier: ^11.12.0
-        version: 11.12.0
-      markdown-it:
-        specifier: ^15.0.3
-        version: 15.0.3
-      markdown-it-task-lists:
-        specifier: ^2.1.1
-        version: 2.1.1
-      mermaid:
-        specifier: ^11.17.1
-        version: 11.17.1
       vue:
         specifier: ^3.5.46
         version: 3.5.46(typescript@5.9.3)
@@ -535,12 +560,12 @@ importers:
         specifier: ^7.4.1
         version: 7.4.1
     devDependencies:
-      '@types/markdown-it':
-        specifier: ^14.1.2
-        version: 14.1.2
       '@vitejs/plugin-vue':
         specifier: ^6.0.8
         version: 6.0.8(vite@7.3.8(@types/node@24.13.3)(terser@5.51.2)(tsx@4.23.12))(vue@3.5.46(typescript@5.9.3))
+      dompurify:
+        specifier: ^3.5.0
+        version: 3.5.0
       vue-tsc:
         specifier: ^3.3.9
         version: 3.3.9(typescript@5.9.3)

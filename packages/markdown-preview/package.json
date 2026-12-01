@@ -1,0 +1,25 @@
+{
+  "name": "@myagentroam/markdown-preview",
+  "version": "0.15.48",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./document": "./src/MarkdownPreview.vue",
+    "./rich": "./src/RichMarkdownPreview.vue",
+    "./url-segments": "./src/util/http-url-segments.ts"
+  },
+  "dependencies": {
+    "@myagentroam/mar-ui": "workspace:*",
+    "dompurify": "^3.5.0",
+    "markdown-it": "^15.0.3",
+    "markdown-it-task-lists": "^2.1.1",
+    "mermaid": "^11.17.1"
+  },
+  "peerDependencies": {
+    "vue": "^3.5.46"
+  },
+  "devDependencies": {
+    "@types/markdown-it": "^14.1.2"
+  }
+}

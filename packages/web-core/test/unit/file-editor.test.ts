@@ -3,7 +3,7 @@ import {
   fileEditorPreferenceService,
   parseFileEditorDefaultMode
 } from '../../src/service/file-editor-preference-service.js';
-import { codeEditorLanguage } from '../../src/util/code-editor-language.js';
+import { codeEditorLanguage } from '@myagentroam/code-editor/language';
 
 describe('Web File Editor Preferences', () => {
   it('defaults to read-only without storage or a valid preference and honors explicit choices', () => {
