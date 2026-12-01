@@ -1,37 +1,14 @@
 import { dirname } from 'node:path';
 import { AgentError } from '@myagentroam/agent';
 import type { LocalAgentExecutionExtensions, AgentHost } from '@myagentroam/agent/host';
-import {
-  bytedArkImageGenToolDefinition,
-  openAiImageGenToolDefinition,
-  executeImageGeneration,
-  type ImageGenerationConfiguration
-} from './image-generation.js';
+import { executeImageGeneration, type ImageGenerationConfiguration } from './image-generation.js';
+import { imageProviderAdapter } from './image-generation-providers.js';
+import { IMAGEGEN_SKILL_NAME } from './image-generation-tool.js';
 import { marAgentGeneratedImagesDirectory } from './generated-images.js';
 import {
   normalizeGeneratedImageDisplayDirectory,
   validateImageGenerationConfiguration
 } from './image-generation-validation.js';
-
-// Every Run exposes a single provider's tool and instructions; storage and transport are shared.
-const openAiImages = {
-  tool: openAiImageGenToolDefinition,
-  skillName: 'openai-imagegen',
-  description:
-    'Guidance for generating or editing PNG images and supported looping GIFs with openai_imagegen.',
-  load: async () => (await import('./openai-imagegen-skill.js')).openAiImagegenSkill()
-};
-const imageProviders = {
-  CODEX: openAiImages,
-  OPENAI_API: openAiImages,
-  BYTED_ARK: {
-    tool: bytedArkImageGenToolDefinition,
-    skillName: 'ark-imagegen',
-    description:
-      'Generate or edit one image with ark_imagegen only when explicitly requested. Load before calling the image tool.',
-    load: async () => (await import('./ark-imagegen-skill.js')).bytedArkImagegenSkill()
-  }
-} as const;
 
 export function createImageGenerationExtensions(input: {
   readonly configuration?: ImageGenerationConfiguration | undefined;
@@ -43,18 +20,16 @@ export function createImageGenerationExtensions(input: {
   if (imageGeneration === undefined) return {};
   validateImageGenerationConfiguration({ imageGeneration });
   const displayDirectory = normalizeGeneratedImageDisplayDirectory(input.displayDirectory);
-  if (!Object.hasOwn(imageProviders, imageGeneration.provider))
-    throw new AgentError('MAR_AGENT_MODEL_CONFIG_INVALID', 'Unsupported image provider.');
-  const { tool, skillName, description, load } =
-    imageProviders[imageGeneration.provider as keyof typeof imageProviders];
+  const { tool } = imageProviderAdapter(imageGeneration.provider);
   return {
     tools: [tool],
     skills: [
       {
-        name: skillName,
-        description,
+        name: IMAGEGEN_SKILL_NAME,
+        description:
+          'Guidance for generating or editing one still PNG with the current image tool.',
         requiredTools: [tool.name],
-        load
+        load: async () => (await import('./imagegen-skill.js')).imagegenSkill()
       }
     ],
     executeTool: async (call, context) => {

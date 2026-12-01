@@ -179,7 +179,7 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY', 'BYTED_ARK'] as const) {
           runner: 'mar-agent',
           cwd: workspacePath,
           clientMessageId: 'image-generation-real-flow',
-          content: `Load the ${toolPrefix}-imagegen skill, then call ${toolPrefix}_imagegen exactly once to generate a simple blue square on a white background, no text. Do not use other tools. Report the generated path.`,
+          content: `Load the imagegen skill, then call ${toolPrefix}_imagegen exactly once to generate a simple blue square on a white background, no text. Do not use other tools. Report the generated path.`,
           modelId: modelId,
           effort: '',
           access: 'full-access'
@@ -190,6 +190,7 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY', 'BYTED_ARK'] as const) {
       await expectRunReleased(app, admin.headers.cookie, nodeId, result.run.id);
 
       expect(modelServer.sawImageTool()).toBe(true);
+      expect(modelServer.sawImageSkillGuidance()).toBe(true);
       expect(modelServer.toolResult()).toContain('Generated image saved to');
       expect(imageRequests).toHaveLength(1);
       expect(imageRequests[0]?.authorization).toBe(
@@ -231,7 +232,7 @@ for (const provider of ['CODEX_OAUTH', 'API_KEY', 'BYTED_ARK'] as const) {
           workspaceId,
           clientMessageId: 'image-edit-flow',
           modelId: modelId,
-          content: `Load ${toolPrefix}-imagegen if needed. Use ${toolPrefix}_imagegen once with referenced_image_paths=[${JSON.stringify(imagePath)}] to change the blue square to a red square, preserve white background. Do not use view_image or other tools. Return saved path.`
+          content: `Load imagegen if needed. Use ${toolPrefix}_imagegen once with referenced_image_paths=[${JSON.stringify(imagePath)}] to change the blue square to a red square, preserve white background. Do not use view_image or other tools. Return saved path.`
         }
       });
       expect(edited.statusCode, edited.body).toBe(202);
@@ -278,6 +279,7 @@ interface AnthropicRequest {
 class ImageToolAnthropicServer {
   readonly #server = createServer((request, response) => void this.#handle(request, response));
   #sawImageTool = false;
+  #sawImageSkillGuidance = false;
   #toolResult = '';
   #sequence = 0;
   constructor(private readonly prefix: string) {}
@@ -304,6 +306,10 @@ class ImageToolAnthropicServer {
     return this.#sawImageTool;
   }
 
+  sawImageSkillGuidance(): boolean {
+    return this.#sawImageSkillGuidance;
+  }
+
   toolResult(): string {
     return this.#toolResult;
   }
@@ -322,19 +328,27 @@ class ImageToolAnthropicServer {
           (tool['name'] === `${this.prefix}_imagegen` ||
             (isRecord(tool['function']) && tool['function']['name'] === `${this.prefix}_imagegen`))
       );
-      if (toolResult(body.messages, 'load-image-skill') === undefined) {
+      const skillResult = toolResult(body.messages, 'load-image-skill');
+      if (skillResult === undefined) {
         sendTools(response, this.#nextId(), [
           {
             id: 'load-image-skill',
-            name: 'skill',
-            input: { name: `${this.prefix}-imagegen` }
+            name: 'skill_load',
+            input: { name: 'imagegen' }
           }
         ]);
         return;
       }
-      const reference = JSON.stringify(body.messages).match(
-        /referenced_image_paths=\[\\"(.*?)\\"\]/u
-      )?.[1];
+      const messages = JSON.stringify(body.messages);
+      if (
+        skillResult !== '{"success":true}' ||
+        !messages.includes("Identify each reference's role.")
+      ) {
+        sendText(response, this.#nextId(), 'Image Skill was not loaded.');
+        return;
+      }
+      this.#sawImageSkillGuidance = true;
+      const reference = messages.match(/referenced_image_paths=\[\\"(.*?)\\"\]/u)?.[1];
       const callId = reference ? 'edit-image' : 'generate-image';
       const imageResult = toolResult(body.messages, callId);
       if (imageResult === undefined) {

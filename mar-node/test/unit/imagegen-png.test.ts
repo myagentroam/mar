@@ -1,12 +1,11 @@
+import { imageProviderAdapter } from '../../src/runner/mar-agent/image-generation-providers.js';
 import { createServer, type Server } from 'node:http';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SecretValue } from '@myagentroam/agent';
 import {
-  bytedArkImageGenToolDefinition,
-  openAiImageGenToolDefinition,
   executeImageGeneration,
   type ImageGenerationConfiguration
 } from '../../src/runner/mar-agent/image-generation.js';
@@ -36,7 +35,7 @@ function credentialProvider() {
     acquire: vi.fn(async () => ({
       revision: 1,
       expiresAt: Date.now() + 60_000,
-      bearer: new SecretValue('animation-test-token'),
+      bearer: new SecretValue('png-test-token'),
       headers: { originator: 'myagentroam' }
     })),
     invalidate: vi.fn(),
@@ -81,7 +80,7 @@ function imageConfiguration(port: number, provider = 'CODEX'): ImageGenerationCo
 }
 
 async function sessionDirectory(): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), 'codex-image-animation-'));
+  const directory = await mkdtemp(join(tmpdir(), 'codex-image-png-'));
   directories.push(directory);
   return directory;
 }
@@ -103,7 +102,7 @@ async function execute(
       credentialProvider: credentialProvider()
     },
     sessionDirectory: await sessionDirectory(),
-    callId: 'animation-test',
+    callId: 'png-test',
     signal: new AbortController().signal,
     readImage:
       options.readImage ??
@@ -126,7 +125,7 @@ async function executeAndRead(
       credentialProvider: credentialProvider()
     },
     sessionDirectory: directory,
-    callId: 'animation-test',
+    callId: 'png-test',
     signal: new AbortController().signal,
     readImage:
       options.readImage ??
@@ -162,12 +161,14 @@ afterEach(async () => {
   );
 });
 
-describe('Codex image animation and transparent background', () => {
-  it('preserves the Codex detail string when GIF output is disabled upstream', async () => {
-    const api = await startApi({ detail: 'GIF output is not enabled for this request.' }, 400);
-    await expect(execute(api, { prompt: 'Make a simple GIF.', gif: {} })).rejects.toMatchObject({
+describe('Image generation PNG and transparent background', () => {
+  it('preserves the Codex detail string when transparency is disabled upstream', async () => {
+    const api = await startApi({ detail: 'Transparency is not enabled for this request.' }, 400);
+    await expect(
+      execute(api, { prompt: 'Make a cutout.', transparent_background: true })
+    ).rejects.toMatchObject({
       code: 'MAR_AGENT_IMAGE_GENERATION_FAILED',
-      publicMessage: 'GIF output is not enabled for this request.',
+      publicMessage: 'Transparency is not enabled for this request.',
       details: { status: 400 }
     });
     expect(api.requests).toHaveLength(1);
@@ -175,37 +176,13 @@ describe('Codex image animation and transparent background', () => {
 
   it('does not expose credentials in a Codex detail error', async () => {
     const api = await startApi({ detail: 'Bearer fake-token must not be exposed.' }, 400);
-    await expect(execute(api, { prompt: 'Make a simple GIF.', gif: {} })).rejects.toMatchObject({
+    await expect(
+      execute(api, { prompt: 'Make a cutout.', transparent_background: true })
+    ).rejects.toMatchObject({
       code: 'MAR_AGENT_IMAGE_GENERATION_FAILED',
       publicMessage: 'Image generation failed with HTTP 400.',
       details: { status: 400 }
     });
-  });
-
-  it('keeps the strict Codex schema limited to selectors, transparency, and GIF options', () => {
-    const schema = openAiImageGenToolDefinition.inputSchema as {
-      readonly additionalProperties?: boolean;
-      readonly properties?: Record<
-        string,
-        {
-          readonly additionalProperties?: boolean;
-          readonly properties?: Record<string, unknown>;
-        }
-      >;
-    };
-    expect(Object.keys(schema.properties ?? {})).toEqual([
-      'prompt',
-      'referenced_image_paths',
-      'num_last_images_to_include',
-      'transparent_background',
-      'gif'
-    ]);
-    expect(schema.additionalProperties).toBe(false);
-    expect(Object.keys(schema.properties?.['gif']?.properties ?? {}).sort()).toEqual([
-      'frame_count',
-      'frame_duration_ms'
-    ]);
-    expect(schema.properties?.['gif']?.additionalProperties).toBe(false);
   });
 
   it('preserves the legacy PNG request shape and maps the default background to opaque', async () => {
@@ -261,14 +238,34 @@ describe('Codex image animation and transparent background', () => {
     expect(api.requests[0]?.body).toHaveProperty('background', 'opaque');
   });
 
+  it.each([
+    [true, 'transparent'],
+    [false, 'opaque'],
+    [null, undefined],
+    [undefined, undefined]
+  ] as const)('maps MAR transparency %s to OpenAI API background %s', async (flag, background) => {
+    const api = await startApi(imageResponse(PNG));
+    await executeAndRead(
+      api,
+      {
+        prompt: 'Generate a PNG.',
+        ...(flag === undefined ? {} : { transparent_background: flag })
+      },
+      { provider: 'OPENAI_API' }
+    );
+    expect(api.requests[0]?.body).toHaveProperty('output_format', 'png');
+    if (background === undefined) expect(api.requests[0]?.body).not.toHaveProperty('background');
+    else expect(api.requests[0]?.body).toHaveProperty('background', background);
+    expect(api.requests[0]?.body).not.toHaveProperty('transparent_background');
+  });
+
   it('treats null options as omitted and maps false transparency to opaque', async () => {
     const api = await startApi(imageResponse(PNG));
     await executeAndRead(api, {
       prompt: 'Keep legacy defaults.',
       referenced_image_paths: null,
       num_last_images_to_include: null,
-      transparent_background: null,
-      gif: null
+      transparent_background: null
     });
 
     expect(api.requests[0]?.body).toMatchObject({
@@ -281,105 +278,42 @@ describe('Codex image animation and transparent background', () => {
     expect(api.requests[0]?.body).not.toHaveProperty('frame_duration_ms');
   });
 
-  it('uses the GIF API format while leaving empty-object frame defaults to the service', async () => {
-    const api = await startApi(imageResponse(GIF));
-    const { artifact, bytes } = await executeAndRead(api, {
-      prompt: 'Animate the scene.',
-      gif: {}
-    });
-
-    expect(api.requests[0]?.body).toMatchObject({
-      prompt: 'Animate the scene.',
-      background: 'opaque',
-      model: MODEL_ID,
-      output_format: 'gif',
-      quality: 'auto',
-      size: 'auto'
-    });
-    expect(api.requests[0]?.body).not.toHaveProperty('frame_count');
-    expect(api.requests[0]?.body).not.toHaveProperty('frame_duration_ms');
-    expect(artifact).toMatchObject({
-      mimeType: 'image/gif',
-      fileName: expect.stringMatching(/\.gif$/u)
-    });
-    expect(bytes).toEqual(GIF);
-  });
-
-  it('treats nullable GIF controls as omitted without leaving GIF mode', async () => {
-    const api = await startApi(imageResponse(GIF));
-    await executeAndRead(api, {
-      prompt: 'Use the service animation defaults.',
-      gif: { frame_count: null, frame_duration_ms: null }
-    });
-
-    expect(api.requests[0]?.body).toHaveProperty('output_format', 'gif');
-    expect(api.requests[0]?.body).not.toHaveProperty('frame_count');
-    expect(api.requests[0]?.body).not.toHaveProperty('frame_duration_ms');
-  });
-
-  it.each([
-    { frame_count: 2, frame_duration_ms: 20 },
-    { frame_count: 16, frame_duration_ms: 2000 }
-  ])(
-    'flattens valid GIF frame bounds to the API request ($frame_count, $frame_duration_ms)',
-    async (gif) => {
-      const api = await startApi(imageResponse(GIF));
-      await executeAndRead(api, { prompt: 'Animate at a boundary.', gif });
-
-      expect(api.requests[0]?.body).toMatchObject({
-        output_format: 'gif',
-        frame_count: gif.frame_count,
-        frame_duration_ms: gif.frame_duration_ms
-      });
+  it.each(['CODEX', 'OPENAI_API', 'BYTED_ARK'])(
+    'rejects empty file references without sending a generate or edit request (%s)',
+    async (provider) => {
+      const api = await startApi(imageResponse(PNG));
+      for (const selectors of [
+        { referenced_image_paths: [] },
+        { referenced_image_paths: [], num_last_images_to_include: 1 }
+      ]) {
+        await expect(
+          execute(api, { prompt: 'Edit this.', ...selectors }, { provider })
+        ).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' });
+      }
+      expect(api.requests).toHaveLength(0);
     }
   );
 
-  it('allows a referenced image to be edited into a GIF', async () => {
-    const api = await startApi(imageResponse(GIF));
-    const referencePath = join(tmpdir(), 'animation-reference.png');
-    const { artifact, bytes } = await executeAndRead(
-      api,
-      {
-        prompt: 'Animate the reference.',
-        referenced_image_paths: [referencePath],
-        gif: { frame_count: 3, frame_duration_ms: 250 }
-      },
-      {
-        readImage: vi.fn(async () => ({ mimeType: 'image/png', data: PNG }))
-      }
-    );
-
-    expect(api.requests[0]?.url).toBe('/images/edits');
-    expect(api.requests[0]?.body).toMatchObject({
-      images: [{ image_url: `data:image/png;base64,${PNG.toString('base64')}` }],
-      output_format: 'gif',
-      frame_count: 3,
-      frame_duration_ms: 250
-    });
-    expect(artifact).toMatchObject({
-      mimeType: 'image/gif',
-      fileName: expect.stringMatching(/\.gif$/u)
-    });
-    expect(bytes).toEqual(GIF);
-  });
-
-  it('chooses saved MIME type and extension from PNG/GIF signatures and preserves bytes', async () => {
-    for (const testCase of [
-      { requestGif: false, data: PNG, mimeType: 'image/png', extension: '.png' },
-      { requestGif: true, data: GIF, mimeType: 'image/gif', extension: '.gif' },
-      { requestGif: true, data: PNG, mimeType: 'image/png', extension: '.png' }
-    ]) {
-      const api = await startApi(imageResponse(testCase.data));
-      const { artifact, bytes } = await executeAndRead(api, {
-        prompt: 'Return the image bytes.',
-        ...(testCase.requestGif ? { gif: {} } : {})
-      });
-
-      expect(artifact.mimeType).toBe(testCase.mimeType);
-      expect(artifact.fileName.endsWith(testCase.extension)).toBe(true);
-      expect(bytes).toEqual(testCase.data);
+  it.each(['CODEX', 'OPENAI_API', 'BYTED_ARK'])(
+    'rejects GIF arguments before a request and never saves GIF responses (%s)',
+    async (provider) => {
+      const api = await startApi(imageResponse(GIF));
+      for (const gif of [{}, null])
+        await expect(
+          execute(api, { prompt: 'Animate this.', gif }, { provider })
+        ).rejects.toMatchObject({
+          code: 'MAR_AGENT_TOOL_INPUT_INVALID'
+        });
+      expect(api.requests).toHaveLength(0);
+      await expect(execute(api, { prompt: 'Generate a PNG.' }, { provider })).rejects.toMatchObject(
+        {
+          code: 'MAR_AGENT_IMAGE_GENERATION_RESPONSE_INVALID'
+        }
+      );
+      expect(api.requests).toHaveLength(1);
+      for (const directory of directories) await expect(readdir(directory)).resolves.toEqual([]);
     }
-  });
+  );
 
   it.each([
     { name: 'unknown signature', data: Buffer.from('not an image') },
@@ -393,18 +327,10 @@ describe('Codex image animation and transparent background', () => {
     });
   });
 
-  it('rejects out-of-range GIF values, invalid option types, and unknown API keys before requesting', async () => {
+  it('rejects invalid option types and unknown API keys before requesting', async () => {
     const api = await startApi(imageResponse(PNG));
     const invalidInputs: unknown[] = [
       { prompt: 'bad', transparent_background: 'true' },
-      { prompt: 'bad', gif: true },
-      { prompt: 'bad', gif: { frame_count: 1 } },
-      { prompt: 'bad', gif: { frame_count: 17 } },
-      { prompt: 'bad', gif: { frame_count: 2.5 } },
-      { prompt: 'bad', gif: { frame_duration_ms: 19 } },
-      { prompt: 'bad', gif: { frame_duration_ms: 2001 } },
-      { prompt: 'bad', gif: { frame_duration_ms: 20.5 } },
-      { prompt: 'bad', gif: { extra: true } },
       { prompt: 'bad', output_format: 'png' },
       { prompt: 'bad', output_compression: 80 },
       { prompt: 'bad', quality: 'high' },
@@ -424,18 +350,18 @@ describe('Codex image animation and transparent background', () => {
     expect(api.requests).toEqual([]);
   });
 
-  it('keeps the Ark schema unchanged and rejects Codex-only animation arguments', async () => {
-    expect(Object.keys(bytedArkImageGenToolDefinition.inputSchema.properties ?? {}).sort()).toEqual(
-      ['num_last_images_to_include', 'prompt', 'referenced_image_paths']
-    );
+  it('keeps the Ark schema unchanged and rejects OpenAI-only transparency', async () => {
+    expect(
+      Object.keys(imageProviderAdapter('BYTED_ARK').tool.inputSchema.properties ?? {}).sort()
+    ).toEqual(['num_last_images_to_include', 'prompt', 'referenced_image_paths']);
     const api = await startApi(imageResponse(PNG));
-    for (const input of [
-      { prompt: 'Ark rejects this.', transparent_background: true },
-      { prompt: 'Ark rejects this.', gif: {} }
-    ])
-      await expect(execute(api, input, { provider: 'BYTED_ARK' })).rejects.toMatchObject({
-        code: 'MAR_AGENT_TOOL_INPUT_INVALID'
-      });
+    await expect(
+      execute(
+        api,
+        { prompt: 'Ark rejects this.', transparent_background: true },
+        { provider: 'BYTED_ARK' }
+      )
+    ).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' });
     expect(api.requests).toEqual([]);
   });
 
@@ -444,7 +370,7 @@ describe('Codex image animation and transparent background', () => {
       {
         error: {
           code: 'invalid_request_error',
-          message: 'Authorization: Bearer animation-upstream-secret'
+          message: 'Authorization: Bearer png-upstream-secret'
         }
       },
       400
@@ -453,6 +379,6 @@ describe('Codex image animation and transparent background', () => {
       (reason: unknown) => reason
     );
     expect(error).toMatchObject({ code: 'invalid_request_error' });
-    expect(JSON.stringify(error)).not.toContain('animation-upstream-secret');
+    expect(JSON.stringify(error)).not.toContain('png-upstream-secret');
   });
 });
