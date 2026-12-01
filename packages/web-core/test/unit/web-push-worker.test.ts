@@ -26,7 +26,8 @@ async function fixture() {
     account: string;
     foreground: boolean;
     valid: boolean;
-    postMessage: (message: { account: string }, ports: MessagePort[]) => void;
+    focus: () => Promise<void>;
+    postMessage: (message: { type: string; account: string }, ports: MessagePort[]) => void;
   }> = [];
   function addWindow(id: string, account = 'alice', foreground = false) {
     const client = {
@@ -35,11 +36,14 @@ async function fixture() {
       foreground,
       valid: true,
       url: 'https://console.example.test/console',
-      postMessage(message: { account: string }, ports: MessagePort[]) {
-        ports[0]!.postMessage({
-          valid: client.valid && message.account === client.account,
-          foreground: client.foreground
-        });
+      focus: vi.fn(async () => undefined),
+      postMessage(message: { type: string; account: string }, ports: MessagePort[]) {
+        const sameAccount = message.account === client.account;
+        ports[0]!.postMessage(
+          message.type === 'mar.workbench.notification.click'
+            ? { accepted: sameAccount }
+            : { valid: client.valid && sameAccount, foreground: client.foreground }
+        );
         ports[0]!.close();
       }
     };
@@ -163,7 +167,9 @@ async function fixture() {
 describe('shared Worker desktop notification projection', () => {
   it('deduplicates concurrent requests across background tabs and preserves the click target', async () => {
     const f = await fixture();
-    await Promise.all([f.desktop(f.addWindow('one')), f.desktop(f.addWindow('two'))]);
+    const one = f.addWindow('one');
+    const two = f.addWindow('two');
+    await Promise.all([f.desktop(one), f.desktop(two)]);
     expect(f.showNotification).toHaveBeenCalledOnce();
     const [title, options] = f.showNotification.mock.calls[0] as unknown as [
       string,
@@ -171,22 +177,71 @@ describe('shared Worker desktop notification projection', () => {
     ];
     expect(title).toBe(f.message.title);
     expect(options.tag).toBe('mar.workbench:alice:notice-1');
+    one.account = 'bob';
+    two.account = 'bob';
     await f.click(options.data);
     expect(f.openWindow).toHaveBeenCalledWith(
       'https://console.example.test/console?notification=notice-1&notificationAccount=alice'
     );
   });
 
-  it('suppresses background notifications only for a foreground Workbench of the same account', async () => {
-    const f = await fixture();
-    const background = f.addWindow('background');
-    const foreground = f.addWindow('foreground', 'alice', true);
-    await f.desktop(background);
-    expect(f.showNotification).not.toHaveBeenCalled();
-    foreground.account = 'bob';
-    await f.desktop(background, 'other-notice');
-    expect(f.showNotification).toHaveBeenCalledOnce();
-  });
+  it.each(['/', '/index.html'])(
+    'shows desktop notifications from a background Workbench loaded at %s',
+    async (path) => {
+      const f = await fixture();
+      const background = f.addWindow('background');
+      background.url = `https://console.example.test${path}?view=conversations#anchor`;
+      await f.desktop(background);
+      expect(f.showNotification).toHaveBeenCalledOnce();
+    }
+  );
+
+  it.each(['/console', '/', '/index.html'])(
+    'suppresses background notifications only for a same-account foreground Workbench loaded at %s',
+    async (path) => {
+      const f = await fixture();
+      const background = f.addWindow('background');
+      const foreground = f.addWindow('foreground', 'alice', true);
+      foreground.url = `https://console.example.test${path}`;
+      await f.desktop(background);
+      expect(f.showNotification).not.toHaveBeenCalled();
+      foreground.account = 'bob';
+      await f.desktop(background, 'other-notice');
+      expect(f.showNotification).toHaveBeenCalledOnce();
+    }
+  );
+
+  it.each(['/', '/index.html'])(
+    'reuses the same-account Workbench loaded at %s when a notification is clicked',
+    async (path) => {
+      const f = await fixture();
+      const workbench = f.addWindow('workbench');
+      workbench.url = `https://console.example.test${path}`;
+      await f.click({ type: 'mar.workbench.notification', account: 'alice', id: 'notice-1' });
+      expect(workbench.focus).toHaveBeenCalledOnce();
+      expect(f.openWindow).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['https://console.example.test/docs/', 'https://other.example.test/'])(
+    'ignores non-Workbench clients at %s for display and click handling',
+    async (url) => {
+      const f = await fixture();
+      const unrelated = f.addWindow('unrelated');
+      unrelated.url = url;
+      await f.desktop(unrelated);
+      expect(f.showNotification).not.toHaveBeenCalled();
+
+      unrelated.foreground = true;
+      const background = f.addWindow('background');
+      await f.desktop(background);
+      expect(f.showNotification).toHaveBeenCalledOnce();
+
+      await f.click({ type: 'mar.workbench.notification', account: 'alice', id: 'notice-1' });
+      expect(unrelated.focus).not.toHaveBeenCalled();
+      expect(background.focus).toHaveBeenCalledOnce();
+    }
+  );
 
   it('does not show a notification after its source projection becomes invalid', async () => {
     const f = await fixture();

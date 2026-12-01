@@ -290,9 +290,10 @@ setTimeout(() => {
         const relayPath = await connectTerminalBrokerRelay({ serverUrl: process.env.MAR_CTL_SERVER_URL, key: process.env.MAR_CTL_USER_TOKEN, nodeId: node, client }, AbortSignal.timeout(20000));
         const runOnPath = async (path, mode) => {
           const terminalId = await client.createTerminal({ nodeId: node, rows: 24, cols: 80, command: 'printf ' + mode });
+          let output = '';
+          let code;
+          let closeCode;
           try {
-            let output = '';
-            let code;
             let end;
             const finished = new Promise(resolve => { end = resolve; });
             const stream = await path.openStream({ terminalId, onEnd: end, onFrame(raw) {
@@ -304,8 +305,14 @@ setTimeout(() => {
             if (!stream) throw new Error('TERMINAL_STREAM_REQUIRED');
             stream.activate();
             await finished;
-            result[mode] = { code, output };
-          } finally { await client.deleteTerminal({ nodeId: node, terminalId }); }
+          } finally {
+            try { await client.deleteTerminal({ nodeId: node, terminalId }); }
+            catch (error) {
+              if (error.code !== 'TERMINAL_CLOSED') throw error;
+              closeCode = error.code;
+            }
+          }
+          result[mode] = { code, output, closeCode };
         };
         try {
           await runOnPath(relayPath, 'relay');
@@ -349,9 +356,9 @@ setTimeout(() => {
       abandoned: expect.any(String),
       abandonedPid: expect.any(Number),
       computer: 'COMPUTER_REMOTE_DISABLED',
-      relay: { code: 0, output: 'relay' },
-      relayAgain: { code: 0, output: 'relayAgain' },
-      direct: { code: 0, output: 'direct' }
+      relay: { code: 0, output: 'relay', closeCode: 'TERMINAL_CLOSED' },
+      relayAgain: { code: 0, output: 'relayAgain', closeCode: 'TERMINAL_CLOSED' },
+      direct: { code: 0, output: 'direct', closeCode: 'TERMINAL_CLOSED' }
     });
     await expect.poll(() => manager.get(result.abandoned).state).toBe('CLOSED');
     await expect

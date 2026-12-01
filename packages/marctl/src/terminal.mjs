@@ -65,9 +65,15 @@ export async function runTerminalSession({
     if (terminalId !== undefined) {
       try {
         await client.deleteTerminal({ nodeId, terminalId });
-      } catch {
-        if (primaryError === undefined && result === undefined)
-          primaryError = new MarctlError(translate('errors.terminalCloseFailed'));
+      } catch (error) {
+        // A worker can exit before DELETE reaches the Node. Only a confirmed terminal
+        // end satisfies cleanup; do not hide authorization or other close failures.
+        if (
+          primaryError === undefined &&
+          result === undefined &&
+          !(error instanceof MarctlError && error.code === 'TERMINAL_CLOSED')
+        )
+          primaryError = toTerminalCloseError(error, translate);
       }
     }
   }
@@ -106,4 +112,20 @@ function toMarctlError(error, translate) {
   return error instanceof MarctlError
     ? error
     : new MarctlError(translate('errors.terminalSessionFailed'));
+}
+
+function toTerminalCloseError(error, translate) {
+  const summary = translate('errors.terminalCloseFailed');
+  if (!(error instanceof MarctlError)) return new MarctlError(summary);
+  const diagnostics = [
+    error.code,
+    error.requestId && `requestId=${error.requestId}`,
+    error.upstreamRequestId && `upstreamRequestId=${error.upstreamRequestId}`
+  ]
+    .filter(Boolean)
+    .join(', ');
+  return new MarctlError(`${summary} ${error.message}${diagnostics ? ` [${diagnostics}]` : ''}`, {
+    ...error,
+    cause: error
+  });
 }

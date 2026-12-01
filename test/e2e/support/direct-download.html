@@ -5,11 +5,19 @@
     <title>Direct download stream fixture</title>
   </head>
   <body>
-    <button>empty.bin</button>
-    <button>nonempty.bin</button>
+    <button disabled>empty.bin</button>
+    <button disabled>nonempty.bin</button>
     <output>ready</output>
     <script type="module">
       import { createWorkspaceDirectDownloadStream } from '/packages/web-core/src/service/workspace-direct-download-stream-service.ts';
+
+      const workers = navigator.serviceWorker;
+      await workers.register('/service-worker.js');
+      if (!workers.controller) {
+        await new Promise((resolve) =>
+          workers.addEventListener('controllerchange', resolve, { once: true })
+        );
+      }
       for (const button of document.querySelectorAll('button')) {
         button.addEventListener('click', async () => {
           try {
@@ -17,7 +25,11 @@
             const bytes = new TextEncoder().encode(
               fileName === 'empty.bin' ? '' : 'direct download'
             );
-            const stream = await createWorkspaceDirectDownloadStream(fileName, bytes.length);
+            const stream = await createWorkspaceDirectDownloadStream(
+              fileName,
+              bytes.length,
+              async () => workers.controller ?? undefined
+            );
             if (bytes.length > 0) await stream.sink.write(bytes);
             await stream.sink.close();
             document.querySelector('output').textContent = 'closed';
@@ -25,6 +37,7 @@
             document.querySelector('output').textContent = String(error);
           }
         });
+        button.disabled = false;
       }
     </script>
   </body>
