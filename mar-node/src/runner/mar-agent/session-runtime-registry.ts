@@ -25,7 +25,21 @@ export interface MarAgentRunLifetime {
 export interface MarAgentRuntimeUse {
   readonly runtime: MarAgentSessionRuntime;
   assertUsable(): void;
+  startTitle(
+    work: (
+      signal: AbortSignal,
+      modelSignal: AbortSignal,
+      priorRefresh?: Promise<void>
+    ) => Promise<void>
+  ): boolean;
+  refreshTitle(work: () => Promise<void>): void;
   terminal(): void;
+}
+
+interface SessionTitleTask {
+  readonly lifetime: AbortController;
+  readonly modelRequest: AbortController;
+  readonly settled: Promise<void>;
 }
 
 interface Entry {
@@ -34,6 +48,8 @@ interface Entry {
   runtime?: MarAgentSessionRuntime;
   current?: MarAgentRunLifetime;
   acquisition?: Promise<MarAgentRuntimeUse>;
+  title?: SessionTitleTask;
+  titleRefresh?: Promise<void>;
   idleTimer?: NodeJS.Timeout;
   release?: { reason: ReleaseReason; result: Promise<void> };
 }
@@ -45,6 +61,7 @@ type ReleaseReason =
   | 'host_configuration_changed'
   | 'idle_expired';
 
+/** Owns warm Runtime admission and release, including best-effort title work per Entry. */
 export class MarAgentSessionRuntimeRegistry {
   readonly #entries = new Map<string, Entry>();
   #disposed = false;
@@ -96,7 +113,7 @@ export class MarAgentSessionRuntimeRegistry {
     entry.users.add(lifetime);
     void lifetime.settled.then(() => entry.users.delete(lifetime));
     // Publish the acquisition before any dependency can synchronously reenter.
-    const acquisition = Promise.resolve().then(async () => {
+    const acquisition = Promise.resolve().then(async (): Promise<MarAgentRuntimeUse> => {
       let uncommitted: MarAgentSessionRuntime | undefined;
       try {
         this.#assertUsable(entry, lifetime);
@@ -114,7 +131,11 @@ export class MarAgentSessionRuntimeRegistry {
                 (category) => existing.fingerprint[category] !== fingerprint[category]
               );
         if (existing !== undefined && changedCategories.length === 0) {
-          await reconfigureSessionRuntime(existing, input, this.resources.modelFactory);
+          await reconfigureSessionRuntime(existing, input, this.resources.modelFactory, () => {
+            // The title adapter is not tracked by SDK model reconfiguration. Stop its old
+            // model request before providers close, without holding up the next Run.
+            entry.title?.modelRequest.abort();
+          });
           this.#assertUsable(entry, lifetime);
           nodeLog('runner.mar-agent.runtime.reused', {
             runtimeId: existing.runtimeId,
@@ -125,9 +146,11 @@ export class MarAgentSessionRuntimeRegistry {
           let nativeId = input.externalSessionId;
           if (existing !== undefined) {
             nativeId = existing.session.id;
+            entry.title?.lifetime.abort();
             await Promise.all(
               [...entry.users].filter((user) => user !== lifetime).map((user) => user.settled)
             );
+            await Promise.all([entry.title?.settled, entry.titleRefresh]);
             this.#assertUsable(entry, lifetime);
             delete entry.runtime;
             await this.#destroyRuntime(
@@ -181,6 +204,8 @@ export class MarAgentSessionRuntimeRegistry {
         return {
           runtime,
           assertUsable: () => this.#assertUsable(entry, lifetime),
+          startTitle: (work) => this.#startTitle(entry, lifetime, runtime, work),
+          refreshTitle: (work) => this.#refreshTitle(entry, lifetime, runtime, work),
           terminal: () => this.#terminal(entry, lifetime)
         };
       } catch (error) {
@@ -264,6 +289,68 @@ export class MarAgentSessionRuntimeRegistry {
     this.#schedule(entry);
   }
 
+  #startTitle(
+    entry: Entry,
+    run: MarAgentRunLifetime,
+    runtime: MarAgentSessionRuntime,
+    work: Parameters<MarAgentRuntimeUse['startTitle']>[0]
+  ): boolean {
+    if (this.#disposed || entry.release || entry.current !== run || entry.title) return false;
+    const lifetime = new AbortController();
+    const modelRequest = new AbortController();
+    // A previous Run's catalog read may still publish an older title. It must not
+    // prevent generation, but the newly saved title must be projected after it.
+    const priorRefresh = entry.titleRefresh;
+    // Register before starting. Only Session teardown joins the task, not Run settlement.
+    const settled = this.#runTitleWork(runtime, run, () =>
+      work(lifetime.signal, AbortSignal.any([lifetime.signal, modelRequest.signal]), priorRefresh)
+    ).finally(() => {
+      delete entry.title;
+    });
+    entry.title = { lifetime, modelRequest, settled };
+    return true;
+  }
+
+  #refreshTitle(
+    entry: Entry,
+    run: MarAgentRunLifetime,
+    runtime: MarAgentSessionRuntime,
+    work: () => Promise<void>
+  ): void {
+    if (
+      this.#disposed ||
+      entry.release ||
+      entry.current !== run ||
+      entry.title ||
+      entry.titleRefresh
+    )
+      return;
+    entry.titleRefresh = this.#runTitleWork(runtime, run, work).finally(() => {
+      delete entry.titleRefresh;
+    });
+  }
+
+  #runTitleWork(
+    runtime: MarAgentSessionRuntime,
+    run: MarAgentRunLifetime,
+    work: () => Promise<void>
+  ): Promise<void> {
+    return Promise.resolve()
+      .then(work)
+      .catch(() => {
+        try {
+          nodeLog('runner.mar-agent.title.failed', {
+            sessionId: runtime.session.id,
+            runId: run.runId,
+            stage: 'task',
+            code: 'MAR_AGENT_TITLE_TASK_FAILED'
+          });
+        } catch {
+          // An unavailable diagnostic sink cannot break Session teardown.
+        }
+      });
+  }
+
   #clearTimer(entry: Entry): void {
     if (entry.idleTimer === undefined) return;
     clearTimeout(entry.idleTimer);
@@ -296,9 +383,11 @@ export class MarAgentSessionRuntimeRegistry {
     const runId = entry.current?.runId;
     const result = Promise.resolve().then(async () => {
       try {
+        entry.title?.lifetime.abort();
         for (const user of entry.users) user.cancel();
         await entry.acquisition?.catch(() => undefined);
         await Promise.all([...entry.users].map((user) => user.settled));
+        await Promise.all([entry.title?.settled, entry.titleRefresh]);
         const runtime = entry.runtime;
         delete entry.runtime;
         if (runtime !== undefined)

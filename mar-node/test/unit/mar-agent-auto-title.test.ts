@@ -47,7 +47,7 @@ const model: MarAgentRuntimeModelConfiguration = {
   enabled: true
 };
 
-async function fixture(commitsInput = true) {
+async function fixture(commitsInput: boolean | ((ordinal: number) => boolean) = true) {
   const home = await mkdtemp(join(tmpdir(), 'mar-node-auto-title-'));
   homes.push(home);
   let pending = true;
@@ -67,7 +67,7 @@ async function fixture(commitsInput = true) {
           type: 'execution.started',
           mode: 'run'
         } as AgentEvent;
-        if (commitsInput) {
+        if (typeof commitsInput === 'function' ? commitsInput(ordinal) : commitsInput) {
           pending = false;
           yield {
             eventId: `input-${ordinal}`,
@@ -377,6 +377,8 @@ describe('Node host auto title', () => {
     'persists and projects a title through the real $kind SDK with $cancellation cancellation',
     async ({ kind, cancellation }) => {
       const f = await fixture();
+      const slowTitle =
+        cancellation === 'before-title' || (kind === 'ordinary' && cancellation === 'none');
       let titleRequested!: () => void;
       let mainRequested!: () => void;
       let titleGenerated!: () => void;
@@ -411,7 +413,7 @@ describe('Node host auto title', () => {
         requests.push({ body, authorization: request.headers.authorization });
         if (body.model === 'title') {
           titleRequested();
-          if (cancellation === 'before-title') await titleGate;
+          if (slowTitle) await titleGate;
         } else if (
           cancellation !== 'none' &&
           requests.filter(({ body }) => body.model === 'current').length === 1
@@ -476,7 +478,7 @@ describe('Node host auto title', () => {
         if (cancellation !== 'before-title') await generated;
         expect(cancel()).toBe(true);
         expect(titleSignal?.aborted).toBe(false);
-        finishTitle();
+        if (kind === 'hosted') finishTitle();
       };
       const hostedInput = {
         conversationId: 'conversation',
@@ -518,11 +520,36 @@ describe('Node host auto title', () => {
           await cancelFirst(() =>
             ordinary.cancel('first', cancellation === 'after-title' ? 'INTERRUPT' : 'CANCEL')
           );
+          if (slowTitle) {
+            await titleRequest;
+            // The title response is still held by the HTTP fixture when the Run becomes terminal.
+            await vi.waitFor(() =>
+              expect(f.host.emit).toHaveBeenCalledWith(
+                'first',
+                cancellation === 'none' ? 'run.completed' : 'run.cancelled',
+                { status: cancellation === 'none' ? 'SUCCEEDED' : 'CANCELLED' },
+                cancellation === 'none' ? 'SUCCEEDED' : 'CANCELLED'
+              )
+            );
+            expect(f.host.syncTitle).not.toHaveBeenCalled();
+            expect(f.host.emit).not.toHaveBeenCalledWith(
+              'first',
+              'run.usage',
+              expect.objectContaining({ purpose: 'title', state: 'succeeded' })
+            );
+            expect(titleSignal?.aborted).toBe(false);
+            finishTitle();
+          }
           await first;
+          await vi.waitFor(() => expect(syncedTitle).toBe('Project inspection'));
           expect(f.host.syncTitle).toHaveBeenCalledTimes(
             cancellation === 'after-failed-sync' ? 2 : 1
           );
-          expect(syncedTitle).toBe('Project inspection');
+          expect(f.host.emit).toHaveBeenCalledWith(
+            'first',
+            'run.usage',
+            expect.objectContaining({ purpose: 'title', state: 'succeeded' })
+          );
           sessionId = f.host.promote.mock.calls[0]![1] as string;
           await managedRun(ordinary)({
             runId: 'second',
@@ -631,8 +658,113 @@ describe('Node host auto title', () => {
     }
   );
 
+  it('publishes Run completion while a native-title refresh without generation is pending', async () => {
+    const f = await fixture();
+    const refresh = Promise.withResolvers<boolean>();
+    f.host.syncTitle.mockReturnValue(refresh.promise);
+    const controller = new MarAgentManagedRunController(new MarAgentRunner(), f.host, {
+      createAgent: f.createAgent,
+      generateTitle: f.generateTitle
+    });
+    const run = managedRun(controller)({
+      runId: 'run',
+      sessionId: 'native-session',
+      externalSessionId: 'native-session',
+      input: 'Continue',
+      cwd: f.home,
+      model,
+      models: f.models,
+      effort: 'low',
+      mode: 'run',
+      mcpServers: [],
+      images: []
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(f.host.syncTitle).toHaveBeenCalledOnce();
+        expect(f.host.emit).toHaveBeenCalledWith(
+          'run',
+          'run.completed',
+          expect.anything(),
+          'SUCCEEDED'
+        );
+      });
+      expect(f.generateTitle).not.toHaveBeenCalled();
+    } finally {
+      refresh.resolve(false);
+      await Promise.all([run, controller.dispose()]);
+    }
+  });
+
+  it('generates on the first committed input even while an earlier native-title refresh is pending', async () => {
+    const f = await fixture((ordinal) => ordinal === 2);
+    const refresh = Promise.withResolvers<boolean>();
+    f.host.syncTitle.mockReturnValueOnce(refresh.promise);
+    const controller = new MarAgentManagedRunController(new MarAgentRunner(), f.host, {
+      createAgent: f.createAgent,
+      generateTitle: f.generateTitle
+    });
+    const input = {
+      sessionId: 'native-session',
+      cwd: f.home,
+      model,
+      models: f.models,
+      effort: 'low',
+      mode: 'run',
+      mcpServers: [],
+      images: []
+    };
+    const first = managedRun(controller)({ ...input, runId: 'first', input: 'Uncommitted' });
+    let second: Promise<void> | undefined;
+    try {
+      await vi.waitFor(() => {
+        expect(f.host.syncTitle).toHaveBeenCalledOnce();
+        expect(f.host.emit).toHaveBeenCalledWith(
+          'first',
+          'run.completed',
+          expect.anything(),
+          'SUCCEEDED'
+        );
+      });
+      expect(f.generateTitle).not.toHaveBeenCalled();
+      second = managedRun(controller)({
+        ...input,
+        runId: 'second',
+        externalSessionId: 'native-session',
+        input: 'Inspect project'
+      });
+      await vi.waitFor(() => {
+        expect(f.host.emit).toHaveBeenCalledWith(
+          'second',
+          'run.completed',
+          expect.anything(),
+          'SUCCEEDED'
+        );
+        expect(f.agent.setSessionTitle).toHaveBeenCalledWith(
+          'native-session',
+          'Project inspection',
+          {
+            automatic: true,
+            executionId: 'execution-2',
+            expectedTitle: 'New session'
+          }
+        );
+      });
+      expect(f.generateTitle).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ prompt: 'Inspect project' })
+      );
+      // Do not project the new title before the older title read finishes.
+      expect(f.host.syncTitle).toHaveBeenCalledOnce();
+      refresh.resolve(true);
+      await vi.waitFor(() => expect(f.host.syncTitle).toHaveBeenCalledTimes(2));
+    } finally {
+      refresh.resolve(false);
+      await Promise.all([first, second, controller.dispose()]);
+    }
+  });
+
   it.each(['run', 'plan'] as const)(
-    'generates once after %s input acceptance and writes before terminal publication',
+    'generates once after %s input acceptance and projects only after the native write',
     async (mode) => {
       const f = await fixture();
       const controller = new MarAgentManagedRunController(new MarAgentRunner(), f.host, {
@@ -652,6 +784,7 @@ describe('Node host auto title', () => {
       };
       try {
         await managedRun(controller)({ ...input, runId: 'run-1' });
+        await vi.waitFor(() => expect(f.host.syncTitle).toHaveBeenCalledOnce());
         expect(f.generateTitle).toHaveBeenCalledWith(
           expect.objectContaining({
             prompt: 'Inspect project',
@@ -684,6 +817,73 @@ describe('Node host auto title', () => {
       }
     }
   );
+
+  it('admits a new Run with replacement credentials while the cancelled title drains', async () => {
+    const f = await fixture();
+    const finish = Promise.withResolvers<string>();
+    let titleSignal: AbortSignal | undefined;
+    f.generateTitle.mockImplementation(({ signal }) => {
+      titleSignal = signal;
+      return finish.promise;
+    });
+    vi.mocked(f.agent.reconfigureModels).mockImplementation(async () => {
+      expect(titleSignal?.aborted).toBe(true);
+    });
+    const controller = new MarAgentManagedRunController(new MarAgentRunner(), f.host, {
+      createAgent: f.createAgent,
+      generateTitle: f.generateTitle
+    });
+    const input = {
+      sessionId: 'native-session',
+      input: 'Inspect project',
+      cwd: f.home,
+      model,
+      models: f.models,
+      effort: 'low',
+      mode: 'run',
+      mcpServers: [],
+      images: []
+    };
+    const first = managedRun(controller)({ ...input, runId: 'first' });
+    let second: Promise<void> | undefined;
+    try {
+      await vi.waitFor(() =>
+        expect(f.host.emit).toHaveBeenCalledWith(
+          'first',
+          'run.completed',
+          expect.anything(),
+          'SUCCEEDED'
+        )
+      );
+      const replacement = {
+        ...model,
+        credential: { type: 'INLINE_API_KEY', value: 'replacement' }
+      };
+      second = managedRun(controller)({
+        ...input,
+        runId: 'second',
+        externalSessionId: 'native-session',
+        model: replacement,
+        models: [replacement, f.models[1]]
+      });
+      await vi.waitFor(() =>
+        expect(f.host.emit).toHaveBeenCalledWith(
+          'second',
+          'run.completed',
+          expect.anything(),
+          'SUCCEEDED'
+        )
+      );
+      expect(f.agent.reconfigureModels).toHaveBeenCalledOnce();
+      expect(f.generateTitle).toHaveBeenCalledOnce();
+      finish.resolve('Stale title');
+      await vi.waitFor(() => expect(f.host.syncTitle).toHaveBeenCalledOnce());
+      expect(f.agent.setSessionTitle).not.toHaveBeenCalled();
+    } finally {
+      finish.resolve('Stale title');
+      await Promise.all([first, second, controller.dispose()]);
+    }
+  });
 
   it.each(['compact', 'resume', 'uncommitted', 'failure', 'persist-failure'] as const)(
     'does not let %s produce an automatic title or fail the main task',
@@ -806,6 +1006,15 @@ describe('Node host auto title', () => {
       let release: Promise<void> | undefined;
       try {
         await titleStarted;
+        if (kind === 'ordinary')
+          await vi.waitFor(() =>
+            expect(f.host.emit).toHaveBeenCalledWith(
+              'run',
+              'run.completed',
+              expect.anything(),
+              'SUCCEEDED'
+            )
+          );
         release =
           kind === 'ordinary'
             ? operation === 'dispose'

@@ -294,7 +294,8 @@ export async function createSessionRuntime(
 export async function reconfigureSessionRuntime(
   existing: MarAgentSessionRuntime,
   input: MarAgentRuntimeRequest,
-  modelFactory: MarAgentRuntimeResources['modelFactory']
+  modelFactory: MarAgentRuntimeResources['modelFactory'],
+  beforeReplacingModels: () => void
 ): Promise<void> {
   const modelFingerprint = sessionModelFingerprint(input);
   const configurations = compactRuntimeConfigurations(input.models, input.compact);
@@ -311,6 +312,7 @@ export async function reconfigureSessionRuntime(
       executionId: input.runId
     });
     try {
+      beforeReplacingModels();
       await existing.agent.reconfigureModels({
         models: sdkModelConfigurations(
           models.filter((model) => input.models.some((candidate) => candidate.id === model.id))
