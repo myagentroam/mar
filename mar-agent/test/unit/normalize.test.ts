@@ -26,22 +26,18 @@ describe('normalizeMessagesForModel', () => {
     expect(messages[2]!.content).toBe('note one');
   });
 
-  it('synthesizes a placeholder result for an orphaned tool_call', () => {
+  it('skips an orphaned tool_call without writing a placeholder to history', () => {
     const messages: ModelMessage[] = [
       { role: 'user', content: 'go' },
       { role: 'tool_call', content: '', callId: 'orphan-1', name: 'read' }
     ];
     const normalized = normalizeMessagesForModel(messages, { supportsImages: false });
-    const placeholder = normalized.findLast((message) => message.role === 'tool');
-    expect(placeholder).toMatchObject({ role: 'tool', callId: 'orphan-1' });
-    expect(placeholder?.content).toContain('orphan-1');
-    expect(placeholder?.content).toContain('interrupted');
-    // The placeholder is model-visible only and never mutates the source history.
+    expect(normalized).toEqual([messages[0]]);
     expect(messages).toHaveLength(2);
     expect(messages.some((message) => message.role === 'tool')).toBe(false);
   });
 
-  it('synthesizes a placeholder for orphaned provider function and custom tool calls', () => {
+  it('skips orphaned native function, custom and client Tool Search calls', () => {
     const messages: ModelMessage[] = [
       { role: 'user', content: 'go' },
       {
@@ -55,12 +51,17 @@ describe('normalizeMessagesForModel', () => {
         content: '',
         provider: 'OPENAI_RESPONSES',
         item: { type: 'custom_tool_call', call_id: 'cc-1', name: 'apply_patch' }
+      },
+      {
+        role: 'provider',
+        content: '',
+        provider: 'OPENAI_RESPONSES',
+        item: { type: 'tool_search_call', call_id: 'search-1', execution: 'client' }
       }
     ];
     const normalized = normalizeMessagesForModel(messages, { supportsImages: false });
-    const placeholders = normalized.filter((message) => message.role === 'tool');
-    expect(placeholders.map((message) => message.callId)).toEqual(['fc-1', 'cc-1']);
-    expect(placeholders.every((message) => message.content.includes('interrupted'))).toBe(true);
+    expect(normalized).toEqual([messages[0]]);
+    expect(messages).toHaveLength(4);
   });
 
   it('leaves answered calls untouched and never duplicates a placeholder', () => {

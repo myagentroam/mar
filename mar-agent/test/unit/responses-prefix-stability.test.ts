@@ -408,11 +408,12 @@ describe('Responses serialized prefix stability', () => {
       let sessionId = '';
       try {
         let session = await agent.createSession({ workspace, title: 'Prefix' });
+        let run = session.openRun();
         const id = session.id;
         sessionId = id;
-        expect((await session.run({ prompt: 'first' }).result()).status).toBe('completed');
+        expect((await run.run({ prompt: 'first' }).result()).status).toBe('completed');
         reverseCatalog = true;
-        const pending = session.run({ prompt: 'middle' });
+        const pending = run.run({ prompt: 'middle' });
         if (boundary === 'cancelled') {
           await vi.waitFor(() => expect(server.requests).toHaveLength(2));
           pending.cancel();
@@ -424,8 +425,9 @@ describe('Responses serialized prefix stability', () => {
           await agent.dispose();
           agent = await create();
           session = await agent.openSession(id);
+          run = session.openRun();
         }
-        expect((await session.run({ prompt: 'last' }).result()).status).toBe('completed');
+        expect((await run.run({ prompt: 'last' }).result()).status).toBe('completed');
         const first = server.requests[0] as {
           instructions: string;
           tools: unknown[];

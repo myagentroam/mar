@@ -3,6 +3,7 @@ import { AgentError } from '../error.js';
 import type { ResponsesRequestBody, ResponsesToolPlaceholders } from './responses-request.js';
 
 export interface ResponsesSessionState {
+  contextGeneration?: string | undefined;
   socket?: WebSocket;
   endpoint?: string;
   credentialRevision?: number;
@@ -53,15 +54,15 @@ export function invalidateResponsesWebSocket(
     terminateWebSocket(socket);
 }
 
-/** One idle state per Adapter; concurrent Turns never share a lease. */
+/** One idle state per HTTP Adapter or WebSocket Run; concurrent Turns never share a lease. */
 export class ResponsesSessionCache {
   #state: ResponsesSessionState = {};
   #leased = false;
   #closed = false;
 
-  checkout(): { readonly state: ResponsesSessionState; readonly lease: boolean } {
+  checkout(reusable = true): { readonly state: ResponsesSessionState; readonly lease: boolean } {
     if (this.#closed) throw new AgentError('MAR_AGENT_DISPOSED', 'Model adapter is disposed.');
-    const lease = !this.#leased;
+    const lease = reusable && !this.#leased;
     const state = lease ? this.#state : {};
     if (lease) {
       this.#state = {};
@@ -86,6 +87,7 @@ export class ResponsesSessionCache {
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
+    // An active Turn still owns its state. Release discards it instead of recaching it.
     invalidateResponsesWebSocket(this.#state, true);
   }
 }

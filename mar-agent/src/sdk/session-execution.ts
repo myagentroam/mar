@@ -8,7 +8,11 @@ import { CompactCoordinator } from '../runtime/compaction/coordinator.js';
 import { CompactRequests } from '../runtime/compaction/requests.js';
 import { DEFAULT_COMPACTION_FOCUS } from '../runtime/compaction/history.js';
 import type { ExecutionMode, ExecutionResult, AgentEvent } from './types.js';
-import type { ModelAdapter, ModelTurnSession } from '../model/contracts.js';
+import type {
+  ModelAdapter,
+  ModelTurnSession,
+  ModelTurnSessionOptions
+} from '../model/contracts.js';
 import { AgentError } from '../error.js';
 import type { SessionModelMessage } from '../session/model-request.js';
 import type { ExecutionToolSources } from './extension-tools.js';
@@ -22,6 +26,7 @@ import {
 export interface InternalExecutionOptions {
   readonly publishHostEvents?: boolean;
   readonly signal?: AbortSignal;
+  readonly modelRunLifetime?: AbortSignal;
   readonly inputSource?: 'parent_agent' | 'extension';
   readonly extensionSource?: ExtensionInputSource;
   readonly automaticInput?: boolean;
@@ -223,8 +228,12 @@ export class SessionExecution {
     this.modelResources = createExecutionModelResources(activeAdapters);
   }
 
-  openMainTurn(adapter: ModelAdapter, ownsAdapter: boolean): ModelTurnSession {
-    return this.modelResources.openTurn(adapter, ownsAdapter);
+  openMainTurn(
+    adapter: ModelAdapter,
+    ownsAdapter: boolean,
+    options?: ModelTurnSessionOptions
+  ): ModelTurnSession {
+    return this.modelResources.openTurn(adapter, ownsAdapter, options);
   }
 
   async runMainLoop(options: ConstructorParameters<typeof ExecutionLoop<RoundToolScope>>[0]) {

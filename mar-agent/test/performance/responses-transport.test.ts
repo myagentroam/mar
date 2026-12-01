@@ -157,10 +157,11 @@ async function runScenario(kind: 'WEBSOCKET_CONTINUATION' | 'HTTP_FULL_HISTORY')
 
   try {
     const session = await agent.createSession({ workspace, title: kind });
+    const run = kind === 'WEBSOCKET_CONTINUATION' ? session.openRun() : session;
     const startedAt = performance.now();
     for (let index = 0; index < EXECUTIONS; index++) {
       const prompt = `Prompt ${index + 1} ${'x'.repeat(CONTENT_CHARACTERS)}`;
-      await expect(session.run({ prompt }).result()).resolves.toMatchObject({
+      await expect(run.run({ prompt }).result()).resolves.toMatchObject({
         status: 'completed',
         finalAnswer: responses[index]!.text
       });
@@ -206,7 +207,7 @@ function summarize(samples: readonly ScenarioMetrics[]) {
 }
 
 describe('Responses transport performance', () => {
-  it('compares WebSocket continuation with ordinary HTTP full-history executions', async () => {
+  it('compares same-Run WebSocket continuation with HTTP full-history executions', async () => {
     const webSocketSamples: ScenarioMetrics[] = [];
     const httpSamples: ScenarioMetrics[] = [];
     for (let sample = 0; sample < SAMPLES; sample++) {

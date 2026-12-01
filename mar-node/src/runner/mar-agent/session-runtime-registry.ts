@@ -33,6 +33,8 @@ export interface MarAgentRuntimeUse {
     ) => Promise<void>
   ): boolean;
   refreshTitle(work: () => Promise<void>): void;
+  /** Defer idle eviction during one logical Run, without keeping its Execution authorized. */
+  retainForRun(): () => void;
   terminal(): void;
 }
 
@@ -45,6 +47,7 @@ interface SessionTitleTask {
 interface Entry {
   readonly aliases: Set<string>;
   readonly users: Set<MarAgentRunLifetime>;
+  runRetainers: number;
   runtime?: MarAgentSessionRuntime;
   current?: MarAgentRunLifetime;
   acquisition?: Promise<MarAgentRuntimeUse>;
@@ -93,7 +96,8 @@ export class MarAgentSessionRuntimeRegistry {
     if (entries.size > 1) return Promise.reject(new Error('MAR_AGENT_SESSION_RUNTIME_ACTIVE'));
     const entry = entries.values().next().value ?? {
       aliases: new Set<string>(),
-      users: new Set<MarAgentRunLifetime>()
+      users: new Set<MarAgentRunLifetime>(),
+      runRetainers: 0
     };
     if (entry.release !== undefined) {
       const release = entry.release;
@@ -206,6 +210,14 @@ export class MarAgentSessionRuntimeRegistry {
           assertUsable: () => this.#assertUsable(entry, lifetime),
           startTitle: (work) => this.#startTitle(entry, lifetime, runtime, work),
           refreshTitle: (work) => this.#refreshTitle(entry, lifetime, runtime, work),
+          retainForRun: () => {
+            this.#assertUsable(entry, lifetime);
+            entry.runRetainers++;
+            return () => {
+              entry.runRetainers--;
+              this.#schedule(entry);
+            };
+          },
           terminal: () => this.#terminal(entry, lifetime)
         };
       } catch (error) {
@@ -248,7 +260,11 @@ export class MarAgentSessionRuntimeRegistry {
       return existing.release.result;
     }
     if (this.#disposed) return this.#disposePromise!;
-    const entry = existing ?? { aliases: new Set([alias]), users: new Set<MarAgentRunLifetime>() };
+    const entry = existing ?? {
+      aliases: new Set([alias]),
+      users: new Set<MarAgentRunLifetime>(),
+      runRetainers: 0
+    };
     if (existing === undefined) this.#entries.set(alias, entry);
     return this.#release(entry, 'session_released');
   }
@@ -360,6 +376,7 @@ export class MarAgentSessionRuntimeRegistry {
   #schedule(entry: Entry): void {
     if (
       entry.runtime === undefined ||
+      entry.runRetainers > 0 ||
       entry.current !== undefined ||
       entry.acquisition !== undefined ||
       entry.release !== undefined ||

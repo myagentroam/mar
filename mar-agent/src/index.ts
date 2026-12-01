@@ -36,6 +36,7 @@ export { openAgentSessionCatalog } from './sdk/session-catalog.js';
 export type {
   Agent,
   AgentLiveSession,
+  AgentRun,
   AgentSession,
   CompactInput,
   CreateAgentOptions,

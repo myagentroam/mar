@@ -754,11 +754,34 @@ export function anthropicMessages(
     );
   const imageMessage = messages.findLastIndex(isRealUserMessage);
   const toolDefinitions = new Map(tools.map((tool) => [tool.name, tool]));
+  // Only generic calls are portable to Anthropic; a retained Responses item alone
+  // must not make its tool result eligible for this request.
+  let pendingCalls: Map<string, number> | undefined;
+  let unpairedTools: Set<number> | undefined;
+  for (const [index, message] of messages.entries()) {
+    if (message.role === 'tool_call') {
+      if (!message.callId) {
+        (unpairedTools ??= new Set()).add(index);
+        continue;
+      }
+      const previous = (pendingCalls ??= new Map()).get(message.callId);
+      if (previous !== undefined) (unpairedTools ??= new Set()).add(previous);
+      pendingCalls.set(message.callId, index);
+    } else if (
+      message.role === 'tool' &&
+      (!message.callId || !pendingCalls?.delete(message.callId))
+    ) {
+      (unpairedTools ??= new Set()).add(index);
+    }
+  }
+  if (pendingCalls !== undefined)
+    for (const index of pendingCalls.values()) (unpairedTools ??= new Set()).add(index);
   const result: { role: string; content: unknown }[] = [];
   let thinkingBytes = 0;
   for (const [index, message] of messages.entries()) {
     if (index === cachePrefixMessages)
       for (const prior of result.slice(-2)) prior.content = withCacheBreakpoint(prior.content);
+    if (unpairedTools?.has(index)) continue;
     const userImages =
       message.role === 'user'
         ? uniqueModelImages(message.images, index === imageMessage ? images : undefined)

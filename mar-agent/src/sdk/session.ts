@@ -29,7 +29,7 @@ import { allowsDirectTool } from '../tools/callers.js';
 import { createExtensionSessionBackend } from './extension-session.js';
 import { createSessionOpen } from './session-open.js';
 import { SessionRuntime } from './session-runtime.js';
-import type { ExecutionMode } from './types.js';
+import type { ExecutionMode, RunInput } from './types.js';
 
 /** SDK Session orchestration owns warm resources; Runtime owns only the model/tool loop. */
 export function createSessionOpener(services: SessionServices) {
@@ -271,6 +271,23 @@ export function createSessionOpener(services: SessionServices) {
     };
     return {
       id: sessionId,
+      openRun: () => {
+        services.assertSessionAdmission(sessionId);
+        const lifetime = new AbortController();
+        const start = (mode: 'run' | 'plan', input: RunInput) => {
+          if (lifetime.signal.aborted)
+            throw new AgentError('MAR_AGENT_DISPOSED', 'Run scope is closed.');
+          return execution(mode, input, {
+            ...(input.clientMessageId ? inputOptions() : {}),
+            modelRunLifetime: lifetime.signal
+          });
+        };
+        return {
+          run: (input) => start('run', input),
+          plan: (input) => start('plan', input),
+          close: () => lifetime.abort()
+        };
+      },
       subscribe: (listener) => {
         services.assertSessionAdmission(sessionId);
         return sessionRuntime.subscribe(listener);

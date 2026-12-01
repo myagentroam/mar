@@ -1,5 +1,6 @@
 import {
   responsesRequestBody,
+  responsesToolContinuationPaired,
   type ResponsesRequestBody,
   type ResponsesToolPlaceholders,
   type ResponsesToolProjection
@@ -30,7 +31,8 @@ import type {
   ModelAttemptDiagnostic,
   ModelEvent,
   ModelRequest,
-  ModelTurnSession
+  ModelTurnSession,
+  ModelTurnSessionOptions
 } from './contracts.js';
 import {
   isRecoverableModelError,
@@ -137,6 +139,7 @@ type ResponsesWebSocketDiagnostic = Pick<
 
 export class OpenAiResponsesAdapter implements ModelAdapter {
   #cache = new ResponsesSessionCache();
+  #webSocketRuns = new Map<AbortSignal, { cache: ResponsesSessionCache; close: () => void }>();
   #configuration: AgentModelConfiguration;
 
   constructor(configuration: AgentModelConfiguration) {
@@ -163,12 +166,40 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
     }
   }
 
-  createTurnSession(): ModelTurnSession {
-    const { state, lease } = this.#cache.checkout();
-    return new OpenAiResponsesTurnSession(this, this.#cache, state, lease);
+  createTurnSession(options?: ModelTurnSessionOptions): ModelTurnSession {
+    const websocket = this.configuration.responsesTransport?.transport === 'WEBSOCKET';
+    const lifetime = options?.runLifetime;
+    let cache = this.#cache;
+    let turn = cache.checkout(!websocket);
+    if (websocket && lifetime !== undefined && !lifetime.aborted) {
+      // The SDK Run retains a healthy socket; a new Provider Turn never inherits sticky state.
+      cache = this.#webSocketRunCache(lifetime);
+      turn = cache.checkout();
+      // A separate Execution can restore a different prefix without closing the socket.
+      if (turn.state.contextGeneration !== options?.contextGeneration) {
+        clearResponsesContinuation(turn.state);
+        turn.state.contextGeneration = options?.contextGeneration;
+      }
+    }
+    return new OpenAiResponsesTurnSession(this, cache, turn.state, turn.lease);
+  }
+
+  #webSocketRunCache(lifetime: AbortSignal): ResponsesSessionCache {
+    const existing = this.#webSocketRuns.get(lifetime);
+    if (existing !== undefined) return existing.cache;
+    const cache = new ResponsesSessionCache();
+    const close = () => {
+      lifetime.removeEventListener('abort', close);
+      this.#webSocketRuns.delete(lifetime);
+      cache.close();
+    };
+    lifetime.addEventListener('abort', close, { once: true });
+    this.#webSocketRuns.set(lifetime, { cache, close });
+    return cache;
   }
 
   async close(): Promise<void> {
+    for (const run of this.#webSocketRuns.values()) run.close();
     this.#cache.close();
   }
 
@@ -583,6 +614,7 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
           text(record(event.item).type) === 'tool_search_call'
         ) {
           const item = record(event.item);
+          if (item.execution === 'server') continue;
           const callId = text(item.call_id) ?? text(item.id) ?? 'unknown';
           let arguments_: unknown = item.arguments ?? {};
           let argumentError: string | undefined;
@@ -1082,7 +1114,7 @@ class OpenAiResponsesTurnSession implements ModelTurnSession {
     const project = (
       input: ModelRequest,
       messages: ModelRequest['messages'],
-      previousOutputItems: readonly Record<string, unknown>[] = []
+      previousOutputItems?: readonly Record<string, unknown>[]
     ) => {
       const toolProjection: ResponsesToolProjection = { direct: new Map(), deferred: new Map() };
       const body = JSON.parse(
@@ -1131,8 +1163,14 @@ class OpenAiResponsesTurnSession implements ModelTurnSession {
           ? suffix.body.input
           : undefined
         : incrementalResponsesInput(this.state, fullRequest().body);
-      if (incremental !== undefined) {
-        const previous = this.state.lastResponse!;
+      const previous = this.state.lastResponse;
+      // A successful response can still leave local tool work unsettled. Its cached calls
+      // cannot be removed by a suffix, so only continue when that suffix can answer them.
+      if (
+        incremental !== undefined &&
+        previous !== undefined &&
+        responsesToolContinuationPaired(previous.outputItems, incremental)
+      ) {
         const inputItemCount = websocket
           ? (this.state.lastInputItemCount ?? 0) + previous.outputItems.length + incremental.length
           : fullRequest().body.input.length;

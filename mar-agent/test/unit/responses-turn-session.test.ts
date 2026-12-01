@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocalAgentHost, type HostSessionResourceSnapshot } from '../../src/host.js';
-import { SecretValue, type AgentModelConfiguration } from '../../src/index.js';
+import {
+  SecretValue,
+  type AgentModelConfiguration,
+  type AgentRun,
+  type AgentSession
+} from '../../src/index.js';
 import { OpenAiResponsesAdapter, openAiInput } from '../../src/model/openai-responses.js';
 import { createAgentWithAdapter as createMarAgent } from '../../src/sdk/agent.js';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
@@ -171,6 +176,178 @@ async function collect(source: AsyncIterable<ModelEvent>) {
 }
 
 describe('OpenAI Responses turn sessions', () => {
+  it('replays restored plan fragments instead of appending them to their original response', async () => {
+    const server = await startResponsesWebSocketServer([], {
+      responsesByRequest: [
+        completedResponse('response-1', 'Intro\n<proposed_plan>\nDo it.\n</proposed_plan>\nOutro')
+          .events,
+        completedResponse('response-2', 'Done').events
+      ]
+    });
+    servers.push(server.server);
+    const home = await mkdtemp(join(tmpdir(), 'mar-responses-restored-plan-'));
+    homes.push(home);
+    const workspace = join(home, 'workspace');
+    await mkdir(workspace);
+    const agent = await createMarAgent({
+      mode: 'normal',
+      host: new LocalAgentHost({ homeDirectory: home, workspace }),
+      models: [configuration(server.baseUrl, provider())]
+    });
+    try {
+      const session = await agent.createSession({ workspace, title: 'Restored plan' });
+      const run = session.openRun();
+      await expect(run.plan({ prompt: 'Make a plan' }).result()).resolves.toMatchObject({
+        status: 'completed'
+      });
+      await expect(run.plan({ prompt: 'Follow the plan' }).result()).resolves.toMatchObject({
+        status: 'completed'
+      });
+      run.close();
+      expect(server.connections()).toBe(1);
+      expect(server.requests).toHaveLength(2);
+      expect(server.requests[1]).not.toHaveProperty('previous_response_id');
+      expect(server.requests[1]!.input).toContainEqual({
+        role: 'user',
+        content: 'Follow the plan'
+      });
+    } finally {
+      await agent.dispose();
+    }
+  });
+
+  it('does not lose new user input when restored history is shorter than the cached prefix', async () => {
+    const first = completedResponse('response-1', 'First answer');
+    const server = await startResponsesWebSocketServer([], {
+      responsesByRequest: [
+        [
+          first.events[0],
+          {
+            type: 'response.output_item.done',
+            item: {
+              type: 'reasoning',
+              id: 'private-item',
+              encrypted_content: 'x'.repeat(1024 * 1024)
+            }
+          },
+          ...first.events.slice(1)
+        ],
+        completedResponse('response-2', 'Second answer').events,
+        completedResponse('response-3', 'Third answer').events
+      ]
+    });
+    servers.push(server.server);
+    const home = await mkdtemp(join(tmpdir(), 'mar-responses-shorter-restored-history-'));
+    homes.push(home);
+    const workspace = join(home, 'workspace');
+    await mkdir(workspace);
+    const agent = await createMarAgent({
+      mode: 'normal',
+      host: new LocalAgentHost({ homeDirectory: home, workspace }),
+      models: [configuration(server.baseUrl, provider())]
+    });
+    try {
+      const session = await agent.createSession({ workspace, title: 'Restored history' });
+      const run = session.openRun();
+      await expect(run.run({ prompt: 'First prompt' }).result()).resolves.toMatchObject({
+        status: 'completed'
+      });
+      await expect(run.run({ prompt: 'Second prompt' }).result()).resolves.toMatchObject({
+        status: 'completed'
+      });
+      await expect(run.run({ prompt: 'Third prompt' }).result()).resolves.toMatchObject({
+        status: 'completed'
+      });
+      run.close();
+      expect(server.connections()).toBe(1);
+      expect(server.requests).toHaveLength(3);
+      expect(server.requests[1]).not.toHaveProperty('previous_response_id');
+      expect(server.requests[1]!.input).toEqual(
+        expect.arrayContaining([
+          { role: 'user', content: 'First prompt' },
+          { role: 'user', content: 'Second prompt' }
+        ])
+      );
+      expect(server.requests[2]).toMatchObject({
+        previous_response_id: 'response-2',
+        input: [{ role: 'user', content: 'Third prompt' }]
+      });
+    } finally {
+      await agent.dispose();
+    }
+  });
+
+  it('continues after cancellation leaves a native call without a result on a warm socket', async () => {
+    const call = {
+      type: 'function_call',
+      id: 'thought-item',
+      call_id: 'abandoned-thought',
+      name: 'thought',
+      arguments: '{"title":"Fixture","content":"Not executed"}',
+      status: 'completed'
+    };
+    const server = await startResponsesWebSocketServer([], {
+      responsesByRequest: [
+        [
+          { type: 'response.created', response: { id: 'unsettled-response' } },
+          { type: 'response.output_item.done', item: call },
+          { type: 'response.completed', response: { id: 'unsettled-response' } }
+        ],
+        completedResponse('answer-response', 'Resumed').events
+      ]
+    });
+    servers.push(server.server);
+    const home = await mkdtemp(join(tmpdir(), 'mar-responses-abandoned-call-'));
+    homes.push(home);
+    const workspace = join(home, 'workspace');
+    await mkdir(workspace);
+    const store = await JsonlSessionStore.open(home);
+    const append = store.append.bind(store);
+    let cancel: (() => void) | undefined;
+    using _append = vi.spyOn(store, 'append').mockImplementation(async (sessionId, record) => {
+      const stored = await append(sessionId, record);
+      if (record.type === 'model.attempt' && record.payload.state === 'SUCCEEDED' && cancel) {
+        const stop = cancel;
+        cancel = undefined;
+        stop();
+      }
+      return stored;
+    });
+    const agent = await createMarAgent({
+      mode: 'normal',
+      host: new LocalAgentHost({ homeDirectory: home, workspace }),
+      sessionStore: store,
+      models: [configuration(server.baseUrl, provider())]
+    });
+    try {
+      vi.stubEnv('MAR_AGENT_EARLY_EXEC', '1');
+      const session = await agent.createSession({ workspace });
+      const run = session.openRun();
+      const first = run.run({ prompt: 'Start' });
+      cancel = () => first.cancel();
+      await expect(first.result()).resolves.toMatchObject({ status: 'cancelled' });
+      expect(_append.mock.calls.map(([, record]) => record)).toContainEqual(
+        expect.objectContaining({
+          type: 'model.context',
+          payload: expect.objectContaining({ item: call })
+        })
+      );
+      await expect(run.run({ prompt: 'Continue' }).result()).resolves.toMatchObject({
+        status: 'completed',
+        finalAnswer: 'Resumed'
+      });
+      expect(server.handshakes).toHaveLength(1);
+      expect(server.requests).toHaveLength(2);
+      expect(server.requests[1]).not.toHaveProperty('previous_response_id');
+      expect(JSON.stringify(server.requests[1]?.input)).not.toContain(call.call_id);
+      expect(JSON.stringify(server.requests[1]?.input)).toContain('Continue');
+    } finally {
+      vi.unstubAllEnvs();
+      await agent.dispose();
+      await store.close();
+    }
+  });
+
   it.each([false, true])(
     'sends only the tool result in the WS suffix (full replay: %s)',
     async (replay) => {
@@ -274,9 +451,10 @@ describe('OpenAI Responses turn sessions', () => {
     });
     const session = await agent.createSession({ workspace, title: 'Effort updates' });
     try {
+      const run = session.openRun();
       for (const [index, effort] of (['high', 'low', 'low', 'high'] as const).entries())
         await expect(
-          session.run({ prompt: `Prompt ${index}`, reasoningEffort: effort }).result()
+          run.run({ prompt: `Prompt ${index}`, reasoningEffort: effort }).result()
         ).resolves.toMatchObject({ status: 'completed', finalAnswer: `Answer ${index}` });
       const expectedUpdate = (effort: 'high' | 'low') => ({
         type: 'configuration_update',
@@ -308,9 +486,10 @@ describe('OpenAI Responses turn sessions', () => {
         models: [{ ...model, reasoningEfforts: [...model.reasoningEfforts] }]
       });
       const restored = await agent.openSession(session.id);
+      const restoredRun = restored.openRun();
       for (const index of [4, 5])
         await expect(
-          restored.run({ prompt: `Restored ${index}`, reasoningEffort: 'low' }).result()
+          restoredRun.run({ prompt: `Restored ${index}`, reasoningEffort: 'low' }).result()
         ).resolves.toMatchObject({ status: 'completed', finalAnswer: `Answer ${index}` });
       expect(server.requests[4]?.reasoning?.effort).toBe('high');
       expect(
@@ -580,10 +759,9 @@ describe('OpenAI Responses turn sessions', () => {
 
     try {
       const session = await agent.createSession({ workspace, title: 'World-state WebSocket' });
+      const run = session.openRun();
       for (let index = 0; index < responses.length; index++)
-        await expect(
-          session.run({ prompt: `Prompt ${index + 1}` }).result()
-        ).resolves.toMatchObject({
+        await expect(run.run({ prompt: `Prompt ${index + 1}` }).result()).resolves.toMatchObject({
           status: 'completed',
           finalAnswer: `Answer ${index + 1}`
         });
@@ -610,23 +788,27 @@ describe('OpenAI Responses turn sessions', () => {
     }
   });
 
-  it('reuses one default SDK WebSocket across five executions with an 80% connection cache hit rate', async () => {
+  it('reuses a WebSocket only within an explicitly open SDK Run', async () => {
     const executions = Array.from({ length: 5 }, (_, index) => ({
       prompt: `Prompt ${index + 1}`,
       response: completedResponse(`response-${index + 1}`, `Answer ${index + 1}`)
     }));
     const server = await startResponsesWebSocketServer([], {
-      responsesByRequest: executions.map(({ response }, index) => [
-        ...(index < executions.length - 1
-          ? [
-              {
-                type: 'response.metadata',
-                headers: { 'x-codex-turn-state': `turn-state-${index + 1}` }
-              }
-            ]
-          : []),
-        ...response.events
-      ])
+      responsesByRequest: [
+        ...executions.map(({ response }, index) => [
+          ...(index < executions.length - 1
+            ? [
+                {
+                  type: 'response.metadata',
+                  headers: { 'x-codex-turn-state': `turn-state-${index + 1}` }
+                }
+              ]
+            : []),
+          ...response.events
+        ]),
+        completedResponse('new-run', 'New Run').events,
+        completedResponse('standalone', 'Standalone').events
+      ]
     });
     servers.push(server.server);
     const home = await mkdtemp(join(tmpdir(), 'mar-responses-turn-session-'));
@@ -641,15 +823,16 @@ describe('OpenAI Responses turn sessions', () => {
 
     try {
       const session = await agent.createSession({ workspace, title: 'Turn session' });
+      const run = session.openRun();
       for (const { prompt, response } of executions)
-        await expect(session.run({ prompt }).result()).resolves.toMatchObject({
+        await expect(run.run({ prompt }).result()).resolves.toMatchObject({
           status: 'completed',
           finalAnswer: response.item.content[0]?.text
         });
 
       expect(server.connections()).toBe(1);
+      expect(server.closedConnections()).toBe(0);
       expect(server.requests).toHaveLength(executions.length);
-      expect((server.requests.length - server.connections()) / server.requests.length).toBe(0.8);
       for (const [index, request] of server.requests.entries()) {
         expect(request).not.toHaveProperty('client_metadata.x-codex-turn-state');
         if (index === 0) {
@@ -661,6 +844,27 @@ describe('OpenAI Responses turn sessions', () => {
           input: [{ role: 'user', content: `Prompt ${index + 1}` }]
         });
       }
+      run.close();
+      run.close();
+      expect(() => run.run({ prompt: 'Closed' })).toThrow('Run scope is closed');
+      await expect.poll(server.closedConnections).toBe(1);
+
+      const next = session.openRun();
+      await expect(next.run({ prompt: 'New Run' }).result()).resolves.toMatchObject({
+        status: 'completed'
+      });
+      expect(server.connections()).toBe(2);
+      expect(server.requests[5]).not.toHaveProperty('previous_response_id');
+      expect(JSON.stringify(server.requests[5]?.input)).toContain('Prompt 5');
+      next.close();
+      await expect.poll(server.closedConnections).toBe(2);
+
+      await expect(session.run({ prompt: 'Standalone' }).result()).resolves.toMatchObject({
+        status: 'completed'
+      });
+      expect(server.connections()).toBe(3);
+      expect(server.requests[6]).not.toHaveProperty('previous_response_id');
+      await expect.poll(server.closedConnections).toBe(3);
     } finally {
       await agent.dispose();
     }
@@ -687,7 +891,8 @@ describe('OpenAI Responses turn sessions', () => {
 
     try {
       const session = await agent.createSession({ workspace, title: 'Rebound credentials' });
-      await expect(session.run({ prompt: 'First' }).result()).resolves.toMatchObject({
+      const run = session.openRun();
+      await expect(run.run({ prompt: 'First' }).result()).resolves.toMatchObject({
         status: 'completed',
         finalAnswer: 'First'
       });
@@ -695,7 +900,7 @@ describe('OpenAI Responses turn sessions', () => {
         models: [configuration(server.baseUrl, secondProvider)],
         defaultModelId: 'codex'
       });
-      await expect(session.run({ prompt: 'Second' }).result()).resolves.toMatchObject({
+      await expect(run.run({ prompt: 'Second' }).result()).resolves.toMatchObject({
         status: 'completed',
         finalAnswer: 'Second'
       });
@@ -714,49 +919,58 @@ describe('OpenAI Responses turn sessions', () => {
     }
   });
 
-  it('does not restore a persisted continuation across Compact replacement', async () => {
-    const first = completedResponse('response-1', 'First');
-    const compact = completedResponse('response-compact', 'Current task remains active.');
-    const second = completedResponse('response-2', 'Second');
-    const server = await startResponsesWebSocketServer([], {
-      responsesByRequest: [first.events, compact.events, second.events]
-    });
-    servers.push(server.server);
-    const home = await mkdtemp(join(tmpdir(), 'mar-responses-compact-reset-'));
-    homes.push(home);
-    const workspace = join(home, 'workspace');
-    await mkdir(workspace);
-    let agent = await createMarAgent({
-      mode: 'normal',
-      host: new LocalAgentHost({ homeDirectory: home, workspace }),
-      models: [configuration(server.baseUrl, provider())]
-    });
-    const session = await agent.createSession({ workspace, title: 'Compact reset' });
-
-    try {
-      await expect(session.run({ prompt: 'First' }).result()).resolves.toMatchObject({
-        status: 'completed',
-        finalAnswer: 'First'
+  it.each(['same Run', 'reopened Session'] as const)(
+    'replays the Compact replacement in the %s',
+    async (boundary) => {
+      const first = completedResponse('response-1', 'First');
+      const compact = completedResponse('response-compact', 'Current task remains active.');
+      const second = completedResponse('response-2', 'Second');
+      const server = await startResponsesWebSocketServer([], {
+        responsesByRequest: [first.events, compact.events, second.events]
       });
-      await expect(session.compact().result()).resolves.toMatchObject({ status: 'completed' });
-      await agent.dispose();
-      agent = await createMarAgent({
+      servers.push(server.server);
+      const home = await mkdtemp(join(tmpdir(), 'mar-responses-compact-reset-'));
+      homes.push(home);
+      const workspace = join(home, 'workspace');
+      await mkdir(workspace);
+      let agent = await createMarAgent({
         mode: 'normal',
         host: new LocalAgentHost({ homeDirectory: home, workspace }),
         models: [configuration(server.baseUrl, provider())]
       });
-      const restored = await agent.openSession(session.id);
-      await expect(restored.run({ prompt: 'Second' }).result()).resolves.toMatchObject({
-        status: 'completed',
-        finalAnswer: 'Second'
-      });
+      const session = await agent.createSession({ workspace, title: 'Compact reset' });
 
-      expect(server.requests).toHaveLength(3);
-      expect(server.requests[2]).not.toHaveProperty('previous_response_id');
-    } finally {
-      await agent.dispose();
+      try {
+        const run = session.openRun();
+        await expect(run.run({ prompt: 'First' }).result()).resolves.toMatchObject({
+          status: 'completed',
+          finalAnswer: 'First'
+        });
+        await expect(session.compact().result()).resolves.toMatchObject({ status: 'completed' });
+        let continued: AgentRun | AgentSession = run;
+        if (boundary === 'reopened Session') {
+          await agent.dispose();
+          agent = await createMarAgent({
+            mode: 'normal',
+            host: new LocalAgentHost({ homeDirectory: home, workspace }),
+            models: [configuration(server.baseUrl, provider())]
+          });
+          continued = await agent.openSession(session.id);
+        }
+        await expect(continued.run({ prompt: 'Second' }).result()).resolves.toMatchObject({
+          status: 'completed',
+          finalAnswer: 'Second'
+        });
+
+        expect(server.requests).toHaveLength(3);
+        expect(server.requests[2]).not.toHaveProperty('previous_response_id');
+        expect(JSON.stringify(server.requests[2]?.input)).toContain('Current task remains active.');
+        expect(server.connections()).toBe(boundary === 'same Run' ? 2 : 3);
+      } finally {
+        await agent.dispose();
+      }
     }
-  });
+  );
 
   it('caches a stateful custom adapter across executions and closes it once on deletion', async () => {
     const responses = Array.from({ length: 3 }, (_, index) =>
@@ -795,10 +1009,9 @@ describe('OpenAI Responses turn sessions', () => {
 
     try {
       const session = await agent.createSession({ workspace, title: 'Stateful factory' });
+      const run = session.openRun();
       for (let index = 0; index < responses.length; index++)
-        await expect(
-          session.run({ prompt: `Prompt ${index + 1}` }).result()
-        ).resolves.toMatchObject({
+        await expect(run.run({ prompt: `Prompt ${index + 1}` }).result()).resolves.toMatchObject({
           status: 'completed',
           finalAnswer: `Answer ${index + 1}`
         });
@@ -807,6 +1020,7 @@ describe('OpenAI Responses turn sessions', () => {
       expect(server.connections()).toBe(1);
       await agent.deleteSession(session.id);
       expect(adapters[0]?.closeCalls).toBe(1);
+      await expect.poll(server.closedConnections).toBe(1);
       await agent.dispose();
       disposed = true;
       expect(adapters[0]?.closeCalls).toBe(1);
@@ -928,12 +1142,13 @@ describe('OpenAI Responses turn sessions', () => {
 
     try {
       const session = await agent.createSession({ workspace, title: 'Closed connection' });
-      await expect(session.run({ prompt: 'First' }).result()).resolves.toMatchObject({
+      const run = session.openRun();
+      await expect(run.run({ prompt: 'First' }).result()).resolves.toMatchObject({
         status: 'completed',
         finalAnswer: 'First'
       });
       await expect.poll(server.closedConnections).toBe(1);
-      await expect(session.run({ prompt: 'Second' }).result()).resolves.toMatchObject({
+      await expect(run.run({ prompt: 'Second' }).result()).resolves.toMatchObject({
         status: 'completed',
         finalAnswer: 'Second'
       });
@@ -947,74 +1162,94 @@ describe('OpenAI Responses turn sessions', () => {
     }
   });
 
-  it('reuses the physical WebSocket across turns while resetting sticky turn state', async () => {
-    const first = completedResponse('response-1', 'First');
-    const second = completedResponse('response-2', 'Second');
-    const server = await startResponsesWebSocketServer([], {
-      responsesByRequest: [
-        [
-          {
-            type: 'response.metadata',
-            headers: { 'x-codex-turn-state': 'turn-state-1' }
-          },
-          ...first.events
-        ],
-        second.events
-      ]
-    });
-    servers.push(server.server);
-    const adapter = new OpenAiResponsesAdapter(configuration(server.baseUrl, provider()));
-    const firstTurn = adapter.createTurnSession();
+  it.each([false, true])(
+    'reuses the physical WebSocket across turns without sticky state (prefix replaced: %s)',
+    async (replaced) => {
+      const first = completedResponse('response-1', 'First');
+      const second = completedResponse('response-2', 'Second');
+      const server = await startResponsesWebSocketServer([], {
+        responsesByRequest: [
+          [
+            {
+              type: 'response.metadata',
+              headers: { 'x-codex-turn-state': 'turn-state-1' }
+            },
+            ...first.events
+          ],
+          second.events
+        ]
+      });
+      servers.push(server.server);
+      const adapter = new OpenAiResponsesAdapter(configuration(server.baseUrl, provider()));
+      const runLifetime = new AbortController().signal;
+      const firstTurn = adapter.createTurnSession({ runLifetime });
 
-    try {
-      await collect(
-        firstTurn.start(
-          {
-            system: 'Reply.',
-            messages: [{ role: 'user', content: 'First' }],
-            tools: [],
-            promptCacheKey: 'session-cache-key'
-          },
-          new AbortController().signal
-        )
-      );
-      await firstTurn.close();
-
-      const secondTurn = adapter.createTurnSession();
       try {
         await collect(
-          secondTurn.start(
+          firstTurn.start(
             {
               system: 'Reply.',
-              messages: messagesAfterResponse('First', 'response-1', 'First', 'Second'),
+              messages: [{ role: 'user', content: 'First' }],
               tools: [],
               promptCacheKey: 'session-cache-key'
             },
             new AbortController().signal
           )
         );
-      } finally {
-        await secondTurn.close();
-      }
+        await firstTurn.close();
 
-      expect(server.connections()).toBe(1);
-      expect(server.handshakes).toHaveLength(1);
-      expect(server.handshakes[0]?.['x-client-request-id']).toMatch(/^[0-9a-f-]{36}$/);
-      expect(server.handshakes[0]?.['session-id']).toBe('session-cache-key');
-      expect(server.handshakes[0]?.['thread-id']).toBe('session-cache-key');
-      expect(server.requests).toHaveLength(2);
-      for (const request of server.requests)
-        expect(request).toHaveProperty('prompt_cache_key', 'session-cache-key');
-      expect(server.requests[1]).toMatchObject({
-        previous_response_id: 'response-1',
-        input: [{ role: 'user', content: 'Second' }]
-      });
-      expect(server.requests[1]).not.toHaveProperty('client_metadata.x-codex-turn-state');
-    } finally {
-      await firstTurn.close();
-      await adapter.close();
+        const secondTurn = adapter.createTurnSession({
+          runLifetime,
+          ...(replaced ? { contextGeneration: 'new-compact-checkpoint' } : {})
+        });
+        try {
+          await collect(
+            secondTurn.start(
+              {
+                system: 'Reply.',
+                messages: messagesAfterResponse(
+                  replaced ? 'Replacement prefix' : 'First',
+                  'response-1',
+                  'First',
+                  'Second'
+                ),
+                tools: [],
+                promptCacheKey: 'session-cache-key'
+              },
+              new AbortController().signal
+            )
+          );
+        } finally {
+          await secondTurn.close();
+        }
+
+        expect(server.connections()).toBe(1);
+        expect(server.handshakes).toHaveLength(1);
+        expect(server.handshakes[0]?.['x-client-request-id']).toMatch(/^[0-9a-f-]{36}$/);
+        expect(server.handshakes[0]?.['session-id']).toBe('session-cache-key');
+        expect(server.handshakes[0]?.['thread-id']).toBe('session-cache-key');
+        expect(server.requests).toHaveLength(2);
+        for (const request of server.requests)
+          expect(request).toHaveProperty('prompt_cache_key', 'session-cache-key');
+        if (replaced) {
+          expect(server.requests[1]).not.toHaveProperty('previous_response_id');
+          expect(server.requests[1]!.input).toContainEqual({
+            role: 'user',
+            content: 'Replacement prefix'
+          });
+        } else {
+          expect(server.requests[1]).toMatchObject({
+            previous_response_id: 'response-1',
+            input: [{ role: 'user', content: 'Second' }]
+          });
+        }
+        expect(server.requests[1]).not.toHaveProperty('client_metadata.x-codex-turn-state');
+      } finally {
+        await firstTurn.close();
+        await adapter.close();
+      }
     }
-  });
+  );
 
   it.each([
     ['missing', undefined],
@@ -1517,7 +1752,8 @@ describe('OpenAI Responses turn sessions', () => {
     });
     servers.push(server.server);
     const adapter = new OpenAiResponsesAdapter(configuration(server.baseUrl, provider()));
-    const firstTurn = adapter.createTurnSession();
+    const runLifetime = new AbortController().signal;
+    const firstTurn = adapter.createTurnSession({ runLifetime });
 
     try {
       await collect(
@@ -1532,7 +1768,7 @@ describe('OpenAI Responses turn sessions', () => {
       );
       await firstTurn.close();
 
-      const failedTurn = adapter.createTurnSession();
+      const failedTurn = adapter.createTurnSession({ runLifetime });
       const failedMessages = messagesAfterResponse('First', 'response-1', 'First', 'Second');
       try {
         await expect(
@@ -1551,7 +1787,7 @@ describe('OpenAI Responses turn sessions', () => {
         await failedTurn.close();
       }
 
-      const recoveredTurn = adapter.createTurnSession();
+      const recoveredTurn = adapter.createTurnSession({ runLifetime });
       try {
         await collect(
           recoveredTurn.start(
@@ -1592,7 +1828,8 @@ describe('OpenAI Responses turn sessions', () => {
     });
     servers.push(server.server);
     const adapter = new OpenAiResponsesAdapter(configuration(server.baseUrl, credentials));
-    const firstTurn = adapter.createTurnSession();
+    const runLifetime = new AbortController().signal;
+    const firstTurn = adapter.createTurnSession({ runLifetime });
 
     try {
       await collect(
@@ -1607,7 +1844,7 @@ describe('OpenAI Responses turn sessions', () => {
       );
       await firstTurn.close();
 
-      const secondTurn = adapter.createTurnSession();
+      const secondTurn = adapter.createTurnSession({ runLifetime });
       try {
         await collect(
           secondTurn.start(

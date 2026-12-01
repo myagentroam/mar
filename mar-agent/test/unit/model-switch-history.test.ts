@@ -191,6 +191,123 @@ class ContextualWorldStateHost extends LocalAgentHost {
 }
 
 describe('model switch history recovery', () => {
+  it.each(['openai', 'anthropic'] as const)(
+    'replays only compatible complete client tool pairs through %s',
+    async (protocol) => {
+      const server = await (protocol === 'openai' ? startResponsesServer : startAnthropicServer)(
+        'Continued'
+      );
+      const model = (protocol === 'openai' ? responsesModel : anthropicModel)(
+        'selected',
+        'Selected',
+        server.baseUrl
+      );
+      const home = await mkdtemp(join(tmpdir(), 'mar-incomplete-tool-history-'));
+      homes.push(home);
+      const workspace = join(home, 'workspace');
+      await mkdir(workspace);
+      const store = await JsonlSessionStore.open(home);
+      const agent = await createAgent({
+        mode: 'normal',
+        models: [model],
+        host: new LocalAgentHost({ homeDirectory: home, workspace }),
+        sessionStore: store
+      });
+      try {
+        const session = await agent.createSession({ workspace });
+        for (const payload of [
+          { role: 'tool_call', callId: 'portable-call', name: 'read', arguments: {}, content: '' },
+          { role: 'tool', callId: 'portable-call', name: 'read', isError: true, content: 'Failed' },
+          {
+            role: 'provider',
+            provider: 'OPENAI_RESPONSES',
+            providerModelId: protocol === 'openai' ? 'previous' : model.id,
+            content: '',
+            item: { type: 'function_call', call_id: 'native-only', name: 'read', arguments: '{}' }
+          },
+          {
+            role: 'tool',
+            callId: 'native-only',
+            name: 'read',
+            content: 'Cannot project this call'
+          },
+          {
+            role: 'tool_call',
+            callId: 'incomplete-call',
+            name: 'read',
+            arguments: {},
+            content: ''
+          },
+          { role: 'tool', callId: 'result-only', name: 'read', content: 'Lacks a call' }
+        ])
+          await store.append(session.id, { type: 'model.context', payload });
+        // A later Execution's result must not settle an abandoned call with the same ID.
+        await store.append(session.id, {
+          type: 'model.context',
+          executionId: 'interrupted',
+          payload:
+            protocol === 'openai'
+              ? {
+                  role: 'provider',
+                  provider: 'OPENAI_RESPONSES',
+                  providerModelId: model.id,
+                  content: '',
+                  item: {
+                    type: 'function_call',
+                    call_id: 'reused-id',
+                    name: 'read',
+                    arguments: '{"path":"abandoned-marker"}'
+                  }
+                }
+              : {
+                  role: 'tool_call',
+                  callId: 'reused-id',
+                  name: 'read',
+                  arguments: { path: 'abandoned-marker' },
+                  content: ''
+                }
+        });
+        for (const entry of [
+          { type: 'turn.user', payload: { prompt: 'Follow-up before the settled call' } },
+          {
+            type: 'model.context',
+            payload: {
+              role: 'tool_call',
+              callId: 'reused-id',
+              name: 'read',
+              arguments: { path: 'settled-marker' },
+              content: ''
+            }
+          },
+          {
+            type: 'model.context',
+            payload: { role: 'tool', callId: 'reused-id', name: 'read', content: 'Settled result' }
+          }
+        ])
+          await store.append(session.id, { ...entry, executionId: 'settled' });
+        await expect(session.run({ prompt: 'Continue' }).result()).resolves.toMatchObject({
+          status: 'completed',
+          finalAnswer: 'Continued'
+        });
+        expect(server.requests).toHaveLength(1);
+        const body = JSON.stringify(server.requests[0]);
+        expect(body.match(/portable-call/g)).toHaveLength(2);
+        expect(body).toContain('Failed');
+        expect(body).not.toContain('abandoned-marker');
+        expect(body).toContain('settled-marker');
+        expect(body.indexOf('Follow-up before the settled call')).toBeGreaterThan(-1);
+        expect(body.indexOf('Follow-up before the settled call')).toBeLessThan(
+          body.indexOf('settled-marker')
+        );
+        for (const id of ['native-only', 'incomplete-call', 'result-only'])
+          expect(body).not.toContain(id);
+      } finally {
+        await agent.dispose();
+        await store.close();
+      }
+    }
+  );
+
   it('replays append-only world-state patches through full Responses HTTP history', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mar-context-continuation-'));
     homes.push(home);

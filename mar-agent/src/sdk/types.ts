@@ -63,9 +63,18 @@ export type SteerResult =
     }
   | { readonly status: 'handled' }
   | { readonly status: 'notAccepted' };
+/** Groups sequential Executions for SDK-owned transport reuse, until explicitly closed. */
+export interface AgentRun {
+  run(input: RunInput): ExecutionHandle;
+  plan(input: RunInput): ExecutionHandle;
+  /** Retires transport reuse without cancelling an active Execution. */
+  close(): void;
+}
+
 /** A persisted Session permits one active main execution at a time. */
 export interface AgentSession {
   readonly id: string;
+  openRun(): AgentRun;
   /** Subscribe to future events and atomically capture the currently active Execution, if any. */
   subscribe(listener: (event: import('../runtime/events.js').AgentEvent) => void): {
     readonly activeExecutionId?: string;

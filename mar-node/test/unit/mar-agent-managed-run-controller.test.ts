@@ -196,6 +196,7 @@ describe('MAR Agent managed run projection', () => {
       const session = {
         id: 'native-session',
         subscribe: vi.fn(() => ({ unsubscribe: vi.fn() })),
+        openRun: vi.fn(),
         joinExecution: () => undefined,
         run: vi.fn(handle),
         steer: vi.fn(async () => ({ status: 'notAccepted' as const })),
@@ -366,6 +367,7 @@ describe('MAR Agent managed run projection', () => {
       const session = {
         id: 'native-session',
         subscribe: vi.fn(() => ({ unsubscribe: vi.fn() })),
+        openRun: vi.fn(),
         joinExecution: () => undefined,
         run: vi.fn(handle),
         steer: vi.fn(async () => ({ status: 'notAccepted' as const })),
@@ -525,6 +527,7 @@ describe('MAR Agent managed run projection', () => {
     const session = {
       id: 'native-session',
       subscribe: vi.fn(() => ({ unsubscribe: vi.fn() })),
+      openRun: vi.fn(),
       joinExecution: () => undefined,
       run: vi.fn(handle),
       steer: vi.fn(async () => ({ status: 'notAccepted' as const })),
@@ -670,6 +673,7 @@ describe('MAR Agent managed run projection', () => {
       const session = {
         id: 'native-session',
         subscribe: vi.fn(() => ({ unsubscribe: vi.fn() })),
+        openRun: vi.fn(),
         joinExecution: () => undefined,
         run: vi.fn(() => {
           const executionId = `sdk-execution-${++execution}`;
@@ -889,6 +893,7 @@ describe('MAR Agent managed run projection', () => {
       const session = {
         id: 'native-session',
         subscribe: vi.fn(() => ({ unsubscribe: vi.fn() })),
+        openRun: vi.fn(),
         joinExecution: () => undefined,
         run: vi.fn(() => {
           const executionId = `sdk-execution-${++execution}`;
@@ -1072,6 +1077,7 @@ describe('MAR Agent managed run projection', () => {
     const session = {
       id: 'native-session',
       subscribe: vi.fn(() => ({ unsubscribe: vi.fn() })),
+      openRun: vi.fn(),
       joinExecution: () => undefined,
       run: vi.fn(handle),
       steer: vi.fn(async () => ({ status: 'notAccepted' as const })),
@@ -1236,6 +1242,7 @@ describe('MAR Agent managed run projection', () => {
     const session = {
       id: 'native-session',
       subscribe: vi.fn(() => ({ unsubscribe: vi.fn() })),
+      openRun: vi.fn(),
       joinExecution: () => undefined,
       run: vi.fn(handle),
       steer: vi.fn(async () => ({ status: 'notAccepted' as const })),
@@ -1408,6 +1415,7 @@ describe('MAR Agent managed run projection', () => {
     const session = {
       id: 'native-session',
       subscribe: vi.fn(() => ({ unsubscribe: vi.fn() })),
+      openRun: vi.fn(),
       joinExecution: () => undefined,
       run: vi.fn(handle),
       steer: vi.fn(async () => ({ status: 'notAccepted' as const })),
@@ -1580,6 +1588,7 @@ describe('MAR Agent managed run projection', () => {
       const session = {
         id: 'native-session',
         subscribe: vi.fn(() => ({ unsubscribe: vi.fn() })),
+        openRun: vi.fn(),
         joinExecution: () => undefined,
         run: vi.fn(handle),
         steer: vi.fn(async () => ({ status: 'notAccepted' as const })),

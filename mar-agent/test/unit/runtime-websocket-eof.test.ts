@@ -334,14 +334,15 @@ describe('MAR Agent WebSocket EOF recovery', () => {
         workspace,
         title: 'WebSocket connection limit recovery'
       });
-      await expect(
-        session.run({ prompt: 'Establish the connection' }).result()
-      ).resolves.toMatchObject({
-        status: 'completed'
-      });
+      const run = session.openRun();
+      await expect(run.run({ prompt: 'Establish the connection' }).result()).resolves.toMatchObject(
+        {
+          status: 'completed'
+        }
+      );
 
       await expect(
-        session.run({ prompt: 'Recover after the connection limit' }).result()
+        run.run({ prompt: 'Recover after the connection limit' }).result()
       ).resolves.toMatchObject({
         status: 'completed',
         finalAnswer: 'Tool completed after reconnect'
