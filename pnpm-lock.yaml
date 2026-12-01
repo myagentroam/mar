@@ -347,7 +347,7 @@ importers:
 
   packages/computer-runtime-win32-x64: {}
 
-  packages/mar-file-preview:
+  packages/file-preview:
     dependencies:
       '@file-viewer/pptx':
         specifier: 3.3.7
@@ -480,9 +480,9 @@ importers:
       '@myagentroam/code-navigation':
         specifier: workspace:*
         version: link:../code-navigation
-      '@myagentroam/mar-file-preview':
+      '@myagentroam/file-preview':
         specifier: workspace:*
-        version: link:../mar-file-preview
+        version: link:../file-preview
       '@myagentroam/mar-ui':
         specifier: workspace:*
         version: link:../mar-ui

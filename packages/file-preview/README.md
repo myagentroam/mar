@@ -1,10 +1,10 @@
-# MAR File Preview
+# File Preview
 
 Internal Vue workspace package for read-only file previews. The view and its per-instance service share an explicit, lazy renderer registry for images, audio/video, PDF, Word, Excel, PowerPoint and rendered Markdown.
 
 ```vue
 <script setup lang="ts">
-import { FilePreviewView } from '@myagentroam/mar-file-preview';
+import { FilePreviewView } from '@myagentroam/file-preview';
 
 defineProps<{ file: File }>();
 </script>

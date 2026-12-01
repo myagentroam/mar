@@ -12,7 +12,7 @@ const localImage = {
   )
 };
 
-const packageName = '@myagentroam/mar-file-preview';
+const packageName = '@myagentroam/file-preview';
 const requireFromConsumer = createRequire(
   new URL('../../packages/web-core/package.json', import.meta.url)
 );
@@ -54,7 +54,7 @@ const test = base.extend<{ preview: { surface: Locator; requestedPaths: Readonly
   }
 });
 
-// @test-covers packages/mar-file-preview/src/FilePreviewView.vue
+// @test-covers packages/file-preview/src/FilePreviewView.vue
 test('Local files preview without a MAR app, authentication or download handler', async ({
   page,
   preview: { surface: content }

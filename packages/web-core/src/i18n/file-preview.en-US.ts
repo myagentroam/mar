@@ -1,4 +1,4 @@
-import { imagePreviewLabels } from '@myagentroam/mar-file-preview/image-labels';
+import { imagePreviewLabels } from '@myagentroam/file-preview/image-labels';
 
 export const filePreviewEnUS = {
   filePreview: { loadFailed: 'Unable to load the file.' },

@@ -1,11 +1,7 @@
 <script setup lang="ts">
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
-import {
-  FilePreviewView,
-  type PreviewKind,
-  type PreviewStatus
-} from '@myagentroam/mar-file-preview';
+import { FilePreviewView, type PreviewKind, type PreviewStatus } from '@myagentroam/file-preview';
 import './file-preview.css';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
@@ -21,7 +17,7 @@ import {
 } from '../../service/console-shortcut-keys.js';
 import { type FilePreviewKind } from '../../util/file-preview.js';
 import { fileSizeLabel } from '../../util/file-presentation.js';
-import ImagePreviewControls from '@myagentroam/mar-file-preview/image-controls';
+import ImagePreviewControls from '@myagentroam/file-preview/image-controls';
 import WorkspaceFilePageFrame from './WorkspaceFilePageFrame.vue';
 import FilePreviewState from './FilePreviewState.vue';
 

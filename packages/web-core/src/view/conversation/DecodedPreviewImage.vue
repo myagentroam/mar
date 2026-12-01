@@ -2,7 +2,7 @@
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { computed, ref, shallowRef, watch } from 'vue';
 import { currentLocale, translate } from '../../service/locale-preference-service.js';
-import ImagePreviewViewport from '@myagentroam/mar-file-preview/image-viewport';
+import ImagePreviewViewport from '@myagentroam/file-preview/image-viewport';
 import FilePreviewLoading from '../workspace/FilePreviewLoading.vue';
 import {
   loadConversationImagePreview,

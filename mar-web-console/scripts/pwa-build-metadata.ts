@@ -24,7 +24,7 @@ export function pwaBuildMetadata(prefix: '/'): Plugin {
           .filter(
             (chunk) =>
               chunk.facadeModuleId !== null &&
-              /\/mar-file-preview\/src\/providers\/(?:Docx|Xlsx|Pptx)Preview\.vue$/u.test(
+              /\/file-preview\/src\/providers\/(?:Docx|Xlsx|Pptx)Preview\.vue$/u.test(
                 chunk.facadeModuleId
               )
           )

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FilePreviewView, type PreviewStatus } from '@myagentroam/mar-file-preview';
+import { FilePreviewView, type PreviewStatus } from '@myagentroam/file-preview';
 import { computed } from 'vue';
 import { currentLocale } from '../../service/locale-preference-service.js';
 

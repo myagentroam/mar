@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FilePreviewView } from '@myagentroam/mar-file-preview';
+import { FilePreviewView } from '@myagentroam/file-preview';
 import { computed } from 'vue';
 import { currentLocale } from '../../service/locale-preference-service.js';
 import { resolveMarkdownWorkspacePath } from '../../util/markdown-preview.js';

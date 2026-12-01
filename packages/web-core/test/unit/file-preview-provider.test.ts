@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createFilePreviewService, resolvePreviewKind } from '@myagentroam/mar-file-preview';
+import { createFilePreviewService, resolvePreviewKind } from '@myagentroam/file-preview';
 
 const { load } = vi.hoisted(() => ({ load: vi.fn(async () => ({ name: 'TestRenderer' })) }));
-vi.mock('../../../mar-file-preview/src/providers/built-in-providers.js', () => ({
+vi.mock('../../../file-preview/src/providers/built-in-providers.js', () => ({
   builtInProviders: { image: { load }, pdf: { load }, markdown: { load } }
 }));
 

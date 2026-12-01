@@ -114,11 +114,11 @@ export default defineConfig(({ mode }) => ({
     // These lazy imports are outside the initial module graph. Discover them before
     // the first preview opens so re-optimization cannot invalidate its imports.
     include: [
-      '@myagentroam/web-core > @myagentroam/mar-file-preview > pdfjs-dist',
-      '@myagentroam/web-core > @myagentroam/mar-file-preview > docx-preview',
-      '@myagentroam/web-core > @myagentroam/mar-file-preview > @file-viewer/pptx',
-      '@myagentroam/web-core > @myagentroam/mar-file-preview > @file-viewer/renderer-spreadsheet',
-      '@myagentroam/web-core > @myagentroam/mar-file-preview > @file-viewer/renderer-spreadsheet > e-virt-table/dist/index.es.js'
+      '@myagentroam/web-core > @myagentroam/file-preview > pdfjs-dist',
+      '@myagentroam/web-core > @myagentroam/file-preview > docx-preview',
+      '@myagentroam/web-core > @myagentroam/file-preview > @file-viewer/pptx',
+      '@myagentroam/web-core > @myagentroam/file-preview > @file-viewer/renderer-spreadsheet',
+      '@myagentroam/web-core > @myagentroam/file-preview > @file-viewer/renderer-spreadsheet > e-virt-table/dist/index.es.js'
     ]
   },
   define: {

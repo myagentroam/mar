@@ -259,8 +259,8 @@ test('Node pins binaries while navigation, file preview and CLI remain private w
         { name: '@myagentroam/code-navigation', version: '0.9.7', private: true }
       ],
       [
-        'packages/mar-file-preview',
-        { name: '@myagentroam/mar-file-preview', version: '1.0.0', private: true }
+        'packages/file-preview',
+        { name: '@myagentroam/file-preview', version: '1.0.0', private: true }
       ],
       ['marctl', { name: '@myagentroam/marctl', version: '1.0.0', private: true }]
     ];

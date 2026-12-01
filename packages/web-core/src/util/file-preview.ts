@@ -1,4 +1,4 @@
-import { resolvePreviewKind, type PreviewKind } from '@myagentroam/mar-file-preview/formats';
+import { resolvePreviewKind, type PreviewKind } from '@myagentroam/file-preview/formats';
 import hljs from 'highlight.js/lib/common';
 import dockerfile from 'highlight.js/lib/languages/dockerfile';
 import powershell from 'highlight.js/lib/languages/powershell';
