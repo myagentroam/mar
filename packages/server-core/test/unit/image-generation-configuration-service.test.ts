@@ -69,8 +69,7 @@ function fixture(
           []
         ];
       }
-      if (sql.startsWith('SELECT id FROM mar_agent_image_models ORDER BY id FOR UPDATE'))
-        return [rows(), []];
+      if (sql.includes('FROM mar_agent_image_models ORDER BY id FOR UPDATE')) return [rows(), []];
       if (sql.startsWith('DELETE FROM user_mar_agent_image_model_orders'))
         return [{ affectedRows: 1 }, []];
       if (sql.startsWith('DELETE FROM mar_agent_image_models')) {
@@ -78,20 +77,44 @@ function fixture(
           models = models.filter((model) => (model as Record<string, unknown>).id !== args?.[0]);
         return [{ affectedRows: 1 }];
       }
+      if (sql.startsWith('UPDATE mar_agent_image_models')) {
+        const [name, , provider, config, enabled, sortOrder, , id] = args ?? [];
+        if (Array.isArray(models)) {
+          const index = models.findIndex((model) => (model as Record<string, unknown>).id === id);
+          if (index !== -1)
+            models[index] = {
+              ...(models[index] as object),
+              name,
+              provider,
+              config: JSON.parse(String(config)),
+              enabled: Boolean(enabled),
+              sortOrder
+            };
+        }
+        return [{ affectedRows: 1 }];
+      }
       if (sql.startsWith('INSERT INTO mar_agent_image_models')) {
         const [
           id,
-          name,
-          ,
           ownerType,
           ownerUserId,
           ownerOrganizationId,
+          name,
+          ,
           provider,
           config,
           enabled,
           sortOrder
         ] = args ?? [];
         if (Array.isArray(models)) {
+          if (
+            models.some(
+              (model) =>
+                String((model as Record<string, unknown>).id).toLowerCase() ===
+                String(id).toLowerCase()
+            )
+          )
+            throw Object.assign(new Error('Duplicate ID'), { code: 'ER_DUP_ENTRY' });
           const next = {
             id,
             name,
@@ -104,9 +127,7 @@ function fixture(
             enabled: Boolean(enabled),
             sortOrder
           };
-          const index = models.findIndex((model) => (model as Record<string, unknown>).id === id);
-          if (index === -1) models.push(next);
-          else models[index] = { ...(models[index] as object), ...next };
+          models.push(next);
         }
         return [{ affectedRows: 1 }];
       }
@@ -186,8 +207,8 @@ const codex = {
   id: 'codex',
   name: 'Codex',
   enabled: true,
-  provider: 'CODEX' as const,
-  config: { credentialId: 'credential-1', modelId: 'gpt-image-2' }
+  provider: 'OPENAI' as const,
+  config: { authType: 'CODEX_OAUTH' as const, credentialId: 'credential-1', modelId: 'gpt-image-2' }
 };
 const ark = {
   id: 'ark',
@@ -202,6 +223,117 @@ const ark = {
 };
 
 describe('Ordered image generation catalog', () => {
+  it('keeps OpenAI secrets write-only, supports opt-out of the proxy, and skips unsupported entries', async () => {
+    const openAi = {
+      id: 'openai-key',
+      name: 'OpenAI API key',
+      provider: 'OPENAI' as const,
+      enabled: true,
+      config: {
+        authType: 'API_KEY' as const,
+        modelId: 'gpt-image-2',
+        apiKey: 'image-key-fixture',
+        socks5Url: 'socks5://proxy-user:proxy-pass@proxy.test:1080'
+      }
+    };
+    const f = fixture([openAi, codex]);
+    const [summary, oauth] = await f.service.get(7);
+    expect(summary?.config).toEqual({
+      authType: 'API_KEY',
+      modelId: 'gpt-image-2',
+      hasApiKey: true,
+      hasSocks5Url: true
+    });
+    expect((await f.service.forUser(7, (model) => model.id !== openAi.id))?.id).toBe(codex.id);
+    await f.service.update(7, [summary!, oauth!]);
+    expect((await f.service.forUser(7))?.config).toEqual(openAi.config);
+    await f.service.update(7, [
+      { ...openAi, config: { authType: 'API_KEY', modelId: 'gpt-image-2', socks5Url: null } },
+      oauth!
+    ]);
+    expect((await f.service.forUser(7))?.config).toEqual({
+      authType: 'API_KEY',
+      modelId: 'gpt-image-2',
+      apiKey: 'image-key-fixture'
+    });
+  });
+
+  it.each([undefined, 'socks5://new:password@proxy.test:1080'])(
+    'preserves the current OpenAI key and proxy after an intervening update (proxy %s)',
+    async (socks5Url) => {
+      const openAi = {
+        id: 'openai-key',
+        name: 'OpenAI API key',
+        provider: 'OPENAI' as const,
+        enabled: true,
+        config: {
+          authType: 'API_KEY' as const,
+          modelId: 'gpt-image-2',
+          apiKey: 'stale-key',
+          socks5Url: 'socks5://old:password@proxy.test:1080'
+        }
+      };
+      const f = fixture([openAi]);
+      const [summary] = await f.service.get(7);
+      const updatedConfig = {
+        authType: 'API_KEY' as const,
+        modelId: 'gpt-image-2',
+        apiKey: 'rotated-key',
+        ...(socks5Url === undefined ? {} : { socks5Url })
+      };
+      f.connection.beginTransaction.mockImplementationOnce(async () => {
+        (f.document() as { config: typeof updatedConfig }[])[0]!.config = updatedConfig;
+      });
+
+      await f.service.update(7, [{ ...summary!, name: 'Renamed' }]);
+
+      expect(await f.service.forUser(7)).toMatchObject({ name: 'Renamed' });
+      expect((await f.service.forUser(7))?.config).toEqual(updatedConfig);
+    }
+  );
+
+  it.each(['insert', 'delete'] as const)(
+    'does not apply a stale %s to an OpenAI ID now owned by another user',
+    async (operation) => {
+      const requested = {
+        id: 'openai-key',
+        name: 'New OpenAI model',
+        provider: 'OPENAI',
+        enabled: true,
+        config: { authType: 'API_KEY', modelId: 'gpt-image-2', apiKey: 'new-key' }
+      };
+      const inserted = {
+        ...requested,
+        ownership: { ownerType: 'PERSONAL', ownerUserId: 8 },
+        config: { ...requested.config, apiKey: 'other-owner-key' }
+      };
+      const f = fixture(operation === 'insert' ? [] : [requested]);
+      f.connection.beginTransaction.mockImplementationOnce(async () => {
+        (f.document() as unknown[]).splice(0, 1, inserted);
+      });
+
+      await expect(f.service.update(7, operation === 'insert' ? [requested] : [])).rejects.toThrow(
+        'IMAGE_MODEL_RESOURCE_ADMIN_REQUIRED'
+      );
+      expect(f.document()).toEqual([inserted]);
+      expect(f.connection.rollback).toHaveBeenCalledOnce();
+    }
+  );
+
+  it('does not overwrite a different catalog ID that compares equal in MySQL', async () => {
+    const original = {
+      ...codex,
+      ownership: { ownerType: 'PERSONAL', ownerUserId: 8 }
+    };
+    const f = fixture([original]);
+    const before = structuredClone(f.document());
+    await expect(f.service.update(7, [{ ...ark, id: original.id.toUpperCase() }])).rejects.toThrow(
+      'IMAGE_MODEL_RESOURCE_ADMIN_REQUIRED'
+    );
+    expect(f.document()).toEqual(before);
+    expect(f.connection.rollback).toHaveBeenCalledOnce();
+  });
+
   it.each(['CHATGPT_OAUTH', 'XAI_OAUTH'] as const)(
     'rejects %s bindings and skips them in stored image configurations',
     async (type) => {
@@ -218,7 +350,7 @@ describe('Ordered image generation catalog', () => {
     const missing = { ...ark, config: { apiKey: ark.config.apiKey, modelId: ark.config.modelId } };
     const f = fixture([missing, codex]);
     expect(await f.service.get()).toHaveLength(2);
-    expect((await f.service.forUser(7))?.provider).toBe('CODEX');
+    expect((await f.service.forUser(7))?.provider).toBe('OPENAI');
     const unchanged = await f.service.get();
     await expect(f.service.update(7, unchanged.reverse())).resolves.toHaveLength(2);
     for (const url of [
@@ -243,7 +375,7 @@ describe('Ordered image generation catalog', () => {
     expect(f.details).toHaveBeenCalledWith(7, 'credential-1');
     expect((await f.service.forUser(7))?.provider).toBe('BYTED_ARK');
     await f.service.update(7, [codex, ark]);
-    expect((await f.service.forUser(7))?.provider).toBe('CODEX');
+    expect((await f.service.forUser(7))?.provider).toBe('OPENAI');
   });
   it('skips disabled and out-of-scope entries', async () => {
     const f = fixture(
@@ -329,10 +461,16 @@ describe('Ordered image generation catalog', () => {
       f.execute.mock.calls.some(([sql]) => String(sql).includes('mar_agent_image_models'))
     ).toBe(true);
     expect(f.connection.execute).toHaveBeenCalledWith(
-      expect.stringContaining('INSERT INTO mar_agent_image_models'),
-      expect.arrayContaining(['ark', 'ORGANIZATION', null, 4])
+      expect.stringContaining('UPDATE mar_agent_image_models'),
+      [ark.name, 'ark', ark.provider, expect.any(String), true, 0, expect.any(Number), 'ark']
     );
-    await expect(f.service.forUser(7)).resolves.toEqual(expect.objectContaining({ id: 'ark' }));
+    await expect(f.service.forUser(7)).resolves.toEqual(
+      expect.objectContaining({
+        id: 'ark',
+        config: ark.config,
+        ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 4 }
+      })
+    );
   });
   it('allows reordering an unchanged unavailable credential but validates new bindings', async () => {
     const f = fixture([codex, ark]);

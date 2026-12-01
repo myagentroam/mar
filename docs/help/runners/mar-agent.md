@@ -205,13 +205,15 @@ Node 安装/升级时自动准备 Chromium，启动和抓取时不下载。浏�
 
 选择“调整排序”后拖动排序手柄改变优先级，点击“保存排序”后生效；“取消”会恢复原顺序，排序期间不编辑其他配置。
 
-Codex 配置凭据和模型 ID；火山方舟配置 API Key、模型 ID 和完整的图片生成接口 URL（文生图和图生图共用）。模型 ID 和 URL 不提供默认值，须手动填写；URL 使用 HTTPS，不包含认证信息、查询参数或 fragment。已有 Ark 配置需补齐 URL 后才能使用。Ark Key 保存后不回显，编辑同一项时留空保留。
+**OpenAI** 图片模型提供两种认证方式：选 **Codex OAuth** 使用已有 Codex OAuth 凭据；选 **API Key** 使用 OpenAI API Key 访问官方 Images API。两种方式都需填写支持的图片模型 ID，与会话的文本模型配置独立。API Key 方式可选 `socks5://[username:password@]host:port`；代理从执行 Node 连接，失败不回退直连。Key 和代理地址保存后不回显。编辑时留空保留，勾选“移除已保存的代理并直连”再保存可清除代理。旧 Node 会跳过 API Key 方式；Codex OAuth 不受影响。
+
+**火山方舟**需填写 API Key、模型 ID 和完整的图片生成接口 URL（文生图及编辑共用）。URL 无默认值，使用 HTTPS，不包含认证信息、查询参数或片段。保存后不回显 Key，编辑留空保留。
 
 ### 请求生成或编辑图片
 
-系统管理员保存图片模型目录后，每个 Run 按顺序只选择首个已启用且当前用户可用的图片模型：Codex 要求用户位于凭据作用域且凭据无需重新登录，Ark 要求已配置 Key。不可用项会跳过；全部不可用时仍可进行文本任务。配置变化从下一 Run 生效，请求失败不会自动切换供应商。无论当前使用 Codex、OpenAI Responses、Anthropic Messages 或纯文本 coding 模型，只提供所选 Provider 对应的 `codex_image_gen` / `codex-imagegen` 或 `byted_ark_image_gen` / `byted_ark-imagegen` 工具与 Node 提供的 Skill，不并列启用两套，仅根 Agent 可用，Subagent 不获得这些工具。两者支持文生图和参考图编辑；Ark 固定单图、2K、PNG，不支持组图。你可以直接请求生成或编辑图片，无需安装 Skill 或指定其名称。Agent 的提示要求先加载该 Skill，再进行你请求或明确授权的图片操作；不应仅因任务可以配图就主动增加生图工作。Skill 最初只以名称和用途摘要进入上下文，完整指导按需加载，不会在 HOME 或 Workspace 创建技能文件，也不提供额外的 Python CLI 或 API Key 备用流程。
+每个 Run 按顺序选首个已启用且当前用户和 Node 可用的图片模型；全部不可用时仍可进行文本任务。配置变化从下一 Run 生效，请求失败不会切换供应商。两种 OpenAI 认证方式共用 `openai_imagegen` / `openai-imagegen`；火山方舟使用 `ark_imagegen` / `ark-imagegen`。每次只加载对应工具与 Skill，仅根 Agent 可用。你可直接请求生成或编辑图片，无需安装 Skill，也无需指定工具名。Agent 仅在你请求或明确授权时执行，完整 Skill 按需加载，不提供额外 CLI 或凭据备用流程。
 
-Codex 可请求透明背景和简单循环 GIF：GIF 为 2–16 帧，每帧 20–2000 毫秒，默认 9 帧、200 毫秒；单次保存一个 PNG 或 GIF，实际支持取决于所配置的模型。你可以在请求中直接说明透明背景或动画需求。GIF 原件保留动画；静态缩略图不能用于判断完整动画。
+OpenAI 可请求透明背景，实际支持取决于模型。API Key 模式每次输出一个 PNG；Codex OAuth 模式还可请求简单循环 GIF，实际支持取决于模型及权限。GIF 可用 2–16 帧、每帧 20–2000 毫秒，默认 9 帧、200 毫秒。静态缩略图不能验证动画。火山方舟固定输出一个 2K PNG，不支持组图。
 
 ## Code Mode 工具编排
 

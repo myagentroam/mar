@@ -2,9 +2,9 @@ import { dirname } from 'node:path';
 import { AgentError } from '@myagentroam/agent';
 import type { LocalAgentExecutionExtensions, AgentHost } from '@myagentroam/agent/host';
 import {
-  codexImageGenToolDefinition,
   bytedArkImageGenToolDefinition,
-  executeCodexImageGen,
+  openAiImageGenToolDefinition,
+  executeImageGeneration,
   type ImageGenerationConfiguration
 } from './image-generation.js';
 import { marAgentGeneratedImagesDirectory } from './generated-images.js';
@@ -12,6 +12,26 @@ import {
   normalizeGeneratedImageDisplayDirectory,
   validateImageGenerationConfiguration
 } from './image-generation-validation.js';
+
+// Every Run exposes a single provider's tool and instructions; storage and transport are shared.
+const openAiImages = {
+  tool: openAiImageGenToolDefinition,
+  skillName: 'openai-imagegen',
+  description:
+    'Guidance for generating or editing PNG images and supported looping GIFs with openai_imagegen.',
+  load: async () => (await import('./openai-imagegen-skill.js')).openAiImagegenSkill()
+};
+const imageProviders = {
+  CODEX: openAiImages,
+  OPENAI_API: openAiImages,
+  BYTED_ARK: {
+    tool: bytedArkImageGenToolDefinition,
+    skillName: 'ark-imagegen',
+    description:
+      'Generate or edit one image with ark_imagegen only when explicitly requested. Load before calling the image tool.',
+    load: async () => (await import('./ark-imagegen-skill.js')).bytedArkImagegenSkill()
+  }
+} as const;
 
 export function createImageGenerationExtensions(input: {
   readonly configuration?: ImageGenerationConfiguration | undefined;
@@ -23,23 +43,18 @@ export function createImageGenerationExtensions(input: {
   if (imageGeneration === undefined) return {};
   validateImageGenerationConfiguration({ imageGeneration });
   const displayDirectory = normalizeGeneratedImageDisplayDirectory(input.displayDirectory);
-  const codex = imageGeneration.provider === 'CODEX';
-  if (!codex && imageGeneration.provider !== 'BYTED_ARK')
+  if (!Object.hasOwn(imageProviders, imageGeneration.provider))
     throw new AgentError('MAR_AGENT_MODEL_CONFIG_INVALID', 'Unsupported image provider.');
-  const tool = codex ? codexImageGenToolDefinition : bytedArkImageGenToolDefinition;
+  const { tool, skillName, description, load } =
+    imageProviders[imageGeneration.provider as keyof typeof imageProviders];
   return {
     tools: [tool],
     skills: [
       {
-        name: codex ? 'codex-imagegen' : 'byted_ark-imagegen',
-        description: codex
-          ? 'Guidance for generating or editing PNG images and looping GIFs with codex_image_gen.'
-          : 'Generate or edit one image with byted_ark_image_gen only when explicitly requested. Load before calling the image tool.',
+        name: skillName,
+        description,
         requiredTools: [tool.name],
-        load: async () =>
-          codex
-            ? (await import('./codex-imagegen-skill.js')).codexImagegenSkill()
-            : (await import('./byted-ark-imagegen-skill.js')).bytedArkImagegenSkill()
+        load
       }
     ],
     executeTool: async (call, context) => {
@@ -52,7 +67,7 @@ export function createImageGenerationExtensions(input: {
           'MAR_AGENT_TOOL_INPUT_INVALID',
           'Image execution identity is invalid.'
         );
-      return executeCodexImageGen(call.arguments, {
+      return executeImageGeneration(call.arguments, {
         configuration: { imageGeneration },
         sessionDirectory: dirname(directory),
         ...(displayDirectory === undefined ? {} : { displayDirectory }),

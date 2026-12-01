@@ -9,7 +9,7 @@ import { marAgentRuntimeModelConfigurationSchema } from '@myagentroam/protocol';
 import type { NodeConversationTurn } from '../../src/runtime-model.js';
 import type { MarAgentNormalizedItem } from '../../src/runner/mar-agent/conversation-normalizer.js';
 import { MarAgentHostedConversationRuntime } from '../../src/runner/mar-agent/hosted-conversation-runtime.js';
-import { executeCodexImageGen } from '../../src/runner/mar-agent/image-generation.js';
+import { executeImageGeneration } from '../../src/runner/mar-agent/image-generation.js';
 import { SecretValue } from '@myagentroam/agent';
 import { MarAgentRuntimeModelFactory } from '../../src/runner/mar-agent/runtime-model-factory.js';
 
@@ -159,7 +159,7 @@ it.each(
           (configuration) => ({
             configuration,
             async *start(request): AsyncIterable<ModelEvent> {
-              const name = provider === 'CODEX' ? 'codex_image_gen' : 'byted_ark_image_gen';
+              const name = provider === 'CODEX' ? 'openai_imagegen' : 'ark_imagegen';
               expect(request.tools.some((tool) => tool.name === 'view_image')).toBe(false);
               expect(request.system).toContain('Host-provided');
               expect(request.tools.some((tool) => tool.name === name)).toBe(!codeMode);
@@ -170,7 +170,7 @@ it.each(
               }
               if (round++ === 0) {
                 const skill = {
-                  name: provider === 'CODEX' ? 'codex-imagegen' : 'byted_ark-imagegen'
+                  name: provider === 'CODEX' ? 'openai-imagegen' : 'ark-imagegen'
                 };
                 yield {
                   type: 'client_tool.call',
@@ -266,7 +266,7 @@ it.each(
           )
         )
       ).toBe('SUCCEEDED');
-      const name = provider === 'CODEX' ? 'codex_image_gen' : 'byted_ark_image_gen';
+      const name = provider === 'CODEX' ? 'openai_imagegen' : 'ark_imagegen';
       const completed = events.filter(
         (event) => event.type === 'tool.completed' && event.toolName === name
       );
@@ -309,7 +309,7 @@ it.each(
         sessionId,
         homeDirectory: home
       });
-      const skillName = provider === 'CODEX' ? 'codex-imagegen' : 'byted_ark-imagegen';
+      const skillName = provider === 'CODEX' ? 'openai-imagegen' : 'ark-imagegen';
       expect(liveSkills.map((item) => item.status)).toEqual(['IN_PROGRESS', 'COMPLETED']);
       const [startedSkill, completedSkill] = liveSkills;
       expect(completedSkill?.itemId).toBe(startedSkill?.itemId);
@@ -373,7 +373,7 @@ it.each(['credential', 'body'] as const)(
       entered();
       return new Response(new ReadableStream({ cancel }));
     });
-    const pending = executeCodexImageGen(
+    const pending = executeImageGeneration(
       { prompt: 'A square' },
       {
         configuration: {

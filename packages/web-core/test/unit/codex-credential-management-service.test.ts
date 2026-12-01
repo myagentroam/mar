@@ -407,8 +407,12 @@ describe('Web Codex credential management service', () => {
         id: 'image-1',
         name: 'Image',
         enabled: true,
-        provider: 'CODEX' as const,
-        config: { credentialId: 'credential-1', modelId: 'gpt-image-2' }
+        provider: 'OPENAI' as const,
+        config: {
+          authType: 'CODEX_OAUTH' as const,
+          credentialId: 'credential-1',
+          modelId: 'gpt-image-2'
+        }
       }
     ];
     const service = createCodexCredentialManagementService(async (path, init) => {

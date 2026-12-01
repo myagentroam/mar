@@ -10,6 +10,7 @@ import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarSwitch } from '@myagentroam/mar-ui/switch';
+import { MarCheckbox } from '@myagentroam/mar-ui/checkbox';
 import { createUuid } from '../../util/uuid.js';
 import {
   mountMobileDialogReturn,
@@ -20,7 +21,7 @@ import { showMessage } from '../../service/message-feedback-service.js';
 import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
 import { onMounted, reactive, ref, computed } from 'vue';
 import { MarMessageBox } from '../../service/message-box-service.js';
-import { imageGenerationUrlSchema } from '@myagentroam/protocol';
+import { imageGenerationUrlSchema, modelSocks5UrlSchema } from '@myagentroam/protocol';
 import type { CodexCredentialSummary, ImageGenerationModel } from '@myagentroam/protocol';
 import { createCodexCredentialManagementService } from '../../service/codex-credential-management-service';
 import { translate } from '../../service/locale-preference-service';
@@ -44,7 +45,7 @@ const dialog = ref(false);
 const detailOpen = ref(false);
 const selectedDetail = ref<ImageGenerationModel>();
 const providerLabelKeys = {
-  CODEX: 'marAgentModels.imageGenerationProviderCodex',
+  OPENAI: 'marAgentModels.imageGenerationProviderOpenAi',
   BYTED_ARK: 'marAgentModels.imageGenerationProviderArk'
 } as const;
 function providerLabel(provider: ImageGenerationModel['provider']) {
@@ -75,13 +76,24 @@ const draft = reactive({
   id: '',
   name: '',
   enabled: true,
-  provider: 'CODEX' as 'CODEX' | 'BYTED_ARK',
+  provider: 'OPENAI' as ImageGenerationModel['provider'],
+  authType: 'CODEX_OAUTH' as 'CODEX_OAUTH' | 'API_KEY',
   credentialId: '',
   modelId: '',
   url: '',
   apiKey: '',
-  hasApiKey: false
+  hasApiKey: false,
+  socks5Url: '',
+  hasSocks5Url: false,
+  removeSocks5: false
 });
+const usesCodex = computed(() => draft.provider === 'OPENAI' && draft.authType === 'CODEX_OAUTH');
+const usesOpenAiKey = computed(() => draft.provider === 'OPENAI' && draft.authType === 'API_KEY');
+function clearCredentialInputs() {
+  draft.apiKey = '';
+  draft.socks5Url = '';
+  draft.removeSocks5 = false;
+}
 const rules = computed<FormRules>(() => ({
   name: [
     {
@@ -110,7 +122,7 @@ const rules = computed<FormRules>(() => ({
   credentialId: [
     {
       validator: (_rule, value, callback) =>
-        draft.provider !== 'CODEX' || value
+        !usesCodex.value || value
           ? callback()
           : callback(new Error(translate('marAgentModels.credentialRequired')))
     }
@@ -118,10 +130,23 @@ const rules = computed<FormRules>(() => ({
   apiKey: [
     {
       validator: (_rule, value, callback) =>
-        draft.provider !== 'BYTED_ARK' ||
+        usesCodex.value ||
         ((String(value).trim() || draft.hasApiKey) && String(value).length <= 16384)
           ? callback()
           : callback(new Error(translate('marAgentModels.keyRequired')))
+    }
+  ],
+  socks5Url: [
+    {
+      // Clear the error while editing so a blur cannot move the Save button during a click.
+      trigger: 'change',
+      validator: (_rule, value: string, callback) =>
+        !usesOpenAiKey.value ||
+        draft.removeSocks5 ||
+        !value.trim() ||
+        modelSocks5UrlSchema.safeParse(value).success
+          ? callback()
+          : callback(new Error(translate('marAgentModels.codexProxyInvalid')))
     }
   ]
 }));
@@ -147,26 +172,47 @@ async function load() {
 }
 function edit(model?: ImageGenerationModel) {
   if (sorting.value || !props.writable || busy.value) return;
+  clearCredentialInputs();
   Object.assign(draft, {
     id: model?.id ?? createUuid(),
     name: model?.name ?? '',
     enabled: model?.enabled ?? true,
-    provider: model?.provider ?? 'CODEX',
-    credentialId: model?.provider === 'CODEX' ? model.config.credentialId : '',
+    provider: model?.provider ?? 'OPENAI',
+    authType: model?.provider === 'OPENAI' ? model.config.authType : 'CODEX_OAUTH',
+    credentialId:
+      model?.provider === 'OPENAI' && model.config.authType === 'CODEX_OAUTH'
+        ? model.config.credentialId
+        : '',
     modelId: model?.config.modelId ?? '',
     url: model?.provider === 'BYTED_ARK' ? (model.config.url ?? '') : '',
-    apiKey: '',
-    hasApiKey: model?.provider === 'BYTED_ARK' && Boolean(model.config.hasApiKey)
+    hasApiKey:
+      model !== undefined && 'hasApiKey' in model.config && Boolean(model.config.hasApiKey),
+    hasSocks5Url:
+      model?.provider === 'OPENAI' &&
+      model.config.authType === 'API_KEY' &&
+      Boolean(model.config.hasSocks5Url)
   });
   dialog.value = true;
 }
 function providerChanged() {
   draft.modelId = '';
   draft.url = '';
-  draft.apiKey = '';
-  draft.hasApiKey = models.value.some(
-    (model) => model.id === draft.id && model.provider === 'BYTED_ARK' && model.config.hasApiKey
+  authChanged();
+}
+function authChanged() {
+  clearCredentialInputs();
+  draft.credentialId = '';
+  const saved = models.value.find(
+    (model) => model.id === draft.id && model.provider === draft.provider
   );
+  const savedOpenAiKey =
+    saved?.provider === 'OPENAI' && saved.config.authType === 'API_KEY' ? saved.config : undefined;
+  draft.hasApiKey = Boolean(
+    saved?.provider === 'BYTED_ARK'
+      ? saved.config.hasApiKey
+      : usesOpenAiKey.value && savedOpenAiKey?.hasApiKey
+  );
+  draft.hasSocks5Url = Boolean(usesOpenAiKey.value && savedOpenAiKey?.hasSocks5Url);
   form.value?.clearValidate();
 }
 async function persist(next: ImageGenerationModel[]) {
@@ -186,20 +232,28 @@ async function persist(next: ImageGenerationModel[]) {
 async function save() {
   if (!(await form.value?.validate().catch(() => false))) return;
   const common = { id: draft.id, name: draft.name.trim(), enabled: draft.enabled };
-  const model: ImageGenerationModel =
-    draft.provider === 'CODEX'
-      ? {
-          ...common,
-          provider: 'CODEX',
-          config: { credentialId: draft.credentialId, modelId: draft.modelId.trim() }
+  const apiKey = draft.apiKey.trim();
+  const proxy = draft.removeSocks5 ? null : draft.socks5Url.trim() || undefined;
+  const keyConfig = { modelId: draft.modelId.trim(), ...(apiKey ? { apiKey } : {}) };
+  const model: ImageGenerationModel = usesCodex.value
+    ? {
+        ...common,
+        provider: 'OPENAI',
+        config: {
+          authType: 'CODEX_OAUTH',
+          credentialId: draft.credentialId,
+          modelId: draft.modelId.trim()
         }
+      }
+    : draft.provider === 'BYTED_ARK'
+      ? { ...common, provider: 'BYTED_ARK', config: { ...keyConfig, url: draft.url.trim() } }
       : {
           ...common,
-          provider: 'BYTED_ARK',
+          provider: 'OPENAI',
           config: {
-            modelId: draft.modelId.trim(),
-            url: draft.url.trim(),
-            ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {})
+            authType: 'API_KEY',
+            ...keyConfig,
+            ...(proxy === undefined ? {} : { socks5Url: proxy })
           }
         };
   const next = models.value.some((item) => item.id === model.id)
@@ -207,7 +261,7 @@ async function save() {
     : [...models.value, model];
   if (await persist(next)) {
     dialog.value = false;
-    draft.apiKey = '';
+    clearCredentialInputs();
   }
 }
 async function remove(model: ImageGenerationModel) {
@@ -358,7 +412,7 @@ onMounted(load);
       v-model="dialog"
       :title="translate('marAgentModels.imageGenerationEdit')"
       width="min(720px, calc(100vw - 32px))"
-      @closed="draft.apiKey = ''"
+      @closed="clearCredentialInputs"
     >
       <MarForm
         ref="form"
@@ -377,12 +431,29 @@ onMounted(load);
             :clear-icon="marIcon('clear-input')"
             :suffix-icon="marIcon('chevron-down')"
           >
-            <MarOption value="CODEX" :label="providerLabel('CODEX')" />
+            <MarOption value="OPENAI" :label="providerLabel('OPENAI')" />
             <MarOption value="BYTED_ARK" :label="providerLabel('BYTED_ARK')" />
           </MarSelect>
         </MarFormItem>
         <MarFormItem
-          v-if="draft.provider === 'CODEX'"
+          v-if="draft.provider === 'OPENAI'"
+          :label="translate('marAgentModels.imageGenerationAuthType')"
+        >
+          <MarSelect
+            v-model="draft.authType"
+            @change="authChanged"
+            :clear-icon="marIcon('clear-input')"
+            :suffix-icon="marIcon('chevron-down')"
+          >
+            <MarOption
+              value="CODEX_OAUTH"
+              :label="translate('marAgentModels.imageGenerationAuthCodex')"
+            />
+            <MarOption value="API_KEY" :label="translate('marAgentModels.imageGenerationApiKey')" />
+          </MarSelect>
+        </MarFormItem>
+        <MarFormItem
+          v-if="usesCodex"
           prop="credentialId"
           :label="translate('marAgentModels.imageGenerationCredential')"
         >
@@ -405,6 +476,7 @@ onMounted(load);
         >
           <MarInput
             v-model="draft.apiKey"
+            name="imageApiKey"
             type="password"
             autocomplete="new-password"
             maxlength="16384"
@@ -419,6 +491,36 @@ onMounted(load);
         >
           <MarInput v-model="draft.url" maxlength="2048" />
         </MarFormItem>
+        <template v-if="usesOpenAiKey">
+          <MarFormItem prop="socks5Url" :label="translate('marAgentModels.codexProxy')">
+            <MarInput
+              v-model="draft.socks5Url"
+              name="imageSocks5Url"
+              type="password"
+              autocomplete="new-password"
+              autocapitalize="none"
+              autocorrect="off"
+              :spellcheck="false"
+              maxlength="2048"
+              :disabled="draft.removeSocks5"
+              :placeholder="translate('marAgentModels.codexProxyPlaceholder')"
+            />
+            <div>
+              {{
+                translate(
+                  draft.hasSocks5Url
+                    ? 'marAgentModels.imageGenerationKeepProxy'
+                    : 'marAgentModels.imageGenerationOptionalProxy'
+                )
+              }}
+            </div>
+          </MarFormItem>
+          <MarFormItem v-if="draft.hasSocks5Url">
+            <MarCheckbox v-model="draft.removeSocks5">{{
+              translate('marAgentModels.imageGenerationRemoveProxy')
+            }}</MarCheckbox>
+          </MarFormItem>
+        </template>
         <MarFormItem prop="modelId" :label="translate('marAgentModels.imageGenerationModel')"
           ><MarInput v-model="draft.modelId" maxlength="256"
         /></MarFormItem>
@@ -428,7 +530,7 @@ onMounted(load);
           :disabled="busy"
           @click="
             dialog = false;
-            draft.apiKey = '';
+            clearCredentialInputs();
           "
           >{{ translate('marAgentModels.cancel') }}</MarButton
         ><MarButton type="primary" :loading="busy" @click="save">{{
@@ -455,12 +557,14 @@ onMounted(load);
           providerLabel(selectedDetail.provider)
         }}</MarDescriptionsItem>
         <MarDescriptionsItem
-          v-if="selectedDetail.provider === 'CODEX'"
+          v-if="
+            selectedDetail.provider === 'OPENAI' && selectedDetail.config.authType === 'CODEX_OAUTH'
+          "
           :label="translate('marAgentModels.imageGenerationCredential')"
           >{{ credentialName(selectedDetail.config.credentialId) }}</MarDescriptionsItem
         >
         <MarDescriptionsItem v-else :label="translate('marAgentModels.imageGenerationApiKey')">{{
-          selectedDetail.config.hasApiKey
+          'hasApiKey' in selectedDetail.config && selectedDetail.config.hasApiKey
             ? translate('marAgentModels.imageGenerationApiKeyConfigured')
             : '—'
         }}</MarDescriptionsItem>
@@ -473,6 +577,19 @@ onMounted(load);
         >
           <code class="image-generation-detail-url">{{ selectedDetail.config.url ?? '—' }}</code>
         </MarDescriptionsItem>
+        <MarDescriptionsItem
+          v-if="
+            selectedDetail.provider === 'OPENAI' && selectedDetail.config.authType === 'API_KEY'
+          "
+          :label="translate('marAgentModels.codexProxy')"
+          >{{
+            translate(
+              selectedDetail.config.hasSocks5Url
+                ? 'marAgentModels.imageGenerationProxyConfigured'
+                : 'marAgentModels.imageGenerationProxyDirect'
+            )
+          }}</MarDescriptionsItem
+        >
         <MarDescriptionsItem :label="translate('marAgentModels.enabled')">
           <MarTag :type="selectedDetail.enabled ? 'success' : 'info'" effect="plain">{{
             translate(selectedDetail.enabled ? 'marAgentModels.enabled' : 'marAgentModels.disabled')

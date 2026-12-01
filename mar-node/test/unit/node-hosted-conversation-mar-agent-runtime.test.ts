@@ -1213,7 +1213,7 @@ function generatedImageEvents(): AgentEvent[] {
       executionId: 'execution-1',
       turnId: 'turn-1',
       type: 'tool.started',
-      toolName: 'codex_image_gen',
+      toolName: 'openai_imagegen',
       callId: 'image-call',
       input: { prompt: 'A lighthouse in a storm.' }
     },
@@ -1225,7 +1225,7 @@ function generatedImageEvents(): AgentEvent[] {
       executionId: 'execution-1',
       turnId: 'turn-1',
       type: 'tool.completed',
-      toolName: 'codex_image_gen',
+      toolName: 'openai_imagegen',
       callId: 'image-call',
       summary: '/private/home/.mar/agent/sessions/session-1/generated_images/image-call.png',
       truncated: false,

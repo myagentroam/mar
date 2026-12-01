@@ -1,12 +1,59 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import mysql, { type RowDataPacket } from 'mysql2/promise';
-import { CORE_MYSQL_MIGRATIONS } from '../../packages/server-core/src/mysql-schema.js';
+import {
+  CORE_MYSQL_MIGRATIONS,
+  CORE_MYSQL_SCHEMA
+} from '../../packages/server-core/src/mysql-schema.js';
 import {
   createPlaywrightTestDatabase,
   dropPlaywrightTestDatabase,
   resolvePlaywrightTestDatabase
 } from './support/playwright-test-database.js';
+
+test('OpenAI image provider migration preserves Codex bindings and leaves Ark unchanged on retry', async () => {
+  const database = resolvePlaywrightTestDatabase(`image_provider_${randomUUID()}`);
+  await createPlaywrightTestDatabase(database);
+  const connection = await mysql.createConnection(database.databaseUrl);
+  try {
+    await connection.execute(
+      CORE_MYSQL_SCHEMA.mar_agent_image_models!.replace(
+        "enum('CODEX','BYTED_ARK','OPENAI')",
+        "enum('CODEX','BYTED_ARK')"
+      )
+    );
+    await connection.execute(
+      `INSERT INTO mar_agent_image_models
+        (id,name,normalized_name,owner_type,owner_user_id,provider,config,sort_order,created_by,created_at,updated_at)
+        VALUES
+        ('codex','Codex','codex','PERSONAL',1,'CODEX',JSON_OBJECT('modelId','gpt-image-2','credentialId','oauth-1'),1,1,1,1),
+        ('ark','Ark','ark','PERSONAL',1,'BYTED_ARK',JSON_OBJECT('modelId','ark-1','url','https://images.example.test'),2,1,1,1)`
+    );
+    const migration = CORE_MYSQL_MIGRATIONS.find((entry) => entry.version === 43)!;
+    await migration.up(connection);
+    await migration.up(connection);
+    const [rows] = await connection.query<RowDataPacket[]>(
+      'SELECT id,provider,config,sort_order FROM mar_agent_image_models ORDER BY sort_order'
+    );
+    expect(rows.map((row) => ({ ...row }))).toEqual([
+      {
+        id: 'codex',
+        provider: 'OPENAI',
+        sort_order: 1,
+        config: { authType: 'CODEX_OAUTH', modelId: 'gpt-image-2', credentialId: 'oauth-1' }
+      },
+      {
+        id: 'ark',
+        provider: 'BYTED_ARK',
+        sort_order: 2,
+        config: { modelId: 'ark-1', url: 'https://images.example.test' }
+      }
+    ]);
+  } finally {
+    await connection.end();
+    await dropPlaywrightTestDatabase(database);
+  }
+});
 
 test('Conversation model migration backfills legacy models and preserves auxiliary use on retry', async () => {
   const database = resolvePlaywrightTestDatabase(`conversation_model_${randomUUID()}`);

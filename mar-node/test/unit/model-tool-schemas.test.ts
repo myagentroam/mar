@@ -7,7 +7,7 @@ import {
 } from '../../src/runner/mar-agent/computer-use.js';
 import {
   bytedArkImageGenToolDefinition,
-  codexImageGenToolDefinition
+  openAiImageGenToolDefinition
 } from '../../src/runner/mar-agent/image-generation.js';
 import {
   webFetchToolDefinition,
@@ -135,7 +135,7 @@ describe('Node-owned MAR Agent model tool schemas', () => {
     ),
     computerUseToolDefinition,
     computerUseWaitToolDefinition,
-    codexImageGenToolDefinition,
+    openAiImageGenToolDefinition,
     bytedArkImageGenToolDefinition,
     webSearchToolDefinition,
     webFetchToolDefinition

@@ -12,8 +12,8 @@ import type {
   ModelRequest
 } from '../../../mar-agent/dist/model/contracts.js';
 import {
-  codexImageGenToolDefinition,
-  executeCodexImageGen,
+  openAiImageGenToolDefinition,
+  executeImageGeneration,
   type ImageGenerationConfiguration
 } from '../../src/runner/mar-agent/image-generation.js';
 import { createImageGenerationExtensions } from '../../src/runner/mar-agent/image-generation-extensions.js';
@@ -113,7 +113,42 @@ afterEach(async () => {
   await Promise.all(homes.splice(0).map((home) => rm(home, { recursive: true, force: true })));
 });
 
-describe('codex_image_gen', () => {
+describe('openai_imagegen', () => {
+  it('rejects GIF on the API-key backend before sending a request and never replays or exposes a 401 body', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      Response.json(
+        { error: { message: 'fixture key echoed', code: 'edit-token' } },
+        {
+          status: 401,
+          headers: { 'x-request-id': 'req_fixture' }
+        }
+      )
+    );
+    const credential = credentialProvider();
+    const base = imageModelConfiguration(443, credential).imageGeneration;
+    const input = {
+      configuration: { imageGeneration: { ...base, provider: 'OPENAI_API' } },
+      sessionDirectory: tmpdir(),
+      callId: 'official-api-failure',
+      signal: new AbortController().signal,
+      readImage: vi.fn(),
+      recentImages: []
+    };
+    await expect(executeImageGeneration({ prompt: 'Generate', gif: {} }, input)).rejects.toThrow(
+      'does not support GIF output'
+    );
+    expect(fetch).not.toHaveBeenCalled();
+    const failed = executeImageGeneration({ prompt: 'Generate' }, input);
+    await expect(failed).rejects.toMatchObject({
+      code: 'MAR_AGENT_IMAGE_GENERATION_FAILED',
+      details: { status: 401, requestId: 'req_fixture' }
+    });
+    await expect(failed).rejects.toThrow('OpenAI image generation failed with HTTP 401.');
+    await expect(failed).rejects.not.toThrow('fixture key echoed');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(credential.invalidate).not.toHaveBeenCalled();
+  });
+
   it.each([
     { provider: 'CODEX', partial: false, status: 200 },
     { provider: 'CODEX', partial: true, status: 200 },
@@ -140,7 +175,7 @@ describe('codex_image_gen', () => {
         .mockResolvedValue(new Response(stream, { status }));
       const controller = new AbortController();
       let settled = false;
-      const pending = executeCodexImageGen(
+      const pending = executeImageGeneration(
         {
           prompt: 'Generate a stalled image.',
           ...(partial ? { num_last_images_to_include: 1 } : {})
@@ -211,7 +246,7 @@ describe('codex_image_gen', () => {
     });
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(stream));
     const controller = new AbortController();
-    const pending = executeCodexImageGen(
+    const pending = executeImageGeneration(
       { prompt: 'Generate a steadily transferred image.' },
       {
         configuration: {
@@ -267,7 +302,7 @@ describe('codex_image_gen', () => {
       vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(stream));
       const controller = new AbortController();
       const error = new Error('test response failure');
-      const pending = executeCodexImageGen(
+      const pending = executeImageGeneration(
         { prompt: 'Generate an interrupted image.' },
         {
           configuration: {
@@ -318,7 +353,7 @@ describe('codex_image_gen', () => {
     const controller = new AbortController();
     const provider = credentialProvider();
     const configuration = imageModelConfiguration(1, provider);
-    const pending = executeCodexImageGen(
+    const pending = executeImageGeneration(
       { prompt: 'Generate a slow image.' },
       {
         configuration: { imageGeneration: configuration.imageGeneration },
@@ -355,56 +390,99 @@ describe('codex_image_gen', () => {
     }
   });
 
-  it('routes image generation through authenticated SOCKS5 with proxy-side DNS', async () => {
-    const target = createServer((request, response) => {
-      request.resume();
-      request.on('end', () => {
-        response.writeHead(200, { 'content-type': 'application/json' });
-        response.end(JSON.stringify({ data: [{ b64_json: PNG_BASE64 }] }));
+  it.each(['CODEX', 'OPENAI_API'] as const)(
+    'routes %s images through authenticated SOCKS5 with proxy-side DNS',
+    async (backend) => {
+      const target = createServer((request, response) => {
+        request.resume();
+        request.on('end', () => {
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ data: [{ b64_json: PNG_BASE64 }] }));
+        });
       });
-    });
-    servers.push(target);
-    await new Promise<void>((resolve) => target.listen(0, '127.0.0.1', resolve));
-    const address = target.address();
-    if (address === null || typeof address === 'string') throw new Error('server unavailable');
+      servers.push(target);
+      await new Promise<void>((resolve) => target.listen(0, '127.0.0.1', resolve));
+      const address = target.address();
+      if (address === null || typeof address === 'string') throw new Error('server unavailable');
+      const proxy = await startSocks5Proxy({
+        targetPort: address.port,
+        username: 'image-proxy-user',
+        password: 'image-proxy-pass'
+      });
+      servers.push(proxy.server);
+      const provider = credentialProvider(proxy.url);
+      const base = imageModelConfiguration(address.port, provider);
+      const configuration: ImageModelConfiguration = {
+        ...base,
+        imageGeneration: {
+          ...base.imageGeneration!,
+          provider: backend,
+          generateEndpoint: `http://images.internal:${address.port}/images/generations`,
+          editEndpoint: `http://images.internal:${address.port}/images/edits`
+        }
+      };
+      const home = await mkdtemp(join(tmpdir(), 'mar-agent-image-proxy-'));
+      homes.push(home);
+
+      await expect(
+        executeImageGeneration(
+          { prompt: 'Generate through the configured proxy.' },
+          {
+            configuration: { imageGeneration: configuration.imageGeneration },
+            sessionDirectory: home,
+            callId: 'proxy-image',
+            signal: new AbortController().signal,
+            readImage: vi.fn(),
+            recentImages: []
+          }
+        )
+      ).resolves.toMatchObject({
+        artifacts: [{ kind: 'image', mimeType: 'image/png' }]
+      });
+      expect(proxy.destinations).toEqual([{ host: 'images.internal', port: address.port }]);
+      expect(proxy.authentications).toEqual([
+        { username: 'image-proxy-user', password: 'image-proxy-pass' }
+      ]);
+    }
+  );
+
+  it('does not fall back to a direct OpenAI request when SOCKS5 authentication fails', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Direct request'));
     const proxy = await startSocks5Proxy({
-      targetPort: address.port,
-      username: 'image-proxy-user',
-      password: 'image-proxy-pass'
+      targetPort: 443,
+      username: 'user',
+      password: 'correct'
     });
     servers.push(proxy.server);
-    const provider = credentialProvider(proxy.url);
-    const base = imageModelConfiguration(address.port, provider);
-    const configuration: ImageModelConfiguration = {
-      ...base,
-      imageGeneration: {
-        ...base.imageGeneration!,
-        generateEndpoint: `http://images.internal:${address.port}/images/generations`,
-        editEndpoint: `http://images.internal:${address.port}/images/edits`
-      }
-    };
-    const home = await mkdtemp(join(tmpdir(), 'mar-agent-image-proxy-'));
-    homes.push(home);
+    const incorrectProxy = new URL(proxy.url);
+    incorrectProxy.password = 'incorrect';
+    const provider = credentialProvider(incorrectProxy.href);
+    const base = imageModelConfiguration(443, provider).imageGeneration;
 
     await expect(
-      executeCodexImageGen(
-        { prompt: 'Generate through the configured proxy.' },
+      executeImageGeneration(
+        { prompt: 'Generate only through the configured proxy.' },
         {
-          configuration: { imageGeneration: configuration.imageGeneration },
-          sessionDirectory: home,
-          callId: 'proxy-image',
+          configuration: {
+            imageGeneration: {
+              ...base,
+              provider: 'OPENAI_API',
+              generateEndpoint: 'https://api.openai.com/v1/images/generations',
+              editEndpoint: 'https://api.openai.com/v1/images/edits'
+            }
+          },
+          sessionDirectory: tmpdir(),
+          callId: 'proxy-auth-rejected',
           signal: new AbortController().signal,
           readImage: vi.fn(),
           recentImages: []
         }
       )
-    ).resolves.toMatchObject({
-      artifacts: [{ kind: 'image', mimeType: 'image/png' }]
-    });
-    expect(proxy.destinations).toEqual([{ host: 'images.internal', port: address.port }]);
-    expect(proxy.authentications).toEqual([
-      { username: 'image-proxy-user', password: 'image-proxy-pass' }
-    ]);
+    ).rejects.toThrow();
+
+    expect(proxy.authentications).toEqual([{ username: 'user', password: 'incorrect' }]);
+    expect(proxy.destinations).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('does not repeat a non-idempotent image request after a retryable HTTP status', async () => {
@@ -429,7 +507,7 @@ describe('codex_image_gen', () => {
     const provider = credentialProvider();
 
     await expect(
-      executeCodexImageGen(
+      executeImageGeneration(
         { prompt: 'Generate once.' },
         {
           configuration: {
@@ -471,7 +549,7 @@ describe('codex_image_gen', () => {
         }
         response.writeHead(200, {
           'content-type': 'application/json',
-          'x-codex-imagegen-request-id': 'image-request-1'
+          'x-openai-imagegen-request-id': 'image-request-1'
         });
         response.end(JSON.stringify({ data: [{ b64_json: PNG_BASE64 }] }));
       });
@@ -545,25 +623,25 @@ describe('codex_image_gen', () => {
         if (
           !request.messages.some(
             (message) =>
-              message.contextualBlock?.id === 'runtime:loaded-skill:codex-imagegen' &&
-              message.content.includes('<mar_skill name="codex-imagegen" source="Host-provided">')
+              message.contextualBlock?.id === 'runtime:loaded-skill:openai-imagegen' &&
+              message.content.includes('<mar_skill name="openai-imagegen" source="Host-provided">')
           )
         ) {
           expect(this.skillRequests++).toBe(0);
-          expect(request.system).not.toContain('codex-imagegen');
-          expect(skillCatalog(request)).toContain('codex-imagegen');
+          expect(request.system).not.toContain('openai-imagegen');
+          expect(skillCatalog(request)).toContain('openai-imagegen');
           yield {
             type: 'client_tool.call',
             callId: 'load-imagegen',
             name: 'skill_load',
-            arguments: { name: 'codex-imagegen' }
+            arguments: { name: 'openai-imagegen' }
           };
           yield { type: 'completed', reason: 'tool_use' };
           return;
         }
         this.requests.push(request);
         if (this.requests.length === 1) {
-          const tool = request.tools.find((candidate) => candidate.name === 'codex_image_gen');
+          const tool = request.tools.find((candidate) => candidate.name === 'openai_imagegen');
           expect(tool).toBeDefined();
           expect(Object.keys(tool!.inputSchema.properties ?? {}).sort()).toEqual([
             'gif',
@@ -575,7 +653,7 @@ describe('codex_image_gen', () => {
           yield {
             type: 'client_tool.call',
             callId: 'image/call:1',
-            name: 'codex_image_gen',
+            name: 'openai_imagegen',
             arguments: {
               prompt: 'A blue geometric landing-page background.',
               referenced_image_paths: null,
@@ -656,7 +734,7 @@ describe('codex_image_gen', () => {
     await expect(readFile(generatedPath!)).resolves.toEqual(Buffer.from(PNG_BASE64, 'base64'));
 
     const imageEvent = host.events.find(
-      (event) => event.type === 'tool.completed' && event.toolName === 'codex_image_gen'
+      (event) => event.type === 'tool.completed' && event.toolName === 'openai_imagegen'
     );
     expect(imageEvent).toMatchObject({
       type: 'tool.completed',
@@ -675,7 +753,7 @@ describe('codex_image_gen', () => {
       join(await activeSessionDirectory(home, session.id), 'events-000001.jsonl'),
       'utf8'
     );
-    expect(persisted).toContain('"toolName":"codex_image_gen"');
+    expect(persisted).toContain('"toolName":"openai_imagegen"');
     expect(persisted).toContain('"fileName":"image_call_1.png"');
     expect(persisted).not.toContain(PNG_BASE64);
     expect(persisted).not.toContain('first-token');
@@ -700,7 +778,7 @@ describe('codex_image_gen', () => {
     homes.push(home);
     const sessionDirectory = join(home, 'session');
 
-    const result = await executeCodexImageGen(
+    const result = await executeImageGeneration(
       { prompt: 'Generate a safe hosted preview path.' },
       {
         configuration: {
@@ -765,7 +843,7 @@ describe('codex_image_gen', () => {
           yield {
             type: 'client_tool.call',
             callId: 'edit/path',
-            name: 'codex_image_gen',
+            name: 'openai_imagegen',
             arguments: {
               prompt: 'Add a red border.',
               referenced_image_paths: ['/workspace/reference.png'],
@@ -816,7 +894,7 @@ describe('codex_image_gen', () => {
       join(await activeSessionDirectory(home, session.id), 'events-000001.jsonl'),
       'utf8'
     );
-    expect(persisted).toContain('"toolName":"codex_image_gen"');
+    expect(persisted).toContain('"toolName":"openai_imagegen"');
     expect(persisted).not.toContain(PNG_BASE64);
     await agent.dispose();
   });
@@ -855,7 +933,7 @@ describe('codex_image_gen', () => {
           yield {
             type: 'client_tool.call',
             callId: 'edit/recent',
-            name: 'codex_image_gen',
+            name: 'openai_imagegen',
             arguments: {
               prompt: 'Make the latest image warmer.',
               num_last_images_to_include: 1
@@ -915,7 +993,7 @@ describe('codex_image_gen', () => {
   });
 
   it('rejects conflicting selectors, bounds, relative paths, and unavailable recent images', async () => {
-    expect(Object.keys(codexImageGenToolDefinition.inputSchema.properties ?? {})).toEqual([
+    expect(Object.keys(openAiImageGenToolDefinition.inputSchema.properties ?? {})).toEqual([
       'prompt',
       'referenced_image_paths',
       'num_last_images_to_include',
@@ -932,7 +1010,7 @@ describe('codex_image_gen', () => {
       arguments_: unknown,
       recentImages: readonly { readonly mimeType: string; readonly data: Buffer }[] = []
     ) =>
-      executeCodexImageGen(arguments_, {
+      executeImageGeneration(arguments_, {
         configuration: { imageGeneration: configuration.imageGeneration },
         sessionDirectory: join(tmpdir(), 'unused-imagegen-session'),
         callId: 'invalid',
@@ -993,7 +1071,7 @@ describe('codex_image_gen', () => {
     const configuration = imageModelConfiguration(address.port, provider);
 
     await expect(
-      executeCodexImageGen(
+      executeImageGeneration(
         { prompt: 'generate' },
         {
           configuration: { imageGeneration: configuration.imageGeneration },

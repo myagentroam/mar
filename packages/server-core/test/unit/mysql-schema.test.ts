@@ -238,6 +238,30 @@ describe('Core MySQL schema', () => {
     expect(execute).toHaveBeenCalledOnce();
   });
 
+  it.each(["enum('CODEX','BYTED_ARK')", "enum('CODEX','BYTED_ARK','OPENAI')"])(
+    'refuses image model table drift before changing schema or data (%s)',
+    async (COLUMN_TYPE) => {
+      const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 43)!;
+      const drift = CORE_MYSQL_SCHEMA.mar_agent_image_models!.replace(
+        "enum('CODEX','BYTED_ARK','OPENAI')",
+        COLUMN_TYPE
+      ).replace('`name` varchar(128)', '`name` varchar(64)');
+      const execute = vi.fn(async (sql: string) => {
+        expect(sql).toMatch(/^SELECT .*information_schema\.COLUMNS/);
+        return [[{ COLUMN_TYPE, IS_NULLABLE: 'NO', COLUMN_DEFAULT: null }], []];
+      });
+      const query = vi.fn(async (sql: string) => {
+        expect(sql).toBe('SHOW CREATE TABLE `mar_agent_image_models`');
+        return [[{ 'Create Table': drift }], []];
+      });
+      await expect(migration.up({ execute, query } as never)).rejects.toThrow(
+        'SERVER_DATABASE_SCHEMA_MISMATCH'
+      );
+      expect(execute).toHaveBeenCalledOnce();
+      expect(query).toHaveBeenCalledOnce();
+    }
+  );
+
   it('adds recoverable share passwords once and validates retries without rewriting the prior migration', async () => {
     const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 30)!;
     let added = false;
@@ -771,7 +795,7 @@ describe('Core MySQL schema', () => {
     );
     expect(CORE_MYSQL_MIGRATIONS.map(({ version }) => version)).toEqual([
       9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
-      33, 34, 35, 36, 37, 38, 39, 40, 41, 42
+      33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43
     ]);
     expect(CORE_MYSQL_SCHEMA.mail_templates).toContain('`kind` enum');
     expect(CORE_MYSQL_SCHEMA.mail_deliveries).toContain('`payload_hash` char(64)');

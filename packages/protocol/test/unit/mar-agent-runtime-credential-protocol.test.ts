@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  OPENAI_IMAGE_EDIT_ENDPOINT,
+  OPENAI_IMAGE_GENERATION_ENDPOINT,
   codexCredentialOwnershipSchema,
   codexCredentialDetailsSchema,
   codexCredentialSummarySchema,
@@ -696,6 +698,38 @@ describe('MAR Agent dynamic credential shared protocol', () => {
         }
       }).success
     ).toBe(false);
+  });
+
+  it('accepts an OpenAI image key and authenticated proxy only at the official endpoints', () => {
+    const imageGeneration = {
+      provider: 'OPENAI',
+      generateEndpoint: OPENAI_IMAGE_GENERATION_ENDPOINT,
+      editEndpoint: OPENAI_IMAGE_EDIT_ENDPOINT,
+      imageModelId: 'gpt-image-2',
+      httpVersion: '1.1',
+      socks5Url: 'socks5://user:password@proxy.test:1080',
+      credential: { type: 'INLINE_API_KEY', value: 'image-key' }
+    } as const;
+    const runtime = { ...baseModel, credential: { type: 'INLINE_API_KEY', value: 'text-key' } };
+    expect(
+      marAgentRuntimeModelConfigurationSchema.parse({ ...runtime, imageGeneration })
+    ).toMatchObject({ imageGeneration });
+
+    for (const invalid of [
+      { generateEndpoint: 'https://different.test/v1/images/generations' },
+      { editEndpoint: OPENAI_IMAGE_GENERATION_ENDPOINT },
+      { provider: 'CODEX' },
+      { provider: 'BYTED_ARK' },
+      { credential: undefined },
+      { socks5Url: 'http://proxy.test:1080' }
+    ]) {
+      expect(
+        marAgentRuntimeModelConfigurationSchema.safeParse({
+          ...runtime,
+          imageGeneration: { ...imageGeneration, ...invalid }
+        }).success
+      ).toBe(false);
+    }
   });
 
   it('allows explicit WS or HTTP versions only for Responses and rejects cross-protocol fields', () => {

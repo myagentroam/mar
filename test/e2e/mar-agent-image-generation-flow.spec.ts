@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
 import mysql from 'mysql2/promise';
 import { NodeConnector } from '../../mar-node/src/connector.js';
+import { unavailableCapabilities } from '../../mar-node/src/capabilities.js';
 import { createServerApp } from '../../ee/server/src/app.js';
 import {
   createPlaywrightTestDatabase,
@@ -21,13 +22,14 @@ const executeFile = promisify(execFile);
 const PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
-for (const provider of ['CODEX', 'BYTED_ARK'] as const) {
+for (const provider of ['CODEX_OAUTH', 'API_KEY', 'BYTED_ARK'] as const) {
   test(`Independent image settings generate images for a static TEXT model through real Server, Node, and MAR Agent ${provider}`, async ({
     browserName
   }) => {
-    test.setTimeout(60_000);
-    const toolPrefix = provider === 'CODEX' ? 'codex' : 'byted_ark';
-    const imageModelId = provider === 'CODEX' ? 'gpt-image-2' : 'doubao-seedream-5.0-lite';
+    // Fresh Server startup runs every MySQL migration, including on remote test databases.
+    test.setTimeout(150_000);
+    const toolPrefix = provider === 'BYTED_ARK' ? 'ark' : 'openai';
+    const imageModelId = provider === 'BYTED_ARK' ? 'doubao-seedream-5.0-lite' : 'gpt-image-2';
     test.skip(browserName !== 'chromium', 'The cross-module runtime flow is exercised once.');
     const directory = await mkdtemp(join(tmpdir(), 'my-agent-roam-image-generation-e2e-'));
     const workspacePath = join(directory, 'workspace');
@@ -35,21 +37,21 @@ for (const provider of ['CODEX', 'BYTED_ARK'] as const) {
     const previousHome = process.env['HOME'];
     const modelServer = new ImageToolAnthropicServer(toolPrefix);
     const testDatabase = resolvePlaywrightTestDatabase(
-      `${requiredEnvironment('MAR_TEST_RUN_ID')}-image-generation`
+      `${requiredEnvironment('MAR_TEST_RUN_ID')}-image-generation-${provider}`
     );
     await createPlaywrightTestDatabase(testDatabase);
-    const app = (
-      await createServerApp({
-        databaseUrl: testDatabase.databaseUrl,
-        dataDirectory: join(directory, 'server-data'),
-        secureCookies: false
-      })
-    ).app;
+    let serverApp: Awaited<ReturnType<typeof createServerApp>>['app'] | undefined;
     const originalFetch = globalThis.fetch;
     const imageRequests: CapturedImageRequest[] = [];
     let connector: NodeConnector | undefined;
 
     try {
+      const { app } = await createServerApp({
+        databaseUrl: testDatabase.databaseUrl,
+        dataDirectory: join(directory, 'server-data'),
+        secureCookies: false
+      });
+      serverApp = app;
       await Promise.all([
         prepareGitWorkspace(workspacePath),
         mkdir(agentHome, { recursive: true })
@@ -65,15 +67,17 @@ for (const provider of ['CODEX', 'BYTED_ARK'] as const) {
           id: 'selected',
           name: 'Selected image',
           enabled: true,
-          provider,
+          provider: provider === 'BYTED_ARK' ? 'BYTED_ARK' : 'OPENAI',
           config:
-            provider === 'CODEX'
-              ? { credentialId, modelId: imageModelId }
-              : {
-                  url: 'https://images.example.test/custom/generate',
-                  apiKey: 'ark-test-key',
-                  modelId: imageModelId
-                }
+            provider === 'CODEX_OAUTH'
+              ? { authType: provider, credentialId, modelId: imageModelId }
+              : provider === 'API_KEY'
+                ? { authType: provider, apiKey: 'openai-test-key', modelId: imageModelId }
+                : {
+                    url: 'https://images.example.test/custom/generate',
+                    apiKey: 'ark-test-key',
+                    modelId: imageModelId
+                  }
         }
       ];
       const imageConfiguration = await app.inject({
@@ -89,11 +93,26 @@ for (const provider of ['CODEX', 'BYTED_ARK'] as const) {
         headers: admin.headers
       });
       expect(readBack.json().configuration[0]).toMatchObject({
-        provider,
+        provider: provider === 'BYTED_ARK' ? 'BYTED_ARK' : 'OPENAI',
         id: 'selected',
         enabled: true
       });
       expect(readBack.json().configuration[0].config).not.toHaveProperty('apiKey');
+      const updated = await app.inject({
+        method: 'PUT',
+        url: '/api/admin/mar-agent/image-generation',
+        headers: admin.headers,
+        payload: readBack.json().configuration.map((model: Record<string, unknown>) => ({
+          ...model,
+          name: 'Renamed image'
+        }))
+      });
+      expect(updated.statusCode, updated.body).toBe(200);
+      expect(updated.json().configuration[0]).toMatchObject({
+        id: 'selected',
+        name: 'Renamed image'
+      });
+      expect(updated.json().configuration[0].config).not.toHaveProperty('apiKey');
       const modelId = await provisionStaticTextModel(testDatabase.databaseUrl, modelBaseUrl);
 
       globalThis.fetch = async (input, init) => {
@@ -107,14 +126,18 @@ for (const provider of ['CODEX', 'BYTED_ARK'] as const) {
           ![
             'https://chatgpt.com/backend-api/codex/images/generations',
             'https://chatgpt.com/backend-api/codex/images/edits',
-            'https://images.example.test/custom/generate'
+            'https://images.example.test/custom/generate',
+            'https://api.openai.com/v1/images/generations',
+            'https://api.openai.com/v1/images/edits'
           ].includes(url)
         )
           return originalFetch(input, init);
         const headers = new Headers(init?.headers);
         imageRequests.push({
+          url,
           authorization: headers.get('authorization'),
           accountId: headers.get('chatgpt-account-id'),
+          codexTurnId: headers.get('x-codex-image-turn-id'),
           body: JSON.parse(String(init?.body)) as Record<string, unknown>
         });
         return new Response(JSON.stringify({ data: [{ b64_json: PNG_BASE64 }] }), {
@@ -140,21 +163,7 @@ for (const provider of ['CODEX', 'BYTED_ARK'] as const) {
           dataDirectory: join(directory, 'node-data'),
           registrationToken: registration.json<{ token: string }>().token
         },
-        capabilities: {
-          platform: 'linux',
-          architecture: 'x64',
-          nodeAppVersion: await projectVersion(),
-          nodeVersion: process.version,
-          codex: { available: false },
-          claudeCode: { available: false },
-          openCode: { available: false },
-          marAgent: { available: true, version: await projectVersion() },
-          marAgentRuntimeCredentials: {
-            apiVersion: 1,
-            websocket: true,
-            httpVersions: ['1.1', '2']
-          }
-        }
+        capabilities: unavailableCapabilities()
       });
       await connector.start();
       const nodeId = await waitForConnectedNode(app, admin.headers.cookie, nodeDisplayName);
@@ -170,7 +179,7 @@ for (const provider of ['CODEX', 'BYTED_ARK'] as const) {
           runner: 'mar-agent',
           cwd: workspacePath,
           clientMessageId: 'image-generation-real-flow',
-          content: `Load the ${toolPrefix}-imagegen skill, then call ${toolPrefix}_image_gen exactly once to generate a simple blue square on a white background, no text. Do not use other tools. Report the generated path.`,
+          content: `Load the ${toolPrefix}-imagegen skill, then call ${toolPrefix}_imagegen exactly once to generate a simple blue square on a white background, no text. Do not use other tools. Report the generated path.`,
           modelId: modelId,
           effort: '',
           access: 'full-access'
@@ -184,9 +193,20 @@ for (const provider of ['CODEX', 'BYTED_ARK'] as const) {
       expect(modelServer.toolResult()).toContain('Generated image saved to');
       expect(imageRequests).toHaveLength(1);
       expect(imageRequests[0]?.authorization).toBe(
-        provider === 'CODEX' ? 'Bearer image-access-token' : 'Bearer ark-test-key'
+        provider === 'CODEX_OAUTH'
+          ? 'Bearer image-access-token'
+          : provider === 'API_KEY'
+            ? 'Bearer openai-test-key'
+            : 'Bearer ark-test-key'
       );
       expect(imageRequests[0]?.body.model).toBe(imageModelId);
+      if (provider === 'API_KEY')
+        expect(imageRequests[0]).toMatchObject({
+          url: 'https://api.openai.com/v1/images/generations',
+          accountId: null,
+          codexTurnId: null,
+          body: { output_format: 'png' }
+        });
       const generatedDirectory = join(
         agentHome,
         '.mar',
@@ -211,7 +231,7 @@ for (const provider of ['CODEX', 'BYTED_ARK'] as const) {
           workspaceId,
           clientMessageId: 'image-edit-flow',
           modelId: modelId,
-          content: `Load ${toolPrefix}-imagegen if needed. Use ${toolPrefix}_image_gen once with referenced_image_paths=[${JSON.stringify(imagePath)}] to change the blue square to a red square, preserve white background. Do not use view_image or other tools. Return saved path.`
+          content: `Load ${toolPrefix}-imagegen if needed. Use ${toolPrefix}_imagegen once with referenced_image_paths=[${JSON.stringify(imagePath)}] to change the blue square to a red square, preserve white background. Do not use view_image or other tools. Return saved path.`
         }
       });
       expect(edited.statusCode, edited.body).toBe(202);
@@ -223,14 +243,16 @@ for (const provider of ['CODEX', 'BYTED_ARK'] as const) {
       const editedPixels = await readFile(join(generatedDirectory, editedFiles[0]!));
       expect(editedPixels.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
       expect(imageRequests).toHaveLength(2);
-      expect(imageRequests[1]?.body[provider === 'CODEX' ? 'images' : 'image']).toBeDefined();
+      expect(imageRequests[1]?.body[provider === 'BYTED_ARK' ? 'image' : 'images']).toBeDefined();
+      if (provider === 'API_KEY')
+        expect(imageRequests[1]?.url).toBe('https://api.openai.com/v1/images/edits');
     } finally {
       globalThis.fetch = originalFetch;
       await connector?.stop();
       if (previousHome === undefined) delete process.env['HOME'];
       else process.env['HOME'] = previousHome;
       try {
-        await app.close();
+        await serverApp?.close();
       } finally {
         await modelServer.close();
         await rm(directory, { recursive: true, force: true });
@@ -241,8 +263,10 @@ for (const provider of ['CODEX', 'BYTED_ARK'] as const) {
 }
 
 interface CapturedImageRequest {
+  readonly url: string;
   readonly authorization: string | null;
   readonly accountId: string | null;
+  readonly codexTurnId: string | null;
   readonly body: Record<string, unknown>;
 }
 
@@ -295,8 +319,8 @@ class ImageToolAnthropicServer {
       this.#sawImageTool ||= tools.some(
         (tool) =>
           isRecord(tool) &&
-          (tool['name'] === `${this.prefix}_image_gen` ||
-            (isRecord(tool['function']) && tool['function']['name'] === `${this.prefix}_image_gen`))
+          (tool['name'] === `${this.prefix}_imagegen` ||
+            (isRecord(tool['function']) && tool['function']['name'] === `${this.prefix}_imagegen`))
       );
       if (toolResult(body.messages, 'load-image-skill') === undefined) {
         sendTools(response, this.#nextId(), [
@@ -317,7 +341,7 @@ class ImageToolAnthropicServer {
         sendTools(response, this.#nextId(), [
           {
             id: callId,
-            name: `${this.prefix}_image_gen`,
+            name: `${this.prefix}_imagegen`,
             input: {
               prompt: 'A simple square.',
               ...(reference ? { referenced_image_paths: [reference] } : {})
@@ -613,14 +637,6 @@ async function prepareGitWorkspace(path: string): Promise<void> {
   await writeFile(join(path, 'README.md'), 'image generation workspace\n');
   await executeFile('git', ['-C', path, 'add', 'README.md']);
   await executeFile('git', ['-C', path, 'commit', '-m', 'test']);
-}
-
-async function projectVersion(): Promise<string> {
-  const value = JSON.parse(await readFile(join(process.cwd(), 'package.json'), 'utf8')) as {
-    version?: unknown;
-  };
-  if (typeof value.version !== 'string') throw new Error('PROJECT_VERSION_INVALID');
-  return value.version;
 }
 
 function cookie(value: string | string[] | undefined): string {

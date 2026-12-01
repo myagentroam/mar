@@ -6,8 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SecretValue } from '@myagentroam/agent';
 import {
   bytedArkImageGenToolDefinition,
-  codexImageGenToolDefinition,
-  executeCodexImageGen,
+  openAiImageGenToolDefinition,
+  executeImageGeneration,
   type ImageGenerationConfiguration
 } from '../../src/runner/mar-agent/image-generation.js';
 
@@ -97,7 +97,7 @@ async function execute(
     readonly recentImages?: readonly { readonly mimeType: string; readonly data: Buffer }[];
   } = {}
 ) {
-  return executeCodexImageGen(arguments_, {
+  return executeImageGeneration(arguments_, {
     configuration: {
       imageGeneration: imageConfiguration(api.port, options.provider),
       credentialProvider: credentialProvider()
@@ -120,7 +120,7 @@ async function executeAndRead(
   options: Parameters<typeof execute>[2] = {}
 ) {
   const directory = await sessionDirectory();
-  const result = await executeCodexImageGen(arguments_, {
+  const result = await executeImageGeneration(arguments_, {
     configuration: {
       imageGeneration: imageConfiguration(api.port, options.provider),
       credentialProvider: credentialProvider()
@@ -183,7 +183,7 @@ describe('Codex image animation and transparent background', () => {
   });
 
   it('keeps the strict Codex schema limited to selectors, transparency, and GIF options', () => {
-    const schema = codexImageGenToolDefinition.inputSchema as {
+    const schema = openAiImageGenToolDefinition.inputSchema as {
       readonly additionalProperties?: boolean;
       readonly properties?: Record<
         string,

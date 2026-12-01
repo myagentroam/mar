@@ -7,7 +7,7 @@ import { LocalAgentHost } from '@myagentroam/agent/host';
 import { createAgentWithAdapter as createMarAgent } from '../../../mar-agent/dist/sdk/agent.js';
 import type { ModelRequest, ModelEvent } from '../../../mar-agent/dist/model/contracts.js';
 import {
-  executeCodexImageGen,
+  executeImageGeneration,
   type ImageGenerationConfiguration
 } from '../../src/runner/mar-agent/image-generation.js';
 import { createImageGenerationExtensions } from '../../src/runner/mar-agent/image-generation-extensions.js';
@@ -45,7 +45,7 @@ describe('BYTED_ARK image generation', () => {
         .mockResolvedValue(new Response(JSON.stringify({ data: [{ b64_json: PNG }] })));
       try {
         const imageGeneration = configuration();
-        const output = await executeCodexImageGen(
+        const output = await executeImageGeneration(
           { prompt: 'A square', ...(edit ? { referenced_image_paths: ['/reference.png'] } : {}) },
           {
             configuration: { imageGeneration },
@@ -92,12 +92,12 @@ describe('BYTED_ARK image generation', () => {
       readImage: vi.fn(),
       recentImages: []
     };
-    await expect(executeCodexImageGen({ prompt: 'A square' }, input)).rejects.toThrow();
+    await expect(executeImageGeneration({ prompt: 'A square' }, input)).rejects.toThrow();
     expect(fetch).toHaveBeenCalledTimes(1);
     fetch.mockResolvedValue(
       new Response(JSON.stringify({ data: [{ b64_json: PNG }, { b64_json: PNG }] }))
     );
-    await expect(executeCodexImageGen({ prompt: 'A square' }, input)).rejects.toThrow();
+    await expect(executeImageGeneration({ prompt: 'A square' }, input)).rejects.toThrow();
   });
   it.each(['CODEX', 'BYTED_ARK'])(
     'only exposes selected %s tool and skill to a text-only model',
@@ -153,10 +153,10 @@ describe('BYTED_ARK image generation', () => {
         try {
           const session = await agent.createSession({ workspace: home });
           await session.run({ prompt: 'List image tools' }).result();
-          const selected = provider === 'CODEX' ? 'codex' : 'byted_ark';
-          const other = provider === 'CODEX' ? 'byted_ark' : 'codex';
-          expect(toolNames).toContain(`${selected}_image_gen`);
-          expect(toolNames).not.toContain(`${other}_image_gen`);
+          const selected = provider === 'CODEX' ? 'openai' : 'ark';
+          const other = provider === 'CODEX' ? 'ark' : 'openai';
+          expect(toolNames).toContain(`${selected}_imagegen`);
+          expect(toolNames).not.toContain(`${other}_imagegen`);
           expect(system).not.toContain(`${selected}-imagegen`);
           expect(catalog).toContain(`${selected}-imagegen`);
           expect(catalog).not.toContain(`${other}-imagegen`);

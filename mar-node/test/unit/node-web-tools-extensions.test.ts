@@ -179,7 +179,7 @@ describe('Node execution web tools', () => {
     const imageHandler = vi.fn(async () => ({ content: 'image' }));
     const web = createWebToolsExtensions({ enabled: true, webFetch });
     const image = {
-      tools: [{ ...webFetchToolDefinition, name: 'codex_image_gen' }],
+      tools: [{ ...webFetchToolDefinition, name: 'openai_imagegen' }],
       skills: [],
       executeTool: imageHandler
     };
@@ -187,7 +187,7 @@ describe('Node execution web tools', () => {
     await expect(combined.executeTool!(call('web_fetch'), context())).resolves.toEqual({
       content: 'web'
     });
-    await expect(combined.executeTool!(call('codex_image_gen'), context())).resolves.toEqual({
+    await expect(combined.executeTool!(call('openai_imagegen'), context())).resolves.toEqual({
       content: 'image'
     });
     expect(webFetch).toHaveBeenCalledOnce();

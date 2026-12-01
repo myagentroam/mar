@@ -90,7 +90,12 @@ export class MarAgentRuntimeModelFactory {
           configuration.imageGeneration.credential === undefined
             ? undefined
             : {
-                provider: configuration.imageGeneration.provider,
+                provider:
+                  configuration.imageGeneration.provider === 'OPENAI'
+                    ? configuration.imageGeneration.credential.type === 'INLINE_API_KEY'
+                      ? 'OPENAI_API'
+                      : 'CODEX'
+                    : configuration.imageGeneration.provider,
                 config: configuration.imageGeneration.config,
                 generateEndpoint: configuration.imageGeneration.generateEndpoint,
                 editEndpoint: configuration.imageGeneration.editEndpoint,
@@ -98,7 +103,10 @@ export class MarAgentRuntimeModelFactory {
                 httpVersion: configuration.imageGeneration.httpVersion,
                 credentialProvider:
                   configuration.imageGeneration.credential.type === 'INLINE_API_KEY'
-                    ? staticImageProvider(configuration.imageGeneration.credential.value)
+                    ? staticImageProvider(
+                        configuration.imageGeneration.credential.value,
+                        configuration.imageGeneration.socks5Url
+                      )
                     : runtimeProvider(
                         configuration.imageGeneration.credential,
                         'image-generation',
@@ -210,10 +218,17 @@ export class MarAgentRuntimeModelFactory {
   }
 }
 
-function staticImageProvider(value: string): ModelCredentialProvider {
+function staticImageProvider(value: string, proxy?: string): ModelCredentialProvider {
   const bearer = new SecretValue(value);
+  const socks5Url = proxy === undefined ? undefined : new SecretValue(proxy);
   return {
-    acquire: async () => ({ revision: 0, expiresAt: Number.MAX_SAFE_INTEGER, bearer, headers: {} }),
+    acquire: async () => ({
+      revision: 0,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+      bearer,
+      headers: {},
+      ...(socks5Url === undefined ? {} : { socks5Url })
+    }),
     invalidate: () => undefined,
     close: async () => undefined
   };

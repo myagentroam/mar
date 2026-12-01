@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { MarAgentStoredModelConfiguration } from '@myagentroam/protocol';
+import {
+  OPENAI_IMAGE_EDIT_ENDPOINT,
+  OPENAI_IMAGE_GENERATION_ENDPOINT,
+  type ImageGenerationModel,
+  type MarAgentStoredModelConfiguration
+} from '@myagentroam/protocol';
 import { MarAgentRuntimeModelService } from '../../src/mar-agent-runtime-model-service.js';
 
 function model(
@@ -631,6 +636,58 @@ describe('Server MAR Agent runtime model service', () => {
     }
   );
 
+  it('only projects an OpenAI key and its proxy to Nodes that support the backend', async () => {
+    const image = {
+      id: 'openai-image',
+      name: 'OpenAI image',
+      enabled: true,
+      provider: 'OPENAI',
+      config: {
+        authType: 'API_KEY',
+        modelId: 'gpt-image-2',
+        apiKey: 'image-key',
+        socks5Url: 'socks5://user:password@proxy.test:1080'
+      }
+    } satisfies ImageGenerationModel;
+    const issue = vi.fn();
+    const service = new MarAgentRuntimeModelService({
+      models: {
+        storedConfigurationsForUser: vi.fn(async () => [
+          {
+            ...model('static-model', { type: 'INLINE_API_KEY', value: 'text-key' }),
+            responsesPreviousResponseId: false
+          }
+        ])
+      },
+      imageGeneration: {
+        forUser: async (_userId, supports) => ((supports?.(image) ?? true) ? image : null)
+      },
+      tickets: { issue },
+      capability: () => ({
+        apiVersion: 1,
+        smartCompactControl: true,
+        websocket: true,
+        httpVersions: ['1.1']
+      }),
+      supportsOpenAiImages: (nodeId) => nodeId === 'new-node'
+    });
+    const context = { userId: 7, workspaceId: 'workspace-1', selectedModelId: 'static-model' };
+
+    const legacy = await service.prepare({ ...context, nodeId: 'legacy-node' });
+    expect(legacy.model).not.toHaveProperty('imageGeneration');
+    const supported = await service.prepare({ ...context, nodeId: 'new-node' });
+    expect(supported.model?.imageGeneration).toEqual({
+      provider: 'OPENAI',
+      generateEndpoint: OPENAI_IMAGE_GENERATION_ENDPOINT,
+      editEndpoint: OPENAI_IMAGE_EDIT_ENDPOINT,
+      imageModelId: 'gpt-image-2',
+      httpVersion: '1.1',
+      socks5Url: image.config.socks5Url,
+      credential: { type: 'INLINE_API_KEY', value: 'image-key' }
+    });
+    expect(issue).not.toHaveBeenCalled();
+  });
+
   it('uses the configured Ark URL unchanged for both generation and editing', async () => {
     const url = 'https://images.example.test/custom/generate';
     const service = new MarAgentRuntimeModelService({
@@ -707,8 +764,12 @@ describe('Server MAR Agent runtime model service', () => {
           id: 'image-1',
           name: 'Image',
           enabled: true,
-          provider: 'CODEX' as const,
-          config: { credentialId: 'credential-1', modelId: 'gpt-image-2' }
+          provider: 'OPENAI' as const,
+          config: {
+            authType: 'CODEX_OAUTH' as const,
+            credentialId: 'credential-1',
+            modelId: 'gpt-image-2'
+          }
         }))
       },
       tickets: { issue },

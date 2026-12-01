@@ -142,7 +142,7 @@ export class CodexCredentialScopeService implements CodexCredentialScopeChecker 
        FROM mar_agent_image_models image
        LEFT JOIN resource_grants grant_record
          ON grant_record.resource_type='IMAGE_MODEL' AND grant_record.image_model_id=image.id
-       WHERE image.provider='CODEX'
+       WHERE image.provider='OPENAI' AND JSON_UNQUOTE(JSON_EXTRACT(image.config,'$.authType'))='CODEX_OAUTH'
          AND JSON_UNQUOTE(JSON_EXTRACT(image.config,'$.credentialId'))=?`,
       [credentialId]
     );

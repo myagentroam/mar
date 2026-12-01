@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
   CHATGPT_RESOURCE,
+  OPENAI_IMAGE_EDIT_ENDPOINT,
+  OPENAI_IMAGE_GENERATION_ENDPOINT,
   XAI_SUBSCRIPTION_BASE_URL,
   marAgentRuntimeModelConfigurationSchema,
   resolveMarAgentDefaultReasoningEffort,
@@ -23,6 +25,7 @@ interface MarAgentRuntimeModelServiceOptions {
   readonly imageGeneration?: Pick<ImageGenerationConfigurationService, 'forUser'>;
   readonly tickets: Pick<RuntimeCredentialService, 'issue'>;
   readonly capability: (nodeId: string) => MarAgentRuntimeCredentialCapability | undefined;
+  readonly supportsOpenAiImages?: (nodeId: string) => boolean;
   readonly id?: () => string;
 }
 
@@ -57,6 +60,9 @@ export class MarAgentRuntimeModelService {
   readonly compact: MarAgentRuntimeModelServiceOptions['compact'];
   readonly #models: MarAgentRuntimeModelServiceOptions['models'];
   readonly #imageGeneration: MarAgentRuntimeModelServiceOptions['imageGeneration'];
+  readonly #supportsOpenAiImages: NonNullable<
+    MarAgentRuntimeModelServiceOptions['supportsOpenAiImages']
+  >;
   readonly #tickets: MarAgentRuntimeModelServiceOptions['tickets'];
   readonly #capability: MarAgentRuntimeModelServiceOptions['capability'];
   readonly #id: () => string;
@@ -65,6 +71,7 @@ export class MarAgentRuntimeModelService {
     this.compact = options.compact;
     this.#models = options.models;
     this.#imageGeneration = options.imageGeneration;
+    this.#supportsOpenAiImages = options.supportsOpenAiImages ?? (() => false);
     this.#tickets = options.tickets;
     this.#capability = options.capability;
     this.#id = options.id ?? randomUUID;
@@ -216,8 +223,26 @@ export class MarAgentRuntimeModelService {
   }
 
   async #prepareImageGeneration(context: RuntimeModelContext, runtimeScopeId: string) {
-    const configuration = await this.#imageGeneration?.forUser(context.userId);
+    const supportsOpenAi = this.#supportsOpenAiImages(context.nodeId);
+    const configuration = await this.#imageGeneration?.forUser(
+      context.userId,
+      (model) =>
+        model.provider !== 'OPENAI' || model.config.authType !== 'API_KEY' || supportsOpenAi
+    );
     if (configuration === undefined || configuration === null) return undefined;
+    if (configuration.provider === 'OPENAI' && configuration.config.authType === 'API_KEY') {
+      const { apiKey, modelId, socks5Url } = configuration.config;
+      if (!apiKey) throw new Error('MAR_AGENT_IMAGE_GENERATION_API_KEY_REQUIRED');
+      return {
+        provider: configuration.provider,
+        generateEndpoint: OPENAI_IMAGE_GENERATION_ENDPOINT,
+        editEndpoint: OPENAI_IMAGE_EDIT_ENDPOINT,
+        imageModelId: modelId,
+        httpVersion: '1.1' as const,
+        ...(socks5Url ? { socks5Url } : {}),
+        credential: { type: 'INLINE_API_KEY' as const, value: apiKey }
+      };
+    }
     if (configuration.provider === 'BYTED_ARK') {
       if (!configuration.config.url) return undefined;
       if (!configuration.config.apiKey)
@@ -232,13 +257,15 @@ export class MarAgentRuntimeModelService {
         credential: { type: 'INLINE_API_KEY' as const, value: configuration.config.apiKey }
       };
     }
+    if (configuration.config.authType !== 'CODEX_OAUTH') return undefined;
+    const { credentialId } = configuration.config;
     const capability = this.#capability(context.nodeId);
     if (capability?.apiVersion !== 1) throw new Error('MAR_AGENT_RUNTIME_CREDENTIALS_UNSUPPORTED');
     if (!capability.httpVersions.includes('1.1'))
       throw new Error('MAR_AGENT_MODEL_HTTP1_UNAVAILABLE');
     const ticket = await this.#tickets.issue({
       userId: context.userId,
-      credentialId: configuration.config.credentialId,
+      credentialId,
       nodeId: context.nodeId,
       workspaceId: context.workspaceId,
       ...(context.sessionId === undefined ? {} : { sessionId: context.sessionId }),
@@ -247,15 +274,15 @@ export class MarAgentRuntimeModelService {
       purpose: 'IMAGE_GENERATION'
     });
     return {
-      provider: configuration.provider,
-      config: configuration.config,
+      // Older Nodes already understand the Codex OAuth wire discriminator.
+      provider: supportsOpenAi ? 'OPENAI' : 'CODEX',
       generateEndpoint: 'https://chatgpt.com/backend-api/codex/images/generations',
       editEndpoint: 'https://chatgpt.com/backend-api/codex/images/edits',
       imageModelId: configuration.config.modelId,
       httpVersion: '1.1' as const,
       credential: {
         type: 'RUNTIME_TICKET' as const,
-        credentialId: configuration.config.credentialId,
+        credentialId,
         ticket
       }
     };

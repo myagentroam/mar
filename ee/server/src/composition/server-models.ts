@@ -17,6 +17,7 @@ export function composeServerModels(input: {
   readonly resources: ResourceAccessService;
   readonly personalHostingAdmission: (userId: number) => Promise<boolean>;
   readonly nodeCapability: NodeControl['runtimeCredentialCapability'];
+  readonly supportsOpenAiImages: (nodeId: string) => boolean;
   readonly runtimeCredentialHmacKey: Buffer;
   readonly now: () => number;
 }) {
@@ -48,7 +49,8 @@ export function composeServerModels(input: {
     compact: new MarAgentCompactService(database, models),
     imageGeneration,
     tickets: runtimeCredentials,
-    capability: input.nodeCapability
+    capability: input.nodeCapability,
+    supportsOpenAiImages: input.supportsOpenAiImages
   });
   return { models, imageGeneration, runtimeCredentials, runtimeModels };
 }

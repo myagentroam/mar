@@ -18,6 +18,7 @@ type ImageAccess = {
   assertOwnershipSelection?(userId: number, ownership: ResourceOwnership): Promise<void>;
 };
 
+/** Owns the authorized image catalog and write-only credential updates, not runtime transport. */
 export class ImageGenerationConfigurationService {
   constructor(
     private readonly database: { readonly raw: Pool } & Partial<AuditObserver>,
@@ -37,11 +38,11 @@ export class ImageGenerationConfigurationService {
     private readonly access?: ImageAccess
   ) {}
 
-  private async stored(): Promise<ImageGenerationModel[]> {
-    const [rows] = await this.database.raw.execute<RowDataPacket[]>(
+  private async stored(connection?: PoolConnection): Promise<ImageGenerationModel[]> {
+    const [rows] = await (connection ?? this.database.raw).execute<RowDataPacket[]>(
       `SELECT id,name,owner_type,owner_user_id,owner_organization_id,provider,config,
               enabled,sort_order
-       FROM mar_agent_image_models ORDER BY sort_order,normalized_name,id`
+       FROM mar_agent_image_models ORDER BY ${connection ? 'id FOR UPDATE' : 'sort_order,normalized_name,id'}`
     );
     try {
       return imageGenerationCatalogSchema.parse(rows.map(storedModel));
@@ -76,7 +77,7 @@ export class ImageGenerationConfigurationService {
       if (existing !== undefined && !managed.has(model.id))
         throw new Error('IMAGE_MODEL_RESOURCE_ADMIN_REQUIRED');
       const ownership = await this.ownership(actorUserId, model, existing);
-      if (model.provider === 'CODEX') {
+      if (model.provider === 'OPENAI' && model.config.authType === 'CODEX_OAUTH') {
         await this.credentials.assertModelCredentialBinding?.(
           actorUserId,
           model.config.credentialId,
@@ -86,11 +87,12 @@ export class ImageGenerationConfigurationService {
         if (!(await this.supportsCodexImages(model.config.credentialId)))
           throw new Error('IMAGE_MODEL_CONFIG_INVALID');
         if (
-          existing?.provider !== 'CODEX' ||
+          existing?.provider !== 'OPENAI' ||
+          existing.config.authType !== 'CODEX_OAUTH' ||
           existing.config.credentialId !== model.config.credentialId
         )
           await this.credentials.details(actorUserId, model.config.credentialId);
-      } else {
+      } else if (model.provider === 'BYTED_ARK') {
         const unchangedMissingUrl =
           existing?.provider === 'BYTED_ARK' &&
           existing.config.url === undefined &&
@@ -120,10 +122,37 @@ export class ImageGenerationConfigurationService {
           model.ownership?.ownerType === 'PERSONAL' ? model.ownership.ownerUserId : null
         )
       ]);
-      await connection.execute('SELECT id FROM mar_agent_image_models ORDER BY id FOR UPDATE');
+      const locked = new Map((await this.stored(connection)).map((model) => [model.id, model]));
+      for (const model of requested) {
+        const existing = locked.get(model.id);
+        if (
+          existing !== undefined &&
+          (!managed.has(model.id) ||
+            JSON.stringify(existing.ownership) !== JSON.stringify(model.ownership))
+        )
+          throw new Error('IMAGE_MODEL_RESOURCE_ADMIN_REQUIRED');
+        if (model.provider !== 'OPENAI' || model.config.authType !== 'API_KEY') continue;
+        const saved =
+          existing?.provider === 'OPENAI' && existing.config.authType === 'API_KEY'
+            ? existing.config
+            : undefined;
+        // Omission must preserve the locked values, never an older key or proxy from before the transaction.
+        model.config.apiKey ??= saved?.apiKey;
+        if (!model.config.apiKey) throw new Error('MAR_AGENT_IMAGE_GENERATION_API_KEY_REQUIRED');
+        const proxy =
+          model.config.socks5Url === undefined ? saved?.socks5Url : model.config.socks5Url;
+        if (proxy) model.config.socks5Url = proxy;
+        else delete model.config.socks5Url;
+        delete model.config.hasApiKey;
+        delete model.config.hasSocks5Url;
+      }
       const requestedIds = new Set(requested.map((model) => model.id));
-      for (const id of managed.keys())
+      for (const [id, previousModel] of managed)
         if (!requestedIds.has(id)) {
+          const existing = locked.get(id);
+          if (existing === undefined) continue;
+          if (JSON.stringify(existing.ownership) !== JSON.stringify(previousModel.ownership))
+            throw new Error('IMAGE_MODEL_RESOURCE_ADMIN_REQUIRED');
           await this.access?.cleanupImageModelResources?.(connection, id);
           await connection.execute(
             'DELETE FROM user_mar_agent_image_model_orders WHERE image_model_id=?',
@@ -134,30 +163,50 @@ export class ImageGenerationConfigurationService {
       const now = this.now();
       for (const [sortOrder, model] of requested.entries()) {
         const ownership = model.ownership!;
-        await connection.execute(
-          `INSERT INTO mar_agent_image_models
-             (id,name,normalized_name,owner_type,owner_user_id,owner_organization_id,provider,
-              config,enabled,sort_order,created_by,created_at,updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
-           ON DUPLICATE KEY UPDATE name=VALUES(name),normalized_name=VALUES(normalized_name),
-             provider=VALUES(provider),config=VALUES(config),enabled=VALUES(enabled),
-             sort_order=VALUES(sort_order),updated_at=VALUES(updated_at)`,
-          [
-            model.id,
-            model.name,
-            normalizeName(model.name),
-            ownership.ownerType,
-            ownership.ownerType === 'PERSONAL' ? ownership.ownerUserId : null,
-            ownership.ownerType === 'ORGANIZATION' ? ownership.ownerOrganizationId : null,
-            model.provider,
-            JSON.stringify(model.config),
-            model.enabled,
-            sortOrder,
-            actorUserId,
-            now,
-            now
-          ]
-        );
+        const values = [
+          model.name,
+          normalizeName(model.name),
+          model.provider,
+          JSON.stringify(model.config),
+          model.enabled,
+          sortOrder
+        ];
+        if (locked.has(model.id)) {
+          await connection.execute(
+            `UPDATE mar_agent_image_models SET name=?,normalized_name=?,provider=?,config=?,
+               enabled=?,sort_order=?,updated_at=? WHERE id=?`,
+            [...values, now, model.id]
+          );
+        } else {
+          // MySQL can consider distinct catalog IDs equal. A creation must never update that row.
+          try {
+            await connection.execute(
+              `INSERT INTO mar_agent_image_models
+                 (id,owner_type,owner_user_id,owner_organization_id,name,normalized_name,provider,
+                  config,enabled,sort_order,created_by,created_at,updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+              [
+                model.id,
+                ownership.ownerType,
+                ownership.ownerType === 'PERSONAL' ? ownership.ownerUserId : null,
+                ownership.ownerType === 'ORGANIZATION' ? ownership.ownerOrganizationId : null,
+                ...values,
+                actorUserId,
+                now,
+                now
+              ]
+            );
+          } catch (error) {
+            if (
+              error &&
+              typeof error === 'object' &&
+              'code' in error &&
+              error.code === 'ER_DUP_ENTRY'
+            )
+              throw new Error('IMAGE_MODEL_RESOURCE_ADMIN_REQUIRED');
+            throw error;
+          }
+        }
       }
       await connection.commit();
     } catch (error) {
@@ -207,11 +256,18 @@ export class ImageGenerationConfigurationService {
     return this.get(actorUserId);
   }
 
-  async forUser(userId: number): Promise<ImageGenerationModel | null> {
+  async forUser(
+    userId: number,
+    supports: (model: ImageGenerationModel) => boolean = () => true
+  ): Promise<ImageGenerationModel | null> {
     for (const model of await this.stored()) {
-      if (!model.enabled || !(await this.canUse(userId, model))) continue;
+      if (!model.enabled || !supports(model) || !(await this.canUse(userId, model))) continue;
       if (model.provider === 'BYTED_ARK') {
         if (model.config.apiKey && model.config.url) return model;
+        continue;
+      }
+      if (model.config.authType === 'API_KEY') {
+        if (model.config.apiKey) return model;
         continue;
       }
       try {
@@ -290,16 +346,26 @@ function storedModel(row: RowDataPacket): ImageGenerationModel {
   } as ImageGenerationModel;
 }
 function publicModel(model: ImageGenerationModel): ImageGenerationModel {
-  return model.provider === 'CODEX'
-    ? model
-    : {
-        ...model,
-        config: {
-          url: model.config.url,
-          modelId: model.config.modelId,
-          hasApiKey: Boolean(model.config.apiKey)
-        }
-      };
+  if (model.provider === 'OPENAI') {
+    if (model.config.authType === 'CODEX_OAUTH') return model;
+    return {
+      ...model,
+      config: {
+        authType: 'API_KEY',
+        modelId: model.config.modelId,
+        hasApiKey: Boolean(model.config.apiKey),
+        hasSocks5Url: Boolean(model.config.socks5Url)
+      }
+    };
+  }
+  return {
+    ...model,
+    config: {
+      url: model.config.url,
+      modelId: model.config.modelId,
+      hasApiKey: Boolean(model.config.apiKey)
+    }
+  };
 }
 function jsonValue(value: unknown): unknown {
   if (typeof value === 'string') return JSON.parse(value);

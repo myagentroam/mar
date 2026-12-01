@@ -234,6 +234,17 @@ const SCHEDULED_NOTIFICATION_SCHEMA = {
     )
 };
 
+const IMAGE_MODEL_PROVIDER_V43 = "enum('CODEX','BYTED_ARK','OPENAI')";
+const IMAGE_MODEL_PROVIDER_V43_SQL = `ALTER TABLE mar_agent_image_models MODIFY provider ${IMAGE_MODEL_PROVIDER_V43} NOT NULL`;
+const IMAGE_MODEL_AUTH_V43_SQL =
+  "UPDATE mar_agent_image_models SET provider='OPENAI', config=JSON_SET(config,'$.authType','CODEX_OAUTH') WHERE provider='CODEX'";
+const IMAGE_MODEL_PROVIDER_V43_SCHEMA = {
+  mar_agent_image_models: CORE_MYSQL_SCHEMA_V19['mar_agent_image_models']!.replace(
+    "enum('CODEX','BYTED_ARK')",
+    IMAGE_MODEL_PROVIDER_V43
+  )
+};
+
 export const CORE_MYSQL_SCHEMA: MysqlSchema = mysqlSchemaWithoutForeignKeys({
   ...CORE_MYSQL_SCHEMA_V19,
   nodes: CORE_MYSQL_SCHEMA_V19['nodes']!.replace(
@@ -245,6 +256,7 @@ export const CORE_MYSQL_SCHEMA: MysqlSchema = mysqlSchemaWithoutForeignKeys({
     '`setting_key` varchar(191)'
   ),
   ...SCHEDULED_NOTIFICATION_SCHEMA,
+  ...IMAGE_MODEL_PROVIDER_V43_SCHEMA,
   mail_deliveries: MAIL_DELIVERIES_SQL.replace(
     '  PRIMARY KEY',
     '  `notification_result` json DEFAULT NULL,\n  PRIMARY KEY'
@@ -792,6 +804,43 @@ export const CORE_MYSQL_MIGRATIONS = [
       // A single atomic MySQL DDL preserves existing rows and makes retry unambiguous.
       await connection.execute(NOTIFICATION_TARGET_DDL);
       await validateMysqlSchema(connection, SCHEDULED_NOTIFICATION_SCHEMA);
+    }
+  },
+  {
+    version: 43,
+    name: 'openai_image_model_provider',
+    checksum: createHash('sha256')
+      .update(JSON.stringify([IMAGE_MODEL_PROVIDER_V43_SQL, IMAGE_MODEL_AUTH_V43_SQL]))
+      .digest('hex'),
+    up: async (connection: MysqlMigrationConnection) => {
+      const [rows] = (await connection.execute(
+        "SELECT COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='mar_agent_image_models' AND COLUMN_NAME='provider'"
+      )) as [readonly Record<string, unknown>[], unknown];
+      const column = rows[0];
+      if (rows.length !== 1 || column?.IS_NULLABLE !== 'NO' || column.COLUMN_DEFAULT !== null)
+        throw new Error('SERVER_DATABASE_SCHEMA_INVALID');
+      const legacy = column.COLUMN_TYPE === "enum('CODEX','BYTED_ARK')";
+      if (!legacy && column.COLUMN_TYPE !== IMAGE_MODEL_PROVIDER_V43)
+        throw new Error('SERVER_DATABASE_SCHEMA_INVALID');
+      // Refuse schema drift before altering the table or rewriting any configurations.
+      await validateMysqlSchema(
+        connection,
+        mysqlSchemaWithoutForeignKeys(
+          legacy
+            ? { mar_agent_image_models: CORE_MYSQL_SCHEMA_V19.mar_agent_image_models! }
+            : IMAGE_MODEL_PROVIDER_V43_SCHEMA
+        )
+      );
+      if (legacy) await connection.execute(IMAGE_MODEL_PROVIDER_V43_SQL);
+      // The appended enum is safe after interrupted DDL; update only rows not yet migrated.
+      await connection.query('START TRANSACTION');
+      try {
+        await connection.execute(IMAGE_MODEL_AUTH_V43_SQL);
+        await connection.query('COMMIT');
+      } catch (error) {
+        await connection.query('ROLLBACK');
+        throw error;
+      }
     }
   }
 ] as const;

@@ -770,7 +770,7 @@ describe('Node Workbench official-history lag compensation', () => {
         eventId: 'image-started',
         sequence: 1,
         type: 'tool.started',
-        toolName: 'codex_image_gen',
+        toolName: 'openai_imagegen',
         callId: 'image-call',
         input: { prompt: 'A lighthouse in a storm.' }
       });
@@ -779,7 +779,7 @@ describe('Node Workbench official-history lag compensation', () => {
         eventId: 'image-completed',
         sequence: 2,
         type: 'tool.completed',
-        toolName: 'codex_image_gen',
+        toolName: 'openai_imagegen',
         callId: 'image-call',
         summary: join(imageDirectory, 'image-call.png'),
         truncated: false,

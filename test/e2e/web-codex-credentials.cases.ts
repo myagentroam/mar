@@ -680,8 +680,8 @@ test('Codex credentials appear only after device login and support refresh, test
         id: expect.any(String),
         name: 'Codex image',
         enabled: true,
-        provider: 'CODEX',
-        config: { credentialId, modelId: 'gpt-image-2.1' }
+        provider: 'OPENAI',
+        config: { authType: 'CODEX_OAUTH', credentialId, modelId: 'gpt-image-2.1' }
       }
     ]
   ]);
@@ -1369,8 +1369,8 @@ for (const english of [false, true]) {
         id: 'codex-image',
         name: 'Codex image',
         enabled: true,
-        provider: 'CODEX',
-        config: { credentialId, modelId: 'gpt-image-2' }
+        provider: 'OPENAI',
+        config: { authType: 'CODEX_OAUTH', credentialId, modelId: 'gpt-image-2' }
       }
     ];
     const writes: Array<ImageGenerationModel[]> = [];
@@ -1456,7 +1456,7 @@ for (const english of [false, true]) {
     await expect(dialog).not.toBeVisible();
     expect((writes[0]?.[1]?.config as { apiKey?: string })?.apiKey).toBe('fixture-ark-api-key');
     const rows = page.locator('.image-generation-management .mar-ui-table__row');
-    await expect(rows.first().locator('td').nth(2)).toHaveText('Codex');
+    await expect(rows.first().locator('td').nth(2)).toHaveText('OpenAI');
     await expect(rows.last().locator('td').nth(2)).toHaveText(
       english ? 'Volcengine Ark' : '火山方舟'
     );
@@ -1566,6 +1566,81 @@ for (const english of [false, true]) {
     });
   });
 }
+
+test('OpenAI image model switches authentication and manages a write-only SOCKS5 proxy', async ({
+  page
+}) => {
+  await page.addInitScript(() => localStorage.setItem('mar.locale.v2', 'en-US'));
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await mockManagementShell(page);
+  await page.route('**/api/admin/mar-agent/models', (route) => json(route, { models: [] }));
+  await page.route('**/api/admin/mar-agent/codex-credentials', (route) =>
+    json(route, { credentials: [credential()] })
+  );
+  let catalog: ImageGenerationModel[] = [];
+  const writes: ImageGenerationModel[][] = [];
+  await page.route(/\/api\/admin\/mar-agent\/image-generation$/u, (route) => {
+    if (route.request().method() === 'PUT') {
+      const request = route.request().postDataJSON() as ImageGenerationModel[];
+      writes.push(request);
+      catalog = request.map((model) =>
+        model.provider === 'OPENAI' && model.config.authType === 'API_KEY'
+          ? {
+              ...model,
+              config: {
+                authType: 'API_KEY',
+                modelId: model.config.modelId,
+                hasApiKey: true,
+                hasSocks5Url: Boolean(model.config.socks5Url)
+              }
+            }
+          : model
+      );
+    }
+    return json(route, { configuration: catalog });
+  });
+  await openManagement(page, true);
+  await page.getByRole('tab', { name: 'Image generation', exact: true }).click();
+  await page.getByRole('button', { name: 'Add image model', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Image model configuration' });
+  await expect(dialog.getByRole('combobox', { name: 'Provider' })).toHaveText('OpenAI');
+  await expect(dialog.getByRole('combobox', { name: 'Authentication' })).toHaveText('Codex OAuth');
+  await dialog.getByRole('combobox', { name: 'Authentication' }).press('Enter');
+  await page.getByRole('option', { name: 'API Key', exact: true }).click();
+  await dialog.getByRole('textbox', { name: /Model name$/u }).fill('OpenAI PNG');
+  await dialog.getByRole('textbox', { name: /Image generation model ID$/u }).fill('gpt-image-2');
+  const key = dialog.locator('input[name="imageApiKey"]');
+  const proxy = dialog.locator('input[name="imageSocks5Url"]');
+  await key.fill('fixture-key');
+  await proxy.fill('https://proxy.test:1080');
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dialog.getByText('Enter a valid socks5:// proxy URL.')).toBeVisible();
+  expect(writes).toHaveLength(0);
+  await proxy.fill('socks5://user:password@proxy.test:1080');
+  await expect(dialog.getByText('Enter a valid socks5:// proxy URL.')).not.toBeVisible();
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  await expect(dialog).not.toBeVisible();
+  expect(writes[0]?.[0]?.config).toEqual({
+    authType: 'API_KEY',
+    modelId: 'gpt-image-2',
+    apiKey: 'fixture-key',
+    socks5Url: 'socks5://user:password@proxy.test:1080'
+  });
+  const table = page.locator('.image-generation-management');
+  await table.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(key).toHaveValue('');
+  await expect(proxy).toHaveValue('');
+  await dialog.getByRole('checkbox', { name: 'Remove saved proxy and connect directly' }).check();
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => writes.length).toBe(2);
+  await expect(dialog).not.toBeVisible();
+  expect(writes[1]?.[0]?.config).toEqual({
+    authType: 'API_KEY',
+    modelId: 'gpt-image-2',
+    socks5Url: null
+  });
+});
 
 test('Model tabs support saving and cancelling drag ordering', async ({ page }) => {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);

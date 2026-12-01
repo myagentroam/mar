@@ -44,21 +44,23 @@ const RESERVED_HEADERS = new Set([
 ]);
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const MAX_EDIT_IMAGES = 5;
+const MAX_PROMPT_LENGTH = 32_000;
+const OPENAI_MAX_REFERENCE_URL_LENGTH = 20_971_520;
 const SUPPORTED_EDIT_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const IMAGE_GENERATION_RESPONSE_TIMEOUT_MS = 5 * 60 * 1000;
 const IMAGE_GENERATION_READ_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 
-export const codexImageGenToolDefinition: ClientToolDefinition = {
-  name: 'codex_image_gen',
+export const openAiImageGenToolDefinition: ClientToolDefinition = {
+  name: 'openai_imagegen',
   agentScope: 'ROOT_ONLY',
   allowedCallers: ['direct', 'programmatic'],
   parallelSafety: 'safe',
   description:
-    'Generate or edit one PNG or simple looping GIF with the configured Codex Images API, only when requested or explicitly authorized. First call skill_load({name:"codex-imagegen"}); reuse it while in context. Omit selectors only for generation without references; otherwise use absolute referenced_image_paths OR the smallest sufficient num_last_images_to_include from this Execution. Returns a managed file path, not inspected pixels.',
+    'Generate or edit one PNG with the configured OpenAI image backend, only when requested or explicitly authorized. The Codex backend can also request a simple looping GIF. First call skill_load({name:"openai-imagegen"}); reuse it while in context. Omit selectors only for generation without references; otherwise use absolute referenced_image_paths OR the smallest sufficient num_last_images_to_include from this Execution. Returns a managed file path, not inspected pixels.',
   inputSchema: {
     type: 'object',
     properties: {
-      prompt: { type: 'string', minLength: 1, maxLength: 32_768 },
+      prompt: { type: 'string', minLength: 1, maxLength: MAX_PROMPT_LENGTH },
       referenced_image_paths: {
         type: 'array',
         maxItems: MAX_EDIT_IMAGES,
@@ -79,7 +81,8 @@ export const codexImageGenToolDefinition: ClientToolDefinition = {
       },
       gif: {
         type: 'object',
-        description: 'Request a simple looping GIF. Use {} for 9 frames at 200 ms per frame.',
+        description:
+          'Request a simple looping GIF on the Codex backend. Use {} for 9 frames at 200 ms per frame.',
         properties: {
           frame_count: { type: 'integer', minimum: 2, maximum: 16 },
           frame_duration_ms: { type: 'integer', minimum: 20, maximum: 2000 }
@@ -93,21 +96,25 @@ export const codexImageGenToolDefinition: ClientToolDefinition = {
 };
 
 export const bytedArkImageGenToolDefinition: ClientToolDefinition = {
-  ...codexImageGenToolDefinition,
-  name: 'byted_ark_image_gen',
+  ...openAiImageGenToolDefinition,
+  name: 'ark_imagegen',
   inputSchema: {
-    ...codexImageGenToolDefinition.inputSchema,
-    properties: Object.fromEntries(
-      Object.entries(codexImageGenToolDefinition.inputSchema.properties ?? {}).filter(
-        ([key]) => key !== 'transparent_background' && key !== 'gif'
-      )
-    )
+    ...openAiImageGenToolDefinition.inputSchema,
+    properties: {
+      ...Object.fromEntries(
+        Object.entries(openAiImageGenToolDefinition.inputSchema.properties ?? {}).filter(
+          ([key]) => key !== 'transparent_background' && key !== 'gif'
+        )
+      ),
+      prompt: { type: 'string', minLength: 1, maxLength: 32_768 }
+    }
   },
   description:
-    'Generate or edit one PNG using the configured Ark Images API, only when explicitly requested. First call skill_load({name:"byted_ark-imagegen"}). Omit both selectors for text-to-image; use absolute referenced_image_paths or num_last_images_to_include for image-to-image, never both. Returns a managed image path, not inspected pixels.'
+    'Generate or edit one PNG using the configured Ark Images API, only when explicitly requested. First call skill_load({name:"ark-imagegen"}). Omit both selectors for text-to-image; use absolute referenced_image_paths or num_last_images_to_include for image-to-image, never both. Returns a managed image path, not inspected pixels.'
 };
 
-export async function executeCodexImageGen(
+/** Owns one provider request and its managed artifact; only Codex can refresh and retry a 401. */
+export async function executeImageGeneration(
   arguments_: unknown,
   input: {
     readonly configuration: {
@@ -129,12 +136,32 @@ export async function executeCodexImageGen(
       'MAR_AGENT_MODEL_CONFIG_INVALID',
       'Image generation requires an independent credential provider.'
     );
-  const ark = capability.provider === 'BYTED_ARK';
-  if (!ark && capability.provider !== 'CODEX')
+  const { provider } = capability;
+  const ark = provider === 'BYTED_ARK';
+  const codex = provider === 'CODEX';
+  const openAi = provider === 'OPENAI_API';
+  if (!ark && !codex && !openAi)
     throw new AgentError('MAR_AGENT_MODEL_CONFIG_INVALID', 'Unsupported image provider.');
-  const request = parseInput(arguments_, ark);
+  const request = parseInput(arguments_, provider);
+  if (openAi && request.gif !== undefined)
+    throw new AgentError(
+      'MAR_AGENT_TOOL_INPUT_INVALID',
+      'The OpenAI API-key backend does not support GIF output.'
+    );
   const images = await selectedEditImages(request, input);
   const endpoint = images.length === 0 ? capability.generateEndpoint : capability.editEndpoint;
+  const imageUrls = images.map((image) => {
+    const prefix = `data:${image.mimeType};base64,`;
+    if (
+      openAi &&
+      prefix.length + 4 * Math.ceil(image.data.length / 3) > OPENAI_MAX_REFERENCE_URL_LENGTH
+    )
+      throw new AgentError(
+        'MAR_AGENT_TOOL_INPUT_INVALID',
+        'An OpenAI reference image exceeds the size limit.'
+      );
+    return prefix + image.data.toString('base64');
+  });
   const body = JSON.stringify(
     ark
       ? {
@@ -143,12 +170,7 @@ export async function executeCodexImageGen(
           ...(images.length === 0
             ? {}
             : {
-                image:
-                  images.length === 1
-                    ? `data:${images[0]!.mimeType};base64,${images[0]!.data.toString('base64')}`
-                    : images.map(
-                        (image) => `data:${image.mimeType};base64,${image.data.toString('base64')}`
-                      )
+                image: imageUrls.length === 1 ? imageUrls[0] : imageUrls
               }),
           size: '2K',
           output_format: 'png',
@@ -161,19 +183,25 @@ export async function executeCodexImageGen(
           ...(images.length === 0
             ? {}
             : {
-                images: images.map((image) => ({
-                  image_url: `data:${image.mimeType};base64,${image.data.toString('base64')}`
-                }))
+                images: imageUrls.map((image_url) => ({ image_url }))
               }),
           prompt: request.prompt,
-          background: request.transparentBackground ? 'transparent' : 'opaque',
+          ...(request.transparentBackground
+            ? { background: 'transparent' }
+            : codex
+              ? { background: 'opaque' }
+              : {}),
           model: capability.imageModelId,
           quality: 'auto',
           size: 'auto',
-          ...(request.gif === undefined ? {} : { output_format: 'gif', ...request.gif })
+          ...(openAi
+            ? { output_format: 'png' }
+            : request.gif === undefined
+              ? {}
+              : { output_format: 'gif', ...request.gif })
         }
   );
-  const turnId = randomUUID();
+  const turnId = codex ? randomUUID() : undefined;
   let reason: ModelCredentialAcquireReason = 'REQUEST';
   for (let authenticationAttempt = 0; authenticationAttempt < 2; authenticationAttempt++) {
     let credentialRevision: number | undefined;
@@ -194,7 +222,7 @@ export async function executeCodexImageGen(
             authorization: `Bearer ${credential.bearer.reveal()}`,
             accept: 'application/json',
             'content-type': 'application/json',
-            ...(ark ? {} : { 'x-codex-image-turn-id': turnId })
+            ...(turnId === undefined ? {} : { 'x-codex-image-turn-id': turnId })
           }),
           credential,
           RESERVED_HEADERS
@@ -215,21 +243,36 @@ export async function executeCodexImageGen(
       input.signal,
       IMAGE_GENERATION_RESPONSE_TIMEOUT_MS
     );
-    if (!ark && response.status === 401 && authenticationAttempt === 0) {
+    if (codex && response.status === 401 && authenticationAttempt === 0) {
       await response.body?.cancel().catch(() => undefined);
       if (credentialRevision !== undefined)
         await capability.credentialProvider.invalidate(credentialRevision);
       reason = 'UNAUTHORIZED';
       continue;
     }
+    // The official API can echo invalid key material in its authentication error body.
+    if (openAi && !response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      const requestId = response.headers.get('x-request-id');
+      throw new AgentError(
+        'MAR_AGENT_IMAGE_GENERATION_FAILED',
+        `OpenAI image generation failed with HTTP ${response.status}.`,
+        {
+          details: {
+            status: response.status,
+            ...(requestId && /^req_[a-zA-Z0-9_-]{1,128}$/u.test(requestId) ? { requestId } : {})
+          }
+        }
+      );
+    }
     const payload = await readJsonResponse(response, input.signal);
     if (!response.ok) throw imageGenerationResponseError(response.status, payload);
     const encoded = imageBase64(payload);
     const { data, format } = decodeImage(encoded);
-    if (ark && format !== 'png')
+    if (!codex && format !== 'png')
       throw new AgentError(
         'MAR_AGENT_IMAGE_GENERATION_RESPONSE_INVALID',
-        'Ark image response must be a PNG.'
+        'Image response must be a PNG.'
       );
     const fileName = generatedFileName(input.callId, format);
     const directory = join(input.sessionDirectory, 'generated_images');
@@ -273,7 +316,7 @@ interface CodexImageGenInput {
   readonly gif?: { readonly frame_count?: number; readonly frame_duration_ms?: number };
 }
 
-function parseInput(value: unknown, ark: boolean): CodexImageGenInput {
+function parseInput(value: unknown, provider: string): CodexImageGenInput {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return invalidInput();
   const input = value as Record<string, unknown>;
   const referencedImagePaths =
@@ -287,11 +330,12 @@ function parseInput(value: unknown, ark: boolean): CodexImageGenInput {
         key !== 'prompt' &&
         key !== 'referenced_image_paths' &&
         key !== 'num_last_images_to_include' &&
-        (ark || (key !== 'gif' && key !== 'transparent_background'))
+        !(key === 'gif' && provider !== 'BYTED_ARK') &&
+        !(key === 'transparent_background' && provider !== 'BYTED_ARK')
     ) ||
     typeof input.prompt !== 'string' ||
     input.prompt.trim().length === 0 ||
-    input.prompt.length > 32_768 ||
+    input.prompt.length > (provider === 'BYTED_ARK' ? 32_768 : MAX_PROMPT_LENGTH) ||
     typeof transparentBackground !== 'boolean' ||
     (referencedImagePaths !== undefined &&
       (!Array.isArray(referencedImagePaths) ||

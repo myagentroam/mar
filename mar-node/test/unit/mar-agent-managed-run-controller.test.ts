@@ -2012,7 +2012,7 @@ describe('MAR Agent managed run projection', () => {
     const started: AgentEvent = {
       ...base,
       type: 'tool.started',
-      toolName: 'codex_image_gen',
+      toolName: 'openai_imagegen',
       callId: 'image-call',
       input: { prompt: 'A lighthouse in a storm.' }
     };
@@ -2021,7 +2021,7 @@ describe('MAR Agent managed run projection', () => {
       eventId: 'image-completed',
       sequence: 2,
       type: 'tool.completed',
-      toolName: 'codex_image_gen',
+      toolName: 'openai_imagegen',
       callId: 'image-call',
       summary: '/private/session/generated_images/image-call.png',
       truncated: false,

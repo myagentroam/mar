@@ -2371,7 +2371,13 @@ function nonnegativeInteger(value: unknown): number | null {
 }
 
 function isImageGenerationTool(toolName: string): boolean {
-  return toolName === 'codex_image_gen' || toolName === 'byted_ark_image_gen';
+  // Keep the retired tool name for stored history only; new OpenAI calls share one name.
+  return (
+    toolName === 'openai_imagegen' ||
+    toolName === 'ark_imagegen' ||
+    toolName === 'codex_image_gen' ||
+    toolName === 'byted_ark_image_gen'
+  );
 }
 
 function imageArtifacts(

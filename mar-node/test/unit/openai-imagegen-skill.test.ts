@@ -1,21 +1,21 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { codexImagegenSkill } from '../../src/runner/mar-agent/codex-imagegen-skill.js';
+import { openAiImagegenSkill } from '../../src/runner/mar-agent/openai-imagegen-skill.js';
 import { createImageGenerationExtensions } from '../../src/runner/mar-agent/image-generation-extensions.js';
-import { codexImageGenToolDefinition } from '../../src/runner/mar-agent/image-generation.js';
+import { openAiImageGenToolDefinition } from '../../src/runner/mar-agent/image-generation.js';
 
 describe('Codex image generation built-in skill', () => {
   it('uses the registered MAR tool name rather than Codex namespace or CLI conventions', () => {
-    const skill = codexImagegenSkill();
-    expect(skill).toContain('tools.codex_image_gen');
+    const skill = openAiImagegenSkill();
+    expect(skill).toContain('tools.openai_imagegen');
     expect(skill).not.toMatch(
       /image_gen\.imagegen|tools\.imagegen|OPENAI_API_KEY|scripts\/image_gen\.py|\$CODEX_HOME|generatedImage\(/u
     );
   });
 
   it('preserves transparent edit inputs and verifies real output transparency', () => {
-    const skill = codexImagegenSkill();
+    const skill = openAiImagegenSkill();
     expect(skill).toContain('transparent_background: true');
     expect(skill).toContain('preserve existing transparency during edits');
     expect(skill).toContain('unless the user asks to change it');
@@ -24,22 +24,22 @@ describe('Codex image generation built-in skill', () => {
   });
 
   it('retains references for new compositions and prefers available local paths', () => {
-    const skill = codexImagegenSkill();
-    expect(codexImageGenToolDefinition.description).toContain('generation without references');
+    const skill = openAiImagegenSkill();
+    expect(openAiImageGenToolDefinition.description).toContain('generation without references');
     expect(skill).toContain('Omit both selectors for generation without references');
     expect(skill).toContain('Prefer paths when all inputs have them');
     expect(skill).toContain('Do not silently omit required references');
   });
 
   it('preserves existing assets and does not claim a failed generation succeeded', () => {
-    const skill = codexImagegenSkill();
+    const skill = openAiImagegenSkill();
     expect(skill).toContain('Do not overwrite existing assets unless replacement was requested');
     expect(skill).toContain('Report failures rather than claiming an artifact exists');
     expect(skill).toContain('do not blindly replay an interrupted or timed-out request');
   });
 
   it('prepares GIF edits through inspected frames and a PNG spritesheet', () => {
-    const skill = codexImagegenSkill();
+    const skill = openAiImagegenSkill();
     expect(skill).toContain('first inspect its frames');
     expect(skill).toContain('PNG spritesheet with equal-sized cells in a regular grid');
     expect(skill).toContain('Pass that spritesheet through referenced_image_paths and set gif');
@@ -48,7 +48,7 @@ describe('Codex image generation built-in skill', () => {
   });
 
   it('keeps Codex animation bounds and does not equate a still preview with inspection', () => {
-    const skill = codexImagegenSkill();
+    const skill = openAiImagegenSkill();
     expect(skill).toContain('frame_count (2–16)');
     expect(skill).toContain('frame_duration_ms (20–2000)');
     expect(skill).toContain('Defaults are 9 frames and 200 ms');
@@ -80,9 +80,9 @@ describe('Codex image generation built-in skill', () => {
     });
     const tool = extensions.tools?.[0];
     const skill = extensions.skills?.[0];
-    expect(tool?.name).toBe('codex_image_gen');
-    expect(skill?.name).toBe('codex-imagegen');
+    expect(tool?.name).toBe('openai_imagegen');
+    expect(skill?.name).toBe('openai-imagegen');
     expect(skill?.requiredTools).toEqual([tool?.name]);
-    expect(await skill?.load()).toBe(codexImagegenSkill());
+    expect(await skill?.load()).toBe(openAiImagegenSkill());
   });
 });

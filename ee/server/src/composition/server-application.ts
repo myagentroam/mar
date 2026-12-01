@@ -370,6 +370,8 @@ export async function composeServerApplication(
       resources,
       personalHostingAdmission,
       nodeCapability: (nodeId) => nodeControl.runtimeCredentialCapability(nodeId),
+      supportsOpenAiImages: (nodeId) =>
+        nodeControl.nodeCapabilities(nodeId)?.openaiImageGeneration === true,
       runtimeCredentialHmacKey,
       now
     });
