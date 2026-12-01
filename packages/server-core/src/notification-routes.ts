@@ -31,7 +31,7 @@ export function registerNotificationRoutes(input: {
       const parsed = notificationPreferencesSchema.safeParse(request.body);
       if (!parsed.success)
         return sendError(reply, 400, 'NOTIFICATION_PREFERENCES_INVALID', {
-          message: 'Specify boolean email and push preferences.'
+          message: 'Specify boolean email and push preferences with at most one enabled.'
         });
       await preferences.write(user.userId, parsed.data);
       return reply.send(parsed.data);

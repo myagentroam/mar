@@ -159,10 +159,19 @@ describe('MCP protocol', () => {
         false
       );
     }
-    expect(notificationPreferencesSchema.parse({ email: true, push: true })).toEqual({
-      email: true,
-      push: true
-    });
+  });
+
+  it('accepts exactly three notification preferences', () => {
+    for (const preference of [
+      { email: false, push: false },
+      { email: true, push: false },
+      { email: false, push: true }
+    ]) {
+      expect(notificationPreferencesSchema.parse(preference)).toEqual(preference);
+    }
+    expect(notificationPreferencesSchema.safeParse({ email: true, push: true }).success).toBe(
+      false
+    );
     expect(notificationPreferencesSchema.safeParse({ email: true, push: 'true' }).success).toBe(
       false
     );

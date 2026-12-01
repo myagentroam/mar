@@ -5,7 +5,8 @@ export const notificationChannelsApiVersion = 3;
 
 export const notificationPreferencesSchema = z
   .object({ email: z.boolean(), push: z.boolean() })
-  .strict();
+  .strict()
+  .refine(({ email, push }) => !(email && push), 'Choose at most one offline channel.');
 export type NotificationPreferences = z.infer<typeof notificationPreferencesSchema>;
 
 export const notificationTitleMaxLength = 160;

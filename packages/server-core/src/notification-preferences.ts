@@ -4,7 +4,7 @@ import type { NotificationStore } from './notification-contracts.js';
 
 const defaults: NotificationPreferences = { email: false, push: false };
 
-/** Owns account-wide opt-ins, not browser subscription or administrator configuration. */
+/** Owns the account's offline channel, not browser subscription or administrator configuration. */
 export class NotificationPreferenceStore {
   constructor(private readonly database: NotificationStore) {}
 
@@ -14,9 +14,18 @@ export class NotificationPreferenceStore {
       [userId]
     );
     const raw: unknown = rows[0]?.notification_preferences;
-    const parsed = notificationPreferencesSchema.safeParse(
-      typeof raw === 'string' ? JSON.parse(raw) : raw
-    );
+    const value: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    // Keep Push for previously dual-enabled accounts without granting a new opt-in.
+    if (
+      typeof value === 'object' &&
+      value !== null &&
+      'email' in value &&
+      value.email === true &&
+      'push' in value &&
+      value.push === true
+    )
+      return { email: false, push: true };
+    const parsed = notificationPreferencesSchema.safeParse(value);
     return parsed.success ? parsed.data : defaults;
   }
 

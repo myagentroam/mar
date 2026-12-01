@@ -109,9 +109,4 @@ const blocked = computed(
   align-items: center;
   gap: 0.5rem;
 }
-@media (pointer: coarse) {
-  .notification-channel-actions > button {
-    min-block-size: 44px;
-  }
-}
 </style>

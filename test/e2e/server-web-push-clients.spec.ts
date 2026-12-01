@@ -481,6 +481,11 @@ test('Account email preference does not affect durable notification submission',
     const store = { raw: pool, userCanRequestNode: async () => true };
     const prefs = new NotificationPreferenceStore(store);
     expect(await prefs.read(userB)).toEqual({ email: false, push: false });
+    await pool.execute('UPDATE users SET notification_preferences=? WHERE id=?', [
+      JSON.stringify({ email: true, push: true }),
+      userB
+    ]);
+    expect(await prefs.read(userB)).toEqual({ email: false, push: true });
     await prefs.write(userB, { email: true, push: false });
     expect(await prefs.read(userA)).toEqual({ email: false, push: false });
     const notifications = new WorkbenchNotificationService(

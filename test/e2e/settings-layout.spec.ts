@@ -303,13 +303,21 @@ test('Settings navigation and theme editor respond to the available content widt
 });
 
 for (const theme of ['dark', 'daylight']) {
-  test(`Notification preferences save independent channels in ${theme}`, async ({ page }) => {
+  test(`Notification preferences automatically save one channel in ${theme}`, async ({ page }) => {
     let preferences = { email: false, push: false };
+    const response = Promise.withResolvers<void>();
     const writes: unknown[] = [];
     await page.route('**/api/notifications/preferences', async (route) => {
       if (route.request().method() === 'PUT') {
-        preferences = route.request().postDataJSON();
-        writes.push(preferences);
+        const next = route.request().postDataJSON();
+        writes.push(next);
+        if (writes.length === 1) await response.promise;
+        if (writes.length === 3)
+          return route.fulfill({
+            status: 500,
+            json: { error: { message: 'Fixture save failed' } }
+          });
+        preferences = next;
       }
       await route.fulfill({ json: preferences });
     });
@@ -319,28 +327,53 @@ for (const theme of ['dark', 'daylight']) {
     );
     const content = page.locator('.settings-content');
     await expect(content.getByRole('heading', { name: '通知偏好', exact: true })).toHaveCount(1);
-    const email = content.getByRole('checkbox', { name: '发送到我的账号邮箱' });
-    const push = content.getByRole('checkbox', { name: '推送到我已订阅的移动设备' });
-    const save = content.getByRole('button', { name: '保存偏好' });
-    await expect(email).not.toBeChecked();
-    await expect(push).not.toBeChecked();
-    await expect(save).toBeDisabled();
-    await email.focus();
-    await page.keyboard.press('Space');
-    await push.check();
+    const channel = content.getByRole('combobox', { name: '离线接收方式' });
+    const status = content.getByRole('status').filter({ hasText: '已保存通知偏好。' });
+    await expect(channel).toHaveText('仅站内');
+    await expect(content.getByRole('button', { name: '保存偏好' })).toHaveCount(0);
+    await channel.press('Space');
+    await expect(page.getByRole('option')).toHaveText(['仅站内', '邮件', '推送']);
     expect(writes).toEqual([]);
-    await save.click();
-    await expect(content.getByRole('status').filter({ hasText: '已保存通知偏好。' })).toBeVisible();
-    expect(writes).toEqual([{ email: true, push: true }]);
-    await expect(save).toBeDisabled();
+    await channel.press('ArrowDown');
+    await channel.press('Enter');
+    await expect.poll(() => writes).toEqual([{ email: true, push: false }]);
+    await expect(channel).toHaveAttribute('aria-busy', 'true');
+    await expect(channel).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('option')).toHaveCount(0);
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    expect(writes).toHaveLength(1);
+    await expect(status).toHaveCount(0);
+    response.resolve();
+    await expect(status).toBeVisible();
+    await expect(channel).toBeFocused();
+    await channel.click();
+    await page.getByRole('option', { name: '推送' }).click();
+    await expect(status).toBeVisible();
+    expect(writes).toEqual([
+      { email: true, push: false },
+      { email: false, push: true }
+    ]);
     await page.setViewportSize({ width: 320, height: 660 });
-    await expect(save).toBeInViewport();
+    await expect(channel).toBeInViewport();
     await expect
       .poll(() => content.evaluate((element) => element.scrollWidth <= element.clientWidth))
       .toBe(true);
     await page.reload();
-    await expect(email).toBeChecked();
-    await expect(push).toBeChecked();
+    await expect(channel).toHaveText('推送');
+    await channel.click();
+    await page.getByRole('option', { name: '仅站内' }).click();
+    await expect(content.getByRole('alert')).toBeVisible();
+    await expect(channel).toHaveText('推送');
+    await channel.click();
+    await page.getByRole('option', { name: '仅站内' }).click();
+    await expect(status).toBeVisible();
+    await expect(channel).toHaveText('仅站内');
+    expect(writes.slice(2)).toEqual([
+      { email: false, push: false },
+      { email: false, push: false }
+    ]);
   });
 }
 
@@ -372,6 +405,7 @@ test.describe('Notification preferences on a touch device', () => {
     const enable = content.getByRole('button', { name: 'Enable / retry offline Push' });
     const disable = content.getByRole('button', { name: 'Disable offline Push' });
     await expect(enable).toBeVisible();
+    expect((await enable.boundingBox())!.height).toBeCloseTo((await disable.boundingBox())!.height);
     await page.screenshot({
       path: info.outputPath('push-unavailable.png'),
       animations: 'disabled'
@@ -405,7 +439,9 @@ test.describe('Notification preferences on a touch device', () => {
     const actionBox = (await action.boundingBox())!;
     const statusBox = (await status.boundingBox())!;
     const detailBox = (await detail.boundingBox())!;
-    expect(actionBox.height).toBeGreaterThanOrEqual(44);
+    const channel = content.getByRole('combobox', { name: 'Offline delivery' });
+    await expect(channel).toHaveText('In-app only');
+    expect(actionBox.height).toBeCloseTo((await channel.boundingBox())!.height, 0);
     expect(statusBox.x).toBeGreaterThan(actionBox.x + actionBox.width);
     expect(detailBox.x).toBeCloseTo(actionBox.x, 0);
     expect(detailBox.y).toBeGreaterThan(actionBox.y + actionBox.height);

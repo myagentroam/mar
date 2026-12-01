@@ -38,11 +38,11 @@ export const notificationsEnUS = {
     preferences: {
       title: 'Notification preferences',
       summary:
-        'New notifications always appear in the workbench. When all your workbenches are offline, email is available for Agent notifications and approval or answer requests; Push also covers other activity notifications.',
-      channels: 'Offline channels',
-      email: 'Email my account address',
-      push: 'Push to my subscribed mobile devices',
-      save: 'Save preferences',
+        'Notifications always appear in the workbench. Email and Push are for offline use only.',
+      channel: 'Offline delivery',
+      inApp: 'In-app only',
+      email: 'Email',
+      push: 'Push',
       saved: 'Preferences saved.',
       retry: 'Retry',
       loading: 'Loading notification preferences…'

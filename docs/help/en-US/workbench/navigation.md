@@ -79,7 +79,7 @@ The [terminal](terminal.md) uses the active theme's terminal colors. In the colo
 
 ## Notification preferences
 
-**Settings → Notification preferences** defaults to in-app only. Enable **Email** and **Push** independently. Email uses the address saved on your account. Push also requires an enabled mobile subscription, browser permission, and the administrator’s Web Push setting. You can enable or disable each mobile device separately.
+In **Settings → Notification preferences**, choose **In-app only** (the default), **Email**, or **Push**. Your choice is saved automatically. Email uses the address saved on your account. Push also requires an enabled mobile subscription, browser permission, and the administrator’s Web Push setting. You can enable or disable each mobile device separately.
 
 Agent messages, pending approvals, and questions can notify you externally only while all workbenches for your account are offline. An online but unfocused page does not trigger a desktop notification. If you already have the target session in the foreground, there is no duplicate prompt. Going offline later does not replay older notices.
 
