@@ -199,6 +199,9 @@ interface ServerCatalog {
   sourceIdentity: string;
   retryAt: number;
   dirty: boolean;
+  notificationEpoch: () => symbol | undefined;
+  observedNotificationGap: () => boolean;
+  catalogNotificationEpoch: symbol | undefined;
   tools: Map<string, ToolBinding>;
   metadata: McpToolCatalog['servers'][number];
   refreshing?: Promise<void>;
@@ -271,8 +274,14 @@ export class MarAgentMcpClientPool {
     const initial = this.#initialCatalogAvailable;
     this.#initialCatalogAvailable = false;
     const refreshes = [...this.#servers.values()].flatMap((state) => {
-      const refresh = initial && state.isAvailable() ? state.refreshing : this.#refresh(state);
-      return refresh === undefined ? [] : [refresh.catch(() => undefined)];
+      if (state.refreshing) return [state.refreshing.catch(() => undefined)];
+      if (state.isAvailable() && !state.dirty) {
+        const epoch = state.notificationEpoch();
+        if (epoch !== undefined && epoch === state.catalogNotificationEpoch) return [];
+        // Initial listing needs no duplicate request unless we already observed a gap.
+        if (initial && !state.observedNotificationGap()) return [];
+      }
+      return [this.#refresh(state).catch(() => undefined)];
     });
     await waitForSharedMcp(Promise.all(refreshes), signal);
   }
@@ -441,13 +450,16 @@ export class MarAgentMcpClientPool {
     const job = (async () => {
       if (state.isAvailable()) {
         try {
-          const tools = await this.#withRefreshSlot(state, () => {
+          const { tools, notificationEpoch } = await this.#withRefreshSlot(state, async () => {
             state.dirty = false;
-            return this.#enumerate(state);
+            // A listener opened partway through listing cannot certify the snapshot.
+            const notificationEpoch = state.notificationEpoch();
+            return { tools: await this.#enumerate(state), notificationEpoch };
           });
           if (this.#closed) return;
           if (!state.isAvailable()) throw mcpConnectionUnavailable();
           this.#publish({ state, tools });
+          state.catalogNotificationEpoch = notificationEpoch;
           state.retryAt = 0;
           return state;
         } catch (error) {
@@ -479,6 +491,7 @@ export class MarAgentMcpClientPool {
           void this.#refresh(published).catch(() => undefined);
       },
       (error: unknown) => {
+        state.dirty = true;
         state.retryAt = Date.now() + MCP_CATALOG_LIMITS.retryMs;
         delete state.refreshing;
         throw error;
@@ -608,12 +621,23 @@ export class MarAgentMcpClientPool {
     let state: ServerCatalog | undefined;
     let initialDirty = false;
     let invalidated = false;
+    const stdio = server.transport === 'STDIO';
+    let notificationEpoch = stdio ? Symbol() : undefined;
+    let observedNotificationGap = false;
+    const loseNotificationCoverage = () => {
+      if (notificationEpoch === undefined) return;
+      observedNotificationGap = true;
+      notificationEpoch = stdio ? Symbol() : undefined;
+    };
     const invalidate = () => {
       if (invalidated) return;
       invalidated = true;
       if (state && this.#servers.get(sourceIdentity) === state) state.retryAt = 0;
     };
     client.onclose = invalidate;
+    // A transport or parse error can hide a notification. HTTP needs a fresh
+    // listener; stdio can re-establish a baseline on its existing channel.
+    client.onerror = loseNotificationCoverage;
     client.setNotificationHandler(ToolListChangedNotificationSchema, () => {
       if (!state) {
         initialDirty = true;
@@ -659,6 +683,27 @@ export class MarAgentMcpClientPool {
               // Leave response handling to the SDK; retire the transport on next use.
               if (response.status === 404 && new Headers(init?.headers).has('Mcp-Session-Id'))
                 invalidate();
+              // Only a standalone GET can cover unsolicited changes. A resumptive
+              // GET may just be the tail of a POST, and graceful EOF is not onclose.
+              if (
+                init?.method === 'GET' &&
+                client.getServerCapabilities()?.tools?.listChanged === true &&
+                !new Headers(init.headers).has('Last-Event-ID') &&
+                response.ok &&
+                response.body &&
+                response.headers.get('Content-Type')?.split(';', 1)[0]?.trim().toLowerCase() ===
+                  'text/event-stream'
+              ) {
+                const epoch = (notificationEpoch = Symbol());
+                const body = response.body.pipeThrough(
+                  new TransformStream<Uint8Array, Uint8Array>({
+                    flush() {
+                      if (notificationEpoch === epoch) loseNotificationCoverage();
+                    }
+                  })
+                );
+                return new Response(body, response);
+              }
               return response;
             }
           }) as unknown as Transport);
@@ -677,6 +722,7 @@ export class MarAgentMcpClientPool {
         initializing = false;
       }
       const version = client.getServerVersion();
+      const listChanged = client.getServerCapabilities()?.tools?.listChanged === true;
       state = {
         server,
         client,
@@ -685,6 +731,9 @@ export class MarAgentMcpClientPool {
         sourceIdentity,
         retryAt: 0,
         dirty: initialDirty,
+        notificationEpoch: () => (listChanged ? notificationEpoch : undefined),
+        observedNotificationGap: () => listChanged && observedNotificationGap,
+        catalogNotificationEpoch: listChanged ? notificationEpoch : undefined,
         tools: new Map(),
         metadata: {
           id: sourceIdentity,

@@ -227,10 +227,11 @@ describe('Smart Compaction', () => {
     expect(await f.session.run({ prompt: 'New phase' }).result()).toMatchObject({
       status: 'completed'
     });
-    expect(f.generations()).toBe(1);
+    expect(f.generations()).toBe(0);
     expect(await f.session.run({ prompt: 'Continue' }).result()).toMatchObject({
       status: 'completed'
     });
+    expect(f.generations()).toBe(1);
     expect(f.requests.at(-1)!.messages.some((m) => m.content.includes('HANDOFF'))).toBe(true);
   });
 

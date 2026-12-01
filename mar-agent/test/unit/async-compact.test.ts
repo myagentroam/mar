@@ -54,11 +54,15 @@ function barrier() {
     release: () => resolve()
   };
 }
-function response(text: string, tokens: number): ModelEvent[] {
+function response(
+  text: string,
+  tokens: number,
+  reason: 'completed' | 'pause' = 'completed'
+): ModelEvent[] {
   return [
     { type: 'text.completed', itemId: text, text },
     { type: 'usage', usage: { inputTokens: tokens, contextInputTokens: tokens, outputTokens: 10 } },
-    { type: 'completed', reason: 'completed' }
+    { type: 'completed', reason }
   ];
 }
 function readCall(id: string, tokens: number): ModelEvent[] {
@@ -137,6 +141,40 @@ async function fixture(
 }
 
 describe('asynchronous Compact', () => {
+  it.each([8500, 9000])(
+    'does not start Compact for a final answer at %i tokens',
+    async (tokens) => {
+      const f = await fixture(
+        () => response('final-answer', tokens),
+        async () => ({ summary: 'UNNEEDED_HANDOFF' })
+      );
+      expect(await f.session.run({ prompt: 'Finish' }).result()).toMatchObject({
+        status: 'completed',
+        finalAnswer: 'final-answer'
+      });
+      expect(f.generations()).toBe(0);
+      expect(f.host.events.some((event) => event.type === 'context.compact_started')).toBe(false);
+    }
+  );
+
+  it('still waits for Compact before the next user request at 90 percent', async () => {
+    const f = await fixture(
+      (_request, index) =>
+        index === 1 ? response('final-answer', 9000) : response('next-answer', 100),
+      async () => ({ summary: 'REQUIRED_HANDOFF' })
+    );
+    expect((await f.session.run({ prompt: 'Finish' }).result()).status).toBe('completed');
+    expect(f.generations()).toBe(0);
+    expect(await f.session.run({ prompt: 'New task' }).result()).toMatchObject({
+      status: 'completed',
+      finalAnswer: 'next-answer'
+    });
+    expect(f.generations()).toBe(1);
+    expect(
+      f.requests[1]!.messages.some(({ content }) => content.includes('REQUIRED_HANDOFF'))
+    ).toBe(true);
+  });
+
   it.each(['generation', 'prefix'] as const)(
     'keeps generation candidate-only and rejects a stale %s before committing',
     async (cause) => {
@@ -144,7 +182,8 @@ describe('asynchronous Compact', () => {
       const generated = barrier(),
         release = barrier();
       const f = await fixture(
-        () => response('original answer', 8500),
+        (_request, index) =>
+          index === 1 ? response('original answer', 8500, 'pause') : response('finished', 100),
         async () => {
           generated.release();
           await release.promise;
@@ -299,9 +338,9 @@ describe('asynchronous Compact', () => {
         yield await Promise.reject<ModelEvent>(new Error('Injected model failure.'));
       });
       const f = await fixture(
-        () => {
+        (_request, index) => {
           f.adapter.createTurnSession = () => ({ start, close });
-          return response('finished', 8500);
+          return index === 1 ? readCall('read-before-compact', 8500) : response('finished', 100);
         },
         async (signal) => {
           extensionStarted.release();
@@ -426,7 +465,7 @@ describe('asynchronous Compact', () => {
     const f = await fixture(
       (request, index) => {
         if (request.toolChoice === 'none') return response('SAFE_HANDOFF', 100);
-        return response('answer', index === 2 ? 8500 : 100);
+        return index === 2 ? response('answer', 8500, 'pause') : response('answer', 100);
       },
       async () => undefined
     );
@@ -477,10 +516,11 @@ describe('asynchronous Compact', () => {
   });
 
   it.each([8499, 8500])(
-    'starts automatically at the exact 85 percent boundary: %i',
+    'starts automatically at the exact 85 percent boundary when tools continue the task: %i',
     async (tokens) => {
       const f = await fixture(
-        () => response('answer', tokens),
+        (_request, index) =>
+          index === 1 ? readCall('read-before-continuing', tokens) : response('answer', 100),
         async () => ({ summary: 'HANDOFF' })
       );
       expect((await f.session.run({ prompt: 'Task' }).result()).status).toBe('completed');
@@ -841,7 +881,8 @@ describe('asynchronous Compact', () => {
 
   it('keeps a committed Compact successful if its recoverable sidecar refresh fails', async () => {
     const f = await fixture(
-      () => response('answer', 8500),
+      (_request, index) =>
+        index === 1 ? readCall('read-before-compact', 8500) : response('answer', 100),
       async () => ({ summary: 'COMMITTED_HANDOFF' })
     );
     const compact = JsonlSessionStore.prototype.compact;
@@ -902,7 +943,8 @@ describe('asynchronous Compact', () => {
     const generated = barrier();
     const release = barrier();
     const f = await fixture(
-      () => response('final-answer', 8500),
+      (_request, index) =>
+        index === 1 ? readCall('read-before-final', 8500) : response('final-answer', 100),
       async () => {
         generated.release();
         await release.promise;
@@ -917,11 +959,19 @@ describe('asynchronous Compact', () => {
         settled = true;
         return value;
       });
-    await generated.promise;
-    expect(settled).toBe(false);
-    expect(f.host.events.some((event) => event.type === 'execution.completed')).toBe(false);
-    release.release();
-    expect((await result).status).toBe('completed');
+    try {
+      await generated.promise;
+      await vi.waitFor(() =>
+        expect(f.host.events).toContainEqual(
+          expect.objectContaining({ type: 'message.completed', text: 'final-answer' })
+        )
+      );
+      expect(settled).toBe(false);
+      expect(f.host.events.some((event) => event.type === 'execution.completed')).toBe(false);
+    } finally {
+      release.release();
+      expect((await result).status).toBe('completed');
+    }
     const compacted = f.host.events.findIndex((event) => event.type === 'context.compacted');
     expect(compacted).toBeGreaterThan(-1);
     expect(
@@ -1238,7 +1288,8 @@ describe('asynchronous Compact', () => {
   it('cancels and drains generation before publishing Execution cancellation', async () => {
     const generated = barrier();
     const f = await fixture(
-      () => response('final-answer', 8500),
+      (_request, index) =>
+        index === 1 ? readCall('read-before-cancellation', 8500) : response('final-answer', 100),
       async (signal) => {
         generated.release();
         await new Promise<void>((_resolve, reject) => {

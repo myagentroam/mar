@@ -22,9 +22,14 @@ async function fixture(
     readonly initialNotification?: boolean;
     readonly heldLists?: readonly number[];
     readonly failedLists?: readonly number[];
+    readonly listChanged?: boolean;
+    readonly sse?: boolean;
   } = {}
 ) {
   const sseReady = deferred<void>();
+  const secondSseGet = deferred<void>();
+  const releaseReconnect = deferred<void>();
+  const sseReconnected = deferred<void>();
   const listStarted = Array.from({ length: 16 }, () => deferred<void>());
   const listFinished = Array.from({ length: 16 }, () => deferred<void>());
   const abortedList = deferred<void>();
@@ -32,6 +37,7 @@ async function fixture(
   const held = new Set(options.heldLists ?? []);
   const failed = new Set(options.failedLists ?? []);
   let sseResponse: ServerResponse | undefined;
+  let sseGets = 0;
   let listCount = 0;
 
   const notify = async () => {
@@ -52,6 +58,15 @@ async function fixture(
   const server = createServer((request, response) => {
     void (async () => {
       if (request.method === 'GET') {
+        if (options.sse === false) {
+          response.writeHead(405).end();
+          return;
+        }
+        const reconnecting = ++sseGets === 2;
+        if (reconnecting) {
+          secondSseGet.resolve();
+          await releaseReconnect.promise;
+        }
         response.writeHead(200, {
           'Content-Type': 'text/event-stream',
           'Cache-Control': 'no-cache',
@@ -60,6 +75,7 @@ async function fixture(
         response.write(': connected\n\n');
         sseResponse = response;
         sseReady.resolve();
+        if (reconnecting) sseReconnected.resolve();
         response.on('close', () => {
           if (sseResponse === response) sseResponse = undefined;
         });
@@ -88,7 +104,7 @@ async function fixture(
             id: message.id,
             result: {
               protocolVersion: message.params?.protocolVersion,
-              capabilities: { tools: { listChanged: true } },
+              capabilities: { tools: { listChanged: options.listChanged ?? true } },
               serverInfo: { name: 'notification-fixture', version: '1' }
             }
           })
@@ -159,9 +175,16 @@ async function fixture(
     waitForList: (count: number) => listStarted[count - 1]!.promise,
     waitForListResponse: (count: number) => listFinished[count - 1]!.promise,
     waitForAbortedList: () => abortedList.promise,
+    waitForSseReconnect: () => secondSseGet.promise,
+    endSse: () => sseResponse!.end('retry: 0\n\n'),
+    resumeSse: () => {
+      releaseReconnect.resolve();
+      return sseReconnected.promise;
+    },
     notify,
     releaseList: (count: number) => gates.get(count)?.resolve(),
     close: async () => {
+      releaseReconnect.resolve();
       for (const gate of gates.values()) gate.resolve();
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -174,6 +197,85 @@ async function temporaryDirectory() {
 }
 
 describe('MCP catalog notifications', () => {
+  it('refreshes at the first execution boundary if the notification stream already ended', async () => {
+    const cwd = await temporaryDirectory();
+    const f = await fixture({ initialNotification: true });
+    let pool: MarAgentMcpClientPool | undefined;
+    try {
+      pool = await MarAgentMcpClientPool.connect([f.server], cwd);
+      await vi.waitFor(() =>
+        expect(pool!.catalog().tools[0]?.definition.description).toBe('Catalog generation 2')
+      );
+      f.endSse();
+      await f.waitForSseReconnect();
+
+      await pool.refreshForExecution();
+      expect(f.listCount()).toBe(3);
+      expect(pool.catalog().tools[0]?.definition.description).toBe('Catalog generation 3');
+    } finally {
+      await pool?.close();
+      await f.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('reuses a clean HTTP catalog only until continuity of the notification stream is lost', async () => {
+    const cwd = await temporaryDirectory();
+    const f = await fixture({ initialNotification: true });
+    let pool: MarAgentMcpClientPool | undefined;
+    try {
+      pool = await MarAgentMcpClientPool.connect([f.server], cwd);
+      await pool.refreshForExecution();
+      const clean = pool.catalog();
+      expect(clean.tools[0]?.definition.description).toBe('Catalog generation 2');
+      await pool.refreshForExecution();
+      expect(f.listCount()).toBe(2);
+      expect(pool.catalog()).toBe(clean);
+
+      f.endSse();
+      await f.waitForSseReconnect();
+      // The graceful EOF invalidates coverage before the next stream is available.
+      await pool.refreshForExecution();
+      expect(f.listCount()).toBe(3);
+      expect(pool.catalog().tools[0]?.definition.description).toBe('Catalog generation 3');
+      await f.resumeSse();
+      await f.notify();
+      await f.waitForList(4);
+      await pool.refreshForExecution();
+      expect(pool.catalog().tools[0]?.definition.description).toBe('Catalog generation 4');
+      await pool.refreshForExecution();
+      expect(f.listCount()).toBe(4);
+    } finally {
+      await pool?.close();
+      await f.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it.each([{ sse: false }, { listChanged: false, initialNotification: true }])(
+    'still enumerates warm HTTP catalogs without a reliable notification contract: %j',
+    async (options) => {
+      const cwd = await temporaryDirectory();
+      const f = await fixture(options);
+      let pool: MarAgentMcpClientPool | undefined;
+      try {
+        pool = await MarAgentMcpClientPool.connect([f.server], cwd);
+        await pool.refreshForExecution();
+        const initialCount = f.listCount();
+        if (options.sse === false) expect(initialCount).toBe(1);
+        await pool.refreshForExecution();
+        expect(f.listCount()).toBe(initialCount + 1);
+        expect(pool.catalog().tools[0]?.definition.description).toBe(
+          `Catalog generation ${initialCount + 1}`
+        );
+      } finally {
+        await pool?.close();
+        await f.close();
+        await rm(cwd, { recursive: true, force: true });
+      }
+    }
+  );
+
   it('waits for an in-flight initial refresh at the first execution boundary', async () => {
     const cwd = await temporaryDirectory();
     const f = await fixture({ initialNotification: true, heldLists: [2] });
@@ -205,7 +307,11 @@ describe('MCP catalog notifications', () => {
       let pool: MarAgentMcpClientPool | undefined;
       try {
         pool = await MarAgentMcpClientPool.connect([f.server], cwd);
-        if (!initialNotification) await pool.refreshForExecution();
+        if (!initialNotification) {
+          await pool.refreshForExecution();
+          await f.notify();
+        }
+        await f.waitForList(2);
         let generationAtBoundary: string | undefined;
         const boundary = pool.refreshForExecution().then(() => {
           generationAtBoundary = pool!.catalog().tools[0]?.definition.description;
@@ -270,6 +376,8 @@ describe('MCP catalog notifications', () => {
     try {
       pool = await MarAgentMcpClientPool.connect([f.server], cwd);
       await pool.refreshForExecution();
+      await f.notify();
+      await f.waitForList(2);
       const controller = new AbortController();
       const reason = new Error('Execution stopped');
       const cancelled = expect(pool.refreshForExecution(controller.signal)).rejects.toBe(reason);

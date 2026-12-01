@@ -51,6 +51,7 @@ export interface ExecutionLoopInput<TScope = unknown> {
   ) => void;
   readonly observeContextTokens: (tokens: number) => void;
   readonly afterModel?: (
+    continuing: boolean,
     closedPrefixLength: number,
     acceptedRequest?: ModelRequest
   ) => Promise<void>;
@@ -452,6 +453,7 @@ export class ExecutionLoop<TScope = unknown> {
       input.observeUsage(roundServerUsage);
       const emptyCompletion = stop === 'completed' && !sawTool && !this.finalAnswer.trim();
       await input.afterModel?.(
+        stop !== 'cancelled' && (pendingTools.length > 0 || stop === 'pause'),
         pendingTools.length || discardedToolResults ? roundMessageCount : messages.length,
         emptyCompletion || stop === 'cancelled' || discardedToolResults ? undefined : round.request
       );

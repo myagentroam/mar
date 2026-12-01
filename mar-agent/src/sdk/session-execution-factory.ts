@@ -1341,8 +1341,8 @@ export function createSessionExecutionFactory(ports: {
             },
             recoverySignal: () => controller.signal,
             compactContext,
-            afterModel: (closedPrefixLength, request) =>
-              modelLifecycle.afterModel(closedPrefixLength, request),
+            afterModel: (continuing, closedPrefixLength, request) =>
+              modelLifecycle.afterModel(continuing, closedPrefixLength, request),
             observeContextTokens: (tokens) => modelLifecycle.observeTokens(tokens),
             observeUsage: (usage) => modelLifecycle.observeUsage(usage),
             checkpoint: (round, latestUsage, thoughtCallIds) =>

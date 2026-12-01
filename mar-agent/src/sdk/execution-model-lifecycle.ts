@@ -79,6 +79,7 @@ export class ExecutionModelLifecycle {
   }
 
   async afterModel(
+    continuing: boolean,
     closedPrefixLength: number,
     request: SessionModelRequest | undefined
   ): Promise<void> {
@@ -89,7 +90,11 @@ export class ExecutionModelLifecycle {
       await this.ports.resources.complete(request);
       this.ports.updateBoundary(closedPrefixLength);
     }
+    // Overlap generation with in-flight work, not with a final answer. Any
+    // new input will use the next request's budget preflight instead.
     if (
+      continuing &&
+      !this.ports.signal.aborted &&
       this.contextTokens !== undefined &&
       (this.contextTokens * 100) / this.ports.contextWindowTokens >=
         AGENT_EXECUTION_POLICY.backgroundCompactionPercent &&

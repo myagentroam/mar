@@ -29,7 +29,7 @@ it('binds the model request snapshot and adopts its accepted media', async () =>
   const request = { messages: [...messages] } as never;
   await Array.fromAsync(model.start(request));
   messages.push({ role: 'assistant', content: 'two' });
-  await model.afterModel(1, request);
+  await model.afterModel(false, 1, request);
   expect(recordRequest).toHaveBeenCalledWith('m', request);
   expect(completeRequest).toHaveBeenCalledWith({ requestId: 'captured' });
   expect(acceptMessages).toHaveBeenCalledTimes(1);

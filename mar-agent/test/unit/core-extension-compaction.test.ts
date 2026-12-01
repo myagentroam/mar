@@ -80,13 +80,17 @@ const answer = (text: string): ModelEvent[] => [
   { type: 'text.completed', itemId: 'answer', text },
   { type: 'completed', reason: 'completed' }
 ];
-const usageAnswer = (text: string, contextTokens: number): ModelEvent[] => [
+const usageAnswer = (
+  text: string,
+  contextTokens: number,
+  reason: 'completed' | 'pause' = 'completed'
+): ModelEvent[] => [
   { type: 'text.completed', itemId: 'answer', text },
   {
     type: 'usage',
     usage: { inputTokens: contextTokens, contextInputTokens: contextTokens, outputTokens: 10 }
   },
-  { type: 'completed', reason: 'completed' }
+  { type: 'completed', reason }
 ];
 const modelSummary = (text: string): ModelEvent[] => [
   { type: 'text.completed', itemId: 'summary', text },
@@ -206,7 +210,8 @@ describe('Core compact generation extension', () => {
                 },
                 ...usageAnswer(
                   'verified answer',
-                  reason === 'automatic' && index === 1 ? 42_500 : 100
+                  reason === 'automatic' && index === 1 ? 42_500 : 100,
+                  reason === 'automatic' && index === 1 ? 'pause' : 'completed'
                 )
               ]
       });
