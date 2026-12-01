@@ -27,6 +27,8 @@ export const errorPresentationEnUS = {
     PERMISSION_DENIED: 'You do not have permission to access this resource.',
     CAPABILITY_UNAVAILABLE: 'This feature is unavailable on the current Node.',
     IMAGE_PREVIEW_FAILED: 'Unable to preview this image. Try again or download the file.',
+    IMAGE_MODEL_NOT_FOUND: 'This image model no longer exists. Refresh the list and try again.',
+    IMAGE_MODEL_RESOURCE_ADMIN_REQUIRED: 'You do not have permission to manage this image model.',
     DESKTOP_UNAVAILABLE: 'Remote desktop is unavailable on this Node.',
     DESKTOP_DESCRIPTION_INVALID: 'The Node returned an invalid desktop description.',
     DESKTOP_NOT_AUTHORIZED: 'You do not have permission to use this desktop.',

@@ -205,7 +205,7 @@ Node 安装/升级时自动准备 Chromium，启动和抓取时不下载。浏�
 
 选择“调整排序”后拖动排序手柄改变优先级，点击“保存排序”后生效；“取消”会恢复原顺序，排序期间不编辑其他配置。
 
-**OpenAI** 图片模型提供两种认证方式：选 **Codex OAuth** 使用已有 Codex OAuth 凭据；选 **API Key** 使用 OpenAI API Key 访问官方 Images API。两种方式都需填写支持的图片模型 ID，与会话的文本模型配置独立。API Key 方式可选 `socks5://[username:password@]host:port`；代理从执行 Node 连接，失败不回退直连。Key 和代理地址保存后不回显。编辑时留空保留，勾选“移除已保存的代理并直连”再保存可清除代理。旧 Node 会跳过 API Key 方式；Codex OAuth 不受影响。
+**OpenAI** 图片模型提供两种认证方式：选 **Codex OAuth** 使用已有 Codex OAuth 凭据；选 **API Key** 使用 OpenAI API Key 访问官方 Images API。两种方式都需填写支持的图片模型 ID，与会话的文本模型配置独立。API Key 方式可选 `socks5://[username:password@]host:port`；代理从执行 Node 连接，失败不回退直连。编辑有管理权限的图片模型时，已保存的代理地址会直接显示在代理输入框中；清空地址并保存即可直连。已保存的 API Key 不回显，编辑时留空即可保留。旧 Node 会跳过 API Key 方式；Codex OAuth 不受影响。
 
 **火山方舟**需填写 API Key、模型 ID 和完整的图片生成接口 URL（文生图及编辑共用）。URL 无默认值，使用 HTTPS，不包含认证信息、查询参数或片段。保存后不回显 Key，编辑留空保留。
 

@@ -138,9 +138,22 @@ export class ResourceAccessService {
       : this.hasGrant(actorUserId, 'IMAGE_MODEL', resourceKey('IMAGE_MODEL', modelId, null));
   }
 
-  async canManageImageModel(actorUserId: number, modelId: string): Promise<boolean> {
+  async canManageImageModel(
+    actorUserId: number,
+    modelId: string,
+    expectedOwnership?: ResourceOwnership
+  ): Promise<boolean> {
     const resource = await this.ownership.imageModel(modelId);
     if (resource === undefined) return false;
+    if (
+      expectedOwnership !== undefined &&
+      (resource.ownerType === 'PERSONAL'
+        ? expectedOwnership.ownerType !== 'PERSONAL' ||
+          resource.ownerUserId !== expectedOwnership.ownerUserId
+        : expectedOwnership.ownerType !== 'ORGANIZATION' ||
+          resource.ownerOrganizationId !== expectedOwnership.ownerOrganizationId)
+    )
+      return false;
     if (resource.ownerType === 'PERSONAL' && resource.ownerUserId !== actorUserId) return false;
     return (
       await this.authorization.authorize(

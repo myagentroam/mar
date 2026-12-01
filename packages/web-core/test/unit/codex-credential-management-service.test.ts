@@ -101,6 +101,27 @@ const grokUsage = {
 } as const;
 
 describe('Web Codex credential management service', () => {
+  it('reads image model connection details without caching and rejects API Key readback', async () => {
+    const socks5Url = 'socks5://user:password@proxy.test:1080';
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ details: { socks5Url } })
+      .mockResolvedValueOnce({ details: { socks5Url, apiKey: 'fixture-key' } });
+    const service = createCodexCredentialManagementService(request);
+    const { signal } = new AbortController();
+    await expect(service.imageGenerationConnectionDetails('image/one', signal)).resolves.toEqual({
+      socks5Url
+    });
+    expect(request).toHaveBeenCalledWith(
+      '/api/admin/mar-agent/image-generation/image%2Fone/connection',
+      {
+        cache: 'no-store',
+        signal
+      }
+    );
+    await expect(service.imageGenerationConnectionDetails('image/one', signal)).rejects.toThrow();
+  });
+
   it('distinguishes a deferred refresh, actual rotation, degradation and unchanged timestamps', () => {
     const chatgpt = {
       ...credential,

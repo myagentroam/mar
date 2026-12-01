@@ -8,6 +8,7 @@ import {
   codexModelImportResultSchema,
   XAI_SUBSCRIPTION_BASE_URL,
   imageGenerationCatalogSchema,
+  marAgentModelConnectionDetailsSchema,
   marAgentModelTransportTestResultSchema,
   type CodexCredentialDetails,
   type CodexCredentialOwnership,
@@ -151,6 +152,18 @@ export function createCodexCredentialManagementService(request: Request) {
       const raw = await request<unknown>('/api/admin/mar-agent/image-generation');
       return parseEnvelope(raw, 'configuration', (value) =>
         imageGenerationCatalogSchema.parse(value)
+      );
+    },
+    async imageGenerationConnectionDetails(
+      modelId: string,
+      signal: AbortSignal
+    ): Promise<{ socks5Url: string | null }> {
+      const raw = await request<unknown>(
+        `/api/admin/mar-agent/image-generation/${encodeURIComponent(modelId)}/connection`,
+        { cache: 'no-store', signal }
+      );
+      return parseEnvelope(raw, 'details', (value) =>
+        marAgentModelConnectionDetailsSchema.parse(value)
       );
     },
     async updateImageGenerationConfiguration(

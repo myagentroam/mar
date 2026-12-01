@@ -134,7 +134,9 @@ function fixture(
       throw new Error(`Unexpected connection statement: ${sql}`);
     })
   };
-  const execute = vi.fn(async (sql: string) => {
+  const execute = vi.fn(async (sql: string, args?: readonly unknown[]) => {
+    if (sql.includes('FROM mar_agent_image_models WHERE id=?'))
+      return [rows().filter((row) => (row as { id: string }).id === args?.[0]), []];
     if (sql.includes('FROM mar_agent_image_models')) return [rows(), []];
     throw new Error(`Unexpected statement: ${sql}`);
   });
@@ -223,7 +225,7 @@ const ark = {
 };
 
 describe('Ordered image generation catalog', () => {
-  it('keeps OpenAI secrets write-only, supports opt-out of the proxy, and skips unsupported entries', async () => {
+  it('limits proxy readback to managers and keeps secrets out of the catalog', async () => {
     const openAi = {
       id: 'openai-key',
       name: 'OpenAI API key',
@@ -236,7 +238,18 @@ describe('Ordered image generation catalog', () => {
         socks5Url: 'socks5://proxy-user:proxy-pass@proxy.test:1080'
       }
     };
-    const f = fixture([openAi, codex]);
+    const f = fixture(
+      [
+        openAi,
+        codex,
+        {
+          ...openAi,
+          id: 'org-image',
+          ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 3 }
+        }
+      ],
+      { grantedImageModelIds: ['org-image'] }
+    );
     const [summary, oauth] = await f.service.get(7);
     expect(summary?.config).toEqual({
       authType: 'API_KEY',
@@ -244,6 +257,24 @@ describe('Ordered image generation catalog', () => {
       hasApiKey: true,
       hasSocks5Url: true
     });
+    expect(await f.service.connectionDetails(7, openAi.id)).toEqual({
+      socks5Url: openAi.config.socks5Url
+    });
+    expect(f.canManageImageModel).toHaveBeenLastCalledWith(7, openAi.id, {
+      ownerType: 'PERSONAL',
+      ownerUserId: 7
+    });
+    expect(await f.service.connectionDetails(7, codex.id)).toEqual({ socks5Url: null });
+    await expect(f.service.connectionDetails(8, openAi.id)).rejects.toThrow(
+      'IMAGE_MODEL_RESOURCE_ADMIN_REQUIRED'
+    );
+    await expect(f.service.forUser(8)).resolves.toMatchObject({ id: 'org-image' });
+    await expect(f.service.connectionDetails(8, 'org-image')).rejects.toThrow(
+      'IMAGE_MODEL_RESOURCE_ADMIN_REQUIRED'
+    );
+    await expect(f.service.connectionDetails(7, 'missing')).rejects.toThrow(
+      'IMAGE_MODEL_NOT_FOUND'
+    );
     expect((await f.service.forUser(7, (model) => model.id !== openAi.id))?.id).toBe(codex.id);
     await f.service.update(7, [summary!, oauth!]);
     expect((await f.service.forUser(7))?.config).toEqual(openAi.config);
@@ -256,6 +287,7 @@ describe('Ordered image generation catalog', () => {
       modelId: 'gpt-image-2',
       apiKey: 'image-key-fixture'
     });
+    expect(await f.service.connectionDetails(7, openAi.id)).toEqual({ socks5Url: null });
   });
 
   it.each([undefined, 'socks5://new:password@proxy.test:1080'])(

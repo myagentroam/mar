@@ -19,6 +19,8 @@ export const errorPresentationZhCN = {
     PERMISSION_DENIED: '没有访问此资源的权限。',
     CAPABILITY_UNAVAILABLE: '当前 Node 暂不支持此功能。',
     IMAGE_PREVIEW_FAILED: '无法预览此图片，请重试或下载文件。',
+    IMAGE_MODEL_NOT_FOUND: '此图片模型已不存在，请刷新列表后重试。',
+    IMAGE_MODEL_RESOURCE_ADMIN_REQUIRED: '你没有管理此图片模型的权限。',
     DESKTOP_UNAVAILABLE: '此 Node 当前无法提供远程桌面。',
     DESKTOP_DESCRIPTION_INVALID: 'Node 返回的桌面描述无效。',
     DESKTOP_NOT_AUTHORIZED: '你没有使用此桌面的权限。',

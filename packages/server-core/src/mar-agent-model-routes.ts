@@ -29,7 +29,10 @@ export function registerMarAgentModelRoutes(input: {
   authorizeNodeRequest: NodeRequestAuthorization;
   models: MarAgentModelService;
   runtimeModels: Pick<MarAgentRuntimeModelService, 'prepareTest'>;
-  imageGeneration?: Pick<ImageGenerationConfigurationService, 'get' | 'update'>;
+  imageGeneration?: Pick<
+    ImageGenerationConfigurationService,
+    'get' | 'update' | 'connectionDetails'
+  >;
   nodeControl: Pick<SessionRunNodeControl, 'requestNode'>;
   publicOrigin?: string;
 }) {
@@ -123,6 +126,23 @@ export function registerMarAgentModelRoutes(input: {
       return databaseError(reply, error);
     }
   });
+  app.get<{ Params: { modelId: string } }>(
+    '/api/admin/mar-agent/image-generation/:modelId/connection',
+    async (request, reply) => {
+      const actor = protectedAdmin(database, request, reply);
+      if (!actor) return;
+      reply.header('Cache-Control', 'private, no-store');
+      if (imageGeneration === undefined)
+        return sendError(reply, 503, 'MAR_AGENT_IMAGE_GENERATION_CONFIGURATION_UNAVAILABLE');
+      try {
+        return reply.send({
+          details: await imageGeneration.connectionDetails(actor.userId, request.params.modelId)
+        });
+      } catch (error) {
+        return databaseError(reply, error);
+      }
+    }
+  );
   app.put<{ Body: unknown }>('/api/admin/mar-agent/image-generation', async (request, reply) => {
     const actor = writable(database, request, reply, publicOrigin);
     if (!actor) return;

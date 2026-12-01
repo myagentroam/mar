@@ -14,11 +14,15 @@ type ImageAccess = {
   lockOwnership?(connection: PoolConnection, ownership: ResourceOwnership): Promise<void>;
   cleanupImageModelResources?(connection: PoolConnection, modelId: string): Promise<void>;
   canUseImageModel(userId: number, modelId: string): Promise<boolean>;
-  canManageImageModel?(userId: number, modelId: string): Promise<boolean>;
+  canManageImageModel?(
+    userId: number,
+    modelId: string,
+    ownership: ResourceOwnership
+  ): Promise<boolean>;
   assertOwnershipSelection?(userId: number, ownership: ResourceOwnership): Promise<void>;
 };
 
-/** Owns the authorized image catalog and write-only credential updates, not runtime transport. */
+/** Owns the image catalog, authorized connection details, and credential updates, not runtime transport. */
 export class ImageGenerationConfigurationService {
   constructor(
     private readonly database: { readonly raw: Pool } & Partial<AuditObserver>,
@@ -44,11 +48,7 @@ export class ImageGenerationConfigurationService {
               enabled,sort_order
        FROM mar_agent_image_models ORDER BY ${connection ? 'id FOR UPDATE' : 'sort_order,normalized_name,id'}`
     );
-    try {
-      return imageGenerationCatalogSchema.parse(rows.map(storedModel));
-    } catch {
-      throw new Error('MAR_AGENT_IMAGE_GENERATION_CONFIG_INVALID');
-    }
+    return parseStoredModels(rows);
   }
 
   async get(actorUserId?: number): Promise<ImageGenerationModel[]> {
@@ -64,6 +64,29 @@ export class ImageGenerationConfigurationService {
             )
           ).filter((model): model is ImageGenerationModel => model !== null);
     return managed.map(publicModel);
+  }
+
+  async connectionDetails(
+    actorUserId: number,
+    modelId: string
+  ): Promise<{ socks5Url: string | null }> {
+    const [rows] = await this.database.raw.execute<RowDataPacket[]>(
+      `SELECT id,name,owner_type,owner_user_id,owner_organization_id,provider,config,
+              enabled,sort_order
+       FROM mar_agent_image_models WHERE id=?`,
+      [modelId]
+    );
+    const [model] = parseStoredModels(rows);
+    if (model === undefined || model.id !== modelId) throw new Error('IMAGE_MODEL_NOT_FOUND');
+    if (!(await this.canManage(actorUserId, model)))
+      throw new Error('IMAGE_MODEL_RESOURCE_ADMIN_REQUIRED');
+    // Connection details deliberately exclude the write-only API key and inherited OAuth proxy.
+    return {
+      socks5Url:
+        model.provider === 'OPENAI' && model.config.authType === 'API_KEY'
+          ? (model.config.socks5Url ?? null)
+          : null
+    };
   }
 
   async update(actorUserId: number, raw: unknown): Promise<ImageGenerationModel[]> {
@@ -319,14 +342,25 @@ export class ImageGenerationConfigurationService {
   }
 
   private async canManage(userId: number, model: ImageGenerationModel): Promise<boolean> {
+    const ownership = model.ownership;
+    if (ownership === undefined) return false;
+    // Authorize the owner of this snapshot, not a replacement row that reused the ID.
     if (this.access?.canManageImageModel !== undefined)
-      return this.access.canManageImageModel(userId, model.id);
-    return model.ownership?.ownerType === 'PERSONAL' && model.ownership.ownerUserId === userId;
+      return this.access.canManageImageModel(userId, model.id, ownership);
+    return ownership.ownerType === 'PERSONAL' && ownership.ownerUserId === userId;
   }
 
   private async canUse(userId: number, model: ImageGenerationModel): Promise<boolean> {
     if (this.access !== undefined) return this.access.canUseImageModel(userId, model.id);
     return model.ownership?.ownerType === 'PERSONAL' && model.ownership.ownerUserId === userId;
+  }
+}
+
+function parseStoredModels(rows: RowDataPacket[]): ImageGenerationModel[] {
+  try {
+    return imageGenerationCatalogSchema.parse(rows.map(storedModel));
+  } catch {
+    throw new Error('MAR_AGENT_IMAGE_GENERATION_CONFIG_INVALID');
   }
 }
 

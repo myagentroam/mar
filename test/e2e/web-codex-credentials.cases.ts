@@ -1567,7 +1567,7 @@ for (const english of [false, true]) {
   });
 }
 
-test('OpenAI image model switches authentication and manages a write-only SOCKS5 proxy', async ({
+test('OpenAI image model displays the saved SOCKS5 proxy but keeps the API Key write-only', async ({
   page
 }) => {
   await page.addInitScript(() => localStorage.setItem('mar.locale.v2', 'en-US'));
@@ -1578,24 +1578,38 @@ test('OpenAI image model switches authentication and manages a write-only SOCKS5
     json(route, { credentials: [credential()] })
   );
   let catalog: ImageGenerationModel[] = [];
+  let savedProxy: string | null = null;
+  let connectionReads = 0;
+  let denyConnectionRead = false;
   const writes: ImageGenerationModel[][] = [];
+  await page.route('**/api/admin/mar-agent/image-generation/*/connection', (route) => {
+    connectionReads++;
+    expect(route.request().url()).toMatch(`/image-generation/${catalog[0]?.id}/connection`);
+    if (denyConnectionRead)
+      return json(
+        route,
+        { error: { code: 'IMAGE_MODEL_RESOURCE_ADMIN_REQUIRED', message: 'Access denied.' } },
+        403
+      );
+    return json(route, { details: { socks5Url: savedProxy } });
+  });
   await page.route(/\/api\/admin\/mar-agent\/image-generation$/u, (route) => {
     if (route.request().method() === 'PUT') {
       const request = route.request().postDataJSON() as ImageGenerationModel[];
       writes.push(request);
-      catalog = request.map((model) =>
-        model.provider === 'OPENAI' && model.config.authType === 'API_KEY'
-          ? {
-              ...model,
-              config: {
-                authType: 'API_KEY',
-                modelId: model.config.modelId,
-                hasApiKey: true,
-                hasSocks5Url: Boolean(model.config.socks5Url)
-              }
-            }
-          : model
-      );
+      catalog = request.map((model) => {
+        if (model.provider !== 'OPENAI' || model.config.authType !== 'API_KEY') return model;
+        if (model.config.socks5Url !== undefined) savedProxy = model.config.socks5Url;
+        return {
+          ...model,
+          config: {
+            authType: 'API_KEY',
+            modelId: model.config.modelId,
+            hasApiKey: true,
+            hasSocks5Url: savedProxy !== null
+          }
+        };
+      });
     }
     return json(route, { configuration: catalog });
   });
@@ -1627,19 +1641,42 @@ test('OpenAI image model switches authentication and manages a write-only SOCKS5
     apiKey: 'fixture-key',
     socks5Url: 'socks5://user:password@proxy.test:1080'
   });
+  expect(connectionReads).toBe(0);
   const table = page.locator('.image-generation-management');
+  denyConnectionRead = true;
+  await table.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(page.locator('.mar-message--error')).toContainText(
+    'You do not have permission to manage this image model.'
+  );
+  await expect(dialog).not.toBeVisible();
+  expect(writes).toHaveLength(1);
+  denyConnectionRead = false;
   await table.getByRole('button', { name: 'Edit', exact: true }).click();
   await expect(key).toHaveValue('');
-  await expect(proxy).toHaveValue('');
-  await dialog.getByRole('checkbox', { name: 'Remove saved proxy and connect directly' }).check();
-  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect.poll(() => writes.length).toBe(2);
+  await expect(proxy).toHaveValue('socks5://user:password@proxy.test:1080');
+  await expect(proxy).toHaveAttribute('type', 'text');
+  await expect(dialog.getByRole('button', { name: 'Show password', exact: true })).toHaveCount(0);
+  await proxy.fill('socks5://unsaved.test:1080');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(dialog).not.toBeVisible();
-  expect(writes[1]?.[0]?.config).toEqual({
+  await table.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(proxy).toHaveValue('socks5://user:password@proxy.test:1080');
+  await expect(proxy).toHaveAttribute('type', 'text');
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  expect(writes[1]?.[0]?.config).toEqual({ authType: 'API_KEY', modelId: 'gpt-image-2' });
+  await table.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(proxy).toHaveValue('socks5://user:password@proxy.test:1080');
+  await proxy.fill('');
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => writes.length).toBe(3);
+  await expect(dialog).not.toBeVisible();
+  expect(writes[2]?.[0]?.config).toEqual({
     authType: 'API_KEY',
     modelId: 'gpt-image-2',
     socks5Url: null
   });
+  expect(connectionReads).toBe(4);
 });
 
 test('Model tabs support saving and cancelling drag ordering', async ({ page }) => {

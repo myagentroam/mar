@@ -558,6 +558,12 @@ describe('Server Node/Workspace ownership and grants', () => {
     await expect(service.canManageImageModel(1, 'image-model-1')).resolves.toBe(false);
     await expect(service.canManageModel(8, 'model-1')).resolves.toBe(true);
     await expect(service.canManageImageModel(8, 'image-model-1')).resolves.toBe(true);
+    await expect(
+      service.canManageImageModel(8, 'image-model-1', {
+        ownerType: 'PERSONAL',
+        ownerUserId: 9
+      })
+    ).resolves.toBe(false);
     await expect(service.canUseModel(1, 'model-1')).resolves.toBe(false);
     await expect(service.canUseImageModel(1, 'image-model-1')).resolves.toBe(false);
     expect(fixture.authorization.authorize).not.toHaveBeenCalledWith(

@@ -60,8 +60,7 @@ function fixture(
         return [ids.filter((id) => userIds.includes(id)).map((id) => ({ id })), []];
       }
       if (sql.includes('SELECT id FROM organizations')) return [[{ id: args?.[0] }], []];
-      if (sql.startsWith('SELECT id FROM mar_agent_image_models ORDER BY id FOR UPDATE'))
-        return [rows(), []];
+      if (sql.includes('FROM mar_agent_image_models ORDER BY id FOR UPDATE')) return [rows(), []];
       if (sql.startsWith('DELETE FROM user_mar_agent_image_model_orders'))
         return [{ affectedRows: 1 }, []];
       if (sql.startsWith('DELETE FROM mar_agent_image_models')) {
@@ -69,14 +68,30 @@ function fixture(
           models = models.filter((model) => (model as Record<string, unknown>).id !== args?.[0]);
         return [{ affectedRows: 1 }];
       }
+      if (sql.startsWith('UPDATE mar_agent_image_models')) {
+        const [name, , provider, config, enabled, sortOrder, , id] = args ?? [];
+        const index = Array.isArray(models)
+          ? models.findIndex((model) => (model as Record<string, unknown>).id === id)
+          : -1;
+        if (!Array.isArray(models) || index === -1) return [{ affectedRows: 0 }];
+        models[index] = {
+          ...(models[index] as object),
+          name,
+          provider,
+          config: JSON.parse(String(config)),
+          enabled: Boolean(enabled),
+          sortOrder
+        };
+        return [{ affectedRows: 1 }];
+      }
       if (sql.startsWith('INSERT INTO mar_agent_image_models')) {
         const [
           id,
-          name,
-          ,
           ownerType,
           ownerUserId,
           ownerOrganizationId,
+          name,
+          ,
           provider,
           config,
           enabled,
@@ -95,9 +110,9 @@ function fixture(
             enabled: Boolean(enabled),
             sortOrder
           };
-          const index = models.findIndex((model) => (model as Record<string, unknown>).id === id);
-          if (index === -1) models.push(next);
-          else models[index] = { ...(models[index] as object), ...next };
+          if (models.some((model) => (model as Record<string, unknown>).id === id))
+            throw Object.assign(new Error('Duplicate ID'), { code: 'ER_DUP_ENTRY' });
+          models.push(next);
         }
         return [{ affectedRows: 1 }];
       }
@@ -175,8 +190,8 @@ const codex = {
   id: 'codex',
   name: 'Codex',
   enabled: true,
-  provider: 'CODEX' as const,
-  config: { credentialId: 'credential-1', modelId: 'gpt-image-2' }
+  provider: 'OPENAI' as const,
+  config: { authType: 'CODEX_OAUTH' as const, credentialId: 'credential-1', modelId: 'gpt-image-2' }
 };
 const ark = {
   id: 'ark',
@@ -195,7 +210,7 @@ describe('Ordered image generation catalog', () => {
     const missing = { ...ark, config: { apiKey: ark.config.apiKey, modelId: ark.config.modelId } };
     const f = fixture([missing, codex]);
     expect(await f.service.get()).toHaveLength(2);
-    expect((await f.service.forUser(7))?.provider).toBe('CODEX');
+    expect((await f.service.forUser(7))?.id).toBe(codex.id);
     const unchanged = await f.service.get();
     await expect(f.service.update(7, unchanged.reverse())).resolves.toHaveLength(2);
     for (const url of [
@@ -220,7 +235,7 @@ describe('Ordered image generation catalog', () => {
     expect(f.details).toHaveBeenCalledWith(7, 'credential-1');
     expect((await f.service.forUser(7))?.provider).toBe('BYTED_ARK');
     await f.service.update(7, [codex, ark]);
-    expect((await f.service.forUser(7))?.provider).toBe('CODEX');
+    expect((await f.service.forUser(7))?.id).toBe(codex.id);
   });
   it('skips disabled and out-of-scope entries', async () => {
     const f = fixture(
@@ -300,6 +315,12 @@ describe('Ordered image generation catalog', () => {
       {
         ...ark,
         ownership: { ownerType: 'ORGANIZATION' as const, ownerOrganizationId: 4 }
+      },
+      {
+        ...ark,
+        id: 'new-ark',
+        name: 'New Ark',
+        ownership: { ownerType: 'ORGANIZATION' as const, ownerOrganizationId: 4 }
       }
     ]);
     expect(
@@ -307,7 +328,11 @@ describe('Ordered image generation catalog', () => {
     ).toBe(true);
     expect(f.connection.execute).toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO mar_agent_image_models'),
-      expect.arrayContaining(['ark', 'ORGANIZATION', null, 4])
+      expect.arrayContaining(['new-ark', 'ORGANIZATION', null, 4])
+    );
+    expect(f.connection.execute).toHaveBeenCalledWith(
+      expect.stringContaining('UPDATE mar_agent_image_models'),
+      [ark.name, 'ark', ark.provider, expect.any(String), true, 0, expect.any(Number), 'ark']
     );
     await expect(f.service.forUser(7)).resolves.toEqual(expect.objectContaining({ id: 'ark' }));
   });
