@@ -1,6 +1,6 @@
 ---
 title: Configure and Use MAR Agent
-lastUpdated: 2026-11-29
+lastUpdated: 2026-12-01
 ---
 
 # Configure and Use MAR Agent
@@ -137,7 +137,7 @@ To skip login initialization, ask the Agent to use `exec({ command: "…", login
 
 Node Agent Network does not impose the old 16-child creation or concurrency limits. The independent SDK Subagent extension retains its own admission policy.
 
-The collaboration tools are `agent_start`, `agent_send`, `agent_wait`, `agent_stop`, `agent_list`, and `agent_view`. `agent_start` takes a text task and a nonblank title and returns an `agentId` without waiting for completion. It creates a direct child by default. Use `relation: "peer"` for an independent Session that does not automatically report back; wait or send a message using its returned Agent ID. Peers can use an authorized, enabled conversation model; children also require Subagent support. Both follow the same automatic collaboration whiteboard-sharing rules. See [marctl](../operations/marctl.md) for the CLI equivalent.
+The collaboration tools are `agent_start`, `agent_send`, `agent_wait`, `agent_stop`, `agent_list`, and `agent_view`. `agent_start` takes a text task and a nonblank title and returns an `agentId` without waiting for completion. It creates a direct child by default. Use `relation: "peer"` for an independent Session that does not automatically report back; wait or send a message using its returned Agent ID. Peers can use an authorized, enabled conversation model; children also require Subagent support. See [marctl](../operations/marctl.md) for the CLI equivalent.
 
 `agent_send` can deliver a text message, update a Goal, or decide an approval for an authorized session; its delivery intent can replace the current execution. `agent_wait` defaults to waiting 30 seconds for direct children to finish; `waitMs=0` reads a snapshot and positive values use the requested duration. `agent_stop` takes only the session ID, stops its current execution, and clears its Goal; list and view discover authorized sessions and their status.
 
@@ -183,11 +183,11 @@ Native collaboration tools use the same compact result for direct calls and Code
 
 ### Collaboration Whiteboard
 
-Every Agent keeps its own collaboration whiteboard and can follow one other board. When an Agent brings someone into the work, the new participant keeps its own board and follows the board the initiating Agent follows, or the initiating Agent's own board if it follows none. A disconnected follow is inherited as-is but does not provide board content or allow edits until reconnected. This includes idle Agents brought in by a message. Messaging an active Agent does not change the board it follows.
+Every Agent keeps its own collaboration whiteboard and can explicitly follow one other board. Starting an Agent, setting a Goal, or sending a message does not create a new follow or switch an existing one.
 
-The board identifier, `boardAgentId`, is the owning Agent's ID. Read a board in the same workspace by that ID, even when its owner is idle. Omit the ID to read your own board. Reads return the contents and up to ten recent change summaries without changing what you follow. `join` accepts an active board's `boardAgentId` and replaces only the board you follow. Use `whiteboard({ action: 'leave' })` to stop following another board without changing your own. Use `update` with the ID of your own board or the board you follow.
+The board identifier, `boardAgentId`, is the owning Agent's ID. Read a board in the same workspace by that ID, even when its owner is idle. Omit the ID to read your own board. Reads return the contents and up to ten recent change summaries without changing your follow or write access. Use `join` with an active board's `boardAgentId` to start or replace your follow. Use `whiteboard({ action: 'leave' })` to stop following without deleting content or affecting your own board. Use `update` with the ID of your own board or a board you actively follow.
 
-Your own board and the board you follow are provided automatically. Edits can wake sleeping subscribers but do not start idle sessions. When the owner finishes their run, the followed board stops updating automatically but remains readable by ID. This does not affect your own board. To resume following it, join again when the owner is active or ask the owner to send a message from a new run.
+Your own board and any board you actively follow are supplied automatically. Edits can wake sleeping subscribers but do not start idle sessions. When the board owner finishes their current work, followers stop receiving updates, but they can still read the board by ID. A follower still working in the same run can rejoin the active board or reconnect when a new message from a participant using that board takes effect. Followers do not carry old follows into a new run.
 
 ### Web search and fetch
 

@@ -13,7 +13,7 @@ interface DeliveredBoard {
   readonly entries: WhiteboardSnapshot['entries'];
 }
 
-/** Connects actual Run admission and applied inputs to Whiteboard. Session/Run state stays in Node Runtime. */
+/** Connects applied inputs to Whiteboard delivery and reconnection. Session/Run state stays in Node Runtime. */
 export class NodeOrchestration {
   private readonly incoming = new Map<string, Map<string, OrchestrationInputSource>>();
 
@@ -22,15 +22,17 @@ export class NodeOrchestration {
   prepareInput(
     runId: string,
     clientMessageId: string | undefined,
-    source: OrchestrationInputSource | undefined,
-    opening: boolean
+    source: OrchestrationInputSource | undefined
   ): () => void {
-    if (!source || !clientMessageId || source.runId === runId) return () => {};
-    if (opening) {
-      this.whiteboard.inherit(runId, source.runId);
+    // An existing follow can become unavailable before the message is adopted. Check its
+    // availability at capture and acceptance, not during input preparation.
+    if (
+      !source?.hasMessage ||
+      !clientMessageId ||
+      source.runId === runId ||
+      !this.whiteboard.hasFollow(runId)
+    )
       return () => {};
-    }
-    if (!source.hasMessage || !this.whiteboard.isDetached(runId)) return () => {};
     let pending = this.incoming.get(runId);
     if (!pending) this.incoming.set(runId, (pending = new Map()));
     pending.set(clientMessageId, source);

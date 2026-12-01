@@ -1079,12 +1079,7 @@ export class NodeConnector {
       resolveExecutionDirectory,
       runtime: this.runtime,
       prepareOrchestrationInput: (run, input) => {
-        this.orchestration.prepareInput(
-          run.id,
-          input.clientMessageId,
-          input.orchestrationSource,
-          run.clientMessageId === input.clientMessageId
-        );
+        this.orchestration.prepareInput(run.id, input.clientMessageId, input.orchestrationSource);
       },
       mintMarctlExecutionCredential: (input) => this.marctlExecutionCredentials.request(input),
       supportsNativeSteer: (runner) =>
@@ -1097,8 +1092,7 @@ export class NodeConnector {
           this.orchestration.prepareInput(
             run.id,
             item.clientMessageId,
-            prepared.orchestrationSource,
-            false
+            prepared.orchestrationSource
           );
         const images = item.attachments.filter(isImageAttachment).map((image) => ({
           name: image.name,

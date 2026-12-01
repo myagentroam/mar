@@ -82,17 +82,8 @@ export class WhiteboardService {
       : undefined;
   }
 
-  inherit(targetRunId: string, sourceRunId: string): void {
-    if (targetRunId === sourceRunId || this.follows.has(targetRunId)) return;
-    const target = this.options.activeRun(targetRunId);
-    const source = this.options.activeRun(sourceRunId);
-    if (!target || !source || !this.compatible(target, source)) return;
-    // A detached follow is still the source's choice, not an implicit leave.
-    const binding = this.follows.get(source.id)?.[0] ?? this.own(source);
-    if (binding.ownerSessionId !== target.sessionId) {
-      this.follows.set(targetRunId, [this.newFollow(binding)]);
-      this.options.changed?.(target.workspaceId, 'sharing');
-    }
+  hasFollow(runId: string): boolean {
+    return this.follows.has(runId);
   }
 
   isDetached(runId: string): boolean {

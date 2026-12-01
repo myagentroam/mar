@@ -52,6 +52,30 @@ describe('MAR tool presentation projection', () => {
     });
     expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(8192);
   });
+  it.each([true, false])('preserves changed=%s on a completed whiteboard join', (changed) => {
+    const normalizer = new MarAgentConversationNormalizer();
+    const tool = { toolName: 'whiteboard', callId: 'join' };
+    const input = { action: 'join', boardAgentId: 'owner' };
+    normalizer.normalize(event({ ...tool, type: 'tool.started', input }));
+    const [done] = normalizer.normalize(
+      event({
+        ...tool,
+        type: 'tool.completed',
+        data: whiteboardOperationEvent(input, { data: { boardAgentId: 'owner', changed } })
+      })
+    );
+    expect(done).toMatchObject({
+      status: 'COMPLETED',
+      payload: {
+        toolPresentation: {
+          kind: 'EXTENSION',
+          name: 'whiteboard',
+          data: { ...input, changed }
+        }
+      }
+    });
+  });
+
   it.each([undefined, 'cell-call'])(
     'projects whiteboard receipts and errors (parent: %s)',
     async (parentCallId) => {

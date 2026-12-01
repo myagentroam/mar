@@ -313,8 +313,6 @@ export function createNodeAgentNetwork(options: Bindings): AgentNetworkService {
         content: input.content,
         clientMessageId: input.clientMessageId,
         __suppressNotifications: true,
-        [ORCHESTRATION_INPUT_SOURCE]:
-          !terminal && actor.runId ? { runId: actor.runId, hasMessage: true } : undefined,
         ...(source ? { __marctlOrigin: origin(source) } : {}),
         ...(input.title === undefined ? {} : { title: input.title }),
         ...(model ? { modelId: model } : {}),
@@ -330,9 +328,6 @@ export function createNodeAgentNetwork(options: Bindings): AgentNetworkService {
                 objective: input.goal.kind === 'set' ? input.goal.objective : '',
                 secretEnvironment: childEnvironment(actor),
                 messageContent: input.content,
-                ...(!terminal && actor.runId
-                  ? { orchestrationSource: { runId: actor.runId, hasMessage: true } }
-                  : {}),
                 suppressNotifications: true,
                 ...(source ? { messageOrigin: origin(source) } : {}),
                 clientMessageId: input.clientMessageId,

@@ -98,9 +98,9 @@ export function whiteboardTool(
     parallelSafety: 'serial',
     description: [
       'Read, join, leave, or edit a whiteboard, a shared working memory for collaborating agents.',
-      'Read your own board or another board in this workspace by Agent ID. Returns boardAgentId, boardRevision, entries with IDs and revisions, and up to 10 recentChanges.',
-      'Join an active board by the owner’s Agent ID to receive it automatically. This replaces the one other board you follow, not your own board. Leave stops following that board without affecting your own. Leave takes no boardAgentId or ops.',
-      'Update applies add, update, del, and clear in order to your own board or the board you follow. Update and del require the entry revision; clear requires the board revision. If any operation fails, none are applied.'
+      'Read your own board or another board in this workspace by the owner’s Agent ID, without changing your follow or write access. Returns boardAgentId, boardRevision, entries with IDs and revisions, and up to 10 recentChanges.',
+      'Join an active board by the owner’s Agent ID to follow it. This replaces the one other board you follow, not your own board. Leave cancels your follow without deleting board contents or affecting your own board. Leave takes no boardAgentId or ops.',
+      'Update applies add, update, del, and clear in order to your own board or a board you actively follow. Update and del require the entry revision; clear requires the board revision. If any operation fails, none are applied.'
     ].join('\n\n'),
     inputSchema: z.toJSONSchema(args, { target: 'draft-7' }),
     parseInput(input): WhiteboardToolInput {

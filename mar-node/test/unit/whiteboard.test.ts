@@ -455,11 +455,11 @@ describe('WhiteboardService', () => {
     expect(service.readPersisted('elsewhere', 'archived')).toBeUndefined();
   });
 
-  it('keeps the own board through inheritance and replaces only the followed board', () => {
+  it('keeps the own board and replaces only the explicitly followed board', () => {
     const { service, runs } = serviceFixture();
     for (const id of ['A', 'B', 'C', 'D']) addRun(runs, id, id);
-    service.inherit('B', 'A');
-    service.inherit('C', 'B');
+    service.join('B', 'A');
+    service.join('C', 'A');
     const edit = (runId: string, expectedBoardId: string, content: string) =>
       service.update(runId, { expectedBoardId, ops: [{ op: 'add', content }] });
     edit('B', 'B', 'B keeps its own board');
@@ -484,32 +484,34 @@ describe('WhiteboardService', () => {
     expect(service.read('B', 'A').entries).toHaveLength(2);
   });
 
-  it('inherits a detached follow until the source explicitly leaves', () => {
+  it('does not reconnect a Run that left, ended, or never joined the board', () => {
     const { service, runs } = serviceFixture();
     addRun(runs, 'run-A1', 'A');
     addRun(runs, 'run-B', 'B');
-    service.inherit('run-B', 'run-A1');
+    addRun(runs, 'run-C1', 'C');
+    service.join('run-B', 'A');
+    service.join('run-C1', 'A');
     runs.delete('run-A1');
     service.release('run-A1', 'workspace');
     expect(service.isDetached('run-B')).toBe(true);
 
     addRun(runs, 'run-A2', 'A');
-    addRun(runs, 'run-C', 'C');
-    service.inherit('run-C', 'run-B');
-    expect(followedBoard(service, 'run-C')).toBeUndefined();
-    expect(service.isDetached('run-C')).toBe(true);
+    addRun(runs, 'run-D', 'D');
+    expect(service.isDetached('run-C1')).toBe(true);
+    runs.delete('run-C1');
+    service.release('run-C1', 'workspace');
+    addRun(runs, 'run-C2', 'C');
 
     const candidate = service.capture('run-B', ['run-A2']);
     expect(service.leave('run-B')).toEqual({ boardAgentId: 'A', changed: true });
     expect(service.isDetached('run-B')).toBe(false);
     expect(candidate.accept()).toBe(false);
-    expect(service.capture('run-B', ['run-A2']).views.map(({ role }) => role)).toEqual(['own']);
-    expect(service.isDetached('run-C')).toBe(true);
-    addRun(runs, 'run-D', 'D');
-    service.inherit('run-D', 'run-B');
-    expect(followedBoard(service, 'run-D')?.boardId).toBe('B');
-    expect(service.capture('run-C', ['run-A2']).accept()).toBe(true);
-    expect(followedBoard(service, 'run-C')?.boardId).toBe('A');
+    for (const runId of ['run-B', 'run-C2', 'run-D']) {
+      const delivery = service.capture(runId, ['run-A2']);
+      expect(delivery.views.map(({ role }) => role)).toEqual(['own']);
+      expect(delivery.accept()).toBe(true);
+      expect(followedBoard(service, runId)).toBeUndefined();
+    }
   });
 
   it('reads another board without joining, even when its owner is idle', () => {
@@ -547,7 +549,7 @@ describe('WhiteboardService', () => {
     addRun(runs, 'new-peer', 'new-peer');
     addRun(runs, 'outside', 'outside', 'other-workspace');
     addRun(runs, 'another-user', 'another-user', 'workspace', 8);
-    service.inherit('peer', 'A');
+    service.join('peer', 'owner-A');
     const wake = vi.fn();
     const rootWake = vi.fn();
     const stop = service.subscribe('peer', wake);
@@ -586,7 +588,7 @@ describe('WhiteboardService', () => {
     expect(service.read('B').boardAgentId).toBe('owner-B');
   });
 
-  it('shares the owner board transitively only across compatible active Runs', () => {
+  it('allows only compatible active Runs to explicitly join the owner board', () => {
     const { service, runs } = serviceFixture();
     addRun(runs, 'run-A1', 'owner-A');
     addRun(runs, 'run-B1', 'agent-B');
@@ -594,10 +596,14 @@ describe('WhiteboardService', () => {
     addRun(runs, 'run-outsider', 'outsider', 'other-workspace');
     addRun(runs, 'run-other-user', 'other-user', 'workspace', 8);
 
-    service.inherit('run-B1', 'run-A1');
-    service.inherit('run-C1', 'run-B1');
-    service.inherit('run-outsider', 'run-A1');
-    service.inherit('run-other-user', 'run-A1');
+    service.join('run-B1', 'owner-A');
+    service.join('run-C1', 'owner-A');
+    for (const runId of ['run-outsider', 'run-other-user']) {
+      expect(() => service.join(runId, 'owner-A')).toThrowError(
+        expect.objectContaining({ code: 'WHITEBOARD_UNAVAILABLE' })
+      );
+      expect(followedBoard(service, runId)).toBeUndefined();
+    }
     service.update('run-B1', {
       expectedBoardId: 'owner-A',
       ops: [{ op: 'add', content: 'shared decision' }]
@@ -618,13 +624,13 @@ describe('WhiteboardService', () => {
     });
   });
 
-  it('releases an intermediate binding without detaching descendants from the active root Run', () => {
+  it('releases one follower without detaching another from the active owner Run', () => {
     const { service, runs } = serviceFixture();
     addRun(runs, 'run-A1', 'owner-A');
     addRun(runs, 'run-B1', 'agent-B');
     addRun(runs, 'run-C1', 'agent-C');
-    service.inherit('run-B1', 'run-A1');
-    service.inherit('run-C1', 'run-B1');
+    service.join('run-B1', 'owner-A');
+    service.join('run-C1', 'owner-A');
     service.update('run-A1', {
       expectedBoardId: 'owner-A',
       ops: [{ op: 'add', content: 'still shared through the root' }]
@@ -645,8 +651,8 @@ describe('WhiteboardService', () => {
     addRun(runs, 'run-A1', 'owner-A');
     addRun(runs, 'run-B1', 'agent-B');
     addRun(runs, 'run-C1', 'agent-C');
-    service.inherit('run-B1', 'run-A1');
-    service.inherit('run-C1', 'run-B1');
+    service.join('run-B1', 'owner-A');
+    service.join('run-C1', 'owner-A');
     service.update('run-A1', {
       expectedBoardId: 'owner-A',
       ops: [{ op: 'add', content: 'stale until a new message reconnects B' }]
@@ -696,8 +702,8 @@ describe('WhiteboardService', () => {
     addRun(runs, 'run-B1', 'agent-B');
     addRun(runs, 'run-C1', 'agent-C');
     addRun(runs, 'run-D1', 'agent-D');
-    service.inherit('run-B1', 'run-A1');
-    service.inherit('run-C1', 'run-B1');
+    service.join('run-B1', 'owner-A');
+    service.join('run-C1', 'owner-A');
 
     const ownerWake = vi.fn();
     const writerWake = vi.fn();
@@ -799,7 +805,7 @@ describe('NodeOrchestration whiteboard context', () => {
     expect((await request()).items).toEqual([]);
 
     addRun(runs, 'peer', 'peer');
-    service.inherit('peer', runId);
+    service.join('peer', 'owner-A');
     service.update('peer', {
       expectedBoardId: 'owner-A',
       ops: [{ op: 'add', content: 'peer entry in the new Run' }]
@@ -830,7 +836,7 @@ describe('NodeOrchestration whiteboard context', () => {
     addRun(runs, 'A', 'owner-A');
     addRun(runs, 'B', 'owner-B');
     addRun(runs, 'peer', 'peer');
-    service.inherit('peer', 'A');
+    service.join('peer', 'owner-A');
     service.join('A', 'owner-B');
     const context = new NodeOrchestration(service).context(() => 'A', { collect: () => [] });
     const signal = new AbortController().signal;
@@ -894,20 +900,18 @@ describe('NodeOrchestration whiteboard context', () => {
     }
   });
 
-  it('does not wake for edits before inheriting a board, even before the first snapshot is delivered', () => {
+  it('does not wake for edits before joining a board, even before the first snapshot is delivered', () => {
     const { service, runs } = serviceFixture();
     addRun(runs, 'A', 'owner-A');
-    addRun(runs, 'B', 'owner-B');
     addRun(runs, 'C', 'owner-C');
-    service.inherit('B', 'A');
     const edit = (content: string) =>
       service.update('A', { expectedBoardId: 'owner-A', ops: [{ op: 'add', content }] });
 
-    edit('before C inherits from B');
-    service.inherit('C', 'B');
+    edit('before C joins');
+    service.join('C', 'owner-A');
     const context = new NodeOrchestration(service).context(() => 'C', { collect: () => [] });
     expect(context.wake?.pending()).toBe(false);
-    edit('after C inherits from B');
+    edit('after C joins');
     expect(context.wake?.pending()).toBe(true);
   });
 
@@ -915,7 +919,7 @@ describe('NodeOrchestration whiteboard context', () => {
     const { service, runs } = serviceFixture();
     addRun(runs, 'A', 'owner-A');
     addRun(runs, 'B', 'owner-B');
-    service.inherit('B', 'A');
+    service.join('B', 'owner-A');
     const context = new NodeOrchestration(service).context(() => 'B', { collect: () => [] });
     const request = () =>
       context.requestContext!({ clientMessageIds: [], signal: new AbortController().signal });
@@ -947,7 +951,7 @@ describe('NodeOrchestration whiteboard context', () => {
     const { service, runs } = serviceFixture();
     addRun(runs, 'A', 'owner-A');
     addRun(runs, 'B', 'owner-B');
-    service.inherit('B', 'A');
+    service.join('B', 'owner-A');
     const candidate = service.capture('B', []);
 
     service.leave('B');
@@ -970,7 +974,7 @@ describe('NodeOrchestration whiteboard context', () => {
     addRun(runs, 'run-A1', 'owner-A');
     addRun(runs, 'run-B1', 'agent-B');
     addRun(runs, 'run-C1', 'agent-C');
-    service.inherit('run-B1', 'run-A1');
+    service.join('run-B1', 'owner-A');
     service.update('run-A1', {
       expectedBoardId: 'owner-A',
       ops: [
@@ -1054,7 +1058,7 @@ describe('NodeOrchestration whiteboard context', () => {
     const { service, runs } = serviceFixture();
     addRun(runs, 'run-A1', 'owner-A');
     addRun(runs, 'run-B1', 'agent-B');
-    service.inherit('run-B1', 'run-A1');
+    service.join('run-B1', 'owner-A');
     service.update('run-A1', {
       expectedBoardId: 'owner-A',
       ops: [{ op: 'add', content: 'initial state' }]
@@ -1073,12 +1077,7 @@ describe('NodeOrchestration whiteboard context', () => {
         { op: 'add', content: 'state at reconnection' }
       ]
     });
-    orchestration.prepareInput(
-      'run-B1',
-      'adopted-message',
-      { runId: 'run-A2', hasMessage: true },
-      false
-    );
+    orchestration.prepareInput('run-B1', 'adopted-message', { runId: 'run-A2', hasMessage: true });
 
     const unrelated = await context.requestContext!({
       clientMessageIds: ['unrelated-message'],
@@ -1124,11 +1123,44 @@ describe('NodeOrchestration whiteboard context', () => {
     expect(context.wake?.pending()).toBe(true);
   });
 
+  it('reconnects if the board owner Run changes between input preparation and adoption', async () => {
+    const { service, runs } = serviceFixture();
+    addRun(runs, 'run-A1', 'owner-A');
+    addRun(runs, 'run-B', 'agent-B');
+    addRun(runs, 'run-C', 'agent-C');
+    service.join('run-B', 'owner-A');
+    service.join('run-C', 'owner-A');
+    const orchestration = new NodeOrchestration(service);
+    const context = orchestration.context(() => 'run-B', { collect: () => [] });
+    orchestration.prepareInput('run-B', 'peer-message', { runId: 'run-C', hasMessage: true });
+
+    runs.delete('run-A1');
+    orchestration.release('run-A1', 'workspace');
+    addRun(runs, 'run-A2', 'owner-A');
+    service.join('run-C', 'owner-A');
+    service.update('run-A2', {
+      expectedBoardId: 'owner-A',
+      ops: [{ op: 'add', content: 'current state' }]
+    });
+
+    const adopted = await context.requestContext!({
+      clientMessageIds: ['peer-message'],
+      signal: new AbortController().signal
+    });
+    expect(contextBoard(adopted.items, 'followed')).toMatchObject({
+      boardAgentId: 'owner-A',
+      entries: [{ content: 'current state' }]
+    });
+    expect(service.isDetached('run-B')).toBe(true);
+    expect(adopted.accept?.((id) => id === 'peer-message')).toBe(true);
+    expect(service.capture('run-B', []).views[1]?.rootRunId).toBe('run-A2');
+  });
+
   it('keeps wake pending until the explicit empty board state is acknowledged', async () => {
     const { service, runs } = serviceFixture();
     addRun(runs, 'run-A1', 'owner-A');
     addRun(runs, 'run-B1', 'agent-B');
-    service.inherit('run-B1', 'run-A1');
+    service.join('run-B1', 'owner-A');
     const orchestration = new NodeOrchestration(service);
     const context = orchestration.context(() => 'run-B1', { collect: () => [] });
     const signal = new AbortController().signal;
@@ -1169,49 +1201,34 @@ describe('NodeOrchestration whiteboard context', () => {
     expect(context.wake?.pending()).toBe(false);
   });
 
-  it('never reconnects from an ended sender, rejected delivery, or message without text', async () => {
+  it('never reconnects from an ended sender, different board, rejected delivery, or message without text', async () => {
     const { service, runs } = serviceFixture();
     addRun(runs, 'run-A1', 'owner-A');
     addRun(runs, 'run-B1', 'agent-B');
-    service.inherit('run-B1', 'run-A1');
+    service.join('run-B1', 'owner-A');
     runs.delete('run-A1');
     service.release('run-A1', 'workspace');
     addRun(runs, 'run-A2', 'owner-A');
     const orchestration = new NodeOrchestration(service);
-    orchestration.prepareInput(
-      'run-B1',
-      'old-message',
-      { runId: 'run-A2', hasMessage: true },
-      false
-    );
+    orchestration.prepareInput('run-B1', 'old-message', { runId: 'run-A2', hasMessage: true });
     runs.delete('run-A2');
     service.release('run-A2', 'workspace');
     addRun(runs, 'run-A3', 'owner-A');
-    orchestration.prepareInput(
-      'run-B1',
-      'rejected',
-      { runId: 'run-A3', hasMessage: true },
-      false
-    )();
-    orchestration.prepareInput(
-      'run-B1',
-      'goal-only',
-      { runId: 'run-A3', hasMessage: false },
-      false
-    );
+    addRun(runs, 'run-C1', 'owner-C');
+    orchestration.prepareInput('run-B1', 'rejected', { runId: 'run-A3', hasMessage: true })();
+    orchestration.prepareInput('run-B1', 'goal-only', { runId: 'run-A3', hasMessage: false });
+    orchestration.prepareInput('run-B1', 'different-board', { runId: 'run-C1', hasMessage: true });
     const context = orchestration.context(() => 'run-B1', { collect: () => [] });
     const request = (clientMessageIds: string[]) =>
       context.requestContext!({ clientMessageIds, signal: new AbortController().signal });
     expect(
-      contextBoard((await request(['old-message', 'rejected', 'goal-only'])).items, 'followed')
+      contextBoard(
+        (await request(['old-message', 'rejected', 'goal-only', 'different-board'])).items,
+        'followed'
+      )
     ).toBeUndefined();
     expect(service.isDetached('run-B1')).toBe(true);
-    orchestration.prepareInput(
-      'run-B1',
-      'new-message',
-      { runId: 'run-A3', hasMessage: true },
-      false
-    );
+    orchestration.prepareInput('run-B1', 'new-message', { runId: 'run-A3', hasMessage: true });
     expect((await request(['new-message'])).accept?.(() => true)).toBe(true);
     expect(followedBoard(service, 'run-B1')?.boardId).toBe('owner-A');
   });
@@ -1220,7 +1237,7 @@ describe('NodeOrchestration whiteboard context', () => {
     const { service, runs } = serviceFixture();
     addRun(runs, 'run-A1', 'owner-A');
     addRun(runs, 'run-B1', 'agent-B');
-    service.inherit('run-B1', 'run-A1');
+    service.join('run-B1', 'owner-A');
     runs.delete('run-A1');
     service.release('run-A1', 'workspace');
     addRun(runs, 'run-A2', 'owner-A');
@@ -1229,7 +1246,7 @@ describe('NodeOrchestration whiteboard context', () => {
       ops: [{ op: 'add', content: 'only while A2 is active' }]
     });
     const orchestration = new NodeOrchestration(service);
-    orchestration.prepareInput('run-B1', 'message', { runId: 'run-A2', hasMessage: true }, false);
+    orchestration.prepareInput('run-B1', 'message', { runId: 'run-A2', hasMessage: true });
     const context = orchestration.context(() => 'run-B1', { collect: () => [] });
     const request = () =>
       context.requestContext!({
@@ -1251,7 +1268,7 @@ describe('NodeOrchestration whiteboard context', () => {
     const { service, runs } = serviceFixture();
     addRun(runs, 'run-A1', 'owner-A');
     addRun(runs, 'run-B1', 'agent-B');
-    service.inherit('run-B1', 'run-A1');
+    service.join('run-B1', 'owner-A');
     const context = new NodeOrchestration(service).context(() => 'run-B1', { collect: () => [] });
     service.update('run-B1', { expectedBoardId: 'owner-A', ops: [{ op: 'add', content: 'own' }] });
     expect(context.wake?.pending()).toBe(false);

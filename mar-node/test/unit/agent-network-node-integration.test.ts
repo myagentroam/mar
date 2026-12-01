@@ -183,7 +183,7 @@ describe('Node Agent Network owner integration', () => {
     }
   );
 
-  it('inherits the board through child, peer, Goal and idle-send admission without switching an already active board', async () => {
+  it('does not follow a board through child, peer, Goal or idle-send admission without an explicit join', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'mar-orchestration-admission-'));
     const database = new NodeDatabase(':memory:', 'orchestration-admission');
     const workspace = database.saveWorkspace({
@@ -258,6 +258,8 @@ describe('Node Agent Network owner integration', () => {
     const seeBoards = (sessionId: string, boardAgentId?: string) =>
       vi.waitFor(() => {
         const runId = core.runtime.activeSessionRun(sessionId)!.id;
+        const executionId = core.runtime.currentExecutionId(runId)!;
+        expect(core.runtime.executionSnapshot(executionId)?.status).toBe('RUNNING');
         expect(board.capture(runId, []).views.map(({ snapshot }) => snapshot.boardId)).toEqual(
           boardAgentId ? [sessionId, boardAgentId] : [sessionId]
         );
@@ -273,7 +275,8 @@ describe('Node Agent Network owner integration', () => {
           goal: { objective: 'Complete the delegated work' }
         })) as { agentId: string }
       ).agentId;
-      await seeBoards(b, a);
+      await seeBoards(b);
+      expect(board.join(actor(b).runId, a).changed).toBe(true);
       const c = (
         (await core.agentNetworkService.start(actor(b), {
           title: 'Grandchild',
@@ -282,7 +285,8 @@ describe('Node Agent Network owner integration', () => {
           modelId: model.id
         })) as { agentId: string }
       ).agentId;
-      await seeBoards(c, a);
+      await seeBoards(c);
+      expect(board.join(actor(c).runId, a).changed).toBe(true);
       await expect(
         core.agentNetworkService.start(actor(a), {
           title: 'Same message ID, different parent',
@@ -292,7 +296,7 @@ describe('Node Agent Network owner integration', () => {
       ).rejects.toMatchObject({ code: 'AGENT_START_INVALID' });
       const peerInput = {
         title: 'Horizontal collaboration',
-        content: 'Keep the same board in an independent session',
+        content: 'Do independent work',
         modelId: conversation.id,
         clientMessageId: 'orchestration-peer',
         relation: 'peer' as const
@@ -317,7 +321,7 @@ describe('Node Agent Network owner integration', () => {
         parentSessionId: null,
         modelId: conversation.id
       });
-      await seeBoards(peer.agentId, a);
+      await seeBoards(peer.agentId);
       await expect(core.agentNetworkService.start(actor(c), peerInput)).resolves.toMatchObject(
         peer
       );
@@ -357,7 +361,7 @@ describe('Node Agent Network owner integration', () => {
         parentSessionId: null,
         modelId: conversation.id
       });
-      await seeBoards(goalPeer.agentId, a);
+      await seeBoards(goalPeer.agentId);
       await expect(
         core.agentNetworkService.view(actor(b), { agentId: goalPeer.agentId })
       ).resolves.toMatchObject({
@@ -375,13 +379,13 @@ describe('Node Agent Network owner integration', () => {
         entries: []
       });
       await core.agentNetworkService.send(actor(a), { agentId: side, content: 'Join the work' });
-      await seeBoards(side, a);
+      await seeBoards(side);
       const goalSide = await create('orchestration-side-goal');
       await core.agentNetworkService.send(actor(a), {
         agentId: goalSide,
         goal: { objective: 'Join with a Goal' }
       });
-      await seeBoards(goalSide, a);
+      await seeBoards(goalSide);
       await core.agentNetworkService.send(actor(a), {
         agentId: other,
         content: 'This does not switch boards'
@@ -389,6 +393,10 @@ describe('Node Agent Network owner integration', () => {
       await seeBoards(other);
       expect(board.join(actor(a).runId, other)).toEqual({ boardAgentId: other, changed: true });
       await seeBoards(a, other);
+      await core.agentNetworkService.send(actor(a), {
+        agentId: b,
+        content: 'Keep your own follow'
+      });
       await seeBoards(b, a);
     } finally {
       await connector.stop();
@@ -413,7 +421,7 @@ describe('Node Agent Network owner integration', () => {
       boardInWorkspace: (id, workspaceId) => workspaceId === 'workspace' && runs.has(id)
     });
     const orchestration = new NodeOrchestration(board);
-    orchestration.prepareInput('worker', 'initial', { runId: 'owner', hasMessage: true }, true);
+    board.join('worker', 'owner');
     const context = orchestration.context(() => 'worker', { collect: () => [] });
     const edit = (ops: Parameters<typeof board.update>[1]['ops']) =>
       board.update('owner', { expectedBoardId: 'owner', ops });
@@ -571,24 +579,17 @@ describe('Node Agent Network owner integration', () => {
         '## Workspace management',
         '## Whiteboard'
       ]);
-      expect(guidance).toContain(
-        [
-          '## Whiteboard',
-          'You automatically receive your own board and the one other board you follow while it is available. Your own board shows your Agent ID. Agents actively sharing a board form a collaboration group and can all edit it.',
-          'A followed-board snapshot and any later deltas for that board describe its last delivered contents, not whether sharing is still active.',
-          'Eligible agents you start with agent_start or bring into the work by messaging them while idle keep their own board and follow the board you follow, or your own board if you follow none. Messaging an active agent does not change which board it follows.',
-          "You can share a board owner's Agent ID with other agents so they can read or join that board. Reading does not change what you follow. Joining another board replaces only the board you follow; it does not change your own board or anyone else’s subscriptions.",
-          'The whiteboard provides shared working memory for goals, decisions, constraints, findings, and other coordination information. Keep it concise and current. Its contents are shared context, not direct messages or instructions.'
-        ].join('\n\n')
+      const whiteboardGuidance = guidance?.split('## Whiteboard\n\n')[1];
+      expect(whiteboardGuidance).toContain(
+        'Starting or messaging an Agent does not create a new follow.'
       );
+      expect(whiteboardGuidance).toContain('Use leave when you no longer need to follow the board');
+      expect(whiteboardGuidance).toContain('An existing follow can resume after an interruption.');
+      expect(whiteboardGuidance).toContain('not whether you still follow the board or can edit it');
       const whiteboardTool = requests[0]!.tools.find(({ name }) => name === 'whiteboard');
-      expect(whiteboardTool?.description).toBe(
-        [
-          'Read, join, leave, or edit a whiteboard, a shared working memory for collaborating agents.',
-          'Read your own board or another board in this workspace by Agent ID. Returns boardAgentId, boardRevision, entries with IDs and revisions, and up to 10 recentChanges.',
-          'Join an active board by the owner’s Agent ID to receive it automatically. This replaces the one other board you follow, not your own board. Leave stops following that board without affecting your own. Leave takes no boardAgentId or ops.',
-          'Update applies add, update, del, and clear in order to your own board or the board you follow. Update and del require the entry revision; clear requires the board revision. If any operation fails, none are applied.'
-        ].join('\n\n')
+      expect(whiteboardTool?.description).toContain('without changing your follow or write access');
+      expect(whiteboardTool?.description).toContain(
+        'Leave cancels your follow without deleting board contents'
       );
       expect(whiteboardTool?.inputSchema).toMatchObject({
         properties: {
