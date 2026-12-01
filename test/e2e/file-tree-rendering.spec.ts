@@ -1,9 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
-test('File tree uses the pointer for its context menu and the button for More', async ({
-  page
-}) => {
+test('File tree anchors context menus to the pointer or the focused row', async ({ page }) => {
   const fixture = await startCustomThemeFixture();
   try {
     await page.goto(`${fixture.url}file-tree.html`);
@@ -34,18 +32,17 @@ test('File tree uses the pointer for its context menu and the button for More', 
     await expect(tree.getByRole('treeitem', { name: '.agents', exact: true })).toBeFocused();
     await expect(menu).toBeHidden();
 
-    const more = tree.getByRole('button', { name: 'More actions for notes.txt' });
+    const more = file.locator('..').getByRole('button', { name: 'More actions for notes.txt' });
     await file.hover();
+    await expect(more).toBeVisible();
     await more.click();
     await expect(menu).toHaveAttribute('data-arrow');
-    await expect(menu).toBeVisible();
+    const menuItem = menu.getByRole('menuitem', { name: 'Copy relative path' });
+    await menuItem.hover();
+    await expect(menuItem).toBeVisible();
+    await expect(more).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(more).toBeFocused();
-
-    await file.press('Shift+F10');
-    await expect(menu).toBeVisible();
-    await more.click();
-    await expect(menu).toBeHidden();
   } finally {
     await fixture.close();
   }
@@ -60,7 +57,8 @@ test('File tree context menu flips at both viewport edges without losing actions
     await page.goto(`${fixture.url}file-tree.html`);
     const row = page.getByRole('treeitem', { name: 'notes.txt' }).locator('..');
     const box = (await row.boundingBox())!;
-    const x = Math.floor(box.x + box.width - 8);
+    const scroller = (await page.locator('.workspace-file-tree').boundingBox())!;
+    const x = Math.floor(scroller.x + scroller.width - 12);
     const y = Math.floor(box.y + box.height / 2);
     await page.setViewportSize({ width: 360, height: y + 55 });
     await page.mouse.click(x, y, { button: 'right' });
@@ -96,7 +94,7 @@ test('File tree dismisses a point menu when scrolling moves its source row', asy
     const file = page.getByRole('treeitem', { name: 'notes.txt', exact: true });
     const scroller = page.locator('.workspace-file-tree');
     const menu = page.getByRole('menu');
-    await file.click({ button: 'right' });
+    await file.locator('.tree-name').click({ button: 'right' });
     await expect(menu).toBeVisible();
     await scroller.evaluate((element) => (element.scrollTop += 12));
     await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(12);
@@ -321,10 +319,7 @@ test('File tree selects, moves, uploads and opens menus on individual compact se
     await row.press('ArrowRight');
     await expect(last).toHaveClass(/is-selected/u);
     await row.press('ArrowLeft');
-    await row
-      .locator('..')
-      .getByRole('button', { name: 'More actions for src', exact: true })
-      .click();
+    await row.press('Shift+F10');
     await menu.getByRole('menuitem', { name: 'New folder' }).click();
     await expect(page.getByRole('status', { name: 'Menu outcome' })).toHaveText(
       'CREATE_DIRECTORY: src'
@@ -369,6 +364,133 @@ test('File tree selects, moves, uploads and opens menus on individual compact se
   } finally {
     await fixture.close();
   }
+});
+
+test.describe('Compact paths on touch', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  test.skip(({ browserName }) => browserName !== 'chromium', 'Uses Chromium native touch input.');
+
+  test('File tree pans all rows together and reveals keyboard selection', async ({ page }) => {
+    const fixture = await startCustomThemeFixture();
+    try {
+      await page.goto(`${fixture.url}file-tree.html?compact-folders&long-compact-path`);
+      const tree = page.getByRole('tree');
+      const scroller = page.locator('.workspace-file-tree');
+      const row = tree.locator('[data-file-path$="/service"]');
+      const path = row.locator('.tree-name');
+      const first = path.locator('[data-segment-path="src"]');
+      const last = path.locator('[data-segment-path$="/service"]');
+      const chevron = row.locator('.tree-chevron');
+      const other = tree.locator('[data-file-path="notes.txt"] .tree-name');
+      const toolbarControl = page.getByRole('button', { name: 'Change locale' });
+      await expect(path).toHaveCSS('text-overflow', 'clip');
+      await expect(path).toHaveCSS('overflow-x', 'visible');
+      const more = row.locator('..').locator('button.file-tree-more');
+      await expect(more).toBeInViewport({ ratio: 1 });
+      const moreBounds = await more.boundingBox();
+      const chevronBounds = (await chevron.boundingBox())!;
+      const otherBounds = (await other.boundingBox())!;
+      const toolbarBounds = await toolbarControl.boundingBox();
+      const bounds = await scroller.boundingBox();
+      if (!bounds) throw new Error('Missing compact path bounds');
+      const treeTop = await scroller.evaluate((element) => element.scrollTop);
+      const lastVisible = () =>
+        last.evaluate((element) => {
+          const viewport = element.closest('.workspace-file-tree')!.getBoundingClientRect();
+          const label = element.getBoundingClientRect();
+          const action = element.closest('.file-tree-row-shell')!.querySelector('.file-tree-more')!;
+          return (
+            label.left >= viewport.left - 1 &&
+            label.right <= action.getBoundingClientRect().left + 1
+          );
+        });
+      expect(await lastVisible()).toBe(false);
+      const cdp = await page.context().newCDPSession(page);
+      // Begin on a different row; the long path should still move with the entire tree.
+      const y = otherBounds.y + otherBounds.height / 2;
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: bounds.x + bounds.width - 32, y }]
+      });
+      for (const remaining of [60, 120, 180, 240]) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x: Math.max(bounds.x + 8, bounds.x + bounds.width - remaining), y }]
+        });
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await cdp.detach();
+      await expect.poll(lastVisible).toBe(true);
+      await expect(row).toHaveAttribute('aria-selected', 'false');
+      await expect(row).toHaveAttribute('aria-expanded', 'true');
+      // Read the scroll offset and geometry in the same frame while the touch can coast.
+      const { horizontalOffset, chevronX, otherX, moreX } = await scroller.evaluate((element) => ({
+        horizontalOffset: element.scrollLeft,
+        chevronX: element
+          .querySelector('[data-file-path$="/service"] .tree-chevron')!
+          .getBoundingClientRect().x,
+        otherX: element
+          .querySelector('[data-file-path="notes.txt"] .tree-name')!
+          .getBoundingClientRect().x,
+        moreX: element
+          .querySelector('[data-file-path$="/service"] + .file-tree-context-menu .file-tree-more')!
+          .getBoundingClientRect().x
+      }));
+      expect(horizontalOffset).toBeGreaterThan(0);
+      expect(chevronX).toBeCloseTo(chevronBounds.x - horizontalOffset, 0);
+      expect(otherX).toBeCloseTo(otherBounds.x - horizontalOffset, 0);
+      expect(moreX).toBeCloseTo(moreBounds!.x, 0);
+      expect(await toolbarControl.boundingBox()).toEqual(toolbarBounds);
+      expect(await scroller.evaluate((element) => element.scrollTop)).toBe(treeTop);
+      await expect(page.getByRole('menu')).toBeHidden();
+
+      await scroller.evaluate((element) => (element.scrollLeft = 0));
+      await first.tap();
+      await expect(first).toHaveClass(/is-selected/u);
+      for (let index = 0; index < 5; index++) await row.press('ArrowRight');
+      await expect(last).toHaveClass(/is-selected/u);
+      await expect.poll(lastVisible).toBe(true);
+      expect(await scroller.evaluate((element) => element.scrollTop)).toBe(treeTop);
+      const middle = path.locator('[data-segment-path$="/application-services"]');
+      await expect(middle).toBeInViewport({ ratio: 1 });
+      const middleBounds = (await middle.boundingBox())!;
+      // Test the delivered event; desktop touch emulation does not generate the native gesture.
+      await middle.evaluate(
+        (element, { x, y }) => {
+          element.dispatchEvent(
+            new PointerEvent('contextmenu', {
+              bubbles: true,
+              cancelable: true,
+              pointerType: 'touch',
+              clientX: x,
+              clientY: y
+            })
+          );
+        },
+        { x: middleBounds.x + middleBounds.width / 2, y: middleBounds.y + middleBounds.height / 2 }
+      );
+      await expect(middle).toHaveClass(/is-selected/u);
+      await expect(tree.getByRole('menu')).toBeVisible();
+      await expect(tree.getByRole('menu')).not.toHaveAttribute('data-arrow');
+      await tree.getByRole('menuitem', { name: 'Copy relative path' }).tap();
+      await expect(page.getByRole('status', { name: 'Menu outcome' })).toHaveText(
+        'COPY_PATH: src/main/enterprise-workspace/common-infrastructure/application-services'
+      );
+      await more.tap();
+      await expect(tree.getByRole('menu')).toHaveAttribute('data-arrow');
+      await tree.getByRole('menuitem', { name: 'New folder' }).tap();
+      await expect(page.getByRole('status', { name: 'Menu outcome' })).toHaveText(
+        'CREATE_DIRECTORY: src/main/enterprise-workspace/common-infrastructure/application-services'
+      );
+
+      const beforeVerticalScroll = await scroller.evaluate((element) => element.scrollLeft);
+      await scroller.evaluate((element) => (element.scrollTop = element.scrollHeight));
+      await expect(row).toHaveCount(0);
+      expect(await scroller.evaluate((element) => element.scrollLeft)).toBe(beforeVerticalScroll);
+    } finally {
+      await fixture.close();
+    }
+  });
 });
 
 test('File tree does not redirect a compact root upload after refresh', async ({ page }) => {
@@ -481,7 +603,7 @@ test('File tree updates rendered rows, permissions and locale while keeping its 
     expect(await tree.getByRole('treeitem').count()).toBeLessThan(42);
     expect(
       await scroll.evaluate((element) => element.scrollWidth - element.clientWidth)
-    ).toBeLessThanOrEqual(1);
+    ).toBeGreaterThan(1);
     const rootName = await page.locator('[data-file-path="."] .tree-name').boundingBox();
     const childName = await row.locator('.tree-name').boundingBox();
     expect(childName!.x - rootName!.x).toBeCloseTo(8, 0);
@@ -490,12 +612,8 @@ test('File tree updates rendered rows, permissions and locale while keeping its 
     await expect(row).toContainText('Renamed.ts');
     await page.getByRole('button', { name: 'Select', exact: true }).click();
     await expect(row).toHaveAttribute('aria-selected', 'true');
-    await row.hover();
-    const actions = row.locator('..').locator('.file-tree-more');
-    await expect(actions).toBeVisible();
-    const englishLabel = await actions.getAttribute('aria-label');
-    await actions.click();
-    const menu = page.getByRole('menu', { name: englishLabel! });
+    await row.press('Shift+F10');
+    const menu = page.getByRole('menu', { name: 'More actions for Renamed.ts' });
     await expect(menu).toBeVisible();
     const rowBox = await row.locator('..').boundingBox();
     await expect
@@ -503,16 +621,16 @@ test('File tree updates rendered rows, permissions and locale while keeping its 
         const menuBox = await menu.boundingBox();
         return menuBox!.y - rowBox!.y - rowBox!.height;
       })
-      .toBeGreaterThanOrEqual(8);
+      .toBeGreaterThanOrEqual(0);
     await page.screenshot({
       path: test.info().outputPath('file-tree-menu-below-row.png'),
       animations: 'disabled'
     });
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Change locale' }).click();
-    await row.hover();
-    await expect(actions).not.toHaveAttribute('aria-label', englishLabel!);
-    await expect(actions).toHaveAttribute('aria-label', /Renamed.ts/);
+    await row.press('Shift+F10');
+    await expect(page.getByRole('menu', { name: 'Renamed.ts 更多操作' })).toBeVisible();
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Toggle loading' }).click();
     await scroll.evaluate((element) => {
       element.scrollTop = element.scrollHeight;

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
 import {
   emitMockSessionEvent,
   emitMockWorkspaceSnapshot,
@@ -838,13 +839,40 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   let releaseChangesRefresh: (() => void) | undefined;
   let childDiffRepositoryPath: string | null = null;
   let linkedDiffWorktreePath: string | null = null;
-  let linkedPreviewWorktreePath: string | null = null;
-  let linkedContentWorktreePath: string | null = null;
   const binaryDiffRequests: string[] = [];
   let holdFileRefresh = false;
   let releaseFileRefresh: (() => void) | undefined;
   let fileMutation: Record<string, unknown> | undefined;
   let includeLinkedWorktree = true;
+  let linkedImageWorktreePath: string | null = null;
+  const imageBytes = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMInXn3PwAF3QLLQQsvVQAAAABJRU5ErkJggg==',
+    'base64'
+  );
+  const previewBytes = new Map([
+    ['src/main.ts', Buffer.from('export const answer = 42;\n')],
+    ['scratch.txt', Buffer.from('未跟踪文件内容\n')],
+    ['notes/linked.txt', Buffer.from('linked worktree preview\n')]
+  ]);
+  const fileRelay = await mockWorkspaceFileRelay(page, 'node-1', 'workspace-1', (path) => {
+    const bytes = previewBytes.get(path);
+    if (bytes === undefined) throw new Error(`Unexpected preview path: ${path}`);
+    return bytes;
+  });
+  await page.route('**/api/workspaces/workspace-1/files/content?**', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const path = params.get('path');
+    if (path === 'assets/linked.png') linkedImageWorktreePath = params.get('worktreePath');
+    if (path !== 'assets/logo.png' && path !== 'assets/linked.png')
+      return route.fulfill({ status: 404 });
+    return route.fulfill({ contentType: 'image/png', body: imageBytes });
+  });
+  await page.route('**/api/workspaces/workspace-1/symbols/prepare?**', (route) =>
+    json(route, { preparation: { state: 'UNAVAILABLE' } })
+  );
+  await page.route('**/api/workspaces/workspace-1/git/fetch?**', (route) =>
+    json(route, { fetchFailed: false, updated: false })
+  );
   await page.route(/\/api\/workspaces\/workspace-1\/files\/mutate$/, async (route) => {
     fileMutation = route.request().postDataJSON() as Record<string, unknown>;
     return json(route, { file: { path: 'created-folder' } });
@@ -852,48 +880,35 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   await page.route(/\/api\/workspaces\/workspace-1\/files(?:\?.*)?$/, async (route) => {
     fileReads += 1;
     if (holdFileRefresh) await new Promise<void>((resolve) => (releaseFileRefresh = resolve));
+    const path = new URL(route.request().url()).searchParams.get('path');
     return json(route, {
       files: {
-        entries: [
-          { path: 'src/main.ts', name: 'main.ts', kind: 'FILE', size: 25, modifiedAt: 1 },
-          {
-            path: 'very-long-file-name-that-needs-horizontal-scrolling-in-the-explorer.ts',
-            name: 'very-long-file-name-that-needs-horizontal-scrolling-in-the-explorer.ts',
-            kind: 'FILE',
-            size: 25,
-            modifiedAt: 1
-          }
-        ],
+        entries:
+          path === 'src'
+            ? [{ path: 'src/main.ts', name: 'main.ts', kind: 'FILE', size: 25, modifiedAt: 1 }]
+            : [
+                { path: 'src', name: 'src', kind: 'DIRECTORY', size: null, modifiedAt: 1 },
+                ...(fileMutation?.['action'] === 'CREATE_DIRECTORY'
+                  ? [
+                      {
+                        path: 'created-folder',
+                        name: 'created-folder',
+                        kind: 'DIRECTORY',
+                        size: null,
+                        modifiedAt: 1
+                      }
+                    ]
+                  : []),
+                {
+                  path: 'very-long-file-name-that-needs-horizontal-scrolling-in-the-explorer.ts',
+                  name: 'very-long-file-name-that-needs-horizontal-scrolling-in-the-explorer.ts',
+                  kind: 'FILE',
+                  size: 25,
+                  modifiedAt: 1
+                }
+              ],
         nextCursor: null,
         truncated: false
-      }
-    });
-  });
-  await page.route(/\/api\/workspaces\/workspace-1\/files\/read(?:\?.*)?$/, (route) => {
-    const url = new URL(route.request().url());
-    const path = url.searchParams.get('path');
-    if (path === 'notes/linked.txt') {
-      linkedPreviewWorktreePath = url.searchParams.get('worktreePath');
-      return json(route, {
-        file: {
-          path,
-          encoding: 'utf-8',
-          size: Buffer.byteLength('linked worktree preview\n', 'utf8'),
-          content: 'linked worktree preview\n',
-          truncated: false,
-          nextOffset: null
-        }
-      });
-    }
-    if (path !== 'scratch.txt') return route.fulfill({ status: 404 });
-    return json(route, {
-      file: {
-        path: 'scratch.txt',
-        encoding: 'utf-8',
-        size: Buffer.byteLength('未跟踪文件内容\n', 'utf8'),
-        content: '未跟踪文件内容\n',
-        truncated: false,
-        nextOffset: null
       }
     });
   });
@@ -1101,19 +1116,6 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
       }
     });
   });
-  await page.route(/\/api\/workspaces\/workspace-1\/files\/content(?:\?.*)?$/, (route) => {
-    const url = new URL(route.request().url());
-    if (url.searchParams.get('path') === 'assets/linked.png')
-      linkedContentWorktreePath = url.searchParams.get('worktreePath');
-    return route.fulfill({
-      status: 200,
-      contentType: 'image/png',
-      body: Buffer.from(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL0WQAAAABJRU5ErkJggg==',
-        'base64'
-      )
-    });
-  });
   await page.route(/\/api\/workspaces\/workspace-1\/changes\/restore(?:\?.*)?$/, (route) =>
     write(route, writes, { restored: true })
   );
@@ -1141,21 +1143,26 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
     .evaluate((toolbar) => {
       const toolbarRect = toolbar.getBoundingClientRect();
       const filter = toolbar.querySelector('.file-display-filter')?.getBoundingClientRect();
-      const firstButton = toolbar.querySelector('button')?.getBoundingClientRect();
+      const firstButton = toolbar
+        .querySelector('.file-explorer-utility-button')
+        ?.getBoundingClientRect();
+      const style = getComputedStyle(toolbar);
       return {
         height: Math.round(toolbarRect.height),
         filterOffset: Math.round((filter?.left ?? toolbarRect.left) - toolbarRect.left),
+        inset: Math.round(Number.parseFloat(style.paddingInlineStart)),
         firstButtonOffset: Math.round((firstButton?.left ?? toolbarRect.left) - toolbarRect.left),
-        borderBottomWidth: getComputedStyle(toolbar).borderBottomWidth
+        borderBottomWidth: style.borderBottomWidth
       };
     });
-  expect(fileToolbarLayout.height).toBeLessThanOrEqual(33);
-  expect(fileToolbarLayout.filterOffset).toBe(0);
-  expect(fileToolbarLayout.firstButtonOffset).toBeGreaterThan(0);
+  expect(fileToolbarLayout.height).toBe(40);
+  expect(fileToolbarLayout.inset).toBeGreaterThan(0);
+  expect(fileToolbarLayout.filterOffset).toBe(fileToolbarLayout.inset);
+  expect(fileToolbarLayout.firstButtonOffset).toBeGreaterThan(fileToolbarLayout.filterOffset);
   expect(fileToolbarLayout.borderBottomWidth).toBe('1px');
   expect(
     await page
-      .locator('.file-explorer > .explorer-toolbar button')
+      .locator('.file-explorer > .explorer-toolbar .file-explorer-utility-button')
       .evaluateAll((buttons) =>
         buttons.slice(0, 2).map((button) => button.getAttribute('aria-label'))
       )
@@ -1168,13 +1175,15 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   await refreshFilesButton.click();
   await expect.poll(() => fileReads).toBe(fileReadsBeforeRefresh + 1);
   const fileTree = page.getByRole('tree', { name: '文件树' });
-  await expect(fileTree).toHaveCSS('overflow-x', 'hidden');
-  const manuallyOpenedFile = fileTree.getByRole('treeitem', { name: /main\.ts/ }).first();
+  const fileTreeViewport = page.locator('.file-explorer .workspace-file-tree');
+  await expect(fileTreeViewport).toHaveCSS('overflow-x', 'auto');
+  await expect
+    .poll(() => fileTreeViewport.evaluate((element) => element.scrollWidth - element.clientWidth))
+    .toBeGreaterThan(0);
+  await fileTree.getByRole('treeitem', { name: 'src', exact: true }).locator('.tree-name').click();
+  const manuallyOpenedFile = fileTree.getByRole('treeitem', { name: 'src/main.ts', exact: true });
   await expect(manuallyOpenedFile).toHaveCSS('cursor', 'pointer');
-  await manuallyOpenedFile.hover();
-  const fileMenu = page.getByRole('button', { name: /main\.ts 更多操作/ });
-  await expect(fileMenu).toBeVisible();
-  await fileMenu.click();
+  await manuallyOpenedFile.locator('.tree-name').click({ button: 'right' });
   for (const name of [
     '打开',
     '在独立窗口打开',
@@ -1191,22 +1200,20 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   await page.keyboard.press('Escape');
   const rootDirectory = fileTree.getByRole('treeitem', { name: '/project', exact: true });
   await expect(rootDirectory).toContainText('project');
-  await rootDirectory.hover();
-  const rootActions = page.getByRole('button', { name: 'project 更多操作' });
-  await rootActions.click();
+  await rootDirectory.press('Shift+F10');
   for (const name of ['新建文件', '新建文件夹', '上传文件', '复制相对路径', '复制绝对路径']) {
     const item = page.getByRole('menuitem', { name, exact: true });
     await expect(item).toBeVisible();
     await expect(item.locator('svg.mar-icon')).toHaveCount(1);
   }
-  const [rootActionsBox, rootMenuBox] = await Promise.all([
-    rootActions.boundingBox(),
+  const [rootDirectoryBox, rootMenuBox] = await Promise.all([
+    rootDirectory.boundingBox(),
     page.getByRole('menu').boundingBox()
   ]);
-  expect(rootActionsBox).not.toBeNull();
+  expect(rootDirectoryBox).not.toBeNull();
   expect(rootMenuBox).not.toBeNull();
   expect(rootMenuBox?.y ?? Number.POSITIVE_INFINITY).toBeLessThanOrEqual(
-    (rootActionsBox?.y ?? 0) + (rootActionsBox?.height ?? 0) + 24
+    (rootDirectoryBox?.y ?? 0) + (rootDirectoryBox?.height ?? 0) + 24
   );
   await manuallyOpenedFile.hover();
   await expect(page.getByRole('menuitem', { name: '新建文件夹' })).toBeVisible();
@@ -1228,8 +1235,7 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   );
   await page.getByPlaceholder('按名称或路径过滤').click();
   expect(await menuFlashedAtViewportOrigin).toBe(false);
-  await rootDirectory.hover();
-  await rootActions.click();
+  await rootDirectory.press('Shift+F10');
   await page.getByRole('menuitem', { name: '新建文件夹' }).click();
   const createDirectoryDialog = page.getByRole('dialog', { name: '新建文件夹' });
   await createDirectoryDialog.getByRole('textbox').fill('created-folder');
@@ -1240,20 +1246,24 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
       action: 'CREATE_DIRECTORY',
       path: 'created-folder'
     });
-  await manuallyOpenedFile.click();
+  await expect(createDirectoryDialog).toBeHidden();
+  await expect(
+    fileTree.getByRole('treeitem', { name: 'created-folder', exact: true })
+  ).toHaveAttribute('aria-selected', 'true');
+  await manuallyOpenedFile.locator('.tree-name').click();
   await expect(manuallyOpenedFile).toHaveAttribute('aria-selected', 'true');
-  await fileTree.evaluate((tree) => {
+  await fileTreeViewport.evaluate((tree) => {
     const dataTransfer = new DataTransfer();
     dataTransfer.items.add(new File(['attachment'], 'notes.txt'));
     tree.dispatchEvent(
       new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer })
     );
   });
-  await expect(fileTree).toHaveClass(/is-root-drop-target/);
-  await fileTree.evaluate((tree) =>
+  await expect(fileTreeViewport).toHaveClass(/is-root-drop-target/);
+  await fileTreeViewport.evaluate((tree) =>
     tree.dispatchEvent(new DragEvent('dragleave', { bubbles: true, relatedTarget: document.body }))
   );
-  await expect(fileTree).not.toHaveClass(/is-root-drop-target/);
+  await expect(fileTreeViewport).not.toHaveClass(/is-root-drop-target/);
   await page.locator('.workspace-file-tabs .workspace-file-tab-close').click();
   await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
   const changeReadsBeforeOpen = changeReads;
@@ -1312,7 +1322,7 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   await expect(page.getByRole('button', { name: '查看 src/main.ts 的 Diff' })).toBeEnabled();
   releaseFileRefresh?.();
   holdFileRefresh = false;
-  await expect(page.locator('.current-changes .change-list')).toHaveCSS('overflow-y', 'auto');
+  await expect(page.locator('.current-changes')).toHaveCSS('overflow-y', 'auto');
   await expect(
     page.locator('.change-repository-empty').filter({ hasText: 'GIT_SUBMODULE_MAPPING_MISSING' })
   ).toBeVisible();
@@ -1408,12 +1418,12 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   await page.getByRole('button', { name: '查看 src/main.ts 的 Diff' }).click();
   const diff = page.getByRole('dialog');
   await expect(diff).toHaveAccessibleName('src/main.ts Git 差异');
-  await expect(page.locator('body')).toHaveCSS('overflow', 'hidden');
+  await expect(diff.and(page.locator('dialog:modal'))).toBeVisible();
   await expect
     .poll(() =>
       page.evaluate(() => {
         const root = document.scrollingElement!;
-        return root.scrollHeight <= root.clientHeight;
+        return root.scrollHeight <= root.clientHeight && root.scrollWidth <= root.clientWidth;
       })
     )
     .toBe(true);
@@ -1528,7 +1538,14 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
     name: 'notes/linked.txt 文件预览'
   });
   await expect(linkedPreview.getByLabel('代码编辑器预览')).toContainText('linked worktree preview');
-  expect(linkedPreviewWorktreePath).toBe('/srv/worktrees/linked-review');
+  expect(fileRelay().descriptors).toContainEqual(
+    expect.objectContaining({
+      resource: expect.objectContaining({
+        path: 'notes/linked.txt',
+        worktreePath: '/srv/worktrees/linked-review'
+      })
+    })
+  );
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
 
   await page
@@ -1544,7 +1561,7 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   await expect
     .poll(() => linkedImage.evaluate((image) => (image as HTMLImageElement).naturalWidth))
     .toBeGreaterThan(0);
-  expect(linkedContentWorktreePath).toBe('/srv/worktrees/linked-review');
+  expect(linkedImageWorktreePath).toBe('/srv/worktrees/linked-review');
   expect(binaryDiffRequests).toEqual([]);
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
   await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);

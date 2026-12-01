@@ -1047,7 +1047,7 @@ for (const scenario of [
       await expect(folder).toBeFocused();
       await page.keyboard.press('Tab');
       const shell = folder.locator('..');
-      const more = shell.locator('.file-tree-more');
+      const more = shell.locator('button.file-tree-more');
       await expect(more).toBeFocused();
       await expect(more).toHaveCSS('outline-style', 'solid');
       await expect(shell).toHaveCSS('overflow', 'visible');
@@ -1055,8 +1055,7 @@ for (const scenario of [
     const menu = async (path: string) => {
       await expect(page.getByRole('menuitem', { name: scenario.copy, exact: true })).toBeHidden();
       const row = inspector.locator(`[data-file-path="${path}"]`);
-      await row.hover();
-      await row.locator('..').locator('.file-tree-more').click();
+      await row.press('Shift+F10');
     };
     for (const [path, absolute] of [
       ['.', '/home/example/my-agent-roam'],

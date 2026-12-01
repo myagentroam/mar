@@ -27,7 +27,7 @@ export function readContextMenuTrigger(event: MouseEvent | KeyboardEvent) {
   return { anchor, origin };
 }
 
-/** Connects a row context gesture to its existing, possibly lazily mounted, More menu. */
+/** Connects a row context gesture to its possibly lazily mounted command menu. */
 export function useRowContextMenu() {
   const menus = new Map<string, MarDropdownInstance>();
   const pending = shallowRef<{ key: string }>();
@@ -42,6 +42,13 @@ export function useRowContextMenu() {
   async function open(key: string, event: MouseEvent | KeyboardEvent): Promise<void> {
     const source = readContextMenuTrigger(event);
     if (!source) return;
+    await openAt(key, source);
+  }
+
+  async function openAt(
+    key: string,
+    source: { anchor: DropdownPoint | HTMLElement; origin: HTMLElement }
+  ): Promise<void> {
     const request = { key };
     pending.value = request;
     if (!menus.has(key)) await nextTick();
@@ -57,5 +64,5 @@ export function useRowContextMenu() {
     if (key !== undefined) menus.get(key)?.handleClose();
   }
 
-  return { bind, open, close, isPending: (key: string) => pending.value?.key === key };
+  return { bind, open, openAt, close, isPending: (key: string) => pending.value?.key === key };
 }

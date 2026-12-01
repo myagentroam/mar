@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useRowContextMenu } from '../overlays/row-context-menu.js';
+import { readContextMenuTrigger, useRowContextMenu } from '../overlays/row-context-menu.js';
 import './inspector-row.css';
 import { MarDropdown, MarDropdownMenu, MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -75,6 +75,12 @@ const actionNodePath = ref<string>();
 const menuTargetPath = ref<string>();
 const hoveredActionNodePath = ref<string>();
 const focusedActionNodePath = ref<string>();
+const touchQuery =
+  typeof window === 'undefined' ? undefined : window.matchMedia?.('(any-pointer: coarse)');
+const touchInput = ref(touchQuery?.matches ?? false);
+function updateTouchInput(): void {
+  touchInput.value = touchQuery?.matches ?? false;
+}
 const hoveredDropDirectory = computed(() =>
   dropTarget.value?.kind === 'directory-move' || dropTarget.value?.kind === 'directory-upload'
     ? (dropTarget.value.segmentPath ?? dropTarget.value.rowPath)
@@ -92,6 +98,7 @@ const rows = computed(() =>
   )
 );
 const scrollTop = ref(0);
+const scrollLeft = ref(0);
 const viewportHeight = ref(0);
 const rowHeight = ref(24);
 const DIRECTORY_HOVER_EXPANSION_DELAY_MS = 500;
@@ -141,11 +148,9 @@ function toggleFromControl(node: WorkspaceFileTreeNode): void {
 }
 
 function segmentAt(row: WorkspaceFileTreeVisibleRow, target: EventTarget | null) {
-  const path =
-    target instanceof Element
-      ? target.closest('[data-segment-path]')?.getAttribute('data-segment-path')
-      : undefined;
-  return row.segments?.find((segment) => segment.path === path);
+  if (!row.segments || !(target instanceof Element)) return;
+  const path = target.closest('[data-segment-path]')?.getAttribute('data-segment-path');
+  return row.segments.find((segment) => segment.path === path);
 }
 
 function activeSegment(row: WorkspaceFileTreeVisibleRow): WorkspaceFileTreeNode {
@@ -166,6 +171,7 @@ function menuSegment(row: WorkspaceFileTreeVisibleRow): WorkspaceFileTreeNode | 
 
 function selectSegment(node: WorkspaceFileTreeNode): void {
   focusedPath.value = node.path;
+  revealName(node.path);
   emit('select', node);
 }
 
@@ -183,14 +189,17 @@ function clickRow(event: MouseEvent, row: WorkspaceFileTreeVisibleRow): void {
 
 function openRowMenu(event: MouseEvent | KeyboardEvent, row: WorkspaceFileTreeVisibleRow): void {
   if (props.disabled) return;
-  if (event instanceof MouseEvent) {
-    const segment = segmentAt(row, event.target);
-    if (segment !== undefined) {
-      selectSegment(segment);
-      if (actionNodePath.value === row.node.path) menuTargetPath.value = segment.path;
-    }
-  }
-  void contextMenus.open(row.node.path, event);
+  // A browser-generated touch contextmenu uses the same point and path as a right-click.
+  const source = readContextMenuTrigger(event);
+  if (!source) return;
+  const segment =
+    (event instanceof MouseEvent ? segmentAt(row, event.target) : undefined) ?? activeSegment(row);
+  if (actionNodePath.value !== undefined && actionNodePath.value !== row.node.path)
+    contextMenus.close(actionNodePath.value);
+  focusedPath.value = segment.path;
+  if (row.segments) emit('select', segment);
+  menuTargetPath.value = segment.path;
+  void contextMenus.openAt(row.node.path, source);
 }
 
 function onKeydown(event: KeyboardEvent, row: WorkspaceFileTreeVisibleRow): void {
@@ -231,7 +240,10 @@ function onKeydown(event: KeyboardEvent, row: WorkspaceFileTreeVisibleRow): void
 function focus(path: string): void {
   focusedPath.value = path;
   revealRow(path);
-  void nextTick(() => rowElement(path)?.focus({ preventScroll: true }));
+  void nextTick(() => {
+    rowElement(path)?.focus({ preventScroll: true });
+    revealName(path);
+  });
 }
 
 function rowElement(path: string): HTMLButtonElement | undefined {
@@ -245,6 +257,27 @@ async function reveal(path: string, needed: () => boolean = () => true): Promise
   if (!needed()) return;
   revealRow(path);
   await nextTick();
+  if (needed()) revealName(path);
+}
+
+function revealName(path: string): void {
+  const scroller = container.value;
+  if (!scroller || scroller.scrollWidth <= scroller.clientWidth) return;
+  const labelElement =
+    scroller.querySelector(`[data-segment-path="${CSS.escape(path)}"]`) ??
+    rowElement(path)?.querySelector('.tree-name');
+  if (!labelElement) return;
+  const label = labelElement.getBoundingClientRect();
+  const left = scroller.getBoundingClientRect().left + scroller.clientLeft;
+  const action = labelElement.closest('.file-tree-row-shell')?.querySelector('.file-tree-more');
+  const right = Math.min(
+    left + scroller.clientWidth,
+    action?.getBoundingClientRect().left ?? Infinity
+  );
+  // Keep reveal on the tree's own inline axis, without scrolling the surrounding pane.
+  if (label.left < left || label.width > right - left) scroller.scrollLeft += label.left - left;
+  else if (label.right > right) scroller.scrollLeft += label.right - right;
+  scrollLeft.value = Math.max(0, scroller.scrollLeft);
 }
 
 function revealRow(path: string): void {
@@ -276,6 +309,7 @@ function updateViewport(): void {
   const offset = element.scrollTop - rowsStart(element);
   scrollTop.value = Math.max(0, offset);
   viewportHeight.value = Math.max(0, element.clientHeight + Math.min(0, offset));
+  scrollLeft.value = Math.max(0, element.scrollLeft);
   const configuredRowHeight = Number.parseFloat(
     getComputedStyle(element).getPropertyValue('--file-tree-row-size')
   );
@@ -286,6 +320,7 @@ function updateViewport(): void {
 let resizeObserver: ResizeObserver | undefined;
 let unregisterMenuShortcut: (() => void) | undefined;
 onMounted(() => {
+  touchQuery?.addEventListener('change', updateTouchInput);
   updateViewport();
   if (props.selectedPath !== undefined) void reveal(props.selectedPath);
   resizeObserver = new ResizeObserver(updateViewport);
@@ -308,13 +343,14 @@ onMounted(() => {
     execute: () => {
       const path = actionNodePath.value;
       if (path === undefined) return 'IGNORED';
-      // Page capture runs first; let the dropdown restore the row or More control that opened it.
+      // Page capture runs first; let the dropdown restore the row or button that opened it.
       contextMenus.close(path);
       return 'HANDLED';
     }
   });
 });
 onBeforeUnmount(() => {
+  touchQuery?.removeEventListener('change', updateTouchInput);
   resizeObserver?.disconnect();
   unregisterMenuShortcut?.();
   cancelDirectoryHoverExpansion();
@@ -325,7 +361,7 @@ watch(
 );
 watch(
   () => props.viewMode,
-  () => revealRow(props.selectedPath ?? focusedPath.value),
+  () => void reveal(props.selectedPath ?? focusedPath.value),
   { flush: 'post' }
 );
 watch(
@@ -367,7 +403,10 @@ watch(rows, async (nextRows, previousRows) => {
   focusedActionNodePath.value = after?.node.path ?? '.';
   revealRow(path);
   await nextTick();
-  if (stillOwnsFocus()) rowElement(after?.node.path ?? '.')?.focus({ preventScroll: true });
+  if (stillOwnsFocus()) {
+    rowElement(after?.node.path ?? '.')?.focus({ preventScroll: true });
+    revealName(path);
+  }
 });
 
 function drop(event: DragEvent, node?: WorkspaceFileTreeNode): void {
@@ -593,6 +632,7 @@ function action(command: string, node: WorkspaceFileTreeNode | undefined): void 
 function nodeActionsVisible(path: string): boolean {
   return (
     props.mobileViewport ||
+    touchInput.value ||
     contextMenus.isPending(path) ||
     hoveredActionNodePath.value === path ||
     focusedActionNodePath.value === path ||
@@ -611,10 +651,14 @@ function clearFocus(event: FocusEvent): void {
   focusedActionNodePath.value = undefined;
 }
 
-function setActionMenuVisible(visible: boolean, row: WorkspaceFileTreeVisibleRow): void {
-  if (!visible && actionNodePath.value !== row.node.path) return;
-  actionNodePath.value = visible ? row.node.path : undefined;
-  menuTargetPath.value = visible ? activeSegment(row).path : undefined;
+function setActionMenuVisible(visible: boolean, path: string, fallbackPath?: string): void {
+  if (visible) {
+    actionNodePath.value = path;
+    if (!contextMenus.isPending(path)) menuTargetPath.value = fallbackPath;
+  } else if (actionNodePath.value === path) {
+    actionNodePath.value = undefined;
+    menuTargetPath.value = undefined;
+  }
 }
 
 defineExpose({ reveal });
@@ -637,7 +681,10 @@ defineExpose({ reveal });
     <div
       v-show="!hideRows"
       class="file-tree-virtual-space"
-      :style="{ height: `${windowedRows.totalHeight}px` }"
+      :style="{
+        height: `${windowedRows.totalHeight}px`,
+        '--file-tree-scroll-left': `${scrollLeft}px`
+      }"
       role="tree"
       :aria-label="translate('generated.workspaceFileTree.fileTree')"
     >
@@ -710,6 +757,7 @@ defineExpose({ reveal });
               :data-file-path="row.node.path"
               :aria-expanded="row.node.kind === 'DIRECTORY' ? row.node.expanded : undefined"
               :aria-selected="workspaceFileTreeRowRepresentsPath(row, selectedPath)"
+              aria-haspopup="menu"
               :aria-level="row.depth + 1"
               :disabled="disabled"
               :tabindex="workspaceFileTreeRowRepresentsPath(row, focusedPath) ? 0 : -1"
@@ -766,17 +814,17 @@ defineExpose({ reveal });
               v-if="nodeActionsVisible(row.node.path)"
               :key="row.node.path"
               :ref="contextMenus.bind(row.node.path)"
+              class="file-tree-context-menu"
               :disabled="disabled"
               trigger="click"
               placement="bottom-start"
               :offset="12"
               :persistent="false"
               @command="action($event, menuSegment(row))"
-              @visible-change="setActionMenuVisible($event, row)"
+              @visible-change="setActionMenuVisible($event, row.node.path, activeSegment(row).path)"
             >
               <button
                 class="file-tree-more mar-icon-action mar-icon-action--inline"
-                :class="{ 'is-visible': nodeActionsVisible(row.node.path) }"
                 type="button"
                 v-tooltip="
                   translate('generated.workspaceFileTree.moreActionsFor', {
@@ -788,13 +836,18 @@ defineExpose({ reveal });
                     value0: (menuSegment(row) ?? activeSegment(row)).name
                   })
                 "
-                :tabindex="nodeActionsVisible(row.node.path) ? 0 : -1"
                 @click.stop
               >
                 <MarIcon name="more" />
               </button>
               <template #dropdown>
-                <MarDropdownMenu>
+                <MarDropdownMenu
+                  :aria-label="
+                    translate('generated.workspaceFileTree.moreActionsFor', {
+                      value0: (menuSegment(row) ?? activeSegment(row)).name
+                    })
+                  "
+                >
                   <MarDropdownItem v-if="row.node.kind === 'FILE'" command="OPEN"
                     ><MarIcon name="view" />{{
                       translate('generated.workspaceFileTree.open')
@@ -905,8 +958,8 @@ defineExpose({ reveal });
   flex-direction: column;
   min-height: 0;
   flex: 1 1 auto;
-  overflow-x: hidden;
-  overflow-y: auto;
+  min-width: 0;
+  overflow: auto;
   overscroll-behavior: contain;
   padding-block: 4px 8px;
   padding-inline: var(--mar-inspector-content-inset);
@@ -941,6 +994,13 @@ defineExpose({ reveal });
 .file-tree-virtual-window {
   position: absolute;
   inset: 0 auto auto 0;
+  width: max-content;
+  min-width: 100%;
+}
+
+.file-tree-virtual-space {
+  /* Keep an already panned viewport stable when the widest row leaves the virtual window. */
+  min-width: calc(100% + var(--file-tree-scroll-left));
 }
 
 .file-tree-empty {
@@ -981,7 +1041,7 @@ defineExpose({ reveal });
 .file-tree-row {
   min-height: calc(var(--file-tree-row-size) - 2px);
   height: calc(var(--file-tree-row-size) - 2px);
-  grid-template-columns: 0.8rem 18px minmax(0, 1fr);
+  grid-template-columns: 0.8rem 18px max-content;
   gap: 0;
   width: auto;
   flex: 1;
@@ -1031,9 +1091,17 @@ defineExpose({ reveal });
   cursor: default;
 }
 
+.file-tree-context-menu {
+  display: contents;
+}
+
+/* The touch fallback must stay within reach when the shared tree is panned.
+   Pin the placeholder too so keyboard reveal can reserve the same space before focus. */
 .file-tree-more {
   --mar-ui-action-icon-size: 14px;
   display: inline-flex;
+  position: sticky;
+  inset-inline-end: 0;
   width: 22px;
   height: 20px;
   align-items: center;
@@ -1041,16 +1109,18 @@ defineExpose({ reveal });
   padding: 0;
   border: 0;
   border-radius: var(--mar-radius-control);
-  background: transparent;
   color: var(--mar-text-secondary);
-  cursor: pointer;
   align-self: center;
   flex: 0 0 22px;
-  margin-left: 0;
 }
 
-.file-tree-more:not(.is-visible) {
-  visibility: hidden;
+button.file-tree-more {
+  background-color: var(--mar-bg-panel);
+  cursor: pointer;
+}
+
+.file-tree-row-shell.selected button.file-tree-more {
+  background-color: var(--mar-fill-selection);
 }
 
 .tree-chevron,
@@ -1077,12 +1147,9 @@ defineExpose({ reveal });
 }
 
 .tree-name {
-  min-width: 0;
-  overflow: hidden;
   padding-right: 2px;
   color: var(--mar-text-primary);
   line-height: 1.5;
-  text-overflow: ellipsis;
 }
 
 .tree-segment {
@@ -1097,6 +1164,7 @@ defineExpose({ reveal });
 
 .file-tree-row:focus-visible .tree-segment.is-focused:not(.drop-target) {
   outline: 1px solid currentColor;
+  outline-offset: -1px;
 }
 
 .file-tree-load-more > button,

@@ -222,6 +222,7 @@ test('samples first and warm mobile Files opening with a populated directory', a
         .locator('.file-tree-virtual-space')
         .evaluate((element) => element.getBoundingClientRect().height)
     ).toBeGreaterThan(4000);
+    const file = aside.getByRole('treeitem', { name: 'file-000.ts' });
     const more = aside.getByRole('button', { name: 'file-000.ts 更多操作' });
     const copyPath = page.getByRole('menuitem', { name: '复制相对路径' });
     await more.click();
@@ -257,11 +258,11 @@ test('samples first and warm mobile Files opening with a populated directory', a
     await expect(page.locator('.mar-ui-dropdown__popup [role="menuitem"]:focus')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(copyPath).toBeHidden();
-    await aside.getByRole('treeitem', { name: 'file-000.ts' }).click({ button: 'right' });
+    await file.locator('.tree-name').click({ button: 'right' });
     await expect(copyPath).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(copyPath).toBeHidden();
-    await expect(more).toBeFocused();
+    await expect(file).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(aside).toBeHidden();
     await expect(page.getByText('正在同步对话', { exact: true })).toBeVisible();
@@ -1931,7 +1932,7 @@ test('Large text previews disable expensive syntax trees and symbol scans', asyn
   }
 });
 
-test('File tree More menus remain open while the pointer enters the menu', async ({ page }) => {
+test('File tree context menus remain open while the pointer enters the menu', async ({ page }) => {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
 
   await page.goto('/console');
@@ -1944,14 +1945,13 @@ test('File tree More menus remain open while the pointer enters the menu', async
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
 
   const tree = page.getByRole('tree', { name: '文件树' });
-  await tree.getByRole('treeitem', { name: 'project', exact: true }).hover();
-  const more = tree.getByRole('button', { name: 'project 更多操作' });
-  await more.click();
+  const root = tree.getByRole('treeitem', { name: '/project', exact: true });
+  await root.locator('.tree-name').click({ button: 'right' });
   const menuItem = page.getByRole('menuitem', { name: '复制相对路径' });
   await expect(menuItem).toBeVisible();
   await menuItem.hover();
   await expect(menuItem).toBeVisible();
-  await expect(more).toBeVisible();
+  await expect(root).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(menuItem).toBeHidden();
 });

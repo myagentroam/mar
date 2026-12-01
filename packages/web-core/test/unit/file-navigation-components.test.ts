@@ -564,7 +564,7 @@ describe('public file navigation components', () => {
       }
     });
 
-    it('keeps the opened row action visible after hover leaves and ignores another menu closing', () => {
+    it('keeps the active context menu mounted and ignores another menu closing', () => {
       vi.stubGlobal(
         'ResizeObserver',
         class {

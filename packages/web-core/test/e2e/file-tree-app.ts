@@ -23,6 +23,29 @@ const file = reactive({
 });
 const dropTargets = new URLSearchParams(location.search).has('drop-targets');
 const compactFolders = new URLSearchParams(location.search).has('compact-folders');
+const longCompactPath = new URLSearchParams(location.search).has('long-compact-path');
+const compactPathNames = [
+  'main',
+  'enterprise-workspace',
+  'common-infrastructure',
+  'application-services',
+  'service'
+];
+function longCompactChain(index: number, parent: string): WorkspaceFileTreeNode[] {
+  const name = compactPathNames[index];
+  if (name === undefined) return [];
+  const path = `${parent}/${name}`;
+  return [
+    {
+      ...file,
+      path,
+      name,
+      kind: 'DIRECTORY',
+      expanded: true,
+      children: longCompactChain(index + 1, path)
+    }
+  ];
+}
 const nested = {
   ...file,
   path: 'src/nested',
@@ -48,7 +71,7 @@ const root = ref<WorkspaceFileTreeNode>({
       ...((dropTargets || compactFolders) && name === 'src'
         ? {
             expanded: true,
-            children: [nested]
+            children: longCompactPath ? longCompactChain(0, 'src') : [nested]
           }
         : {})
     })),
@@ -165,23 +188,29 @@ createTooltipApp({
         'Toggle directory'
       ),
       h('button', { onClick: () => localePreferenceService().setLocale('zh-CN') }, 'Change locale'),
-      h('section', { style: 'width:240px;height:491px;display:flex;margin-top:12px' }, [
-        h(WorkspaceFileTree, {
-          root: root.value,
-          filter: '',
-          viewMode: compactFolders ? 'compact' : 'tree',
-          ...state,
-          onSelect: (node: WorkspaceFileTreeNode) => (state.selectedPath = node.path),
-          onAction: (command: string, node: WorkspaceFileTreeNode) =>
-            (menuOutcome.value = `${command}: ${node.path}`),
-          onToggle: (node: WorkspaceFileTreeNode) => (node.expanded = !node.expanded),
-          onMove: (source: WorkspaceFileTreeNode, target: WorkspaceFileTreeNode) =>
-            (dropOutcome.value = `${source.path} → ${target.path}`),
-          onDropFiles: (path: string, files: readonly File[]) =>
-            (dropOutcome.value = `${files[0]?.name} ⇢ ${path}`),
-          onInvalidDrop: (reason: string) => (dropOutcome.value = reason)
-        })
-      ]),
+      h(
+        'section',
+        {
+          style: `width:${longCompactPath ? '100%' : '240px'};height:491px;display:flex;margin-top:12px`
+        },
+        [
+          h(WorkspaceFileTree, {
+            root: root.value,
+            filter: '',
+            viewMode: compactFolders ? 'compact' : 'tree',
+            ...state,
+            onSelect: (node: WorkspaceFileTreeNode) => (state.selectedPath = node.path),
+            onAction: (command: string, node: WorkspaceFileTreeNode) =>
+              (menuOutcome.value = `${command}: ${node.path}`),
+            onToggle: (node: WorkspaceFileTreeNode) => (node.expanded = !node.expanded),
+            onMove: (source: WorkspaceFileTreeNode, target: WorkspaceFileTreeNode) =>
+              (dropOutcome.value = `${source.path} → ${target.path}`),
+            onDropFiles: (path: string, files: readonly File[]) =>
+              (dropOutcome.value = `${files[0]?.name} ⇢ ${path}`),
+            onInvalidDrop: (reason: string) => (dropOutcome.value = reason)
+          })
+        ]
+      ),
       dropTargets ? h('output', { 'aria-label': 'Drop outcome' }, dropOutcome.value) : undefined,
       compactFolders ? h('output', { 'aria-label': 'Menu outcome' }, menuOutcome.value) : undefined
     ])
