@@ -48,6 +48,10 @@ export const notificationsEnUS = {
       loading: 'Loading notification preferences…'
     },
     systemNotifications: {
+      title: 'System notifications',
+      enable: 'Enable system notifications',
+      disable: 'Disable system notifications',
+      summary: 'Show new notifications while the workbench is in the background.',
       enabled: 'Enabled',
       disabled: 'Disabled',
       denied: 'Notifications are blocked. Allow this site in your browser notification settings.',

@@ -11,19 +11,25 @@ const originalLocale = localePreferenceService().locale.value;
 afterEach(() => localePreferenceService().setLocale(originalLocale));
 
 describe('Shared notification center', () => {
-  it.each(['en-US', 'zh-CN'] as const)(
-    'renders the mobile Push action and unsupported status: %s',
-    async (locale) => {
+  it.each([
+    ['en-US', 'mobile-push', 'webPush'],
+    ['zh-CN', 'mobile-push', 'webPush'],
+    ['en-US', 'desktop-system', 'systemNotifications'],
+    ['zh-CN', 'desktop-system', 'systemNotifications']
+  ] as const)(
+    'renders the appropriate notification action and unsupported status: %s / %s',
+    async (locale, mode, channel) => {
       localePreferenceService().setLocale(locale);
       const service = createWorkbenchNotificationService(ref('user'));
+      const device = { ...service.systemNotifications, mode };
       const app = createSSRApp({
-        render: () => h(SystemNotificationControl, { service: service.systemNotifications })
+        render: () => h(SystemNotificationControl, { service: device })
       });
       app.use(i18n);
       app.directive('tooltip', { getSSRProps: () => ({}) });
       const html = await renderToString(app);
-      expect(html).toContain(commonMessages[locale].workbenchNotificationCenter.webPush.title);
-      expect(html).toContain(commonMessages[locale].workbenchNotificationCenter.webPush.enable);
+      expect(html).toContain(commonMessages[locale].workbenchNotificationCenter[channel].title);
+      expect(html).toContain(commonMessages[locale].workbenchNotificationCenter[channel].enable);
       expect(html).toContain(
         commonMessages[locale].workbenchNotificationCenter.systemNotifications.unsupported
       );

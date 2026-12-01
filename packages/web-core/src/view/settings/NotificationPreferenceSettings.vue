@@ -71,26 +71,62 @@ async function select(next: Channel): Promise<void> {
 </script>
 
 <template>
-  <p v-if="loading" role="status">{{ t('workbenchNotificationCenter.preferences.loading') }}</p>
-  <div v-else-if="channel" class="mar-settings-option-row">
-    <label :for="channelId">{{ t('workbenchNotificationCenter.preferences.channel') }}</label>
-    <MarSelect
-      :id="channelId"
-      :model-value="channel"
-      :loading="saving"
-      @update:model-value="select"
-    >
-      <MarOption
-        v-for="option in channels"
-        :key="option"
-        :value="option"
-        :label="t(`workbenchNotificationCenter.preferences.${option}`)"
-      />
-    </MarSelect>
+  <div class="notification-preference">
+    <p v-if="loading" role="status">{{ t('workbenchNotificationCenter.preferences.loading') }}</p>
+    <div v-else-if="channel" class="notification-preference-field">
+      <label :for="channelId">{{ t('workbenchNotificationCenter.preferences.channel') }}</label>
+      <MarSelect
+        :id="channelId"
+        class="notification-preference-select"
+        :model-value="channel"
+        :loading="saving"
+        @update:model-value="select"
+      >
+        <MarOption
+          v-for="option in channels"
+          :key="option"
+          :value="option"
+          :label="t(`workbenchNotificationCenter.preferences.${option}`)"
+        />
+      </MarSelect>
+    </div>
+    <p class="notification-preference-feedback" role="status">
+      <span v-if="savedFeedback">{{ t('workbenchNotificationCenter.preferences.saved') }}</span>
+    </p>
+    <p v-if="error" class="notification-preference-error" role="alert">{{ error }}</p>
+    <MarButton v-if="!loading && !channel" icon="refresh" @click="load">
+      {{ t('workbenchNotificationCenter.preferences.retry') }}
+    </MarButton>
   </div>
-  <p v-if="savedFeedback" role="status">{{ t('workbenchNotificationCenter.preferences.saved') }}</p>
-  <p v-if="error" role="alert">{{ error }}</p>
-  <MarButton v-if="!loading && !channel" icon="refresh" @click="load">
-    {{ t('workbenchNotificationCenter.preferences.retry') }}
-  </MarButton>
 </template>
+
+<style scoped>
+.notification-preference {
+  max-inline-size: 34rem;
+  padding-block: 0.875rem;
+  border-block-end: 1px solid var(--mar-border-subtle);
+}
+.notification-preference-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--mar-text-primary);
+  font-size: var(--mar-font-size-body);
+}
+.notification-preference-field > .notification-preference-select {
+  inline-size: fit-content;
+  max-inline-size: 100%;
+}
+.notification-preference-feedback {
+  margin: 0;
+  color: var(--mar-text-secondary);
+}
+.notification-preference-feedback > span {
+  display: block;
+  padding-block-start: 0.375rem;
+}
+.notification-preference-error {
+  margin-block: 0.375rem 0;
+}
+</style>

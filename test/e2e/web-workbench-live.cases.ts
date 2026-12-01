@@ -22,6 +22,10 @@ for (const language of [
   {
     locale: 'zh-CN',
     login: '进入控制台',
+    settings: '设置',
+    preferences: '通知偏好',
+    enable: '开启系统通知',
+    disable: '关闭系统通知',
     work: '工作',
     center: '会话与通知',
     notifications: '通知'
@@ -29,19 +33,28 @@ for (const language of [
   {
     locale: 'en-US',
     login: 'Open console',
+    settings: 'Settings',
+    preferences: 'Notification preferences',
+    enable: 'Enable system notifications',
+    disable: 'Disable system notifications',
     work: 'Work',
     center: 'Sessions & notifications',
     notifications: 'Notifications'
   }
 ]) {
   systemNotificationTest(
-    `Agent notifications in an unfocused workbench remain in-app and unread: ${language.locale}`,
+    `Opted-in desktop Agent notifications appear in the system without marking read: ${language.locale}`,
     async ({ page, notificationProxy }) => {
       await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+      await page.route('**/api/notifications/preferences', (route) =>
+        json(route, { email: false, push: false })
+      );
       const initializeNotifications = (locale: string) => {
         localStorage.setItem('mar.locale.v2', locale);
         const state = {
           focused: true,
+          permission: 'default' as NotificationPermission,
+          permissionRequests: 0,
           records: [] as { title: string; options: NotificationOptions }[]
         };
         Object.assign(window, { __systemNotificationTest: state });
@@ -49,12 +62,15 @@ for (const language of [
           configurable: true,
           value: () => state.focused
         });
-        // Even a previous desktop opt-in must not trigger an OS notification.
-        localStorage.setItem(
-          'mar.account.v1.1.mar.workbench.system-notifications.v1.admin',
-          'true'
-        );
-        Object.defineProperty(Notification, 'permission', { get: () => 'granted' });
+        // Mock only the OS permission and display boundaries in headless Chromium.
+        Object.defineProperty(Notification, 'permission', { get: () => state.permission });
+        Object.defineProperty(Notification, 'requestPermission', {
+          value: async () => {
+            state.permissionRequests++;
+            state.permission = 'granted';
+            return state.permission;
+          }
+        });
         navigator.serviceWorker.addEventListener('message', (event) => {
           if (event.data?.type === 'test.system-notification.shown')
             state.records.push(event.data.record);
@@ -123,11 +139,18 @@ for (const language of [
               window as unknown as {
                 __systemNotificationTest: {
                   focused: boolean;
+                  permissionRequests: number;
                   records: { title: string; options: NotificationOptions }[];
                 };
               }
             ).__systemNotificationTest
         );
+      await page.getByRole('button', { name: language.settings, exact: true }).click();
+      await page.getByRole('button', { name: language.preferences, exact: true }).click();
+      expect((await testState()).permissionRequests).toBe(0);
+      await page.getByRole('button', { name: language.enable, exact: true }).click();
+      await expect(page.getByRole('button', { name: language.disable, exact: true })).toBeVisible();
+      expect((await testState()).permissionRequests).toBe(1);
       await page.getByRole('button', { name: language.work, exact: true }).click();
       await page
         .locator('.workspace-tree')
@@ -170,7 +193,9 @@ for (const language of [
       await expect(item).toContainText('Agent notification body');
       await expect(item).toContainText('Fixture session');
       await expect(item).toHaveClass(/unread/u);
-      expect((await testState()).records).toEqual([]);
+      await expect
+        .poll(async () => (await testState()).records.map(({ title }) => title))
+        .toEqual(['Agent: unfocused']);
       const readsBeforeClick = reads.length;
       await page.evaluate(() => {
         const w = window as unknown as {

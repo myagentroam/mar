@@ -43,6 +43,10 @@ export const notificationsZhCN = {
       loading: '正在加载通知偏好…'
     },
     systemNotifications: {
+      title: '系统通知',
+      enable: '开启系统通知',
+      disable: '关闭系统通知',
+      summary: '工作台在后台时，提醒新通知。',
       enabled: '已开启',
       disabled: '未开启',
       denied: '通知权限已被拒绝，请在浏览器通知设置中允许当前网站。',

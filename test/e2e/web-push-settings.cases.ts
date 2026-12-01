@@ -11,6 +11,8 @@ for (const device of ['desktop', 'mobile'] as const) {
       channel: '离线接收方式',
       inApp: '仅站内',
       push: '离线推送',
+      desktopSystem: '系统通知',
+      disableSystem: '关闭系统通知',
       disable: '关闭离线推送',
       enabled: '已开启',
       serverUnavailable: '服务器尚未配置离线推送，请联系管理员。',
@@ -24,6 +26,8 @@ for (const device of ['desktop', 'mobile'] as const) {
       channel: 'Offline delivery',
       inApp: 'In-app only',
       push: 'Offline Push',
+      desktopSystem: 'System notifications',
+      disableSystem: 'Disable system notifications',
       disable: 'Disable offline Push',
       enabled: 'Enabled',
       serverUnavailable:
@@ -86,7 +90,9 @@ for (const device of ['desktop', 'mobile'] as const) {
       );
       const panel = page.locator('.system-notification-control');
       if (device === 'desktop') {
-        await expect(panel).toHaveCount(0);
+        await expect(panel.getByRole('heading', { name: language.desktopSystem })).toBeVisible();
+        await expect(panel.getByRole('button', { name: language.disableSystem })).toBeEnabled();
+        await expect(panel.getByRole('heading', { name: language.push })).toHaveCount(0);
         expect(capabilityReads).toBe(0);
         expect(registrations).toBe(0);
         return;

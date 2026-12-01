@@ -303,7 +303,12 @@ test('Settings navigation and theme editor respond to the available content widt
 });
 
 for (const theme of ['dark', 'daylight']) {
-  test(`Notification preferences automatically save one channel in ${theme}`, async ({ page }) => {
+  test(`Notification preferences automatically save one channel in ${theme}`, async ({
+    page
+  }, info) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(Notification, 'permission', { get: () => 'default' });
+    });
     let preferences = { email: false, push: false };
     const response = Promise.withResolvers<void>();
     const writes: unknown[] = [];
@@ -330,6 +335,16 @@ for (const theme of ['dark', 'daylight']) {
     const channel = content.getByRole('combobox', { name: '离线接收方式' });
     const status = content.getByRole('status').filter({ hasText: '已保存通知偏好。' });
     await expect(channel).toHaveText('仅站内');
+    const label = await content.getByText('离线接收方式', { exact: true }).evaluate((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const { right, height, width } = range.getBoundingClientRect();
+      return { right, height, width };
+    });
+    const initialChannel = (await channel.boundingBox())!;
+    expect(initialChannel.x).toBeGreaterThan(label.right);
+    expect(initialChannel.x - label.right).toBeLessThan(label.height * 2);
+    expect(initialChannel.width).toBeLessThan(label.width * 2);
     await expect(content.getByRole('button', { name: '保存偏好' })).toHaveCount(0);
     await channel.press('Space');
     await expect(page.getByRole('option')).toHaveText(['仅站内', '邮件', '推送']);
@@ -347,6 +362,12 @@ for (const theme of ['dark', 'daylight']) {
     await expect(status).toHaveCount(0);
     response.resolve();
     await expect(status).toBeVisible();
+    expect((await channel.boundingBox())!.width).toBeLessThan(initialChannel.width);
+    const field = content.locator('.notification-preference');
+    await expect(field).toHaveCSS('border-bottom-style', 'solid');
+    const feedback = (await status.boundingBox())!;
+    const fieldBox = (await field.boundingBox())!;
+    expect(feedback.y + feedback.height).toBeLessThan(fieldBox.y + fieldBox.height);
     await expect(channel).toBeFocused();
     await channel.click();
     await page.getByRole('option', { name: '推送' }).click();
@@ -355,6 +376,7 @@ for (const theme of ['dark', 'daylight']) {
       { email: true, push: false },
       { email: false, push: true }
     ]);
+    await content.screenshot({ path: info.outputPath('notification-preferences-desktop.png') });
     await page.setViewportSize({ width: 320, height: 660 });
     await expect(channel).toBeInViewport();
     await expect
@@ -441,11 +463,17 @@ test.describe('Notification preferences on a touch device', () => {
     const detailBox = (await detail.boundingBox())!;
     const channel = content.getByRole('combobox', { name: 'Offline delivery' });
     await expect(channel).toHaveText('In-app only');
-    expect(actionBox.height).toBeCloseTo((await channel.boundingBox())!.height, 0);
+    const labelBox = (await content.getByText('Offline delivery', { exact: true }).boundingBox())!;
+    const channelBox = (await channel.boundingBox())!;
+    expect(channelBox.x).toBeGreaterThan(labelBox.x + labelBox.width);
+    expect(channelBox.y).toBeLessThan(labelBox.y + labelBox.height);
+    expect(actionBox.height).toBeCloseTo(channelBox.height, 0);
     expect(statusBox.x).toBeGreaterThan(actionBox.x + actionBox.width);
     expect(detailBox.x).toBeCloseTo(actionBox.x, 0);
     expect(detailBox.y).toBeGreaterThan(actionBox.y + actionBox.height);
     await action.tap();
-    await expect(content.getByRole('status').first()).toHaveText('Disabled');
+    await expect(
+      content.locator('.system-notification-control').getByText('Disabled', { exact: true })
+    ).toBeVisible();
   });
 });
