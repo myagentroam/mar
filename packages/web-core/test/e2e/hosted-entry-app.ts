@@ -139,7 +139,7 @@ createTooltipApp({
               sidebarCollapsed: new URL(location.href).searchParams.has('sidebar-collapsed'),
               restoringRoute: false,
               routeTarget: undefined,
-              hasUnreadConversation: () => false,
+              conversationUnreadKind: () => undefined,
               clearConversation: workspace.clearSelectedConversation,
               selectConversation: async (conversation: HostedConversationSummary) => {
                 workspace.selectConversation(conversation.nodeId, conversation.id);

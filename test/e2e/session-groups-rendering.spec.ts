@@ -295,20 +295,10 @@ for (const [width, theme, locale] of [
         .getByRole('tab', { name: locale === 'zh-CN' ? '最近会话' : 'Recent Sessions' })
         .click();
       const recent = page.locator('.recent-sessions-panel:visible');
-      const recentCategories = recent.getByRole('radiogroup');
-      await expect(recentCategories).toHaveCSS('border-top-width', '1px');
-      await expect(recentCategories).toHaveCSS('border-top-style', 'solid');
-      await expect(recentCategories).toHaveCSS('border-top-color', colors.border);
-      await expect(recentCategories.locator('.mar-segmented-option').first()).toHaveCSS(
-        'border-top-width',
-        '0px'
-      );
+      await expect(recent.getByRole('radiogroup')).toHaveCount(0);
       await expect(recent.locator('.session-state-badge')).toHaveCount(0);
-      await expect(recent.locator('.recent-session-unread')).toHaveCount(1);
-      await recentCategories.getByRole('radio').nth(1).click();
-      await expect(recentCategories.getByRole('radio').nth(1)).toBeChecked();
       await expect(radios.nth(1)).toBeChecked();
-      await expect(recent.locator('.recent-sessions-list > li')).toHaveCount(102);
+      await expect(recent.locator('.recent-sessions-list > li')).toHaveCount(1);
       await expect(page.locator('.conversation > p').first()).toHaveText('child');
       await expect(recent.locator('.recent-session-unread')).toHaveCount(1);
       const marker = recent.locator('.recent-session-unread');
@@ -317,9 +307,8 @@ for (const [width, theme, locale] of [
         await unread.evaluate((e) => getComputedStyle(e).backgroundColor)
       );
       const statuses = recent.locator('.recent-sessions-list .mar-ui-tag');
-      await expect(statuses.first()).toHaveAttribute('data-type', 'info');
-      await expect(statuses.last()).toHaveText(locale === 'zh-CN' ? '运行中' : 'Running');
-      await expect(statuses.last()).toHaveCSS('color', colors.runningText);
+      await expect(statuses).toHaveText(locale === 'zh-CN' ? '运行中' : 'Running');
+      await expect(statuses).toHaveCSS('color', colors.runningText);
       await recent.screenshot({
         path: testInfo.outputPath(`plain-groups-${width}-${theme}-${locale}.png`)
       });
@@ -385,7 +374,7 @@ for (const [width, theme, locale] of [
         locale === 'zh-CN' ? ['已取消', '已中断'] : ['Canceled', 'Interrupted']
       );
       await expect(statuses.first()).toHaveAttribute('data-type', 'info');
-      await expect(statuses.last()).toHaveAttribute('data-type', 'warning');
+      await expect(statuses.last()).toHaveAttribute('data-type', 'info');
       const directory = resolve(process.env.MAR_TEST_RUN_DIR ?? 'test/runs');
       await mkdir(directory, { recursive: true });
       await recent.screenshot({

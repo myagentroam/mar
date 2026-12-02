@@ -7,6 +7,8 @@ import { json, mockConsoleApi } from './support/web-console-api.js';
 
 test.use({ timezoneId: 'Asia/Shanghai' });
 
+const onlineNode = { id: 'node-1', name: 'linux', connected: true, supported: true };
+const offlineNode = { id: 'node-2', name: 'linux-offline', connected: false, supported: true };
 const cardFixtures = (
   [
     ['Commit review', 'MyAgentRoam', 'Review the latest changes and record findings.', '09:30'],
@@ -17,22 +19,35 @@ const cardFixtures = (
     ['AI news watch', 'personal', 'Track new releases and product changes.', ''],
     ['Codex reset watch', 'personal', 'Watch for Codex reset signals.', '']
   ] as const
-).map(([name, workspaceName, objectivePreview, time], index) => ({
-  nodeId: 'node-1',
-  nodeName: 'linux',
-  workspaceId: `workspace-${workspaceName}`,
-  workspaceName,
-  id: `task-${index}`,
-  name,
-  objectivePreview,
-  targetKind: 'existing',
-  sessionId: `session-${index}`,
-  sessionTitle: name,
-  mine: true,
-  ownerName: 'Alex',
-  enabled: Boolean(time),
-  nextRunAt: time ? Date.parse(`2026-11-26T${time}:00+08:00`) : null
-}));
+).map(([name, workspaceName, objectivePreview, time], index) => {
+  const offline = index === 3;
+  const node = offline ? offlineNode : onlineNode;
+  return {
+    nodeId: node.id,
+    nodeName: node.name,
+    workspaceId: `workspace-${workspaceName}`,
+    workspaceName,
+    id: `task-${index}`,
+    name,
+    targetKind: 'existing',
+    sessionId: `session-${index}`,
+    mine: true,
+    ownerName: 'Alex',
+    ...(offline
+      ? {
+          offline: true,
+          enabled: true,
+          nextRunAt: Date.parse('2026-11-26T10:15:42+08:00'),
+          syncedAt: Date.parse('2026-11-26T08:12:36+08:00')
+        }
+      : {
+          objectivePreview,
+          sessionTitle: name,
+          enabled: Boolean(time) || index === 6,
+          nextRunAt: time ? Date.parse(`2026-11-26T${time}:00+08:00`) : null
+        })
+  };
+});
 
 for (const theme of ['daylight', 'dark']) {
   test(`Scheduled cards fit the panel and reveal the ready create action in ${theme}`, async ({
@@ -49,8 +64,8 @@ for (const theme of ['daylight', 'dark']) {
         await initialRead;
         await json(route, {
           items: cardFixtures,
-          nodes: [{ id: 'node-1', name: 'linux', connected: true, supported: true }],
-          workspaces: [cardFixtures[0]!, cardFixtures[3]!, cardFixtures[5]!].map(
+          nodes: [onlineNode, offlineNode],
+          workspaces: [cardFixtures[0]!, cardFixtures[4]!, cardFixtures[5]!, cardFixtures[3]!].map(
             ({ nodeId, nodeName, workspaceId, workspaceName }) => ({
               nodeId,
               nodeName,
@@ -58,7 +73,7 @@ for (const theme of ['daylight', 'dark']) {
               workspaceName
             })
           ),
-          unavailableNodeIds: [],
+          unavailableNodeIds: [offlineNode.id],
           page: 1,
           pageSize: 20,
           total: cardFixtures.length,
@@ -92,17 +107,31 @@ for (const theme of ['daylight', 'dark']) {
         'datetime',
         '2026-11-26T01:30:00.000Z'
       );
-      await expect(cards.first().locator('time')).toContainText('09:30');
+      await expect(cards.first().locator('time')).toHaveText('2026-11-26 09:30');
       const [titleSize, clockSize] = await cards
         .first()
         .getByRole('button', { name: cardFixtures[0]!.name, exact: true })
-        .or(cards.first().getByText('09:30', { exact: true }))
+        .or(cards.first().locator('time'))
         .evaluateAll((elements) =>
           elements.map((element) => parseFloat(getComputedStyle(element).fontSize))
         );
       expect(clockSize).toBeLessThanOrEqual(titleSize!);
-      await expect(cards.nth(2)).toContainText('已暂停');
+      await expect(cards.first().getByText('已启用')).toHaveAttribute('data-type', 'success');
+      await expect(cards.nth(2).getByText('已暂停')).toHaveAttribute('data-type', 'info');
       await expect(cards.nth(2).locator('time')).toHaveCount(0);
+      const offlineCard = cards.filter({
+        has: page.getByRole('heading', { name: 'Research briefing', exact: true })
+      });
+      await expect(offlineCard.getByText('离线', { exact: true })).toHaveAttribute(
+        'data-type',
+        'warning'
+      );
+      await expect(offlineCard.locator('time')).toHaveText('2026-11-26 10:15');
+      await expect(offlineCard.locator('time')).toHaveAttribute(
+        'datetime',
+        '2026-11-26T02:15:42.000Z'
+      );
+      await expect(offlineCard.getByText('2026-11-26 08:12:36', { exact: true })).toBeVisible();
 
       async function expectColumns(columns: number): Promise<void> {
         await expect

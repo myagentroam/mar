@@ -89,6 +89,38 @@ function deferred<T>() {
 }
 
 describe('Scheduled tasks workbench', () => {
+  it('labels task states independently of the displayed next execution time', async () => {
+    const nextRunAt = new Date(2028, 1, 29, 0, 5, 42).getTime();
+    const request = vi.fn().mockResolvedValue(
+      taskPage([
+        { ...task, id: 'enabled', nextRunAt },
+        { ...task, id: 'paused', enabled: false },
+        { ...task, id: 'finished' },
+        { ...task, id: 'unbound', targetKind: 'unbound', enabled: false },
+        { ...task, id: 'offline', offline: true, nextRunAt }
+      ])
+    );
+    const view = renderComponent(ScheduledTasksPanel, { request, section: 'mine' });
+    try {
+      await flushComponent();
+      expect(view.findAll('MarTag').map((tag) => [textContent(tag), tag.props.type])).toEqual([
+        ['Enabled', 'success'],
+        ['Paused', 'info'],
+        ['Schedule finished', 'info'],
+        ['Session needs rebinding', 'warning'],
+        ['Offline', 'warning']
+      ]);
+      const times = view.findAll('time');
+      expect(times.map(textContent)).toEqual(['2028-02-29 00:05', '2028-02-29 00:05']);
+      expect(times.map((time) => time.props.datetime)).toEqual([
+        new Date(nextRunAt).toISOString(),
+        new Date(nextRunAt).toISOString()
+      ]);
+    } finally {
+      view.unmount();
+    }
+  });
+
   it('enables creation only after the target catalog includes an online supported node', async () => {
     const first = deferred<ReturnType<typeof taskPage>>();
     const second = deferred<ReturnType<typeof taskPage>>();

@@ -291,6 +291,14 @@ export class SessionMessageService {
           existing.kind === 'queue' ? existing.item.id : undefined
         )
       };
+    const internalGoalRef =
+      internalGoal && isGoalRef(input.__goalRef) ? input.__goalRef : undefined;
+    if (
+      internalGoal &&
+      (internalGoalRef === undefined ||
+        !this.options.coordinator.isGoalCurrent({ sessionId: session.id, goal: internalGoalRef }))
+    )
+      throw new Error('GOAL_REVISION_STALE');
     const executionContext =
       input[RUNNER_EXECUTION_CONTEXT] ??
       this.options.runners.require(session.runner).prepareExecutionContext(input);
@@ -442,6 +450,23 @@ export class SessionMessageService {
             attachmentPaths,
             runnerFiles
           );
+          const goal = goalMessage?.goal ?? internalGoalRef;
+          const goalCurrent =
+            goal === undefined ||
+            this.options.coordinator.isGoalCurrent({ sessionId: currentSession.id, goal });
+          if (!goalCurrent && (internalGoal || goalMessage?.activated === true))
+            throw new Error('GOAL_REVISION_STALE');
+          const currentPauseVersion = this.options.runtime.sessionQueuePauseVersion(
+            currentSession.id
+          );
+          // A user can already have resumed the FIFO by the time this input finishes preparing.
+          const stoppedGuidance =
+            goalMessage?.activated === false &&
+            !goalCurrent &&
+            ((currentPauseVersion !== undefined && currentPauseVersion !== queuePauseVersion) ||
+              (replaceCurrentRun !== undefined &&
+                this.options.runtime.getWorkspaceRun(replaceCurrentRun.id, session.workspaceId)
+                  ?.status === 'INTERRUPTED'));
           const planActive = this.options.commands
             .list(session.id)
             .some((state) => state.commandId === 'plan');
@@ -503,16 +528,13 @@ export class SessionMessageService {
             secretEnvironment,
             ...(personalInstructions === undefined ? {} : { personalInstructions }),
             ...(input.computerUse === undefined ? {} : { computerUse: input.computerUse }),
-            ...(goalMessage !== undefined
-              ? { goal: goalMessage.goal }
-              : isGoalRef(input.__goalRef)
-                ? { goal: input.__goalRef }
-                : {}),
+            ...(goal === undefined || stoppedGuidance ? {} : { goal }),
             ...(runner.serviceTier() === 'fast' ? { serviceTier: 'fast' } : {})
           });
           this.options.attachments.cache(submissionId, imageAttachments);
           if (
             goalMessage !== undefined &&
+            !stoppedGuidance &&
             !this.options.prepareGoalInsertion(session.id, submissionId, goalMessage.goal)
           )
             throw new Error('GOAL_REVISION_STALE');

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { effectScope, ref, watch, type Ref } from 'vue';
+import { effectScope, nextTick, ref, watch, type Ref } from 'vue';
 import type { ComposerQuoteDraft, ComposerReference } from '@myagentroam/protocol';
 import { createComposerAttachmentService } from '../../src/service/composer-attachment-service.js';
 import {
@@ -35,6 +35,7 @@ describe('secondary session Pane lifecycle', () => {
       const loading = ref(false);
       const loadingContent = ref(false);
       const failure = new Error('SESSION_HISTORY_INITIAL_FAILED');
+      const beginInitialRender = vi.fn(async () => {});
       const load = vi
         .fn()
         .mockRejectedValueOnce(failure)
@@ -57,26 +58,30 @@ describe('secondary session Pane lifecycle', () => {
           save: vi.fn(),
           cancel: vi.fn(),
           stopWatch: vi.fn(),
-          beginInitialRender: async () => {},
+          beginInitialRender,
           scrollElement: () => undefined,
           scrollLatest: async () => {},
           markRead: vi.fn()
         })
       )!;
       try {
+        expect(lifecycle.openingSession.value).toBe(true);
         await lifecycle.reload();
+        expect(lifecycle.openingSession.value).toBe(false);
         expect(failed.value).toBe(true);
         expect(failureCause.value).toBe(failure);
         expect(loading.value).toBe(false);
         expect(loadingContent.value).toBe(false);
         expect(load).toHaveBeenCalledOnce();
         const retry = lifecycle.reload();
+        expect(lifecycle.openingSession.value).toBe(false);
         expect(failed.value).toBe(false);
         expect(failureCause.value).toBeUndefined();
         expect(loading.value).toBe(true);
         expect(loadingContent.value).toBe(!cached);
         await retry;
         expect(load).toHaveBeenCalledTimes(2);
+        expect(beginInitialRender).toHaveBeenCalledTimes(cached ? 0 : 1);
         expect(loading.value).toBe(false);
         expect(failed.value).toBe(false);
       } finally {
@@ -401,6 +406,134 @@ function fileQuote(text: string): ComposerQuoteDraft {
 }
 
 describe('session Pane quote capture', () => {
+  it('persists reply removal to the edited draft even when the Pane immediately switches Sessions', async () => {
+    const a = {
+      kind: 'session' as const,
+      nodeId: 'node',
+      workspaceId: 'workspace',
+      sessionId: 'a'
+    };
+    const b = { ...a, sessionId: 'b' };
+    const target = ref<DraftTarget | undefined>(a);
+    const owners = createQuoteOwners(target);
+    const main = createQuotePaneState(target, 'main', owners);
+    const reply = {
+      type: 'quote',
+      source: 'assistant',
+      label: 'Reply excerpt',
+      messageId: 'native-message',
+      text: 'Reply A'
+    } as const;
+    const search = main.scope.run(() =>
+      main.state.createReferences({
+        ready: () => false,
+        sessionsReady: () => false,
+        request: async <T>() => ({}) as T
+      })
+    )!;
+    try {
+      expect(main.state.captureQuote(() => true, vi.fn())?.(reply)).toBe(true);
+      const [quoted] = main.state.draft.references.value;
+      if (quoted?.type !== 'quote') throw new Error('Expected a captured quote');
+      await nextTick();
+
+      search.remove(`quote:${quoted.id}`);
+      expect(main.state.draft.references.value).toEqual([]);
+      target.value = b;
+      await nextTick();
+
+      const restored = createSessionDraftService({ target, storage: owners.storage });
+      expect(restored.forTarget(a).references.value).toEqual([]);
+      expect(restored.forTarget(b).references.value).toEqual([]);
+    } finally {
+      main.scope.stop();
+    }
+  });
+
+  it('restores reply excerpts only for their original Session and Pane in selection order', () => {
+    const a = {
+      kind: 'session' as const,
+      nodeId: 'node',
+      workspaceId: 'workspace',
+      sessionId: 'a'
+    };
+    const b = { ...a, sessionId: 'b' };
+    const newSession = { kind: 'workspace' as const, nodeId: a.nodeId, workspaceId: a.workspaceId };
+    const target = ref<DraftTarget | undefined>(a);
+    const owners = createQuoteOwners(target);
+    const main = createQuotePaneState(target, 'main', owners);
+    const reply = {
+      type: 'quote',
+      source: 'assistant',
+      label: 'Reply excerpt',
+      messageId: 'native-message',
+      text: 'Reply A'
+    } as const;
+    const capture = (quote: ComposerQuoteDraft) =>
+      main.state.captureQuote(() => true, vi.fn())?.(quote);
+    try {
+      expect(capture(reply)).toBe(true);
+      expect(capture(fileQuote('Shared file excerpt'))).toBe(true);
+      const original = main.state.draft.references.value;
+      expect(original.map((item) => item.type === 'quote' && item.source)).toEqual([
+        'assistant',
+        'file'
+      ]);
+      target.value = b;
+      expect(main.state.draft.references.value).toEqual([original[1]]);
+      expect(capture({ ...reply, text: 'Reply B' })).toBe(true);
+      expect(owners.drafts.forTarget(a, 'aside').references.value).toEqual([]);
+      target.value = newSession;
+      expect(main.state.draft.references.value).toEqual([original[1]]);
+      expect(capture(reply)).toBe(false);
+      target.value = a;
+      expect(main.state.draft.references.value).toEqual(original);
+
+      const restored = createSessionDraftService({ target, storage: owners.storage });
+      expect(restored.forTarget(a).references.value).toEqual(original);
+      restored.releaseWorkspace(a.nodeId, a.workspaceId);
+      restored.releaseSession(a.nodeId, a.workspaceId, a.sessionId);
+      expect(restored.forTarget(a).references.value).toEqual([original[1]]);
+      expect(restored.forTarget(b).references.value).toMatchObject([
+        original[1],
+        { source: 'assistant', text: 'Reply B' }
+      ]);
+    } finally {
+      main.scope.stop();
+    }
+  });
+
+  it('keeps legacy shared references without reassigning ownerless reply excerpts', () => {
+    const target = ref<DraftTarget | undefined>({
+      kind: 'session',
+      nodeId: 'node',
+      workspaceId: 'workspace',
+      sessionId: 'a'
+    });
+    const storage = createDraftStorage();
+    const file = { type: 'file', path: 'notes.md', label: 'notes.md' };
+    storage.values.set(
+      'mar.workbench.draft.node.workspace',
+      JSON.stringify({
+        input: 'Keep my draft',
+        references: [
+          file,
+          {
+            type: 'quote',
+            source: 'assistant',
+            id: 'old',
+            label: 'Reply excerpt',
+            messageId: 'native-message',
+            text: 'Unassigned excerpt'
+          }
+        ]
+      })
+    );
+    const owner = createSessionDraftService({ target, storage });
+    expect(owner.input.value).toBe('Keep my draft');
+    expect(owner.references.value).toEqual([file]);
+  });
+
   it('writes each quote only to the originating Pane draft', () => {
     const target = ref<DraftTarget | undefined>({
       kind: 'session',

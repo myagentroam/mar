@@ -1,5 +1,9 @@
 import { MarMessageBox } from '../../src/service/message-box-service.js';
-import { parseComposerTags, composerVisibleText } from '@myagentroam/protocol';
+import {
+  parseComposerTags,
+  composerVisibleText,
+  type ComposerReference
+} from '@myagentroam/protocol';
 import { workspaceTargetRef } from './support/workspace-fixture.js';
 import { describe, expect, it, vi } from 'vitest';
 import { ref, watch } from 'vue';
@@ -1308,6 +1312,69 @@ describe('Workbench Message Submission Status', () => {
     }
   );
 
+  it.each(['success', 'failure'] as const)(
+    'does not send another Session’s reply quote or settle it after a late %s',
+    async (outcome) => {
+      const a = {
+        kind: 'session' as const,
+        nodeId: 'node-1',
+        workspaceId: workspace.id,
+        sessionId: session.id
+      };
+      const b = { ...a, sessionId: 'session-b' };
+      const target = ref(a);
+      const drafts = createSessionDraftService({
+        target,
+        storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} }
+      });
+      const aQuote: ComposerReference = {
+        type: 'quote',
+        source: 'assistant',
+        id: 'quote-a',
+        messageId: 'reply-a',
+        label: 'Reply excerpt',
+        text: 'Excerpt from A'
+      };
+      const bQuote = { ...aQuote, id: 'quote-b', messageId: 'reply-b', text: 'Excerpt from B' };
+      drafts.references.value = [aQuote];
+      target.value = b;
+      const harnessB = pendingRequestHarness({ captureDraft: () => drafts.slot.value });
+      const sessionB = { ...session, id: b.sessionId };
+      harnessB.sessions.value = [sessionB];
+      harnessB.selectedSessionId.value = b.sessionId;
+      drafts.input.value = 'For B only';
+      const sendingB = harnessB.service.send();
+      await vi.waitFor(() => expect(harnessB.request).toHaveBeenCalledOnce());
+      expect(JSON.parse(String(harnessB.request.mock.calls[0]?.[1]?.body))).toMatchObject({
+        content: 'For B only'
+      });
+      harnessB.resolveRequest({
+        ...acceptedResult,
+        session: sessionB,
+        run: { ...acceptedResult.run, sessionId: b.sessionId }
+      });
+      await sendingB;
+      expect(drafts.input.value).toBe('');
+
+      target.value = a;
+      const harness = pendingRequestHarness({ captureDraft: () => drafts.slot.value });
+      const sendingA = harness.service.send();
+      await vi.waitFor(() => expect(harness.request).toHaveBeenCalledOnce());
+      expect(JSON.parse(String(harness.request.mock.calls[0]?.[1]?.body)).content).toContain(
+        'Excerpt from A'
+      );
+      target.value = b;
+      harness.selectedSessionId.value = b.sessionId;
+      drafts.references.value = [bQuote];
+      if (outcome === 'success') harness.resolveRequest(acceptedResult);
+      else harness.rejectRequest(new ApiError('RUN_EXECUTION_NOT_FOUND', 'Execution not found'));
+      await sendingA;
+      expect(drafts.references.value).toEqual([bQuote]);
+      target.value = a;
+      expect(drafts.references.value).toEqual(outcome === 'success' ? [] : [aQuote]);
+    }
+  );
+
   it.each(
     (['close', 'evict', 'reopen', 'failure', 'delete', 'sign-out'] as const).flatMap((scenario) =>
       (['main', 'aside'] as const).map((pane) => ({ scenario, pane }))
@@ -1334,9 +1401,20 @@ describe('Workbench Message Submission Status', () => {
       const drafts = createSessionDraftService({ target: ref(undefined), storage });
       const original = drafts.forTarget(target, pane);
       original.input.value = 'Immediate Message';
+      const reply: ComposerReference = {
+        type: 'quote',
+        source: 'assistant',
+        id: 'pending-quote',
+        label: 'Reply excerpt',
+        messageId: 'reply',
+        text: 'Pending reply excerpt'
+      };
+      original.references.value = [reply];
       const sibling = pane === 'main' ? 'aside' : 'main';
       const aside = drafts.forTarget(target, sibling);
       aside.input.value = 'Aside input';
+      const siblingReply = { ...reply, id: 'sibling-quote', text: 'Sibling reply excerpt' };
+      aside.references.value = [siblingReply];
       const other = { ...target, nodeId: 'other-node' };
       drafts.forTarget(other).input.value = 'Other host input';
       drafts.forTarget(other).persist();
@@ -1370,8 +1448,14 @@ describe('Workbench Message Submission Status', () => {
             : '';
       expect(restored.forTarget(target, pane).input.value).toBe(expected);
       expect(drafts.forTarget(target, pane).input.value).toBe(expected);
+      const expectedReferences = scenario === 'reopen' || scenario === 'failure' ? [reply] : [];
+      expect(restored.forTarget(target, pane).references.value).toEqual(expectedReferences);
+      expect(drafts.forTarget(target, pane).references.value).toEqual(expectedReferences);
       expect(restored.forTarget(target, sibling).input.value).toBe(
         scenario === 'sign-out' ? '' : 'Aside input'
+      );
+      expect(restored.forTarget(target, sibling).references.value).toEqual(
+        scenario === 'sign-out' || scenario === 'delete' ? [] : [siblingReply]
       );
       expect(restored.forTarget(other).input.value).toBe(
         scenario === 'sign-out' ? '' : 'Other host input'

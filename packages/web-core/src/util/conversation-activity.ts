@@ -60,10 +60,10 @@ export function completedConversationDurations(
   return durations;
 }
 
-function conversationActivityState(
+export function conversationActivityState(
   run: Pick<AgentRun, 'id' | 'status'> | undefined,
   turns: readonly ConversationTurn[]
-): string {
+): '' | 'running' | 'stopping' | 'approval' | 'answer' {
   if (run === undefined) return 'running';
   if (isTerminalRunStatus(run.status)) return '';
   if (run.status === 'CANCELLING') return 'stopping';

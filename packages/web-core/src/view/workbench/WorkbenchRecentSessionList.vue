@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NotificationUnreadBadge from '../session/NotificationUnreadBadge.vue';
 import '../session/session-markers.css';
 import './activity-list.css';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -6,21 +7,21 @@ import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { ref } from 'vue';
 import { translate } from '../../service/locale-preference-service.js';
-import SessionGroupTabs from '../session/SessionGroupTabs.vue';
-import type { RecentRun } from '../../service/workbench-notification-service.js';
+import type {
+  RecentRun,
+  WorkbenchNotificationView
+} from '../../service/workbench-notification-service.js';
 import { recentRunTimeReference } from '../../util/notification-presentation.js';
 
 const props = defineProps<{
-  readonly sessionGroup: import('@myagentroam/protocol').SessionGroup;
   readonly runs: readonly RecentRun[];
   readonly snapshotState?: 'loading' | 'ready' | 'failed';
   readonly retrySnapshot?: () => Promise<void>;
-  readonly hasUnreadSession: (nodeId: string, workspaceId: string, sessionId: string) => boolean;
+  readonly sessionUnreadKind: WorkbenchNotificationView['sessionUnreadKind'];
   readonly runTime: (run: RecentRun) => string;
 }>();
 const emit = defineEmits<{
   openRecentRun: [run: RecentRun];
-  selectGroup: [group: import('@myagentroam/protocol').SessionGroup];
 }>();
 const retrying = ref(false);
 
@@ -74,11 +75,6 @@ function runStatusType(run: RecentRun): 'success' | 'danger' | 'warning' | 'info
     class="recent-sessions-panel"
     :aria-label="translate('workbenchNotificationCenter.recentSessions')"
   >
-    <SessionGroupTabs
-      class="recent-session-groups"
-      :model-value="sessionGroup"
-      @update:model-value="emit('selectGroup', $event)"
-    />
     <div v-if="runs.length === 0" class="recent-sessions-empty">
       <MarButton
         v-if="retrying || snapshotState === 'failed'"
@@ -119,11 +115,12 @@ function runStatusType(run: RecentRun): 'success' | 'danger' | 'warning' | 'info
                 value1: run.sessionTitle
               })
             }}</span>
-            <span
-              v-if="hasUnreadSession(run.nodeId, run.workspaceId, run.sessionId)"
-              class="recent-session-unread mar-unread-label"
-              >{{ translate('sessionGroups.unread') }}</span
-            >
+            <NotificationUnreadBadge
+              class="recent-session-unread"
+              :kind="
+                sessionUnreadKind(run.nodeId, run.workspaceId, run.sessionId, run.pendingAttention)
+              "
+            />
           </span>
           <MarTag class="mar-activity-tag" :type="runStatusType(run)">{{
             translate(runStatusKey(run))
@@ -144,9 +141,6 @@ function runStatusType(run: RecentRun): 'success' | 'danger' | 'warning' | 'info
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-}
-.recent-session-groups {
-  margin-inline: 0.35rem;
 }
 .recent-sessions-empty {
   margin: 0;

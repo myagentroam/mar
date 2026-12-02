@@ -40,11 +40,12 @@ function fixture() {
   const submit = vi.fn(async (_input: unknown): Promise<unknown> => ({}));
   let input: PreparedExecutionInput<unknown>;
   const queue = {
-    pending: () => input,
+    pending: (executionId: string) => (executionId === input.runId ? input : undefined),
     hasExecutionStarted: () => true,
     removeGoalQueue: vi.fn(),
     removePendingQueue: vi.fn(),
-    deleteQueueItem: vi.fn()
+    deleteQueueItem: vi.fn(),
+    rejectStaleGoal: vi.fn()
   };
   const coordinator = new GoalContinuationCoordinator({
     goals,
@@ -106,6 +107,30 @@ describe('Goal transient orchestration', () => {
       expect(f.submit).toHaveBeenCalledWith(expect.objectContaining({ initiatedByUserId: 41 }));
       expect(queuedOwner).toBe(41);
       expect(f.coordinator.restartExecution(f.session.id)).toBeUndefined();
+    } finally {
+      f.coordinator.dispose();
+    }
+  });
+
+  it('discards a waiting Goal retry when the current unbound Execution is unexpectedly interrupted before handoff', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.queue.hasExecutionStarted = () => false;
+    f.coordinator.publishGoalState(f.session, f.goals.get(f.session.id)!);
+    try {
+      f.coordinator.executionTerminating(f.input.runId, 'FAILED');
+      expect(f.coordinator.keepRunActive(f.session.id)).toBe(true);
+      f.coordinator.freeze();
+      f.coordinator.executionTerminating('unbound-execution', 'INTERRUPTED', {
+        kind: 'unexpected-interruption',
+        sessionId: f.session.id
+      });
+
+      expect(f.goals.get(f.session.id)).toBeUndefined();
+      expect(f.commands.get(f.session.id, 'goal')).toBeUndefined();
+      expect(f.coordinator.restartExecution(f.session.id)).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(f.submit).not.toHaveBeenCalled();
     } finally {
       f.coordinator.dispose();
     }
@@ -255,6 +280,28 @@ describe('Goal transient orchestration', () => {
     expect(f.emitSession).not.toHaveBeenCalled();
     expect(f.coordinator.keepRunActive(f.session.id)).toBe(false);
     f.coordinator.dispose();
+  });
+
+  it('settles a stale continuation Run through the deliberate Goal invalidation path', async () => {
+    const f = fixture();
+    const receipt = gate<unknown>();
+    f.submit.mockReturnValueOnce(receipt.promise);
+    const starting = f.coordinator.maintainGoalContinuation(f.input, false);
+    const { run } = f.runtime.createMessageRun({
+      sessionId: f.session.id,
+      clientMessageId: 'stale-goal',
+      content: 'Continue the old goal'
+    });
+    try {
+      const latest = f.goals.start(f.session.id, 'Work on the new objective');
+      receipt.resolve({ run });
+      await starting;
+
+      expect(f.queue.rejectStaleGoal).toHaveBeenCalledExactlyOnceWith(run.id);
+      expect(f.goals.get(f.session.id)).toEqual(latest);
+    } finally {
+      f.coordinator.dispose();
+    }
   });
 
   it('disposes pending orchestration without publishing late results or scheduling retries', async () => {

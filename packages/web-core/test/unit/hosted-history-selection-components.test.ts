@@ -139,7 +139,7 @@ async function fixture(hasUnread = false) {
     sidebarCollapsed: false,
     restoringRoute: false,
     routeTarget: undefined,
-    hasUnreadConversation: () => hasUnread
+    conversationUnreadKind: () => (hasUnread ? 'unread' : undefined)
   });
   const historyList = view.findAll('div').find((node) => node.props['class'] === 'history-list');
   if (historyList === undefined) throw new Error('Expected the rendered history list');

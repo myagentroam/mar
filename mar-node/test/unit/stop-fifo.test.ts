@@ -3,7 +3,7 @@ import { NodeRuntimeState } from '../../src/runtime-state.js';
 import type { RunnerSteerResult } from '../../src/runner/contracts.js';
 import {
   ContinuousRunCoordinator,
-  type PreparedExecutionInput
+  type ContinuousRunCoordinatorOptions
 } from '../../src/service/continuous-run-coordinator.js';
 import { RunWorkbenchService } from '../../src/service/run-workbench-service.js';
 import { WorkspaceQueueWorkbenchService } from '../../src/workspace/workspace-queue-workbench-service.js';
@@ -34,7 +34,9 @@ async function fixture(native = false) {
   const receipt = Promise.withResolvers<RunnerSteerResult>();
   const runner = { control: vi.fn(), steer: vi.fn(() => receipt.promise) };
   const afterExecutionSteered = vi.fn(async () => undefined);
-  const goalCurrent = vi.fn((_input: PreparedExecutionInput<unknown>) => true);
+  const goalCurrent = vi.fn<NonNullable<ContinuousRunCoordinatorOptions['goalCurrent']>>(
+    () => true
+  );
   const coordinator = new ContinuousRunCoordinator({
     executionTerminating: () => undefined,
     keepRunActive: () => false,
@@ -73,6 +75,7 @@ async function fixture(native = false) {
   });
   const submit = (id: string) => {
     const queueBefore = runtime.sessionQueue(session.id);
+    const queuePauseVersion = runtime.sessionQueuePauseVersion(session.id);
     const accepted = coordinator.accept({
       runId: id,
       sessionId: session.id,
@@ -95,13 +98,17 @@ async function fixture(native = false) {
       collaborationMode: 'default',
       secretEnvironment: {}
     });
-    return { id, queueBefore, accepted };
+    return {
+      id,
+      accepted,
+      admission: { queueBefore, ...(queuePauseVersion === undefined ? {} : { queuePauseVersion }) }
+    };
   };
   const first = submit('original');
   await coordinator.settle({
     submissionId: first.id,
     intent: 'SEND',
-    queueBefore: first.queueBefore
+    ...first.admission
   });
   await coordinator.dispatch(session.id);
   const run = first.accepted.run;
@@ -181,7 +188,7 @@ describe('user stop owns the Session FIFO pause', () => {
           await f.coordinator.settle({
             submissionId: item.id,
             intent: 'SEND',
-            queueBefore: item.queueBefore
+            ...item.admission
           })
         ).toBe('QUEUED');
       }
@@ -193,7 +200,7 @@ describe('user stop owns the Session FIFO pause', () => {
         await f.coordinator.settle({
           submissionId: afterExecution.id,
           intent: 'SEND',
-          queueBefore: afterExecution.queueBefore
+          ...afterExecution.admission
         })
       ).toBe('QUEUED');
       ids.push(afterExecution.id);
@@ -218,7 +225,7 @@ describe('user stop owns the Session FIFO pause', () => {
             : f.coordinator.settle({
                 submissionId: target.id,
                 intent: 'REPLACE_CURRENT',
-                queueBefore: target.queueBefore,
+                ...target.admission,
                 activeRunId: f.run.id,
                 steerTarget: {
                   turnId: f.runtime.conversationTurnForRun(f.run.id)!.id,
@@ -307,7 +314,7 @@ describe('user stop owns the Session FIFO pause', () => {
       await f.coordinator.settle({
         submissionId: fresh.id,
         intent: 'SEND',
-        queueBefore: fresh.queueBefore
+        ...fresh.admission
       })
     ).toBe('STARTED');
     await f.coordinator.dispatch(f.session.id);
@@ -429,7 +436,7 @@ describe('user stop owns the Session FIFO pause', () => {
       await f.coordinator.settle({
         submissionId: target.id,
         intent: 'REPLACE_CURRENT',
-        queueBefore: target.queueBefore,
+        ...target.admission,
         activeRunId: f.run.id
       })
     ).toBe('ACCEPTED');

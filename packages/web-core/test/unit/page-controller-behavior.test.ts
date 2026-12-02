@@ -28,7 +28,7 @@ import type {
 import { STANDALONE_FILE_OPEN_EVENT } from '../../src/service/standalone-file-window-service.js';
 import { MarMessageBox } from '../../src/service/message-box-service.js';
 import * as feedback from '../../src/service/message-feedback-service.js';
-import { translate } from '../../src/service/locale-preference-service.js';
+import { localePreferenceService, translate } from '../../src/service/locale-preference-service.js';
 import type { NodeSummary } from '../../src/model/node.js';
 import type {
   NodeWorkbenchManifest,
@@ -2626,7 +2626,7 @@ describe('Workbench controller composition behavior', () => {
     expect(query()?.collaboration).toBeUndefined();
   });
 
-  it.each(['ready', 'changed-target', 'hidden', 'closed'] as const)(
+  it.each(['ready', 'unlisted', 'changed-target', 'hidden', 'closed'] as const)(
     'waits for the live connection before opening session history (%s)',
     async (outcome) => {
       let resolveReady!: (ready: boolean) => void;
@@ -2642,10 +2642,12 @@ describe('Workbench controller composition behavior', () => {
         workspaceId: 'workspace-a',
         runner: 'codex',
         externalSessionId: 'native-a',
-        activity: 'IDLE'
+        activity: outcome === 'ready' ? 'RUNNING' : 'IDLE'
       };
       captured.setTarget!({ nodeId: 'node-a', workspaceId: 'workspace-a' });
-      captured.setSessions!([session]);
+      captured.setSessions!(outcome === 'unlisted' ? [] : [session]);
+      let resolveSession!: (response: Response) => void;
+      const details = new Promise<Response>((resolve) => (resolveSession = resolve));
       const watchRequests: Record<string, unknown>[] = [];
       vi.mocked(fetch).mockImplementation(async (input, init) => {
         if (String(input).endsWith('/watch') && init?.method === 'POST') {
@@ -2668,9 +2670,24 @@ describe('Workbench controller composition behavior', () => {
             JSON.stringify({ watchId: body.watchId, nodeGeneration: 'generation-a' })
           );
         }
-        return new Response(JSON.stringify({ session }));
+        return details;
       });
       const opening = page.selection.openSessionFromList(session.id);
+      await flushComponent();
+      expect(page.mainPaneController.conversationSyncPending.value).toBe(true);
+      if (outcome === 'ready') {
+        const preference = localePreferenceService();
+        const previous = preference.locale.value;
+        try {
+          preference.setLocale(previous === 'zh-CN' ? 'en-US' : 'zh-CN');
+          expect(page.mainPaneController.openingActivityLabel.value).toBe(
+            translate('conversationActivity.running')
+          );
+        } finally {
+          preference.setLocale(previous);
+        }
+      }
+      resolveSession(Response.json({ session }));
       await flushComponent();
       expect(captured.waitForReady).toHaveBeenCalledOnce();
       expect(watchRequests).toEqual([]);
@@ -2679,7 +2696,7 @@ describe('Workbench controller composition behavior', () => {
       if (outcome === 'changed-target')
         captured.setTarget!({ nodeId: 'node-b', workspaceId: 'workspace-b' });
       if (outcome === 'hidden') Object.assign(document, { visibilityState: 'hidden' });
-      if (outcome === 'ready' || outcome === 'hidden')
+      if (outcome === 'ready' || outcome === 'unlisted' || outcome === 'hidden')
         captured.live!.onReady?.('connection-a', true);
       resolveReady(outcome !== 'closed');
       await flushComponent();
@@ -2687,12 +2704,69 @@ describe('Workbench controller composition behavior', () => {
         page.mainPaneController.state.conversation.initialRenderVersion.value
       );
       await opening;
-      expect(watchRequests).toHaveLength(outcome === 'ready' ? 1 : 0);
+      const synchronized = outcome === 'ready' || outcome === 'unlisted';
+      expect(watchRequests).toHaveLength(synchronized ? 1 : 0);
       expect(page.mainPaneController.state.conversation.initialLoadFailed.value).toBe(false);
-      if (outcome === 'ready')
-        expect(page.mainPaneController.conversationSyncPending.value).toBe(false);
+      if (synchronized) expect(page.mainPaneController.conversationSyncPending.value).toBe(false);
     }
   );
+  it('clears an Aside history failure when its Watch recovers on reconnect', async () => {
+    const { page } = controller();
+    const workspace = { nodeId: node.id, workspaceId: 'workspace-a' };
+    const session: Session = {
+      id: 'aside-session',
+      workspaceId: workspace.workspaceId,
+      runner: 'codex',
+      externalSessionId: 'native-aside',
+      activity: 'IDLE'
+    };
+    await captured.seedNodes!([{ ...node, nodeAppVersion: '0.11.69' }]);
+    captured.setTarget!(workspace);
+    captured.setWorkspaces!([{ id: workspace.workspaceId, path: '/project', kind: 'DIRECTORY' }]);
+    await captured.seedManifest!({
+      manifestVersion: 1,
+      observedAt: 1,
+      conversation: { available: true, reasonCode: null },
+      sessionAside: { apiVersion: 1 }
+    });
+    captured.setSessions!([session]);
+    const requests: { watchId: string; workbenchConnectionId: string }[] = [];
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).endsWith(`/${session.id}/watch`) && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        requests.push(body);
+        return requests.length === 1
+          ? Response.json({ code: 'SESSION_HISTORY_INITIAL_FAILED' }, { status: 500 })
+          : Response.json({ watchId: body.watchId, nodeGeneration: 'generation-a' });
+      }
+      return Response.json({ session });
+    });
+    captured.live!.onReady?.('connection-a', true);
+    page.aside.setAsideSurfaceVisible(true);
+    expect(page.aside.openAsideSession({ ...workspace, sessionId: session.id })).toBe(true);
+    const conversation = page.aside.asidePaneController.state.conversation;
+    await vi.waitFor(() => expect(conversation.initialLoadFailed.value).toBe(true));
+
+    captured.live!.onReady?.('connection-b', false);
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    const snapshot = (request: (typeof requests)[number]) =>
+      captured.live!.onWatchEvent?.({
+        ...request,
+        ...workspace,
+        type: 'watch.session.snapshot',
+        watchType: 'session',
+        sessionId: session.id,
+        nodeGeneration: 'generation-a',
+        payload: { unit: 'SEGMENT', segments: [], nextCursor: null }
+      });
+    snapshot(requests[0]!);
+    expect(conversation.initialLoadFailed.value).toBe(true);
+    snapshot(requests[1]!);
+    await flushComponent();
+    expect(conversation.initialLoadFailed.value).toBe(false);
+    expect(conversation.initialFailureCause.value).toBeUndefined();
+  });
+
   it.each(['CHILD', 'MAIN', undefined] as const)(
     'keeps a newly submitted main session reachable after opening New from %s',
     async (initialGroup) => {

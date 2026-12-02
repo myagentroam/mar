@@ -67,23 +67,40 @@ const params = new URL(location.href).searchParams;
 provide(DOCUMENTATION_AVAILABLE_KEY, !params.has('without-docs'));
 const startedAt = Date.now() - 138_000;
 let notificationsRead = params.has('read');
+let priorityNotificationRead = false;
 let runPreview: typeof notification | undefined;
+const priorityNotification = params.has('priority-notifications')
+  ? {
+      ...notification,
+      id: 'urgent-notification',
+      kind: 'agent',
+      label: 'urgent',
+      title: 'Urgent workbench notification',
+      createdAt: notification.createdAt - 1000,
+      target: { ...notification.target, sessionId: 'urgent-session' }
+    }
+  : undefined;
+const notificationCount = params.has('many-notifications')
+  ? 120
+  : params.has('one-notification')
+    ? 1
+    : priorityNotification
+      ? 2
+      : 30;
 const service = createWorkbenchNotificationService(ref('fixture-user'), {
   request: async <T,>(path: string, init?: RequestInit) => {
     if (path === '/api/notifications/read-all' && init?.method === 'POST') notificationsRead = true;
     return {
       notifications: [
         ...(runPreview ? [{ ...runPreview, read: notificationsRead }] : []),
-        ...Array.from(
-          {
-            length: params.has('many-notifications') ? 120 : params.has('one-notification') ? 1 : 30
-          },
-          (_, index) => ({
-            ...notification,
-            id: `notification-${index}`,
-            read: notificationsRead
-          })
-        )
+        ...(priorityNotification
+          ? [{ ...priorityNotification, read: notificationsRead || priorityNotificationRead }]
+          : []),
+        ...Array.from({ length: notificationCount }, (_, index) => ({
+          ...notification,
+          id: `notification-${index}`,
+          read: notificationsRead
+        }))
       ],
       recentRuns: Array.from({ length: 30 }, (_, index) => ({
         nodeId: 'node',
@@ -228,6 +245,19 @@ function selectView(view: WorkbenchView): void {
   if (collapse) navigation.closeMobileSidebar();
   syncRoute();
 }
+function confirmPriorityNotificationRead(): void {
+  if (!priorityNotification) return;
+  priorityNotificationRead = true;
+  service.projectServerMessage({
+    type: 'notification.session-read',
+    nodeId: priorityNotification.target.nodeId,
+    workspaceId: priorityNotification.target.workspaceId,
+    sessionId: priorityNotification.target.sessionId,
+    notificationIds: [priorityNotification.id],
+    readAt: Date.now()
+  });
+}
+
 function preview(): void {
   if (params.get('preview') === 'run') {
     runPreview = { ...notification, id: 'run-preview', title: 'Workspace: Background session' };
@@ -310,7 +340,7 @@ onBeforeUnmount(() => {
           :direct-available="() => false"
           :direct-description="() => undefined"
           :run-activity="() => undefined"
-          :has-unread="() => false"
+          :unread-kind="() => undefined"
           @activate="activateTreeTarget"
         />
         <button
@@ -343,6 +373,9 @@ onBeforeUnmount(() => {
         </button>
       </template>
       <input aria-label="Background input" />
+      <button v-if="priorityNotification" type="button" @click="confirmPriorityNotificationRead">
+        Confirm notification read
+      </button>
       <button type="button" @click="preview">Preview notification</button>
       <button type="button" @click="showQuickOpen">Open quick open</button>
       <button type="button" @click="detailsOpen = true">Open guarded details</button>

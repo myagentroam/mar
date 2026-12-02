@@ -32,6 +32,27 @@
   padding: 0 0.0625rem;
 }
 
+.mar-unread-label[data-tone='warning'] {
+  color: var(--mar-ui-color-warning-text);
+  background: var(--mar-ui-color-warning-bg);
+  border-color: color-mix(in srgb, currentColor 35%, var(--mar-ui-color-warning-bg));
+}
+
+.mar-unread-label[data-tone='danger'] {
+  color: var(--mar-ui-color-danger-text);
+  background: var(--mar-ui-color-danger-bg);
+  border-color: color-mix(in srgb, currentColor 35%, var(--mar-ui-color-danger-bg));
+}
+
+.mar-unread-context {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .mar-icon-status-badge,
 .mar-session-activity i {
   width: var(--mar-icon-status-size, 6px);

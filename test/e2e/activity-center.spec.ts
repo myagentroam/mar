@@ -75,6 +75,37 @@ async function prepareActivityInteraction(page: Page, width = 1280) {
   };
 }
 
+test('A read confirmation reorders an urgent notification without dropping keyboard focus', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1280, height: 760 });
+  await page.goto(`${fixture.url}workbench-mobile-drawer.html?locale=en-US&priority-notifications`);
+  const entry = page.locator('.activity-center-trigger');
+  await expect(entry.locator('.activity-entry-count')).toHaveText('3');
+  await entry.click();
+  const panel = page.locator('.workbench-activity-panel:visible');
+  const titles = panel.locator('.workbench-notification-title strong');
+  const urgent = panel.getByRole('button', { name: /^Urgent workbench notification/u });
+  await expect(titles).toHaveText([
+    'Urgent workbench notification',
+    'Workspace: Session',
+    'Workspace: Session'
+  ]);
+  await urgent.focus();
+  await expect(urgent).toBeFocused();
+  await page.getByRole('button', { name: 'Confirm notification read' }).evaluate((button) => {
+    (button as HTMLButtonElement).click();
+  });
+  await expect(titles).toHaveText([
+    'Workspace: Session',
+    'Workspace: Session',
+    'Urgent workbench notification'
+  ]);
+  await expect(entry.locator('.activity-entry-count')).toHaveText('2');
+  await expect(urgent.locator('.mar-unread-label')).toHaveCount(0);
+  await expect(urgent).toBeFocused();
+});
+
 test('Activity hover never opens the panel or changes focus', async ({ page }) => {
   const { entry, panel } = await prepareActivityInteraction(page);
   const input = page.getByRole('textbox', { name: 'Background input' });
@@ -380,24 +411,17 @@ test.describe('Activity list feedback with a mouse', () => {
           await expect(status).toHaveCSS('color', statusColor);
         }
 
-        const child = panel.locator('input[value="CHILD"]');
-        await child.click();
-        await expect(rows).toHaveCount(1);
-        const childRow = rows.first();
-        const button = childRow.getByRole('button', { name: /Session 1/u });
-        await expect(childRow).toHaveCSS('background-color', defaultBackground);
-        await button.hover();
-        await expect(childRow).toHaveCSS('background-color', hoverBackground);
-        await recentTab.hover();
-        await expect(childRow).toHaveCSS('background-color', defaultBackground);
-        await child.focus();
+        await expect(panel.getByRole('radiogroup')).toHaveCount(0);
+        await expect(rows).toHaveCount(29);
+        await expect(panel.getByRole('button', { name: /Session 1\b/u })).toHaveCount(0);
+        const button = running.getByRole('button');
+        await page.mouse.move(0, 0);
+        await recentTab.focus();
         await page.keyboard.press('Tab');
         await expect(button).toBeFocused();
         await expect(button).toHaveCSS('outline-width', '2px');
         await expect(button).toHaveCSS('outline-style', 'solid');
-        await expect(childRow).toHaveCSS('background-color', defaultBackground);
         if (theme === 'dark' && width === 1280) {
-          await panel.locator('input[value="MAIN"]').click();
           await rows.first().hover();
           await panel.screenshot({ path: testInfo.outputPath('recent-session-hover-dark.png') });
         }
@@ -468,7 +492,7 @@ for (const width of [1280, 390]) {
       });
       await expect(recent.locator('..')).toHaveCSS('background-color', colors.inactive);
       await expect(notifications.locator('..')).toHaveCSS('background-color', colors.selected);
-      const overlap = await recent.evaluate((element) => {
+      const overlap = await notifications.evaluate((element) => {
         const row = element.parentElement!;
         return (
           row.getBoundingClientRect().right - row.nextElementSibling!.getBoundingClientRect().left
@@ -477,7 +501,8 @@ for (const width of [1280, 390]) {
       expect(overlap).toBeCloseTo(1, 1);
       await notifications.focus();
       for (const key of ['ArrowLeft', 'End', 'Home', 'ArrowRight']) {
-        const target = key === 'ArrowLeft' || key === 'Home' ? recent : notifications;
+        const target =
+          key === 'ArrowLeft' || key === 'End' || key === 'ArrowRight' ? recent : notifications;
         await page.keyboard.press(key);
         await expect(target).toBeFocused();
         await expect(target).toHaveAttribute('aria-selected', 'true');
@@ -744,10 +769,8 @@ for (const width of [1280, 390]) {
       await expect(statuses.first()).toHaveCSS('color', colors.runningText);
       await page.mouse.move(viewport.width - 1, viewport.height - 1);
       await expect(row).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      await panel.locator('input[value="CHILD"]').tap();
-      await expect(panel.locator('.recent-sessions-list > li')).toHaveCount(0);
+      await expect(panel.getByRole('radiogroup')).toHaveCount(0);
       await expect(page.locator('output')).toHaveText('');
-      await panel.locator('input[value="MAIN"]').tap();
       await panel.locator('.recent-sessions-list button').first().tap();
       await expect(panel).toHaveCount(0);
       await expect(page.locator('output')).toHaveText('session-0');

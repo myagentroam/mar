@@ -381,6 +381,10 @@ describe('Latest work process labels', () => {
         )[0]!;
         expect(conversationProcessLabel(block, true)).toBe(expected);
         expect(conversationProcessLabel(block, false)).toBe('等待同步');
+        expect(conversationProcessLabel(block, false, true)).toBe(expected);
+        expect(conversationProcessLabel({ ...block, status: 'stopping' }, false, true)).toBe(
+          '正在停止'
+        );
         expect(conversationProcessLabel({ ...block, status: 'stopping' }, true)).toBe('正在停止');
         expect(
           conversationProcessLabel({ ...block, active: false, status: 'completed' }, true)
@@ -820,7 +824,7 @@ describe('Conversation work process blocks', () => {
     expect(sectionReads).toBe(2);
   });
 
-  it('uses newer thinking instead of an older summary without changing representation', () => {
+  it('keeps the live preview current while the single reasoning row prefers its public summary', () => {
     const blocks = conversationWorkProcessBlocks(
       [
         turn([
@@ -828,14 +832,14 @@ describe('Conversation work process blocks', () => {
             processGroup: { id: 'p', isStart: true },
             payload: {
               representation: 'summary',
-              sections: [{ text: '**Inspect files**\nDetails' }]
+              sections: [{ text: '✦ Root cause identified' }]
             }
           }),
           item('thinking', 'reasoning', {
             processGroup: { id: 'p' },
             payload: {
               representation: 'visible_thinking',
-              sections: [{ text: '正在等待验证。上次重启后180秒内完成。' }]
+              sections: [{ text: 'So, verify the result.' }]
             }
           })
         ])
@@ -844,11 +848,18 @@ describe('Conversation work process blocks', () => {
     );
     expect(blocks[0]?.preview).toEqual({
       id: 'thinking',
-      text: '正在等待验证',
+      text: 'So',
       representation: 'visible_thinking'
     });
     expect(blocks[0]?.status).toBe('running');
-    expect(blocks[0]?.entries).toHaveLength(2);
+    expect(blocks[0]?.entries).toHaveLength(1);
+    expect(blocks[0]?.entries[0]?.displayItem).toMatchObject({
+      type: 'reasoning_group',
+      id: 'summary',
+      items: [{ id: 'summary' }, { id: 'thinking' }],
+      text: '✦ Root cause identified\n\nSo, verify the result.',
+      preview: { id: 'summary', text: '✦ Root cause identified', representation: 'summary' }
+    });
     const withoutSummary = conversationWorkProcessBlocks([
       turn([
         item('thinking', 'reasoning', {
@@ -1046,16 +1057,22 @@ describe('Conversation work process blocks', () => {
     });
     expect(process.entries.map(({ displayItem }) => displayItem.id)).toEqual([
       'reasoning-1',
-      'reasoning-2',
       'tool-1',
       'file-1'
     ]);
     expect(process.entries.map(({ displayItem }) => displayItem.type)).toEqual([
       'reasoning_group',
-      'reasoning_group',
       'tool_group',
       'file_change_group'
     ]);
+    expect(
+      process.entries.find(({ displayItem }) => displayItem.type === 'reasoning_group')?.displayItem
+    ).toMatchObject({
+      type: 'reasoning_group',
+      id: 'reasoning-1',
+      items: [{ id: 'reasoning-1' }, { id: 'reasoning-2' }],
+      text: 'Inspect the source.\n\nCheck the result.'
+    });
     expect(
       process.entries.find(({ displayItem }) => displayItem.type === 'tool_group')?.displayItem
     ).toMatchObject({

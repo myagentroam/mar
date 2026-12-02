@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { type NotificationUnreadKind } from '../../util/notification-unread.js';
+import NotificationUnreadBadge from '../session/NotificationUnreadBadge.vue';
 import { useRowContextMenu } from '../overlays/row-context-menu.js';
 import '../session/session-create-action.css';
 import '../session/session-markers.css';
@@ -91,7 +93,10 @@ const props = defineProps<{
     | undefined;
   readonly restoringRoute: boolean;
   readonly clearConversation: () => void;
-  readonly hasUnreadConversation: (nodeId: string, conversationId: string) => boolean;
+  readonly conversationUnreadKind: (
+    nodeId: string,
+    conversationId: string
+  ) => NotificationUnreadKind | undefined;
 }>();
 const standaloneFileWindow = createStandaloneFileWindowService();
 const toolReview = createToolChangeReviewService(props.request);
@@ -1129,11 +1134,10 @@ onBeforeUnmount(() => {
                 aria-hidden="true"
                 ><i
               /></span>
-              <span
-                v-if="hasUnreadConversation(conversation.nodeId, conversation.id)"
-                class="history-unread-label mar-unread-label"
-                >{{ translate('hostedConversations.unreadLabel') }}</span
-              >
+              <NotificationUnreadBadge
+                class="history-unread-label"
+                :kind="conversationUnreadKind(conversation.nodeId, conversation.id)"
+              />
               <strong>{{ hostedConversationTitle(conversation) }}</strong>
             </span>
             <time

@@ -131,7 +131,12 @@ function send() {
 Object.assign(window, {
   quoteFixture: {
     changeTarget() {
-      target.value = { ...target.value, sessionId: 'other', kind: 'session' };
+      target.value = {
+        ...target.value,
+        sessionId:
+          target.value.kind === 'session' && target.value.sessionId === 's' ? 'other' : 's',
+        kind: 'session'
+      };
     },
     lock() {
       locked.value = true;

@@ -119,8 +119,10 @@ function renderWorkspaceTabs() {
     directDescription: () => 'Peer-to-peer connection available (Private network IPv4 UDP)',
     runActivity: (_nodeId: string, workspaceId: string) =>
       hasStatus.value && workspaceId === 'workspace-1' ? ('running' as const) : undefined,
-    hasUnread: (_nodeId: string, workspaceId: string) =>
-      !dynamicLayout && hasStatus.value && workspaceId === 'workspace-1',
+    unreadKind: (_nodeId: string, workspaceId: string) =>
+      !dynamicLayout && hasStatus.value && workspaceId === 'workspace-1'
+        ? ('unread' as const)
+        : undefined,
     onActivate: (tab: WorkspaceTab) => {
       activeTabId.value = tab.id;
     }

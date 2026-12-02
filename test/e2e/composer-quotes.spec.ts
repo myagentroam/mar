@@ -64,6 +64,23 @@ async function action(page: Page, name: 'changeTarget' | 'lock') {
   );
 }
 
+test('switching sessions hides a reply excerpt and restores it on return', async ({ page }) => {
+  await selectReply(page);
+  await page.getByRole('group', { name: 'Quote', exact: true }).getByRole('button').click();
+  const references = page.locator('.composer-file-reference-state');
+  await expect(references).toContainText('Select this reply excerpt.');
+
+  await action(page, 'changeTarget');
+  await expect(references).toHaveCount(0);
+  await expect(page.locator('textarea.composer-input')).toHaveValue('Keep my opinion unchanged.');
+  await page.locator('#send').click();
+  expect(await result(page, 'payload')).toBe('Keep my opinion unchanged.');
+
+  await action(page, 'changeTarget');
+  await expect(references).toContainText('Select this reply excerpt.');
+  await expect(page.locator('#send')).toBeEnabled();
+});
+
 test('desktop selection adds only a tag and quote-only history copies readable text', async ({
   page
 }, testInfo) => {

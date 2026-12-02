@@ -972,7 +972,6 @@ describe('Conversation Show Aggregation', () => {
       ['command-1', 'command_group'],
       ['read-1', 'read_group'],
       ['summary-1', 'reasoning_group'],
-      ['thinking-1', 'reasoning_group'],
       ['file-1', 'file_change_group'],
       ['other-process-1', 'tool_group'],
       ['unassigned-1', 'tool_group'],
@@ -984,16 +983,17 @@ describe('Conversation Show Aggregation', () => {
       ['tool-1', 'tool-2'],
       ['command-1', 'command-2'],
       ['read-1', 'read-2'],
-      ['summary-1', 'summary-2'],
-      ['thinking-1', 'thinking-2'],
+      ['summary-1', 'thinking-1', 'summary-2', 'thinking-2'],
       ['file-1', 'file-2'],
       ['other-process-1', 'other-process-2'],
       ['unassigned-1'],
       ['unassigned-2']
     ]);
     expect(displayItems.filter((entry) => entry.type === 'reasoning_group')).toMatchObject([
-      { text: 'Summary one\n\nSummary two' },
-      { text: 'Thinking one\n\nThinking two' }
+      {
+        text: 'Summary one\n\nThinking one\n\nSummary two\n\nThinking two',
+        preview: { id: 'summary-2', text: 'Summary two', representation: 'summary' }
+      }
     ]);
   });
 
@@ -1134,7 +1134,7 @@ describe('Conversation Show Aggregation', () => {
       item(
         'thinking-2',
         'reasoning',
-        { representation: 'visible_thinking', sections: [{ text: 'Two' }] },
+        { representation: 'summary', sections: [{ text: 'Two' }] },
         'IN_PROGRESS',
         processGroup
       )
@@ -1143,11 +1143,13 @@ describe('Conversation Show Aggregation', () => {
       'thinking-1',
       'command-1'
     ]);
-    expect(conversationDisplayItems(records).map(({ id }) => id)).toEqual([
-      'command-1',
-      'file-1',
-      'thinking-1'
-    ]);
+    const afterSummary = conversationDisplayItems(records);
+    expect(afterSummary.map(({ id }) => id)).toEqual(['command-1', 'file-1', 'thinking-1']);
+    expect(afterSummary.at(-1)).toMatchObject({
+      id: 'thinking-1',
+      items: [{ id: 'thinking-1' }, { id: 'thinking-2' }],
+      preview: { id: 'thinking-2', representation: 'summary', text: 'Two' }
+    });
     records.push(
       item('command-3', 'command_execution', { command: 'three' }, 'COMPLETED', processGroup)
     );

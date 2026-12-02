@@ -128,7 +128,16 @@ vi.mock('../../src/view/composer/ConversationComposer.vue?unit-render', async ()
   const { defineComponent, h } = await import('vue');
   return {
     default: defineComponent({
-      props: ['placeholder', 'readonly', 'loading', 'working'],
+      props: [
+        'placeholder',
+        'readonly',
+        'loading',
+        'working',
+        'workingLabel',
+        'workingBusy',
+        'elapsedLabel',
+        'connectionLabel'
+      ],
       setup: (props) => () => h('composer-fixture', { ...props })
     })
   };
@@ -223,7 +232,7 @@ function pageFixture() {
     }),
     notifications: {
       workspaceRunActivity: (_nodeId: string, _workspaceId: string) => undefined,
-      hasUnreadWorkspace: (_nodeId: string, _workspaceId: string) => false
+      workspaceUnreadKind: (_nodeId: string, _workspaceId: string) => undefined
     },
     terminal: shallowReactive({
       terminalReady: true,
@@ -350,8 +359,8 @@ describe('Workbench surface composition behavior', () => {
                 ? 'running'
                 : 'transitioning'
               : undefined,
-          hasUnreadWorkspace: (nodeId: string, workspaceId: string) =>
-            workspaceId === (nodeId === 'node' ? 'one' : 'other')
+          workspaceUnreadKind: (nodeId: string, workspaceId: string) =>
+            workspaceId === (nodeId === 'node' ? 'one' : 'other') ? 'urgent' : undefined
         }
       });
       const view = renderComponent(Surface, { page });
@@ -359,20 +368,20 @@ describe('Workbench surface composition behavior', () => {
         const tabProps = () =>
           view.findAll('tab-strip')[0]!.props as {
             'run-activity': typeof page.notifications.workspaceRunActivity;
-            'has-unread': typeof page.notifications.hasUnreadWorkspace;
+            'unread-kind': typeof page.notifications.workspaceUnreadKind;
           };
         const activity = (nodeId: string, workspaceId: string) =>
           tabProps()['run-activity'](nodeId, workspaceId);
         const unread = (nodeId: string, workspaceId: string) =>
-          tabProps()['has-unread'](nodeId, workspaceId);
+          tabProps()['unread-kind'](nodeId, workspaceId);
         expect(activity('node', 'one')).toBe('running');
         expect(activity('node', 'two')).toBeUndefined();
         expect(activity('other-node', 'other')).toBe('transitioning');
         expect(activity('unknown-node', 'other')).toBeUndefined();
-        expect(unread('node', 'one')).toBe(true);
-        expect(unread('node', 'two')).toBe(false);
-        expect(unread('other-node', 'other')).toBe(true);
-        expect(unread('unknown-node', 'other')).toBe(false);
+        expect(unread('node', 'one')).toBe('urgent');
+        expect(unread('node', 'two')).toBeUndefined();
+        expect(unread('other-node', 'other')).toBe('urgent');
+        expect(unread('unknown-node', 'other')).toBeUndefined();
 
         Object.assign(page.application, { networkUnavailable: true });
         await nextTick();
@@ -380,17 +389,17 @@ describe('Workbench surface composition behavior', () => {
         expect(activity('other-node', 'other')).toBeUndefined();
         expect(nodes[0]!.connected).toBe(true);
         expect(page.notifications.workspaceRunActivity('node', 'one')).toBe('running');
-        expect(unread('node', 'one')).toBe(false);
-        expect(unread('other-node', 'other')).toBe(false);
-        expect(page.notifications.hasUnreadWorkspace('node', 'one')).toBe(true);
+        expect(unread('node', 'one')).toBeUndefined();
+        expect(unread('other-node', 'other')).toBeUndefined();
+        expect(page.notifications.workspaceUnreadKind('node', 'one')).toBe('urgent');
 
         Object.assign(page.application, { networkUnavailable: false });
         nodes[0] = { id: 'node', connected: false };
         await nextTick();
         expect(activity('node', 'one')).toBeUndefined();
         expect(activity('other-node', 'other')).toBe('transitioning');
-        expect(unread('node', 'one')).toBe(false);
-        expect(unread('other-node', 'other')).toBe(true);
+        expect(unread('node', 'one')).toBeUndefined();
+        expect(unread('other-node', 'other')).toBe('urgent');
 
         nodes[0] = { id: 'node', connected: true };
         await nextTick();
@@ -398,7 +407,7 @@ describe('Workbench surface composition behavior', () => {
         activeRun.value = false;
         await nextTick();
         expect(activity('node', 'one')).toBeUndefined();
-        expect(unread('node', 'one')).toBe(true);
+        expect(unread('node', 'one')).toBe('urgent');
       } finally {
         view.unmount();
       }
@@ -941,6 +950,8 @@ describe('Workbench surface composition behavior', () => {
           conversationTurns: []
         }
       });
+      const connected = ref(true);
+      const loadingContent = ref(false);
       const paneController = {
         imageResourceUrl: ref(undefined),
         state: {
@@ -953,6 +964,9 @@ describe('Workbench surface composition behavior', () => {
           sessionPaneOpen: computed(() => page._test.composerSessionOpen),
           workspaceHost: computed(() => page.resources.workspaceHost),
           composerWorking: computed(() => page._test.composerWorking),
+          composerWorkingLabel: ref('Current activity'),
+          composerWorkingBusy: ref(true),
+          workingElapsedLabel: ref('1s'),
           composerInputDisabled: computed(() => page._test.composerInputDisabled)
         },
         configuration: { activeRunner: computed(() => page._test.composerRunner) },
@@ -971,10 +985,12 @@ describe('Workbench surface composition behavior', () => {
         nodeManifest: computed(() => page.resources.nodeManifest),
         status: {
           manifestLoading: computed(() => page.resources.nodeManifestLoading),
-          connected: () => true,
-          initialContentLoading: () => false
+          connected: () => connected.value,
+          initialContentLoading: () => loadingContent.value
         },
         conversationSyncPending: ref(false),
+        openingSession: ref(false),
+        openingActivityLabel: ref(''),
         loading: ref(false),
         mobileViewport: ref(false),
         completion: ref(undefined),
@@ -1010,6 +1026,42 @@ describe('Workbench surface composition behavior', () => {
           placeholder: guidance,
           readonly: true
         });
+
+        paneController.conversationSyncPending.value = true;
+        paneController.openingSession.value = true;
+        loadingContent.value = true;
+        await flushComponent();
+        expect(composer()).toMatchObject({ connectionLabel: '', working: false });
+
+        loadingContent.value = false;
+        await flushComponent();
+        expect(composer()).toMatchObject({ connectionLabel: '', working: false });
+
+        paneController.openingActivityLabel.value = 'Cached activity';
+        await flushComponent();
+        expect(composer()).toMatchObject({
+          connectionLabel: '',
+          working: true,
+          workingLabel: 'Cached activity',
+          workingBusy: false,
+          elapsedLabel: ''
+        });
+
+        paneController.conversationSyncPending.value = false;
+        await flushComponent();
+        expect(composer()).toMatchObject({
+          workingLabel: 'Current activity',
+          workingBusy: true,
+          elapsedLabel: '1s'
+        });
+
+        paneController.openingSession.value = false;
+        paneController.conversationSyncPending.value = true;
+        await flushComponent();
+        expect(composer().connectionLabel).toBe(translate('conversationActivity.syncing'));
+        connected.value = false;
+        await flushComponent();
+        expect(composer().connectionLabel).toBe(translate('conversationActivity.reconnecting'));
       } finally {
         view.unmount();
         expect(page._test.mainPane.setInputFocus).toHaveBeenCalledTimes(2);

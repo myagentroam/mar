@@ -16,6 +16,12 @@ import {
   activeRecentRunStatus,
   recentRunTimeReference
 } from '../util/notification-presentation.js';
+import {
+  notificationUnreadKind,
+  repeatsRunAttention,
+  unreadPriority,
+  type NotificationUnreadKind
+} from '../util/notification-unread.js';
 import { translate } from './locale-preference-service.js';
 import {
   createWorkbenchSystemNotificationService,
@@ -72,6 +78,13 @@ type ActiveNotificationTarget =
       'targetType' | 'nodeId' | 'conversationId'
     >;
 
+interface UnreadReminder {
+  readonly kind: NotificationUnreadKind;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+  readonly sessionId?: string;
+}
+
 interface NotificationRecoveryReadiness {
   readonly target: ActiveNotificationTarget;
   readonly ready: Promise<boolean | void>;
@@ -105,6 +118,17 @@ export interface WorkbenchNotificationService {
   readonly recentRuns: Readonly<Ref<RecentRun[]>>;
   readonly snapshotState: Readonly<Ref<'loading' | 'ready' | 'failed'>>;
   workspaceRunActivity(nodeId: string, workspaceId: string): 'running' | undefined;
+  workspaceUnreadKind(nodeId: string, workspaceId: string): NotificationUnreadKind | undefined;
+  sessionUnreadKind(
+    nodeId: string,
+    workspaceId: string,
+    sessionId: string,
+    attention?: RecentRun['pendingAttention']
+  ): NotificationUnreadKind | undefined;
+  conversationUnreadKind(
+    nodeId: string,
+    conversationId: string
+  ): NotificationUnreadKind | undefined;
   hasUnreadWorkspace(nodeId: string, workspaceId: string): boolean;
   workspaceTabSession(nodeId: string, workspaceId: string): string | undefined;
   hasUnreadSession(nodeId: string, workspaceId: string, sessionId: string): boolean;
@@ -139,7 +163,7 @@ export type WorkbenchNotificationView = Pick<
   | 'takeWebUpdatePreview'
   | 'recentRuns'
   | 'snapshotState'
-  | 'hasUnreadSession'
+  | 'sessionUnreadKind'
   | 'load'
   | 'markAllRead'
   | 'remove'
@@ -224,22 +248,31 @@ export function createWorkbenchNotificationService(
         (notification) => !notification.read && notification.expiresAt > Date.now()
       ).length
   );
-  const unreadSessionExpirations = computed(() => {
-    const expirations = new Map<string, number>();
+  const unreadByScope = computed(() => {
+    const index = new Map<string, UnreadReminder[]>();
+    const add = (scope: string[], reminder: UnreadReminder) => {
+      const key = JSON.stringify(scope);
+      const reminders = index.get(key);
+      if (reminders) reminders.push(reminder);
+      else index.set(key, [reminder]);
+    };
     for (const notification of notifications.value) {
-      if (
-        notification.read ||
-        notification.source !== 'server' ||
-        notification.target?.targetType !== 'WORKSPACE_SESSION'
-      )
-        continue;
-      const { nodeId, workspaceId, sessionId } = notification.target;
-      const key = JSON.stringify([nodeId, workspaceId, sessionId]);
-      const previous = expirations.get(key);
-      if (previous === undefined || notification.expiresAt > previous)
-        expirations.set(key, notification.expiresAt);
+      if (notification.read || notification.source !== 'server') continue;
+      const target = notification.target;
+      const entry = {
+        kind: notificationUnreadKind(notification),
+        createdAt: notification.createdAt,
+        expiresAt: notification.expiresAt
+      };
+      if (target?.targetType === 'WORKSPACE_SESSION') {
+        const { nodeId, workspaceId, sessionId } = target;
+        add(['workspace', nodeId, workspaceId], { ...entry, sessionId });
+        add(['session', nodeId, workspaceId, sessionId], entry);
+      } else if (target?.targetType === 'HOSTED_CONVERSATION') {
+        add(['hosted', target.nodeId, target.conversationId], entry);
+      }
     }
-    return expirations;
+    return index;
   });
   const applicationBadge = createApplicationBadgeSynchronization(unreadCount);
   let openingNotificationCount = 0;
@@ -833,30 +866,53 @@ export function createWorkbenchNotificationService(
       : undefined;
   }
 
+  function leadingUnread(
+    scope: string[],
+    attention?: RecentRun['pendingAttention']
+  ): UnreadReminder | undefined {
+    const now = Date.now();
+    let selected: UnreadReminder | undefined;
+    // Resolve expiry at lookup time, even between notification sweeps.
+    for (const entry of unreadByScope.value.get(JSON.stringify(scope)) ?? []) {
+      if (entry.expiresAt <= now || repeatsRunAttention(entry.kind, attention)) continue;
+      const priority = unreadPriority(entry.kind);
+      const current = selected === undefined ? Infinity : unreadPriority(selected.kind);
+      if (
+        selected === undefined ||
+        priority < current ||
+        (priority === current && entry.createdAt > selected.createdAt)
+      )
+        selected = entry;
+    }
+    return selected;
+  }
+
+  function workspaceUnreadKind(
+    nodeId: string,
+    workspaceId: string
+  ): NotificationUnreadKind | undefined {
+    return leadingUnread(['workspace', nodeId, workspaceId])?.kind;
+  }
+
   function hasUnreadWorkspace(nodeId: string, workspaceId: string): boolean {
-    return firstUnreadWorkspaceSession(nodeId, workspaceId) !== undefined;
+    return workspaceUnreadKind(nodeId, workspaceId) !== undefined;
   }
 
   function firstUnreadWorkspaceSession(nodeId: string, workspaceId: string): string | undefined {
-    const now = Date.now();
-    const entry = notifications.value.find(
-      (notification) =>
-        !notification.read &&
-        notification.source === 'server' &&
-        notification.expiresAt > now &&
-        notification.target?.targetType === 'WORKSPACE_SESSION' &&
-        notification.target.nodeId === nodeId &&
-        notification.target.workspaceId === workspaceId
-    );
-    return entry?.target?.targetType === 'WORKSPACE_SESSION' ? entry.target.sessionId : undefined;
+    return leadingUnread(['workspace', nodeId, workspaceId])?.sessionId;
+  }
+
+  function sessionUnreadKind(
+    nodeId: string,
+    workspaceId: string,
+    sessionId: string,
+    attention?: RecentRun['pendingAttention']
+  ): NotificationUnreadKind | undefined {
+    return leadingUnread(['session', nodeId, workspaceId, sessionId], attention)?.kind;
   }
 
   function hasUnreadSession(nodeId: string, workspaceId: string, sessionId: string): boolean {
-    const expiresAt = unreadSessionExpirations.value.get(
-      JSON.stringify([nodeId, workspaceId, sessionId])
-    );
-    // Check the clock on every lookup, including between notification sweeps.
-    return expiresAt !== undefined && expiresAt > Date.now();
+    return sessionUnreadKind(nodeId, workspaceId, sessionId) !== undefined;
   }
 
   function markSessionRead(nodeId: string, workspaceId: string, sessionId: string): Promise<void> {
@@ -890,17 +946,15 @@ export function createWorkbenchNotificationService(
     return readVisibleTargets(options.activeTargets?.() ?? [], username.value, loadGeneration);
   }
 
+  function conversationUnreadKind(
+    nodeId: string,
+    conversationId: string
+  ): NotificationUnreadKind | undefined {
+    return leadingUnread(['hosted', nodeId, conversationId])?.kind;
+  }
+
   function hasUnreadConversation(nodeId: string, conversationId: string): boolean {
-    const now = Date.now();
-    return notifications.value.some(
-      (notification) =>
-        !notification.read &&
-        notification.source === 'server' &&
-        notification.expiresAt > now &&
-        notification.target?.targetType === 'HOSTED_CONVERSATION' &&
-        notification.target.nodeId === nodeId &&
-        notification.target.conversationId === conversationId
-    );
+    return conversationUnreadKind(nodeId, conversationId) !== undefined;
   }
 
   function markConversationRead(nodeId: string, conversationId: string): void {
@@ -1074,6 +1128,9 @@ export function createWorkbenchNotificationService(
     takeWebUpdatePreview,
     systemNotifications,
     workspaceRunActivity,
+    workspaceUnreadKind,
+    sessionUnreadKind,
+    conversationUnreadKind,
     hasUnreadWorkspace,
     workspaceTabSession: firstUnreadWorkspaceSession,
     hasUnreadSession,
@@ -1295,9 +1352,9 @@ export interface WorkbenchNotificationsView {
   remove: (id: string) => void;
   systemNotifications: ReturnType<typeof createWorkbenchNotificationService>['systemNotifications'];
   workspaceRunActivity: WorkbenchNotificationService['workspaceRunActivity'];
-  hasUnreadWorkspace: (nodeId: string, workspaceId: string) => boolean;
-  hasUnreadSession: (nodeId: string, workspaceId: string, sessionId: string) => boolean;
-  hasUnreadConversation: (nodeId: string, conversationId: string) => boolean;
+  workspaceUnreadKind: WorkbenchNotificationService['workspaceUnreadKind'];
+  sessionUnreadKind: WorkbenchNotificationService['sessionUnreadKind'];
+  conversationUnreadKind: WorkbenchNotificationService['conversationUnreadKind'];
 }
 
 export function createWorkbenchVisibleSessions(input: {

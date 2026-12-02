@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { type NotificationUnreadKind, unreadLabelKey } from '../../util/notification-unread.js';
+import NotificationUnreadBadge from '../session/NotificationUnreadBadge.vue';
 import { closeTabKeys, shortcutTooltip } from '../../service/console-shortcut-keys.js';
 import '../session/session-markers.css';
 import {
@@ -24,7 +26,7 @@ const props = defineProps<{
   readonly directAvailable: (nodeId: string) => boolean;
   readonly directDescription: (nodeId: string) => string | undefined;
   readonly runActivity: (nodeId: string, workspaceId: string) => 'running' | undefined;
-  readonly hasUnread: (nodeId: string, workspaceId: string) => boolean;
+  readonly unreadKind: (nodeId: string, workspaceId: string) => NotificationUnreadKind | undefined;
 }>();
 
 const emit = defineEmits<{
@@ -49,6 +51,15 @@ const contextTabIndex = computed(() =>
   props.tabs.findIndex((tab) => tab.id === contextMenu.value?.tabId)
 );
 const contextTabPinned = computed(() => props.tabs[contextTabIndex.value]?.pinned === true);
+function tabStatusDescription(tab: WorkspaceTab): string | undefined {
+  const kind = props.unreadKind(tab.nodeId, tab.workspaceId);
+  const unread = kind === undefined ? undefined : translate('workspaceTabs.unreadDescription');
+  const category =
+    kind === undefined || kind === 'unread' ? undefined : translate(unreadLabelKey(kind));
+  return (
+    [runActivityByTab.value.get(tab.id), unread, category].filter(Boolean).join(', ') || undefined
+  );
+}
 const runActivityByTab = computed(
   () =>
     new Map(
@@ -372,7 +383,7 @@ function activate(tab: WorkspaceTab): void {
         <button
           v-tooltip="tab.label"
           :aria-label="tab.label"
-          :aria-description="runActivityByTab.get(tab.id)"
+          :aria-description="tabStatusDescription(tab)"
           role="tab"
           :aria-selected="activeTabId === tab.id"
           type="button"
@@ -398,13 +409,11 @@ function activate(tab: WorkspaceTab): void {
                 aria-hidden="true"
                 ><i
               /></span>
-              <span
-                v-tooltip="translate('workspaceTabs.unreadDescription')"
-                v-if="hasUnread(tab.nodeId, tab.workspaceId)"
-                class="workspace-tab-unread mar-unread-label"
-                :aria-label="translate('workspaceTabs.unreadDescription')"
-                >{{ translate('workspaceTabs.unread') }}</span
-              >
+              <NotificationUnreadBadge
+                class="workspace-tab-unread"
+                :kind="unreadKind(tab.nodeId, tab.workspaceId)"
+                aria-hidden="true"
+              />
             </small>
           </span>
         </button>
@@ -460,7 +469,7 @@ function activate(tab: WorkspaceTab): void {
             <MarDropdownItem
               v-for="tab in tabs"
               :key="tab.id"
-              :aria-description="runActivityByTab.get(tab.id)"
+              :aria-description="tabStatusDescription(tab)"
               :aria-current="activeTabId === tab.id ? 'true' : undefined"
               :command="tab.id"
             >
@@ -483,13 +492,11 @@ function activate(tab: WorkspaceTab): void {
                   aria-hidden="true"
                   ><i
                 /></span>
-                <span
-                  v-tooltip="translate('workspaceTabs.unreadDescription')"
-                  v-if="hasUnread(tab.nodeId, tab.workspaceId)"
-                  class="workspace-tab-unread mar-unread-label"
-                  :aria-label="translate('workspaceTabs.unreadDescription')"
-                  >{{ translate('workspaceTabs.unread') }}</span
-                >
+                <NotificationUnreadBadge
+                  class="workspace-tab-unread"
+                  :kind="unreadKind(tab.nodeId, tab.workspaceId)"
+                  aria-hidden="true"
+                />
               </small>
             </MarDropdownItem>
           </MarDropdownMenu>

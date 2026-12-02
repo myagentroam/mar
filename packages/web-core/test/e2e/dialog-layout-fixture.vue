@@ -183,7 +183,7 @@ const sidebarProps = {
   refreshing: false,
   workspaceManageable: true,
   request,
-  hasUnread: () => false
+  unreadKind: () => undefined
 };
 
 function showMessageBox(): void {

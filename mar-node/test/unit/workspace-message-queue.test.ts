@@ -798,6 +798,7 @@ describe('Node Session message FIFO', () => {
           return { run: active, queueItem: created.item, created: created.created };
         },
         prepare: vi.fn(),
+        isGoalCurrent: () => true,
         settle,
         failPreparation: vi.fn(),
         publishCurrentTurn: vi.fn()

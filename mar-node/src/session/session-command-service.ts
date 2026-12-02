@@ -151,6 +151,7 @@ export class SessionCommandService {
         releaseMutation();
       }
     }
+    const pauseVersion = this.options.runtime.sessionQueuePauseVersion(session.id);
     const result = await runner.executeCommand(session, command, invocation.input, {
       secretEnvironment,
       mcpInstallations: this.options.mcps(session.workspaceId),
@@ -162,7 +163,9 @@ export class SessionCommandService {
     if (
       command.interaction === 'IMMEDIATE_ACTION' &&
       isPlainRecord(result) &&
-      isPlainRecord(result.run)
+      isPlainRecord(result.run) &&
+      // A late command acknowledgement cannot undo a pause recorded while starting the Run.
+      this.options.runtime.sessionQueuePauseVersion(session.id) === pauseVersion
     )
       this.options.resumeQueueAfterCommandRun(session.id);
     return {

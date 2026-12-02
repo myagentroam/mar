@@ -13,6 +13,7 @@ import { sessionSubmissionContext } from './workbench-submission-service.js';
 import { errorCode } from '../util/api-error.js';
 import { agentSessionPathId } from '../util/workbench-presentation.js';
 import { temporarySessionTitle } from '../util/session-presentation.js';
+import { conversationActivityState } from '../util/conversation-activity.js';
 import {
   CONVERSATION_RECENT_SEGMENT_LIMIT,
   CONVERSATION_SEGMENT_PAGE_SIZE
@@ -734,6 +735,18 @@ export function createWorkspaceSessionPaneController(
     openRun: realtime.openRun,
     applySnapshot: conversationWindow.applySnapshot
   });
+  watchRef(
+    () => {
+      const sessionId = state.sessionId.value;
+      return sessionId !== undefined && watch.hasInitialSessionSnapshot(sessionId);
+    },
+    (confirmed) => {
+      if (!confirmed) return;
+      // Reconnect can install a new initial snapshot without going through the pane loader.
+      state.conversation.initialLoadFailed.value = false;
+      state.conversation.initialFailureCause.value = undefined;
+    }
+  );
   function createWatchGate() {
     const watchTarget = computed(() => {
       const target = state.workspaceTarget.value;
@@ -1056,14 +1069,36 @@ export function createWorkspaceSessionPaneController(
     state.run.runs.value.filter((run) => run.sessionId === selectedSessionId.value)
   );
   const conversationSyncPending = computed(() => {
-    const session = configuration.selectedSession.value;
+    // The target can already display cached history while its Session metadata is still loading.
+    const sessionId = state.sessionId.value;
     return (
-      session !== undefined &&
+      sessionId !== undefined &&
       !state.conversation.initialLoadFailed.value &&
-      watch.canWatchSessionHistory(session) &&
-      !watch.hasInitialSessionSnapshot(session.id)
+      watch.canWatchSessionHistory({ id: sessionId }) &&
+      !watch.hasInitialSessionSnapshot(sessionId)
     );
   });
+  const openingSession = computed(
+    () => opening?.openingSession.value ?? secondary?.openingSession.value ?? false
+  );
+  const openingActivity = ref<ReturnType<typeof conversationActivityState>>('');
+  watchRef(
+    openingSession,
+    (pending) => {
+      const run = pending
+        ? conversationRuns.value.find((run) => ['RUNNING', 'CANCELLING'].includes(run.status))
+        : undefined;
+      // Capture only presentation state before the read; translate it in the current locale.
+      openingActivity.value =
+        pending && (run !== undefined || presentation.composerWorking.value)
+          ? conversationActivityState(run, state.conversation.turns.value)
+          : '';
+    },
+    { immediate: true, flush: 'sync' }
+  );
+  const openingActivityLabel = computed(() =>
+    openingActivity.value ? translate(`conversationActivity.${openingActivity.value}`) : ''
+  );
   const submitting = computed(
     () =>
       state.submission.pending.value &&
@@ -1204,6 +1239,8 @@ export function createWorkspaceSessionPaneController(
     selectedSessionId,
     conversationRuns,
     conversationSyncPending,
+    openingSession,
+    openingActivityLabel,
     composer,
     runnerOptions,
     selectEffort,
@@ -1270,6 +1307,8 @@ export function createWorkspaceSessionPaneController(
     context: controller.context,
     conversationRuns: controller.conversationRuns,
     conversationSyncPending: controller.conversationSyncPending,
+    openingSession: controller.openingSession,
+    openingActivityLabel: controller.openingActivityLabel,
     conversationWindow: controller.conversationWindow,
     copyMessage: controller.copyMessage,
     currentSessionQueue: controller.currentSessionQueue,
@@ -1350,6 +1389,7 @@ export function createWorkspaceSessionPaneOpening(input: {
 }) {
   const scope = getCurrentScope();
   const { loader, renderer, ports } = input;
+  const openingSession = ref(false);
   let opening:
     | {
         requestId: number;
@@ -1384,6 +1424,7 @@ export function createWorkspaceSessionPaneOpening(input: {
       markRead: false
     };
     opening = operation;
+    openingSession.value = false;
     renderer.begin();
     const { switching, session } = ports.navigate(sessionId, nodeId, openOptions);
     let restored = false;
@@ -1405,6 +1446,8 @@ export function createWorkspaceSessionPaneOpening(input: {
     const requestId = input.currentRequest();
     operation.requestId = requestId;
     const readWorkspaceId = input.workspaceTarget.value.workspaceId;
+    // Same-target refreshes retain their own synchronization feedback.
+    openingSession.value = switching;
     await renderer.openRestored({
       loader,
       nodeId,
@@ -1424,7 +1467,10 @@ export function createWorkspaceSessionPaneOpening(input: {
         delete operation.onSessionResolved;
       },
       onSettle: () => {
-        if (opening === operation) opening = undefined;
+        if (opening === operation) {
+          opening = undefined;
+          openingSession.value = false;
+        }
       },
       onLoaded: (resolved) => {
         if (
@@ -1482,7 +1528,7 @@ export function createWorkspaceSessionPaneOpening(input: {
       ...(onSessionResolved === undefined ? {} : { onSessionResolved })
     });
   }
-  return { open, openTab, loadingContent: renderer.loadingContent };
+  return { open, openTab, openingSession, loadingContent: renderer.loadingContent };
 }
 
 type PaneControllerPorts = Parameters<typeof createWorkspaceSessionPaneController>[0];

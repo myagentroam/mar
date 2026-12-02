@@ -207,7 +207,7 @@ const request = async <T,>(): Promise<T> => ({}) as T;
       :refreshing="false"
       :workspace-manageable="true"
       :request="request"
-      :has-unread="() => false"
+      :unread-kind="() => undefined"
       @refresh="record('refresh')"
     />
     <ConversationHeader

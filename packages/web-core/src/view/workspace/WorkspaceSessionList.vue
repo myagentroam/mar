@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { type NotificationUnreadKind } from '../../util/notification-unread.js';
+import NotificationUnreadBadge from '../session/NotificationUnreadBadge.vue';
 import { useRowContextMenu } from '../overlays/row-context-menu.js';
 import '../session/runner-brand-icon.css';
 import '../session/session-create-action.css';
@@ -65,7 +67,7 @@ const props = defineProps<{
   readonly refreshing: boolean;
   readonly workspaceManageable: boolean;
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
-  readonly hasUnread: (sessionId: string) => boolean;
+  readonly unreadKind: (sessionId: string) => NotificationUnreadKind | undefined;
   readonly asideSupported?: boolean;
   readonly collaborationEnabled?: boolean;
 }>();
@@ -560,13 +562,10 @@ function submitSessionSearch(): void {
                   :aria-label="translate('generated.workspaceSessionList.pinned')"
                 />
                 <strong>{{ title(session) }}</strong>
-                <span
-                  v-tooltip="translate('generated.workspaceSessionList.hasUnreadNotifications2')"
-                  v-if="hasUnread(session.id)"
-                  class="session-unread-label mar-unread-label"
-                  :aria-label="translate('generated.workspaceSessionList.hasUnreadNotifications')"
-                  >{{ translate('generated.workspaceSessionList.unread') }}</span
-                >
+                <NotificationUnreadBadge
+                  class="session-unread-label"
+                  :kind="unreadKind(session.id)"
+                />
                 <span
                   v-tooltip="activityLabel(session)"
                   v-if="nodeReady && activity(session) === 'RUNNING'"

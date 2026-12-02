@@ -1162,9 +1162,9 @@ export class NodeConnector {
       stopped: () => this.stopped,
       markInterrupted: (runId) => this.runtime.requestExecutionInterrupt(runId),
       keepRunActive: (sessionId) => this.goalCoordinator.keepRunActive(sessionId),
-      executionTerminating: (executionId, status, permissionStop) => {
+      executionTerminating: (executionId, status, stop) => {
         this.gitOperationService.executionFinished(executionId);
-        return this.goalCoordinator.executionTerminating(executionId, status, permissionStop);
+        return this.goalCoordinator.executionTerminating(executionId, status, stop);
       },
       mcps: (workspaceId) => this.database?.effectiveMcpInstallations(workspaceId) ?? [],
       retainEnvironment: (environment) => this.gitExecution().retain(environment),

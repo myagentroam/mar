@@ -3,7 +3,10 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.beforeAll(async () => {
-  fixture = await startCustomThemeFixture();
+  fixture = await startCustomThemeFixture([
+    'test/e2e/support/file-tabs.html',
+    'test/e2e/support/workbench-style.html'
+  ]);
 });
 test.afterAll(async () => {
   await fixture?.close();

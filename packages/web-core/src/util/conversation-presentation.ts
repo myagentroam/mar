@@ -316,10 +316,8 @@ export function aggregateConversationDisplayItems(
       result.push(entry);
       continue;
     }
-    const key = JSON.stringify([
-      entry.type,
-      entry.type === 'reasoning_group' ? conversationPayload(item.payload)?.representation : null
-    ]);
+    // Representation describes the source text, not a separate timeline category.
+    const key = entry.type;
     // Standalone display rows can interrupt other categories, but not Agent collaboration.
     const index = entry.type === 'subagent_group' ? collaborationAnchor : anchors.get(key);
     const previous = index === undefined ? undefined : result[index];
@@ -331,7 +329,12 @@ export function aggregateConversationDisplayItems(
               ...previous,
               items: members,
               text: `${previous.text}\n\n${entry.text}`,
-              preview: selectReasoningPreview(previous.preview, entry.preview)
+              // A folded row describes the group; the live process preview still follows the latest record.
+              preview:
+                previous.preview?.representation === 'summary' &&
+                entry.preview?.representation !== 'summary'
+                  ? previous.preview
+                  : selectReasoningPreview(previous.preview, entry.preview)
             }
           : { ...previous, items: members };
       result[index] = undefined;

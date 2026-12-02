@@ -292,6 +292,7 @@ export function createWorkspaceSessionPaneLifecycle(options: {
   let completeOpening: (() => Promise<Session | undefined>) | undefined;
   let renderedTarget: Extract<DraftTarget, { kind: 'session' }> | undefined;
   let renderedElement: HTMLElement | undefined;
+  const openingSession = ref(false);
   const renderer = createWorkspaceSessionPaneRenderLifecycle({
     loading: options.loading,
     failed: options.failed,
@@ -343,15 +344,18 @@ export function createWorkspaceSessionPaneLifecycle(options: {
         options.stopWatch();
         options.loading.value = false;
         options.loadingContent.value = false;
+        openingSession.value = false;
         reload = undefined;
         completeOpening = undefined;
       });
       let opened: Session | undefined;
-      const run = async () => {
+      const run = async (navigating: boolean) => {
         opened = undefined;
         renderer.begin();
         const restored = options.restore(captured);
         options.loadingContent.value = !restored;
+        // Only a new exposure is a navigation; explicit reloads use the existing feedback.
+        openingSession.value = navigating;
         await renderer.read(options.loader, {
           ...captured,
           isCurrent: current,
@@ -360,7 +364,8 @@ export function createWorkspaceSessionPaneLifecycle(options: {
             let element: HTMLElement | undefined;
             await renderer.finish({
               isCurrent: current,
-              initialRender: true,
+              // A visible cached history already owns its render window.
+              initialRender: !restored,
               shouldScroll: () => {
                 element = options.scrollElement();
                 return !(
@@ -380,21 +385,25 @@ export function createWorkspaceSessionPaneLifecycle(options: {
             await options.markRead(captured.nodeId, captured.workspaceId, captured.sessionId);
           },
           onSettle: () => {
-            if (current()) options.loadingContent.value = false;
+            if (current()) {
+              options.loadingContent.value = false;
+              openingSession.value = false;
+            }
           }
         });
       };
       let pending: Promise<void> | undefined;
-      reload = () => {
+      const load = (navigating: boolean) => {
         if (!current()) return Promise.resolve();
         if (pending !== undefined) return pending;
-        const operation = run();
+        const operation = run(navigating);
         pending = operation;
         void operation.finally(() => {
           if (pending === operation) pending = undefined;
         });
         return operation;
       };
+      reload = () => load(false);
       completeOpening = async () => {
         // A new exposure already marks the target when the existing load succeeds.
         if (pending !== undefined) await pending;
@@ -402,7 +411,7 @@ export function createWorkspaceSessionPaneLifecycle(options: {
           void options.markRead(captured.nodeId, captured.workspaceId, captured.sessionId);
         return current() && !options.failed.value ? opened : undefined;
       };
-      void reload();
+      void load(true);
     },
     { immediate: true, flush: 'sync' }
   );
@@ -415,6 +424,7 @@ export function createWorkspaceSessionPaneLifecycle(options: {
       );
   }
   return {
+    openingSession,
     reload: () => reload?.() ?? Promise.resolve(),
     reloadChecked,
     completeOpening: () => completeOpening?.() ?? Promise.resolve(undefined),

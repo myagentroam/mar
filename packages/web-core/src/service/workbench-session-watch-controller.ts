@@ -114,7 +114,7 @@ export function createWorkbenchSessionWatchController(options: {
     return enabled() && options.selectedSessionId.value === sessionId && canWatchId(sessionId);
   }
 
-  function canWatch(session: Session): boolean {
+  function canWatch(session: Pick<Session, 'id'>): boolean {
     return canWatchId(session.id);
   }
 
@@ -567,7 +567,7 @@ export function createWorkbenchSessionWatchController(options: {
       appliedInitialSnapshot.value.sessionId === sessionId &&
       options.selectedSessionId.value === sessionId &&
       appliedInitialSnapshot.value.connectionId === connectionId(),
-    canWatchSessionHistory: (session: Session) => enabled() && canWatch(session),
+    canWatchSessionHistory: (session: Pick<Session, 'id'>) => enabled() && canWatch(session),
     initializeSelectedSessionWatch: initialize,
     beginSelectedSessionWatch: begin,
     restartSelectedSessionWatch: restart,

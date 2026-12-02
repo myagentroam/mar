@@ -1158,54 +1158,112 @@ test('closing a background file tab preserves the pending foreground code naviga
   }
 });
 
-test('opening a file preview does not reclaim focus the user moved during the transition', async ({
-  page
-}) => {
-  const fixture = await startCustomThemeFixture('test/e2e/support/file-tabs.html');
-  try {
-    await page.route('**/api/workspaces/workspace/changes?*', (route) =>
-      route.fulfill({
-        json: {
-          repositories: [
-            {
-              repositoryPath: '',
-              repositoryName: 'project',
-              source: 'ROOT',
-              changes: [
-                { path: 'src/first.ts', state: 'UNSTAGED', change: 'MODIFIED', diffAvailable: true }
-              ]
-            }
-          ]
-        }
-      })
-    );
-    await page.route('**/api/workspaces/workspace/changes/diff?*', (route) =>
-      route.fulfill({ json: { diff: { binary: false, text: '@@ -1 +1 @@\n-before\n+after' } } })
-    );
-    await page.goto(`${fixture.url}file-tabs.html?diff-navigation=1`);
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await page.addStyleTag({
-      content: '.mar-ui-dialog-overlay[open]:not([data-closing]) { animation-duration: 2s; }'
-    });
-    await page.getByRole('tab', { name: 'Git Changes', exact: true }).click();
-    await page.getByRole('button', { name: 'View diff for src/first.ts', exact: true }).click();
-    const dialog = page.locator('.file-preview-surface');
-    await expect(dialog).toBeFocused();
-    const tab = dialog.getByRole('tab', { name: /first\.ts/ });
-    await tab.focus();
-    await expect(tab).toBeFocused();
-    const overlay = page.locator('.mar-ui-dialog-overlay[open]').filter({ has: dialog });
-    const waitedForEntrance = await overlay.evaluate(async (element) => {
-      const animations = element.getAnimations();
-      await Promise.all(animations.map((animation) => animation.finished));
-      return animations.length > 0;
-    });
-    expect(waitedForEntrance).toBe(true);
-    await expect(tab).toBeFocused();
-  } finally {
-    await fixture.close();
-  }
-});
+for (const [entry, input] of [
+  ['Files', 'keyboard'],
+  ['Files', 'pointer'],
+  ['Git Diff', 'keyboard'],
+  ['Git Diff', 'pointer']
+] as const) {
+  test(`Opening from ${entry} by ${input} focuses the file page without flashing the dialog outline`, async ({
+    page
+  }) => {
+    const fixture = await startCustomThemeFixture('test/e2e/support/file-tabs.html');
+    try {
+      await page.route('**/api/workspaces/workspace/changes?*', (route) =>
+        route.fulfill({
+          json: {
+            repositories: [
+              {
+                repositoryPath: '',
+                repositoryName: 'project',
+                source: 'ROOT',
+                changes: [
+                  {
+                    path: 'src/first.ts',
+                    state: 'UNSTAGED',
+                    change: 'MODIFIED',
+                    diffAvailable: true
+                  }
+                ]
+              }
+            ]
+          }
+        })
+      );
+      await page.route('**/api/workspaces/workspace/changes/diff?*', (route) =>
+        route.fulfill({ json: { diff: { binary: false, text: '@@ -1 +1 @@\n-before\n+after' } } })
+      );
+      await page.route('**/api/workspaces/workspace/files/read?*', (route) =>
+        route.fulfill({
+          json: {
+            file: { encoding: 'utf-8', size: 4, content: 'file', nextOffset: null, revision: 'r1' }
+          }
+        })
+      );
+      await page.goto(`${fixture.url}file-tabs.html?diff-navigation=1&submodule-source=1`);
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      const pausedEntrance = await page.addStyleTag({
+        content: `
+          .mar-ui-dialog-overlay[open]:not([data-closing]) {
+            animation-delay: -75ms !important;
+            animation-play-state: paused !important;
+          }
+        `
+      });
+      if (entry === 'Git Diff') await page.getByRole('tab', { name: 'Git Changes' }).click();
+      const opener = page.getByRole('button', {
+        name: entry === 'Git Diff' ? 'View diff for src/first.ts' : 'Open source through Files'
+      });
+      if (input === 'keyboard') {
+        await opener.focus();
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Tab');
+        await expect(opener).toBeFocused();
+        await page.keyboard.press('Enter');
+      } else await opener.click();
+      const dialog = page.locator('.file-preview-surface');
+      const overlay = page.locator('.mar-ui-dialog-overlay[open]').filter({ has: dialog });
+      await expect(overlay).toHaveCSS('animation-play-state', 'paused');
+      await expect(dialog).toHaveCSS('outline-style', 'none');
+      await expect(dialog.locator('.workspace-file-page-frame')).toBeFocused();
+      const tab = dialog.getByRole('tab', { selected: true });
+      await tab.focus();
+      if (input === 'keyboard') {
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Shift+Tab');
+      }
+      await expect(tab).toBeFocused();
+      if (input === 'keyboard') {
+        expect(
+          await tab.evaluate((element) => {
+            const { outlineStyle, outlineWidth } = getComputedStyle(element);
+            return (
+              element.matches(':focus-visible') &&
+              outlineStyle !== 'none' &&
+              Number.parseFloat(outlineWidth) > 0
+            );
+          })
+        ).toBe(true);
+      }
+      const finishedEntrance = await overlay.evaluate(async (element) => {
+        const paused = element
+          .getAnimations()
+          .filter((animation) => animation.playState === 'paused');
+        paused.forEach((animation) => animation.finish());
+        await Promise.all(paused.map((animation) => animation.finished));
+        return paused.length > 0;
+      });
+      expect(finishedEntrance).toBe(true);
+      await expect(tab).toBeFocused();
+      await pausedEntrance.evaluate((style) => style.remove());
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await expect(opener).toBeFocused();
+    } finally {
+      await fixture.close();
+    }
+  });
+}
 
 for (const kind of ['worktree', 'history']) {
   test(`Git format preview restores actual focus when reopening ${kind}`, async ({ page }) => {

@@ -76,6 +76,7 @@ interface EnqueueDisposition {
 
 interface NativeSteerAdmission {
   sessionId: string;
+  readonly unsteeredInput: string;
   readonly pauseVersion: number | undefined;
   readonly task: Promise<boolean>;
 }
@@ -95,6 +96,11 @@ export interface ExecutionTerminalResult {
   readonly manuallyInterrupted: boolean;
   readonly goalUpdate?: { readonly session: NodeAgentSession; readonly goal: GoalState };
   readonly queueChangedSessionId?: string;
+}
+
+export interface ExecutionStop {
+  readonly sessionId: string;
+  readonly kind: 'permission' | 'unexpected-interruption';
 }
 
 export interface ContinuousRunCoordinatorOptions {
@@ -148,13 +154,13 @@ export interface ContinuousRunCoordinatorOptions {
   readonly notificationMcp?: (
     input: PreparedExecutionInput<unknown>
   ) => Promise<ResolvedMcpServer | undefined>;
-  readonly goalCurrent?: (input: PreparedExecutionInput<unknown>) => boolean;
+  readonly goalCurrent?: (input: Pick<PreparedExecutionInput, 'sessionId' | 'goal'>) => boolean;
   readonly revokeExecutionMcps?: (executionId: string) => void;
   readonly goalActive?: (sessionId: string) => boolean;
   readonly executionTerminating: (
     executionId: string,
     status: RunnerExecutionStatus,
-    permissionStop?: PermissionStop
+    stop?: ExecutionStop
   ) =>
     | {
         readonly goalUpdate?: { readonly session: NodeAgentSession; readonly goal: GoalState };
@@ -186,6 +192,17 @@ export class ContinuousRunCoordinator<TAttachment> {
   acceptExecutionTerminal(input: ExecutionTerminalInput): ExecutionTerminalResult {
     const run = this.options.runtime.getRun(input.executionId);
     if (run === undefined) return { recorded: undefined, manuallyInterrupted: false };
+    // A requested replacement must hand off to its successor; only an unexpected stop pauses FIFO.
+    const unexpectedInterruption =
+      (input.status === 'INTERRUPTED' || input.status === 'CANCELLED') &&
+      run.status !== 'CANCELLING' &&
+      !this.options.runtime.isExecutionInterruptRequested(input.executionId);
+    const stop: ExecutionStop | undefined =
+      input.permissionStop !== undefined
+        ? { kind: 'permission', sessionId: run.sessionId }
+        : unexpectedInterruption
+          ? { kind: 'unexpected-interruption', sessionId: run.sessionId }
+          : undefined;
     let accepted: ReturnType<NodeRuntimeState['acceptExecutionTerminal']>;
     try {
       accepted = this.options.runtime.acceptExecutionTerminal({
@@ -194,22 +211,19 @@ export class ContinuousRunCoordinator<TAttachment> {
         eventType: input.eventType,
         payload: input.payload,
         status: input.status,
-        pauseQueue: input.permissionStop !== undefined
+        pauseQueue: stop !== undefined
       });
     } catch {
       return { recorded: undefined, manuallyInterrupted: false };
     }
     const { recorded, interrupted: manuallyInterrupted } = accepted;
     if (recorded === undefined || !accepted.current) return { recorded, manuallyInterrupted };
-    const goalResult = this.options.executionTerminating(
-      input.executionId,
-      input.status,
-      input.permissionStop
-    );
+    if (stop?.kind === 'unexpected-interruption') this.retireInterruptedGoalQueue(run.sessionId);
+    const goalResult = this.options.executionTerminating(input.executionId, input.status, stop);
     const queue = this.options.runtime.sessionQueue(run.sessionId);
     const continues =
       run.status !== 'CANCELLING' &&
-      input.permissionStop === undefined &&
+      stop === undefined &&
       ((!queue.paused && queue.itemIds.length > 0) || this.options.keepRunActive(run.sessionId));
     let finalStatus: ExecutionTerminalResult['finalStatus'];
     if (!continues) {
@@ -221,7 +235,8 @@ export class ContinuousRunCoordinator<TAttachment> {
       recorded,
       manuallyInterrupted,
       ...(finalStatus === undefined ? {} : { finalStatus }),
-      ...goalResult
+      ...goalResult,
+      ...(stop === undefined ? {} : { queueChangedSessionId: run.sessionId })
     };
   }
 
@@ -355,6 +370,9 @@ export class ContinuousRunCoordinator<TAttachment> {
   private settleReady(
     input: EnqueueDisposition
   ): 'STARTED' | 'QUEUED' | 'ACCEPTED' | Promise<'STARTED' | 'QUEUED' | 'ACCEPTED'> {
+    const pending = this.preparedInputs.get(input.submissionId);
+    // Preparation can outlive the Goal. The submission owner will discard a stale receipt.
+    if (pending !== undefined && !this.isGoalCurrent(pending)) return 'QUEUED';
     const item = this.options.runtime.getQueueItem(input.submissionId);
     const active = item && this.options.runtime.activeSessionRun(item.sessionId);
     const turn = active && this.options.runtime.conversationTurnForRun(active.id);
@@ -395,13 +413,8 @@ export class ContinuousRunCoordinator<TAttachment> {
       this.canSteer(active) &&
       this.options.runtime.currentExecutionId(active.id) === input.steerTarget.executionId;
     const pauseVersion = this.options.runtime.sessionQueuePauseVersion(sessionId);
-    // An explicit pause after this input's admission takes precedence over automatic recovery.
-    if (
-      input.externalInput &&
-      pauseVersion !== undefined &&
-      pauseVersion !== input.queuePauseVersion
-    )
-      return 'QUEUED';
+    // A newer pause wins over any submission already admitted when it happened.
+    if (pauseVersion !== undefined && pauseVersion !== input.queuePauseVersion) return 'QUEUED';
     const intent =
       input.steerTarget !== undefined && !steering
         ? 'SEND'
@@ -572,7 +585,7 @@ export class ContinuousRunCoordinator<TAttachment> {
         if (this.nativeSteerPauseCurrent(admission))
           this.options.runtime.resumeSessionQueue(admission.sessionId);
         this.options.clearImages(itemId);
-        if (currentPrepared.goal !== undefined && this.goalCurrent(currentPrepared)) {
+        if (currentPrepared.goal !== undefined && this.isGoalCurrent(currentPrepared)) {
           const current = this.preparedInputs.get(executionId);
           if (current !== undefined)
             this.preparedInputs.set(executionId, { ...current, goal: currentPrepared.goal });
@@ -617,7 +630,12 @@ export class ContinuousRunCoordinator<TAttachment> {
         this.steerInFlight.delete(itemId);
         this.schedule(admission.sessionId);
       });
-    const admission: NativeSteerAdmission = { sessionId: item.sessionId, pauseVersion, task };
+    const admission: NativeSteerAdmission = {
+      sessionId: item.sessionId,
+      unsteeredInput: pending.input,
+      pauseVersion,
+      task
+    };
     this.steerInFlight.set(itemId, admission);
     return admission;
   }
@@ -708,7 +726,17 @@ export class ContinuousRunCoordinator<TAttachment> {
     this.remove(item.id);
     this.options.clearImages(item.id);
     this.options.cleanupAttachments(item.id);
-    if (publish) this.options.emitQueue(item.workspaceId, item.sessionId);
+    if (publish) {
+      this.options.emitQueue(item.workspaceId, item.sessionId);
+      // Removing a preparing head can unblock an already-resumed idle queue.
+      const queue = this.options.runtime.sessionQueue(item.sessionId);
+      if (
+        !queue.paused &&
+        queue.itemIds.length > 0 &&
+        this.options.runtime.activeSessionRun(item.sessionId) === undefined
+      )
+        this.schedule(item.sessionId);
+    }
   }
 
   publishCurrentTurn(runId: string): void {
@@ -803,7 +831,7 @@ export class ContinuousRunCoordinator<TAttachment> {
 
   async dispatch(sessionId: string): Promise<void> {
     if (this.suspended || this.options.stopped()) return;
-    if ([...this.steerInFlight.values()].some((entry) => entry.sessionId === sessionId)) return;
+    if (this.hasNativeSteerInFlight(sessionId)) return;
     const active = this.options.runtime.activeSessionRun(sessionId);
     if (active?.status === 'CANCELLING') return;
     this.resumeDeferredQueue(sessionId);
@@ -853,7 +881,7 @@ export class ContinuousRunCoordinator<TAttachment> {
           return;
         }
       }
-      if (!this.goalCurrent(pending)) {
+      if (!this.isGoalCurrent(pending)) {
         this.deleteQueueItem(item.id);
         this.schedule(sessionId);
         return;
@@ -882,7 +910,7 @@ export class ContinuousRunCoordinator<TAttachment> {
       if (turn === undefined) throw new Error('RUN_TURN_NOT_FOUND');
       this.options.emitConversation(turn);
     } else if (executionId === undefined && pending !== undefined) {
-      if (!this.goalCurrent(pending)) {
+      if (!this.isGoalCurrent(pending)) {
         this.rejectStaleGoal(active.id);
         return;
       }
@@ -895,7 +923,7 @@ export class ContinuousRunCoordinator<TAttachment> {
     }
     if (executionId === undefined || pending === undefined) return;
     if (this.executionDispatches.has(executionId)) return;
-    if (!this.goalCurrent(pending)) {
+    if (!this.isGoalCurrent(pending)) {
       this.rejectStaleGoal(executionId);
       return;
     }
@@ -941,7 +969,7 @@ export class ContinuousRunCoordinator<TAttachment> {
           this.options.runtime.currentExecutionId(active.id) !== executionId)
       )
         throw new Error('MARCTL_EXECUTION_AUTHORIZATION_INVALID');
-      if (!this.goalCurrent(pending)) {
+      if (!this.isGoalCurrent(pending)) {
         this.executionDispatches.delete(executionId);
         this.rejectStaleGoal(executionId);
         return;
@@ -1074,6 +1102,27 @@ export class ContinuousRunCoordinator<TAttachment> {
     return changed;
   }
 
+  private retireInterruptedGoalQueue(sessionId: string): void {
+    for (const id of this.options.runtime.sessionQueue(sessionId).itemIds) {
+      const steer = this.steerInFlight.get(id);
+      if (this.options.runtime.getQueueItem(id)?.goalInput === true) {
+        // Ownership is known at admission, before preparation installs a Goal reference.
+        if (steer === undefined) this.deleteQueueItem(id, false);
+        continue;
+      }
+      const pending = this.preparedInputs.get(id);
+      if (pending?.goal === undefined) continue;
+      // User guidance remains ordinary FIFO work if a native receipt does not consume it.
+      const { goal: _goal, ...ordinary } = pending;
+      this.preparedInputs.set(
+        id,
+        steer === undefined
+          ? ordinary
+          : { ...ordinary, input: steer.unsteeredInput, steering: false }
+      );
+    }
+  }
+
   removePendingQueue(sessionId: string, preservedItemId?: string): void {
     for (const itemId of [...this.options.runtime.sessionQueue(sessionId).itemIds]) {
       if (itemId === preservedItemId) continue;
@@ -1122,6 +1171,8 @@ export class ContinuousRunCoordinator<TAttachment> {
     sessionId: string,
     throwOnError = false
   ): Promise<string | undefined> {
+    // A receiving item is still owned by its Runner until the receipt settles.
+    if (this.hasNativeSteerInFlight(sessionId)) return;
     if (this.options.runtime.activeSessionRun(sessionId) !== undefined) {
       this.schedule(sessionId);
       return;
@@ -1129,10 +1180,11 @@ export class ContinuousRunCoordinator<TAttachment> {
     const itemId = this.nextQueueItem(sessionId);
     if (itemId === undefined) return;
     const pending = this.preparedInputs.get(itemId);
-    if (pending === undefined) throw new Error('QUEUE_INPUT_LOST');
+    // A resumed queue can still have an admitted item preparing at its head.
+    if (pending === undefined) return;
     const item = this.options.runtime.getQueueItem(itemId);
     if (item === undefined) throw new Error('QUEUE_ITEM_INVALID');
-    if (!this.goalCurrent(pending)) {
+    if (!this.isGoalCurrent(pending)) {
       this.deleteQueueItem(item.id);
       return this.startIdleQueue(sessionId, throwOnError);
     }
@@ -1250,15 +1302,18 @@ export class ContinuousRunCoordinator<TAttachment> {
     return item;
   }
 
-  private goalCurrent(pending: PreparedExecutionInput<TAttachment>): boolean {
-    return (
-      pending.goal === undefined ||
-      this.options.goalCurrent?.(pending as PreparedExecutionInput<unknown>) !== false
-    );
+  isGoalCurrent(input: Pick<PreparedExecutionInput, 'sessionId' | 'goal'>): boolean {
+    return input.goal === undefined || this.options.goalCurrent?.(input) !== false;
   }
 
-  private rejectStaleGoal(runId: string): void {
+  private hasNativeSteerInFlight(sessionId: string): boolean {
+    return [...this.steerInFlight.values()].some((entry) => entry.sessionId === sessionId);
+  }
+
+  rejectStaleGoal(runId: string): void {
     this.remove(runId);
+    // Invalidation is a deliberate handoff, not a Runner interruption of the newer Goal.
+    this.options.markInterrupted(runId);
     this.options.emitRun(runId, 'run.completed', { code: 'GOAL_SUBMISSION_STALE' }, 'INTERRUPTED');
   }
 
