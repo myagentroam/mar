@@ -1401,14 +1401,14 @@ for (const theme of ['daylight', 'dark']) {
       await expect(thinking.locator('p')).toContainText('Full thinking detail');
       await expect(thinking.locator('p')).toContainText('Second thinking line');
       await expect(subtitle).toHaveCount(0);
-      await thinking.locator('summary').click();
       await page.getByTestId('publish-reasoning-summary').click();
       await expect(preview).toHaveText('Public summary');
-      await expect(subtitle).toHaveText(thinkingPreview);
-      const summary = process.locator('.reasoning-group').last();
-      await expect(summary.locator('.reasoning-subtitle')).toHaveText('Public summary');
-      await summary.locator('summary').click();
-      await expect(summary.locator('p')).toContainText('Full summary detail');
+      await expect(process.locator('.reasoning-group')).toHaveCount(1);
+      await expect(thinking.locator('details')).toHaveAttribute('open', '');
+      await expect(thinking.locator('p')).toContainText('Full thinking detail');
+      await expect(thinking.locator('p')).toContainText('Full summary detail');
+      await thinking.locator('summary').click();
+      await expect(subtitle).toHaveText('Public summary');
       await heading.click();
       await expect(heading).toHaveAttribute('aria-expanded', 'false');
       await expect(preview).toHaveText('Public summary');
@@ -1418,7 +1418,7 @@ for (const theme of ['daylight', 'dark']) {
       await expect(heading).toHaveAttribute('aria-expanded', 'true');
       await expect(heading.locator('.process-activity-label')).toHaveText('Completed');
       await expect(preview).toHaveCount(0);
-      await expect(process.locator('.reasoning-subtitle').first()).toHaveText(thinkingPreview);
+      await expect(process.locator('.reasoning-subtitle')).toHaveText('Public summary');
       const summaryReply = page.getByText('Finished reviewing files.', { exact: true });
       await expect(summaryReply).toBeVisible();
       await expect(
