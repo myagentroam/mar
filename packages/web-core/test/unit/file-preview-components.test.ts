@@ -576,17 +576,28 @@ describe.each(['zh-CN', 'en-US'] as const)('public file preview components (%s)'
     );
     expect(failed).not.toContain('diff-minimap');
 
-    const full = await render(GitDiffViewer, {
+    const deletedLastLine = await render(GitDiffViewer, {
       ...base,
       diff: { text: '@@ -1,1 +0,0 @@\n-old', afterText: '' },
       loading: false,
       source: 'WORKING_TREE'
     });
-    expect(full).toContain('unified-diff-code');
-    expect(full).toContain(i18n.global.t('generated.gitDiffViewer.emptyFile'));
-    expect(full).not.toContain(
+    expect(deletedLastLine).toContain('unified-diff-code');
+    expect(deletedLastLine).toContain('unified-diff-line is-deleted');
+    expect(deletedLastLine).toContain('>old<');
+    expect(deletedLastLine).not.toContain(i18n.global.t('generated.gitDiffViewer.emptyFile'));
+    expect(deletedLastLine).not.toContain(
       i18n.global.t('generated.gitDiffViewer.theCurrentNodeDidNotReturnThe')
     );
+
+    const emptyFile = await render(GitDiffViewer, {
+      ...base,
+      diff: { afterText: '' },
+      loading: false,
+      source: 'WORKING_TREE'
+    });
+    expect(emptyFile).toContain('unified-diff-code');
+    expect(emptyFile).toContain(i18n.global.t('generated.gitDiffViewer.emptyFile'));
 
     const unifiedText = '@@ -1 +1 @@\n-old\n+new';
     const fallback = await render(GitDiffViewer, {

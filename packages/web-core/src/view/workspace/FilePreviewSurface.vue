@@ -12,6 +12,8 @@ const closing = ref(false);
 let finishClose: ((closed: boolean) => void) | undefined;
 
 function focusContent(): void {
+  // Hand off the default panel focus before the enter animation can paint its outline.
+  // Keep any explicit autofocus target (such as Close while a file is being checked).
   if (dialog.value?.panel === document.activeElement) emit('focus');
 }
 
@@ -59,7 +61,7 @@ defineExpose({ close, cancelClose });
     align-center
     destroy-on-close
     class="file-preview-surface"
-    @opened="focusContent"
+    @focus="focusContent"
     @closed="closed"
   >
     <template #header />

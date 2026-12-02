@@ -6,7 +6,7 @@ const productRoot = resolve(import.meta.dirname, '../../..');
 const webRequire = createRequire(resolve(productRoot, 'packages/web-core/package.json'));
 
 export async function startCustomThemeFixture(
-  entry?: string,
+  entry?: string | readonly string[],
   options?: {
     protocolSource?: boolean;
     apiProxy?: string;
@@ -17,13 +17,14 @@ export async function startCustomThemeFixture(
     import(webRequire.resolve('vite')),
     import(webRequire.resolve('@vitejs/plugin-vue'))
   ]);
-  const cacheKey = `${encodeURIComponent(entry ?? 'all')}-${options?.protocolSource ? 'source' : 'dist'}-${randomUUID()}`;
+  const entries = typeof entry === 'string' ? [entry] : (entry ?? ['test/e2e/support/*.html']);
+  const cacheKey = `${encodeURIComponent(entries.join(','))}-${options?.protocolSource ? 'source' : 'dist'}-${randomUUID()}`;
   const server = await createServer({
     root: productRoot,
     cacheDir: resolve(productRoot, `test/runs/theme-vite-${process.pid}-${cacheKey}`),
     configFile: false,
     plugins: [vue.default()],
-    optimizeDeps: { entries: [entry ?? 'test/e2e/support/*.html'] },
+    optimizeDeps: { entries: [...entries] },
     resolve: {
       alias: [
         ...(options?.aliases ?? []),
