@@ -202,6 +202,26 @@ const readTruncation = new URL(location.href).searchParams.get('read-truncation'
 const longPreview = new URL(location.href).searchParams.has('preview');
 const dropReadAssociation = ref(false);
 const readText = '  first file\r\nsecond line\r\n';
+const readManyRanges = new URL(location.href).searchParams.has('read-many-ranges');
+const readResults = readManyRanges
+  ? Array.from({ length: 16 }, (_, index) => ({
+      path: readPath,
+      startLine: index * 100 + 1,
+      endLine: (index + 1) * 100,
+      contentRange: {
+        channel: 'TEXT' as const,
+        start: index * readText.length,
+        end: (index + 1) * readText.length
+      }
+    }))
+  : [
+      {
+        path: readPath,
+        startLine: 3,
+        endLine: 4,
+        contentRange: { channel: 'TEXT' as const, start: 0, end: readText.length }
+      }
+    ];
 const detailOutput = ref<{ blocks: { channel: 'TEXT'; text: string }[]; truncation?: 'SOURCE' }>();
 if (longPreview)
   detailOutput.value = {
@@ -292,7 +312,7 @@ const detailSamples: ToolDetailFixtureItem[] = [
       ...(readAssociation
         ? {
             output: {
-              blocks: [{ channel: 'TEXT', text: readText }],
+              blocks: [{ channel: 'TEXT', text: readText.repeat(readResults.length) }],
               ...(readTruncation === 'HEAD' || readTruncation === 'SOURCE'
                 ? { truncation: readTruncation }
                 : {})
@@ -302,18 +322,7 @@ const detailSamples: ToolDetailFixtureItem[] = [
       toolPresentation: {
         kind: 'READ',
         paths: [readPath],
-        ...(readAssociation
-          ? {
-              results: [
-                {
-                  path: readPath,
-                  startLine: 3,
-                  endLine: 4,
-                  contentRange: { channel: 'TEXT', start: 0, end: readText.length }
-                }
-              ]
-            }
-          : {})
+        ...(readAssociation ? { results: readResults } : {})
       }
     }
   },
