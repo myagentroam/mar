@@ -53,6 +53,7 @@ describe('secondary session Pane lifecycle', () => {
           failed,
           failureCause,
           currentRequest: () => 0,
+          getWatchedSession: () => undefined,
           loader: fakeLoader(load),
           restore: () => cached,
           save: vi.fn(),
@@ -118,6 +119,7 @@ describe('secondary session Pane lifecycle', () => {
         loadingContent: ref(false),
         failed: ref(false),
         currentRequest: () => 0,
+        getWatchedSession: () => undefined,
         loader: fakeLoader(
           vi.fn().mockResolvedValue({
             session: { id: 'a', workspaceId: 'w', runner: 'codex' },
@@ -214,6 +216,7 @@ describe('secondary session Pane lifecycle', () => {
         loadingContent: ref(false),
         failed: ref(false),
         currentRequest: () => revision,
+        getWatchedSession: () => undefined,
         loader: fakeLoader(
           vi.fn((input) => {
             current = input.isCurrent;
@@ -265,6 +268,7 @@ describe('secondary session Pane lifecycle', () => {
         loadingContent: ref(false),
         failed: ref(false),
         currentRequest: () => 0,
+        getWatchedSession: () => undefined,
         loader: fakeLoader(
           vi.fn().mockResolvedValue({
             session: { id: 's', workspaceId: 'w', runner: 'codex' },
@@ -313,6 +317,7 @@ describe('secondary session Pane lifecycle', () => {
           loadingContent: ref(false),
           failed: ref(false),
           currentRequest: () => 0,
+          getWatchedSession: () => undefined,
           loader: fakeLoader(
             vi.fn().mockResolvedValue({
               session: { id: 'a', workspaceId: 'w', runner: 'codex' },

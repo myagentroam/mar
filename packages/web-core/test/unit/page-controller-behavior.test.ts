@@ -2710,62 +2710,106 @@ describe('Workbench controller composition behavior', () => {
       if (synchronized) expect(page.mainPaneController.conversationSyncPending.value).toBe(false);
     }
   );
-  it('clears an Aside history failure when its Watch recovers on reconnect', async () => {
-    const { page } = controller();
-    const workspace = { nodeId: node.id, workspaceId: 'workspace-a' };
-    const session: Session = {
-      id: 'aside-session',
-      workspaceId: workspace.workspaceId,
-      runner: 'codex',
-      externalSessionId: 'native-aside',
-      activity: 'IDLE'
-    };
-    await captured.seedNodes!([{ ...node, nodeAppVersion: '0.11.69' }]);
-    captured.setTarget!(workspace);
-    captured.setWorkspaces!([{ id: workspace.workspaceId, path: '/project', kind: 'DIRECTORY' }]);
-    await captured.seedManifest!({
-      manifestVersion: 1,
-      observedAt: 1,
-      conversation: { available: true, reasonCode: null },
-      sessionAside: { apiVersion: 1 }
-    });
-    captured.setSessions!([session]);
-    const requests: { watchId: string; workbenchConnectionId: string }[] = [];
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      if (String(input).endsWith(`/${session.id}/watch`) && init?.method === 'POST') {
-        const body = JSON.parse(String(init.body));
-        requests.push(body);
-        return requests.length === 1
-          ? Response.json({ code: 'SESSION_HISTORY_INITIAL_FAILED' }, { status: 500 })
-          : Response.json({ watchId: body.watchId, nodeGeneration: 'generation-a' });
-      }
-      return Response.json({ session });
-    });
-    captured.live!.onReady?.('connection-a', true);
-    page.aside.setAsideSurfaceVisible(true);
-    expect(page.aside.openAsideSession({ ...workspace, sessionId: session.id })).toBe(true);
-    const conversation = page.aside.asidePaneController.state.conversation;
-    await vi.waitFor(() => expect(conversation.initialLoadFailed.value).toBe(true));
-
-    captured.live!.onReady?.('connection-b', false);
-    await vi.waitFor(() => expect(requests).toHaveLength(2));
-    const snapshot = (request: (typeof requests)[number]) =>
-      captured.live!.onWatchEvent?.({
-        ...request,
-        ...workspace,
-        type: 'watch.session.snapshot',
-        watchType: 'session',
-        sessionId: session.id,
-        nodeGeneration: 'generation-a',
-        payload: { unit: 'SEGMENT', segments: [], nextCursor: null }
+  it.each(['initial Watch failure', 'session promoted to Main'] as const)(
+    'uses the current Aside session group for notifications after reconnect: %s',
+    async (scenario) => {
+      const { page } = controller();
+      const initialFailure = scenario === 'initial Watch failure';
+      const previousGroup = initialFailure ? 'MAIN' : 'CHILD';
+      const currentGroup = initialFailure ? 'CHILD' : 'MAIN';
+      const workspace = { nodeId: node.id, workspaceId: 'workspace-a' };
+      const session: Session = {
+        id: 'aside-session',
+        workspaceId: workspace.workspaceId,
+        runner: 'codex',
+        externalSessionId: 'native-aside',
+        sessionGroup: 'CHILD',
+        activity: 'IDLE'
+      };
+      await captured.seedNodes!([{ ...node, nodeAppVersion: '0.11.69' }]);
+      captured.setTarget!(workspace);
+      captured.setWorkspaces!([{ id: workspace.workspaceId, path: '/project', kind: 'DIRECTORY' }]);
+      await captured.seedManifest!({
+        manifestVersion: 1,
+        observedAt: 1,
+        conversation: { available: true, reasonCode: null },
+        sessionGroups: { apiVersion: 1 },
+        sessionAside: { apiVersion: 1 }
       });
-    snapshot(requests[0]!);
-    expect(conversation.initialLoadFailed.value).toBe(true);
-    snapshot(requests[1]!);
-    await flushComponent();
-    expect(conversation.initialLoadFailed.value).toBe(false);
-    expect(conversation.initialFailureCause.value).toBeUndefined();
-  });
+      page.sessionList.selectWorkspaceSessionGroup(previousGroup);
+      const requests: { watchId: string; workbenchConnectionId: string }[] = [];
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        if (String(input).endsWith(`/${session.id}/watch`) && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body));
+          requests.push(body);
+          return requests.length === 1 && initialFailure
+            ? Response.json({ code: 'SESSION_HISTORY_INITIAL_FAILED' }, { status: 500 })
+            : Response.json({ watchId: body.watchId, nodeGeneration: 'generation-a' });
+        }
+        return Response.json({ session });
+      });
+      captured.live!.onReady?.('connection-a', true);
+      page.aside.setAsideSurfaceVisible(true);
+      expect(page.aside.openAsideSession({ ...workspace, sessionId: session.id })).toBe(true);
+      const conversation = page.aside.asidePaneController.state.conversation;
+      const snapshot = (request: (typeof requests)[number], sessionGroup: 'MAIN' | 'CHILD') =>
+        captured.live!.onWatchEvent?.({
+          ...request,
+          ...workspace,
+          type: 'watch.session.snapshot',
+          watchType: 'session',
+          sessionId: session.id,
+          nodeGeneration: 'generation-a',
+          payload: {
+            kind: 'session-watch-snapshot',
+            sequence: 1,
+            session: { ...session, sessionGroup },
+            runs: [],
+            conversation: { unit: 'SEGMENT', segments: [], nextCursor: null }
+          }
+        });
+      await vi.waitFor(() => expect(requests).toHaveLength(1));
+      if (initialFailure) {
+        await vi.waitFor(() => expect(conversation.initialLoadFailed.value).toBe(true));
+      } else {
+        snapshot(requests[0]!, 'CHILD');
+        await flushComponent();
+        conversation.confirmInitialRender(conversation.initialRenderVersion.value);
+        await vi.waitFor(() => expect(conversation.loadingInitial.value).toBe(false));
+      }
+
+      captured.live!.onReady?.('connection-b', false);
+      await vi.waitFor(() => expect(requests).toHaveLength(2));
+      snapshot(requests[0]!, 'CHILD');
+      expect(conversation.initialLoadFailed.value).toBe(initialFailure);
+      snapshot(requests[1]!, currentGroup);
+      await flushComponent();
+      expect(conversation.initialLoadFailed.value).toBe(false);
+      expect(conversation.initialFailureCause.value).toBeUndefined();
+      expect(page.sessionList.workspaceSessionGroup).toBe(previousGroup);
+
+      const now = Date.now();
+      await captured.notificationOptions!.onNotificationClick!({
+        id: 'recovered-aside',
+        source: 'server',
+        kind: 'agent',
+        title: 'Aside update',
+        message: 'The Aside session has an update.',
+        read: false,
+        createdAt: now,
+        updatedAt: now,
+        expiresAt: now + 60_000,
+        target: { targetType: 'WORKSPACE_SESSION', ...workspace, sessionId: session.id }
+      });
+      await flushComponent();
+      expect(page.aside.asideSessionLocation).toMatchObject({
+        ...workspace,
+        sessionId: session.id
+      });
+      expect(requests).toHaveLength(2);
+      expect(page.sessionList.workspaceSessionGroup).toBe(currentGroup);
+    }
+  );
 
   it.each(['CHILD', 'MAIN', undefined] as const)(
     'keeps a newly submitted main session reachable after opening New from %s',

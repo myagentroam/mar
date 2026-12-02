@@ -853,6 +853,8 @@ export function createWorkspaceSessionPaneController(
       failureCause: state.conversation.initialFailureCause,
       currentRequest: state.conversation.currentDetailRequest,
       loader,
+      getWatchedSession: (sessionId) =>
+        watch.hasInitialSessionSnapshot(sessionId) ? state.resolvedSession() : undefined,
       restore: (target) =>
         state.restoreCachedSession(target, options.cache, state.queueProjection.restore),
       save,

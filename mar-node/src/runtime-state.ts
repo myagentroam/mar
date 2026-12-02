@@ -122,8 +122,8 @@ export class NodeRuntimeState {
   private readonly queueVersions = new Map<string, number>();
   /** Snapshot version of the last FIFO membership or ordering change. */
   private readonly queueOrderVersions = new Map<string, number>();
-  /** Each pause owns its snapshot version so late admissions cannot undo a newer pause. */
-  private readonly pausedQueues = new Map<string, number>();
+  /** Keep the last pause/resume revision even after resuming, independent of queue content. */
+  private readonly queueControl = new Map<string, { paused: boolean; version: number }>();
   /** Bounded tombstones reject stale internal start envelopes after terminal cleanup. */
   private readonly terminalRunIds = new Map<string, NodeAgentRun | undefined>();
   /**
@@ -380,7 +380,7 @@ export class NodeRuntimeState {
     const queueVersion = this.queueVersions.get(id);
     const queueOrderVersion = this.queueOrderVersions.get(id);
     const lease = this.leases.get(id);
-    const pauseVersion = this.pausedQueues.get(id);
+    const queueControl = this.queueControl.get(id);
 
     this.sessions.delete(id);
     this.sessions.set(nativeSessionId, next);
@@ -422,9 +422,9 @@ export class NodeRuntimeState {
       this.leases.delete(id);
       this.leases.set(nativeSessionId, lease);
     }
-    if (pauseVersion !== undefined) {
-      this.pausedQueues.delete(id);
-      this.pausedQueues.set(nativeSessionId, pauseVersion);
+    if (queueControl !== undefined) {
+      this.queueControl.delete(id);
+      this.queueControl.set(nativeSessionId, queueControl);
     }
     for (const [key, submission] of [...this.messageSubmissions]) {
       if (!key.startsWith(`${id}\u0000`)) continue;
@@ -671,7 +671,7 @@ export class NodeRuntimeState {
   } {
     return {
       version: this.queueVersions.get(sessionId) ?? 0,
-      paused: this.pausedQueues.has(sessionId),
+      paused: this.queueControl.get(sessionId)?.paused ?? false,
       itemIds: this.queuedItems.get(sessionId) ?? []
     };
   }
@@ -724,7 +724,7 @@ export class NodeRuntimeState {
     sessionId: string,
     content?: string
   ): { readonly item: NodeQueueItem; readonly turn: NodeConversationTurn } | undefined {
-    if (this.pausedQueues.has(sessionId)) return undefined;
+    if (this.queueControl.get(sessionId)?.paused) return undefined;
     const active = this.activeSessionRun(sessionId);
     if (active === undefined) return undefined;
     const queue = this.queuedItems.get(sessionId) ?? [];
@@ -789,17 +789,23 @@ export class NodeRuntimeState {
   }
 
   pauseSessionQueue(sessionId: string): void {
-    this.bumpQueueVersion(sessionId, false);
-    this.pausedQueues.set(sessionId, this.queueVersions.get(sessionId)!);
+    const version = this.bumpQueueVersion(sessionId, false);
+    this.queueControl.set(sessionId, { paused: true, version });
   }
 
   sessionQueuePauseVersion(sessionId: string): number | undefined {
-    return this.pausedQueues.get(sessionId);
+    const control = this.queueControl.get(sessionId);
+    return control?.paused ? control.version : undefined;
+  }
+
+  sessionQueueControlVersion(sessionId: string): number | undefined {
+    return this.queueControl.get(sessionId)?.version;
   }
 
   resumeSessionQueue(sessionId: string): void {
-    if (!this.pausedQueues.delete(sessionId)) return;
-    this.bumpQueueVersion(sessionId, false);
+    if (!this.queueControl.get(sessionId)?.paused) return;
+    const version = this.bumpQueueVersion(sessionId, false);
+    this.queueControl.set(sessionId, { paused: false, version });
   }
 
   reorderSessionQueue(
@@ -1541,7 +1547,7 @@ export class NodeRuntimeState {
     for (const itemId of queued) this.queueItems.delete(itemId);
     this.queueVersions.delete(sessionId);
     this.queueOrderVersions.delete(sessionId);
-    this.pausedQueues.delete(sessionId);
+    this.queueControl.delete(sessionId);
     this.leases.delete(sessionId);
     for (const runId of runIds) {
       this.runs.delete(runId);
@@ -1639,7 +1645,7 @@ export class NodeRuntimeState {
       for (const itemId of queued) this.queueItems.delete(itemId);
       this.queueVersions.delete(sessionId);
       this.queueOrderVersions.delete(sessionId);
-      this.pausedQueues.delete(sessionId);
+      this.queueControl.delete(sessionId);
       this.leases.delete(sessionId);
     }
   }
@@ -1695,10 +1701,11 @@ export class NodeRuntimeState {
     const session = run?.status === 'RUNNING' ? this.sessions.get(run.sessionId) : undefined;
     if (run !== undefined && session !== undefined) this.emitRunChanged(run, session);
   }
-  private bumpQueueVersion(sessionId: string, orderChanged = true): void {
+  private bumpQueueVersion(sessionId: string, orderChanged = true): number {
     const version = (this.queueVersions.get(sessionId) ?? 0) + 1;
     this.queueVersions.set(sessionId, version);
     if (orderChanged) this.queueOrderVersions.set(sessionId, version);
+    return version;
   }
 
   private pruneRetainedExecutionTurns(

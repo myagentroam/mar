@@ -358,6 +358,7 @@ export function createWorkspaceSessionPaneState(options: {
     workspaceTarget,
     sessionId,
     acceptResolvedSession,
+    resolvedSession: () => resolvedSession.value,
     run,
     queueProjection,
     conversation,

@@ -490,12 +490,14 @@ describe('Node steering delivery', () => {
     const f = fixture();
     const old = f.queue('old', 'Older queued input');
     f.runtime.pauseSessionQueue(f.session.id);
+    const queuePauseVersion = f.runtime.sessionQueuePauseVersion(f.session.id)!;
     const item = f.queue('new');
     expect(
       await f.coordinator.settle({
         submissionId: item.id,
         intent: 'REPLACE_CURRENT',
         queueBefore: item.queueBefore,
+        queuePauseVersion,
         steerTarget: { turnId: undefined, executionId: undefined }
       })
     ).toBe('STARTED');

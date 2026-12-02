@@ -274,6 +274,7 @@ export function createWorkspaceSessionPaneLifecycle(options: {
   readonly failureCause: Ref<unknown>;
   readonly currentRequest: () => number;
   readonly loader: ReturnType<typeof createWorkspaceSessionPaneLoader>;
+  readonly getWatchedSession: (sessionId: string) => Session | undefined;
   readonly restore: (target: Extract<DraftTarget, { kind: 'session' }>) => boolean;
   readonly save: () => void;
   readonly cancel: () => void;
@@ -405,11 +406,15 @@ export function createWorkspaceSessionPaneLifecycle(options: {
       };
       reload = () => load(false);
       completeOpening = async () => {
-        // A new exposure already marks the target when the existing load succeeds.
-        if (pending !== undefined) await pending;
-        else if (current() && opened !== undefined)
+        const opening = pending;
+        if (opening !== undefined) await opening;
+        if (!current() || options.failed.value) return undefined;
+        // A reconnect can complete history and refresh the target without another opening load.
+        const session = options.getWatchedSession(captured.sessionId) ?? opened;
+        // A pending opening already marks the target when that load succeeds.
+        if (session !== undefined && (opening === undefined || opened === undefined))
           void options.markRead(captured.nodeId, captured.workspaceId, captured.sessionId);
-        return current() && !options.failed.value ? opened : undefined;
+        return session;
       };
       void load(true);
     },
