@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, useTemplateRef } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
+import { MarTag } from '@myagentroam/mar-ui/tag';
 import { readOverflowText } from '@myagentroam/mar-ui/tooltip';
 import { translate } from '../../service/locale-preference-service.js';
 import type { ScheduleCard, ScheduleSessionScope } from '../../service/scheduled-task-client.js';
@@ -44,11 +45,22 @@ const state = computed(() => {
   if (!enabled) return 'paused';
   return nextRunAt === null ? 'finished' : 'enabled';
 });
+// Green marks an enabled schedule, not an active or successful execution.
+const stateTagTypes = {
+  enabled: 'success',
+  paused: 'info',
+  finished: 'info',
+  offline: 'warning',
+  unbound: 'warning'
+} as const;
 const nextRun = computed(() => {
   const timestamp = props.task.nextRunAt;
   if (timestamp === null) return undefined;
-  const [date, clock] = managementDateTime(timestamp).split(' ');
-  return { date, clock: clock!.slice(0, 5), iso: new Date(timestamp).toISOString() };
+  // The card summarizes the schedule to the minute; keep the exact machine-readable time.
+  return {
+    label: managementDateTime(timestamp).slice(0, -3),
+    iso: new Date(timestamp).toISOString()
+  };
 });
 const previewTooltip = () => {
   const element = preview.value;
@@ -139,15 +151,16 @@ function onCardClick(event: MouseEvent): void {
           <dt>{{ msg('nextRun') }}</dt>
           <dd>
             <time v-if="nextRun" class="next-run" :datetime="nextRun.iso">
-              <span class="run-clock">{{ nextRun.clock }}</span>
-              <span class="run-date">{{ nextRun.date }}</span>
+              {{ nextRun.label }}
             </time>
             <span v-else class="no-upcoming">{{ msg('noUpcoming') }}</span>
           </dd>
         </div>
         <div class="schedule-state">
           <dt class="state-label">{{ msg('historyStatus') }}</dt>
-          <dd :class="{ 'state--attention': state === 'unbound' }">{{ msg(state) }}</dd>
+          <dd>
+            <MarTag class="state-tag" :type="stateTagTypes[state]">{{ msg(state) }}</MarTag>
+          </dd>
         </div>
         <div class="card-meta">
           <dt>{{ msg('owner') }}</dt>
@@ -283,13 +296,7 @@ dd {
   overflow-wrap: anywhere;
 }
 .next-run {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.125rem 0.5rem;
   font-variant-numeric: tabular-nums;
-}
-.run-clock {
   color: var(--mar-text-primary);
   font-size: var(--mar-font-size-title);
   font-weight: 600;
@@ -300,8 +307,8 @@ dd {
   padding-block: 0.25rem;
   color: var(--mar-text-muted);
 }
-.schedule-state {
-  font-weight: 500;
+.schedule-state .state-tag {
+  white-space: normal;
 }
 .state-label {
   position: absolute;
@@ -310,9 +317,6 @@ dd {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-.state--attention {
-  color: var(--mar-color-warning-text);
 }
 .card-layout .card-actions {
   grid-area: actions;
@@ -325,9 +329,6 @@ dd {
     grid-template-areas: 'heading schedule' 'objective schedule' 'actions schedule';
     grid-template-columns: minmax(0, 1fr) minmax(0, 34%);
     grid-template-rows: auto 1fr auto;
-  }
-  .next-run {
-    flex-direction: column;
   }
 }
 </style>
