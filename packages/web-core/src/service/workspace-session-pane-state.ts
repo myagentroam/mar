@@ -158,7 +158,6 @@ export function createWorkspaceSessionPaneState(options: {
   const skillTokens = createComposerSkillTokenService(draft.skillTokens);
   watch(draft.input, draft.persist);
   watch(draft.skillTokens, draft.persist, { deep: true });
-  watch(draft.references, draft.persist, { deep: true });
   const submission = options.submissions.bind(() => {
     const target = options.draftTarget.value;
     return target === undefined ? undefined : options.submissions.forTarget(target);
@@ -372,6 +371,7 @@ export function createWorkspaceSessionPaneState(options: {
       const slot = options.drafts.forTarget(target, options.pane);
       return (quote) => {
         if (options.draftTarget.value !== target || !enabled()) return false;
+        if (quote.source === 'assistant' && target.kind !== 'session') return false;
         try {
           slot.references.value = appendComposerQuote(
             slot.references.value,

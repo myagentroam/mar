@@ -1,4 +1,5 @@
 import { computed, ref } from 'vue';
+import type { ComposerReference } from '@myagentroam/protocol';
 import { workspaceTargetRef } from './support/workspace-fixture.js';
 import { describe, expect, it } from 'vitest';
 import { COMPOSER_SKILL_TOKEN_PLACEHOLDER } from '../../src/service/composer-skill-token-service.js';
@@ -231,6 +232,53 @@ describe('Web Workspace Draft State', () => {
     expect(aside.queueEdit.value).toBeUndefined();
   });
 
+  it('does not restore a released Session’s reply excerpt if deletion cannot save the shared draft', () => {
+    const values = new Map<string, string>();
+    let quotaExceeded = false;
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (quotaExceeded) throw new Error('quota');
+        values.set(key, value);
+      },
+      removeItem: (key: string) => void values.delete(key)
+    };
+    const target = { kind: 'session' as const, nodeId: 'n', workspaceId: 'w', sessionId: 's' };
+    const owner = createSessionDraftService({ target: ref(undefined), storage });
+    const slot = owner.forTarget(target);
+    slot.input.value = 'Keep the shared opinion';
+    const reply: ComposerReference = {
+      type: 'quote',
+      source: 'assistant',
+      id: 'quote',
+      label: 'Reply excerpt',
+      messageId: 'reply',
+      text: 'Deleted Session excerpt'
+    };
+    slot.references.value = [reply];
+    owner.releaseWorkspace('n', 'w');
+    expect(slot.persist()).toBe(false);
+    expect(createSessionDraftService({ target: ref(target), storage }).references.value).toEqual([
+      reply
+    ]);
+
+    quotaExceeded = true;
+    owner.releaseSession('n', 'w', 's');
+    expect(owner.forTarget(target).references.value).toEqual([]);
+    const survivor = owner.forTarget({ ...target, sessionId: 'survivor' });
+    expect(survivor.input.value).toBe('Keep the shared opinion');
+    expect(survivor.references.value).toEqual([]);
+    expect(createSessionDraftService({ target: ref(target), storage }).references.value).toEqual(
+      []
+    );
+
+    quotaExceeded = false;
+    owner.releaseWorkspace('n', 'w');
+    expect(createSessionDraftService({ target: ref(target), storage }).references.value).toEqual(
+      []
+    );
+  });
+
   it.each([false, true])(
     'keeps the durable legacy input if its Workspace migration fails (all writes fail: %s)',
     (allWritesFail) => {
@@ -301,14 +349,27 @@ describe('Web Workspace Draft State', () => {
     const first = owner.forTarget(target);
     first.input.value = 'previous account';
     first.queueEdit.value = { queueItemId: 'q', content: 'private edit', tags: '', origin: '' };
+    const excerpt: ComposerReference = {
+      type: 'quote',
+      source: 'assistant',
+      id: 'quote',
+      label: 'Reply excerpt',
+      messageId: 'reply',
+      text: 'Previous account excerpt'
+    };
+    first.references.value = [excerpt];
     owner.releaseWorkspace('n', 'w');
     expect(values.size).toBeGreaterThan(2);
+    expect(createSessionDraftService({ target: ref(target), storage }).references.value).toEqual([
+      excerpt
+    ]);
     owner.clear();
     expect([...values]).toEqual([['mar.locale', 'en-US']]);
     first.persist();
     const next = createSessionDraftService({ target: ref(target), storage });
     expect(next.input.value).toBe('');
     expect(next.queueEdit.value).toBeUndefined();
+    expect(next.references.value).toEqual([]);
   });
 
   it('persists and restores a queue edit with its hidden source metadata for only its target', () => {

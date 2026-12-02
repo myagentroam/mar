@@ -41,12 +41,60 @@ export interface DraftSettlement {
 }
 
 type ComposerDraft = Pick<DraftSlot, 'input' | 'skillTokens' | 'references'>;
+type AssistantQuote = Extract<ComposerReference, { type: 'quote'; source: 'assistant' }>;
+type PositionedQuote = readonly [position: number, quote: AssistantQuote];
+
+function isAssistantQuote(reference: ComposerReference): reference is AssistantQuote {
+  return reference.type === 'quote' && reference.source === 'assistant';
+}
+
+/** Keep the user-selected order without storing another Session's snapshots in the Pane draft. */
+function bindReferences(
+  shared: ComposerDraft['references'],
+  assistantQuotes: Ref<readonly PositionedQuote[]> | undefined
+): DraftSlot['references'] {
+  return computed({
+    get: () => {
+      const quotes = assistantQuotes?.value;
+      if (!quotes?.length) return shared.value;
+      const result = [...shared.value];
+      for (const [position, quote] of quotes) result.splice(position, 0, quote);
+      return result;
+    },
+    set: (references) => {
+      const nextShared: ComposerReference[] = [];
+      const nextQuotes: PositionedQuote[] = [];
+      references.forEach((reference, index) => {
+        if (isAssistantQuote(reference)) nextQuotes.push([index, reference]);
+        else nextShared.push(reference);
+      });
+      // Submissions compare snapshots by identity. Editing one Session's quotes must not
+      // invalidate another Session's captured references through a redundant shared write.
+      if (
+        nextShared.length !== shared.value.length ||
+        nextShared.some((item, i) => item !== shared.value[i])
+      )
+        shared.value = nextShared;
+      const previous = assistantQuotes?.value;
+      if (
+        assistantQuotes !== undefined &&
+        previous !== undefined &&
+        (nextQuotes.length !== previous.length ||
+          nextQuotes.some(
+            ([position, quote], i) => position !== previous[i]?.[0] || quote !== previous[i]?.[1]
+          ))
+      )
+        assistantQuotes.value = nextQuotes;
+    }
+  });
+}
 
 interface DraftEntry {
   readonly target: DraftTarget;
   readonly pane: DraftPane;
   readonly storageKey: string;
   readonly queueKey: string;
+  readonly quoteKey: string | undefined;
   readonly slot: DraftSlot;
 }
 
@@ -85,10 +133,13 @@ export function createSessionDraftService(options: {
       target.kind,
       target.kind === 'session' ? target.sessionId : null
     ])}`;
+  const quoteKeyFor = (target: Extract<DraftTarget, { kind: 'session' }>, pane: DraftPane) =>
+    `mar.workbench.reply-quotes.${JSON.stringify([target.nodeId, target.workspaceId, target.sessionId, pane])}`;
 
   const composers = new Map<string, ComposerDraft>();
   const migratedComposers = new Set<string>();
   const queueEdits = new Map<string, Ref<QueueEditDraft | undefined>>();
+  const replyQuotes = new Map<string, Ref<readonly PositionedQuote[]>>();
   const slots = new Map<string, DraftEntry>();
   const boundTargets: {
     readonly target: Readonly<Ref<DraftTarget | undefined>>;
@@ -101,12 +152,14 @@ export function createSessionDraftService(options: {
     const entries = [...slots.values(), ...retained];
     const composerKeys = new Set(entries.map((entry) => entry.storageKey));
     const queueKeys = new Set(entries.map((entry) => entry.queueKey));
+    const quoteKeys = new Set(entries.map((entry) => entry.quoteKey));
     for (const key of composers.keys())
       if (!composerKeys.has(key)) {
         composers.delete(key);
         migratedComposers.delete(key);
       }
     for (const key of queueEdits.keys()) if (!queueKeys.has(key)) queueEdits.delete(key);
+    for (const key of replyQuotes.keys()) if (!quoteKeys.has(key)) replyQuotes.delete(key);
   }
 
   function releaseWhere(
@@ -148,9 +201,41 @@ export function createSessionDraftService(options: {
     return { input: ref(''), skillTokens: ref([]), references: ref([]) };
   }
 
+  function readReplyQuotes(key: string): readonly PositionedQuote[] {
+    try {
+      const entries: unknown = JSON.parse(storage.getItem(key) ?? 'null');
+      if (!Array.isArray(entries)) return [];
+      return entries.slice(0, 128).flatMap((entry): PositionedQuote[] => {
+        if (
+          !Array.isArray(entry) ||
+          typeof entry[0] !== 'number' ||
+          !Number.isInteger(entry[0]) ||
+          entry[0] < 0 ||
+          entry[0] >= 128
+        )
+          return [];
+        const [quote] = normalizeComposerReferences([entry[1]]);
+        return quote !== undefined && isAssistantQuote(quote) ? [[entry[0], quote]] : [];
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  function persistReplyQuotes(key: string, quotes: readonly PositionedQuote[]): boolean {
+    try {
+      if (quotes.length > 0) storage.setItem(key, JSON.stringify(quotes));
+      else if (storage.getItem(key) !== null) storage.removeItem(key);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function forTarget(target: DraftTarget, pane: DraftPane = 'main'): DraftSlot {
     const storageKey = keyFor(target, pane)!;
     const queueKey = queueKeyFor(target);
+    const quoteKey = target.kind === 'session' ? quoteKeyFor(target, pane) : undefined;
     const slotKey = `${queueKey}.${pane}`;
     let slot = slots.get(slotKey)?.slot;
     if (slot === undefined) {
@@ -161,6 +246,13 @@ export function createSessionDraftService(options: {
         restoreInto(storageKey, composer);
       }
       migrateLegacyComposer(target, pane, storageKey, composer);
+      const scopedQuotes =
+        quoteKey === undefined
+          ? undefined
+          : (replyQuotes.get(quoteKey) ??
+            ref<readonly PositionedQuote[]>(readReplyQuotes(quoteKey)));
+      if (quoteKey !== undefined && scopedQuotes !== undefined)
+        replyQuotes.set(quoteKey, scopedQuotes);
       const existingQueueEdit = queueEdits.get(queueKey);
       const queueEdit = existingQueueEdit ?? ref<QueueEditDraft>();
       const restoreQueue = () => {
@@ -194,6 +286,7 @@ export function createSessionDraftService(options: {
       }
       slot = {
         ...composer,
+        references: bindReferences(composer.references, scopedQuotes),
         queueEdit,
         retain: () => {
           const entry = slots.get(slotKey);
@@ -218,16 +311,22 @@ export function createSessionDraftService(options: {
         restore: () => {
           if (slots.get(slotKey)?.slot !== slot) return;
           restoreInto(storageKey, composer);
+          if (quoteKey !== undefined && scopedQuotes !== undefined)
+            scopedQuotes.value = readReplyQuotes(quoteKey);
           restoreQueue();
         },
         persist: () => {
           if (slots.get(slotKey)?.slot !== slot) return false;
           const saved = persistSlot(storageKey, composer);
+          const quotesSaved =
+            quoteKey === undefined ||
+            scopedQuotes === undefined ||
+            persistReplyQuotes(quoteKey, scopedQuotes.value);
           try {
             if (queueEdit.value !== undefined)
               storage.setItem(queueKey, JSON.stringify(queueEdit.value));
             else if (storage.getItem(queueKey) !== null) storage.setItem(queueKey, 'null');
-            return saved;
+            return saved && quotesSaved;
           } catch {
             // Queue editing remains available in memory when storage is unavailable.
             return false;
@@ -236,7 +335,7 @@ export function createSessionDraftService(options: {
       };
     }
     slots.delete(slotKey);
-    slots.set(slotKey, { target, pane, storageKey, queueKey, slot });
+    slots.set(slotKey, { target, pane, storageKey, queueKey, quoteKey, slot });
     trim();
     return slot;
   }
@@ -271,7 +370,12 @@ export function createSessionDraftService(options: {
       }),
       references: computed({
         get: () => current().references.value,
-        set: (value) => (current().references.value = value)
+        set: (value) => {
+          // Persist the edited slot, not whichever Session is active on the next render.
+          const slot = current();
+          slot.references.value = value;
+          slot.persist();
+        }
       }),
       queueEdit: computed({
         get: () => current().queueEdit.value,
@@ -326,7 +430,11 @@ export function createSessionDraftService(options: {
           sessionDraftsMigrated?: unknown;
         };
         if (parsed.sessionDraftsMigrated === true) migratedComposers.add(storageKey);
-        references.value = normalizeComposerReferences(parsed.references);
+        // Old Pane drafts have no reliable owner for an assistant excerpt. Never attach it
+        // to the first Session opened after an upgrade.
+        references.value = normalizeComposerReferences(parsed.references).filter(
+          (item) => !isAssistantQuote(item)
+        );
         const restoredInput = typeof parsed.input === 'string' ? parsed.input : '';
         const restoredTokens = normalizeComposerSkillTokens(parsed.skillTokens).map((token) => ({
           ...token,
@@ -406,8 +514,14 @@ export function createSessionDraftService(options: {
         )
           retained.delete(lease);
       const queueKey = queueKeyFor(target);
-      // Resolve Main first so a legacy Composer is migrated before its old key is removed.
+      // Resolve Main first for legacy Composer migration. This may load a released slot's
+      // excerpts; clear them before release, which can retain the slot if saving fails.
       forTarget(target).queueEdit.value = undefined;
+      const quoteKeys = (['main', 'aside'] as const).map((pane) => quoteKeyFor(target, pane));
+      for (const key of quoteKeys) {
+        const quotes = replyQuotes.get(key);
+        if (quotes !== undefined) quotes.value = [];
+      }
       const saved = releaseWhere(
         (target) =>
           target.kind === 'session' &&
@@ -421,6 +535,13 @@ export function createSessionDraftService(options: {
         storage.removeItem(queueKey);
       } catch {
         // The deleted edit is already cleared in memory when storage is unavailable.
+      }
+      for (const key of quoteKeys) {
+        try {
+          storage.removeItem(key);
+        } catch {
+          // The deleted Session's excerpts are already cleared in memory.
+        }
       }
       const legacyKey = legacyKeyFor(target);
       try {
@@ -447,6 +568,7 @@ export function createSessionDraftService(options: {
       for (const entry of [...slots.values(), ...retained]) {
         keys.add(entry.storageKey);
         keys.add(entry.queueKey);
+        if (entry.quoteKey !== undefined) keys.add(entry.quoteKey);
         keys.add(legacyKeyFor(entry.target));
       }
       try {
@@ -459,7 +581,8 @@ export function createSessionDraftService(options: {
                 'mar.workbench.draft.',
                 'mar.workbench.aside-draft.',
                 'mar.workbench.session-draft.',
-                'mar.workbench.queue-edit.'
+                'mar.workbench.queue-edit.',
+                'mar.workbench.reply-quotes.'
               ].some((prefix) => key.startsWith(prefix))
             )
               keys.add(key);
@@ -479,6 +602,7 @@ export function createSessionDraftService(options: {
       composers.clear();
       migratedComposers.clear();
       queueEdits.clear();
+      replyQuotes.clear();
       empty.clear();
     }
   };
