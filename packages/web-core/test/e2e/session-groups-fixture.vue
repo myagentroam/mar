@@ -150,7 +150,7 @@ const props = {
   searching: false,
   refreshing: false,
   workspaceManageable: false,
-  hasUnread: () => true
+  unreadKind: () => 'unread' as const
 };
 </script>
 
@@ -216,7 +216,7 @@ const props = {
         :direct-available="() => false"
         :direct-description="() => undefined"
         :run-activity="service.workspaceRunActivity"
-        :has-unread="() => false"
+        :unread-kind="() => undefined"
       />
       <ConversationHeader
         :session="sessions[0]"

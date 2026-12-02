@@ -2335,7 +2335,8 @@ for (const language of [
     browseNext: '向右浏览工作区标签',
     unread: '未读',
     running: '运行中',
-    workspaceRunning: '工作区有活动任务'
+    workspaceRunning: '工作区有活动任务',
+    workspaceUnread: '工作区有未读会话通知'
   },
   {
     locale: 'en-US',
@@ -2345,7 +2346,8 @@ for (const language of [
     browseNext: 'Browse next workspace tabs',
     unread: 'Unread',
     running: 'Running',
-    workspaceRunning: 'Workspace has an active task'
+    workspaceRunning: 'Workspace has an active task',
+    workspaceUnread: 'Workspace has unread session notifications'
   }
 ] as const) {
   test(
@@ -2459,7 +2461,9 @@ for (const language of [
       recentRuns = [run('first-task', 'RUNNING'), run('second-task', 'CANCELLING')];
       await invalidate({ type: 'recent-run.updated', run: recentRuns[0] });
       await expect(first.getByRole('tab')).toHaveAttribute('aria-selected', 'false');
-      await expect(first.getByRole('tab')).toHaveAccessibleDescription(language.workspaceRunning);
+      await expect(first.getByRole('tab')).toHaveAccessibleDescription(
+        `${language.workspaceRunning}, ${language.workspaceUnread}`
+      );
       await expect(first.locator('.workspace-tab-running')).toBeVisible();
       await expect(first.locator('.workspace-tab-unread')).toHaveText(language.unread);
       await expect(second.locator('.workspace-tab-running, .workspace-tab-unread')).toHaveCount(0);
@@ -2543,7 +2547,9 @@ for (const language of [
         .locator('.workspace-tab-menu-list [role="menuitem"]')
         .filter({ hasText: 'project-1' });
       await expect(menuItem.locator('.workspace-tab-unread')).toHaveText(language.unread);
-      await expect(menuItem).toHaveAccessibleDescription(language.workspaceRunning);
+      await expect(menuItem).toHaveAccessibleDescription(
+        `${language.workspaceRunning}, ${language.workspaceUnread}`
+      );
       await expectActivityIndicator(
         menuItem.locator('.workspace-tab-running'),
         language.workspaceRunning,
@@ -2557,7 +2563,9 @@ for (const language of [
       await first.scrollIntoViewIfNeeded();
       await expect(first.locator('.workspace-tab-unread')).toBeVisible();
       await expect(first.locator('.workspace-tab-running')).toHaveCSS('flex-shrink', '0');
-      await expect(first.getByRole('tab')).toHaveAccessibleDescription(language.workspaceRunning);
+      await expect(first.getByRole('tab')).toHaveAccessibleDescription(
+        `${language.workspaceRunning}, ${language.workspaceUnread}`
+      );
       await expectActivityIndicator(workspaceDot, language.workspaceRunning, palette);
       const bounds = await first.locator('.workspace-tab-unread').boundingBox();
       const tabBounds = await first.boundingBox();

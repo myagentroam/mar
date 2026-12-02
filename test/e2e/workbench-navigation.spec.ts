@@ -133,6 +133,19 @@ for (const theme of ['dark', 'daylight']) {
     await expect(page.locator('[data-session-id="session-1"] .mar-session-activity')).toBeVisible();
     await expect(page.locator('[data-session-id="session-3"] .session-unread-label')).toBeVisible();
     await expect(page.locator('[data-tab-id="docs"] .workspace-tab-unread')).toBeVisible();
+    const urgent = page.locator('[data-tab-id="docs"] .workspace-tab-unread');
+    const request = page.locator('[data-session-id="session-3"] .session-unread-label');
+    const plain = page.locator('[data-session-id="session-4"] .session-unread-label');
+    await expect(urgent.locator('.mar-unread-text')).toHaveText('Urgent');
+    await expect(request.locator('.mar-unread-text')).toHaveText('Review');
+    await expect(plain.locator('.mar-unread-text')).toHaveText('Unread');
+    await expect(urgent).toHaveAttribute('data-tone', 'danger');
+    await expect(request).toHaveAttribute('data-tone', 'warning');
+    for (const badge of [urgent, request])
+      await expect(badge).toHaveCSS(
+        'font-size',
+        await plain.evaluate((element) => getComputedStyle(element).fontSize)
+      );
     await expect(page.locator('[data-tab-id="workbench"] .workspace-tab-running')).toBeVisible();
     await page.locator('.session-search input').fill('keyboard');
     await page.locator('.session-search input').press('Enter');

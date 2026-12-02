@@ -1,5 +1,6 @@
 import type { ServerNotification } from '@myagentroam/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { i18n } from '../../src/service/locale-preference-service';
 import {
   createWorkbenchNotificationService,
   parseStoredWorkbenchNotifications,
@@ -13,6 +14,7 @@ import {
   elapsedDurationLabel,
   recentRunTimeReference
 } from '../../src/util/notification-presentation';
+import { unreadLabelKey } from '../../src/util/notification-unread';
 import { ApiError } from '../../src/util/api-error';
 
 type SessionTarget = Exclude<NotificationTarget, { targetType: 'SCHEDULED_TASK' }>;
@@ -720,6 +722,13 @@ describe('expired notification ID cleanup', () => {
 });
 
 describe('Web Workbench notification state', () => {
+  it('uses single-word English labels for every unread badge', () => {
+    const kinds = ['urgent', 'approval', 'userInput', 'reviewRequested', 'unread'] as const;
+    expect(
+      kinds.map((kind) => i18n.global.t(unreadLabelKey(kind), {}, { locale: 'en-US' }))
+    ).toEqual(['Urgent', 'Approval', 'Question', 'Review', 'Unread']);
+  });
+
   it('opens a scheduled-task notification by its own ID without reading another session', async () => {
     const entry = {
       ...notification('scheduled-result'),
@@ -1494,6 +1503,59 @@ describe('Web Workbench notification state', () => {
       entry.id === 'tail' ? { ...entry, read: true } : entry
     );
     expect(state.hasUnreadWorkspace('node-1', 'workspace-1')).toBe(false);
+  });
+
+  it('uses one unread priority for badges and tab targets and skips matching live attention', async () => {
+    const now = Date.now();
+    const f = recoveryFixture([
+      { ...notification('ordinary', 'ordinary'), createdAt: now },
+      {
+        ...notification('review', 'review'),
+        kind: 'agent',
+        label: 'review_requested',
+        createdAt: now - 1
+      },
+      {
+        ...notification('latest-urgent', 'child'),
+        kind: 'agent',
+        label: 'urgent',
+        createdAt: now - 2
+      },
+      {
+        ...notification('old-urgent', 'older'),
+        kind: 'agent',
+        label: 'urgent',
+        createdAt: now - 3
+      },
+      { ...notification('approval', 'child'), kind: 'approval' },
+      { ...notification('answer', 'child'), kind: 'user-input' },
+      {
+        ...notification('expired-urgent', 'expired'),
+        kind: 'agent',
+        label: 'urgent',
+        expiresAt: now
+      }
+    ]);
+    await f.state.load();
+    expect(f.state.workspaceUnreadKind('node-1', 'workspace-1')).toBe('urgent');
+    expect(f.state.workspaceTabSession('node-1', 'workspace-1')).toBe('child');
+    expect(f.state.sessionUnreadKind('node-1', 'workspace-1', 'child', 'BOTH')).toBe('urgent');
+    f.state.notifications.value = f.state.notifications.value.filter(
+      (item) => item.id !== 'latest-urgent'
+    );
+    expect(f.state.sessionUnreadKind('node-1', 'workspace-1', 'child')).toBe('approval');
+    expect(f.state.sessionUnreadKind('node-1', 'workspace-1', 'child', 'APPROVAL')).toBe(
+      'userInput'
+    );
+    expect(f.state.sessionUnreadKind('node-1', 'workspace-1', 'child', 'BOTH')).toBeUndefined();
+    await f.state.markSessionRead('node-1', 'workspace-1', 'child');
+    expect(f.state.workspaceTabSession('node-1', 'workspace-1')).toBe('older');
+    await f.state.markSessionRead('node-1', 'workspace-1', 'older');
+    expect(f.state.workspaceUnreadKind('node-1', 'workspace-1')).toBe('reviewRequested');
+    await f.state.markSessionRead('node-1', 'workspace-1', 'review');
+    expect(f.state.workspaceUnreadKind('node-1', 'workspace-1')).toBe('unread');
+    await f.state.markSessionRead('node-1', 'workspace-1', 'ordinary');
+    expect(f.state.workspaceUnreadKind('node-1', 'workspace-1')).toBeUndefined();
   });
 
   it('chooses remaining unread sessions in order without falling back to active tasks', async () => {

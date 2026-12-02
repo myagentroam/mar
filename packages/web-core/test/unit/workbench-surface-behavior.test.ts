@@ -223,7 +223,7 @@ function pageFixture() {
     }),
     notifications: {
       workspaceRunActivity: (_nodeId: string, _workspaceId: string) => undefined,
-      hasUnreadWorkspace: (_nodeId: string, _workspaceId: string) => false
+      workspaceUnreadKind: (_nodeId: string, _workspaceId: string) => undefined
     },
     terminal: shallowReactive({
       terminalReady: true,
@@ -350,8 +350,8 @@ describe('Workbench surface composition behavior', () => {
                 ? 'running'
                 : 'transitioning'
               : undefined,
-          hasUnreadWorkspace: (nodeId: string, workspaceId: string) =>
-            workspaceId === (nodeId === 'node' ? 'one' : 'other')
+          workspaceUnreadKind: (nodeId: string, workspaceId: string) =>
+            workspaceId === (nodeId === 'node' ? 'one' : 'other') ? 'urgent' : undefined
         }
       });
       const view = renderComponent(Surface, { page });
@@ -359,20 +359,20 @@ describe('Workbench surface composition behavior', () => {
         const tabProps = () =>
           view.findAll('tab-strip')[0]!.props as {
             'run-activity': typeof page.notifications.workspaceRunActivity;
-            'has-unread': typeof page.notifications.hasUnreadWorkspace;
+            'unread-kind': typeof page.notifications.workspaceUnreadKind;
           };
         const activity = (nodeId: string, workspaceId: string) =>
           tabProps()['run-activity'](nodeId, workspaceId);
         const unread = (nodeId: string, workspaceId: string) =>
-          tabProps()['has-unread'](nodeId, workspaceId);
+          tabProps()['unread-kind'](nodeId, workspaceId);
         expect(activity('node', 'one')).toBe('running');
         expect(activity('node', 'two')).toBeUndefined();
         expect(activity('other-node', 'other')).toBe('transitioning');
         expect(activity('unknown-node', 'other')).toBeUndefined();
-        expect(unread('node', 'one')).toBe(true);
-        expect(unread('node', 'two')).toBe(false);
-        expect(unread('other-node', 'other')).toBe(true);
-        expect(unread('unknown-node', 'other')).toBe(false);
+        expect(unread('node', 'one')).toBe('urgent');
+        expect(unread('node', 'two')).toBeUndefined();
+        expect(unread('other-node', 'other')).toBe('urgent');
+        expect(unread('unknown-node', 'other')).toBeUndefined();
 
         Object.assign(page.application, { networkUnavailable: true });
         await nextTick();
@@ -380,17 +380,17 @@ describe('Workbench surface composition behavior', () => {
         expect(activity('other-node', 'other')).toBeUndefined();
         expect(nodes[0]!.connected).toBe(true);
         expect(page.notifications.workspaceRunActivity('node', 'one')).toBe('running');
-        expect(unread('node', 'one')).toBe(false);
-        expect(unread('other-node', 'other')).toBe(false);
-        expect(page.notifications.hasUnreadWorkspace('node', 'one')).toBe(true);
+        expect(unread('node', 'one')).toBeUndefined();
+        expect(unread('other-node', 'other')).toBeUndefined();
+        expect(page.notifications.workspaceUnreadKind('node', 'one')).toBe('urgent');
 
         Object.assign(page.application, { networkUnavailable: false });
         nodes[0] = { id: 'node', connected: false };
         await nextTick();
         expect(activity('node', 'one')).toBeUndefined();
         expect(activity('other-node', 'other')).toBe('transitioning');
-        expect(unread('node', 'one')).toBe(false);
-        expect(unread('other-node', 'other')).toBe(true);
+        expect(unread('node', 'one')).toBeUndefined();
+        expect(unread('other-node', 'other')).toBe('urgent');
 
         nodes[0] = { id: 'node', connected: true };
         await nextTick();
@@ -398,7 +398,7 @@ describe('Workbench surface composition behavior', () => {
         activeRun.value = false;
         await nextTick();
         expect(activity('node', 'one')).toBeUndefined();
-        expect(unread('node', 'one')).toBe(true);
+        expect(unread('node', 'one')).toBe('urgent');
       } finally {
         view.unmount();
       }

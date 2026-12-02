@@ -37,7 +37,7 @@ const workspaceProps = {
   request: async () => {
     throw new Error('Unexpected workspace fixture request');
   },
-  hasUnread: () => false
+  unreadKind: () => undefined
 };
 </script>
 

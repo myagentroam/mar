@@ -73,7 +73,7 @@ async function renderOfflineSurface() {
     },
     notifications: {
       workspaceRunActivity: () => undefined,
-      hasUnreadWorkspace: () => false
+      workspaceUnreadKind: () => undefined
     }
   };
   const app = createSSRApp({ render: () => h(WorkbenchSurface, { page: page as never }) });
@@ -212,7 +212,7 @@ describe('Shared workbench shell', () => {
               webUpdatePreviewId: ref(undefined),
               takeWebUpdatePreview: () => false,
               notifications: ref([]),
-              hasUnreadSession: () => false
+              sessionUnreadKind: () => undefined
             } as unknown as WorkbenchNotificationService,
             performanceDiagnostics: createWebPerformanceDiagnostics(),
             uploads: [],
@@ -276,8 +276,8 @@ describe('Shared workbench shell', () => {
             directDescription: () => directDescription,
             runActivity: (nodeId: string, workspaceId: string) =>
               nodeId === 'node-1' && workspaceId === 'a' ? 'running' : undefined,
-            hasUnread: (nodeId: string, workspaceId: string) =>
-              nodeId === 'node-1' && workspaceId === 'a'
+            unreadKind: (nodeId: string, workspaceId: string) =>
+              nodeId === 'node-1' && workspaceId === 'a' ? 'unread' : undefined
           })
       });
       app.use(i18n);
@@ -297,8 +297,10 @@ describe('Shared workbench shell', () => {
       expect(
         html.match(/class="workspace-tab-running mar-session-activity running/gu)
       ).toHaveLength(1);
-      expect(html.match(/class="workspace-tab-unread\b[^"]*"/gu)).toHaveLength(1);
-      expect(html).toContain(`aria-description="${running}"`);
+      expect(html.match(/class="mar-unread-label workspace-tab-unread\b[^"]*"/gu)).toHaveLength(1);
+      expect(html).toContain(
+        `aria-description="${running}, ${i18n.global.t('workspaceTabs.unreadDescription')}"`
+      );
       expect(html).toContain(`data-tooltip-content="${running}"`);
       expect(html).not.toContain(`title="${running}"`);
       expect(html).toContain('>' + unread + '</span>');
@@ -326,7 +328,7 @@ describe('Shared workbench shell', () => {
           directAvailable: () => false,
           directDescription: () => undefined,
           runActivity: () => 'running',
-          hasUnread: () => true
+          unreadKind: () => 'unread'
         })
     });
     app.use(i18n);
@@ -356,7 +358,7 @@ describe('Shared workbench shell', () => {
           directAvailable: () => false,
           directDescription: () => undefined,
           runActivity: () => undefined,
-          hasUnread: () => false
+          unreadKind: () => undefined
         })
     });
     app.use(i18n);
@@ -402,7 +404,7 @@ describe('Shared workbench shell', () => {
       refreshing: false,
       workspaceManageable: true,
       request: async () => undefined,
-      hasUnread: () => false
+      unreadKind: () => undefined
     };
     const findSearchButton = (html: string) => {
       const button = [...html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/gu)].find((match) =>

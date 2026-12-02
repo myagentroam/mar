@@ -745,7 +745,7 @@ const app = createApp({
               refreshing: false,
               workspaceManageable: true,
               request: async <T>() => ({}) as T,
-              hasUnread: () => false,
+              unreadKind: () => undefined,
               onCreate: () => creates.value++,
               onSearch: (value: string) => {
                 query.value = value;

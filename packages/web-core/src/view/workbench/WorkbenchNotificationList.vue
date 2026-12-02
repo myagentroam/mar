@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import NotificationUnreadBadge from '../session/NotificationUnreadBadge.vue';
 import '../session/session-markers.css';
 import './activity-list.css';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
-import { MarTag } from '@myagentroam/mar-ui/tag';
-import { computed, ref } from 'vue';
+import { notificationUnreadKind, unreadPriority } from '../../util/notification-unread.js';
+import { computed, onBeforeUpdate, onUpdated, ref } from 'vue';
 import { formatDateTime as notificationTime } from '../../util/time-presentation.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { fileSizeLabel } from '../../util/file-presentation.js';
@@ -42,26 +43,21 @@ const visibleNotifications = computed(() => {
   );
 });
 
-function notificationTag(
-  notification: WorkbenchNotification
-): { readonly textKey: string; readonly type: 'warning' | 'danger' } | undefined {
-  const prefix = 'workbenchNotificationCenter.notificationLabel';
-  if (notification.kind === 'approval') return { textKey: `${prefix}.approval`, type: 'warning' };
-  if (notification.kind === 'user-input')
-    return { textKey: `${prefix}.userInput`, type: 'warning' };
-  if (notification.kind === 'agent' && notification.label === 'review_requested')
-    return { textKey: `${prefix}.reviewRequested`, type: 'warning' };
-  if (notification.kind === 'agent' && notification.label === 'urgent')
-    return { textKey: `${prefix}.urgent`, type: 'danger' };
-  return undefined;
-}
-
-const notificationRows = computed(() =>
-  visibleNotifications.value.map((notification) => ({
-    notification,
-    tag: notificationTag(notification)
-  }))
-);
+const notificationRows = computed(() => {
+  const now = Date.now();
+  return visibleNotifications.value
+    .map((notification) => {
+      const tag =
+        notification.read || notification.expiresAt <= now
+          ? undefined
+          : notificationUnreadKind(notification);
+      return { notification, tag, priority: tag === undefined ? Infinity : unreadPriority(tag) };
+    })
+    .sort(
+      (left, right) =>
+        left.priority - right.priority || right.notification.createdAt - left.notification.createdAt
+    );
+});
 const notificationGroups = computed(() => [
   {
     kind: 'updates',
@@ -73,6 +69,29 @@ const notificationGroups = computed(() => [
     items: notificationRows.value.filter(({ notification }) => notification.kind !== 'web-update')
   }
 ]);
+const notificationSection = ref<HTMLElement>();
+let focusedRowButton: HTMLButtonElement | undefined;
+onBeforeUpdate(() => {
+  const active = notificationSection.value?.ownerDocument.activeElement;
+  focusedRowButton =
+    active instanceof HTMLButtonElement &&
+    notificationSection.value?.contains(active) &&
+    active.closest('.workbench-notification-list > li')
+      ? active
+      : undefined;
+});
+onUpdated(() => {
+  const button = focusedRowButton;
+  focusedRowButton = undefined;
+  // Reordering a keyed row can drop browser focus even though its button survives.
+  if (
+    button &&
+    notificationSection.value?.contains(button) &&
+    button.ownerDocument.activeElement === button.ownerDocument.body
+  ) {
+    button.focus();
+  }
+});
 const hasMarkableUnread = computed(() =>
   props.service.notifications.value.some(
     (item) => item.kind !== 'web-update' && !item.read && item.expiresAt > Date.now()
@@ -116,7 +135,7 @@ async function retrySnapshot(): Promise<void> {
         {{ translate('generated.workbenchNotificationCenter.markAllRead') }}
       </MarButton>
     </header>
-    <div class="workbench-notification-section">
+    <div ref="notificationSection" class="workbench-notification-section">
       <div
         v-if="
           showSnapshotStatus || (visibleNotifications.length === 0 && transferTasks.length === 0)
@@ -218,16 +237,7 @@ async function retrySnapshot(): Promise<void> {
                     ? translate('webUpdate.title')
                     : notification.title
                 }}</strong>
-                <span v-if="tag || !notification.read" class="workbench-notification-markers">
-                  <MarTag v-if="tag" class="mar-activity-tag" :type="tag.type">{{
-                    translate(tag.textKey)
-                  }}</MarTag>
-                  <span
-                    v-if="!notification.read"
-                    class="notification-unread-label mar-unread-label"
-                    >{{ translate('generated.workbenchNotificationCenter.unread') }}</span
-                  >
-                </span>
+                <NotificationUnreadBadge class="notification-unread-label" :kind="tag" />
               </span>
               <small
                 v-if="
@@ -413,12 +423,6 @@ async function retrySnapshot(): Promise<void> {
 .workbench-notification-title strong {
   min-width: 0;
   color: inherit;
-}
-.workbench-notification-markers {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
 }
 .workbench-notification-list time {
   color: var(--mar-text-secondary);

@@ -306,11 +306,10 @@ function workspaceTabRunActivity(nodeId: string, workspaceId: string) {
     ? props.page.notifications.workspaceRunActivity(nodeId, workspaceId)
     : undefined;
 }
-function workspaceTabHasUnread(nodeId: string, workspaceId: string): boolean {
-  return (
-    canShowWorkspaceTabMarkers(nodeId) &&
-    props.page.notifications.hasUnreadWorkspace(nodeId, workspaceId)
-  );
+function workspaceTabUnreadKind(nodeId: string, workspaceId: string) {
+  return canShowWorkspaceTabMarkers(nodeId)
+    ? props.page.notifications.workspaceUnreadKind(nodeId, workspaceId)
+    : undefined;
 }
 const workspaceFilesRestriction = computed(() => {
   const host = props.page.resources.workspaceHost;
@@ -720,7 +719,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           :direct-available="page.resources.workspaceDirectAvailable"
           :direct-description="page.resources.workspaceDirectDescription"
           :run-activity="workspaceTabRunActivity"
-          :has-unread="workspaceTabHasUnread"
+          :unread-kind="workspaceTabUnreadKind"
           @activate="page.selection.activateWorkspaceTab"
           @close="page.selection.closeWorkspaceTab"
           @reorder="page.selection.moveWorkspaceTab"
@@ -802,7 +801,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           :direct-available="page.resources.workspaceDirectAvailable"
           :direct-description="page.resources.workspaceDirectDescription"
           :run-activity="workspaceTabRunActivity"
-          :has-unread="workspaceTabHasUnread"
+          :unread-kind="workspaceTabUnreadKind"
           @activate="page.selection.activateWorkspaceTab"
           @close="page.selection.closeWorkspaceTab"
           @reorder="page.selection.moveWorkspaceTab"
@@ -930,9 +929,9 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             :refreshing="page.sessionList.refreshingWorkspaceSessions"
             :workspace-manageable="page.resources.selectedWorkspace.manageable !== false"
             :request="page.identity.request"
-            :has-unread="
+            :unread-kind="
               (sessionId) =>
-                page.notifications.hasUnreadSession(
+                page.notifications.sessionUnreadKind(
                   page.selection.workspaceTarget?.nodeId!,
                   page.resources.selectedWorkspace!.id,
                   sessionId
@@ -1321,7 +1320,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       :route-target="page.hosted.hostedConversationRoute"
       :restoring-route="page.hosted.restoringHostedConversationRoute"
       :clear-conversation="page.hosted.clearHostedConversation"
-      :has-unread-conversation="page.notifications.hasUnreadConversation"
+      :conversation-unread-kind="page.notifications.conversationUnreadKind"
       @close-mobile-history="page.hosted.closeHostedConversationMobileHistory"
     />
     <template v-else-if="schedules === undefined && page.application.view === 'settings'">

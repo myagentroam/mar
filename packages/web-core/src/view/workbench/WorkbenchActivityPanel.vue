@@ -2,7 +2,6 @@
 import '../session/session-markers.css';
 import { computed, onBeforeUnmount, ref } from 'vue';
 import { MarTabs, MarTabPane } from '@myagentroam/mar-ui/tabs';
-import type { SessionGroup } from '@myagentroam/protocol';
 import type {
   WorkbenchNotification,
   WorkbenchNotificationView,
@@ -24,12 +23,10 @@ const props = defineProps<{
   uploads: readonly WorkspaceUploadTask[];
   statusLabel: (task: WorkspaceUploadTask) => string;
   page: 'recent-sessions' | 'notifications';
-  sessionGroup: SessionGroup;
   mobileMode: boolean;
 }>();
 const emit = defineEmits<{
   'update:page': [value: 'recent-sessions' | 'notifications'];
-  'update:sessionGroup': [value: SessionGroup];
   openRecentRun: [run: RecentRun];
   openNotification: [notification: WorkbenchNotification];
   retryUpload: [task: WorkspaceUploadTask];
@@ -37,12 +34,10 @@ const emit = defineEmits<{
   removeUpload: [task: WorkspaceUploadTask];
 }>();
 const visibleRuns = computed(() =>
-  props.service.recentRuns.value.filter(
-    (run) => (run.sessionGroup ?? 'MAIN') === props.sessionGroup
-  )
+  props.service.recentRuns.value.filter((run) => run.sessionGroup !== 'CHILD')
 );
 const activeCount = computed(
-  () => props.service.recentRuns.value.filter((run) => activeRecentRunStatus(run.status)).length
+  () => visibleRuns.value.filter((run) => activeRecentRunStatus(run.status)).length
 );
 const currentTime = ref(Date.now());
 const timer = setInterval(() => {
@@ -81,27 +76,6 @@ function runTime(run: RecentRun): string {
         >
       </template>
       <MarTabPane
-        name="recent-sessions"
-        :label="translate('workbenchNotificationCenter.recentSessions')"
-        class="activity-tabpanel activity-recent-content"
-      >
-        <template v-if="page === 'recent-sessions'">
-          <p class="activity-running-count">
-            {{ translate('activityCenter.activeTaskCount', { count: activeCount }) }}
-          </p>
-          <WorkbenchRecentSessionList
-            :runs="visibleRuns"
-            :snapshot-state="service.snapshotState.value"
-            :retry-snapshot="service.load"
-            :has-unread-session="service.hasUnreadSession"
-            :session-group="sessionGroup"
-            :run-time="runTime"
-            @select-group="emit('update:sessionGroup', $event)"
-            @open-recent-run="emit('openRecentRun', $event)"
-          />
-        </template>
-      </MarTabPane>
-      <MarTabPane
         name="notifications"
         :label="translate('generated.workbenchNotificationCenter.notifications')"
         :description="translate('activityCenter.unreadCount', { count: service.unreadCount.value })"
@@ -117,6 +91,25 @@ function runTime(run: RecentRun): string {
           @cancel-upload="emit('cancelUpload', $event)"
           @remove-upload="emit('removeUpload', $event)"
         />
+      </MarTabPane>
+      <MarTabPane
+        name="recent-sessions"
+        :label="translate('workbenchNotificationCenter.recentSessions')"
+        class="activity-tabpanel activity-recent-content"
+      >
+        <template v-if="page === 'recent-sessions'">
+          <p class="activity-running-count">
+            {{ translate('activityCenter.activeTaskCount', { count: activeCount }) }}
+          </p>
+          <WorkbenchRecentSessionList
+            :runs="visibleRuns"
+            :snapshot-state="service.snapshotState.value"
+            :retry-snapshot="service.load"
+            :session-unread-kind="service.sessionUnreadKind"
+            :run-time="runTime"
+            @open-recent-run="emit('openRecentRun', $event)"
+          />
+        </template>
       </MarTabPane>
     </MarTabs>
   </section>

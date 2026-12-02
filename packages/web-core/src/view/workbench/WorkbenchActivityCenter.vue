@@ -2,7 +2,6 @@
 import '../session/session-markers.css';
 import { MarPopover } from '@myagentroam/mar-ui/popover';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { SessionGroup } from '@myagentroam/protocol';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import WorkbenchActivityPanel from './WorkbenchActivityPanel.vue';
 import WorkbenchNotificationList from './WorkbenchNotificationList.vue';
@@ -41,7 +40,6 @@ const emit = defineEmits<{
 const trigger = ref<HTMLElement>();
 const desktopOpen = ref(false);
 const page = ref<'recent-sessions' | 'notifications'>('recent-sessions');
-const sessionGroup = ref<SessionGroup>('MAIN');
 const previewId = ref<string>();
 const previewVisible = ref(false);
 let dismissTimer: ReturnType<typeof setTimeout> | undefined;
@@ -62,7 +60,9 @@ const popoverOpen = computed({
   }
 });
 const activeRuns = computed(() =>
-  props.service.recentRuns.value.filter((run) => activeRecentRunStatus(run.status))
+  props.service.recentRuns.value.filter(
+    (run) => run.sessionGroup !== 'CHILD' && activeRecentRunStatus(run.status)
+  )
 );
 const entryDescription = computed(() =>
   [
@@ -228,7 +228,6 @@ onBeforeUnmount(() => {
       <WorkbenchActivityPanel
         v-else-if="!mobileMode"
         v-model:page="page"
-        v-model:session-group="sessionGroup"
         :service="service"
         :uploads="uploads"
         :status-label="statusLabel"
@@ -246,7 +245,6 @@ onBeforeUnmount(() => {
     >
       <WorkbenchActivityPanel
         v-model:page="page"
-        v-model:session-group="sessionGroup"
         :service="service"
         :uploads="uploads"
         :status-label="statusLabel"

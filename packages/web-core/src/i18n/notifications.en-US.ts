@@ -62,9 +62,9 @@ export const notificationsEnUS = {
       both: 'Needs attention'
     },
     notificationLabel: {
-      approval: 'Approval request',
-      userInput: 'Answer request',
-      reviewRequested: 'Review requested',
+      approval: 'Approval',
+      userInput: 'Question',
+      reviewRequested: 'Review',
       urgent: 'Urgent'
     },
     runStatus: {

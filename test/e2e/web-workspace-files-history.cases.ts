@@ -61,6 +61,13 @@ test('Activity attention labels stay independent of unread notifications', async
       version: 1
     })
   );
+  recentRuns.push({
+    ...recentRuns[0]!,
+    sessionId: 'child-test',
+    runId: 'child-test',
+    sessionTitle: '独立子会话',
+    sessionGroup: 'CHILD'
+  });
   const notificationFixtures = [
     ['agent', '生产告警需要关注', '错误率异常升高，请查看会话中的诊断摘要。', 'urgent'],
     ['approval', '工作台示例：发布变更审批', '有一项操作需要你审批。'],
@@ -76,15 +83,15 @@ test('Activity attention labels stay independent of unread notifications', async
       title,
       message,
       ...(label === undefined ? {} : { label }),
-      createdAt: now - index * 60_000,
-      updatedAt: now - index * 60_000,
+      createdAt: now - (index >= 4 ? 5 - index : index + 4) * 60_000,
+      updatedAt: now - (index >= 4 ? 5 - index : index + 4) * 60_000,
       expiresAt: now + 60 * 60_000,
       read: index === 5,
       target: {
         targetType: 'WORKSPACE_SESSION',
         nodeId: 'node-1',
         workspaceId: 'workspace-1',
-        sessionId: `session-${index + 1}`,
+        sessionId: index === 0 ? 'session-1' : `session-${index}`,
         sessionName: '发布跟踪'
       }
     })
@@ -113,10 +120,24 @@ test('Activity attention labels stay independent of unread notifications', async
   const popover = page.locator('.workbench-activity-popover:visible');
   await expect(trigger.locator('.activity-entry-count')).toHaveText('5');
   await trigger.click();
-  await expect(tags).toHaveText(['紧急', '审批请求', '回答请求', '请确认']);
-  await expect(tags.first()).toHaveAttribute('data-type', 'danger');
-  await expect(tags.nth(1)).toHaveAttribute('data-type', 'warning');
+  await expect(panel.getByRole('tab')).toHaveText(['通知5', '最近会话']);
+  await expect(unread.locator('.mar-unread-text')).toHaveText([
+    '紧急',
+    '审批请求',
+    '回答请求',
+    '确认请求',
+    '未读'
+  ]);
+  await expect(unread.first()).toHaveAttribute('data-tone', 'danger');
+  await expect(unread.nth(1)).toHaveAttribute('data-tone', 'warning');
+  await expect(unread.first()).toHaveCSS(
+    'font-size',
+    await unread.last().evaluate((element) => getComputedStyle(element).fontSize)
+  );
   await expect(unread).toHaveCount(5);
+  await expect(panel.locator('.workbench-notification-title strong').last()).toHaveText(
+    '工作台示例：导出历史记录'
+  );
   await expect(popover).toHaveCSS('opacity', '1');
   await popover.screenshot({
     path: testInfo.outputPath('notification-labels.png'),
@@ -140,6 +161,13 @@ test('Activity attention labels stay independent of unread notifications', async
   await expect(tags.nth(4)).toHaveAttribute('data-type', 'info');
   await expect(tags.last()).toHaveAttribute('data-type', 'info');
   await expect(panel.getByText('活动任务：5')).toBeVisible();
+  await expect(panel.getByRole('radiogroup')).toHaveCount(0);
+  await expect(panel.getByText('独立子会话')).toHaveCount(0);
+  const awaitingApproval = panel.getByRole('button', { name: /发布变更审批/ });
+  await expect(awaitingApproval.locator('.mar-unread-text')).toHaveText('紧急');
+  await expect(
+    panel.getByRole('button', { name: /选择目标环境/ }).locator('.mar-unread-label')
+  ).toHaveCount(0);
   await popover.screenshot({
     path: testInfo.outputPath('recent-session-labels.png'),
     animations: 'disabled',
@@ -149,7 +177,15 @@ test('Activity attention labels stay independent of unread notifications', async
   await notificationTab.click();
   await panel.getByRole('button', { name: '全部标记已读' }).click();
   await expect(unread).toHaveCount(0);
-  await expect(tags).toHaveText(['紧急', '审批请求', '回答请求', '请确认']);
+  await expect(panel.locator('.workbench-notification-title strong').first()).toHaveText(
+    '工作台示例：导出历史记录'
+  );
+  await expect(panel.getByText('生产告警需要关注')).toBeVisible();
+  await popover.screenshot({
+    path: testInfo.outputPath('notifications-read.png'),
+    animations: 'disabled',
+    scale: 'css'
+  });
   await recent.click();
   await expect(tags.first()).toHaveText('待审批');
   delete recentRuns[0]!.pendingAttention;
@@ -183,7 +219,7 @@ test('Activity attention labels stay independent of unread notifications', async
   ]);
   await expect(panel.getByRole('button', { name: /发布变更审批/ })).toContainText('运行中');
   await notificationTab.click();
-  await expect(tags).toHaveText(['紧急', '审批请求', '回答请求', '请确认']);
+  await expect(panel.getByText('生产告警需要关注')).toBeVisible();
   await expect(unread).toHaveCount(0);
 });
 

@@ -378,7 +378,7 @@ const sessionProps = {
   refreshing: false,
   workspaceManageable: false,
   request: async <T,>() => ({}) as T,
-  hasUnread: () => unreadFixture
+  unreadKind: () => (unreadFixture ? ('unread' as const) : undefined)
 };
 const initialTerminalCapability = {
   available: true,
@@ -483,10 +483,12 @@ const surfacePage = shallowReactive({
   workspaceTabService: { move() {}, setPinned() {} },
   workbenchNotificationService: {
     workspaceRunActivity: () => undefined,
-    hasUnreadWorkspace: (nodeId: string, workspaceId: string) =>
+    workspaceUnreadKind: (nodeId: string, workspaceId: string) =>
       showSurfaceUnread &&
       nodeId === surfaceTarget.nodeId &&
       workspaceId === surfaceTarget.workspaceId
+        ? 'unread'
+        : undefined
   },
   mobileWorkspaceSurface: 'conversation'
 });
@@ -696,7 +698,7 @@ if (composerFixture) {
         :direct-available="() => false"
         :direct-description="() => undefined"
         :run-activity="() => undefined"
-        :has-unread="() => unreadFixture"
+        :unread-kind="() => (unreadFixture ? 'unread' : undefined)"
         @activate="activeTab = $event.id"
       />
     </section>

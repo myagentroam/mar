@@ -83,7 +83,7 @@ const response = wideContent
       :direct-available="() => false"
       :direct-description="() => undefined"
       :run-activity="(_nodeId, id) => (id === 'workbench' ? 'running' : undefined)"
-      :has-unread="(_nodeId, id) => id === 'docs'"
+      :unread-kind="(_nodeId, id) => (id === 'docs' ? 'urgent' : undefined)"
       @activate="activeTab = $event.id"
       @close="tabs = tabs.filter((tab) => tab.id !== $event.id)"
     />
@@ -120,7 +120,10 @@ const response = wideContent
         :refreshing="false"
         :workspace-manageable="true"
         :request="request"
-        :has-unread="(id) => id === 'session-3'"
+        :unread-kind="
+          (id) =>
+            id === 'session-3' ? 'reviewRequested' : id === 'session-4' ? 'unread' : undefined
+        "
         @open="selectedId = $event"
         @search="search = $event"
         @select-group="group = $event"
