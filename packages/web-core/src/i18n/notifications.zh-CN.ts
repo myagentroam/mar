@@ -6,6 +6,8 @@ export const notificationsZhCN = {
     unreadCount: '{count} 条未读通知'
   },
   workbenchNotificationCenter: {
+    showFullText: '展开全文',
+    collapseText: '收起',
     recentSessions: '最近会话',
     recentSessionsShortcut: '最近会话（Ctrl/Cmd+Shift+E）',
     noRecentSessions: '暂无最近会话',

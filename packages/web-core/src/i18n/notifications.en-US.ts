@@ -6,6 +6,8 @@ export const notificationsEnUS = {
     unreadCount: '{count} unread notifications'
   },
   workbenchNotificationCenter: {
+    showFullText: 'Show full text',
+    collapseText: 'Collapse',
     recentSessions: 'Recent Sessions',
     recentSessionsShortcut: 'Recent Sessions (Ctrl/Cmd+Shift+E)',
     noRecentSessions: 'No recent sessions',
