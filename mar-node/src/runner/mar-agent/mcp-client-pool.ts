@@ -58,7 +58,8 @@ export class MarAgentMcpClientCache {
   #closed = false;
 
   constructor(options: { readonly idleTtlMs?: number; readonly maxEntries?: number } = {}) {
-    this.#idleTtlMs = options.idleTtlMs ?? 5 * 60_000;
+    // The pool's idle window starts after the last Runtime lease is released.
+    this.#idleTtlMs = options.idleTtlMs ?? 10 * 60_000;
     this.#maxEntries = options.maxEntries ?? 16;
   }
 
@@ -72,7 +73,8 @@ export class MarAgentMcpClientCache {
     signal?.throwIfAborted();
     if (options.processExecutor !== undefined && options.reusable !== false)
       throw new Error('MAR_AGENT_MCP_SANDBOX_REUSE_INVALID');
-    if (options.reusable === false) {
+    // An empty catalog has no connection to retain and must not evict a warm one.
+    if (options.reusable === false || servers.length === 0) {
       const pool = await MarAgentMcpClientPool.connect(servers, cwd, options);
       return singleUseLease(pool);
     }
@@ -116,6 +118,7 @@ export class MarAgentMcpClientCache {
     try {
       pool = await waitForSharedMcp(entry.promise, signal);
       signal?.throwIfAborted();
+      if (this.#closed) throw new Error('MAR_AGENT_MCP_CACHE_CLOSED');
     } catch (error) {
       await this.#release(key, entry);
       throw error;

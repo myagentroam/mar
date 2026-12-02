@@ -33,7 +33,7 @@ async function fixture() {
   const cwd = await mkdtemp(join(tmpdir(), 'mar-runtime-registry-'));
   const releases: ReturnType<typeof vi.fn>[] = [];
   const cache = new MarAgentMcpClientCache();
-  vi.spyOn(cache, 'acquire').mockImplementation(async () => {
+  const acquireMcp = vi.spyOn(cache, 'acquire').mockImplementation(async () => {
     const release = vi.fn(async () => undefined);
     releases.push(release);
     return { pool: new MarAgentMcpClientPool(), release };
@@ -125,6 +125,7 @@ async function fixture() {
     run,
     agent,
     createAgent,
+    acquireMcp,
     releases,
     releaseEnvironment,
     computer,
@@ -143,6 +144,38 @@ async function fixture() {
     }
   };
 }
+
+it('cannot retain a warm Runtime MCP lease after its authorized user or workspace changes', async () => {
+  const f = await fixture();
+  const acquire = (runId: string, mcpAuthorizationScope: string) => {
+    const lifetime = f.run(runId);
+    return f.registry
+      .acquire({ ...f.request, runId, mcpAuthorizationScope }, lifetime)
+      .then((use) => {
+        lifetime.finish(use);
+        return use.runtime;
+      });
+  };
+  try {
+    const firstScope = '["workspace","workspace-a",7]';
+    const otherUser = '["workspace","workspace-a",8]';
+    const otherWorkspace = '["workspace","workspace-b",8]';
+    const first = await acquire('first', firstScope);
+    expect(await acquire('second', firstScope)).toBe(first);
+    const third = await acquire('third', otherUser);
+    expect(third).not.toBe(first);
+    expect(await acquire('fourth', otherWorkspace)).not.toBe(third);
+    expect(f.acquireMcp.mock.calls.map(([, , options]) => options?.authorizationScope)).toEqual([
+      firstScope,
+      otherUser,
+      otherWorkspace
+    ]);
+    expect(f.releases[0]).toHaveBeenCalledOnce();
+    expect(f.releases[1]).toHaveBeenCalledOnce();
+  } finally {
+    await f.close();
+  }
+});
 
 it('reserves both known aliases before opening and releases one Runtime through either alias', async () => {
   const f = await fixture();

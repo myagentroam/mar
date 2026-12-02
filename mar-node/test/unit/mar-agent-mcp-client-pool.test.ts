@@ -86,10 +86,11 @@ describe('MCP cache acquisition', () => {
     vi.restoreAllMocks();
   });
 
-  it('shares one cold pool until all leases release and idle expiry', async () => {
+  it('shares one cold pool and expires it 10 minutes after the last lease releases', async () => {
     vi.useFakeTimers();
     const { connect, pools } = mockConnections();
-    const cache = new MarAgentMcpClientCache({ idleTtlMs: 50 });
+    const cache = new MarAgentMcpClientCache();
+    const idleTtlMs = 10 * 60_000;
     try {
       const [first, second] = await Promise.all([
         cache.acquire([server()], process.cwd(), {
@@ -105,10 +106,18 @@ describe('MCP cache acquisition', () => {
       expect(first.pool).toBe(second.pool);
       await first.release();
       await first.release();
-      await vi.advanceTimersByTimeAsync(50);
+      await vi.advanceTimersByTimeAsync(idleTtlMs);
       expect(first.pool.close).not.toHaveBeenCalled();
       await second.release();
-      await vi.advanceTimersByTimeAsync(49);
+      await vi.advanceTimersByTimeAsync(idleTtlMs - 1);
+      expect(first.pool.close).not.toHaveBeenCalled();
+      const reused = await cache.acquire([server()], process.cwd(), {
+        authorizationScope: 'actor-a'
+      });
+      expect(reused.pool).toBe(first.pool);
+      expect(connect).toHaveBeenCalledTimes(1);
+      await reused.release();
+      await vi.advanceTimersByTimeAsync(idleTtlMs - 1);
       expect(first.pool.close).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
       expect(first.pool.close).toHaveBeenCalledTimes(1);
@@ -138,6 +147,25 @@ describe('MCP cache acquisition', () => {
       await expect(cache.acquire([server()], process.cwd())).rejects.toThrow(
         'MAR_AGENT_MCP_CACHE_CLOSED'
       );
+    } finally {
+      await cache.close();
+    }
+  });
+
+  it('rejects a warm acquire that overlaps cache shutdown', async () => {
+    const { connect } = mockConnections();
+    const cache = new MarAgentMcpClientCache();
+    try {
+      const lease = await cache.acquire([server()], process.cwd());
+      await lease.release();
+
+      const pending = cache.acquire([server()], process.cwd());
+      await Promise.all([
+        expect(pending).rejects.toThrow('MAR_AGENT_MCP_CACHE_CLOSED'),
+        cache.close()
+      ]);
+      expect(connect).toHaveBeenCalledOnce();
+      expect(lease.pool.close).toHaveBeenCalledOnce();
     } finally {
       await cache.close();
     }
@@ -263,28 +291,58 @@ describe('MCP cache acquisition', () => {
     }
   });
 
-  it('isolates concurrent cwd, resolved configuration, caller policy and authorization scopes', async () => {
+  it('does not evict a warm connection to make room for an empty MCP catalog', async () => {
+    mockConnections();
+    const cache = new MarAgentMcpClientCache({ maxEntries: 1 });
+    const cwd = process.cwd();
+    try {
+      const first = await cache.acquire([server()], cwd);
+      await first.release();
+
+      const empty = await cache.acquire([], cwd);
+      try {
+        expect(empty.pool.catalog().tools).toEqual([]);
+        expect(first.pool.close).not.toHaveBeenCalled();
+        const reused = await cache.acquire([server()], cwd);
+        try {
+          expect(reused.pool).toBe(first.pool);
+        } finally {
+          await reused.release();
+        }
+      } finally {
+        await empty.release();
+      }
+    } finally {
+      await cache.close();
+    }
+  });
+
+  it('shares within one user and workspace and isolates other scopes and configurations', async () => {
     const { connect, pools } = mockConnections();
     const cache = new MarAgentMcpClientCache();
     const cwd = process.cwd();
+    const scope = { authorizationScope: '["workspace","workspace-a",7]' };
     try {
       const leases = await Promise.all([
-        cache.acquire([server({ TOKEN: 'one' })], cwd, { authorizationScope: 'actor-a' }),
-        cache.acquire([server({ TOKEN: 'one' })], cwd, { authorizationScope: 'actor-a' }),
-        cache.acquire([server({ TOKEN: 'two' })], cwd, { authorizationScope: 'actor-a' }),
-        cache.acquire([server({ TOKEN: 'one' })], join(cwd, 'other'), {
-          authorizationScope: 'actor-a'
+        cache.acquire([server({ TOKEN: 'one' })], cwd, scope),
+        cache.acquire([server({ TOKEN: 'one' })], cwd, scope),
+        cache.acquire([server({ TOKEN: 'two' })], cwd, scope),
+        cache.acquire([server({ TOKEN: 'one' })], join(cwd, 'other'), scope),
+        cache.acquire([server({ TOKEN: 'one' })], cwd, {
+          authorizationScope: '["workspace","workspace-a",8]'
         }),
-        cache.acquire([server({ TOKEN: 'one' })], cwd, { authorizationScope: 'actor-b' }),
+        cache.acquire([server({ TOKEN: 'one' })], cwd, {
+          authorizationScope: '["workspace","workspace-b",7]'
+        }),
         cache.acquire(
           [{ ...server({ TOKEN: 'one' }), allowedToolCallers: { echo: ['direct'] } }],
           cwd,
-          { authorizationScope: 'actor-a' }
+          scope
         )
       ]);
-      expect(connect).toHaveBeenCalledTimes(5);
+      expect(connect).toHaveBeenCalledTimes(6);
       expect(leases[0]!.pool).toBe(leases[1]!.pool);
-      expect(new Set(leases.slice(1).map((lease) => lease.pool)).size).toBe(5);
+      expect(new Set(leases.slice(1).map((lease) => lease.pool)).size).toBe(6);
       await Promise.all(leases.map((lease) => lease.release()));
       await cache.close();
       for (const pool of pools) expect(pool.close).toHaveBeenCalledTimes(1);

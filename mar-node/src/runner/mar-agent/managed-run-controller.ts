@@ -524,7 +524,19 @@ export class MarAgentManagedRunController {
       this.host.emit(input.runId, 'run.started', {}, 'STARTING');
       if (this.#disposed) throw new Error('MAR_AGENT_RUN_CONTROLLER_DISPOSED');
       controller.signal.throwIfAborted();
-      use = await this.#runtimes.acquire(input, {
+      const run = this.host.run(input.runId);
+      const runtimeInput =
+        run?.initiatedByUserId === undefined
+          ? input
+          : {
+              ...input,
+              mcpAuthorizationScope: JSON.stringify([
+                'workspace',
+                run.workspaceId,
+                run.initiatedByUserId
+              ])
+            };
+      use = await this.#runtimes.acquire(runtimeInput, {
         runId: input.runId,
         sdkExecutionId: () => sdkExecutionId,
         signal: controller.signal,

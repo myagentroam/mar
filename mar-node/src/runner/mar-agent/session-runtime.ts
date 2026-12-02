@@ -81,6 +81,7 @@ export interface MarAgentRuntimeRequest {
   models: MarAgentRuntimeModelConfiguration[];
   compact?: unknown;
   runtimeScopeId?: string;
+  mcpAuthorizationScope?: string;
   mode: 'run' | 'plan' | 'compact';
   secretEnvironment?: Readonly<Record<string, string>>;
   externalSessionId?: string;
@@ -139,9 +140,8 @@ export async function createSessionRuntime(
 ): Promise<MarAgentSessionRuntime> {
   const sharedMcpServers = input.mcpServers.filter((server) => !isExecutionScopedMcp(server));
   const mcpLease = await dependencies.mcpClients.acquire(sharedMcpServers, input.cwd, {
-    // Native Session IDs are assigned after the first lease; do not let that promotion
-    // change a confirmed actor's discovery identity when its warm runtime is recreated.
-    authorizationScope: input.secretEnvironment?.['MAR_USERNAME'] ? input.cwd : sessionKey,
+    // An unowned Run can keep its own Session warm, not share tools with other Sessions.
+    authorizationScope: input.mcpAuthorizationScope ?? canonicalJson(['session', sessionKey]),
     signal
   });
   let agent: Awaited<ReturnType<typeof createAgent>> | undefined;
@@ -384,6 +384,7 @@ export function sessionHostFingerprint(
   input: {
     cwd: string;
     mcpServers: readonly import('../../mcp/model.js').ResolvedMcpServer[];
+    mcpAuthorizationScope?: string;
   },
   hostConfiguration: MarAgentHostRuntimeConfiguration
 ): MarAgentHostFingerprint {
@@ -401,7 +402,10 @@ export function sessionHostFingerprint(
     createHash('sha256').update(canonicalJson(value)).digest('hex');
   return {
     cwd: digest(configuration.cwd),
-    mcpServers: digest(configuration.mcpServers),
+    mcpServers: digest({
+      servers: configuration.mcpServers,
+      authorizationScope: input.mcpAuthorizationScope
+    }),
     environment: digest(configuration.environment),
     guaranteedCommands: digest(configuration.guaranteedCommands)
   };
