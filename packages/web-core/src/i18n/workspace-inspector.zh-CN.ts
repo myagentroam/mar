@@ -71,6 +71,8 @@ export const workspaceInspectorZhCN = {
       gitChanges: 'Git 变更',
       refreshGitChanges2: '刷新 Git 变更',
       noUncommittedChanges: '暂无未提交的更改',
+      untrackedDirectory: '未跟踪目录',
+      untrackedDirectoryNoDiff: '此目录在当前仓库中没有文件 Diff。',
       viewDiffFor: '查看 {value0} 的 Diff',
       preview: '预览 {value0}',
       deleteChangesTo: '删除 {value0} 的修改',
@@ -129,7 +131,7 @@ export const workspaceInspectorZhCN = {
     prunable: '可清理',
     detachedHead: 'detached HEAD · {head}',
     truncated: '仅显示部分 Git 工作树',
-    changesTruncated: '变更过多，部分文件未显示'
+    changesTruncated: '变更过多，部分变更未显示'
   },
   workspaceWatch: {
     loadingSessions: '会话列表加载中…',

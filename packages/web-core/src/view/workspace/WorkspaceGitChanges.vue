@@ -446,65 +446,77 @@ async function restoreChange(entry: ChangeEntry): Promise<void> {
         </li>
         <li
           v-for="entry in repository.changes"
-          :key="changeKey(entry)"
-          class="change-entry mar-inspector-row"
+          :key="entry.directory ? `directory:${entry.path}` : changeKey(entry)"
+          class="change-entry"
+          :class="entry.directory ? 'change-entry-directory' : 'mar-inspector-row'"
         >
-          <button
-            v-tooltip="workspaceChangePath(entry)"
-            class="change-path mar-inspector-row-action"
-            type="button"
-            :aria-label="
-              entry.diffAvailable && !usesRawFilePreview(entry.path)
-                ? translate('generated.workspaceInspector.viewDiffFor', {
-                    value0: workspaceChangePath(entry)
-                  })
-                : translate('generated.workspaceInspector.preview', {
-                    value0: workspaceChangePath(entry)
-                  })
-            "
-            @click="emit('open', entry, $event.ctrlKey || $event.metaKey)"
-          >
-            <span class="change-path-content">
-              <span class="change-file-heading"
-                ><FileTypeIcon :name="changeFileName(entry.path)" /><strong
-                  class="change-file-name"
-                  >{{ changeFileName(entry.path) }}</strong
-                ></span
-              >
-              <small v-if="changeDirectory(entry.path)" class="change-directory">
-                {{ changeDirectory(entry.path) }}
-              </small>
+          <template v-if="entry.directory">
+            <strong class="change-directory-path">{{ entry.path }}/</strong>
+            <span>{{ translate('generated.workspaceInspector.untrackedDirectory') }}</span>
+            <span class="change-directory-explanation">
+              {{ translate('generated.workspaceInspector.untrackedDirectoryNoDiff') }}
             </span>
-          </button>
-          <span
-            v-tooltip="entry.change"
-            class="change-status mar-file-change-status"
-            :data-file-change="entry.change"
-            >{{ shortChange(entry.change) }}</span
-          >
-          <small v-tooltip="entry.state" class="change-status">{{ shortState(entry.state) }}</small>
-          <MarButton
-            v-tooltip="
-              entry.state === 'UNTRACKED'
-                ? translate('generated.workspaceInspector.deleteUntrackedFile2')
-                : translate('generated.workspaceInspector.revertChanges2')
-            "
-            class="change-restore mar-icon-action mar-icon-action--inline"
-            text
-            :icon="marIcon('undo')"
-            :loading="restoringPath === changeKey(entry)"
-            :disabled="restoringPath !== undefined"
-            :aria-label="
-              entry.state === 'UNTRACKED'
-                ? translate('generated.workspaceInspector.deleteChangesTo', {
-                    value0: workspaceChangePath(entry)
-                  })
-                : translate('generated.workspaceInspector.revertChangesTo', {
-                    value0: workspaceChangePath(entry)
-                  })
-            "
-            @click="restoreChange(entry)"
-          />
+          </template>
+          <template v-else>
+            <button
+              v-tooltip="workspaceChangePath(entry)"
+              class="change-path mar-inspector-row-action"
+              type="button"
+              :aria-label="
+                entry.diffAvailable && !usesRawFilePreview(entry.path)
+                  ? translate('generated.workspaceInspector.viewDiffFor', {
+                      value0: workspaceChangePath(entry)
+                    })
+                  : translate('generated.workspaceInspector.preview', {
+                      value0: workspaceChangePath(entry)
+                    })
+              "
+              @click="emit('open', entry, $event.ctrlKey || $event.metaKey)"
+            >
+              <span class="change-path-content">
+                <span class="change-file-heading"
+                  ><FileTypeIcon :name="changeFileName(entry.path)" /><strong
+                    class="change-file-name"
+                    >{{ changeFileName(entry.path) }}</strong
+                  ></span
+                >
+                <small v-if="changeDirectory(entry.path)" class="change-directory">
+                  {{ changeDirectory(entry.path) }}
+                </small>
+              </span>
+            </button>
+            <span
+              v-tooltip="entry.change"
+              class="change-status mar-file-change-status"
+              :data-file-change="entry.change"
+              >{{ shortChange(entry.change) }}</span
+            >
+            <small v-tooltip="entry.state" class="change-status">{{
+              shortState(entry.state)
+            }}</small>
+            <MarButton
+              v-tooltip="
+                entry.state === 'UNTRACKED'
+                  ? translate('generated.workspaceInspector.deleteUntrackedFile2')
+                  : translate('generated.workspaceInspector.revertChanges2')
+              "
+              class="change-restore mar-icon-action mar-icon-action--inline"
+              text
+              :icon="marIcon('undo')"
+              :loading="restoringPath === changeKey(entry)"
+              :disabled="restoringPath !== undefined"
+              :aria-label="
+                entry.state === 'UNTRACKED'
+                  ? translate('generated.workspaceInspector.deleteChangesTo', {
+                      value0: workspaceChangePath(entry)
+                    })
+                  : translate('generated.workspaceInspector.revertChangesTo', {
+                      value0: workspaceChangePath(entry)
+                    })
+              "
+              @click="restoreChange(entry)"
+            />
+          </template>
         </li>
         <li
           v-if="repository === changeBatchBoundary"
@@ -833,6 +845,25 @@ async function restoreChange(entry: ChangeEntry): Promise<void> {
   min-height: 18px;
   color: var(--mar-text-primary);
   padding: 0 2px;
+}
+
+.change-list .change-entry-directory {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 0.45rem;
+  padding: 2px;
+}
+
+.change-directory-path {
+  color: var(--mar-text-primary);
+  font-family: var(--mar-font-mono);
+  font-size: var(--mar-font-size-meta);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.change-directory-explanation {
+  grid-column: 1 / -1;
 }
 
 .change-list .change-path {

@@ -64,11 +64,64 @@ async function gitlink(path: string, name: string, mapped = false) {
 }
 
 describe('Git Changes partial success', () => {
+  it('keeps a leftover submodule as a read-only directory after switching branches', async () => {
+    const path = await repository();
+    const source = await repository();
+    await git(path, 'restore', '--', 'root.txt');
+    await git(path, 'switch', '-c', 'with-submodule');
+    const modulePath = 'modules/child';
+    await git(path, '-c', 'protocol.file.allow=always', 'submodule', 'add', source, modulePath);
+    await git(path, 'commit', '-m', 'Register submodule');
+    const child = join(path, modulePath);
+    await writeFile(join(child, 'root.txt'), 'Uncommitted child edit\n');
+    await writeFile(join(child, 'new.txt'), 'Untracked child file\n');
+    expect((await current(path)).repositories).toEqual([
+      expect.objectContaining({ source: 'ROOT' }),
+      expect.objectContaining({ source: 'SUBMODULE', repositoryPath: modulePath })
+    ]);
+
+    await git(path, '-c', 'submodule.recurse=false', 'switch', 'main');
+    expect(await git(path, 'status', '--short', '--untracked-files=all')).toBe(`?? ${modulePath}/`);
+    const result = await current(path);
+    expect(result.partial).toBe(false);
+    expect(result.changes).toEqual([]);
+    expect(result.repositories).toEqual([
+      expect.objectContaining({
+        source: 'ROOT',
+        branch: 'main',
+        status: 'DIRTY',
+        changes: [],
+        untrackedDirectories: [modulePath]
+      })
+    ]);
+    expect(await git(child, 'status', '--short')).toBe('M root.txt\n?? new.txt');
+    expect(await readFile(join(child, 'root.txt'), 'utf8')).toBe('Uncommitted child edit\n');
+
+    await writeFile(join(path, 'untracked.txt'), 'Untracked root file\n');
+    const mixed = await current(path);
+    expect(mixed.repositories[0]?.untrackedDirectories).toEqual([modulePath]);
+    expect(mixed.changes).toEqual([
+      expect.objectContaining({ path: 'untracked.txt', state: 'UNTRACKED', diffAvailable: true })
+    ]);
+    expect((await workspaceGit.readCurrentChangeDiff(path, 'untracked.txt')).text).toContain(
+      '+Untracked root file'
+    );
+  });
+
+  it('keeps literal Git directory names instead of treating them as navigation', async () => {
+    const path = await repository();
+    const source = await repository();
+    const names = process.platform === 'win32' ? ['..archive'] : ['..archive', '\\literal'];
+    for (const name of names) await git(path, 'clone', '--', source, name);
+    expect((await current(path)).repositories[0]?.untrackedDirectories).toEqual(names);
+  });
+
   it('bounds the returned changes and marks a truncated repository', async () => {
     const path = await repository();
     const source = await repository();
     await git(path, '-c', 'protocol.file.allow=always', 'submodule', 'add', source, 'child');
     await writeFile(join(path, 'child', 'root.txt'), 'child changes\n');
+    await git(path, 'clone', source, 'embedded');
     await Promise.all(
       Array.from({ length: 1001 }, (_, index) =>
         writeFile(join(path, `extra-${String(index).padStart(4, '0')}.txt`), '')
@@ -76,7 +129,8 @@ describe('Git Changes partial success', () => {
     );
     const result = await current(path);
     const root = result.repositories[0];
-    expect(root?.changes).toHaveLength(1000);
+    expect(root?.changes).toHaveLength(999);
+    expect(root?.untrackedDirectories).toEqual(['embedded']);
     expect(root?.changesTruncated).toBe(true);
     expect(result.partial).toBe(true);
     expect(result.changes).toEqual(root?.changes);
@@ -84,9 +138,12 @@ describe('Git Changes partial success', () => {
       changes: [],
       changesTruncated: true
     });
-    expect(result.repositories.reduce((count, group) => count + group.changes.length, 0)).toBe(
-      1000
-    );
+    expect(
+      result.repositories.reduce(
+        (count, group) => count + group.changes.length + (group.untrackedDirectories?.length ?? 0),
+        0
+      )
+    ).toBe(1000);
   }, 30000);
 
   it.each(['CLEAN', 'DIRTY'] as const)(

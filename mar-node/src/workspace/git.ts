@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { lstat, readFile, realpath, stat, unlink } from 'node:fs/promises';
-import { basename, resolve } from 'node:path';
+import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
 import { spawn } from 'node:child_process';
 import type { GitSummary, WorkspaceGitTracking, WorkspaceKind } from '@myagentroam/protocol';
 import { logNodeCommandFailure } from '../operational.js';
@@ -152,6 +152,7 @@ export type CurrentChange = {
   readonly path: string;
   readonly state: 'STAGED' | 'UNSTAGED' | 'UNTRACKED';
   readonly change: 'ADDED' | 'MODIFIED' | 'DELETED' | 'RENAMED' | 'COPIED' | 'TYPE_CHANGED';
+  readonly untrackedDirectory?: true;
 };
 
 export interface CurrentChangesRepository {
@@ -371,7 +372,18 @@ export async function readCurrentChangesSummary(
     const worktreeState = record[1] as string;
     const path = record.slice(3);
     if (indexState === '?' && worktreeState === '?') {
-      output.push({ path, state: 'UNTRACKED', change: 'ADDED' });
+      // Even with --untracked-files=all, Git reports untracked embedded repositories
+      // as directory records. Strip the marker here, not in file operation path validation.
+      output.push(
+        path.endsWith('/')
+          ? {
+              path: path.slice(0, -1),
+              state: 'UNTRACKED',
+              change: 'ADDED',
+              untrackedDirectory: true
+            }
+          : { path, state: 'UNTRACKED', change: 'ADDED' }
+      );
       continue;
     }
     if (indexState !== ' ') {
@@ -1006,19 +1018,54 @@ async function readCurrentChangeGitDiff(workspacePath: string, path: string): Pr
 /** Current Changes must not expose an external link. */
 export async function isWorkspaceChangeVisible(
   workspacePath: string,
-  requestedPath: string
+  requestedPath: string,
+  untrackedDirectory = false
 ): Promise<boolean> {
   try {
-    await assertCurrentChangePathAccessible(workspacePath, safeGitWorkspacePath(requestedPath));
+    if (untrackedDirectory) await assertUntrackedDirectoryAccessible(workspacePath, requestedPath);
+    else
+      await assertCurrentChangePathAccessible(workspacePath, safeGitWorkspacePath(requestedPath));
     return true;
   } catch (error) {
     if (
       error instanceof Error &&
       (error.message === 'FILE_PATH_ESCAPE' ||
         error.message === 'FILE_NOT_FOUND' ||
+        error.message === 'FILE_NOT_DIRECTORY' ||
         error.message === 'FILE_NOT_REGULAR')
     )
       return false;
+    throw error;
+  }
+}
+
+async function assertUntrackedDirectoryAccessible(
+  workspacePath: string,
+  path: string
+): Promise<void> {
+  // Git emits slash-delimited paths, not user-entered paths. Backslashes on POSIX
+  // and names beginning with two dots are literal unless a whole segment is '..'.
+  if (
+    path.includes('\0') ||
+    (process.platform === 'win32' && /[\\:]/u.test(path)) ||
+    path.split('/').some((part) => part === '' || part === '.' || part === '..' || part === '.git')
+  )
+    throw new Error('FILE_PATH_ESCAPE');
+  const root = await resolveRegisteredWorkspaceRoot(workspacePath);
+  try {
+    const candidate = await realpath(resolve(root, path));
+    const fromRoot = relative(root, candidate);
+    if (
+      fromRoot === '' ||
+      fromRoot === '..' ||
+      fromRoot.startsWith(`..${sep}`) ||
+      isAbsolute(fromRoot)
+    )
+      throw new Error('FILE_PATH_ESCAPE');
+    if (!(await lstat(candidate)).isDirectory()) throw new Error('FILE_NOT_DIRECTORY');
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === 'ENOENT' || code === 'ENOTDIR') throw new Error('FILE_NOT_FOUND');
     throw error;
   }
 }

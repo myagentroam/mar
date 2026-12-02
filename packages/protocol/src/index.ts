@@ -4024,6 +4024,23 @@ export const workspaceChangesRepositorySchema = z
     prunable: z.boolean().optional(),
     error: z.lazy(() => publicErrorSchema).optional(),
     changesTruncated: z.boolean().optional(),
+    untrackedDirectories: z
+      .array(
+        z
+          .string()
+          .min(1)
+          .max(4096)
+          .refine(
+            (path) =>
+              !path.includes('\0') &&
+              path
+                .split('/')
+                .every((part) => part !== '' && part !== '.' && part !== '..' && part !== '.git'),
+            'Expected a repository-relative directory path without a trailing slash'
+          )
+      )
+      .max(1000)
+      .optional(),
     changes: z.array(workspaceChangeSchema)
   })
   .superRefine((repository, context) => {
