@@ -15,7 +15,8 @@ export const openAiStreamErrorRules: readonly ModelErrorRule<UpstreamModelError>
   {
     id: 'openai.responses-service-unavailable',
     action: 'retry',
-    // Model access verification can be temporarily unavailable; match the stream code, not access text.
+    // OpenAI provider error, not a Responses protocol error. Match the normalized
+    // code rather than the model access verification message seen on the stream.
     matches: ({ source, code }) => source !== 'http' && code === 'service_unavailable_error'
   },
   {
