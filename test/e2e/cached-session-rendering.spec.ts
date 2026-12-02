@@ -85,6 +85,7 @@ for (const [width, itemsPerSegment, running] of [
     let generation = 0;
     let snapshots = 0;
     let olderReads = 0;
+    const runStartedAt = Date.now() - 10_000;
     await page.route('**/api/agent-sessions/*/turns?*', (route) => {
       olderReads++;
       return route.fulfill({
@@ -157,6 +158,7 @@ for (const [width, itemsPerSegment, running] of [
                   workspaceId: session.workspaceId,
                   status: 'RUNNING',
                   recoveryState: 'ACTIVE',
+                  startedAt: runStartedAt,
                   clientMessageId: `${session.id}-message`
                 }
               ],
@@ -191,6 +193,18 @@ for (const [width, itemsPerSegment, running] of [
     await expect(latest('cached', 0)).toBeInViewport();
     await expect(latest('cached', 0)).toBeVisible();
     await expect.poll(() => snapshots).toBe(1);
+    const activity = page.locator('.composer-working');
+    const process = page.locator('[data-process-id="process-cached-session"]');
+    const processLabel = process.locator('.process-activity-label');
+    let knownActivity = '';
+    let knownProcess = '';
+    if (running) {
+      await expect(activity.locator('.composer-busy-indicator')).toBeVisible();
+      await expect(activity.locator('.composer-elapsed')).toBeVisible();
+      await expect(process.locator('.process-activity-indicator')).toBeVisible();
+      knownActivity = await activity.getByRole('status').innerText();
+      knownProcess = await processLabel.innerText();
+    }
     if (itemsPerSegment === 1) {
       await expect.poll(() => olderReads).toBe(1);
       await expect(page.getByText('Older body 2-199', { exact: true })).toBeAttached();
@@ -211,9 +225,14 @@ for (const [width, itemsPerSegment, running] of [
     await expect(latest('cached', 0)).toBeVisible();
     await expect(page.locator('.conversation-loading-initial')).toHaveCount(0);
     if (running) {
-      const process = page.locator('[data-process-id="process-cached-session"]');
       await expect(process.locator('.process-heading')).toHaveAttribute('aria-expanded', 'true');
       await expect(process.locator('.process-body')).toBeVisible();
+      await expect(processLabel).toHaveText(knownProcess);
+      await expect(process.locator('.process-activity-indicator')).toHaveCount(0);
+      await expect(activity.getByRole('status')).toHaveText(knownActivity);
+      await expect(activity.locator('.composer-busy-indicator, .composer-elapsed')).toHaveCount(0);
+    } else {
+      await expect(activity).toHaveCount(0);
     }
     if (itemsPerSegment === 1) {
       await page.evaluate(
@@ -223,14 +242,32 @@ for (const [width, itemsPerSegment, running] of [
           )
       );
     }
+    if (running) {
+      const failedWatch = pendingWatch!;
+      pendingWatch = undefined;
+      await failedWatch.fulfill({
+        status: 500,
+        json: { code: 'SESSION_HISTORY_INITIAL_FAILED', message: 'Initial Watch failed.' }
+      });
+      const retry = page.locator('button.conversation-reload');
+      await expect(retry).toBeVisible();
+      await expect(latest('cached', 0)).toBeVisible();
+      await expect(processLabel).toHaveText(knownProcess);
+      await expect(process.locator('.process-activity-indicator')).toHaveCount(0);
+      await expect(activity.getByRole('status')).toHaveText(knownActivity);
+      await expect(activity.locator('.composer-busy-indicator, .composer-elapsed')).toHaveCount(0);
+      await retry.click();
+      await expect.poll(() => pendingWatch !== undefined).toBe(true);
+    }
     generation = 1;
     await finishWatch(pendingWatch!);
     await expect(latest('cached', 1)).toBeInViewport();
     await expect(page.locator('.conversation-loading-initial')).toHaveCount(0);
     if (running) {
-      await expect(
-        page.locator('[data-process-id="process-cached-session"] .process-heading')
-      ).toHaveAttribute('aria-expanded', 'true');
+      await expect(process.locator('.process-heading')).toHaveAttribute('aria-expanded', 'true');
+      await expect(activity.locator('.composer-busy-indicator')).toBeVisible();
+      await expect(activity.locator('.composer-elapsed')).toBeVisible();
+      await expect(process.locator('.process-activity-indicator')).toBeVisible();
     }
     if (itemsPerSegment === 1) {
       await expect.poll(() => olderReads).toBe(2);

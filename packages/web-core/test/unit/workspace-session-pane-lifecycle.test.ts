@@ -35,6 +35,7 @@ describe('secondary session Pane lifecycle', () => {
       const loading = ref(false);
       const loadingContent = ref(false);
       const failure = new Error('SESSION_HISTORY_INITIAL_FAILED');
+      const beginInitialRender = vi.fn(async () => {});
       const load = vi
         .fn()
         .mockRejectedValueOnce(failure)
@@ -57,26 +58,30 @@ describe('secondary session Pane lifecycle', () => {
           save: vi.fn(),
           cancel: vi.fn(),
           stopWatch: vi.fn(),
-          beginInitialRender: async () => {},
+          beginInitialRender,
           scrollElement: () => undefined,
           scrollLatest: async () => {},
           markRead: vi.fn()
         })
       )!;
       try {
+        expect(lifecycle.openingSession.value).toBe(true);
         await lifecycle.reload();
+        expect(lifecycle.openingSession.value).toBe(false);
         expect(failed.value).toBe(true);
         expect(failureCause.value).toBe(failure);
         expect(loading.value).toBe(false);
         expect(loadingContent.value).toBe(false);
         expect(load).toHaveBeenCalledOnce();
         const retry = lifecycle.reload();
+        expect(lifecycle.openingSession.value).toBe(false);
         expect(failed.value).toBe(false);
         expect(failureCause.value).toBeUndefined();
         expect(loading.value).toBe(true);
         expect(loadingContent.value).toBe(!cached);
         await retry;
         expect(load).toHaveBeenCalledTimes(2);
+        expect(beginInitialRender).toHaveBeenCalledTimes(cached ? 0 : 1);
         expect(loading.value).toBe(false);
         expect(failed.value).toBe(false);
       } finally {

@@ -381,6 +381,10 @@ describe('Latest work process labels', () => {
         )[0]!;
         expect(conversationProcessLabel(block, true)).toBe(expected);
         expect(conversationProcessLabel(block, false)).toBe('等待同步');
+        expect(conversationProcessLabel(block, false, true)).toBe(expected);
+        expect(conversationProcessLabel({ ...block, status: 'stopping' }, false, true)).toBe(
+          '正在停止'
+        );
         expect(conversationProcessLabel({ ...block, status: 'stopping' }, true)).toBe('正在停止');
         expect(
           conversationProcessLabel({ ...block, active: false, status: 'completed' }, true)

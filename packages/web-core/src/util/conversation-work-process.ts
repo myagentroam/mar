@@ -422,12 +422,13 @@ export function conversationProcessDuration(
 /** Describe the last work record, not whether an individual call is still pending. */
 export function conversationProcessLabel(
   block: ConversationProcessBlock,
-  synchronized: boolean
+  synchronized: boolean,
+  retainKnownActivity = false
 ): string {
-  if (!block.active || block.status === 'stopping' || !synchronized)
-    return translate(
-      `conversationProcess.${block.active && !synchronized ? 'syncing' : (block.status ?? 'history')}`
-    );
+  if (block.active && !synchronized && !retainKnownActivity)
+    return translate('conversationProcess.syncing');
+  if (!block.active || block.status === 'stopping')
+    return translate(`conversationProcess.${block.status ?? 'history'}`);
   const item = block.latestWork;
   const payload = conversationPayload(item?.payload);
   let activity = 'processing';

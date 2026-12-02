@@ -88,6 +88,34 @@ const submitting = props.controller.submitting;
 const canInterrupt = props.controller.canInterrupt;
 const performance = props.controller.performance.current;
 const olderHistoryError = props.controller.conversationWindow.paging.olderHistoryError;
+const connected = computed(() => props.controller.status.connected());
+const initialLoadFailed = state.conversation.initialLoadFailed;
+// A failed read ends waiting, but does not make the cached activity live.
+const synchronized = computed(
+  () =>
+    connected.value && !initialLoadFailed.value && !props.controller.conversationSyncPending.value
+);
+const loadingContent = computed(() => props.controller.status.initialContentLoading());
+const retainingOpeningActivity = computed(
+  () => connected.value && props.controller.openingSession.value && !synchronized.value
+);
+const retainKnownActivity = computed(
+  () => retainingOpeningActivity.value || initialLoadFailed.value
+);
+const connectionLabel = computed(() =>
+  !connected.value
+    ? translate('conversationActivity.reconnecting')
+    : props.controller.conversationSyncPending.value &&
+        !props.controller.openingSession.value &&
+        !loadingContent.value
+      ? translate('conversationActivity.syncing')
+      : ''
+);
+const workingLabel = computed(() =>
+  retainingOpeningActivity.value
+    ? props.controller.openingActivityLabel.value
+    : presentation.composerWorkingLabel
+);
 const sessionContextKey = computed(() =>
   JSON.stringify([
     state.workspaceTarget.value?.nodeId,
@@ -205,13 +233,11 @@ onBeforeUnmount(() => {
       <ConversationScroll
         :context-key="sessionContextKey"
         :has-older="state.conversation.nextCursor.value !== null"
-        :loading-initial="controller.status.initialContentLoading()"
+        :loading-initial="loadingContent"
         :initial-sync-pending="state.conversation.loadingInitial.value"
-        :initial-load-failed="state.conversation.initialLoadFailed.value"
+        :initial-load-failed="initialLoadFailed"
         :initial-error="
-          state.conversation.initialLoadFailed.value
-            ? errorMessage(state.conversation.initialFailureCause.value)
-            : undefined
+          initialLoadFailed ? errorMessage(state.conversation.initialFailureCause.value) : undefined
         "
         :loading-older="state.conversation.loadingOlder.value"
         :older-error="olderHistoryError"
@@ -286,7 +312,7 @@ onBeforeUnmount(() => {
           :runs="controller.conversationRuns.value"
           :turns="presentation.displayedConversationTurns"
           :performance="performance"
-          :initializing="controller.status.initialContentLoading()"
+          :initializing="loadingContent"
           :initial-render-version="state.conversation.initialRenderVersion.value"
           :capture-render-anchor="state.scroll.captureRenderAnchor"
           :workspace-root="controller.selectedWorkspace.value?.path"
@@ -299,7 +325,8 @@ onBeforeUnmount(() => {
           :user-input-submitted="controller.userInput.submitted"
           :plan-continuation="controller.activePlanContinuation.value"
           :node-ready="presentation.nodeReady"
-          :synchronized="controller.status.connected() && !controller.conversationSyncPending.value"
+          :synchronized="synchronized"
+          :retain-known-activity="retainKnownActivity && !loadingContent"
           :tool-change-enabled="presentation.nodeReady"
           :rewind-enabled="presentation.rewindConversationEnabled"
           :rollback-enabled="presentation.rollbackConversationEnabled"
@@ -332,20 +359,16 @@ onBeforeUnmount(() => {
                   value0: runnerLabel(configuration.activeRunner)
                 })
         "
-        :working="presentation.composerWorking"
-        :working-label="presentation.composerWorkingLabel"
-        :working-busy="presentation.composerWorkingBusy"
-        :elapsed-label="presentation.workingElapsedLabel"
-        :connection-busy="
-          !controller.status.connected() || controller.conversationSyncPending.value
+        :working="
+          retainingOpeningActivity
+            ? !loadingContent && Boolean(workingLabel)
+            : presentation.composerWorking
         "
-        :connection-label="
-          !controller.status.connected()
-            ? translate('conversationActivity.reconnecting')
-            : controller.conversationSyncPending.value
-              ? translate('conversationActivity.syncing')
-              : ''
-        "
+        :working-label="workingLabel"
+        :working-busy="!retainKnownActivity && presentation.composerWorkingBusy"
+        :elapsed-label="retainKnownActivity ? '' : presentation.workingElapsedLabel"
+        :connection-busy="Boolean(connectionLabel)"
+        :connection-label="connectionLabel"
         :readonly="presentation.composerInputDisabled"
         :drop-target="state.draggingAttachments.value"
         :mobile-viewport="controller.mobileViewport.value"

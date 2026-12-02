@@ -128,7 +128,16 @@ vi.mock('../../src/view/composer/ConversationComposer.vue?unit-render', async ()
   const { defineComponent, h } = await import('vue');
   return {
     default: defineComponent({
-      props: ['placeholder', 'readonly', 'loading', 'working'],
+      props: [
+        'placeholder',
+        'readonly',
+        'loading',
+        'working',
+        'workingLabel',
+        'workingBusy',
+        'elapsedLabel',
+        'connectionLabel'
+      ],
       setup: (props) => () => h('composer-fixture', { ...props })
     })
   };
@@ -941,6 +950,8 @@ describe('Workbench surface composition behavior', () => {
           conversationTurns: []
         }
       });
+      const connected = ref(true);
+      const loadingContent = ref(false);
       const paneController = {
         imageResourceUrl: ref(undefined),
         state: {
@@ -953,6 +964,9 @@ describe('Workbench surface composition behavior', () => {
           sessionPaneOpen: computed(() => page._test.composerSessionOpen),
           workspaceHost: computed(() => page.resources.workspaceHost),
           composerWorking: computed(() => page._test.composerWorking),
+          composerWorkingLabel: ref('Current activity'),
+          composerWorkingBusy: ref(true),
+          workingElapsedLabel: ref('1s'),
           composerInputDisabled: computed(() => page._test.composerInputDisabled)
         },
         configuration: { activeRunner: computed(() => page._test.composerRunner) },
@@ -971,10 +985,12 @@ describe('Workbench surface composition behavior', () => {
         nodeManifest: computed(() => page.resources.nodeManifest),
         status: {
           manifestLoading: computed(() => page.resources.nodeManifestLoading),
-          connected: () => true,
-          initialContentLoading: () => false
+          connected: () => connected.value,
+          initialContentLoading: () => loadingContent.value
         },
         conversationSyncPending: ref(false),
+        openingSession: ref(false),
+        openingActivityLabel: ref(''),
         loading: ref(false),
         mobileViewport: ref(false),
         completion: ref(undefined),
@@ -1010,6 +1026,42 @@ describe('Workbench surface composition behavior', () => {
           placeholder: guidance,
           readonly: true
         });
+
+        paneController.conversationSyncPending.value = true;
+        paneController.openingSession.value = true;
+        loadingContent.value = true;
+        await flushComponent();
+        expect(composer()).toMatchObject({ connectionLabel: '', working: false });
+
+        loadingContent.value = false;
+        await flushComponent();
+        expect(composer()).toMatchObject({ connectionLabel: '', working: false });
+
+        paneController.openingActivityLabel.value = 'Cached activity';
+        await flushComponent();
+        expect(composer()).toMatchObject({
+          connectionLabel: '',
+          working: true,
+          workingLabel: 'Cached activity',
+          workingBusy: false,
+          elapsedLabel: ''
+        });
+
+        paneController.conversationSyncPending.value = false;
+        await flushComponent();
+        expect(composer()).toMatchObject({
+          workingLabel: 'Current activity',
+          workingBusy: true,
+          elapsedLabel: '1s'
+        });
+
+        paneController.openingSession.value = false;
+        paneController.conversationSyncPending.value = true;
+        await flushComponent();
+        expect(composer().connectionLabel).toBe(translate('conversationActivity.syncing'));
+        connected.value = false;
+        await flushComponent();
+        expect(composer().connectionLabel).toBe(translate('conversationActivity.reconnecting'));
       } finally {
         view.unmount();
         expect(page._test.mainPane.setInputFocus).toHaveBeenCalledTimes(2);

@@ -200,6 +200,8 @@ test('Session projection stays Watch-only across target switches, Node restart a
     .click();
   await page.getByText('Title session-1', { exact: true }).first().click();
   await expect.poll(() => watches.length).toBe(1);
+  await expect(page.locator('.conversation-loading-initial.is-centered')).toBeVisible();
+  await expect(page.locator('.composer-working')).toHaveCount(0);
   await poison('session-1');
   await settle();
   await expect(page.getByText('BROADCAST_POISON', { exact: false })).toHaveCount(0);
@@ -225,8 +227,9 @@ test('Session projection stays Watch-only across target switches, Node restart a
   await firstRow.locator('.session-more-button').click();
   await page.getByRole('menuitem', { name: '在侧栏打开', exact: true }).click();
   await expect.poll(() => asideWatches.length).toBe(1);
-  await snapshot(asideWatches[0]!, 'ASIDE_WATCH_INITIAL');
   const aside = page.locator('.workbench-aside');
+  await expect(aside.locator('.composer-working')).toHaveCount(0);
+  await snapshot(asideWatches[0]!, 'ASIDE_WATCH_INITIAL');
   await expect(aside.getByText('ASIDE_WATCH_INITIAL', { exact: true })).toBeVisible();
 
   // The Node restarts independently of the page's WebSocket to the Server.
