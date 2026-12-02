@@ -168,7 +168,11 @@ export class WorkspaceChangeService {
               CHANGE_VISIBILITY_CONCURRENCY,
               async (change) => ({
                 change,
-                visible: await isWorkspaceChangeVisible(repository, change.path)
+                visible: await isWorkspaceChangeVisible(
+                  repository,
+                  change.path,
+                  change.untrackedDirectory
+                )
               })
             )
           )
@@ -353,13 +357,21 @@ export class WorkspaceChangeService {
           ...linkedRepositories
         ].map(({ dirty: _dirty, ...repository }) => {
           void _dirty;
-          const changes = repository.changes.slice(0, remainingChanges).map(decorate);
-          remainingChanges -= changes.length;
+          const entries = repository.changes.slice(0, remainingChanges);
+          remainingChanges -= entries.length;
+          const changes = [];
+          const untrackedDirectories = [];
+          // Keep directory records out of file changes so older clients cannot offer file actions.
+          for (const { untrackedDirectory, ...change } of entries) {
+            if (untrackedDirectory) untrackedDirectories.push(change.path);
+            else changes.push(decorate(change));
+          }
           return {
             ...repository,
             changes,
+            ...(untrackedDirectories.length === 0 ? {} : { untrackedDirectories }),
             ...(('changesTruncated' in repository && repository.changesTruncated) ||
-            changes.length < repository.changes.length
+            entries.length < repository.changes.length
               ? { changesTruncated: true }
               : {})
           };

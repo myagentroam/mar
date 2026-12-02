@@ -332,6 +332,9 @@ describe('Node path and reconnection safety', () => {
     });
     await expect(isWorkspaceChangeVisible(root, 'escape')).resolves.toBe(false);
     await expect(isWorkspaceChangeVisible(root, 'src/main.ts')).resolves.toBe(true);
+    await expect(isWorkspaceChangeVisible(root, 'escape', true)).resolves.toBe(false);
+    await expect(isWorkspaceChangeVisible(root, 'src/main.ts', true)).resolves.toBe(false);
+    await expect(isWorkspaceChangeVisible(root, 'src', true)).resolves.toBe(true);
     await expect(listWorkspaceFiles(root, '.', undefined, 1)).resolves.toMatchObject({
       entries: [expect.any(Object)],
       nextCursor: expect.any(String),

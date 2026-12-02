@@ -78,6 +78,8 @@ export const workspaceInspectorEnUS = {
       gitChanges: 'Git Changes',
       refreshGitChanges2: 'Refresh Git changes',
       noUncommittedChanges: 'No uncommitted changes',
+      untrackedDirectory: 'Untracked directory',
+      untrackedDirectoryNoDiff: 'This directory has no file diff in the current repository.',
       viewDiffFor: 'View diff for {value0}',
       preview: 'Preview {value0}',
       deleteChangesTo: 'Delete changes to {value0}',
@@ -136,7 +138,7 @@ export const workspaceInspectorEnUS = {
     prunable: 'Prunable',
     detachedHead: 'detached HEAD · {head}',
     truncated: 'Only some Git worktrees are shown',
-    changesTruncated: 'Some changed files are not shown because the limit was reached'
+    changesTruncated: 'Some changes are not shown because the limit was reached'
   },
   workspaceWatch: {
     loadingSessions: 'Loading sessions…',

@@ -177,6 +177,11 @@ export function changeRepositories(value: unknown): readonly ChangeRepository[] 
         : repository.repositoryPath;
     const groupError = publicErrorSchema.safeParse(repository.error);
     const tracking = workspaceGitTrackingSchema.safeParse(repository.tracking);
+    const directories = Array.isArray(repository.untrackedDirectories)
+      ? repository.untrackedDirectories.flatMap((path: unknown) =>
+          typeof path === 'string' && path.length > 0 ? [{ directory: true as const, path }] : []
+        )
+      : [];
     const parsed: ChangeRepository = {
       repositoryPath: repository.repositoryPath,
       repositoryName,
@@ -203,13 +208,16 @@ export function changeRepositories(value: unknown): readonly ChangeRepository[] 
       changes:
         repository.status === 'UNAVAILABLE'
           ? []
-          : parseChangeEntries(
-              repository,
-              repository.repositoryPath,
-              repositoryName,
-              source,
-              worktreePath
-            )
+          : [
+              ...parseChangeEntries(
+                repository,
+                repository.repositoryPath,
+                repositoryName,
+                source,
+                worktreePath
+              ),
+              ...directories
+            ]
     };
     return [parsed];
   });
@@ -220,7 +228,9 @@ export function changeRepositories(value: unknown): readonly ChangeRepository[] 
 }
 
 export function changeEntries(value: unknown): readonly ChangeEntry[] {
-  return changeRepositories(value).flatMap((repository) => repository.changes);
+  return changeRepositories(value).flatMap((repository) =>
+    repository.changes.filter((entry): entry is ChangeEntry => !entry.directory)
+  );
 }
 
 export function limitChangeRepositories(

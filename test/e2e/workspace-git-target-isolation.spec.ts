@@ -34,6 +34,7 @@ for (const crossNode of [false, true]) {
     const changeServices = new Map<string, WorkspaceChangeService>();
     const files: WorkspaceFileService[] = [];
     const linkedPath = join(root, 'B-linked');
+    const leftoverPath = `leftover-${'long-directory-name-'.repeat(7)}child`;
     const requests: { url: string; body: Record<string, unknown> }[] = [];
     let releaseRefresh: (() => void) | undefined;
     let holdRefresh = false;
@@ -56,6 +57,25 @@ for (const crossNode of [false, true]) {
         ])
           await execute('git', args, { cwd: directory });
         if (name === 'B') {
+          if (!crossNode) {
+            for (const args of [
+              ['switch', '-c', 'with-submodule'],
+              [
+                '-c',
+                'protocol.file.allow=always',
+                'submodule',
+                'add',
+                join(root, 'A'),
+                leftoverPath
+              ],
+              ['commit', '-m', 'Register submodule']
+            ])
+              await execute('git', args, { cwd: directory });
+            await writeFile(join(directory, leftoverPath, 'same.txt'), 'Local submodule edit\n');
+            await execute('git', ['-c', 'submodule.recurse=false', 'switch', 'main'], {
+              cwd: directory
+            });
+          }
           await execute('git', ['worktree', 'add', '-b', 'linked', linkedPath], { cwd: directory });
           await writeFile(join(linkedPath, 'same.txt'), 'B linked modified\n');
         }
@@ -195,6 +215,26 @@ for (const crossNode of [false, true]) {
       await page.getByRole('tab', { name: 'Git Changes', exact: true }).click();
       const changes = page.locator('.change-list');
       await expect(changes).toContainText('b-only.txt');
+      if (!crossNode) {
+        const leftover = changes.getByRole('listitem').filter({ hasText: `${leftoverPath}/` });
+        await expect(leftover).toContainText('Untracked directory');
+        await expect(leftover).toContainText(
+          'This directory has no file diff in the current repository.'
+        );
+        await expect(leftover.getByRole('button')).toHaveCount(0);
+        await expect(leftover.getByRole('link')).toHaveCount(0);
+        const viewport = page.viewportSize()!;
+        await page.setViewportSize({ width: 320, height: viewport.height });
+        const pathLabel = leftover.getByText(`${leftoverPath}/`, { exact: true });
+        await expect(pathLabel).toBeVisible();
+        await expect
+          .poll(() => pathLabel.evaluate((label) => label.scrollWidth <= label.clientWidth + 1))
+          .toBe(true);
+        await page.setViewportSize(viewport);
+        await expect(
+          changes.getByRole('button', { name: 'View diff for b-only.txt' })
+        ).toBeVisible();
+      }
       const fetchNotice = page.locator('.git-fetch-notice');
       await expect(fetchNotice).toHaveText('Could not update remotes; showing local records');
       await expect(fetchNotice).toHaveAttribute('role', 'alert');
@@ -319,6 +359,13 @@ for (const crossNode of [false, true]) {
       expect(await readFile(join(root, 'A', 'same.txt'), 'utf8')).toBe('A modified\n');
       expect(await readFile(join(root, 'B', 'same.txt'), 'utf8')).toBe('B modified\n');
       expect(await readFile(join(root, 'B', 'b-fresh.txt'), 'utf8')).toBe('fresh B\n');
+      if (!crossNode) {
+        await expect(untracked).toHaveCount(0);
+        await expect(changes.getByText(`${leftoverPath}/`, { exact: true })).toBeVisible();
+        expect(await readFile(join(root, 'B', leftoverPath, 'same.txt'), 'utf8')).toBe(
+          'Local submodule edit\n'
+        );
+      }
       await testInfo.attach('target-evidence', {
         body: JSON.stringify({ root, registrations: [...registrations], requests }, null, 2),
         contentType: 'application/json'

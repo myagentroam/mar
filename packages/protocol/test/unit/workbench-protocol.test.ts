@@ -859,6 +859,38 @@ describe('Workbench protocol contracts', () => {
     ).toBe(false);
   });
 
+  it('keeps untracked directories separate from Git file change targets', () => {
+    const root = {
+      repositoryPath: '',
+      repositoryName: 'project',
+      source: 'ROOT',
+      physicalPath: '/workspace/project',
+      current: true,
+      branch: 'develop',
+      head: 'a'.repeat(40),
+      status: 'DIRTY',
+      locked: false,
+      prunable: false,
+      changes: []
+    };
+    const summary = { changes: [], branch: 'develop' };
+    const parsed = workspaceChangesSummarySchema.parse({
+      ...summary,
+      repositories: [{ ...root, untrackedDirectories: ['modules/leftover'] }]
+    });
+    expect(parsed.changes).toEqual([]);
+    expect(parsed.repositories[0]?.changes).toEqual([]);
+    expect(parsed.repositories[0]?.untrackedDirectories).toEqual(['modules/leftover']);
+    for (const invalid of [['/absolute'], ['leftover/'], ['../external'], [17]]) {
+      expect(
+        workspaceChangesSummarySchema.safeParse({
+          ...summary,
+          repositories: [{ ...root, untrackedDirectories: invalid }]
+        }).success
+      ).toBe(false);
+    }
+  });
+
   it('defines asynchronous Watch acceptance acknowledgements and page-targeted snapshots', () => {
     expect(workbenchNodeOperationSchema.parse('session.unwatch')).toBe('session.unwatch');
     expect(

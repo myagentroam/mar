@@ -5,6 +5,7 @@ import { i18n, localePreferenceService } from '../../src/service/locale-preferen
 import WorkspaceGitChanges from '../../src/view/workspace/WorkspaceGitChanges.vue?unit-render';
 import { renderComponent, textContent, trigger } from './support/component-renderer.js';
 import type { WorkspaceWatchTopicStatus } from '../../src/service/workspace-watch-service.js';
+import { changeEntries, changeRepositories } from '../../src/util/workspace-git.js';
 
 vi.mock('../../src/view/workspace/FileTypeIcon.vue?unit-render', () => ({
   default: { render: () => null }
@@ -350,6 +351,50 @@ it.each(['ready', 'failed'] as const)(
 );
 
 describe.each(['zh-CN', 'en-US'] as const)('Git changes in %s', (locale) => {
+  it('renders a directory-only Git result without file actions or a clean empty state', async () => {
+    localePreferenceService().setLocale(locale);
+    const result = {
+      changes: [],
+      repositories: [
+        {
+          repositoryPath: '',
+          repositoryName: 'project',
+          source: 'ROOT',
+          branch: 'develop',
+          status: 'DIRTY',
+          changes: [],
+          untrackedDirectories: ['modules/leftover']
+        }
+      ]
+    };
+    const service = { ...gitServiceFixture(), repositories: ref(changeRepositories(result)) };
+    const view = renderComponent(WorkspaceGitChanges, {
+      service,
+      target: { nodeId: 'node', workspaceId: 'workspace' }
+    });
+    try {
+      const row = view
+        .findAll('li')
+        .find((item) => textContent(item).includes('modules/leftover/'));
+      expect(row).toBeDefined();
+      expect(textContent(row!)).toContain(
+        locale === 'zh-CN' ? '未跟踪目录' : 'Untracked directory'
+      );
+      expect(textContent(row!)).toContain(
+        locale === 'zh-CN'
+          ? '此目录在当前仓库中没有文件 Diff。'
+          : 'This directory has no file diff in the current repository.'
+      );
+      expect(view.findAll('button').filter((node) => node.parent === row)).toHaveLength(0);
+      expect(view.findAll('li').map(textContent).join(' ')).not.toContain(
+        i18n.global.t('generated.workspaceInspector.noUncommittedChanges')
+      );
+      expect(changeEntries(result)).toEqual([]);
+    } finally {
+      view.unmount();
+    }
+  });
+
   it('renders Git worktree status in the selected locale', async () => {
     localePreferenceService().setLocale(locale);
     const service = {

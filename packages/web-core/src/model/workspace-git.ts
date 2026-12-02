@@ -25,6 +25,7 @@ export interface HistoryFile {
 }
 
 export interface ChangeEntry {
+  readonly directory?: false;
   readonly repositoryPath: string;
   readonly repositoryName: string;
   readonly source: 'ROOT' | 'SUBMODULE' | 'WORKTREE';
@@ -34,6 +35,8 @@ export interface ChangeEntry {
   readonly change: string;
   readonly diffAvailable: boolean;
 }
+
+export type ChangeListEntry = ChangeEntry | { readonly directory: true; readonly path: string };
 
 export interface ChangeRepository {
   readonly repositoryPath: string;
@@ -50,7 +53,7 @@ export interface ChangeRepository {
   readonly prunable: boolean;
   readonly error?: PublicError;
   readonly changesTruncated?: boolean;
-  readonly changes: readonly ChangeEntry[];
+  readonly changes: readonly ChangeListEntry[];
 }
 
 export interface GitWorktreeSummary {
