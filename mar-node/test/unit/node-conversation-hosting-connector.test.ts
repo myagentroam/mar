@@ -770,7 +770,8 @@ describe('Node conversation hosting registration lifecycle', () => {
       onRegistered
     });
 
-    await service.register('node-registered', 'credential');
+    const onConnectionReady = vi.fn();
+    await service.register('node-registered', 'credential', onConnectionReady);
 
     expect((await loadNodeConfig(configPath)).conversationHosting).toEqual({
       enabled: true,
@@ -780,6 +781,10 @@ describe('Node conversation hosting registration lifecycle', () => {
     expect(onRegistered).toHaveBeenCalledOnce();
     expect(control.ready.mock.invocationCallOrder[0]).toBeGreaterThan(
       onRegistered.mock.invocationCallOrder[0]!
+    );
+    expect(onConnectionReady).toHaveBeenCalledOnce();
+    expect(onConnectionReady.mock.invocationCallOrder[0]).toBeGreaterThan(
+      control.ready.mock.invocationCallOrder[0]!
     );
     service.stop();
   });
@@ -820,13 +825,15 @@ describe('Node conversation hosting registration lifecycle', () => {
       refreshMs: 60_000,
       onRegistered
     });
-    const registering = service.register('node-registered', 'credential');
+    const onConnectionReady = vi.fn();
+    const registering = service.register('node-registered', 'credential', onConnectionReady);
     await vi.waitFor(() => expect(onRegistered).toHaveBeenCalledOnce());
     connection = {};
     release();
     await registering;
     expect(control.ready).toHaveBeenCalledWith(expect.anything(), original);
     expect(control.send).not.toHaveBeenCalled();
+    expect(onConnectionReady).not.toHaveBeenCalled();
     service.stop();
   });
 });

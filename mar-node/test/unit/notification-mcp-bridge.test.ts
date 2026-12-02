@@ -85,13 +85,14 @@ describe('notification MCP capability', () => {
       ).toEqual({ error: 'NOTIFICATION_TOOL_INVALID' });
       const notification = tools.tools.find((tool) => tool.name === 'send_notification')!;
       expect(Object.keys(notification.inputSchema.properties ?? {}).sort()).toEqual([
+        'label',
         'message',
         'title'
       ]);
       expect(notification.inputSchema.required).toEqual(['message']);
       const accepted = await client.callTool({
         name: 'send_notification',
-        arguments: { message: 'Done' }
+        arguments: { message: 'Done', label: 'urgent' }
       });
       expect(accepted).toMatchObject({ content: [{ type: 'text', text: '{"submitted":true}' }] });
       expect(channels).toHaveBeenLastCalledWith(
@@ -99,10 +100,12 @@ describe('notification MCP capability', () => {
           userId: 7,
           source: 'SCHEDULED',
           eventType: 'notification',
-          kind: 'AGENT_MESSAGE'
+          kind: 'AGENT_MESSAGE',
+          label: 'urgent'
         })
       );
       for (const args of [
+        { label: 'other' },
         { channels: ['email'] },
         { recipientEmail: 'other@example.test' },
         { templateId: 'notification-en-US' }

@@ -142,6 +142,7 @@ describe('Server Workbench notification service', () => {
           run_id: values[11],
           created_at: values[12],
           expires_at: values[13],
+          notification_label: values[15] ?? null,
           read_at: null,
           deleted_at: null
         };
@@ -185,6 +186,33 @@ describe('Server Workbench notification service', () => {
     expect(offline).toHaveBeenCalledOnce();
     execute.mockClear();
     await service.consume('node-1', { ...event, message: event.message + 'x' });
+    expect(execute).not.toHaveBeenCalled();
+
+    await service.consume('node-1', {
+      ...event,
+      notificationId: 'mcp:call-2',
+      label: 'review_requested'
+    });
+    expect(row).toMatchObject({ notification_label: 'review_requested' });
+    expect(push).toHaveBeenLastCalledWith(
+      7,
+      expect.objectContaining({
+        notification: expect.objectContaining({ label: 'review_requested' })
+      })
+    );
+    execute.mockClear();
+    expect(
+      await service.consume('node-1', { ...event, notificationId: 'mcp:bad-label', label: 'other' })
+    ).toBe(false);
+    expect(
+      await service.consume('node-1', {
+        ...event,
+        notificationId: 'mcp:non-agent-label',
+        kind: 'RUN_TERMINAL',
+        outcome: 'SUCCEEDED',
+        label: 'urgent'
+      })
+    ).toBe(false);
     expect(execute).not.toHaveBeenCalled();
   });
 

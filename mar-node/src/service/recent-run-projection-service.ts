@@ -3,6 +3,7 @@ import { sessionGroup } from '../session/session-presentation-service.js';
 import type { NodeAgentRun } from '../runtime-model.js';
 import {
   composerVisibleText,
+  type RecentRunAttention,
   type RecentRunProjection,
   type RecentRunProjectionMessage
 } from '@myagentroam/protocol';
@@ -11,8 +12,12 @@ const TERMINAL_TTL_MS = 12 * 60 * 60_000;
 const CLEANUP_INTERVAL_MS = 5 * 60_000;
 const TERMINAL_LIMIT = 100;
 
+/** Owns the versioned, process-local recent Run view, not the underlying Run or its requests. */
 export class RecentRunProjectionService {
-  private readonly runsBySession = new Map<string, RecentRunProjection>();
+  private readonly runsBySession = new Map<
+    string,
+    { readonly projection: RecentRunProjection; readonly runVersion: number }
+  >();
   private readonly cleanupTimer: NodeJS.Timeout;
 
   constructor(
@@ -23,13 +28,19 @@ export class RecentRunProjectionService {
     this.cleanupTimer.unref();
   }
 
-  record(run: NodeAgentRun, session: NodeAgentSession, userMessage?: string): void {
+  record(
+    run: NodeAgentRun,
+    session: NodeAgentSession,
+    userMessage?: string,
+    pendingAttention?: RecentRunAttention
+  ): void {
     if (!Number.isSafeInteger(run.initiatedByUserId) || run.initiatedByUserId === undefined) return;
     if (session.externalSessionId === null) return;
     const key = taskKey(run.initiatedByUserId, run.sessionId);
-    const existing = this.runsBySession.get(key);
+    const previous = this.runsBySession.get(key);
+    const existing = previous?.projection;
     const sameRun = existing?.runId === run.id;
-    if (sameRun && existing.version > run.version) return;
+    if (sameRun && previous!.runVersion > run.version) return;
     if (!sameRun && existing !== undefined && newerThan(existing, run)) return;
     const startedAt = (sameRun ? existing.startedAt : null) ?? run.startedAt;
     const completedAt = terminal(run.status)
@@ -37,16 +48,32 @@ export class RecentRunProjectionService {
       : null;
     const latestUserMessage =
       messagePreview(userMessage) ?? (sameRun ? existing.userMessage : undefined);
+    const attention = run.status === 'RUNNING' ? pendingAttention : undefined;
+    const sessionTitle = session.customTitle ?? session.runnerTitle ?? session.id;
+    const group = sessionGroup(session);
+    if (
+      sameRun &&
+      previous!.runVersion === run.version &&
+      existing.sessionTitle === sessionTitle &&
+      existing.sessionGroup === group &&
+      existing.userMessage === latestUserMessage &&
+      existing.pendingAttention === attention &&
+      existing.updatedAt === run.updatedAt &&
+      existing.status === run.status &&
+      existing.interruptionReason === run.interruptionReason
+    )
+      return;
     const projection: RecentRunProjection = {
       runId: run.id,
       nodeId: run.nodeId,
       workspaceId: run.workspaceId,
       sessionId: run.sessionId,
-      sessionTitle: session.customTitle ?? session.runnerTitle ?? session.id,
-      sessionGroup: sessionGroup(session),
+      sessionTitle,
+      sessionGroup: group,
       ...(latestUserMessage === undefined ? {} : { userMessage: latestUserMessage }),
       runner: run.runner,
       status: run.status,
+      ...(attention === undefined ? {} : { pendingAttention: attention }),
       ...(run.interruptionReason === undefined
         ? {}
         : { interruptionReason: run.interruptionReason }),
@@ -55,23 +82,29 @@ export class RecentRunProjectionService {
       completedAt,
       sortAt: startedAt ?? run.createdAt,
       updatedAt: run.updatedAt,
-      version: run.version,
+      // An approval or answer may change without advancing the Run lifecycle version.
+      version: sameRun ? Math.max(run.version, existing.version + 1) : run.version,
       userId: run.initiatedByUserId
     };
-    this.runsBySession.set(key, projection);
+    this.runsBySession.set(key, { projection, runVersion: run.version });
     this.cleanup();
     this.emit({ kind: 'UPDATE', run: projection });
   }
 
   snapshot(): readonly RecentRunProjection[] {
     this.cleanup();
-    return [...this.runsBySession.values()].sort(compareRecentRuns);
+    return [...this.runsBySession.values()]
+      .map(({ projection }) => projection)
+      .sort(compareRecentRuns);
   }
 
   clearSessionParent(workspaceId: string, sessionId: string): void {
-    for (const [key, run] of this.runsBySession)
-      if (run.workspaceId === workspaceId && run.sessionId === sessionId)
-        this.runsBySession.set(key, { ...run, sessionGroup: 'MAIN' });
+    for (const [key, entry] of this.runsBySession)
+      if (entry.projection.workspaceId === workspaceId && entry.projection.sessionId === sessionId)
+        this.runsBySession.set(key, {
+          ...entry,
+          projection: { ...entry.projection, sessionGroup: 'MAIN' }
+        });
   }
 
   publishSnapshot(): void {
@@ -84,10 +117,10 @@ export class RecentRunProjectionService {
 
   private cleanup(): void {
     const cutoff = this.now() - TERMINAL_TTL_MS;
-    for (const [key, run] of this.runsBySession)
+    for (const [key, { projection: run }] of this.runsBySession)
       if (run.completedAt !== null && run.completedAt <= cutoff) this.runsBySession.delete(key);
     const byUser = new Map<number, RecentRunProjection[]>();
-    for (const run of this.runsBySession.values()) {
+    for (const { projection: run } of this.runsBySession.values()) {
       if (run.completedAt === null) continue;
       const values = byUser.get(run.userId) ?? [];
       values.push(run);

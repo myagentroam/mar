@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { agentNotificationLabelSchema } from './notification-channels.js';
 import { sessionGroupSchema } from './session-group.js';
 
 const identity = z.string().min(1).max(256);
@@ -76,13 +77,22 @@ export const serverNotificationSchema = z
     kind: z.enum(['run', 'approval', 'plan', 'user-input', 'schedule', 'agent']),
     title: z.string(),
     message: z.string().max(4000),
+    label: agentNotificationLabelSchema.optional(),
     createdAt: timestamp,
     updatedAt: timestamp,
     expiresAt: timestamp,
     read: z.boolean(),
     target: notificationTargetSchema
   })
-  .strict();
+  .strict()
+  .superRefine((notification, context) => {
+    if (notification.label !== undefined && notification.kind !== 'agent')
+      context.addIssue({
+        code: 'custom',
+        path: ['label'],
+        message: 'Only Agent notifications can have a label.'
+      });
+  });
 
 export const notificationCreatedSchema = z
   .object({

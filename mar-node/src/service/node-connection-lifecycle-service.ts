@@ -45,10 +45,14 @@ export class NodeConnectionLifecycleService {
     this.refreshTimer = undefined;
   }
 
-  async register(nodeId: string, credential: string): Promise<void> {
+  async register(
+    nodeId: string,
+    credential: string,
+    onConnectionReady: () => void,
+    connection = this.options.control.connection()
+  ): Promise<void> {
     const config = this.options.config();
     if (config === undefined) return;
-    const connection = this.options.control.connection();
     const registered: NodeConfig = {
       serverUrl: config.serverUrl,
       allowedRoots: config.allowedRoots,
@@ -64,10 +68,11 @@ export class NodeConnectionLifecycleService {
     this.options.setConfig(registered);
     await saveNodeConfig(registered, this.options.configPath);
     await this.options.onRegistered?.();
-    if (connection !== undefined) this.connected(connection);
+    // Registration can outlive its socket; its features belong only to that connection.
+    if (connection !== undefined) this.connected(connection, onConnectionReady);
   }
 
-  connected(connection?: object): void {
+  connected(connection?: object, onConnectionReady?: () => void): void {
     if (!this.options.control.ready(this.options.capabilities(), connection)) return;
     if (this.heartbeat !== undefined) clearInterval(this.heartbeat);
     this.options.control.send('heartbeat', {});
@@ -77,6 +82,7 @@ export class NodeConnectionLifecycleService {
       this.options.metrics.heartbeatSent();
       this.options.control.send('heartbeat', {});
     }, this.options.heartbeatMs);
+    onConnectionReady?.();
   }
 
   async refreshCapabilities(): Promise<void> {

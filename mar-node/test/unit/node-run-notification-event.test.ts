@@ -756,6 +756,13 @@ describe('Node Run notification attachment events', () => {
     service.emit(execution.id, 'conversation.item', {
       itemId: 'input-1',
       kind: 'user_input_request',
+      status: 'PENDING',
+      payload: { questions: [{ id: 'question-1' }] }
+    });
+    service.emit(execution.id, 'conversation.item', {
+      itemId: 'input-1',
+      kind: 'user_input_request',
+      status: 'COMPLETED',
       payload: { questions: [{ id: 'question-1' }] }
     });
     service.emit(execution.id, 'approval.decided', { approvalId: 'approval-1' });

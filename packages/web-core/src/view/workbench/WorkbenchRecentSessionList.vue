@@ -43,6 +43,11 @@ const RUN_STATUS_KEYS = {
   CANCELLED: 'workbenchNotificationCenter.runStatus.CANCELLED',
   INTERRUPTED: 'workbenchNotificationCenter.runStatus.INTERRUPTED'
 } as const satisfies Record<RecentRun['status'], string>;
+const RUN_ATTENTION_KEYS = {
+  APPROVAL: 'workbenchNotificationCenter.runAttention.approval',
+  USER_INPUT: 'workbenchNotificationCenter.runAttention.userInput',
+  BOTH: 'workbenchNotificationCenter.runAttention.both'
+} as const satisfies Record<NonNullable<RecentRun['pendingAttention']>, string>;
 
 function runDisplayStatus(run: RecentRun): RecentRun['status'] {
   return run.status === 'INTERRUPTED' && run.interruptionReason === 'USER_STOP'
@@ -50,10 +55,16 @@ function runDisplayStatus(run: RecentRun): RecentRun['status'] {
     : run.status;
 }
 
-function runStatusType(status: RecentRun['status']): 'success' | 'danger' | 'warning' | 'info' {
-  if (status === 'RUNNING') return 'success';
-  if (status === 'FAILED') return 'danger';
-  if (status === 'CANCELLING' || status === 'INTERRUPTED') return 'warning';
+function runStatusKey(run: RecentRun): string {
+  return run.pendingAttention === undefined
+    ? RUN_STATUS_KEYS[runDisplayStatus(run)]
+    : RUN_ATTENTION_KEYS[run.pendingAttention];
+}
+
+function runStatusType(run: RecentRun): 'success' | 'danger' | 'warning' | 'info' {
+  if (run.pendingAttention !== undefined) return 'warning';
+  if (run.status === 'RUNNING') return 'success';
+  if (run.status === 'FAILED') return 'danger';
   return 'info';
 }
 </script>
@@ -114,8 +125,8 @@ function runStatusType(status: RecentRun['status']): 'success' | 'danger' | 'war
               >{{ translate('sessionGroups.unread') }}</span
             >
           </span>
-          <MarTag :type="runStatusType(runDisplayStatus(run))">{{
-            translate(RUN_STATUS_KEYS[runDisplayStatus(run)])
+          <MarTag class="mar-activity-tag" :type="runStatusType(run)">{{
+            translate(runStatusKey(run))
           }}</MarTag>
           <small v-tooltip="run.userMessage">{{ run.userMessage }}</small>
           <time :datetime="new Date(recentRunTimeReference(run)).toISOString()">{{
@@ -198,14 +209,8 @@ function runStatusType(status: RecentRun['status']): 'success' | 'danger' | 'war
 }
 .recent-sessions-list .mar-ui-tag {
   grid-column: 2;
-  justify-self: end;
-}
-.recent-sessions-list .mar-ui-tag {
   grid-row: 1;
-  height: 20px;
-  padding: 0 0.38rem;
-  font-size: inherit;
-  line-height: 18px;
+  justify-self: end;
 }
 .recent-sessions-list time {
   grid-column: 1 / -1;

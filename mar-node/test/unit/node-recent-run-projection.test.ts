@@ -47,6 +47,82 @@ function run(status: NodeAgentRun['status'], version: number, updatedAt: number)
 }
 
 describe('Node recent Run lightweight projection', () => {
+  it('publishes current approval and answer state independently of Run status and clears it on stop', () => {
+    const emit = vi.fn();
+    const service = new RecentRunProjectionService(emit, () => 1_000);
+    let now = 100;
+    const runtime = new NodeRuntimeState(
+      () => 'node-1',
+      () => ({
+        id: 'workspace-1',
+        path: '/workspace',
+        kind: 'DIRECTORY',
+        gitSummary: null,
+        createdAt: 1,
+        updatedAt: 1
+      }),
+      () => now,
+      (changedRun, changedSession, userMessage, pendingAttention) =>
+        service.record(changedRun, changedSession, userMessage, pendingAttention)
+    );
+    try {
+      const work = runtime.createAgentSession({
+        workspaceId: 'workspace-1',
+        runner: 'codex',
+        externalSessionId: 'session-1',
+        cwd: '/workspace'
+      });
+      const { run } = runtime.createMessageRun({
+        sessionId: work.id,
+        clientMessageId: 'request',
+        content: 'Continue',
+        initiatedByUserId: 7
+      });
+      const execution = runtime.createExecution(run.id);
+      const addApproval = (approvalId: string, expiresAt: number) =>
+        runtime.createApproval({ runId: execution.id, approvalId, payload: {}, expiresAt });
+      const answerEvent = (sequence: number, status: string) =>
+        runtime.appendRunEvent({
+          runId: execution.id,
+          sequence,
+          eventType: 'conversation.item',
+          payload: {
+            itemId: 'question',
+            kind: 'user_input_request',
+            status,
+            payload: { questions: [{}] }
+          }
+        });
+      const snapshot = () => service.snapshot()[0]!;
+      const running = snapshot();
+
+      addApproval('first', 200);
+      const awaitingApproval = snapshot();
+      expect(awaitingApproval).toMatchObject({ status: 'RUNNING', pendingAttention: 'APPROVAL' });
+      expect(awaitingApproval.version).toBeGreaterThan(running.version);
+      answerEvent(1, 'PENDING');
+      expect(snapshot().pendingAttention).toBe('BOTH');
+      service.publishSnapshot();
+      expect(emit).toHaveBeenLastCalledWith({ kind: 'SNAPSHOT', runs: [snapshot()] });
+
+      now = 201;
+      expect(runtime.getApproval('first')?.status).toBe('EXPIRED');
+      expect(snapshot().pendingAttention).toBe('USER_INPUT');
+      answerEvent(2, 'COMPLETED');
+      expect(snapshot()).not.toHaveProperty('pendingAttention');
+      addApproval('second', 300);
+      runtime.decideApproval('second', 'APPROVED');
+      expect(snapshot()).not.toHaveProperty('pendingAttention');
+      addApproval('last', 300);
+      runtime.transitionRun(run.id, 'CANCELLING');
+      expect(snapshot().status).toBe('CANCELLING');
+      expect(snapshot()).not.toHaveProperty('pendingAttention');
+      expect(snapshot().startedAt).toBe(running.startedAt);
+    } finally {
+      service.dispose();
+    }
+  });
+
   it.each([
     { manuallyStopped: true, status: 'INTERRUPTED' as const, reason: 'USER_STOP' },
     { manuallyStopped: false, status: 'INTERRUPTED' as const, reason: undefined },

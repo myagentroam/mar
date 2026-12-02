@@ -4,6 +4,7 @@ import { connect } from 'node:net';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
+  agentNotificationLabelSchema,
   notificationMessageMaxLength,
   notificationTitleMaxLength,
   notificationTitlePattern
@@ -20,10 +21,11 @@ server.registerTool(
   NODE_MCP.notification.tools.send,
   {
     description:
-      'Submit a workbench notification to the initiating account. The Server applies that account’s offline notification preferences. The response only confirms in-app submission, not external delivery. Do not include secrets or retry after an uncertain submission.',
+      'Submit a workbench notification to the initiating account. On Servers that support labels, optionally label it review_requested or urgent. The Server applies that account’s offline notification preferences. The response only confirms in-app submission, not external delivery. Do not include secrets or retry after an uncertain submission.',
     inputSchema: z.strictObject({
       title: z.string().max(notificationTitleMaxLength).regex(notificationTitlePattern).optional(),
-      message: z.string().min(1).max(notificationMessageMaxLength)
+      message: z.string().min(1).max(notificationMessageMaxLength),
+      label: z.enum(agentNotificationLabelSchema.options).optional()
     })
   },
   async (args) => {
@@ -53,7 +55,13 @@ function request(args: unknown): Promise<unknown> {
       try {
         if (body.length === 0) throw new Error('NOTIFICATION_SUBMISSION_UNCERTAIN');
         const payload = JSON.parse(body) as { readonly result?: unknown; readonly error?: string };
-        if (payload.error !== undefined) reject(new Error(payload.error));
+        if (payload.error === 'NOTIFICATION_LABEL_UNSUPPORTED')
+          reject(
+            new Error(
+              'NOTIFICATION_LABEL_UNSUPPORTED: This Server does not support notification labels. Nothing was submitted.'
+            )
+          );
+        else if (payload.error !== undefined) reject(new Error(payload.error));
         else resolve(payload.result);
       } catch (error) {
         reject(

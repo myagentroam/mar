@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
 import { mockWorkspaceUploadRelay } from './support/mock-workspace-upload-relay.js';
 import { expect, test, type Page } from '@playwright/test';
+import type { RecentRun, ServerNotification } from '@myagentroam/protocol';
 import { onePagePdf, recordWebm, silentWave } from './support/file-preview-media.js';
 import {
   fulfillMockWorkspaceWatch,
@@ -21,6 +22,170 @@ async function openNotifications(page: Page) {
   await expect(notificationsTab).toHaveAttribute('aria-selected', 'true');
   return activity.locator('.workbench-notification-content');
 }
+
+test('Activity attention labels stay independent of unread notifications', async ({
+  page
+}, testInfo) => {
+  await page.setViewportSize({ width: 1365, height: 900 });
+  await page.addInitScript(() => localStorage.setItem('mar.locale.v2', 'zh-CN'));
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  const now = Date.now();
+  const fixtures = [
+    ['发布变更审批', '等待批准应用已审查的配置', 'RUNNING', 'APPROVAL'],
+    ['选择目标环境', '请选择预发布或测试环境', 'RUNNING', 'USER_INPUT'],
+    ['服务升级核对', '等待审批和环境选择', 'RUNNING', 'BOTH'],
+    ['索引刷新', '同步项目索引', 'RUNNING'],
+    ['暂停同步任务', '正在结束当前操作', 'CANCELLING'],
+    ['构建检查', '运行集成检查', 'FAILED'],
+    ['生成周报', '整理本周进展', 'SUCCEEDED'],
+    ['导出历史记录', '用户主动停止', 'CANCELLED'],
+    ['日志归档', '连接中断', 'INTERRUPTED']
+  ] as const;
+  const recentRuns: RecentRun[] = fixtures.map(
+    ([sessionTitle, userMessage, status, attention], index) => ({
+      runId: `run-${index}`,
+      nodeId: 'node-1',
+      workspaceId: 'workspace-1',
+      workspaceName: '工作台示例',
+      sessionId: `session-${index + 1}`,
+      sessionTitle,
+      userMessage,
+      runner: 'codex',
+      status,
+      ...(attention === undefined ? {} : { pendingAttention: attention }),
+      createdAt: now - (index < 3 ? 90 + index : index) * 60_000,
+      startedAt: now - (index < 3 ? 90 + index : index) * 60_000,
+      completedAt: status === 'RUNNING' || status === 'CANCELLING' ? null : now - index * 60_000,
+      sortAt: now - index * 60_000,
+      updatedAt: now,
+      version: 1
+    })
+  );
+  const notificationFixtures = [
+    ['agent', '生产告警需要关注', '错误率异常升高，请查看会话中的诊断摘要。', 'urgent'],
+    ['approval', '工作台示例：发布变更审批', '有一项操作需要你审批。'],
+    ['user-input', '工作台示例：选择目标环境', '有一个问题等待你的回答。'],
+    ['agent', '请核对发布说明', '请确认变更列表和回滚说明。', 'review_requested'],
+    ['run', '工作台示例：生成周报', '运行已完成，点击查看相关会话。'],
+    ['run', '工作台示例：导出历史记录', '运行已取消。']
+  ] as const;
+  const notifications: ServerNotification[] = notificationFixtures.map(
+    ([kind, title, message, label], index) => ({
+      id: `notification-${index}`,
+      kind,
+      title,
+      message,
+      ...(label === undefined ? {} : { label }),
+      createdAt: now - index * 60_000,
+      updatedAt: now - index * 60_000,
+      expiresAt: now + 60 * 60_000,
+      read: index === 5,
+      target: {
+        targetType: 'WORKSPACE_SESSION',
+        nodeId: 'node-1',
+        workspaceId: 'workspace-1',
+        sessionId: `session-${index + 1}`,
+        sessionName: '发布跟踪'
+      }
+    })
+  );
+  let readAll = false;
+  await page.route('**/api/notifications', (route) =>
+    json(route, {
+      notifications: readAll
+        ? notifications.map((item) => ({ ...item, read: true }))
+        : notifications,
+      recentRuns
+    })
+  );
+  await page.route('**/api/notifications/read-all', (route) => {
+    readAll = true;
+    return json(route, {});
+  });
+  await page.goto('/console');
+  await page.getByRole('button', { name: '进入控制台' }).click();
+  const trigger = page.getByRole('button', { name: '会话与通知', exact: true });
+  const panel = page.locator('.workbench-activity-panel:visible');
+  const recent = panel.getByRole('tab', { name: '最近会话', exact: true });
+  const notificationTab = panel.getByRole('tab', { name: '通知', exact: true });
+  const unread = panel.locator('.mar-unread-label');
+  const tags = panel.locator('.mar-activity-tag');
+  const popover = page.locator('.workbench-activity-popover:visible');
+  await expect(trigger.locator('.activity-entry-count')).toHaveText('5');
+  await trigger.click();
+  await expect(tags).toHaveText(['紧急', '审批请求', '回答请求', '请确认']);
+  await expect(tags.first()).toHaveAttribute('data-type', 'danger');
+  await expect(tags.nth(1)).toHaveAttribute('data-type', 'warning');
+  await expect(unread).toHaveCount(5);
+  await expect(popover).toHaveCSS('opacity', '1');
+  await popover.screenshot({
+    path: testInfo.outputPath('notification-labels.png'),
+    animations: 'disabled',
+    scale: 'css'
+  });
+
+  await recent.click();
+  await expect(tags).toHaveText([
+    '待审批',
+    '待回答',
+    '待处理',
+    '运行中',
+    '停止中',
+    '失败',
+    '已完成',
+    '已取消',
+    '已中断'
+  ]);
+  await expect(tags.nth(3)).toHaveAttribute('data-type', 'success');
+  await expect(tags.nth(4)).toHaveAttribute('data-type', 'info');
+  await expect(tags.last()).toHaveAttribute('data-type', 'info');
+  await expect(panel.getByText('活动任务：5')).toBeVisible();
+  await popover.screenshot({
+    path: testInfo.outputPath('recent-session-labels.png'),
+    animations: 'disabled',
+    scale: 'css'
+  });
+
+  await notificationTab.click();
+  await panel.getByRole('button', { name: '全部标记已读' }).click();
+  await expect(unread).toHaveCount(0);
+  await expect(tags).toHaveText(['紧急', '审批请求', '回答请求', '请确认']);
+  await recent.click();
+  await expect(tags.first()).toHaveText('待审批');
+  delete recentRuns[0]!.pendingAttention;
+  recentRuns[0]!.version++;
+  await page.evaluate((run) => {
+    const mock = (
+      window as unknown as {
+        __consoleMockWorkbenchWebSocket: {
+          instances: (EventTarget & { url: string; readyState: number })[];
+        };
+      }
+    ).__consoleMockWorkbenchWebSocket;
+    const socket = mock.instances.find(
+      (item) => item.url.includes('/api/workbench/live') && item.readyState === 1
+    );
+    if (socket === undefined) throw new Error('Mock workbench connection is not ready');
+    socket.dispatchEvent(
+      new MessageEvent('message', { data: JSON.stringify({ type: 'recent-run.updated', run }) })
+    );
+  }, recentRuns[0]!);
+  await expect(tags).toHaveText([
+    '待回答',
+    '待处理',
+    '运行中',
+    '停止中',
+    '运行中',
+    '失败',
+    '已完成',
+    '已取消',
+    '已中断'
+  ]);
+  await expect(panel.getByRole('button', { name: /发布变更审批/ })).toContainText('运行中');
+  await notificationTab.click();
+  await expect(tags).toHaveText(['紧急', '审批请求', '回答请求', '请确认']);
+  await expect(unread).toHaveCount(0);
+});
 
 for (const language of [
   { locale: 'zh-CN', login: '进入控制台', work: '工作', history: 'Git 历史', more: '加载更多' },

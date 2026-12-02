@@ -443,6 +443,12 @@ describe('Server notification dependency close order', () => {
       )
     );
     await vi.waitFor(() => expect(control.isNodeConnected('node-1')).toBe(true));
+    expect(socket.send.mock.calls.map(([raw]) => JSON.parse(raw))).toContainEqual(
+      expect.objectContaining({
+        type: 'authenticated',
+        payload: expect.objectContaining({ notificationChannels: { apiVersion: 3, labels: true } })
+      })
+    );
     socket.emit(
       'message',
       JSON.stringify(

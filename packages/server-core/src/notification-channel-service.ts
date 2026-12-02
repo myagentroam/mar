@@ -94,7 +94,8 @@ export class NotificationChannelService {
       request.sessionId,
       request.source,
       request.title ?? '',
-      request.message
+      request.message,
+      ...(request.label === undefined ? [] : [request.label])
     ]);
     const replay = await this.reserve(nodeId, request, key, hash, isCurrent);
     if (replay !== undefined) return replay;

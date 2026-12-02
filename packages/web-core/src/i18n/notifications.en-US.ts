@@ -56,6 +56,17 @@ export const notificationsEnUS = {
     },
     recentRunTitle: '{value0}: {value1}',
     runningElapsed: 'Running for {duration} started {startedAt}',
+    runAttention: {
+      approval: 'Needs approval',
+      userInput: 'Needs answer',
+      both: 'Needs attention'
+    },
+    notificationLabel: {
+      approval: 'Approval request',
+      userInput: 'Answer request',
+      reviewRequested: 'Review requested',
+      urgent: 'Urgent'
+    },
     runStatus: {
       RUNNING: 'Running',
       CANCELLING: 'Stopping',

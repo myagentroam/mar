@@ -146,11 +146,12 @@ interface MarAgentRunHost {
   ): readonly Record<string, unknown>[];
 }
 
-interface PendingInteraction<T> {
+interface PendingQuestion {
   readonly runId: string;
-  readonly resolve: (value: T) => void;
-  readonly timer: NodeJS.Timeout;
-  readonly cleanup: () => void;
+  readonly settle: (
+    status: 'COMPLETED' | 'CANCELLED' | 'FAILED',
+    answers?: Record<string, unknown>
+  ) => void;
 }
 
 interface MarAgentManagedRunControllerOptions {
@@ -184,7 +185,7 @@ export class MarAgentManagedRunController {
     }
   >();
   readonly #runtimes: MarAgentSessionRuntimeRegistry;
-  readonly #questions = new Map<string, PendingInteraction<Record<string, unknown>>>();
+  readonly #questions = new Map<string, PendingQuestion>();
   readonly #approvals = new Map<
     string,
     {
@@ -437,10 +438,8 @@ export class MarAgentManagedRunController {
   respondUserInput(runId: string, requestId: string, answers: Record<string, unknown>): boolean {
     const pending = this.#questions.get(requestId);
     if (!pending || pending.runId !== runId) return false;
-    clearTimeout(pending.timer);
-    pending.cleanup();
-    this.#questions.delete(requestId);
-    pending.resolve(
+    pending.settle(
+      'COMPLETED',
       Object.fromEntries(
         Object.entries(answers).map(([id, answer]) => [
           id,
@@ -1016,32 +1015,33 @@ export class MarAgentManagedRunController {
   ) {
     const questions = normalizeQuestions(request.questions);
     if (questions.length === 0) return Promise.resolve({});
-    this.host.emitItem(runId, {
-      itemId: boundedConversationItemId('mar-agent-question', request.requestId),
-      kind: 'user_input_request',
-      status: 'PENDING',
-      payload: { requestId: request.requestId, questions }
-    });
+    const { requestId } = request;
+    const itemId = boundedConversationItemId('mar-agent-question', requestId);
     return new Promise<Record<string, unknown>>((resolve) => {
-      const cancel = () => settle({});
-      const settle = (answers: Record<string, unknown>) => {
-        const pending = this.#questions.get(request.requestId);
-        if (!pending) return;
-        clearTimeout(pending.timer);
-        pending.cleanup();
-        this.#questions.delete(request.requestId);
+      const cancel = () => settle('CANCELLED');
+      const settle: PendingQuestion['settle'] = (status, answers = {}) => {
+        if (!this.#questions.delete(requestId)) return;
+        clearTimeout(timer);
+        signal.removeEventListener('abort', cancel);
         resolve(answers);
+        // Clear the original Node Item as soon as the SDK callback is settled, without waiting for Run completion.
+        this.host.emitItem(runId, {
+          itemId,
+          kind: 'user_input_request',
+          status,
+          payload: status === 'FAILED' ? { errorCode: 'USER_INPUT_EXPIRED' } : {},
+          merge: true
+        });
       };
-      const timer = setTimeout(() => {
-        settle({});
-      }, 10 * 60_000);
+      const timer = setTimeout(() => settle('FAILED'), 10 * 60_000);
       timer.unref();
       signal.addEventListener('abort', cancel, { once: true });
-      this.#questions.set(request.requestId, {
-        runId,
-        resolve,
-        timer,
-        cleanup: () => signal.removeEventListener('abort', cancel)
+      this.#questions.set(requestId, { runId, settle });
+      this.host.emitItem(runId, {
+        itemId,
+        kind: 'user_input_request',
+        status: 'PENDING',
+        payload: { requestId, questions }
       });
       if (signal.aborted) cancel();
     });
@@ -1106,13 +1106,8 @@ export class MarAgentManagedRunController {
       pending.cleanup();
       pending.resolve('REJECTED');
     }
-    for (const [requestId, pending] of this.#questions) {
-      if (pending.runId !== runId) continue;
-      clearTimeout(pending.timer);
-      pending.cleanup();
-      this.#questions.delete(requestId);
-      pending.resolve({});
-    }
+    for (const pending of this.#questions.values())
+      if (pending.runId === runId) pending.settle('CANCELLED');
   }
 
   private project(runId: string, event: AgentEvent) {

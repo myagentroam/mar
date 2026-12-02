@@ -12,11 +12,14 @@ export type NotificationPreferences = z.infer<typeof notificationPreferencesSche
 export const notificationTitleMaxLength = 160;
 export const notificationMessageMaxLength = 4000;
 export const notificationTitlePattern = /^[^\r\n]*$/u;
+export const agentNotificationLabelSchema = z.enum(['review_requested', 'urgent']);
+export type AgentNotificationLabel = z.infer<typeof agentNotificationLabelSchema>;
 
 export const notificationInputSchema = z
   .object({
     title: z.string().max(notificationTitleMaxLength).regex(notificationTitlePattern).optional(),
-    message: z.string().min(1).max(notificationMessageMaxLength)
+    message: z.string().min(1).max(notificationMessageMaxLength),
+    label: agentNotificationLabelSchema.optional()
   })
   .strict();
 

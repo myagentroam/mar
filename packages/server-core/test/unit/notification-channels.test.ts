@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import {
   notificationInputSchema,
@@ -101,6 +101,34 @@ describe('notification submission', () => {
     await expect(f.send({ ...f.request, message: 'Changed' })).rejects.toThrow(
       'NOTIFICATION_CALL_CONFLICT'
     );
+  });
+
+  it('persists explicit labels and binds them to the stable call ID without changing old hashes', async () => {
+    const f = fixture();
+    await f.send({ ...f.request, label: 'review_requested' });
+    expect(f.notifications.consume).toHaveBeenCalledWith(
+      'node-1',
+      expect.objectContaining({ label: 'review_requested' })
+    );
+    await expect(f.send({ ...f.request, label: 'urgent' })).rejects.toThrow(
+      'NOTIFICATION_CALL_CONFLICT'
+    );
+
+    const legacy = fixture();
+    await legacy.send();
+    const oldHash = createHash('sha256')
+      .update(
+        JSON.stringify([
+          legacy.request.userId,
+          legacy.request.workspaceId,
+          legacy.request.sessionId,
+          legacy.request.source,
+          '',
+          legacy.request.message
+        ])
+      )
+      .digest('hex');
+    expect([...legacy.receipts.values()][0]?.payload_hash).toBe(oldHash);
   });
 
   it('does not confirm a failed persistence or uncertain receipt, or replay the side effect', async () => {
