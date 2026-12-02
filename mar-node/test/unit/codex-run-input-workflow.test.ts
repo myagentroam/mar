@@ -1,5 +1,6 @@
 import { openComposerUploadFixture } from '../support/workspace-composer-upload.js';
 import type { GoalContinuationCoordinator } from '../../src/service/goal-continuation-coordinator.js';
+import type { ContinuousRunCoordinator } from '../../src/service/continuous-run-coordinator.js';
 import { withNonImageAttachmentPrompt } from '../../src/session/attachments.js';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -7,6 +8,7 @@ import { join, relative } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createEnvelope, steerComposerMessage } from '../../../packages/protocol/src/index.js';
 import { CodexAppServerClient } from '../../src/runner/codex/codex-app-server.js';
+import type { RunnerRegistry } from '../../src/runner/runner-registry.js';
 import { NodeConnector } from '../../src/connector.js';
 import { NodeDatabase } from '../../src/database.js';
 import { capabilities, codexProfileClientFactory, eventually } from './support/codex-connector.js';
@@ -628,13 +630,21 @@ describe('Codex input, commands, and event projection', () => {
     }
   );
 
-  it('sends a stopped attachment input to the front of the queue during Compact and starts it after the command completes', async () => {
+  it.each([
+    ['completed', 'starts the queued attachment after Compact completes'],
+    [
+      'interrupted',
+      'keeps the queued attachment paused after Compact interrupts before acknowledging startup'
+    ]
+  ] as const)('%s: %s', async (status, _title) => {
     const root = await mkdtemp(join(tmpdir(), 'mar-compact-insert-'));
     let notify: ((notification: { method: string; params: unknown }) => void) | undefined;
     const startTurn = vi.fn<CodexAppServerClient['startTurn']>(async () => ({
       turn: { id: 'turn-after-compact' }
     }));
     const interruptTurn = vi.fn(async () => undefined);
+    const commandReceipt = Promise.withResolvers<void>();
+    const compactStarted = Promise.withResolvers<void>();
     const database = new NodeDatabase(':memory:', 'node-compact-insert');
     const workspace = database.saveWorkspace({
       id: 'workspace-compact-insert',
@@ -668,13 +678,29 @@ describe('Codex input, commands, and event projection', () => {
     });
     await primeCodexProfile(connector);
     const internals = connector as unknown as {
+      runners: RunnerRegistry;
+      continuousRunCoordinator: ContinuousRunCoordinator<unknown>;
       runtime: {
         createAgentSession(input: Record<string, unknown>): { readonly id: string };
         getRun(runId: string): { readonly status: string } | undefined;
-        sessionQueue(sessionId: string): { readonly itemIds: readonly string[] };
+        activeSessionRun(sessionId: string): { readonly id: string } | undefined;
+        sessionQueue(sessionId: string): {
+          readonly itemIds: readonly string[];
+          readonly paused: boolean;
+        };
       };
       executeNodeOperation(operation: string, input: unknown): Promise<unknown>;
     };
+    if (status === 'interrupted') {
+      const runner = internals.runners.require('codex');
+      const executeCommand = runner.executeCommand.bind(runner);
+      vi.spyOn(runner, 'executeCommand').mockImplementationOnce(async (...args) => {
+        const result = await executeCommand(...args);
+        compactStarted.resolve();
+        await commandReceipt.promise;
+        return result;
+      });
+    }
     const session = internals.runtime.createAgentSession({
       workspaceId: workspace.id,
       runner: 'codex',
@@ -683,11 +709,14 @@ describe('Codex input, commands, and event projection', () => {
       nativeControl: 'MAR_MANAGED'
     });
     try {
-      const compact = (await internals.executeNodeOperation('session.command.execute', {
+      const compact = internals.executeNodeOperation('session.command.execute', {
         sessionId: session.id,
         commandId: 'compact',
         input: '/compact'
-      })) as { readonly run: { readonly id: string } };
+      });
+      if (status === 'completed') await compact;
+      else await compactStarted.promise;
+      const compactId = internals.runtime.activeSessionRun(session.id)!.id;
       notify?.({
         method: 'turn/started',
         params: {
@@ -695,7 +724,7 @@ describe('Codex input, commands, and event projection', () => {
           turn: { id: 'turn-compact-insert' }
         }
       });
-      expect(internals.runtime.getRun(compact.run.id)?.status).toBe('RUNNING');
+      expect(internals.runtime.getRun(compactId)?.status).toBe('RUNNING');
 
       const attachmentId = '00000000-0000-4000-8000-000000000002';
       const complete = await openComposerUploadFixture(connector, {
@@ -721,11 +750,11 @@ describe('Codex input, commands, and event projection', () => {
 
       expect(queued).toMatchObject({
         delivery: 'QUEUED',
-        run: { id: compact.run.id },
+        run: { id: compactId },
         queueItemId: expect.any(String)
       });
       expect(internals.runtime.sessionQueue(session.id).itemIds).toEqual([queued.queueItemId]);
-      expect(internals.runtime.getRun(compact.run.id)?.status).toBe('RUNNING');
+      expect(internals.runtime.getRun(compactId)?.status).toBe('RUNNING');
       expect(interruptTurn).not.toHaveBeenCalled();
       expect(startTurn).not.toHaveBeenCalled();
 
@@ -733,11 +762,26 @@ describe('Codex input, commands, and event projection', () => {
         method: 'turn/completed',
         params: {
           threadId: 'thread-compact-insert',
-          turn: { id: 'turn-compact-insert', status: 'completed' }
+          turn: { id: 'turn-compact-insert', status }
         }
       });
 
       const attachmentPath = join(root, 'node-data', 'temp-files', attachmentId, 'notes.pdf');
+      if (status === 'interrupted') {
+        const resume = vi.spyOn(internals.continuousRunCoordinator, 'resume');
+        commandReceipt.resolve();
+        await compact;
+        expect(resume).not.toHaveBeenCalled();
+        await internals.continuousRunCoordinator.dispatch(session.id);
+        expect(internals.runtime.activeSessionRun(session.id)).toBeUndefined();
+        expect(internals.runtime.sessionQueue(session.id)).toMatchObject({
+          paused: true,
+          itemIds: [queued.queueItemId]
+        });
+        expect(startTurn).not.toHaveBeenCalled();
+        await expect(readFile(attachmentPath)).resolves.toEqual(Buffer.from('pdf'));
+        return;
+      }
       await eventually(() => startTurn.mock.calls.length === 1);
       expect(startTurn.mock.calls[0]?.[1]).toBe(
         withNonImageAttachmentPrompt(
@@ -756,6 +800,7 @@ describe('Codex input, commands, and event projection', () => {
       expect(internals.runtime.sessionQueue(session.id).itemIds).toEqual([]);
       await expect(readFile(attachmentPath)).resolves.toEqual(Buffer.from('pdf'));
     } finally {
+      commandReceipt.resolve();
       connector.stop();
       await rm(root, { recursive: true, force: true });
     }

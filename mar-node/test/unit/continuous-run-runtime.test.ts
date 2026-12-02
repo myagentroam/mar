@@ -2600,6 +2600,7 @@ describe('Node continuous Run lifecycle', () => {
       coordinator.settle({
         submissionId: resumed.run.id,
         intent: 'QUEUE',
+        queuePauseVersion: pausedVersion,
         queueBefore: { paused: true, itemIds: [waiting.id] }
       })
     ).toBe('STARTED');

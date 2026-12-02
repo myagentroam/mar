@@ -12,6 +12,7 @@ import { NODE_MCP } from '../mcp/naming.js';
 import { type GoalRuntime, type GoalExitSummary, type GoalState } from './goal-runtime.js';
 import type {
   ContinuousRunCoordinator,
+  ExecutionStop,
   PreparedExecutionInput
 } from './continuous-run-coordinator.js';
 import type { SessionMessageService } from '../session/session-message-service.js';
@@ -46,7 +47,7 @@ interface Options {
   readonly commands: Pick<CommandStateStore, 'get' | 'set' | 'clear'>;
   readonly queue: () => Pick<
     ContinuousRunCoordinator<unknown>,
-    'pending' | 'hasExecutionStarted' | 'removeGoalQueue' | 'deleteQueueItem'
+    'pending' | 'hasExecutionStarted' | 'removeGoalQueue' | 'deleteQueueItem' | 'rejectStaleGoal'
   >;
   readonly submit: SessionMessageService['submitGoal'];
   readonly emitRun: NodeRunEventBridge['emitRun'];
@@ -148,25 +149,29 @@ export class GoalContinuationCoordinator {
   executionTerminating(
     executionId: string,
     status: string,
-    permissionStop?: unknown
+    stop?: ExecutionStop
   ):
     | {
         readonly goalUpdate?: { readonly session: NodeAgentSession; readonly goal: GoalState };
         readonly queueChangedSessionId?: string;
       }
     | undefined {
+    if (this.disposed) return;
+    if (stop?.kind === 'unexpected-interruption') {
+      // The terminal Run publishes the Session and paused queue after both states settle.
+      this.clearGoalState(stop.sessionId, 'stopped', false);
+      return;
+    }
     if (this.frozen) return;
     const pending = this.options.queue().pending(executionId);
     if (pending?.goal === undefined) return;
     const started = this.options.queue().hasExecutionStarted(executionId);
     const progressed = this.goalExecutionProgress.delete(executionId);
     if (!this.goalGenerationCurrent(pending.sessionId, pending.goal)) return;
-    if (permissionStop !== undefined) {
+    if (stop?.kind === 'permission') {
       this.retireGoalContinuation(pending.sessionId);
-      const changed = this.options
-        .queue()
-        .removeGoalQueue(pending.sessionId, undefined, undefined, false);
-      return changed ? { queueChangedSessionId: pending.sessionId } : undefined;
+      this.options.queue().removeGoalQueue(pending.sessionId, undefined, undefined, false);
+      return;
     }
     const disposition = this.options.goals.recordExecutionResult(pending.sessionId, {
       failed: status === 'FAILED',
@@ -557,12 +562,7 @@ export class GoalContinuationCoordinator {
       run?.sessionId === sessionId &&
       this.options.runtime.currentExecutionId(run.id) === undefined
     )
-      this.options.emitRun(
-        run.id,
-        'run.completed',
-        { code: 'GOAL_SUBMISSION_STALE' },
-        'INTERRUPTED'
-      );
+      this.options.queue().rejectStaleGoal(run.id);
   }
 
   private async enqueueGoalContinuation(input: {
@@ -695,19 +695,21 @@ export class GoalContinuationCoordinator {
 
   clearGoalState(
     sessionId: string,
-    status: GoalExitSummary['status']
+    status: GoalExitSummary['status'],
+    publish = true
   ): GoalExitSummary | undefined {
     const goalExit = this.options.goals.exitSummary(sessionId, status);
     const goal = this.options.goals.get(sessionId);
     if (goal !== undefined) this.nativeGoalBindings.delete(goal.id);
     this.retireGoalContinuation(sessionId);
     const removed = this.options.goals.clear(sessionId);
-    this.options.queue().removeGoalQueue(sessionId);
+    this.options.queue().removeGoalQueue(sessionId, undefined, undefined, publish);
     const commandState = this.options.commands.get(sessionId, 'goal');
     if (commandState !== undefined) this.options.commands.clear(sessionId, 'goal');
-    if (!removed && commandState === undefined) return goalExit;
-    const session = this.options.runtime.getAgentSession(sessionId);
-    if (session !== undefined) this.options.emitSession(session);
+    if (publish && (removed || commandState !== undefined)) {
+      const session = this.options.runtime.getAgentSession(sessionId);
+      if (session !== undefined) this.options.emitSession(session);
+    }
     return goalExit;
   }
 

@@ -12,6 +12,8 @@ import type { NodeRuntimeState } from '../../src/runtime-state.js';
 import type { RunnerRegistry } from '../../src/runner/runner-registry.js';
 import type { RunnerSteerResult } from '../../src/runner/contracts.js';
 import type { ContinuousRunCoordinator } from '../../src/service/continuous-run-coordinator.js';
+import type { SessionMessageService } from '../../src/session/session-message-service.js';
+import type { RunAttachmentService } from '../../src/service/run-attachment-service.js';
 
 describe('Node Workbench Manifest and command control', () => {
   it('preserves ordinary paused queue items when entering and leaving pending Goal mode', async () => {
@@ -464,6 +466,256 @@ describe('Node Workbench Manifest and command control', () => {
     } finally {
       first.resolve({ status: 'handled' });
       second.resolve({ status: 'handled' });
+      await f.connector.stop();
+    }
+  });
+
+  it('clears the Goal and leaves ordinary messages paused after an unexpected Runner interruption', async () => {
+    const f = await nativeGoalFixture();
+    const { runtime, goalRuntime, continuousRunCoordinator } = f.internals;
+    const sessionId = f.session.id;
+    try {
+      const run = runtime.activeSessionRun(sessionId)!;
+      const executionId = runtime.currentExecutionId(run.id)!;
+      const [continuation] = runtime.sessionQueue(sessionId).itemIds;
+      const waiting = ['first', 'second'];
+      for (const id of waiting) {
+        await operation(f.connector, 'session.message', {
+          sessionId,
+          clientMessageId: id,
+          content: `Pending ${id}`
+        });
+      }
+
+      f.internals.emitRunEvent(executionId, 'run.completed', {}, 'INTERRUPTED');
+      await continuousRunCoordinator.dispatch(sessionId);
+
+      expect(runtime.activeSessionRun(sessionId)).toBeUndefined();
+      expect(goalRuntime.get(sessionId)).toBeUndefined();
+      const queue = runtime.sessionQueue(sessionId);
+      expect(queue.paused).toBe(true);
+      expect(queue.itemIds.map((id) => runtime.getQueueItem(id)?.clientMessageId)).toEqual(waiting);
+      expect(runtime.getQueueItem(continuation!)).toBeUndefined();
+
+      await operation(f.connector, 'workspace.queue.resume', {
+        workspaceId: f.session.workspaceId,
+        sessionId
+      });
+      expect(runtime.activeSessionRun(sessionId)?.clientMessageId).toBe('first');
+      expect(runtime.sessionQueue(sessionId).itemIds).toEqual([queue.itemIds[1]]);
+      expect(goalRuntime.get(sessionId)).toBeUndefined();
+    } finally {
+      await f.connector.stop();
+    }
+  });
+
+  it('rejects a retired Goal continuation before it can admit a Run after interruption', async () => {
+    const f = await nativeGoalFixture();
+    const { runtime, continuousRunCoordinator, sessionMessageService } = f.internals;
+    const sessionId = f.session.id;
+    try {
+      const executionId = runtime.currentExecutionId(runtime.activeSessionRun(sessionId)!.id)!;
+      const input = continuousRunCoordinator.pending(executionId)!;
+      f.internals.emitRunEvent(executionId, 'run.completed', {}, 'INTERRUPTED');
+      const createRun = vi.spyOn(runtime, 'createMessageRun');
+
+      await expect(
+        sessionMessageService.submitGoal({
+          sessionId,
+          kind: 'continue',
+          content: 'Stale continuation',
+          deliveryIntent: 'SEND',
+          goal: input.goal!,
+          executionContext: input.executionContext
+        })
+      ).rejects.toThrow('GOAL_REVISION_STALE');
+
+      expect(createRun).not.toHaveBeenCalled();
+      expect(runtime.sessionQueue(sessionId)).toMatchObject({ paused: true, itemIds: [] });
+    } finally {
+      await f.connector.stop();
+    }
+  });
+
+  it('retires an already-admitted Goal item even while its input is still being prepared', async () => {
+    const f = await nativeGoalFixture();
+    const { runtime, continuousRunCoordinator, sessionMessageService, runAttachmentService } =
+      f.internals;
+    const sessionId = f.session.id;
+    const preparing = Promise.withResolvers<string[]>();
+    const persist = vi
+      .spyOn(runAttachmentService, 'persistFiles')
+      .mockReturnValueOnce(preparing.promise);
+    const executionId = runtime.currentExecutionId(runtime.activeSessionRun(sessionId)!.id)!;
+    const input = continuousRunCoordinator.pending(executionId)!;
+    const submission = sessionMessageService.submitGoal({
+      sessionId,
+      kind: 'continue',
+      content: 'Continuation still preparing',
+      clientMessageId: 'preparing-continuation',
+      deliveryIntent: 'SEND',
+      goal: input.goal!,
+      executionContext: input.executionContext
+    });
+    try {
+      await vi.waitFor(() => expect(persist).toHaveBeenCalledOnce());
+      const [preparedId, preparingId] = runtime.sessionQueue(sessionId).itemIds;
+      expect(continuousRunCoordinator.pending(preparedId!)).toBeDefined();
+      expect(continuousRunCoordinator.pending(preparingId!)).toBeUndefined();
+      expect(runtime.getQueueItem(preparingId!)?.goalInput).toBe(true);
+
+      f.internals.emitRunEvent(executionId, 'run.completed', {}, 'INTERRUPTED');
+      expect(runtime.sessionQueue(sessionId)).toMatchObject({ paused: true, itemIds: [] });
+      preparing.resolve([]);
+      await expect(submission).rejects.toThrow('GOAL_REVISION_STALE');
+      expect(runtime.activeSessionRun(sessionId)).toBeUndefined();
+    } finally {
+      preparing.resolve([]);
+      await submission.catch(() => undefined);
+      persist.mockRestore();
+      await f.connector.stop();
+    }
+  });
+
+  it.each(['prepared', 'failed', 'deleted'] as const)(
+    'resumes the interrupted FIFO in order when the pending guidance is %s',
+    async (preparation) => {
+      const f = await nativeGoalFixture();
+      const { runtime, continuousRunCoordinator, runAttachmentService } = f.internals;
+      const sessionId = f.session.id;
+      const preparing = Promise.withResolvers<string[]>();
+      const persist = vi
+        .spyOn(runAttachmentService, 'persistFiles')
+        .mockReturnValueOnce(preparing.promise);
+      const executionId = runtime.currentExecutionId(runtime.activeSessionRun(sessionId)!.id)!;
+      const sending = operation(f.connector, 'session.message', {
+        sessionId,
+        clientMessageId: 'preparing-guidance',
+        content: 'Check the test results',
+        deliveryIntent: 'REPLACE_CURRENT'
+      });
+      try {
+        await vi.waitFor(() => expect(persist).toHaveBeenCalledOnce());
+        await operation(f.connector, 'session.message', {
+          sessionId,
+          clientMessageId: 'following-message',
+          content: 'Follow-up'
+        });
+        f.internals.emitRunEvent(executionId, 'run.completed', {}, 'INTERRUPTED');
+        const waiting = runtime.sessionQueue(sessionId).itemIds;
+        expect(waiting.map((id) => runtime.getQueueItem(id)?.clientMessageId)).toEqual([
+          'preparing-guidance',
+          'following-message'
+        ]);
+        await operation(f.connector, 'workspace.queue.resume', {
+          workspaceId: f.session.workspaceId,
+          sessionId
+        });
+        expect(runtime.sessionQueue(sessionId)).toMatchObject({ paused: false, itemIds: waiting });
+        expect(runtime.activeSessionRun(sessionId)).toBeUndefined();
+
+        if (preparation === 'prepared') {
+          preparing.resolve([]);
+          await sending;
+        } else if (preparation === 'failed') {
+          preparing.reject(new Error('ATTACHMENT_WRITE_FAILED'));
+          await expect(sending).rejects.toThrow('ATTACHMENT_WRITE_FAILED');
+        } else {
+          await operation(f.connector, 'workspace.queue.message.delete', {
+            workspaceId: f.session.workspaceId,
+            queueItemId: waiting[0]
+          });
+        }
+        const expected = preparation === 'prepared' ? 'preparing-guidance' : 'following-message';
+        await vi.waitFor(() =>
+          expect(runtime.activeSessionRun(sessionId)?.clientMessageId).toBe(expected)
+        );
+        const run = runtime.activeSessionRun(sessionId)!;
+        expect(
+          continuousRunCoordinator.pending(runtime.currentExecutionId(run.id) ?? run.id)?.goal
+        ).toBeUndefined();
+        expect(f.steer).not.toHaveBeenCalled();
+      } finally {
+        preparing.resolve([]);
+        await sending.catch(() => undefined);
+        persist.mockRestore();
+        await f.connector.stop();
+      }
+    }
+  );
+
+  it('keeps undelivered native guidance as an ordinary message after unexpected interruption', async () => {
+    const f = await nativeGoalFixture();
+    const { runtime, continuousRunCoordinator, goalRuntime } = f.internals;
+    const sessionId = f.session.id;
+    const receipt = Promise.withResolvers<RunnerSteerResult>();
+    f.steer.mockReturnValueOnce(receipt.promise);
+    try {
+      const executionId = runtime.currentExecutionId(runtime.activeSessionRun(sessionId)!.id)!;
+      const sending = operation(f.connector, 'session.message', {
+        sessionId,
+        clientMessageId: 'undelivered-guidance',
+        content: 'Check the failing test',
+        deliveryIntent: 'REPLACE_CURRENT'
+      });
+      await vi.waitFor(() => expect(f.steer).toHaveBeenCalledOnce());
+      f.internals.emitRunEvent(executionId, 'run.completed', {}, 'INTERRUPTED');
+      receipt.resolve({ status: 'notAccepted' });
+      const queued = (await sending) as { queueItemId: string; delivery: string };
+
+      expect(queued.delivery).toBe('QUEUED');
+      expect(runtime.sessionQueue(sessionId)).toMatchObject({
+        paused: true,
+        itemIds: [queued.queueItemId]
+      });
+      expect(continuousRunCoordinator.pending(queued.queueItemId)?.goal).toBeUndefined();
+      expect(continuousRunCoordinator.pending(queued.queueItemId)?.input).toBe(
+        'Check the failing test'
+      );
+      await operation(f.connector, 'workspace.queue.resume', {
+        workspaceId: f.session.workspaceId,
+        sessionId
+      });
+      expect(runtime.activeSessionRun(sessionId)?.clientMessageId).toBe('undelivered-guidance');
+      expect(goalRuntime.get(sessionId)).toBeUndefined();
+    } finally {
+      receipt.resolve({ status: 'notAccepted' });
+      await f.connector.stop();
+    }
+  });
+
+  it('does not replay an in-flight native insertion when the queue is explicitly resumed after interruption', async () => {
+    const f = await nativeGoalFixture();
+    const { runtime, continuousRunCoordinator } = f.internals;
+    const sessionId = f.session.id;
+    const receipt = Promise.withResolvers<RunnerSteerResult>();
+    f.steer.mockReturnValueOnce(receipt.promise);
+    try {
+      const run = runtime.activeSessionRun(sessionId)!;
+      const executionId = runtime.currentExecutionId(run.id)!;
+      const sending = operation(f.connector, 'session.message', {
+        sessionId,
+        clientMessageId: 'receiving-guidance',
+        content: 'Check the failing test',
+        deliveryIntent: 'REPLACE_CURRENT'
+      });
+      await vi.waitFor(() => expect(f.steer).toHaveBeenCalledOnce());
+      f.internals.emitRunEvent(executionId, 'run.completed', {}, 'INTERRUPTED');
+      await operation(f.connector, 'workspace.queue.resume', {
+        workspaceId: f.session.workspaceId,
+        sessionId
+      });
+      expect(runtime.activeSessionRun(sessionId)).toBeUndefined();
+      expect(runtime.sessionQueue(sessionId)).toMatchObject({ paused: false });
+      expect(runtime.sessionQueue(sessionId).itemIds).toHaveLength(1);
+
+      receipt.resolve({ status: 'handled' });
+      await expect(sending).resolves.toMatchObject({ delivery: 'ACCEPTED' });
+      await continuousRunCoordinator.dispatch(sessionId);
+      expect(runtime.activeSessionRun(sessionId)).toBeUndefined();
+      expect(runtime.sessionQueue(sessionId).itemIds).toEqual([]);
+    } finally {
+      receipt.resolve({ status: 'notAccepted' });
       await f.connector.stop();
     }
   });
@@ -2312,10 +2564,17 @@ async function nativeGoalFixture() {
     runtime: NodeRuntimeState;
     runners: RunnerRegistry;
     continuousRunCoordinator: ContinuousRunCoordinator<unknown>;
+    sessionMessageService: SessionMessageService;
+    runAttachmentService: RunAttachmentService;
     goalRuntime: {
       get(id: string): { id: string; revision: number; status: string; turns: number } | undefined;
     };
-    emitRunEvent(id: string, type: string, payload: unknown, status?: 'SUCCEEDED'): void;
+    emitRunEvent(
+      id: string,
+      type: string,
+      payload: unknown,
+      status?: 'SUCCEEDED' | 'INTERRUPTED'
+    ): void;
   };
   const runner = internals.runners.require('claude-code');
   // Exercise the optional Runner capability without starting a model or external SDK.
@@ -2333,9 +2592,11 @@ async function nativeGoalFixture() {
     input: '/goal Complete and verify the feature'
   });
   await vi.waitFor(() => expect(internals.goalRuntime.get(session.id)?.turns).toBe(1));
-  await vi.waitFor(() =>
-    expect(internals.runtime.sessionQueue(session.id).itemIds).toHaveLength(1)
-  );
+  await vi.waitFor(() => {
+    const ids = internals.runtime.sessionQueue(session.id).itemIds;
+    expect(ids).toHaveLength(1);
+    expect(internals.continuousRunCoordinator.pending(ids[0]!)?.goal).toBeDefined();
+  });
   return { connector, internals, session, steer, interrupt };
 }
 

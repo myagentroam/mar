@@ -1,6 +1,6 @@
 ---
 title: Messages and Composer
-lastUpdated: 2026-12-01
+lastUpdated: 2026-12-02
 ---
 
 # Messages and Composer
@@ -22,6 +22,8 @@ Pasting regular text keeps plain text only and remains undoable as one native ed
 Uploaded attachments that have not been sent remain available for one hour. Add them again after they expire.
 
 In ordinary workspaces, each Composer pane keeps its message draft and unsent attachments together. Switching sessions or opening a new session does not remove attachments or restart uploads. Main and Aside remain independent, as do different workspaces; returning to a workspace restores that pane's attachments. Attachments stay only in the current page's memory and must be added again after refreshing or leaving the page.
+
+An excerpt quoted from an Agent reply belongs to the original session and Composer pane (Main or Aside). It does not carry over when you switch sessions or open a new session. Return to the same session and pane to resume using an unsent excerpt. `@` references and excerpts from files, diffs, or the browser still stay with that pane's workspace draft.
 
 During the short sending window, the input stays visible but is temporarily read-only so the next message cannot mix with the previous one. Success clears the submitted content; failure or the five-second timeout restores editing. For ordinary workspace messages, a late success removes sent attachments while preserving subsequently edited text and newly added attachments, without switching sessions. Removing an attachment while a request is in flight only changes the next draft; it does not withdraw the message already sent.
 
@@ -104,7 +106,7 @@ A Goal's wall-clock time starts with its first objective and does not reset on e
 | Remove        | Exits Goal and stops automatic continuation, but **does not stop the current execution**                                                   |
 | Stop run      | Interrupts the current run and removes the Goal; no separate Remove action is needed                                                       |
 
-Regular queued messages do not run between Goal continuation turns, during continuation preparation, or during failed-execution retry waits. They run after the Goal completes, finally blocks, or is removed, once the current turn finishes. Stopping the run still pauses the queue. To intervene immediately, use `Ctrl+Enter` or a queue item's **Execute now** action; other regular queued messages keep waiting for the Goal to exit.
+Regular queued messages do not run between Goal turns, during continuation preparation, or while waiting for a retry. They run after the Goal completes, reaches a final blocker, or is removed, once the current turn finishes. If you stop the run or it is unexpectedly interrupted, the Goal ends and regular messages stay in the paused queue in their original order. Resuming the queue does not restart the old Goal. To intervene while a Goal is still running, use `Ctrl+Enter` or a queue item's **Execute now** action; other queued messages keep waiting for the Goal to end.
 
 Completion, three consecutive successful turns without tool activity, or final blocking exits the mode. Automatic no-progress completion stops continuation but does not prove the objective was achieved; check the Agent's results. In regular Workspaces, MAR Agent Goals can resume through an [orderly shutdown handoff](sessions.md#automatic-continuation-after-orderly-shutdown), preserving the objective, timing, and turn count. This does not cover other Agents, hosted conversations, or unexpected exits. Closing the page, removing an objective, or seeing an idle state after restart does not prove that the task completed.
 After a successful Remove or Stop run, the UI shows the Node-confirmed status, wall-clock time through the action, and number of turns started. Neither action starts another Agent to produce a summary. A pending Goal without an objective has no elapsed time to report.

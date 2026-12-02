@@ -28,6 +28,7 @@ function fixture(
   const events: Array<{ category: string; payload: unknown }> = [];
   const dispatchQueue = vi.fn(async () => undefined);
   const refreshWorkspaceSessions = vi.fn(async (): Promise<void> => {});
+  const publishQueueChange = vi.fn();
   const coordinator = new ContinuousRunCoordinator({
     runtime,
     executionTerminating: () => undefined,
@@ -50,7 +51,7 @@ function fixture(
     dispatchQueue,
     acceptExecutionTerminal: (input) => coordinator.acceptExecutionTerminal(input),
     publishGoalUpdate: vi.fn(),
-    publishQueueChange: vi.fn(),
+    publishQueueChange,
     releaseExecution: vi.fn(),
     ...(observeAgentEvent === undefined ? {} : { observeAgentEvent })
   });
@@ -94,6 +95,7 @@ function fixture(
     notifications,
     events,
     dispatchQueue,
+    publishQueueChange,
     refreshWorkspaceSessions
   };
 }
@@ -291,6 +293,45 @@ describe('Node Run notification attachment events', () => {
       await vi.waitFor(() => expect(runtime.getRun(run.id)).toBeUndefined());
       expect(notifications()).toEqual([]);
       expect(runtime.activeSessionRun(run.sessionId)).toBeUndefined();
+    }
+  );
+
+  it.each(['INTERRUPTED', 'CANCELLED'] as const)(
+    'pauses queued work and reports an unexpected %s without marking it as a user stop',
+    async (status) => {
+      const {
+        runtime,
+        service,
+        createRun,
+        startExecution,
+        dispatchQueue,
+        publishQueueChange,
+        notifications,
+        events
+      } = fixture();
+      const run = createRun('unexpected-stop');
+      const execution = startExecution(run.id);
+      const { item } = runtime.createQueueItem({
+        sessionId: run.sessionId,
+        clientMessageId: 'waiting-message',
+        content: 'Keep this queued',
+        initiatedByUserId: 7
+      });
+
+      service.emit(execution.id, 'run.completed', {}, status);
+
+      expect(runtime.sessionQueue(run.sessionId)).toMatchObject({
+        paused: true,
+        itemIds: [item.id]
+      });
+      expect(runtime.activeSessionRun(run.sessionId)).toBeUndefined();
+      expect(dispatchQueue).not.toHaveBeenCalled();
+      expect(publishQueueChange).toHaveBeenCalledExactlyOnceWith(run.sessionId);
+      const terminalRun = events.findLast((event) => event.category === 'run')?.payload;
+      expect(terminalRun).toMatchObject({ run: { id: run.id, status: 'INTERRUPTED' } });
+      expect(terminalRun).not.toHaveProperty('run.interruptionReason');
+      await vi.waitFor(() => expect(notifications()).toHaveLength(1));
+      expect(notifications()[0]?.payload).toMatchObject({ outcome: 'INTERRUPTED' });
     }
   );
 
@@ -691,6 +732,35 @@ describe('Node Run notification attachment events', () => {
     service.emit(execution.id, 'run.failed', { code: 'TEST_FAILURE' }, 'FAILED');
 
     expect(dispatchQueue).toHaveBeenCalledWith(run.sessionId, 15_000);
+  });
+
+  it('keeps the FIFO running for a known replacement and ignores a late interruption from its old Execution', () => {
+    const { runtime, service, createRun, startExecution, dispatchQueue } = fixture();
+    const run = createRun('original-message');
+    const first = startExecution(run.id);
+    const replacement = runtime.createQueueItem({
+      sessionId: run.sessionId,
+      clientMessageId: 'replacement-message',
+      content: 'Replace the current input',
+      initiatedByUserId: 7
+    }).item;
+    runtime.requestExecutionInterrupt(first.id);
+
+    service.emit(first.id, 'run.completed', {}, 'INTERRUPTED');
+
+    expect(runtime.sessionQueue(run.sessionId)).toMatchObject({
+      paused: false,
+      itemIds: [replacement.id]
+    });
+    expect(runtime.activeSessionRun(run.sessionId)?.id).toBe(run.id);
+    expect(dispatchQueue).toHaveBeenCalledExactlyOnceWith(run.sessionId, 0);
+
+    runtime.claimNextQueueItem(run.sessionId);
+    const current = startExecution(run.id);
+    service.emit(first.id, 'run.completed', {}, 'INTERRUPTED');
+    expect(runtime.currentExecutionId(run.id)).toBe(current.id);
+    expect(runtime.sessionQueue(run.sessionId).paused).toBe(false);
+    expect(dispatchQueue).toHaveBeenCalledTimes(1);
   });
 
   it('shows a late event only in its owning Turn without contaminating the current Turn', () => {
