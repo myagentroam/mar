@@ -33,6 +33,10 @@ afterEach(async () => {
 
 const message = 'The upstream response could not be processed.';
 const upstreamError = { code: 'server_error', message };
+const serviceUnavailableError = {
+  code: 'service_unavailable_error',
+  message: 'Unable to verify model access right now. Please retry.'
+};
 const envelopes = [
   { name: 'top-level error', event: { type: 'error', ...upstreamError } },
   { name: 'nested error', event: { type: 'error', error: upstreamError } },
@@ -70,14 +74,22 @@ async function collect(events: AsyncIterable<ModelEvent>) {
 }
 
 describe.each(['HTTP', 'WEBSOCKET'] as const)(
-  '%s structured Responses server_error',
+  '%s structured Responses server failures',
   (transport) => {
     it.each(
-      envelopes.flatMap((envelope) => [
+      [
+        ...envelopes.map((envelope) => ({ ...envelope, error: upstreamError })),
+        {
+          name: 'service_unavailable_error',
+          event: { type: 'response.failed', response: { error: serviceUnavailableError } },
+          error: serviceUnavailableError
+        }
+      ].flatMap((envelope) => [
         { ...envelope, exhausted: false },
         { ...envelope, exhausted: true }
       ])
-    )('recovers $name within five attempts, exhausted=$exhausted', async ({ event, exhausted }) => {
+    )('recovers $name within five attempts, exhausted=$exhausted', async (scenario) => {
+      const { event, error, exhausted } = scenario;
       const responses = [
         ...Array(exhausted ? 5 : 1).fill([
           { type: 'response.created', response: { id: 'discarded' } },
@@ -116,8 +128,8 @@ describe.each(['HTTP', 'WEBSOCKET'] as const)(
         );
         if (exhausted)
           await expect(outcome).rejects.toMatchObject({
-            code: 'server_error',
-            publicMessage: message,
+            code: error.code,
+            publicMessage: error.message,
             retryable: true
           });
         else {
@@ -139,7 +151,7 @@ describe.each(['HTTP', 'WEBSOCKET'] as const)(
           expect(failure).toMatchObject({
             attempt: index + 1,
             maxAttempts: 5,
-            errorCode: 'server_error',
+            errorCode: error.code,
             semanticEventObserved: false,
             retryable: true,
             willRetry: index < 4

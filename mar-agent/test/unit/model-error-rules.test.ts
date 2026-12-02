@@ -29,6 +29,20 @@ describe('model error rule chain', () => {
     expect(classifyResponsesError({ ...facts, source: 'http' })?.id).toBe('common.http-status');
   });
 
+  it('retries the structured Responses service-unavailable error without matching access text', () => {
+    const facts = { source: 'sse', code: 'service_unavailable_error' } as const;
+    expect(classifyResponsesError(facts)?.action).toBe('retry');
+    expect(classifyMessagesError(facts)).toBeUndefined();
+    expect(classifyResponsesError({ ...facts, source: 'http', status: 403 })).toBeUndefined();
+    expect(
+      classifyResponsesError({
+        ...facts,
+        code: 'permission_error',
+        message: 'Unable to verify model access right now. Please retry.'
+      })
+    ).toBeUndefined();
+  });
+
   it('registers the exact Kimi 403/SSE exception only for Messages', () => {
     const facts = {
       source: 'http',

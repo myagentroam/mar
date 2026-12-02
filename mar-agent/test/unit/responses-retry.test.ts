@@ -137,6 +137,12 @@ const serverError = {
   message: 'The upstream response could not be processed.'
 };
 
+const serviceUnavailable = {
+  type: 'error',
+  code: 'service_unavailable_error',
+  message: 'Unable to verify model access right now. Please retry.'
+};
+
 const accessVerificationFailure = {
   type: 'error',
   code: 'invalid_request_error',
@@ -305,6 +311,7 @@ describe('Responses retry boundaries', () => {
   it.each([
     { kind: 'cancel', code: overload.code },
     { kind: 'cancel', code: serverError.code },
+    { kind: 'cancel', code: serviceUnavailable.code },
     { kind: 'deterministic', code: 'invalid_request_error' }
   ])('does not continue $code recovery after $kind', async ({ kind, code }) => {
     const { home, directory } = await workspace();
@@ -781,7 +788,7 @@ describe('Responses retry boundaries', () => {
     }
   );
 
-  it.each([overload, serverError])(
+  it.each([overload, serverError, serviceUnavailable])(
     'executes a completed client tool exactly once after $code and continues with its result',
     async (failure) => {
       const server = await startResponsesWebSocketServer([], {
