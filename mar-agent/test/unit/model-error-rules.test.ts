@@ -29,10 +29,14 @@ describe('model error rule chain', () => {
     expect(classifyResponsesError({ ...facts, source: 'http' })?.id).toBe('common.http-status');
   });
 
-  it('retries the structured Responses service-unavailable error without matching access text', () => {
+  it('retries the structured OpenAI service-unavailable error regardless of transport', () => {
     const facts = { source: 'sse', code: 'service_unavailable_error' } as const;
     expect(classifyResponsesError(facts)?.action).toBe('retry');
+    expect(classifyResponsesError({ ...facts, source: 'websocket' })?.action).toBe('retry');
+    expect(classifyResponsesError({ ...facts, source: 'http', status: 400 })?.action).toBe('retry');
     expect(classifyMessagesError(facts)).toBeUndefined();
+    expect(classifyMessagesError({ ...facts, source: 'http', status: 400 })).toBeUndefined();
+    expect(classifyResponsesError({ ...facts, source: 'http', status: 401 })).toBeUndefined();
     expect(classifyResponsesError({ ...facts, source: 'http', status: 403 })).toBeUndefined();
     expect(
       classifyResponsesError({

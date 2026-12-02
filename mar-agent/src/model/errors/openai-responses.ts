@@ -6,7 +6,7 @@ import {
   type UpstreamModelError
 } from './chain.js';
 import { httpStatusRetryRule, streamCapacityRule } from './common.js';
-import { openAiContinuationErrorRule, openAiStreamErrorRules } from './rules/openai.js';
+import { openAiContinuationErrorRule, openAiErrorRules } from './rules/openai.js';
 import { xAiContinuationErrorRule } from './rules/xai.js';
 
 const responsesErrorRules: readonly ModelErrorRule<UpstreamModelError>[] = [
@@ -17,7 +17,7 @@ const responsesErrorRules: readonly ModelErrorRule<UpstreamModelError>[] = [
     matches: ({ source, code }) =>
       source === 'websocket' && code?.trim().toLowerCase() === 'websocket_connection_limit_reached'
   },
-  ...openAiStreamErrorRules,
+  ...openAiErrorRules,
   streamCapacityRule,
   httpStatusRetryRule
 ];

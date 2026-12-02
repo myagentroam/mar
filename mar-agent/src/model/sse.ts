@@ -285,7 +285,7 @@ export function responseRedactor(sensitiveValues: readonly string[]): (value: st
   return (value) => secrets.reduce((text, secret) => text.replaceAll(secret, '[REDACTED]'), value);
 }
 
-function upstreamError(body: string): { code?: string; message: string } | undefined {
+function upstreamError(body: string): { code?: string; message?: string } | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
@@ -298,10 +298,14 @@ function upstreamError(body: string): { code?: string; message: string } | undef
     return message === undefined ? undefined : { message };
   }
   const error = record(root.error);
-  // K3-compatible gateways can put the error discriminator in `type` and omit `code`.
-  const code = bounded(text(error.code) ?? text(error.type), 80);
+  // Some providers use `type` when `code` is absent; neither requires a message.
+  const code = bounded(text(error.code)?.trim() || text(error.type), 80);
   const message = bounded(text(error.message), 1_000);
-  return message === undefined ? undefined : { ...(code === undefined ? {} : { code }), message };
+  if (code === undefined && message === undefined) return undefined;
+  return {
+    ...(code === undefined ? {} : { code }),
+    ...(message === undefined ? {} : { message })
+  };
 }
 
 function bounded(value: string | undefined, maximum: number): string | undefined {

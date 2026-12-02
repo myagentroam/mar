@@ -809,11 +809,11 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
           const redact = responseRedactor(diagnosticSecrets);
           const code = boundedError(
             redact(
-              text(event.code) ??
-                text(topLevel.code) ??
-                text(topLevel.type) ??
-                text(nested.code) ??
-                text(nested.type) ??
+              text(event.code)?.trim() ||
+                text(topLevel.code)?.trim() ||
+                text(nested.code)?.trim() ||
+                text(topLevel.type)?.trim() ||
+                text(nested.type) ||
                 ''
             ),
             80
