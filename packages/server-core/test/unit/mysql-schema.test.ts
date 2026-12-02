@@ -217,7 +217,10 @@ describe('Core MySQL schema', () => {
 
   it('atomically adds the task-only notification target and fails closed on schema drift', async () => {
     const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 42)!;
-    const expected = CORE_MYSQL_SCHEMA.workbench_notifications!;
+    const expected = CORE_MYSQL_SCHEMA.workbench_notifications!.replace(
+      "  `notification_label` enum('review_requested','urgent') DEFAULT NULL,\n",
+      ''
+    );
     let actual = MYSQL_NOTIFICATION_GROUPS_SCHEMA.workbench_notifications;
     const query = vi.fn(async () => [[{ 'Create Table': actual }], []]);
     const execute = vi.fn(async (sql: string) => {
@@ -236,6 +239,55 @@ describe('Core MySQL schema', () => {
     actual = expected.replace('`task_id` varchar(128)', '`task_id` varchar(64)');
     await expect(migration.up(connection)).rejects.toThrow('SERVER_DATABASE_SCHEMA_MISMATCH');
     expect(execute).toHaveBeenCalledOnce();
+  });
+
+  it('adds the nullable Agent notification label without rewriting existing notifications', async () => {
+    const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 45)!;
+    const expected = CORE_MYSQL_SCHEMA.workbench_notifications!;
+    const withoutLabel = expected.replace(
+      "  `notification_label` enum('review_requested','urgent') DEFAULT NULL,\n",
+      ''
+    );
+    let column: Record<string, unknown> | undefined;
+    let definition = withoutLabel;
+    const notificationRows = [{ id: 'historic-unlabeled', notification_label: null }];
+    const originalRows = notificationRows.map((row) => ({ ...row }));
+    const execute = vi.fn(async (sql: string) => {
+      if (sql.startsWith('SELECT COLUMN_TYPE')) return [column === undefined ? [] : [column], []];
+      if (sql.startsWith('ALTER TABLE workbench_notifications ADD COLUMN notification_label')) {
+        column = {
+          COLUMN_TYPE: "enum('review_requested','urgent')",
+          IS_NULLABLE: 'YES',
+          COLUMN_DEFAULT: null
+        };
+        definition = expected;
+        return [[], []];
+      }
+      throw new Error(`Unexpected migration statement: ${sql}`);
+    });
+    const query = vi.fn(async (sql: string) => {
+      expect(sql).toBe('SHOW CREATE TABLE `workbench_notifications`');
+      return [[{ 'Create Table': definition }], []];
+    });
+
+    await migration.up({ execute, query } as never);
+    await migration.up({ execute, query } as never);
+
+    expect(migration.name).toBe('agent_notification_label');
+    expect(definition).toBe(expected);
+    expect(execute.mock.calls.filter(([sql]) => sql.startsWith('ALTER TABLE'))).toHaveLength(1);
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(notificationRows).toEqual(originalRows);
+
+    column = {
+      COLUMN_TYPE: "enum('urgent','review_requested')",
+      IS_NULLABLE: 'YES',
+      COLUMN_DEFAULT: null
+    };
+    await expect(migration.up({ execute, query } as never)).rejects.toThrow(
+      'SERVER_DATABASE_SCHEMA_INVALID'
+    );
+    expect(execute.mock.calls.filter(([sql]) => sql.startsWith('ALTER TABLE'))).toHaveLength(1);
   });
 
   it.each(["enum('CODEX','BYTED_ARK')", "enum('CODEX','BYTED_ARK','OPENAI')"])(
@@ -795,7 +847,7 @@ describe('Core MySQL schema', () => {
     );
     expect(CORE_MYSQL_MIGRATIONS.map(({ version }) => version)).toEqual([
       9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
-      33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44
+      33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45
     ]);
     expect(CORE_MYSQL_SCHEMA.mail_templates).toContain('`kind` enum');
     expect(CORE_MYSQL_SCHEMA.mail_deliveries).toContain('`payload_hash` char(64)');

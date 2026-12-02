@@ -4,6 +4,7 @@ import './activity-list.css';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
+import { MarTag } from '@myagentroam/mar-ui/tag';
 import { computed, ref } from 'vue';
 import { formatDateTime as notificationTime } from '../../util/time-presentation.js';
 import { translate } from '../../service/locale-preference-service.js';
@@ -40,15 +41,36 @@ const visibleNotifications = computed(() => {
       !uploadIds.has(item.id) && (props.previewId === undefined || item.id === props.previewId)
   );
 });
+
+function notificationTag(
+  notification: WorkbenchNotification
+): { readonly textKey: string; readonly type: 'warning' | 'danger' } | undefined {
+  const prefix = 'workbenchNotificationCenter.notificationLabel';
+  if (notification.kind === 'approval') return { textKey: `${prefix}.approval`, type: 'warning' };
+  if (notification.kind === 'user-input')
+    return { textKey: `${prefix}.userInput`, type: 'warning' };
+  if (notification.kind === 'agent' && notification.label === 'review_requested')
+    return { textKey: `${prefix}.reviewRequested`, type: 'warning' };
+  if (notification.kind === 'agent' && notification.label === 'urgent')
+    return { textKey: `${prefix}.urgent`, type: 'danger' };
+  return undefined;
+}
+
+const notificationRows = computed(() =>
+  visibleNotifications.value.map((notification) => ({
+    notification,
+    tag: notificationTag(notification)
+  }))
+);
 const notificationGroups = computed(() => [
   {
     kind: 'updates',
-    items: visibleNotifications.value.filter((item) => item.kind === 'web-update')
+    items: notificationRows.value.filter(({ notification }) => notification.kind === 'web-update')
   },
   { kind: 'transfers', items: [] },
   {
     kind: 'notifications',
-    items: visibleNotifications.value.filter((item) => item.kind !== 'web-update')
+    items: notificationRows.value.filter(({ notification }) => notification.kind !== 'web-update')
   }
 ]);
 const hasMarkableUnread = computed(() =>
@@ -185,7 +207,7 @@ async function retrySnapshot(): Promise<void> {
         </section>
         <ul v-else-if="group.items.length" class="workbench-notification-list mar-activity-list">
           <li
-            v-for="notification in group.items"
+            v-for="{ notification, tag } in group.items"
             :key="notification.id"
             :class="{ unread: !notification.read }"
           >
@@ -196,11 +218,16 @@ async function retrySnapshot(): Promise<void> {
                     ? translate('webUpdate.title')
                     : notification.title
                 }}</strong>
-                <span
-                  v-if="!notification.read"
-                  class="notification-unread-label mar-unread-label"
-                  >{{ translate('generated.workbenchNotificationCenter.unread') }}</span
-                >
+                <span v-if="tag || !notification.read" class="workbench-notification-markers">
+                  <MarTag v-if="tag" class="mar-activity-tag" :type="tag.type">{{
+                    translate(tag.textKey)
+                  }}</MarTag>
+                  <span
+                    v-if="!notification.read"
+                    class="notification-unread-label mar-unread-label"
+                    >{{ translate('generated.workbenchNotificationCenter.unread') }}</span
+                  >
+                </span>
               </span>
               <small
                 v-if="
@@ -386,6 +413,12 @@ async function retrySnapshot(): Promise<void> {
 .workbench-notification-title strong {
   min-width: 0;
   color: inherit;
+}
+.workbench-notification-markers {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
 }
 .workbench-notification-list time {
   color: var(--mar-text-secondary);

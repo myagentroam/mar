@@ -73,7 +73,7 @@ const topology = computed<{
 });
 const labels = computed(() => new Map(props.sessions.map(({ id, title }) => [id, title])));
 const large = computed(() => isLargeCollaborationNetwork(topology.value.sessions));
-const viewMode = ref<CollaborationViewMode>(large.value ? 'running' : 'all');
+const viewMode = defineModel<CollaborationViewMode>({ required: true });
 const running = computed(() =>
   props.sessions
     .filter(({ status }) => status === 'RUNNING')

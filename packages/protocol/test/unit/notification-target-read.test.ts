@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   NOTIFICATION_TARGET_READ_ID_LIMIT,
-  notificationTargetReadSchema
+  notificationTargetReadSchema,
+  serverNotificationSchema
 } from '../../src/workbench-notification.js';
 
 describe.each([
@@ -35,6 +36,40 @@ describe.each([
     notificationIds.push('overflow');
     expect(
       notificationTargetReadSchema.safeParse({ ...target, readAt: 200, notificationIds }).success
+    ).toBe(false);
+  });
+});
+
+describe('workbench Agent notification labels', () => {
+  const notification = {
+    id: 'notification-1',
+    kind: 'agent',
+    title: 'MyAgentRoam',
+    message: 'Done',
+    createdAt: 1,
+    updatedAt: 1,
+    expiresAt: 10,
+    read: false,
+    target: {
+      targetType: 'WORKSPACE_SESSION',
+      nodeId: 'node-1',
+      workspaceId: 'workspace-1',
+      sessionId: 'session-1'
+    }
+  } as const;
+
+  it('accepts either supported label and keeps unlabeled history valid', () => {
+    expect(serverNotificationSchema.parse(notification)).toEqual(notification);
+    for (const label of ['review_requested', 'urgent'])
+      expect(serverNotificationSchema.parse({ ...notification, label })).toMatchObject({ label });
+  });
+
+  it('rejects unsupported labels and labels on other notification kinds', () => {
+    expect(serverNotificationSchema.safeParse({ ...notification, label: 'other' }).success).toBe(
+      false
+    );
+    expect(
+      serverNotificationSchema.safeParse({ ...notification, kind: 'run', label: 'urgent' }).success
     ).toBe(false);
   });
 });

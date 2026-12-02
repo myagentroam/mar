@@ -6,7 +6,8 @@ export class RuntimeApprovals {
     private readonly getRun: (id: string) => NodeAgentRun | undefined,
     private readonly currentExecutionId: (id: string) => string | undefined,
     private readonly canonicalRunId: (id: string) => string,
-    private readonly now: () => number
+    private readonly now: () => number,
+    private readonly onChanged: (runId: string) => void
   ) {}
   createApproval(input: {
     readonly runId: string;
@@ -30,7 +31,20 @@ export class RuntimeApprovals {
       decidedAt: null
     };
     this.approvals.set(value.id, value);
+    this.onChanged(value.runId);
     return value;
+  }
+  hasPending(runId: string): boolean {
+    const executionId = this.currentExecutionId(runId);
+    const now = this.now();
+    for (const approval of this.approvals.values())
+      if (
+        (approval.runId === runId || approval.runId === executionId) &&
+        approval.status === 'PENDING' &&
+        approval.expiresAt > now
+      )
+        return true;
+    return false;
   }
   getApproval(id: string): NodeApproval | undefined {
     const value = this.approvals.get(id);
@@ -50,6 +64,7 @@ export class RuntimeApprovals {
     if (value.expiresAt > this.now()) throw new Error('APPROVAL_NOT_EXPIRED');
     const next = { ...value, status: 'EXPIRED' as const, decidedAt: this.now() };
     this.approvals.set(id, next);
+    this.onChanged(next.runId);
     return next;
   }
   decideApproval(id: string, decision: 'APPROVED' | 'REJECTED'): NodeApproval {
@@ -59,6 +74,7 @@ export class RuntimeApprovals {
     if (value.status !== 'PENDING') throw new Error('APPROVAL_ALREADY_DECIDED');
     const next = { ...value, status: decision, decidedAt: this.now() };
     this.approvals.set(id, next);
+    this.onChanged(next.runId);
     return next;
   }
   expireDueApprovals(): readonly NodeApproval[] {

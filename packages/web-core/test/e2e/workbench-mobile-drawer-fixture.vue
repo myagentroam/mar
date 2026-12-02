@@ -94,7 +94,7 @@ const service = createWorkbenchNotificationService(ref('fixture-user'), {
         ...(params.has('child-run') && index === 1 ? { sessionGroup: 'CHILD' } : {}),
         sessionTitle: `Session ${index}`,
         userMessage: `Review task ${index}`,
-        runner: 'mar',
+        runner: 'mar-agent',
         status: index === 0 && !params.has('stopped') ? 'RUNNING' : 'SUCCEEDED',
         createdAt: startedAt,
         startedAt,

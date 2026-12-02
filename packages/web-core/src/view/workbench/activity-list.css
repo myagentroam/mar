@@ -1,3 +1,11 @@
+.mar-activity-list .mar-activity-tag.mar-ui-tag {
+  flex: none;
+  height: 20px;
+  padding: 0 0.38rem;
+  font-size: var(--mar-font-size-meta);
+  line-height: 18px;
+}
+
 @media (any-hover: hover) {
   .mar-activity-list > li:hover {
     background-color: color-mix(in srgb, var(--mar-action-hover-overlay) 65%, transparent);

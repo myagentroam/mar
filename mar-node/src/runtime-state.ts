@@ -8,7 +8,12 @@ import {
 } from './session/runtime/conversation-projection.js';
 import { nodeLog } from './operational.js';
 import { safeErrorCode } from './util/safe-error.js';
-import { type AgentRunStatus, type RunPerformance, type RunnerName } from '@myagentroam/protocol';
+import type {
+  AgentRunStatus,
+  RecentRunAttention,
+  RunPerformance,
+  RunnerName
+} from '@myagentroam/protocol';
 import type { NativeSessionControl, NodeAgentSession } from './session/contracts.js';
 import type { NodeWorkspace } from './workspace/contracts.js';
 import type {
@@ -104,7 +109,8 @@ export class NodeRuntimeState {
     (runId) => this.getRun(runId),
     (runId) => this.currentExecutionId(runId),
     (runId) => this.canonicalRunId(runId),
-    () => this.now()
+    () => this.now(),
+    (runId) => this.emitRunAttentionChanged(this.canonicalRunId(runId))
   );
   /** A Session owns at most one running turn; Workspace sessions may run concurrently. */
   private readonly leases = new Map<string, string>();
@@ -133,7 +139,8 @@ export class NodeRuntimeState {
     private readonly onRunChanged?: (
       run: NodeAgentRun,
       session: NodeAgentSession,
-      userMessage?: string
+      userMessage?: string,
+      pendingAttention?: RecentRunAttention
     ) => void
   ) {}
 
@@ -1161,6 +1168,14 @@ export class NodeRuntimeState {
     this.projectEvent(value, execution?.turnId);
     if (input.status !== undefined && terminal(input.status) && execution !== undefined)
       this.completeTurn(execution.turnId, input.status, value.createdAt);
+    if (
+      input.eventType === 'approval.expired' ||
+      (execution !== undefined && input.status !== undefined && terminal(input.status)) ||
+      (input.eventType === 'conversation.item' &&
+        isRecord(input.payload) &&
+        input.payload.kind === 'user_input_request')
+    )
+      this.emitRunAttentionChanged(runId);
     return value;
   }
 
@@ -1642,6 +1657,7 @@ export class NodeRuntimeState {
     return next;
   }
   private emitRunChanged(run: NodeAgentRun, session: NodeAgentSession): void {
+    if (this.onRunChanged === undefined) return;
     const turn = this.currentTurnForRun(run.id);
     const payload = turn?.items.find((item) => item.kind === 'user_message')?.payload;
     const clientMessageId =
@@ -1651,7 +1667,33 @@ export class NodeRuntimeState {
     const userMessage = clientMessageId?.startsWith('goal:')
       ? ''
       : (this.recentUserMessages.get(run.id) ?? this.currentRunMessageText(run.id));
-    this.onRunChanged?.(run, session, userMessage.length === 0 ? undefined : userMessage);
+    let pendingAttention: RecentRunAttention | undefined;
+    if (run.status === 'RUNNING') {
+      const approval = run.source !== 'SCHEDULED' && this.approvalState.hasPending(run.id);
+      const userInput =
+        turn?.items.some(
+          (item) =>
+            item.kind === 'user_input_request' &&
+            item.status === 'PENDING' &&
+            isRecord(item.payload) &&
+            Array.isArray(item.payload.questions) &&
+            item.payload.questions.length > 0
+        ) === true;
+      if (approval) pendingAttention = userInput ? 'BOTH' : 'APPROVAL';
+      else if (userInput) pendingAttention = 'USER_INPUT';
+    }
+    this.onRunChanged(
+      run,
+      session,
+      userMessage.length === 0 ? undefined : userMessage,
+      pendingAttention
+    );
+  }
+  private emitRunAttentionChanged(runId: string): void {
+    // Attention follows the current Runtime owners, never the separately delivered notification.
+    const run = this.runs.get(runId);
+    const session = run?.status === 'RUNNING' ? this.sessions.get(run.sessionId) : undefined;
+    if (run !== undefined && session !== undefined) this.emitRunChanged(run, session);
   }
   private bumpQueueVersion(sessionId: string, orderChanged = true): void {
     const version = (this.queueVersions.get(sessionId) ?? 0) + 1;

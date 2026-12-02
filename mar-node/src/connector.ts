@@ -468,8 +468,8 @@ export class NodeConnector {
     () => this.config?.nodeId ?? 'runtime-node',
     (workspaceId) => this.database?.getWorkspace(workspaceId),
     Date.now,
-    (run, session, userMessage) => {
-      this.recentRunProjectionService.record(run, session, userMessage);
+    (run, session, userMessage, pendingAttention) => {
+      this.recentRunProjectionService.record(run, session, userMessage, pendingAttention);
       if (run.completedAt !== null) {
         if (run.runner === 'mar-agent') this.marAgentRunController.closeRun(run.id);
         this.orchestration.release(run.id, run.workspaceId);
@@ -1722,14 +1722,24 @@ export class NodeConnector {
     this.controlMessages = new NodeControlMessageService({
       config: () => this.config,
       register: async (nodeId, credential, payload) => {
-        await this.configMutations.run(() => this.connectionLifecycle.register(nodeId, credential));
-        this.notificationChannelControl.setFeatures(payload);
-        this.marctlExecutionCredentials.setFeatures(payload);
-        this.browserUse.setFeatures(payload);
-        this.upgradeCredentials.setFeatures(payload);
-        this.usageOutbox?.connected(payload);
-        for (const change of this.pendingSessionGroups.values())
-          this.send('session.group.changed', change);
+        const connection = this.controlChannel.connection();
+        if (connection === undefined) return;
+        await this.configMutations.run(() =>
+          this.connectionLifecycle.register(
+            nodeId,
+            credential,
+            () => {
+              this.notificationChannelControl.setFeatures(payload);
+              this.marctlExecutionCredentials.setFeatures(payload);
+              this.browserUse.setFeatures(payload);
+              this.upgradeCredentials.setFeatures(payload);
+              this.usageOutbox?.connected(payload);
+              for (const change of this.pendingSessionGroups.values())
+                this.send('session.group.changed', change);
+            },
+            connection
+          )
+        );
       },
       usageAck: (payload) => this.usageOutbox?.handle(createEnvelope('usage.ack', payload)),
       sessionGroupAck: (payload) => {

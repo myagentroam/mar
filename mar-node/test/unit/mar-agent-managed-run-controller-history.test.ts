@@ -1146,16 +1146,26 @@ describe('MAR Agent managed run projection', () => {
     });
     expect(controller.respondUserInput('run', 'request', { choice: ['Safe'] })).toBe(true);
     await expect(pending).resolves.toEqual({ choice: 'Safe' });
+    expect(emitItem).toHaveBeenLastCalledWith(
+      'run',
+      expect.objectContaining({
+        itemId: emitted.itemId,
+        kind: 'user_input_request',
+        status: 'COMPLETED',
+        merge: true
+      })
+    );
   });
 
   it('releases a pending question immediately when execution is aborted', async () => {
+    const emitItem = vi.fn();
     const controller = new MarAgentManagedRunController(new MarAgentRunner(), {
       ...executionActivity(),
       adopt: vi.fn(),
       promote: vi.fn(),
       syncTitle: vi.fn(),
       emit: vi.fn(),
-      emitItem: vi.fn(),
+      emitItem,
       run: vi.fn(),
       commandState: vi.fn(),
       setCommandState: vi.fn(),
@@ -1191,6 +1201,15 @@ describe('MAR Agent managed run projection', () => {
 
     await expect(Promise.race([question, delayed('question did not cancel')])).resolves.toEqual({});
     expect(internals.respondUserInput('run', 'cancelled-question', { choice: 'A' })).toBe(false);
+    expect(emitItem).toHaveBeenLastCalledWith(
+      'run',
+      expect.objectContaining({
+        itemId: emitItem.mock.calls[0]?.[1].itemId,
+        kind: 'user_input_request',
+        status: 'CANCELLED',
+        merge: true
+      })
+    );
   });
 
   it('projects Todo updates as task lists and refreshes context when MAR Agent context usage changes', () => {

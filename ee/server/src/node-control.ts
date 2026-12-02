@@ -151,7 +151,7 @@ export class NodeControl extends NodeIdentityControl {
       ...(this.consumers.nodeUpgradeProgress === undefined
         ? {}
         : { nodeUpgradeProgress: { apiVersion: 1 } }),
-      notificationChannels: { apiVersion: notificationChannelsApiVersion }
+      notificationChannels: { apiVersion: notificationChannelsApiVersion, labels: true }
     };
   }
 

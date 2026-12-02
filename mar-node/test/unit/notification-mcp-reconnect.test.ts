@@ -17,7 +17,7 @@ import { NodeRuntimeState } from '../../src/runtime-state.js';
 import type { NodeControlChannel } from '../../src/service/node-control-channel.js';
 import type { NotificationMcpBridge } from '../../src/service/notification-mcp-bridge.js';
 
-function invoke(endpoint: string, token: string): Promise<unknown> {
+function invoke(endpoint: string, token: string, label?: 'urgent'): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const socket = connect(endpoint);
     let body = '';
@@ -27,7 +27,7 @@ function invoke(endpoint: string, token: string): Promise<unknown> {
         `${JSON.stringify({
           token,
           tool: 'send_notification',
-          arguments: { message: 'Isolated fixture, never real email', callId: randomUUID() }
+          arguments: { message: 'Isolated fixture, never real email', callId: randomUUID(), label }
         })}\n`
       )
     );
@@ -65,7 +65,9 @@ describe('notification capability across control reconnection', () => {
           if (controls.length === 1 || resume)
             socket.send(
               JSON.stringify(
-                createEnvelope('authenticated', { notificationChannels: { apiVersion: 3 } })
+                createEnvelope('authenticated', {
+                  notificationChannels: { apiVersion: 3, labels: true }
+                })
               )
             );
         }
@@ -132,8 +134,9 @@ describe('notification capability across control reconnection', () => {
       });
       const endpoint = descriptor.environment!.MAR_NOTIFICATION_MCP_ENDPOINT!;
       const token = descriptor.environment!.MAR_NOTIFICATION_MCP_TOKEN!;
-      expect(await invoke(endpoint, token)).toEqual({ result: { submitted: true } });
+      expect(await invoke(endpoint, token, 'urgent')).toEqual({ result: { submitted: true } });
       expect(sends).toHaveLength(1);
+      expect(sends[0]?.payload).toMatchObject({ apiVersion: 3, label: 'urgent' });
 
       controls[0]!.close(1001, 'fixture Server restart');
       await vi.waitFor(() => expect(internal.controlChannel.connected()).toBe(false));
@@ -145,8 +148,13 @@ describe('notification capability across control reconnection', () => {
         JSON.stringify(createEnvelope('authenticated', { notificationChannels: { apiVersion: 3 } }))
       );
       await vi.waitFor(() => expect(internal.controlChannel.connected()).toBe(true));
+      expect(await invoke(endpoint, token, 'urgent')).toEqual({
+        error: 'NOTIFICATION_LABEL_UNSUPPORTED'
+      });
+      expect(sends).toHaveLength(1);
       expect(await invoke(endpoint, token)).toEqual({ result: { submitted: true } });
       expect(sends).toHaveLength(2);
+      expect(sends[1]?.payload).not.toHaveProperty('label');
 
       holdResponse = true;
       const uncertain = invoke(endpoint, token);

@@ -1763,7 +1763,10 @@ export const collaborationWhiteboardSchema = z
   .strict();
 export type CollaborationWhiteboard = z.infer<typeof collaborationWhiteboardSchema>;
 
-export const recentRunSchema = z.object({
+export const recentRunAttentionSchema = z.enum(['APPROVAL', 'USER_INPUT', 'BOTH']);
+export type RecentRunAttention = z.infer<typeof recentRunAttentionSchema>;
+
+const recentRunFields = z.object({
   runId: z.string().min(1).max(128),
   nodeId: z.string().min(1).max(128),
   workspaceId: z.string().min(1).max(128),
@@ -1774,6 +1777,7 @@ export const recentRunSchema = z.object({
   userMessage: z.string().max(500).optional(),
   runner: runnerNameSchema,
   status: agentRunStatusSchema,
+  pendingAttention: recentRunAttentionSchema.optional(),
   interruptionReason: z.literal('USER_STOP').optional(),
   createdAt: z.number().int().nonnegative(),
   startedAt: z.number().int().nonnegative(),
@@ -1782,11 +1786,15 @@ export const recentRunSchema = z.object({
   updatedAt: z.number().int().nonnegative(),
   version: z.number().int().nonnegative()
 });
+const recentRunAttentionValid = (run: z.infer<typeof recentRunFields>): boolean =>
+  run.pendingAttention === undefined || run.status === 'RUNNING';
+export const recentRunSchema = recentRunFields.refine(recentRunAttentionValid);
 export type RecentRun = z.infer<typeof recentRunSchema>;
 
-export const recentRunProjectionSchema = recentRunSchema
+export const recentRunProjectionSchema = recentRunFields
   .omit({ workspaceName: true })
-  .extend({ userId: z.number().int().positive() });
+  .extend({ userId: z.number().int().positive() })
+  .refine(recentRunAttentionValid);
 export type RecentRunProjection = z.infer<typeof recentRunProjectionSchema>;
 
 export const recentRunProjectionMessageSchema = z.discriminatedUnion('kind', [

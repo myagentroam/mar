@@ -16,7 +16,7 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
-async function openNetwork(
+async function openFullNetwork(
   page: Page,
   theme: 'dark' | 'daylight',
   titleMode?: 'long' | 'unbroken'
@@ -26,6 +26,7 @@ async function openNetwork(
   );
   await page.getByRole('button', { name: '查看协作网络' }).click();
   const dialog = page.getByRole('dialog', { name: '协作网络', exact: true });
+  await dialog.getByRole('radio', { name: '查看全部' }).check();
   const port = dialog.locator('.network-viewport');
   const current = port.locator('[aria-current="true"]');
   await expect(current).toBeVisible();
@@ -86,11 +87,44 @@ async function edgeHitPoint(edge: Locator, distance = 0) {
   }, distance);
 }
 
+test('defaults to Running only on every open of a small network, even when nothing is running', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}collaboration-network.html?compact`);
+  const entry = page.getByRole('button', { name: '查看协作网络' });
+  const dialog = page.getByRole('dialog', { name: '协作网络', exact: true });
+  const runningOnly = dialog.getByRole('radio', { name: '只看运行' });
+  const all = dialog.getByRole('radio', { name: '查看全部' });
+  const current = dialog.locator('[aria-current="true"]');
+  const running = dialog.getByRole('button', { name: '安全审查', exact: true });
+  const sleeping = dialog.getByRole('button', { name: '回归测试', exact: true });
+  await entry.click();
+  await expect(runningOnly).toBeChecked();
+  await expect(running).toBeVisible();
+  await expect(sleeping).toHaveCount(0);
+
+  await all.check();
+  await expect(sleeping).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('fixture-none-running')));
+  await expect(dialog.getByText('运行中 · 0')).toBeVisible();
+  await expect(all).toBeChecked();
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await entry.click();
+  await expect(runningOnly).toBeChecked();
+  await expect(dialog.getByText('运行中 · 0')).toBeVisible();
+  await expect(current).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '发布计划', exact: true })).toBeVisible();
+  await expect(running).toHaveCount(0);
+  await expect(sleeping).toHaveCount(0);
+});
+
 test('shows clipped titles on demand and distinguishes shared boards from the selected session’s board', async ({
   page
 }, info) => {
   await page.setViewportSize({ width: 1480, height: 940 });
-  const { dialog, port, current } = await openNetwork(page, 'dark', 'long');
+  const { dialog, port, current } = await openFullNetwork(page, 'dark', 'long');
   const board = dialog.getByRole('region', { name: '协作白板', exact: true });
   const child = port.getByRole('button', { name: /^回归测试：核对[^·]+$/ });
   const anchorName = (await current.locator('.network-node-title').textContent())!;
@@ -182,7 +216,7 @@ test('keeps a two-line current node highlighted while another board is selected'
   page
 }, info) => {
   await page.setViewportSize({ width: 1480, height: 940 });
-  const { dialog, port, current } = await openNetwork(page, 'dark', 'long');
+  const { dialog, port, current } = await openFullNetwork(page, 'dark', 'long');
   const zoomIn = dialog.getByRole('button', { name: '放大', exact: true });
   await zoomIn.focus();
   for (let step = 0; step < 14; step++) await page.keyboard.press('Enter');
@@ -231,7 +265,7 @@ test('keeps a two-line current node highlighted while another board is selected'
 });
 
 test('keeps stale board content hidden until the navigation retry succeeds', async ({ page }) => {
-  const { dialog, port, current } = await openNetwork(page, 'dark');
+  const { dialog, port, current } = await openFullNetwork(page, 'dark');
   const board = dialog.getByRole('region', { name: '协作白板', exact: true });
   const more = dialog.getByRole('button', { name: '会话操作：发布协调', exact: true });
   const content = board.getByText('核对权限审查的结论。', { exact: true });
@@ -256,7 +290,7 @@ test('opens the full network from a deep Aside session and centers only its entr
   page
 }) => {
   await page.setViewportSize({ width: 1480, height: 940 });
-  const { dialog, port } = await openNetwork(page, 'dark');
+  const { dialog, port } = await openFullNetwork(page, 'dark');
   const layout = () =>
     port.locator('[data-network-node]').evaluateAll((nodes) =>
       nodes
@@ -284,6 +318,8 @@ test('opens the full network from a deep Aside session and centers only its entr
     .getByRole('complementary', { name: 'Aside' })
     .getByRole('button', { name: '查看协作网络' })
     .click();
+  await expect(dialog.getByRole('radio', { name: '只看运行' })).toBeChecked();
+  await dialog.getByRole('radio', { name: '查看全部' }).check();
   const current = port.locator('[aria-current="true"]');
   await expect(current).toHaveAccessibleName('发布前冒烟 当前会话');
   await expect.poll(layout).toEqual(mainLayout);
@@ -305,7 +341,7 @@ test('opens the full network from a deep Aside session and centers only its entr
 test('keeps focus in the canvas when a selected peer disappears from the live network', async ({
   page
 }) => {
-  const { dialog, port, current } = await openNetwork(page, 'dark');
+  const { dialog, port, current } = await openFullNetwork(page, 'dark');
   const peer = port.getByRole('button', { name: '安全审查', exact: true });
   await peer.press('Enter');
   await expect(peer).toBeFocused();
@@ -330,6 +366,7 @@ test('explains that the display limit can omit relationships as well as sessions
     '此网络超过显示上限，部分会话或连线已省略。'
   );
   await expect(dialog.getByRole('button', { name: '已载入的运行会话 · 2' })).toBeVisible();
+  await dialog.getByRole('radio', { name: '查看全部' }).check();
   await expect(dialog.locator('.network-node')).toHaveCount(31);
   await expect(
     dialog.getByRole('button', { name: '安全审查 向 发布协调 共享协作白板' })
@@ -518,6 +555,7 @@ test('shows running status and concrete board operations with a switch to the se
   await expect(entry.locator('.tree-active-indicator')).toBeVisible();
   await entry.click();
   const dialog = page.getByRole('dialog', { name: '协作网络', exact: true });
+  await dialog.getByRole('radio', { name: '查看全部' }).check();
   const current = dialog.locator('[aria-current="true"]');
   const running = dialog.getByRole('button', { name: '安全审查', exact: true });
   const sleeping = dialog.getByRole('button', { name: '回归测试', exact: true });
@@ -525,6 +563,7 @@ test('shows running status and concrete board operations with a switch to the se
     await expect(node).toHaveAccessibleDescription(/运行中/);
     await expect(node.locator('.network-node-running')).toBeVisible();
   }
+  await expect(sleeping).toBeVisible();
   await expect(sleeping.locator('.network-node-running')).toHaveCount(0);
   const board = dialog.getByRole('region', { name: '协作白板', exact: true });
   await expect(board.getByRole('heading', { name: '协作白板 · 安全审查' })).toBeVisible();
@@ -581,7 +620,7 @@ test('focuses the current session in a complex network, zooms at the pointer and
   page
 }, info) => {
   await page.setViewportSize({ width: 1480, height: 940 });
-  const { dialog, port, current } = await openNetwork(page, 'dark');
+  const { dialog, port, current } = await openFullNetwork(page, 'dark');
   const centered = async () => {
     const [viewport, node] = await Promise.all([port.boundingBox(), current.boundingBox()]);
     return Math.hypot(
@@ -662,6 +701,7 @@ test('focuses the current session in a complex network, zooms at the pointer and
   await expect(dialog).not.toBeVisible();
   await expect(page.getByRole('button', { name: '查看协作网络' })).toBeFocused();
   await page.getByRole('button', { name: '查看协作网络' }).click();
+  await dialog.getByRole('radio', { name: '查看全部' }).check();
   await current.click();
   const detachedEdge = port.getByRole('button', { name: '安全审查 向 发布协调 共享协作白板' });
   await detachedEdge.press('Enter');
@@ -680,7 +720,7 @@ test('opens the same node menu by More and right click without selecting that no
   page
 }, info) => {
   await page.setViewportSize({ width: 1480, height: 940 });
-  const { dialog, port, current } = await openNetwork(page, 'dark');
+  const { dialog, port, current } = await openFullNetwork(page, 'dark');
   const node = port.getByRole('button', { name: '安全审查', exact: true });
   const more = port.getByRole('button', { name: '会话操作：安全审查', exact: true });
   const menu = dialog.getByRole('menu');
@@ -723,6 +763,9 @@ test('keeps the three zoom controls together and fits the network at 320px in En
   await page.goto(`${fixture.url}collaboration-network.html?theme=dark&locale=en-US`);
   await page.getByRole('button', { name: 'View collaboration network' }).click();
   const dialog = page.getByRole('dialog', { name: 'Collaboration network', exact: true });
+  const mode = dialog.getByRole('radiogroup', { name: 'Collaboration network view' });
+  await expect(mode.getByRole('radio', { name: 'Running only' })).toBeChecked();
+  await mode.getByRole('radio', { name: 'View all' }).check();
   await expect(
     dialog.getByRole('heading', { name: 'Collaboration whiteboard · 安全审查' })
   ).toBeVisible();
@@ -776,7 +819,6 @@ test('keeps the three zoom controls together and fits the network at 320px in En
     path: info.outputPath('collaboration-network-zoom-mobile.png'),
     animations: 'disabled'
   });
-  const mode = dialog.getByRole('radiogroup', { name: 'Collaboration network view' });
   await mode.getByRole('radio', { name: 'Running only' }).check();
   await expect(mode.getByRole('radio', { name: 'Running only' })).toBeChecked();
   await expect(mode.getByRole('radio', { name: 'View all' })).toBeInViewport({ ratio: 1 });
@@ -803,7 +845,7 @@ test.describe('narrow viewport', () => {
     await expectBoardTagPalette(dialog.getByText('自有', { exact: true }), 'own');
   });
   test('wraps an unbroken board title before truncating it', async ({ page }) => {
-    const { dialog } = await openNetwork(page, 'daylight', 'unbroken');
+    const { dialog } = await openFullNetwork(page, 'daylight', 'unbroken');
     const board = dialog.getByRole('region', { name: '协作白板', exact: true });
     await board.getByRole('button', { name: '查看自有白板' }).click();
     const heading = board.getByRole('heading', { name: /^协作白板 · ReleaseVerification/ });
@@ -819,7 +861,7 @@ test.describe('narrow viewport', () => {
   test('clamps long board headings to two lines at a mobile width without wrapping short ones', async ({
     page
   }, info) => {
-    const { dialog, port, current } = await openNetwork(page, 'daylight', 'long');
+    const { dialog, port, current } = await openFullNetwork(page, 'daylight', 'long');
     const board = dialog.getByRole('region', { name: '协作白板', exact: true });
     await board.getByRole('button', { name: '查看自有白板' }).click();
     const label = board
@@ -852,7 +894,7 @@ test.describe('touch viewport', () => {
   );
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   test('pans at maximum zoom and continues dragging after one finger lifts', async ({ page }) => {
-    const { dialog, port, current } = await openNetwork(page, 'daylight');
+    const { dialog, port, current } = await openFullNetwork(page, 'daylight');
     const scale = dialog.locator('output');
     const zoomIn = dialog.getByRole('button', { name: '放大', exact: true });
     for (let step = 0; step < 13 && (await scale.innerText()) !== '100%'; step++) {
@@ -912,7 +954,7 @@ test.describe('touch viewport', () => {
     await expect(parent).toHaveAttribute('aria-pressed', 'true');
   });
   test('zooms with two fingers without changing the selected whiteboard', async ({ page }) => {
-    const { dialog, port, current } = await openNetwork(page, 'daylight');
+    const { dialog, port, current } = await openFullNetwork(page, 'daylight');
     const parent = port.getByRole('button', { name: '发布计划', exact: true });
     await parent.tap();
     const scale = dialog.locator('output');
@@ -960,7 +1002,7 @@ test.describe('touch viewport', () => {
     await expect(current).toHaveAttribute('aria-pressed', 'true');
   });
   test('finishes a pinch when a touched session leaves the live network', async ({ page }) => {
-    const { port, current } = await openNetwork(page, 'daylight');
+    const { port, current } = await openFullNetwork(page, 'daylight');
     const peer = port.getByRole('button', { name: '安全审查', exact: true });
     const center = async (locator: Locator) => {
       const { x, y, width, height } = (await locator.boundingBox())!;
@@ -995,7 +1037,7 @@ test.describe('touch viewport', () => {
   test('does not enter a phantom pinch after a touched session is removed before dragging', async ({
     page
   }) => {
-    const { port, current } = await openNetwork(page, 'daylight');
+    const { port, current } = await openFullNetwork(page, 'daylight');
     const errors: Error[] = [];
     page.on('pageerror', (error) => errors.push(error));
     const peer = port.getByRole('button', { name: '安全审查', exact: true });
@@ -1033,7 +1075,7 @@ test.describe('touch viewport', () => {
   test('pans diagonally without selecting the touched session and returns to current', async ({
     page
   }, info) => {
-    const { dialog, port, current } = await openNetwork(page, 'daylight');
+    const { dialog, port, current } = await openFullNetwork(page, 'daylight');
     const initial = (await current.boundingBox())!;
     const viewport = (await port.boundingBox())!;
     expect(initial.x + initial.width / 2).toBeCloseTo(viewport.x + viewport.width / 2, 0);

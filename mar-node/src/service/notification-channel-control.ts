@@ -21,15 +21,18 @@ export class NotificationChannelControl {
   private connectedToServer = false;
   private closed = false;
   private channelsAvailable = false;
+  private labelsAvailable = false;
 
   supportsChannels(): boolean {
     return this.channelsAvailable && this.connectedToServer && !this.closed;
   }
 
   setFeatures(payload: unknown): void {
-    const features = payload as { notificationChannels?: { apiVersion?: unknown } } | undefined;
-    this.channelsAvailable =
-      features?.notificationChannels?.apiVersion === notificationChannelsApiVersion;
+    const features = payload as
+      { notificationChannels?: { apiVersion?: unknown; labels?: unknown } } | undefined;
+    const channels = features?.notificationChannels;
+    this.channelsAvailable = channels?.apiVersion === notificationChannelsApiVersion;
+    this.labelsAvailable = this.channelsAvailable && channels?.labels === true;
   }
 
   constructor(private readonly sendEnvelope: (envelope: NodeEnvelope) => void) {}
@@ -42,6 +45,7 @@ export class NotificationChannelControl {
   disconnected(): void {
     this.connectedToServer = false;
     this.channelsAvailable = false;
+    this.labelsAvailable = false;
     this.generation++;
     for (const pending of [...this.pending.values()])
       pending.reject(new Error('NOTIFICATION_SUBMISSION_UNCERTAIN'));
@@ -65,6 +69,9 @@ export class NotificationChannelControl {
 
   notification(input: NotificationChannelsRequest): Promise<NotificationChannelsResult> {
     if (!this.supportsChannels()) return Promise.reject(new Error('NOTIFICATION_UNSUPPORTED'));
+    // Older peers still support plain submissions but strictly reject an unknown label field.
+    if (input.label !== undefined && !this.labelsAvailable)
+      return Promise.reject(new Error('NOTIFICATION_LABEL_UNSUPPORTED'));
     return this.requestEnvelope(
       createEnvelope('notification.channels.send', notificationChannelsRequestSchema.parse(input))
     ).then((result) => {

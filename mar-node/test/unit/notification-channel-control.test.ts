@@ -36,6 +36,8 @@ describe('negotiated notification control', () => {
     await expect(f.control.notification(f.request)).rejects.toThrow('NOTIFICATION_UNSUPPORTED');
     f.control.setFeatures({ notificationChannels: { apiVersion: 1 } });
     expect(f.control.supportsChannels()).toBe(false);
+    f.control.setFeatures({ notificationChannels: { apiVersion: 4, labels: true } });
+    expect(f.control.supportsChannels()).toBe(false);
     f.control.setFeatures({ notificationChannels: { apiVersion: 3 } });
     const pending = f.control.notification(f.request);
     const request = f.envelopes[0]!;

@@ -20,11 +20,12 @@ import type {
   NavigationSession,
   NavigationSnapshot
 } from '../../service/session-navigation-projection.js';
+import type { CollaborationViewMode } from '../../util/collaboration-view.js';
 import { currentLocale, translate } from '../../service/locale-preference-service.js';
 import { createMobileLayerHistoryService } from '../../service/mobile-layer-history-service.js';
 import WorkspaceCollaborationCanvas from './WorkspaceCollaborationCanvas.vue';
 
-/** Owns the transient selection and inspector; Workspace Watch owns all resource data. */
+/** Owns the per-open view mode, selection and inspector; Workspace Watch owns all resource data. */
 const props = defineProps<{
   anchor: string;
   title: string;
@@ -38,6 +39,8 @@ const emit = defineEmits<{
   board: [sessionId: string | undefined];
   open: [sessionId: string, destination: 'main' | 'aside'];
 }>();
+// Start with running sessions on every open, independently of network size or activity.
+const viewMode = shallowRef<CollaborationViewMode>('running');
 const currentGraph = shallowRef<{
   readonly sessions: readonly NavigationSession[];
   readonly sharing: NonNullable<NavigationSnapshot['collaboration']>['sharing'];
@@ -243,6 +246,7 @@ function time(at: number) {
       </div>
       <div class="collaboration-body">
         <WorkspaceCollaborationCanvas
+          v-model="viewMode"
           :anchor="anchor"
           :selected="selectedSession"
           :selected-edge="selectedEdge"

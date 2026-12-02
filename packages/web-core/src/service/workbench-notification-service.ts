@@ -2,7 +2,9 @@ import { unboundAccountStorage } from './account-storage-service.js';
 import {
   notificationCreatedSchema,
   notificationTargetReadSchema,
+  recentRunSchema,
   serverNotificationSchema,
+  type RecentRun,
   type ServerNotification,
   type NotificationTarget
 } from '@myagentroam/protocol';
@@ -20,7 +22,7 @@ import {
   isWorkbenchForeground
 } from './workbench-system-notification-service.js';
 
-export type { NotificationTarget } from '@myagentroam/protocol';
+export type { NotificationTarget, RecentRun } from '@myagentroam/protocol';
 
 interface LocalNotificationRecord {
   readonly id: string;
@@ -73,26 +75,6 @@ type ActiveNotificationTarget =
 interface NotificationRecoveryReadiness {
   readonly target: ActiveNotificationTarget;
   readonly ready: Promise<boolean | void>;
-}
-
-export interface RecentRun {
-  readonly sessionGroup?: import('@myagentroam/protocol').SessionGroup;
-  readonly nodeId: string;
-  readonly runId: string;
-  readonly workspaceId: string;
-  readonly workspaceName?: string;
-  readonly sessionId: string;
-  readonly sessionTitle: string;
-  readonly userMessage?: string;
-  readonly runner: string;
-  readonly status: 'RUNNING' | 'CANCELLING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'INTERRUPTED';
-  readonly interruptionReason?: 'USER_STOP';
-  readonly createdAt: number;
-  readonly startedAt: number;
-  readonly completedAt: number | null;
-  readonly sortAt: number;
-  readonly updatedAt: number;
-  readonly version: number;
 }
 
 export type WorkbenchNotificationInput = (
@@ -436,7 +418,12 @@ export function createWorkbenchNotificationService(
         ...local
       ].sort((left, right) => right.createdAt - left.createdAt)
     );
-    recentRuns.value = (result.recentRuns ?? []).filter(isRecentRun).sort(compareRecentRuns);
+    recentRuns.value = (result.recentRuns ?? [])
+      .flatMap((value) => {
+        const parsed = recentRunSchema.safeParse(value);
+        return parsed.success ? [parsed.data] : [];
+      })
+      .sort(compareRecentRuns);
   }
 
   function confirmPendingCreatedNotifications(): void {
@@ -1164,37 +1151,11 @@ function createApplicationBadgeSynchronization(unreadCount: Readonly<Ref<number>
 
 function compareRecentRuns(left: RecentRun, right: RecentRun): number {
   return (
+    Number(right.pendingAttention !== undefined) - Number(left.pendingAttention !== undefined) ||
     Number(activeRecentRunStatus(right.status)) - Number(activeRecentRunStatus(left.status)) ||
     recentRunTimeReference(right) - recentRunTimeReference(left) ||
     right.createdAt - left.createdAt ||
     right.runId.localeCompare(left.runId)
-  );
-}
-
-function isRecentRun(value: unknown): value is RecentRun {
-  if (!isRecord(value)) return false;
-  return (
-    typeof value.nodeId === 'string' &&
-    typeof value.runId === 'string' &&
-    typeof value.workspaceId === 'string' &&
-    (value.workspaceName === undefined || typeof value.workspaceName === 'string') &&
-    typeof value.sessionId === 'string' &&
-    typeof value.sessionTitle === 'string' &&
-    (value.sessionGroup === undefined ||
-      value.sessionGroup === 'MAIN' ||
-      value.sessionGroup === 'CHILD') &&
-    (value.userMessage === undefined || typeof value.userMessage === 'string') &&
-    typeof value.runner === 'string' &&
-    ['RUNNING', 'CANCELLING', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'INTERRUPTED'].includes(
-      String(value.status)
-    ) &&
-    (value.interruptionReason === undefined || value.interruptionReason === 'USER_STOP') &&
-    typeof value.createdAt === 'number' &&
-    typeof value.startedAt === 'number' &&
-    (value.completedAt === null || typeof value.completedAt === 'number') &&
-    typeof value.sortAt === 'number' &&
-    typeof value.updatedAt === 'number' &&
-    typeof value.version === 'number'
   );
 }
 

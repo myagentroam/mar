@@ -144,6 +144,7 @@ describe('MCP protocol', () => {
       source: 'MANUAL',
       callId: '8e1668db-88e7-4a28-9ccd-cda8814a4e73',
       title: 'Build completed',
+      label: 'review_requested',
       message: 'Done'
     };
     expect(notificationChannelsRequestSchema.parse(request)).toEqual(request);
@@ -151,6 +152,7 @@ describe('MCP protocol', () => {
       { recipientEmail: 'external@example.test' },
       { channels: ['email'] },
       { templateId: '' },
+      { label: 'heads_up' },
       { title: 'bad\r\ntitle' },
       { title: 'x'.repeat(161) },
       { message: 'x'.repeat(4001) }
@@ -159,6 +161,9 @@ describe('MCP protocol', () => {
         false
       );
     }
+    const legacy = { ...request };
+    delete (legacy as { label?: string }).label;
+    expect(notificationChannelsRequestSchema.parse(legacy)).toEqual(legacy);
   });
 
   it('accepts exactly three notification preferences', () => {

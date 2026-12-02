@@ -13,6 +13,7 @@ import type { NodeRequestAuthorization } from './node-access-contracts.js';
 import { workbenchNotificationMessages } from './i18n/workbench-notifications.js';
 import {
   NOTIFICATION_TARGET_READ_ID_LIMIT,
+  agentNotificationLabelSchema,
   scheduledTaskNotificationPayloadSchema,
   serverNotificationSchema,
   type NotificationAttentionRequest,
@@ -126,8 +127,8 @@ export class WorkbenchNotificationService {
         ? await connection.execute<ResultSetHeader>(
             `INSERT INTO workbench_notifications
              (id,user_id,source_id,source_key,kind,title,message,node_id,workspace_id,session_id,
-              session_title,run_id,created_at,expires_at,session_group)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+              session_title,run_id,created_at,expires_at,session_group,notification_label)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
              ON DUPLICATE KEY UPDATE source_key=VALUES(source_key)`,
             [
               id,
@@ -150,7 +151,8 @@ export class WorkbenchNotificationService {
               payload.runId,
               createdAt,
               createdAt + TTL_MS,
-              payload.sessionGroup ?? null
+              payload.sessionGroup ?? null,
+              payload.label ?? null
             ]
           )
         : await connection.execute<ResultSetHeader>(
@@ -482,6 +484,9 @@ function mapRow(row: RowDataPacket): StoredWorkbenchNotification {
     kind: row['kind'],
     title: String(row['title']),
     message: String(row['message']),
+    ...(row['notification_label'] === null || row['notification_label'] === undefined
+      ? {}
+      : { label: row['notification_label'] }),
     createdAt: Number(row['created_at']),
     updatedAt: Number(row['created_at']),
     expiresAt: Number(row['expires_at']),
@@ -520,6 +525,13 @@ function parsePayload(value: unknown) {
       : outcome !== undefined)
   )
     return undefined;
+  const parsedLabel =
+    value.label === undefined ? undefined : agentNotificationLabelSchema.safeParse(value.label);
+  if (
+    value.label !== undefined &&
+    (kind !== 'AGENT_MESSAGE' || parsedLabel === undefined || !parsedLabel.success)
+  )
+    return undefined;
   if (
     kind === 'AGENT_MESSAGE' &&
     (!bounded(value.message, 4000) ||
@@ -546,6 +558,7 @@ function parsePayload(value: unknown) {
       | 'AGENT_MESSAGE',
     agentMessage: kind === 'AGENT_MESSAGE' ? (value.message as string) : undefined,
     agentTitle: kind === 'AGENT_MESSAGE' ? (value.title as string | undefined) : undefined,
+    ...(parsedLabel?.success ? { label: parsedLabel.data } : {}),
     outcome: typeof outcome === 'string' ? outcome : undefined
   };
   if (value.targetType === 'HOSTED_CONVERSATION') {

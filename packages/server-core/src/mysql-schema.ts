@@ -233,6 +233,14 @@ const SCHEDULED_NOTIFICATION_SCHEMA = {
       NOTIFICATION_TARGET_CONSTRAINT
     )
 };
+const AGENT_NOTIFICATION_LABEL_TYPE = "enum('review_requested','urgent')";
+const AGENT_NOTIFICATION_LABEL_SQL = `ALTER TABLE workbench_notifications ADD COLUMN notification_label ${AGENT_NOTIFICATION_LABEL_TYPE} DEFAULT NULL`;
+const MYSQL_AGENT_NOTIFICATION_LABEL_SCHEMA = {
+  workbench_notifications: SCHEDULED_NOTIFICATION_SCHEMA.workbench_notifications!.replace(
+    '  PRIMARY KEY',
+    `  \`notification_label\` ${AGENT_NOTIFICATION_LABEL_TYPE} DEFAULT NULL,\n  PRIMARY KEY`
+  )
+};
 
 const IMAGE_MODEL_PROVIDER_V43 = "enum('CODEX','BYTED_ARK','OPENAI')";
 const IMAGE_MODEL_PROVIDER_V43_SQL = `ALTER TABLE mar_agent_image_models MODIFY provider ${IMAGE_MODEL_PROVIDER_V43} NOT NULL`;
@@ -258,7 +266,7 @@ export const CORE_MYSQL_SCHEMA: MysqlSchema = mysqlSchemaWithoutForeignKeys({
     '`setting_key` varchar(128)',
     '`setting_key` varchar(191)'
   ),
-  ...SCHEDULED_NOTIFICATION_SCHEMA,
+  ...MYSQL_AGENT_NOTIFICATION_LABEL_SCHEMA,
   ...IMAGE_MODEL_PROVIDER_V43_SCHEMA,
   mail_deliveries: MAIL_DELIVERIES_SQL.replace(
     '  PRIMARY KEY',
@@ -856,6 +864,25 @@ export const CORE_MYSQL_MIGRATIONS = [
       )) as [readonly Record<string, unknown>[], unknown];
       if (rows.length === 0) await connection.execute(NOTIFICATION_PREFERENCES_COLUMN);
       await validateMysqlSchema(connection, { users: CORE_MYSQL_SCHEMA.users! });
+    }
+  },
+  {
+    version: 45,
+    name: 'agent_notification_label',
+    checksum: createHash('sha256').update(AGENT_NOTIFICATION_LABEL_SQL).digest('hex'),
+    up: async (connection: MysqlMigrationConnection) => {
+      const [rows] = (await connection.execute(
+        "SELECT COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='workbench_notifications' AND COLUMN_NAME='notification_label'"
+      )) as [readonly Record<string, unknown>[], unknown];
+      if (rows.length === 0) await connection.execute(AGENT_NOTIFICATION_LABEL_SQL);
+      else if (
+        rows.length !== 1 ||
+        rows[0]?.COLUMN_TYPE !== AGENT_NOTIFICATION_LABEL_TYPE ||
+        rows[0]?.IS_NULLABLE !== 'YES' ||
+        rows[0]?.COLUMN_DEFAULT !== null
+      )
+        throw new Error('SERVER_DATABASE_SCHEMA_INVALID');
+      await validateMysqlSchema(connection, MYSQL_AGENT_NOTIFICATION_LABEL_SCHEMA);
     }
   }
 ] as const;
