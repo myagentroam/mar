@@ -74,6 +74,7 @@ export interface WorkbenchSessionMessageOptions {
         readonly references?: Ref<readonly ComposerReference[]>;
         readonly persist: () => void;
         readonly retain?: () => DraftSettlement;
+        readonly submissionSlot?: object;
         readonly createdSession?: (session: Session) => void;
       }
     | undefined;
@@ -108,7 +109,8 @@ interface MessageSendReceipt {
 export function createWorkbenchSessionMessageService(options: WorkbenchSessionMessageOptions) {
   const scope = getCurrentScope();
   const active = () => scope?.active !== false;
-  let retryCandidate: MessageSendReceipt | undefined;
+  const retryCandidates = new WeakMap<object, MessageSendReceipt>();
+  const singleTargetSlot = {};
 
   const draftSignature = (
     nodeId: string,
@@ -153,6 +155,8 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
       options.workspaceTarget.value?.workspaceId === submissionWorkspaceId;
     const capturedDraft = options.captureDraft();
     if (capturedDraft === undefined) return;
+    // A pane can send to several targets; its submission slot survives switching and retires with its owner.
+    const submissionSlot = capturedDraft.submissionSlot ?? singleTargetSlot;
     const draftInput = capturedDraft.input;
     const draftSkills = capturedDraft.skillTokens;
     const draftReferences = capturedDraft.references;
@@ -383,7 +387,8 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
         deliveryIntent,
         outgoing
       );
-      if (retryCandidate?.signature !== signature) retryCandidate = undefined;
+      const previous = retryCandidates.get(submissionSlot);
+      const retryCandidate = previous?.signature === signature ? previous : undefined;
       retryingUnsettledSend = retryCandidate !== undefined;
       receipt = retryCandidate ?? {
         signature,
@@ -392,7 +397,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
         finishLatestSubmission: finishSubmission
       };
       receipt.finishLatestSubmission = finishSubmission;
-      retryCandidate = receipt;
+      retryCandidates.set(submissionSlot, receipt);
       const { clientMessageId } = receipt;
       options.scrollToLatest();
       const result = await options.request<SessionMessageResult>(
@@ -432,7 +437,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
       if (!active() || receipt.accepted) return;
       // Any attempt may confirm the send. Settle the shared receipt, not each HTTP reply.
       receipt.accepted = true;
-      if (retryCandidate === receipt) retryCandidate = undefined;
+      if (retryCandidates.get(submissionSlot) === receipt) retryCandidates.delete(submissionSlot);
       recordComposerSend?.(
         { nodeId: submissionNodeId, workspaceId, sessionId: result.session.id },
         clientMessageId,
@@ -472,9 +477,10 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
       const keepSendIdentity = unconfirmed || (retryingUnsettledSend && code === 'NODE_OFFLINE');
       const currentAttempt =
         receipt !== undefined &&
-        retryCandidate === receipt &&
+        retryCandidates.get(submissionSlot) === receipt &&
         receipt.finishLatestSubmission === finishSubmission;
-      if (currentAttempt && code !== undefined && !keepSendIdentity) retryCandidate = undefined;
+      if (currentAttempt && code !== undefined && !keepSendIdentity)
+        retryCandidates.delete(submissionSlot);
       // A stopped admission may already have transferred the one-use uploads to the Run.
       if (code === 'MESSAGE_SEND_CANCELLED') options.consumeAttachments(outgoing);
       const completedInSubmissionWindow = finishSubmission();

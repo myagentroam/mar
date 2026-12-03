@@ -325,6 +325,7 @@ export function createWorkspaceSessionPaneState(options: {
     let created = false;
     return {
       ...slot,
+      submissionSlot,
       createdSession: (session: { readonly id: string; readonly workspaceId: string }) => {
         if (created || target.kind !== 'workspace' || target.workspaceId !== session.workspaceId)
           return;

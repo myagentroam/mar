@@ -517,6 +517,7 @@ function pendingRequestHarness(
   if (input.busy) runState.replaceRuns([{ ...acceptedResult.run, status: 'RUNNING' }]);
   const runs = runState.runs;
   const submission = createWorkbenchSubmissionService();
+  const submissionOwner = createWorkbenchSubmissionOwner();
   const notice = vi.fn();
   const recordComposerSend = vi.fn();
   const workspaceTarget = workspaceTargetRef(selectedNodeId, selectedWorkspaceId);
@@ -557,8 +558,18 @@ function pendingRequestHarness(
     commandPickerOpen,
     deferredCommands: { value: [] },
     fastEnabled,
-    captureDraft:
-      input.captureDraft ?? (() => ({ input: inputValue, skillTokens, persist: () => {} })),
+    captureDraft: () => {
+      const target = workspaceTarget.value!;
+      const id = selectedSessionId.value;
+      return {
+        ...(input.captureDraft?.() ?? { input: inputValue, skillTokens, persist: () => {} }),
+        submissionSlot: submissionOwner.forTarget(
+          id === undefined || id.startsWith('draft:')
+            ? { ...target, kind: 'workspace' }
+            : { ...target, kind: 'session', sessionId: id }
+        )
+      };
+    },
     activeRun: { value: undefined },
     loading: { value: false },
     notice,
@@ -1905,6 +1916,29 @@ describe('Workbench Message Submission Status', () => {
     await harness.service.send();
     const secondBody = JSON.parse(String(harness.request.mock.calls[1]?.[1]?.body));
     expect(secondBody.clientMessageId).toBe(firstBody.clientMessageId);
+  });
+
+  it('keeps each unconfirmed send ID when sends to two sessions are interleaved', async () => {
+    const harness = pendingRequestHarness();
+    const otherSession = { ...session, id: 'session-2' };
+    harness.sessions.value = [session, otherSession];
+    const unconfirmed = new ApiError('MESSAGE_INPUT_NOT_CONFIRMED', 'The reply was lost.');
+    harness.request.mockRejectedValueOnce(unconfirmed).mockRejectedValueOnce(unconfirmed);
+
+    await harness.service.sendFromComposer();
+    harness.selectedSessionId.value = otherSession.id;
+    await harness.service.sendFromComposer();
+
+    harness.selectedSessionId.value = session.id;
+    harness.request.mockResolvedValueOnce(acceptedResult);
+    await harness.service.sendFromComposer();
+    expect(harness.request.mock.calls[2]).toEqual(harness.request.mock.calls[0]);
+
+    harness.selectedSessionId.value = otherSession.id;
+    harness.inputValue.value = 'Immediate Message';
+    harness.request.mockResolvedValueOnce({ ...acceptedResult, session: otherSession });
+    await harness.service.sendFromComposer();
+    expect(harness.request.mock.calls[3]).toEqual(harness.request.mock.calls[1]);
   });
 
   it('keeps stopped text without resending or reusing its consumed attachment', async () => {

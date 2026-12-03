@@ -1185,8 +1185,13 @@ test('same session stays independent in Main and Aside without a title flash dur
   await requested;
   await expect(tab).toBeVisible();
   release!();
-  await expect(tree.getByRole('button', { name: '树会话 2, 空闲', exact: true })).toBeVisible();
-  await tree.getByRole('button', { name: '会话操作' }).first().click();
+  const sessionRow = tree.locator('.session-tree-row').filter({
+    has: page.getByRole('button', { name: '树会话 2, 空闲', exact: true })
+  });
+  const rowButton = sessionRow.getByRole('button', { name: '树会话 2, 空闲', exact: true });
+  await expect(rowButton).toBeVisible();
+  await rowButton.hover();
+  await sessionRow.getByRole('button', { name: '会话操作' }).click();
   await page.getByRole('menuitem', { name: '在主工作面打开' }).click();
   await expect(page.locator('.conversation-panel').filter({ hasText: '正文 tree-2' })).toHaveCount(
     2
