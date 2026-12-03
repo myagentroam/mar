@@ -65,6 +65,14 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
     hasTouch: true
   });
   try {
+    // Browser projects share the run's database, so seed the same empty notes for each case.
+    const previous = await page.request.get('/api/workbench/notes');
+    expect(previous.ok()).toBe(true);
+    const reset = await page.request.put('/api/workbench/notes', {
+      headers: { origin, 'x-csrf-token': await currentCsrf(page, origin) },
+      data: { ...(await previous.json()), scratchpad: '', notes: [] }
+    });
+    expect(reset.ok()).toBe(true);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.addInitScript(() => localStorage.setItem('mar.locale.v2', 'en-US'));
     await page.goto('/console');
@@ -88,8 +96,8 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
     const scratchpadItem = desktop
       .locator('[data-tab-item]')
       .filter({ has: page.getByRole('tab', { name: 'Scratchpad' }) });
-    const actions = scratchpadItem.getByRole('button', { name: 'Note actions' });
-    await expect(actions).toBeVisible();
+    const actions = desktop.getByRole('button', { name: 'Note actions' });
+    await expect(actions).toHaveCount(0);
     await expect(desktop.getByRole('button', { name: 'Close notes' })).toHaveCount(0);
     const surface = page.locator('.mar-ui-popover').filter({ has: desktop });
     await expect(surface).toHaveClass(/mar-ui-popover--no-arrow/u);
@@ -105,34 +113,21 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
     await expect(text).toHaveValue(scratchpad);
     const desktopColors = await expectConnectedEditor(desktop);
     await expect(desktop.getByText('Synced', { exact: true })).toHaveCount(0);
-    await actions.hover();
-    await expect(actions).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    await actions.click();
-    await expect(page.getByRole('menuitem', { name: 'Delete note' })).toHaveAttribute(
-      'aria-disabled',
-      'true'
-    );
-    const allNotes = page.getByRole('menuitem', { name: 'All notes' });
-    await expect(allNotes).toBeFocused();
-    await allNotes.hover();
-    await expect(actions).toHaveAttribute('aria-expanded', 'true');
-    await expect(actions).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    await page.keyboard.press('Escape');
-    await expect(actions).toBeFocused();
-    await expect(desktop).toBeVisible();
-    await page.keyboard.press('Enter');
-    await expect(allNotes).toBeFocused();
-    await page.keyboard.press('Enter');
-    const backToNote = desktop.getByRole('button', { name: 'Back to note' });
-    await expect(backToNote).toBeFocused();
-    await page.keyboard.press('Enter');
-    await expect(scratchpadTab).toBeFocused();
+    await scratchpadTab.click({ button: 'right' });
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    const tab = (name: string) => desktop.getByRole('tab', { name, exact: true });
+    const untitled = tab('Untitled');
+    const rename = page.getByRole('menuitem', { name: 'Rename note' });
+    const renameDialog = page.getByRole('dialog', { name: 'Rename note' });
+    async function setTitle(title: string) {
+      await rename.click();
+      await renameDialog.getByRole('textbox').fill(title);
+      await renameDialog.getByRole('button', { name: 'OK', exact: true }).click();
+      await expect(renameDialog).toHaveCount(0);
+    }
     for (const name of ['To verify', 'Before release']) {
       await desktop.getByRole('button', { name: 'New note' }).click();
-      await expect(desktop.getByRole('tab', { name: 'Untitled' })).toHaveAttribute(
-        'aria-selected',
-        'true'
-      );
+      await expect(untitled).toHaveAttribute('aria-selected', 'true');
       await text.fill(`${name}\nReview the checklist.`);
       await expect
         .poll(async () => {
@@ -140,10 +135,37 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
           return (await response.json()).notes.map((note: { body: string }) => note.body);
         })
         .toContain(`${name}\nReview the checklist.`);
+      await expect(untitled).toHaveAttribute('aria-selected', 'true');
+      await scratchpadTab.click();
+      await untitled.click({ button: 'right' });
+      await expect(rename).toBeVisible();
+      await expect(page.getByRole('menuitem', { name: 'All notes' })).toHaveCount(0);
+      await expect(scratchpadTab).toHaveAttribute('aria-selected', 'true');
+      await setTitle(name);
+      await expect(tab(name)).toBeVisible();
+      await expect(text).toHaveValue(scratchpad);
     }
-    const tab = (name: string) => desktop.getByRole('tab', { name, exact: true });
+    const beforeRelease = tab('Before release');
+    await beforeRelease.focus();
+    await page.keyboard.press('Shift+F10');
+    await expect(page.getByRole('menuitem', { name: 'Move left' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(beforeRelease).toBeFocused();
+    await expect(desktop).toBeVisible();
+    await beforeRelease.click();
+    await actions.hover();
+    await expect(actions).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await actions.click();
+    await rename.hover();
+    await expect(actions).toHaveAttribute('aria-expanded', 'true');
+    await expect(actions).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await setTitle('');
+    await expect(untitled).toHaveAttribute('aria-selected', 'true');
+    await expect(text).toHaveValue('Before release\nReview the checklist.');
+    await actions.click();
+    await setTitle('Before release');
     await expect(tab('Scratchpad').locator('[draggable=true]')).toHaveCount(0);
-    await tab('Before release').dragTo(tab('To verify'), {
+    await beforeRelease.dragTo(tab('To verify'), {
       sourcePosition: { x: 4, y: 4 },
       targetPosition: { x: 4, y: 4 }
     });
@@ -153,6 +175,21 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
       'To verify'
     ]);
     await tab('Scratchpad').click();
+    await beforeRelease.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Move right' }).click();
+    await expect(desktop.getByRole('tab')).toHaveText([
+      'Scratchpad',
+      'To verify',
+      'Before release'
+    ]);
+    await expect(scratchpadTab).toHaveAttribute('aria-selected', 'true');
+    await beforeRelease.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Move left' }).click();
+    await expect(desktop.getByRole('tab')).toHaveText([
+      'Scratchpad',
+      'Before release',
+      'To verify'
+    ]);
     await page.mouse.move(750, 175);
     await page.screenshot({
       path: testInfo.outputPath('desktop-notes.png'),
@@ -259,12 +296,14 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
     });
     await test.step('Escape dismisses the mobile actions menu without closing its dialog', async () => {
       const noteActions = dialog.getByRole('button', { name: 'Note actions' });
+      await expect(noteActions).toHaveCount(0);
+      await dialog.getByRole('tab', { name: 'Before release' }).tap();
       await noteActions.click();
-      await expect(mobile.getByRole('menuitem', { name: 'All notes' })).toBeFocused();
+      await expect(mobile.getByRole('menuitem', { name: 'Move right' })).toBeFocused();
       await mobile.keyboard.press('Escape');
       await expect(mobile.getByRole('menu')).toHaveCount(0);
       await expect(noteActions).toBeFocused();
-      await expect(mobileText).toHaveValue(scratchpad);
+      await expect(mobileText).toHaveValue('Before release\nReview the checklist.');
       await expect(mobile).toHaveURL(url);
     });
     await test.step('Move one place from the tab menu without leaving the editor', async () => {
@@ -273,15 +312,10 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
       const right = mobile.getByRole('menuitem', { name: 'Move right' });
       const note = dialog.getByRole('tab', { name: 'Before release', exact: true });
       await expect(dialog.locator('[draggable=true]')).toHaveCount(0);
-      await actions.tap();
-      await expect(left).toHaveAttribute('aria-disabled', 'true');
-      await expect(right).toHaveAttribute('aria-disabled', 'true');
-      await expect(mobile.getByRole('menuitem', { name: 'Reorder notes' })).toHaveCount(0);
-      await mobile.keyboard.press('Escape');
-
       await note.tap();
       await actions.tap();
       await expect(left).toHaveAttribute('aria-disabled', 'true');
+      await expect(mobile.getByRole('menuitem', { name: 'Reorder notes' })).toHaveCount(0);
       await right.tap();
       await expect(dialog.getByRole('tab')).toHaveText([
         'Scratchpad',
@@ -440,38 +474,29 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
       animations: 'disabled'
     });
     await desktop.getByRole('button', { name: 'Save as new note' }).click();
-    await expect(tab('Keep my draft as well.')).toHaveAttribute('aria-selected', 'true');
+    await expect(untitled).toHaveAttribute('aria-selected', 'true');
+    await expect(text).toHaveValue('Keep my draft as well.');
 
-    await tab('Before release').click();
-    await desktop.getByRole('button', { name: 'Note actions' }).click();
+    await beforeRelease.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Delete note' }).click();
     const confirm = page.getByRole('dialog', { name: 'Delete note' });
     await expect(confirm).toContainText('other devices');
+    await expect(confirm).toContainText('Before release');
     await page.keyboard.press('Escape');
     await expect(confirm).toHaveCount(0);
-    await expect(tab('Before release')).toHaveAttribute('aria-selected', 'true');
-    await desktop.getByRole('button', { name: 'Note actions' }).click();
+    await expect(untitled).toHaveAttribute('aria-selected', 'true');
+    await beforeRelease.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Delete note' }).click();
     await confirm.getByRole('button', { name: 'Delete note', exact: true }).click();
-    await expect(desktop.getByRole('tab')).toHaveText([
-      'Scratchpad',
-      'To verify',
-      'Keep my draft as well.'
-    ]);
+    await expect(desktop.getByRole('tab')).toHaveText(['Scratchpad', 'To verify', 'Untitled']);
+    await expect(untitled).toHaveAttribute('aria-selected', 'true');
+    await expect(untitled).toBeFocused();
     await entry.click();
-    await expect(dialog.getByRole('tab')).toHaveText([
-      'Scratchpad',
-      'To verify',
-      'Keep my draft as well.'
-    ]);
+    await expect(dialog.getByRole('tab')).toHaveText(['Scratchpad', 'To verify', 'Untitled']);
     await mobile.reload();
     await entry.click();
     await expect(mobileText).toHaveValue(remoteText);
-    await expect(dialog.getByRole('tab')).toHaveText([
-      'Scratchpad',
-      'To verify',
-      'Keep my draft as well.'
-    ]);
+    await expect(dialog.getByRole('tab')).toHaveText(['Scratchpad', 'To verify', 'Untitled']);
 
     await test.step('Reload restores a draft whose automatic save did not reach the server', async () => {
       await mobile.route('**/api/workbench/notes', (route) =>
@@ -581,6 +606,23 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
       await useOtherVersion.click();
       await expect(mobileText).toHaveValue('Notes from the other device.');
       await expect(message).toHaveCount(0);
+    });
+
+    await test.step('Deleting the selected note opens its neighbor', async () => {
+      await dialog.getByRole('tab', { name: 'To verify' }).tap();
+      await dialog.getByRole('button', { name: 'Note actions' }).tap();
+      await mobile.getByRole('menuitem', { name: 'Delete note' }).tap();
+      await mobile
+        .getByRole('dialog', { name: 'Delete note' })
+        .getByRole('button', { name: 'Delete note', exact: true })
+        .tap();
+      await expect(dialog.getByRole('tab')).toHaveText(['Scratchpad', 'Untitled']);
+      await expect(dialog.getByRole('tab', { name: 'Untitled' })).toHaveAttribute(
+        'aria-selected',
+        'true'
+      );
+      await expect(dialog.getByRole('tab', { name: 'Untitled' })).toBeFocused();
+      await expect(mobileText).toHaveValue('Keep my draft as well.');
     });
   } finally {
     await phone.close();
