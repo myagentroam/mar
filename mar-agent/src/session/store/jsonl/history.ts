@@ -6,6 +6,7 @@ import { parseInlineMediaState } from '../../inline-media.js';
 import { MAX_SEGMENT_BYTES } from './records.js';
 import { forEachTransactionFile } from './transaction-files.js';
 import type { SessionMeta, SessionRecord } from '../types.js';
+import type { RecordPositionObserver } from '../state-baseline.js';
 
 export async function renameIfExists(from: string, to: string): Promise<boolean> {
   try {
@@ -33,7 +34,8 @@ interface SegmentGroup {
 export async function stageSessionSegments(
   sessionDirectory: string,
   records: readonly SessionRecord[],
-  operation: 'rollback' | 'fork' = 'rollback'
+  operation: 'rollback' | 'fork' = 'rollback',
+  onPosition?: RecordPositionObserver
 ): Promise<StagedSessionSegments> {
   let group: SegmentGroup | undefined;
   if (records.length === 0)
@@ -69,6 +71,7 @@ export async function stageSessionSegments(
           lastSequence: record.sequence
         };
       }
+      onPosition?.(record, { offset: group.bytes, length: bytes });
       group.lines.push(line);
       group.bytes += bytes;
       group.lastSequence = record.sequence;
@@ -87,7 +90,8 @@ export async function stageSessionSegments(
 export async function stageRollbackSegments(
   directory: string,
   prefix: readonly SessionRecord[],
-  originals: NonNullable<SessionMeta['segments']>
+  originals: NonNullable<SessionMeta['segments']>,
+  onRewrittenPosition: RecordPositionObserver
 ): Promise<StagedSessionSegments & { readonly reused: ReadonlySet<string> }> {
   const files: Array<{ path: string; temporaryPath: string }> = [];
   const segments: NonNullable<SessionMeta['segments']> = [];
@@ -105,12 +109,19 @@ export async function stageRollbackSegments(
         reused.add(`events-${String(original.number).padStart(6, '0')}.jsonl`);
         segments.push({ ...original });
       } else if (retained.length > 0) {
-        const lines = retained.map((record) => `${JSON.stringify(record)}\n`);
+        let bytes = 0;
+        const lines = retained.map((record) => {
+          const line = `${JSON.stringify(record)}\n`;
+          const length = Buffer.byteLength(line);
+          onRewrittenPosition(record, { offset: bytes, length });
+          bytes += length;
+          return line;
+        });
         const staged = await writeStagedSegment(
           directory,
           {
             lines,
-            bytes: lines.reduce((total, line) => total + Buffer.byteLength(line), 0),
+            bytes,
             firstSequence: retained[0]!.sequence,
             lastSequence: retained.at(-1)!.sequence
           },

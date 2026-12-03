@@ -2,15 +2,17 @@ import type { MessageFeedback } from '../model/message-feedback.js';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import type { WorkspaceTarget } from '../model/workbench.js';
 import { MarMessageBox } from './message-box-service.js';
-import { getCurrentScope, type ComputedRef, type Ref } from 'vue';
+import { getCurrentScope, h, type ComputedRef, type Ref } from 'vue';
 import type { RunnerCommand, Session } from '../model/workbench.js';
 import { translate } from './locale-preference-service.js';
+import CompactContextMessage from '../view/composer/CompactContextMessage.vue';
 
 interface WorkbenchContextCommandServiceOptions {
   readonly workspaceTarget: Readonly<Ref<WorkspaceTarget | undefined>>;
   readonly selectedSession: ComputedRef<Session | undefined>;
   readonly compactCommand: ComputedRef<RunnerCommand | undefined>;
   readonly canCompact: ComputedRef<boolean>;
+  readonly contextUsageLabel: Readonly<Ref<string>>;
   readonly notice: MessageFeedback;
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
   readonly execute: (session: Session, command: RunnerCommand, input: string) => Promise<unknown>;
@@ -43,8 +45,12 @@ export function createWorkbenchContextCommandService(
       options.workspaceTarget.value?.workspaceId === workspace.workspaceId &&
       options.selectedSession.value?.id === session.id;
     try {
+      // Snapshot the same usage and GC details as the indicator, without its action hint.
       await MarMessageBox.confirm(
-        translate('generated.workbenchContextCommandService.confirmCompactContext'),
+        h(CompactContextMessage, {
+          question: translate('generated.workbenchContextCommandService.confirmCompactContext'),
+          contextUsageLabel: options.contextUsageLabel.value
+        }),
         translate('generated.workbenchContextCommandService.compactContext'),
         {
           icon: marIcon('warning'),

@@ -69,17 +69,28 @@ const startedAt = Date.now() - 138_000;
 let notificationsRead = params.has('read');
 let priorityNotificationRead = false;
 let runPreview: typeof notification | undefined;
-const priorityNotification = params.has('priority-notifications')
-  ? {
-      ...notification,
-      id: 'urgent-notification',
-      kind: 'agent',
-      label: 'urgent',
-      title: 'Urgent workbench notification',
-      createdAt: notification.createdAt - 1000,
-      target: { ...notification.target, sessionId: 'urgent-session' }
-    }
-  : undefined;
+const longNotification = params.has('long-notification');
+const priorityNotification =
+  params.has('priority-notifications') || longNotification
+    ? {
+        ...notification,
+        id: 'urgent-notification',
+        kind: 'agent',
+        label: 'urgent',
+        title: longNotification
+          ? `Review completed: ${'LongReference'.repeat(12)}`
+          : 'Urgent workbench notification',
+        message: longNotification
+          ? '第一段通知正文\n第二段通知正文\n第三段通知正文\nEnd of notification'
+          : notification.message,
+        createdAt: notification.createdAt - 1000,
+        target: {
+          ...notification.target,
+          sessionId: 'urgent-session',
+          ...(longNotification ? { sessionName: 'Review session' } : {})
+        }
+      }
+    : undefined;
 const notificationCount = params.has('many-notifications')
   ? 120
   : params.has('one-notification')

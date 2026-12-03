@@ -4,10 +4,12 @@ import { randomUUID } from 'node:crypto';
 import {
   CORE_MYSQL_MIGRATIONS,
   CORE_MYSQL_SCHEMA,
+  CORE_MYSQL_SCHEMA_V9,
   CORE_MYSQL_SCHEMA_V17,
   validateCoreMysqlDatabase
 } from '../../packages/server-core/src/mysql-schema.js';
 import { runServerMysqlMigrations } from '../../packages/server-core/src/mysql-migrations.js';
+import { WorkbenchNotesStore } from '../../packages/server-core/src/workbench-notes-store.js';
 import {
   mysqlSchemaWithoutForeignKeys,
   validateMysqlSchema
@@ -50,6 +52,38 @@ const personalPlan = {
   core: CORE_MYSQL_MIGRATIONS,
   validate: validateCoreMysqlDatabase
 };
+
+test('Core v46 upgrades account notes in place and accepts only one concurrent writer', async () => {
+  await withDatabase('workbench-notes', async (pool) => {
+    // Build only the affected v45 table with the same migrations as a full installation.
+    await pool.query(CORE_MYSQL_SCHEMA_V9.users!);
+    for (const version of [38, 39, 44])
+      await CORE_MYSQL_MIGRATIONS.find((step) => step.version === version)!.up(pool);
+    await pool.execute(`INSERT INTO users
+      (id,username,enabled,must_change_password,notification_preferences,created_at,updated_at)
+      VALUES (61,'notes-first',TRUE,FALSE,JSON_OBJECT('push', TRUE),1,1),
+             (62,'notes-second',TRUE,FALSE,NULL,1,1)`);
+    const migration = CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 46)!;
+    await migration.up(pool);
+    const store = new WorkbenchNotesStore(pool);
+    const initial = { revision: 0, scratchpad: '', notes: [] };
+    expect(await store.read(61)).toEqual(initial);
+    const outcomes = await Promise.all([
+      store.write(61, { ...initial, scratchpad: 'first device' }),
+      store.write(61, { ...initial, scratchpad: 'second device' })
+    ]);
+    const saved = outcomes.filter(Boolean);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]?.revision).toBe(1);
+    expect(await store.read(62)).toEqual(initial);
+    await migration.up(pool);
+    expect(await store.read(61)).toEqual(saved[0]);
+    const [rows] = await pool.query<mysql.RowDataPacket[]>(
+      "SELECT JSON_UNQUOTE(JSON_EXTRACT(notification_preferences, '$.push')) AS push FROM users WHERE id=61"
+    );
+    expect(rows[0]?.push).toBe('true');
+  });
+});
 
 for (const reference of ['valid', 'owner', 'Node', 'Workspace', 'Workspace on another Node']) {
   test(`Enterprise startup validates Session share ${reference} references without changing share data`, async () => {

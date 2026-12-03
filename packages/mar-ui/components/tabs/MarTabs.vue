@@ -82,6 +82,9 @@ function activate(name: Name): void {
       @close="emit('tab-close', $event)"
     >
       <template v-if="$slots.label" #label="scope"><slot name="label" v-bind="scope" /></template>
+      <template v-if="$slots['tab-action']" #tab-action="scope">
+        <slot name="tab-action" v-bind="scope" />
+      </template>
       <template v-if="mode === 'strip' && appearance === 'workbench' && $slots.action" #action>
         <slot name="action" />
       </template>

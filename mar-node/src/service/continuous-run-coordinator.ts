@@ -76,8 +76,7 @@ interface EnqueueDisposition {
 
 interface NativeSteerAdmission {
   sessionId: string;
-  readonly unsteeredInput: string;
-  readonly pauseVersion: number | undefined;
+  readonly queueControlVersion: number | undefined;
   readonly task: Promise<boolean>;
 }
 
@@ -388,7 +387,7 @@ export class ContinuousRunCoordinator<TAttachment> {
         return attempt.task.then((accepted) =>
           accepted
             ? 'ACCEPTED'
-            : !this.nativeSteerPauseCurrent(attempt) || this.suspended || this.options.stopped()
+            : !this.canApplyNativeSteerIntent(attempt) || this.suspended || this.options.stopped()
               ? 'QUEUED'
               : this.settleFallback(input)
         );
@@ -534,7 +533,7 @@ export class ContinuousRunCoordinator<TAttachment> {
         return attempt.task.then((accepted) =>
           accepted
             ? { run: active, delivery: 'ACCEPTED' }
-            : !this.nativeSteerPauseCurrent(attempt) || this.suspended || this.options.stopped()
+            : !this.canApplyNativeSteerIntent(attempt) || this.suspended || this.options.stopped()
               ? { run: active, delivery: 'QUEUED' }
               : this.executeQueueItemFallback(itemId)
         );
@@ -560,7 +559,7 @@ export class ContinuousRunCoordinator<TAttachment> {
       return undefined;
     this.prepareSteering(itemId);
     const prepared = this.preparedInputs.get(itemId)!;
-    const pauseVersion = this.options.runtime.sessionQueuePauseVersion(item.sessionId);
+    const queueControlVersion = this.options.runtime.sessionQueueControlVersion(item.sessionId);
     const release = this.options.runtime.reserveQueueItem(itemId);
     const dispatch = this.executionDispatches.get(executionId);
     const deliver = () => steer(prepared, item, executionId);
@@ -577,12 +576,18 @@ export class ContinuousRunCoordinator<TAttachment> {
     }
     const task = attempt
       .then(async (result) => {
-        if (result.status === 'notAccepted') return false;
-        const currentPrepared = this.preparedInputs.get(itemId) ?? prepared;
+        const current = this.preparedInputs.get(itemId);
+        if (result.status === 'notAccepted') {
+          // Return ordinary input before releasing FIFO ownership. An eligible fallback can steer again.
+          if (current?.steering && !pending.steering)
+            this.preparedInputs.set(itemId, { ...current, input: pending.input, steering: false });
+          return false;
+        }
+        const currentPrepared = current ?? prepared;
         onAccepted?.();
         this.options.runtime.consumeSteeredQueueItem(itemId, active.id);
         this.immediateQueueItems.delete(itemId);
-        if (this.nativeSteerPauseCurrent(admission))
+        if (this.canApplyNativeSteerIntent(admission))
           this.options.runtime.resumeSessionQueue(admission.sessionId);
         this.options.clearImages(itemId);
         if (currentPrepared.goal !== undefined && this.isGoalCurrent(currentPrepared)) {
@@ -632,17 +637,17 @@ export class ContinuousRunCoordinator<TAttachment> {
       });
     const admission: NativeSteerAdmission = {
       sessionId: item.sessionId,
-      unsteeredInput: pending.input,
-      pauseVersion,
+      queueControlVersion,
       task
     };
     this.steerInFlight.set(itemId, admission);
     return admission;
   }
 
-  private nativeSteerPauseCurrent(admission: NativeSteerAdmission): boolean {
+  private canApplyNativeSteerIntent(admission: NativeSteerAdmission): boolean {
     return (
-      this.options.runtime.sessionQueuePauseVersion(admission.sessionId) === admission.pauseVersion
+      this.options.runtime.sessionQueueControlVersion(admission.sessionId) ===
+      admission.queueControlVersion
     );
   }
 
@@ -1114,12 +1119,7 @@ export class ContinuousRunCoordinator<TAttachment> {
       if (pending?.goal === undefined) continue;
       // User guidance remains ordinary FIFO work if a native receipt does not consume it.
       const { goal: _goal, ...ordinary } = pending;
-      this.preparedInputs.set(
-        id,
-        steer === undefined
-          ? ordinary
-          : { ...ordinary, input: steer.unsteeredInput, steering: false }
-      );
+      this.preparedInputs.set(id, ordinary);
     }
   }
 

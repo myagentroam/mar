@@ -1,6 +1,6 @@
 ---
 title: Work Mode, Nodes, and Workspaces
-lastUpdated: 2026-12-02
+lastUpdated: 2026-12-03
 ---
 
 # Work Mode, Nodes, and Workspaces
@@ -48,6 +48,12 @@ Click or tap the icon, or press `Ctrl/Cmd+Shift+E`, to open the custom Recent Se
 On desktop, click the info icon at the bottom left to open or close this page’s Web performance diagnostics. Hovering does not open it. Click outside to dismiss it, or use the copy button in the panel to copy detailed diagnostics.
 
 On mobile, tap the MyAgentRoam logo in the upper-left corner to open the brand menu. Tap **version vX.X.X** to reload the current page, **Web performance** to open diagnostics, or **Help** (when available) to open the docs in a new tab.
+
+## Personal notes
+
+Click **Notes** near the bottom of the desktop activity rail. Click the icon again, click outside, or press `Esc` to close it. On [mobile](mobile.md), tap the same icon on the right of the top bar to open the dialog. The first tab, **Scratchpad**, is always available: you can edit or clear it, but cannot rename, move, or delete it. Use `+` in the tab bar to add notes or `⋯` on the selected tab to view all notes, reorder, rename, or delete. Drag tabs on desktop. On mobile, swipe to browse tabs and use the drag handles or up/down buttons in **Reorder notes**.
+
+Editing is available after the initial load. Reopen Notes on the same page and keep typing while it checks for updates in the background. Text saves automatically. Notes and their order sync across devices signed in to the same account on the same server. Notes are not sent to the Agent. Reloading the current browser tab restores its unsynced draft. If **Not synced** appears below the editor, select **Retry** or copy your draft before closing the tab. Separate edits merge automatically when safe. If a change cannot be merged, you can review and use the other version or save your draft as a new note.
 
 ## Themes
 

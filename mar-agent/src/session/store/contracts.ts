@@ -2,7 +2,7 @@ import type { SessionModelMessage as ModelMessage } from '../model-request.js';
 import type { ExtensionCheckpoint, ExtensionJsonValue } from '../extension-checkpoint.js';
 import type { ModelUsage } from '../../model/contracts.js';
 import type { EnvironmentContextState } from '../../runtime/context/contracts.js';
-import type { CodeModeStateEntry } from '../code-state.js';
+import type { CodeModeStateEntry, CodeModeStateSnapshot } from '../code-state.js';
 import type { AvailableToolResultResource } from '../../tools/result-extension-contract.js';
 import type { AgentSessionPage, AgentSessionSummary } from '../summary.js';
 import type { ContextGcCheckpointDraft } from '../context-gc-contract.js';
@@ -30,7 +30,7 @@ export type {
   SessionInputImageMetadata,
   SessionRecord
 } from './types.js';
-export type { CodeModeStateEntry } from '../code-state.js';
+export type { CodeModeStateEntry, CodeModeStateSnapshot } from '../code-state.js';
 export type { SessionResource } from '../resource-contract.js';
 export type { TodoSnapshot, TodoItem } from '../todo.js';
 export type { CodeToolCallRecord, CodeObservation } from '../code-observation-contract.js';
@@ -153,6 +153,8 @@ export interface SessionStore {
   readContextualWorldState(sessionId: string): Promise<unknown | undefined>;
   writeContextualWorldState(sessionId: string, state: unknown): Promise<void>;
   readCodeModeState(sessionId: string): Promise<CodeModeStateEntry[]>;
+  /** Capture the state and Compact identity together so retained cells can fence their writes. */
+  readCodeModeStateSnapshot(sessionId: string): Promise<CodeModeStateSnapshot>;
   commitCodeModeState(
     sessionId: string,
     mutations: unknown,
@@ -160,6 +162,7 @@ export interface SessionStore {
       readonly executionId: string;
       readonly turnId: string;
       readonly expectedState?: readonly CodeModeStateEntry[];
+      readonly expectedSnapshot?: CodeModeStateSnapshot;
     }
   ): Promise<CodeModeStateEntry[]>;
   readExtensionCheckpoint(

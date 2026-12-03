@@ -1,6 +1,6 @@
 import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
 
@@ -31,13 +31,25 @@ async function fixture() {
   return { home, store, id: session.id, owner, release };
 }
 
+function historyReadPaths() {
+  return [
+    ...vi.mocked(fs.readFile).mock.calls.map(([path]) => path),
+    ...vi
+      .mocked(fs.open)
+      .mock.calls.filter(([, flags]) => flags === 'r')
+      .map(([path]) => path)
+  ]
+    .map(String)
+    .filter((path) => path.endsWith('.jsonl'));
+}
+
 function historyReads() {
-  return vi.mocked(fs.readFile).mock.calls.filter(([path]) => String(path).endsWith('.jsonl'))
-    .length;
+  return historyReadPaths().length;
 }
 
 function resetReads() {
   vi.mocked(fs.readFile).mockClear();
+  vi.mocked(fs.open).mockClear();
 }
 
 const execution = { executionId: 'execution', turnId: 'turn' };
@@ -57,10 +69,11 @@ afterEach(async () => {
 describe('Session writer state cache', () => {
   it('serializes the first restore with append and writer release', async () => {
     const { store, id, release } = await fixture();
+    await store.append(id, { type: 'code.state.updated', payload: { mutations: set(0) } });
     const entered = Promise.withResolvers<void>();
     const proceed = Promise.withResolvers<void>();
-    vi.mocked(fs.readFile).mockImplementationOnce(async (...args) => {
-      const result = await actualFs.readFile(...args);
+    vi.mocked(fs.open).mockImplementationOnce(async (...args) => {
+      const result = await actualFs.open(...args);
       entered.resolve();
       await proceed.promise;
       return result;
@@ -74,7 +87,7 @@ describe('Session writer state cache', () => {
     const latest = store.readCodeModeState(id);
     const released = release();
     proceed.resolve();
-    expect(await initial).toEqual([]);
+    expect(await initial).toEqual([{ key: 'value', value: 0 }]);
     await appended;
     expect(await latest).toEqual([{ key: 'value', value: 1 }]);
     await released;
@@ -107,7 +120,7 @@ describe('Session writer state cache', () => {
   });
 
   it.each([4, 1024])(
-    'does not reread %i unrelated records after either state is restored',
+    'does not read %i unrelated records before or after an empty state is restored',
     async (count) => {
       const { home, store, id, owner } = await fixture();
       const other = await openStore(home);
@@ -119,10 +132,8 @@ describe('Session writer state cache', () => {
 
       resetReads();
       expect(await store.readCodeModeState(id)).toEqual([]);
-      expect(historyReads()).toBeGreaterThan(0);
-      resetReads();
       expect(await store.readExtensionCheckpoint(id, 'extension', 'key')).toEqual({ revision: 0 });
-      expect(historyReads()).toBeGreaterThan(0);
+      expect(historyReads()).toBe(0);
       resetReads();
       for (let value = 1; value <= 3; value++) {
         const baseline = await other.readCodeModeState(id);
@@ -236,6 +247,281 @@ describe('Session writer state cache', () => {
     expect(historyReads()).toBeGreaterThan(0);
   });
 
+  it('rejects a pre-Compact cell even when both state snapshots are empty', async () => {
+    const { store, id } = await fixture();
+    const before = await store.readCodeModeStateSnapshot(id);
+    expect(before.entries).toEqual([]);
+    await store.compact(id, { summary: 'Start a new state window' });
+    await expect(
+      store.commitCodeModeState(id, set('stale'), { ...execution, expectedSnapshot: before })
+    ).rejects.toMatchObject({ code: 'MAR_AGENT_CODE_STATE_CONFLICT' });
+    expect(await store.readCodeModeState(id)).toEqual([]);
+  });
+
+  it('publishes the latest Todo and Extension state in Compact and loads only its segment', async () => {
+    const { home, store, id, owner, release } = await fixture();
+    const items = [{ id: 'todo', step: 'Finish the work', status: 'pending' }];
+    await store.writeExtensionCheckpoint(id, 'example', 'done', false, 0, {
+      owner,
+      signal: new AbortController().signal
+    });
+    const queuedTodo = store.append(id, { type: 'todo.updated', payload: { items } });
+    const large = 'x'.repeat(1024 * 1024);
+    const padding = Array.from({ length: 16 }, () =>
+      store.append(id, { type: 'test.history', payload: { large } })
+    );
+    const checkpoint = store.compact(id, { summary: 'Keep current task state' });
+    await Promise.all([queuedTodo, ...padding]);
+    expect((await checkpoint).payload).toMatchObject({
+      stateBaseline: {
+        version: 1,
+        todo: { revision: 1, items },
+        extensions: [{ extensionId: 'example', key: 'done', revision: 1, value: false }]
+      }
+    });
+    await release();
+    await store.close();
+    const reopened = await openStore(home);
+    resetReads();
+    expect((await reopened.readExecutionState(id)).todo).toEqual({ revision: 1, items });
+    expect(await reopened.readExtensionCheckpoint(id, 'example', 'done')).toEqual({
+      revision: 1,
+      value: false
+    });
+    expect(await reopened.readCodeModeState(id)).toEqual([]);
+    expect(new Set(historyReadPaths().map((path) => path.split(/[\\/]/).at(-1)))).toEqual(
+      new Set(['events-000002.jsonl'])
+    );
+  });
+
+  it('bounds a long Code Mode recovery window without requiring model Compact', async () => {
+    const { home, store, id, release } = await fixture();
+    await store.commitCodeModeState(id, set(-1), execution);
+    const large = 'x'.repeat(1024 * 1024);
+    for (let index = 0; index < 16; index++)
+      await store.append(id, { type: 'test.history', payload: { large } });
+    for (let index = 0; index < 16; index++)
+      await store.commitCodeModeState(id, set(index), execution);
+    for (let index = 0; index < 16; index++)
+      await store.append(id, { type: 'test.history', payload: { large } });
+    await release();
+    await store.close();
+
+    const reopened = await openStore(home);
+    resetReads();
+    const bytesRead = Promise.withResolvers<number>();
+    vi.mocked(fs.open).mockImplementationOnce(async (...args) => {
+      const handle = await actualFs.open(...args);
+      const read = vi.spyOn(handle, 'read');
+      const close = handle.close.bind(handle);
+      handle.close = async () => {
+        bytesRead.resolve(
+          read.mock.calls.reduce((total, [, , length]) => total + Number(length), 0)
+        );
+        await close();
+      };
+      return handle;
+    });
+    expect(await reopened.readCodeModeState(id)).toEqual([{ key: 'value', value: 15 }]);
+    expect(await bytesRead.promise).toBeLessThan(4096);
+    expect(historyReadPaths().map((path) => path.split(/[\\/]/).at(-1))).toEqual([
+      'events-000002.jsonl'
+    ]);
+  });
+
+  it('does not read the full segment on normal Execution admission after Compact', async () => {
+    const { home, store, id, release, owner } = await fixture();
+    const large = 'x'.repeat(1024 * 1024);
+    await store.append(id, { type: 'test.history', payload: { large } });
+    await store.compact(id, { summary: 'A small checkpoint' });
+    await release();
+    await store.close();
+
+    const reopened = await openStore(home);
+    resetReads();
+    releases.push(await reopened.acquireSessionLease(id, owner));
+    expect((await reopened.readExecutionState(id)).contextRecords).toHaveLength(1);
+    expect(await reopened.readCodeModeState(id)).toEqual([]);
+    expect(vi.mocked(fs.readFile).mock.calls.map(([path]) => String(path))).not.toContainEqual(
+      expect.stringMatching(/\.jsonl$/u)
+    );
+  });
+
+  it('resumes the writer after an interrupted first record in a rotated segment', async () => {
+    const { home, store, id, owner, release } = await fixture();
+    const before = await store.compact(id, { summary: 'Previous valid checkpoint' });
+    await release();
+    await store.close();
+    const index = JSON.parse(
+      await fs.readFile(join(home, '.mar', 'agent', 'sessions', 'index.json'), 'utf8')
+    );
+    const { storage } = index.sessions.find((entry: { id: string }) => entry.id === id);
+    const directory = join(home, '.mar', 'agent', 'sessions', id, 'v2', storage.generation);
+    const rotated = join(directory, 'events-000002.jsonl');
+    await fs.writeFile(rotated, '{"sequence":');
+
+    const reopened = await openStore(home);
+    releases.push(await reopened.acquireSessionLease(id, owner));
+    expect(await reopened.readCodeModeStateSnapshot(id)).toEqual({
+      compactRecordId: before.recordId,
+      entries: []
+    });
+    await reopened.commitCodeModeState(id, set('new'), execution);
+    expect(await reopened.readCodeModeState(id)).toEqual([{ key: 'value', value: 'new' }]);
+    expect(JSON.parse(await fs.readFile(rotated, 'utf8')).sequence).toBe(before.sequence + 1);
+  });
+
+  it('recovers indexed state when a different writer rotates just after the index read', async () => {
+    const { home, store, id, owner, release } = await fixture();
+    const indexPath = join(home, '.mar', 'agent', 'sessions', 'index.json');
+    await store.commitCodeModeState(id, set('before'), execution);
+    await release();
+    const beforeRotation = await fs.readFile(indexPath, 'utf8');
+    const writer = await store.acquireSessionLease(id, owner);
+    releases.push(writer);
+    const large = 'x'.repeat(1024 * 1024);
+    for (let i = 0; i < 16; i++)
+      await store.append(id, { type: 'test.history', payload: { large } });
+    await store.commitCodeModeState(id, set('after'), execution);
+    await writer();
+    await store.close();
+
+    const reopened = await openStore(home);
+    let returnedOldIndex = false;
+    vi.mocked(fs.readFile).mockImplementation(async (...args) => {
+      if (args[0] === indexPath && args[1] === 'utf8' && !returnedOldIndex) {
+        returnedOldIndex = true;
+        return beforeRotation;
+      }
+      return actualFs.readFile(...args);
+    });
+    expect(await reopened.readCodeModeState(id)).toEqual([{ key: 'value', value: 'after' }]);
+    expect(returnedOldIndex).toBe(true);
+  });
+
+  it('does not serve indexed state from a generation with a pending storage transaction', async () => {
+    const { home, store, id, release } = await fixture();
+    await store.commitCodeModeState(id, set('old'), execution);
+    await release();
+    resetReads();
+    await store.readCodeModeState(id);
+    await fs.writeFile(join(dirname(historyReadPaths()[0]!), 'storage-transaction.json'), '{}');
+
+    await expect(store.readCodeModeState(id)).rejects.toMatchObject({
+      code: 'MAR_AGENT_SESSION_CORRUPT'
+    });
+    await expect(store.readExtensionCheckpoint(id, 'example', 'key')).rejects.toMatchObject({
+      code: 'MAR_AGENT_SESSION_CORRUPT'
+    });
+  });
+
+  it('fails closed on a missing locator in the new format without opening transcript segments', async () => {
+    const { home, store, id, release } = await fixture();
+    await store.compact(id, { summary: 'A durable baseline' });
+    await release();
+    await store.close();
+    const indexPath = join(home, '.mar', 'agent', 'sessions', 'index.json');
+    const index = JSON.parse(await fs.readFile(indexPath, 'utf8'));
+    delete index.sessions.find((entry: { id: string }) => entry.id === id).resume;
+    await fs.writeFile(indexPath, JSON.stringify(index));
+
+    const reopened = await openStore(home);
+    resetReads();
+    await expect(reopened.readExecutionState(id)).rejects.toMatchObject({
+      code: 'MAR_AGENT_SESSION_CORRUPT'
+    });
+    await expect(reopened.readCodeModeState(id)).rejects.toMatchObject({
+      code: 'MAR_AGENT_SESSION_CORRUPT'
+    });
+    await expect(reopened.readExtensionCheckpoint(id, 'example', 'key')).rejects.toMatchObject({
+      code: 'MAR_AGENT_SESSION_CORRUPT'
+    });
+    expect(historyReads()).toBe(0);
+  });
+
+  it('recovers a durable Compact after a crash before index publication', async () => {
+    const { home, store, id, owner, release } = await fixture();
+    const indexPath = join(home, '.mar', 'agent', 'sessions', 'index.json');
+    await store.commitCodeModeState(id, set('old'), execution);
+    await store.writeExtensionCheckpoint(id, 'example', 'removed', undefined, 0, {
+      owner,
+      signal: new AbortController().signal
+    });
+    await store.append(id, { type: 'test.history', payload: { large: 'x'.repeat(1024 * 1024) } });
+    await release();
+    const beforeCompact = await fs.readFile(indexPath);
+    const items = [{ id: 'active', step: 'Still active', status: 'in_progress' }];
+    await store.append(id, { type: 'todo.updated', payload: { items } });
+    const checkpoint = await store.compact(id, { summary: 'Recovered checkpoint' });
+    await store.close();
+    await fs.writeFile(indexPath, beforeCompact);
+
+    const reopened = await openStore(home);
+    resetReads();
+    let requestedBytes = 0;
+    vi.mocked(fs.open).mockImplementation(async (...args) => {
+      const handle = await actualFs.open(...args);
+      if (String(args[0]).endsWith('.jsonl') && args[1] === 'r') {
+        const read = handle.read.bind(handle);
+        vi.spyOn(handle, 'read').mockImplementation((...input) => {
+          requestedBytes += Number(input[2]);
+          return read(...input);
+        });
+      }
+      return handle;
+    });
+    expect(await reopened.readCodeModeStateSnapshot(id)).toEqual({
+      compactRecordId: checkpoint.recordId,
+      entries: []
+    });
+    const recovered = await reopened.acquireSessionLease(id, owner);
+    releases.push(recovered);
+    expect(requestedBytes).toBeLessThan(4096);
+    expect(vi.mocked(fs.readFile).mock.calls.map(([path]) => String(path))).not.toContainEqual(
+      expect.stringMatching(/\.jsonl$/u)
+    );
+    expect((await reopened.readExecutionState(id)).todo).toEqual({ revision: 1, items });
+    expect(await reopened.readExtensionCheckpoint(id, 'example', 'removed')).toEqual({
+      revision: 1
+    });
+    await expect(
+      reopened.writeExtensionCheckpoint(id, 'example', 'removed', true, 0, {
+        owner,
+        signal: new AbortController().signal
+      })
+    ).rejects.toMatchObject({ code: 'MAR_AGENT_EXTENSION_DATA_CONFLICT' });
+  });
+
+  it('restores only the Code Mode tail after Compact without opening older segments', async () => {
+    const { home, store, id, release } = await fixture();
+    await store.commitCodeModeState(id, set('old'), execution);
+    const large = 'x'.repeat(1024 * 1024);
+    for (let index = 0; index < 16; index++)
+      await store.append(id, { type: 'test.history', payload: { large } });
+
+    const cancelled = AbortSignal.abort();
+    await expect(store.compact(id, { summary: 'Cancelled' }, { signal: cancelled })).rejects.toBe(
+      cancelled.reason
+    );
+    expect(await store.readCodeModeState(id)).toEqual([{ key: 'value', value: 'old' }]);
+    await store.append(id, { type: 'code.state.updated', payload: { mutations: 'invalid' } });
+    await store.compact(id, { summary: 'New window' });
+    resetReads();
+    expect(await store.readCodeModeState(id)).toEqual([]);
+    expect(historyReads()).toBe(0);
+    await store.commitCodeModeState(id, set('new'), execution);
+    await store.commitCodeModeState(id, set('newer'), execution);
+    await release();
+    await store.close();
+
+    const reopened = await openStore(home);
+    resetReads();
+    expect(await reopened.readCodeModeState(id)).toEqual([{ key: 'value', value: 'newer' }]);
+    expect(historyReadPaths().map((path) => path.split(/[\\/]/).at(-1))).toEqual([
+      'events-000002.jsonl'
+    ]);
+  });
+
   it('keeps validation lazy, namespace-specific, and identical before and after cache initialization', async () => {
     const { store, id } = await fixture();
     const bad = {
@@ -277,6 +563,11 @@ describe('Session writer state cache', () => {
     'invalidates both caches after an uncertain %s failure',
     async (phase) => {
       const { store, id, owner, release } = await fixture();
+      await store.commitCodeModeState(id, set(0), execution);
+      await store.writeExtensionCheckpoint(id, 'extension', 'key', true, 0, {
+        owner,
+        signal: new AbortController().signal
+      });
       await store.readCodeModeState(id);
       await store.readExtensionCheckpoint(id, 'extension', 'key');
       const failure = new Error('Injected append failure');
@@ -302,17 +593,18 @@ describe('Session writer state cache', () => {
         store.append(id, { type: 'code.state.updated', payload: { mutations: set(1) } })
       ).rejects.toBe(failure);
       resetReads();
-      expect(await store.readCodeModeState(id)).toEqual(
-        phase === 'write' ? [] : [{ key: 'value', value: 1 }]
-      );
-      expect(await store.readExtensionCheckpoint(id, 'extension', 'key')).toEqual({ revision: 0 });
+      const expected = [{ key: 'value', value: phase === 'write' ? 0 : 1 }];
+      expect(await store.readCodeModeState(id)).toEqual(expected);
+      expect(await store.readExtensionCheckpoint(id, 'extension', 'key')).toEqual({
+        revision: 1,
+        value: true
+      });
+      // Both real state records must be read again; empty indexes may legitimately require no I/O.
       expect(historyReads()).toBeGreaterThanOrEqual(2);
       await release();
       const next = await store.acquireSessionLease(id, owner);
       releases.push(next);
-      expect(await store.readCodeModeState(id)).toEqual(
-        phase === 'write' ? [] : [{ key: 'value', value: 1 }]
-      );
+      expect(await store.readCodeModeState(id)).toEqual(expected);
     }
   );
 
@@ -340,9 +632,9 @@ describe('Session writer state cache', () => {
       signal: new AbortController().signal,
       ...execution
     });
-    await store.compact(id, { summary: 'Retain state independently of context', ...execution });
+    await store.compact(id, { summary: 'Reset conversation state', ...execution });
     resetReads();
-    expect(await store.readCodeModeState(id)).toEqual([{ key: 'value', value: 1 }]);
+    expect(await store.readCodeModeState(id)).toEqual([]);
     expect(await store.readExtensionCheckpoint(id, 'extension', 'key')).toEqual({
       revision: 1,
       value: 1
@@ -352,7 +644,7 @@ describe('Session writer state cache', () => {
     const fork = await store.forkSession(id, { boundaryTurnId: 'turn', title: 'State fork' });
     const forkLease = await store.acquireSessionLease(fork.id, {});
     releases.push(forkLease);
-    expect(await store.readCodeModeState(fork.id)).toEqual([{ key: 'value', value: 1 }]);
+    expect(await store.readCodeModeState(fork.id)).toEqual([]);
     expect(await store.readExtensionCheckpoint(fork.id, 'extension', 'key')).toEqual({
       revision: 1,
       value: 1
@@ -371,7 +663,7 @@ describe('Session writer state cache', () => {
     await store.rollbackSession(id, { boundaryTurnId: 'turn' });
     const rolledBack = await store.acquireSessionLease(id, owner);
     releases.push(rolledBack);
-    expect(await store.readCodeModeState(id)).toEqual([{ key: 'value', value: 1 }]);
+    expect(await store.readCodeModeState(id)).toEqual([]);
     expect(await store.readExtensionCheckpoint(id, 'extension', 'key')).toEqual({
       revision: 1,
       value: 1
@@ -392,15 +684,22 @@ describe('Session writer state cache', () => {
   });
 
   it('does not reuse state without an owned writer lease', async () => {
-    const { store, id, release } = await fixture();
-    await store.readCodeModeState(id);
+    const { store, id, owner, release } = await fixture();
+    await store.commitCodeModeState(id, set(1), execution);
+    await store.writeExtensionCheckpoint(id, 'extension', 'key', 2, 0, {
+      owner,
+      signal: new AbortController().signal
+    });
     await release();
     const maintenance = await store.acquireSessionLease(id);
     releases.push(maintenance);
     resetReads();
     for (let index = 0; index < 2; index++) {
-      expect(await store.readCodeModeState(id)).toEqual([]);
-      expect(await store.readExtensionCheckpoint(id, 'extension', 'key')).toEqual({ revision: 0 });
+      expect(await store.readCodeModeState(id)).toEqual([{ key: 'value', value: 1 }]);
+      expect(await store.readExtensionCheckpoint(id, 'extension', 'key')).toEqual({
+        revision: 1,
+        value: 2
+      });
     }
     expect(historyReads()).toBe(4);
     await maintenance();
@@ -409,4 +708,67 @@ describe('Session writer state cache', () => {
     await store.readExtensionCheckpoint(id, 'extension', 'key');
     expect(historyReads()).toBe(2);
   });
+
+  it.each(['fork', 'rollback rewrite', 'rollback reuse'])(
+    'reads only selected state bytes after %s',
+    async (operation) => {
+      const { home, store, id, owner, release } = await fixture();
+      await store.append(id, { type: 'turn.user', payload: { prompt: '保留' }, turnId: 'turn' });
+      await store.commitCodeModeState(id, set('保留'), execution);
+      const signal = new AbortController().signal;
+      await store.writeExtensionCheckpoint(id, 'extension', 'key', '保留', 0, {
+        owner,
+        signal,
+        turnId: 'turn'
+      });
+      await store.append(id, {
+        type: 'test.history',
+        turnId: 'turn',
+        payload: { body: '界'.repeat(512 * 1024) }
+      });
+      await store.append(id, {
+        type: 'turn.user',
+        payload: {
+          prompt: operation === 'rollback reuse' ? 'x'.repeat(16 * 1024 * 1024) : 'later'
+        },
+        turnId: 'later'
+      });
+      await store.writeExtensionCheckpoint(id, 'extension', 'key', 'later', 1, {
+        owner,
+        signal,
+        turnId: 'later'
+      });
+      await release();
+      let target = id;
+      if (operation === 'fork')
+        target = (await store.forkSession(id, { title: 'Branch', boundaryTurnId: 'turn' })).id;
+      else await store.rollbackSession(id, { boundaryTurnId: 'turn' });
+      await store.close();
+      const reopened = await openStore(home);
+
+      resetReads();
+      let requestedBytes = 0;
+      vi.mocked(fs.open).mockImplementation(async (path, flags, mode) => {
+        const handle = await actualFs.open(path, flags, mode);
+        if (flags === 'r' && String(path).endsWith('.jsonl')) {
+          const read = handle.read.bind(handle);
+          vi.spyOn(handle, 'read').mockImplementation((buffer, offset, length, position) => {
+            requestedBytes += length ?? 0;
+            return read(buffer, offset, length, position);
+          });
+        }
+        return handle;
+      });
+      expect(await reopened.readCodeModeState(target)).toEqual([{ key: 'value', value: '保留' }]);
+      expect(await reopened.readExtensionCheckpoint(target, 'extension', 'key')).toEqual({
+        revision: 1,
+        value: '保留'
+      });
+      expect(requestedBytes).toBeGreaterThan(0);
+      expect(requestedBytes).toBeLessThan(4096);
+      expect(vi.mocked(fs.readFile).mock.calls.map(([path]) => String(path))).not.toContainEqual(
+        expect.stringMatching(/\.jsonl$/u)
+      );
+    }
+  );
 });

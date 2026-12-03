@@ -3,6 +3,7 @@ import { AgentError } from '../../../error.js';
 import { admitV1RecordVersion } from './jsonl-admission.js';
 import { decodeJsonlRecord, decodeJsonlValue } from './jsonl-codec.js';
 import type { SessionMeta, SessionRecord } from '../types.js';
+import type { RecordPositionObserver, StateRecordPosition } from '../state-baseline.js';
 
 interface HistoryPagePositions {
   readonly signature: string;
@@ -16,6 +17,39 @@ const REVERSE_READ_CHUNK_BYTES = 64 * 1024;
 const MAX_HISTORY_PAGE_FILES = 32;
 
 const MAX_HISTORY_PAGE_OFFSETS = 128;
+
+/** Read the selected complete JSONL lines, not the surrounding conversation records. */
+export async function readRecordsAtPositions(
+  path: string,
+  positions: readonly StateRecordPosition[],
+  encoding: number
+): Promise<SessionRecord[]> {
+  const handle = await open(path, 'r');
+  try {
+    const records: SessionRecord[] = [];
+    for (const { offset, length } of positions) {
+      const buffer = Buffer.allocUnsafe(length);
+      let received = 0;
+      while (received < length) {
+        const { bytesRead } = await handle.read(
+          buffer,
+          received,
+          length - received,
+          offset + received
+        );
+        if (bytesRead === 0)
+          throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Session state record is incomplete.');
+        received += bytesRead;
+      }
+      if (buffer.at(-1) !== 0x0a)
+        throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Session state record is incomplete.');
+      records.push(decodeJsonlRecord(buffer.toString('utf8'), encoding));
+    }
+    return records;
+  } finally {
+    await handle.close();
+  }
+}
 
 /** Read only the prefix needed by discovery; never load the entire transcript. */
 export async function* readRecordsFromHead(
@@ -78,12 +112,21 @@ export async function* readRecordsFromHead(
   }
 }
 
-export async function readRecords(path: string, encoding = 1): Promise<SessionRecord[]> {
+export async function readRecords(
+  path: string,
+  encoding = 1,
+  onPosition?: RecordPositionObserver
+): Promise<SessionRecord[]> {
   const value = await readFile(path, 'utf8');
   const lines = value.split('\n');
-  if (lines.at(-1) === '') lines.pop();
+  const terminated = lines.at(-1) === '';
+  if (terminated) lines.pop();
   const records: SessionRecord[] = [];
+  let offset = 0;
   for (const [index, line] of lines.entries()) {
+    const length = onPosition ? Buffer.byteLength(line) + 1 : 0;
+    const position = offset;
+    offset += length;
     if (!line) continue;
     let parsed: unknown;
     try {
@@ -94,7 +137,10 @@ export async function readRecords(path: string, encoding = 1): Promise<SessionRe
         cause
       });
     }
-    records.push(decodeJsonlValue(parsed, encoding));
+    const record = decodeJsonlValue(parsed, encoding);
+    records.push(record);
+    if (onPosition && (terminated || index < lines.length - 1))
+      onPosition(record, { offset: position, length });
   }
   return records;
 }
@@ -119,10 +165,89 @@ export async function readRecordsThroughTurn(
   throw new AgentError('MAR_AGENT_REWIND_TARGET_INVALID', 'Session rewind target was not found.');
 }
 
+/** Check the already indexed tail without decoding or reading the rest of the segment. */
+export async function hasTerminatedTail(path: string, size: number): Promise<boolean> {
+  if (size < 1) return false;
+  const handle = await open(path, 'r');
+  try {
+    const last = Buffer.allocUnsafe(1);
+    const { bytesRead } = await handle.read(last, 0, 1, size - 1);
+    return bytesRead === 1 && last[0] === 10;
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Read from a trusted indexed line boundary; only the writer may repair torn suffix bytes. */
+export async function readUnindexedJsonlTail(
+  path: string,
+  offset: number,
+  encoding: number,
+  repair: boolean
+): Promise<{
+  bytes: number;
+  records: { record: SessionRecord; position?: StateRecordPosition }[];
+}> {
+  const handle = await open(path, 'r');
+  let data: Buffer;
+  try {
+    const { size } = await handle.stat();
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > size)
+      throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Session tail offset is invalid.');
+    data = Buffer.allocUnsafe(size - offset);
+    let received = 0;
+    while (received < data.length) {
+      const { bytesRead } = await handle.read(
+        data,
+        received,
+        data.length - received,
+        offset + received
+      );
+      if (bytesRead === 0)
+        throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Session tail is incomplete.');
+      received += bytesRead;
+    }
+  } finally {
+    await handle.close();
+  }
+  if (repair) data = await repairTailBytes(path, data, offset, encoding);
+  const records: { record: SessionRecord; position?: StateRecordPosition }[] = [];
+  let start = 0;
+  while (start < data.length) {
+    const newline = data.indexOf(10, start);
+    if (newline < 0) {
+      let value: unknown;
+      try {
+        value = JSON.parse(data.subarray(start).toString('utf8'));
+      } catch {
+        break; // Read-only restore leaves an interrupted final record to the writer.
+      }
+      records.push({ record: decodeJsonlValue(value, encoding) });
+      break;
+    }
+    const line = data.subarray(start, newline);
+    if (line.length !== 0)
+      records.push({
+        record: decodeJsonlRecord(line.toString('utf8'), encoding),
+        position: { offset: offset + start, length: newline + 1 - start }
+      });
+    start = newline + 1;
+  }
+  return { bytes: offset + data.length, records };
+}
+
 /** Repair only the final record under the Session writer lock; never skip middle damage. */
 export async function repairSegmentTail(path: string, encoding = 1): Promise<void> {
-  const data = await readFile(path);
-  if (data.length === 0 || data.at(-1) === 10) return;
+  await repairTailBytes(path, await readFile(path), 0, encoding);
+}
+
+async function repairTailBytes(
+  path: string,
+  data: Buffer,
+  offset: number,
+  encoding: number
+): Promise<Buffer> {
+  if (data.length === 0 || data.at(-1) === 10) return data;
   const boundary = data.lastIndexOf(10);
   let complete = false;
   try {
@@ -148,11 +273,16 @@ export async function repairSegmentTail(path: string, encoding = 1): Promise<voi
   const handle = await open(path, 'r+');
   try {
     if (complete) {
-      const { bytesWritten } = await handle.write(Buffer.from('\n'), 0, 1, data.length);
+      const newline = Buffer.from('\n');
+      const { bytesWritten } = await handle.write(newline, 0, 1, offset + data.length);
       if (bytesWritten !== 1)
         throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Session tail repair is incomplete.');
-    } else await handle.truncate(boundary + 1);
+      await handle.sync();
+      return Buffer.concat([data, newline]);
+    }
+    await handle.truncate(offset + boundary + 1);
     await handle.sync();
+    return data.subarray(0, boundary + 1);
   } finally {
     await handle.close();
   }

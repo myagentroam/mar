@@ -1961,7 +1961,7 @@ describe('context GC checkpoint store', () => {
     const { home, store, session, draft } = await createFixture('Compact');
     await store.commitContextGc(session.id, draft);
     const items = [{ id: 'resume', step: 'Continue after Compact', status: 'in_progress' }];
-    const todo = await store.append(session.id, {
+    await store.append(session.id, {
       type: 'todo.updated',
       payload: { revision: 1, items }
     });
@@ -1994,9 +1994,9 @@ describe('context GC checkpoint store', () => {
     const resume = index.sessions.find((item) => item.id === session.id)?.resume;
     expect(resume).toMatchObject({
       compactSequence: state.contextRecords[0]!.sequence,
-      todoSequence: todo.sequence,
       todoRevision: 1
     });
+    expect(resume?.todoSequence).toBeUndefined();
     const reopened = await JsonlSessionStore.open(home);
     try {
       const restored = await reopened.readExecutionState(session.id);

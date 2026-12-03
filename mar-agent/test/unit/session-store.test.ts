@@ -145,21 +145,22 @@ describe('JSONL session store', () => {
     expect(
       JSON.stringify((await store.readExecutionState(session.id)).contextRecords)
     ).not.toContain('"retained"');
+    await expect(store.readCodeModeState(session.id)).resolves.toEqual([]);
+    await store.commitCodeModeState(session.id, [{ operation: 'set', key: 'count', value: 3 }], {
+      executionId: 'execution-1',
+      turnId: 'turn-1'
+    });
     await store.close();
 
     store = await JsonlSessionStore.open(home);
     await expect(store.readCodeModeState(session.id)).resolves.toEqual([
-      { key: 'count', value: 1 },
-      { key: 'retained', value: { ok: true } }
+      { key: 'count', value: 3 }
     ]);
     const forked = await store.forkSession(session.id, {
       boundaryTurnId: 'turn-1',
       title: 'Code state fork'
     });
-    await expect(store.readCodeModeState(forked.id)).resolves.toEqual([
-      { key: 'count', value: 1 },
-      { key: 'retained', value: { ok: true } }
-    ]);
+    await expect(store.readCodeModeState(forked.id)).resolves.toEqual([{ key: 'count', value: 3 }]);
 
     await store.append(session.id, {
       type: 'turn.user',
@@ -181,8 +182,7 @@ describe('JSONL session store', () => {
 
     await store.rollbackSession(session.id, { boundaryTurnId: 'turn-1' });
     await expect(store.readCodeModeState(session.id)).resolves.toEqual([
-      { key: 'count', value: 1 },
-      { key: 'retained', value: { ok: true } }
+      { key: 'count', value: 3 }
     ]);
     await store.clearSession(session.id);
     await expect(store.readCodeModeState(session.id)).resolves.toEqual([]);
@@ -1114,21 +1114,22 @@ describe('JSONL session store', () => {
     await expect(store.readContextualWorldState(session.id)).resolves.toEqual(state);
     await store.clearSession(session.id);
     const currentDirectory = await activeDirectory(home, session.id);
-    const committed = `${join(currentDirectory, 'context-world-state.json')}.2.00000000-0000-4000-8000-000000000002.clear-backup`;
-    await writeFile(committed, 'private instructions');
     await store.close();
-    const indexPath = join(home, '.mar', 'agent', 'sessions', 'index.json');
-    const index = JSON.parse(await readFile(indexPath, 'utf8')) as {
-      sessions: Array<{ id: string; nextSequence: number }>;
-    };
-    index.sessions.find((item) => item.id === session.id)!.nextSequence = 3;
-    await writeFile(indexPath, JSON.stringify(index));
+    // The committed history boundary must come from the physical tail, even if the index lags.
+    const events = join(currentDirectory, 'events-000001.jsonl');
+    const first = JSON.parse(await readFile(events, 'utf8'));
+    await appendFile(
+      events,
+      `${JSON.stringify({ ...first, type: 'test.recovery', sequence: 2, recordId: 'external-record' })}\n`
+    );
+    const committed = `${join(currentDirectory, 'context-world-state.json')}.3.00000000-0000-4000-8000-000000000002.rollback-backup`;
+    await writeFile(committed, 'private instructions');
 
     store = await JsonlSessionStore.open(home);
     const recoverCommitted = await store.acquireSessionLease(session.id);
     await recoverCommitted();
     expect(
-      (await readdir(currentDirectory)).filter((name) => name.endsWith('.clear-backup'))
+      (await readdir(currentDirectory)).filter((name) => name.endsWith('.rollback-backup'))
     ).toEqual([]);
     await expect(store.readContextualWorldState(session.id)).resolves.toBeUndefined();
     await store.close();
@@ -2061,7 +2062,10 @@ describe('JSONL session store', () => {
         ]
       }
     });
-    await store.compact(session.id, { summary: 'legacy summary' });
+    await store.append(session.id, {
+      type: 'compact.completed',
+      payload: { summary: 'legacy summary' }
+    });
     await store.close();
 
     const indexPath = join(home, '.mar', 'agent', 'sessions', 'index.json');
@@ -2069,11 +2073,13 @@ describe('JSONL session store', () => {
       sessions: Array<{
         id: string;
         automaticTitlePending?: boolean;
+        stateFormat?: 1;
         resume?: unknown;
       }>;
     };
     const indexed = disk.sessions.find((item) => item.id === session.id)!;
     delete indexed.automaticTitlePending;
+    delete indexed.stateFormat;
     delete indexed.resume;
     await writeFile(indexPath, JSON.stringify(disk));
 
@@ -2116,7 +2122,7 @@ describe('JSONL session store', () => {
     });
   });
 
-  it('rejects stale resume indexes that point before newer Compact and Todo records', async () => {
+  it('rejects a stale state locator without rebuilding old history on the request path', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mar-agent-stale-resume-index-home-'));
     homes.push(home);
     const store = await JsonlSessionStore.open(home);
@@ -2140,7 +2146,7 @@ describe('JSONL session store', () => {
       }
     });
     const latestCompact = await store.compact(session.id, { summary: 'latest summary' });
-    const malformedCompact = await store.append(session.id, {
+    await store.append(session.id, {
       type: 'compact.completed',
       payload: { summary: '   ' }
     });
@@ -2161,7 +2167,7 @@ describe('JSONL session store', () => {
     const indexed = disk.sessions.find((item) => item.id === session.id)!;
     expect(indexed.resume?.compactSequence).toBe(latestCompact.sequence);
     indexed.resume = {
-      version: 1,
+      ...indexed.resume!,
       compactSequence: firstCompact.sequence,
       todoSequence: firstTodo.sequence,
       todoRevision: 1
@@ -2170,29 +2176,11 @@ describe('JSONL session store', () => {
 
     const reopened = await JsonlSessionStore.open(home);
     const release = await reopened.acquireSessionLease(session.id);
-    const state = await reopened.readExecutionState(session.id);
-    expect(state.todo).toEqual({
-      revision: 2,
-      items: [
-        { id: 'inspect', step: 'Inspect', status: 'completed' },
-        { id: 'fix', step: 'Fix', status: 'in_progress' }
-      ]
-    });
-    expect(state.contextRecords[0]).toMatchObject({
-      sequence: latestCompact.sequence,
-      type: 'compact.completed'
-    });
-    expect(state.contextRecords.at(-1)).toMatchObject({
-      sequence: malformedCompact.sequence,
-      type: 'compact.completed'
+    await expect(reopened.readExecutionState(session.id)).rejects.toMatchObject({
+      code: 'MAR_AGENT_SESSION_CORRUPT'
     });
     await release();
     await reopened.close();
-
-    const rebuilt = JSON.parse(await readFile(indexPath, 'utf8')) as typeof disk;
-    expect(rebuilt.sessions.find((item) => item.id === session.id)?.resume?.compactSequence).toBe(
-      latestCompact.sequence
-    );
   });
 
   it('rolls large histories into bounded segments and pages from only the required tail', async () => {
@@ -2311,12 +2299,19 @@ describe('JSONL session store', () => {
     const first = JSON.parse((await readFile(eventPath, 'utf8')).trim()) as Record<string, unknown>;
     await appendFile(
       eventPath,
-      `${JSON.stringify({ ...first, recordId: 'external-record', sequence: 5 })}\n`
+      `${JSON.stringify({ ...first, recordId: 'external-record', sequence: 2 })}\n`
     );
     const release = await store.acquireSessionLease(session.id);
     const appended = await store.append(session.id, { type: 'after.external', payload: {} });
-    expect(appended.sequence).toBe(6);
+    expect(appended.sequence).toBe(3);
     await release();
+    await appendFile(
+      eventPath,
+      `${JSON.stringify({ ...first, recordId: 'gapped-record', sequence: 5 })}\n`
+    );
+    await expect(store.acquireSessionLease(session.id)).rejects.toMatchObject({
+      code: 'MAR_AGENT_SESSION_CORRUPT'
+    });
     await store.close();
   });
 });

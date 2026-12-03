@@ -68,6 +68,8 @@ import { registerMarctlRoutes } from '@myagentroam/server-core/marctl-routes';
 import { registerMcpRoutes } from '../route/mcp-routes.js';
 import { registerQuickPromptRoutes } from '../route/quick-prompt-routes.js';
 import { QuickPromptService } from '../service/quick-prompt-service.js';
+import { registerWorkbenchNotesRoutes } from '@myagentroam/server-core/workbench-notes-routes';
+import { WorkbenchNotesStore } from '@myagentroam/server-core/workbench-notes-store';
 import { registerPersonalInstructionRoutes } from '../route/personal-instruction-routes.js';
 import { PersonalInstructionService } from '../service/personal-instruction-service.js';
 import { PersonalGitService } from '@myagentroam/server-core/personal-git-service';
@@ -849,6 +851,13 @@ export async function composeServerApplication(
       database,
       prompts: quickPrompts,
       publicOrigin
+    });
+    registerWorkbenchNotesRoutes({
+      app,
+      sessions: database,
+      store: new WorkbenchNotesStore(mysqlPool),
+      publicOrigin,
+      databaseError
     });
     registerPersonalInstructionRoutes({
       app,

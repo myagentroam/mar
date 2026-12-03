@@ -8,7 +8,7 @@ import type { ExecutionResult } from './types.js';
 export function createExecutionCodeModeContext(input: {
   readonly store: Pick<
     SessionStore,
-    'readCodeModeState' | 'retainSessionLease' | 'append' | 'commitCodeModeState'
+    'readCodeModeStateSnapshot' | 'retainSessionLease' | 'append' | 'commitCodeModeState'
   >;
   readonly sessionId: string;
   readonly executionId: string;
@@ -23,7 +23,9 @@ export function createExecutionCodeModeContext(input: {
 }): NonNullable<RoundToolScope['codeModeContext']> {
   return async (call) => {
     const stateSnapshot =
-      call.name === 'code_exec' ? await input.store.readCodeModeState(input.sessionId) : [];
+      call.name === 'code_exec'
+        ? await input.store.readCodeModeStateSnapshot(input.sessionId)
+        : undefined;
     return {
       retainSession: async () => {
         input.assertLive();
@@ -58,13 +60,17 @@ export function createExecutionCodeModeContext(input: {
       supportsImages: input.supportsImages,
       permissionStop: () => input.permissionStop(call.callId),
       tools: input.tools.filter((tool) => allowsToolCaller(tool, 'programmatic')),
-      state: stateSnapshot,
-      commitState: (mutations) =>
-        input.store.commitCodeModeState(input.sessionId, mutations, {
-          executionId: input.executionId,
-          turnId: input.turnId,
-          expectedState: stateSnapshot
-        })
+      ...(stateSnapshot === undefined
+        ? {}
+        : {
+            state: stateSnapshot.entries,
+            commitState: (mutations) =>
+              input.store.commitCodeModeState(input.sessionId, mutations, {
+                executionId: input.executionId,
+                turnId: input.turnId,
+                expectedSnapshot: stateSnapshot
+              })
+          })
     };
   };
 }

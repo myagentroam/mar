@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { steerComposerMessage } from '@myagentroam/protocol';
 import { NodeRuntimeState } from '../../src/runtime-state.js';
 import type { RunnerSteerResult } from '../../src/runner/contracts.js';
 import {
@@ -159,6 +160,7 @@ async function fixture(native = false) {
     runtime,
     session,
     coordinator,
+    queueService,
     runner,
     afterExecutionSteered,
     goalCurrent,
@@ -172,6 +174,88 @@ async function fixture(native = false) {
     expectRetained
   };
 }
+
+describe('Session FIFO resumes after a stop with native steering in flight', () => {
+  it.each([
+    ['unexpected interruption', 'notAccepted'],
+    ['unexpected interruption', 'handled'],
+    ['user stop', 'notAccepted']
+  ] as const)(
+    'resumes FIFO after %s without replaying steering from a late %s receipt',
+    async (stop, status) => {
+      const f = await fixture(true);
+      const ordinary = f.submit('older');
+      const target = f.submit('guidance');
+      f.coordinator.prepare(target.id, {
+        ...f.coordinator.pending(target.id)!,
+        prepareSteerInput: () => steerComposerMessage(target.id)
+      });
+      const attempt = f.coordinator.executeQueueItem(target.id);
+      expect(f.runner.steer).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ input: steerComposerMessage(target.id) }),
+        expect.objectContaining({ id: target.id }),
+        f.executionId
+      );
+
+      if (stop === 'user stop') {
+        f.stop();
+        f.runner.control.mockClear();
+      }
+      expect(
+        f.coordinator.acceptExecutionTerminal({
+          executionId: f.executionId,
+          sequence: 1,
+          eventType: 'run.completed',
+          payload: {},
+          status: 'INTERRUPTED'
+        }).finalStatus
+      ).toBe('INTERRUPTED');
+      expect(f.runtime.sessionQueue(f.session.id)).toMatchObject({
+        paused: true,
+        itemIds: [ordinary.id, target.id]
+      });
+      await f.queueService.operations()['workspace.queue.resume']!({
+        workspaceId: f.session.workspaceId,
+        sessionId: f.session.id
+      });
+      await f.coordinator.dispatch(f.session.id);
+      expect(f.runner.control).not.toHaveBeenCalled();
+
+      f.receipt.resolve({ status });
+      const result = await attempt;
+      await vi.waitFor(() =>
+        expect(f.runner.control).toHaveBeenCalledExactlyOnceWith(
+          'run.start',
+          expect.objectContaining({ input: ordinary.id })
+        )
+      );
+      expect(result).toMatchObject({ delivery: status === 'notAccepted' ? 'QUEUED' : 'ACCEPTED' });
+      expect(f.runtime.sessionQueue(f.session.id)).toMatchObject({
+        paused: false,
+        itemIds: status === 'notAccepted' ? [target.id] : []
+      });
+
+      const run = f.runtime.activeSessionRun(f.session.id)!;
+      const executionId = f.runtime.currentExecutionId(run.id)!;
+      f.coordinator.acceptExecutionTerminal({
+        executionId,
+        sequence: 1,
+        eventType: 'run.completed',
+        payload: {},
+        status: 'SUCCEEDED'
+      });
+      f.coordinator.remove(executionId);
+      await f.coordinator.dispatch(f.session.id);
+      if (status === 'notAccepted')
+        expect(f.runner.control).toHaveBeenNthCalledWith(
+          2,
+          'run.start',
+          expect.objectContaining({ input: target.id })
+        );
+      else expect(f.runner.control).toHaveBeenCalledOnce();
+    }
+  );
+});
 
 describe('user stop owns the Session FIFO pause', () => {
   it.each(['run.interrupt', 'session.interrupt', 'run.cancel'])(

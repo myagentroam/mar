@@ -9,6 +9,7 @@ import AuthenticationUnavailable from '../../view/AuthenticationUnavailable.vue'
 import logoIcon from '../../assets/logo-icon.png';
 import QuickOpenDialog from '../../view/workspace/QuickOpenDialog.vue';
 import WorkbenchNavigation from '../../view/workbench/WorkbenchNavigation.vue';
+import WorkbenchNotes from './notes/WorkbenchNotes.vue';
 import PasswordGate from '../../view/PasswordGate.vue';
 import ImagePreviewDialogs from '../../view/conversation/ImagePreviewDialogs.vue';
 import type { WorkbenchShellView, WorkbenchSurfaceView } from '../workbench-contract.js';
@@ -267,7 +268,18 @@ function closeStandaloneFileWindow(): void {
         @retry-upload="page.uploads.retryWorkspaceUpload"
         @cancel-upload="page.uploads.cancelWorkspaceUpload"
         @remove-upload="page.uploads.deleteWorkspaceUpload"
-      />
+      >
+        <template #notes>
+          <WorkbenchNotes
+            v-if="page.identity.admin.userId !== undefined"
+            :disabled="page.files.standaloneFileMode"
+            :account-id="page.identity.admin.userId"
+            :mobile="page.layout.mobileViewport"
+            :live-connected="page.application.liveConnected"
+            :request="page.notesRequest"
+          />
+        </template>
+      </WorkbenchNavigation>
       <Transition name="workspace-scrim">
         <button
           v-if="page.layout.mobileViewport && page.layout.mobileWorkspaceSurface !== 'conversation'"

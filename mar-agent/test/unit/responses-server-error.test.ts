@@ -33,6 +33,10 @@ afterEach(async () => {
 
 const message = 'The upstream response could not be processed.';
 const upstreamError = { code: 'server_error', message };
+const serviceUnavailableError = {
+  code: 'service_unavailable_error',
+  message: 'Unable to verify model access right now. Please retry.'
+};
 const envelopes = [
   { name: 'top-level error', event: { type: 'error', ...upstreamError } },
   { name: 'nested error', event: { type: 'error', error: upstreamError } },
@@ -69,15 +73,111 @@ async function collect(events: AsyncIterable<ModelEvent>) {
   return result;
 }
 
+it.each([
+  { status: 400, error: serviceUnavailableError, retries: true },
+  { status: 400, error: { type: serviceUnavailableError.code }, retries: true },
+  {
+    status: 400,
+    error: { code: ' ', type: serviceUnavailableError.code },
+    retries: true,
+    normalizedCode: serviceUnavailableError.code
+  },
+  {
+    status: 503,
+    error: { type: serviceUnavailableError.code, code: 'server_is_overloaded' },
+    retries: true
+  },
+  {
+    status: 400,
+    error: { type: serviceUnavailableError.code, code: 'invalid_request_error' },
+    retries: false
+  },
+  { status: 403, error: serviceUnavailableError, retries: false }
+])(
+  'uses structured HTTP error identifiers: $status $error, retries=$retries',
+  async ({ status, error, retries, normalizedCode }) => {
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ error }, { status, headers: { 'retry-after': '2' } }))
+      .mockImplementation(
+        async () =>
+          new Response(
+            'data: {"type":"response.completed","response":{"id":"recovered","output":[]}}\n\n'
+          )
+      );
+    const adapter = new OpenAiResponsesAdapter(configuration('http://127.0.0.1:1', 'HTTP'));
+    const diagnostics: ModelAttemptDiagnostic[] = [];
+    try {
+      const outcome = collect(
+        adapter.start(
+          {
+            system: 'Reply.',
+            messages: [],
+            tools: [],
+            retryState: { attempts: 0 },
+            onAttemptDiagnostic: (diagnostic) => {
+              diagnostics.push(diagnostic);
+            }
+          },
+          new AbortController().signal
+        )
+      );
+      const code = normalizedCode ?? ('code' in error ? error.code : error.type);
+      if (retries) {
+        expect(await outcome).toContainEqual({ type: 'completed', reason: 'completed' });
+        expect(waitForModelRetry).toHaveBeenCalledExactlyOnceWith(
+          '2',
+          0,
+          expect.any(AbortSignal),
+          2_000
+        );
+      } else {
+        await expect(outcome).rejects.toMatchObject({
+          code,
+          retryable: false,
+          details: { status }
+        });
+        expect(waitForModelRetry).not.toHaveBeenCalled();
+      }
+      expect(fetch).toHaveBeenCalledTimes(retries ? 2 : 1);
+      expect(diagnostics.filter(({ state }) => state === 'FAILED')).toMatchObject([
+        { errorCode: code, retryable: retries, willRetry: retries }
+      ]);
+    } finally {
+      await adapter.close();
+    }
+  }
+);
+
 describe.each(['HTTP', 'WEBSOCKET'] as const)(
-  '%s structured Responses server_error',
+  '%s structured Responses server failures',
   (transport) => {
     it.each(
-      envelopes.flatMap((envelope) => [
+      [
+        ...envelopes.map((envelope) => ({ ...envelope, error: upstreamError })),
+        {
+          name: 'service_unavailable_error',
+          event: { type: 'response.failed', response: { error: serviceUnavailableError } },
+          error: serviceUnavailableError
+        },
+        {
+          name: 'service unavailable type with blank code',
+          event: {
+            type: 'error',
+            error: {
+              code: ' ',
+              type: serviceUnavailableError.code,
+              message: serviceUnavailableError.message
+            }
+          },
+          error: serviceUnavailableError
+        }
+      ].flatMap((envelope) => [
         { ...envelope, exhausted: false },
         { ...envelope, exhausted: true }
       ])
-    )('recovers $name within five attempts, exhausted=$exhausted', async ({ event, exhausted }) => {
+    )('recovers $name within five attempts, exhausted=$exhausted', async (scenario) => {
+      const { event, error, exhausted } = scenario;
       const responses = [
         ...Array(exhausted ? 5 : 1).fill([
           { type: 'response.created', response: { id: 'discarded' } },
@@ -116,8 +216,8 @@ describe.each(['HTTP', 'WEBSOCKET'] as const)(
         );
         if (exhausted)
           await expect(outcome).rejects.toMatchObject({
-            code: 'server_error',
-            publicMessage: message,
+            code: error.code,
+            publicMessage: error.message,
             retryable: true
           });
         else {
@@ -139,7 +239,7 @@ describe.each(['HTTP', 'WEBSOCKET'] as const)(
           expect(failure).toMatchObject({
             attempt: index + 1,
             maxAttempts: 5,
-            errorCode: 'server_error',
+            errorCode: error.code,
             semanticEventObserved: false,
             retryable: true,
             willRetry: index < 4

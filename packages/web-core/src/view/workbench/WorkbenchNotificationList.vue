@@ -6,7 +6,16 @@ import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { notificationUnreadKind, unreadPriority } from '../../util/notification-unread.js';
-import { computed, onBeforeUpdate, onUpdated, ref } from 'vue';
+import {
+  computed,
+  onBeforeUnmount,
+  onBeforeUpdate,
+  onMounted,
+  onUpdated,
+  ref,
+  shallowRef,
+  useId
+} from 'vue';
 import { formatDateTime as notificationTime } from '../../util/time-presentation.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { fileSizeLabel } from '../../util/file-presentation.js';
@@ -70,6 +79,53 @@ const notificationGroups = computed(() => [
   }
 ]);
 const notificationSection = ref<HTMLElement>();
+const contentId = useId();
+const expandableIds = shallowRef<ReadonlySet<string>>(new Set());
+const expandedId = ref<string>();
+let sectionResizeObserver: ResizeObserver | undefined;
+
+function hasClippedLine(text: Element): boolean {
+  const overflow = text.scrollHeight - text.clientHeight;
+  // A small overflow can come from glyph metrics or rounding, not a clamped line.
+  return overflow > 0 && overflow >= Math.floor(parseFloat(getComputedStyle(text).lineHeight));
+}
+
+// Measure the rendered list, not text length: width, wrapping and font size determine overflow.
+function updateExpandableRows(): void {
+  if (!notificationSection.value || props.previewId !== undefined) return;
+  const next = new Set<string>();
+  for (const row of notificationSection.value.querySelectorAll<HTMLElement>(
+    '[data-notification-id]'
+  )) {
+    const id = row.dataset.notificationId!;
+    if (
+      id === expandedId.value ||
+      [
+        ...row.querySelectorAll(
+          '.workbench-notification-title > strong, .workbench-notification-message'
+        )
+      ].some(hasClippedLine)
+    ) {
+      next.add(id);
+    }
+  }
+  if (expandedId.value !== undefined && !next.has(expandedId.value)) expandedId.value = undefined;
+  if (
+    next.size !== expandableIds.value.size ||
+    [...next].some((id) => !expandableIds.value.has(id))
+  ) {
+    expandableIds.value = next;
+  }
+}
+
+onMounted(() => {
+  if (!notificationSection.value || props.previewId !== undefined) return;
+  sectionResizeObserver = new ResizeObserver(updateExpandableRows);
+  sectionResizeObserver.observe(notificationSection.value);
+  updateExpandableRows();
+});
+onBeforeUnmount(() => sectionResizeObserver?.disconnect());
+
 let focusedRowButton: HTMLButtonElement | undefined;
 onBeforeUpdate(() => {
   const active = notificationSection.value?.ownerDocument.activeElement;
@@ -81,6 +137,7 @@ onBeforeUpdate(() => {
       : undefined;
 });
 onUpdated(() => {
+  updateExpandableRows();
   const button = focusedRowButton;
   focusedRowButton = undefined;
   // Reordering a keyed row can drop browser focus even though its button survives.
@@ -120,6 +177,7 @@ async function retrySnapshot(): Promise<void> {
 <template>
   <section
     class="workbench-notification-content"
+    :class="{ 'workbench-notification-content--panel': previewId === undefined }"
     :aria-label="translate('generated.workbenchNotificationCenter.notifications')"
   >
     <header v-if="previewId === undefined" class="workbench-notification-toolbar">
@@ -228,9 +286,14 @@ async function retrySnapshot(): Promise<void> {
           <li
             v-for="{ notification, tag } in group.items"
             :key="notification.id"
-            :class="{ unread: !notification.read }"
+            :data-notification-id="notification.id"
+            :class="{ unread: !notification.read, expanded: expandedId === notification.id }"
           >
-            <button type="button" @click="emit('openNotification', notification)">
+            <button
+              :id="`${contentId}-${notification.id}`"
+              type="button"
+              @click="emit('openNotification', notification)"
+            >
               <span class="workbench-notification-title">
                 <strong>{{
                   notification.kind === 'web-update'
@@ -252,7 +315,7 @@ async function retrySnapshot(): Promise<void> {
                   })
                 }}
               </small>
-              <small>{{
+              <small class="workbench-notification-message">{{
                 notification.kind === 'web-update'
                   ? translate('webUpdate.message', { value0: notification.version })
                   : notification.message
@@ -279,6 +342,22 @@ async function retrySnapshot(): Promise<void> {
             >
               <MarIcon name="delete" />
             </button>
+            <MarButton
+              v-if="expandableIds.has(notification.id)"
+              class="workbench-notification-expand mar-text-action"
+              link
+              :aria-expanded="expandedId === notification.id"
+              :aria-controls="`${contentId}-${notification.id}`"
+              @click="expandedId = expandedId === notification.id ? undefined : notification.id"
+            >
+              {{
+                translate(
+                  expandedId === notification.id
+                    ? 'workbenchNotificationCenter.collapseText'
+                    : 'workbenchNotificationCenter.showFullText'
+                )
+              }}
+            </MarButton>
           </li>
         </ul>
       </template>
@@ -423,6 +502,23 @@ async function retrySnapshot(): Promise<void> {
 .workbench-notification-title strong {
   min-width: 0;
   color: inherit;
+}
+.workbench-notification-content--panel li:not(.expanded) .workbench-notification-title > strong,
+.workbench-notification-content--panel li:not(.expanded) .workbench-notification-message {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.workbench-notification-content--panel li:not(.expanded) .workbench-notification-title > strong {
+  -webkit-line-clamp: 2;
+}
+.workbench-notification-content--panel li:not(.expanded) .workbench-notification-message {
+  -webkit-line-clamp: 3;
+}
+.workbench-notification-expand {
+  grid-column: 1;
+  justify-self: start;
+  font-size: var(--mar-font-size-meta);
 }
 .workbench-notification-list time {
   color: var(--mar-text-secondary);

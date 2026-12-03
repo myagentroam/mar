@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/server-core",
-  "version": "0.15.60",
+  "version": "0.15.61",
   "private": true,
   "type": "module",
   "files": [
@@ -15,6 +15,16 @@
     "test:unit": "vitest run --config vitest.config.mts"
   },
   "exports": {
+    "./workbench-notes-routes": {
+      "development": "./src/workbench-notes-routes.ts",
+      "types": "./dist/workbench-notes-routes.d.ts",
+      "import": "./dist/workbench-notes-routes.js"
+    },
+    "./workbench-notes-store": {
+      "development": "./src/workbench-notes-store.ts",
+      "types": "./dist/workbench-notes-store.d.ts",
+      "import": "./dist/workbench-notes-store.js"
+    },
     "./node-relay-channel": {
       "development": "./src/node-relay-channel.ts",
       "types": "./dist/node-relay-channel.d.ts",

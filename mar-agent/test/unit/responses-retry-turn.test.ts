@@ -224,20 +224,43 @@ describe.each(['HTTP', 'WEBSOCKET'] as const)('%s retry Provider Turns', (transp
     }
   );
 
-  it.each(['partial output', 'empty completion'] as const)(
-    'starts a fresh Provider Turn when the Runtime recovers %s without replacing the Execution',
-    async (failure) => {
-      const f = await fixture(transport, [
+  const partialOutput = {
+    type: 'response.output_text.delta',
+    item_id: 'partial',
+    delta: 'Working'
+  };
+  it.each([
+    {
+      name: 'partial output',
+      events: [
+        partialOutput,
+        { type: 'error', error: { code: 'server_error', message: 'Synthetic failure.' } }
+      ]
+    },
+    {
+      name: 'service_unavailable_error',
+      events: [
+        partialOutput,
         {
-          state: 'failed-turn',
-          events:
-            failure === 'partial output'
-              ? [
-                  { type: 'response.output_text.delta', item_id: 'partial', delta: 'Working' },
-                  { type: 'error', error: { code: 'server_error', message: 'Synthetic failure.' } }
-                ]
-              : [{ type: 'response.completed', response: { id: 'empty', output: [] } }]
-        },
+          type: 'response.failed',
+          response: {
+            error: {
+              code: 'service_unavailable_error',
+              message: 'Unable to verify model access right now. Please retry.'
+            }
+          }
+        }
+      ]
+    },
+    {
+      name: 'empty completion',
+      events: [{ type: 'response.completed', response: { id: 'empty', output: [] } }]
+    }
+  ])(
+    'starts a fresh Provider Turn when the Runtime recovers $name without replacing the Execution',
+    async ({ events }) => {
+      const f = await fixture(transport, [
+        { state: 'failed-turn', events },
         { state: 'recovered-turn', events: completed('recovered', 'Recovered').events }
       ]);
       const home = await mkdtemp(join(tmpdir(), 'mar-retry-turn-'));

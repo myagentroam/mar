@@ -92,13 +92,14 @@ const MessageBody = () => props.message;
     :aria-describedby="`${id}-message`"
     :close-on-click-modal="variant !== 'alert'"
     :close-on-press-escape="variant !== 'alert'"
-    append-to-body
+    :append-to-body="options.mountTarget === undefined"
     align-center
     class="mar-message-box"
     :class="options.customClass"
     width="min(420px, calc(100vw - 32px))"
     @focus="show"
     @close="closing = true"
+    @keydown.esc="options.mountTarget && $event.stopPropagation()"
     @update:model-value="settle('close')"
   >
     <div :id="`${id}-message`" class="mar-message-box__message" :data-tone="options.type">

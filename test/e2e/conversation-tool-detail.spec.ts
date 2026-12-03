@@ -1106,7 +1106,13 @@ for (const [width, theme, locale] of [
     if ((await process.getAttribute('aria-expanded')) === 'false') await process.click();
     const read = page.locator('[data-tool-presentation="READ"]');
     await read.locator('> summary').click();
-    await read.locator('.conversation-tool-detail > summary').click();
+    const readHeading = read.locator('.conversation-tool-detail > summary');
+    const readPreview = readHeading.locator('.conversation-tool-preview');
+    await expect(readPreview).toHaveText('/fixture/example.ts · 3–4');
+    expect(
+      await readPreview.evaluate((element) => element.scrollWidth <= element.clientWidth)
+    ).toBe(true);
+    await readHeading.click();
     await expect(read.locator('.tool-detail-heading')).toHaveText('/fixture/example.ts · 3–4');
     const skill = page.locator('[data-tool-presentation="SKILL"]');
     await skill.locator('> summary').click();
@@ -1237,7 +1243,9 @@ for (const width of [1280, 390]) {
     );
   });
 
-  test(`Read keeps the range visible beside a long path at ${width}px`, async ({ page }) => {
+  test(`Read keeps a long path on one line and shows the full path and range on expansion at ${width}px`, async ({
+    page
+  }) => {
     await page.setViewportSize({ width, height: 900 });
     const path = `/fixture/${'long-directory/'.repeat(24)}README.md`;
     await page.goto(
@@ -1248,23 +1256,14 @@ for (const width of [1280, 390]) {
     const read = page.locator('[data-tool-presentation="READ"]');
     await read.locator('> summary').click();
     const heading = read.locator('.conversation-tool-detail > summary');
-    const range = heading.locator('.conversation-read-range');
-    await expect(range).toHaveText('· 3–4');
-    const geometry = await range.evaluate((element) => {
-      const range = element.getBoundingClientRect();
-      const preview = element.parentElement!.getBoundingClientRect();
-      return { left: range.left, right: range.right, start: preview.left, end: preview.right };
-    });
-    expect(geometry.left).toBeGreaterThanOrEqual(geometry.start);
-    expect(geometry.right).toBeLessThanOrEqual(geometry.end + 1);
-    const pathBox = heading.locator('.conversation-read-path');
-    await expect(pathBox).toHaveText(path);
-    expect((await pathBox.boundingBox())!.width).toBeGreaterThan(32);
-    expect(await pathBox.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(
+    const preview = heading.locator('.conversation-tool-preview');
+    await expect(preview).toHaveText(`${path} · 3–4`);
+    expect(await preview.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(
       true
     );
     const height = (await heading.boundingBox())!.height;
     await heading.click();
+    await expect(read.locator('.tool-detail-heading')).toHaveText(`${path} · 3–4`);
     await expect(read.locator('.mar-conversation-detail-text')).toHaveText(
       '  first file\r\nsecond line\r\n'
     );
@@ -1273,6 +1272,56 @@ for (const width of [1280, 390]) {
     await expect(read.locator('.mar-conversation-detail-text')).toHaveCount(0);
   });
 }
+
+test('Read keeps the file path visible before many line ranges on mobile', async ({
+  browser
+}, testInfo) => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 900 },
+    isMobile: true,
+    hasTouch: true
+  });
+  try {
+    const page = await context.newPage();
+    const path = '/tmp/read-guide-922796-notes.md';
+    const ranges = Array.from({ length: 16 }, (_, i) => `${i * 100 + 1}–${(i + 1) * 100}`).join(
+      ', '
+    );
+    await page.goto(
+      `${fixture.url}conversation-tool-detail.html?timeline&unified&read-association&read-many-ranges&theme=dark&read-path=${encodeURIComponent(path)}`
+    );
+    const process = page.locator('.process-heading').first();
+    if ((await process.getAttribute('aria-expanded')) === 'false') await process.tap();
+    const read = page.locator('[data-tool-presentation="READ"]');
+    await read.locator('> summary').tap();
+    const heading = read.locator('.conversation-tool-detail > summary');
+    const preview = heading.locator('.conversation-tool-preview');
+    await expect(preview).toHaveText(`${path} · ${ranges}`);
+    await expect(heading.locator('.conversation-record-meta')).toHaveText('Completed');
+    const geometry = await preview.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const path = element.querySelector('.conversation-read-path')!;
+      const text = document.createRange();
+      text.selectNodeContents(path);
+      return {
+        pathRight: path.getBoundingClientRect().right,
+        textRight: text.getBoundingClientRect().right,
+        previewRight: box.right,
+        overflow: element.scrollWidth > element.clientWidth
+      };
+    });
+    expect(geometry.overflow).toBe(true);
+    expect(geometry.textRight).toBeLessThanOrEqual(geometry.pathRight + 1);
+    expect(geometry.textRight).toBeLessThan(geometry.previewRight);
+    await heading.tap();
+    const detailHeading = read.locator('.tool-detail-heading');
+    await expect(detailHeading).toBeVisible();
+    await expect(detailHeading).toHaveText(`${path} · ${ranges}`);
+    await read.screenshot({ path: testInfo.outputPath('read-many-ranges-mobile.png') });
+  } finally {
+    await context.close();
+  }
+});
 
 for (const truncation of ['HEAD', 'SOURCE']) {
   test(`places the ${truncation} notice beside associated READ content`, async ({ page }) => {

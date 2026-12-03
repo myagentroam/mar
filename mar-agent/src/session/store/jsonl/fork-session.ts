@@ -8,6 +8,7 @@ import {
   type ToolResourceLocator
 } from '../../tool-result-resources.js';
 import type { SessionMeta, SessionRecord } from '../types.js';
+import { emptyStateLocators, type StateRecordPosition } from '../state-baseline.js';
 import { syncJsonlDirectory } from './fs-durability.js';
 import { forkedPayload, stageSessionSegments } from './history.js';
 import { copyGeneratedImages, generatedImageFileNames } from './images.js';
@@ -22,7 +23,8 @@ export async function forkSessionOperation(
   sourceDirectory: string,
   owner: {
     begin(target: SessionMeta): Promise<{ directory: string; release(): Promise<void> }>;
-    publish(target: SessionMeta, copied: readonly SessionRecord[]): Promise<void>;
+    indexRecord(target: SessionMeta, record: SessionRecord, position: StateRecordPosition): void;
+    publish(target: SessionMeta): Promise<void>;
     reject(target: SessionMeta, error: unknown): Promise<boolean>;
   }
 ) {
@@ -38,12 +40,14 @@ export async function forkSessionOperation(
     lastActivityAt: createdAt,
     source: { type: 'user' },
     storage: { encoding: 2, generation },
+    stateFormat: 1,
     nextSequence: 1,
     automaticTitlePending: false,
     resume: {
       version: 1,
       userTurns: 0,
       todoRevision: 0,
+      state: emptyStateLocators(),
       executionModelIndexed: true,
       firstUserMessageIndexed: true
     },
@@ -151,7 +155,9 @@ export async function forkSessionOperation(
       });
     }
     // A fork is unpublished until every segment and referenced image is durable.
-    const staged = await stageSessionSegments(targetDirectory, copied, 'fork');
+    const staged = await stageSessionSegments(targetDirectory, copied, 'fork', (record, position) =>
+      owner.indexRecord(target, record, position)
+    );
     for (const file of staged.files) await rename(file.temporaryPath, file.path);
     target.segments = staged.segments;
     target.nextSequence = copied.length + 1;
@@ -167,7 +173,7 @@ export async function forkSessionOperation(
     await syncJsonlDirectory(targetDirectory);
     await syncJsonlDirectory(publication.directory);
     target.lastActivityAt = target.createdAt;
-    await owner.publish(target, copied);
+    await owner.publish(target);
     await rm(join(publication.directory, 'publication-pending'), { force: true });
     return {
       id: target.id,

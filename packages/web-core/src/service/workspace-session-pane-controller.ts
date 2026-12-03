@@ -853,6 +853,8 @@ export function createWorkspaceSessionPaneController(
       failureCause: state.conversation.initialFailureCause,
       currentRequest: state.conversation.currentDetailRequest,
       loader,
+      getWatchedSession: (sessionId) =>
+        watch.hasInitialSessionSnapshot(sessionId) ? state.resolvedSession() : undefined,
       restore: (target) =>
         state.restoreCachedSession(target, options.cache, state.queueProjection.restore),
       save,
@@ -998,6 +1000,7 @@ export function createWorkspaceSessionPaneController(
     selectedSession: configuration.selectedSession,
     compactCommand: presentation.compactCommand,
     canCompact: presentation.canCompactContext,
+    contextUsageLabel: presentation.contextUsageLabel,
     notice: common.notice,
     request: common.request,
     execute: executeCommand,

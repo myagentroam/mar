@@ -15,6 +15,8 @@ export interface MarMessageBoxOptions {
   inputErrorMessage?: string;
   inputValidator?: (value: string) => boolean | string | undefined;
   signal?: AbortSignal;
+  /** Keep a child modal inside its overlay owner for outside-dismiss and focus ancestry. */
+  mountTarget?: HTMLElement | undefined;
 }
 
 export type MarMessageBoxVariant = 'alert' | 'confirm' | 'prompt';
@@ -33,7 +35,7 @@ function open(
   return new Promise<{ value: string; action: 'confirm' }>((resolve, reject) => {
     if (options.signal?.aborted) return reject('cancel');
     const host = document.createElement('div');
-    document.body.append(host);
+    (options.mountTarget ?? document.body).append(host);
     let finished = false;
 
     function finish(action: MarMessageBoxAction, value = '') {

@@ -913,7 +913,8 @@ function stepDuration(item: ConversationItem): string | undefined {
             >
               <summary class="mar-disclosure-summary">
                 <MarIcon class="mar-disclosure-icon" name="chevron-right" />
-                <span class="conversation-tool-preview conversation-read-preview">
+                <!-- Keep the path and ranges in one text flow so ellipsis consumes the ranges first. -->
+                <span class="conversation-tool-preview">
                   <span class="conversation-read-path">{{
                     entry.path ||
                     conversationItemText(entry.item.kind, entry.item.payload, entry.item.status) ||
@@ -2013,20 +2014,7 @@ details.conversation-record-group[open] > details:last-child {
   font-family: var(--mar-font-mono);
 }
 
-.conversation-read-preview {
-  display: flex;
-  align-items: baseline;
-  gap: 0.35em;
-}
-
-.conversation-read-path {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .conversation-read-range {
-  flex: none;
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
   font-variant-numeric: tabular-nums;

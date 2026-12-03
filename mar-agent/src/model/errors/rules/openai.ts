@@ -5,12 +5,20 @@ const TRANSIENT_ACCESS_CHECK_CODE = 'invalid_request_error';
 const TRANSIENT_ACCESS_CHECK_MESSAGE = 'Unable to verify Daybreak Blue access. Please try again.';
 const PREFIXED_ACCESS_CHECK_MESSAGE = `${TRANSIENT_ACCESS_CHECK_CODE}: ${TRANSIENT_ACCESS_CHECK_MESSAGE}`;
 
-export const openAiStreamErrorRules: readonly ModelErrorRule<UpstreamModelError>[] = [
+export const openAiErrorRules: readonly ModelErrorRule<UpstreamModelError>[] = [
   {
     id: 'openai.responses-server-error',
     action: 'retry',
     // An upstream response-stream failure, not a local protocol parsing error.
     matches: ({ source, code }) => source !== 'http' && code === 'server_error'
+  },
+  {
+    id: 'openai.service-unavailable',
+    action: 'retry',
+    // OpenAI provider error, independent of transport. Match the normalized code,
+    // not the message, without overriding an explicit authentication or permission failure.
+    matches: ({ code, status }) =>
+      code === 'service_unavailable_error' && status !== 401 && status !== 403
   },
   {
     id: 'openai.responses-transient-access-check',

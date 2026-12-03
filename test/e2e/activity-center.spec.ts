@@ -75,6 +75,65 @@ async function prepareActivityInteraction(page: Page, width = 1280) {
   };
 }
 
+test('Notifications clamp long titles and bodies without changing row actions', async ({
+  page
+}) => {
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 760 });
+    await page.goto(`${fixture.url}workbench-mobile-drawer.html?locale=en-US&long-notification`);
+    await page.locator('.activity-center-trigger').click();
+    const panel = page.locator('.workbench-activity-panel:visible');
+    const notification = panel.getByRole('button', { name: /^Review completed:/u });
+    const title = notification.getByText(/^Review completed:/u);
+    const body = notification.getByText(/^第一段通知正文/u);
+
+    for (const [text, lines] of [
+      [title, 2],
+      [body, 3]
+    ] as const) {
+      const layout = await text.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return {
+          rows: Math.round(element.getBoundingClientRect().height / parseFloat(style.lineHeight)),
+          clipped: element.scrollHeight > element.clientHeight,
+          clamp: style.getPropertyValue('-webkit-line-clamp')
+        };
+      });
+      expect(layout).toEqual({ rows: lines, clipped: true, clamp: String(lines) });
+    }
+
+    await expect(title).toHaveText(`Review completed: ${'LongReference'.repeat(12)}`);
+    await expect(body).toContainText('End of notification');
+    await expect(notification.getByText('Urgent', { exact: true })).toBeVisible();
+    await expect(notification.getByText('Session: Review session')).toBeVisible();
+    await expect(notification.locator('time')).toBeVisible();
+    await expect(panel.getByRole('button', { name: /^Delete.*Review completed:/u })).toBeVisible();
+    const shortBody = panel.getByText('Task completed', { exact: true }).first();
+    expect(await shortBody.evaluate((element) => element.scrollHeight)).toBe(
+      await shortBody.evaluate((element) => element.clientHeight)
+    );
+    const row = notification.locator('..');
+    const expand = row.getByRole('button', { name: 'Show full text', exact: true });
+    await expect(panel.getByRole('button', { name: 'Show full text', exact: true })).toHaveCount(1);
+    await expect(expand).toHaveAttribute('aria-expanded', 'false');
+    if (width === 390) await expand.tap();
+    else await expand.press('Enter');
+    const collapse = row.getByRole('button', { name: 'Collapse', exact: true });
+    await expect(collapse).toHaveAttribute('aria-expanded', 'true');
+    for (const text of [title, body]) {
+      expect(await text.evaluate((element) => element.scrollHeight - element.clientHeight)).toBe(0);
+    }
+    await expect(notification.getByText('Urgent', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Opened target')).toBeEmpty();
+    await collapse.click();
+    await expect(expand).toHaveAttribute('aria-expanded', 'false');
+    await expect(body).toHaveCSS('-webkit-line-clamp', '3');
+
+    await notification.click();
+    await expect(page.getByLabel('Opened target')).toHaveText('urgent-notification');
+  }
+});
+
 test('A read confirmation reorders an urgent notification without dropping keyboard focus', async ({
   page
 }) => {

@@ -1132,10 +1132,7 @@ describe('Core Session active message views', () => {
         (await f.api.messages({ includeImages: true, view: 'conversation' })).messages.at(-1)
       ).toMatchObject({ images: [{ mimeType: 'image/png', dataBase64 }] });
       expect((await f.api.messages()).messages.at(-1)).not.toHaveProperty('images');
-      await f.store.append(f.session.id, {
-        type: 'compact.completed',
-        payload: { summary: 'replacement summary' }
-      });
+      await f.store.compact(f.session.id, { summary: 'replacement summary' });
       await rm(join(await activeSessionDirectory(f.home, f.session.id), 'resources'), {
         recursive: true
       });

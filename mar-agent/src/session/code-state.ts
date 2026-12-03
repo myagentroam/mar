@@ -5,6 +5,12 @@ export interface CodeModeStateEntry {
   readonly value: unknown;
 }
 
+/** A cell's state basis, including the Compact boundary even when the state is empty. */
+export interface CodeModeStateSnapshot {
+  readonly entries: CodeModeStateEntry[];
+  readonly compactRecordId?: string;
+}
+
 export type CodeModeStateMutation =
   | { readonly operation: 'set'; readonly key: string; readonly value: unknown }
   | { readonly operation: 'delete'; readonly key: string };
@@ -48,13 +54,20 @@ export function restoreCodeModeState(
     if (record.type !== 'code.state.updated') continue;
     if (
       !isObject(record.payload) ||
-      !Object.keys(record.payload).every((key) => key === 'mutations')
+      !Object.keys(record.payload).every((key) => key === 'mutations' || key === 'snapshot')
     )
       throw corruptState();
     let mutations: CodeModeStateMutation[];
     try {
       mutations = parseCodeModeStateMutations(record.payload.mutations);
-      state = applyCodeModeStateMutations(state, mutations);
+      if (record.payload.snapshot === undefined)
+        state = applyCodeModeStateMutations(state, mutations);
+      else {
+        const snapshot = parseCodeModeStateMutations(record.payload.snapshot);
+        if (snapshot.some((entry) => entry.operation !== 'set')) throw invalidState();
+        state = applyCodeModeStateMutations([], snapshot);
+        if (state.length !== snapshot.length) throw invalidState();
+      }
     } catch (error) {
       if (error instanceof AgentError)
         throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Code Mode state is corrupt.', {

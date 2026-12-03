@@ -983,6 +983,10 @@ describe('session storage recovery', () => {
     'finishes a committed %s and removes obsolete files after restart',
     async (kind) => {
       const { home, store, session, indexPath, eventsPath } = await fixture();
+      const initialIndex = JSON.parse(await readFile(indexPath, 'utf8')) as {
+        revision: number;
+        sessions: Array<{ id: string; storageTransactionId?: string }>;
+      };
       await store.append(session.id, {
         type: 'turn.user',
         payload: { prompt: 'remove' },
@@ -1005,13 +1009,12 @@ describe('session storage recovery', () => {
       const original = await readFile(`${eventsPath}.${transactionId}.${kind}-backup`, 'utf8');
       await writeFile(eventsPath, original.split('\n')[0] + '\n');
       await writeFile(join(directory, temporary), original);
-      const index = JSON.parse(await readFile(indexPath, 'utf8')) as {
-        revision: number;
-        sessions: Array<{ id: string; storageTransactionId?: string }>;
-      };
-      index.revision++;
-      index.sessions[0]!.storageTransactionId = transactionId;
-      await writeFile(indexPath, JSON.stringify(index));
+      // A committed replacement publishes the retained prefix's byte and sequence locators
+      // in the same index transaction as the storage transaction ID.
+      const latestRevision = JSON.parse(await readFile(indexPath, 'utf8')).revision;
+      initialIndex.revision = latestRevision + 1;
+      initialIndex.sessions[0]!.storageTransactionId = transactionId;
+      await writeFile(indexPath, JSON.stringify(initialIndex));
       const reopened = await JsonlSessionStore.open(home);
       await expect(reopened.read(session.id)).rejects.toMatchObject({
         code: 'MAR_AGENT_SESSION_CORRUPT'

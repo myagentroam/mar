@@ -30,10 +30,15 @@ import WorkbenchActivityCenter from '../../src/view/workbench/WorkbenchActivityC
 import { consoleKeyboardShortcutService } from '../../src/service/console-keyboard-shortcut-service.js';
 import MailTemplateManagement from '../../src/view/settings/MailTemplateManagement.vue';
 import { createWorkbenchNotificationService } from '../../src/service/workbench-notification-service.js';
-import { i18n, localePreferenceService } from '../../src/service/locale-preference-service.js';
+import {
+  i18n,
+  localePreferenceService,
+  translate
+} from '../../src/service/locale-preference-service.js';
 import { themePreferenceService } from '../../src/service/theme-preference-service.js';
 
 const mobile = new URLSearchParams(location.search).has('mobile');
+const emptyContext = new URLSearchParams(location.search).has('empty-context');
 const mobileNotificationsOpen = ref(false);
 const mobileNotificationPanelTarget = ref<HTMLElement>();
 localePreferenceService().setLocale(
@@ -165,12 +170,16 @@ const toolbar = {
   configurationDisabled: new URLSearchParams(location.search).has('disabled-model'),
   accessDisabled: false,
   fastEnabled: false,
-  contextUsage: new URLSearchParams(location.search).has('empty-context')
-    ? null
-    : { percentage: 42 },
-  contextUsageLabel: new URLSearchParams(location.search).has('empty-context')
-    ? 'Context Window: 0 / — tokens (0%)\nGC: 0 · 0 tokens'
-    : '42% used; 42000 of 100000 tokens\nGC: 3 · 12345 tokens',
+  contextUsage: emptyContext ? null : { percentage: 42 },
+  contextUsageLabel: [
+    translate('generated.workbenchPresentationStateService.contextWindow', {
+      value0: emptyContext ? '0 / — tokens (0%)' : '42k / 100k tokens (42%)'
+    }),
+    translate('generated.workbenchPresentationStateService.gcCount', {
+      value0: emptyContext ? 0 : 3,
+      value1: emptyContext ? '0' : '12k'
+    })
+  ].join('\n'),
   mobileViewport: mobile,
   activeRun: undefined,
   canInterrupt: interrupting,
@@ -189,6 +198,7 @@ const contextCommands = createWorkbenchContextCommandService({
   selectedSession: computed(() => ({ id: 'session' }) as Session),
   compactCommand: computed(() => ({ id: 'compact' }) as RunnerCommand),
   canCompact: computed(() => canCompact.value),
+  contextUsageLabel: ref(toolbar.contextUsageLabel),
   notice: () => {},
   request: async <T>() => ({}) as T,
   execute: async () => {
