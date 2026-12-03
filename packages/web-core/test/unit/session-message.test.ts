@@ -22,7 +22,7 @@ import {
   createWorkbenchSubmissionOwner,
   sessionSubmissionContext
 } from '../../src/service/workbench-submission-service.js';
-import { ApiError } from '../../src/util/api-error.js';
+import { ApiError, apiErrorFromResponse } from '../../src/util/api-error.js';
 import { createRunnerInteractionService } from '../../src/service/runner-interaction-service.js';
 import { createWorkspaceSessionService } from '../../src/service/workspace-session-service.js';
 import { createWorkspaceSessionPagingService } from '../../src/service/workspace-session-paging-service.js';
@@ -1899,6 +1899,8 @@ describe('Workbench Message Submission Status', () => {
 
   it.each([
     new TypeError('Failed to fetch'),
+    apiErrorFromResponse({}, 502),
+    apiErrorFromResponse({}, 504),
     new ApiError('NODE_REQUEST_TIMEOUT', 'The Node response timed out.'),
     new ApiError('MESSAGE_INPUT_NOT_CONFIRMED', 'The input write could not be confirmed.')
   ])('keeps the draft and original message ID after an uncertain send (%s)', async (error) => {
@@ -1911,8 +1913,11 @@ describe('Workbench Message Submission Status', () => {
 
     expect(harness.inputValue.value).toBe('Immediate Message');
     expect(harness.request).toHaveBeenCalledOnce();
-    if (error instanceof ApiError)
-      expect(harness.notice).toHaveBeenCalledWith(expect.any(String), 'warning', error);
+    expect(harness.notice).toHaveBeenCalledWith(
+      translate('errors.MESSAGE_INPUT_NOT_CONFIRMED'),
+      'warning',
+      error
+    );
     await harness.service.send();
     const secondBody = JSON.parse(String(harness.request.mock.calls[1]?.[1]?.body));
     expect(secondBody.clientMessageId).toBe(firstBody.clientMessageId);
@@ -2132,19 +2137,88 @@ describe('Workbench Message Submission Status', () => {
     }
   });
 
-  it.each(['NODE_REQUEST_TIMEOUT', 'MESSAGE_INPUT_NOT_CONFIRMED', 'NETWORK_UNAVAILABLE'])(
-    'reuses the provisional session and original start request after %s',
-    async (code) => {
+  it.each([
+    new ApiError('NODE_REQUEST_TIMEOUT', 'The Node response timed out.'),
+    new ApiError('MESSAGE_INPUT_NOT_CONFIRMED', 'The input write could not be confirmed.'),
+    new ApiError('NETWORK_UNAVAILABLE', 'The network connection was lost.'),
+    apiErrorFromResponse({}, 502),
+    apiErrorFromResponse({}, 504),
+    new SyntaxError('Unexpected end of JSON input'),
+    new TypeError('Failed to read the response body')
+  ])('reuses the provisional session and original start request after %s', async (error) => {
+    const harness = pendingRequestHarness({ draft: true });
+    const first = harness.service.send();
+    await vi.waitFor(() => expect(harness.request).toHaveBeenCalledOnce());
+    harness.rejectRequest(error);
+    await first;
+
+    expect(harness.selectedSessionId.value).toBe('draft:session-1');
+    expect(harness.inputValue.value).toBe('Immediate Message');
+    await harness.service.send();
+    expect(harness.request.mock.calls[1]).toEqual(harness.request.mock.calls[0]);
+  });
+
+  it('does not treat a local failure before dispatch as an unconfirmed send', async () => {
+    const harness = pendingRequestHarness({ draft: true });
+    const error = new TypeError('Unable to update the scroll position');
+    harness.scrollToLatest.mockImplementationOnce(() => {
+      throw error;
+    });
+
+    await harness.service.sendFromComposer();
+
+    expect(harness.request).not.toHaveBeenCalled();
+    expect(harness.sessions.value).toEqual([]);
+    expect(harness.draftOpen.value).toBe(true);
+    expect(harness.inputValue.value).toBe('Immediate Message');
+    expect(harness.notice).toHaveBeenCalledWith(expect.any(String), 'error', error);
+  });
+
+  it('preserves an earlier unconfirmed start when a local failure prevents the retry', async () => {
+    const harness = pendingRequestHarness({ draft: true });
+    const first = harness.service.sendFromComposer();
+    await vi.waitFor(() => expect(harness.request).toHaveBeenCalledOnce());
+    harness.rejectRequest(apiErrorFromResponse({}, 504));
+    await first;
+
+    harness.scrollToLatest.mockImplementationOnce(() => {
+      throw new TypeError('Unable to update the scroll position');
+    });
+    await harness.service.sendFromComposer();
+    expect(harness.request).toHaveBeenCalledOnce();
+    expect(harness.selectedSessionId.value).toBe('draft:session-1');
+    expect(harness.inputValue.value).toBe('Immediate Message');
+
+    harness.request.mockResolvedValueOnce(acceptedResult);
+    await harness.service.sendFromComposer();
+    expect(harness.request.mock.calls[1]).toEqual(harness.request.mock.calls[0]);
+    expect(harness.inputValue.value).toBe('');
+  });
+
+  it.each([undefined, {}, { session: { ...session, id: '' } }, { session: { ...session, id: 1 } }])(
+    'does not settle a send when its success response lacks a session identity (%j)',
+    async (result) => {
       const harness = pendingRequestHarness({ draft: true });
-      const first = harness.service.send();
+      const first = harness.service.sendFromComposer();
       await vi.waitFor(() => expect(harness.request).toHaveBeenCalledOnce());
-      harness.rejectRequest(new ApiError(code, 'The outcome of the first send is unknown.'));
+      harness.resolveRequest(result);
       await first;
 
       expect(harness.selectedSessionId.value).toBe('draft:session-1');
       expect(harness.inputValue.value).toBe('Immediate Message');
-      await harness.service.send();
+      expect(harness.consumeAttachments).not.toHaveBeenCalled();
+      expect(harness.recordComposerSend).not.toHaveBeenCalled();
+      expect(harness.submission.pending.value).toBe(false);
+      expect(harness.notice).toHaveBeenCalledWith(
+        translate('errors.MESSAGE_INPUT_NOT_CONFIRMED'),
+        'warning',
+        expect.any(Error)
+      );
+
+      harness.request.mockResolvedValueOnce(acceptedResult);
+      await harness.service.sendFromComposer();
       expect(harness.request.mock.calls[1]).toEqual(harness.request.mock.calls[0]);
+      expect(harness.inputValue.value).toBe('');
     }
   );
 

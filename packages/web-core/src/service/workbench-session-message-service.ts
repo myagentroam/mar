@@ -22,7 +22,7 @@ import {
   serializeComposerMessage
 } from './composer-skill-token-service.js';
 import { sessionSubmissionContext } from './workbench-submission-service.js';
-import { errorCode } from '../util/api-error.js';
+import { ApiError, errorCode } from '../util/api-error.js';
 import type { DraftSettlement } from './session-draft-service.js';
 import type { RecordComposerSend } from './composer-send-history-service.js';
 
@@ -281,6 +281,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
     let submittedProvisional: Session | undefined;
     let retryingUnsettledSend = false;
     let receipt: MessageSendReceipt | undefined;
+    let requestUnconfirmed = false;
     const submissionSessionId = options.selectedSessionId.value;
     const finishSubmission = options.beginSubmission(
       sessionSubmissionContext(submissionSessionId),
@@ -390,51 +391,69 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
       const previous = retryCandidates.get(submissionSlot);
       const retryCandidate = previous?.signature === signature ? previous : undefined;
       retryingUnsettledSend = retryCandidate !== undefined;
-      receipt = retryCandidate ?? {
+      const candidate = retryCandidate ?? {
         signature,
         clientMessageId: createUuid(),
         accepted: false,
         finishLatestSubmission: finishSubmission
       };
+      const { clientMessageId } = candidate;
+      const path = createdDraft
+        ? '/api/agent-sessions/start'
+        : `/api/agent-sessions/${options.sessionPathId(session.id)}/messages`;
+      const requestBody = JSON.stringify({
+        nodeId: submissionNodeId,
+        ...(createdDraft
+          ? {
+              workspaceId,
+              runner: session.runner,
+              cwd: selectedWorkspace!.path,
+              modelId: session.modelId,
+              effort: session.effort,
+              access: session.access,
+              ...(session.runnerTitle ? { title: session.runnerTitle } : {}),
+              deferredCommands: options.deferredCommands.value.map((deferred) => ({
+                commandId: deferred.command.id,
+                input: deferred.input
+              }))
+            }
+          : {
+              workspaceId,
+              ...(session.runner === 'mar-agent' ? { modelId: session.modelId } : {})
+            }),
+        clientMessageId,
+        content,
+        deliveryIntent,
+        computerUse: session.runner === 'mar-agent',
+        attachmentIds: outgoing.map((attachment) => attachment.id)
+      });
+      options.scrollToLatest();
+      const request = options.request<SessionMessageResult>(path, {
+        method: 'POST',
+        body: requestBody
+      });
+      receipt = candidate;
       receipt.finishLatestSubmission = finishSubmission;
       retryCandidates.set(submissionSlot, receipt);
-      const { clientMessageId } = receipt;
-      options.scrollToLatest();
-      const result = await options.request<SessionMessageResult>(
-        createdDraft
-          ? '/api/agent-sessions/start'
-          : `/api/agent-sessions/${options.sessionPathId(session.id)}/messages`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            nodeId: submissionNodeId,
-            ...(createdDraft
-              ? {
-                  workspaceId,
-                  runner: session.runner,
-                  cwd: selectedWorkspace!.path,
-                  modelId: session.modelId,
-                  effort: session.effort,
-                  access: session.access,
-                  ...(session.runnerTitle ? { title: session.runnerTitle } : {}),
-                  deferredCommands: options.deferredCommands.value.map((deferred) => ({
-                    commandId: deferred.command.id,
-                    input: deferred.input
-                  }))
-                }
-              : {
-                  workspaceId,
-                  ...(session.runner === 'mar-agent' ? { modelId: session.modelId } : {})
-                }),
-            clientMessageId,
-            content,
-            deliveryIntent,
-            computerUse: session.runner === 'mar-agent',
-            attachmentIds: outgoing.map((attachment) => attachment.id)
-          })
-        }
-      );
+      const result = await request.catch((error: unknown) => {
+        const code = errorCode(error);
+        // Classify transport/body failures at the request boundary, not during local preparation.
+        requestUnconfirmed =
+          code === 'MESSAGE_INPUT_NOT_CONFIRMED' ||
+          code === 'NODE_REQUEST_TIMEOUT' ||
+          code === 'NETWORK_UNAVAILABLE' ||
+          code === 'REQUEST_FAILED_502' ||
+          code === 'REQUEST_FAILED_504' ||
+          error instanceof SyntaxError ||
+          error instanceof TypeError;
+        throw error;
+      });
       if (!active() || receipt.accepted) return;
+      // A 2xx without a usable Session identity cannot settle or project the send.
+      if (typeof result?.session?.id !== 'string' || result.session.id.length === 0) {
+        requestUnconfirmed = true;
+        throw new ApiError('MESSAGE_INPUT_NOT_CONFIRMED', 'The response has no session ID.');
+      }
       // Any attempt may confirm the send. Settle the shared receipt, not each HTTP reply.
       receipt.accepted = true;
       if (retryCandidates.get(submissionSlot) === receipt) retryCandidates.delete(submissionSlot);
@@ -469,12 +488,10 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
     } catch (error) {
       if (!active() || receipt?.accepted) return;
       const code = errorCode(error);
-      const unconfirmed =
-        code === 'MESSAGE_INPUT_NOT_CONFIRMED' ||
-        code === 'NODE_REQUEST_TIMEOUT' ||
-        code === 'NETWORK_UNAVAILABLE';
-      // An offline retry never reached Node, so it cannot settle the original send.
-      const keepSendIdentity = unconfirmed || (retryingUnsettledSend && code === 'NODE_OFFLINE');
+      // A retry that did not reach Node cannot settle the original send.
+      const keepSendIdentity =
+        requestUnconfirmed ||
+        (retryingUnsettledSend && (receipt === undefined || code === 'NODE_OFFLINE'));
       const currentAttempt =
         receipt !== undefined &&
         retryCandidates.get(submissionSlot) === receipt &&
@@ -501,10 +518,12 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
       }
       if (completedInSubmissionWindow && code !== 'MESSAGE_SEND_CANCELLED')
         options.notice(
-          translate('generated.workbenchSessionMessageService.unableToSendTheMessage', {
-            value0: options.errorMessage(error)
-          }),
-          unconfirmed ? 'warning' : 'error',
+          requestUnconfirmed
+            ? translate('errors.MESSAGE_INPUT_NOT_CONFIRMED')
+            : translate('generated.workbenchSessionMessageService.unableToSendTheMessage', {
+                value0: options.errorMessage(error)
+              }),
+          requestUnconfirmed ? 'warning' : 'error',
           error
         );
     } finally {
