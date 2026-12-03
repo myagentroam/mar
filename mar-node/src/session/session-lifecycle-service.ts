@@ -411,8 +411,9 @@ export class SessionLifecycleService {
     try {
       return await start;
     } catch (error) {
-      // Retrying a start with an unknown write outcome must not open a second Session.
-      if (safeErrorCode(error, 'SESSION_START_FAILED') !== 'MESSAGE_INPUT_NOT_CONFIRMED')
+      // Late retries must replay the original cancellation or uncertain write, not start a Session.
+      const code = safeErrorCode(error, 'SESSION_START_FAILED');
+      if (code !== 'MESSAGE_INPUT_NOT_CONFIRMED' && code !== 'MESSAGE_SEND_CANCELLED')
         this.starts.delete(startKey);
       throw error;
     } finally {

@@ -2222,19 +2222,26 @@ describe('Workbench Message Submission Status', () => {
     }
   );
 
-  it.each([false, true])(
-    'keeps the original send identity when a retry is rejected before reaching Node (new session: %s)',
-    async (draft) => {
+  it.each([
+    { draft: false, code: 'NODE_OFFLINE' },
+    { draft: true, code: 'NODE_OFFLINE' },
+    { draft: false, code: 'CSRF_INVALID' },
+    { draft: true, code: 'CSRF_INVALID' }
+  ])(
+    'keeps the original send identity after retry rejection $code (new session: $draft)',
+    async ({ draft, code }) => {
       const harness = pendingRequestHarness({ draft });
       const first = harness.service.send();
       await vi.waitFor(() => expect(harness.request).toHaveBeenCalledOnce());
-      harness.rejectRequest(new ApiError('MESSAGE_INPUT_NOT_CONFIRMED', 'The reply was lost.'));
+      harness.rejectRequest(apiErrorFromResponse({}, 504));
       await first;
 
-      harness.request.mockRejectedValueOnce(new ApiError('NODE_OFFLINE', 'The Node is offline.'));
+      const rejection = new ApiError(code, 'The retry did not reach the Node.');
+      harness.request.mockRejectedValueOnce(rejection);
       await harness.service.send();
       expect(harness.request.mock.calls[1]).toEqual(harness.request.mock.calls[0]);
       expect(harness.inputValue.value).toBe('Immediate Message');
+      expect(harness.notice).toHaveBeenLastCalledWith(expect.any(String), 'error', rejection);
       if (draft) expect(harness.selectedSessionId.value).toBe('draft:session-1');
 
       harness.request.mockResolvedValueOnce(acceptedResult);
@@ -2243,6 +2250,28 @@ describe('Workbench Message Submission Status', () => {
       expect(harness.inputValue.value).toBe('');
     }
   );
+
+  it('starts a new send only after a retry confirms that the original input was stopped', async () => {
+    const harness = pendingRequestHarness({ draft: true });
+    const first = harness.service.send();
+    await vi.waitFor(() => expect(harness.request).toHaveBeenCalledOnce());
+    harness.rejectRequest(apiErrorFromResponse({}, 504));
+    await first;
+
+    harness.request.mockRejectedValueOnce(new ApiError('MESSAGE_SEND_CANCELLED', 'Input stopped.'));
+    await harness.service.send();
+    expect(harness.request.mock.calls[1]).toEqual(harness.request.mock.calls[0]);
+    expect(harness.sessions.value).toEqual([]);
+    expect(harness.draftOpen.value).toBe(true);
+    expect(harness.inputValue.value).toBe('Immediate Message');
+
+    harness.request.mockResolvedValueOnce(acceptedResult);
+    await harness.service.send();
+    const messageId = (index: number) =>
+      JSON.parse(String(harness.request.mock.calls[index]?.[1]?.body)).clientMessageId;
+    expect(messageId(2)).not.toBe(messageId(0));
+    expect(harness.inputValue.value).toBe('');
+  });
 
   it.each(['MESSAGE_SEND_CANCELLED', 'NODE_OFFLINE'])(
     'restores the new-session composer on a definitive first send failure after the local waiting window (%s)',
@@ -2290,6 +2319,45 @@ describe('Workbench Message Submission Status', () => {
         expect(harness.inputValue.value).toBe('Immediate Message');
         expect(harness.consumeAttachments).toHaveBeenCalledOnce();
         expect(harness.recordComposerSend).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
+
+  it.each(['original', 'retry'] as const)(
+    'settles a cancelled start once when the %s response arrives first',
+    async (firstResponse) => {
+      vi.useFakeTimers();
+      const harness = pendingRequestHarness({ draft: true });
+      const original = Promise.withResolvers<typeof acceptedResult>();
+      const retry = Promise.withResolvers<typeof acceptedResult>();
+      harness.request.mockReturnValueOnce(original.promise).mockReturnValueOnce(retry.promise);
+      try {
+        const originalSend = harness.service.sendFromComposer();
+        await vi.advanceTimersByTimeAsync(5_000);
+        const retrySend = harness.service.sendFromComposer();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(harness.request).toHaveBeenCalledTimes(2);
+        expect(harness.request.mock.calls[1]).toEqual(harness.request.mock.calls[0]);
+
+        const [first, second] =
+          firstResponse === 'original' ? [original, retry] : [retry, original];
+        const cancellation = new ApiError('MESSAGE_SEND_CANCELLED', 'Input stopped.');
+        first.reject(cancellation);
+        await (firstResponse === 'original' ? originalSend : retrySend);
+        expect(harness.sessions.value).toEqual([]);
+        expect(harness.draftOpen.value).toBe(true);
+        expect(harness.inputValue.value).toBe('Immediate Message');
+        expect(harness.submission.pending.value).toBe(false);
+
+        harness.request.mockResolvedValueOnce(acceptedResult);
+        await harness.service.sendFromComposer();
+        expect(harness.request.mock.calls[2]).not.toEqual(harness.request.mock.calls[0]);
+        second.reject(cancellation);
+        await Promise.all([originalSend, retrySend]);
+        expect(harness.consumeAttachments).toHaveBeenCalledTimes(2); // One cancellation and one success.
+        expect(harness.inputValue.value).toBe('');
       } finally {
         vi.useRealTimers();
       }

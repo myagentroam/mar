@@ -61,7 +61,7 @@ Completed user messages also show Rollback after Rewind when the session declare
 
 In a regular MAR Agent Workspace session, a directly sent message clears the composer only after it is saved to history. If a stop confirms the message was never saved, the temporary message disappears and the text stays in the composer. Saved messages remain available for Rollback. Attachments are not automatically uploaded again.
 
-If the Workbench cannot confirm whether your message was saved, the draft stays in the composer and is not resent automatically. Once the service is reachable again, check the conversation history before retrying.
+If the Workbench cannot confirm whether your message was saved, the draft stays in the composer and is not resent automatically. A connection or sign-in error on a manual retry does not mean the original message was not saved. Once the service is available again, check the conversation history before retrying.
 
 Rolling back a steer message added during a MAR Agent run preserves ordinary messages and execution records from before that input was received, whether or not it had taken effect before stopping.
 

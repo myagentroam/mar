@@ -101,7 +101,7 @@ export function resolveSessionWorkspaceId(
 interface MessageSendReceipt {
   readonly signature: string;
   readonly clientMessageId: string;
-  accepted: boolean;
+  settled: boolean;
   finishLatestSubmission: () => boolean;
 }
 
@@ -281,7 +281,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
     let submittedProvisional: Session | undefined;
     let retryingUnsettledSend = false;
     let receipt: MessageSendReceipt | undefined;
-    let requestUnconfirmed = false;
+    let requestOutcome: 'unconfirmed' | 'cancelled' | undefined;
     const submissionSessionId = options.selectedSessionId.value;
     const finishSubmission = options.beginSubmission(
       sessionSubmissionContext(submissionSessionId),
@@ -394,7 +394,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
       const candidate = retryCandidate ?? {
         signature,
         clientMessageId: createUuid(),
-        accepted: false,
+        settled: false,
         finishLatestSubmission: finishSubmission
       };
       const { clientMessageId } = candidate;
@@ -437,25 +437,28 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
       retryCandidates.set(submissionSlot, receipt);
       const result = await request.catch((error: unknown) => {
         const code = errorCode(error);
-        // Classify transport/body failures at the request boundary, not during local preparation.
-        requestUnconfirmed =
+        // Only the message request can report a cancellation or an uncertain receipt.
+        if (code === 'MESSAGE_SEND_CANCELLED') requestOutcome = 'cancelled';
+        else if (
           code === 'MESSAGE_INPUT_NOT_CONFIRMED' ||
           code === 'NODE_REQUEST_TIMEOUT' ||
           code === 'NETWORK_UNAVAILABLE' ||
           code === 'REQUEST_FAILED_502' ||
           code === 'REQUEST_FAILED_504' ||
           error instanceof SyntaxError ||
-          error instanceof TypeError;
+          error instanceof TypeError
+        )
+          requestOutcome = 'unconfirmed';
         throw error;
       });
-      if (!active() || receipt.accepted) return;
+      if (!active() || receipt.settled) return;
       // A 2xx without a usable Session identity cannot settle or project the send.
       if (typeof result?.session?.id !== 'string' || result.session.id.length === 0) {
-        requestUnconfirmed = true;
+        requestOutcome = 'unconfirmed';
         throw new ApiError('MESSAGE_INPUT_NOT_CONFIRMED', 'The response has no session ID.');
       }
       // Any attempt may confirm the send. Settle the shared receipt, not each HTTP reply.
-      receipt.accepted = true;
+      receipt.settled = true;
       if (retryCandidates.get(submissionSlot) === receipt) retryCandidates.delete(submissionSlot);
       recordComposerSend?.(
         { nodeId: submissionNodeId, workspaceId, sessionId: result.session.id },
@@ -486,23 +489,29 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
         });
       }
     } catch (error) {
-      if (!active() || receipt?.accepted) return;
-      const code = errorCode(error);
-      // A retry that did not reach Node cannot settle the original send.
-      const keepSendIdentity =
-        requestUnconfirmed ||
-        (retryingUnsettledSend && (receipt === undefined || code === 'NODE_OFFLINE'));
-      const currentAttempt =
-        receipt !== undefined &&
-        retryCandidates.get(submissionSlot) === receipt &&
-        receipt.finishLatestSubmission === finishSubmission;
-      if (currentAttempt && code !== undefined && !keepSendIdentity)
+      if (!active() || receipt?.settled) return;
+      const requestUnconfirmed = requestOutcome === 'unconfirmed';
+      const cancelled = requestOutcome === 'cancelled';
+      // A failed retry does not settle an earlier attempt. Only a cancellation receipt
+      // for the same message confirms that it was stopped before being saved.
+      const keepSendIdentity = requestUnconfirmed || (retryingUnsettledSend && !cancelled);
+      const ownsReceipt = receipt !== undefined && retryCandidates.get(submissionSlot) === receipt;
+      const currentAttempt = ownsReceipt && receipt?.finishLatestSubmission === finishSubmission;
+      if ((cancelled && ownsReceipt) || (currentAttempt && !keepSendIdentity && errorCode(error)))
         retryCandidates.delete(submissionSlot);
-      // A stopped admission may already have transferred the one-use uploads to the Run.
-      if (code === 'MESSAGE_SEND_CANCELLED') options.consumeAttachments(outgoing);
+      if (cancelled && receipt !== undefined) {
+        receipt.settled = true;
+        receipt.finishLatestSubmission();
+        // A stopped admission may already have transferred the one-use uploads to the Run.
+        options.consumeAttachments(outgoing);
+      }
       const completedInSubmissionWindow = finishSubmission();
       // Keep the provisional identity while the start is uncertain so a retry uses the same ID.
-      if (startedDraft && !keepSendIdentity && (completedInSubmissionWindow || currentAttempt)) {
+      if (
+        startedDraft &&
+        !keepSendIdentity &&
+        (completedInSubmissionWindow || currentAttempt || (cancelled && ownsReceipt))
+      ) {
         const provisionalStillCurrent =
           submittedProvisional !== undefined &&
           options.sessions.value.includes(submittedProvisional);
@@ -516,7 +525,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
           options.draft?.restore();
         }
       }
-      if (completedInSubmissionWindow && code !== 'MESSAGE_SEND_CANCELLED')
+      if (completedInSubmissionWindow && !cancelled)
         options.notice(
           requestUnconfirmed
             ? translate('errors.MESSAGE_INPUT_NOT_CONFIRMED')
