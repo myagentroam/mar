@@ -59,7 +59,7 @@ The Server waits up to 60 seconds. If Rewind times out, the Node may still be cr
 
 Completed user messages also show Rollback after Rewind when the session declares native history-truncation support. MAR Agent supports it; Codex supports it only for native `paginated` sessions, not legacy history. Claude Code and the currently integrated OpenCode history API do not provide a compatible history-only truncation operation. After confirmation, Rollback does not create a branch: it permanently removes the selected user message and all later history from the current session. It never rolls back Workspace files. In regular Workspace sessions, Rollback preserves the current Composer draft instead of restoring the removed message. Unexecuted queue items also retain their content, order, and paused state; rollback does not resume them automatically. The session must be idle, but its queue need not be empty. A failed request shows the actual error without optimistically changing the displayed history or draft.
 
-In a regular MAR Agent Workspace session, if you stop immediately after sending and the last message has not been saved to session history, you can still remove it with Rollback. Rewind is not available for that message, and earlier history stays intact.
+In a regular MAR Agent Workspace session, if you stop immediately after sending and the system confirms the message was never saved, it disappears when the stop finishes. Messages already saved remain available for Rollback. Earlier history, queued messages, and your current draft are unchanged.
 
 Rolling back a steer message added during a MAR Agent run preserves ordinary messages and execution records from before that input was received, whether or not it had taken effect before stopping.
 

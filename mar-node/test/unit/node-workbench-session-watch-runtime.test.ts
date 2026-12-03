@@ -9,8 +9,151 @@ import type { NativeSessionProjectionService } from '../../src/session/native-se
 import { NodeDatabase, type NodeAgentSession } from '../../src/database.js';
 import type { NodeRuntimeState } from '../../src/runtime-state.js';
 import type { RunEventService } from '../../src/service/run-event-service.js';
+import type { ContinuousRunCoordinator } from '../../src/service/continuous-run-coordinator.js';
 
 describe('Node Workbench external session observation', () => {
+  it.each([
+    'uncommitted',
+    'before Execution',
+    'before Runner',
+    'unknown',
+    'native read unavailable'
+  ])('settles a stopped MAR Agent input (%s)', async (outcome) => {
+    const database = new NodeDatabase(':memory:', 'node-stopped-input-watch');
+    const workspace = database.saveWorkspace({
+      path: '/workspace/stopped-input-watch',
+      kind: 'DIRECTORY',
+      gitSummary: null
+    });
+    const connector = new NodeConnector({ reconnect: false, database });
+    const internals = connector as unknown as {
+      runtime: NodeRuntimeState;
+      runEventService: RunEventService;
+      continuousRunCoordinator: ContinuousRunCoordinator<unknown>;
+      conversationHistoryService: ConversationHistoryService;
+      send(type: string, payload: unknown): void;
+    };
+    const { runtime, runEventService, conversationHistoryService } = internals;
+    const sent = vi.spyOn(internals, 'send').mockImplementation(() => undefined);
+    try {
+      const session = runtime.createAgentSession({
+        workspaceId: workspace.id,
+        runner: 'mar-agent',
+        nativeControl: 'MAR_MANAGED',
+        externalSessionId: 'stopped-input-native',
+        cwd: workspace.path
+      });
+      const earlier = runtime.createMessageRun({
+        sessionId: session.id,
+        clientMessageId: 'earlier',
+        content: 'Earlier message stays'
+      }).run;
+      runtime.finishRun(earlier.id, 'SUCCEEDED');
+      const earlierTurn = runtime.conversationTurnForRun(earlier.id)!;
+      const readOfficial = vi.spyOn(conversationHistoryService, 'readOfficial').mockResolvedValue({
+        turns: [earlierTurn],
+        nextCursor: null
+      });
+      const run = runtime.createMessageRun({
+        sessionId: session.id,
+        clientMessageId: 'stopped',
+        content: 'Stop this message'
+      }).run;
+      const execution =
+        outcome === 'before Execution' ? undefined : runtime.createExecution(run.id);
+      const beforeDispatch = outcome === 'before Execution' || outcome === 'before Runner';
+      if (outcome === 'before Runner') {
+        internals.continuousRunCoordinator.prepare(execution!.id, {
+          runId: execution!.id,
+          workspaceId: workspace.id,
+          sessionId: session.id,
+          clientMessageId: 'stopped',
+          input: 'Stop this message',
+          attachments: [],
+          attachmentPaths: [],
+          cwd: workspace.path,
+          externalSessionId: session.externalSessionId,
+          modelId: null,
+          effort: null,
+          access: null,
+          collaborationMode: 'default',
+          secretEnvironment: {},
+          executionContext: { runner: 'mar-agent' }
+        });
+      }
+      const stoppedTurn = runtime.conversationTurnForRun(run.id)!;
+      const queued = runtime.createQueueItem({
+        sessionId: session.id,
+        clientMessageId: 'queued',
+        content: 'Queued message stays'
+      }).item;
+      if (!beforeDispatch) runtime.pauseSessionQueue(session.id);
+      const queue = runtime.sessionQueue(session.id);
+      await operation(connector, 'session.watch', {
+        sessionId: session.id,
+        watchId: 'stop-observer',
+        mode: 'initial',
+        unit: 'SEGMENT'
+      });
+      await vi.waitFor(() =>
+        expect(sent).toHaveBeenCalledWith(
+          'watch.event',
+          expect.objectContaining({
+            type: 'watch.session.snapshot',
+            watchId: 'stop-observer',
+            payload: expect.objectContaining({
+              conversation: expect.objectContaining({
+                segments: expect.arrayContaining([
+                  expect.objectContaining({ turnId: stoppedTurn.id })
+                ])
+              })
+            })
+          })
+        )
+      );
+      if (outcome === 'native read unavailable') readOfficial.mockResolvedValue(undefined);
+      if (beforeDispatch) {
+        await operation(connector, 'session.interrupt', { sessionId: session.id });
+      } else {
+        runtime.transitionRun(run.id, 'CANCELLING');
+        runEventService.emit(
+          execution!.id,
+          'run.cancelled',
+          { status: 'CANCELLED' },
+          'CANCELLED',
+          outcome === 'unknown' ? undefined : 'stopped'
+        );
+      }
+      expect(runtime.sessionQueue(session.id)).toEqual(
+        beforeDispatch ? { ...queue, paused: true, version: queue.version + 1 } : queue
+      );
+      expect(runtime.getQueueItem(queued.id)).toEqual(queued);
+      const history = await conversationHistoryService.read(session, {});
+      const items = history.turns.flatMap((turn) => turn.items);
+      expect(items.some((item) => item.id === earlierTurn.userItemId)).toBe(true);
+      expect(items.some((item) => item.id === stoppedTurn.userItemId)).toBe(outcome === 'unknown');
+      if (outcome !== 'unknown') {
+        await vi.waitFor(() =>
+          expect(sent).toHaveBeenCalledWith(
+            'watch.event',
+            expect.objectContaining({
+              type: 'watch.session.snapshot',
+              watchId: 'stop-observer',
+              historyReset: true,
+              payload: expect.objectContaining({
+                conversation: expect.objectContaining({
+                  segments: [expect.objectContaining({ turnId: earlierTurn.id })]
+                })
+              })
+            })
+          )
+        );
+      }
+    } finally {
+      await connector.stop();
+    }
+  });
+
   it('projects the latest active Run metrics on each initial Watch and omits terminal metrics', async () => {
     const database = new NodeDatabase(':memory:', 'node-performance-watch');
     const workspace = database.saveWorkspace({

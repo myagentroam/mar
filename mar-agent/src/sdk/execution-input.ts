@@ -95,7 +95,8 @@ export function createExecutionInput(input: {
       actual: ExtensionPromptInput,
       recordId: string,
       metadata: NonNullable<ModelMessage['metadata']>
-    ) => void
+    ) => void,
+    recordInitialInputCommit?: (state: boolean | undefined) => void
   ) => {
     call.signal.throwIfAborted();
     if (content.images?.length && !model().inputCapabilities.includes('IMAGE'))
@@ -134,24 +135,33 @@ export function createExecutionInput(input: {
       const images = modelImages?.length
         ? await store.persistInputImages(sessionId, modelImages)
         : [];
-      const record = await store.append(
-        sessionId,
-        {
-          type,
-          payload: {
-            ...metadata,
-            prompt: content.text,
-            ...(smartCompaction ? { smartCompaction: true } : {}),
-            ...(content.modelText === undefined ? {} : { modelText: content.modelText }),
-            ...(content.context === undefined ? {} : { context: content.context }),
-            ...(content.modelContext === undefined ? {} : { modelContext: content.modelContext }),
-            ...(images.length ? { images } : {})
+      // From write admission until a receipt, an I/O failure is not evidence of absence.
+      recordInitialInputCommit?.(undefined);
+      const record = await store
+        .append(
+          sessionId,
+          {
+            type,
+            payload: {
+              ...metadata,
+              prompt: content.text,
+              ...(smartCompaction ? { smartCompaction: true } : {}),
+              ...(content.modelText === undefined ? {} : { modelText: content.modelText }),
+              ...(content.context === undefined ? {} : { context: content.context }),
+              ...(content.modelContext === undefined ? {} : { modelContext: content.modelContext }),
+              ...(images.length ? { images } : {})
+            },
+            executionId,
+            turnId
           },
-          executionId,
-          turnId
-        },
-        { signal: call.signal }
-      );
+          { signal: call.signal }
+        )
+        .catch((error: unknown) => {
+          if (call.signal.aborted && error === call.signal.reason)
+            recordInitialInputCommit?.(false);
+          throw error;
+        });
+      recordInitialInputCommit?.(true);
       commitEvidence(record.recordId);
       const inputMetadata = inputMetadataFromRecord(record);
       setSmartInput({
@@ -317,6 +327,7 @@ export function createExecutionInput(input: {
     ): Promise<unknown>;
     enqueue(content: ExtensionPromptInput, call: ExtensionOperationContext): Promise<unknown>;
     project(actual: ExtensionPromptInput, metadata: NonNullable<ModelMessage['metadata']>): void;
+    recordInitialInputCommit(state: boolean | undefined): void;
     notifyInitialUserInput(): Promise<void>;
   }): Promise<boolean> => {
     if (pendingInputs.size) await appendMailboxMessages(true);
@@ -353,7 +364,8 @@ export function createExecutionInput(input: {
         },
         (actual, _recordId, metadata) => {
           ports.project(actual, metadata);
-        }
+        },
+        ports.recordInitialInputCommit
       );
       if (internal.inputSource === undefined) await ports.notifyInitialUserInput();
       return {};

@@ -765,51 +765,60 @@ it.each([
   }
 );
 
-it('still delegates active SDK cancellation exactly once', async () => {
-  const f = await fixture('admission');
-  let entered!: () => void;
-  let stop!: () => void;
-  const started = new Promise<void>((resolve) => (entered = resolve));
-  const stopped = new Promise<void>((resolve) => (stop = resolve));
-  const cancel = vi.fn(() => stop());
-  f.session.run.mockReturnValueOnce({
-    ...f.handle,
-    // eslint-disable-next-line require-yield -- This fixture fails or waits for cancellation without emitting model events.
-    async *[Symbol.asyncIterator]() {
-      entered();
-      await stopped;
-    },
-    result: async () => ({ executionId: 'sdk-execution', status: 'cancelled', finalAnswer: '' }),
-    cancel
-  });
-  const pending = f.run('first');
-  try {
-    await started;
-    expect(f.controller.cancel('first', 'INTERRUPT')).toBe(true);
-    expect(f.controller.cancel('first', 'CANCEL')).toBe(true);
-    expect(cancel).toHaveBeenCalledTimes(1);
-    await pending;
-    expect(f.host.emit).toHaveBeenCalledWith(
-      'first',
-      'run.cancelled',
-      { status: 'CANCELLED' },
-      'CANCELLED'
-    );
-    await f.run('second');
-    expect(f.session.run).toHaveBeenCalledTimes(2);
-    expect(f.host.emitItem).not.toHaveBeenCalled();
-  } finally {
-    stop();
-    await pending;
-    await f.close();
+it.each([undefined, true, false])(
+  'delegates SDK cancellation exactly once (commit: %s)',
+  async (initialInputCommitted) => {
+    const f = await fixture('admission');
+    let entered!: () => void;
+    let stop!: () => void;
+    const started = new Promise<void>((resolve) => (entered = resolve));
+    const stopped = new Promise<void>((resolve) => (stop = resolve));
+    const cancel = vi.fn(() => stop());
+    f.session.run.mockReturnValueOnce({
+      ...f.handle,
+      // eslint-disable-next-line require-yield -- This fixture fails or waits for cancellation without emitting model events.
+      async *[Symbol.asyncIterator]() {
+        entered();
+        await stopped;
+      },
+      result: async () => ({
+        executionId: 'sdk-execution',
+        status: 'cancelled',
+        finalAnswer: '',
+        ...(initialInputCommitted === undefined ? {} : { initialInputCommitted })
+      }),
+      cancel
+    });
+    const pending = f.run('first', { clientMessageId: 'stopped' });
+    try {
+      await started;
+      expect(f.controller.cancel('first', 'INTERRUPT')).toBe(true);
+      expect(f.controller.cancel('first', 'CANCEL')).toBe(true);
+      expect(cancel).toHaveBeenCalledTimes(1);
+      await pending;
+      expect(f.host.emit).toHaveBeenCalledWith(
+        'first',
+        'run.cancelled',
+        { status: 'CANCELLED' },
+        'CANCELLED',
+        ...(initialInputCommitted === false ? ['stopped'] : [])
+      );
+      await f.run('second');
+      expect(f.session.run).toHaveBeenCalledTimes(2);
+      expect(f.host.emitItem).not.toHaveBeenCalled();
+    } finally {
+      stop();
+      await pending;
+      await f.close();
+    }
   }
-});
+);
 
 it.each(['run', 'plan', 'compact'] as const)(
   'cancels %s preparation even when its pending setup fails',
   async (mode) => {
     const f = await fixture('open', mode);
-    const pending = f.run('first');
+    const pending = f.run('first', { clientMessageId: 'stopped' });
     try {
       await f.reached;
       expect(f.controller.cancel('first', 'CANCEL')).toBe(true);
@@ -821,7 +830,8 @@ it.each(['run', 'plan', 'compact'] as const)(
         'first',
         'run.cancelled',
         { status: 'CANCELLED' },
-        'CANCELLED'
+        'CANCELLED',
+        ...(mode === 'compact' ? [] : ['stopped'])
       );
       expect(f.session[mode]).not.toHaveBeenCalled();
       expect(f.host.active.has('first')).toBe(false);

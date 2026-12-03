@@ -862,6 +862,7 @@ export function createSessionExecutionFactory(ports: {
           const entered = await startInitialInput({
             input,
             internal,
+            recordInitialInputCommit: (state) => executionOwner.recordInitialInputCommit(state),
             notifyInitialUserInput: () => emit({ type: 'input.committed' }),
             restoredImages: hasRestoredUserImages,
             operation,

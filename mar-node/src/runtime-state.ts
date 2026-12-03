@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { RuntimeApprovals } from './session/runtime/approvals.js';
-import { conversationClientMessageId } from './session/conversation-identity.js';
 import {
   projectConversationEvent,
   conversationItemFromEvent,
@@ -1370,6 +1369,30 @@ export class NodeRuntimeState {
     if (reference === undefined) return undefined;
     return (this.turns.get(reference.sessionId) ?? []).find((turn) => turn.id === reference.turnId);
   }
+  /** Drop only the settled provisional input, not other visible items or earlier Turns. */
+  discardUncommittedInput(executionId: string, clientMessageId: string): boolean {
+    const turn =
+      this.conversationTurnForExecution(executionId) ?? this.conversationTurnForRun(executionId);
+    if (turn?.status !== 'CANCELLED' && turn?.status !== 'INTERRUPTED') return false;
+    const user = turn.items.find((item) => item.id === turn.userItemId);
+    if (
+      user?.kind !== 'user_message' ||
+      !isRecord(user.payload) ||
+      user.payload.clientMessageId !== clientMessageId
+    )
+      return false;
+    const items = turn.items.filter((item) => item.id !== user.id);
+    const turns = (this.turns.get(turn.sessionId) ?? []).flatMap((candidate) =>
+      candidate.id !== turn.id
+        ? [candidate]
+        : items.length > 0
+          ? [{ ...turn, userItemId: null, items }]
+          : []
+    );
+    this.turns.set(turn.sessionId, turns);
+    this.pruneRetainedExecutionTurns(turn.sessionId, new Set(turns.map(({ id }) => id)));
+    return true;
+  }
   listConversationItems(input: {
     readonly sessionId: string;
     readonly cursor?: string;
@@ -1594,22 +1617,6 @@ export class NodeRuntimeState {
     for (const key of this.failedMessageSubmissions.keys())
       if (key.startsWith(`${sessionId}\u0000`)) this.failedMessageSubmissions.delete(key);
     return this.replaceSession(sessionId, { lastActivityAt });
-  }
-  /** Remove only the retained local tail after the catalog verifies it has no native input. */
-  removeLocalConversationTail(sessionId: string, turnId: string): NodeAgentSession {
-    const session = this.requireSession(sessionId);
-    const turns = this.turns.get(sessionId) ?? [];
-    const tail = turns.at(-1);
-    if (!this.sessionHistoryMutations.has(sessionId) || tail?.id !== turnId)
-      throw new Error('SESSION_ROLLBACK_TARGET_INVALID');
-    const retained = turns.slice(0, -1);
-    this.turns.set(sessionId, retained);
-    this.pruneRetainedExecutionTurns(sessionId, new Set(retained.map((turn) => turn.id)));
-    const clientMessageId = conversationClientMessageId(tail);
-    const submission = `${sessionId}\u0000${clientMessageId}`;
-    if (clientMessageId !== null && this.terminalMessageSubmissions.get(submission) === tail.runId)
-      this.terminalMessageSubmissions.delete(submission);
-    return session;
   }
   removeWorkspace(workspaceId: string): void {
     if (this.hasActiveWorkspaceLease(workspaceId)) throw new Error('WORKSPACE_BUSY');

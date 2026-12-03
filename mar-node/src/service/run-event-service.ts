@@ -28,6 +28,7 @@ export interface RunEventServiceOptions {
   readonly rejectBootstrap: (sessionId: string, code: string) => void;
   readonly emitWorkbench: (category: WorkbenchEventCategory, payload: unknown) => void;
   readonly cleanupAttachments: (runId: string) => void;
+  readonly resetConversationWatch?: (sessionId: string) => void;
   readonly refreshAttachments?: (sessionId: string) => void;
   readonly expireImages: (runId: string) => void;
   readonly scheduleContextRefresh: (sessionId: string) => void;
@@ -68,7 +69,13 @@ export class RunEventService {
 
   constructor(private readonly options: RunEventServiceOptions) {}
 
-  emit(runId: string, eventType: string, payload: unknown, status?: RunnerExecutionStatus): void {
+  emit(
+    runId: string,
+    eventType: string,
+    payload: unknown,
+    status?: RunnerExecutionStatus,
+    uncommittedClientMessageId?: string
+  ): void {
     if (eventType === 'run.usage') {
       this.emitRequestUsage(runId, payload);
       return;
@@ -100,7 +107,7 @@ export class RunEventService {
       return;
     }
     this.flushText(runId);
-    this.emitNow(runId, eventType, payload, status);
+    this.emitNow(runId, eventType, payload, status, uncommittedClientMessageId);
   }
 
   /** Projects normalized request facts before accounting; ordering belongs to Runtime. */
@@ -193,7 +200,8 @@ export class RunEventService {
     executionId: string,
     eventType: string,
     payload: unknown,
-    executionStatus?: RunnerExecutionStatus
+    executionStatus?: RunnerExecutionStatus,
+    uncommittedClientMessageId?: string
   ): void {
     const run = this.options.runtime.getRun(executionId);
     if (run === undefined) return;
@@ -242,6 +250,7 @@ export class RunEventService {
     let finalStatus: ExecutionTerminalResult['finalStatus'];
     let observedTerminalStatus: RunnerExecutionStatus | undefined;
     let manuallyInterrupted = false;
+    let discardedInput = false;
     if (terminalExecution) {
       const parsedStop = isPlainRecord(payload)
         ? permissionStopSchema.safeParse(payload.permissionStop)
@@ -252,11 +261,13 @@ export class RunEventService {
         eventType,
         payload,
         status,
+        ...(uncommittedClientMessageId === undefined ? {} : { uncommittedClientMessageId }),
         ...(parsedStop?.success ? { permissionStop: parsedStop.data } : {})
       });
       recorded = result.recorded;
       if (recorded === undefined) return;
       finalStatus = result.finalStatus;
+      discardedInput = result.discardedInput === true;
       // An accepted current Execution can settle while its Run retains the queue and lease.
       observedTerminalStatus = finalStatus;
       if (observedTerminalStatus === undefined && currentExecutionId === executionId)
@@ -336,7 +347,10 @@ export class RunEventService {
           (previousGroups.get(item.id)?.id !== item.processGroup?.id ||
             previousGroups.get(item.id)?.isStart !== item.processGroup?.isStart)
       );
-    if (targetsCurrentTurn)
+    if (discardedInput) {
+      // Ordinary refreshes merge history and would keep the discarded provisional Turn.
+      this.options.resetConversationWatch?.(run.sessionId);
+    } else if (targetsCurrentTurn)
       this.emitWorkbench(
         'conversation',
         createdTurn === undefined && !correctedGroups
@@ -369,6 +383,7 @@ export class RunEventService {
     // A completed reply has already been delivered through its own stream event. Only a
     // continuing Run, an exceptional termination, or a pending item needs a final Turn update.
     if (
+      !discardedInput &&
       targetsCurrentTurn &&
       createdTurn === undefined &&
       (finalStatus !== 'SUCCEEDED' ||

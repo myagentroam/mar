@@ -147,6 +147,91 @@ async function waitForGate(
   ]);
 }
 
+describe('initial input commit evidence on cancellation', () => {
+  it.each([false, true])('reports whether the initial input was saved (%s)', async (committed) => {
+    const f = await fixture();
+    const handle = f.session.run({ prompt: 'cancelled input', clientMessageId: 'input-to-stop' });
+    if (committed) await waitForGate(handle, f.started, 'initial model request');
+    handle.cancel();
+    await expect(handle.result()).resolves.toMatchObject({
+      status: 'cancelled',
+      initialInputCommitted: committed
+    });
+    const history = await f.catalog.history(f.session.id);
+    expect(history.entries.some((entry) => entry.kind === 'user')).toBe(committed);
+  });
+
+  it.each([false, true])(
+    'uses the writer outcome when cancellation races initial input admission (%s)',
+    async (admitted) => {
+      const f = await fixture();
+      const writing = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const append = JsonlSessionStore.prototype.append;
+      const spy = vi
+        .spyOn(JsonlSessionStore.prototype, 'append')
+        .mockImplementation(async function (this: JsonlSessionStore, sessionId, record, options) {
+          if (record.type !== 'turn.user') return append.call(this, sessionId, record, options);
+          writing.resolve();
+          await release.promise;
+          // After admission the actual writer finishes without checking the signal again.
+          return append.call(this, sessionId, record, admitted ? undefined : options);
+        });
+      try {
+        const handle = f.session.run({ prompt: 'input at the write boundary' });
+        await waitForGate(handle, writing.promise, 'initial input writer');
+        handle.cancel();
+        release.resolve();
+        await expect(handle.result()).resolves.toMatchObject({
+          status: 'cancelled',
+          initialInputCommitted: admitted
+        });
+        const history = await f.catalog.history(f.session.id);
+        expect(history.entries.some((entry) => entry.kind === 'user')).toBe(admitted);
+      } finally {
+        release.resolve();
+        spy.mockRestore();
+      }
+    }
+  );
+
+  it.each(['turn.user', 'input.applied'])(
+    'does not report an uncommitted input when cancellation races a failure writing %s',
+    async (recordType) => {
+      const f = await fixture();
+      const admitted = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const append = JsonlSessionStore.prototype.append;
+      const spy = vi
+        .spyOn(JsonlSessionStore.prototype, 'append')
+        .mockImplementation(async function (this: JsonlSessionStore, sessionId, record, options) {
+          if (record.type === recordType) {
+            admitted.resolve();
+            await release.promise;
+            throw new Error('Write outcome unavailable');
+          }
+          return append.call(this, sessionId, record, options);
+        });
+      try {
+        const handle = f.session.run({
+          prompt: 'uncertain input',
+          clientMessageId: 'input-to-stop'
+        });
+        await waitForGate(handle, admitted.promise, 'initial input writer');
+        handle.cancel();
+        release.resolve();
+        const result = await handle.result();
+        expect(result.status).toBe('cancelled');
+        if (recordType === 'turn.user') expect(result).not.toHaveProperty('initialInputCommitted');
+        else expect(result.initialInputCommitted).toBe(true);
+      } finally {
+        release.resolve();
+        spy.mockRestore();
+      }
+    }
+  );
+});
+
 async function collectEvents(
   handle: AsyncIterable<AgentEvent>,
   onEvent?: (event: AgentEvent) => void

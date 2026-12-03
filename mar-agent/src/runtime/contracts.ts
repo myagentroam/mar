@@ -25,6 +25,8 @@ export interface ExecutionResult {
   permissionStop?: import('../tools/permission-contract.js').PermissionStop;
   /** The input hook answered without admitting input; no model Turn was requested. */
   inputHandled?: boolean;
+  /** For a cancelled run or plan: whether its initial input was stored. Omitted if unknown. */
+  initialInputCommitted?: boolean;
   errorCode?: string;
   errorMessage?: string;
 }

@@ -470,27 +470,6 @@ export class ConversationHistoryService {
     }
     if (locatingBoundary) throw new Error('EVENT_CURSOR_INVALID');
     const turns = merged.slice(-limit);
-    const tailIndex = turns.findLastIndex((turn) => turn.items.length > 0);
-    const tail = turns[tailIndex];
-    // A cancellation can leave SDK lifecycle records without any visible message.
-    // Only the unmatched visible tail can be removed without mutating that history.
-    if (
-      input.cursor === undefined &&
-      !this.options.hasActiveRun(session) &&
-      tail !== undefined &&
-      tail === runtime.at(-1) &&
-      tail.status === 'INTERRUPTED' &&
-      tail.runId !== null &&
-      tail.userItemId !== null &&
-      tail.items.length === 1 &&
-      tail.items[0]?.kind === 'user_message' &&
-      tail.items[0].id === tail.userItemId &&
-      tail.items[0].status === 'COMPLETED' &&
-      tail.rewind === undefined &&
-      !native.some((turn) => turn.id === tail.id)
-    ) {
-      turns[tailIndex] = { ...tail, rollbackBoundary: tail.id };
-    }
     const nextCursor =
       turns.length > 0 && (merged.length > turns.length || !exhausted)
         ? encodeIdleMarHistoryCursor({

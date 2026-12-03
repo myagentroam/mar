@@ -106,7 +106,6 @@ export interface NodeConversationTurn {
   readonly effort: string | null;
   readonly access: string | null;
   readonly rewind?: { readonly before: string | null; readonly after: string };
-  readonly rollbackBoundary?: string;
   readonly items: readonly NodeConversationItem[];
   readonly startedAt: number | null;
   readonly completedAt: number | null;

@@ -87,12 +87,14 @@ export interface ExecutionTerminalInput {
   readonly payload: unknown;
   readonly status: Exclude<RunnerExecutionStatus, 'STARTING' | 'RUNNING'>;
   readonly permissionStop?: PermissionStop;
+  readonly uncommittedClientMessageId?: string;
 }
 
 export interface ExecutionTerminalResult {
   readonly recorded: ReturnType<NodeRuntimeState['appendRunEvent']>;
   readonly finalStatus?: 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED';
   readonly manuallyInterrupted: boolean;
+  readonly discardedInput?: true;
   readonly goalUpdate?: { readonly session: NodeAgentSession; readonly goal: GoalState };
   readonly queueChangedSessionId?: string;
 }
@@ -191,6 +193,9 @@ export class ContinuousRunCoordinator<TAttachment> {
   acceptExecutionTerminal(input: ExecutionTerminalInput): ExecutionTerminalResult {
     const run = this.options.runtime.getRun(input.executionId);
     if (run === undefined) return { recorded: undefined, manuallyInterrupted: false };
+    const uncommittedClientMessageId =
+      (input.status === 'CANCELLED' ? input.uncommittedClientMessageId : undefined) ??
+      this.stoppedBeforeDispatch(run, input);
     // A requested replacement must hand off to its successor; only an unexpected stop pauses FIFO.
     const unexpectedInterruption =
       (input.status === 'INTERRUPTED' || input.status === 'CANCELLED') &&
@@ -230,13 +235,39 @@ export class ContinuousRunCoordinator<TAttachment> {
         input.status === 'CANCELLED' || manuallyInterrupted ? 'INTERRUPTED' : input.status;
       this.options.runtime.finishRun(run.id, finalStatus);
     }
+    const discardedInput =
+      uncommittedClientMessageId !== undefined &&
+      this.options.runtime.discardUncommittedInput(input.executionId, uncommittedClientMessageId);
     return {
       recorded,
       manuallyInterrupted,
       ...(finalStatus === undefined ? {} : { finalStatus }),
+      ...(discardedInput ? { discardedInput: true } : {}),
       ...goalResult,
       ...(stop === undefined ? {} : { queueChangedSessionId: run.sessionId })
     };
+  }
+
+  private stoppedBeforeDispatch(
+    run: NodeAgentRun,
+    input: ExecutionTerminalInput
+  ): string | undefined {
+    // Only the dispatch owner can confirm a Stop before run.start. After handoff,
+    // lack of visible output or a rewind boundary says nothing about SDK admission.
+    const executionId = this.options.runtime.currentExecutionId(run.id);
+    if (
+      run.runner !== 'mar-agent' ||
+      run.status !== 'CANCELLING' ||
+      input.status !== 'INTERRUPTED' ||
+      input.executionId !== (executionId ?? run.id) ||
+      this.executionDispatches.get(input.executionId) === null ||
+      this.options.runtime.isExecutionActive(input.executionId) ||
+      this.options.runtime.conversationTurnForRun(run.id)?.status !== 'PREPARING'
+    )
+      return undefined;
+    return executionId === undefined
+      ? (run.clientMessageId ?? undefined)
+      : this.preparedInputs.get(executionId)?.clientMessageId;
   }
 
   suspend(): void {
