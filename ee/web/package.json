@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam-enterprise/web-implementation",
-  "version": "0.15.64",
+  "version": "0.15.65",
   "private": true,
   "type": "module",
   "scripts": {
