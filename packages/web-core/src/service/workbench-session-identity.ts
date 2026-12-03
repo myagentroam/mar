@@ -78,12 +78,14 @@ export function createWorkbenchSessionIdentity(input: {
   ): void {
     if (previousId === nextId) return;
     const target = { kind: 'session' as const, nodeId, workspaceId };
-    submissionOwner.transfer(
-      submissionOwner.forTarget({ ...target, sessionId: previousId }),
-      submissionOwner.forTarget({ ...target, sessionId: nextId }),
-      previousId,
-      nextId
-    );
+    for (const operation of ['submit', 'stop'] as const) {
+      submissionOwner.transfer(
+        submissionOwner.forTarget({ ...target, sessionId: previousId }, operation),
+        submissionOwner.forTarget({ ...target, sessionId: nextId }, operation),
+        previousId,
+        nextId
+      );
+    }
   }
 
   function replaceSessionForTarget(

@@ -156,16 +156,21 @@ export class ConversationSegmentService {
         // Preserve the bounded live window without crossing its deferred history boundary.
         limit: boundary === undefined ? Math.min(limit, MAX_INITIAL_TURN_PAGE_SIZE) : 1
       });
-      metadata ??= {
-        snapshotSequence: page.snapshotSequence,
-        source: page.source,
-        readAt: page.readAt,
-        latestVisibleAt: page.latestVisibleAt,
-        ...(boundary === undefined && page.deferredOlderHistory === true
-          ? { deferredOlderHistory: true }
-          : {})
-      };
       const pageSegments = page.turns.flatMap(conversationSegments);
+      // An empty live window is not the end of direct history. Watch projects its own snapshot.
+      const deferOlderHistory =
+        boundary === undefined &&
+        page.deferredOlderHistory === true &&
+        (pageSegments.length > 0 || page.nextCursor === null);
+      if (boundary !== undefined || page.deferredOlderHistory !== true || deferOlderHistory) {
+        metadata ??= {
+          snapshotSequence: page.snapshotSequence,
+          source: page.source,
+          readAt: page.readAt,
+          latestVisibleAt: page.latestVisibleAt,
+          ...(deferOlderHistory ? { deferredOlderHistory: true } : {})
+        };
+      }
       let eligible = pageSegments;
       if (locatingBoundary) {
         const boundaryIndex = pageSegments.findIndex(
@@ -183,7 +188,7 @@ export class ConversationSegmentService {
         collected.unshift(...take);
         oldestTurnCursor = turnCursor ?? null;
       }
-      if (boundary === undefined && page.deferredOlderHistory === true) break;
+      if (deferOlderHistory) break;
       if (collected.length >= limit || page.nextCursor === null) break;
       if (visited.has(page.nextCursor)) throw new Error('EVENT_CURSOR_INVALID');
       visited.add(page.nextCursor);

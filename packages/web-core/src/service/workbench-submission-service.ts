@@ -34,8 +34,9 @@ export function createWorkbenchSubmissionOwner() {
   const targets = new Map<string, object>();
   const finishes = new Set<() => boolean>();
   const targetKeys = new WeakMap<object, string>();
-  function forTarget(target: DraftTarget): object {
+  function forTarget(target: DraftTarget, operation: 'submit' | 'stop' = 'submit'): object {
     const key = JSON.stringify([
+      operation,
       target.nodeId,
       target.workspaceId,
       target.kind,

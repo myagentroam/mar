@@ -5,7 +5,7 @@ import type { AgentRun, GoalExitSummary } from '../model/workbench.js';
 import type { createRunService } from './run-service.js';
 import { translate } from './locale-preference-service.js';
 import { errorCode } from '../util/api-error.js';
-import { createWorkbenchSubmissionService } from './workbench-submission-service.js';
+import { createWorkbenchSubmissionOwner } from './workbench-submission-service.js';
 
 interface WorkbenchRunControlServiceOptions {
   readonly workspaceTarget: Readonly<Ref<WorkspaceTarget | undefined>>;
@@ -18,13 +18,21 @@ interface WorkbenchRunControlServiceOptions {
   readonly sessionPathId: (sessionId: string) => string;
   readonly errorMessage: (error: unknown) => string;
   readonly currentRevision: () => number;
+  readonly submissions?: ReturnType<typeof createWorkbenchSubmissionOwner>;
 }
 
 /** Owns interrupt admission and Run reconciliation, independently of Composer sends. */
 export function createWorkbenchRunControlService(options: WorkbenchRunControlServiceOptions) {
   const scope = getCurrentScope();
-  const stop = createWorkbenchSubmissionService();
-  if (scope !== undefined) onScopeDispose(stop.clear);
+  const submissions = options.submissions ?? createWorkbenchSubmissionOwner();
+  if (scope !== undefined && options.submissions === undefined) onScopeDispose(submissions.clear);
+  // Both panes bind Stop to the same Session, without taking its Composer submission slot.
+  const stop = submissions.bind(() => {
+    const workspace = options.workspaceTarget.value;
+    const sessionId = options.selectedSessionId.value;
+    if (workspace === undefined || sessionId === undefined) return undefined;
+    return submissions.forTarget({ ...workspace, kind: 'session', sessionId }, 'stop');
+  });
   const missingRunError = (error: unknown) => errorCode(error) === 'RUN_NOT_FOUND';
 
   async function stopActiveRun(): Promise<void> {

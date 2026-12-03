@@ -265,6 +265,7 @@ export function createWorkbenchPageController<
   const notice = showMessage;
   onBeforeUnmount(clearMessages);
   const submissionOwner = createWorkbenchSubmissionOwner();
+  onBeforeUnmount(submissionOwner.clear);
   const workspaceSelection = createWorkbenchWorkspaceSelection();
   const workspaceTarget = workspaceSelection.target;
   const sessionSelection = createWorkbenchSessionSelection(workspaceTarget);
