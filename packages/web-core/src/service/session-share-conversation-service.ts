@@ -383,8 +383,7 @@ export function createSessionShareConversationService(options: {
     runService: runState,
     request,
     sessionPathId: encodeURIComponent,
-    errorMessage,
-    beginSubmission: submission.begin
+    errorMessage
   });
   const queueEditor = createComposerQueueService();
   const queueActions = createWorkspaceQueueService({

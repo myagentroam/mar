@@ -33,15 +33,6 @@ interface CommandResult {
   readonly run?: AgentRun;
 }
 
-interface RecoverableComposerInput {
-  readonly target: WorkspaceTarget;
-  readonly clientMessageId: string;
-  readonly text: string;
-  readonly skills: readonly ComposerSkillToken[];
-  readonly references: readonly ComposerReference[] | undefined;
-  discardedSessionId?: string;
-}
-
 export interface WorkbenchSessionMessageOptions {
   readonly workspaceTarget: Readonly<Ref<WorkspaceTarget | undefined>>;
   readonly selectedSessionId: Readonly<Ref<string | undefined>>;
@@ -76,7 +67,6 @@ export interface WorkbenchSessionMessageOptions {
   readonly temporaryTitle: (content: string) => string;
   readonly consumeAttachments: (submitted: readonly ComposerAttachment[]) => void;
   readonly retainAttachments: (submitted: readonly ComposerAttachment[]) => () => void;
-  readonly recoverDiscardedInput?: boolean;
   readonly captureDraft: () =>
     | {
         readonly input: Ref<string>;
@@ -107,53 +97,11 @@ export function resolveSessionWorkspaceId(
   return selectedWorkspace?.id ?? session.workspaceId;
 }
 
-/** Owns local submission and draft settlement; Watch supplies discard facts and the receipt port projects Session/Run state. */
+/** Captures and settles user submissions; the supplied receipt port owns Session/Run projection. */
 export function createWorkbenchSessionMessageService(options: WorkbenchSessionMessageOptions) {
   const scope = getCurrentScope();
   const active = () => scope?.active !== false;
   let retryCandidate: { readonly signature: string; readonly clientMessageId: string } | undefined;
-  // A reset can beat its HTTP receipt; a queued receipt must not evict the running input.
-  let pendingRecovery: RecoverableComposerInput | undefined;
-  let acceptedRecovery: RecoverableComposerInput | undefined;
-
-  function restoreDiscardedInput(candidate: RecoverableComposerInput, sessionId: string) {
-    acceptedRecovery = undefined;
-    const target = options.workspaceTarget.value;
-    if (
-      !active() ||
-      target?.nodeId !== candidate.target.nodeId ||
-      target.workspaceId !== candidate.target.workspaceId ||
-      !options.composerOpen.value ||
-      options.selectedSessionId.value !== sessionId ||
-      options.selectedCommand.value !== undefined ||
-      options.attachments.value.length !== 0
-    )
-      return;
-    const draft = options.captureDraft();
-    if (
-      draft === undefined ||
-      draft.input.value !== '' ||
-      draft.skillTokens.value.length !== 0 ||
-      draft.references?.value.length
-    )
-      return;
-    draft.input.value = candidate.text;
-    draft.skillTokens.value = candidate.skills;
-    if (draft.references !== undefined && candidate.references !== undefined)
-      draft.references.value = candidate.references;
-    draft.persist();
-  }
-
-  function discardedInput(target: WorkspaceTarget, sessionId: string, clientMessageId: string) {
-    const matches = (
-      candidate: RecoverableComposerInput | undefined
-    ): candidate is RecoverableComposerInput =>
-      candidate?.clientMessageId === clientMessageId &&
-      candidate.target.nodeId === target.nodeId &&
-      candidate.target.workspaceId === target.workspaceId;
-    if (matches(acceptedRecovery)) restoreDiscardedInput(acceptedRecovery, sessionId);
-    else if (matches(pendingRecovery)) pendingRecovery.discardedSessionId = sessionId;
-  }
 
   const draftSignature = (
     nodeId: string,
@@ -320,6 +268,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
     let startedDraft = false;
     let submittedSession: Session | undefined;
     let submittedProvisional: Session | undefined;
+    let retryingUnsettledSend = false;
     let attemptedRetryCandidate:
       { readonly signature: string; readonly clientMessageId: string } | undefined;
     const submissionSessionId = options.selectedSessionId.value;
@@ -346,7 +295,6 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
     };
     const releaseAttachments = options.retainAttachments(command === undefined ? outgoing : []);
     let completedInSubmissionWindow = false;
-    let recoveryCandidate: RecoverableComposerInput | undefined;
     try {
       if (command?.id === 'fast' && command.runner === 'codex') {
         const result = await options.request<{ enabled: boolean }>('/api/runner-commands', {
@@ -431,24 +379,10 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
         outgoing
       );
       if (retryCandidate?.signature !== signature) retryCandidate = undefined;
+      retryingUnsettledSend = retryCandidate !== undefined;
       const clientMessageId = retryCandidate?.clientMessageId ?? createUuid();
       attemptedRetryCandidate = { signature, clientMessageId };
       retryCandidate = attemptedRetryCandidate;
-      if (
-        fromComposer &&
-        !preserveDraft &&
-        session.runner === 'mar-agent' &&
-        options.recoverDiscardedInput === true
-      ) {
-        recoveryCandidate = {
-          target,
-          clientMessageId,
-          text: originalInput,
-          skills: submittedSkillTokens,
-          references: submittedReferences
-        };
-        pendingRecovery = recoveryCandidate;
-      }
       options.scrollToLatest();
       const result = await options.request<SessionMessageResult>(
         createdDraft
@@ -514,26 +448,23 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
           if (draftReferences !== undefined) draftReferences.value = [];
         });
       }
-      if (recoveryCandidate !== undefined && pendingRecovery === recoveryCandidate) {
-        pendingRecovery = undefined;
-        if (
-          result.run !== undefined &&
-          result.queueItemId === undefined &&
-          (result.delivery === undefined || result.delivery === 'STARTED')
-        ) {
-          acceptedRecovery = recoveryCandidate;
-          // The Watch may already use the native Session ID promoted after the receipt.
-          if (recoveryCandidate.discardedSessionId !== undefined)
-            restoreDiscardedInput(recoveryCandidate, recoveryCandidate.discardedSessionId);
-        }
-      }
     } catch (error) {
-      if (pendingRecovery === recoveryCandidate) pendingRecovery = undefined;
       if (!active()) return;
-      if (retryCandidate === attemptedRetryCandidate && errorCode(error) !== undefined)
-        retryCandidate = undefined;
+      const code = errorCode(error);
+      const unconfirmed =
+        code === 'MESSAGE_INPUT_NOT_CONFIRMED' ||
+        code === 'NODE_REQUEST_TIMEOUT' ||
+        code === 'NETWORK_UNAVAILABLE';
+      // An offline retry never reached Node, so it cannot settle the original send.
+      const keepSendIdentity = unconfirmed || (retryingUnsettledSend && code === 'NODE_OFFLINE');
+      const currentAttempt =
+        attemptedRetryCandidate !== undefined && retryCandidate === attemptedRetryCandidate;
+      if (currentAttempt && code !== undefined && !keepSendIdentity) retryCandidate = undefined;
+      // A stopped admission may already have transferred the one-use uploads to the Run.
+      if (code === 'MESSAGE_SEND_CANCELLED') options.consumeAttachments(outgoing);
       completedInSubmissionWindow = finishSubmission();
-      if (startedDraft && completedInSubmissionWindow) {
+      // Keep the provisional identity while the start is uncertain so a retry uses the same ID.
+      if (startedDraft && !keepSendIdentity && (completedInSubmissionWindow || currentAttempt)) {
         const provisionalStillCurrent =
           submittedProvisional !== undefined &&
           options.sessions.value.includes(submittedProvisional);
@@ -547,12 +478,12 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
           options.draft?.restore();
         }
       }
-      if (completedInSubmissionWindow)
+      if (completedInSubmissionWindow && code !== 'MESSAGE_SEND_CANCELLED')
         options.notice(
           translate('generated.workbenchSessionMessageService.unableToSendTheMessage', {
             value0: options.errorMessage(error)
           }),
-          'error',
+          unconfirmed ? 'warning' : 'error',
           error
         );
     } finally {
@@ -563,7 +494,6 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
   }
 
   return {
-    discardedInput,
     send: (
       intent?: ComposerDeliveryIntent,
       preserveDraft?: boolean,

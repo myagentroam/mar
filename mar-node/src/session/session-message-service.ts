@@ -71,6 +71,7 @@ interface SessionMessageServiceOptions {
   readonly workspacePath?: (workspaceId: string) => string | undefined;
   readonly present: (session: NodeAgentSession) => unknown;
   readonly emitSession: (session: NodeAgentSession) => void;
+  readonly awaitsMarAgentInput?: boolean;
   readonly channelToken: (sessionId: string) => string | undefined;
   readonly goalMessage: (
     session: NodeAgentSession,
@@ -277,7 +278,12 @@ export class SessionMessageService {
     );
     if (preparationFailure !== undefined) throw new Error(preparationFailure);
     const existing = this.options.runtime.findMessageSubmission(session.id, clientMessageId);
-    if (existing !== undefined)
+    if (existing !== undefined) {
+      const code =
+        existing.kind === 'run'
+          ? await this.options.coordinator.pendingInitialInput(existing.run.id)
+          : undefined;
+      if (code !== undefined) throw new Error(code);
       return {
         session: this.options.present(session),
         run: existing.run,
@@ -291,6 +297,7 @@ export class SessionMessageService {
           existing.kind === 'queue' ? existing.item.id : undefined
         )
       };
+    }
     const internalGoalRef =
       internalGoal && isGoalRef(input.__goalRef) ? input.__goalRef : undefined;
     if (
@@ -385,6 +392,13 @@ export class SessionMessageService {
           }
         : this.options.coordinator.accept(acceptedMessage, secretEnvironment);
       const submissionId = created.queueItem?.id ?? created.run!.id;
+      const initialInput =
+        userMessage &&
+        session.runner === 'mar-agent' &&
+        created.queueItem === undefined &&
+        this.options.awaitsMarAgentInput === true
+          ? this.options.coordinator.expectInitialInput(submissionId)
+          : undefined;
       const sessionForPresentation =
         input.__goal === true
           ? session
@@ -576,15 +590,26 @@ export class SessionMessageService {
           this.options.attachments.clear(submissionId);
           this.options.attachments.cleanup(submissionId);
           await this.options.attachments.discardFiles(submissionId);
+          // Stop can retire the Run while preparation is still cleaning up its own resources.
+          if (initialInput !== undefined && (await initialInput) === 'MESSAGE_SEND_CANCELLED')
+            throw new Error('MESSAGE_SEND_CANCELLED');
           throw error;
         }
       };
       const delivery = await prepare();
+      if (initialInput !== undefined) {
+        // Preparation transferred the attachments to the Run. A failed receipt must not undo it.
+        const code = await initialInput;
+        if (code !== undefined) throw new Error(code);
+      }
+      const current = this.options.runtime.getAgentSession(session.id) ?? sessionForPresentation;
       return {
-        session: this.options.present(
-          this.options.runtime.getAgentSession(session.id) ?? sessionForPresentation
-        ),
-        run: created.run,
+        session: this.options.present(current),
+        run:
+          initialInput === undefined
+            ? created.run
+            : (this.options.runtime.getWorkspaceRun(submissionId, current.workspaceId) ??
+              created.run),
         ...(created.queueItem === undefined ? {} : { queueItemId: created.queueItem.id }),
         delivery,
         idempotent: false,

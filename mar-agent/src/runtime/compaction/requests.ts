@@ -91,6 +91,7 @@ export class CompactRequests {
     }
     return {
       executionId: this.executionId,
+      initialInputCommit: () => Promise.resolve(undefined),
       [Symbol.asyncIterator]: () => queue[Symbol.asyncIterator](),
       result: () => {
         queue.discardIfUnobserved();

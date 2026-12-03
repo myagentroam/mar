@@ -2,6 +2,45 @@ import { expect, test } from '@playwright/test';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 import { mockSharedConversation } from './support/session-sharing-page.js';
 
+test('Shared conversation can Stop while a send is waiting for its receipt', async ({ page }) => {
+  await mockSharedConversation(page, 'en-US');
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'mar:session-share:visitor',
+      JSON.stringify({ visitorId: 'local-browser', name: 'Alice' })
+    );
+  });
+  const stopped = Promise.withResolvers<void>();
+  await page.route('**/api/session-shares/participants-test/messages', async (route) => {
+    await stopped.promise;
+    await route.fulfill({ status: 409, json: { error: 'MESSAGE_SEND_CANCELLED' } });
+  });
+  await page.route(
+    '**/api/session-shares/participants-test/runs/run-1/interrupt',
+    async (route) => {
+      await json(route, { run: { id: 'run-1', sessionId: 'session-1', status: 'CANCELLING' } });
+      stopped.resolve();
+    }
+  );
+  await page.goto('/share/participants-test');
+  const stop = page.getByRole('button', { name: 'Stop run', exact: true });
+  await expect(stop).toBeEnabled();
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+  await composer.fill('Keep this draft');
+  const pending = page.waitForRequest('**/api/session-shares/participants-test/messages');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await pending;
+  await expect(composer).toHaveValue('Keep this draft');
+  const cancelled = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/participants-test/messages') && response.status() === 409
+  );
+  await stop.click();
+  await cancelled;
+  await expect(page.locator('.composer-submitting')).toHaveCount(0);
+  await expect(composer).toHaveValue('Keep this draft');
+});
+
 test('Shared file previews keep the conversation visible and reuse its Watch', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await mockSharedConversation(page, 'en-US', '[Preview report](output/report.txt)');

@@ -1146,6 +1146,7 @@ function execution(
   let completed = false;
   return {
     executionId: 'execution-1',
+    initialInputCommit: async () => true,
     async *[Symbol.asyncIterator]() {
       for (const [index, event] of events.entries()) {
         yield event;

@@ -1230,18 +1230,18 @@ describe('shared Workbench state composition', () => {
             resolve = done;
           })
       ) as never;
-      const finish = vi.fn(() => true);
       const controls = scope.run(() =>
         pane.createRunControl({
           activeRun: computed(() => undefined),
           request,
           notice: vi.fn(),
           sessionPathId: String,
-          errorMessage: String,
-          beginSubmission: () => finish
+          errorMessage: String
         })
       )!;
+      const finishSend = pane.submission.begin('session:old', undefined, null)!;
       const stopping = controls.stopActiveRun();
+      expect(controls.pending.value).toBe(true);
       if (change === 'switch') {
         target.value = { ...target.value, sessionId: 'new' };
         target.value = { ...target.value, sessionId: 'old' };
@@ -1258,7 +1258,8 @@ describe('shared Workbench state composition', () => {
       await stopping;
       expect(pane.run.selectedRunId.value).toBeUndefined();
       expect(pane.run.runs.value).toEqual([]);
-      expect(finish).toHaveBeenCalled();
+      expect(controls.pending.value).toBe(false);
+      finishSend();
       scope.stop();
     }
   );

@@ -63,6 +63,7 @@ async function fixture(commitsInput: boolean | ((ordinal: number) => boolean) = 
     const executionId = `execution-${++ordinal}`;
     return {
       executionId,
+      initialInputCommit: async () => true,
       async *[Symbol.asyncIterator]() {
         yield {
           eventId: `started-${ordinal}`,

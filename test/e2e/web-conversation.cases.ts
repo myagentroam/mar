@@ -2805,17 +2805,10 @@ test('Image generation uses dedicated cards while ordinary image tools retain th
   await expect(page.getByRole('dialog', { name: 'generated.png' })).toBeVisible();
 });
 
-for (const variant of [
-  'mar-agent',
-  'codex',
-  'legacy mar-agent',
-  'uncommitted input',
-  'uncommitted input with new draft'
-] as const) {
-  const autoRemove = variant.startsWith('uncommitted input');
-  const preserveNewDraft = variant === 'uncommitted input with new draft';
+for (const variant of ['mar-agent', 'codex', 'legacy mar-agent', 'uncommitted input'] as const) {
+  const autoRemove = variant === 'uncommitted input';
   const title = autoRemove
-    ? `settles an uncommitted stopped message without Rollback (${variant})`
+    ? 'stops a pending send and keeps the uncommitted draft without Rollback'
     : `${variant} offers Rollback on terminal user messages and preserves the draft`;
   test(title, async ({ page }) => {
     const localOnly = variant === 'legacy mar-agent';
@@ -2828,7 +2821,7 @@ for (const variant of [
     await mockConsoleApi(
       page,
       'MANAGED',
-      ['history.read', 'turn.start'],
+      ['history.read', 'turn.start', 'turn.interrupt'],
       writes,
       'GIT_WORKSPACE',
       true,
@@ -2847,10 +2840,16 @@ for (const variant of [
       effort: 'high',
       access: 'full-access',
       activity: 'IDLE',
-      control: { level: 'MANAGED', capabilities: ['history.read', 'turn.start'] },
+      control: { level: 'MANAGED', capabilities: ['history.read', 'turn.start', 'turn.interrupt'] },
       runtime: {
         level: 'MANAGED',
-        capabilities: ['history.read', 'turn.start', 'session.rewind', 'session.rollback'],
+        capabilities: [
+          'history.read',
+          'turn.start',
+          'turn.interrupt',
+          'session.rewind',
+          'session.rollback'
+        ],
         reasonCode: null
       }
     };
@@ -2915,29 +2914,6 @@ for (const variant of [
     let rollbackApplied = false;
     let rollbackBody: Record<string, unknown> | undefined;
     let watchReads = 0;
-    let sentMessageId: string | undefined;
-    let sends = 0;
-    const stoppedRun = {
-      id: 'stopped-run',
-      sessionId: session.id,
-      workspaceId: session.workspaceId,
-      status: 'RUNNING',
-      recoveryState: 'ACTIVE'
-    };
-    if (autoRemove) {
-      await page.route('**/api/agent-sessions/session-1/messages', (route) => {
-        sends++;
-        sentMessageId = route.request().postDataJSON().clientMessageId;
-        return json(route, {
-          session: { ...session, activity: 'RUNNING' },
-          run: { ...stoppedRun, clientMessageId: sentMessageId },
-          delivery: 'STARTED'
-        });
-      });
-      await page.route('**/api/agent-runs/stopped-run/interrupt', (route) =>
-        json(route, { run: { ...stoppedRun, status: 'CANCELLING' } })
-      );
-    }
     await page.route(/\/api\/agent-sessions\?nodeId=node-1(?:&.*)?$/, (route) =>
       json(route, { sessions: [session], nextCursor: null })
     );
@@ -2972,11 +2948,29 @@ for (const variant of [
         page,
         route,
         session,
-        rollbackApplied || autoRemove
+        rollbackApplied
           ? snapshot([retainedSegment], 2)
-          : snapshot([retainedSegment, rollbackSegment], 1)
+          : snapshot(autoRemove ? [retainedSegment] : [retainedSegment, rollbackSegment], 1)
       );
     });
+    const cancelled = Promise.withResolvers<void>();
+    let sends = 0;
+    if (autoRemove) {
+      await page.route('**/api/agent-sessions/session-1/messages', async (route) => {
+        sends += 1;
+        await cancelled.promise;
+        await route.fulfill({ status: 409, json: { error: 'MESSAGE_SEND_CANCELLED' } });
+      });
+      await page.route(
+        /\/api\/agent-(?:runs|sessions)\/[^/?]+\/interrupt(?:\?.*)?$/,
+        async (route) => {
+          await json(route, {
+            run: { id: 'stopped-before-receipt', status: 'CANCELLING', sessionId: session.id }
+          });
+          cancelled.resolve();
+        }
+      );
+    }
 
     await page.goto('/console');
     await page.getByRole('button', { name: '进入控制台' }).click();
@@ -2993,13 +2987,9 @@ for (const variant of [
     });
     if (autoRemove) {
       const composer = page.getByRole('textbox', { name: '输入消息' });
-      const emitSnapshot = (
-        payload: unknown,
-        sequence: number,
-        discardedClientMessageId?: string
-      ) =>
+      const emitSnapshot = (payload: unknown, sequence: number, historyReset = false) =>
         page.evaluate(
-          ({ payload, sequence, discardedClientMessageId }) => {
+          ({ payload, sequence, historyReset }) => {
             const socket = (
               window as unknown as {
                 __consoleMockWorkbenchWebSocket: {
@@ -3015,37 +3005,34 @@ for (const variant of [
               revision: 1,
               snapshotSequence: sequence,
               expiresAt: Date.now() + 30_000,
-              ...(discardedClientMessageId === undefined
-                ? {}
-                : { historyReset: true, discardedClientMessageId }),
+              ...(historyReset ? { historyReset: true } : {}),
               payload
             });
           },
-          { payload, sequence, discardedClientMessageId }
+          { payload, sequence, historyReset }
         );
       await expect(page.getByText('保留的历史', { exact: true })).toBeVisible();
       await composer.fill('请重新检查这个问题');
       await page.getByRole('button', { name: '发送', exact: true }).click();
-      await expect(composer).toHaveValue('');
+      await expect.poll(() => sends).toBe(1);
       await emitSnapshot(
         {
-          ...snapshot([retainedSegment, { ...rollbackSegment, runId: stoppedRun.id }], 3),
-          session: { ...session, activity: 'RUNNING' },
-          runs: [{ ...stoppedRun, clientMessageId: sentMessageId }]
+          ...snapshot([retainedSegment, rollbackSegment], 2),
+          session: { ...session, activity: 'RUNNING' }
         },
-        3
+        2
       );
       await expect(userMessage).toBeVisible();
-      if (preserveNewDraft) await composer.fill('保留这份草稿');
-      const interrupted = page.waitForResponse((response) =>
-        response.url().endsWith('/stopped-run/interrupt')
+      await expect(composer).toHaveValue('请重新检查这个问题');
+      const rejected = page.waitForResponse(
+        (response) => response.url().endsWith('/messages') && response.status() === 409
       );
       await page.getByRole('button', { name: /停止运行/ }).click();
-      await interrupted;
-      await emitSnapshot(snapshot([retainedSegment], 7), 7, sentMessageId);
+      await rejected;
+      await emitSnapshot(snapshot([retainedSegment], 4), 4, true);
       await expect(userMessage).toHaveCount(0);
       await expect(page.getByText('保留的历史', { exact: true })).toBeVisible();
-      await expect(composer).toHaveValue(preserveNewDraft ? '保留这份草稿' : '请重新检查这个问题');
+      await expect(composer).toHaveValue('请重新检查这个问题');
       expect(sends).toBe(1);
       expect(rollbackBody).toBeUndefined();
       expect(watchReads).toBe(1);

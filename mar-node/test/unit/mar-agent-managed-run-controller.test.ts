@@ -187,6 +187,7 @@ describe('MAR Agent managed run projection', () => {
       const dispose = vi.fn(async () => undefined);
       const handle = () => ({
         executionId: 'execution-lock-error',
+        initialInputCommit: async () => false,
         async *[Symbol.asyncIterator]() {},
         result: async () => {
           throw lockFailure;
@@ -356,6 +357,7 @@ describe('MAR Agent managed run projection', () => {
       });
       const handle = () => ({
         executionId: 'execution',
+        initialInputCommit: async () => true,
         async *[Symbol.asyncIterator]() {},
         result: async () => ({
           executionId: 'execution',
@@ -514,6 +516,7 @@ describe('MAR Agent managed run projection', () => {
       permissionStopNext = false;
       return {
         executionId,
+        initialInputCommit: async () => true,
         async *[Symbol.asyncIterator]() {},
         result: async () => ({
           executionId,
@@ -680,6 +683,7 @@ describe('MAR Agent managed run projection', () => {
           executionIds.push(executionId);
           return {
             executionId,
+            initialInputCommit: async () => true,
             async *[Symbol.asyncIterator]() {},
             result: async () => {
               const tools =
@@ -899,6 +903,7 @@ describe('MAR Agent managed run projection', () => {
           const executionId = `sdk-execution-${++execution}`;
           return {
             executionId,
+            initialInputCommit: async () => true,
             async *[Symbol.asyncIterator]() {},
             result: async () => {
               const tools =
@@ -1066,6 +1071,7 @@ describe('MAR Agent managed run projection', () => {
     const reconfigureModels = vi.fn(async () => undefined);
     const handle = () => ({
       executionId: 'execution',
+      initialInputCommit: async () => true,
       async *[Symbol.asyncIterator]() {},
       result: async () => ({
         executionId: 'execution',
@@ -1231,6 +1237,7 @@ describe('MAR Agent managed run projection', () => {
       ];
     const handle = () => ({
       executionId: 'execution',
+      initialInputCommit: async () => true,
       async *[Symbol.asyncIterator]() {},
       result: async () => ({
         executionId: 'execution',
@@ -1404,6 +1411,7 @@ describe('MAR Agent managed run projection', () => {
     const reconfigureModels = vi.fn(async () => undefined);
     const handle = () => ({
       executionId: 'execution',
+      initialInputCommit: async () => true,
       async *[Symbol.asyncIterator]() {},
       result: async () => ({
         executionId: 'execution',
@@ -1577,6 +1585,7 @@ describe('MAR Agent managed run projection', () => {
       });
       const handle = () => ({
         executionId: 'execution',
+        initialInputCommit: async () => true,
         async *[Symbol.asyncIterator]() {},
         result: async () => ({
           executionId: 'execution',

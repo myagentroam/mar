@@ -184,6 +184,7 @@ describe('initial input commit evidence on cancellation', () => {
       await waitForGate(handle, entered.promise, 'initial prompt admission');
       handle.cancel();
       release.resolve();
+      await expect(handle.initialInputCommit()).resolves.toBe(false);
       await expect(handle.result()).resolves.toMatchObject({
         status: 'cancelled',
         initialInputCommitted: false
@@ -255,8 +256,13 @@ describe('initial input commit evidence on cancellation', () => {
           clientMessageId: 'input-to-stop'
         });
         await waitForGate(handle, admitted.promise, 'initial input writer');
+        // A subsequent record and the event stream may still be blocked.
+        if (recordType === 'input.applied')
+          await expect(handle.initialInputCommit()).resolves.toBe(true);
         handle.cancel();
         release.resolve();
+        if (recordType === 'turn.user')
+          await expect(handle.initialInputCommit()).resolves.toBeUndefined();
         const result = await handle.result();
         expect(result.status).toBe('cancelled');
         if (recordType === 'turn.user') expect(result).not.toHaveProperty('initialInputCommitted');

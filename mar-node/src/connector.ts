@@ -760,6 +760,8 @@ export class NodeConnector {
         syncTitle: (nativeSessionId, cwd) =>
           this.managedRunnerSessions.refreshTitle(nativeSessionId, nativeSessionId, cwd),
         captureTitleUsage: (runId) => this.modelUsage.captureRecorder(runId),
+        settleSdkInitialInput: (executionId, outcome) =>
+          this.continuousRunCoordinator.settleSdkInitialInput(executionId, outcome),
         emit: (runId, eventType, payload, status, uncommittedClientMessageId) =>
           this.runEventBridge.emitRun(
             runId,
@@ -1464,6 +1466,7 @@ export class NodeConnector {
     this.workspaceUploadService = this.workspaceResources.uploads;
     this.invalidateWorkspaceFiles = this.workspaceResources.invalidateFiles;
     this.sessionMessageService = new SessionMessageService({
+      awaitsMarAgentInput: this.fakeRunner === undefined,
       resolveExecutionDirectory,
       runtime: this.runtime,
       uploads: this.workspaceUploadService,
@@ -1896,8 +1899,7 @@ export class NodeConnector {
       rejectBootstrap: (sessionId, code) => this.sessionIdentityService.reject(sessionId, code),
       emitWorkbench: (category, payload) => this.publishWorkbenchEvent(category, payload),
       cleanupAttachments: (runId) => this.runAttachmentService.cleanup(runId),
-      resetConversationWatch: (sessionId, discardedClientMessageId) =>
-        this.nativeSessionWatchService.invalidate(sessionId, discardedClientMessageId),
+      resetConversationWatch: (sessionId) => this.nativeSessionWatchService.invalidate(sessionId),
       refreshAttachments: (sessionId) => this.runAttachmentService.refreshSession(sessionId),
       expireImages: (runId) => this.runAttachmentService.expire(runId),
       scheduleContextRefresh: (sessionId) => this.sessionContextService.schedule(sessionId),

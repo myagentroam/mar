@@ -29,15 +29,17 @@ describe('Shared Run interrupt control', () => {
       runService,
       request: vi.fn(() => new Promise((resolve) => (resolveRequest = resolve))) as never,
       sessionPathId: (value) => value,
-      errorMessage: () => 'error',
-      beginSubmission: () => () => true
+      errorMessage: () => 'error'
     });
 
     const firstStop = controller.stopActiveRun();
+    expect(controller.pending.value).toBe(true);
+    await controller.stopActiveRun();
     resolveRequest({
       run: { ...run, status: 'CANCELLING' }
     });
     await firstStop;
+    expect(controller.pending.value).toBe(false);
     expect(runService.runs.value[0]?.status).toBe('CANCELLING');
     expect(notice).not.toHaveBeenCalled();
 
@@ -77,8 +79,7 @@ describe('Shared Run interrupt control', () => {
         }
       })) as never,
       sessionPathId: (value) => value,
-      errorMessage: () => 'error',
-      beginSubmission: () => () => true
+      errorMessage: () => 'error'
     });
 
     await controller.stopActiveRun();
@@ -110,8 +111,7 @@ describe('Shared Run interrupt control', () => {
       runService,
       request: request as never,
       sessionPathId: (value) => value,
-      errorMessage: () => 'error',
-      beginSubmission: () => () => true
+      errorMessage: () => 'error'
     });
 
     const stopping = controller.stopActiveRun();
@@ -159,8 +159,7 @@ describe('Shared Run interrupt control', () => {
       runService,
       request: vi.fn(() => new Promise((_resolve, reject) => (rejectRequest = reject))) as never,
       sessionPathId: (value) => value,
-      errorMessage: () => 'INTERRUPT_DENIED',
-      beginSubmission: () => () => true
+      errorMessage: () => 'INTERRUPT_DENIED'
     });
 
     const stopping = controller.stopActiveRun();
@@ -211,8 +210,7 @@ describe('Shared Run interrupt control', () => {
           throw error;
         }) as never,
         sessionPathId: (value) => value,
-        errorMessage: String,
-        beginSubmission: () => () => true
+        errorMessage: String
       });
 
       await controller.stopActiveRun();
@@ -244,8 +242,7 @@ describe('Shared Run interrupt control', () => {
         throw error;
       }) as never,
       sessionPathId: (value) => value,
-      errorMessage: () => 'INTERRUPT_DENIED',
-      beginSubmission: () => () => true
+      errorMessage: () => 'INTERRUPT_DENIED'
     });
 
     const stopping = controller.stopActiveRun();

@@ -88,9 +88,12 @@ interface ExecutionFinalization {
 /** Resources and settlement of one Execution, independent of its Session identity. */
 export class SessionExecution {
   private initialInputCommitted: boolean | undefined = false;
+  private readonly initialInputReceipt = Promise.withResolvers<boolean | undefined>();
 
   recordInitialInputCommit(state: boolean | undefined): void {
     this.initialInputCommitted = state;
+    // The append is authoritative even if a later event or model step stalls or fails.
+    if (state === true) this.initialInputReceipt.resolve(true);
   }
 
   #observedTerminal:
@@ -589,9 +592,15 @@ export class SessionExecution {
         await input.finalize(failed);
       }
     });
+    const settle = (status: ExecutionResult['status']) => {
+      this.initialInputReceipt.resolve(
+        this.kind === 'compact' ? undefined : this.initialInputCommitted
+      );
+      input.settle(status);
+    };
     void result.then(
-      (outcome) => input.settle(outcome.status),
-      () => input.settle('failed')
+      (outcome) => settle(outcome.status),
+      () => settle('failed')
     );
     // Forward the result after registering settlement, even if no caller awaits it.
     void this.completion.promise.catch(() => undefined);
@@ -610,6 +619,7 @@ export class SessionExecution {
       },
       executionId: this.executionId,
       turnId: this.turnId,
+      initialInputCommit: () => this.initialInputReceipt.promise,
       [Symbol.asyncIterator]: () => this.events[Symbol.asyncIterator](),
       result: () => {
         this.events.discardIfUnobserved();

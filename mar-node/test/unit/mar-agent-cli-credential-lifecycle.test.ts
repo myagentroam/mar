@@ -61,6 +61,7 @@ const runCredentialLifecycle = async (usesGit: boolean, explicitLifecycle: boole
         const executionId = `sdk-${++execution}`;
         return {
           executionId,
+          initialInputCommit: async () => true,
           async *[Symbol.asyncIterator]() {},
           result: async () => {
             const context = {

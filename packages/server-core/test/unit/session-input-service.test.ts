@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SessionInputService } from '../../src/session-input-service.js';
+import { NodeRequestAdmissionError, NodeRequestError } from '../../src/node-request-error.js';
 import { MarAgentRuntimeModelService } from '../../src/mar-agent-runtime-model-service.js';
-import { marAgentStoredModelConfigurationSchema } from '@myagentroam/protocol';
+import { marAgentStoredModelConfigurationSchema, publicErrorMessage } from '@myagentroam/protocol';
 import type {
   MarctlServerUrlForNode,
   MarctlUserCredentials
@@ -43,6 +44,43 @@ function fixture(
 }
 
 describe('SessionInputService execution entry', () => {
+  it.each(['start', 'message'] as const)(
+    'distinguishes a lost %s receipt from a pre-dispatch or Node rejection',
+    async (entry) => {
+      const f = fixture();
+      const message = { clientMessageId: 'message', content: 'hello' };
+      const submit = () =>
+        entry === 'start'
+          ? f.service.startSession(f.context, { ...message, runner: 'mar-agent', cwd: '/fixture' })
+          : f.service.submitMessage({ ...f.context, sessionId: 'session' }, message);
+      const offline = new NodeRequestAdmissionError('NODE_OFFLINE');
+      const rejected = new NodeRequestError(
+        { error: 'MESSAGE_SEND_CANCELLED', message: publicErrorMessage('MESSAGE_SEND_CANCELLED') },
+        'declined',
+        'node'
+      );
+      const timeout = new NodeRequestError(
+        { error: 'NODE_REQUEST_TIMEOUT', message: publicErrorMessage('NODE_REQUEST_TIMEOUT') },
+        'timeout'
+      );
+      for (const error of [offline, rejected, timeout]) {
+        f.requestNode.mockRejectedValueOnce(error);
+        await expect(submit()).rejects.toBe(error);
+      }
+      f.requestNode.mockRejectedValueOnce(
+        new NodeRequestError({ error: 'NODE_OFFLINE', message: 'The Node is offline.' }, 'lost')
+      );
+      await expect(submit()).rejects.toMatchObject({
+        code: 'MESSAGE_INPUT_NOT_CONFIRMED',
+        upstreamRequestId: 'lost',
+        publicDetails: 'The Node is offline.'
+      });
+      expect(f.recordSharedConversation).toHaveBeenLastCalledWith(
+        expect.objectContaining({ errorCode: 'MESSAGE_INPUT_NOT_CONFIRMED', result: 'FAILED' })
+      );
+    }
+  );
+
   it.each(['compact', 'plan'])(
     'keeps the %s command available on legacy Nodes while disabled Smart Compact still gates conversations',
     async (commandId) => {

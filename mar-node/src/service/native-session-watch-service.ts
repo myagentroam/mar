@@ -48,7 +48,6 @@ interface NativeSessionLease {
     readonly earlierTurnIds: ReadonlySet<string>;
   };
   historyReset?: true;
-  discardedClientMessageId?: string;
   readonly pendingEvents: WorkbenchEvent[];
   readonly slotToken: SessionWatchSlotToken;
   timer: NodeJS.Timeout;
@@ -260,7 +259,7 @@ export class NativeSessionWatchService {
     this.watches.delete(sessionId);
   }
 
-  invalidate(sessionId: string, discardedClientMessageId?: string): void {
+  invalidate(sessionId: string): void {
     this.stop(sessionId);
     for (const [ownerKey, lease] of this.leases) {
       if (lease.sessionId !== sessionId) continue;
@@ -272,8 +271,6 @@ export class NativeSessionWatchService {
         historyReset: true,
         pendingEvents: []
       };
-      if (discardedClientMessageId !== undefined)
-        replacement.discardedClientMessageId = discardedClientMessageId;
       this.leases.set(ownerKey, replacement);
       void this.initializeLease(replacement, this.options.projectInitialPage);
     }
@@ -628,9 +625,6 @@ export class NativeSessionWatchService {
     this.options.emitWatchEvent?.({
       type: 'watch.session.snapshot',
       ...(lease.historyReset ? { historyReset: true } : {}),
-      ...(lease.discardedClientMessageId === undefined
-        ? {}
-        : { discardedClientMessageId: lease.discardedClientMessageId }),
       workbenchConnectionId: lease.workbenchConnectionId,
       watchId: lease.watchId,
       nodeGeneration: lease.nodeGeneration,
@@ -643,7 +637,6 @@ export class NativeSessionWatchService {
       payload
     });
     delete lease.historyReset;
-    delete lease.discardedClientMessageId;
   }
 
   private recordSnapshotSegments(

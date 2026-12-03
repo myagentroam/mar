@@ -1,10 +1,11 @@
 import type { MessageFeedback } from '../model/message-feedback.js';
 import type { WorkspaceTarget } from '../model/workbench.js';
-import { getCurrentScope, type ComputedRef, type Ref } from 'vue';
+import { getCurrentScope, onScopeDispose, type ComputedRef, type Ref } from 'vue';
 import type { AgentRun, GoalExitSummary } from '../model/workbench.js';
 import type { createRunService } from './run-service.js';
 import { translate } from './locale-preference-service.js';
 import { errorCode } from '../util/api-error.js';
+import { createWorkbenchSubmissionService } from './workbench-submission-service.js';
 
 interface WorkbenchRunControlServiceOptions {
   readonly workspaceTarget: Readonly<Ref<WorkspaceTarget | undefined>>;
@@ -16,13 +17,14 @@ interface WorkbenchRunControlServiceOptions {
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
   readonly sessionPathId: (sessionId: string) => string;
   readonly errorMessage: (error: unknown) => string;
-  readonly beginSubmission: (context?: string) => (() => boolean) | undefined;
   readonly currentRevision: () => number;
 }
 
-/** Owns immediate interrupt settlement, rollback and missing-Run reconciliation. */
+/** Owns interrupt admission and Run reconciliation, independently of Composer sends. */
 export function createWorkbenchRunControlService(options: WorkbenchRunControlServiceOptions) {
   const scope = getCurrentScope();
+  const stop = createWorkbenchSubmissionService();
+  if (scope !== undefined) onScopeDispose(stop.clear);
   const missingRunError = (error: unknown) => errorCode(error) === 'RUN_NOT_FOUND';
 
   async function stopActiveRun(): Promise<void> {
@@ -38,7 +40,7 @@ export function createWorkbenchRunControlService(options: WorkbenchRunControlSer
       options.selectedSessionId.value === sessionId &&
       options.currentRevision() === revision;
     const run = options.activeRun.value;
-    const finishSubmission = options.beginSubmission(`session:${sessionId}`);
+    const finishSubmission = stop.begin();
     if (finishSubmission === undefined) return;
     if (run === undefined) {
       try {
@@ -88,5 +90,5 @@ export function createWorkbenchRunControlService(options: WorkbenchRunControlSer
     }
   }
 
-  return { stopActiveRun };
+  return { stopActiveRun, pending: stop.pending };
 }

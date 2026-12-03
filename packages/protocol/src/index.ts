@@ -1956,7 +1956,6 @@ export const watchEventSchema = z.union([
     workspaceId: z.string().min(1).max(160),
     sessionId: z.string().min(1).max(512),
     historyReset: z.literal(true).optional(),
-    discardedClientMessageId: z.string().min(1).max(128).optional(),
     revision: z.number().int().nonnegative(),
     snapshotSequence: z.number().int().positive(),
     expiresAt: z.number().int().positive(),
@@ -4370,6 +4369,9 @@ const FIXED_PUBLIC_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   EXTERNAL_SESSION_ACTIVE:
     'This native session is currently active in another client. Try again later.',
   RUNNER_RESUME_FAILED: 'The native session could not be activated. Try again later.',
+  MESSAGE_SEND_CANCELLED: 'The message was stopped before it was saved.',
+  MESSAGE_INPUT_NOT_CONFIRMED:
+    'Could not confirm whether the message was saved. Check the conversation before resending.',
   SESSION_ACTIVATION_REQUIRED: 'Send a regular message before using this session command.',
   SESSION_PROMPT_INVALID:
     'Session Prompt must be text of at most 20,000 characters, or null to clear.',

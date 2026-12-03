@@ -1,3 +1,4 @@
+import { publicErrorMessage } from '@myagentroam/protocol';
 import type { UserNodeAuthorization } from './node-access-contracts.js';
 import type {
   SessionRunNodeControl,
@@ -15,6 +16,7 @@ import {
 } from './conversation-audit.js';
 import { requireMarAgentAutoSupport } from './mar-agent-auto-support.js';
 import { safeErrorCode } from './http-errors.js';
+import { NodeRequestError } from './node-request-error.js';
 
 export interface SessionExecutionContext {
   readonly nodeId: string;
@@ -90,7 +92,26 @@ interface Options {
   readonly marctlServerUrlForNode?: MarctlServerUrlForNode;
 }
 
-/** Shared execution entry for authenticated callers; the Node broker authorizes each operation. */
+function rethrowInputReceiptFailure(error: unknown): never {
+  // Losing the reply does not reject the input. Preserve actual Node and admission rejections.
+  if (
+    error instanceof NodeRequestError &&
+    error.source === 'transport' &&
+    error.code !== 'NODE_REQUEST_TIMEOUT'
+  )
+    throw new NodeRequestError(
+      {
+        error: 'MESSAGE_INPUT_NOT_CONFIRMED',
+        message: publicErrorMessage('MESSAGE_INPUT_NOT_CONFIRMED'),
+        details: [error.publicMessage, error.publicDetails].filter(Boolean).join('\n'),
+        ...(error.publicParameters === undefined ? {} : { parameters: error.publicParameters })
+      },
+      error.upstreamRequestId
+    );
+  throw error;
+}
+
+/** Shared execution entry; the broker owns relay/authorization, Node owns input admission. */
 export class SessionInputService {
   constructor(private readonly options: Options) {}
 
@@ -114,21 +135,23 @@ export class SessionInputService {
             undefined
           )
       });
-      result = await this.options.nodeControl.requestNode(
-        nodeId,
-        'session.start',
-        {
-          ...input,
-          workspaceId,
-          ...this.originPayload(origin),
-          ...(await this.prepareExecution(
-            context,
-            input.runner === 'mar-agent' ? input.modelId : undefined
-          ))
-        },
-        this.authorization(context),
-        undefined
-      );
+      result = await this.options.nodeControl
+        .requestNode(
+          nodeId,
+          'session.start',
+          {
+            ...input,
+            workspaceId,
+            ...this.originPayload(origin),
+            ...(await this.prepareExecution(
+              context,
+              input.runner === 'mar-agent' ? input.modelId : undefined
+            ))
+          },
+          this.authorization(context),
+          undefined
+        )
+        .catch(rethrowInputReceiptFailure);
     } catch (error) {
       await this.auditRejection(
         context,
@@ -152,19 +175,21 @@ export class SessionInputService {
     let result: unknown;
     try {
       const { modelId, ...messageInput } = message;
-      result = await nodeControl.requestNode(
-        nodeId,
-        'session.message',
-        {
-          ...messageInput,
-          sessionId,
-          workspaceId,
-          ...this.originPayload(origin),
-          ...(await this.prepareExecution(context, modelId))
-        },
-        this.authorization(context),
-        undefined
-      );
+      result = await nodeControl
+        .requestNode(
+          nodeId,
+          'session.message',
+          {
+            ...messageInput,
+            sessionId,
+            workspaceId,
+            ...this.originPayload(origin),
+            ...(await this.prepareExecution(context, modelId))
+          },
+          this.authorization(context),
+          undefined
+        )
+        .catch(rethrowInputReceiptFailure);
     } catch (error) {
       await this.auditRejection(
         context,

@@ -950,13 +950,6 @@ describe('Workbench protocol contracts', () => {
     expect(watchEventSchema.parse({ ...frame, historyReset: true })).toMatchObject({
       historyReset: true
     });
-    expect(
-      watchEventSchema.parse({
-        ...frame,
-        historyReset: true,
-        discardedClientMessageId: 'stopped-input'
-      })
-    ).toMatchObject({ historyReset: true, discardedClientMessageId: 'stopped-input' });
     expect(watchEventSchema.safeParse({ ...frame, historyReset: false }).success).toBe(false);
     expect(watchEventSchema.safeParse(frame).success).toBe(true);
   });

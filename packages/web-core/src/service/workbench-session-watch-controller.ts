@@ -33,11 +33,6 @@ export function createWorkbenchSessionWatchController(options: {
     mode?: 'initial' | 'refresh' | 'reset'
   ) => boolean;
   readonly applyEvent?: (event: WorkbenchLiveEvent, source?: WorkspaceQueueSnapshotSource) => void;
-  readonly onDiscardedInput?: (
-    target: WorkspaceTarget,
-    sessionId: string,
-    clientMessageId: string
-  ) => void;
   readonly scrollAfterLayout: () => Promise<void>;
   readonly refreshSnapshot: () => void;
   readonly openSession: (sessionId: string) => Promise<void>;
@@ -430,12 +425,6 @@ export function createWorkbenchSessionWatchController(options: {
     const payload = (runtimeSnapshot?.conversation ?? event.payload) as
       ConversationTurnPage | ConversationSegmentPage;
     const page = parseConversationSegmentPage(payload) ?? segmentPageAsTurnPage(payload);
-    if (
-      target !== undefined &&
-      event.historyReset === true &&
-      typeof event.discardedClientMessageId === 'string'
-    )
-      options.onDiscardedInput?.(target, sessionId, event.discardedClientMessageId);
     if (pendingInitial?.sessionId === sessionId && pendingInitial.watchId === watchId) {
       const pending = pendingInitial;
       pendingInitial = undefined;

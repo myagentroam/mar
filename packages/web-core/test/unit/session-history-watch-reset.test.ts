@@ -32,7 +32,6 @@ describe('Session history Watch reset composition', () => {
           limitHistory: (values) => [...values]
         });
         const replaceCached = vi.fn();
-        const onDiscardedInput = vi.fn();
         const window = createWorkbenchConversationComposition({
           workspaceTarget,
           selectedSessionId,
@@ -64,7 +63,6 @@ describe('Session history Watch reset composition', () => {
           },
           sessionPathId: (value) => value,
           applySnapshot: window.applySnapshot,
-          onDiscardedInput,
           scrollAfterLayout: async () => undefined,
           refreshSnapshot: vi.fn(),
           openSession: async () => undefined
@@ -74,7 +72,7 @@ describe('Session history Watch reset composition', () => {
           sessionId: 'session-1',
           nodeGeneration: 'generation-1',
           type: 'watch.session.snapshot',
-          ...(historyReset ? { historyReset: true, discardedClientMessageId: 'sent-id' } : {}),
+          ...(historyReset ? { historyReset: true } : {}),
           payload: {
             unit: 'SEGMENT',
             segments: empty ? [] : [{ ...removed, turnId: removed.id, index: 0 }],
@@ -100,8 +98,7 @@ describe('Session history Watch reset composition', () => {
           loadingOlder,
           older,
           window,
-          replaceCached,
-          onDiscardedInput
+          replaceCached
         };
       });
       try {
@@ -115,11 +112,6 @@ describe('Session history Watch reset composition', () => {
           else await page.reopenAfterHttp();
           expect(page.turns.value).toEqual([]);
           expect(page.nextCursor.value).toBeNull();
-          expect(page.onDiscardedInput.mock.calls).toEqual(
-            mode === 'reset'
-              ? [[{ nodeId: 'node-1', workspaceId: 'workspace-1' }, 'session-1', 'sent-id']]
-              : []
-          );
           expect(page.loadingOlder.value).toBe(false);
           page.older.resolve({
             unit: 'SEGMENT',
