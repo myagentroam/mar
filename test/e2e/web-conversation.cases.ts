@@ -2805,10 +2805,12 @@ test('Image generation uses dedicated cards while ordinary image tools retain th
   await expect(page.getByRole('dialog', { name: 'generated.png' })).toBeVisible();
 });
 
-for (const runner of ['mar-agent', 'codex'] as const) {
-  test(`${runner} offers native Rollback after terminal user messages and restores their text`, async ({
+for (const variant of ['mar-agent', 'codex', 'mar-agent stopped before input'] as const) {
+  test(`${variant} offers Rollback on terminal user messages and preserves the draft`, async ({
     page
   }) => {
+    const localOnly = variant === 'mar-agent stopped before input';
+    const runner = localOnly ? 'mar-agent' : variant;
     const writes: {
       readonly url: string;
       readonly csrf: string | undefined;
@@ -2864,8 +2866,10 @@ for (const runner of ['mar-agent', 'codex'] as const) {
       turnId: 'turn-rollback',
       index: 0,
       runId: null,
-      status: 'SUCCEEDED',
-      rewind: { before: 'turn-retained', after: 'turn-rollback' },
+      status: localOnly ? 'INTERRUPTED' : 'SUCCEEDED',
+      ...(localOnly
+        ? { rollbackBoundary: 'turn-rollback' }
+        : { rewind: { before: 'turn-retained', after: 'turn-rollback' } }),
       items: [
         {
           id: 'rollback-user',
@@ -2873,12 +2877,16 @@ for (const runner of ['mar-agent', 'codex'] as const) {
           status: 'COMPLETED',
           payload: { text: '请重新检查这个问题' }
         },
-        {
-          id: 'rollback-assistant',
-          kind: 'assistant_message',
-          status: 'COMPLETED',
-          payload: { text: '稍后会被删除的回复' }
-        }
+        ...(localOnly
+          ? []
+          : [
+              {
+                id: 'rollback-assistant',
+                kind: 'assistant_message',
+                status: 'COMPLETED',
+                payload: { text: '稍后会被删除的回复' }
+              }
+            ])
       ]
     };
     const snapshot = (segments: readonly Record<string, unknown>[], sequence: number) => {
@@ -2953,8 +2961,8 @@ for (const runner of ['mar-agent', 'codex'] as const) {
     const userActionLabels = await userMessage
       .locator('.conversation-message-actions button')
       .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')));
-    expect(userActionLabels.slice(-2)).toEqual([
-      '从此消息之前创建会话分支',
+    expect(userActionLabels.slice(localOnly ? -1 : -2)).toEqual([
+      ...(localOnly ? [] : ['从此消息之前创建会话分支']),
       '永久删除此用户消息及其后的对话记录'
     ]);
     const assistantMessage = page.locator('.conversation-item.assistant_message', {
@@ -2965,6 +2973,7 @@ for (const runner of ['mar-agent', 'codex'] as const) {
     ).toHaveCount(0);
 
     const rewindButton = userMessage.getByRole('button', { name: '从此消息之前创建会话分支' });
+    if (localOnly) await expect(rewindButton).toHaveCount(0);
     const rollbackButton = userMessage.getByRole('button', {
       name: '永久删除此用户消息及其后的对话记录'
     });
@@ -2991,11 +3000,11 @@ for (const runner of ['mar-agent', 'codex'] as const) {
     ).toBeVisible();
     await page.keyboard.press('Escape');
     await emitMockSessionEvent(page, 'session', { session });
-    await expect(rewindButton).toBeVisible();
+    if (!localOnly) await expect(rewindButton).toBeVisible();
     await expect(rollbackButton).toBeVisible();
 
     for (const [button, confirmName] of [
-      [rewindButton, '创建分支'],
+      ...(localOnly ? [] : ([[rewindButton, '创建分支']] as const)),
       [rollbackButton, '确认回滚']
     ] as const) {
       await button.click();
@@ -3013,7 +3022,9 @@ for (const runner of ['mar-agent', 'codex'] as const) {
       await expect(button).toBeVisible();
     }
 
-    await userMessage.getByRole('button', { name: '永久删除此用户消息及其后的对话记录' }).click();
+    const composer = page.getByRole('textbox', { name: '输入消息' });
+    await composer.fill('保留这份草稿');
+    await rollbackButton.click();
     const confirmation = page.locator('.mar-message-box');
     await expect(confirmation).toContainText('永久删除这条用户消息及其后的全部对话记录');
     await expect(confirmation.locator('[data-mar-icon="warning"]')).toBeVisible();
@@ -3025,12 +3036,13 @@ for (const runner of ['mar-agent', 'codex'] as const) {
     await expect(page.getByText('请重新检查这个问题', { exact: true })).toHaveCount(0);
     await expect(page.getByText('稍后会被删除的回复', { exact: true })).toHaveCount(0);
     await expect(page.getByText('保留的历史', { exact: true })).toBeVisible();
-    await expect(page.getByRole('textbox', { name: '输入消息' })).toHaveValue('请重新检查这个问题');
+    await expect(composer).toHaveValue('保留这份草稿');
     await expect(page.locator('.session-list .session-link').first()).toHaveClass(/selected/u);
     expect(rollbackBody).toEqual({
       nodeId: 'node-1',
       turnId: 'turn-rollback',
-      boundary: 'turn-retained'
+      itemId: 'rollback-user',
+      boundary: localOnly ? 'turn-rollback' : 'turn-retained'
     });
     expect(watchReads).toBe(2);
   });

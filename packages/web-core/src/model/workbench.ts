@@ -187,6 +187,7 @@ export interface ConversationTurn {
   readonly runId: string | null;
   readonly status: string;
   readonly rewind?: { readonly before: string | null; readonly after: string };
+  readonly rollbackBoundary?: string;
   readonly startedAt?: number | null;
   readonly completedAt?: number | null;
   readonly items: readonly ConversationItem[];
@@ -202,6 +203,7 @@ export interface ConversationSegmentPage {
     readonly index: number;
     readonly status: string;
     readonly rewind?: { readonly before: string | null; readonly after: string };
+    readonly rollbackBoundary?: string;
     readonly items: readonly ConversationItem[];
     readonly startedAt?: number | null;
     readonly completedAt?: number | null;

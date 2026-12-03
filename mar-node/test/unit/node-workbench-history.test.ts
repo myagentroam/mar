@@ -1252,6 +1252,150 @@ describe('Node Workbench history projection and pagination', () => {
     }
   });
 
+  it.each([false, true])(
+    'rolls back an immediately stopped input that never reached the SDK (native lifecycle record: %s)',
+    async (withLifecycleRecord) => {
+      const home = await mkdtemp(join(tmpdir(), 'mar-pre-input-rollback-'));
+      const previousHome = process.env.HOME;
+      process.env.HOME = home;
+      const database = new NodeDatabase(':memory:', 'node-pre-input-rollback');
+      const workspace = database.saveWorkspace({ path: home, kind: 'DIRECTORY', gitSummary: null });
+      const connector = new NodeConnector({ reconnect: false, database });
+      const { runtime, conversationHistoryService, emitRunEvent } = connector as unknown as {
+        runtime: NodeRuntimeState;
+        conversationHistoryService: ConversationHistoryService;
+        emitRunEvent(
+          runId: string,
+          type: 'run.cancelled',
+          payload: unknown,
+          status: 'CANCELLED'
+        ): void;
+      };
+      try {
+        const store = await JsonlSessionStore.open(home);
+        const native = await store.createSession({ title: 'Existing session', workspace: home });
+        await store.append(native.id, {
+          type: 'turn.user',
+          turnId: 'earlier-native',
+          executionId: 'earlier-execution',
+          payload: { prompt: 'Keep me', clientMessageId: 'earlier-submission' }
+        });
+        await store.close();
+        const session = runtime.createAgentSession({
+          workspaceId: workspace.id,
+          runner: 'mar-agent',
+          cwd: home,
+          nativeControl: 'MAR_MANAGED',
+          externalSessionId: native.id
+        });
+        const { run: earlierRun } = runtime.createMessageRun({
+          sessionId: session.id,
+          clientMessageId: 'earlier-local',
+          content: 'Keep the earlier stopped message'
+        });
+        const earlier = runtime.conversationTurnForRun(earlierRun.id)!;
+        emitRunEvent(earlierRun.id, 'run.cancelled', { status: 'CANCELLED' }, 'CANCELLED');
+        expect((await conversationHistoryService.read(session, {})).turns.at(-1)).toMatchObject({
+          id: earlier.id,
+          rollbackBoundary: earlier.id
+        });
+        const earlierRequest = {
+          sessionId: session.id,
+          turnId: earlier.id,
+          itemId: earlier.userItemId!,
+          boundary: earlier.id
+        };
+        const { run } = runtime.createMessageRun({
+          sessionId: session.id,
+          clientMessageId: 'stopped-submission',
+          content: 'Stop before native input'
+        });
+        const queued = ['First queued message', 'Second queued message'].map(
+          (content) =>
+            runtime.createQueueItem({ sessionId: session.id, clientMessageId: content, content })
+              .item
+        );
+        await expect(operation(connector, 'session.rollback', earlierRequest)).rejects.toThrow(
+          'SESSION_ACTIVE'
+        );
+        emitRunEvent(run.id, 'run.cancelled', { status: 'CANCELLED' }, 'CANCELLED');
+        const pausedQueue = runtime.sessionQueue(session.id);
+        expect(pausedQueue).toMatchObject({ paused: true, itemIds: queued.map(({ id }) => id) });
+        if (withLifecycleRecord) {
+          const catalog = await JsonlSessionStore.open(home);
+          try {
+            await catalog.append(native.id, {
+              type: 'execution.cancelled',
+              turnId: 'native-empty',
+              executionId: 'stopped-execution',
+              payload: {
+                type: 'execution.cancelled',
+                eventId: 'cancelled-event',
+                sequence: 1,
+                timestamp: new Date().toISOString(),
+                sessionId: native.id,
+                turnId: 'native-empty',
+                executionId: 'stopped-execution'
+              }
+            });
+          } finally {
+            await catalog.close();
+          }
+        }
+        const before = await conversationHistoryService.read(session, {});
+        const stopped = before.turns.findLast((turn) => turn.items.length > 0)!;
+        expect(stopped).toMatchObject({ status: 'INTERRUPTED', rollbackBoundary: stopped.id });
+        expect(stopped.rewind).toBeUndefined();
+        expect(
+          before.turns.find((turn) => turn.id === earlier.id)?.rollbackBoundary
+        ).toBeUndefined();
+        await expect(operation(connector, 'session.rollback', earlierRequest)).rejects.toThrow(
+          'SESSION_ROLLBACK_TARGET_INVALID'
+        );
+        const watched = await conversationHistoryService.readHistoryPage(session, {});
+        expect(watched.turns.find((turn) => turn.id === stopped.id)?.rollbackBoundary).toBe(
+          stopped.id
+        );
+        const request = {
+          sessionId: session.id,
+          turnId: stopped.id,
+          itemId: stopped.userItemId!,
+          boundary: stopped.id
+        };
+        await expect(
+          operation(connector, 'session.rollback', { ...request, itemId: 'wrong-message' })
+        ).rejects.toThrow('SESSION_ROLLBACK_TARGET_INVALID');
+        const official = vi.spyOn(conversationHistoryService, 'readOfficial');
+        official.mockResolvedValueOnce(undefined);
+        await expect(operation(connector, 'session.rollback', request)).rejects.toThrow(
+          'SESSION_ROLLBACK_TARGET_INVALID'
+        );
+        await expect(operation(connector, 'session.rollback', request)).resolves.toMatchObject({
+          session: { id: session.id }
+        });
+        const after = await conversationHistoryService.read(session, {});
+        expect(after.turns.map((turn) => turn.id)).toEqual([
+          'earlier-native',
+          earlier.id,
+          ...(withLifecycleRecord ? ['native-empty'] : [])
+        ]);
+        expect(after.turns.find((turn) => turn.id === earlier.id)?.rollbackBoundary).toBe(
+          earlier.id
+        );
+        expect(runtime.sessionQueue(session.id)).toEqual(pausedQueue);
+        expect(queued.map(({ id }) => runtime.getQueueItem(id))).toEqual(queued);
+        await expect(operation(connector, 'session.rollback', request)).rejects.toThrow(
+          'SESSION_ROLLBACK_TARGET_INVALID'
+        );
+      } finally {
+        await connector.stop();
+        if (previousHome === undefined) delete process.env.HOME;
+        else process.env.HOME = previousHome;
+        await rm(home, { recursive: true, force: true });
+      }
+    }
+  );
+
   it('reads a completed managed SDK Turn from its Runtime stream when official history is unavailable', async () => {
     const database = new NodeDatabase(':memory:', 'node-sdk-stream-terminal');
     const workspace = database.saveWorkspace({

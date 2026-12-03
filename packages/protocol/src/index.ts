@@ -2876,6 +2876,7 @@ export const conversationTurnSchema = z.object({
       after: z.string().min(1).max(256)
     })
     .optional(),
+  rollbackBoundary: z.string().min(1).max(256).optional(),
   items: z.array(conversationItemSchema),
   startedAt: z.number().int().nonnegative().nullable(),
   completedAt: z.number().int().nonnegative().nullable()
@@ -3755,6 +3756,7 @@ export const conversationSegmentSchema = z.object({
   index: z.number().int().nonnegative(),
   status: conversationTurnSchema.shape.status,
   rewind: conversationTurnSchema.shape.rewind,
+  rollbackBoundary: conversationTurnSchema.shape.rollbackBoundary,
   items: z.array(conversationItemSchema),
   startedAt: z.number().int().nonnegative().nullable(),
   completedAt: z.number().int().nonnegative().nullable()

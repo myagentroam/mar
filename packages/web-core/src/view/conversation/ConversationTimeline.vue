@@ -52,6 +52,7 @@ import {
   CONVERSATION_RENDER_BATCH_ITEMS,
   conversationPayload,
   conversationItemCount,
+  conversationRollbackBoundary,
   conversationTurnHasRunId,
   initialConversationRenderItemCount,
   latestConversationItems
@@ -1107,7 +1108,9 @@ function stepDuration(item: ConversationItem): string | undefined {
           :timestamp="messageTimestamp(displayItem.item, turn)"
           :can-rewind="props.rewindEnabled && Boolean(turn.rewind)"
           :can-rollback="
-            props.rollbackEnabled && Boolean(turn.rewind) && rollbackTarget(turn, displayItem.item)
+            props.rollbackEnabled &&
+            conversationRollbackBoundary(turn) !== undefined &&
+            rollbackTarget(turn, displayItem.item)
           "
           @rewind="emit('rewind', turn, displayItem.item)"
           @rollback="emit('rollback', turn, displayItem.item)"

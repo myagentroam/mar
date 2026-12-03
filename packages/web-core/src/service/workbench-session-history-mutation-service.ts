@@ -1,5 +1,6 @@
 import { ref } from 'vue';
 import type { ConversationItem, ConversationTurn, Session } from '../model/workbench.js';
+import { conversationRollbackBoundary } from '../util/conversation-history.js';
 import { conversationItemText } from '../util/conversation-presentation.js';
 import type { WorkbenchHttpService } from './workbench-http-service.js';
 import type { createWorkbenchSessionSelectionService } from './workbench-session-selection-service.js';
@@ -116,11 +117,12 @@ export function createWorkbenchSessionHistoryMutationService(options: {
     item: ConversationItem
   ): Promise<SessionHistoryMutationResult> {
     const source = options.current();
+    const boundary = conversationRollbackBoundary(turn);
     if (
       source === undefined ||
       pending.value ||
       !options.canRollback() ||
-      turn.rewind === undefined ||
+      boundary === undefined ||
       item.kind !== 'user_message' ||
       item.status !== 'COMPLETED' ||
       !['SUCCEEDED', 'FAILED', 'CANCELLED', 'INTERRUPTED', 'LOST'].includes(turn.status)
@@ -131,7 +133,7 @@ export function createWorkbenchSessionHistoryMutationService(options: {
       nodeId: source.nodeId,
       turnId: turn.turnId ?? turn.id,
       itemId: item.id,
-      boundary: turn.rewind.before
+      boundary
     };
     if (
       !(await options.confirmRollback()) ||
