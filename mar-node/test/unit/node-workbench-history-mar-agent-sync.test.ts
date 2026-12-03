@@ -645,6 +645,23 @@ it('pages persisted history while the active input has no visible Runtime Turn',
   expect(page.nextCursor).not.toBeNull();
   const next = await service.read(session, { cursor: page.nextCursor!, limit: 1 });
   expect(next).toMatchObject({ turns: [older], nextCursor: null });
+
+  const segments = new ConversationSegmentService((target, input) => service.read(target, input));
+  // A Watch can still publish the empty Runtime window without waiting for historical I/O.
+  expect(segments.projectInitial(session, live).segments).toEqual([]);
+  const firstSegmentPage = await segments.read(session, { limit: 1 });
+  expect(firstSegmentPage).toMatchObject({
+    source: 'official',
+    segments: [expect.objectContaining({ turnId: latest.id })]
+  });
+  expect(firstSegmentPage).not.toHaveProperty('deferredOlderHistory');
+  expect(firstSegmentPage.nextCursor).not.toBeNull();
+  await expect(
+    segments.read(session, { cursor: firstSegmentPage.nextCursor!, limit: 1 })
+  ).resolves.toMatchObject({
+    segments: [expect.objectContaining({ turnId: older.id })],
+    nextCursor: null
+  });
 });
 
 it('recovers confirmed input on a fresh active Watch without adding a duplicate to older pages', async () => {

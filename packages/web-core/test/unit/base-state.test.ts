@@ -3,6 +3,7 @@ import type { Workspace } from '../../src/model/workbench.js';
 import { createWorkbenchBaseStateService } from '../../src/service/workbench-base-state-service.js';
 import { createWorkspaceSessionPaneState } from '../../src/service/workspace-session-pane-state.js';
 import { createWorkbenchSubmissionOwner } from '../../src/service/workbench-submission-service.js';
+import { createWorkbenchSessionIdentity } from '../../src/service/workbench-session-identity.js';
 import { createWorkbenchWorkspaceSelectionState } from '../../src/service/workbench-workspace-selection-service.js';
 import { createWorkbenchSessionSelectionState } from '../../src/service/workbench-session-selection-service.js';
 import { createWorkbenchCapabilityService } from '../../src/service/workbench-capability-service.js';
@@ -1193,6 +1194,97 @@ describe('shared Workbench state composition', () => {
     a.value = { ...a.value, workspaceId: 'other' };
     expect(mainConfiguration.selectedSession.value).toBeUndefined();
     expect(asideConfiguration.selectedSession.value?.id).toBe('b');
+  });
+
+  it('shares pending Stop between panes for the same target without blocking other targets', async () => {
+    const submissions = createWorkbenchSubmissionOwner();
+    const first = {
+      kind: 'session' as const,
+      nodeId: 'node-1',
+      workspaceId: 'work-1',
+      sessionId: 'a'
+    };
+    const mainTarget = ref(first);
+    const asideTarget = ref(first);
+    const drafts = createSessionDraftService({ target: mainTarget });
+    const attachments = createComposerAttachmentService({
+      context: () => mainTarget.value,
+      request: vi.fn() as never,
+      notice: vi.fn(),
+      sendBody: vi.fn(async () => undefined)
+    });
+    const stopA = Promise.withResolvers<never>();
+    const stopB = Promise.withResolvers<never>();
+    const request = vi.fn((path: string) =>
+      path.endsWith('/a/interrupt') ? stopA.promise : stopB.promise
+    );
+    const controls = (draftTarget: typeof mainTarget) =>
+      createWorkspaceSessionPaneState({
+        submissions,
+        draftTarget,
+        drafts,
+        attachments,
+        onConversationOverflow: vi.fn()
+      }).createRunControl({
+        activeRun: computed(() => undefined),
+        request,
+        notice: vi.fn(),
+        sessionPathId: String,
+        errorMessage: String
+      });
+    const main = controls(mainTarget);
+    const aside = controls(asideTarget);
+    const stoppingA = main.stopActiveRun();
+    try {
+      expect(aside.pending.value).toBe(true);
+      void aside.stopActiveRun();
+      expect(request).toHaveBeenCalledTimes(1);
+
+      for (const target of [
+        { ...first, sessionId: 'b' },
+        { ...first, workspaceId: 'work-2' },
+        { ...first, nodeId: 'node-2' },
+        first
+      ]) {
+        mainTarget.value = target;
+        expect(main.pending.value).toBe(target === first);
+      }
+      const identity = createWorkbenchSessionIdentity({
+        submissions,
+        workspaceTarget: ref(first),
+        projection: {
+          sessions: ref([]),
+          selectedSessionId: computed(() => mainTarget.value.sessionId),
+          setSelectedSessionId: vi.fn(),
+          currentSelectionRevision: () => 0,
+          preserveRunning: (_old, next) => next,
+          mergeSessions: vi.fn(),
+          removeSessionExact: vi.fn()
+        }
+      });
+      identity.transfer(first.nodeId, first.workspaceId, 'a', 'a-native');
+      asideTarget.value = { ...first, sessionId: 'a-native' };
+      expect(aside.pending.value).toBe(true);
+      mainTarget.value = { ...first, sessionId: 'b' };
+      const stoppingB = main.stopActiveRun();
+      expect(request.mock.calls.map(([path]) => path)).toEqual([
+        '/api/agent-sessions/a/interrupt',
+        '/api/agent-sessions/b/interrupt'
+      ]);
+      stopA.reject(new Error('RUN_NOT_FOUND'));
+      await stoppingA;
+      expect(aside.pending.value).toBe(false);
+      expect(main.pending.value).toBe(true);
+
+      stopB.reject(new Error('RUN_NOT_FOUND'));
+      await stoppingB;
+      expect(main.pending.value).toBe(false);
+    } finally {
+      submissions.clear();
+      stopA.reject(new Error('RUN_NOT_FOUND'));
+      stopB.reject(new Error('RUN_NOT_FOUND'));
+      await Promise.allSettled([stoppingA, stopB.promise]);
+    }
   });
 
   it.each(['switch', 'dispose'])(

@@ -748,7 +748,12 @@ export function createWorkspaceSessionPaneState(options: {
     createRunControl: (
       control: Omit<
         Parameters<typeof createWorkbenchRunControlService>[0],
-        'workspaceTarget' | 'selectedSessionId' | 'selectedRunId' | 'runService' | 'currentRevision'
+        | 'workspaceTarget'
+        | 'selectedSessionId'
+        | 'selectedRunId'
+        | 'runService'
+        | 'currentRevision'
+        | 'submissions'
       >
     ) =>
       createWorkbenchRunControlService({
@@ -757,6 +762,7 @@ export function createWorkspaceSessionPaneState(options: {
         selectedSessionId: sessionId,
         selectedRunId: run.selectedRunId,
         runService: run,
+        submissions: options.submissions,
         currentRevision: conversation.currentDetailRequest
       }),
     createConversationWindow: (
