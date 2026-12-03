@@ -1,55 +1,53 @@
 import { AgentError } from '../../error.js';
 import { cloneCoreJson, type ExtensionCheckpoint } from '../extension-checkpoint.js';
-import { restoreCodeModeState, type CodeModeStateEntry } from '../code-state.js';
+import { restoreCodeModeState, type CodeModeStateSnapshot } from '../code-state.js';
+import { isCompactCheckpoint } from './execution-state.js';
+import { stateBaselineFromCheckpoint } from './state-baseline.js';
+import type { SessionRecord } from './types.js';
 
-interface StateRecord {
-  readonly type: string;
-  readonly payload: unknown;
-}
 export type ExtensionCheckpointIndex = Map<string, Map<string, Record<string, unknown>>>;
 
 /** Derived non-model state owned by one physical Session writer lease. */
 export interface SessionCurrentState {
-  codeState?: CodeModeStateEntry[];
+  codeState?: CodeModeStateSnapshot;
   extensionCheckpoints?: ExtensionCheckpointIndex;
 }
 
 export function updateSessionCurrentState(
   cache: SessionCurrentState | undefined,
-  type: string,
+  record: SessionRecord,
   serialized: string
 ): void {
   if (!cache) return;
-  if (type === 'code.state.updated' && cache.codeState !== undefined) {
+  if (isCompactCheckpoint(record)) {
+    // The durable checkpoint itself starts a new state window, even if it was already empty.
+    cache.codeState = { compactRecordId: record.recordId, entries: [] };
+    if (cache.extensionCheckpoints) {
+      try {
+        const baseline = stateBaselineFromCheckpoint(JSON.parse(serialized));
+        if (!baseline) delete cache.extensionCheckpoints;
+        else {
+          const index: ExtensionCheckpointIndex = new Map();
+          for (const payload of baseline.extensions) indexExtensionCheckpoint(index, payload);
+          cache.extensionCheckpoints = index;
+        }
+      } catch {
+        delete cache.extensionCheckpoints;
+      }
+    }
+  } else if (record.type === 'code.state.updated' && cache.codeState !== undefined) {
     try {
-      cache.codeState = restoreCodeModeState([JSON.parse(serialized)], cache.codeState);
+      cache.codeState = {
+        ...cache.codeState,
+        entries: restoreCodeModeState([JSON.parse(serialized)], cache.codeState.entries)
+      };
     } catch {
       // Cache maintenance must not fail an already durable append.
       delete cache.codeState;
     }
-  } else if (type === 'extension.checkpoint.updated' && cache.extensionCheckpoints) {
+  } else if (record.type === 'extension.checkpoint.updated' && cache.extensionCheckpoints) {
     indexExtensionCheckpoint(cache.extensionCheckpoints, JSON.parse(serialized).payload);
   }
-}
-
-export function restoreExtensionCheckpoint(
-  records: readonly StateRecord[],
-  extensionId: string,
-  key: string
-): ExtensionCheckpoint {
-  for (const record of records.toReversed()) {
-    if (record.type !== 'extension.checkpoint.updated') continue;
-    const payload = record.payload as {
-      extensionId?: unknown;
-      key?: unknown;
-      revision?: unknown;
-      value?: unknown;
-      deleted?: unknown;
-    } | null;
-    if (!payload || payload.extensionId !== extensionId || payload.key !== key) continue;
-    return extensionCheckpointFromPayload(payload);
-  }
-  return { revision: 0 };
 }
 
 export function indexExtensionCheckpoint(index: ExtensionCheckpointIndex, payload: unknown): void {

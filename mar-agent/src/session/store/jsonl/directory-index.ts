@@ -49,6 +49,8 @@ export function mergeSessionDerivedCache(current: SessionMeta, cached: SessionMe
 export function restoreSessionIndexMeta(meta: SessionMeta, original: SessionMeta): void {
   if (original.storage === undefined) delete meta.storage;
   else meta.storage = structuredClone(original.storage);
+  if (original.stateFormat === undefined) delete meta.stateFormat;
+  else meta.stateFormat = original.stateFormat;
   meta.id = original.id;
   meta.title = original.title;
   meta.workspace = original.workspace;

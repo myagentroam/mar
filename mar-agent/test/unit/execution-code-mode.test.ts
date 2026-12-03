@@ -7,7 +7,7 @@ describe('execution code mode retention', () => {
     const failure = new Error('pin failed');
     const create = createExecutionCodeModeContext({
       store: {
-        readCodeModeState: async () => [],
+        readCodeModeStateSnapshot: async () => ({ entries: [] }),
         retainSessionLease: async () => release
       } as never,
       sessionId: 'session',

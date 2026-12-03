@@ -136,7 +136,7 @@ export function createSessionExecutionFactory(ports: {
     | 'persistResource'
     | 'setResourceUrl'
     | 'writeToolResultResource'
-    | 'readCodeModeState'
+    | 'readCodeModeStateSnapshot'
     | 'retainSessionLease'
     | 'commitCodeModeState'
     | 'commitContextGc'

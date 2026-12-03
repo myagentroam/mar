@@ -4,7 +4,7 @@ import { AgentError } from '../../../error.js';
 import { acquireFileLock } from '../../../storage/file-lock.js';
 import { cleanupUnreferencedToolResources } from '../../tool-result-resources.js';
 import { persistFormatSelection, readSessionIndex } from './directory-index.js';
-import { readRecords, repairSegmentTail } from './records.js';
+import { readRecords, readRecordsFromTail, repairSegmentTail } from './records.js';
 import { recoverResources } from './resources.js';
 import { withSessionReadDrain } from './read-pins.js';
 import type { SessionIndex, SessionMeta, SessionRecord } from '../types.js';
@@ -20,12 +20,20 @@ export async function recoverJsonlTail(
 ): Promise<{ records: SessionRecord[]; segment: number }> {
   await repairSegmentTail(latestPath, encoding);
   const records = await readRecords(latestPath, encoding);
+  await recoverPendingJsonlResources(directory, readHistory);
+  const match = /events-(\d{6})\.jsonl$/.exec(latestPath);
+  return { records, segment: Number(match?.[1] ?? 1) };
+}
+
+/** Resource cleanup is still needed when there is no event tail to reconcile. */
+export async function recoverPendingJsonlResources(
+  directory: string,
+  readHistory: () => Promise<SessionRecord[]>
+): Promise<void> {
   let history: Promise<SessionRecord[]> | undefined;
   const sharedHistory = () => (history ??= readHistory());
   await recoverResources(join(directory, 'resources'), sharedHistory);
   await cleanupUnreferencedToolResources(directory, sharedHistory);
-  const match = /events-(\d{6})\.jsonl$/.exec(latestPath);
-  return { records, segment: Number(match?.[1] ?? 1) };
 }
 
 /** Open the index without recovering or changing any existing Session. */
@@ -124,14 +132,21 @@ export async function recoverContextualWorldStateTransactions(
   const backups = names.filter((name) => pattern.test(name));
   if (backups.length === 0) return;
   const eventNames = names.filter((name) => /^events-\d{6}\.jsonl$/u.test(name)).sort();
-  const latestEventName = eventNames.at(-1);
-  if (latestEventName === undefined)
+  if (eventNames.length === 0)
     throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Session history is corrupt.');
-  const latestRecords = await readRecords(
-    join(directory, latestEventName),
-    meta.storage?.encoding ?? 1
-  );
-  const actualNextSequence = (latestRecords.at(-1)?.sequence ?? 0) + 1;
+  let actualNextSequence = 1;
+  // An interrupted first append after rotation can leave the newest segment empty.
+  for (const name of eventNames.slice(-2).reverse()) {
+    for await (const latest of readRecordsFromTail(
+      join(directory, name),
+      undefined,
+      meta.storage?.encoding ?? 1
+    )) {
+      actualNextSequence = latest.sequence + 1;
+      break;
+    }
+    if (actualNextSequence > 1) break;
+  }
   const canonical = join(directory, CONTEXTUAL_WORLD_STATE_FILE);
   for (const name of backups) {
     const match = pattern.exec(name)!;

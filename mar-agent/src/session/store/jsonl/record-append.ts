@@ -18,6 +18,7 @@ interface AppendRecordContext {
   currentSegment(): Promise<number>;
   segmentPath(segment: number): string;
   setCurrentSegment(segment: number): void;
+  beforeSegmentRotation(): Promise<void>;
   markWriteFailure(error: unknown): void;
   invalidateAfterWriteFailure(): void;
   publish(record: SessionRecord, serialized: string, segment: number): void;
@@ -44,15 +45,18 @@ export async function appendSessionRecord(
   const serialized = `${JSON.stringify(record)}\n`;
   let segment = await context.currentSegment();
   let path = context.segmentPath(segment);
+  let rotate = false;
   try {
     const current = await stat(path);
-    if (current.size > 0 && current.size + Buffer.byteLength(serialized) > MAX_SEGMENT_BYTES) {
-      segment += 1;
-      context.setCurrentSegment(segment);
-      path = context.segmentPath(segment);
-    }
+    rotate = current.size > 0 && current.size + Buffer.byteLength(serialized) > MAX_SEGMENT_BYTES;
   } catch {
     // The first append creates the first segment.
+  }
+  if (rotate) {
+    await context.beforeSegmentRotation();
+    segment += 1;
+    context.setCurrentSegment(segment);
+    path = context.segmentPath(segment);
   }
   try {
     await appendRecordBytes(path, serialized, context.markWriteFailure);

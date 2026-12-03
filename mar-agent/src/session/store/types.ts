@@ -44,12 +44,14 @@ export interface SessionMeta {
   automaticTitlePending?: boolean;
   storageTransactionId?: string;
   storage?: { encoding: 1 } | { encoding: 2; generation: string };
+  stateFormat?: 1;
   resume?: {
     version: 1;
     userTurns?: number;
     compactSequence?: number;
     todoSequence?: number;
     todoRevision: number;
+    state?: import('./state-baseline.js').SessionStateLocators;
     executionModelIndexed?: true;
     firstUserMessageIndexed?: true;
     firstUserMessagePreview?: string;

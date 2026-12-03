@@ -23,7 +23,7 @@ import {
   parseCodeModeStateMutations,
   restoreCodeModeState,
   type CodeModeStateEntry,
-  type CodeModeStateMutation
+  type CodeModeStateSnapshot
 } from '../../code-state.js';
 import {
   contextGcBaseFromRecords,
@@ -53,7 +53,6 @@ import type { SessionListInput, SessionSource, SessionTitleUpdateInput } from '.
 import {
   extensionCheckpointFromPayload,
   indexExtensionCheckpoint,
-  restoreExtensionCheckpoint,
   updateSessionCurrentState,
   type ExtensionCheckpointIndex,
   type SessionCurrentState
@@ -88,6 +87,17 @@ import {
   sameResumeIndex,
   userMessagePreviewFromRecord
 } from '../execution-state.js';
+import {
+  advanceStateLocators,
+  canLocateStateRecord,
+  emptyStateLocators,
+  invalidStateLocator,
+  MAX_CODE_STATE_DELTAS,
+  stateBaselineFromCheckpoint,
+  type RecordPositionObserver,
+  type SessionStateBaseline,
+  type StateRecordPosition
+} from '../state-baseline.js';
 import { forkSessionOperation } from './fork-session.js';
 import {
   MAX_INPUT_IMAGES,
@@ -102,6 +112,7 @@ import {
   reclaimUnpublishedSessions,
   recoverContextualWorldStateTransactions,
   recoverJsonlTail,
+  recoverPendingJsonlResources,
   sessionDirectoryExists
 } from './open-recovery.js';
 import { JsonlStorePool } from './store-pool.js';
@@ -112,10 +123,14 @@ import { appendSessionRecord } from './record-append.js';
 import {
   MAX_SEGMENT_BYTES,
   SessionHistoryPageReader,
+  appendRecordBytes,
+  hasTerminatedTail,
   readRecords,
   readRecordsFromHead,
   readRecordsFromTail,
-  readRecordsThroughTurn
+  readRecordsAtPositions,
+  readRecordsThroughTurn,
+  readUnindexedJsonlTail
 } from './records.js';
 import type {
   RestoredSessionInputImage,
@@ -142,7 +157,6 @@ interface SessionWriterLease extends SessionCurrentState {
 interface SharedStore {
   indexOperations: Promise<unknown>;
   writerLeases: Map<string, SessionWriterLease>;
-  codeStateWrites: Map<string, Promise<unknown>>;
   recordWrites: Map<string, Promise<unknown>>;
   root: string;
   index: SessionIndex;
@@ -196,7 +210,6 @@ export class JsonlSessionStore implements SessionStore {
       dirtySessionVersions: new Map<string, number>(),
       derivedOnlyDirtySessions: new Set<string>(),
       pendingPublishIds: new Set<string>(),
-      codeStateWrites: new Map(),
       recordWrites: new Map(),
       writerLeases: new Map(),
       segments: new Map(),
@@ -421,12 +434,14 @@ export class JsonlSessionStore implements SessionStore {
       lastActivityAt: now,
       source,
       storage: { encoding: 2, generation: randomUUID() },
+      stateFormat: 1,
       nextSequence: 1,
       automaticTitlePending: input.title === undefined,
       resume: {
         version: 1,
         userTurns: 0,
         todoRevision: 0,
+        state: emptyStateLocators(),
         executionModelIndexed: true,
         firstUserMessageIndexed: true
       },
@@ -852,9 +867,10 @@ export class JsonlSessionStore implements SessionStore {
               this.#shared.pendingSessions.set(target.id, target);
               return publication;
             },
-            publish: async (target, copied) => {
+            indexRecord: (target, record, position) =>
+              this.#applyRecordToResumeIndex(target, record, position),
+            publish: async (target) => {
               this.#shared.segments.set(target.id, target.segments!.length);
-              for (const record of copied) this.#applyRecordToResumeIndex(target, record);
               this.#shared.pendingSessions.delete(target.id);
               this.#shared.index = {
                 version: 2,
@@ -923,9 +939,13 @@ export class JsonlSessionStore implements SessionStore {
       const indexedSegments = meta.segments;
       let segmentIndex = 0;
       let matchingSegments = indexedSegments !== undefined;
+      const originalPositions = new Map<number, StateRecordPosition>();
       // Check optional cache bounds during the history read already required by rollback.
       const records = await this.#serializeRecordOperation(sessionId, () =>
         this.#readRecords(sessionId, undefined, {
+          onPosition: (record, position) => {
+            if (canLocateStateRecord(record)) originalPositions.set(record.sequence, position);
+          },
           onSegment: (path, segment) => {
             const indexed = indexedSegments?.[segmentIndex];
             segmentIndex++;
@@ -948,7 +968,11 @@ export class JsonlSessionStore implements SessionStore {
         records.every(
           (record, index) => index === 0 || record.sequence > records[index - 1]!.sequence
         );
-      return await this.#replaceHistory(meta, retained, { kind: 'rollback', reuseSegments });
+      return await this.#replaceHistory(meta, retained, {
+        kind: 'rollback',
+        reuseSegments,
+        originalPositions
+      });
     } catch (error) {
       failed = true;
       throw error;
@@ -1052,7 +1076,7 @@ export class JsonlSessionStore implements SessionStore {
   async #replaceHistory(
     meta: SessionMeta,
     retained: readonly SessionRecord[],
-    operation: { kind: 'rollback'; reuseSegments: boolean } | { kind: 'clear'; clearedAt: string }
+    operation: Parameters<typeof replaceSessionHistory>[2]
   ) {
     const sessionId = meta.id;
     const shared = this.#shared;
@@ -1111,10 +1135,12 @@ export class JsonlSessionStore implements SessionStore {
                 current.resume = change.state.resume;
               } else {
                 current.lastActivityAt = change.clearedAt;
+                current.stateFormat = 1;
                 current.resume = {
                   version: 1,
                   userTurns: 0,
                   todoRevision: 0,
+                  state: emptyStateLocators(),
                   firstUserMessageIndexed: true
                 };
               }
@@ -1327,6 +1353,10 @@ export class JsonlSessionStore implements SessionStore {
       currentSegment: () => this.#currentSegment(sessionId),
       segmentPath: (segment) => this.#segmentPath(sessionId, segment),
       setCurrentSegment: (segment) => this.#shared.segments.set(sessionId, segment),
+      beforeSegmentRotation: async () => {
+        // A crash may leave unindexed writes only in the final segment.
+        if (published && this.#shared.indexDirty) await this.#saveIndex();
+      },
       markWriteFailure: (error) => {
         if (writer) writer.appendFailure = { error };
       },
@@ -1353,27 +1383,24 @@ export class JsonlSessionStore implements SessionStore {
         meta.nextSequence = record.sequence + 1;
         const segmentMetadata = meta.segments ?? (meta.segments = []);
         const known = segmentMetadata.find((item) => item.number === segment);
+        const position = { offset: known?.bytes ?? 0, length: Buffer.byteLength(serialized) };
         if (known) {
           known.lastSequence = record.sequence;
-          known.bytes += Buffer.byteLength(serialized);
+          known.bytes += position.length;
         } else
           segmentMetadata.push({
             number: segment,
             firstSequence: record.sequence,
             lastSequence: record.sequence,
-            bytes: Buffer.byteLength(serialized)
+            bytes: position.length
           });
         meta.lastActivityAt = record.timestamp;
-        this.#applyRecordToResumeIndex(meta, record);
+        this.#applyRecordToResumeIndex(meta, record, position);
         if (published) {
           this.#shared.index.revision++;
           this.#markIndexDirty(sessionId);
         }
-        updateSessionCurrentState(
-          this.#shared.writerLeases.get(sessionId),
-          record.type,
-          serialized
-        );
+        updateSessionCurrentState(this.#shared.writerLeases.get(sessionId), record, serialized);
       }
     });
   }
@@ -1385,7 +1412,10 @@ export class JsonlSessionStore implements SessionStore {
     selectedMeta?: SessionMeta,
     options?:
       | { throughTurn: string }
-      | { onSegment: (path: string, records: readonly SessionRecord[]) => void }
+      | {
+          onSegment: (path: string, records: readonly SessionRecord[]) => void;
+          onPosition?: RecordPositionObserver;
+        }
   ): Promise<SessionRecord[]> {
     return withSessionReadPin(this.#sessionRoot(sessionId), async () => {
       this.#assertOpen();
@@ -1403,7 +1433,7 @@ export class JsonlSessionStore implements SessionStore {
           return await readRecordsThroughTurn(paths, encoding, options.throughTurn);
         const records: SessionRecord[] = [];
         for (const path of paths) {
-          const segment = await readRecords(path, encoding);
+          const segment = await readRecords(path, encoding, options?.onPosition);
           options?.onSegment(path, segment);
           records.push(...segment);
         }
@@ -1415,16 +1445,46 @@ export class JsonlSessionStore implements SessionStore {
     });
   }
   async readCodeModeState(sessionId: string): Promise<CodeModeStateEntry[]> {
+    return (await this.readCodeModeStateSnapshot(sessionId)).entries;
+  }
+  async readCodeModeStateSnapshot(sessionId: string): Promise<CodeModeStateSnapshot> {
     return this.#serializeRecordOperation(sessionId, () =>
-      withSessionReadPin(this.#sessionRoot(sessionId), () => this.#readCodeModeState(sessionId))
+      withSessionReadPin(this.#sessionRoot(sessionId), () =>
+        this.#readCodeModeStateSnapshot(sessionId)
+      )
     );
   }
-  async #readCodeModeState(sessionId: string): Promise<CodeModeStateEntry[]> {
+  async #readCodeModeStateSnapshot(sessionId: string): Promise<CodeModeStateSnapshot> {
     this.#assertOpen();
     const lease = this.#shared.writerLeases.get(sessionId);
-    if (lease?.owner === undefined) return restoreCodeModeState(await this.#readRecords(sessionId));
-    lease.codeState ??= restoreCodeModeState(await this.#readRecords(sessionId));
-    return applyCodeModeStateMutations(lease.codeState, []);
+    if (lease?.historyFailure) throw lease.historyFailure.error;
+    if (lease?.owner === undefined) return this.#restoreCodeModeStateSnapshot(sessionId);
+    lease.codeState ??= await this.#restoreCodeModeStateSnapshot(sessionId);
+    return {
+      ...lease.codeState,
+      entries: applyCodeModeStateMutations(lease.codeState.entries, [])
+    };
+  }
+  async #restoreCodeModeStateSnapshot(sessionId: string): Promise<CodeModeStateSnapshot> {
+    const meta = await this.#stateMetadata(sessionId);
+    const resume = meta.resume;
+    const locator = resume?.state;
+    if (
+      !Array.isArray(locator?.code) ||
+      locator.code.length > MAX_CODE_STATE_DELTAS ||
+      (resume?.compactSequence === undefined) !== (locator.compactRecordId === undefined) ||
+      locator.code.some(
+        (sequence, i) => sequence <= (locator.code[i - 1] ?? resume?.compactSequence ?? 0)
+      )
+    )
+      throw invalidStateLocator();
+    const updates = await this.#readLocatedStateRecords(meta, locator.code, 'code.state.updated');
+    return {
+      ...(locator.compactRecordId === undefined
+        ? {}
+        : { compactRecordId: locator.compactRecordId }),
+      entries: restoreCodeModeState(updates)
+    };
   }
   async readExtensionCheckpoint(
     sessionId: string,
@@ -1444,16 +1504,131 @@ export class JsonlSessionStore implements SessionStore {
   ): Promise<ExtensionCheckpoint> {
     this.#assertOpen();
     const lease = this.#shared.writerLeases.get(sessionId);
-    if (lease?.owner === undefined)
-      return restoreExtensionCheckpoint(await this.#readRecords(sessionId), extensionId, key);
-    if (!lease.extensionCheckpoints) {
-      const index: ExtensionCheckpointIndex = new Map();
-      for (const record of await this.#readRecords(sessionId))
-        if (record.type === 'extension.checkpoint.updated')
-          indexExtensionCheckpoint(index, record.payload);
-      lease.extensionCheckpoints = index;
+    const index =
+      lease?.extensionCheckpoints ??
+      (await this.#restoreExtensionCheckpoints(await this.#stateMetadata(sessionId)));
+    if (lease?.owner !== undefined && !lease.appendFailure) lease.extensionCheckpoints = index;
+    return extensionCheckpointFromPayload(index.get(extensionId)?.get(key));
+  }
+
+  async #restoreExtensionCheckpoints(meta: SessionMeta): Promise<ExtensionCheckpointIndex> {
+    const resume = meta.resume;
+    const locator = resume?.state;
+    if (!Array.isArray(locator?.extensions)) throw invalidStateLocator();
+    const index: ExtensionCheckpointIndex = new Map();
+    if (resume?.compactSequence !== undefined) {
+      const [checkpoint] = await this.#readLocatedStateRecords(
+        meta,
+        [resume.compactSequence],
+        'compact.completed'
+      );
+      if (!isCompactCheckpoint(checkpoint) || checkpoint?.recordId !== locator.compactRecordId)
+        throw invalidStateLocator();
+      const baseline = stateBaselineFromCheckpoint(checkpoint);
+      if (!baseline && meta.stateFormat === 1) throw invalidStateLocator();
+      for (const payload of baseline?.extensions ?? []) indexExtensionCheckpoint(index, payload);
     }
-    return extensionCheckpointFromPayload(lease.extensionCheckpoints.get(extensionId)?.get(key));
+    if (
+      locator.extensions.some((entry) => !entry || entry.sequence <= (resume?.compactSequence ?? 0))
+    )
+      throw invalidStateLocator();
+    const records = await this.#readLocatedStateRecords(
+      meta,
+      locator.extensions.map((entry) => entry.sequence),
+      'extension.checkpoint.updated'
+    );
+    for (const [i, entry] of locator.extensions.entries()) {
+      const payload = records[i]?.payload;
+      if (
+        !isObject(payload) ||
+        payload.extensionId !== entry.extensionId ||
+        payload.key !== entry.key
+      )
+        throw invalidStateLocator();
+      indexExtensionCheckpoint(index, payload);
+    }
+    return index;
+  }
+
+  async #stateMetadata(sessionId: string): Promise<SessionMeta> {
+    await this.#refreshIndex();
+    const meta = this.#shared.index.sessions.find((item) => item.id === sessionId);
+    if (!meta) throw new AgentError('MAR_AGENT_SESSION_NOT_FOUND', 'Session was not found.');
+    await this.#assertReadable(sessionId, meta);
+    const writer = this.#shared.writerLeases.get(sessionId);
+    if (writer && !writer.appendFailure) return meta;
+    if (!meta.resume?.state) return meta;
+    const indexed = meta.segments?.at(-1);
+    if (!indexed) throw invalidStateLocator();
+    // A different process may rotate after our index read. Apply the unread portion of the
+    // indexed segment before its possible successor; do not mistake the interleaving for a gap.
+    const indexedPath = this.#segmentPath(sessionId, indexed.number, meta);
+    const following = this.#segmentPath(sessionId, indexed.number + 1, meta);
+    const rotated = await sessionDirectoryExists(following);
+    const bytes = (await stat(indexedPath)).size;
+    if (!rotated && bytes === indexed.bytes) return meta;
+    const recovered = structuredClone(meta);
+    const encoding = meta.storage?.encoding ?? 1;
+    if (bytes !== indexed.bytes)
+      this.#applyUnindexedTail(
+        recovered,
+        await readUnindexedJsonlTail(indexedPath, indexed.bytes, encoding, false),
+        indexed.number
+      );
+    if (rotated)
+      this.#applyUnindexedTail(
+        recovered,
+        await readUnindexedJsonlTail(following, 0, encoding, false),
+        indexed.number + 1
+      );
+    return recovered;
+  }
+
+  /** Load only the indexed records' bounded segments, grouping records in the same segment. */
+  async #readLocatedStateRecords(meta: SessionMeta, sequences: readonly number[], type: string) {
+    const groups = new Map<number, Set<number>>();
+    for (const sequence of sequences) {
+      const segment = meta.segments?.find(
+        (entry) => entry.firstSequence <= sequence && sequence <= entry.lastSequence
+      );
+      if (!segment || !Number.isSafeInteger(sequence) || sequence >= meta.nextSequence)
+        throw invalidStateLocator();
+      let group = groups.get(segment.number);
+      if (!group) groups.set(segment.number, (group = new Set()));
+      group.add(sequence);
+    }
+    const selected = new Map<number, SessionRecord>();
+    for (const [segment, wanted] of groups) {
+      const path = this.#segmentPath(meta.id, segment, meta);
+      const encoding = meta.storage?.encoding ?? 1;
+      const positions = [...wanted].map((sequence) => meta.resume?.state?.positions?.[sequence]);
+      const segmentBytes = meta.segments!.find((entry) => entry.number === segment)!.bytes;
+      if (
+        positions.some(
+          (position) =>
+            position !== undefined &&
+            (!Number.isSafeInteger(position.offset) ||
+              position.offset < 0 ||
+              !Number.isSafeInteger(position.length) ||
+              position.length < 1 ||
+              position.offset + position.length > segmentBytes)
+        )
+      )
+        throw invalidStateLocator();
+      // Maintenance can reconstruct sequence locators from retained records without physical offsets.
+      // Fall back only to the selected segment, never to the full log.
+      const records = positions.every((position) => position !== undefined)
+        ? await readRecordsAtPositions(path, positions, encoding)
+        : readRecordsFromTail(path, undefined, encoding);
+      for await (const record of records) {
+        if (!wanted.delete(record.sequence)) continue;
+        if (record.type !== type || record.sessionId !== meta.id) throw invalidStateLocator();
+        selected.set(record.sequence, record);
+        if (wanted.size === 0) break;
+      }
+      if (wanted.size !== 0) throw invalidStateLocator();
+    }
+    return sequences.map((sequence) => selected.get(sequence)!);
   }
   async writeExtensionCheckpoint(
     sessionId: string,
@@ -1509,67 +1684,88 @@ export class JsonlSessionStore implements SessionStore {
       readonly executionId: string;
       readonly turnId: string;
       readonly expectedState?: readonly CodeModeStateEntry[];
+      readonly expectedSnapshot?: CodeModeStateSnapshot;
     }
   ): Promise<CodeModeStateEntry[]> {
-    const operation = (this.#shared.codeStateWrites.get(sessionId) ?? Promise.resolve())
-      .catch(() => undefined)
-      .then(async () => {
-        const parsed: CodeModeStateMutation[] = parseCodeModeStateMutations(mutations);
-        if (parsed.length === 0) return this.readCodeModeState(sessionId);
-        const current = await this.readCodeModeState(sessionId);
-        if (input.expectedState && !isDeepStrictEqual(current, input.expectedState))
+    const parsed = parseCodeModeStateMutations(mutations);
+    if (parsed.length === 0) return this.readCodeModeState(sessionId);
+    // Compact and state commits must share one writer queue from comparison through append.
+    return this.#serializeRecordOperation(sessionId, () =>
+      this.#withWriteAdmission(sessionId, async () => {
+        const current = await this.#readCodeModeStateSnapshot(sessionId);
+        const expected = input.expectedSnapshot?.entries ?? input.expectedState;
+        if (
+          (input.expectedSnapshot &&
+            current.compactRecordId !== input.expectedSnapshot.compactRecordId) ||
+          (expected && !isDeepStrictEqual(current.entries, expected))
+        )
           throw new AgentError(
             'MAR_AGENT_CODE_STATE_CONFLICT',
             'Session state changed while this cell was running.'
           );
-        const state = applyCodeModeStateMutations(current, parsed);
-        await this.append(sessionId, {
+        const state = applyCodeModeStateMutations(current.entries, parsed);
+        const resume = this.#shared.index.sessions.find((item) => item.id === sessionId)?.resume;
+        const snapshotDue = resume?.state?.code.length === MAX_CODE_STATE_DELTAS;
+        await this.#appendRecord(sessionId, {
           type: 'code.state.updated',
-          payload: { mutations: parsed },
+          payload: {
+            mutations: parsed,
+            ...(snapshotDue
+              ? { snapshot: state.map(({ key, value }) => ({ operation: 'set', key, value })) }
+              : {})
+          },
           executionId: input.executionId,
           turnId: input.turnId
         });
         return state;
-      });
-    this.#shared.codeStateWrites.set(sessionId, operation);
-    try {
-      return await operation;
-    } finally {
-      if (this.#shared.codeStateWrites.get(sessionId) === operation)
-        this.#shared.codeStateWrites.delete(sessionId);
-    }
+      })
+    );
   }
   async readExecutionState(sessionId: string): Promise<SessionExecutionState> {
     return this.#serializeRecordOperation(sessionId, () =>
       withSessionReadPin(this.#sessionRoot(sessionId), async () => {
         this.#assertOpen();
-        await this.#refreshIndex();
-        const failure = this.#shared.writerLeases.get(sessionId)?.historyFailure;
-        if (failure) throw failure.error;
-        const meta = this.#shared.index.sessions.find((item) => item.id === sessionId);
-        if (!meta) throw new AgentError('MAR_AGENT_SESSION_NOT_FOUND', 'Session was not found.');
-        await this.#assertReadable(sessionId, meta);
+        const meta = await this.#stateMetadata(sessionId);
+        const currentFormat = meta.stateFormat === 1;
+        const resume = meta.resume;
+        const { automaticTitlePending } = meta;
         if (
-          meta.resume?.version !== 1 ||
-          typeof meta.automaticTitlePending !== 'boolean' ||
-          meta.resume.compactSequence === undefined
-        )
+          resume?.version !== 1 ||
+          typeof automaticTitlePending !== 'boolean' ||
+          (currentFormat && !resume.state)
+        ) {
+          if (currentFormat) throw invalidStateLocator();
           return this.#rebuildExecutionState(meta);
-        try {
-          const contextRecords = await this.#readFromSequence(meta, meta.resume.compactSequence);
+        }
+        const sequence = resume.compactSequence;
+        if (!currentFormat && sequence === undefined) return this.#rebuildExecutionState(meta);
+        const restore = async () => {
+          // Uncompressed model context still needs its prefix; current-state APIs do not.
+          if (sequence === undefined && resume.state?.compactRecordId !== undefined)
+            throw invalidStateLocator();
+          const contextRecords =
+            sequence === undefined
+              ? await this.#readRecords(sessionId, meta)
+              : await this.#readFromSequence(meta, sequence);
+          const checkpoint = contextRecords[0];
           if (
-            contextRecords[0]?.sequence !== meta.resume.compactSequence ||
-            !isCompactCheckpoint(contextRecords[0]) ||
-            contextRecords.some((record, index) => index > 0 && isCompactCheckpoint(record))
+            (sequence !== undefined &&
+              (checkpoint?.sequence !== sequence ||
+                !isCompactCheckpoint(checkpoint) ||
+                (currentFormat && checkpoint?.recordId !== resume.state?.compactRecordId))) ||
+            contextRecords.some(
+              (record, index) =>
+                (sequence === undefined || index > 0) && isCompactCheckpoint(record)
+            )
           )
-            return this.#rebuildExecutionState(meta);
+            throw invalidStateLocator();
           const todo = await this.#readIndexedTodo(meta, contextRecords);
-          if (!todo) return this.#rebuildExecutionState(meta);
-          return {
-            automaticTitlePending: meta.automaticTitlePending,
-            todo,
-            contextRecords
-          };
+          if (!todo) throw invalidStateLocator();
+          return { automaticTitlePending, todo, contextRecords };
+        };
+        if (currentFormat) return restore();
+        try {
+          return await restore();
         } catch {
           return this.#rebuildExecutionState(meta);
         }
@@ -1680,44 +1876,56 @@ export class JsonlSessionStore implements SessionStore {
   ): Promise<SessionRecord> {
     if (!input.summary.trim())
       throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Compact summary is required.');
-    const recoveryFailure = this.#shared.migrationFailures.get(sessionId);
-    if (recoveryFailure && this.#shared.writerLeases.has(sessionId)) throw recoveryFailure.error;
-    await this.#recoverPendingTreeDelete(sessionId);
-    const meta = this.#shared.index.sessions.find((item) => item.id === sessionId);
-    if (!meta) throw new AgentError('MAR_AGENT_SESSION_NOT_FOUND', 'Session was not found.');
-    return this.append(
-      sessionId,
-      {
-        type: 'compact.completed',
-        payload: {
-          summary: input.summary,
-          ...(input.pendingInputs?.length ? { pendingInputs: input.pendingInputs } : {}),
-          ...(input.snapshotRecordId === undefined
-            ? {}
-            : { snapshotRecordId: input.snapshotRecordId }),
-          ...(input.snapshotMessageCount === undefined
-            ? {}
-            : { snapshotMessageCount: input.snapshotMessageCount }),
-          ...(input.replacementHistory === undefined
-            ? {}
-            : { replacementHistory: input.replacementHistory }),
-          ...(input.retainedModelContext?.length
-            ? { retainedModelContext: input.retainedModelContext }
-            : {}),
-          ...(input.inlineMediaState ? { inlineMediaState: input.inlineMediaState } : {}),
-          ...(input.environment === undefined ? {} : { environment: input.environment }),
-          boundarySequence: meta.nextSequence - 1,
-          automatic: input.automatic === true,
-          ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
-          ...(input.contextWindowTokens === undefined
-            ? {}
-            : { contextWindowTokens: input.contextWindowTokens }),
-          ...(input.usage === undefined ? {} : { usage: input.usage })
-        },
-        ...(input.executionId ? { executionId: input.executionId } : {}),
-        ...(input.turnId ? { turnId: input.turnId } : {})
-      },
-      options
+    options.signal?.throwIfAborted();
+    return this.#serializeRecordOperation(sessionId, () =>
+      this.#withWriteAdmission(sessionId, async () => {
+        options.signal?.throwIfAborted();
+        const meta = await this.#stateMetadata(sessionId);
+        const todo = await this.#readIndexedTodo(meta, []);
+        if (!todo) throw invalidStateLocator();
+        const extensionIndex =
+          this.#shared.writerLeases.get(sessionId)?.extensionCheckpoints ??
+          (await this.#restoreExtensionCheckpoints(meta));
+        const stateBaseline: SessionStateBaseline = {
+          version: 1,
+          todo,
+          extensions: Array.from(extensionIndex.values()).flatMap((namespace) => [
+            ...namespace.values()
+          ])
+        };
+        options.signal?.throwIfAborted();
+        return this.#appendRecord(sessionId, {
+          type: 'compact.completed',
+          payload: {
+            summary: input.summary,
+            stateBaseline,
+            ...(input.pendingInputs?.length ? { pendingInputs: input.pendingInputs } : {}),
+            ...(input.snapshotRecordId === undefined
+              ? {}
+              : { snapshotRecordId: input.snapshotRecordId }),
+            ...(input.snapshotMessageCount === undefined
+              ? {}
+              : { snapshotMessageCount: input.snapshotMessageCount }),
+            ...(input.replacementHistory === undefined
+              ? {}
+              : { replacementHistory: input.replacementHistory }),
+            ...(input.retainedModelContext?.length
+              ? { retainedModelContext: input.retainedModelContext }
+              : {}),
+            ...(input.inlineMediaState ? { inlineMediaState: input.inlineMediaState } : {}),
+            ...(input.environment === undefined ? {} : { environment: input.environment }),
+            boundarySequence: meta.nextSequence - 1,
+            automatic: input.automatic === true,
+            ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
+            ...(input.contextWindowTokens === undefined
+              ? {}
+              : { contextWindowTokens: input.contextWindowTokens }),
+            ...(input.usage === undefined ? {} : { usage: input.usage })
+          },
+          ...(input.executionId ? { executionId: input.executionId } : {}),
+          ...(input.turnId ? { turnId: input.turnId } : {})
+        });
+      })
     );
   }
   /** A warm cell retains physical writer ownership between Executions of the same Agent. */
@@ -2185,7 +2393,11 @@ export class JsonlSessionStore implements SessionStore {
       true
     );
   }
-  #applyRecordToResumeIndex(meta: SessionMeta, record: SessionRecord) {
+  #applyRecordToResumeIndex(
+    meta: SessionMeta,
+    record: SessionRecord,
+    position?: StateRecordPosition
+  ) {
     if (record.type === 'turn.user') meta.automaticTitlePending = false;
     if (record.type === 'session.title.updated' && isObject(record.payload)) {
       if (typeof record.payload.title === 'string') meta.title = record.payload.title;
@@ -2207,7 +2419,14 @@ export class JsonlSessionStore implements SessionStore {
       if (executionModel.reasoningEffort === undefined) delete resume.reasoningEffort;
       else resume.reasoningEffort = executionModel.reasoningEffort;
     }
-    if (isCompactCheckpoint(record)) resume.compactSequence = record.sequence;
+    const compact = isCompactCheckpoint(record);
+    if (resume.state)
+      advanceStateLocators(resume.state, record, compact, resume.todoSequence, position);
+    if (compact) {
+      resume.compactSequence = record.sequence;
+      if (isObject(record.payload) && record.payload.stateBaseline !== undefined)
+        delete resume.todoSequence;
+    }
     if (record.type !== 'todo.updated' || !todoItemsFromSnapshot(record.payload)) return;
     resume.todoSequence = record.sequence;
     resume.todoRevision++;
@@ -2232,12 +2451,33 @@ export class JsonlSessionStore implements SessionStore {
       (resume.todoSequence === undefined || latestContextTodo.sequence !== resume.todoSequence)
     )
       return undefined;
+    const checkpoint =
+      contextRecords[0] ??
+      (resume.todoSequence !== undefined || resume.compactSequence === undefined
+        ? undefined
+        : (
+            await this.#readLocatedStateRecords(meta, [resume.compactSequence], 'compact.completed')
+          )[0]);
+    const baseline = stateBaselineFromCheckpoint(checkpoint);
+    if (baseline) {
+      if (resume.todoSequence === undefined)
+        return resume.todoRevision === baseline.todo.revision ? baseline.todo : undefined;
+      if (resume.todoSequence <= checkpoint!.sequence) return undefined;
+    } else if (
+      meta.stateFormat === 1 &&
+      checkpoint?.sequence === resume.compactSequence &&
+      checkpoint
+    ) {
+      return undefined;
+    }
     if (resume.todoSequence === undefined)
       return resume.todoRevision === 0 ? { revision: 0, items: [] } : undefined;
+    if (meta.stateFormat === 1 && resume.todoSequence <= (resume.compactSequence ?? 0))
+      return undefined;
     if (resume.todoRevision === 0) return undefined;
     const record =
       contextRecords.find((item) => item.sequence === resume.todoSequence) ??
-      (await this.#readRecordAtSequence(meta, resume.todoSequence));
+      (await this.#readLocatedStateRecords(meta, [resume.todoSequence], 'todo.updated'))[0];
     if (record?.type !== 'todo.updated') return undefined;
     const items = todoItemsFromSnapshot(record.payload);
     return items ? { revision: resume.todoRevision, items } : undefined;
@@ -2264,15 +2504,21 @@ export class JsonlSessionStore implements SessionStore {
     if (segments.length === 0)
       throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Session resume index is invalid.');
     const records: SessionRecord[] = [];
-    for (const segment of segments)
-      records.push(
-        ...(
-          await readRecords(
-            this.#segmentPath(meta.id, segment.number, meta),
-            meta.storage?.encoding ?? 1
-          )
-        ).filter((record) => record.sequence >= sequence)
-      );
+    for (const segment of segments) {
+      const path = this.#segmentPath(meta.id, segment.number, meta);
+      const encoding = meta.storage?.encoding ?? 1;
+      if (segment.firstSequence >= sequence) {
+        for (const record of await readRecords(path, encoding)) records.push(record);
+      } else {
+        const boundarySegment: SessionRecord[] = [];
+        for await (const record of readRecordsFromTail(path, undefined, encoding)) {
+          if (record.sequence < sequence) break;
+          boundarySegment.push(record);
+          if (record.sequence === sequence) break;
+        }
+        for (const record of boundarySegment.reverse()) records.push(record);
+      }
+    }
     return records;
   }
   async #rebuildExecutionState(meta: SessionMeta): Promise<SessionExecutionState> {
@@ -2763,10 +3009,63 @@ export class JsonlSessionStore implements SessionStore {
   async #reconcileTail(sessionId: string) {
     const paths = await this.#segmentPaths(sessionId);
     const latestPath = paths.at(-1)!;
+    const directory = this.#sessionDirectory(sessionId);
+    const readHistory = () => this.#readRecords(sessionId);
+    const selected = this.#shared.index.sessions.find((item) => item.id === sessionId)!;
+    const indexed = selected.segments?.at(-1);
+    if (selected.stateFormat === 1) {
+      if (!indexed || indexed.lastSequence + 1 !== selected.nextSequence)
+        throw invalidStateLocator();
+      const rotated = this.#segmentPath(sessionId, indexed.number + 1, selected) === latestPath;
+      if (!rotated && this.#segmentPath(sessionId, indexed.number, selected) !== latestPath)
+        throw invalidStateLocator();
+      const segment = indexed.number + (rotated ? 1 : 0);
+      const bytes = (await stat(latestPath)).size;
+      // The writer lock stabilizes the generation. Rotation flushes its predecessor's index
+      // first, so only the suffix at this published byte boundary needs recovery.
+      if (
+        rotated ||
+        (bytes >= indexed.bytes && (await hasTerminatedTail(latestPath, indexed.bytes)))
+      ) {
+        this.#shared.segments.set(sessionId, segment);
+        const tail =
+          !rotated && bytes === indexed.bytes
+            ? undefined
+            : await readUnindexedJsonlTail(
+                latestPath,
+                rotated ? 0 : indexed.bytes,
+                this.#encoding(sessionId),
+                true
+              );
+        await recoverPendingJsonlResources(directory, readHistory);
+        if (tail?.records.length) {
+          // Another index transaction may have replaced the entry while we did file I/O.
+          const meta = this.#shared.index.sessions.find((item) => item.id === sessionId)!;
+          this.#applyUnindexedTail(meta, tail, segment);
+          this.#shared.index.revision++;
+          this.#markIndexDirty(sessionId);
+        }
+        return;
+      }
+      // If only a previously indexed newline is missing, verify that one line and restore it.
+      if (bytes !== indexed.bytes - 1) throw invalidStateLocator();
+      for await (const last of readRecordsFromTail(
+        latestPath,
+        undefined,
+        this.#encoding(sessionId)
+      )) {
+        if (last.sessionId !== sessionId || last.sequence !== indexed.lastSequence) break;
+        await appendRecordBytes(latestPath, '\n', () => undefined);
+        this.#shared.segments.set(sessionId, segment);
+        await recoverPendingJsonlResources(directory, readHistory);
+        return;
+      }
+      throw invalidStateLocator();
+    }
     const { records, segment } = await recoverJsonlTail(
-      this.#sessionDirectory(sessionId),
+      directory,
       latestPath,
-      () => this.#readRecords(sessionId),
+      readHistory,
       this.#encoding(sessionId)
     );
     const last = records.at(-1);
@@ -2805,6 +3104,37 @@ export class JsonlSessionStore implements SessionStore {
       this.#shared.index.revision++;
       this.#markIndexDirty(sessionId);
     }
+  }
+  #applyUnindexedTail(
+    meta: SessionMeta,
+    tail: Awaited<ReturnType<typeof readUnindexedJsonlTail>>,
+    segment: number
+  ): void {
+    const { records, bytes } = tail;
+    if (
+      !meta.resume?.state ||
+      !records.every(
+        ({ record }, index) =>
+          record.sessionId === meta.id && record.sequence === meta.nextSequence + index
+      )
+    )
+      throw invalidStateLocator();
+    if (records.length === 0) return;
+    for (const { record, position } of records) {
+      this.#applyRecordToResumeIndex(meta, record, position);
+      if (meta.lastActivityAt < record.timestamp) meta.lastActivityAt = record.timestamp;
+    }
+    meta.nextSequence = records.at(-1)!.record.sequence + 1;
+    const segments = (meta.segments ??= []);
+    const existing = segments.find((item) => item.number === segment);
+    if (existing) Object.assign(existing, { lastSequence: meta.nextSequence - 1, bytes });
+    else
+      segments.push({
+        number: segment,
+        firstSequence: records[0]!.record.sequence,
+        lastSequence: meta.nextSequence - 1,
+        bytes
+      });
   }
   async close() {
     if (this.#leaseClosed) return;

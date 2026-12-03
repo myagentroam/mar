@@ -9,6 +9,7 @@ import {
   type SessionStorageTransaction
 } from './transaction-recovery.js';
 import { deriveExecutionState } from '../execution-state.js';
+import type { RecordPositionObserver, StateRecordPosition } from '../state-baseline.js';
 import {
   renameIfExists,
   retainedSessionTitle,
@@ -67,7 +68,13 @@ export type HistoryIndexOutcome =
 export async function replaceSessionHistory(
   meta: SessionMeta,
   prefix: readonly SessionRecord[],
-  operation: { kind: 'rollback'; reuseSegments: boolean } | { kind: 'clear'; clearedAt: string },
+  operation:
+    | {
+        kind: 'rollback';
+        reuseSegments: boolean;
+        originalPositions: ReadonlyMap<number, StateRecordPosition>;
+      }
+    | { kind: 'clear'; clearedAt: string },
   context: HistoryReplacementContext
 ) {
   const retained =
@@ -83,9 +90,33 @@ export async function replaceSessionHistory(
     operation.reuseSegments &&
     meta.storage?.encoding === 2 &&
     meta.segments !== undefined;
+  const state = operation.kind === 'rollback' ? deriveExecutionState(retained) : undefined;
+  const locators = state?.resume.state;
+  const wantedPositions = new Set([
+    state?.resume.compactSequence,
+    state?.resume.todoSequence,
+    ...(locators?.code ?? []),
+    ...(locators?.extensions.map((entry) => entry.sequence) ?? [])
+  ]);
+  // Retained files keep their original byte positions. Rewritten files publish the newly
+  // serialized positions so reads after rollback never have to re-scan a retained segment.
+  if (incremental && locators)
+    for (const sequence of wantedPositions) {
+      if (sequence === undefined) continue;
+      const position = operation.originalPositions.get(sequence);
+      if (position) locators.positions[sequence] = position;
+    }
+  const indexPosition: RecordPositionObserver = ({ sequence }, position) => {
+    if (locators && wantedPositions.has(sequence)) locators.positions[sequence] = position;
+  };
   const staged = incremental
-    ? await stageRollbackSegments(targetDirectory, prefix, meta.segments!)
-    : await stageSessionSegments(targetDirectory, retained);
+    ? await stageRollbackSegments(targetDirectory, prefix, meta.segments!, indexPosition)
+    : await stageSessionSegments(
+        targetDirectory,
+        retained,
+        'rollback',
+        state ? indexPosition : undefined
+      );
   const transactionId = randomUUID();
   const targetNextSequence = operation.kind === 'clear' ? 2 : (retained.at(-1)?.sequence ?? 0) + 1;
   const contextualWorldStatePath = join(context.directory, CONTEXTUAL_WORLD_STATE_FILE);
@@ -186,7 +217,7 @@ export async function replaceSessionHistory(
           ...(operation.kind === 'rollback'
             ? {
                 kind: 'rollback' as const,
-                state: deriveExecutionState(retained),
+                state: state!,
                 ...(title ? { title } : {})
               }
             : { kind: 'clear' as const, clearedAt: operation.clearedAt })

@@ -1,5 +1,11 @@
 import { compactSummaryFromCheckpoint } from '../record-projection.js';
 import { todoItemsFromSnapshot, type TodoItem } from '../todo.js';
+import { isDeepStrictEqual } from 'node:util';
+import {
+  advanceStateLocators,
+  emptyStateLocators,
+  stateBaselineFromCheckpoint
+} from './state-baseline.js';
 import type { SessionExecutionState, SessionMeta, SessionRecord } from './types.js';
 
 export function deriveExecutionState(records: readonly SessionRecord[]): SessionExecutionState & {
@@ -14,7 +20,10 @@ export function deriveExecutionState(records: readonly SessionRecord[]): Session
   let executionModel: ReturnType<typeof executionModelFromRecord>;
   let firstUserMessagePreview: string | undefined;
   let userTurns = 0;
+  const state = emptyStateLocators();
   for (const record of records) {
+    const compact = isCompactCheckpoint(record);
+    advanceStateLocators(state, record, compact);
     if (isNativeUserTurn(record)) userTurns++;
     firstUserMessagePreview ??= userMessagePreviewFromRecord(record);
     if (record.type === 'session.created')
@@ -22,8 +31,15 @@ export function deriveExecutionState(records: readonly SessionRecord[]): Session
         (record.payload as { automaticTitle?: unknown } | undefined)?.automaticTitle === true;
     else if (record.type === 'turn.user') sawUserTurn = true;
     else if (record.type === 'session.title.updated') automaticTitle = false;
-    else if (isCompactCheckpoint(record)) compactSequence = record.sequence;
-    else if (record.type === 'todo.updated') {
+    else if (compact) {
+      compactSequence = record.sequence;
+      const baseline = stateBaselineFromCheckpoint(record);
+      if (baseline) {
+        todoSequence = undefined;
+        todoRevision = baseline.todo.revision;
+        todoItems = baseline.todo.items;
+      }
+    } else if (record.type === 'todo.updated') {
       const items = todoItemsFromSnapshot(record.payload);
       if (!items) continue;
       todoSequence = record.sequence;
@@ -44,6 +60,7 @@ export function deriveExecutionState(records: readonly SessionRecord[]): Session
       ...(compactSequence === undefined ? {} : { compactSequence }),
       ...(todoSequence === undefined ? {} : { todoSequence }),
       todoRevision,
+      state,
       executionModelIndexed: true,
       firstUserMessageIndexed: true,
       ...(firstUserMessagePreview === undefined ? {} : { firstUserMessagePreview }),
@@ -102,6 +119,7 @@ export function sameResumeIndex(
     left.compactSequence === right.compactSequence &&
     left.todoSequence === right.todoSequence &&
     left.todoRevision === right.todoRevision &&
+    isDeepStrictEqual(left.state, right.state) &&
     left.executionModelIndexed === right.executionModelIndexed &&
     left.firstUserMessageIndexed === right.firstUserMessageIndexed &&
     left.firstUserMessagePreview === right.firstUserMessagePreview &&

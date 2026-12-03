@@ -1004,6 +1004,71 @@ describe('Code Mode SDK and protocol integration', () => {
     }
   );
 
+  it('fences a retained cell across a successful Compact even when state was empty', async () => {
+    const { home, workspace } = await fixture();
+    const host = new LocalAgentHost({ homeDirectory: home, workspace });
+    const entered = Promise.withResolvers<void>();
+    const proceed = Promise.withResolvers<void>();
+    const executeTool = host.executeTool.bind(host);
+    host.executeTool = async (call, context) => {
+      if (call.name === 'apply_patch') {
+        entered.resolve();
+        await proceed.promise;
+      }
+      return executeTool(call, context);
+    };
+    const requests: ModelRequest[] = [];
+    let cellId = '';
+    const adapter: ModelAdapter = {
+      configuration: model,
+      async *start(request) {
+        requests.push(request);
+        const index = requests.length;
+        if (index === 1 || index === 4) {
+          yield {
+            type: 'client_tool.call',
+            name: index === 1 ? 'code_exec' : 'code_exec_wait',
+            callId: `compact-cell-${index}`,
+            arguments:
+              index === 1
+                ? 'await cell.yield_control(); await tools.apply_patch("*** Begin Patch\\n*** Add File: completed.txt\\n+done\\n*** End Patch"); state.set("stale", true);'
+                : { cellId }
+          };
+          yield { type: 'completed', reason: 'tool_use' };
+        } else {
+          yield { type: 'text.completed', itemId: `answer-${index}`, text: 'Work in progress.' };
+          yield { type: 'completed', reason: 'completed' };
+        }
+      }
+    };
+    const agent = await createMarAgent({ mode: 'normal', host, models: [model] }, () => adapter);
+    try {
+      const session = await agent.createSession({ workspace, title: 'Compact state fence' });
+      expect((await session.run({ prompt: 'Start the work.' }).result()).status).toBe('completed');
+      await entered.promise;
+      cellId = (await host.listSessionResources(session.id)).codeCells![0]!.cellId;
+      expect((await session.compact().result()).status).toBe('completed');
+      proceed.resolve();
+      expect((await session.run({ prompt: 'Wait for the original cell.' }).result()).status).toBe(
+        'completed'
+      );
+      const result = requests[4]!.messages.find(
+        (message) => message.role === 'tool' && message.callId === 'compact-cell-4'
+      );
+      expect(result?.content).toContain('MAR_AGENT_CODE_STATE_CONFLICT');
+      const store = await JsonlSessionStore.open(home);
+      try {
+        expect(await store.readCodeModeState(session.id)).toEqual([]);
+        expect(await readFile(join(workspace, 'completed.txt'), 'utf8')).toBe('done\n');
+      } finally {
+        await store.close();
+      }
+    } finally {
+      proceed.resolve();
+      await agent.dispose();
+    }
+  });
+
   it.each([{ protocol: 'OPENAI_RESPONSES' as const }, { protocol: 'ANTHROPIC_MESSAGES' as const }])(
     'projects dual patch exposure and executes both entry points for $protocol',
     async (overrides) => {

@@ -2,6 +2,7 @@ export type { ExtensionCheckpoint, ExtensionJsonValue } from './session/extensio
 export type {
   AvailableToolResultResource,
   CodeModeStateEntry,
+  CodeModeStateSnapshot,
   CodeObservation,
   CodeToolCallRecord,
   CompactHistoryMessage,

@@ -124,6 +124,7 @@ export function textSessionStore() {
       worlds.set(id, structuredClone(value));
     },
     readCodeModeState: async () => [],
+    readCodeModeStateSnapshot: async () => ({ entries: [] }),
     commitCodeModeState: unsupported,
     readExtensionCheckpoint: unsupported,
     writeExtensionCheckpoint: unsupported,

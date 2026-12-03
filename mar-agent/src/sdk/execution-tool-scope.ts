@@ -29,7 +29,7 @@ export function createExecutionToolScope(input: {
     SessionStore,
     | 'readResource'
     | 'writeToolResultResource'
-    | 'readCodeModeState'
+    | 'readCodeModeStateSnapshot'
     | 'retainSessionLease'
     | 'append'
     | 'commitCodeModeState'
