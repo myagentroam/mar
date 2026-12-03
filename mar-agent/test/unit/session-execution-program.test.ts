@@ -303,12 +303,26 @@ describe('execution program ownership', () => {
     });
     const appended = { append: () => {} };
     const request = { read: () => [] };
+    const steer = {
+      expectedExecutionId: execution.executionId,
+      prompt: 'follow-up',
+      clientMessageId: 'follow-up'
+    };
     expect(Object.isFrozen(view)).toBe(true);
-    expect(view.steer).toBeUndefined();
     expect(view.compactRequests).toBe(execution.compactRequests);
+    let startingSteerSettled = false;
+    const startingSteer = view.steer!(steer).then((result) => {
+      startingSteerSettled = true;
+      return result;
+    });
+    await Promise.resolve();
+    expect(startingSteerSettled).toBe(false);
     execution.bindViews({ appendedMessages: appended, requestMessages: request, toolSources });
-    execution.acceptSteer(async () => ({ status: 'notAccepted' }));
-    expect(view.steer).toBeDefined();
+    const receive = vi.fn(async () => ({ status: 'notAccepted' as const }));
+    execution.acceptSteer(receive);
+    await startingSteer;
+    expect(receive).toHaveBeenCalledOnce();
+    let revokedSteer: typeof startingSteer | undefined;
     const error = new Error('turn close');
     const order: string[] = [];
     execution.adoptLease(async () => {
@@ -331,7 +345,7 @@ describe('execution program ownership', () => {
           execution.revokeViews(error);
           expect(view.requestMessages).toBeUndefined();
           expect(view.appendedMessages).toBeUndefined();
-          expect(view.steer).toBeUndefined();
+          revokedSteer = view.steer!(steer);
           expect(view.compactRequests).toBeUndefined();
           expect(view.toolSources).toBe(toolSources);
         },
@@ -351,6 +365,8 @@ describe('execution program ownership', () => {
         }
       })
     ).rejects.toBe(error);
+    await expect(revokedSteer).resolves.toEqual({ status: 'notAccepted' });
+    expect(receive).toHaveBeenCalledOnce();
     expect(order).toEqual([
       'images',
       'revoke',

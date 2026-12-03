@@ -760,8 +760,14 @@ export class NodeConnector {
         syncTitle: (nativeSessionId, cwd) =>
           this.managedRunnerSessions.refreshTitle(nativeSessionId, nativeSessionId, cwd),
         captureTitleUsage: (runId) => this.modelUsage.captureRecorder(runId),
-        emit: (runId, eventType, payload, status) =>
-          this.runEventBridge.emitRun(runId, eventType, payload, status),
+        emit: (runId, eventType, payload, status, uncommittedClientMessageId) =>
+          this.runEventBridge.emitRun(
+            runId,
+            eventType,
+            payload,
+            status,
+            uncommittedClientMessageId
+          ),
         emitItem: (runId, item) => this.emitConversationItem(runId, item),
         refreshContext: (runId) => {
           const sessionId = this.runtime.getRun(runId)?.sessionId;
@@ -1890,6 +1896,7 @@ export class NodeConnector {
       rejectBootstrap: (sessionId, code) => this.sessionIdentityService.reject(sessionId, code),
       emitWorkbench: (category, payload) => this.publishWorkbenchEvent(category, payload),
       cleanupAttachments: (runId) => this.runAttachmentService.cleanup(runId),
+      resetConversationWatch: (sessionId) => this.nativeSessionWatchService.invalidate(sessionId),
       refreshAttachments: (sessionId) => this.runAttachmentService.refreshSession(sessionId),
       expireImages: (runId) => this.runAttachmentService.expire(runId),
       scheduleContextRefresh: (sessionId) => this.sessionContextService.schedule(sessionId),

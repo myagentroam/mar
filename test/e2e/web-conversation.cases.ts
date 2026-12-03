@@ -2805,12 +2805,14 @@ test('Image generation uses dedicated cards while ordinary image tools retain th
   await expect(page.getByRole('dialog', { name: 'generated.png' })).toBeVisible();
 });
 
-for (const variant of ['mar-agent', 'codex', 'mar-agent stopped before input'] as const) {
-  test(`${variant} offers Rollback on terminal user messages and preserves the draft`, async ({
-    page
-  }) => {
-    const localOnly = variant === 'mar-agent stopped before input';
-    const runner = localOnly ? 'mar-agent' : variant;
+for (const variant of ['mar-agent', 'codex', 'legacy mar-agent', 'uncommitted input'] as const) {
+  const autoRemove = variant === 'uncommitted input';
+  const title = autoRemove
+    ? 'removes an uncommitted stopped message when Watch resets without a Rollback request'
+    : `${variant} offers Rollback on terminal user messages and preserves the draft`;
+  test(title, async ({ page }) => {
+    const localOnly = variant === 'legacy mar-agent';
+    const runner = variant === 'codex' ? 'codex' : 'mar-agent';
     const writes: {
       readonly url: string;
       readonly csrf: string | undefined;
@@ -2866,10 +2868,12 @@ for (const variant of ['mar-agent', 'codex', 'mar-agent stopped before input'] a
       turnId: 'turn-rollback',
       index: 0,
       runId: null,
-      status: localOnly ? 'INTERRUPTED' : 'SUCCEEDED',
-      ...(localOnly
-        ? { rollbackBoundary: 'turn-rollback' }
-        : { rewind: { before: 'turn-retained', after: 'turn-rollback' } }),
+      status: autoRemove ? 'RUNNING' : localOnly ? 'INTERRUPTED' : 'SUCCEEDED',
+      ...(autoRemove
+        ? {}
+        : localOnly
+          ? { rollbackBoundary: 'turn-rollback' }
+          : { rewind: { before: 'turn-retained', after: 'turn-rollback' } }),
       items: [
         {
           id: 'rollback-user',
@@ -2877,7 +2881,7 @@ for (const variant of ['mar-agent', 'codex', 'mar-agent stopped before input'] a
           status: 'COMPLETED',
           payload: { text: '请重新检查这个问题' }
         },
-        ...(localOnly
+        ...(localOnly || autoRemove
           ? []
           : [
               {
@@ -2958,6 +2962,41 @@ for (const variant of ['mar-agent', 'codex', 'mar-agent stopped before input'] a
       hasText: '请重新检查这个问题'
     });
     await expect(userMessage).toBeVisible();
+    if (autoRemove) {
+      await emitMockSessionEvent(page, 'session', { session: { ...session, activity: 'RUNNING' } });
+      await expect(page.locator('.composer-working')).toBeVisible();
+      const composer = page.getByRole('textbox', { name: '输入消息' });
+      await composer.fill('保留这份草稿');
+      await page.evaluate(
+        (payload) => {
+          const socket = (
+            window as unknown as {
+              __consoleMockWorkbenchWebSocket: {
+                activeWatch: Record<string, unknown>;
+                dispatch(event: unknown): void;
+              };
+            }
+          ).__consoleMockWorkbenchWebSocket;
+          socket.dispatch({
+            type: 'watch.session.snapshot',
+            workbenchConnectionId: 'mock-workbench-connection',
+            ...socket.activeWatch,
+            revision: 1,
+            snapshotSequence: 2,
+            expiresAt: Date.now() + 30_000,
+            historyReset: true,
+            payload
+          });
+        },
+        snapshot([retainedSegment], 2)
+      );
+      await expect(userMessage).toHaveCount(0);
+      await expect(page.getByText('保留的历史', { exact: true })).toBeVisible();
+      await expect(composer).toHaveValue('保留这份草稿');
+      expect(rollbackBody).toBeUndefined();
+      expect(watchReads).toBe(1);
+      return;
+    }
     const userActionLabels = await userMessage
       .locator('.conversation-message-actions button')
       .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')));

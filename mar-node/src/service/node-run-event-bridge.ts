@@ -33,7 +33,8 @@ export class NodeRunEventBridge {
     runId: string,
     eventType: string,
     payload: unknown,
-    status?: RunnerExecutionStatus
+    status?: RunnerExecutionStatus,
+    uncommittedClientMessageId?: string
   ): void {
     if (eventType === 'run.started') this.options.bindModelUsage?.(runId);
     if (eventType === 'run.usage') {
@@ -41,7 +42,7 @@ export class NodeRunEventBridge {
       this.options.modelUsage?.(runId, payload);
       return;
     }
-    this.options.events.emit(runId, eventType, payload, status);
+    this.options.events.emit(runId, eventType, payload, status, uncommittedClientMessageId);
   }
 
   emitQueue(workspaceId: string, sessionId: string): void {

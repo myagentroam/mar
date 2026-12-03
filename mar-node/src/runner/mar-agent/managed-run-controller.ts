@@ -99,7 +99,8 @@ interface MarAgentRunHost {
     runId: string,
     eventType: string,
     payload: unknown,
-    status?: 'STARTING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'INTERRUPTED'
+    status?: RunnerExecutionStatus,
+    uncommittedClientMessageId?: string
   ): void;
   emitItem(
     runId: string,
@@ -509,6 +510,7 @@ export class MarAgentManagedRunController {
     let computerUseBinding: ComputerUseExecutionBinding | undefined;
     let executionModels: readonly MarAgentRuntimeModel[] = [];
     let cancelledDuringPreparation = false;
+    let cancelledBeforeInput = false;
     try {
       this.host.executionAccepted(input.runId);
       this.host.adopt({
@@ -818,6 +820,8 @@ export class MarAgentManagedRunController {
       if (eventsResult.status === 'rejected') throw eventsResult.reason;
       if (executionResult.status === 'rejected') throw executionResult.reason;
       const result = executionResult.value;
+      cancelledBeforeInput =
+        result.status === 'cancelled' && result.initialInputCommitted === false;
       if (!titleStarted)
         runtimeUse.refreshTitle(async () => {
           await syncTitle();
@@ -934,7 +938,12 @@ export class MarAgentManagedRunController {
               input.runId,
               terminalEvent.eventType,
               terminalEvent.payload,
-              terminalEvent.status
+              terminalEvent.status,
+              ...(input.mode !== 'compact' &&
+              input.clientMessageId !== undefined &&
+              (cancelledDuringPreparation || cancelledBeforeInput)
+                ? [input.clientMessageId]
+                : [])
             );
         } finally {
           resolveSettled();

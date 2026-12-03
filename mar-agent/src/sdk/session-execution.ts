@@ -87,6 +87,12 @@ interface ExecutionFinalization {
 
 /** Resources and settlement of one Execution, independent of its Session identity. */
 export class SessionExecution {
+  private initialInputCommitted: boolean | undefined = false;
+
+  recordInitialInputCommit(state: boolean | undefined): void {
+    this.initialInputCommitted = state;
+  }
+
   #observedTerminal:
     | Extract<
         AgentEvent,
@@ -561,7 +567,14 @@ export class SessionExecution {
         const finalAnswer = this.kind === 'compact' ? '' : (this.finalAnswer ?? '');
         if (cancelled) {
           await input.emit({ type: 'execution.cancelled' }).catch(() => undefined);
-          return { executionId: this.executionId, status: 'cancelled', finalAnswer };
+          return {
+            executionId: this.executionId,
+            status: 'cancelled',
+            finalAnswer,
+            ...(this.kind === 'compact' || this.initialInputCommitted === undefined
+              ? {}
+              : { initialInputCommitted: this.initialInputCommitted })
+          };
         }
         const diagnostic = input.diagnostic(error);
         await input.emit({ type: 'execution.failed', ...diagnostic }).catch(() => undefined);

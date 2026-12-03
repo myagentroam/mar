@@ -135,6 +135,7 @@ export interface SessionStore {
     input?: SessionTitleUpdateInput,
     owner?: object
   ): Promise<boolean>;
+  /** Reject with signal.reason only when cancellation prevents entering the write. */
   append(
     sessionId: string,
     input: SessionRecordInput,

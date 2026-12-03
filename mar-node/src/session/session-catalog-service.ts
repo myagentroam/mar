@@ -636,19 +636,39 @@ export class SessionCatalogService {
       (await this.options.projection.resolve(input.sessionId));
     if (source === undefined) throw new Error('SESSION_NOT_FOUND');
     const runner = this.options.runners.require(source.runner);
-    const localOnly =
-      source.runner === 'mar-agent' &&
-      source.nativeControl === 'MAR_MANAGED' &&
-      input.boundary === input.turnId;
     if (!runner.supportsRollback(source)) throw new Error('SESSION_ROLLBACK_UNAVAILABLE');
     const releaseMutation = this.options.runtime.beginSessionHistoryMutation(source.id, {
       allowQueued: true
     });
     try {
       const itemId = input.itemId as string | undefined;
-      const session = localOnly
-        ? await this.rollbackLocalTail(source, input.turnId, itemId)
-        : await this.rollbackRunnerHistory(runner, source, input.turnId, input.boundary, itemId);
+      const lastActivityAt =
+        runner.rollbackUserMessage !== undefined
+          ? await runner.rollbackUserMessage(
+              source,
+              {
+                turnId: input.turnId,
+                boundary: input.boundary,
+                ...(itemId === undefined ? {} : { itemId })
+              },
+              source.nativeControl === 'MAR_MANAGED'
+                ? this.options.runtime
+                    .conversationTail(source.id)
+                    .find((turn) => turn.id === input.turnId)
+                : undefined
+            )
+          : await this.rollbackProjectedTarget(
+              runner,
+              source,
+              input.turnId,
+              input.boundary,
+              itemId
+            );
+      const runtimeSession = this.options.runtime.getAgentSession(source.id);
+      const session =
+        runtimeSession === undefined
+          ? { ...source, lastActivityAt }
+          : this.options.runtime.resetAgentSessionHistory(runtimeSession.id, lastActivityAt);
       this.options.projection.remember([session]);
       this.options.invalidateHistory(session.id, session.workspaceId);
       this.options.invalidateWorkspaceSessions(session.workspaceId);
@@ -658,45 +678,6 @@ export class SessionCatalogService {
       releaseMutation();
       this.options.onHistoryMutationSettled?.(source.id);
     }
-  }
-
-  private async rollbackLocalTail(
-    source: NodeAgentSession,
-    turnId: string,
-    itemId?: string
-  ): Promise<NodeAgentSession> {
-    const { turns } = await this.options.history(source, {});
-    const tail = turns.findLast((turn) => turn.items.length > 0);
-    if (
-      tail?.id !== turnId ||
-      tail.rollbackBoundary !== turnId ||
-      resolveSessionRollbackTarget(tail, itemId) === undefined
-    )
-      throw new Error('SESSION_ROLLBACK_TARGET_INVALID');
-    return this.options.runtime.removeLocalConversationTail(source.id, turnId);
-  }
-
-  private async rollbackRunnerHistory(
-    runner: ReturnType<RunnerRegistry['require']>,
-    source: NodeAgentSession,
-    turnId: string,
-    boundary: string | null,
-    itemId?: string
-  ): Promise<NodeAgentSession> {
-    const lastActivityAt =
-      runner.rollbackUserMessage !== undefined
-        ? await runner.rollbackUserMessage(
-            source,
-            { turnId, boundary, ...(itemId === undefined ? {} : { itemId }) },
-            source.nativeControl === 'MAR_MANAGED'
-              ? this.options.runtime.conversationTail(source.id).find((turn) => turn.id === turnId)
-              : undefined
-          )
-        : await this.rollbackProjectedTarget(runner, source, turnId, boundary, itemId);
-    const runtimeSession = this.options.runtime.getAgentSession(source.id);
-    return runtimeSession === undefined
-      ? { ...source, lastActivityAt }
-      : this.options.runtime.resetAgentSessionHistory(runtimeSession.id, lastActivityAt);
   }
 
   private async rollbackProjectedTarget(
