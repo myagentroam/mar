@@ -21,6 +21,7 @@ import { ScheduledSessionStore } from '../service/scheduled-session-store.js';
 import { normalizeSessionPrompt } from '../runner/personal-instructions.js';
 import { resolveWorkspaceExecutionDirectory } from '../workspace/path-access.js';
 import { checkSessionAdmission } from './operation-admission.js';
+import { safeErrorCode } from '../util/safe-error.js';
 
 const AGENT_GOAL_START = Symbol('agent-goal-start');
 /** Internal creation intent, independent of whether the message has an Agent sender. */
@@ -408,16 +409,19 @@ export class SessionLifecycleService {
     const start = this.startFresh(input);
     this.starts.set(startKey, { userId, sourceId, parentId, result: start });
     try {
-      const result = await start;
+      return await start;
+    } catch (error) {
+      // Late retries must replay the original cancellation or uncertain write, not start a Session.
+      const code = safeErrorCode(error, 'SESSION_START_FAILED');
+      if (code !== 'MESSAGE_INPUT_NOT_CONFIRMED' && code !== 'MESSAGE_SEND_CANCELLED')
+        this.starts.delete(startKey);
+      throw error;
+    } finally {
       while (this.starts.size > 512) {
         const oldest = this.starts.keys().next().value as string | undefined;
         if (oldest === undefined || oldest === startKey) break;
         this.starts.delete(oldest);
       }
-      return result;
-    } catch (error) {
-      this.starts.delete(startKey);
-      throw error;
     }
   }
 
@@ -494,7 +498,7 @@ export class SessionLifecycleService {
       };
       const nativeSessionId = await identity;
       const session = this.options.runtime.getAgentSession(nativeSessionId);
-      const run = this.options.runtime.getRun(message.run.id);
+      const run = this.options.runtime.getWorkspaceRun(message.run.id, created.session.workspaceId);
       const turn = this.options.runtime.conversationTurnForRun(message.run.id);
       if (session === undefined || run === undefined || turn === undefined)
         throw new Error('SESSION_START_FAILED');
@@ -512,6 +516,9 @@ export class SessionLifecycleService {
         }
       };
     } catch (error) {
+      // A promoted Session may already contain the input; leave it with its Runner.
+      if (safeErrorCode(error, 'SESSION_START_FAILED') === 'MESSAGE_INPUT_NOT_CONFIRMED')
+        throw error;
       this.options.identity.reject(bootstrapId, 'SESSION_START_FAILED');
       const promotedSessionId = await identity.catch(() => undefined);
       if (promotedSessionId !== undefined)

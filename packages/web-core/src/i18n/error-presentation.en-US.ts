@@ -108,6 +108,8 @@ export const errorPresentationEnUS = {
     SCHEDULE_NODE_STOPPED: 'The Node stopped before this execution could start.',
     SCHEDULE_RESTART_OUTCOME_UNKNOWN:
       'The Node restarted while the execution was being submitted; it was not retried.',
+    MESSAGE_INPUT_NOT_CONFIRMED:
+      'Could not confirm whether the message was saved. Check the conversation before resending.',
     SCHEDULE_SUBMISSION_OUTCOME_UNKNOWN:
       'The Node could not confirm submission; it was not retried.',
     SCHEDULE_EXECUTION_FAILED: 'The Node could not start the scheduled execution.',

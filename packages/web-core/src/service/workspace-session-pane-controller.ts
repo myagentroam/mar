@@ -1155,7 +1155,9 @@ export function createWorkspaceSessionPaneController(
       state.submission.pending.value &&
       state.submission.context.value === sessionSubmissionContext(selectedSessionId.value)
   );
-  const canInterrupt = computed(() => presentation.canInterruptTurn.value && !submitting.value);
+  const canInterrupt = computed(
+    () => presentation.canInterruptTurn.value && !runControl.pending.value
+  );
   const canQuote = () => !presentation.composerInputDisabled.value && !submitting.value;
   const quoteTarget: ComposerQuoteTarget = {
     capture: () =>

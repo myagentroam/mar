@@ -55,6 +55,9 @@ const {
   skillTokens,
   attachmentsPending
 } = chat;
+const canInterrupt = computed(
+  () => ready.value && !chat.controls.pending.value && activeRun.value?.status !== 'CANCELLING'
+);
 const clock = createWorkbenchClockService(
   computed(() => chat.target.sessionId),
   busy,
@@ -97,7 +100,7 @@ const interaction = createWorkbenchComposerInteractionController({
   workspaceTarget: ref({ nodeId: chat.target.nodeId, workspaceId: chat.target.workspaceId }),
   filesReady: ready,
   mobileViewport: mobile,
-  canInterruptTurn: computed(() => ready.value && busy.value),
+  canInterruptTurn: computed(() => busy.value && canInterrupt.value),
   runnerProfilesLoading: chat.profilesLoading,
   runnerProfilesFailed: chat.profilesFailed,
   commandPickerOpen: interactions.commandPickerOpen,
@@ -376,7 +379,7 @@ onBeforeUnmount(() => {
             :mobile-viewport="mobile"
             :active-run="activeRun"
             :context-key="chat.target.sessionId"
-            :can-interrupt="ready && !submission.pending.value"
+            :can-interrupt="canInterrupt"
             :interrupt-visible="busy"
             :input-has-content="
               input.trim().length > 0 ||

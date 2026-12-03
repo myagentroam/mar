@@ -1,6 +1,7 @@
 import { createUuid } from '../util/uuid.js';
 import type { MessageFeedback } from '../model/message-feedback.js';
 import { marIcon } from '@myagentroam/mar-ui/icons';
+import type { ComposerReference } from '@myagentroam/protocol';
 import type { WorkspaceTarget } from '../model/workbench.js';
 import { getCurrentScope, type ComputedRef, type Ref } from 'vue';
 import { MarMessageBox } from './message-box-service.js';
@@ -21,7 +22,7 @@ import {
   serializeComposerMessage
 } from './composer-skill-token-service.js';
 import { sessionSubmissionContext } from './workbench-submission-service.js';
-import { errorCode } from '../util/api-error.js';
+import { ApiError, errorCode } from '../util/api-error.js';
 import type { DraftSettlement } from './session-draft-service.js';
 import type { RecordComposerSend } from './composer-send-history-service.js';
 
@@ -70,9 +71,10 @@ export interface WorkbenchSessionMessageOptions {
     | {
         readonly input: Ref<string>;
         readonly skillTokens: Ref<readonly ComposerSkillToken[]>;
-        readonly references?: Ref<readonly import('@myagentroam/protocol').ComposerReference[]>;
+        readonly references?: Ref<readonly ComposerReference[]>;
         readonly persist: () => void;
         readonly retain?: () => DraftSettlement;
+        readonly submissionSlot?: object;
         readonly createdSession?: (session: Session) => void;
       }
     | undefined;
@@ -96,11 +98,19 @@ export function resolveSessionWorkspaceId(
   return selectedWorkspace?.id ?? session.workspaceId;
 }
 
+interface MessageSendReceipt {
+  readonly signature: string;
+  readonly clientMessageId: string;
+  settled: boolean;
+  finishLatestSubmission: () => boolean;
+}
+
 /** Captures and settles user submissions; the supplied receipt port owns Session/Run projection. */
 export function createWorkbenchSessionMessageService(options: WorkbenchSessionMessageOptions) {
   const scope = getCurrentScope();
   const active = () => scope?.active !== false;
-  let retryCandidate: { readonly signature: string; readonly clientMessageId: string } | undefined;
+  const retryCandidates = new WeakMap<object, MessageSendReceipt>();
+  const singleTargetSlot = {};
 
   const draftSignature = (
     nodeId: string,
@@ -145,6 +155,8 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
       options.workspaceTarget.value?.workspaceId === submissionWorkspaceId;
     const capturedDraft = options.captureDraft();
     if (capturedDraft === undefined) return;
+    // A pane can send to several targets; its submission slot survives switching and retires with its owner.
+    const submissionSlot = capturedDraft.submissionSlot ?? singleTargetSlot;
     const draftInput = capturedDraft.input;
     const draftSkills = capturedDraft.skillTokens;
     const draftReferences = capturedDraft.references;
@@ -267,8 +279,9 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
     let startedDraft = false;
     let submittedSession: Session | undefined;
     let submittedProvisional: Session | undefined;
-    let attemptedRetryCandidate:
-      { readonly signature: string; readonly clientMessageId: string } | undefined;
+    let retryingUnsettledSend = false;
+    let receipt: MessageSendReceipt | undefined;
+    let requestOutcome: 'unconfirmed' | 'cancelled' | undefined;
     const submissionSessionId = options.selectedSessionId.value;
     const finishSubmission = options.beginSubmission(
       sessionSubmissionContext(submissionSessionId),
@@ -292,7 +305,6 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
       }
     };
     const releaseAttachments = options.retainAttachments(command === undefined ? outgoing : []);
-    let completedInSubmissionWindow = false;
     try {
       if (command?.id === 'fast' && command.runner === 'codex') {
         const result = await options.request<{ enabled: boolean }>('/api/runner-commands', {
@@ -376,46 +388,78 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
         deliveryIntent,
         outgoing
       );
-      if (retryCandidate?.signature !== signature) retryCandidate = undefined;
-      const clientMessageId = retryCandidate?.clientMessageId ?? createUuid();
-      attemptedRetryCandidate = { signature, clientMessageId };
-      retryCandidate = attemptedRetryCandidate;
+      const previous = retryCandidates.get(submissionSlot);
+      const retryCandidate = previous?.signature === signature ? previous : undefined;
+      retryingUnsettledSend = retryCandidate !== undefined;
+      const candidate = retryCandidate ?? {
+        signature,
+        clientMessageId: createUuid(),
+        settled: false,
+        finishLatestSubmission: finishSubmission
+      };
+      const { clientMessageId } = candidate;
+      const path = createdDraft
+        ? '/api/agent-sessions/start'
+        : `/api/agent-sessions/${options.sessionPathId(session.id)}/messages`;
+      const requestBody = JSON.stringify({
+        nodeId: submissionNodeId,
+        ...(createdDraft
+          ? {
+              workspaceId,
+              runner: session.runner,
+              cwd: selectedWorkspace!.path,
+              modelId: session.modelId,
+              effort: session.effort,
+              access: session.access,
+              ...(session.runnerTitle ? { title: session.runnerTitle } : {}),
+              deferredCommands: options.deferredCommands.value.map((deferred) => ({
+                commandId: deferred.command.id,
+                input: deferred.input
+              }))
+            }
+          : {
+              workspaceId,
+              ...(session.runner === 'mar-agent' ? { modelId: session.modelId } : {})
+            }),
+        clientMessageId,
+        content,
+        deliveryIntent,
+        computerUse: session.runner === 'mar-agent',
+        attachmentIds: outgoing.map((attachment) => attachment.id)
+      });
       options.scrollToLatest();
-      const result = await options.request<SessionMessageResult>(
-        createdDraft
-          ? '/api/agent-sessions/start'
-          : `/api/agent-sessions/${options.sessionPathId(session.id)}/messages`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            nodeId: submissionNodeId,
-            ...(createdDraft
-              ? {
-                  workspaceId,
-                  runner: session.runner,
-                  cwd: selectedWorkspace!.path,
-                  modelId: session.modelId,
-                  effort: session.effort,
-                  access: session.access,
-                  ...(session.runnerTitle ? { title: session.runnerTitle } : {}),
-                  deferredCommands: options.deferredCommands.value.map((deferred) => ({
-                    commandId: deferred.command.id,
-                    input: deferred.input
-                  }))
-                }
-              : {
-                  workspaceId,
-                  ...(session.runner === 'mar-agent' ? { modelId: session.modelId } : {})
-                }),
-            clientMessageId,
-            content,
-            deliveryIntent,
-            computerUse: session.runner === 'mar-agent',
-            attachmentIds: outgoing.map((attachment) => attachment.id)
-          })
-        }
-      );
-      if (!active()) return;
+      const request = options.request<SessionMessageResult>(path, {
+        method: 'POST',
+        body: requestBody
+      });
+      receipt = candidate;
+      receipt.finishLatestSubmission = finishSubmission;
+      retryCandidates.set(submissionSlot, receipt);
+      const result = await request.catch((error: unknown) => {
+        const code = errorCode(error);
+        // Only the message request can report a cancellation or an uncertain receipt.
+        if (code === 'MESSAGE_SEND_CANCELLED') requestOutcome = 'cancelled';
+        else if (
+          code === 'MESSAGE_INPUT_NOT_CONFIRMED' ||
+          code === 'NODE_REQUEST_TIMEOUT' ||
+          code === 'NETWORK_UNAVAILABLE' ||
+          code === 'REQUEST_FAILED_502' ||
+          code === 'REQUEST_FAILED_504' ||
+          error instanceof SyntaxError ||
+          error instanceof TypeError
+        )
+          requestOutcome = 'unconfirmed';
+        throw error;
+      });
+      if (!active() || receipt.settled) return;
+      // A 2xx without a usable Session identity cannot settle or project the send.
+      if (typeof result?.session?.id !== 'string' || result.session.id.length === 0) {
+        requestOutcome = 'unconfirmed';
+        throw new ApiError('MESSAGE_INPUT_NOT_CONFIRMED', 'The response has no session ID.');
+      }
+      // Any attempt may confirm the send. Settle the shared receipt, not each HTTP reply.
+      receipt.settled = true;
+      if (retryCandidates.get(submissionSlot) === receipt) retryCandidates.delete(submissionSlot);
       recordComposerSend?.(
         { nodeId: submissionNodeId, workspaceId, sessionId: result.session.id },
         clientMessageId,
@@ -423,7 +467,6 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
       );
       options.consumeAttachments(outgoing);
       if (createdDraft) capturedDraft.createdSession?.(result.session);
-      if (retryCandidate === attemptedRetryCandidate) retryCandidate = undefined;
       if (createdDraft && sameWorkspace() && options.selectedSessionId.value === session.id)
         options.deferredCommands.value = [];
       options.acceptMessage({
@@ -432,7 +475,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
         createdDraft,
         result
       });
-      completedInSubmissionWindow = finishSubmission();
+      receipt.finishLatestSubmission();
       if (
         contentOverride === undefined &&
         draftInput.value === originalInput &&
@@ -446,11 +489,29 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
         });
       }
     } catch (error) {
-      if (!active()) return;
-      if (retryCandidate === attemptedRetryCandidate && errorCode(error) !== undefined)
-        retryCandidate = undefined;
-      completedInSubmissionWindow = finishSubmission();
-      if (startedDraft && completedInSubmissionWindow) {
+      if (!active() || receipt?.settled) return;
+      const requestUnconfirmed = requestOutcome === 'unconfirmed';
+      const cancelled = requestOutcome === 'cancelled';
+      // A failed retry does not settle an earlier attempt. Only a cancellation receipt
+      // for the same message confirms that it was stopped before being saved.
+      const keepSendIdentity = requestUnconfirmed || (retryingUnsettledSend && !cancelled);
+      const ownsReceipt = receipt !== undefined && retryCandidates.get(submissionSlot) === receipt;
+      const currentAttempt = ownsReceipt && receipt?.finishLatestSubmission === finishSubmission;
+      if ((cancelled && ownsReceipt) || (currentAttempt && !keepSendIdentity && errorCode(error)))
+        retryCandidates.delete(submissionSlot);
+      if (cancelled && receipt !== undefined) {
+        receipt.settled = true;
+        receipt.finishLatestSubmission();
+        // A stopped admission may already have transferred the one-use uploads to the Run.
+        options.consumeAttachments(outgoing);
+      }
+      const completedInSubmissionWindow = finishSubmission();
+      // Keep the provisional identity while the start is uncertain so a retry uses the same ID.
+      if (
+        startedDraft &&
+        !keepSendIdentity &&
+        (completedInSubmissionWindow || currentAttempt || (cancelled && ownsReceipt))
+      ) {
         const provisionalStillCurrent =
           submittedProvisional !== undefined &&
           options.sessions.value.includes(submittedProvisional);
@@ -464,12 +525,14 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
           options.draft?.restore();
         }
       }
-      if (completedInSubmissionWindow)
+      if (completedInSubmissionWindow && !cancelled)
         options.notice(
-          translate('generated.workbenchSessionMessageService.unableToSendTheMessage', {
-            value0: options.errorMessage(error)
-          }),
-          'error',
+          requestUnconfirmed
+            ? translate('errors.MESSAGE_INPUT_NOT_CONFIRMED')
+            : translate('generated.workbenchSessionMessageService.unableToSendTheMessage', {
+                value0: options.errorMessage(error)
+              }),
+          requestUnconfirmed ? 'warning' : 'error',
           error
         );
     } finally {

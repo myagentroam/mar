@@ -102,6 +102,7 @@ interface MarAgentRunHost {
     status?: RunnerExecutionStatus,
     uncommittedClientMessageId?: string
   ): void;
+  settleSdkInitialInput?(executionId: string, outcome: 'accepted' | 'unconfirmed'): void;
   emitItem(
     runId: string,
     item: {
@@ -545,33 +546,48 @@ export class MarAgentManagedRunController {
         cancel: execution.cancel,
         settled
       });
-      runtime = use.runtime;
+      const runtimeUse = use;
+      runtime = runtimeUse.runtime;
       executionModels = runtime.models;
-      use.assertUsable();
-      await runtime.mcpLease.pool.refreshForExecution(controller.signal);
-      use.assertUsable();
+      runtimeUse.assertUsable();
       const marctlSkill = marctlHostSkill(input.secretEnvironment);
       const executionMcpServers = input.mcpServers
         .filter(isExecutionScopedMcp)
         .filter((server) => marctlSkill === undefined || server.name !== NODE_MCP.schedule.name)
         .map((server) => ({ ...server, lifecycle: 'EXECUTION' as const }));
-      computerUseBinding = await this.#computerUse?.bind({
-        runId: input.runId,
-        sessionId: runtime.session.id,
-        mode: input.mode,
-        enabled: input.computerUseEnabled === true,
-        signal: controller.signal,
-        modelSupportsImages: input.model.inputCapabilities.includes('IMAGE')
-      });
-      use.assertUsable();
-      if (executionMcpServers.length > 0) {
-        executionMcpLease = await this.#mcpClients.acquire(executionMcpServers, input.cwd, {
-          reusable: false,
-          authorizationScope: runtime.session.id,
-          signal: controller.signal
+      // Overlap the independent waits without admitting SDK input against a stale catalog.
+      const preparation = new AbortController();
+      const preparationSignal = AbortSignal.any([controller.signal, preparation.signal]);
+      const refreshCatalog = runtime.mcpLease.pool.refreshForExecution(preparationSignal);
+      const sessionId = runtime.session.id;
+      const prepareExecutionTools = (async () => {
+        computerUseBinding = await this.#computerUse?.bind({
+          runId: input.runId,
+          sessionId,
+          mode: input.mode,
+          enabled: input.computerUseEnabled === true,
+          signal: preparationSignal,
+          modelSupportsImages: input.model.inputCapabilities.includes('IMAGE')
         });
+        preparationSignal.throwIfAborted();
+        runtimeUse.assertUsable();
+        if (executionMcpServers.length > 0) {
+          executionMcpLease = await this.#mcpClients.acquire(executionMcpServers, input.cwd, {
+            reusable: false,
+            authorizationScope: sessionId,
+            signal: preparationSignal
+          });
+        }
+      })();
+      try {
+        await Promise.all([refreshCatalog, prepareExecutionTools]);
+      } catch (error) {
+        preparation.abort(error);
+        // A binding can still finish during cancellation; let the owner collect it before cleanup.
+        await Promise.allSettled([refreshCatalog, prepareExecutionTools]);
+        throw error;
       }
-      use.assertUsable();
+      runtimeUse.assertUsable();
       const userTools = executionMcpLease?.pool.definitions() ?? [];
       const nodeTools = computerUseBinding?.tools ?? [];
       if (userTools.some((tool) => tool.name.startsWith('mcp__mar_computer__')))
@@ -723,6 +739,10 @@ export class MarAgentManagedRunController {
             : target.run(runInput);
       sdkExecutionId = handle.executionId;
       cancelExecution = () => handle.cancel();
+      const initialInput = handle.initialInputCommit().then((committed) => {
+        if (committed === true) this.host.settleSdkInitialInput?.(input.runId, 'accepted');
+        return committed;
+      });
       const steerNormalizer = runtime.normalizer;
       if (input.mode !== 'compact')
         steerTarget.resolve(async (request) => {
@@ -752,7 +772,6 @@ export class MarAgentManagedRunController {
             : result;
         });
       this.host.emit(input.runId, 'run.running', {}, 'RUNNING');
-      const runtimeUse = use;
       const sdkSettled = Promise.withResolvers<void>();
       const syncTitle = async (signal?: AbortSignal) => {
         if (signal?.aborted) return false;
@@ -817,11 +836,26 @@ export class MarAgentManagedRunController {
           }
         })()
       ]).finally(sdkSettled.resolve);
+      if (input.mode !== 'compact') {
+        // A rejected result or event stream does not establish whether the SDK wrote the input.
+        const committed = await initialInput;
+        cancelledBeforeInput =
+          committed === false &&
+          (executionResult.status === 'fulfilled'
+            ? executionResult.value.status === 'cancelled'
+            : controller.signal.aborted);
+        if (
+          committed !== true &&
+          executionResult.status === 'fulfilled' &&
+          executionResult.value.inputHandled
+        )
+          this.host.settleSdkInitialInput?.(input.runId, 'accepted');
+        else if (committed === undefined)
+          this.host.settleSdkInitialInput?.(input.runId, 'unconfirmed');
+      }
       if (eventsResult.status === 'rejected') throw eventsResult.reason;
       if (executionResult.status === 'rejected') throw executionResult.reason;
       const result = executionResult.value;
-      cancelledBeforeInput =
-        result.status === 'cancelled' && result.initialInputCommitted === false;
       if (!titleStarted)
         runtimeUse.refreshTitle(async () => {
           await syncTitle();
@@ -871,6 +905,12 @@ export class MarAgentManagedRunController {
       } else if (controller.signal.aborted && cancelExecution === undefined) {
         // Keep the Run owned until preparation and its resources actually settle.
         cancelledDuringPreparation = true;
+      } else if (cancelledBeforeInput) {
+        // Once Stop and a non-write are known, later SDK errors cannot undo that receipt.
+        nodeLog('runner.mar-agent.run.cancelled_observation_failed', {
+          runId: input.runId,
+          code: runnerErrorProjection(error, 'MAR_AGENT_RUN_FAILED').code
+        });
       } else {
         use?.terminal();
         const projected = runnerErrorProjection(error, 'MAR_AGENT_RUN_FAILED');
@@ -926,7 +966,7 @@ export class MarAgentManagedRunController {
 
         this.#executions.delete(input.runId);
         steerTarget.resolve(undefined);
-        if (cancelledDuringPreparation)
+        if (terminalEvent === undefined && (cancelledDuringPreparation || cancelledBeforeInput))
           terminalEvent = {
             eventType: 'run.cancelled',
             payload: { status: 'CANCELLED' },

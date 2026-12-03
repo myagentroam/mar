@@ -41,7 +41,7 @@ it('allows an external strict NodeNext consumer to use execution handles and inj
         'const roundTripInput: CompactInput = compatibleInput;',
         "const runInput: RunInput = { prompt: 'Continue the task' };",
         'const partialInput: CompactInput = runInput;',
-        'type CompatibleHandle = AsyncIterable<AgentEvent> & { readonly executionId: string; result(): Promise<ExecutionResult>; cancel(): void };',
+        'type CompatibleHandle = AsyncIterable<AgentEvent> & { readonly executionId: string; initialInputCommit(): Promise<boolean | undefined>; result(): Promise<ExecutionResult>; cancel(): void };',
         'declare const compatibleHandle: CompatibleHandle;',
         'const roundTripHandle: ExecutionHandle = compatibleHandle;',
         'const compactHandle: ExecutionHandle = session.compact(roundTripInput);',

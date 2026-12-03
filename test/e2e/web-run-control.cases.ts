@@ -875,7 +875,7 @@ for (const entry of ['message', 'command'] as const) {
         workspaceId: 'workspace-1',
         runner: 'codex',
         externalSessionId: 'vscode-thread-1',
-        activity: 'RUNNING',
+        activity: entry === 'command' ? 'IDLE' : 'RUNNING',
         control: { level: 'MANAGED', capabilities }
       };
       const run = {
@@ -912,7 +912,7 @@ for (const entry of ['message', 'command'] as const) {
           kind: 'session-watch-snapshot',
           sequence: 10,
           session,
-          runs: [run],
+          runs: entry === 'command' && !visible ? [] : [run],
           queue: { version: 0, paused: false, items: [] },
           context: null,
           conversation: {

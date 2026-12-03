@@ -21,14 +21,16 @@ describe('Node Run event bridge', () => {
     bridge.emitRun('execution-1', 'run.usage', { inputTokens: 10 });
     bridge.emitConversationItem('execution-1', { id: 'item-1' });
     bridge.emitRun('execution-1', 'run.completed', {}, 'SUCCEEDED');
+    bridge.emitRun('execution-2', 'run.cancelled', {}, 'CANCELLED', 'uncommitted-message');
     expect(bindModelUsage).toHaveBeenCalledExactlyOnceWith('execution-1');
     expect(modelUsage).toHaveBeenCalledExactlyOnceWith('execution-1', { inputTokens: 10 });
     expect(emit.mock.calls).toEqual([
-      ['execution-1', 'run.started', { startedAt: 100 }, 'STARTING'],
-      ['execution-1', 'run.running', {}, 'RUNNING'],
+      ['execution-1', 'run.started', { startedAt: 100 }, 'STARTING', undefined],
+      ['execution-1', 'run.running', {}, 'RUNNING', undefined],
       ['execution-1', 'run.usage', { inputTokens: 10 }],
-      ['execution-1', 'conversation.item', { id: 'item-1' }, undefined],
-      ['execution-1', 'run.completed', {}, 'SUCCEEDED']
+      ['execution-1', 'conversation.item', { id: 'item-1' }, undefined, undefined],
+      ['execution-1', 'run.completed', {}, 'SUCCEEDED', undefined],
+      ['execution-2', 'run.cancelled', {}, 'CANCELLED', 'uncommitted-message']
     ]);
     expect(send).not.toHaveBeenCalled();
     expect(emitWorkbench).not.toHaveBeenCalled();
@@ -49,7 +51,13 @@ describe('Node Run event bridge', () => {
     const approval = { runId: 'run-1', approvalId: 'approval-1', payload: {}, expiresAt: 500 };
     bridge.publishApproval(approval);
     expect(send).toHaveBeenCalledExactlyOnceWith('approval.request', approval);
-    expect(emit).toHaveBeenCalledExactlyOnceWith('run-1', 'approval.request', approval, undefined);
+    expect(emit).toHaveBeenCalledExactlyOnceWith(
+      'run-1',
+      'approval.request',
+      approval,
+      undefined,
+      undefined
+    );
     bridge.emitQueue('workspace-1', 'session-1');
     expect(present).toHaveBeenCalledExactlyOnceWith('workspace-1', 'session-1');
     expect(emitWorkbench).toHaveBeenCalledExactlyOnceWith('queue', {

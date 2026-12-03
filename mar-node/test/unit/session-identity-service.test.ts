@@ -439,6 +439,31 @@ describe('Bootstrap Session identity retirement', () => {
     expect(releaseAttachments).not.toHaveBeenCalled();
   });
 
+  it('replays a cancelled first-message receipt without creating another Session for the same ID', async () => {
+    const { runtime, bootstrap, identity } = fixture();
+    const execute = vi.fn(async (operation: string) => {
+      if (operation === 'session.create') return { session: bootstrap };
+      if (operation === 'session.message') throw new Error('MESSAGE_SEND_CANCELLED');
+      throw new Error(`Unexpected operation: ${operation}`);
+    });
+    const lifecycle = new SessionLifecycleService({
+      runtime,
+      identity,
+      runners: new RunnerRegistry([new ClaudeCodeRunner()]),
+      execute,
+      interceptedSessionId: () => undefined,
+      present: (session: unknown) => session
+    } as never);
+    const start = lifecycle.operations()['session.start']!;
+    const input = { clientMessageId: 'cancelled-start', content: 'hello' };
+    await expect(start(input)).rejects.toThrow('MESSAGE_SEND_CANCELLED');
+    await expect(start(input)).rejects.toThrow('MESSAGE_SEND_CANCELLED');
+    expect(execute.mock.calls.map(([operation]) => operation)).toEqual([
+      'session.create',
+      'session.message'
+    ]);
+  });
+
   it('bootstraps a Goal-owned first message without also submitting an ordinary message', async () => {
     const { runtime, bootstrap, identity } = fixture();
     const execute = vi.fn(async (operation: string) => {

@@ -78,6 +78,7 @@ export const errorPresentationZhCN = {
       '该工作区仍被对话模板用作源工作区，无法移除。',
     SESSION_NOT_FOUND: '会话不存在或已被移除。',
     RUN_NOT_FOUND: '运行记录不存在或已结束。',
+    MESSAGE_INPUT_NOT_CONFIRMED: '未能确认消息是否已保存。请先检查会话记录，再决定是否重发。',
     SCHEDULE_NOT_FOUND: '该定时任务或执行记录已不可用。',
     SCHEDULE_HISTORY_CHANGED: '加载期间执行记录发生变化，请重试。',
     SCHEDULE_TASK_PAGE_CHANGED: '加载期间定时任务发生变化，请重试。',

@@ -85,6 +85,7 @@ export function sharedConversationFailureResult(errorCode: string): 'DENIED' | '
     'INTERNAL_ERROR',
     'NODE_OFFLINE',
     'NODE_REQUEST_TIMEOUT',
+    'MESSAGE_INPUT_NOT_CONFIRMED',
     'NODE_SEND_FAILED',
     'NODE_CONTROL_CLOSED',
     'NODE_RESPONSE_INVALID'

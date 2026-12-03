@@ -760,6 +760,8 @@ export class NodeConnector {
         syncTitle: (nativeSessionId, cwd) =>
           this.managedRunnerSessions.refreshTitle(nativeSessionId, nativeSessionId, cwd),
         captureTitleUsage: (runId) => this.modelUsage.captureRecorder(runId),
+        settleSdkInitialInput: (executionId, outcome) =>
+          this.continuousRunCoordinator.settleSdkInitialInput(executionId, outcome),
         emit: (runId, eventType, payload, status, uncommittedClientMessageId) =>
           this.runEventBridge.emitRun(
             runId,
@@ -1464,6 +1466,7 @@ export class NodeConnector {
     this.workspaceUploadService = this.workspaceResources.uploads;
     this.invalidateWorkspaceFiles = this.workspaceResources.invalidateFiles;
     this.sessionMessageService = new SessionMessageService({
+      awaitsMarAgentInput: this.fakeRunner === undefined,
       resolveExecutionDirectory,
       runtime: this.runtime,
       uploads: this.workspaceUploadService,

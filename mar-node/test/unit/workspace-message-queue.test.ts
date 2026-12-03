@@ -675,12 +675,16 @@ describe('Node Session message FIFO', () => {
     });
   });
 
-  it.each([false, true])(
-    'returns the latest Session activity after asynchronous message delivery (queued: %s)',
-    async (queued) => {
+  it.each(['started', 'queued', 'stopped', 'unconfirmed'] as const)(
+    'returns the MAR Agent message receipt at the correct boundary (%s)',
+    async (outcome) => {
+      const queued = outcome === 'queued';
       let now = 100;
       const runtime = preparedRuntime(() => now);
-      const current = session(runtime);
+      const current = session(runtime, 'mar-agent');
+      const sdkReceipt = Promise.withResolvers<string | undefined>();
+      const expectInitialInput = vi.fn(() => sdkReceipt.promise);
+      const answered = vi.fn();
       if (queued)
         runtime.createMessageRun({
           sessionId: current.id,
@@ -697,6 +701,7 @@ describe('Node Session message FIFO', () => {
       });
       const service = new SessionMessageService({
         runtime,
+        awaitsMarAgentInput: true,
         uploads: {} as never,
         attachments: {
           protectSession: () => () => undefined,
@@ -707,6 +712,7 @@ describe('Node Session message FIFO', () => {
         } as never,
         commands: { list: () => [] } as never,
         coordinator: {
+          expectInitialInput,
           accept(input: Parameters<NodeRuntimeState['createMessageRun']>[0]) {
             if (!queued) return runtime.createMessageRun(input);
             const created = runtime.createQueueItem(input);
@@ -726,7 +732,7 @@ describe('Node Session message FIFO', () => {
         } as never,
         runners: {
           require: () => ({
-            prepareExecutionContext: () => ({ runner: 'codex' }),
+            prepareExecutionContext: () => ({ runner: 'mar-agent' }),
             prepareMessageInput: (input: string) => input,
             serviceTier: () => undefined
           })
@@ -739,11 +745,14 @@ describe('Node Session message FIFO', () => {
         prepareGoalInsertion: () => true,
         goalPreparationFailed: vi.fn()
       });
-      const response = service.operations()['session.message']!({
+      const message = {
         sessionId: current.id,
         clientMessageId: 'pending-message',
         content: 'next message'
-      });
+      };
+      const send = service.operations()['session.message']!;
+      const response = send(message);
+      void Promise.resolve(response).then(answered, answered);
       await started;
       now += 8 * 60_000;
       if (!queued)
@@ -755,6 +764,26 @@ describe('Node Session message FIFO', () => {
       expect(runtime.claimNextQueueItem(current.id)).toBeDefined();
       expect(runtime.getAgentSession(current.id)?.lastActivityAt).toBe(now);
       releaseDelivery();
+      const code =
+        outcome === 'stopped'
+          ? 'MESSAGE_SEND_CANCELLED'
+          : outcome === 'unconfirmed'
+            ? 'MESSAGE_INPUT_NOT_CONFIRMED'
+            : undefined;
+      if (!queued) {
+        const duplicate = send(message);
+        void Promise.resolve(duplicate).then(answered, answered);
+        await Promise.resolve();
+        expect(answered).not.toHaveBeenCalled();
+        expect(expectInitialInput).toHaveBeenCalledOnce();
+        sdkReceipt.resolve(code);
+        if (code !== undefined) await expect(duplicate).rejects.toThrow(code);
+        else await expect(duplicate).resolves.toEqual(await response);
+      } else expect(expectInitialInput).not.toHaveBeenCalled();
+      if (code !== undefined) {
+        await expect(response).rejects.toThrow(code);
+        return;
+      }
       await expect(response).resolves.toMatchObject({
         session: { id: current.id, lastActivityAt: now },
         delivery: queued ? 'QUEUED' : 'STARTED'

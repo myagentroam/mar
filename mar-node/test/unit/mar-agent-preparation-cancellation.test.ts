@@ -43,6 +43,7 @@ async function fixture(phase: Phase, mode: 'run' | 'plan' | 'compact' = 'run') {
   };
   const handle: ExecutionHandle = {
     executionId: 'sdk-execution',
+    initialInputCommit: async () => true,
     async *[Symbol.asyncIterator]() {},
     result: async () => ({
       executionId: 'sdk-execution',
@@ -77,7 +78,7 @@ async function fixture(phase: Phase, mode: 'run' | 'plan' | 'compact' = 'run') {
   const releaseEnvironment = vi.fn();
   const retainEnvironment = vi.fn(() => releaseEnvironment);
   const binding = { tools: [], call: vi.fn(), close: vi.fn(async () => undefined) };
-  const bind = vi.fn(async () => {
+  const bind = vi.fn<NonNullable<Options['computerUse']>['bind']>(async () => {
     await wait('computer');
     return binding;
   });
@@ -111,6 +112,7 @@ async function fixture(phase: Phase, mode: 'run' | 'plan' | 'compact' = 'run') {
     adopt: vi.fn(),
     promote: vi.fn(),
     syncTitle: vi.fn(async () => false),
+    settleSdkInitialInput: vi.fn(),
     emit: vi.fn((runId: string, _type: string, _payload: unknown, status?: string) => {
       if (
         status === 'SUCCEEDED' ||
@@ -213,6 +215,92 @@ async function fixture(phase: Phase, mode: 'run' | 'plan' | 'compact' = 'run') {
     }
   };
 }
+
+it.each(['run', 'plan'] as const)(
+  'forwards the SDK input receipt before %s finishes',
+  async (mode) => {
+    const f = await fixture('metadata', mode);
+    const committed = Promise.withResolvers<boolean>();
+    const done = Promise.withResolvers<Awaited<ReturnType<ExecutionHandle['result']>>>();
+    const result = {
+      executionId: f.handle.executionId,
+      status: 'completed' as const,
+      finalAnswer: ''
+    };
+    f.session[mode].mockReturnValueOnce({
+      ...f.handle,
+      initialInputCommit: () => committed.promise,
+      result: () => done.promise
+    });
+    const running = f.run('awaiting-input');
+    try {
+      await f.reached;
+      f.unblock();
+      await vi.waitFor(() => expect(f.session[mode]).toHaveBeenCalledOnce());
+      expect(f.host.settleSdkInitialInput).not.toHaveBeenCalled();
+
+      committed.resolve(true);
+      await vi.waitFor(() =>
+        expect(f.host.settleSdkInitialInput).toHaveBeenCalledExactlyOnceWith(
+          'awaiting-input',
+          'accepted'
+        )
+      );
+      expect(f.host.emit).not.toHaveBeenCalledWith(
+        'awaiting-input',
+        'run.completed',
+        expect.anything(),
+        'SUCCEEDED'
+      );
+    } finally {
+      committed.resolve(false);
+      done.resolve(result);
+      await running;
+      await f.close();
+    }
+  }
+);
+
+it.each(['result', 'events'] as const)(
+  'reports ambiguous input independently of a rejected SDK %s',
+  async (failure) => {
+    const f = await fixture('metadata');
+    const error = Object.assign(new Error('Fixture execution failed.'), {
+      code: 'FIXTURE_EXECUTION_FAILED'
+    });
+    f.session.run.mockReturnValueOnce({
+      ...f.handle,
+      initialInputCommit: async () => undefined,
+      async *[Symbol.asyncIterator]() {
+        if (failure === 'events') throw error;
+      },
+      result:
+        failure === 'result'
+          ? async () => {
+              throw error;
+            }
+          : f.handle.result
+    });
+    const running = f.run('ambiguous-input');
+    try {
+      await f.reached;
+      f.unblock();
+      await running;
+      expect(f.host.settleSdkInitialInput).toHaveBeenCalledExactlyOnceWith(
+        'ambiguous-input',
+        'unconfirmed'
+      );
+      expect(f.host.emit).toHaveBeenCalledWith(
+        'ambiguous-input',
+        'run.failed',
+        expect.objectContaining({ code: error.code, message: error.message }),
+        'FAILED'
+      );
+    } finally {
+      await f.close();
+    }
+  }
+);
 
 it.each(['SUCCEEDED', 'FAILED', 'CANCELLED'] as const)(
   'closes the Playwright scope when a Run ends as %s',
@@ -445,7 +533,7 @@ it('joins a failed event stream with the accepted result and cleanup before publ
   const result = Promise.withResolvers<Awaited<ReturnType<ExecutionHandle['result']>>>();
   const streamFailed = Promise.withResolvers<void>();
   f.session.run.mockReturnValueOnce({
-    executionId: 'sdk-execution',
+    ...f.handle,
     async *[Symbol.asyncIterator]() {
       streamFailed.resolve();
       yield* [];
@@ -581,6 +669,49 @@ it('correlates Runtime reuse and release without logging Host configuration', as
     expect(JSON.stringify(records)).not.toContain('not-for-logs');
     expect(JSON.stringify(records)).not.toContain('FIXTURE_SECRET');
   } finally {
+    await f.close();
+  }
+});
+
+it('prepares execution-local tools while waiting for the shared catalog before starting the SDK', async () => {
+  const f = await fixture('refresh');
+  const pending = f.run('first');
+  try {
+    await f.reached;
+    await vi.waitFor(() => expect(f.computerUse.bind).toHaveBeenCalledTimes(1));
+    expect(f.session.run).not.toHaveBeenCalled();
+    f.unblock();
+    await pending;
+    expect(f.session.run).toHaveBeenCalledTimes(1);
+    expect(f.binding.close).toHaveBeenCalledTimes(1);
+  } finally {
+    f.unblock();
+    await pending;
+    await f.close();
+  }
+});
+
+it('settles and closes a late execution binding when the shared catalog wait fails', async () => {
+  const f = await fixture('computer');
+  const refresh = Promise.withResolvers<void>();
+  f.refresh.mockReturnValueOnce(refresh.promise);
+  const pending = f.run('first');
+  try {
+    await f.reached;
+    const signal = f.computerUse.bind.mock.calls[0]![0].signal;
+    refresh.reject(new Error('FIXTURE_PREPARATION_FAILED'));
+    await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+    expect(f.host.active.has('first')).toBe(true);
+    expect(f.binding.close).not.toHaveBeenCalled();
+    f.unblock();
+    await pending;
+    expect(f.session.run).not.toHaveBeenCalled();
+    expect(f.binding.close).toHaveBeenCalledTimes(1);
+    expect(f.host.emit).toHaveBeenCalledWith('first', 'run.failed', expect.anything(), 'FAILED');
+  } finally {
+    refresh.resolve();
+    f.unblock();
+    await pending;
     await f.close();
   }
 });
@@ -765,9 +896,15 @@ it.each([
   }
 );
 
-it.each([undefined, true, false])(
-  'delegates SDK cancellation exactly once (commit: %s)',
-  async (initialInputCommitted) => {
+it.each([
+  [undefined, undefined],
+  [true, undefined],
+  [false, undefined],
+  [false, 'events'],
+  [false, 'result']
+] as const)(
+  'delegates SDK cancellation exactly once (commit: %s, rejected: %s)',
+  async (initialInputCommitted, rejected) => {
     const f = await fixture('admission');
     let entered!: () => void;
     let stop!: () => void;
@@ -776,17 +913,26 @@ it.each([undefined, true, false])(
     const cancel = vi.fn(() => stop());
     f.session.run.mockReturnValueOnce({
       ...f.handle,
+      initialInputCommit: async () => {
+        await stopped;
+        return initialInputCommitted;
+      },
       // eslint-disable-next-line require-yield -- This fixture fails or waits for cancellation without emitting model events.
       async *[Symbol.asyncIterator]() {
         entered();
         await stopped;
+        if (rejected === 'events') throw new Error('Fixture event stream failed.');
       },
-      result: async () => ({
-        executionId: 'sdk-execution',
-        status: 'cancelled',
-        finalAnswer: '',
-        ...(initialInputCommitted === undefined ? {} : { initialInputCommitted })
-      }),
+      result: async () => {
+        await stopped;
+        if (rejected === 'result') throw new Error('Fixture finalization failed.');
+        return {
+          executionId: 'sdk-execution',
+          status: 'cancelled',
+          finalAnswer: '',
+          ...(initialInputCommitted === undefined ? {} : { initialInputCommitted })
+        };
+      },
       cancel
     });
     const pending = f.run('first', { clientMessageId: 'stopped' });

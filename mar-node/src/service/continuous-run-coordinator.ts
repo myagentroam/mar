@@ -171,8 +171,12 @@ export interface ContinuousRunCoordinatorOptions {
   readonly keepRunActive: (sessionId: string) => boolean;
 }
 
-/** Owns prepared inputs through queue dispatch or Runner handoff, not SDK input admission. */
+/** Owns prepared inputs through queue dispatch and settles Node send receipts from Runner facts. */
 export class ContinuousRunCoordinator<TAttachment> {
+  private readonly initialInputReceipts = new Map<
+    string,
+    PromiseWithResolvers<string | undefined>
+  >();
   private readonly preparedInputs = new Map<string, PreparedExecutionInput<TAttachment>>();
   private readonly environmentLeases = new Map<string, () => void>();
   // A completed handoff needs no wait; the entry still prevents duplicate dispatch.
@@ -189,6 +193,35 @@ export class ContinuousRunCoordinator<TAttachment> {
   private suspended = false;
 
   constructor(private readonly options: ContinuousRunCoordinatorOptions) {}
+
+  // Register before publishing the preparing Run: Stop can settle it before Runner handoff.
+  expectInitialInput(runId: string): Promise<string | undefined> {
+    if (this.suspended) return Promise.resolve('MESSAGE_INPUT_NOT_CONFIRMED');
+    const receipt = Promise.withResolvers<string | undefined>();
+    this.initialInputReceipts.set(runId, receipt);
+    return receipt.promise;
+  }
+
+  pendingInitialInput(runId: string): Promise<string | undefined> | undefined {
+    return this.initialInputReceipts.get(runId)?.promise;
+  }
+
+  settleSdkInitialInput(executionId: string, outcome: 'accepted' | 'unconfirmed'): void {
+    const run = this.options.runtime.getRun(executionId);
+    if (run && this.options.runtime.currentExecutionId(run.id) === executionId)
+      this.settleInitialInput(
+        run.id,
+        outcome === 'unconfirmed' ? 'MESSAGE_INPUT_NOT_CONFIRMED' : undefined
+      );
+  }
+
+  private settleInitialInput(runId: string, code: string | undefined): void {
+    const receipt = this.initialInputReceipts.get(runId);
+    if (receipt === undefined) return;
+    if (code !== undefined) this.options.runtime.recordMessagePreparationFailure(runId, code);
+    this.initialInputReceipts.delete(runId);
+    receipt.resolve(code);
+  }
 
   acceptExecutionTerminal(input: ExecutionTerminalInput): ExecutionTerminalResult {
     const run = this.options.runtime.getRun(input.executionId);
@@ -222,6 +255,13 @@ export class ContinuousRunCoordinator<TAttachment> {
     }
     const { recorded, interrupted: manuallyInterrupted } = accepted;
     if (recorded === undefined || !accepted.current) return { recorded, manuallyInterrupted };
+    if (this.initialInputReceipts.has(run.id))
+      this.settleInitialInput(
+        run.id,
+        uncommittedClientMessageId !== undefined && run.status === 'CANCELLING'
+          ? 'MESSAGE_SEND_CANCELLED'
+          : safeErrorCode(input.payload, 'MESSAGE_INPUT_NOT_CONFIRMED')
+      );
     if (stop?.kind === 'unexpected-interruption') this.retireInterruptedGoalQueue(run.sessionId);
     const goalResult = this.options.executionTerminating(input.executionId, input.status, stop);
     const queue = this.options.runtime.sessionQueue(run.sessionId);
@@ -272,6 +312,9 @@ export class ContinuousRunCoordinator<TAttachment> {
 
   suspend(): void {
     this.suspended = true;
+    // Shutdown drains requests before disposing the scheduler and its Runners.
+    for (const runId of this.initialInputReceipts.keys())
+      this.settleInitialInput(runId, 'MESSAGE_INPUT_NOT_CONFIRMED');
     for (const timer of this.scheduledSessions.values()) clearTimeout(timer);
     this.scheduledSessions.clear();
   }
@@ -349,7 +392,8 @@ export class ContinuousRunCoordinator<TAttachment> {
 
   failPreparation(submissionId: string, code: string): void {
     this.remove(submissionId);
-    this.options.runtime.recordMessagePreparationFailure(submissionId, code);
+    if (this.initialInputReceipts.has(submissionId)) this.settleInitialInput(submissionId, code);
+    else this.options.runtime.recordMessagePreparationFailure(submissionId, code);
     const item = this.options.runtime.getQueueItem(submissionId);
     if (item !== undefined) {
       const sessionId = item.sessionId;
@@ -1162,6 +1206,8 @@ export class ContinuousRunCoordinator<TAttachment> {
   }
 
   clear(): void {
+    for (const runId of this.initialInputReceipts.keys())
+      this.settleInitialInput(runId, 'MESSAGE_INPUT_NOT_CONFIRMED');
     for (const release of this.environmentLeases.values()) release();
     this.environmentLeases.clear();
     this.preparedInputs.clear();

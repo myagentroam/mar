@@ -10,8 +10,67 @@ import { NodeDatabase, type NodeAgentSession } from '../../src/database.js';
 import type { NodeRuntimeState } from '../../src/runtime-state.js';
 import type { RunEventService } from '../../src/service/run-event-service.js';
 import type { ContinuousRunCoordinator } from '../../src/service/continuous-run-coordinator.js';
+import type { RunAttachmentService } from '../../src/service/run-attachment-service.js';
 
 describe('Node Workbench external session observation', () => {
+  it('keeps the confirmed Stop receipt when message preparation finishes afterwards', async () => {
+    const database = new NodeDatabase(':memory:', 'node-stop-during-send-preparation');
+    const workspace = database.saveWorkspace({
+      path: process.cwd(),
+      kind: 'DIRECTORY',
+      gitSummary: null
+    });
+    const connector = new NodeConnector({ reconnect: false, database });
+    const { runtime, runAttachmentService } = connector as unknown as {
+      runtime: NodeRuntimeState;
+      runAttachmentService: RunAttachmentService;
+    };
+    const preparing = Promise.withResolvers<void>();
+    const prepared = Promise.withResolvers<readonly string[]>();
+    vi.spyOn(runAttachmentService, 'persistFiles').mockImplementation(() => {
+      preparing.resolve();
+      return prepared.promise;
+    });
+    try {
+      const session = runtime.createAgentSession({
+        workspaceId: workspace.id,
+        runner: 'mar-agent',
+        nativeControl: 'MAR_MANAGED',
+        externalSessionId: 'stopped-during-preparation',
+        cwd: workspace.path
+      });
+      const message = {
+        sessionId: session.id,
+        clientMessageId: 'stop-early',
+        content: 'Keep this draft'
+      };
+      const sending = operation(connector, 'session.message', message);
+      void sending.catch(preparing.reject);
+      await preparing.promise;
+      await operation(connector, 'session.interrupt', { sessionId: session.id });
+      prepared.resolve([]);
+      await expect(sending).rejects.toThrow('MESSAGE_SEND_CANCELLED');
+      await expect(operation(connector, 'session.message', message)).rejects.toThrow(
+        'MESSAGE_SEND_CANCELLED'
+      );
+      expect(runtime.conversationTail(session.id)).toEqual([]);
+    } finally {
+      prepared.resolve([]);
+      await connector.stop();
+    }
+  });
+
+  it('releases pending send receipts when shutdown suspends dispatch', async () => {
+    const connector = new NodeConnector({ reconnect: false });
+    const { continuousRunCoordinator } = connector as unknown as {
+      continuousRunCoordinator: ContinuousRunCoordinator<unknown>;
+    };
+    const receipt = continuousRunCoordinator.expectInitialInput('preparing-run');
+    const stopped = connector.stop();
+    await expect(receipt).resolves.toBe('MESSAGE_INPUT_NOT_CONFIRMED');
+    await stopped;
+  });
+
   it.each([
     'uncommitted',
     'before Execution',
@@ -59,6 +118,7 @@ describe('Node Workbench external session observation', () => {
         clientMessageId: 'stopped',
         content: 'Stop this message'
       }).run;
+      const initialInput = internals.continuousRunCoordinator.expectInitialInput(run.id);
       const execution =
         outcome === 'before Execution' ? undefined : runtime.createExecution(run.id);
       const beforeDispatch = outcome === 'before Execution' || outcome === 'before Runner';
@@ -116,10 +176,12 @@ describe('Node Workbench external session observation', () => {
         await operation(connector, 'session.interrupt', { sessionId: session.id });
       } else {
         runtime.transitionRun(run.id, 'CANCELLING');
+        if (outcome === 'unknown')
+          internals.continuousRunCoordinator.settleSdkInitialInput(execution!.id, 'unconfirmed');
         runEventService.emit(
           execution!.id,
           'run.cancelled',
-          { status: 'CANCELLED' },
+          { status: 'CANCELLED', ...(outcome === 'unknown' ? { code: 'FIXTURE_RUN_ERROR' } : {}) },
           'CANCELLED',
           outcome === 'unknown' ? undefined : 'stopped'
         );
@@ -127,6 +189,10 @@ describe('Node Workbench external session observation', () => {
       expect(runtime.sessionQueue(session.id)).toEqual(
         beforeDispatch ? { ...queue, paused: true, version: queue.version + 1 } : queue
       );
+      const receiptCode =
+        outcome === 'unknown' ? 'MESSAGE_INPUT_NOT_CONFIRMED' : 'MESSAGE_SEND_CANCELLED';
+      await expect(initialInput).resolves.toBe(receiptCode);
+      expect(runtime.messagePreparationFailure(session.id, 'stopped')).toBe(receiptCode);
       expect(runtime.getQueueItem(queued.id)).toEqual(queued);
       const history = await conversationHistoryService.read(session, {});
       const items = history.turns.flatMap((turn) => turn.items);
