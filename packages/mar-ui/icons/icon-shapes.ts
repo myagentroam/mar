@@ -49,6 +49,8 @@ export const iconShapes = {
     '<path d="M3 8V6a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8Z" /><path d="M12 10.5v6m-3-3h6" />',
   document:
     '<path d="M14.5 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7.5L14.5 3Zm0 0v3A1.5 1.5 0 0 0 16 7.5h3"/><path d="M8.5 12h7m-7 4h5"/>',
+  'sticky-note':
+    '<path d="M14.5 20.5h-8a3 3 0 0 1-3-3v-11a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3v8l-6 6Z"/><path d="M14.5 20.5V17a2.5 2.5 0 0 1 2.5-2.5h3.5M8 8.5h8m-8 4h3.5"/>',
   'document-add':
     '<path d="M14.5 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7.5L14.5 3Zm0 0v3A1.5 1.5 0 0 0 16 7.5h3"/><path d="M8.5 10.5h7m-7 3h3M14 14.5v4m-2-2h4"/>',
   'document-save':

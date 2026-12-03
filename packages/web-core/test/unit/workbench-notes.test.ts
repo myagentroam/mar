@@ -346,6 +346,25 @@ describe('Workbench notes', () => {
     service.dispose();
   });
 
+  test('moves ordinary notes one place without crossing a boundary or changing their contents', async () => {
+    const { service, device, read } = fixture();
+    await service.refresh();
+    const first = (await service.create('First'))!;
+    const second = (await service.create('Second'))!;
+    const third = (await service.create('Third'))!;
+    const initial = read();
+    expect(await service.move(first, -1)).toBeUndefined();
+    expect(await service.move(third, 1)).toBeUndefined();
+    expect(await service.move(scratchpadId, 1)).toBeUndefined();
+    expect(read()).toEqual(initial);
+
+    expect(await service.move(second, -1)).toBe(true);
+    await device.refresh();
+    expect(device.snapshot.value?.notes.map(({ id }) => id)).toEqual([second, first, third]);
+    expect(await service.move(second, 1)).toBe(true);
+    expect(read().notes).toEqual(initial.notes);
+  });
+
   test('never recreates a remotely deleted note or treats Scratchpad as a movable note', async () => {
     const { service, device, read } = fixture();
     await service.refresh();

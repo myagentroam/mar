@@ -11,7 +11,6 @@ import { useI18n } from 'vue-i18n';
 import { MarMessageBox } from '../../../service/message-box-service.js';
 import type { WorkbenchNotesService } from '../../../service/workbench-notes-service.js';
 import { errorCode } from '../../../util/api-error.js';
-import WorkbenchNotesOrder from './WorkbenchNotesOrder.vue';
 
 /** Presents and edits the shared note snapshot; sync and concurrent writes belong to the service. */
 const props = defineProps<{ service: WorkbenchNotesService; mobile?: boolean }>();
@@ -22,12 +21,13 @@ const prefix = useId();
 const root = ref<HTMLElement>();
 const editor = ref<InstanceType<typeof MarInput>>();
 const backToNote = ref<HTMLButtonElement>();
-const screen = ref<'editor' | 'list' | 'sort'>('editor');
+const noteActions = ref<HTMLButtonElement>();
+const screen = ref<'editor' | 'list'>('editor');
 const lifetime = new AbortController();
 const dragging = ref<string>();
-const over = ref<string>();
+const over = ref<{ id: string; edge: 'start' | 'end' }>();
 const retrying = ref(false);
-type Command = 'list' | 'sort' | 'rename' | 'remove';
+type Command = 'list' | 'moveLeft' | 'moveRight' | 'rename' | 'remove';
 
 const label = (id: string, title: string) =>
   title ||
@@ -54,8 +54,13 @@ const tabs = computed(() => [
   ...orphaned.value.map(([id, draft]) => ({ name: id, label: label(id, draft.title) }))
 ]);
 const canAdd = computed(() => ordinary.value.length < limits.count);
-const ordinarySelected = computed(() =>
-  snapshot.value?.notes.find((note) => note.id === selected.value)
+const selectedIndex = computed(() =>
+  ordinary.value.findIndex((note) => note.id === selected.value)
+);
+const ordinarySelected = computed(() => snapshot.value?.notes[selectedIndex.value]);
+const canMoveLeft = computed(() => selectedIndex.value > 0 && !saving.value);
+const canMoveRight = computed(
+  () => selectedIndex.value >= 0 && selectedIndex.value < ordinary.value.length - 1 && !saving.value
 );
 const conflict = computed(() => props.service.conflict(selected.value));
 const firstConflict = computed(() => tabs.value.find(({ name }) => props.service.conflict(name)));
@@ -97,6 +102,15 @@ watch(
 );
 // Removing a composing field when changing tabs/screens need not fire blur.
 watch([selected, screen], () => props.service.endComposition());
+watch(selectedIndex, async () => {
+  const trigger = noteActions.value;
+  if (!trigger || trigger.ownerDocument.activeElement !== trigger) return;
+  // A keyed tab move can blur its focused menu trigger even though the button survives.
+  await nextTick();
+  const document = trigger.ownerDocument;
+  if (trigger.isConnected && document.activeElement === document.body)
+    trigger.focus({ preventScroll: true });
+});
 onBeforeUnmount(() => {
   props.service.endComposition();
   lifetime.abort();
@@ -117,13 +131,17 @@ async function add(): Promise<void> {
 }
 
 async function command(action: Command): Promise<void> {
-  if (action === 'sort' || action === 'list') {
-    screen.value = action;
+  if (action === 'list') {
+    screen.value = 'list';
     return;
   }
   const note = ordinarySelected.value;
   if (!note) return;
-  if (action === 'rename') {
+  if (action === 'moveLeft' || action === 'moveRight') {
+    const left = action === 'moveLeft';
+    if (left ? canMoveLeft.value : canMoveRight.value)
+      await props.service.move(note.id, left ? -1 : 1);
+  } else if (action === 'rename') {
     const result = await MarMessageBox.prompt(t('notes.renameHint'), t('notes.rename'), {
       inputValue: note.title,
       inputValidator: (value) =>
@@ -158,14 +176,13 @@ function startDrag(event: DragEvent, id: string): void {
 }
 
 function allowDrop(event: DragEvent, target: string): void {
-  if (
-    !dragging.value ||
-    dragging.value === target ||
-    !ordinary.value.some((note) => note.id === target)
-  )
-    return;
+  if (saving.value || !dragging.value || dragging.value === target) return;
+  const from = ordinary.value.findIndex((note) => note.id === dragging.value);
+  const to = ordinary.value.findIndex((note) => note.id === target);
+  if (from < 0 || to < 0) return;
   event.preventDefault();
-  over.value = target;
+  // The service moves to the target's original index, so the insertion edge follows the direction.
+  over.value = { id: target, edge: from < to ? 'end' : 'start' };
 }
 
 function clearDrag(): void {
@@ -174,7 +191,7 @@ function clearDrag(): void {
 }
 
 function drop(event: DragEvent, target: string): void {
-  if (!dragging.value || over.value !== target) return;
+  if (saving.value || !dragging.value || over.value?.id !== target) return;
   event.preventDefault();
   void props.service.move(dragging.value, target);
   clearDrag();
@@ -197,6 +214,7 @@ async function saveCopy(): Promise<void> {
               :tabs="tabs"
               :id-prefix="prefix"
               :label="t('notes.title')"
+              tab-class="notes-tab"
               mode="strip"
               appearance="workbench"
               @update:model-value="select"
@@ -204,11 +222,11 @@ async function saveCopy(): Promise<void> {
               <template #label="{ tab }">
                 <span
                   class="mar-tab-label notes-tab-label"
-                  :class="{ 'is-drop-target': over === tab.name }"
+                  :data-drop-edge="over?.id === tab.name ? over.edge : undefined"
                   :draggable="!mobile && !saving && ordinary.some((note) => note.id === tab.name)"
                   @dragstart="startDrag($event, tab.name)"
                   @dragover="allowDrop($event, tab.name)"
-                  @dragleave="over === tab.name && (over = undefined)"
+                  @dragleave="over?.id === tab.name && (over = undefined)"
                   @dragend="clearDrag"
                   @drop="drop($event, tab.name)"
                   >{{ tab.label }}</span
@@ -222,6 +240,7 @@ async function saveCopy(): Promise<void> {
                   @command="command"
                 >
                   <button
+                    ref="noteActions"
                     class="mar-icon-action notes-tab-action"
                     type="button"
                     :aria-label="t('notes.actions')"
@@ -233,9 +252,18 @@ async function saveCopy(): Promise<void> {
                       <MarDropdownItem command="list" icon="document">{{
                         t('notes.all')
                       }}</MarDropdownItem>
-                      <MarDropdownItem command="sort" icon="menu" :disabled="ordinary.length < 2">{{
-                        t('notes.sort')
-                      }}</MarDropdownItem>
+                      <MarDropdownItem
+                        command="moveLeft"
+                        icon="chevron-left"
+                        :disabled="!canMoveLeft"
+                        >{{ t('notes.moveLeft') }}</MarDropdownItem
+                      >
+                      <MarDropdownItem
+                        command="moveRight"
+                        icon="chevron-right"
+                        :disabled="!canMoveRight"
+                        >{{ t('notes.moveRight') }}</MarDropdownItem
+                      >
                       <MarDropdownItem
                         command="rename"
                         icon="edit"
@@ -323,15 +351,9 @@ async function saveCopy(): Promise<void> {
           >
             <MarIcon name="chevron-left" aria-hidden="true" />
           </button>
-          {{ t(screen === 'sort' ? 'notes.sort' : 'notes.all') }}
+          {{ t('notes.all') }}
         </div>
-        <WorkbenchNotesOrder
-          v-if="screen === 'sort'"
-          :notes="ordinary"
-          :busy="saving"
-          @move="service.move"
-        />
-        <ul v-else class="notes-list">
+        <ul class="notes-list">
           <li v-for="tab in tabs" :key="tab.name">
             <MarButton text @click="select(tab.name)">{{ tab.label }}</MarButton>
           </li>
@@ -406,18 +428,25 @@ async function saveCopy(): Promise<void> {
   position: relative;
   z-index: 1;
   min-width: 0;
-  /* Let the active tab cover the input's top edge, not its focus indicator. */
+  /* Align the strip's divider with the editor, but keep it independent of input focus. */
   margin-block-end: -1px;
+}
+.notes-toolbar::after {
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 1px solid var(--mar-ui-border-subtle);
+  pointer-events: none;
+  content: '';
 }
 .notes-toolbar :deep(.mar-tab-strip) {
   padding-inline-start: 0;
 }
 .notes-toolbar :deep(.mar-tab-strip-item) {
+  position: relative;
   max-width: min(9rem, 100%);
 }
 .notes-toolbar :deep(.mar-tab-strip-item.is-active) {
-  border-color: var(--mar-ui-input-border);
-  background: var(--mar-ui-bg-panel);
+  z-index: 1;
 }
 .notes-tab-action {
   --mar-ui-action-icon-size: 14px;
@@ -426,24 +455,47 @@ async function saveCopy(): Promise<void> {
   min-height: 0;
   padding: 0;
 }
-.notes-tab-label {
-  min-width: 0;
+.notes-toolbar :deep(.notes-tab) {
+  padding-inline: 0;
 }
-.notes-tab-label.is-drop-target {
-  box-shadow: inset 2px 0 var(--mar-text-secondary);
+.notes-tab-label {
+  flex: 1;
+  min-width: 0;
+  block-size: 100%;
+  padding-inline: 0.5rem;
+  align-content: center;
+}
+.notes-toolbar :deep(.notes-tab:not(:last-child)) .notes-tab-label {
+  padding-inline-end: 0.25rem;
+}
+.notes-toolbar :deep(.mar-tab-strip-item:has([data-drop-edge])::before) {
+  position: absolute;
+  inset-block: 0;
+  border-inline-start: 2px solid var(--mar-drop-indicator);
+  pointer-events: none;
+  content: '';
+}
+.notes-toolbar :deep(.mar-tab-strip-item:has([data-drop-edge='start'])::before) {
+  inset-inline-start: 0;
+}
+.notes-toolbar :deep(.mar-tab-strip-item:has([data-drop-edge='end'])::before) {
+  inset-inline-end: 0;
 }
 .notes-editor--mobile :deep(.mar-tab-scroll) {
   display: none;
 }
 .notes-text {
+  border: 1px solid var(--mar-ui-field-frame-edge);
+  border-block-start: 0;
+  box-shadow: none;
   border-start-start-radius: 0;
+  border-start-end-radius: 0;
 }
 .notes-text :deep(textarea) {
   min-height: 6rem;
   height: clamp(6rem, 31dvh, 13rem);
 }
 .notes-editor--mobile .notes-text :deep(textarea) {
-  font-size: max(1rem, var(--mar-font-size-body));
   height: clamp(5rem, calc(var(--notes-viewport-height, 100dvh) * 0.37), 20rem);
   min-height: 5rem;
 }
