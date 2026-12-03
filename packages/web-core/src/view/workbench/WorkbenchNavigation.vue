@@ -7,7 +7,7 @@ import {
   type MarDropdownInstance
 } from '@myagentroam/mar-ui/dropdown';
 import { MarIcon, marIcon, type MarIconName } from '@myagentroam/mar-ui/icons';
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue';
 import { createMobileSurfaceFocusService } from '../../service/mobile-surface-focus-service.js';
 import logoIcon from '../../assets/logo-icon.png';
 import { useDocumentationAvailability } from '../../service/documentation-availability.js';
@@ -244,6 +244,7 @@ const menuFocus = createMobileSurfaceFocusService({
   close: () => emit('closeMobileSidebar')
 });
 onBeforeUnmount(menuFocus.dispose);
+const desktopNotesId = useId();
 
 const forwardOpenWorkspace = (nodeId: string, workspaceId: string) =>
   emit('openWorkspace', nodeId, workspaceId);
@@ -353,6 +354,12 @@ function runBlankMenuCommand(command: string): void {
   <aside class="activity-rail" :aria-label="$t('navigation.main')">
     <nav :aria-label="$t('navigation.main')">
       <template v-for="item in navigationItems" :key="item.id">
+        <div
+          v-if="$slots.notes && item.id === 'management'"
+          v-show="!mobileViewport"
+          :id="desktopNotesId"
+          class="utility"
+        />
         <button
           v-tooltip="{ content: item.label, placement: mobileViewport ? 'bottom' : 'right' }"
           :class="[
@@ -436,7 +443,12 @@ function runBlankMenuCommand(command: string): void {
         </span>
       </MarLink>
     </nav>
-    <div v-if="$slots.notes" class="activity-rail-notes"><slot name="notes" /></div>
+    <div v-if="$slots.notes" v-show="mobileViewport" class="activity-rail-notes">
+      <!-- Keep one Notes instance across the breakpoint so moving the entry cannot discard drafts. -->
+      <Teleport defer :to="`#${desktopNotesId}`" :disabled="mobileViewport"
+        ><slot name="notes"
+      /></Teleport>
+    </div>
     <div v-show="!mobileViewport" class="activity-rail-footer">
       <WebPerformanceIndicator
         v-model:mobile-open="mobilePerformanceOpen"
@@ -816,11 +828,11 @@ function runBlankMenuCommand(command: string): void {
     transition: none;
   }
 
-  .activity-rail nav .nav-menu-button.utility {
+  .activity-rail nav > .utility {
     margin-top: auto;
   }
 
-  .activity-rail nav .nav-menu-button.utility ~ .nav-menu-button.utility {
+  .activity-rail nav > .utility ~ .utility {
     margin-top: 0;
   }
 

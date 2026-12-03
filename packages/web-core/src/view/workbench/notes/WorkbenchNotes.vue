@@ -128,7 +128,7 @@ watch(
       :aria-label="$t('notes.title')"
       @click="open = true"
     >
-      <MarIcon name="document" aria-hidden="true" />
+      <MarIcon name="sticky-note" aria-hidden="true" />
     </button>
     <MarDialog
       v-if="mobile && open"
@@ -162,7 +162,7 @@ watch(
           :aria-label="$t('notes.title')"
           @click="open = !open"
         >
-          <MarIcon name="document" aria-hidden="true" />
+          <MarIcon name="sticky-note" aria-hidden="true" />
         </button>
       </template>
       <section v-if="open" :aria-label="$t('notes.title')">
@@ -182,6 +182,7 @@ watch(
   width: 100%;
 }
 :global(.mar-ui-dialog.notes-mobile-dialog) {
+  --mar-ui-dialog-surface: var(--mar-ui-overlay-surface);
   --mar-ui-dialog-top-gap: max(
     16px,
     env(safe-area-inset-top, 0px),

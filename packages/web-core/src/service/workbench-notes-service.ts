@@ -318,12 +318,15 @@ export function createWorkbenchNotesService(request: NotesRequest, cache?: Draft
     );
   }
 
-  function move(id: string, target: string) {
+  function move(id: string, target: string | -1 | 1) {
     return change((current) => {
       const from = current.notes.findIndex((note) => note.id === id);
-      const to = current.notes.findIndex((note) => note.id === target);
+      const to =
+        typeof target === 'number'
+          ? from + target
+          : current.notes.findIndex((note) => note.id === target);
       const note = current.notes[from];
-      if (!note || to < 0 || from === to) return undefined;
+      if (!note || to < 0 || to >= current.notes.length || from === to) return undefined;
       const notes = [...current.notes];
       notes.splice(from, 1);
       notes.splice(to, 0, note);
