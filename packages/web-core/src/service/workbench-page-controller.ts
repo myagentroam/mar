@@ -2555,6 +2555,7 @@ export function createWorkbenchPageController<
       workspaceRegistrationReady,
       closeWorkspaceRegistration
     }),
+    notesRequest: request,
     settings: proxyRefs({
       quickPrompts: quickPromptTargets.prompts,
       quickPromptsLoading: quickPromptTargets.loading,

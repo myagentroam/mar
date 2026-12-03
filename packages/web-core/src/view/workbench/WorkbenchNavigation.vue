@@ -436,6 +436,7 @@ function runBlankMenuCommand(command: string): void {
         </span>
       </MarLink>
     </nav>
+    <div v-if="$slots.notes" class="activity-rail-notes"><slot name="notes" /></div>
     <div v-show="!mobileViewport" class="activity-rail-footer">
       <WebPerformanceIndicator
         v-model:mobile-open="mobilePerformanceOpen"
@@ -682,10 +683,14 @@ function runBlankMenuCommand(command: string): void {
   padding: 0.5rem 0 0;
 }
 
+.activity-rail-notes,
 .activity-rail-footer {
   display: grid;
   flex: none;
   width: 100%;
+}
+
+.activity-rail-footer {
   padding-bottom: 8px;
 }
 
@@ -978,6 +983,18 @@ function runBlankMenuCommand(command: string): void {
     grid-template-rows: 22px;
     align-content: center;
     gap: 2px;
+  }
+
+  .activity-rail-notes {
+    width: 36px;
+  }
+
+  .activity-rail-notes :deep(button.nav-menu-button) {
+    width: 36px;
+    height: 36px;
+    min-height: 0;
+    margin: 0;
+    padding: 2px 6px;
   }
 
   .activity-rail nav .nav-menu-button .mar-icon {

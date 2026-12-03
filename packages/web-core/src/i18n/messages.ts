@@ -12,6 +12,8 @@ import { environmentSecretsEnUS, environmentSecretsZhCN } from './environment-se
 import { skillConfigurationEnUS, skillConfigurationZhCN } from './skill-configuration.js';
 import { workbenchPageEnUS, workbenchPageZhCN } from './workbench-page.js';
 import { workbenchShellEnUS, workbenchShellZhCN } from './workbench-shell.js';
+import { workbenchNotesEnUS } from './workbench-notes.en-US.js';
+import { workbenchNotesZhCN } from './workbench-notes.zh-CN.js';
 import { workbenchCompositionEnUS, workbenchCompositionZhCN } from './workbench-composition.js';
 import { notificationsEnUS, notificationsZhCN } from './notifications.js';
 import { personalSettingsEnUS, personalSettingsZhCN } from './personal-settings.js';
@@ -37,6 +39,7 @@ import { remoteDesktopZhCN } from './remote-desktop.zh-CN.js';
 
 export const commonMessages = {
   'en-US': {
+    notes: workbenchNotesEnUS,
     remoteDesktop: remoteDesktopEnUS,
     browser: browserEnUS,
     sessionGroups: workspaceEnUS.sessionGroups,
@@ -168,6 +171,7 @@ export const commonMessages = {
     }
   },
   'zh-CN': {
+    notes: workbenchNotesZhCN,
     remoteDesktop: remoteDesktopZhCN,
     browser: browserZhCN,
     sessionGroups: workspaceZhCN.sessionGroups,

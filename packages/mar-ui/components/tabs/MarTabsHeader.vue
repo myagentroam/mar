@@ -260,6 +260,8 @@ function activate(name: Name): void {
               <template v-else>{{ tab.label }}</template>
             </slot>
           </button>
+          <!-- A tab's action is a separate control, not part of the tab activation button. -->
+          <slot name="tab-action" :tab="tab" />
           <button
             v-if="tab.closeLabel"
             v-tooltip="tab.closeTooltip ?? tab.closeLabel"
