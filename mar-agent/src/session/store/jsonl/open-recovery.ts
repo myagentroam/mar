@@ -7,6 +7,7 @@ import { persistFormatSelection, readSessionIndex } from './directory-index.js';
 import { readRecords, readRecordsFromTail, repairSegmentTail } from './records.js';
 import { recoverResources } from './resources.js';
 import { withSessionReadDrain } from './read-pins.js';
+import type { RecordPositionObserver } from '../state-baseline.js';
 import type { SessionIndex, SessionMeta, SessionRecord } from '../types.js';
 
 export const CONTEXTUAL_WORLD_STATE_FILE = 'context-world-state.json';
@@ -16,10 +17,11 @@ export async function recoverJsonlTail(
   directory: string,
   latestPath: string,
   readHistory: () => Promise<SessionRecord[]>,
-  encoding = 1
+  encoding = 1,
+  onPosition?: RecordPositionObserver
 ): Promise<{ records: SessionRecord[]; segment: number }> {
   await repairSegmentTail(latestPath, encoding);
-  const records = await readRecords(latestPath, encoding);
+  const records = await readRecords(latestPath, encoding, onPosition);
   await recoverPendingJsonlResources(directory, readHistory);
   const match = /events-(\d{6})\.jsonl$/.exec(latestPath);
   return { records, segment: Number(match?.[1] ?? 1) };
