@@ -2377,23 +2377,32 @@ describe('Web Hosted Conversation Workspace Service', () => {
     ).toBe('Partial answer');
   });
 
-  it('leaves history untouched when the message request fails', async () => {
-    const workspace = service(async () => {
-      throw new Error('NETWORK_FAILED');
-    });
-    workspace.selectConversation('node-1', 'conversation-1', snapshot as never);
-    vi.spyOn(workspace.watchReady, 'value', 'get').mockReturnValue(true);
+  it.each(['SEND', 'REPLACE_CURRENT'] as const)(
+    'maps %s to the Hosted wire contract and leaves history untouched on failure',
+    async (deliveryIntent) => {
+      const request = vi.fn(async (_path: string, _init?: RequestInit) => {
+        throw new Error('NETWORK_FAILED');
+      });
+      const workspace = service(request);
+      workspace.selectConversation('node-1', 'conversation-1', snapshot as never);
+      vi.spyOn(workspace.watchReady, 'value', 'get').mockReturnValue(true);
 
-    await expect(
-      workspace.sendMessage({
-        prompt: 'Retry me.',
-        attachmentIds: [],
-        clientMessageId: 'message-failed'
-      })
-    ).rejects.toThrow('NETWORK_FAILED');
+      await expect(
+        workspace.sendMessage({
+          prompt: 'Retry me.',
+          attachmentIds: [],
+          clientMessageId: 'message-failed',
+          deliveryIntent
+        })
+      ).rejects.toThrow('NETWORK_FAILED');
 
-    expect(workspace.turns.value).toEqual([]);
-  });
+      const [, init] = request.mock.calls[0]!;
+      const body = JSON.parse(String(init?.body));
+      if (deliveryIntent === 'SEND') expect(body).not.toHaveProperty('deliveryIntent');
+      else expect(body).toHaveProperty('deliveryIntent', 'REPLACE_CURRENT');
+      expect(workspace.turns.value).toEqual([]);
+    }
+  );
 
   it('releases the previous account submission without letting its settlement release a new one', async () => {
     const old = deferred<unknown>();

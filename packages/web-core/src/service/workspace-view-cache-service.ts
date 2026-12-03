@@ -416,30 +416,33 @@ export function createWorkspaceViewCacheService(
     if (cached !== undefined) cached.turns = syncConversationRunStatus(cached.turns, runId, status);
   }
 
+  /** Move the cached identity and report whether the destination was already observed. */
   function migrateSession(
     nodeId: string,
     workspaceId: string,
     previousId: string,
     nextId: string,
-    nextSession?: Session
-  ) {
-    if (previousId === nextId || !sessionHasNativeIdentity(nextSession)) return;
+    nextSession: Session
+  ): boolean {
+    if (previousId === nextId || !sessionHasNativeIdentity(nextSession)) return false;
     const cache = caches.get(tabId(nodeId, workspaceId));
-    if (cache === undefined) return;
-    if (nextSession !== undefined)
-      cache.sessions = cache.sessions.map((session) =>
-        session.id === previousId ? nextSession : session
-      );
+    if (cache === undefined) return false;
+    const destinationListed = cache.sessions.some((session) => session.id === nextId);
+    const destinationDetail = cache.sessionDetails.has(nextId);
+    cache.sessions = destinationListed
+      ? cache.sessions.filter((session) => session.id !== previousId)
+      : cache.sessions.map((session) => (session.id === previousId ? nextSession : session));
     const detail = cache.sessionDetails.get(previousId);
     if (detail !== undefined) {
       cache.sessionDetails.delete(previousId);
-      cache.sessionDetails.set(nextId, {
-        ...detail,
-        sessionId: nextId,
-        turns: detail.turns.map((turn) =>
-          turn.sessionId === previousId ? { ...turn, sessionId: nextId } : turn
-        )
-      });
+      if (!destinationDetail)
+        cache.sessionDetails.set(nextId, {
+          ...detail,
+          sessionId: nextId,
+          turns: detail.turns.map((turn) =>
+            turn.sessionId === previousId ? { ...turn, sessionId: nextId } : turn
+          )
+        });
     }
     const queue = cache.queues.get(previousId);
     if (queue !== undefined) {
@@ -447,6 +450,7 @@ export function createWorkspaceViewCacheService(
       cache.queues.set(nextId, newestWorkspaceQueueSnapshot(cache.queues.get(nextId), queue));
     }
     if (cache.selectedSessionId === previousId) cache.selectedSessionId = nextId;
+    return destinationListed || destinationDetail;
   }
 
   function cacheRun(nodeId: string, workspaceId: string, run: AgentRun): void {
@@ -456,6 +460,18 @@ export function createWorkspaceViewCacheService(
     const current = cached.runs.find((candidate) => candidate.id === run.id);
     const next = newestRunSnapshot(current, run);
     cached.runs = [next, ...cached.runs.filter((candidate) => candidate.id !== run.id)];
+  }
+
+  function cacheAcknowledgedRun(nodeId: string, submittedSession: Session, run: AgentRun): void {
+    const { id, workspaceId } = submittedSession;
+    if (run.sessionId === id) {
+      const current = caches
+        .get(tabId(nodeId, workspaceId))
+        ?.sessions.find((item) => item.id === id);
+      // A Workspace switch captures the last authoritative Session, not the submission snapshot.
+      if (current !== undefined && current !== submittedSession) return;
+    }
+    cacheRun(nodeId, workspaceId, run);
   }
 
   function cacheTurn(nodeId: string, workspaceId: string, turn: ConversationTurn): void {
@@ -504,6 +520,7 @@ export function createWorkspaceViewCacheService(
     touchDetail,
     migrateSession,
     cacheRun,
+    cacheAcknowledgedRun,
     cacheTurn,
     cacheQueue,
     replaceTurns,

@@ -86,11 +86,7 @@ const sendDisabled = computed(
 );
 const sendTooltip = computed(() => {
   if (props.submitting) return translate('workbench.sending');
-  const label = translate(
-    props.interruptVisible && !props.hasSelectedCommand
-      ? 'keyboardShortcuts.queueMessage'
-      : 'generated.composerToolbar.send2'
-  );
+  const label = translate('generated.composerToolbar.send2');
   if (props.mobileViewport || sendDisabled.value) return label;
   return shortcutTooltip(label, [composerSendKeys[0]]);
 });
@@ -340,7 +336,7 @@ function selectFiles(event: Event): void {
         :aria-hidden="submitting || undefined"
         >{{
           activeRun
-            ? translate('generated.composerToolbar.enterToQueueCtrlEnterToStop', {
+            ? translate('generated.composerToolbar.enterToSendCtrlEnterToSteer', {
                 send: shortcutKeyLabel(composerSendKeys[0]),
                 steer: shortcutKeyLabel(composerSendKeys[1])
               })

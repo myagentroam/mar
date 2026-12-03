@@ -482,35 +482,22 @@ export function createWorkspaceSessionPaneState(options: {
       });
     },
     registerShortcuts: registerWorkspacePaneShortcuts,
-    createMessaging: ({
-      provisionalSessionId,
-      ...message
-    }: Omit<
-      WorkbenchSessionMessageOptions,
-      | 'workspaceTarget'
-      | 'attachments'
-      | 'attachmentsPending'
-      | 'captureDraft'
-      | 'consumeAttachments'
-      | 'retainAttachments'
-      | 'acceptRun'
-      | 'beginSubmission'
-      | 'scrollToLatest'
-      | 'scrollToLatestAfterLayout'
-      | 'selectedSessionId'
-    > & {
-      readonly provisionalSessionId: Readonly<Ref<string | undefined>>;
-    }) =>
+    createMessaging: (
+      message: Omit<
+        WorkbenchSessionMessageOptions,
+        | 'workspaceTarget'
+        | 'attachments'
+        | 'attachmentsPending'
+        | 'captureDraft'
+        | 'consumeAttachments'
+        | 'retainAttachments'
+        | 'beginSubmission'
+        | 'scrollToLatest'
+      >
+    ) =>
       createWorkbenchSessionMessageService({
         ...message,
         workspaceTarget,
-        selectedSessionId: computed(
-          () =>
-            sessionId.value ??
-            (options.draftTarget.value?.kind === 'workspace'
-              ? provisionalSessionId.value
-              : undefined)
-        ),
         attachments: attachments.attachments,
         attachmentsPending: computed(() =>
           attachments.attachments.value.some((item) => item.status !== 'COMPLETED')
@@ -518,10 +505,8 @@ export function createWorkspaceSessionPaneState(options: {
         captureDraft,
         consumeAttachments: options.attachments.consume,
         retainAttachments: options.attachments.retainForSubmission,
-        acceptRun: run.acceptRun,
         beginSubmission: submission.begin,
-        scrollToLatest: scroll.scrollToLatest,
-        scrollToLatestAfterLayout: scroll.scrollToLatestAfterLayout
+        scrollToLatest: scroll.scrollToLatest
       }),
     createInteractions: (
       interaction: Omit<

@@ -281,7 +281,7 @@ function hostedFixture(mobileViewport = false) {
         activity: { status: 'IDLE', version: 1, updatedAt: 1 }
       },
       run: null,
-      models: []
+      models: [{ id: 'model-1', name: 'Model One' }]
     }),
     messageSubmitting: gate.pending,
     messageSubmissionContext: gate.context,
@@ -305,6 +305,21 @@ describe('hosted message draft preservation', () => {
     messageId: 'reply-1',
     text: 'Keep the failure visible.'
   } as const;
+
+  it('uses the same model availability for the button and both explicit submit intents', async () => {
+    const { composer, workspace, sendMessage, responses } = hostedFixture();
+    composer.input.value = 'Keep this while the model is unavailable';
+    const available = workspace.snapshot.value;
+    workspace.snapshot.value = { ...available, models: [] };
+    const normal = composer.send();
+    responses[0]?.resolve();
+    await normal;
+    const steer = composer.send('REPLACE_CURRENT');
+    responses[1]?.resolve();
+    await steer;
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(composer.input.value).toBe('Keep this while the model is unavailable');
+  });
 
   it('sends a quote-only input through the existing message owner and clears an unchanged draft', async () => {
     const { composer, responses, sendMessage } = hostedFixture();

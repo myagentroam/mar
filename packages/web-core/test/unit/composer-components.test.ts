@@ -988,8 +988,8 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
       }
       expect(html).toContain(
         locale === 'zh-CN'
-          ? 'Enter 排队 · Ctrl + Enter 插入消息'
-          : 'Enter to queue · Ctrl + Enter to steer'
+          ? 'Enter 发送 · Ctrl + Enter 插入消息'
+          : 'Enter to send · Ctrl + Enter to steer'
       );
       expect(
         i18n.global.t('generated.composerToolbar.enterToSendShiftAltEnterFor', { send: 'Enter' })
@@ -1091,24 +1091,38 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
     expect(html).toContain('find-skills');
   });
 
-  it('keeps the submitted text read-only while the submission window is pending', async () => {
+  it.each([
+    { loading: true, cached: false, submitting: false, editable: false },
+    { loading: true, cached: true, submitting: false, editable: true },
+    { loading: true, cached: true, submitting: true, editable: false },
+    { loading: true, cached: true, submitting: false, readonly: true, editable: false },
+    { loading: false, cached: false, submitting: false, editable: true }
+  ])('keeps draft text and tokens under the same editing gate: %j', async (state) => {
     const props = {
       input: 'Submitted message',
       placeholder: 'Message',
       working: false,
       workingLabel: '',
-      readonly: false,
+      readonly: state.readonly ?? false,
       dropTarget: false,
       mobileViewport: false,
       commandStates: [],
-      loading: true,
-      skillTokens: []
+      loading: state.loading,
+      allowEditingWhileLoading: state.cached,
+      submitting: state.submitting,
+      fileReferences: [{ type: 'session', sessionId: 'reference', label: 'Referenced session' }],
+      skillTokens: [
+        { name: 'find-skills', source: 'WORKSPACE', skillFilePath: 'SKILL.md', available: true }
+      ]
     };
-    const pending = await render(ConversationComposer, props);
-    expect(pending).toMatch(/<textarea[^>]*readonly/u);
-    expect(pending).toContain('Submitted message');
-    const settled = await render(ConversationComposer, { ...props, loading: false });
-    expect(settled).not.toMatch(/<textarea[^>]*readonly/u);
+    const html = await render(ConversationComposer, props);
+    expect(html).toContain('Submitted message');
+    expect(/<textarea[^>]*readonly/u.test(html)).toBe(!state.editable);
+    for (const token of ['composer-skill-state', 'composer-file-reference-state']) {
+      const button = html.match(new RegExp(`<button[^>]*class="[^"]*${token}[^"]*"[^>]*>`, 'u'));
+      expect(button).not.toBeNull();
+      expect(/\sdisabled(?:\s|>)/u.test(button![0])).toBe(!state.editable);
+    }
   });
 
   it.each([

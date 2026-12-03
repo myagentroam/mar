@@ -1,5 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { hostedConversationSnapshotSchema } from '../../packages/protocol/src/index.js';
+import { encodeUploadOffset } from '../../packages/protocol/src/file-upload-stream.js';
+import { NodeStreamMux } from '../../packages/protocol/src/node-stream-mux.js';
+import { encodeNodeRelayHandshake } from '../../packages/protocol/src/node-stream-wire.js';
 import {
   fulfillMockHostedConversationWatch,
   json,
@@ -96,6 +99,7 @@ async function openDraft(
   let failCreate = options.failFirstCreate === true;
   let receivedBytes = 0;
   let uploadSize = 0;
+  const uploadChunks: Buffer[] = [];
   const upload = (completed = false) => ({
     upload: {
       uploadId: 'first-upload',
@@ -139,11 +143,7 @@ async function openDraft(
     const path = new URL(route.request().url()).pathname;
     const method = route.request().method();
     const body =
-      method !== 'POST'
-        ? {}
-        : path.endsWith('/chunks')
-          ? { bytes: route.request().postDataBuffer() }
-          : (route.request().postDataJSON() as Record<string, unknown>);
+      method === 'POST' ? (route.request().postDataJSON() as Record<string, unknown>) : {};
     if (method === 'POST') requests.push({ path, body });
     if (path.endsWith('/watch')) {
       if (path.includes('/created/') && method === 'POST' && failWatch) {
@@ -170,10 +170,8 @@ async function openDraft(
     } else if (path.endsWith('/uploads')) {
       uploadSize = body['size'] as number;
       await json(route, upload());
-    } else if (path.endsWith('/chunks')) {
-      await options.uploadGate;
-      receivedBytes = uploadSize;
-      await json(route, upload());
+    } else if (path.endsWith('/stream-ticket')) {
+      await json(route, { ticket: 'first-upload' });
     } else if (path.endsWith('/complete')) {
       await json(route, upload(true));
     } else if (path.endsWith('/messages')) {
@@ -190,6 +188,30 @@ async function openDraft(
     } else {
       await route.fallback();
     }
+  });
+  await page.routeWebSocket(/\/api\/relay\/node-1\?hostedConversationId=created$/u, (socket) => {
+    const mux = new NodeStreamMux({
+      maxStreams: 1,
+      async send(bytes) {
+        socket.send(Buffer.from(bytes));
+      },
+      async accept({ kind, grant }) {
+        if (kind !== 'hosted-file-upload' || grant !== 'first-upload') return undefined;
+        return async (stream) => {
+          await stream.write(encodeUploadOffset(receivedBytes));
+          for await (const bytes of stream) {
+            uploadChunks.push(Buffer.from(bytes));
+            await options.uploadGate;
+            receivedBytes += bytes.byteLength;
+            await stream.write(encodeUploadOffset(receivedBytes));
+          }
+          await stream.endWrite();
+        };
+      }
+    });
+    socket.onMessage((message) => mux.receive(message));
+    socket.onClose(() => mux.disconnect());
+    socket.send(Buffer.from(encodeNodeRelayHandshake({ type: 'RELAY_READY' })));
   });
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
@@ -211,6 +233,7 @@ async function openDraft(
   return {
     requests,
     send,
+    uploadedBytes: () => Buffer.concat(uploadChunks),
     allowWatch: () => {
       failWatch = false;
     },
@@ -296,7 +319,11 @@ test('Hosted first send retains attachment bytes after initial Watch failure and
   expect(f.messages()).toHaveLength(0);
   f.allowWatch();
   // Resume the same subscription through the existing page lifecycle, not a second Watch.
-  await page.evaluate(() => (window.WebSocket as unknown as { closeActive(): void }).closeActive());
+  await page.evaluate(() =>
+    (
+      window as unknown as { __consoleMockWorkbenchWebSocket: { closeActive(): void } }
+    ).__consoleMockWorkbenchWebSocket.closeActive()
+  );
   await expect(f.send).toBeEnabled();
   expect(f.messages()).toHaveLength(0);
   await f.send.click();
@@ -306,11 +333,11 @@ test('Hosted first send retains attachment bytes after initial Watch failure and
     'hosted-conversations',
     'preflight',
     'uploads',
-    'chunks',
+    'stream-ticket',
     'complete',
     'messages'
   ]);
-  expect((writes[3]!.body['bytes'] as Buffer).toString()).toBe('Original attachment bytes');
+  expect(f.uploadedBytes().toString()).toBe('Original attachment bytes');
   expect(f.messages()[0]!.body).toMatchObject({
     prompt: 'Original first message',
     attachmentIds: ['original-file']
@@ -329,11 +356,9 @@ for (const stage of ['create', 'upload'] as const) {
     );
     await expect
       .poll(() =>
-        f
-          .writes()
-          .some((request) =>
-            request.path.endsWith(stage === 'create' ? '/hosted-conversations' : '/chunks')
-          )
+        stage === 'upload'
+          ? f.uploadedBytes().length > 0
+          : f.writes().some((request) => request.path.endsWith('/hosted-conversations'))
       )
       .toBe(true);
     await page.locator('.history-open', { hasText: 'Existing history' }).click();
@@ -370,11 +395,9 @@ for (const stage of ['create', 'upload'] as const) {
     );
     await expect
       .poll(() =>
-        f
-          .writes()
-          .some((request) =>
-            request.path.endsWith(stage === 'create' ? '/hosted-conversations' : '/chunks')
-          )
+        stage === 'upload'
+          ? f.uploadedBytes().length > 0
+          : f.writes().some((request) => request.path.endsWith('/hosted-conversations'))
       )
       .toBe(true);
     await page.getByRole('button', { name: '工作', exact: true }).click();

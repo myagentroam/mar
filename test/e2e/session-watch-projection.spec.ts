@@ -285,6 +285,7 @@ test('Session projection stays Watch-only across target switches, Node restart a
   });
   await expect.poll(() => watches.length).toBe(4);
   expect(watches[3]!.workbenchConnectionId).toBe('replacement-connection');
+  await expect(page.getByText('正在同步会话', { exact: true })).toHaveCount(0);
   await snapshot(watches[2]!, 'OLD_RECONNECT_POISON');
   await poison('session-2');
   await snapshot(watches[3]!, 'RECONNECTED_WATCH_INITIAL');

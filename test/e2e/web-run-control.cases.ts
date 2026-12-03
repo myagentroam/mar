@@ -112,9 +112,10 @@ test('Queued messages remain only in the queue until an authoritative Turn is pr
   await expect(page.getByLabel('待执行工作')).toContainText(queuedMessage);
   await expect(page.getByRole('button', { name: '发送队列' })).toHaveCount(0);
   const queue = page.getByLabel('待执行工作');
-  await expect(queue.locator('p')).toHaveAttribute('title', queuedMessage);
+  await queue.locator('p').hover();
+  await expect(page.getByRole('tooltip').filter({ hasText: queuedMessage })).toBeVisible();
   await expect(queue.locator('p')).toHaveCSS('text-overflow', 'ellipsis');
-  await expect(queue.locator('li')).toHaveCSS('min-height', '32px');
+  await expect(queue.locator('li')).toHaveCSS('min-height', '28px');
   expect(
     await queue.locator('p').evaluate((element) => element.scrollWidth > element.clientWidth)
   ).toBe(true);
@@ -146,7 +147,7 @@ test('Queued messages remain only in the queue until an authoritative Turn is pr
     expect.arrayContaining([
       expect.objectContaining({
         url: expect.stringContaining('/messages'),
-        body: expect.stringContaining('"deliveryIntent":"QUEUE"')
+        body: expect.stringContaining('"deliveryIntent":"SEND"')
       })
     ])
   );

@@ -51,8 +51,15 @@ import {
 import { showMessage } from './message-feedback-service.js';
 import { translate } from './locale-preference-service.js';
 import { marIcon } from '@myagentroam/mar-ui/icons';
-import type { ConversationItem, ConversationTurn, Session } from '../model/workbench.js';
+import type {
+  ComposerDeliveryIntent,
+  ConversationItem,
+  ConversationTurn,
+  Session
+} from '../model/workbench.js';
 import { createWorkspaceSessionPaneState } from './workspace-session-pane-state.js';
+import { createWorkbenchMessageReceiptProjection } from './workbench-message-receipt-projection.js';
+import type { MessageSubmissionSource } from './workbench-session-message-service.js';
 import {
   createWorkspaceSessionPaneLifecycle,
   createWorkspaceSessionPaneRenderLifecycle,
@@ -68,6 +75,7 @@ type QueueOptions = Parameters<PaneState['createQueueActions']>[0];
 type WatchOptions = Parameters<PaneState['createWatch']>[0];
 type CommandOptions = Parameters<typeof createWorkbenchRunnerCommandService>[0];
 type MessageOptions = Parameters<PaneState['createMessaging']>[0];
+type MessageReceiptOptions = Parameters<typeof createWorkbenchMessageReceiptProjection>[0];
 type HistoryOptions = Parameters<PaneState['createHistoryMutation']>[0];
 type EventOptions = Parameters<typeof createWorkbenchEventProjectionService>[0];
 
@@ -149,6 +157,7 @@ export function createWorkspaceSessionPaneController(
       | 'cacheQueue'
       | 'updateContext'
       | 'cacheRun'
+      | 'cacheAcknowledgedRun'
       | 'cacheTurn'
       | 'captureCommandTarget'
       | 'invalidateDetail'
@@ -178,11 +187,9 @@ export function createWorkspaceSessionPaneController(
     readonly commands: {
       readonly reopen: (sessionId: string) => Promise<void>;
     };
-    readonly messaging: Pick<
-      MessageOptions,
-      'selectedWorkspace' | 'draft' | 'temporaryTitle' | 'beginSessionWatch'
-    > &
-      Partial<Pick<MessageOptions, 'replaceSession'>>;
+    readonly messaging: Pick<MessageOptions, 'selectedWorkspace' | 'draft' | 'temporaryTitle'> &
+      Pick<MessageReceiptOptions, 'beginSessionWatch'> &
+      Partial<Pick<MessageReceiptOptions, 'replaceSession'>>;
     readonly history: Pick<HistoryOptions, 'onDraftFilled' | 'openSession'> &
       Partial<Pick<HistoryOptions, 'replaceSession'>>;
     readonly completion: {
@@ -872,6 +879,38 @@ export function createWorkspaceSessionPaneController(
   }
   const secondary =
     options.secondary === undefined ? undefined : createSecondary(options.secondary);
+  const openingSession = computed(
+    () => opening?.openingSession.value ?? secondary?.openingSession.value ?? false
+  );
+  // Navigation can render cached history before Watch confirms it. Only plain composer messages
+  // are independent of that read; commands and other session operations still need their guards.
+  const allowEditingWhileLoading = computed(
+    () =>
+      openingSession.value &&
+      !position.initialContentLoading() &&
+      !operationLoading.value &&
+      options.watchConnection.connected()
+  );
+  const draftBlockedByLoading = computed(
+    () => paneLoading.value && !allowEditingWhileLoading.value
+  );
+  function submissionAvailable(source: MessageSubmissionSource): boolean {
+    if (source === 'action') return !paneLoading.value;
+    if (!presentation.canUseComposer.value) return false;
+    if (!paneLoading.value) return true;
+    // Runner commands hidden during a read must not fall through to ordinary message delivery.
+    return (
+      source === 'composer-message' &&
+      allowEditingWhileLoading.value &&
+      !runner.hasLeadingCommand.value
+    );
+  }
+  const composerSendBlocked = computed(
+    () =>
+      !submissionAvailable(
+        runner.selectedCommand.value === undefined ? 'composer-message' : 'composer-command'
+      )
+  );
   const commands = createWorkbenchRunnerCommandService({
     workspaceTarget: state.workspaceTarget,
     selectedSessionId: state.sessionId,
@@ -912,27 +951,39 @@ export function createWorkspaceSessionPaneController(
     command: Parameters<typeof runner.selectCommand>[0],
     input: string
   ) => commands.execute(session, command.id, input, command.interaction === 'DESTRUCTIVE_ACTION');
-  const messaging = state.createMessaging({
-    removeSessionExact: options.discovery.projection.removeExact,
-    ...options.messaging,
-    captureComposerSend: options.composerSendHistory.captureSubmission,
-    sessions: sessions,
+  const messageSessionId = computed(() => {
+    const provisionalId = presentationOptions.provisionalSessionId.value;
+    return (
+      state.sessionId.value ?? (provisionalId?.startsWith('draft:') ? provisionalId : undefined)
+    );
+  });
+  const acceptMessage = createWorkbenchMessageReceiptProjection({
+    workspaceTarget: state.workspaceTarget,
+    selectedSessionId: messageSessionId,
+    selectedSession: configuration.selectedSession,
+    sessions,
     migrateSessionCache: (nodeId, workspaceId, previousId, nextId, session) => {
       options.identity.transfer(nodeId, workspaceId, previousId, nextId);
-      options.cache.migrateSession(nodeId, workspaceId, previousId, nextId, session);
+      return options.cache.migrateSession(nodeId, workspaceId, previousId, nextId, session);
     },
-    cacheRun: options.cache.cacheRun,
+    cacheAcknowledgedRun: options.cache.cacheAcknowledgedRun,
     replaceSession:
       options.secondary === undefined ? options.messaging.replaceSession! : replaceSecondarySession,
-    provisionalSessionId: computed(() => {
-      const value = presentationOptions.provisionalSessionId.value;
-      return value?.startsWith('draft:') ? value : undefined;
-    }),
+    runProjection: state.run,
+    openRun: realtime.openRun,
+    beginSessionWatch: options.messaging.beginSessionWatch,
+    scrollToLatestAfterLayout: state.scroll.scrollToLatestAfterLayout
+  });
+  const messaging = state.createMessaging({
+    ...options.messaging,
+    removeSessionExact: options.discovery.projection.removeExact,
+    captureComposerSend: options.composerSendHistory.captureSubmission,
+    sessions,
+    selectedSessionId: messageSessionId,
     selectedSession: configuration.selectedSession,
     composerOpen: presentation.composerSessionOpen,
-    composerBusy: presentation.composerSessionBusy,
     commandAvailable: presentation.canExecuteRunnerCommand,
-    submissionAvailable: () => !presentationOptions.loading.value,
+    submissionAvailable,
     draftOpen: presentationOptions.draftOpen,
     selectedCommand: runner.selectedCommand,
     commandPickerOpen: runner.commandPickerOpen,
@@ -947,7 +998,7 @@ export function createWorkspaceSessionPaneController(
     },
     executeCommand,
     sessionPathId: options.sessionPathId,
-    openRun: realtime.openRun,
+    acceptMessage,
     errorMessage: common.errorMessage
   });
   const sentHistory = options.composerSendHistory.createNavigation();
@@ -960,7 +1011,7 @@ export function createWorkspaceSessionPaneController(
     sentHistory.reset,
     { flush: 'sync' }
   );
-  const sendMessage = (intent?: 'REPLACE_CURRENT') => {
+  const sendMessage = (intent?: ComposerDeliveryIntent) => {
     sentHistory.reset();
     return messaging.sendFromComposer(intent);
   };
@@ -1081,9 +1132,6 @@ export function createWorkspaceSessionPaneController(
       !watch.hasInitialSessionSnapshot(sessionId)
     );
   });
-  const openingSession = computed(
-    () => opening?.openingSession.value ?? secondary?.openingSession.value ?? false
-  );
   const openingActivity = ref<ReturnType<typeof conversationActivityState>>('');
   watchRef(
     openingSession,
@@ -1134,8 +1182,7 @@ export function createWorkspaceSessionPaneController(
     runnerInteractions: runner,
     selectSkill: stageSkill,
     stopActiveRun: runControl.stopActiveRun,
-    sendMessage: (replaceCurrent, preserveDraft, contentOverride) => {
-      const intent = replaceCurrent ? 'REPLACE_CURRENT' : undefined;
+    sendMessage: (intent, preserveDraft, contentOverride) => {
       if (preserveDraft || contentOverride !== undefined)
         void messaging.send(intent, preserveDraft, contentOverride);
       else void sendMessage(intent);
@@ -1150,7 +1197,7 @@ export function createWorkspaceSessionPaneController(
           sessionId !== undefined &&
           !presentationOptions.draftOpen.value &&
           !presentation.composerInputDisabled.value &&
-          !presentationOptions.loading.value &&
+          !draftBlockedByLoading.value &&
           !submitting.value &&
           sentHistory.recall({ ...workspace, sessionId }, direction, replace)
         );
@@ -1233,6 +1280,8 @@ export function createWorkspaceSessionPaneController(
     effortLabel: effortPresentation,
     request: common.request,
     loading: presentationOptions.loading,
+    allowEditingWhileLoading,
+    composerSendBlocked,
     draftOpen: presentationOptions.draftOpen,
     nodeManifest: presentationOptions.nodeManifest,
     runnerProfilesLoading: presentationOptions.runnerProfilesLoading,
@@ -1299,6 +1348,7 @@ export function createWorkspaceSessionPaneController(
     },
     activeGoal: controller.activeGoal,
     activePlanContinuation: controller.activePlanContinuation,
+    allowEditingWhileLoading: controller.allowEditingWhileLoading,
     approvals: controller.approvals,
     attachmentInput: controller.attachmentInput,
     canInterrupt: controller.canInterrupt,
@@ -1306,6 +1356,7 @@ export function createWorkspaceSessionPaneController(
     closeCommandState: controller.closeCommandState,
     completion: controller.completion,
     composer: controller.composer,
+    composerSendBlocked: controller.composerSendBlocked,
     configuration: controller.configuration,
     context: controller.context,
     conversationRuns: controller.conversationRuns,
@@ -1592,7 +1643,7 @@ type SessionPaneLocation = {
       readonly saveCurrent: () => void;
       readonly closeMobile: () => void;
       readonly createDraft: (title: string) => Promise<Session | undefined>;
-      readonly beginWatch: MessageOptions['beginSessionWatch'];
+      readonly beginWatch: MessageReceiptOptions['beginSessionWatch'];
       readonly replaceSession: (previousId: string, session: Session) => void;
     }
   | {

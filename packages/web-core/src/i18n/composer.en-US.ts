@@ -164,7 +164,7 @@ export const composerEnUS = {
       access: 'Access',
       viewContextUsageClickToCompactContext: 'Click to compact context',
       compactUnavailable: 'Context compaction is currently unavailable.',
-      enterToQueueCtrlEnterToStop: '{send} to queue · {steer} to steer',
+      enterToSendCtrlEnterToSteer: '{send} to send · {steer} to steer',
       enterToSendShiftAltEnterFor: '{send} to send · Shift/Alt + Enter for a new line',
       stopRun: 'Stop run',
       stopping: 'Stopping',

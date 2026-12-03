@@ -29,6 +29,7 @@ import {
   watch
 } from 'vue';
 import { registerComposerShortcuts } from '../../service/composer-shortcut-service.js';
+import type { ComposerDeliveryIntent } from '../../model/workbench.js';
 import {
   composerSendKeys,
   shortcutKeysLabel,
@@ -584,14 +585,8 @@ async function confirmDroppedAttachments(files: readonly File[]): Promise<boolea
   }
 }
 
-async function send(deliveryIntent?: 'REPLACE_CURRENT'): Promise<void> {
-  if (
-    composerReadonly.value ||
-    pendingAttachments.value ||
-    failedDraftAttachments.value ||
-    !inputHasContent.value
-  )
-    return;
+async function send(intent: ComposerDeliveryIntent = 'SEND'): Promise<void> {
+  if (sendDisabled.value) return;
   if (props.draft && props.entry) {
     try {
       if (await props.entry.submit()) emit('started');
@@ -606,7 +601,7 @@ async function send(deliveryIntent?: 'REPLACE_CURRENT'): Promise<void> {
     if (snapshot.value === undefined) return;
     const submittedMessage = messageFingerprint();
     const submittedAttachments = attachments.value;
-    const fingerprint = JSON.stringify({ deliveryIntent, message: submittedMessage });
+    const fingerprint = JSON.stringify({ intent, message: submittedMessage });
     if (messageIntent?.fingerprint !== fingerprint)
       messageIntent = { fingerprint, clientMessageId: createUuid() };
     submittedIntent = messageIntent;
@@ -615,7 +610,7 @@ async function send(deliveryIntent?: 'REPLACE_CURRENT'): Promise<void> {
       attachmentIds: completedAttachmentIds.value,
       clientMessageId: submittedIntent.clientMessageId,
       modelId: selectedModelId.value,
-      ...(deliveryIntent === undefined ? {} : { deliveryIntent })
+      deliveryIntent: intent
     });
     if (
       messageIntent !== submittedIntent ||
@@ -642,10 +637,9 @@ onMounted(() => {
   unregisterComposerActions = registerComposerShortcuts({
     owner: () => composer.value?.$el.querySelector('textarea') ?? undefined,
     canSend: () => !props.mobileViewport,
-    canReplace: () => !composerReadonly.value,
     canStop: () => canStopCurrent.value,
-    send: (replace) => {
-      void send(replace ? 'REPLACE_CURRENT' : undefined);
+    send: (intent) => {
+      void send(intent);
     },
     stop: () => {
       void stop();
@@ -1024,7 +1018,7 @@ onBeforeUnmount(() => {
             :context-key="`${selectedSubmissionContext ?? draftTemplateId}:${activeRun?.id ?? ''}`"
             :submitting="submitting"
             :label="sendLabel"
-            @send="send(mobileViewport && canReplaceCurrent ? 'REPLACE_CURRENT' : undefined)"
+            @send="send(mobileViewport && canReplaceCurrent ? 'REPLACE_CURRENT' : 'SEND')"
             @steer="send('REPLACE_CURRENT')"
           />
         </div>

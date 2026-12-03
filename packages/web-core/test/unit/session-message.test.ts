@@ -1,3 +1,5 @@
+import { createWorkbenchMessageReceiptProjection } from '../../src/service/workbench-message-receipt-projection.js';
+import { createWorkspaceViewCacheService } from '../../src/service/workspace-view-cache-service.js';
 import { MarMessageBox } from '../../src/service/message-box-service.js';
 import {
   parseComposerTags,
@@ -6,12 +8,12 @@ import {
 } from '@myagentroam/protocol';
 import { workspaceTargetRef } from './support/workspace-fixture.js';
 import { describe, expect, it, vi } from 'vitest';
-import { ref, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import { createRunService } from '../../src/service/run-service.js';
 import type { ComposerAttachment, Session, Workspace } from '../../src/model/workbench.js';
 import {
   createWorkbenchSessionMessageService,
-  resolveDeliveryIntent,
+  type MessageSubmissionSource,
   resolveSessionWorkspaceId
 } from '../../src/service/workbench-session-message-service.js';
 import { replaceSessionIdentity } from '../../src/service/workbench-session-identity.js';
@@ -45,6 +47,51 @@ const workspace: Workspace = {
 };
 
 describe('Session identity handoff', () => {
+  it('does not bring the source Run and write permissions back onto an observed destination', () => {
+    const source: Session = {
+      ...session,
+      activity: 'RUNNING',
+      control: { level: 'MANAGED', capabilities: ['turn.start'] }
+    };
+    const destination: Session = {
+      ...session,
+      id: 'destination',
+      activity: 'IDLE',
+      control: { level: 'MANAGED', capabilities: ['history.read'] }
+    };
+    const selectedSessionId = ref<string | undefined>(source.id);
+    const setSelectedSessionId = (id: string | undefined) => (selectedSessionId.value = id);
+    const discovery = createWorkspaceSessionService({
+      runs: ref([{ ...acceptedResult.run, status: 'RUNNING', sessionId: source.id }]),
+      workspaceTarget: workspaceTargetRef(ref('node-1')),
+      selectedSessionId,
+      setSelectedSessionId,
+      paging: createWorkspaceSessionPagingService(10),
+      pageSize: 10,
+      tabId: (nodeId, workspaceId) => `${nodeId}:${workspaceId}`,
+      request: vi.fn() as never,
+      notice: vi.fn(),
+      errorMessage: String
+    });
+    discovery.projection.replaceAll([source, destination]);
+    replaceSessionIdentity(
+      {
+        sessions: discovery.projection.sessions,
+        selectedSessionId,
+        setSelectedSessionId,
+        removeSessionExact: discovery.projection.removeExact,
+        currentSelectionRevision: () => 0,
+        preserveRunning: discovery.preserveRunning,
+        mergeSessions: discovery.merge,
+        transferSubmission: () => undefined
+      },
+      source.id,
+      destination
+    );
+    expect(selectedSessionId.value).toBe(destination.id);
+    expect(discovery.projection.sessions.value).toEqual([destination]);
+  });
+
   it('moves an unselected session admission to its replacement identity', () => {
     const old = { ...session, id: 'old' };
     const next = { ...session, id: 'next' };
@@ -388,19 +435,20 @@ describe('Workbench session message workspace resolution', () => {
   it('Uses the currently selected workspace when the Workspace list has been restored', () => {
     expect(resolveSessionWorkspaceId(workspace, session)).toBe('workspace-from-list');
   });
-
-  it('Captures the delivery intent at the moment of user submission', () => {
-    expect(resolveDeliveryIntent(undefined, false)).toBe('SEND');
-    expect(resolveDeliveryIntent(undefined, true)).toBe('QUEUE');
-    expect(resolveDeliveryIntent('REPLACE_CURRENT', true)).toBe('REPLACE_CURRENT');
-  });
 });
 
 function pendingRequestHarness(
   input: {
     draft?: boolean;
+    existingSession?: Session;
     busy?: boolean;
     attachmentsPending?: boolean;
+    migrateSessionCache?: Parameters<
+      typeof createWorkbenchMessageReceiptProjection
+    >[0]['migrateSessionCache'];
+    cacheRun?: Parameters<
+      typeof createWorkbenchMessageReceiptProjection
+    >[0]['cacheAcknowledgedRun'];
     captureDraft?: () => {
       input: { value: string };
       skillTokens: { value: readonly import('../../src/model/workbench.js').ComposerSkillToken[] };
@@ -415,7 +463,7 @@ function pendingRequestHarness(
     resolveRequest = resolve;
     rejectRequest = reject;
   });
-  const selectedSession = input.draft ? undefined : session;
+  const initialSession = input.draft ? undefined : (input.existingSession ?? session);
   const draftSession = { ...session, id: 'draft:session-1' };
   const appendUserMessage = vi.fn();
   const appendActiveRun = vi.fn();
@@ -438,10 +486,10 @@ function pendingRequestHarness(
   };
   const executeCommand = vi.fn(async () => ({}));
   const commandAvailable = vi.fn(() => true);
-  const submissionAvailable = vi.fn(() => true);
+  const submissionAvailable = vi.fn((_source: MessageSubmissionSource) => true);
   const stageDraftCommand = vi.fn();
   const commandPickerOpen = { value: false };
-  const cacheRun = vi.fn();
+  const cacheRun = vi.fn(input.cacheRun);
   const fastEnabled = { value: false };
   const request = vi.fn((path: string, init?: RequestInit) => {
     void path;
@@ -452,31 +500,34 @@ function pendingRequestHarness(
   const skillTokens = {
     value: [] as import('../../src/model/workbench.js').ComposerSkillToken[]
   };
-  const selectedSessionId = ref(selectedSession?.id);
+  const selectedSessionId = ref(initialSession?.id);
   const selectedNodeId = { value: 'node-1' };
   const selectedWorkspaceId = { value: workspace.id };
-  const sessions = { value: selectedSession === undefined ? [] : [selectedSession] };
+  const sessions = shallowRef<Session[]>(initialSession === undefined ? [] : [initialSession]);
   const draftOpen = { value: input.draft === true };
   const attachments = { value: [] as ComposerAttachment[] };
   const replaceSession = vi.fn((previousId: string, next: Session) => {
     const wasSelected = selectedSessionId.value === previousId;
-    sessions.value = sessions.value.filter((candidate) => candidate.id !== previousId).concat(next);
+    sessions.value = sessions.value
+      .filter((candidate) => candidate.id !== previousId && candidate.id !== next.id)
+      .concat(next);
     if (wasSelected) selectedSessionId.value = next.id;
   });
   const runState = createRunService(selectedSessionId);
+  if (input.busy) runState.replaceRuns([{ ...acceptedResult.run, status: 'RUNNING' }]);
   const runs = runState.runs;
   const submission = createWorkbenchSubmissionService();
   const notice = vi.fn();
   const recordComposerSend = vi.fn();
+  const workspaceTarget = workspaceTargetRef(selectedNodeId, selectedWorkspaceId);
+  const selectedSession = computed(() =>
+    sessions.value.find((candidate) => candidate.id === selectedSessionId.value)
+  );
   const service = createWorkbenchSessionMessageService({
-    workspaceTarget: workspaceTargetRef(selectedNodeId, selectedWorkspaceId),
+    workspaceTarget,
     selectedSessionId,
     selectedWorkspace: { value: workspace },
-    selectedSession: {
-      get value() {
-        return sessions.value.find((candidate) => candidate.id === selectedSessionId.value);
-      }
-    },
+    selectedSession,
     selectedRunId: { value: undefined },
     sessions,
     removeSessionExact: (target: Session) => {
@@ -485,7 +536,6 @@ function pendingRequestHarness(
     attachments,
     attachmentsPending: { value: input.attachmentsPending === true },
     composerOpen: { value: true },
-    composerBusy: { value: input.busy === true },
     draftOpen,
     draft: {
       restore: () => {
@@ -515,7 +565,6 @@ function pendingRequestHarness(
     request,
     stageDraftCommand,
     executeCommand,
-    replaceSession,
     sessionPathId: (value: string) => value,
     temporaryTitle: temporarySessionTitle,
     sessionTitle: () => 'Session',
@@ -532,15 +581,21 @@ function pendingRequestHarness(
     restoreAttachments: (values: never[]) => values,
     markSessionActive: vi.fn(),
     forgetSessionActivity: vi.fn(),
-    acceptRun: runState.acceptRun,
-    migrateSessionCache: vi.fn(),
-    openRun,
+    acceptMessage: createWorkbenchMessageReceiptProjection({
+      workspaceTarget,
+      selectedSessionId,
+      selectedSession,
+      sessions,
+      replaceSession,
+      runProjection: runState,
+      migrateSessionCache: input.migrateSessionCache ?? (() => false),
+      openRun,
+      cacheAcknowledgedRun: cacheRun,
+      beginSessionWatch,
+      scrollToLatestAfterLayout
+    }),
     acceptConversationTurn,
-    bindCachedTurn: vi.fn(),
-    cacheRun,
-    beginSessionWatch,
     scrollToLatest,
-    scrollToLatestAfterLayout,
     rollbackCached: vi.fn(),
     errorMessage: String,
     beginSubmission: submission.begin
@@ -550,6 +605,7 @@ function pendingRequestHarness(
     recordComposerSend,
     runs,
     replaceRuns: runState.replaceRuns,
+    settleSessionRuns: runState.settleSessionRuns,
     submission,
     notice,
     resolveRequest,
@@ -602,6 +658,51 @@ const acceptedResult = {
 };
 
 describe('Workbench Message Submission Status', () => {
+  it.each([false, true])(
+    'does not replay a Run settled by Watch even if its Session snapshot did not change (switched: %s)',
+    async (switched) => {
+      const idle = { ...session, activity: 'IDLE' as const };
+      const harness = pendingRequestHarness({ existingSession: idle });
+      const sending = harness.service.sendFromComposer();
+      // Run events can be observed before the Session changes. The same IDLE Session
+      // can then settle the Run without replacing the Session object in discovery.
+      harness.replaceRuns([acceptedResult.run]);
+      expect(harness.settleSessionRuns(session.id)).toBe(true);
+      if (switched) harness.selectedWorkspaceId.value = 'other-workspace';
+      harness.resolveRequest({
+        ...acceptedResult,
+        session: { ...idle, activity: 'RUNNING' }
+      });
+      await sending;
+
+      expect(harness.sessions.value).toEqual([idle]);
+      expect(harness.runs.value).toEqual([]);
+      expect(harness.openRun).not.toHaveBeenCalled();
+      expect(harness.cacheRun).not.toHaveBeenCalled();
+      expect(harness.inputValue.value).toBe('');
+      expect(harness.notice).not.toHaveBeenCalled();
+    }
+  );
+
+  it('does not publish running Session metadata from a receipt older than the terminal Watch Run', async () => {
+    const idle = { ...session, activity: 'IDLE' as const };
+    const harness = pendingRequestHarness({ existingSession: idle });
+    const sending = harness.service.sendFromComposer();
+    const completed = { ...acceptedResult.run, status: 'SUCCEEDED', version: 2 };
+    harness.replaceRuns([completed]);
+    harness.resolveRequest({
+      ...acceptedResult,
+      session: { ...idle, activity: 'RUNNING' },
+      run: { ...acceptedResult.run, version: 1 }
+    });
+    await sending;
+
+    expect(harness.sessions.value).toEqual([idle]);
+    expect(harness.runs.value).toEqual([completed]);
+    expect(harness.openRun).not.toHaveBeenCalled();
+    expect(harness.inputValue.value).toBe('');
+  });
+
   it('records the captured Composer body on acceptance under the authoritative session identity', async () => {
     const harness = pendingRequestHarness({ draft: true });
     harness.inputValue.value = '  First message\nwith formatting  ';
@@ -658,11 +759,82 @@ describe('Workbench Message Submission Status', () => {
     expect(harness.runs.value).toEqual([]);
     expect(harness.cacheRun).toHaveBeenCalledWith(
       'node-1',
-      session.workspaceId,
+      session,
       expect.objectContaining({ id: 'run-1' })
     );
     expect(harness.submission.pending.value).toBe(false);
   });
+
+  it.each([false, true])(
+    'caches an acknowledged Run only if the background Session has not changed (%s)',
+    async (updated) => {
+      const cache = createWorkspaceViewCacheService((node, id) => `${node}:${id}`);
+      const existingSession = { ...session, externalSessionId: 'native-session' };
+      const harness = pendingRequestHarness({
+        existingSession,
+        cacheRun: cache.cacheAcknowledgedRun
+      });
+      const sending = harness.service.sendFromComposer();
+      const observed = updated
+        ? { ...existingSession, activity: 'IDLE' as const }
+        : existingSession;
+      cache.activate('node-1', session.workspaceId);
+      cache.captureActive(
+        {
+          sessions: [observed],
+          selectedSessionId: session.id,
+          detail: {
+            sessionId: session.id,
+            runs: [],
+            turns: [],
+            nextCursor: null,
+            contextUsage: undefined,
+            lastAccessedAt: 1
+          }
+        },
+        1
+      );
+      cache.deactivate();
+      harness.selectedWorkspaceId.value = 'other-workspace';
+      harness.resolveRequest(acceptedResult);
+      await sending;
+
+      expect(cache.detail('node-1', session.workspaceId, session.id)?.runs).toEqual(
+        updated ? [] : [acceptedResult.run]
+      );
+      expect(harness.recordComposerSend).toHaveBeenCalledOnce();
+    }
+  );
+
+  it.each([false, true])(
+    'settles an accepted message without replaying stale Session or Run data (switched: %s)',
+    async (switched) => {
+      const harness = pendingRequestHarness();
+      const sending = harness.service.sendFromComposer();
+      expect(harness.request).toHaveBeenCalledOnce();
+      const authoritative = {
+        ...session,
+        activity: 'IDLE' as const,
+        control: { level: 'MANAGED', capabilities: ['history.read'] }
+      };
+      harness.sessions.value = [authoritative, { ...session, id: 'other-session' }];
+      if (switched) harness.selectedSessionId.value = 'other-session';
+      harness.inputValue.value = 'Newer draft';
+      harness.resolveRequest(acceptedResult);
+      await sending;
+
+      expect(harness.sessions.value[0]).toBe(authoritative);
+      expect(harness.selectedSessionId.value).toBe(switched ? 'other-session' : session.id);
+      expect(harness.runs.value).toEqual([]);
+      expect(harness.openRun).not.toHaveBeenCalled();
+      expect(harness.cacheRun).not.toHaveBeenCalled();
+      expect(harness.scrollToLatestAfterLayout).not.toHaveBeenCalled();
+      expect(harness.consumeAttachments).toHaveBeenCalledOnce();
+      expect(harness.recordComposerSend).toHaveBeenCalledOnce();
+      expect(harness.inputValue.value).toBe('Newer draft');
+      expect(harness.submission.pending.value).toBe(false);
+    }
+  );
 
   it('does not execute a destructive command after its confirmation crosses Workspaces', async () => {
     const { MarMessageBox } = await import('../../src/service/message-box-service.js');
@@ -786,11 +958,33 @@ describe('Workbench Message Submission Status', () => {
     const harness = pendingRequestHarness();
     harness.submissionAvailable.mockReturnValue(false);
     await harness.service.send();
+    await harness.service.sendFromComposer();
     expect(harness.request).not.toHaveBeenCalled();
     expect(harness.appendQueueItem).not.toHaveBeenCalled();
     expect(harness.submission.pending.value).toBe(false);
     expect(harness.inputValue.value).toBe('Immediate Message');
   });
+
+  it.each([undefined, 'REPLACE_CURRENT'] as const)(
+    'can admit only plain Composer input during a pending read, preserving the intent %s',
+    async (intent) => {
+      const harness = pendingRequestHarness({ busy: true });
+      harness.submissionAvailable.mockImplementation((source) => source === 'composer-message');
+      await harness.service.send(intent, true, 'Plan continuation');
+      harness.selectedCommand.value = { id: 'compact', interaction: 'IMMEDIATE_ACTION' } as never;
+      await harness.service.sendFromComposer(intent);
+      expect(harness.executeCommand).not.toHaveBeenCalled();
+      expect(harness.request).not.toHaveBeenCalled();
+
+      harness.selectedCommand.value = undefined;
+      const sending = harness.service.sendFromComposer(intent);
+      expect(JSON.parse(String(harness.request.mock.calls[0]?.[1]?.body))).toMatchObject({
+        deliveryIntent: intent ?? 'SEND'
+      });
+      harness.resolveRequest({ ...acceptedResult, delivery: 'QUEUED' });
+      await sending;
+    }
+  );
 
   it('does not clear a same-ID session on another Node after confirmation', async () => {
     const { MarMessageBox } = await import('../../src/service/message-box-service.js');
@@ -887,6 +1081,63 @@ describe('Workbench Message Submission Status', () => {
     expect(existing.request).toHaveBeenCalledTimes(1);
     expect(existing.beginSessionWatch).not.toHaveBeenCalled();
   });
+
+  it.each([
+    { draft: false, selection: 'source' },
+    { draft: false, selection: 'destination' },
+    { draft: true, selection: 'destination' },
+    { draft: true, selection: 'different' }
+  ])(
+    'preserves the already projected destination when an identity-changing receipt arrives ($draft, $selection)',
+    async ({ draft, selection }) => {
+      const harness = pendingRequestHarness({ draft });
+      const sending = harness.service.sendFromComposer();
+      await Promise.resolve();
+      expect(harness.request).toHaveBeenCalledOnce();
+      const destination = {
+        ...session,
+        id: 'native-created',
+        externalSessionId: 'native-created',
+        activity: 'IDLE' as const,
+        control: { level: 'MANAGED', capabilities: ['history.read'] }
+      };
+      const different = { ...session, id: 'different' };
+      if (selection === 'destination') {
+        harness.sessions.value = [destination];
+        harness.selectedSessionId.value = destination.id;
+      } else {
+        harness.sessions.value = [...harness.sessions.value, destination];
+        if (selection === 'different') {
+          harness.sessions.value.push(different);
+          harness.selectedSessionId.value = different.id;
+        }
+      }
+      harness.resolveRequest({
+        ...acceptedResult,
+        session: { ...acceptedResult.session, id: destination.id, activity: 'RUNNING' },
+        run: {
+          ...acceptedResult.run,
+          sessionId: destination.id,
+          workspaceId: destination.workspaceId
+        }
+      });
+      await sending;
+
+      expect(harness.sessions.value).toHaveLength(selection === 'different' ? 2 : 1);
+      expect(harness.sessions.value.find((item) => item.id === destination.id)).toBe(destination);
+      expect(harness.selectedSessionId.value).toBe(
+        selection === 'different' ? different.id : destination.id
+      );
+      expect(harness.runs.value).toEqual([]);
+      expect(harness.openRun).not.toHaveBeenCalled();
+      expect(harness.beginSessionWatch).toHaveBeenCalledTimes(
+        draft && selection !== 'different' ? 1 : 0
+      );
+      expect(harness.recordComposerSend).toHaveBeenCalledOnce();
+      expect(harness.inputValue.value).toBe('');
+      expect(harness.submission.pending.value).toBe(false);
+    }
+  );
 
   it('Does not refresh the session page before a new session has a native identity', async () => {
     const harness = pendingRequestHarness({ draft: true });
@@ -1155,18 +1406,70 @@ describe('Workbench Message Submission Status', () => {
     }
   });
 
-  it.each(['ACCEPTED', 'QUEUED'])(
-    'Does not project prioritized input before HTTP returns or reopen the active Run (%s)',
-    async (delivery) => {
+  it('settles an acknowledged queued retry without a Run after the queue was paused', async () => {
+    const harness = pendingRequestHarness();
+    const sending = harness.service.sendFromComposer();
+    harness.resolveRequest({
+      session,
+      delivery: 'QUEUED',
+      queueItemId: 'queued-1',
+      idempotent: true
+    });
+    await sending;
+
+    expect(harness.notice).not.toHaveBeenCalled();
+    expect(harness.inputValue.value).toBe('');
+    expect(harness.recordComposerSend).toHaveBeenCalledOnce();
+    expect(harness.consumeAttachments).toHaveBeenCalledOnce();
+    expect(harness.submission.pending.value).toBe(false);
+    expect(harness.runs.value).toEqual([]);
+    expect(harness.openRun).not.toHaveBeenCalled();
+    expect(harness.beginSessionWatch).not.toHaveBeenCalled();
+  });
+
+  it('settles a background identity handoff without replaying a Run when the cache already knows the destination', async () => {
+    const migrateSessionCache = vi.fn(() => true);
+    const harness = pendingRequestHarness({ migrateSessionCache });
+    const sending = harness.service.sendFromComposer();
+    harness.selectedWorkspaceId.value = 'other-workspace';
+    const destination = { ...session, id: 'native-session', externalSessionId: 'native-session' };
+    harness.resolveRequest({
+      ...acceptedResult,
+      session: destination,
+      run: { ...acceptedResult.run, sessionId: destination.id }
+    });
+    await sending;
+
+    expect(migrateSessionCache).toHaveBeenCalledExactlyOnceWith(
+      'node-1',
+      session.workspaceId,
+      session.id,
+      destination.id,
+      destination
+    );
+    expect(harness.cacheRun).not.toHaveBeenCalled();
+    expect(harness.openRun).not.toHaveBeenCalled();
+    expect(harness.recordComposerSend).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { delivery: 'ACCEPTED' },
+    { delivery: 'QUEUED' },
+    { delivery: 'STARTED', queueItemId: 'promoted-queue-item' }
+  ])(
+    'Settles input without projecting the previous Run carried by the receipt (%j)',
+    async (disposition) => {
       const harness = pendingRequestHarness({ busy: true });
+      const runsBefore = harness.runs.value;
 
       const sending = harness.service.send('REPLACE_CURRENT');
 
       expect(harness.appendUserMessage).not.toHaveBeenCalled();
       expect(harness.appendActiveRun).not.toHaveBeenCalled();
       expect(harness.appendQueueItem).not.toHaveBeenCalled();
-      harness.resolveRequest({ ...acceptedResult, delivery });
+      harness.resolveRequest({ ...acceptedResult, ...disposition });
       await sending;
+      expect(harness.runs.value).toBe(runsBefore);
       expect(harness.openRun).not.toHaveBeenCalled();
       expect(harness.beginSessionWatch).not.toHaveBeenCalled();
     }

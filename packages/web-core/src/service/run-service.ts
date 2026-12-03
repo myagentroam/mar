@@ -12,6 +12,15 @@ export function createRunService(selectedSessionId: Ref<string | undefined>) {
   const requestedSessionInterruptions = new Set<string>();
   const suppressedInterruptedRunIds = new Map<string, { sessionId: string; requested: boolean }>();
 
+  function canAcceptRunReceipt(run: AgentRun): boolean {
+    // A receipt cannot revive a Run already settled by Watch or interruption.
+    // A fresh Watch snapshot has its own rules for re-establishing active state.
+    if (!ACTIVE_RUN_STATUSES.has(run.status)) return true;
+    if (suppressedInterruptedRunIds.has(run.id)) return false;
+    const current = runs.value.find((candidate) => candidate.id === run.id);
+    return !isTerminalRunStatus(newestRunSnapshot(current, run).status);
+  }
+
   function acceptRun(run: AgentRun): AgentRun {
     const current = runs.value.find((candidate) => candidate.id === run.id);
     const accepted = newestRunSnapshot(current, run);
@@ -178,6 +187,7 @@ export function createRunService(selectedSessionId: Ref<string | undefined>) {
     runs: runs as Readonly<Ref<readonly AgentRun[]>>,
     selectedRunId,
     acceptRun,
+    canAcceptRunReceipt,
     replaceRuns,
     replaceExistingRun,
     mergeSnapshots,

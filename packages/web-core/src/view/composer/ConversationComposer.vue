@@ -69,6 +69,7 @@ const props = withDefaults(
     mobileViewport: boolean;
     commandStates: readonly RunnerCommandState[];
     loading?: boolean;
+    allowEditingWhileLoading?: boolean;
     submitting?: boolean;
     skillTokens: readonly ComposerSkillToken[];
     fileReferences?: readonly ComposerReference[];
@@ -78,6 +79,9 @@ const props = withDefaults(
   { fileReferences: () => [], workingBusy: true }
 );
 const busy = computed(() => props.loading || props.submitting);
+const draftLocked = computed(
+  () => props.readonly || props.submitting || (props.loading && !props.allowEditingWhileLoading)
+);
 
 function requestCompletion(
   draft: CompletionDraft,
@@ -101,8 +105,7 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.isComposing) return;
   if (
     editor !== undefined &&
-    !props.readonly &&
-    !busy.value &&
+    !draftLocked.value &&
     event.key === 'Backspace' &&
     editor.value.length === 0 &&
     editor.selectionStart === 0 &&
@@ -237,7 +240,7 @@ const emit = defineEmits<{
             class="composer-command-state composer-skill-state"
             :class="{ unavailable: !token.available }"
             type="button"
-            :disabled="readonly || busy"
+            :disabled="draftLocked"
             :aria-label="translate('composer.removeSkill', { name: token.name })"
             @click="emit('removeSkill', token.name)"
           >
@@ -249,7 +252,7 @@ const emit = defineEmits<{
             <ComposerQuoteTag
               v-if="reference.type === 'quote'"
               :reference="reference"
-              :disabled="readonly || busy"
+              :disabled="draftLocked"
               @remove="emit('removeReference', composerReferenceKey(reference))"
             />
             <button
@@ -257,7 +260,7 @@ const emit = defineEmits<{
               v-tooltip="composerReferenceDescription(reference)"
               class="composer-command-state composer-file-reference-state"
               type="button"
-              :disabled="readonly || busy"
+              :disabled="draftLocked"
               :aria-label="
                 translate(
                   reference.type === 'session'
@@ -294,7 +297,7 @@ const emit = defineEmits<{
             ref="editorElement"
             class="composer-input"
             :value="input"
-            :readonly="readonly || busy"
+            :readonly="draftLocked"
             :aria-label="translate('generated.conversationComposer.message')"
             :placeholder="placeholder"
             enterkeyhint="enter"

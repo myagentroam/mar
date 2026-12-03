@@ -1,4 +1,4 @@
-import type { WorkspaceTarget } from '../model/workbench.js';
+import type { ComposerDeliveryIntent, WorkspaceTarget } from '../model/workbench.js';
 import type { Ref } from 'vue';
 import type {
   ComposerReferenceCandidate,
@@ -32,7 +32,7 @@ interface WorkbenchComposerInteractionOptions {
   ) => void;
   readonly stopActiveRun: () => Promise<unknown>;
   readonly sendMessage: (
-    replaceCurrent: boolean,
+    intent: ComposerDeliveryIntent,
     preserveDraft?: boolean,
     contentOverride?: string
   ) => void;
@@ -64,12 +64,11 @@ export function createWorkbenchComposerInteractionController(
           !options.fileReferences.open.value &&
           (!options.runnerInteractions.commandPickerOpen.value ||
             options.runnerInteractions.visibleEntryCount.value === 0),
-        canReplace: () => true,
         canStop: () =>
           options.canInterruptTurn.value &&
           !options.fileReferences.open.value &&
           !options.runnerInteractions.commandPickerOpen.value,
-        send: (replace) => options.sendMessage(replace),
+        send: options.sendMessage,
         stop: () => {
           void options.stopActiveRun();
         }
@@ -200,7 +199,8 @@ export function createWorkbenchComposerInteractionController(
 
   function pickerCallbacks() {
     return {
-      send: options.sendMessage,
+      send: (replace: boolean, preserveDraft?: boolean, contentOverride?: string) =>
+        options.sendMessage(replace ? 'REPLACE_CURRENT' : 'SEND', preserveDraft, contentOverride),
       selectQuickPrompt: selectQuickPrompt,
       selectSkill: options.selectSkill
     };

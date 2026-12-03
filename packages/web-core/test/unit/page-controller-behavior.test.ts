@@ -1,3 +1,4 @@
+import type { MessageSubmissionSource } from '../../src/service/workbench-session-message-service.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, nextTick, ref } from 'vue';
 import { createWorkbenchPageController } from '../../src/service/workbench-page-controller.js';
@@ -108,7 +109,7 @@ const captured = vi.hoisted(() => ({
   histories: [] as ReturnType<
     typeof import('../../src/service/workbench-session-history-mutation-service.js').createWorkbenchSessionHistoryMutationService
   >[],
-  submissionAvailable: [] as (() => boolean)[]
+  submissionAvailable: [] as ((source: MessageSubmissionSource) => boolean)[]
 }));
 vi.mock('../../src/service/workspace-session-pane-controller.js', async (original) => {
   const module =
@@ -1026,7 +1027,8 @@ describe('Workbench controller composition behavior', () => {
         runner: 'codex',
         externalSessionId: 'native-a',
         nativeControl: 'MAR_MANAGED',
-        activity: 'IDLE'
+        activity: 'IDLE',
+        control: { level: 'MANAGED', capabilities: ['turn.start'] }
       };
       const target = {
         kind: 'session' as const,
@@ -1238,7 +1240,8 @@ describe('Workbench controller composition behavior', () => {
         runner: 'codex',
         externalSessionId: 'native-a',
         nativeControl: 'MAR_MANAGED',
-        activity: 'IDLE'
+        activity: 'IDLE',
+        control: { level: 'MANAGED', capabilities: ['turn.start'] }
       };
       const target = {
         kind: 'session' as const,
@@ -1477,21 +1480,33 @@ describe('Workbench controller composition behavior', () => {
     main.state.conversation.loadingInitial.value = false;
     aside.state.conversation.loadingInitial.value = false;
     expect(captured.histories).toHaveLength(2);
-    expect(captured.submissionAvailable.map((available) => available())).toEqual([true, true]);
+    expect(captured.submissionAvailable.map((available) => available('action'))).toEqual([
+      true,
+      true
+    ]);
     expect(main.loading.value).toBe(false);
     expect(aside.loading.value).toBe(false);
     captured.histories[0]!.pending.value = true;
     expect(main.loading.value).toBe(true);
     expect(aside.loading.value).toBe(false);
-    expect(captured.submissionAvailable.map((available) => available())).toEqual([false, true]);
+    expect(captured.submissionAvailable.map((available) => available('action'))).toEqual([
+      false,
+      true
+    ]);
     captured.histories[1]!.pending.value = true;
     captured.histories[0]!.pending.value = false;
     expect(main.loading.value).toBe(false);
     expect(aside.loading.value).toBe(true);
-    expect(captured.submissionAvailable.map((available) => available())).toEqual([true, false]);
+    expect(captured.submissionAvailable.map((available) => available('action'))).toEqual([
+      true,
+      false
+    ]);
     captured.histories[1]!.pending.value = false;
     expect(aside.loading.value).toBe(false);
-    expect(captured.submissionAvailable.map((available) => available())).toEqual([true, true]);
+    expect(captured.submissionAvailable.map((available) => available('action'))).toEqual([
+      true,
+      true
+    ]);
   });
   it('protects suspended drafts on unload but permits PWA updates and removes its listener on unmount', () => {
     const isReloadingForUpdate = vi.fn(() => false);
@@ -2868,6 +2883,19 @@ describe('Workbench controller composition behavior', () => {
             })
           );
         }
+        if (url.pathname === '/api/runner-profiles') {
+          return Response.json({
+            profiles: [
+              {
+                runner: 'codex',
+                models: [],
+                accessOptions: [],
+                commands: [],
+                capabilities: ['turn.start']
+              }
+            ]
+          });
+        }
         return new Response(JSON.stringify({ csrfToken: 'fixture', nodes: [], profiles: [] }));
       });
       if (initialGroup !== undefined) page.sessionList.selectWorkspaceSessionGroup(initialGroup);
@@ -2879,6 +2907,8 @@ describe('Workbench controller composition behavior', () => {
 
       page.selection.openNewSessionComposer();
       await flushComponent();
+      await page.mainPaneController.composer.loadProfiles();
+      expect(page.mainPaneController.presentation.canUseComposer.value).toBe(true);
       page.mainPaneController.state.draft.input.value = 'Start a main session';
       page.mainPaneController.sendMessage();
       try {

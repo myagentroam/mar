@@ -1,13 +1,13 @@
 import { consoleKeyboardShortcutService } from './console-keyboard-shortcut-service.js';
 import { composerSendKeys, composerStopKeys } from './console-shortcut-keys.js';
+import type { ComposerDeliveryIntent } from '../model/workbench.js';
 
 /** Product commands shared by each independently targeted composer instance. */
 export function registerComposerShortcuts(options: {
   readonly owner: () => Element | undefined;
   readonly canSend: () => boolean;
-  readonly canReplace: () => boolean;
   readonly canStop: () => boolean;
-  readonly send: (replace: boolean) => void;
+  readonly send: (intent: ComposerDeliveryIntent) => void;
   readonly stop: () => void;
 }): () => void {
   const unregister = [
@@ -24,7 +24,7 @@ export function registerComposerShortcuts(options: {
       keys: composerSendKeys,
       when: options.canSend,
       execute: (event) => {
-        options.send(event.ctrlKey && options.canReplace());
+        options.send(event.ctrlKey ? 'REPLACE_CURRENT' : 'SEND');
         return 'HANDLED';
       }
     }),

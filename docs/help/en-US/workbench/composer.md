@@ -1,6 +1,6 @@
 ---
 title: Messages and Composer
-lastUpdated: 2026-12-02
+lastUpdated: 2026-12-03
 ---
 
 # Messages and Composer
@@ -10,6 +10,8 @@ Composer combines the message editor, Agent configuration, attachments, context 
 For a new Workspace session, choose the Agent in the welcome prompt. Choose the model, reasoning level, and permissions in Composer.
 
 Press `Enter` to send and `Shift+Enter` for a newline on desktop. During a managed run, ordinary messages are queued. `Ctrl+Enter` adds information with priority. Node decides delivery from its actual state: when MAR Agent can accept a native addition, the message appears immediately and takes effect after the complete response and tool batch without interrupting generation. Managed waits may return early without stopping background tasks; other tools still finish normally. Other Agents or incompatible configuration changes keep the stop-then-send flow. The body is marked as information received while working; when idle it sends normally. The wrapper is hidden from messages, while attachments and references keep their existing behavior. On mobile, Enter always inserts a newline and the send button submits. When you switch models, the reasoning level changes to the target model's default; you can still select another level exposed by that model.
+
+When you switch back to a cached Workspace session, you can type and send before history finishes updating as long as the session is connected and editable. Node uses the live run state to start, queue, or prioritize your message.
 
 Type `/` to open commands supported by the current Agent and, under the skills group, the skills already loaded in the current workspace. Clicking a command, or pressing Enter while the menu cursor is on its match, runs it. Unknown `/xxx` input is sent as a regular message; supported slash commands can also accept arguments, such as `/goal <objective>`. Selected skills appear as removable tags above the message body without being sent immediately. Click a tag's close control to remove it. When the message body is empty and the caret is at the start, Backspace removes selected skills from last to first. Sending supplies the selected skills as resource inputs in selection order, without displaying them in the sent message. Files and folders selected with `@` also appear as removable Composer tags and are hidden after sending; uploaded attachments still display a file list. Configuration controls are disabled when the active run requires a fixed mode. The first message to external history validates continuation automatically; a failed validation does not create a Run.
 

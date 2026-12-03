@@ -16,6 +16,7 @@ const props = defineProps<{
   block: ConversationProcessBlock;
   synchronized: boolean;
   retainKnownActivity?: boolean;
+  showCachedProgress?: boolean;
   performance?: RunPerformance | undefined;
 }>();
 const root = ref<HTMLElement>();
@@ -28,6 +29,7 @@ defineExpose({ isOpen: () => open.value });
 const statusLabel = computed(() =>
   conversationProcessLabel(props.block, props.synchronized, props.retainKnownActivity)
 );
+const showActiveProgress = computed(() => props.synchronized || props.showCachedProgress);
 const observedPerformance = computed(() =>
   props.synchronized && props.block.runId === props.performance?.runId
     ? props.performance
@@ -85,15 +87,15 @@ watch(open, async () => {
         <MarIcon name="chevron-right" class="process-chevron" :class="{ 'is-open': open }" />
         <span
           class="process-meta process-activity"
-          :class="{ 'is-active': block.active && synchronized }"
+          :class="{ 'is-active': block.active && showActiveProgress }"
         >
           <MarBusyIndicator
-            v-if="block.active && synchronized"
+            v-if="block.active && showActiveProgress"
             class="process-activity-indicator"
           />
           <span class="process-activity-label">{{ statusLabel }}</span>
         </span>
-        <ConversationProcessDuration :block="block" :synchronized="synchronized" />
+        <ConversationProcessDuration :block="block" :show-active-progress="showActiveProgress" />
         <span v-if="block.partial" class="process-meta">{{
           translate('conversationProcess.partial')
         }}</span>
