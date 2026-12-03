@@ -23,6 +23,24 @@ export function runConversationItemId(runId: string, itemId: string, kind?: stri
   return kind === 'user_message' ? itemId : `${runId}:${itemId}`;
 }
 
+/** Share the input visibility boundary between live events and history reads. */
+export function visibleConversationTurn(
+  turn: NodeConversationTurn
+): NodeConversationTurn | undefined {
+  if (turn.pendingInitialInput === undefined) return turn;
+  if (turn.userItemId === null) return turn.items.length === 0 ? undefined : turn;
+  const items = turn.items.filter((item) => item.id !== turn.userItemId);
+  if (items.length === 0) return undefined;
+  return { ...turn, userItemId: null, items };
+}
+
+/** Keep the pending segment identity inside Node, not in public Turn payloads. */
+export function publicConversationTurn(turn: NodeConversationTurn): NodeConversationTurn {
+  if (turn.pendingInitialInput === undefined) return turn;
+  const { pendingInitialInput: _pending, ...publicTurn } = turn;
+  return publicTurn;
+}
+
 export function projectConversationEvent(
   turn: NodeConversationTurn,
   run: NodeAgentRun,

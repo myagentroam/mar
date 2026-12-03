@@ -3,6 +3,7 @@ import type { NodeOperationHandler } from '../application/node-operation-contrac
 import type { ConversationSegment, WorkbenchEvent } from '@myagentroam/protocol';
 import { isPlainRecord } from '../util/records.js';
 import type { ConversationHistoryPage } from '../session/runner-native-session-parsers.js';
+import { publicConversationTurn } from '../session/runtime/conversation-projection.js';
 import {
   ConversationObservation,
   type ConversationObservationOptions,
@@ -96,8 +97,7 @@ export class NativeSessionWatchService {
   }
 
   private async executeWatch(input: Record<string, unknown>): Promise<unknown> {
-    const projectInitialPage = this.options.projectInitialPage;
-    if (input.unit === 'SEGMENT' && projectInitialPage === undefined)
+    if (input.unit === 'SEGMENT' && this.options.projectInitialPage === undefined)
       throw new Error('SESSION_INVALID');
     if (
       typeof input.sessionId !== 'string' ||
@@ -178,7 +178,7 @@ export class NativeSessionWatchService {
     this.leases.set(ownerKey, lease);
     const observer = this.watches.get(lease.sessionId);
     if (observer !== undefined) observer.expiresAt = this.latestLeaseExpiry(lease.sessionId);
-    void this.initializeLease(lease, projectInitialPage);
+    void this.initializeLease(lease);
     return this.accepted(lease);
   }
 
@@ -272,7 +272,7 @@ export class NativeSessionWatchService {
         pendingEvents: []
       };
       this.leases.set(ownerKey, replacement);
-      void this.initializeLease(replacement, this.options.projectInitialPage);
+      void this.initializeLease(replacement);
     }
   }
 
@@ -435,10 +435,7 @@ export class NativeSessionWatchService {
     };
   }
 
-  private async initializeLease(
-    lease: NativeSessionLease,
-    projectInitialPage: NativeSessionWatchOptions['projectInitialPage']
-  ): Promise<void> {
+  private async initializeLease(lease: NativeSessionLease): Promise<void> {
     let stage = 'resolve';
     try {
       const session = await this.options.resolve(lease.sessionId);
@@ -465,10 +462,7 @@ export class NativeSessionWatchService {
       if (lease.snapshotSent) return;
       stage = 'project_snapshot';
       const page = update.page;
-      const payload =
-        lease.unit === 'SEGMENT'
-          ? projectInitialPage!(session, page, 'SEGMENT', SNAPSHOT_SEGMENT_LIMIT)
-          : page;
+      const payload = this.projectSnapshot(lease, session, page);
       this.recordSnapshotSegments(lease, payload, page);
       this.emitSnapshot(lease, session, payload);
       this.releaseSnapshotPendingEvents(lease, page);
@@ -574,10 +568,7 @@ export class NativeSessionWatchService {
     }
     for (const lease of leases) {
       if (!lease.ready) continue;
-      const payload =
-        lease.unit === 'SEGMENT'
-          ? this.options.projectInitialPage?.(session, page, 'SEGMENT', SNAPSHOT_SEGMENT_LIMIT)
-          : page;
+      const payload = this.projectSnapshot(lease, session, page);
       if (payload === undefined) continue;
       this.recordSnapshotSegments(lease, payload, page);
       this.options.emitWatchEvent?.({
@@ -604,16 +595,23 @@ export class NativeSessionWatchService {
     for (const lease of [...this.leases.values()]) {
       if (lease.sessionId !== session.id) continue;
       if (!lease.snapshotSent) continue;
-      const payload =
-        lease.unit === 'SEGMENT'
-          ? this.options.projectInitialPage?.(session, page, 'SEGMENT', SNAPSHOT_SEGMENT_LIMIT)
-          : page;
+      const payload = this.projectSnapshot(lease, session, page);
       if (payload === undefined) continue;
       this.recordSnapshotSegments(lease, payload, page);
       this.emitSnapshot(lease, session, payload);
       if (!releasePending) continue;
       this.releaseSnapshotPendingEvents(lease, page);
     }
+  }
+
+  private projectSnapshot(
+    lease: NativeSessionLease,
+    session: NodeAgentSession,
+    page: ConversationHistoryPage
+  ): unknown {
+    return lease.unit === 'SEGMENT'
+      ? this.options.projectInitialPage?.(session, page, 'SEGMENT', SNAPSHOT_SEGMENT_LIMIT)
+      : { ...page, turns: page.turns.map(publicConversationTurn) };
   }
 
   private emitSnapshot(

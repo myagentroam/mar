@@ -6,6 +6,7 @@ import type {
 import type { NodeAgentSession } from '../session/contracts.js';
 import type { NodeConversationItem, NodeConversationTurn } from '../runtime-model.js';
 import type { ConversationHistoryPage } from '../session/runner-native-session-parsers.js';
+import { visibleConversationTurn } from '../session/runtime/conversation-projection.js';
 import {
   isAgentCollaborationMessage,
   projectConversationWorkProcesses
@@ -14,6 +15,7 @@ import {
 const MAX_INITIAL_TURN_PAGE_SIZE = 30;
 
 function conversationSegmentPrefix(turn: NodeConversationTurn): string {
+  if (turn.pendingInitialInput !== undefined) return `message:${turn.pendingInitialInput}`;
   const user = turn.items.find((item) => item.kind === 'user_message');
   const payload =
     typeof user?.payload === 'object' && user.payload !== null && !Array.isArray(user.payload)
@@ -46,7 +48,9 @@ function* segmentItemPositions(turn: NodeConversationTurn) {
 }
 
 export function conversationSegments(turn: NodeConversationTurn): ConversationSegment[] {
-  turn = projectConversationWorkProcesses(turn);
+  const visible = visibleConversationTurn(turn);
+  if (visible === undefined) return [];
+  turn = projectConversationWorkProcesses(visible);
   const prefix = conversationSegmentPrefix(turn);
   const groups: NodeConversationItem[][] = [];
   for (const { item, index } of segmentItemPositions(turn)) {

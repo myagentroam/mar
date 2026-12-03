@@ -4,7 +4,11 @@ import {
 } from './conversation-segment-service.js';
 import type { WorkbenchEventCategory } from '@myagentroam/protocol';
 import type { NodeRuntimeState } from '../runtime-state.js';
-import { runConversationItemId } from '../session/runtime/conversation-projection.js';
+import {
+  publicConversationTurn,
+  runConversationItemId,
+  visibleConversationTurn
+} from '../session/runtime/conversation-projection.js';
 import type { marctlSessionProgress } from './session-recent-activity.js';
 import { isNodeAgentRun, isNodeConversationTurn } from '../session/runtime/type-guards.js';
 import { isPlainRecord } from '../util/records.js';
@@ -60,7 +64,8 @@ export function projectWorkbenchPayload(
     const runId = typeof payload.event.runId === 'string' ? payload.event.runId : undefined;
     const sequence =
       typeof payload.event.sequence === 'number' ? payload.event.sequence : undefined;
-    const turn = runId === undefined ? undefined : queries.conversationTurnForRun(runId);
+    const current = runId === undefined ? undefined : queries.conversationTurnForRun(runId);
+    const turn = current === undefined ? undefined : visibleConversationTurn(current);
     if (turn === undefined) return;
     const rawPayload = isPlainRecord(payload.event.payload) ? payload.event.payload : undefined;
     const text =
@@ -141,8 +146,16 @@ export function projectWorkbenchPayload(
       payload = { turn };
     }
   }
-  if (category === 'conversation' && isPlainRecord(payload) && isNodeConversationTurn(payload.turn))
-    return { ...payload, segments: conversationSegments(payload.turn) };
+  if (
+    category === 'conversation' &&
+    isPlainRecord(payload) &&
+    isNodeConversationTurn(payload.turn)
+  ) {
+    const turn = visibleConversationTurn(payload.turn);
+    return turn === undefined
+      ? undefined
+      : { ...payload, turn: publicConversationTurn(turn), segments: conversationSegments(turn) };
+  }
   if (category === 'run' && isPlainRecord(payload) && isNodeAgentRun(payload.run))
     return {
       ...payload,

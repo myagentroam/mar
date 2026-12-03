@@ -8,6 +8,8 @@ import { marctlSessionDetail } from '../service/session-recent-activity.js';
 import { isPlainRecord } from '../util/records.js';
 import type { RunnerName } from '@myagentroam/protocol';
 import { toolResultResourceInputSchema, toolResultResourcePageSchema } from '@myagentroam/protocol';
+import type { ConversationHistoryPage } from './runner-native-session-parsers.js';
+import { publicConversationTurn } from './runtime/conversation-projection.js';
 
 export interface SessionQueryServiceOptions {
   readonly workspace: (workspaceId: string) => NodeWorkspace | undefined;
@@ -24,7 +26,7 @@ export interface SessionQueryServiceOptions {
   readonly history: (
     session: NodeAgentSession,
     input: { readonly cursor?: string; readonly limit?: number }
-  ) => Promise<unknown>;
+  ) => Promise<ConversationHistoryPage>;
   readonly segments: (
     session: NodeAgentSession,
     input: { readonly cursor?: string; readonly limit?: number }
@@ -115,7 +117,8 @@ export class SessionQueryService {
     );
     if (input.unit === 'SEGMENT') return this.options.segments(session, page);
     if (input.unit !== undefined && input.unit !== 'TURN') throw new Error('EVENT_CURSOR_INVALID');
-    return this.options.history(session, page);
+    const history = await this.options.history(session, page);
+    return { ...history, turns: history.turns.map(publicConversationTurn) };
   }
 
   private events(input: Record<string, unknown>): unknown {

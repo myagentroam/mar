@@ -577,6 +577,108 @@ it('keeps active MAR Agent reads on the live stream', async () => {
   expect(readOfficial).not.toHaveBeenCalled();
 });
 
+it('keeps an SDK-saved user message when the Watch switches to a live Turn without a receipt', async () => {
+  const native = turn('sdk-turn', 10, 'saved-input');
+  const failure = failedTurn('live-turn', 11, 'saved-input');
+  const local: NodeConversationTurn = {
+    ...failure,
+    pendingInitialInput: 'saved-input',
+    userItemId: null,
+    items: failure.items.slice(1)
+  };
+  const page = {
+    nextCursor: null,
+    snapshotSequence: 1,
+    readAt: 12,
+    latestVisibleAt: 11
+  };
+  let active = false;
+  const observation = new ConversationObservation(session, {
+    hasActiveRun: () => active,
+    readPage: async () =>
+      active
+        ? { ...page, source: 'runtime', turns: [local] }
+        : { ...page, source: 'official', turns: [native] },
+    refreshActivity: async () => undefined
+  });
+  try {
+    expect((await observation.initial())?.page.turns).toEqual([native]);
+    active = true;
+    const update = await observation.observe({
+      category: 'run',
+      sequence: 2,
+      payload: { run: { status: 'RUNNING' } }
+    });
+    expect(update?.page.turns).toMatchObject([
+      {
+        id: local.id,
+        rewind: native.rewind,
+        userItemId: native.userItemId,
+        items: [
+          expect.objectContaining({ kind: 'user_message', turnId: local.id, runId: local.runId }),
+          local.items[0]
+        ]
+      }
+    ]);
+    expect(update?.page.turns[0]).not.toHaveProperty('pendingInitialInput');
+  } finally {
+    observation.close();
+  }
+});
+
+it('pages persisted history while the active input has no visible Runtime Turn', async () => {
+  const latest = turn('latest-saved', 12);
+  const older = turn('earlier-saved', 4);
+  const { service, setActive, readOfficial } = fixture([], []);
+  setActive(true);
+  readOfficial.mockImplementation(async (_session, { cursor }) =>
+    cursor === undefined
+      ? { turns: [latest], nextCursor: 'earlier' }
+      : { turns: [older], nextCursor: null }
+  );
+
+  const live = await service.read(session, { limit: 1 });
+  expect(live.turns).toEqual([]);
+  expect(live.nextCursor).not.toBeNull();
+  const page = await service.read(session, { cursor: live.nextCursor!, limit: 1 });
+  expect(page.turns).toEqual([latest]);
+  expect(page.nextCursor).not.toBeNull();
+  const next = await service.read(session, { cursor: page.nextCursor!, limit: 1 });
+  expect(next).toMatchObject({ turns: [older], nextCursor: null });
+});
+
+it('recovers confirmed input on a fresh active Watch without adding a duplicate to older pages', async () => {
+  const old = turn('old', 1);
+  const native = turn('sdk-turn', 12, 'saved-input');
+  const failure = failedTurn('live-turn', 10, 'saved-input');
+  const local: NodeConversationTurn = {
+    ...failure,
+    pendingInitialInput: 'saved-input',
+    userItemId: null,
+    items: failure.items.slice(1)
+  };
+  const current = turn('current', 20);
+  const { service, setActive } = fixture([local, current], [old, native, turn('other-node', 30)]);
+  setActive(true);
+  const observation = new ConversationObservation(session, {
+    hasActiveRun: () => true,
+    readPage: (value, limit) => service.read(value, { limit }),
+    readHistoryPage: (value, limit) => service.readHistoryPage(value, { limit }),
+    refreshActivity: async () => undefined
+  });
+  try {
+    const initial = await observation.initial();
+    expect(initial?.page.turns).toEqual([local, current]);
+    const hydrated = await observation.hydrate();
+    expect(hydrated?.page.turns.map(({ id }) => id)).toEqual([old.id, local.id, current.id]);
+    expect(hydrated?.page.turns[1]?.userItemId).toBe(native.userItemId);
+    const older = await service.read(session, { cursor: initial!.page.nextCursor! });
+    expect(older.turns).toEqual([old]);
+  } finally {
+    observation.close();
+  }
+});
+
 it('does not page in the SDK copy of an active manual compact before the following Steer', async () => {
   const asCompacting = (value: NodeConversationTurn): NodeConversationTurn => ({
     ...value,
