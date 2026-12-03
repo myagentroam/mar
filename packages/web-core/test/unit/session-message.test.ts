@@ -2155,6 +2155,71 @@ describe('Workbench Message Submission Status', () => {
     }
   );
 
+  it.each(['original', 'retry'] as const)(
+    'settles a retried send only once when the %s response arrives first',
+    async (firstResponse) => {
+      vi.useFakeTimers();
+      const harness = pendingRequestHarness();
+      const original = Promise.withResolvers<typeof acceptedResult>();
+      const retry = Promise.withResolvers<typeof acceptedResult>();
+      harness.request.mockReturnValueOnce(original.promise).mockReturnValueOnce(retry.promise);
+      try {
+        const originalSend = harness.service.sendFromComposer();
+        await vi.advanceTimersByTimeAsync(5_000);
+        const retrySend = harness.service.sendFromComposer();
+        expect(harness.request.mock.calls[1]).toEqual(harness.request.mock.calls[0]);
+
+        const [first, second] =
+          firstResponse === 'original' ? [original, retry] : [retry, original];
+        first.resolve(acceptedResult);
+        await (firstResponse === 'original' ? originalSend : retrySend);
+        expect(harness.inputValue.value).toBe('');
+        expect(harness.submission.pending.value).toBe(false);
+        harness.inputValue.value = 'Immediate Message';
+
+        second.resolve(acceptedResult);
+        await Promise.all([originalSend, retrySend]);
+        expect(harness.inputValue.value).toBe('Immediate Message');
+        expect(harness.consumeAttachments).toHaveBeenCalledOnce();
+        expect(harness.recordComposerSend).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
+
+  it('does not warn about a pending retry after the original send succeeds', async () => {
+    vi.useFakeTimers();
+    const harness = pendingRequestHarness();
+    const original = Promise.withResolvers<typeof acceptedResult>();
+    const retry = Promise.withResolvers<typeof acceptedResult>();
+    harness.request.mockReturnValueOnce(original.promise).mockReturnValueOnce(retry.promise);
+    try {
+      const originalSend = harness.service.send();
+      await vi.advanceTimersByTimeAsync(5_000);
+      const retrySend = harness.service.send();
+      expect(harness.request.mock.calls[1]).toEqual(harness.request.mock.calls[0]);
+      original.resolve(acceptedResult);
+      await originalSend;
+      harness.notice.mockClear();
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(harness.notice).not.toHaveBeenCalled();
+      harness.inputValue.value = 'Another message';
+      const nextSend = harness.service.send();
+      retry.reject(new ApiError('NODE_REQUEST_TIMEOUT', 'The Node response timed out.'));
+      await retrySend;
+
+      expect(harness.notice).not.toHaveBeenCalled();
+      expect(harness.submission.pending.value).toBe(true);
+      expect(harness.inputValue.value).toBe('Another message');
+      harness.resolveRequest(acceptedResult);
+      await nextSend;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('Clears an unchanged draft after a late success but preserves content edited by the user', async () => {
     vi.useFakeTimers();
     try {

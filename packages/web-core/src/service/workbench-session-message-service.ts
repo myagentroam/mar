@@ -97,11 +97,18 @@ export function resolveSessionWorkspaceId(
   return selectedWorkspace?.id ?? session.workspaceId;
 }
 
+interface MessageSendReceipt {
+  readonly signature: string;
+  readonly clientMessageId: string;
+  accepted: boolean;
+  finishLatestSubmission: () => boolean;
+}
+
 /** Captures and settles user submissions; the supplied receipt port owns Session/Run projection. */
 export function createWorkbenchSessionMessageService(options: WorkbenchSessionMessageOptions) {
   const scope = getCurrentScope();
   const active = () => scope?.active !== false;
-  let retryCandidate: { readonly signature: string; readonly clientMessageId: string } | undefined;
+  let retryCandidate: MessageSendReceipt | undefined;
 
   const draftSignature = (
     nodeId: string,
@@ -269,8 +276,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
     let submittedSession: Session | undefined;
     let submittedProvisional: Session | undefined;
     let retryingUnsettledSend = false;
-    let attemptedRetryCandidate:
-      { readonly signature: string; readonly clientMessageId: string } | undefined;
+    let receipt: MessageSendReceipt | undefined;
     const submissionSessionId = options.selectedSessionId.value;
     const finishSubmission = options.beginSubmission(
       sessionSubmissionContext(submissionSessionId),
@@ -294,7 +300,6 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
       }
     };
     const releaseAttachments = options.retainAttachments(command === undefined ? outgoing : []);
-    let completedInSubmissionWindow = false;
     try {
       if (command?.id === 'fast' && command.runner === 'codex') {
         const result = await options.request<{ enabled: boolean }>('/api/runner-commands', {
@@ -380,9 +385,15 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
       );
       if (retryCandidate?.signature !== signature) retryCandidate = undefined;
       retryingUnsettledSend = retryCandidate !== undefined;
-      const clientMessageId = retryCandidate?.clientMessageId ?? createUuid();
-      attemptedRetryCandidate = { signature, clientMessageId };
-      retryCandidate = attemptedRetryCandidate;
+      receipt = retryCandidate ?? {
+        signature,
+        clientMessageId: createUuid(),
+        accepted: false,
+        finishLatestSubmission: finishSubmission
+      };
+      receipt.finishLatestSubmission = finishSubmission;
+      retryCandidate = receipt;
+      const { clientMessageId } = receipt;
       options.scrollToLatest();
       const result = await options.request<SessionMessageResult>(
         createdDraft
@@ -418,7 +429,10 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
           })
         }
       );
-      if (!active()) return;
+      if (!active() || receipt.accepted) return;
+      // Any attempt may confirm the send. Settle the shared receipt, not each HTTP reply.
+      receipt.accepted = true;
+      if (retryCandidate === receipt) retryCandidate = undefined;
       recordComposerSend?.(
         { nodeId: submissionNodeId, workspaceId, sessionId: result.session.id },
         clientMessageId,
@@ -426,7 +440,6 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
       );
       options.consumeAttachments(outgoing);
       if (createdDraft) capturedDraft.createdSession?.(result.session);
-      if (retryCandidate === attemptedRetryCandidate) retryCandidate = undefined;
       if (createdDraft && sameWorkspace() && options.selectedSessionId.value === session.id)
         options.deferredCommands.value = [];
       options.acceptMessage({
@@ -435,7 +448,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
         createdDraft,
         result
       });
-      completedInSubmissionWindow = finishSubmission();
+      receipt.finishLatestSubmission();
       if (
         contentOverride === undefined &&
         draftInput.value === originalInput &&
@@ -449,7 +462,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
         });
       }
     } catch (error) {
-      if (!active()) return;
+      if (!active() || receipt?.accepted) return;
       const code = errorCode(error);
       const unconfirmed =
         code === 'MESSAGE_INPUT_NOT_CONFIRMED' ||
@@ -458,11 +471,13 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
       // An offline retry never reached Node, so it cannot settle the original send.
       const keepSendIdentity = unconfirmed || (retryingUnsettledSend && code === 'NODE_OFFLINE');
       const currentAttempt =
-        attemptedRetryCandidate !== undefined && retryCandidate === attemptedRetryCandidate;
+        receipt !== undefined &&
+        retryCandidate === receipt &&
+        receipt.finishLatestSubmission === finishSubmission;
       if (currentAttempt && code !== undefined && !keepSendIdentity) retryCandidate = undefined;
       // A stopped admission may already have transferred the one-use uploads to the Run.
       if (code === 'MESSAGE_SEND_CANCELLED') options.consumeAttachments(outgoing);
-      completedInSubmissionWindow = finishSubmission();
+      const completedInSubmissionWindow = finishSubmission();
       // Keep the provisional identity while the start is uncertain so a retry uses the same ID.
       if (startedDraft && !keepSendIdentity && (completedInSubmissionWindow || currentAttempt)) {
         const provisionalStillCurrent =
