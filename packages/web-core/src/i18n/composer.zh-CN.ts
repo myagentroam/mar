@@ -161,7 +161,7 @@ export const composerZhCN = {
       access: '权限',
       viewContextUsageClickToCompactContext: '点击压缩上下文',
       compactUnavailable: '当前无法压缩上下文。',
-      enterToQueueCtrlEnterToStop: '{send} 排队 · {steer} 插入消息',
+      enterToSendCtrlEnterToSteer: '{send} 发送 · {steer} 插入消息',
       enterToSendShiftAltEnterFor: '{send} 发送 · Shift/Alt + Enter 换行',
       stopRun: '停止运行',
       stopping: '正在停止',

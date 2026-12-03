@@ -402,6 +402,58 @@ describe('Web Workspace View Cache', () => {
     expect(state.view('node-1', 'workspace-1').selectedSessionId).toBe('session-1');
   });
 
+  it('preserves the observed destination during a background identity handoff', () => {
+    const state = createWorkspaceViewCacheService((node, workspace) => `${node}:${workspace}`);
+    const source = {
+      id: 'source',
+      workspaceId: 'w',
+      runner: 'codex' as const,
+      externalSessionId: 'native'
+    };
+    const destination = { ...source, id: 'destination', activity: 'IDLE' as const };
+    const queue = { version: 1, paused: false, items: [] };
+    const detail = (sessionId: string, nextCursor: string) => ({
+      sessionId,
+      nextCursor,
+      runs: [],
+      turns: [],
+      contextUsage: undefined,
+      lastAccessedAt: 1
+    });
+    state.activate('n', 'w');
+    state.captureActive(
+      {
+        sessions: [source, destination],
+        selectedSessionId: source.id,
+        queue,
+        detail: detail(source.id, 'obsolete-history')
+      },
+      2
+    );
+    state.captureSession(
+      'n',
+      'w',
+      destination,
+      queue,
+      detail(destination.id, 'observed-history'),
+      2
+    );
+    state.deactivate();
+
+    expect(
+      state.migrateSession('n', 'w', source.id, destination.id, {
+        ...destination,
+        activity: 'RUNNING'
+      })
+    ).toBe(true);
+    expect(state.view('n', 'w')).toMatchObject({
+      sessions: [destination],
+      selectedSessionId: destination.id
+    });
+    expect(state.detail('n', 'w', source.id)).toBeUndefined();
+    expect(state.detail('n', 'w', destination.id)?.nextCursor).toBe('observed-history');
+  });
+
   it('Caches only sessions with native identities and clears their details and selection when leaving a temporary session', () => {
     const state = createWorkspaceViewCacheService(
       (nodeId, workspaceId) => `${nodeId}:${workspaceId}`

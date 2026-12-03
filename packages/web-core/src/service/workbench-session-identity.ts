@@ -16,7 +16,12 @@ export function replaceSessionIdentity(
   next: Session
 ): void {
   const current = options.sessions.value.find((session) => session.id === previousId);
-  const value = options.preserveRunning(current, next);
+  // When discovery already resolved the destination, the old identity cannot keep it running.
+  const destination =
+    previousId === next.id
+      ? current
+      : options.sessions.value.find((session) => session.id === next.id);
+  const value = options.preserveRunning(destination ?? current, next);
   const wasSelected = options.selectedSessionId.value === previousId;
   const selectionRevision = options.currentSelectionRevision();
   options.mergeSessions([value]);

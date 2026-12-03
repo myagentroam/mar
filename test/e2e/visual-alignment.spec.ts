@@ -23,18 +23,18 @@ test('Composer keyboard hint follows each container without hiding sending or co
     const narrow = page.getByTestId('width-composer-1');
     await expect(wide.locator('.composer-keyboard-hint')).toBeVisible();
     await expect(wide.locator('.composer-keyboard-hint')).toContainText(
-      locale === 'en-US' ? 'Enter to queue' : 'Enter 排队'
+      locale === 'en-US' ? 'Enter to send' : 'Enter 发送'
     );
     await expect(narrow.locator('.composer-keyboard-hint')).toBeHidden();
     await wide.evaluate((el) => {
       (el as HTMLElement).style.width = '420px';
     });
     await expect(wide.locator('.composer-keyboard-hint')).toBeHidden();
-    for (const width of [740, 780, 840, 860, 900]) {
+    for (const width of [680, 740, 780, 840, 860, 900]) {
       await wide.evaluate((el, width) => {
         (el as HTMLElement).style.width = `${width}px`;
       }, width);
-      if (width <= 840) await expect(wide.locator('.composer-keyboard-hint')).toBeHidden();
+      if (width <= 680) await expect(wide.locator('.composer-keyboard-hint')).toBeHidden();
       else await expect(wide.locator('.composer-keyboard-hint')).toBeVisible();
       const controls = await wide.locator('.composer-toolbar').evaluate((el) => {
         const bounds = el.getBoundingClientRect();
@@ -73,7 +73,7 @@ test('Composer keyboard hint follows each container without hiding sending or co
     ).toBe(true);
     await wide.screenshot({ path: test.info().outputPath(`composer-wide-${locale}.png`) });
     await wide.evaluate((el) => {
-      (el as HTMLElement).style.width = '780px';
+      (el as HTMLElement).style.width = '680px';
     });
     await expect(wide.locator('.composer-keyboard-hint')).toBeHidden();
     await wide.screenshot({ path: test.info().outputPath(`composer-narrow-${locale}.png`) });
@@ -167,13 +167,13 @@ test('Composer idle keyboard hint fits below the former width threshold', async 
     }
     await composer.screenshot({ path: test.info().outputPath(`composer-idle-${locale}.png`) });
     const toolbar = composer.locator('.composer-toolbar');
-    for (const width of [840, 841]) {
+    for (const width of [680, 681]) {
       await toolbar.evaluate((el, width) => {
         const style = (el as HTMLElement).style;
         style.boxSizing = 'content-box';
         style.width = `${width}px`;
       }, width);
-      if (width === 840) await expect(hint).toBeHidden();
+      if (width === 680) await expect(hint).toBeHidden();
       else await expect(hint).toBeVisible();
     }
     await toolbar.evaluate((el) => {
@@ -185,7 +185,7 @@ test('Composer idle keyboard hint fits below the former width threshold', async 
     await expect(composer.locator('.composer-send-button')).toBeDisabled();
     await expect(hint).toBeVisible();
     await composer.evaluate((el) => {
-      (el as HTMLElement).style.width = '840px';
+      (el as HTMLElement).style.width = '680px';
     });
     await expect(hint).toBeHidden();
   }

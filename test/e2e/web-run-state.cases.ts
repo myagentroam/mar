@@ -943,7 +943,7 @@ test('Successful queue pause waits for queue events without recreating Session W
     expect.arrayContaining([
       expect.objectContaining({
         url: expect.stringContaining('/messages'),
-        body: expect.stringContaining('"deliveryIntent":"QUEUE"')
+        body: expect.stringContaining('"deliveryIntent":"SEND"')
       })
     ])
   );

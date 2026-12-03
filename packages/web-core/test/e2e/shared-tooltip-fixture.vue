@@ -47,7 +47,6 @@ const runControl = ref<HTMLTextAreaElement>();
 const releaseRunShortcuts = registerComposerShortcuts({
   owner: () => runControl.value,
   canSend: () => false,
-  canReplace: () => false,
   canStop: () => true,
   send: () => undefined,
   stop: () => runStops.value++

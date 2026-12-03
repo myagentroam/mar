@@ -60,9 +60,8 @@ for (const locale of ['en-US', 'zh-CN']) {
         );
         const toolbar = page.locator('.composer-toolbar');
         const hint = toolbar.locator('.composer-keyboard-hint');
-        await expect(hint).toContainText(
-          locale === 'zh-CN' ? (running ? '排队' : '发送') : running ? 'to queue' : 'to send'
-        );
+        await expect(hint).toContainText(locale === 'zh-CN' ? '发送' : 'to send');
+        if (running) await expect(hint).toContainText(locale === 'zh-CN' ? '插入消息' : 'to steer');
         for (const width of [960, 840, 760, 681, 680, 560]) {
           await toolbar.evaluate((element, width) => {
             element.style.boxSizing = 'content-box';

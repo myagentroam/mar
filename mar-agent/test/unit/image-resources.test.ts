@@ -19,13 +19,18 @@ const imageIo = vi.hoisted(() => ({
   syncEntered: null as null | (() => void),
   syncGate: null as null | Promise<void>,
   syncFailure: null as null | Error,
-  syncInjected: false
+  syncInjected: false,
+  write: undefined as ((path: string, options: unknown) => Promise<void>) | undefined
 }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
   return {
     ...fs,
+    writeFile: async (...args: Parameters<typeof fs.writeFile>) => {
+      await imageIo.write?.(String(args[0]), args[2]);
+      return fs.writeFile(...args);
+    },
     lstat: async (...args: Parameters<typeof fs.lstat>) => {
       if (imageIo.pendingPath !== '' && args[0] === imageIo.pendingPath) imageIo.pendingStats++;
       const info = await fs.lstat(...args);
@@ -61,7 +66,8 @@ afterEach(async () => {
     syncEntered: null,
     syncGate: null,
     syncFailure: null,
-    syncInjected: false
+    syncInjected: false,
+    write: undefined
   });
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
@@ -350,6 +356,81 @@ describe('unified Session image resources', () => {
       await recovered();
     }
   });
+  it.each([false, true])(
+    'drains bounded fork image writes before settling (failure: %s)',
+    async (fail) => {
+      const { home, store, session, directory } = await fixture();
+      const images = [];
+      for (let i = 0; i < 12; i++) {
+        images.push(
+          await store.persistResource(session.id, {
+            mimeType: 'image/png',
+            dataBase64: Buffer.from([i, 2, 3]).toString('base64')
+          })
+        );
+      }
+      await store.append(session.id, {
+        type: 'turn.user',
+        turnId: 'boundary',
+        payload: { prompt: 'inspect', images }
+      });
+      const sessions = join(home, '.mar', 'agent', 'sessions');
+      const blocked = Promise.withResolvers<void>();
+      const rejectFirst = Promise.withResolvers<void>();
+      const writeError = new Error('image flush failed');
+      const binaries: string[] = [];
+      imageIo.write = async (path, options) => {
+        if (path.startsWith(directory) || !/[/\\]resources[/\\]/u.test(path)) return;
+        expect(options).toMatchObject({ flag: 'wx', flush: true });
+        if (!path.endsWith('.bin')) return;
+        binaries.push(path);
+        if (fail && binaries.length === 1) {
+          await rejectFirst.promise;
+          throw writeError;
+        }
+        await blocked.promise;
+      };
+      let settled = false;
+      const result = store.forkSession(session.id, { boundaryTurnId: 'boundary', title: 'Fork' });
+      const done = result.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        }
+      );
+      try {
+        await vi.waitFor(() => expect(binaries).toHaveLength(8));
+        rejectFirst.resolve();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(settled).toBe(false);
+        expect((await store.list()).sessions.map(({ id }) => id)).toEqual([session.id]);
+        blocked.resolve();
+        if (fail) {
+          await expect(result).rejects.toBe(writeError);
+          expect(binaries).toHaveLength(8);
+          expect((await readdir(sessions)).filter((name) => /^[a-f0-9-]{36}$/u.test(name))).toEqual(
+            [session.id]
+          );
+          expect((await store.list()).sessions.map(({ id }) => id)).toEqual([session.id]);
+        } else {
+          const fork = await result;
+          expect(binaries).toHaveLength(images.length);
+          const forkDirectory = join(await activeSessionDirectory(home, fork.id), 'resources');
+          expect(await readdir(forkDirectory)).toHaveLength(images.length * 2);
+          await expect(store.readResource(fork.id, images[11]!.resourceId)).resolves.toMatchObject({
+            dataBase64: Buffer.from([11, 2, 3]).toString('base64')
+          });
+        }
+      } finally {
+        rejectFirst.resolve();
+        blocked.resolve();
+        await done;
+      }
+    }
+  );
+
   it('copies retained user and tool images on fork, then removes only rolled-back resources', async () => {
     const { home, store, session, directory } = await fixture();
     const image = await store.persistResource(session.id, {

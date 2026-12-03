@@ -114,6 +114,20 @@ export function inlineMediaHistory(records: readonly SessionRecord[]): {
   state?: InlineMediaState;
 } {
   const cursors: (InlineMediaCursor & { rollout: number })[] = [];
+  return { cursors, ...scanInlineMediaHistory(records, cursors) };
+}
+
+export function recoverInlineMediaState(
+  records: readonly SessionRecord[]
+): InlineMediaState | undefined {
+  return scanInlineMediaHistory(records).state;
+}
+
+/** State recovery still validates source positions, but only GC and runtime need cursor order. */
+function scanInlineMediaHistory(
+  records: readonly SessionRecord[],
+  cursors?: (InlineMediaCursor & { rollout: number })[]
+) {
   const imageCounts = new Map<string, number>();
   let rollouts = 0;
   let state: InlineMediaState | undefined;
@@ -141,20 +155,22 @@ export function inlineMediaHistory(records: readonly SessionRecord[]): {
   const add = (sourceId: string | undefined, images: unknown) => {
     if (!sourceId || !Array.isArray(images)) return;
     if (images.length > (imageCounts.get(sourceId) ?? 0)) imageCounts.set(sourceId, images.length);
-    for (let imageIndex = 0; imageIndex < images.length; imageIndex++)
-      cursors.push({ sourceId, imageIndex, rollout: rollouts });
+    if (cursors)
+      for (let imageIndex = 0; imageIndex < images.length; imageIndex++)
+        cursors.push({ sourceId, imageIndex, rollout: rollouts });
   };
   for (const record of records) {
     const payload = record.payload as Record<string, unknown>;
     if (!payload || typeof payload !== 'object') continue;
     if (
+      cursors &&
       record.type === 'model.attempt' &&
       payload.purpose === 'EXECUTION' &&
       payload.state === 'SUCCEEDED'
     )
       rollouts++;
     if (record.type === 'compact.completed') {
-      cursors.splice(0);
+      if (cursors) cursors.length = 0;
       imageCounts.clear();
       state = undefined;
       for (const item of (payload.retainedModelContext ?? []) as ModelMessage[]) {
@@ -194,5 +210,5 @@ export function inlineMediaHistory(records: readonly SessionRecord[]): {
       add(key, payload.images);
     }
   }
-  return { cursors, rollouts, ...(state ? { state } : {}) };
+  return { rollouts, ...(state ? { state } : {}) };
 }

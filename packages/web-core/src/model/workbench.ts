@@ -6,6 +6,25 @@ export interface WorkspaceTarget {
   readonly workspaceId: string;
 }
 
+/** User intent, independent of the delivery chosen by the Node. */
+export type ComposerDeliveryIntent = 'SEND' | 'REPLACE_CURRENT';
+
+export interface SessionMessageResult {
+  readonly session: Session;
+  /** An idempotent queued receipt may have no current Run. */
+  readonly run?: AgentRun;
+  readonly delivery?: string;
+  readonly queueItemId?: string;
+}
+
+/** A write acknowledgment with the target and Session captured at submission. */
+export interface AcceptedSessionMessage {
+  readonly target: WorkspaceTarget;
+  readonly session: Session;
+  readonly createdDraft: boolean;
+  readonly result: SessionMessageResult;
+}
+
 export interface WorkspaceTab {
   readonly id: string;
   readonly nodeId: string;

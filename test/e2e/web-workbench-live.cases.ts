@@ -918,7 +918,7 @@ test('Admin Console renders controlled Sessions, Runs, approvals, and text event
     'pointer'
   );
   await expect(page.locator('.workspace-tab.active .tab-close')).toHaveCSS('cursor', 'pointer');
-  await expect(page.locator('.new-session-button')).toHaveCSS('justify-content', 'flex-start');
+  await expect(page.locator('.new-session-button')).toHaveCSS('justify-content', 'flow-start');
   await expect(page.locator('.new-session-button')).toHaveCSS('height', '26px');
   await expect(page.locator('.session-link').first()).toHaveCSS('min-height', '32px');
   const searchSessionsButton = page.getByRole('button', { name: '刷新当前工作区会话' });
@@ -1092,7 +1092,7 @@ test('Admin Console renders controlled Sessions, Runs, approvals, and text event
   await expect(page.getByRole('button', { name: '发送', exact: true })).toHaveCount(0);
   // Narrow composers intentionally hide the shortcut hint.
   await page.setViewportSize({ width: 1920, height: 1000 });
-  await expect(page.getByText('Enter 排队 · Ctrl + Enter 插入消息', { exact: true })).toBeVisible();
+  await expect(page.getByText('Enter 发送 · Ctrl + Enter 插入消息', { exact: true })).toBeVisible();
   await expect(page.getByText('<img src=x onerror=alert(1)>')).toHaveCount(0);
   await expect(page.locator('.conversation-scroll img')).toHaveCount(0);
   await expect(page.locator('.conversation-item.approval_request')).toHaveCount(2);

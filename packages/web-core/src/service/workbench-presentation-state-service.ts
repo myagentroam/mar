@@ -142,10 +142,10 @@ export function createWorkspaceSessionPresentationStateService(
         ? options.runnerProfilesLoading.value ||
           options.runnerProfilesFailed.value ||
           draftRunnerProfileSupportsTurns.value
-        : selectedSessionActivity.value === 'RUNNING' ||
-          (mustSteerCurrentTurn.value
-            ? selectedRuntimeCapabilities.value.has('turn.queue')
-            : canStartTurn.value))
+        : canStartTurn.value ||
+          // Some runners advertise active-turn control instead of turn.start while running.
+          (selectedSessionActivity.value === 'RUNNING' &&
+            selectedCapabilities.value.has('turn.steer')))
   );
   const composerSessionOpen = computed(
     () => options.selectedSession.value !== undefined || options.draftOpen.value

@@ -1,6 +1,10 @@
 import { expect, test, type Route } from '@playwright/test';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
-import { fulfillMockSessionWatch, mockConsoleApi } from './support/web-console-api.js';
+import {
+  emitMockSessionEvent,
+  fulfillMockSessionWatch,
+  mockConsoleApi
+} from './support/web-console-api.js';
 
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.beforeAll(async () => {
@@ -85,7 +89,50 @@ for (const [width, itemsPerSegment, running] of [
     let generation = 0;
     let snapshots = 0;
     let olderReads = 0;
+    let cachedRunFinished = false;
+    let releaseMessage: (() => Promise<void>) | undefined;
+    let releaseReadonlyMessage: (() => Promise<void>) | undefined;
+    const sends: { clientMessageId: string; content: string; deliveryIntent: string }[] = [];
     const runStartedAt = Date.now() - 10_000;
+    const activeRun = (sessionId: string) => ({
+      id: `${sessionId}-run`,
+      sessionId,
+      workspaceId: 'workspace-1',
+      status: 'RUNNING',
+      recoveryState: 'ACTIVE',
+      startedAt: runStartedAt,
+      clientMessageId: `${sessionId}-message`
+    });
+    await page.route('**/api/agent-sessions/cached-session/messages', async (route) => {
+      const message = route.request().postDataJSON();
+      sends.push(message);
+      const finish = () =>
+        route.fulfill({
+          json: {
+            session: sessions[0],
+            run: running
+              ? activeRun('cached-session')
+              : {
+                  id: `sent-run-${message.clientMessageId}`,
+                  sessionId: 'cached-session',
+                  workspaceId: 'workspace-1',
+                  status: 'SUCCEEDED',
+                  recoveryState: 'NONE',
+                  clientMessageId: message.clientMessageId
+                },
+            delivery: !running
+              ? 'STARTED'
+              : message.deliveryIntent === 'SEND'
+                ? 'QUEUED'
+                : 'ACCEPTED'
+          }
+        });
+      if (message.content === 'Keep a pending send on its original session')
+        releaseMessage = finish;
+      else if (message.content === 'Send before permission changes')
+        releaseReadonlyMessage = finish;
+      else await finish();
+    });
     await page.route('**/api/agent-sessions/*/turns?*', (route) => {
       olderReads++;
       return route.fulfill({
@@ -110,7 +157,15 @@ for (const [width, itemsPerSegment, running] of [
       });
     });
     const finishWatch = async (route: Route) => {
-      const session = sessions.find((candidate) => route.request().url().includes(candidate.id))!;
+      const cachedSession = route.request().url().includes('cached-session');
+      const liveRunning = running && !(cachedSession && cachedRunFinished);
+      const session = {
+        ...sessions[cachedSession ? 0 : 1],
+        activity: liveRunning ? 'RUNNING' : 'IDLE'
+      };
+      const submissions = session.id === 'cached-session' && generation > 0 ? sends : [];
+      const queued = (message: (typeof sends)[number]) =>
+        running && message.deliveryIntent === 'SEND';
       const conversation = {
         unit: 'SEGMENT',
         segments: Array.from({ length: 3 }, (_, segment) => ({
@@ -119,14 +174,26 @@ for (const [width, itemsPerSegment, running] of [
           sessionId: session.id,
           runId: running ? `${session.id}-run` : null,
           index: segment,
-          status: running ? 'RUNNING' : 'SUCCEEDED',
+          status: liveRunning ? 'RUNNING' : 'SUCCEEDED',
           items: [
+            ...(segment === 2
+              ? submissions
+                  .filter((message) => !queued(message))
+                  .map((message) => ({
+                    id: message.clientMessageId,
+                    kind: 'user_message',
+                    status: 'COMPLETED',
+                    payload: { text: message.content, clientMessageId: message.clientMessageId }
+                  }))
+              : []),
             ...(running && segment === 2
               ? [
                   {
                     id: `${session.id}-work`,
                     kind: 'command_execution',
-                    status: 'IN_PROGRESS',
+                    status: liveRunning ? 'IN_PROGRESS' : 'COMPLETED',
+                    startedAt: runStartedAt,
+                    ...(liveRunning ? {} : { completedAt: runStartedAt + 1_000 }),
                     processGroup: { id: `process-${session.id}`, isStart: true },
                     payload: { command: `echo cached work for ${session.id}` }
                   }
@@ -152,17 +219,28 @@ for (const [width, itemsPerSegment, running] of [
               sequence: snapshots + 1,
               session,
               runs: [
-                {
-                  id: `${session.id}-run`,
+                liveRunning
+                  ? activeRun(session.id)
+                  : {
+                      ...activeRun(session.id),
+                      status: 'SUCCEEDED',
+                      recoveryState: 'NONE',
+                      completedAt: runStartedAt + 1_000
+                    }
+              ],
+              queue: {
+                version: generation,
+                paused: false,
+                items: submissions.filter(queued).map((message) => ({
+                  queueItemId: `queue-${message.clientMessageId}`,
                   sessionId: session.id,
                   workspaceId: session.workspaceId,
-                  status: 'RUNNING',
-                  recoveryState: 'ACTIVE',
-                  startedAt: runStartedAt,
-                  clientMessageId: `${session.id}-message`
-                }
-              ],
-              queue: { version: 0, paused: false, items: [] },
+                  runner: session.runner,
+                  clientMessageId: message.clientMessageId,
+                  content: message.content,
+                  createdAt: runStartedAt + 1
+                }))
+              },
               context: null,
               conversation
             }
@@ -185,7 +263,18 @@ for (const [width, itemsPerSegment, running] of [
     if (width < 768) await openSessionList.click();
     const cachedRow = page.locator('.session-row').filter({ hasText: 'cached conversation' });
     const otherRow = page.locator('.session-row').filter({ hasText: 'other conversation' });
+    const editor = page.locator('.composer-input');
+    const checkUncached = !running && width >= 768 && itemsPerSegment === 1;
+    if (checkUncached) holdWatch = true;
     await cachedRow.locator('.session-link').click();
+    if (checkUncached) {
+      await expect.poll(() => pendingWatch !== undefined).toBe(true);
+      await expect(page.locator('.conversation-loading-initial')).toBeVisible();
+      await expect(editor).not.toBeEditable();
+      await finishWatch(pendingWatch!);
+      pendingWatch = undefined;
+      holdWatch = false;
+    }
     const latest = (id: string, version: number) =>
       page.getByText(`${id}-session generation ${version} body 2-${itemsPerSegment - 1}`, {
         exact: true
@@ -224,13 +313,49 @@ for (const [width, itemsPerSegment, running] of [
     await expect(latest('cached', 0)).toBeInViewport();
     await expect(latest('cached', 0)).toBeVisible();
     await expect(page.locator('.conversation-loading-initial')).toHaveCount(0);
+    await expect(editor).toBeEditable();
+    if (checkUncached) {
+      const send = page.locator('.composer-send-button');
+      await editor.fill('/compact');
+      await expect(send).toBeDisabled();
+      await editor.press('Enter');
+      await expect(editor).toHaveValue('/compact');
+      expect(sends).toHaveLength(0);
+      await editor.fill('/project/README.md');
+      await expect(send).toBeEnabled();
+    }
+    if (itemsPerSegment === 1) {
+      for (const intent of width >= 768 ? ['SEND', 'REPLACE_CURRENT'] : ['SEND']) {
+        const content = `${intent} before the history snapshot`;
+        const count = sends.length;
+        await editor.fill(content);
+        if (width >= 768) await editor.press(intent === 'SEND' ? 'Enter' : 'Control+Enter');
+        else await page.locator('.composer-send-button').click();
+        await expect.poll(() => sends.length).toBe(count + 1);
+        expect(sends[count]).toMatchObject({ content, deliveryIntent: intent });
+        await expect(editor).toHaveValue('');
+        await expect(page.getByText(content, { exact: true })).toHaveCount(0);
+      }
+    }
     if (running) {
       await expect(process.locator('.process-heading')).toHaveAttribute('aria-expanded', 'true');
       await expect(process.locator('.process-body')).toBeVisible();
       await expect(processLabel).toHaveText(knownProcess);
-      await expect(process.locator('.process-activity-indicator')).toHaveCount(0);
+      await expect(process.locator('.process-activity-indicator')).toBeVisible();
       await expect(activity.getByRole('status')).toHaveText(knownActivity);
-      await expect(activity.locator('.composer-busy-indicator, .composer-elapsed')).toHaveCount(0);
+      await expect(activity.locator('.composer-busy-indicator')).toBeVisible();
+      const elapsed = activity.locator('.composer-elapsed');
+      const processDuration = process.locator('.process-duration');
+      await expect(elapsed).toBeVisible();
+      await expect(processDuration).toBeVisible();
+      const [knownElapsed, knownDuration] = await Promise.all([
+        elapsed.innerText(),
+        processDuration.innerText()
+      ]);
+      await Promise.all([
+        expect(elapsed).not.toHaveText(knownElapsed),
+        expect(processDuration).not.toHaveText(knownDuration)
+      ]);
     } else {
       await expect(activity).toHaveCount(0);
     }
@@ -262,6 +387,8 @@ for (const [width, itemsPerSegment, running] of [
     generation = 1;
     await finishWatch(pendingWatch!);
     await expect(latest('cached', 1)).toBeInViewport();
+    for (const message of sends)
+      await expect(page.getByText(message.content, { exact: true })).toBeVisible();
     await expect(page.locator('.conversation-loading-initial')).toHaveCount(0);
     if (running) {
       await expect(process.locator('.process-heading')).toHaveAttribute('aria-expanded', 'true');
@@ -281,9 +408,70 @@ for (const [width, itemsPerSegment, running] of [
       if (width < 768) await openSessionList.click();
       await otherRow.locator('.session-link').click();
       await expect(latest('other', generation)).toBeInViewport();
+      if (cycle === 2) cachedRunFinished = true;
       if (width < 768) await openSessionList.click();
       await cachedRow.locator('.session-link').click();
       await expect(latest('cached', generation)).toBeInViewport();
+    }
+    if (running) {
+      await expect(activity).toHaveCount(0);
+      await expect(process.locator('.process-activity-indicator')).toHaveCount(0);
+    }
+    if (checkUncached) {
+      // Leave while both the cached read and a real submission are pending.
+      await otherRow.locator('.session-link').click();
+      await expect(editor).toBeEditable();
+      pendingWatch = undefined;
+      holdWatch = true;
+      await cachedRow.locator('.session-link').click();
+      await expect.poll(() => pendingWatch !== undefined).toBe(true);
+      await editor.fill('Keep a pending send on its original session');
+      await editor.press('Enter');
+      await expect.poll(() => releaseMessage !== undefined).toBe(true);
+      await expect(editor).not.toBeEditable();
+      await editor.press('Enter');
+
+      holdWatch = false;
+      await otherRow.locator('.session-link').click();
+      await expect(otherRow.locator('.session-link')).toHaveAttribute('aria-current', 'page');
+      await expect(editor).toBeEditable();
+      await editor.fill('Other session draft');
+      const response = page.waitForResponse('**/api/agent-sessions/cached-session/messages');
+      await releaseMessage!();
+      await response;
+      await expect(latest('other', generation)).toBeVisible();
+      await expect(editor).toHaveValue('Other session draft');
+      await cachedRow.locator('.session-link').click();
+      await expect(cachedRow.locator('.session-link')).toHaveAttribute('aria-current', 'page');
+      await expect(
+        page.getByText('Keep a pending send on its original session', { exact: true })
+      ).toBeVisible();
+      // Text belongs to this Workspace Pane, so the late result must not clear the newer edit.
+      await expect(editor).toHaveValue('Other session draft');
+
+      const readOnlySession = {
+        ...sessions[0],
+        control: { level: 'MANAGED', capabilities: ['history.read'] }
+      };
+      await emitMockSessionEvent(page, 'session', { session: readOnlySession });
+      await expect(editor).not.toBeEditable();
+      await editor.press('Control+Enter');
+      await expect(editor).toHaveValue('Other session draft');
+      expect(sends).toHaveLength(3);
+
+      await emitMockSessionEvent(page, 'session', { session: sessions[0] });
+      await expect(editor).toBeEditable();
+      await editor.fill('Send before permission changes');
+      await editor.press('Enter');
+      await expect.poll(() => releaseReadonlyMessage !== undefined).toBe(true);
+      await emitMockSessionEvent(page, 'session', { session: readOnlySession });
+      await expect(page.locator('.composer-send-button')).toHaveCount(0);
+      await releaseReadonlyMessage!();
+      await expect(editor).toHaveValue('');
+      await expect(editor).not.toBeEditable();
+      await expect(page.locator('.composer-send-button')).toHaveCount(0);
+      await editor.press('Control+Enter');
+      expect(sends).toHaveLength(4);
     }
     expect(errors).toEqual([]);
   });

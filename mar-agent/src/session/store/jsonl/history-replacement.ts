@@ -21,6 +21,7 @@ import { generatedImageFileNames } from './images.js';
 import { CONTEXTUAL_WORLD_STATE_FILE } from './open-recovery.js';
 import { resourceFiles } from './resources.js';
 import { syncJsonlDirectory } from './fs-durability.js';
+import { forEachTransactionFile } from './transaction-files.js';
 import type { SessionMeta, SessionRecord } from '../types.js';
 
 interface HistoryReplacementContext {
@@ -71,7 +72,8 @@ export async function replaceSessionHistory(
   operation:
     | {
         kind: 'rollback';
-        reuseSegments: boolean;
+        originalPaths: readonly string[];
+        originalSegments: SessionMeta['segments'];
         originalPositions: ReadonlyMap<number, StateRecordPosition>;
       }
     | { kind: 'clear'; clearedAt: string },
@@ -85,11 +87,15 @@ export async function replaceSessionHistory(
     context.targetGeneration === undefined
       ? context.directory
       : join(context.sessionDirectory, 'v2', context.targetGeneration);
-  const incremental =
-    operation.kind === 'rollback' &&
-    operation.reuseSegments &&
-    meta.storage?.encoding === 2 &&
-    meta.segments !== undefined;
+  // Rollback has already listed the active generation under its writer lease. Complete the
+  // remaining discovery before creating staged files: a listing failure has no journal to recover.
+  const originalPaths =
+    operation.kind === 'rollback' ? operation.originalPaths : await context.segmentPaths();
+  const retiredPaths = await retiredSessionPaths(
+    context.sessionDirectory,
+    context.directory,
+    targetDirectory
+  );
   const state = operation.kind === 'rollback' ? deriveExecutionState(retained) : undefined;
   const locators = state?.resume.state;
   const wantedPositions = new Set([
@@ -100,7 +106,7 @@ export async function replaceSessionHistory(
   ]);
   // Retained files keep their original byte positions. Rewritten files publish the newly
   // serialized positions so reads after rollback never have to re-scan a retained segment.
-  if (incremental && locators)
+  if (operation.kind === 'rollback' && operation.originalSegments && locators)
     for (const sequence of wantedPositions) {
       if (sequence === undefined) continue;
       const position = operation.originalPositions.get(sequence);
@@ -109,25 +115,25 @@ export async function replaceSessionHistory(
   const indexPosition: RecordPositionObserver = ({ sequence }, position) => {
     if (locators && wantedPositions.has(sequence)) locators.positions[sequence] = position;
   };
-  const staged = incremental
-    ? await stageRollbackSegments(targetDirectory, prefix, meta.segments!, indexPosition)
-    : await stageSessionSegments(
-        targetDirectory,
-        retained,
-        'rollback',
-        state ? indexPosition : undefined
-      );
+  const staged =
+    operation.kind === 'rollback' && operation.originalSegments
+      ? await stageRollbackSegments(
+          targetDirectory,
+          prefix,
+          operation.originalSegments,
+          indexPosition
+        )
+      : await stageSessionSegments(
+          targetDirectory,
+          retained,
+          'rollback',
+          state ? indexPosition : undefined
+        );
   const transactionId = randomUUID();
   const targetNextSequence = operation.kind === 'clear' ? 2 : (retained.at(-1)?.sequence ?? 0) + 1;
   const contextualWorldStatePath = join(context.directory, CONTEXTUAL_WORLD_STATE_FILE);
   const contextualWorldStateBackup = `${contextualWorldStatePath}.${targetNextSequence}.${transactionId}.${operation.kind}-backup`;
   const originalTransactionId = meta.storageTransactionId;
-  const originalPaths = await context.segmentPaths();
-  const retiredPaths = await retiredSessionPaths(
-    context.sessionDirectory,
-    context.directory,
-    targetDirectory
-  );
   const backups = originalPaths
     .filter((path) => !staged.reused?.has(basename(path)))
     .map((path) => ({
@@ -251,8 +257,8 @@ export async function replaceSessionHistory(
     return outcome;
   } finally {
     if (!uncertain)
-      await Promise.all(staged.files.map((item) => rm(item.temporaryPath, { force: true }))).catch(
-        () => undefined
+      await forEachTransactionFile(staged.files, (item) =>
+        rm(item.temporaryPath, { force: true }).catch(() => undefined)
       );
   }
 }

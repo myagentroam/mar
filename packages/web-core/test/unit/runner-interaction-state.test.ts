@@ -296,16 +296,15 @@ describe('Web Runner Interaction Status', () => {
         } as Options['selectedSession'],
         profile: { value: undefined } as Options['profile']
       });
-      const sends: boolean[] = [];
+      const sends: string[] = [];
       let mobile = false;
       const target = { nodeType: 1 } as Node;
       const owner = { contains: (node: Node) => node === target } as Element;
       const release = registerComposerShortcuts({
         owner: () => owner,
         canSend: () => !mobile,
-        canReplace: () => true,
         canStop: () => false,
-        send: (replace) => sends.push(replace),
+        send: (intent) => sends.push(intent),
         stop: () => undefined
       });
       const keydown = (ctrlKey: boolean) =>
@@ -319,13 +318,13 @@ describe('Web Runner Interaction Status', () => {
 
       keydown(true);
       keydown(false);
-      expect(sends).toEqual([true, false]);
+      expect(sends).toEqual(['REPLACE_CURRENT', 'SEND']);
 
       keydown(true);
-      expect(sends).toEqual([true, false, true]);
+      expect(sends).toEqual(['REPLACE_CURRENT', 'SEND', 'REPLACE_CURRENT']);
       mobile = true;
       keydown(false);
-      expect(sends).toEqual([true, false, true]);
+      expect(sends).toEqual(['REPLACE_CURRENT', 'SEND', 'REPLACE_CURRENT']);
       release();
     }
   );

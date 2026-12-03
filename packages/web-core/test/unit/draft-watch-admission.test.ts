@@ -1,3 +1,4 @@
+import { createWorkbenchMessageReceiptProjection } from '../../src/service/workbench-message-receipt-projection.js';
 import { unusedHostedFileDownloads } from '../support/hosted-file-downloads.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { computed, effectScope, ref } from 'vue';
@@ -29,7 +30,7 @@ function fixture() {
   const input = ref('Create a session');
   const view = ref<WorkbenchView>('nodes');
   const connectionId = ref<string | undefined>('connection-1');
-  const migrateSessionCache = vi.fn();
+  const migrateSessionCache = vi.fn(() => false);
   const cacheRun = vi.fn();
   const writes: { path: string; method: string; body: Record<string, unknown> }[] = [];
   let release!: (result: unknown) => void;
@@ -159,12 +160,15 @@ function fixture() {
     selectedSessionId: () => selectedSessionId.value,
     selectedHostedConversationId: () => hosted.selectedConversationId.value
   });
+  const selectedSession = computed(() =>
+    sessions.value.find((s) => s.id === selectedSessionId.value)
+  );
   const service = scope.run(() =>
     createWorkbenchSessionMessageService({
       workspaceTarget,
       selectedSessionId,
       selectedWorkspace: computed(() => workspace),
-      selectedSession: computed(() => sessions.value.find((s) => s.id === selectedSessionId.value)),
+      selectedSession,
       sessions,
       removeSessionExact: (session) => {
         sessions.value = sessions.value.filter((item) => item !== session);
@@ -173,7 +177,6 @@ function fixture() {
       attachments: ref([]),
       attachmentsPending: computed(() => false),
       composerOpen: computed(() => true),
-      composerBusy: computed(() => false),
       draftOpen,
       selectedCommand: ref(),
       commandPickerOpen: ref(false),
@@ -193,21 +196,27 @@ function fixture() {
         }
       },
       executeCommand: async () => ({}),
-      replaceSession: (previousId, next) => {
-        sessions.value = sessions.value.filter((s) => s.id !== previousId).concat(next);
-        if (selectedSessionId.value === previousId) selectedSessionId.value = next.id;
-      },
       sessionPathId: (id) => id,
       temporaryTitle: (text) => text,
       consumeAttachments: vi.fn(),
       retainAttachments: () => () => undefined,
-      acceptRun: createRunService(ref<string | undefined>(draft.id)).acceptRun,
-      migrateSessionCache,
-      openRun: vi.fn(),
-      cacheRun,
-      beginSessionWatch: navigation.requestSessionWatch,
       scrollToLatest: vi.fn(),
-      scrollToLatestAfterLayout: async () => {},
+      acceptMessage: createWorkbenchMessageReceiptProjection({
+        workspaceTarget,
+        selectedSessionId,
+        selectedSession,
+        sessions,
+        replaceSession: (previousId, next) => {
+          sessions.value = sessions.value.filter((s) => s.id !== previousId).concat(next);
+          if (selectedSessionId.value === previousId) selectedSessionId.value = next.id;
+        },
+        runProjection: createRunService(ref<string | undefined>(draft.id)),
+        migrateSessionCache,
+        openRun: vi.fn(),
+        cacheAcknowledgedRun: cacheRun,
+        beginSessionWatch: navigation.requestSessionWatch,
+        scrollToLatestAfterLayout: async () => {}
+      }),
       errorMessage: String,
       beginSubmission: createWorkbenchSubmissionService().begin
     })

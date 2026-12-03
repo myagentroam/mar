@@ -109,8 +109,7 @@ const interaction = createWorkbenchComposerInteractionController({
   ensureQuickPrompts: () => undefined,
   selectSkill,
   stopActiveRun: chat.controls.stopActiveRun,
-  sendMessage: (replace, preserve, content) =>
-    void chat.send(replace ? 'REPLACE_CURRENT' : undefined, preserve, content),
+  sendMessage: (intent, preserve, content) => void chat.send(intent, preserve, content),
   loadOlderConversationTurns: chat.paging.loadOlderConversationTurns,
   handleConversationScroll: chat.scroll.handleScroll,
   scrollToLatest: chat.scroll.scrollToLatest,

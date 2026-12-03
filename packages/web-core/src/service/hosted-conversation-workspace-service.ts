@@ -17,6 +17,7 @@ import {
 } from '@myagentroam/protocol';
 import { computed, ref, type Ref } from 'vue';
 import type {
+  ComposerDeliveryIntent,
   ConversationItem as WorkbenchConversationItem,
   ConversationTurn as WorkbenchConversationTurn
 } from '../model/workbench.js';
@@ -618,7 +619,7 @@ export function createHostedConversationWorkspaceService(
     readonly attachmentIds: readonly string[];
     readonly clientMessageId: string;
     readonly modelId?: string;
-    readonly deliveryIntent?: 'REPLACE_CURRENT';
+    readonly deliveryIntent?: ComposerDeliveryIntent;
   }): Promise<NonNullable<HostedConversationSnapshot['run']>> {
     const context = requireSelectedContext();
     if (templateChanging.value) throw new Error('HOSTED_CONVERSATION_STATE_INVALID');
@@ -636,7 +637,10 @@ export function createHostedConversationWorkspaceService(
           prompt: input.prompt,
           attachmentIds: [...input.attachmentIds],
           ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
-          ...(input.deliveryIntent === undefined ? {} : { deliveryIntent: input.deliveryIntent })
+          // Hosted uses omission on the wire for ordinary sends and has no FIFO intent.
+          ...(input.deliveryIntent === 'REPLACE_CURRENT'
+            ? { deliveryIntent: input.deliveryIntent }
+            : {})
         })
       });
       const next = parseConversationResponse(response, context, true);

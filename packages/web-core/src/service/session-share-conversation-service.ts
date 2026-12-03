@@ -9,6 +9,7 @@ import {
   type SessionShareVisitor
 } from '@myagentroam/protocol';
 import type {
+  ComposerDeliveryIntent,
   Session,
   RunnerCommand,
   RunnerProfile,
@@ -26,6 +27,7 @@ import { createWorkbenchConversationPagingService } from './workbench-conversati
 import { createConversationScrollService } from './conversation-scroll-service.js';
 import { createWorkbenchSubmissionService } from './workbench-submission-service.js';
 import { createWorkbenchSessionMessageService } from './workbench-session-message-service.js';
+import { createWorkbenchMessageReceiptProjection } from './workbench-message-receipt-projection.js';
 import { createWorkbenchRunControlService } from './workbench-run-control-service.js';
 import { createComposerAttachmentService } from './composer-attachment-service.js';
 import { createRunService } from './run-service.js';
@@ -335,7 +337,6 @@ export function createSessionShareConversationService(options: {
     attachments: attachments.attachments,
     attachmentsPending,
     composerOpen: ready,
-    composerBusy: busy,
     submissionAvailable: () => ready.value && !submission.pending.value,
     draftOpen,
     selectedCommand,
@@ -351,20 +352,24 @@ export function createSessionShareConversationService(options: {
         method: 'POST',
         body: JSON.stringify({ commandId: command.id, input: value, modelId: session.modelId })
       }),
-    replaceSession: (_previous, value) => mergeSessions([value]),
     sessionPathId: encodeURIComponent,
     temporaryTitle: (value) => value,
     consumeAttachments: attachments.consume,
     retainAttachments: attachments.retainForSubmission,
-    acceptRun: runState.acceptRun,
-    migrateSessionCache: () => undefined,
-    openRun: (id) => {
-      runState.selectedRunId.value = id;
-    },
-    cacheRun: () => undefined,
-    beginSessionWatch: () => void restartWatch(),
+    acceptMessage: createWorkbenchMessageReceiptProjection({
+      workspaceTarget,
+      selectedSessionId,
+      selectedSession,
+      sessions,
+      replaceSession: (_previous, value) => mergeSessions([value]),
+      runProjection: runState,
+      openRun: (id) => {
+        runState.selectedRunId.value = id;
+      },
+      beginSessionWatch: () => void restartWatch(),
+      scrollToLatestAfterLayout: scroll.scrollToLatestAfterLayout
+    }),
     scrollToLatest: scroll.scrollToLatest,
-    scrollToLatestAfterLayout: scroll.scrollToLatestAfterLayout,
     errorMessage,
     beginSubmission: submission.begin
   });
@@ -422,7 +427,7 @@ export function createSessionShareConversationService(options: {
     { flush: 'sync' }
   );
   async function send(
-    intent?: 'REPLACE_CURRENT',
+    intent: ComposerDeliveryIntent = 'SEND',
     preserveDraft = false,
     contentOverride?: string
   ): Promise<void> {

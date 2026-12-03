@@ -122,6 +122,7 @@ const props = defineProps<{
   readonly nodeReady: boolean;
   readonly synchronized?: boolean;
   readonly retainKnownActivity?: boolean;
+  readonly showCachedProgress?: boolean;
   readonly toolChangeEnabled?: boolean;
   readonly rewindEnabled: boolean;
   readonly rollbackEnabled: boolean;
@@ -652,6 +653,7 @@ function stepDuration(item: ConversationItem): string | undefined {
       :block="block"
       :synchronized="synchronized"
       :retain-known-activity="retainKnownActivity"
+      :show-cached-progress="showCachedProgress"
       :performance="block.id === performanceBlockId ? performance : undefined"
       class="conversation-turn"
     >

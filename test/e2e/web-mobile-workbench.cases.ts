@@ -1387,7 +1387,7 @@ test('Mobile messages entered during a Run can be sent to the queue', async ({ p
     expect.arrayContaining([
       expect.objectContaining({
         url: expect.stringContaining('/messages'),
-        body: expect.stringContaining('"deliveryIntent":"QUEUE"')
+        body: expect.stringContaining('"deliveryIntent":"SEND"')
       })
     ])
   );
@@ -1422,9 +1422,8 @@ test('Mobile messages entered during a Run can be sent to the queue', async ({ p
     })
   );
   await pendingWork.locator('.goal-card').getByRole('button', { name: '移除' }).click();
-  await expect(page.locator('.mar-ui-message')).toContainText(
-    '已移除目标，当前执行未中断。累计耗时 12s，已开始 1 轮。'
-  );
+  await expect(pendingWork.locator('.goal-card')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '停止运行' })).toBeEnabled();
   expect(writes).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
@@ -1433,7 +1432,6 @@ test('Mobile messages entered during a Run can be sent to the queue', async ({ p
       })
     ])
   );
-  await expect(pendingWork.locator('.goal-card')).toHaveCount(0);
   await emitMockSessionEvent(page, 'queue', {
     sessionId: 'session-1',
     queue: {

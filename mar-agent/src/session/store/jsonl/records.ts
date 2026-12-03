@@ -115,16 +115,18 @@ export async function* readRecordsFromHead(
 export async function readRecords(
   path: string,
   encoding = 1,
-  onPosition?: RecordPositionObserver
+  onPosition?: RecordPositionObserver,
+  onComplete?: (bytes: number | undefined) => void
 ): Promise<SessionRecord[]> {
-  const value = await readFile(path, 'utf8');
+  const physical = onComplete ? await readFile(path) : undefined;
+  const value = physical ? physical.toString('utf8') : await readFile(path, 'utf8');
   const lines = value.split('\n');
   const terminated = lines.at(-1) === '';
   if (terminated) lines.pop();
   const records: SessionRecord[] = [];
   let offset = 0;
   for (const [index, line] of lines.entries()) {
-    const length = onPosition ? Buffer.byteLength(line) + 1 : 0;
+    const length = onPosition || onComplete ? Buffer.byteLength(line) + 1 : 0;
     const position = offset;
     offset += length;
     if (!line) continue;
@@ -142,6 +144,7 @@ export async function readRecords(
     if (onPosition && (terminated || index < lines.length - 1))
       onPosition(record, { offset: position, length });
   }
+  if (onComplete) onComplete(terminated && offset === physical?.length ? offset : undefined);
   return records;
 }
 
@@ -424,7 +427,7 @@ export async function* readRecordsFromTail(
   }
 }
 
-function segmentNumberFromPath(path: string): number | undefined {
+export function segmentNumberFromPath(path: string): number | undefined {
   const match = /events-(\d{6})\.jsonl$/.exec(path);
   return match === null ? undefined : Number(match[1]);
 }

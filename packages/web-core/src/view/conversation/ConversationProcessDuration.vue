@@ -11,17 +11,17 @@ import { preciseElapsedDurationLabel } from '../../util/time-presentation.js';
 
 const props = defineProps<{
   readonly block: ConversationProcessBlock;
-  readonly synchronized: boolean;
+  readonly showActiveProgress: boolean;
 }>();
 const ticking = computed(
-  () => props.block.active && props.synchronized && props.block.startedAt !== undefined
+  () => props.block.active && props.showActiveProgress && props.block.startedAt !== undefined
 );
 const now = createWorkbenchSecondClock(ticking);
 const durationMs = computed(() =>
   conversationProcessDuration(
     props.block,
     ticking.value ? now.value : undefined,
-    props.synchronized
+    props.showActiveProgress
   )
 );
 </script>

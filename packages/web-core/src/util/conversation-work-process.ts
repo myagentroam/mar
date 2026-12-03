@@ -401,15 +401,15 @@ export function nextConversationRenderItemCount(
   return renderedCount + added;
 }
 
-/** Estimate live elapsed time; use recorded endpoints outside synchronized activity. */
+/** Estimate displayed active time; otherwise use the recorded interval. */
 export function conversationProcessDuration(
   block: ConversationProcessBlock,
   now: number | undefined,
-  synchronized: boolean
+  showActiveProgress: boolean
 ): number | undefined {
   if (
     !block.active ||
-    !synchronized ||
+    !showActiveProgress ||
     block.startedAt === undefined ||
     now === undefined ||
     !Number.isFinite(now) ||

@@ -128,7 +128,7 @@ it('drains failed staging cleanup before returning its original error', async ()
     bytes: 100
   }));
   await expectDrainedFailure(
-    () => stageRollbackSegments(directory, prefix, originals),
+    () => stageRollbackSegments(directory, prefix, originals, () => undefined),
     (kind, from) => kind === 'rm' && from.endsWith('.rollback-tmp'),
     failure
   );

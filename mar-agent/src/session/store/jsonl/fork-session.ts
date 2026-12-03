@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { inlineMediaHistory } from '../../inline-media.js';
+import { recoverInlineMediaState } from '../../inline-media.js';
 import {
   prepareToolResultResources,
   writeToolResultResourceIndex,
@@ -16,6 +16,7 @@ import { copyGeneratedImages, generatedImageFileNames } from './images.js';
 import { sessionDirectoryExists } from './open-recovery.js';
 import { copyResources } from './resources.js';
 
+/** Materialize a private branch from the locked source prefix; the Store owns index publication. */
 export async function forkSessionOperation(
   source: SessionMeta,
   prefix: readonly SessionRecord[],
@@ -89,7 +90,7 @@ export async function forkSessionOperation(
       resourcesByOwner.set(owner, resources);
     }
     const resourceLocators = new Map<string, ToolResourceLocator>();
-    const inlineState = inlineMediaHistory(retained).state;
+    const inlineState = recoverInlineMediaState(retained);
     const stateAnchor =
       inlineState &&
       retained.findLast(

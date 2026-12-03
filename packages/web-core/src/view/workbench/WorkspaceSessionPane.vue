@@ -99,17 +99,17 @@ const loadingContent = computed(() => props.controller.status.initialContentLoad
 const retainingOpeningActivity = computed(
   () => connected.value && props.controller.openingSession.value && !synchronized.value
 );
-const retainKnownActivity = computed(
-  () => retainingOpeningActivity.value || initialLoadFailed.value
+const retainKnownActivity = computed(() => !synchronized.value && !loadingContent.value);
+// Keep the known run's progress during cached navigation without enabling live previews or motion.
+const showCachedProgress = computed(
+  () =>
+    retainingOpeningActivity.value &&
+    !initialLoadFailed.value &&
+    !loadingContent.value &&
+    presentation.nodeReady
 );
 const connectionLabel = computed(() =>
-  !connected.value
-    ? translate('conversationActivity.reconnecting')
-    : props.controller.conversationSyncPending.value &&
-        !props.controller.openingSession.value &&
-        !loadingContent.value
-      ? translate('conversationActivity.syncing')
-      : ''
+  connected.value ? '' : translate('conversationActivity.reconnecting')
 );
 const workingLabel = computed(() =>
   retainingOpeningActivity.value
@@ -326,7 +326,8 @@ onBeforeUnmount(() => {
           :plan-continuation="controller.activePlanContinuation.value"
           :node-ready="presentation.nodeReady"
           :synchronized="synchronized"
-          :retain-known-activity="retainKnownActivity && !loadingContent"
+          :retain-known-activity="retainKnownActivity"
+          :show-cached-progress="showCachedProgress"
           :tool-change-enabled="presentation.nodeReady"
           :rewind-enabled="presentation.rewindConversationEnabled"
           :rollback-enabled="presentation.rollbackConversationEnabled"
@@ -365,8 +366,12 @@ onBeforeUnmount(() => {
             : presentation.composerWorking
         "
         :working-label="workingLabel"
-        :working-busy="!retainKnownActivity && presentation.composerWorkingBusy"
-        :elapsed-label="retainKnownActivity ? '' : presentation.workingElapsedLabel"
+        :working-busy="
+          (!retainKnownActivity || showCachedProgress) && presentation.composerWorkingBusy
+        "
+        :elapsed-label="
+          retainKnownActivity && !showCachedProgress ? '' : presentation.workingElapsedLabel
+        "
         :connection-busy="Boolean(connectionLabel)"
         :connection-label="connectionLabel"
         :readonly="presentation.composerInputDisabled"
@@ -374,6 +379,7 @@ onBeforeUnmount(() => {
         :mobile-viewport="controller.mobileViewport.value"
         :command-states="runner.activeCommandStates"
         :loading="controller.loading.value"
+        :allow-editing-while-loading="controller.allowEditingWhileLoading.value"
         :submitting="submitting"
         :skill-tokens="state.draft.skillTokens.value"
         :file-references="state.draft.references.value"
@@ -458,7 +464,7 @@ onBeforeUnmount(() => {
               state.attachments.attachments.value.length > 0
             "
             :has-selected-command="runner.selectedCommand !== undefined"
-            :loading="controller.loading.value || submitting"
+            :loading="controller.composerSendBlocked.value"
             :attachments-pending="presentation.composerAttachmentsPending"
             :effort-label="controller.effortLabel"
             @files="state.attachments.add"

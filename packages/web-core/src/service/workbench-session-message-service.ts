@@ -5,11 +5,14 @@ import type { WorkspaceTarget } from '../model/workbench.js';
 import { getCurrentScope, type ComputedRef, type Ref } from 'vue';
 import { MarMessageBox } from './message-box-service.js';
 import type {
+  AcceptedSessionMessage,
   AgentRun,
+  ComposerDeliveryIntent,
   ComposerSkillToken,
   ComposerAttachment,
   RunnerCommand,
   Session,
+  SessionMessageResult,
   Workspace
 } from '../model/workbench.js';
 import { translate } from './locale-preference-service.js';
@@ -19,11 +22,10 @@ import {
 } from './composer-skill-token-service.js';
 import { sessionSubmissionContext } from './workbench-submission-service.js';
 import { errorCode } from '../util/api-error.js';
-import { isTerminalRunStatus } from '../util/run-state.js';
 import type { DraftSettlement } from './session-draft-service.js';
 import type { RecordComposerSend } from './composer-send-history-service.js';
 
-type DeliveryIntent = 'SEND' | 'QUEUE' | 'REPLACE_CURRENT';
+export type MessageSubmissionSource = 'composer-message' | 'composer-command' | 'action';
 
 interface CommandResult {
   readonly session?: Session;
@@ -40,7 +42,6 @@ export interface WorkbenchSessionMessageOptions {
   readonly attachments: Ref<ComposerAttachment[]>;
   readonly attachmentsPending: ComputedRef<boolean>;
   readonly composerOpen: ComputedRef<boolean>;
-  readonly composerBusy: ComputedRef<boolean>;
   readonly draftOpen: Readonly<Ref<boolean>>;
   readonly draft?: {
     readonly restore: () => void;
@@ -48,7 +49,7 @@ export interface WorkbenchSessionMessageOptions {
   };
   readonly selectedCommand: Ref<RunnerCommand | undefined>;
   readonly commandAvailable?: (command: RunnerCommand) => boolean;
-  readonly submissionAvailable?: () => boolean;
+  readonly submissionAvailable?: (source: MessageSubmissionSource) => boolean;
   readonly captureComposerSend?: (nodeId: string) => RecordComposerSend | undefined;
   readonly commandPickerOpen: Ref<boolean>;
   readonly deferredCommands: Ref<readonly { command: RunnerCommand; input: string }[]>;
@@ -61,7 +62,6 @@ export interface WorkbenchSessionMessageOptions {
     command: RunnerCommand,
     input: string
   ) => Promise<CommandResult>;
-  readonly replaceSession: (previousId: string, next: Session) => void;
   readonly sessionPathId: (sessionId: string) => string;
   readonly temporaryTitle: (content: string) => string;
   readonly consumeAttachments: (submitted: readonly ComposerAttachment[]) => void;
@@ -76,19 +76,8 @@ export interface WorkbenchSessionMessageOptions {
         readonly createdSession?: (session: Session) => void;
       }
     | undefined;
-  readonly acceptRun: (run: AgentRun) => AgentRun;
-  readonly migrateSessionCache: (
-    nodeId: string,
-    workspaceId: string,
-    previousId: string,
-    nextId: string,
-    session: Session
-  ) => void;
-  readonly openRun: (runId: string) => void;
-  readonly cacheRun: (nodeId: string, workspaceId: string, run: AgentRun) => void;
-  readonly beginSessionWatch: (sessionId: string) => void;
+  readonly acceptMessage: (receipt: AcceptedSessionMessage) => void;
   readonly scrollToLatest: () => void;
-  readonly scrollToLatestAfterLayout: () => Promise<void>;
   readonly errorMessage: (error: unknown) => string;
   readonly beginSubmission: (
     context?: string,
@@ -107,13 +96,7 @@ export function resolveSessionWorkspaceId(
   return selectedWorkspace?.id ?? session.workspaceId;
 }
 
-export function resolveDeliveryIntent(
-  override: Extract<DeliveryIntent, 'REPLACE_CURRENT'> | undefined,
-  composerBusy: boolean
-): DeliveryIntent {
-  return override ?? (composerBusy ? 'QUEUE' : 'SEND');
-}
-
+/** Captures and settles user submissions; the supplied receipt port owns Session/Run projection. */
 export function createWorkbenchSessionMessageService(options: WorkbenchSessionMessageOptions) {
   const scope = getCurrentScope();
   const active = () => scope?.active !== false;
@@ -124,7 +107,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
     workspaceId: string,
     sessionId: string,
     content: string,
-    intent: DeliveryIntent,
+    intent: ComposerDeliveryIntent,
     attachments: readonly ComposerAttachment[]
   ) =>
     JSON.stringify([
@@ -137,21 +120,26 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
     ]);
 
   async function send(
-    intentOverride?: Extract<DeliveryIntent, 'REPLACE_CURRENT'>,
+    deliveryIntent: ComposerDeliveryIntent = 'SEND',
     preserveDraft = false,
     contentOverride?: string,
     commandOverride?: { readonly command: RunnerCommand; readonly input: string },
     fromComposer = false
   ): Promise<void> {
+    const source: MessageSubmissionSource = !fromComposer
+      ? 'action'
+      : options.selectedCommand.value === undefined
+        ? 'composer-message'
+        : 'composer-command';
+    const target = options.workspaceTarget.value;
     if (
       !active() ||
-      options.workspaceTarget.value?.nodeId === undefined ||
+      target === undefined ||
       !options.composerOpen.value ||
-      options.submissionAvailable?.() === false
+      options.submissionAvailable?.(source) === false
     )
       return;
-    const submissionNodeId = options.workspaceTarget.value?.nodeId;
-    const submissionWorkspaceId = options.workspaceTarget.value?.workspaceId;
+    const { nodeId: submissionNodeId, workspaceId: submissionWorkspaceId } = target;
     const sameWorkspace = () =>
       options.workspaceTarget.value?.nodeId === submissionNodeId &&
       options.workspaceTarget.value?.workspaceId === submissionWorkspaceId;
@@ -210,7 +198,6 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
       );
       return;
     }
-    const deliveryIntent = resolveDeliveryIntent(intentOverride, options.composerBusy.value);
     const draftSession =
       options.draftOpen.value || options.selectedSessionId.value?.startsWith('draft:') === true;
     const commandInput =
@@ -267,7 +254,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
         confirmedSessionId === undefined ||
         !sameWorkspace() ||
         options.selectedSessionId.value !== confirmedSessionId ||
-        options.submissionAvailable?.() === false ||
+        options.submissionAvailable?.(source) === false ||
         options.commandAvailable?.(command) === false
       )
         return;
@@ -394,11 +381,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
       attemptedRetryCandidate = { signature, clientMessageId };
       retryCandidate = attemptedRetryCandidate;
       options.scrollToLatest();
-      const result = await options.request<{
-        session: Session;
-        run: AgentRun;
-        delivery?: string;
-      }>(
+      const result = await options.request<SessionMessageResult>(
         createdDraft
           ? '/api/agent-sessions/start'
           : `/api/agent-sessions/${options.sessionPathId(session.id)}/messages`,
@@ -443,52 +426,12 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
       if (retryCandidate === attemptedRetryCandidate) retryCandidate = undefined;
       if (createdDraft && sameWorkspace() && options.selectedSessionId.value === session.id)
         options.deferredCommands.value = [];
-      const selectedBeforeDelivery = options.selectedSessionId.value;
-      const nodeStillSelected = sameWorkspace();
-      const submittedWasSelected = nodeStillSelected && selectedBeforeDelivery === session.id;
-      const identityChanged = session.id !== result.session.id;
-      if (identityChanged)
-        options.migrateSessionCache(
-          submissionNodeId,
-          session.workspaceId,
-          session.id,
-          result.session.id,
-          result.session
-        );
-      if (nodeStillSelected) options.replaceSession(session.id, result.session);
-      if (
-        createdDraft &&
-        nodeStillSelected &&
-        options.selectedSessionId.value === result.session.id
-      )
-        options.beginSessionWatch(result.session.id);
-      if (
-        submittedWasSelected ||
-        (nodeStillSelected && selectedBeforeDelivery === result.session.id)
-      ) {
-        const latest = options.acceptRun({
-          ...result.run,
-          sessionId: result.run.sessionId ?? result.session.id
-        });
-        if (
-          (result.delivery === undefined || result.delivery === 'STARTED') &&
-          !isTerminalRunStatus(latest.status)
-        )
-          options.openRun(result.run.id);
-      } else {
-        options.cacheRun(submissionNodeId, session.workspaceId, {
-          ...result.run,
-          sessionId: result.run.sessionId ?? result.session.id,
-          workspaceId: result.run.workspaceId ?? session.workspaceId
-        });
-      }
-      if (
-        submittedWasSelected ||
-        (nodeStillSelected &&
-          (selectedBeforeDelivery === result.session.id ||
-            options.selectedSessionId.value === result.session.id))
-      )
-        void options.scrollToLatestAfterLayout();
+      options.acceptMessage({
+        target,
+        session,
+        createdDraft,
+        result
+      });
       completedInSubmissionWindow = finishSubmission();
       if (
         contentOverride === undefined &&
@@ -538,12 +481,12 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
 
   return {
     send: (
-      intent?: Extract<DeliveryIntent, 'REPLACE_CURRENT'>,
+      intent?: ComposerDeliveryIntent,
       preserveDraft?: boolean,
       contentOverride?: string,
       commandOverride?: { readonly command: RunnerCommand; readonly input: string }
     ) => send(intent, preserveDraft, contentOverride, commandOverride),
-    sendFromComposer: (intent?: Extract<DeliveryIntent, 'REPLACE_CURRENT'>) =>
+    sendFromComposer: (intent?: ComposerDeliveryIntent) =>
       send(intent, false, undefined, undefined, true)
   };
 }

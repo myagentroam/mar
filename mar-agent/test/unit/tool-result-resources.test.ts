@@ -102,7 +102,7 @@ describe('immutable tool resource storage', () => {
         await entered.promise;
         clearing = store.clearSession(sessionId);
         const gate = join(folder, '../../../..', '.read-pins', `${sessionId}.lock`);
-        await vi.waitFor(async () => expect((await stat(gate)).isFile()).toBe(true));
+        await vi.waitFor(async () => expect((await stat(gate)).isDirectory()).toBe(true));
         resume.resolve();
         expect((await reading).content).toBe('read before clear');
         await clearing;

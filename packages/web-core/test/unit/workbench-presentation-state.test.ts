@@ -254,6 +254,21 @@ describe('Workbench mutually exclusive controls', () => {
     expect(f.state.canUseComposer.value).toBe(true);
   });
 
+  it('does not infer write access from RUNNING and still admits a runner with active-turn control', () => {
+    const f = controlsFixture();
+    f.session.value = {
+      ...f.session.value,
+      activity: 'RUNNING',
+      control: { level: 'MANAGED', capabilities: ['history.read', 'turn.steer'] }
+    };
+    expect(f.state.canUseComposer.value).toBe(true);
+    f.session.value = {
+      ...f.session.value,
+      control: { level: 'MANAGED', capabilities: ['history.read'] }
+    };
+    expect(f.state.canUseComposer.value).toBe(false);
+  });
+
   it('hides history mutations and locks configuration and compact before an active Run arrives', () => {
     const f = controlsFixture();
     expect(f.state.rewindConversationEnabled.value).toBe(true);
