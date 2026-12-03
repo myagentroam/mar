@@ -94,7 +94,7 @@ export interface ExecutionTerminalResult {
   readonly recorded: ReturnType<NodeRuntimeState['appendRunEvent']>;
   readonly finalStatus?: 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED';
   readonly manuallyInterrupted: boolean;
-  readonly discardedInput?: true;
+  readonly discardedClientMessageId?: string;
   readonly goalUpdate?: { readonly session: NodeAgentSession; readonly goal: GoalState };
   readonly queueChangedSessionId?: string;
 }
@@ -235,14 +235,16 @@ export class ContinuousRunCoordinator<TAttachment> {
         input.status === 'CANCELLED' || manuallyInterrupted ? 'INTERRUPTED' : input.status;
       this.options.runtime.finishRun(run.id, finalStatus);
     }
-    const discardedInput =
+    const discardedClientMessageId =
       uncommittedClientMessageId !== undefined &&
-      this.options.runtime.discardUncommittedInput(input.executionId, uncommittedClientMessageId);
+      this.options.runtime.discardUncommittedInput(input.executionId, uncommittedClientMessageId)
+        ? uncommittedClientMessageId
+        : undefined;
     return {
       recorded,
       manuallyInterrupted,
       ...(finalStatus === undefined ? {} : { finalStatus }),
-      ...(discardedInput ? { discardedInput: true } : {}),
+      ...(discardedClientMessageId === undefined ? {} : { discardedClientMessageId }),
       ...goalResult,
       ...(stop === undefined ? {} : { queueChangedSessionId: run.sessionId })
     };

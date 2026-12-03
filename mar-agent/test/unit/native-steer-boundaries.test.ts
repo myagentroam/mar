@@ -161,6 +161,42 @@ describe('initial input commit evidence on cancellation', () => {
     expect(history.entries.some((entry) => entry.kind === 'user')).toBe(committed);
   });
 
+  it('does not write or start the model after a stop during initial prompt admission', async () => {
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const f = await fixture({
+      extensions: [
+        {
+          id: 'blocked-initial-prompt',
+          apiVersion: '1.0',
+          attachSession(context) {
+            context.hooks.intercept('prompt.submit', async (input, _call, next) => {
+              entered.resolve();
+              await release.promise;
+              return next(input);
+            });
+          }
+        }
+      ]
+    });
+    const handle = f.session.run({ prompt: 'stopped before the writer' });
+    try {
+      await waitForGate(handle, entered.promise, 'initial prompt admission');
+      handle.cancel();
+      release.resolve();
+      await expect(handle.result()).resolves.toMatchObject({
+        status: 'cancelled',
+        initialInputCommitted: false
+      });
+      expect(await userHistory(f)).toEqual([]);
+      expect(f.requests).toEqual([]);
+    } finally {
+      handle.cancel();
+      release.resolve();
+      await handle.result();
+    }
+  });
+
   it.each([false, true])(
     'uses the writer outcome when cancellation races initial input admission (%s)',
     async (admitted) => {
@@ -188,6 +224,7 @@ describe('initial input commit evidence on cancellation', () => {
         });
         const history = await f.catalog.history(f.session.id);
         expect(history.entries.some((entry) => entry.kind === 'user')).toBe(admitted);
+        expect(f.requests).toEqual([]);
       } finally {
         release.resolve();
         spy.mockRestore();

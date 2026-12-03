@@ -1896,7 +1896,8 @@ export class NodeConnector {
       rejectBootstrap: (sessionId, code) => this.sessionIdentityService.reject(sessionId, code),
       emitWorkbench: (category, payload) => this.publishWorkbenchEvent(category, payload),
       cleanupAttachments: (runId) => this.runAttachmentService.cleanup(runId),
-      resetConversationWatch: (sessionId) => this.nativeSessionWatchService.invalidate(sessionId),
+      resetConversationWatch: (sessionId, discardedClientMessageId) =>
+        this.nativeSessionWatchService.invalidate(sessionId, discardedClientMessageId),
       refreshAttachments: (sessionId) => this.runAttachmentService.refreshSession(sessionId),
       expireImages: (runId) => this.runAttachmentService.expire(runId),
       scheduleContextRefresh: (sessionId) => this.sessionContextService.schedule(sessionId),

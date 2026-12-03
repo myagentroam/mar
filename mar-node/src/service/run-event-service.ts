@@ -28,7 +28,7 @@ export interface RunEventServiceOptions {
   readonly rejectBootstrap: (sessionId: string, code: string) => void;
   readonly emitWorkbench: (category: WorkbenchEventCategory, payload: unknown) => void;
   readonly cleanupAttachments: (runId: string) => void;
-  readonly resetConversationWatch?: (sessionId: string) => void;
+  readonly resetConversationWatch?: (sessionId: string, discardedClientMessageId?: string) => void;
   readonly refreshAttachments?: (sessionId: string) => void;
   readonly expireImages: (runId: string) => void;
   readonly scheduleContextRefresh: (sessionId: string) => void;
@@ -250,7 +250,7 @@ export class RunEventService {
     let finalStatus: ExecutionTerminalResult['finalStatus'];
     let observedTerminalStatus: RunnerExecutionStatus | undefined;
     let manuallyInterrupted = false;
-    let discardedInput = false;
+    let discardedClientMessageId: string | undefined;
     if (terminalExecution) {
       const parsedStop = isPlainRecord(payload)
         ? permissionStopSchema.safeParse(payload.permissionStop)
@@ -267,7 +267,7 @@ export class RunEventService {
       recorded = result.recorded;
       if (recorded === undefined) return;
       finalStatus = result.finalStatus;
-      discardedInput = result.discardedInput === true;
+      discardedClientMessageId = result.discardedClientMessageId;
       // An accepted current Execution can settle while its Run retains the queue and lease.
       observedTerminalStatus = finalStatus;
       if (observedTerminalStatus === undefined && currentExecutionId === executionId)
@@ -347,9 +347,12 @@ export class RunEventService {
           (previousGroups.get(item.id)?.id !== item.processGroup?.id ||
             previousGroups.get(item.id)?.isStart !== item.processGroup?.isStart)
       );
-    if (discardedInput) {
+    if (discardedClientMessageId !== undefined) {
       // Ordinary refreshes merge history and would keep the discarded provisional Turn.
-      this.options.resetConversationWatch?.(run.sessionId);
+      this.options.resetConversationWatch?.(
+        run.sessionId,
+        run.status === 'CANCELLING' ? discardedClientMessageId : undefined
+      );
     } else if (targetsCurrentTurn)
       this.emitWorkbench(
         'conversation',
@@ -383,7 +386,7 @@ export class RunEventService {
     // A completed reply has already been delivered through its own stream event. Only a
     // continuing Run, an exceptional termination, or a pending item needs a final Turn update.
     if (
-      !discardedInput &&
+      discardedClientMessageId === undefined &&
       targetsCurrentTurn &&
       createdTurn === undefined &&
       (finalStatus !== 'SUCCEEDED' ||

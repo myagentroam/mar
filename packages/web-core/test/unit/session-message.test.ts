@@ -578,7 +578,7 @@ function pendingRequestHarness(
     removeQueueItem,
     consumeAttachments,
     retainAttachments,
-    restoreAttachments: (values: never[]) => values,
+    recoverDiscardedInput: true,
     markSessionActive: vi.fn(),
     forgetSessionActivity: vi.fn(),
     acceptMessage: createWorkbenchMessageReceiptProjection({
@@ -658,6 +658,97 @@ const acceptedResult = {
 };
 
 describe('Workbench Message Submission Status', () => {
+  it('keeps the running input recoverable after a later submission is queued', async () => {
+    const nativeSession = { ...session, workspaceId: workspace.id, runner: 'mar-agent' as const };
+    const harness = pendingRequestHarness({ existingSession: nativeSession });
+    const first = harness.service.sendFromComposer();
+    const sent = JSON.parse(harness.request.mock.calls[0]![1]!.body as string);
+    harness.resolveRequest({ ...acceptedResult, session: nativeSession });
+    await first;
+
+    harness.inputValue.value = 'Next message';
+    harness.request.mockResolvedValueOnce({
+      ...acceptedResult,
+      session: nativeSession,
+      delivery: 'QUEUED',
+      queueItemId: 'queue-item'
+    });
+    await harness.service.sendFromComposer();
+    expect(harness.inputValue.value).toBe('');
+
+    harness.service.discardedInput(
+      { nodeId: harness.selectedNodeId.value, workspaceId: nativeSession.workspaceId },
+      nativeSession.id,
+      sent.clientMessageId
+    );
+    expect(harness.inputValue.value).toBe('Immediate Message');
+    expect(harness.request).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    'early reset',
+    'late reset',
+    'new draft',
+    'new attachment',
+    'queued',
+    'different message',
+    'different session',
+    'promoted session'
+  ] as const)(
+    'restores a discarded direct MAR Agent input only in its empty original Composer (%s)',
+    async (scenario) => {
+      const nativeSession = { ...session, runner: 'mar-agent' as const };
+      const harness = pendingRequestHarness({ existingSession: nativeSession });
+      const target = {
+        nodeId: harness.selectedNodeId.value,
+        workspaceId: harness.selectedWorkspaceId.value
+      };
+      const file = new File(['attached'], 'context.txt', { type: 'text/plain' });
+      const attachment = {
+        id: 'consumed-upload',
+        file,
+        ...target,
+        previewUrl: null,
+        receivedBytes: file.size,
+        status: 'COMPLETED' as const
+      };
+      harness.attachments.value = [attachment];
+      const pending = harness.service.sendFromComposer();
+      const sent = JSON.parse(harness.request.mock.calls[0]![1]!.body as string);
+      const reset = () =>
+        harness.service.discardedInput(
+          target,
+          scenario === 'promoted session' || scenario === 'different session'
+            ? 'native-session'
+            : session.id,
+          scenario === 'different message' ? 'another-id' : sent.clientMessageId
+        );
+      if (scenario === 'early reset') reset();
+      harness.resolveRequest({
+        ...acceptedResult,
+        session: nativeSession,
+        delivery: scenario === 'queued' ? 'QUEUED' : 'STARTED'
+      });
+      await pending;
+      expect(harness.attachments.value).toEqual([]);
+      if (scenario === 'new draft') harness.inputValue.value = 'Keep the new draft';
+      const existingAttachments =
+        scenario === 'new attachment' ? [{ ...attachment, id: 'new-upload' }] : [];
+      harness.attachments.value = existingAttachments;
+      if (scenario === 'promoted session') harness.selectedSessionId.value = 'native-session';
+      if (scenario !== 'early reset') reset();
+      const restored =
+        scenario === 'early reset' || scenario === 'late reset' || scenario === 'promoted session';
+      expect(harness.inputValue.value).toBe(
+        restored ? 'Immediate Message' : scenario === 'new draft' ? 'Keep the new draft' : ''
+      );
+      expect(harness.attachments.value).toEqual(existingAttachments);
+      harness.inputValue.value = '';
+      reset();
+      expect(harness.inputValue.value).toBe('');
+      expect(harness.request).toHaveBeenCalledTimes(1);
+    }
+  );
   it.each([false, true])(
     'does not replay a Run settled by Watch even if its Session snapshot did not change (switched: %s)',
     async (switched) => {

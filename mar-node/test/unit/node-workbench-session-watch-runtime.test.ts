@@ -17,6 +17,7 @@ describe('Node Workbench external session observation', () => {
     'before Execution',
     'before Runner',
     'unknown',
+    'unexpected cancellation',
     'native read unavailable'
   ])('settles a stopped MAR Agent input (%s)', async (outcome) => {
     const database = new NodeDatabase(':memory:', 'node-stopped-input-watch');
@@ -62,6 +63,7 @@ describe('Node Workbench external session observation', () => {
       const execution =
         outcome === 'before Execution' ? undefined : runtime.createExecution(run.id);
       const beforeDispatch = outcome === 'before Execution' || outcome === 'before Runner';
+      const unexpected = outcome === 'unexpected cancellation';
       if (outcome === 'before Runner') {
         internals.continuousRunCoordinator.prepare(execution!.id, {
           runId: execution!.id,
@@ -87,7 +89,7 @@ describe('Node Workbench external session observation', () => {
         clientMessageId: 'queued',
         content: 'Queued message stays'
       }).item;
-      if (!beforeDispatch) runtime.pauseSessionQueue(session.id);
+      if (!beforeDispatch && !unexpected) runtime.pauseSessionQueue(session.id);
       const queue = runtime.sessionQueue(session.id);
       await operation(connector, 'session.watch', {
         sessionId: session.id,
@@ -115,7 +117,7 @@ describe('Node Workbench external session observation', () => {
       if (beforeDispatch) {
         await operation(connector, 'session.interrupt', { sessionId: session.id });
       } else {
-        runtime.transitionRun(run.id, 'CANCELLING');
+        if (!unexpected) runtime.transitionRun(run.id, 'CANCELLING');
         runEventService.emit(
           execution!.id,
           'run.cancelled',
@@ -125,7 +127,9 @@ describe('Node Workbench external session observation', () => {
         );
       }
       expect(runtime.sessionQueue(session.id)).toEqual(
-        beforeDispatch ? { ...queue, paused: true, version: queue.version + 1 } : queue
+        beforeDispatch || unexpected
+          ? { ...queue, paused: true, version: queue.version + 1 }
+          : queue
       );
       expect(runtime.getQueueItem(queued.id)).toEqual(queued);
       const history = await conversationHistoryService.read(session, {});
@@ -133,6 +137,7 @@ describe('Node Workbench external session observation', () => {
       expect(items.some((item) => item.id === earlierTurn.userItemId)).toBe(true);
       expect(items.some((item) => item.id === stoppedTurn.userItemId)).toBe(outcome === 'unknown');
       if (outcome !== 'unknown') {
+        const discardMetadata = unexpected ? {} : { discardedClientMessageId: 'stopped' };
         await vi.waitFor(() =>
           expect(sent).toHaveBeenCalledWith(
             'watch.event',
@@ -140,6 +145,7 @@ describe('Node Workbench external session observation', () => {
               type: 'watch.session.snapshot',
               watchId: 'stop-observer',
               historyReset: true,
+              ...discardMetadata,
               payload: expect.objectContaining({
                 conversation: expect.objectContaining({
                   segments: [expect.objectContaining({ turnId: earlierTurn.id })]
@@ -148,6 +154,11 @@ describe('Node Workbench external session observation', () => {
             })
           )
         );
+        if (unexpected)
+          expect(sent).not.toHaveBeenCalledWith(
+            'watch.event',
+            expect.objectContaining({ discardedClientMessageId: 'stopped' })
+          );
       }
     } finally {
       await connector.stop();

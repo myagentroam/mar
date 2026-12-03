@@ -1956,6 +1956,7 @@ export const watchEventSchema = z.union([
     workspaceId: z.string().min(1).max(160),
     sessionId: z.string().min(1).max(512),
     historyReset: z.literal(true).optional(),
+    discardedClientMessageId: z.string().min(1).max(128).optional(),
     revision: z.number().int().nonnegative(),
     snapshotSequence: z.number().int().positive(),
     expiresAt: z.number().int().positive(),

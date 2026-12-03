@@ -2805,10 +2805,17 @@ test('Image generation uses dedicated cards while ordinary image tools retain th
   await expect(page.getByRole('dialog', { name: 'generated.png' })).toBeVisible();
 });
 
-for (const variant of ['mar-agent', 'codex', 'legacy mar-agent', 'uncommitted input'] as const) {
-  const autoRemove = variant === 'uncommitted input';
+for (const variant of [
+  'mar-agent',
+  'codex',
+  'legacy mar-agent',
+  'uncommitted input',
+  'uncommitted input with new draft'
+] as const) {
+  const autoRemove = variant.startsWith('uncommitted input');
+  const preserveNewDraft = variant === 'uncommitted input with new draft';
   const title = autoRemove
-    ? 'removes an uncommitted stopped message when Watch resets without a Rollback request'
+    ? `settles an uncommitted stopped message without Rollback (${variant})`
     : `${variant} offers Rollback on terminal user messages and preserves the draft`;
   test(title, async ({ page }) => {
     const localOnly = variant === 'legacy mar-agent';
@@ -2908,6 +2915,29 @@ for (const variant of ['mar-agent', 'codex', 'legacy mar-agent', 'uncommitted in
     let rollbackApplied = false;
     let rollbackBody: Record<string, unknown> | undefined;
     let watchReads = 0;
+    let sentMessageId: string | undefined;
+    let sends = 0;
+    const stoppedRun = {
+      id: 'stopped-run',
+      sessionId: session.id,
+      workspaceId: session.workspaceId,
+      status: 'RUNNING',
+      recoveryState: 'ACTIVE'
+    };
+    if (autoRemove) {
+      await page.route('**/api/agent-sessions/session-1/messages', (route) => {
+        sends++;
+        sentMessageId = route.request().postDataJSON().clientMessageId;
+        return json(route, {
+          session: { ...session, activity: 'RUNNING' },
+          run: { ...stoppedRun, clientMessageId: sentMessageId },
+          delivery: 'STARTED'
+        });
+      });
+      await page.route('**/api/agent-runs/stopped-run/interrupt', (route) =>
+        json(route, { run: { ...stoppedRun, status: 'CANCELLING' } })
+      );
+    }
     await page.route(/\/api\/agent-sessions\?nodeId=node-1(?:&.*)?$/, (route) =>
       json(route, { sessions: [session], nextCursor: null })
     );
@@ -2942,7 +2972,7 @@ for (const variant of ['mar-agent', 'codex', 'legacy mar-agent', 'uncommitted in
         page,
         route,
         session,
-        rollbackApplied
+        rollbackApplied || autoRemove
           ? snapshot([retainedSegment], 2)
           : snapshot([retainedSegment, rollbackSegment], 1)
       );
@@ -2961,42 +2991,67 @@ for (const variant of ['mar-agent', 'codex', 'legacy mar-agent', 'uncommitted in
     const userMessage = page.locator('.conversation-item.user_message', {
       hasText: '请重新检查这个问题'
     });
-    await expect(userMessage).toBeVisible();
     if (autoRemove) {
-      await emitMockSessionEvent(page, 'session', { session: { ...session, activity: 'RUNNING' } });
-      await expect(page.locator('.composer-working')).toBeVisible();
       const composer = page.getByRole('textbox', { name: '输入消息' });
-      await composer.fill('保留这份草稿');
-      await page.evaluate(
-        (payload) => {
-          const socket = (
-            window as unknown as {
-              __consoleMockWorkbenchWebSocket: {
-                activeWatch: Record<string, unknown>;
-                dispatch(event: unknown): void;
-              };
-            }
-          ).__consoleMockWorkbenchWebSocket;
-          socket.dispatch({
-            type: 'watch.session.snapshot',
-            workbenchConnectionId: 'mock-workbench-connection',
-            ...socket.activeWatch,
-            revision: 1,
-            snapshotSequence: 2,
-            expiresAt: Date.now() + 30_000,
-            historyReset: true,
-            payload
-          });
+      const emitSnapshot = (
+        payload: unknown,
+        sequence: number,
+        discardedClientMessageId?: string
+      ) =>
+        page.evaluate(
+          ({ payload, sequence, discardedClientMessageId }) => {
+            const socket = (
+              window as unknown as {
+                __consoleMockWorkbenchWebSocket: {
+                  activeWatch: Record<string, unknown>;
+                  dispatch(event: unknown): void;
+                };
+              }
+            ).__consoleMockWorkbenchWebSocket;
+            socket.dispatch({
+              type: 'watch.session.snapshot',
+              workbenchConnectionId: 'mock-workbench-connection',
+              ...socket.activeWatch,
+              revision: 1,
+              snapshotSequence: sequence,
+              expiresAt: Date.now() + 30_000,
+              ...(discardedClientMessageId === undefined
+                ? {}
+                : { historyReset: true, discardedClientMessageId }),
+              payload
+            });
+          },
+          { payload, sequence, discardedClientMessageId }
+        );
+      await expect(page.getByText('保留的历史', { exact: true })).toBeVisible();
+      await composer.fill('请重新检查这个问题');
+      await page.getByRole('button', { name: '发送', exact: true }).click();
+      await expect(composer).toHaveValue('');
+      await emitSnapshot(
+        {
+          ...snapshot([retainedSegment, { ...rollbackSegment, runId: stoppedRun.id }], 3),
+          session: { ...session, activity: 'RUNNING' },
+          runs: [{ ...stoppedRun, clientMessageId: sentMessageId }]
         },
-        snapshot([retainedSegment], 2)
+        3
       );
+      await expect(userMessage).toBeVisible();
+      if (preserveNewDraft) await composer.fill('保留这份草稿');
+      const interrupted = page.waitForResponse((response) =>
+        response.url().endsWith('/stopped-run/interrupt')
+      );
+      await page.getByRole('button', { name: /停止运行/ }).click();
+      await interrupted;
+      await emitSnapshot(snapshot([retainedSegment], 7), 7, sentMessageId);
       await expect(userMessage).toHaveCount(0);
       await expect(page.getByText('保留的历史', { exact: true })).toBeVisible();
-      await expect(composer).toHaveValue('保留这份草稿');
+      await expect(composer).toHaveValue(preserveNewDraft ? '保留这份草稿' : '请重新检查这个问题');
+      expect(sends).toBe(1);
       expect(rollbackBody).toBeUndefined();
       expect(watchReads).toBe(1);
       return;
     }
+    await expect(userMessage).toBeVisible();
     const userActionLabels = await userMessage
       .locator('.conversation-message-actions button')
       .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')));

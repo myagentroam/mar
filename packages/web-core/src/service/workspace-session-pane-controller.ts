@@ -737,6 +737,7 @@ export function createWorkspaceSessionPaneController(
   const watch = state.createWatch({
     ...options.watch,
     applyEvent: events.apply,
+    onDiscardedInput: (...args) => messaging.discardedInput(...args),
     request: common.request,
     sessionPathId: options.sessionPathId,
     openRun: realtime.openRun,

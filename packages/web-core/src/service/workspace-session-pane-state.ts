@@ -491,6 +491,7 @@ export function createWorkspaceSessionPaneState(options: {
         | 'captureDraft'
         | 'consumeAttachments'
         | 'retainAttachments'
+        | 'recoverDiscardedInput'
         | 'beginSubmission'
         | 'scrollToLatest'
       >
@@ -505,6 +506,7 @@ export function createWorkspaceSessionPaneState(options: {
         captureDraft,
         consumeAttachments: options.attachments.consume,
         retainAttachments: options.attachments.retainForSubmission,
+        recoverDiscardedInput: true,
         beginSubmission: submission.begin,
         scrollToLatest: scroll.scrollToLatest
       }),
