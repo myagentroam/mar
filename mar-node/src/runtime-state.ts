@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { RuntimeApprovals } from './session/runtime/approvals.js';
+import { conversationClientMessageId } from './session/conversation-identity.js';
 import {
   projectConversationEvent,
   conversationItemFromEvent,
@@ -1593,6 +1594,22 @@ export class NodeRuntimeState {
     for (const key of this.failedMessageSubmissions.keys())
       if (key.startsWith(`${sessionId}\u0000`)) this.failedMessageSubmissions.delete(key);
     return this.replaceSession(sessionId, { lastActivityAt });
+  }
+  /** Remove only the retained local tail after the catalog verifies it has no native input. */
+  removeLocalConversationTail(sessionId: string, turnId: string): NodeAgentSession {
+    const session = this.requireSession(sessionId);
+    const turns = this.turns.get(sessionId) ?? [];
+    const tail = turns.at(-1);
+    if (!this.sessionHistoryMutations.has(sessionId) || tail?.id !== turnId)
+      throw new Error('SESSION_ROLLBACK_TARGET_INVALID');
+    const retained = turns.slice(0, -1);
+    this.turns.set(sessionId, retained);
+    this.pruneRetainedExecutionTurns(sessionId, new Set(retained.map((turn) => turn.id)));
+    const clientMessageId = conversationClientMessageId(tail);
+    const submission = `${sessionId}\u0000${clientMessageId}`;
+    if (clientMessageId !== null && this.terminalMessageSubmissions.get(submission) === tail.runId)
+      this.terminalMessageSubmissions.delete(submission);
+    return session;
   }
   removeWorkspace(workspaceId: string): void {
     if (this.hasActiveWorkspaceLease(workspaceId)) throw new Error('WORKSPACE_BUSY');

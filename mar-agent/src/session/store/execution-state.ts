@@ -4,7 +4,9 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   advanceStateLocators,
   emptyStateLocators,
-  stateBaselineFromCheckpoint
+  MAX_CODE_STATE_DELTAS,
+  stateBaselineFromCheckpoint,
+  type SessionStateLocators
 } from './state-baseline.js';
 import type { SessionExecutionState, SessionMeta, SessionRecord } from './types.js';
 
@@ -107,6 +109,16 @@ export function executionModelFromRecord(
 
 export function isCompactCheckpoint(record: SessionRecord | undefined): boolean {
   return compactSummaryFromCheckpoint(record) !== undefined;
+}
+
+/** A retained prefix may predate the state baseline or periodic Code Mode snapshots. */
+export function needsLegacyStateRecovery(
+  checkpoint: SessionRecord | undefined,
+  state: SessionStateLocators | undefined
+): boolean {
+  return isCompactCheckpoint(checkpoint)
+    ? stateBaselineFromCheckpoint(checkpoint) === undefined
+    : (state?.code.length ?? 0) > MAX_CODE_STATE_DELTAS;
 }
 
 export function sameResumeIndex(

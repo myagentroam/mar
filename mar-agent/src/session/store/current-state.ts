@@ -13,6 +13,43 @@ export interface SessionCurrentState {
   extensionCheckpoints?: ExtensionCheckpointIndex;
 }
 
+export function restoreLegacyCodeModeState(
+  records: readonly SessionRecord[]
+): CodeModeStateSnapshot {
+  const boundary = latestStateBaseline(records);
+  const compactRecordId = records.findLast(isCompactCheckpoint)?.recordId;
+  return {
+    ...(compactRecordId === undefined ? {} : { compactRecordId }),
+    entries: restoreCodeModeState(records.slice((boundary?.index ?? -1) + 1))
+  };
+}
+
+export function restoreLegacyExtensionCheckpoints(
+  records: readonly SessionRecord[]
+): ExtensionCheckpointIndex {
+  const boundary = latestStateBaseline(records);
+  const index: ExtensionCheckpointIndex = new Map();
+  for (const payload of boundary?.baseline.extensions ?? [])
+    indexExtensionCheckpoint(index, payload);
+  for (let i = (boundary?.index ?? -1) + 1; i < records.length; i++) {
+    const record = records[i]!;
+    if (record.type === 'extension.checkpoint.updated')
+      indexExtensionCheckpoint(index, record.payload);
+  }
+  return index;
+}
+
+function latestStateBaseline(records: readonly SessionRecord[]) {
+  // A checkpoint written before state baselines did not reset these state records.
+  for (let index = records.length - 1; index >= 0; index--) {
+    const record = records[index];
+    if (!isCompactCheckpoint(record)) continue;
+    const baseline = stateBaselineFromCheckpoint(record);
+    if (baseline) return { index, baseline };
+  }
+  return undefined;
+}
+
 export function updateSessionCurrentState(
   cache: SessionCurrentState | undefined,
   record: SessionRecord,

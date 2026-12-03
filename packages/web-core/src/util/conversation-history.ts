@@ -248,6 +248,10 @@ export function latestConversationVisibleAt(turns: readonly ConversationTurn[]):
   return Math.max(0, ...turns.map((turn) => Math.max(turn.startedAt ?? 0, turn.completedAt ?? 0)));
 }
 
+export function conversationRollbackBoundary(turn: ConversationTurn): string | null | undefined {
+  return turn.rollbackBoundary ?? turn.rewind?.before;
+}
+
 export function conversationTurnHasRunId(turn: ConversationTurn): turn is ConversationTurn & {
   readonly runId: string;
 } {

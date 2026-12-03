@@ -7,6 +7,7 @@ import {
   writeToolResultResourceIndex,
   type ToolResourceLocator
 } from '../../tool-result-resources.js';
+import { isCompactCheckpoint, needsLegacyStateRecovery } from '../execution-state.js';
 import type { SessionMeta, SessionRecord } from '../types.js';
 import { emptyStateLocators, type StateRecordPosition } from '../state-baseline.js';
 import { syncJsonlDirectory } from './fs-durability.js';
@@ -158,6 +159,8 @@ export async function forkSessionOperation(
     const staged = await stageSessionSegments(targetDirectory, copied, 'fork', (record, position) =>
       owner.indexRecord(target, record, position)
     );
+    if (needsLegacyStateRecovery(copied.findLast(isCompactCheckpoint), target.resume?.state))
+      delete target.stateFormat;
     for (const file of staged.files) await rename(file.temporaryPath, file.path);
     target.segments = staged.segments;
     target.nextSequence = copied.length + 1;

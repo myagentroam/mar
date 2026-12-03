@@ -54,6 +54,10 @@ export function isConversationSegment(value: unknown): value is ConversationSegm
     segment.index >= 0 &&
     typeof segment.status === 'string' &&
     CONVERSATION_STATUSES.has(segment.status) &&
+    (segment.rollbackBoundary === undefined ||
+      (typeof segment.rollbackBoundary === 'string' &&
+        segment.rollbackBoundary.length > 0 &&
+        segment.rollbackBoundary.length <= 256)) &&
     Array.isArray(segment.items) &&
     segment.items.every(isConversationSegmentItem) &&
     isOptionalConversationTime(segment.startedAt) &&
@@ -111,6 +115,9 @@ export function segmentPageAsTurnPage(
       runId: segment.runId,
       status: segment.status,
       ...(segment.rewind === undefined ? {} : { rewind: segment.rewind }),
+      ...(segment.rollbackBoundary === undefined
+        ? {}
+        : { rollbackBoundary: segment.rollbackBoundary }),
       items: segment.items,
       ...(segment.startedAt === undefined ? {} : { startedAt: segment.startedAt }),
       ...(segment.completedAt === undefined ? {} : { completedAt: segment.completedAt })

@@ -275,7 +275,7 @@ it.each([false, true])(
     const before = await stat(path(directory, 1));
     const id = randomUUID();
     const retained = records.slice(0, 4);
-    const staged = await stageRollbackSegments(directory, retained, segments);
+    const staged = await stageRollbackSegments(directory, retained, segments, () => {});
     await beginSessionStorageTransaction(directory, {
       version: 1,
       id,
@@ -349,7 +349,7 @@ it.each([4, 2])(
 );
 
 it.each(['missing', 'partial'] as const)(
-  'preserves retained history when the optional segment cache is %s',
+  'preserves retained history when the legacy segment cache is %s',
   async (cache) => {
     const { home, store, session, records, indexPath } = await fixture([
       [user('first'), event('first')],
@@ -359,6 +359,8 @@ it.each(['missing', 'partial'] as const)(
     ]);
     await store.close();
     const index = JSON.parse(await readFile(indexPath, 'utf8'));
+    delete index.sessions[0].stateFormat;
+    delete index.sessions[0].resume.state;
     if (cache === 'missing') delete index.sessions[0].segments;
     else index.sessions[0].segments.splice(1, 1);
     await writeFile(indexPath, JSON.stringify(index));
@@ -385,6 +387,9 @@ it('does not retain a removed tail when an older segment cache predates durable 
   ]);
   await store.close();
   const index = JSON.parse(await readFile(indexPath, 'utf8'));
+  // Current writers publish the predecessor before rotating; this is a legacy index.
+  delete index.sessions[0].stateFormat;
+  delete index.sessions[0].resume.state;
   const retained = records.slice(0, 3);
   index.sessions[0].segments = [
     {

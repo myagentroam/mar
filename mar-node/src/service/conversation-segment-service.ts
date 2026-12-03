@@ -70,6 +70,7 @@ export function conversationSegments(turn: NodeConversationTurn): ConversationSe
       index,
       status: (latest ? turn.status : 'SUCCEEDED') as ConversationSegment['status'],
       ...(turn.rewind === undefined ? {} : { rewind: turn.rewind }),
+      ...(turn.rollbackBoundary === undefined ? {} : { rollbackBoundary: turn.rollbackBoundary }),
       items: projectedItems,
       startedAt: projectedItems[0]?.startedAt ?? turn.startedAt,
       completedAt: latest
