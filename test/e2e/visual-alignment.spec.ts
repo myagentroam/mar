@@ -731,8 +731,8 @@ test('Unified hints preserve keyboard actions, details and disabled semantics', 
   await expect(compact).toHaveCSS('border-radius', '7px');
   await compact.focus();
   const hint = page.locator('.mar-tooltip:visible');
-  await expect(hint).toContainText('42000 of 100000');
-  await expect(hint).toContainText('GC: 3 · 12345 tokens');
+  await expect(hint).toContainText('Context Window: 42k / 100k tokens (42%)');
+  await expect(hint).toContainText('GC: 3 · 12k tokens');
   await expect(hint).toContainText(/click to compact/iu);
   await expect(compact).not.toHaveAttribute('title');
   await compact.press('Escape');
@@ -767,9 +767,10 @@ test('Escape dismisses a focused hint before its containing dialog', async ({ pa
 
 test('Touch Context details stay readable without stealing the compact action', async ({
   browser
-}) => {
+}, testInfo) => {
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2,
     isMobile: true,
     hasTouch: true
   });
@@ -794,8 +795,10 @@ test('Touch Context details stay readable without stealing the compact action', 
     expect(point.hit).toBe(true);
     expect(point.disabled).toBe(false);
     await page.touchscreen.tap(point.x, point.y);
-    await expect(hint).toContainText('42000 of 100000');
-    await expect(hint).toContainText('GC: 3 · 12345 tokens');
+    const usageLine = 'Context Window: 42k / 100k tokens (42%)';
+    const gcLine = 'GC: 3 · 12k tokens';
+    await expect(hint).toContainText(usageLine);
+    await expect(hint).toContainText(gcLine);
     await expect(hint).toContainText('currently unavailable');
     await expect(compact).toHaveAttribute('aria-disabled', 'true');
     await expect(page.getByRole('dialog', { name: 'Compact Context', exact: true })).toHaveCount(0);
@@ -806,10 +809,19 @@ test('Touch Context details stay readable without stealing the compact action', 
     await compact.tap();
     const dialog = page.getByRole('dialog', { name: 'Compact Context', exact: true });
     await expect(dialog).toBeVisible();
-    await expect(
-      dialog.getByText('Compact the current conversation’s context?', { exact: true })
-    ).toBeVisible();
-    await expect(dialog).not.toContainText('tokens');
+    const question = 'Compact the current conversation’s context?';
+    const prompt = dialog.getByText(question, { exact: true });
+    const stats = dialog.getByText(`${usageLine} ${gcLine}`, { exact: true });
+    await expect(prompt).toBeVisible();
+    await expect(stats).toBeVisible();
+    expect((await stats.innerText()).split('\n')).toEqual([usageLine, gcLine]);
+    const questionBox = (await prompt.boundingBox())!;
+    expect((await stats.boundingBox())!.y).toBeGreaterThan(questionBox.y + questionBox.height);
+    await expect(dialog).toHaveAccessibleDescription(`${question} ${usageLine} ${gcLine}`);
+    await dialog.locator('.mar-ui-dialog').screenshot({
+      animations: 'disabled',
+      path: testInfo.outputPath('compact-context-mobile-en.png')
+    });
     await expect(hint).toHaveCount(0);
     await expect(page.getByTestId('compact-count')).toHaveText('0');
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).tap();
@@ -818,9 +830,36 @@ test('Touch Context details stay readable without stealing the compact action', 
     await dialog.getByRole('button', { name: 'Compact', exact: true }).tap();
     await expect(page.getByTestId('compact-count')).toHaveText('1');
     await expect(hint).toHaveCount(0);
+
+    await page.goto(`${fixture.url}visual-alignment.html?mobile=1&context-confirm=1&locale=zh-CN`);
+    await page.locator('.composer-context-button').tap();
+    const chineseDialog = page.getByRole('dialog', { name: '压缩上下文', exact: true });
+    await expect(chineseDialog).toHaveAccessibleDescription(
+      '确定压缩当前会话的上下文吗？ 上下文窗口：42k / 100k tokens (42%) GC：3 次 · 12k tokens'
+    );
+    await expect(chineseDialog.getByRole('button', { name: '压缩', exact: true })).toBeVisible();
+    await chineseDialog.locator('.mar-ui-dialog').screenshot({
+      animations: 'disabled',
+      path: testInfo.outputPath('compact-context-mobile-zh.png')
+    });
   } finally {
     await context.close();
   }
+});
+
+test('Desktop Compact confirmation shows the indicator placeholders with no usage snapshot', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}visual-alignment.html?context-confirm=1&empty-context`);
+  const indicator = page.locator('.composer-context-button');
+  await indicator.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Compact Context', exact: true });
+  await expect(dialog).toHaveAccessibleDescription(
+    'Compact the current conversation’s context? Context Window: 0 / — tokens (0%) GC: 0 · 0 tokens'
+  );
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId('compact-count')).toHaveText('0');
 });
 
 test('Shared tooltip switches between touch, keyboard and mouse without stale input state', async ({

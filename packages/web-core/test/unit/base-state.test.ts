@@ -1038,7 +1038,7 @@ describe('shared Workbench state composition', () => {
       const spy = vi.spyOn(MarMessageBox, 'confirm').mockImplementationOnce(
         () =>
           new Promise((resolve) => {
-            confirm = () => resolve('confirm' as never);
+            confirm = () => resolve('confirm');
           })
       );
       try {
@@ -1051,6 +1051,7 @@ describe('shared Workbench state composition', () => {
             })),
             compactCommand: computed(() => ({ id: 'compact' }) as never),
             canCompact: computed(() => true),
+            contextUsageLabel: ref('Context Window: 0 / — tokens (0%)\nGC: 0 · 0 tokens'),
             notice: vi.fn(),
             request: vi.fn(),
             execute,

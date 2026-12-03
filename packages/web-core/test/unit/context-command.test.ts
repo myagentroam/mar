@@ -9,9 +9,7 @@ vi.mock('../../src/service/message-box-service.js', () => ({
   MarMessageBox: { confirm: vi.fn() }
 }));
 beforeEach(() => {
-  vi.mocked(MarMessageBox.confirm)
-    .mockReset()
-    .mockResolvedValue('confirm' as Awaited<ReturnType<typeof MarMessageBox.confirm>>);
+  vi.mocked(MarMessageBox.confirm).mockReset().mockResolvedValue('confirm');
 });
 
 function fixture() {
@@ -19,6 +17,7 @@ function fixture() {
   const finish = vi.fn(() => true);
   const beginSubmission = vi.fn((): (() => boolean) | undefined => finish);
   const canCompact = ref(true);
+  const contextUsageLabel = ref('Context Window: 42k / 100k tokens (42%)\nGC: 3 · 12k tokens');
   const selectedSession = ref({ id: 'session-1' } as Session);
   const notice = vi.fn();
   const nodeId = ref('node-1');
@@ -27,6 +26,7 @@ function fixture() {
     selectedSession: computed(() => selectedSession.value),
     compactCommand: computed(() => ({ id: 'compact' }) as RunnerCommand),
     canCompact: computed(() => canCompact.value),
+    contextUsageLabel,
     notice,
     request: vi.fn(),
     execute,
@@ -34,21 +34,45 @@ function fixture() {
     currentRevision: () => 0,
     beginSubmission
   });
-  return { service, execute, finish, beginSubmission, canCompact, selectedSession, notice, nodeId };
+  return {
+    service,
+    execute,
+    finish,
+    beginSubmission,
+    canCompact,
+    contextUsageLabel,
+    selectedSession,
+    notice,
+    nodeId
+  };
 }
 
 describe('shared context command', () => {
-  it('confirms before acquiring the submission gate and executing', async () => {
+  it('confirms with the opening usage snapshot before acquiring the submission gate', async () => {
     const f = fixture();
-    vi.mocked(MarMessageBox.confirm).mockResolvedValue(
-      'confirm' as Awaited<ReturnType<typeof MarMessageBox.confirm>>
+    let confirm!: () => void;
+    vi.mocked(MarMessageBox.confirm).mockReturnValueOnce(
+      new Promise((resolve) => {
+        confirm = () => resolve('confirm');
+      })
     );
-    await f.service.compactCurrentContext();
+    const openingUsage = f.contextUsageLabel.value;
+    const pending = f.service.compactCurrentContext();
+    f.contextUsageLabel.value = 'Context Window: 55k / 100k tokens (55%)\nGC: 4 · 15k tokens';
     expect(MarMessageBox.confirm).toHaveBeenCalledWith(
-      'Compact the current conversation’s context?',
+      expect.objectContaining({
+        props: expect.objectContaining({
+          question: 'Compact the current conversation’s context?',
+          contextUsageLabel: openingUsage
+        })
+      }),
       'Compact Context',
       expect.any(Object)
     );
+    expect(f.beginSubmission).not.toHaveBeenCalled();
+    expect(f.execute).not.toHaveBeenCalled();
+    confirm();
+    await pending;
     expect(f.beginSubmission).toHaveBeenCalledWith('session:session-1');
     expect(f.execute).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'session-1' }),
@@ -111,7 +135,7 @@ describe('shared context command', () => {
         if (change === 'working') f.canCompact.value = false;
         else if (change === 'node') f.nodeId.value = 'node-2';
         else f.selectedSession.value = { id: 'session-2' } as Session;
-        return 'confirm' as Awaited<ReturnType<typeof MarMessageBox.confirm>>;
+        return 'confirm';
       });
       await f.service.compactCurrentContext();
       expect(f.beginSubmission).not.toHaveBeenCalled();
