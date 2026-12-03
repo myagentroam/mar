@@ -4,7 +4,8 @@ import {
   projectConversationEvent,
   conversationItemFromEvent,
   activeConversationItem,
-  completedStatusForRun
+  completedStatusForRun,
+  visibleConversationTurn
 } from './session/runtime/conversation-projection.js';
 import { nodeLog } from './operational.js';
 import { safeErrorCode } from './util/safe-error.js';
@@ -537,6 +538,7 @@ export class NodeRuntimeState {
     readonly source?: 'SCHEDULED';
     readonly suppressNotifications?: boolean;
     readonly recentUserMessage?: string;
+    readonly awaitInitialInputCommit?: boolean;
     readonly initiatedByUserId?: number;
     readonly attachments?: readonly NodeMessageAttachmentInput[];
   }): { readonly run: NodeAgentRun; readonly created: boolean } {
@@ -593,6 +595,7 @@ export class NodeRuntimeState {
       completedAt: now
     };
     const turn: NodeConversationTurn = {
+      ...(input.awaitInitialInputCommit ? { pendingInitialInput: input.clientMessageId } : {}),
       id: randomUUID(),
       sessionId: session.id,
       runId: run.id,
@@ -1319,7 +1322,9 @@ export class NodeRuntimeState {
     // position. Runner start/completion timestamps must not move it behind a
     // message that was accepted later. Native Turns without a user timestamp
     // fall back to their own lifecycle time.
-    const all = [...(this.turns.get(input.sessionId) ?? [])]
+    const all = (this.turns.get(input.sessionId) ?? [])
+      .map(visibleConversationTurn)
+      .filter((turn) => turn !== undefined)
       .map((turn, index) => ({ turn, index }))
       .sort((a, b) => {
         const timestamp = (value: NodeConversationTurn) =>
@@ -1340,6 +1345,16 @@ export class NodeRuntimeState {
       historyComplete: this.completeHistorySessions.has(input.sessionId),
       nextCursor: start > 0 ? encodeCursor(input.sessionId, start) : null
     };
+  }
+
+  confirmInitialInput(runId: string): boolean {
+    const turn = this.currentTurnForRun(runId);
+    if (turn?.pendingInitialInput === undefined) return false;
+    this.updateCurrentTurnForRun(
+      runId,
+      ({ pendingInitialInput: _pending, ...confirmed }) => confirmed
+    );
+    return true;
   }
 
   conversationTurnForRun(runId: string): NodeConversationTurn | undefined {
@@ -1369,7 +1384,7 @@ export class NodeRuntimeState {
     if (reference === undefined) return undefined;
     return (this.turns.get(reference.sessionId) ?? []).find((turn) => turn.id === reference.turnId);
   }
-  /** Drop only the settled provisional input, not other visible items or earlier Turns. */
+  /** Drop only the settled provisional input; report whether a public item was removed. */
   discardUncommittedInput(executionId: string, clientMessageId: string): boolean {
     const turn =
       this.conversationTurnForExecution(executionId) ?? this.conversationTurnForRun(executionId);
@@ -1391,7 +1406,7 @@ export class NodeRuntimeState {
     );
     this.turns.set(turn.sessionId, turns);
     this.pruneRetainedExecutionTurns(turn.sessionId, new Set(turns.map(({ id }) => id)));
-    return true;
+    return turn.pendingInitialInput === undefined;
   }
   listConversationItems(input: {
     readonly sessionId: string;

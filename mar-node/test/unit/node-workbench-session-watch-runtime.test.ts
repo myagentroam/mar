@@ -21,10 +21,18 @@ describe('Node Workbench external session observation', () => {
       gitSummary: null
     });
     const connector = new NodeConnector({ reconnect: false, database });
-    const { runtime, runAttachmentService } = connector as unknown as {
+    const internals = connector as unknown as {
       runtime: NodeRuntimeState;
       runAttachmentService: RunAttachmentService;
+      conversationHistoryService: ConversationHistoryService;
+      send(type: string, payload: unknown): void;
     };
+    const { runtime, runAttachmentService, conversationHistoryService } = internals;
+    const sent = vi.spyOn(internals, 'send').mockImplementation(() => undefined);
+    vi.spyOn(conversationHistoryService, 'readOfficial').mockResolvedValue({
+      turns: [],
+      nextCursor: null
+    });
     const preparing = Promise.withResolvers<void>();
     const prepared = Promise.withResolvers<readonly string[]>();
     vi.spyOn(runAttachmentService, 'persistFiles').mockImplementation(() => {
@@ -44,9 +52,46 @@ describe('Node Workbench external session observation', () => {
         clientMessageId: 'stop-early',
         content: 'Keep this draft'
       };
+      const watch = (watchId: string) =>
+        operation(connector, 'session.watch', {
+          sessionId: session.id,
+          workbenchConnectionId: watchId,
+          watchId,
+          mode: 'initial',
+          unit: 'SEGMENT'
+        });
+      await watch('before-send');
+      await vi.waitFor(() =>
+        expect(sent).toHaveBeenCalledWith(
+          'watch.event',
+          expect.objectContaining({
+            type: 'watch.session.snapshot',
+            watchId: 'before-send'
+          })
+        )
+      );
       const sending = operation(connector, 'session.message', message);
       void sending.catch(preparing.reject);
       await preparing.promise;
+      await watch('during-send');
+      await vi.waitFor(() =>
+        expect(sent).toHaveBeenCalledWith(
+          'watch.event',
+          expect.objectContaining({
+            type: 'watch.session.snapshot',
+            watchId: 'during-send',
+            payload: expect.objectContaining({
+              runs: expect.arrayContaining([
+                expect.objectContaining({ status: 'RUNNING', clientMessageId: 'stop-early' })
+              ]),
+              conversation: expect.objectContaining({ segments: [] })
+            })
+          })
+        )
+      );
+      expect(
+        JSON.stringify(sent.mock.calls.filter(([type]) => type === 'watch.event'))
+      ).not.toContain('"kind":"user_message"');
       await operation(connector, 'session.interrupt', { sessionId: session.id });
       prepared.resolve([]);
       await expect(sending).rejects.toThrow('MESSAGE_SEND_CANCELLED');
@@ -54,6 +99,9 @@ describe('Node Workbench external session observation', () => {
         'MESSAGE_SEND_CANCELLED'
       );
       expect(runtime.conversationTail(session.id)).toEqual([]);
+      expect(
+        JSON.stringify(sent.mock.calls.filter(([type]) => type === 'watch.event'))
+      ).not.toContain('"kind":"user_message"');
     } finally {
       prepared.resolve([]);
       await connector.stop();
@@ -70,6 +118,137 @@ describe('Node Workbench external session observation', () => {
     await expect(receipt).resolves.toBe('MESSAGE_INPUT_NOT_CONFIRMED');
     await stopped;
   });
+
+  it.each(['committed', 'handled', 'unconfirmed'] as const)(
+    'publishes the initial user message only on SDK write confirmation (%s)',
+    async (outcome) => {
+      const database = new NodeDatabase(':memory:', 'node-initial-input-visibility');
+      const workspace = database.saveWorkspace({
+        path: process.cwd(),
+        kind: 'DIRECTORY',
+        gitSummary: null
+      });
+      const connector = new NodeConnector({ reconnect: false, database });
+      const internals = connector as unknown as {
+        runtime: NodeRuntimeState;
+        runEventService: RunEventService;
+        continuousRunCoordinator: ContinuousRunCoordinator<unknown>;
+        conversationHistoryService: ConversationHistoryService;
+        send(type: string, payload: unknown): void;
+      };
+      const {
+        runtime,
+        continuousRunCoordinator: coordinator,
+        runEventService,
+        conversationHistoryService
+      } = internals;
+      const sent = vi.spyOn(internals, 'send').mockImplementation(() => undefined);
+      const readOfficial = vi
+        .spyOn(conversationHistoryService, 'readOfficial')
+        .mockResolvedValue({ turns: [], nextCursor: null });
+      try {
+        const session = runtime.createAgentSession({
+          workspaceId: workspace.id,
+          runner: 'mar-agent',
+          nativeControl: 'MAR_MANAGED',
+          externalSessionId: 'input-visibility',
+          cwd: workspace.path
+        });
+        const read = (unit: 'TURN' | 'SEGMENT') =>
+          operation(connector, 'session.turns.list', { sessionId: session.id, unit });
+        await operation(connector, 'session.watch', {
+          sessionId: session.id,
+          mode: 'initial',
+          unit: 'SEGMENT'
+        });
+        await vi.waitFor(() =>
+          expect(sent).toHaveBeenCalledWith(
+            'watch.event',
+            expect.objectContaining({ type: 'watch.session.snapshot' })
+          )
+        );
+
+        const { run } = coordinator.accept({
+          runId: 'input-visibility-run',
+          sessionId: session.id,
+          clientMessageId: 'pending-message',
+          content: 'Show only a saved message',
+          awaitInitialInputCommit: true
+        });
+        const receipt = coordinator.expectInitialInput(run.id);
+        const execution = runtime.createExecution(run.id);
+        const stagedTurn = runtime.conversationTurnForRun(run.id)!;
+        runEventService.emit(execution.id, 'run.started', {}, 'RUNNING');
+        runEventService.emit(execution.id, 'conversation.item', {
+          itemId: 'preflight-tool',
+          kind: 'tool_call',
+          status: 'COMPLETED',
+          payload: { name: 'preflight' }
+        });
+        const segment = expect.objectContaining({ id: 'message:pending-message:segment:0' });
+        expect(await read('SEGMENT')).toMatchObject({
+          segments: [
+            expect.objectContaining({
+              id: 'message:pending-message:segment:0',
+              items: [expect.objectContaining({ kind: 'tool_call' })]
+            })
+          ]
+        });
+        const publicTurns = await read('TURN');
+        expect(JSON.stringify(publicTurns)).not.toContain('pendingInitialInput');
+        expect(JSON.stringify(publicTurns)).not.toContain('"kind":"user_message"');
+        await operation(connector, 'session.watch', {
+          sessionId: session.id,
+          workbenchConnectionId: 'turn-reader',
+          watchId: 'turn-reader',
+          mode: 'initial'
+        });
+        const turnSnapshot = () =>
+          sent.mock.calls.find(
+            ([type, event]) =>
+              type === 'watch.event' &&
+              (event as { type?: string; watchId?: string }).type === 'watch.session.snapshot' &&
+              (event as { watchId?: string }).watchId === 'turn-reader'
+          )?.[1];
+        await vi.waitFor(() =>
+          expect(turnSnapshot()).toMatchObject({
+            payload: { turns: [expect.objectContaining({ id: stagedTurn.id })] }
+          })
+        );
+        expect(JSON.stringify(turnSnapshot())).not.toContain('pendingInitialInput');
+        const watchEvents = () =>
+          JSON.stringify(sent.mock.calls.filter(([type]) => type === 'watch.event'));
+        expect(watchEvents()).not.toContain('"kind":"user_message"');
+
+        coordinator.settleSdkInitialInput(execution.id, outcome);
+        await expect(receipt).resolves.toBe(
+          outcome === 'unconfirmed' ? 'MESSAGE_INPUT_NOT_CONFIRMED' : undefined
+        );
+        expect(JSON.stringify(await read('SEGMENT')).includes('"kind":"user_message"')).toBe(
+          outcome === 'committed'
+        );
+        expect(watchEvents().includes('"kind":"user_message"')).toBe(outcome === 'committed');
+
+        runtime.transitionRun(run.id, 'CANCELLING');
+        runEventService.emit(execution.id, 'run.cancelled', { status: 'CANCELLED' }, 'CANCELLED');
+        if (outcome === 'unconfirmed') {
+          const { pendingInitialInput: _pending, ...native } = stagedTurn;
+          readOfficial.mockResolvedValue({
+            turns: [{ ...native, runId: null, status: 'INTERRUPTED' }],
+            nextCursor: null
+          });
+        }
+        const afterStop = await read('SEGMENT');
+        expect(afterStop).toMatchObject({ segments: [segment] });
+        expect(JSON.stringify(afterStop).includes('"kind":"user_message"')).toBe(
+          outcome !== 'handled'
+        );
+        expect(JSON.stringify(afterStop)).toContain('"kind":"tool_call"');
+      } finally {
+        await connector.stop();
+      }
+    }
+  );
 
   it.each([
     'uncommitted',

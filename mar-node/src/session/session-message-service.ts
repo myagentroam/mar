@@ -368,11 +368,14 @@ export class SessionMessageService {
                   : this.options.runtime.currentExecutionId(active.id)
             }
           : undefined;
+      const awaitInitialInputCommit =
+        userMessage && session.runner === 'mar-agent' && this.options.awaitsMarAgentInput === true;
       const acceptedMessage = {
         runId,
         sessionId: session.id,
         clientMessageId,
         content: publicContent,
+        awaitInitialInputCommit,
         ...(internalGoal || goalMessage?.activated === true ? { goalInput: true as const } : {}),
         ...(internalSchedule ? { source: 'SCHEDULED' as const } : {}),
         ...(input.__suppressNotifications === true ? { suppressNotifications: true } : {}),
@@ -393,10 +396,7 @@ export class SessionMessageService {
         : this.options.coordinator.accept(acceptedMessage, secretEnvironment);
       const submissionId = created.queueItem?.id ?? created.run!.id;
       const initialInput =
-        userMessage &&
-        session.runner === 'mar-agent' &&
-        created.queueItem === undefined &&
-        this.options.awaitsMarAgentInput === true
+        awaitInitialInputCommit && created.queueItem === undefined
           ? this.options.coordinator.expectInitialInput(submissionId)
           : undefined;
       const sessionForPresentation =

@@ -111,9 +111,11 @@ export function composeConversationRuntimePage(
     const index = turns.findIndex((candidate) => sameConversationTurn(candidate, turn));
     if (index < 0) insertConversationTurnChronologically(turns, turn);
     else {
-      const rewind = turn.rewind ?? turns[index]!.rewind;
+      const historical = turns[index]!;
+      const live = retainConfirmedUserInput(historical, turn);
+      const rewind = live.rewind ?? historical.rewind;
       // Runtime owns accepted content, but may not carry the persisted history boundary.
-      turns[index] = rewind === undefined ? turn : { ...turn, rewind };
+      turns[index] = rewind === undefined ? live : { ...live, rewind };
     }
   }
   return { ...runtime, nextCursor: history.nextCursor, turns };
@@ -563,11 +565,15 @@ export class ConversationHistoryService {
         return this.page(null, [], { snapshotSequence, source: 'runtime', readAt });
       // A Runner can record the same Turn before Node timestamps its first Item.
       // A clock boundary alone would admit that copy as older history.
-      const turns = history.turns.filter(
-        (turn) =>
-          latestTurnActivityAt(turn) < beforeAt &&
-          !runtimeTurns.some((candidate) => sameConversationTurn(turn, candidate))
-      );
+      const turns = history.turns.filter((turn) => {
+        const live = runtimeTurns.find((candidate) => sameConversationTurn(turn, candidate));
+        // The initial Watch hydration merges with the live window. Pass along SDK proof
+        // for its unconfirmed Turns, but never add those overlaps to older history pages.
+        if (live !== undefined)
+          return input.cursor === undefined && confirmedUserInput(turn, live) !== undefined;
+        // A staged input can leave the Runtime window empty; no timestamp bounds that history.
+        return beforeAt === 0 || latestTurnActivityAt(turn) < beforeAt;
+      });
       return this.page(
         history.nextCursor === null
           ? null
@@ -813,11 +819,37 @@ function decodeIdleMarHistoryCursor(
   }
 }
 
+function confirmedUserInput(historical: NodeConversationTurn, live: NodeConversationTurn) {
+  if (live.pendingInitialInput === undefined) return undefined;
+  const committed = historical.items.find((item) => item.id === historical.userItemId);
+  return committed?.kind === 'user_message' &&
+    isPlainRecord(committed.payload) &&
+    committed.payload.clientMessageId === live.pendingInitialInput
+    ? committed
+    : undefined;
+}
+
+/** Once history proves the input exists, an unconfirmed Runtime projection cannot hide it. */
+function retainConfirmedUserInput(
+  historical: NodeConversationTurn,
+  live: NodeConversationTurn
+): NodeConversationTurn {
+  const committed = confirmedUserInput(historical, live);
+  if (committed === undefined) return live;
+  const { pendingInitialInput: _pending, ...confirmed } = live;
+  return {
+    ...confirmed,
+    userItemId: committed.id,
+    items: [{ ...committed, turnId: live.id, runId: live.runId }, ...live.items]
+  };
+}
+
 /** Retained MAR output owns its matched Turn, never the entire shared Session. */
 function mergeMarAgentRuntimeTurn(
   native: NodeConversationTurn,
   local: NodeConversationTurn
 ): NodeConversationTurn {
+  local = retainConfirmedUserInput(native, local);
   const nativeErrors = local.items.some((item) => item.kind === 'error')
     ? []
     : native.items.filter((item) => item.kind === 'error');
@@ -968,14 +1000,14 @@ function mergeRuntimeUserMetadata(
 }
 
 function conversationTurnKey(turn: NodeConversationTurn): string {
-  const messageId = conversationClientMessageId(turn);
+  const messageId = turn.pendingInitialInput ?? conversationClientMessageId(turn);
   return messageId === null ? `turn:${turn.id}` : `message:${messageId}`;
 }
 
 function sameConversationTurn(left: NodeConversationTurn, right: NodeConversationTurn): boolean {
   if (left.id === right.id) return true;
-  const leftMessageId = conversationClientMessageId(left);
-  const rightMessageId = conversationClientMessageId(right);
+  const leftMessageId = left.pendingInitialInput ?? conversationClientMessageId(left);
+  const rightMessageId = right.pendingInitialInput ?? conversationClientMessageId(right);
   if (leftMessageId !== null && rightMessageId !== null) return leftMessageId === rightMessageId;
   if (left.userItemId !== null && right.userItemId !== null) return false;
   // Runtime namespaces stable Runner Items by Run. A failure before input

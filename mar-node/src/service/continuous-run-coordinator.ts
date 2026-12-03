@@ -53,6 +53,7 @@ interface AcceptedMessage {
   readonly sessionId: string;
   readonly clientMessageId: string;
   readonly content: string;
+  readonly awaitInitialInputCommit?: boolean;
   readonly goalInput?: true;
   readonly source?: 'SCHEDULED';
   readonly suppressNotifications?: boolean;
@@ -94,7 +95,7 @@ export interface ExecutionTerminalResult {
   readonly recorded: ReturnType<NodeRuntimeState['appendRunEvent']>;
   readonly finalStatus?: 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED';
   readonly manuallyInterrupted: boolean;
-  readonly discardedInput?: true;
+  readonly removedVisibleInput?: true;
   readonly goalUpdate?: { readonly session: NodeAgentSession; readonly goal: GoalState };
   readonly queueChangedSessionId?: string;
 }
@@ -206,13 +207,29 @@ export class ContinuousRunCoordinator<TAttachment> {
     return this.initialInputReceipts.get(runId)?.promise;
   }
 
-  settleSdkInitialInput(executionId: string, outcome: 'accepted' | 'unconfirmed'): void {
+  settleSdkInitialInput(
+    executionId: string,
+    outcome: 'committed' | 'handled' | 'unconfirmed'
+  ): void {
     const run = this.options.runtime.getRun(executionId);
-    if (run && this.options.runtime.currentExecutionId(run.id) === executionId)
-      this.settleInitialInput(
-        run.id,
-        outcome === 'unconfirmed' ? 'MESSAGE_INPUT_NOT_CONFIRMED' : undefined
-      );
+    if (!run || this.options.runtime.currentExecutionId(run.id) !== executionId) return;
+    const publish = outcome === 'committed' && this.options.runtime.confirmInitialInput(run.id);
+    this.settleInitialInput(
+      run.id,
+      outcome === 'unconfirmed' ? 'MESSAGE_INPUT_NOT_CONFIRMED' : undefined
+    );
+    // The SDK commit releases both the HTTP receipt and the staged Conversation item.
+    if (publish) {
+      try {
+        this.publishCurrentTurn(run.id);
+      } catch (error) {
+        // A live delivery failure cannot change the SDK outcome; snapshots use Runtime state.
+        nodeLog('run.initial-input.publish.failed', {
+          runId: run.id,
+          errorCode: safeErrorCode(error, 'CONVERSATION_PUBLICATION_FAILED')
+        });
+      }
+    }
   }
 
   private settleInitialInput(runId: string, code: string | undefined): void {
@@ -275,14 +292,14 @@ export class ContinuousRunCoordinator<TAttachment> {
         input.status === 'CANCELLED' || manuallyInterrupted ? 'INTERRUPTED' : input.status;
       this.options.runtime.finishRun(run.id, finalStatus);
     }
-    const discardedInput =
+    const removedVisibleInput =
       uncommittedClientMessageId !== undefined &&
       this.options.runtime.discardUncommittedInput(input.executionId, uncommittedClientMessageId);
     return {
       recorded,
       manuallyInterrupted,
       ...(finalStatus === undefined ? {} : { finalStatus }),
-      ...(discardedInput ? { discardedInput: true } : {}),
+      ...(removedVisibleInput ? { removedVisibleInput: true } : {}),
       ...goalResult,
       ...(stop === undefined ? {} : { queueChangedSessionId: run.sessionId })
     };

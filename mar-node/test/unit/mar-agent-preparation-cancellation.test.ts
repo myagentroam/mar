@@ -243,7 +243,7 @@ it.each(['run', 'plan'] as const)(
       await vi.waitFor(() =>
         expect(f.host.settleSdkInitialInput).toHaveBeenCalledExactlyOnceWith(
           'awaiting-input',
-          'accepted'
+          'committed'
         )
       );
       expect(f.host.emit).not.toHaveBeenCalledWith(

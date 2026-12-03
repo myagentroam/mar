@@ -1,6 +1,6 @@
 ---
 title: Conversations, Tools, and Notifications
-lastUpdated: 2026-12-03
+lastUpdated: 2026-12-04
 ---
 
 # Conversations, Tools, and Notifications
@@ -59,7 +59,7 @@ The Server waits up to 60 seconds. If Rewind times out, the Node may still be cr
 
 Completed user messages also show Rollback after Rewind when the session declares native history-truncation support. MAR Agent supports it; Codex supports it only for native `paginated` sessions, not legacy history. Claude Code and the currently integrated OpenCode history API do not provide a compatible history-only truncation operation. After confirmation, Rollback does not create a branch: it permanently removes the selected user message and all later history from the current session. It never rolls back Workspace files. In regular Workspace sessions, Rollback preserves the current Composer draft instead of restoring the removed message. Unexecuted queue items also retain their content, order, and paused state; rollback does not resume them automatically. The session must be idle, but its queue need not be empty. A failed request shows the actual error without optimistically changing the displayed history or draft.
 
-In a regular MAR Agent Workspace session, a directly sent message clears the composer only after it is saved to history. If a stop confirms the message was never saved, the temporary message disappears and the text stays in the composer. Saved messages remain available for Rollback. Attachments are not automatically uploaded again.
+In a regular MAR Agent Workspace session, a directly sent message appears in the conversation only after it is saved. The composer clears when it receives confirmation. You can stop while the send is pending. If the message was not saved, the text stays in the composer and there is nothing to roll back. Stopping does not remove a saved message. Attachments are not automatically uploaded again.
 
 If the Workbench cannot confirm whether your message was saved, the draft stays in the composer and is not resent automatically. A connection or sign-in error on a manual retry does not mean the original message was not saved. Once the service is available again, check the conversation history before retrying.
 

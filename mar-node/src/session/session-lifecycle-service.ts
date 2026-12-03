@@ -22,6 +22,10 @@ import { normalizeSessionPrompt } from '../runner/personal-instructions.js';
 import { resolveWorkspaceExecutionDirectory } from '../workspace/path-access.js';
 import { checkSessionAdmission } from './operation-admission.js';
 import { safeErrorCode } from '../util/safe-error.js';
+import {
+  publicConversationTurn,
+  visibleConversationTurn
+} from './runtime/conversation-projection.js';
 
 const AGENT_GOAL_START = Symbol('agent-goal-start');
 /** Internal creation intent, independent of whether the message has an Agent sender. */
@@ -502,10 +506,11 @@ export class SessionLifecycleService {
       const turn = this.options.runtime.conversationTurnForRun(message.run.id);
       if (session === undefined || run === undefined || turn === undefined)
         throw new Error('SESSION_START_FAILED');
+      const visibleTurn = visibleConversationTurn(turn);
       return {
         session: this.options.present(session),
         run,
-        turn,
+        ...(visibleTurn === undefined ? {} : { turn: publicConversationTurn(visibleTurn) }),
         delivery: message.delivery,
         idempotent: message.idempotent,
         auditReceipt: {

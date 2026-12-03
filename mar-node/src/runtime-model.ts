@@ -97,6 +97,8 @@ export interface NodeConversationItem {
 }
 
 export interface NodeConversationTurn {
+  /** Internal: keeps the staged input and its segment identity until SDK write confirmation. */
+  readonly pendingInitialInput?: string;
   readonly id: string;
   readonly sessionId: string;
   readonly runId: string | null;

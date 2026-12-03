@@ -250,7 +250,7 @@ export class RunEventService {
     let finalStatus: ExecutionTerminalResult['finalStatus'];
     let observedTerminalStatus: RunnerExecutionStatus | undefined;
     let manuallyInterrupted = false;
-    let discardedInput = false;
+    let removedVisibleInput = false;
     if (terminalExecution) {
       const parsedStop = isPlainRecord(payload)
         ? permissionStopSchema.safeParse(payload.permissionStop)
@@ -267,7 +267,7 @@ export class RunEventService {
       recorded = result.recorded;
       if (recorded === undefined) return;
       finalStatus = result.finalStatus;
-      discardedInput = result.discardedInput === true;
+      removedVisibleInput = result.removedVisibleInput === true;
       // An accepted current Execution can settle while its Run retains the queue and lease.
       observedTerminalStatus = finalStatus;
       if (observedTerminalStatus === undefined && currentExecutionId === executionId)
@@ -347,7 +347,7 @@ export class RunEventService {
           (previousGroups.get(item.id)?.id !== item.processGroup?.id ||
             previousGroups.get(item.id)?.isStart !== item.processGroup?.isStart)
       );
-    if (discardedInput) {
+    if (removedVisibleInput) {
       // Ordinary refreshes merge history and would keep the discarded provisional Turn.
       this.options.resetConversationWatch?.(run.sessionId);
     } else if (targetsCurrentTurn)
@@ -383,7 +383,7 @@ export class RunEventService {
     // A completed reply has already been delivered through its own stream event. Only a
     // continuing Run, an exceptional termination, or a pending item needs a final Turn update.
     if (
-      !discardedInput &&
+      !removedVisibleInput &&
       targetsCurrentTurn &&
       createdTurn === undefined &&
       (finalStatus !== 'SUCCEEDED' ||
