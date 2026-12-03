@@ -241,7 +241,7 @@ async function saveCopy(): Promise<void> {
                 >
                   <button
                     ref="noteActions"
-                    class="mar-icon-action notes-tab-action"
+                    class="mar-icon-action mar-icon-action--inline notes-tab-action"
                     type="button"
                     :aria-label="t('notes.actions')"
                   >

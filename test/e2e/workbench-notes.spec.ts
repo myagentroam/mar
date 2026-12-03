@@ -105,17 +105,23 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
     await expect(text).toHaveValue(scratchpad);
     const desktopColors = await expectConnectedEditor(desktop);
     await expect(desktop.getByText('Synced', { exact: true })).toHaveCount(0);
+    await actions.hover();
+    await expect(actions).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await actions.click();
     await expect(page.getByRole('menuitem', { name: 'Delete note' })).toHaveAttribute(
       'aria-disabled',
       'true'
     );
-    await expect(page.getByRole('menuitem', { name: 'All notes' })).toBeFocused();
+    const allNotes = page.getByRole('menuitem', { name: 'All notes' });
+    await expect(allNotes).toBeFocused();
+    await allNotes.hover();
+    await expect(actions).toHaveAttribute('aria-expanded', 'true');
+    await expect(actions).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await page.keyboard.press('Escape');
     await expect(actions).toBeFocused();
     await expect(desktop).toBeVisible();
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('menuitem', { name: 'All notes' })).toBeFocused();
+    await expect(allNotes).toBeFocused();
     await page.keyboard.press('Enter');
     const backToNote = desktop.getByRole('button', { name: 'Back to note' });
     await expect(backToNote).toBeFocused();
