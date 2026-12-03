@@ -287,21 +287,40 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
 
       await actions.tap();
       await expect(right).toHaveAttribute('aria-disabled', 'true');
-      await left.tap();
+      await left.press('Enter');
       await expect(dialog.getByRole('tab')).toHaveText([
         'Scratchpad',
         'Before release',
         'To verify'
       ]);
       await expect(note).toHaveAttribute('aria-selected', 'true');
+      await expect(actions).toBeFocused();
 
-      await actions.tap();
-      await right.tap();
-      await expect(dialog.getByRole('tab')).toHaveText([
-        'Scratchpad',
-        'To verify',
-        'Before release'
-      ]);
+      const started = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      await mobile.route('**/api/workbench/notes', async (route) => {
+        if (route.request().method() === 'PUT') {
+          started.resolve();
+          await resume.promise;
+        }
+        await route.continue();
+      });
+      try {
+        await actions.tap();
+        await right.tap();
+        await started.promise;
+        await mobileText.focus();
+        resume.resolve();
+        await expect(dialog.getByRole('tab')).toHaveText([
+          'Scratchpad',
+          'To verify',
+          'Before release'
+        ]);
+        await expect(mobileText).toBeFocused();
+      } finally {
+        resume.resolve();
+        await mobile.unrouteAll({ behavior: 'wait' });
+      }
       await dialog.getByRole('tab', { name: 'Scratchpad' }).tap();
       await expect(mobileText).toHaveValue(scratchpad);
     });

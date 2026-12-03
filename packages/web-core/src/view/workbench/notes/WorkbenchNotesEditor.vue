@@ -21,6 +21,7 @@ const prefix = useId();
 const root = ref<HTMLElement>();
 const editor = ref<InstanceType<typeof MarInput>>();
 const backToNote = ref<HTMLButtonElement>();
+const noteActions = ref<HTMLButtonElement>();
 const screen = ref<'editor' | 'list'>('editor');
 const lifetime = new AbortController();
 const dragging = ref<string>();
@@ -101,6 +102,15 @@ watch(
 );
 // Removing a composing field when changing tabs/screens need not fire blur.
 watch([selected, screen], () => props.service.endComposition());
+watch(selectedIndex, async () => {
+  const trigger = noteActions.value;
+  if (!trigger || trigger.ownerDocument.activeElement !== trigger) return;
+  // A keyed tab move can blur its focused menu trigger even though the button survives.
+  await nextTick();
+  const document = trigger.ownerDocument;
+  if (trigger.isConnected && document.activeElement === document.body)
+    trigger.focus({ preventScroll: true });
+});
 onBeforeUnmount(() => {
   props.service.endComposition();
   lifetime.abort();
@@ -230,6 +240,7 @@ async function saveCopy(): Promise<void> {
                   @command="command"
                 >
                   <button
+                    ref="noteActions"
                     class="mar-icon-action notes-tab-action"
                     type="button"
                     :aria-label="t('notes.actions')"
