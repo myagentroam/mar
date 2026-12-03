@@ -8,11 +8,27 @@ import { stageSessionSegments } from '../../src/session/store/jsonl/history.js';
 import type { SessionRecord } from '../../src/session/store/types.js';
 import { activeSessionDirectory } from '../support/jsonl-session-path.js';
 
-it('forks a 220 MB history with 413 diff resources within the 15-second request budget', async () => {
+it('forks a 220 MB history with diff and image resources within the 15-second request budget', async () => {
   const home = await mkdtemp(join(tmpdir(), 'mar-large-session-fork-'));
   let store = await JsonlSessionStore.open(home);
   try {
     const session = await store.createSession({ workspace: home, title: 'Source' });
+    const imageBytes = Buffer.alloc(64 * 1024);
+    const images = [];
+    for (let i = 0; i < 128; i++) {
+      imageBytes.writeUInt32LE(i);
+      images.push(
+        await store.persistResource(session.id, {
+          mimeType: 'image/png',
+          dataBase64: imageBytes.toString('base64')
+        })
+      );
+    }
+    await store.append(session.id, {
+      type: 'turn.user',
+      turnId: 'attachments',
+      payload: { prompt: 'Inspect attachments', images }
+    });
     const records = await store.read(session.id);
     await store.close();
     const directory = await activeSessionDirectory(home, session.id);
@@ -90,7 +106,8 @@ it('forks a 220 MB history with 413 diff resources within the 15-second request 
       JSON.stringify({
         records: records.length,
         bytes,
-        resources: references.length,
+        diffResources: references.length,
+        imageResources: images.length,
         durationMs: Math.round(durationMs),
         budgetMs: 15_000
       })
@@ -98,8 +115,13 @@ it('forks a 220 MB history with 413 diff resources within the 15-second request 
     expect(durationMs).toBeLessThan(15_000);
     const branchDirectory = await activeSessionDirectory(home, branch.id);
     expect(await readdir(join(branchDirectory, 'tool_results'))).toEqual(['index.json']);
+    expect(await readdir(join(branchDirectory, 'resources'))).toHaveLength(images.length * 2);
     expect((await store.readPage(branch.id, { limit: 1 })).records.at(-1)?.turnId).toBe('boundary');
     await store.delete(session.id);
+    expect(await store.readResource(branch.id, images.at(-1)!.resourceId)).toEqual({
+      mimeType: 'image/png',
+      dataBase64: imageBytes.toString('base64')
+    });
     expect(
       (await store.readToolResultResource(branch.id, { resourceRef: references[0]! })).content
     ).toBe('+'.repeat(3653));

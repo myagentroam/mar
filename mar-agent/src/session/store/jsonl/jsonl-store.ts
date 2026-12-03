@@ -133,7 +133,8 @@ import {
   readRecordsFromTail,
   readRecordsAtPositions,
   readRecordsThroughTurn,
-  readUnindexedJsonlTail
+  readUnindexedJsonlTail,
+  segmentNumberFromPath
 } from './records.js';
 import type {
   RestoredSessionInputImage,
@@ -939,24 +940,36 @@ export class JsonlSessionStore implements SessionStore {
     try {
       const meta = this.#shared.index.sessions.find((item) => item.id === sessionId);
       if (!meta) throw new AgentError('MAR_AGENT_SESSION_NOT_FOUND', 'Session was not found.');
-      const indexedSegments = meta.segments;
-      let segmentIndex = 0;
-      let matchingSegments = indexedSegments !== undefined;
+      const originalPaths: string[] = [];
+      const originalSegments: NonNullable<SessionMeta['segments']> = [];
+      let reusable = meta.storage?.encoding === 2;
+      let previousSequence = 0;
       const originalPositions = new Map<number, StateRecordPosition>();
-      // Check optional cache bounds during the history read already required by rollback.
+      // The writer lease fixes the physical prefix. Rebuild its bounds as we read it;
+      // a stale index must not force untouched segments to be rewritten.
       const records = await this.#serializeRecordOperation(sessionId, () =>
-        this.#readRecords(sessionId, undefined, {
+        this.#readRecords(sessionId, meta, {
           onPosition: (record, position) => {
+            reusable &&= record.sequence > previousSequence;
+            previousSequence = record.sequence;
             if (canLocateStateRecord(record)) originalPositions.set(record.sequence, position);
           },
-          onSegment: (path, segment) => {
-            const indexed = indexedSegments?.[segmentIndex];
-            segmentIndex++;
-            matchingSegments &&=
-              indexed !== undefined &&
-              path === this.#segmentPath(sessionId, indexed.number, meta) &&
-              segment[0]?.sequence === indexed.firstSequence &&
-              segment.at(-1)?.sequence === indexed.lastSequence;
+          onSegment: (path, segment, bytes) => {
+            originalPaths.push(path);
+            if (!reusable) return;
+            const number = segmentNumberFromPath(path);
+            const first = segment[0];
+            const last = segment.at(-1);
+            if (number === undefined || number < 1 || bytes === undefined || !first || !last) {
+              reusable = false;
+              return;
+            }
+            originalSegments.push({
+              number,
+              firstSequence: first.sequence,
+              lastSequence: last.sequence,
+              bytes
+            });
           }
         })
       );
@@ -964,16 +977,10 @@ export class JsonlSessionStore implements SessionStore {
         throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Session history is corrupt.');
       const boundaryIndex = rollbackBoundaryIndex(records, input);
       const retained = records.slice(0, boundaryIndex + 1);
-      // Migrated v1 histories may preserve duplicate or non-increasing sequences.
-      const reuseSegments =
-        matchingSegments &&
-        segmentIndex === indexedSegments?.length &&
-        records.every(
-          (record, index) => index === 0 || record.sequence > records[index - 1]!.sequence
-        );
       return await this.#replaceHistory(meta, retained, {
         kind: 'rollback',
-        reuseSegments,
+        originalPaths,
+        originalSegments: reusable ? originalSegments : undefined,
         originalPositions
       });
     } catch (error) {
@@ -1431,7 +1438,7 @@ export class JsonlSessionStore implements SessionStore {
     options?:
       | { throughTurn: string }
       | {
-          onSegment: (path: string, records: readonly SessionRecord[]) => void;
+          onSegment: (path: string, records: readonly SessionRecord[], bytes?: number) => void;
           onPosition?: RecordPositionObserver;
         }
   ): Promise<SessionRecord[]> {
@@ -1451,8 +1458,14 @@ export class JsonlSessionStore implements SessionStore {
           return await readRecordsThroughTurn(paths, encoding, options.throughTurn);
         const records: SessionRecord[] = [];
         for (const path of paths) {
-          const segment = await readRecords(path, encoding, options?.onPosition);
-          options?.onSegment(path, segment);
+          let bytes: number | undefined;
+          const segment = await readRecords(
+            path,
+            encoding,
+            options?.onPosition,
+            options ? (completeBytes) => (bytes = completeBytes) : undefined
+          );
+          options?.onSegment(path, segment, bytes);
           records.push(...segment);
         }
         return records;

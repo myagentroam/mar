@@ -184,7 +184,19 @@ export async function prepareToolResultResources(
   }
   const bodies = new Map<string, { owner: string; bytes: Buffer }>();
   if (resources.size === 0) return bodies;
-  const bySequence = new Map(records.map((record) => [record.sequence, record]));
+  const folder = join(source, 'tool_results');
+  // The source generation is stable for this fork. Keep legacy lookup precedence, but share
+  // one read/parse (including concurrent misses) when inline resources need the common index.
+  let index: ReturnType<typeof readToolResourceIndex> | undefined;
+  const loadIndex = () => (index ??= readToolResourceIndex(folder));
+  let bySequence: Map<number, SessionRecord> | undefined;
+  const readRecord = async (sequence: number) => {
+    if (!bySequence) {
+      bySequence = new Map();
+      for (const record of records) bySequence.set(record.sequence, record);
+    }
+    return bySequence.get(sequence);
+  };
   const pending = resources.values();
   let failure: { error: unknown } | undefined;
   const read = async () => {
@@ -193,8 +205,12 @@ export async function prepareToolResultResources(
       if (next.done) return;
       const { record, resource } = next.value;
       try {
-        const bytes = await readResourceBytes(source, resource, async (sequence) =>
-          bySequence.get(sequence)
+        const bytes = await readResourceBytes(source, resource, readRecord, () =>
+          readToolResourceLocator(
+            join(folder, `${resource.resourceRef}.json`),
+            resource.resourceRef,
+            loadIndex
+          )
         );
         bodies.set(resource.resourceRef, { owner: record.recordId, bytes });
       } catch (error) {
@@ -226,18 +242,22 @@ export async function writeToolResultResourceIndex(
   );
 }
 
+async function readToolResourceIndex(directory: string) {
+  return JSON.parse(await readFile(join(directory, 'index.json'), 'utf8'));
+}
+
 async function readToolResourceLocator(
   path: string,
-  resourceRef: string
+  resourceRef: string,
+  loadIndex = () => readToolResourceIndex(dirname(path))
 ): Promise<ToolResourceLocator | undefined> {
-  let text: string;
+  let value;
   try {
-    text = await readFile(path, 'utf8');
+    value = JSON.parse(await readFile(path, 'utf8'));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    text = await readFile(join(dirname(path), 'index.json'), 'utf8');
+    value = await loadIndex();
   }
-  const value = JSON.parse(text);
   const locator = value?.version === 1 ? value.locators?.[resourceRef] : value;
   if (value?.version === 1 && locator === undefined) return undefined;
   if (
@@ -334,7 +354,7 @@ export async function readToolResultResource(
       : undefined;
   if (!resource)
     throw resourceError('NOT_FOUND', 'Tool resource is not part of this session history.');
-  const bytes = await readResourceBytes(directory, resource, readRecord, locator);
+  const bytes = await readResourceBytes(directory, resource, readRecord, async () => locator);
   let offset = 0;
   if (input.cursor !== undefined) {
     try {
@@ -389,8 +409,8 @@ export async function readToolResultResource(
 async function readResourceBytes(
   directory: string,
   resource: AvailableToolResultResource,
-  readRecord?: (sequence: number) => Promise<SessionRecord | undefined>,
-  knownLocator?: ToolResourceLocator
+  readRecord: (sequence: number) => Promise<SessionRecord | undefined>,
+  loadLocator: () => Promise<ToolResourceLocator | undefined>
 ): Promise<Buffer> {
   try {
     return await readFile(join(directory, 'tool_results', `${resource.resourceRef}.diff`));
@@ -398,14 +418,8 @@ async function readResourceBytes(
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw normalizedResourceError(error);
   }
   try {
-    const locator =
-      knownLocator ??
-      (await readToolResourceLocator(
-        join(directory, 'tool_results', `${resource.resourceRef}.json`),
-        resource.resourceRef
-      ));
-    if (!locator?.bodySequences || !readRecord)
-      throw resourceError('NOT_FOUND', 'Tool resource is unavailable.');
+    const locator = await loadLocator();
+    if (!locator?.bodySequences) throw resourceError('NOT_FOUND', 'Tool resource is unavailable.');
     const chunks: Buffer[] = [];
     for (const sequence of locator.bodySequences) {
       const record = await readRecord(sequence);

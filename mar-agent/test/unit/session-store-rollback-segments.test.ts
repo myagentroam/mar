@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
 import type { SessionRecordInput } from '../../src/session/store/types.js';
@@ -12,6 +12,9 @@ const io = vi.hoisted(() => ({
   stages: [] as string[],
   writeFailure: false,
   syncFailure: false,
+  discoveryFailure: undefined as string | undefined,
+  trackListings: undefined as
+    { firstSegment: string; directory: string; started: boolean; count: number } | undefined,
   closeFailure: undefined as Error | undefined,
   fail: undefined as ((from: string, to: string) => boolean) | undefined,
   failure: Object.assign(new Error('Rollback transaction failure'), { code: 'EIO' })
@@ -20,6 +23,21 @@ vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>();
   return {
     ...fs,
+    readdir: async (...args: Parameters<typeof fs.readdir>) => {
+      if (args[0] === io.discoveryFailure) {
+        io.discoveryFailure = undefined;
+        throw io.failure;
+      }
+      const tracking = io.trackListings;
+      if (tracking?.started && args[0] === tracking.directory && io.stages.length === 0)
+        tracking.count++;
+      return fs.readdir(...args);
+    },
+    readFile: async (...args: Parameters<typeof fs.readFile>) => {
+      const tracking = io.trackListings;
+      if (tracking && args[0] === tracking.firstSegment) tracking.started = true;
+      return fs.readFile(...args);
+    },
     open: async (...args: Parameters<typeof fs.open>) => {
       if (String(args[0]).endsWith('.rollback-tmp')) io.stages.push(String(args[0]));
       const handle = await fs.open(...args);
@@ -68,6 +86,8 @@ afterEach(async () => {
   io.stages = [];
   io.writeFailure = false;
   io.syncFailure = false;
+  io.discoveryFailure = undefined;
+  io.trackListings = undefined;
   io.closeFailure = undefined;
   io.fail = undefined;
   for (const { home, store } of fixtures.splice(0)) {
@@ -263,6 +283,37 @@ it.each(['write', 'promotion', 'index'] as const)(
   }
 );
 
+it('does not leave unjournaled staged files when rollback cannot list retired generations', async () => {
+  const { store, session, directory, records } = await fixture([
+    [user('first')],
+    [event('first'), user('second')],
+    [event('second')]
+  ]);
+  const original = await readdir(directory);
+  io.discoveryFailure = dirname(directory);
+  await expect(store.rollbackSession(session.id, { boundaryTurnId: 'first' })).rejects.toBe(
+    io.failure
+  );
+  expect(io.discoveryFailure).toBeUndefined();
+  expect(await readdir(directory)).toEqual(original);
+  expect(await store.read(session.id)).toEqual(records);
+});
+
+it('uses the segment listing from the locked history read to stage rollback', async () => {
+  const { store, session, directory, records } = await fixture([
+    [user('first')],
+    [event('first'), user('second')],
+    [event('second')]
+  ]);
+  const tracking = { firstSegment: path(directory, 1), directory, started: false, count: 0 };
+  io.trackListings = tracking;
+  await store.rollbackSession(session.id, { boundaryTurnId: 'first' });
+  expect(tracking.started).toBe(true);
+  expect(tracking.count).toBe(0);
+  expect(io.stages).toHaveLength(1);
+  expect(await store.read(session.id)).toEqual(records.slice(0, 3));
+});
+
 it.each([false, true])(
   'recovers a partial transaction without touching reused files (committed=%s)',
   async (committed) => {
@@ -348,12 +399,12 @@ it.each([4, 2])(
   }
 );
 
-it.each(['missing', 'partial'] as const)(
-  'preserves retained history when the legacy segment cache is %s',
+it.each(['missing', 'partial', 'stale'] as const)(
+  'rebuilds segment bounds without rewriting intact history when the segment cache is %s',
   async (cache) => {
-    const { home, store, session, records, indexPath } = await fixture([
+    const { home, store, session, directory, records, segments, indexPath } = await fixture([
       [user('first'), event('first')],
-      [event('first')],
+      [event('first'), event('first')],
       [event('first')],
       [user('second'), event('second')]
     ]);
@@ -362,23 +413,43 @@ it.each(['missing', 'partial'] as const)(
     delete index.sessions[0].stateFormat;
     delete index.sessions[0].resume.state;
     if (cache === 'missing') delete index.sessions[0].segments;
-    else index.sessions[0].segments.splice(1, 1);
+    else if (cache === 'partial') index.sessions[0].segments.splice(1, 1);
+    else Object.assign(index.sessions[0].segments[1], { lastSequence: 4, bytes: 1 });
     await writeFile(indexPath, JSON.stringify(index));
     const reopened = await JsonlSessionStore.open(home);
     try {
-      await reopened.rollbackSession(session.id, {
-        boundaryTurnId: cache === 'missing' ? 'second' : 'first'
+      const original = await stat(path(directory, 2));
+      await reopened.rollbackSession(session.id, { boundaryTurnId: 'first' });
+      expect(await reopened.read(session.id)).toEqual(records.slice(0, 6));
+      expect(io.stages).toEqual([]);
+      expect(await stat(path(directory, 2))).toMatchObject({
+        ino: original.ino,
+        mtimeMs: original.mtimeMs
       });
-      expect(await reopened.read(session.id)).toEqual(
-        cache === 'missing' ? records : records.slice(0, 5)
-      );
-      expect(io.stages).toHaveLength(1);
-      expect(basename(io.stages[0]!)).toMatch(/^events-000001\.jsonl\./u);
+      const updated = JSON.parse(await readFile(indexPath, 'utf8'));
+      expect(updated.sessions[0].segments).toEqual(segments.slice(0, 3));
     } finally {
       await reopened.close();
     }
   }
 );
+
+it('rewrites an incomplete retained segment rather than reusing a torn file', async () => {
+  const { store, session, directory, records } = await fixture([
+    [user('first')],
+    [event('first')],
+    [user('second')]
+  ]);
+  const incomplete = path(directory, 2);
+  const original = await readFile(incomplete, 'utf8');
+  await writeFile(incomplete, `${original}{"recordId":`);
+  await store.rollbackSession(session.id, { boundaryTurnId: 'first' });
+  expect(await store.read(session.id)).toEqual(records.slice(0, 3));
+  const files = (await readdir(directory)).filter((name) => name.endsWith('.jsonl'));
+  expect(files).toEqual(['events-000001.jsonl']);
+  expect(await readFile(path(directory, 1), 'utf8')).toContain(original);
+  await expect(stat(incomplete)).rejects.toMatchObject({ code: 'ENOENT' });
+});
 
 it('does not retain a removed tail when an older segment cache predates durable unindexed writes', async () => {
   const { home, store, session, records, indexPath } = await fixture([

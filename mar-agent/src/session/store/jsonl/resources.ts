@@ -5,6 +5,7 @@ import { AgentError } from '../../../error.js';
 import { isModelImageUrl, type ModelImage } from '../../../model/image.js';
 import { readInputImageBytes } from './images.js';
 import { admitResourceMetadataVersion } from './jsonl-admission.js';
+import { forEachTransactionFile } from './transaction-files.js';
 import type { SessionRecord } from '../types.js';
 
 import type { SessionResource } from '../../resource-contract.js';
@@ -145,7 +146,7 @@ export async function readResource(directory: string, resourceId: string) {
 }
 
 /** Resource identities are SDK-owned metadata, never interpreted as file paths. */
-export function resourceFiles(records: readonly SessionRecord[]): Set<string> {
+function resourceIds(records: readonly SessionRecord[]): Set<string> {
   const ids = new Set<string>();
   const visit = (value: unknown): void => {
     if (Array.isArray(value)) {
@@ -164,7 +165,11 @@ export function resourceFiles(records: readonly SessionRecord[]): Set<string> {
       if (item[key] !== undefined) visit(item[key]);
   };
   for (const record of records) visit(record.payload);
-  return new Set([...ids].flatMap((id) => [`${id}.bin`, `${id}.json`]));
+  return ids;
+}
+
+export function resourceFiles(records: readonly SessionRecord[]): Set<string> {
+  return new Set([...resourceIds(records)].flatMap((id) => [`${id}.bin`, `${id}.json`]));
 }
 
 export async function copyResources(
@@ -172,36 +177,38 @@ export async function copyResources(
   target: string,
   records: readonly SessionRecord[]
 ) {
-  const files = resourceFiles(records);
-  if (!files.size) return;
-  await mkdir(join(target, 'resources'), { recursive: true, mode: 0o700 });
-  for (const file of files) {
-    if (!file.endsWith('.bin')) continue;
-    const resourceId = file.slice(0, -4);
-    const resource = await resourceMetadata(join(source, 'resources'), resourceId);
-    if (resource === undefined) continue;
+  const ids = resourceIds(records);
+  if (!ids.size) return;
+  const from = join(source, 'resources');
+  const to = join(target, 'resources');
+  await mkdir(to, { recursive: true, mode: 0o700 });
+  // Overlap independent durable writes; a failed fork must drain them before removing its directory.
+  await forEachTransactionFile([...ids], async (resourceId) => {
+    const resource = await resourceMetadata(from, resourceId);
+    if (resource === undefined) return;
+    const file = `${resourceId}.bin`;
     let bytes: Buffer;
     try {
-      bytes = await readInputImageBytes(join(source, 'resources'), {
+      bytes = await readInputImageBytes(from, {
         ...resource,
         name: 'image',
         fileName: file
       });
     } catch (error) {
-      if (error instanceof AgentError && error.code === 'MAR_AGENT_IMAGE_UNAVAILABLE') continue;
+      if (error instanceof AgentError && error.code === 'MAR_AGENT_IMAGE_UNAVAILABLE') return;
       throw error;
     }
-    await writeFile(join(target, 'resources', file), bytes, {
+    await writeFile(join(to, file), bytes, {
       mode: 0o600,
       flag: 'wx',
       flush: true
     });
-    await writeFile(join(target, 'resources', `${resourceId}.json`), JSON.stringify(resource), {
+    await writeFile(join(to, `${resourceId}.json`), JSON.stringify(resource), {
       mode: 0o600,
       flag: 'wx',
       flush: true
     });
-  }
+  });
 }
 
 export async function completeResources(directory: string, record: SessionRecord) {

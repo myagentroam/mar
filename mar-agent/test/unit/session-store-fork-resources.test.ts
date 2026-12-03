@@ -151,12 +151,23 @@ it('batches independent fork resources into durable segments without links or pe
 });
 
 it('reforks and truncates private resource bodies with the owning history', async () => {
-  const { home, store, source, resources } = await fixture(2);
-  const fork = await store.forkSession(source.id, { boundaryTurnId: 'turn-1', title: 'Branch' });
-  const next = await store.forkSession(fork.id, { boundaryTurnId: 'turn-1', title: 'Next' });
+  const { home, store, source, resources } = await fixture(3);
+  const fork = await store.forkSession(source.id, { boundaryTurnId: 'turn-2', title: 'Branch' });
+  const forkDirectory = await activeSessionDirectory(home, fork.id);
+  const standaloneRef = resources[0]!.diff.resourceRef;
+  await writeFile(join(forkDirectory, 'tool_results', `${standaloneRef}.diff`), '+legacy\n');
+  let locatorIndexReads = 0;
+  io.read = async (path) => {
+    if (path === join(forkDirectory, 'tool_results', 'index.json')) locatorIndexReads++;
+  };
+  const next = await store.forkSession(fork.id, { boundaryTurnId: 'turn-2', title: 'Next' });
+  expect(locatorIndexReads).toBe(1);
   expect(
     (await store.read(next.id)).filter((record) => record.type === 'tool.resource')
-  ).toHaveLength(2);
+  ).toHaveLength(3);
+  expect(
+    (await store.readToolResultResource(next.id, { resourceRef: standaloneRef })).content
+  ).toBe('+legacy\n');
   await store.rollbackSession(fork.id, { boundaryTurnId: 'turn-0' });
   expect(
     (await store.read(fork.id)).filter((record) => record.type === 'tool.resource')
