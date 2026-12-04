@@ -835,6 +835,72 @@ describe('WorkspaceCodeNavigationService', () => {
     expect(searches).toBe(1);
   });
 
+  it.each([21, 100])('keeps references accurate with %i verified definitions', async (count) => {
+    const content = 'export function foo() {}';
+    const definitions = Array.from(
+      { length: count - 1 },
+      (_, index) => `src/definition-${index}.ts`
+    );
+    const usage = { path: 'src/use.ts', line: 1, column: 1, preview: 'foo();' };
+    const { service, root, entries } = await fixture(async () => ({
+      matches: [
+        ...['src/foo.ts', ...definitions].map((path) => ({
+          path,
+          line: 1,
+          column: 17,
+          preview: content
+        })),
+        usage
+      ],
+      engine: 'NODE',
+      truncated: false,
+      skippedFiles: 0
+    }));
+    for (const path of [...definitions, usage.path]) {
+      const absolute = resolve(root, path);
+      await writeFile(absolute, `${path === usage.path ? usage.preview : content}\n`);
+      const metadata = await stat(absolute);
+      entries.push({
+        path,
+        name: path.slice('src/'.length),
+        kind: 'FILE',
+        size: metadata.size,
+        modifiedAt: metadata.mtimeMs
+      });
+    }
+
+    const result = await eventuallyReady(service, root);
+    expect(result.targets).toHaveLength(20);
+    expect(result.truncated).toBe(true);
+    expect(result.references).toEqual([usage]);
+    expect(result.referenceTruncated).toBe(false);
+  });
+
+  it.each(['Button.jsx', 'Button/index.jsx'])(
+    'resolves an extensionless JSX import to %s without scanning the workspace',
+    async (file) => {
+      const { service, root, candidateRequests } = await fixture();
+      const path = 'src/App.jsx';
+      const target = `src/${file}`;
+      await mkdir(dirname(resolve(root, target)), { recursive: true });
+      await writeFile(resolve(root, target), 'export default function Button() {}\n');
+      const workspace = { id: 'workspace-1', path: root } as never;
+      for (const value of [`./${file}`, './Button']) {
+        await expect(
+          service.definition(workspace, {
+            path,
+            reference: fileReference(value, `import Button from '${value}';`)
+          })
+        ).resolves.toMatchObject({
+          state: 'READY',
+          paths: [expect.objectContaining({ path: target, line: 1 })],
+          truncated: false
+        });
+      }
+      expect(candidateRequests).toEqual([]);
+    }
+  );
+
   it('resolves file specifiers through the current language handler without escaping the workspace', async () => {
     const { service, root, entries, candidateRequests } = await fixture();
     const sourceFiles = [

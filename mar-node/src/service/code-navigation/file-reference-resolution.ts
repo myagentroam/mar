@@ -3,6 +3,7 @@ import type { WorkspaceFileEntry } from '../../workspace/contracts.js';
 import { compareWorkspacePaths } from '../../workspace/path-order.js';
 import { targetPreview, validatePathTarget } from './navigation-target-validator.js';
 import { pathSpecifierResolver } from './navigation-resolution-registry.js';
+import type { PathSpecifierResolver } from './path-specifier-resolver.js';
 
 const MAX_RESULTS = 20;
 
@@ -39,8 +40,16 @@ export async function resolveFileReference(
 ): Promise<FileReferenceResolution> {
   const resolver = pathSpecifierResolver(reference.languageId, reference.value);
   if (resolver === undefined) return { targets: [], truncated: false };
-  const direct = await resolveDirect(root, currentPath, reference, resolver);
-  if (direct.length > 0) return { targets: direct, truncated: false };
+  // Resolvers generate a finite list of exact paths. Missing variants must not
+  // consume the result limit before we probe later variants (e.g. .jsx).
+  const direct = await validateAll(
+    root,
+    reference,
+    resolver.directPaths?.(currentPath, reference.value) ?? [],
+    resolver.anchorLine
+  );
+  if (direct.length > 0)
+    return { targets: direct.slice(0, MAX_RESULTS), truncated: direct.length > MAX_RESULTS };
 
   const rank = resolver.candidateRanking?.(currentPath, reference.value);
   if (rank === undefined) return { targets: [], truncated: false };
@@ -65,31 +74,21 @@ export async function resolveFileReference(
       root,
       reference,
       page.map((candidate) => candidate.path),
-      resolver
+      resolver.anchorLine
     ),
     truncated: ranked.length > MAX_RESULTS || snapshot.truncated
   };
-}
-
-async function resolveDirect(
-  root: string,
-  currentPath: string,
-  reference: FileReference,
-  resolver: ReturnType<typeof pathSpecifierResolver>
-): Promise<readonly FileNavigationTarget[]> {
-  const candidates = resolver?.directPaths?.(currentPath, reference.value) ?? [];
-  return validateAll(root, reference, candidates.slice(0, MAX_RESULTS), resolver);
 }
 
 async function validateAll(
   root: string,
   reference: FileReference,
   paths: readonly string[],
-  resolver: ReturnType<typeof pathSpecifierResolver>
+  anchorLine: PathSpecifierResolver['anchorLine']
 ): Promise<readonly FileNavigationTarget[]> {
   const targets = await Promise.all(
     paths.map(async (path) => {
-      const target = await validatePathTarget(root, path, reference.anchor, resolver?.anchorLine);
+      const target = await validatePathTarget(root, path, reference.anchor, anchorLine);
       return target === undefined
         ? undefined
         : {

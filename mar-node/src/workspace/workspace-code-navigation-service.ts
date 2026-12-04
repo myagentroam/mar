@@ -16,6 +16,7 @@ import {
 } from '../service/code-navigation/ctags-declaration-index.js';
 import { containsSymbol } from '../service/code-navigation/navigation-target-validator.js';
 
+const MAX_DEFINITIONS = 20;
 const MAX_REFERENCES = 100;
 
 export type { WorkspaceSymbolIndexState };
@@ -114,17 +115,18 @@ export class WorkspaceCodeNavigationService {
       return emptyDefinition(declared.state, declared.failure, declared.truncated);
     if (declared.state === 'FAILED')
       return emptyDefinition('FAILED', declared.failure, declared.truncated);
+    // Filter references with every verified definition, not just the visible page.
     const references =
       includeReferences === false || !declared.referencesUsable
         ? { matches: [], truncated: false }
-        : await this.findReferences(workspace, symbol as string, declared.targets);
+        : await this.findReferences(workspace, symbol as string, declared.verifiedTargets);
     return {
       state: declared.state,
-      targets: declared.targets,
+      targets: declared.verifiedTargets.slice(0, MAX_DEFINITIONS),
       references: references.matches,
       referenceTruncated: references.truncated,
       paths: [],
-      truncated: declared.truncated
+      truncated: declared.truncated || declared.verifiedTargets.length > MAX_DEFINITIONS
     };
   }
 
@@ -172,17 +174,16 @@ export class WorkspaceCodeNavigationService {
       const definitionLocations = new Set(
         definitions.map((target) => `${target.path}:${target.line}`)
       );
-      const matches = search.matches
-        .filter(
-          (match) =>
-            !definitionLocations.has(`${match.path}:${match.line}`) &&
-            containsSymbol(match.preview, symbol)
-        )
-        .slice(0, MAX_REFERENCES)
-        .map(({ path, line, column, preview }) => ({ path, line, column, preview }));
+      const references = search.matches.filter(
+        (match) =>
+          !definitionLocations.has(`${match.path}:${match.line}`) &&
+          containsSymbol(match.preview, symbol)
+      );
       return {
-        matches,
-        truncated: search.truncated || search.matches.length > MAX_REFERENCES
+        matches: references
+          .slice(0, MAX_REFERENCES)
+          .map(({ path, line, column, preview }) => ({ path, line, column, preview })),
+        truncated: search.truncated || references.length > MAX_REFERENCES
       };
     } catch {
       return { matches: [], truncated: false };

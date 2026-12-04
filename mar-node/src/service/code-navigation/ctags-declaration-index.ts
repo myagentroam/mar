@@ -43,7 +43,6 @@ const MAX_SOURCE_BYTES = 4 * 1024 * 1024;
 const MAX_INDEX_BYTES = 8 * 1024 * 1024 * 1024;
 const MAX_TAGS_BYTES = 512 * 1024 * 1024;
 const MAX_CANDIDATES = 100;
-const MAX_RESULTS = 20;
 
 export type SymbolIndexFailure = 'SYMBOL_INDEX_BUILD_FAILED' | 'SYMBOL_INDEX_LIMIT_EXCEEDED';
 
@@ -367,7 +366,8 @@ export class CtagsDeclarationIndex {
     symbol: string
   ): Promise<{
     readonly state: WorkspaceSymbolIndexState;
-    readonly targets: readonly DeclarationTarget[];
+    /** All verified hits within the lookup budget, before the response limit. */
+    readonly verifiedTargets: readonly DeclarationTarget[];
     readonly truncated: boolean;
     /**
      * False only for the persisted-manifest fallback, where targets are
@@ -378,7 +378,12 @@ export class CtagsDeclarationIndex {
     readonly failure?: SymbolIndexFailure;
   }> {
     if (!(await this.available()))
-      return { state: 'UNAVAILABLE', targets: [], truncated: false, referencesUsable: true };
+      return {
+        state: 'UNAVAILABLE',
+        verifiedTargets: [],
+        truncated: false,
+        referencesUsable: true
+      };
     const location = await this.location(workspace.path, workspace.id);
     const cachedCandidates = this.options.files.peekContentCandidates(workspace);
     const forceRefreshGeneration = this.forceFreshCandidates.get(workspace.id);
@@ -394,16 +399,16 @@ export class CtagsDeclarationIndex {
         if (failure !== undefined)
           return {
             state: 'FAILED',
-            targets: [],
+            verifiedTargets: [],
             truncated: false,
             referencesUsable: true,
             failure
           };
         this.startPreparation(workspace, location);
-        return { state: 'BUILDING', targets: [], truncated: false, referencesUsable: true };
+        return { state: 'BUILDING', verifiedTargets: [], truncated: false, referencesUsable: true };
       }
       if (generation !== undefined) {
-        const { targets, truncated } = await this.findTargets(generation, {
+        const { verifiedTargets, truncated } = await this.findTargets(generation, {
           symbol,
           currentPath,
           root: await realpath(workspace.path)
@@ -415,7 +420,7 @@ export class CtagsDeclarationIndex {
         });
         return {
           state: 'STALE',
-          targets,
+          verifiedTargets,
           truncated: truncated || generation.manifest.truncated,
           referencesUsable: false
         };
@@ -429,7 +434,7 @@ export class CtagsDeclarationIndex {
       if (failure !== undefined)
         return {
           state: 'FAILED',
-          targets: [],
+          verifiedTargets: [],
           truncated: prepared.truncated,
           referencesUsable: true,
           failure
@@ -437,25 +442,25 @@ export class CtagsDeclarationIndex {
       this.startBuild(prepared, location);
       return {
         state: 'BUILDING',
-        targets: [],
+        verifiedTargets: [],
         truncated: prepared.truncated,
         referencesUsable: true
       };
     }
     const fresh = generation.manifest.sourceFingerprint === prepared.sourceFingerprint;
-    const { targets, truncated } = await this.findTargets(generation, {
+    const { verifiedTargets, truncated } = await this.findTargets(generation, {
       symbol,
       currentPath,
       root: prepared.root,
       eligiblePaths: prepared.eligiblePaths
     });
     if (!fresh) {
-      if (targets.length === 0) {
+      if (verifiedTargets.length === 0) {
         const failure = this.takeFailure(location);
         if (failure !== undefined)
           return {
             state: 'FAILED',
-            targets: [],
+            verifiedTargets: [],
             truncated: false,
             referencesUsable: true,
             failure
@@ -463,7 +468,7 @@ export class CtagsDeclarationIndex {
         this.startBuild(prepared, location, generation.manifest);
         return {
           state: 'BUILDING',
-          targets: [],
+          verifiedTargets: [],
           truncated: prepared.truncated,
           referencesUsable: true
         };
@@ -472,7 +477,7 @@ export class CtagsDeclarationIndex {
     }
     return {
       state: fresh ? 'READY' : 'STALE',
-      targets,
+      verifiedTargets,
       // READY is derived from the current snapshot, so its truncation flag must
       // follow that snapshot. A stale generation keeps its own manifest flag.
       truncated: truncated || prepared.truncated || (!fresh && generation.manifest.truncated),
@@ -484,7 +489,10 @@ export class CtagsDeclarationIndex {
   private async findTargets(
     generation: DeclarationGeneration,
     query: DeclarationQuery
-  ): Promise<{ readonly targets: readonly DeclarationTarget[]; readonly truncated: boolean }> {
+  ): Promise<{
+    readonly verifiedTargets: readonly DeclarationTarget[];
+    readonly truncated: boolean;
+  }> {
     const handle = await open(generation.tags, 'r');
     try {
       const size = (await handle.stat()).size;
@@ -528,14 +536,11 @@ export class CtagsDeclarationIndex {
           preview: await validateSymbolTarget(query.root, tag, query.symbol, fingerprint)
         }))
       );
-      const targets = valid
+      const verifiedTargets = valid
         .flatMap(({ record, preview }) => (preview === undefined ? [] : [{ ...record, preview }]))
         .sort((left, right) => compareTargets(left, right, query.currentPath))
         .map(({ path, line, kind, scope, preview }) => ({ path, line, kind, scope, preview }));
-      return {
-        targets: targets.slice(0, MAX_RESULTS),
-        truncated: truncated || targets.length > MAX_RESULTS
-      };
+      return { verifiedTargets, truncated };
     } finally {
       await handle.close();
     }
