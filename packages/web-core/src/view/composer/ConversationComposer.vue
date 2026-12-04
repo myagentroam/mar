@@ -84,12 +84,10 @@ const draftLocked = computed(
 );
 // Select one display state without changing the underlying connection or Run state.
 const status = computed(() => {
-  if (props.submitting) return { kind: 'sending', label: translate('workbench.sending') };
-  if (props.connectionLabel)
-    return { kind: 'connection', label: props.connectionLabel, busy: props.connectionBusy };
+  if (props.submitting) return { label: translate('workbench.sending'), busy: true };
+  if (props.connectionLabel) return { label: props.connectionLabel, busy: props.connectionBusy };
   if (props.working)
     return {
-      kind: 'activity',
       label: props.workingLabel,
       busy: props.workingBusy,
       elapsed: props.elapsedLabel
@@ -201,12 +199,7 @@ const emit = defineEmits<{
     <div ref="composerElement" class="composer">
       <span v-if="status" class="composer-working">
         <MarBusyIndicator v-if="status.busy" class="composer-busy-indicator" />
-        <span
-          role="status"
-          aria-live="polite"
-          :class="{ 'composer-submitting': status.kind === 'sending' }"
-          >{{ status.label }}</span
-        >
+        <span role="status" aria-live="polite">{{ status.label }}</span>
         <span v-if="status.elapsed" class="composer-elapsed">{{ status.elapsed }}</span>
       </span>
       <div
@@ -418,10 +411,6 @@ const emit = defineEmits<{
   height: 10px;
   border-width: 1.5px;
   color: inherit;
-}
-
-.composer-submitting {
-  color: var(--mar-text-secondary);
 }
 
 /* Keep the centered draft in place when its status appears. */

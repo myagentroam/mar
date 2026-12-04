@@ -165,8 +165,9 @@ for (const { width, theme, lateSuccess } of [
       await expect(agent).toBeDisabled();
       const status = page.locator('.composer-working');
       await expect(status.getByRole('status')).toHaveText('发送中...');
-      await expect(status.locator('.composer-busy-indicator, .composer-elapsed')).toHaveCount(0);
-      await expect(page.locator('.composer-toolbar .composer-submitting')).toHaveCount(0);
+      await expect(status.locator('.composer-busy-indicator')).toBeVisible();
+      await expect(status.locator('.composer-elapsed')).toHaveCount(0);
+      await expect(page.locator('.composer-toolbar').getByRole('status')).toHaveCount(0);
       const statusBox = (await status.boundingBox())!;
       expect(statusBox.y).toBeLessThan(before!.y);
       expect(statusBox.x).toBeLessThan(before!.x + before!.width / 2);
@@ -200,7 +201,7 @@ for (const { width, theme, lateSuccess } of [
         requests[count]!(lateSuccess);
         expect((await lateResponse).status()).toBe(lateSuccess ? 200 : 503);
         if (lateSuccess) {
-          await expect(page.locator('.composer-submitting')).toHaveCount(0);
+          await expect(status.getByText('发送中...', { exact: true })).toHaveCount(0);
           await expect(page.getByRole('button', { name: '停止运行' })).toBeVisible();
         } else {
           await expect(send).toHaveAttribute('aria-busy', 'true');

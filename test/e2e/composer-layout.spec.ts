@@ -53,9 +53,13 @@ for (const theme of ['daylight', 'dark']) {
         else await expect(hostedAction).toBeDisabled();
         if (state === 'submitting') {
           await expect(hostedAction).toHaveAttribute('aria-busy', 'true');
-          await expect(page.locator('.composer-working').getByRole('status')).toHaveText(
-            'Sending...'
-          );
+          const status = page.locator('.composer-working');
+          const color = theme === 'daylight' ? 'rgb(0, 95, 214)' : 'rgb(77, 163, 255)';
+          await expect(status.getByRole('status')).toHaveText('Sending...');
+          await expect(status.getByRole('status')).toHaveCSS('color', color);
+          const ring = status.locator('.composer-busy-indicator');
+          await expect(ring).toBeVisible();
+          await expect(ring).toHaveCSS('color', color);
           await expect(hostedToolbar.getByRole('status')).toHaveCount(0);
         }
         expect(await composerActionStyle(hostedAction)).toEqual(

@@ -31,13 +31,17 @@ test('Shared conversation can Stop while a send is waiting for its receipt', asy
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await pending;
   await expect(composer).toHaveValue('Keep this draft');
+  const status = page.locator('.composer-working');
+  const sending = status.getByRole('status').filter({ hasText: /^Sending\.\.\.$/u });
+  await expect(sending).toBeVisible();
+  await expect(status.locator('.composer-busy-indicator')).toBeVisible();
   const cancelled = page.waitForResponse(
     (response) =>
       response.url().endsWith('/participants-test/messages') && response.status() === 409
   );
   await stop.click();
   await cancelled;
-  await expect(page.locator('.composer-submitting')).toHaveCount(0);
+  await expect(sending).toHaveCount(0);
   await expect(composer).toHaveValue('Keep this draft');
 });
 

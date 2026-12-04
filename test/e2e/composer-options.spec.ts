@@ -121,7 +121,7 @@ for (const locale of ['en-US', 'zh-CN']) {
         element.style.width = `${width}px`;
       }, width);
       await expect(toolbar.locator('.composer-keyboard-hint')).toBeHidden();
-      await expect(toolbar.locator('.composer-submitting')).toHaveCount(0);
+      await expect(toolbar.getByRole('status')).toHaveCount(0);
       await expect(toolbar.locator('.composer-send-button')).toHaveAttribute('aria-busy', 'true');
     }
     await page.setViewportSize({ width: 390, height: 844 });
