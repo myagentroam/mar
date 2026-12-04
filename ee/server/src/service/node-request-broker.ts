@@ -407,10 +407,12 @@ export class NodeRequestBroker {
       this.connectionPolicy.supportsDurableExecutionInput?.(nodeId) !== true
     )
       throw new NodeRequestAdmissionError('NODE_UPGRADE_REQUIRED');
+    const goalCommand =
+      operation === 'session.command.execute' && record(data) && data.commandId === 'goal';
     const [prepared, browserUseEnabled] = await Promise.all([
       this.services.gitForwarding.prepare(nodeId, operation, data, user.userId),
       // Project from the authenticated actor/workspace; never forward a caller-supplied flag.
-      workInput && workspaceId !== undefined
+      (workInput || goalCommand) && workspaceId !== undefined
         ? (this.services
             .browserUseAllowed?.(nodeId, { userId: user.userId, workspaceId })
             ?.catch(() => false) ?? false)

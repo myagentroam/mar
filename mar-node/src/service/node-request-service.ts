@@ -124,7 +124,9 @@ export class NodeRequestService {
                   .sessionHash,
                 __requestUserId: authorization.userId,
                 ...((payload.operation === 'session.start' ||
-                  payload.operation === 'session.message') &&
+                  payload.operation === 'session.message' ||
+                  (payload.operation === 'session.command.execute' &&
+                    input.commandId === 'goal')) &&
                 authorization.browserUseEnabled === true
                   ? { __browserUseEnabled: true }
                   : {}),

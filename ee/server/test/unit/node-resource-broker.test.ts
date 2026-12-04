@@ -725,13 +725,17 @@ it.each(['session.start', 'session.message', 'conversation.hosted.message'])(
   }
 );
 
-it.each(['session.start', 'session.message'])(
-  'projects Browser Use from authorized Server state for %s, not the input',
-  async (operation) => {
+it.each([
+  { operation: 'session.start', data: {} },
+  { operation: 'session.message', data: {} },
+  { operation: 'session.command.execute', data: { commandId: 'goal', input: '/goal Verify' } }
+])(
+  'projects Browser Use from authorized Server state for $operation, not the input',
+  async ({ operation, data }) => {
     const f = fixture();
     f.services.browserUseAllowed.mockResolvedValueOnce(true);
-    await f.call(operation, { __browserUseEnabled: false }, {}, 'w');
-    await f.call(operation, { __browserUseEnabled: true }, {}, 'w');
+    await f.call(operation, { ...data, __browserUseEnabled: false }, {}, 'w');
+    await f.call(operation, { ...data, __browserUseEnabled: true }, {}, 'w');
     expect(f.sent.map(({ payload }) => payload.userAuthorization)).toMatchObject([
       { browserUseEnabled: true },
       { browserUseEnabled: false }
@@ -739,3 +743,11 @@ it.each(['session.start', 'session.message'])(
     expect(f.services.browserUseAllowed).toHaveBeenCalledWith('n', { userId: 2, workspaceId: 'w' });
   }
 );
+
+it('does not project Browser Use for unrelated session commands', async () => {
+  const f = fixture();
+  f.services.browserUseAllowed.mockResolvedValue(true);
+  await f.call('session.command.execute', { commandId: 'compact', input: '/compact' }, {}, 'w');
+  expect(f.services.browserUseAllowed).not.toHaveBeenCalled();
+  expect(f.sent[0]?.payload.userAuthorization).toMatchObject({ browserUseEnabled: false });
+});

@@ -27,9 +27,15 @@ const model: MarAgentRuntimeModelConfiguration = {
 
 // @test-covers mar-node/src/service/goal-continuation-coordinator.ts
 // @test-covers mar-node/src/runner/mar-agent/managed-run-controller.ts
-it.each([true, false])(
-  'uses only the trusted Browser Use hint across Goal rounds (%s)',
-  async (enabled) => {
+// @test-covers mar-node/src/service/node-request-service.ts
+it.each([
+  { operation: 'session.message', enabled: true },
+  { operation: 'session.message', enabled: false },
+  { operation: 'session.command.execute', enabled: true },
+  { operation: 'session.command.execute', enabled: false }
+])(
+  'uses only the trusted Browser Use hint from $operation across Goal rounds ($enabled)',
+  async ({ operation, enabled }) => {
     const cwd = await realpath(await mkdtemp(join(tmpdir(), 'mar-browser-use-goal-')));
     const database = new NodeDatabase(':memory:', 'node-browser-use-goal');
     const connector = new NodeConnector({
@@ -52,7 +58,7 @@ it.each([true, false])(
         runId: string,
         type: string,
         data: unknown,
-        status: 'RUNNING' | 'SUCCEEDED'
+        status: 'RUNNING' | 'SUCCEEDED' | 'INTERRUPTED'
       ): void;
       marAgentRunController: {
         run(input: { runId: string; input: string; browserUseEnabled: boolean }): Promise<void>;
@@ -73,11 +79,12 @@ it.each([true, false])(
         modelId: model.id,
         access: 'full-access'
       });
-      await node.executeNodeOperation('session.command.execute', {
-        sessionId: session.id,
-        commandId: 'goal',
-        input: '/goal'
-      });
+      if (operation === 'session.message')
+        await node.executeNodeOperation('session.command.execute', {
+          sessionId: session.id,
+          commandId: 'goal',
+          input: '/goal'
+        });
       const send = vi.fn();
       const requests = new NodeRequestService({
         nodeId: () => 'node-browser-use-goal',
@@ -85,36 +92,43 @@ it.each([true, false])(
         execute: node.executeNodeOperation.bind(node),
         send
       });
-      const issuedAt = Date.now();
-      const operation = 'session.message';
-      const requestId = 'goal-message';
-      await requests.handle(
-        createEnvelope(
-          'node.request',
-          {
-            operation,
-            data: {
-              sessionId: session.id,
-              clientMessageId: 'goal-start',
-              content: 'Complete the objective',
-              marAgentModel: model,
-              __browserUseEnabled: !enabled
-            },
-            userAuthorization: {
-              userId,
-              sessionHash: 'a'.repeat(43),
-              nodeId: 'node-browser-use-goal',
+      async function submit(requestId: string, objective: string, browserUseEnabled: boolean) {
+        const issuedAt = Date.now();
+        await requests.handle(
+          createEnvelope(
+            'node.request',
+            {
               operation,
-              requestId,
-              issuedAt,
-              expiresAt: issuedAt + 15_000,
-              browserUseEnabled: enabled
-            }
-          },
-          { id: requestId }
-        )
-      );
-      expect(send).toHaveBeenCalledWith('node.response', { result: expect.anything() }, requestId);
+              data: {
+                sessionId: session.id,
+                ...(operation === 'session.message'
+                  ? { clientMessageId: requestId, content: objective }
+                  : { commandId: 'goal', input: `/goal ${objective}` }),
+                marAgentModel: model,
+                __browserUseEnabled: !browserUseEnabled
+              },
+              userAuthorization: {
+                userId,
+                sessionHash: 'a'.repeat(43),
+                nodeId: 'node-browser-use-goal',
+                operation,
+                requestId,
+                issuedAt,
+                expiresAt: issuedAt + 15_000,
+                browserUseEnabled
+              }
+            },
+            { id: requestId }
+          )
+        );
+        expect(send).toHaveBeenCalledWith(
+          'node.response',
+          { result: expect.anything() },
+          requestId
+        );
+      }
+      const objective = 'Complete the objective';
+      await submit('goal-start', objective, enabled);
       await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
       const first = run.mock.calls[0]![0];
       expect(first).toMatchObject({
@@ -127,7 +141,7 @@ it.each([true, false])(
       const next = run.mock.calls[1]![0];
       expect(next.runId).not.toBe(first.runId);
       expect(next).toMatchObject({
-        input: expect.stringContaining('Complete the objective'),
+        input: expect.stringContaining(objective),
         browserUseEnabled: enabled
       });
       // Shared browser checks use the active Run's user and Workspace, not the hint.
@@ -135,6 +149,26 @@ it.each([true, false])(
         initiatedByUserId: userId,
         workspaceId: workspace.id
       });
+
+      if (operation === 'session.command.execute') {
+        const editedObjective = 'Finish the revised objective';
+        await submit('goal-edit', editedObjective, !enabled);
+        // The mocked Runner does not acknowledge the replacement interrupt itself.
+        node.emitRunEvent(next.runId, 'run.completed', {}, 'INTERRUPTED');
+        await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(3));
+        const edited = run.mock.calls[2]![0];
+        expect(edited).toMatchObject({
+          input: expect.stringContaining(editedObjective),
+          browserUseEnabled: !enabled
+        });
+
+        node.emitRunEvent(edited.runId, 'run.completed', {}, 'SUCCEEDED');
+        await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(4));
+        expect(run.mock.calls[3]![0]).toMatchObject({
+          input: expect.stringContaining(editedObjective),
+          browserUseEnabled: !enabled
+        });
+      }
     } finally {
       await connector.stop();
       await rm(cwd, { recursive: true, force: true });
