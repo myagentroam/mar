@@ -22,7 +22,7 @@ export async function validateSymbolTarget(
   root: string,
   target: NavigationTagRecord,
   symbol: string,
-  expectedFingerprint: string | undefined
+  expectedFingerprint: string
 ): Promise<string | undefined> {
   const actual = await validatedFile(root, target.path, expectedFingerprint);
   if (actual === undefined) return undefined;
@@ -33,11 +33,10 @@ export async function validateSymbolTarget(
 export async function validatePathTarget(
   root: string,
   path: string,
-  expectedFingerprint: string | undefined,
   anchor: string | undefined,
   anchorLine: PathSpecifierResolver['anchorLine']
 ): Promise<{ readonly line: number; readonly preview: string } | undefined> {
-  const actual = await validatedFile(root, path, expectedFingerprint);
+  const actual = await validatedFile(root, path);
   if (actual === undefined) return undefined;
   const line =
     anchor === undefined || anchorLine === undefined
@@ -51,7 +50,7 @@ export async function validatePathTarget(
 async function validatedFile(
   root: string,
   path: string,
-  expectedFingerprint: string | undefined
+  expectedFingerprint?: string
 ): Promise<string | undefined> {
   const requested = resolve(root, ...path.split('/'));
   const requestedMetadata = await lstat(requested).catch(() => undefined);

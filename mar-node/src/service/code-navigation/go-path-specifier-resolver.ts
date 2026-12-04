@@ -5,18 +5,17 @@ function accepts(value: string): boolean {
   return /^(?:[A-Za-z0-9][A-Za-z0-9._-]*)(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)+$/u.test(value);
 }
 
-function matches(path: string, _currentPath: string, specifier: string): boolean {
-  if (!path.endsWith('.go')) return false;
-  const directory = path.slice(0, path.lastIndexOf('/'));
-  return packageSuffixes(specifier).some((suffix) => matchesPathSuffix(directory, suffix));
-}
-
-function score(path: string, _currentPath: string, specifier: string): number {
-  const directory = path.slice(0, path.lastIndexOf('/'));
-  const index = packageSuffixes(specifier).findIndex((suffix) =>
-    matchesPathSuffix(directory, suffix)
-  );
-  return index < 0 ? Number.MAX_SAFE_INTEGER : index * 10_000 + path.length;
+function candidateRanking(
+  _currentPath: string,
+  specifier: string
+): (path: string) => number | undefined {
+  const suffixes = packageSuffixes(specifier);
+  return (path) => {
+    if (!path.endsWith('.go')) return undefined;
+    const directory = path.slice(0, path.lastIndexOf('/'));
+    const index = suffixes.findIndex((suffix) => matchesPathSuffix(directory, suffix));
+    return index < 0 ? undefined : index * 10_000 + path.length;
+  };
 }
 
 function packageSuffixes(specifier: string): readonly string[] {
@@ -29,8 +28,7 @@ function packageSuffixes(specifier: string): readonly string[] {
 export const goPathSpecifierResolver: PathSpecifierResolver = {
   id: 'go.path-specifier',
   accepts,
-  matches,
-  score
+  candidateRanking
 };
 
 export const goNavigationResolutionDefinition = {

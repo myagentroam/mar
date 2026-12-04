@@ -7,18 +7,19 @@ function accepts(value: string): boolean {
   return /^(?:\.\.?\/)?(?:[A-Za-z0-9_$+.-]+\/)*[A-Za-z0-9_$+.-]+$/u.test(value);
 }
 
-function matches(path: string, currentPath: string, specifier: string): boolean {
-  return candidates(currentPath, specifier).some(
-    (candidate) => path === candidate || matchesPathSuffix(path, candidate)
-  );
-}
-
-function score(path: string, currentPath: string, specifier: string): number {
+function candidateRanking(
+  currentPath: string,
+  specifier: string
+): (path: string) => number | undefined {
+  // Relative includes are probed directly first; only an unresolved include may
+  // fall back to the existing suffix search over shared candidates.
   const resolvedCandidates = candidates(currentPath, specifier);
-  const exact = resolvedCandidates.indexOf(path);
-  if (exact >= 0) return exact;
-  const suffix = resolvedCandidates.findIndex((candidate) => matchesPathSuffix(path, candidate));
-  return suffix >= 0 ? resolvedCandidates.length + suffix + path.length : Number.MAX_SAFE_INTEGER;
+  return (path) => {
+    const exact = resolvedCandidates.indexOf(path);
+    if (exact >= 0) return exact;
+    const suffix = resolvedCandidates.findIndex((candidate) => matchesPathSuffix(path, candidate));
+    return suffix >= 0 ? resolvedCandidates.length + suffix + path.length : undefined;
+  };
 }
 
 function candidates(currentPath: string, specifier: string): readonly string[] {
@@ -30,9 +31,8 @@ function candidates(currentPath: string, specifier: string): readonly string[] {
 export const cFamilyPathSpecifierResolver: PathSpecifierResolver = {
   id: 'c-family.path-specifier',
   accepts,
-  directCandidates: candidates,
-  matches,
-  score
+  directPaths: candidates,
+  candidateRanking
 };
 
 function createCFamilyNavigationResolutionDefinition(

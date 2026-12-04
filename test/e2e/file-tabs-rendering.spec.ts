@@ -615,7 +615,9 @@ for (const width of [1280, 390]) {
         const next = page.getByRole('button', { name: 'Browse next tabs' });
         await next.focus();
         await expect(next).toBeFocused();
-        await expect(next).toHaveCSS('outline', 'rgb(175, 121, 208) solid 2px');
+        await expect(next).toHaveCSS('outline-style', 'solid');
+        await expect(next).toHaveCSS('outline-width', '2px');
+        await expect(next).toHaveCSS('outline-color', 'rgb(175, 121, 208)');
         await expect(next).toHaveCSS('outline-offset', '-2px');
       }
       await expect(tabs.nth(0)).toHaveAttribute('tabindex', '0');
@@ -639,7 +641,9 @@ for (const width of [1280, 390]) {
       await page.keyboard.press('Tab');
       await expect(lastClose).toBeFocused();
       await expect(lastClose).toBeInViewport({ ratio: 0.99 });
-      await expect(lastClose).toHaveCSS('outline', 'rgb(175, 121, 208) solid 2px');
+      await expect(lastClose).toHaveCSS('outline-style', 'solid');
+      await expect(lastClose).toHaveCSS('outline-width', '2px');
+      await expect(lastClose).toHaveCSS('outline-color', 'rgb(175, 121, 208)');
       await page.keyboard.press('Shift+Tab');
       await expect(tabs.nth(11)).toBeFocused();
       await page.keyboard.press('Home');
@@ -1028,7 +1032,7 @@ for (const source of ['workspace', 'parent'] as const) {
   }
 }
 
-for (const kind of ['symbol', 'file'] as const) {
+for (const kind of ['symbol', 'file', 'markdown'] as const) {
   for (const cancelled of [false, true]) {
     test(`submodule Diff ${kind} navigation keeps its source identity (cancelled=${cancelled})`, async ({
       page
@@ -1039,8 +1043,24 @@ for (const kind of ['symbol', 'file'] as const) {
       try {
         let changesRequests = 0;
         const navigationPaths: string[] = [];
-        const afterText = kind === 'symbol' ? 'export const value = 1;' : 'import "./target";';
-        const needle = kind === 'symbol' ? 'value' : './target';
+        const markdownRequests: Array<{
+          reference: {
+            value: string;
+            from: number;
+            to: number;
+            sourceContext: { text: string; position: number };
+          };
+        }> = [];
+        const afterText =
+          kind === 'markdown'
+            ? '[guide reference][guide]\n\n[guide]: ./target.txt\n\n```md\n[code sample](./fake.txt)\n```'
+            : kind === 'symbol'
+              ? 'export const value = 1;'
+              : 'import "./target";';
+        const needle =
+          kind === 'markdown' ? 'guide reference' : kind === 'symbol' ? 'value' : './target';
+        const path = kind === 'markdown' ? 'docs/guide.md' : 'src/main.ts';
+        const afterLines = afterText.split('\n');
         await page.route('**/api/workspaces/workspace/changes?*', async (route) => {
           changesRequests += 1;
           await metadata;
@@ -1049,7 +1069,11 @@ for (const kind of ['symbol', 'file'] as const) {
         await page.route('**/api/workspaces/workspace/changes/diff?*', (route) =>
           route.fulfill({
             json: {
-              diff: { binary: false, text: `@@ -1 +1 @@\n-before\n+${afterText}`, afterText }
+              diff: {
+                binary: false,
+                text: `@@ -1 +1,${afterLines.length} @@\n-before\n+${afterLines.join('\n+')}`,
+                afterText
+              }
             }
           })
         );
@@ -1068,6 +1092,8 @@ for (const kind of ['symbol', 'file'] as const) {
         );
         await page.route('**/api/workspaces/workspace/symbols/definition*', (route) => {
           const request = route.request();
+          if (kind === 'markdown' && request.method() === 'POST')
+            markdownRequests.push(request.postDataJSON());
           navigationPaths.push(
             request.method() === 'POST'
               ? (request.postDataJSON() as { path: string }).path
@@ -1094,7 +1120,7 @@ for (const kind of ['symbol', 'file'] as const) {
           workspaceId: 'workspace',
           fileTabKind: 'WORKTREE_DIFF',
           repositoryPath: 'packages/child',
-          path: 'src/main.ts'
+          path
         });
         await page.goto(`${fixture.url}file-tabs.html?${parameters}`);
         if (cancelled) {
@@ -1105,7 +1131,19 @@ for (const kind of ['symbol', 'file'] as const) {
           .locator('#open-standalone-submodule')
           .evaluate((button: HTMLButtonElement) => button.click());
         const frame = page.locator('.workspace-file-page-frame:visible');
-        const line = frame.locator('[data-diff-line-content]').filter({ hasText: afterText });
+        if (kind === 'markdown') {
+          const sample = frame
+            .locator('[data-diff-line-content]')
+            .filter({ hasText: './fake.txt' });
+          const point = await navigationPoint(sample, './fake.txt');
+          await page.keyboard.down('Control');
+          await page.mouse.move(point.x, point.y);
+          await expect(frame.locator('.diff-code-navigation-target')).toHaveCount(0);
+          await page.mouse.click(point.x, point.y);
+          await page.keyboard.up('Control');
+          expect(changesRequests).toBe(0);
+        }
+        const line = frame.locator('[data-diff-line-content]').filter({ hasText: afterLines[0]! });
         await expect(line).toBeVisible();
         const point = await line.evaluate((element, text) => {
           const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
@@ -1144,7 +1182,17 @@ for (const kind of ['symbol', 'file'] as const) {
           ).toContainText('other.ts');
         } else {
           await expect.poll(() => navigationPaths.length).toBeGreaterThan(0);
-          expect(navigationPaths.every((path) => path === 'packages/child/src/main.ts')).toBe(true);
+          expect(navigationPaths.every((source) => source === `packages/child/${path}`)).toBe(true);
+          if (kind === 'markdown') {
+            expect(markdownRequests).toHaveLength(1);
+            const { reference } = markdownRequests[0]!;
+            const { text, position } = reference.sourceContext;
+            expect(text).toBe(afterText);
+            expect(reference.value).toBe('./target.txt');
+            expect(position).toBeGreaterThanOrEqual(reference.from);
+            expect(position).toBeLessThan(reference.to);
+            expect(text.slice(reference.from, reference.to)).toBe(afterLines[0]);
+          }
         }
       } finally {
         allowChanges();
@@ -1791,6 +1839,207 @@ test('Mobile Back closes one preview layer and restores its history state', asyn
     await expect(page.getByText('Files closed')).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expectRestoredHistory();
+  } finally {
+    await fixture.close();
+  }
+});
+
+async function navigationPoint(line: import('@playwright/test').Locator, text: string) {
+  return line.evaluate((element, needle) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      const offset = node.textContent!.indexOf(needle);
+      if (offset < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, offset);
+      range.setEnd(node, offset + needle.length);
+      const rectangle = range.getBoundingClientRect();
+      return { x: rectangle.x + rectangle.width / 2, y: rectangle.y + rectangle.height / 2 };
+    }
+    throw new Error('Navigation token was not found');
+  }, text);
+}
+
+for (const [member, path, source, token] of [
+  [
+    'markdown link',
+    'docs/guide.md',
+    '[guide](./target.txt)\n\nGuide prose words.\n\n[example label][sample]\n\n```md\n[sample]: ./example.txt\n```\n',
+    'guide'
+  ],
+  ['plain text', 'notes.txt', 'guide target prose\n', 'guide'],
+  ['absolute TypeScript import', 'src/absolute.ts', 'import "/assets/config.js";\n', 'config']
+] as const) {
+  test(`Code navigation only offers targets on ${member} source lines`, async ({ page }) => {
+    const fixture = await startCustomThemeFixture('test/e2e/support/file-tabs.html');
+    const requests: string[] = [];
+    let truncatedResponse = false;
+    try {
+      await page.route('**/api/workspaces/workspace/files/read?*', (route) => {
+        const requested = new URL(route.request().url()).searchParams.get('path');
+        const content = requested === path ? source : 'export {};';
+        return route.fulfill({
+          json: {
+            file: {
+              encoding: 'utf-8',
+              content,
+              size: content.length,
+              revision: 'r1',
+              nextOffset: null
+            }
+          }
+        });
+      });
+      await page.route('**/api/workspaces/workspace/symbols/definition*', (route) => {
+        requests.push(route.request().method());
+        return route.fulfill({
+          json: {
+            definition: {
+              state: 'READY',
+              targets: [],
+              references: [],
+              paths: truncatedResponse ? [{ path: 'docs/target.txt', line: 1, kind: 'file' }] : [],
+              truncated: truncatedResponse
+            }
+          }
+        });
+      });
+      await page.goto(
+        `${fixture.url}file-tabs.html?navigation-ownership&navigation-any-file=${encodeURIComponent(path)}`
+      );
+      await page.locator('#open-navigation-path').click();
+      const frame = page.locator('.workspace-file-page-frame:visible');
+      const line = frame.locator('.cm-line').filter({ hasText: token });
+      await expect(line.first()).toBeVisible();
+      if (path.endsWith('.md')) {
+        const link = frame.locator('.cm-line').filter({ hasText: '[guide](./target.txt)' });
+        const linkPoint = await navigationPoint(link, './target.txt');
+        await page.keyboard.down('Control');
+        await page.mouse.move(linkPoint.x, linkPoint.y);
+        await expect(frame.locator('.cm-code-navigation-target')).toHaveText('./target.txt');
+        await page.mouse.click(linkPoint.x, linkPoint.y);
+        await page.keyboard.up('Control');
+        await expect.poll(() => requests).toEqual(['POST']);
+
+        // Labels, prose and reference definitions in code are not file targets.
+        requests.splice(0);
+        for (const [row, token] of [
+          ['[guide](./target.txt)', 'guide'],
+          ['Guide prose words.', 'prose'],
+          ['[example label][sample]', 'example label']
+        ] as const) {
+          const textLine = frame.locator('.cm-line').filter({ hasText: row });
+          const point = await navigationPoint(textLine, token);
+          await page.keyboard.down('Control');
+          await page.mouse.move(point.x, point.y);
+          await expect(frame.locator('.cm-code-navigation-target')).toHaveCount(0);
+          await page.mouse.click(point.x, point.y);
+          await page.keyboard.up('Control');
+          expect(requests).toEqual([]);
+        }
+
+        // An incomplete response does not auto-open its only visible result.
+        truncatedResponse = true;
+        await page.keyboard.down('Control');
+        await page.mouse.click(linkPoint.x, linkPoint.y);
+        await page.keyboard.up('Control');
+        await expect(
+          frame.getByText('Search limits were reached. Navigation results may be incomplete.')
+        ).toBeVisible();
+        const candidate = frame.getByRole('option', { name: /docs\/target\.txt/ });
+        await expect(candidate).toBeVisible();
+        await candidate.click();
+        await expect(page.getByRole('tab', { name: /target\.txt/ })).toHaveAttribute(
+          'aria-selected',
+          'true'
+        );
+      } else {
+        const wordPoint = await navigationPoint(line.first(), token);
+        await page.keyboard.down('Control');
+        await page.mouse.move(wordPoint.x, wordPoint.y);
+        await expect(frame.locator('.cm-code-navigation-target')).toHaveCount(0);
+        await page.mouse.click(wordPoint.x, wordPoint.y);
+        await page.keyboard.up('Control');
+        await expect(frame.locator('.file-navigation-dropdown')).toHaveCount(0);
+        await expect(frame.locator('.cm-code-navigation-destination')).toHaveCount(0);
+        expect(requests).toEqual([]);
+      }
+    } finally {
+      await fixture.close();
+    }
+  });
+}
+
+test('long UTF-8 source lines submit one bounded window that still contains the link', async ({
+  page
+}) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/file-tabs.html');
+  const bodies: Array<{
+    path: string;
+    reference: {
+      value: string;
+      sourceContext: { text: string; position: number; from?: number; to?: number };
+    };
+  }> = [];
+  try {
+    // The link stays in the first 8 KiB of the line; the line itself is far
+    // larger, so the editor must trim it instead of submitting the whole row.
+    const source = `[guide](./target.txt) ${'é'.repeat(6_000)}\n`;
+    await page.route('**/api/workspaces/workspace/files/read?*', (route) =>
+      route.fulfill({
+        json: {
+          file: {
+            encoding: 'utf-8',
+            content: source,
+            size: new TextEncoder().encode(source).length,
+            revision: 'r1',
+            nextOffset: null
+          }
+        }
+      })
+    );
+    await page.route('**/api/workspaces/workspace/symbols/definition*', (route) => {
+      if (route.request().method() === 'POST')
+        bodies.push(
+          route.request().postDataJSON() as {
+            path: string;
+            reference: {
+              value: string;
+              sourceContext: { text: string; position: number; from?: number; to?: number };
+            };
+          }
+        );
+      return route.fulfill({
+        json: {
+          definition: { state: 'READY', targets: [], references: [], paths: [], truncated: false }
+        }
+      });
+    });
+    await page.goto(
+      `${fixture.url}file-tabs.html?navigation-ownership&navigation-any-file=${encodeURIComponent('docs/long.md')}`
+    );
+    await page.locator('#open-navigation-path').click();
+    const frame = page.locator('.workspace-file-page-frame:visible');
+    const line = frame.locator('.cm-line').filter({ hasText: '[guide](./target.txt)' });
+    await expect(line).toBeVisible();
+    const linkPoint = await navigationPoint(line, './target.txt');
+    await page.keyboard.down('Control');
+    await page.mouse.move(linkPoint.x, linkPoint.y);
+    await expect(frame.locator('.cm-code-navigation-target')).toHaveText('./target.txt');
+    await page.mouse.click(linkPoint.x, linkPoint.y);
+    await page.keyboard.up('Control');
+    await expect.poll(() => bodies.length).toBe(1);
+    const body = bodies[0]!;
+    expect(body.path).toBe('docs/long.md');
+    expect(body.reference.value).toBe('./target.txt');
+    const bytes = new TextEncoder().encode(body.reference.sourceContext.text).byteLength;
+    expect(bytes).toBeLessThanOrEqual(8 * 1024);
+    const { text, position } = body.reference.sourceContext;
+    // The submitted position and the submitted text share one coordinate base.
+    const start = text.indexOf('./target.txt');
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(position).toBeGreaterThanOrEqual(start);
+    expect(position).toBeLessThan(start + './target.txt'.length);
   } finally {
     await fixture.close();
   }

@@ -134,7 +134,7 @@ const props = withDefaults(
     readonly active?: boolean;
     readonly navigationLoading?: boolean;
     readonly navigationTargets?: readonly NavigationTarget[];
-    readonly navigationNoDefinition?: boolean;
+    readonly navigationEmpty?: 'SYMBOL' | 'FILE' | undefined;
     readonly navigationNotice?: WorkspaceNavigationNotice | undefined;
     readonly editorIdentity?: string | number | undefined;
     readonly tabIdentity?: string | undefined;
@@ -1459,7 +1459,7 @@ defineExpose({
       v-if="
         navigationLoading ||
         navigationNotice ||
-        navigationNoDefinition ||
+        navigationEmpty !== undefined ||
         (navigationTargets?.length ?? 0) > 0
       "
       ref="navigationDropdown"
@@ -1476,12 +1476,18 @@ defineExpose({
             translate(
               navigationNotice === 'LIMITED'
                 ? 'fileEditor.navigationLimited'
-                : 'fileEditor.navigationUnavailable'
+                : navigationNotice === 'UNAVAILABLE'
+                  ? 'fileEditor.navigationUnavailable'
+                  : 'fileEditor.navigationIncomplete'
             )
           }}
         </p>
-        <p v-else-if="navigationNoDefinition" class="file-navigation-loading">
-          {{ translate('fileEditor.noDefinition') }}
+        <p v-else-if="navigationEmpty !== undefined" class="file-navigation-loading">
+          {{
+            translate(
+              navigationEmpty === 'FILE' ? 'fileEditor.noFileTarget' : 'fileEditor.noDefinition'
+            )
+          }}
         </p>
         <template v-if="(navigationTargets?.length ?? 0) > 0">
           <p class="file-navigation-title">{{ translate('fileEditor.navigationResults') }}</p>

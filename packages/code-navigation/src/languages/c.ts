@@ -7,5 +7,6 @@ export const cNavigationSyntaxDefinition = {
   hyphenSeparatesSymbol: true,
   id: 'c',
   parser: cFileSpecifierParser,
-  suffixes: ['.c']
+  suffixes: ['.c'],
+  supportsSymbolNavigation: true
 } satisfies NavigationSyntaxDefinition;

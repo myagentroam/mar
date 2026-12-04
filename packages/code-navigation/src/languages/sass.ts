@@ -5,5 +5,6 @@ export const sassNavigationSyntaxDefinition = {
   hyphenSeparatesSymbol: false,
   id: 'sass',
   parser: createStylesheetFileSpecifierParser('sass'),
-  suffixes: ['.sass']
+  suffixes: ['.sass'],
+  supportsSymbolNavigation: false
 } satisfies NavigationSyntaxDefinition;

@@ -2,25 +2,34 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'n
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fileSpecifierParser } from '@myagentroam/code-navigation';
 import type { WorkspaceContentSearch } from '@myagentroam/protocol';
 import type { NodeWorkspace } from '../../src/database.js';
 import * as operational from '../../src/operational.js';
 import type { WorkspaceFileEntry } from '../../src/workspace/contracts.js';
 import { WorkspaceCodeNavigationService } from '../../src/workspace/workspace-code-navigation-service.js';
 import { runCtags } from '../../src/service/code-navigation/ctags-index-storage.js';
+import { CtagsDeclarationIndex } from '../../src/service/code-navigation/ctags-declaration-index.js';
 import type { WorkspaceFileService } from '../../src/workspace/workspace-file-service.js';
 
 const temporaryDirectories: string[] = [];
 const fixtureCleanups: Array<() => Promise<void>> = [];
 
 async function settleBackgroundOperations(services: readonly WorkspaceCodeNavigationService[]) {
+  // Background work now belongs to the declaration-index owner.
   const states = services.map(
     (service) =>
-      service as unknown as {
-        preparations: Map<string, Promise<void>>;
-        candidateRefreshes: Map<string, Promise<void>>;
-        builds: Map<string, Promise<void>>;
-      }
+      (
+        service as unknown as {
+          options: {
+            declarations: {
+              preparations: Map<string, Promise<void>>;
+              candidateRefreshes: Map<string, Promise<void>>;
+              builds: Map<string, Promise<void>>;
+            };
+          };
+        }
+      ).options.declarations
   );
   const errors: unknown[] = [];
   // Refresh completion can enqueue a build; drain all owners before deleting their files.
@@ -79,6 +88,8 @@ interface Fixture {
   readonly refreshes: () => number;
   readonly releaseRefresh: () => void;
   readonly releaseCandidates: () => void;
+  /** Republishes the same entries with a different scan-truncation flag. */
+  readonly setSnapshotTruncated: (truncated: boolean) => void;
 }
 
 async function fixture(
@@ -135,21 +146,49 @@ async function fixture(
       )
     ).toEqual([]);
   });
+  let snapshotTruncated = false;
+  const resetSnapshots = new Set<() => void>();
   const createService = (options: { readonly waitForRefresh?: boolean } = {}) => {
     let loaded = false;
+    // The real `WorkspaceFileIndex` publishes a new readonly array for every
+    // rebuilt snapshot and only replaces it as a whole; the fixture keeps the
+    // same invariant by copying on publish instead of handing out `entries`.
+    let snapshot: readonly WorkspaceFileEntry[] | undefined;
+    let publishedSignature = '';
+    resetSnapshots.add(() => {
+      snapshot = undefined;
+    });
+    const publish = () => {
+      snapshot = [...entries];
+      publishedSignature = entries
+        .map((entry) => `${entry.path}:${entry.size}:${entry.modifiedAt}`)
+        .join('|');
+      return snapshot;
+    };
+    // Mirrors the real index: a rebuilt snapshot is a new readonly array, while
+    // an unchanged snapshot is stable and can be reused by derived projections.
+    const current = () => {
+      const signature = entries
+        .map((entry) => `${entry.path}:${entry.size}:${entry.modifiedAt}`)
+        .join('|');
+      return signature === publishedSignature ? (snapshot ?? publish()) : publish();
+    };
     const files = {
       index: () => ({
         contentCandidates: async (input: { readonly requireFresh?: boolean } = {}) => {
           candidateRequests.push(input.requireFresh === true);
           if (initialOptions.waitForCandidates) await candidateBarrier;
           loaded = true;
-          return { entries, truncated: false };
+          return { entries: current(), truncated: snapshotTruncated };
         },
-        peekContentCandidates: () => (loaded ? { entries, truncated: false } : undefined),
+        peekContentCandidates: () =>
+          loaded ? { entries: current(), truncated: snapshotTruncated } : undefined,
         refreshContentCandidates: (requireFresh = false) => {
           refreshRequests.push(requireFresh);
           refreshes += 1;
           loaded = true;
+          // A refresh is a new snapshot, exactly like a rebuilt file index.
+          snapshot = undefined;
           if (!options.waitForRefresh || closing) return Promise.resolve();
           return new Promise<void>((resolvePromise) => {
             const release = () => {
@@ -164,9 +203,18 @@ async function fixture(
     } as unknown as WorkspaceFileService;
     const service = new WorkspaceCodeNavigationService({
       files,
-      nodeId: () => 'node_test',
-      ctagsExecutable: () => executable,
-      indexHome: () => home,
+      declarations: new CtagsDeclarationIndex({
+        nodeId: () => 'node_test',
+        ctagsExecutable: () => executable,
+        indexHome: () => home,
+        files: {
+          contentCandidates: (workspace, requireFresh) =>
+            files.index(workspace).contentCandidates({ requireFresh }),
+          peekContentCandidates: (workspace) => files.index(workspace).peekContentCandidates(),
+          refreshContentCandidates: (workspace, requireFresh) =>
+            files.index(workspace).refreshContentCandidates(requireFresh)
+        }
+      }),
       ...(searchContent === undefined ? {} : { searchContent })
     });
     services.push(service);
@@ -181,7 +229,11 @@ async function fixture(
     createService,
     refreshes: () => refreshes,
     releaseRefresh: () => releaseRefresh(),
-    releaseCandidates: () => releaseCandidates()
+    releaseCandidates: () => releaseCandidates(),
+    setSnapshotTruncated: (truncated) => {
+      snapshotTruncated = truncated;
+      for (const reset of resetSnapshots) reset();
+    }
   };
 }
 
@@ -204,16 +256,24 @@ async function eventuallyReady(
   throw new Error('index did not become ready');
 }
 
-function fileReference(value: string) {
-  const text = sourceText(value);
-  const from = text.indexOf(value);
+function fileReference(value: string, text = sourceText(value), click = value) {
+  const from = text.indexOf(click);
+  // The submitted range is whatever the shared parser reports for this click:
+  // inline Markdown widens `to` to cover a `#anchor`, and reference-style
+  // links report the whole occurrence. The fixture must submit that same span
+  // or Node correctly rejects the mismatch.
+  const path =
+    text.includes('](../') || text.includes('][') ? 'docs/notes/current.md' : 'src/current.ts';
+  const parsed = fileSpecifierParser(path, text)?.find(text, from);
+  const range = parsed?.outcome === 'reference' ? parsed.reference : undefined;
   return {
     languageId: 'fixture',
     extractorId: 'fixture.reference',
     kind: 'module' as const,
     value,
     from,
-    to: from + value.length,
+    to: range?.value === value ? range.to : from + value.length,
+    ...(range?.value === value && range.anchor !== undefined ? { anchor: range.anchor } : {}),
     sourceContext: { text, position: from }
   };
 }
@@ -229,13 +289,15 @@ function sourceText(value: string): string {
 }
 
 describe('WorkspaceCodeNavigationService', () => {
-  it('matches indexed declarations from files outside the Ctags source maps', async () => {
+  it('queries declarations workspace-wide while rejecting unregistered symbol sources', async () => {
     const { service, root } = await fixture();
     await eventuallyReady(service, root);
 
+    // Explicit workspace-wide symbol search (`path: '.'`) is not a file
+    // classification and stays available from any surface.
     await expect(
       service.definition({ id: 'workspace-1', path: root } as never, {
-        path: 'Dockerfile',
+        path: '.',
         symbol: 'foo',
         includeReferences: false
       })
@@ -248,7 +310,7 @@ describe('WorkspaceCodeNavigationService', () => {
 
     await expect(
       service.definition({ id: 'workspace-1', path: root } as never, {
-        path: 'Dockerfile',
+        path: '.',
         symbol: '-bookworm',
         includeReferences: false
       })
@@ -258,6 +320,15 @@ describe('WorkspaceCodeNavigationService', () => {
       references: [],
       referenceTruncated: false
     });
+
+    // A plain file surface has no symbol source, so it never reaches the
+    // declaration index for a body click.
+    await expect(
+      service.definition({ id: 'workspace-1', path: root } as never, {
+        path: 'Dockerfile',
+        symbol: 'foo'
+      })
+    ).rejects.toThrow('SYMBOL_DEFINITION_INVALID');
   });
 
   it('returns BUILDING before a cold candidate scan finishes and joins one preparation', async () => {
@@ -338,6 +409,38 @@ describe('WorkspaceCodeNavigationService', () => {
     );
   });
 
+  it('admits Ctags inputs from generated language maps, not browser symbol-source rules', async () => {
+    const { service, root, entries } = await fixture();
+    for (const [path, content] of [
+      ['src/component.tsx', 'export function tsxOnly() { return 1; }\n'],
+      ['src/module.mts', 'export function mtsOnly() { return 1; }\n'],
+      ['src/common.cts', 'export function ctsOnly() { return 1; }\n'],
+      ['docs/guide.md', '# tsxOnly\n']
+    ] as const) {
+      await mkdir(dirname(resolve(root, path)), { recursive: true });
+      await writeFile(resolve(root, path), content);
+      const metadata = await stat(resolve(root, path));
+      entries.push({
+        path,
+        name: path.slice(path.lastIndexOf('/') + 1),
+        kind: 'FILE',
+        size: metadata.size,
+        modifiedAt: metadata.mtimeMs
+      });
+    }
+
+    await expect(
+      service.definition({ id: 'workspace-1', path: root } as never, {
+        path: 'src/component.tsx',
+        symbol: 'tsxOnly'
+      })
+    ).resolves.toMatchObject({ state: 'BUILDING' });
+    await expect(eventuallyReady(service, root)).resolves.toMatchObject({ state: 'READY' });
+
+    const invocation = await readFile(resolve(dirname(root), 'fake-ctags-invocations.log'), 'utf8');
+    expect(invocation.trim().split(',')).toEqual(['src/foo.ts']);
+  });
+
   it('builds a HOME-scoped standard tags generation then binary-queries and revalidates targets', async () => {
     const { service, root, entries } = await fixture();
     await expect(
@@ -397,6 +500,49 @@ describe('WorkspaceCodeNavigationService', () => {
     );
   });
 
+  it('does not treat a comment on the old declaration line as a definition while candidates are warm', async () => {
+    const { service, root } = await fixture();
+    const query = () =>
+      service.definition({ id: 'workspace-1', path: root } as never, {
+        path: 'src/other.ts',
+        symbol: 'foo',
+        includeReferences: false
+      });
+    await expect(eventuallyReady(service, root)).resolves.toMatchObject({
+      targets: [{ path: 'src/foo.ts', line: 1 }]
+    });
+
+    // An external edit can leave the word on its old line while the shared
+    // metadata snapshot has not reached its scheduled refresh yet.
+    await writeFile(resolve(root, 'src/foo.ts'), '// foo is no longer declared here\n');
+    await expect(query()).resolves.toMatchObject({ targets: [] });
+  });
+
+  it('reports the lookup cap even when all inspected declarations are outdated', async () => {
+    const { service, root, entries } = await fixture();
+    const path = 'src/a-many.ts';
+    await writeFile(resolve(root, path), 'function foo() {}\n'.repeat(100));
+    const metadata = await stat(resolve(root, path));
+    entries.push({
+      path,
+      name: 'a-many.ts',
+      kind: 'FILE',
+      size: metadata.size,
+      modifiedAt: metadata.mtimeMs
+    });
+    await expect(eventuallyReady(service, root)).resolves.toMatchObject({ truncated: true });
+
+    // The later src/foo.ts hit is still valid but is beyond the inspected page.
+    await writeFile(resolve(root, path), '// no longer declares foo\n');
+    await expect(
+      service.definition({ id: 'workspace-1', path: root } as never, {
+        path: 'src/current.ts',
+        symbol: 'foo',
+        includeReferences: false
+      })
+    ).resolves.toMatchObject({ state: 'READY', targets: [], truncated: true });
+  });
+
   it('does not force a fresh workspace scan when a complete tags generation already exists', async () => {
     const { service, root, candidateRequests } = await fixture();
     await eventuallyReady(service, root);
@@ -412,6 +558,26 @@ describe('WorkspaceCodeNavigationService', () => {
       targets: [expect.objectContaining({ path: 'src/foo.ts', line: 1 })]
     });
     expect(candidateRequests).toEqual([false]);
+  });
+
+  it('drops the READY truncation flag when the same source snapshot becomes complete', async () => {
+    const { service, root, setSnapshotTruncated } = await fixture();
+    setSnapshotTruncated(true);
+    await expect(eventuallyReady(service, root)).resolves.toMatchObject({
+      state: 'READY',
+      truncated: true
+    });
+    setSnapshotTruncated(false);
+    await expect(
+      service.definition({ id: 'workspace-1', path: root } as never, {
+        path: 'src/current.ts',
+        symbol: 'foo'
+      })
+    ).resolves.toMatchObject({
+      state: 'READY',
+      targets: [expect.objectContaining({ path: 'src/foo.ts', line: 1 })],
+      truncated: false
+    });
   });
 
   it('reuses a persisted generation after a Node restart before the file index refresh completes', async () => {
@@ -460,6 +626,64 @@ describe('WorkspaceCodeNavigationService', () => {
     expect(refreshRequests).toEqual([true]);
     releaseRefresh();
     await expect(eventuallyReady(service, root)).resolves.toMatchObject({ state: 'READY' });
+  });
+
+  it('does not supplement persisted fallback candidates when warm shared candidates exist', async () => {
+    let searches = 0;
+    const { service, root, entries, releaseRefresh } = await fixture(
+      async () => {
+        searches += 1;
+        return {
+          matches: [{ path: 'src/use.ts', line: 2, column: 1, preview: 'foo();' }],
+          engine: 'NODE',
+          truncated: false,
+          skippedFiles: 0
+        };
+      },
+      { waitForRefresh: true }
+    );
+    await eventuallyReady(service, root);
+
+    // @/Quick Open warms the same shared snapshot the declaration owner reads.
+    await expect(
+      service.definition({ id: 'workspace-1', path: root } as never, {
+        path: 'src/current.ts',
+        symbol: 'foo'
+      })
+    ).resolves.toMatchObject({
+      state: 'READY',
+      references: [expect.objectContaining({ path: 'src/use.ts' })],
+      referenceTruncated: false
+    });
+    searches = 0;
+
+    // A known write keeps the warm snapshot but marks the generation stale.
+    await writeFile(resolve(root, 'src/other.ts'), 'export function foo() { return 3; }\n');
+    const metadata = await stat(resolve(root, 'src/other.ts'));
+    entries.push({
+      path: 'src/other.ts',
+      name: 'other.ts',
+      kind: 'FILE',
+      size: metadata.size,
+      modifiedAt: metadata.mtimeMs
+    });
+    service.invalidate('workspace-1');
+
+    await expect(
+      service.definition({ id: 'workspace-1', path: root } as never, {
+        path: 'src/current.ts',
+        symbol: 'foo'
+      })
+    ).resolves.toMatchObject({
+      state: 'STALE',
+      targets: [expect.objectContaining({ path: 'src/foo.ts', line: 1 })],
+      references: [],
+      referenceTruncated: false
+    });
+    // The persisted fallback revalidates old fingerprint entries and must never
+    // synthesize textual references from the warmed snapshot.
+    expect(searches).toBe(0);
+    releaseRefresh();
   });
 
   it('uses an incompatible persisted generation immediately then rebuilds it in the background', async () => {
@@ -665,9 +889,12 @@ describe('WorkspaceCodeNavigationService', () => {
     await expect(
       service.definition(workspace, {
         path: 'src/view/current.ts',
-        reference: { ...fileReference('../model/workbench.js'), value: '../model/module.mjs' }
+        reference: fileReference('../model/module.mjs')
       })
-    ).resolves.toMatchObject({ state: 'READY', paths: [] });
+    ).resolves.toMatchObject({
+      state: 'READY',
+      paths: [expect.objectContaining({ path: 'src/model/module.mts', line: 1 })]
+    });
     await expect(
       service.definition(workspace, {
         path: 'src/view/current.ts',
@@ -677,7 +904,10 @@ describe('WorkspaceCodeNavigationService', () => {
         }
       })
     ).resolves.toMatchObject({
-      paths: [expect.objectContaining({ path: 'src/model/workbench.ts', line: 1 })]
+      // The submitted position must be the clicked reference itself. An
+      // out-of-window position is not re-guessed by scanning for another
+      // occurrence of the same text.
+      paths: []
     });
     await expect(
       service.definition(workspace, {
@@ -782,29 +1012,29 @@ describe('WorkspaceCodeNavigationService', () => {
     await expect(
       service.definition(workspace, {
         path: 'src/main.c',
-        reference: {
-          ...fileReference('generated/config.inc'),
-          sourceContext: {
-            text: includeSource,
-            position: includeSource.indexOf('generated/config.inc')
-          }
-        }
+        reference: fileReference('generated/config.inc', includeSource)
       })
     ).resolves.toMatchObject({
       paths: [expect.objectContaining({ path: 'src/generated/config.inc', line: 1 })]
     });
+
+    const beforeAngleInclude = candidateRequests.length;
+    await expect(
+      service.definition(workspace, {
+        path: 'src/main.c',
+        reference: fileReference('generated/config.inc', '#include <generated/config.inc>')
+      })
+    ).resolves.toMatchObject({
+      paths: [expect.objectContaining({ path: 'src/generated/config.inc', line: 1 })]
+    });
+    expect(candidateRequests).toHaveLength(beforeAngleInclude);
     const markdownInline = 'See [setup](../guides/setup.md#Install%20Now).';
     await expect(
       service.definition(workspace, {
         path: 'docs/notes/current.md',
-        reference: {
-          ...fileReference('../guides/setup.md'),
-          anchor: 'Install%20Now',
-          sourceContext: {
-            text: markdownInline,
-            position: markdownInline.indexOf('../guides/setup.md')
-          }
-        }
+        // The parser owns anchor extraction from the submitted window, so the
+        // request only carries the click coordinates.
+        reference: fileReference('../guides/setup.md', markdownInline)
       })
     ).resolves.toMatchObject({
       paths: [expect.objectContaining({ path: 'docs/guides/setup.md', line: 3 })]
@@ -813,13 +1043,7 @@ describe('WorkspaceCodeNavigationService', () => {
     await expect(
       service.definition(workspace, {
         path: 'docs/notes/current.md',
-        reference: {
-          ...fileReference('../images/diagram.png'),
-          sourceContext: {
-            text: markdownImage,
-            position: markdownImage.indexOf('../images/diagram.png')
-          }
-        }
+        reference: fileReference('../images/diagram.png', markdownImage)
       })
     ).resolves.toMatchObject({
       paths: [expect.objectContaining({ path: 'docs/images/diagram.png', line: 1 })]
@@ -828,14 +1052,7 @@ describe('WorkspaceCodeNavigationService', () => {
     await expect(
       service.definition(workspace, {
         path: 'docs/notes/current.md',
-        reference: {
-          ...fileReference('../guides/setup.md'),
-          anchor: 'install-now',
-          sourceContext: {
-            text: markdownReference,
-            position: markdownReference.indexOf('Setup')
-          }
-        }
+        reference: fileReference('../guides/setup.md', markdownReference, '[Setup]')
       })
     ).resolves.toMatchObject({
       paths: [expect.objectContaining({ path: 'docs/guides/setup.md', line: 3 })]
@@ -848,17 +1065,11 @@ describe('WorkspaceCodeNavigationService', () => {
     ).resolves.toMatchObject({
       paths: [expect.objectContaining({ path: 'src/rust/child.rs', line: 1 })]
     });
-    const goImport = 'import "example.test/project/internal/feature"';
+    const goImport = 'import (\n  _ `example.test/project/internal/feature` // package\n)';
     await expect(
       service.definition(workspace, {
         path: 'cmd/main.go',
-        reference: {
-          ...fileReference('example.test/project/internal/feature'),
-          sourceContext: {
-            text: goImport,
-            position: goImport.indexOf('example.test/project/internal/feature')
-          }
-        }
+        reference: fileReference('example.test/project/internal/feature', goImport)
       })
     ).resolves.toMatchObject({
       paths: [expect.objectContaining({ path: 'internal/feature/feature.go', line: 1 })]
@@ -867,13 +1078,7 @@ describe('WorkspaceCodeNavigationService', () => {
     await expect(
       service.definition(workspace, {
         path: 'src/Program.cs',
-        reference: {
-          ...fileReference('Company.Project.Models'),
-          sourceContext: {
-            text: csharpUsing,
-            position: csharpUsing.indexOf('Company.Project.Models')
-          }
-        }
+        reference: fileReference('Company.Project.Models', csharpUsing)
       })
     ).resolves.toMatchObject({
       paths: [expect.objectContaining({ path: 'Company/Project/Models/Widget.cs', line: 1 })]
@@ -882,10 +1087,7 @@ describe('WorkspaceCodeNavigationService', () => {
     await expect(
       service.definition(workspace, {
         path: 'styles/main.css',
-        reference: {
-          ...fileReference('./theme.css'),
-          sourceContext: { text: cssImport, position: cssImport.indexOf('./theme.css') }
-        }
+        reference: fileReference('./theme.css', cssImport)
       })
     ).resolves.toMatchObject({
       paths: [expect.objectContaining({ path: 'styles/theme.css', line: 1 })]
@@ -894,10 +1096,7 @@ describe('WorkspaceCodeNavigationService', () => {
     await expect(
       service.definition(workspace, {
         path: 'styles/main.scss',
-        reference: {
-          ...fileReference('palette'),
-          sourceContext: { text: scssUse, position: scssUse.indexOf('palette') }
-        }
+        reference: fileReference('palette', scssUse)
       })
     ).resolves.toMatchObject({
       paths: [expect.objectContaining({ path: 'styles/_palette.scss', line: 1 })]
@@ -906,13 +1105,7 @@ describe('WorkspaceCodeNavigationService', () => {
     await expect(
       service.definition(workspace, {
         path: 'styles/main.scss',
-        reference: {
-          ...fileReference('@/styles/palette'),
-          sourceContext: {
-            text: aliasedScssUse,
-            position: aliasedScssUse.indexOf('@/styles/palette')
-          }
-        }
+        reference: fileReference('@/styles/palette', aliasedScssUse)
       })
     ).resolves.toMatchObject({
       paths: [expect.objectContaining({ path: 'styles/_palette.scss', line: 1 })]
@@ -921,10 +1114,7 @@ describe('WorkspaceCodeNavigationService', () => {
     await expect(
       service.definition(workspace, {
         path: 'components/App.vue',
-        reference: {
-          ...fileReference('../assets/logo.svg'),
-          sourceContext: { text: vueAsset, position: vueAsset.indexOf('../assets/logo.svg') }
-        }
+        reference: fileReference('../assets/logo.svg', vueAsset)
       })
     ).resolves.toMatchObject({
       paths: [expect.objectContaining({ path: 'assets/logo.svg', line: 1 })]
@@ -933,10 +1123,7 @@ describe('WorkspaceCodeNavigationService', () => {
     await expect(
       service.definition(workspace, {
         path: 'components/App.vue',
-        reference: {
-          ...fileReference('../styles/palette'),
-          sourceContext: { text: vueScss, position: vueScss.indexOf('../styles/palette') }
-        }
+        reference: fileReference('../styles/palette', vueScss)
       })
     ).resolves.toMatchObject({
       paths: [expect.objectContaining({ path: 'styles/_palette.scss', line: 1 })]
@@ -948,16 +1135,7 @@ describe('WorkspaceCodeNavigationService', () => {
       service.definition(workspace, {
         path: 'components/App.vue',
         reference: {
-          languageId: 'scss',
-          extractorId: 'scss.import',
-          kind: 'relative-file',
-          value: '../styles/palette',
-          from: boundedVueScssFrom,
-          to: boundedVueScssFrom + '../styles/palette'.length,
-          sourceContext: {
-            text: boundedVueScss,
-            position: boundedVueScssFrom
-          }
+          ...fileReference('../styles/palette', boundedVueScss)
         }
       })
     ).resolves.toMatchObject({
@@ -971,14 +1149,137 @@ describe('WorkspaceCodeNavigationService', () => {
     ).resolves.toMatchObject({
       paths: [expect.objectContaining({ path: 'src/rust/child.rs', line: 1 })]
     });
+    // A broken or escaping direct specifier resolves without a shared scan.
+    const beforeEscape = candidateRequests.length;
     await expect(
       service.definition(workspace, {
         path: 'src/view/current.ts',
         reference: fileReference('../../outside')
       })
     ).resolves.toMatchObject({ paths: [] });
-    expect(candidateRequests).toHaveLength(9);
+    expect(candidateRequests).toHaveLength(beforeEscape);
     expect(candidateRequests.every((requested) => requested === false)).toBe(true);
+  });
+
+  it('keeps relative Python modules and static markup targets tied to their exact paths', async () => {
+    const { service, root, entries, candidateRequests } = await fixture();
+    const files = [
+      'package/sub/current.py',
+      'vendor/package/sub/missing.py',
+      'package/sub.py',
+      'pages/site.html',
+      'pages/LICENSE',
+      'pages/LICENSE.html',
+      'components/App.vue'
+    ];
+    for (const path of files) {
+      await mkdir(dirname(resolve(root, path)), { recursive: true });
+      await writeFile(resolve(root, path), 'workspace file\n');
+      const info = await stat(resolve(root, path));
+      entries.push({
+        path,
+        name: path.split('/').at(-1)!,
+        kind: 'FILE',
+        size: info.size,
+        modifiedAt: info.mtimeMs
+      });
+    }
+    const workspace = { id: 'workspace-1', path: root } as never;
+    for (const value of ['.missing', '.']) {
+      await expect(
+        service.definition(workspace, {
+          path: 'package/sub/current.py',
+          reference: fileReference(value, `from ${value} import name`)
+        })
+      ).resolves.toMatchObject({ paths: [], truncated: false });
+    }
+    await writeFile(resolve(root, 'package/sub/__init__.py'), '# package\n');
+    await expect(
+      service.definition(workspace, {
+        path: 'package/sub/current.py',
+        reference: fileReference('.', 'from . import name')
+      })
+    ).resolves.toMatchObject({
+      paths: [expect.objectContaining({ path: 'package/sub/__init__.py' })],
+      truncated: false
+    });
+    for (const path of ['pages/site.html', 'components/App.vue']) {
+      const value = path.endsWith('.vue') ? '../pages/LICENSE' : 'LICENSE';
+      await expect(
+        service.definition(workspace, {
+          path,
+          reference: fileReference(value, `<a href="${value}">License</a>`)
+        })
+      ).resolves.toMatchObject({
+        paths: [expect.objectContaining({ path: 'pages/LICENSE' })],
+        truncated: false
+      });
+    }
+    expect(candidateRequests).toEqual([]);
+  });
+
+  it('orders equal-score candidates by path so a reversed cold scan cannot change the page', async () => {
+    const { service, root, entries } = await fixture();
+    const source = '#pragma once\n';
+    const shared = [
+      ...Array.from(
+        { length: 24 },
+        (_, index) => `vendor/board-${String(index).padStart(2, '0')}\u200c/config.h`
+      ),
+      'vendor/board-19\u200d/config.h'
+    ];
+    for (const path of [...shared].reverse()) {
+      await mkdir(dirname(resolve(root, path)), { recursive: true });
+      await writeFile(resolve(root, path), source);
+      entries.push({
+        path,
+        name: 'config.h',
+        kind: 'FILE',
+        size: Buffer.byteLength(source),
+        modifiedAt: 1
+      });
+    }
+    const workspace = { id: 'workspace-1', path: root } as never;
+    const resolveInclude = () =>
+      service.definition(workspace, {
+        path: 'src/main.c',
+        reference: fileReference('config.h', '#include "config.h"')
+      });
+
+    // Every candidate shares the same suffix score; only the explicit path
+    // tie-break may decide which 20 survive the page.
+    const forward = await resolveInclude();
+    expect(forward).toMatchObject({ state: 'READY', truncated: true });
+    expect(forward.paths.map((target) => target.path)).toEqual(shared.slice(0, 20));
+
+    entries.reverse();
+    await expect(resolveInclude()).resolves.toMatchObject({
+      paths: forward.paths.map((target) => expect.objectContaining({ path: target.path }))
+    });
+  });
+
+  it('resolves a space-delimited Markdown destination and skips sample headings', async () => {
+    const { service, root, candidateRequests } = await fixture();
+    const path = 'docs/current.md';
+    const target = 'docs/安装 指南.md';
+    const text = '[Guide](<./安装 指南.md#setup>)';
+    const position = text.indexOf('./');
+    const parsed = fileSpecifierParser(path)?.find(text, position);
+    expect(parsed?.outcome).toBe('reference');
+    if (parsed?.outcome !== 'reference') throw Error('Missing Markdown reference');
+    await mkdir(resolve(root, 'docs'));
+    await writeFile(resolve(root, target), '```md\n## Setup\n```\n\n## Setup\n');
+
+    await expect(
+      service.definition({ id: 'workspace-1', path: root } as never, {
+        path,
+        reference: { ...parsed.reference, sourceContext: { text, position } }
+      })
+    ).resolves.toMatchObject({
+      state: 'READY',
+      paths: [{ path: target, line: 5 }]
+    });
+    expect(candidateRequests).toEqual([]);
   });
 
   it('rebuilds an incompatible persisted generation in the background after a restart', async () => {
@@ -1040,9 +1341,16 @@ describe('WorkspaceCodeNavigationService', () => {
     } as unknown as WorkspaceFileService;
     const service = new WorkspaceCodeNavigationService({
       files,
-      nodeId: () => 'node_test',
-      ctagsExecutable: () => resolve(directory, 'missing-ctags'),
-      indexHome: () => resolve(directory, 'home')
+      declarations: new CtagsDeclarationIndex({
+        nodeId: () => 'node_test',
+        ctagsExecutable: () => resolve(directory, 'missing-ctags'),
+        indexHome: () => resolve(directory, 'home'),
+        files: {
+          contentCandidates: (workspace) => files.index(workspace).contentCandidates(),
+          peekContentCandidates: (workspace) => files.index(workspace).peekContentCandidates(),
+          refreshContentCandidates: () => Promise.resolve()
+        }
+      })
     });
     await expect(
       service.definition({ id: 'workspace-1', path: directory } as never, {
@@ -1076,8 +1384,13 @@ describe('WorkspaceCodeNavigationService', () => {
         'sample.cpp': 'void cppDefinition() {}\n',
         'Sample.cs': 'class Sample { void csharpDefinition() {} }\n',
         'style.scss': '$accent: red;\n',
-        'page.html': '<main id="app">Hello</main>\n'
+        'page.html': '<main id="app">Hello</main>\n',
+        // Browser symbol sources without a generated Ctags map, plus the
+        // Markdown product exception, must stay out of the indexed inputs.
+        'component.tsx': 'export const tsxDefinition = 1;\n',
+        'docs/guide.md': '# Markdown heading\n'
       };
+      await mkdir(resolve(directory, 'docs'), { recursive: true });
       await Promise.all(
         Object.entries(source).map(([path, content]) =>
           writeFile(resolve(directory, path), content)
@@ -1108,10 +1421,18 @@ describe('WorkspaceCodeNavigationService', () => {
       } as unknown as WorkspaceFileService;
       const service = new WorkspaceCodeNavigationService({
         files,
-        nodeId: () => 'node_test',
-        indexHome: () => resolve(directory, 'home'),
-        platform: 'linux',
-        architecture: 'x64'
+        declarations: new CtagsDeclarationIndex({
+          nodeId: () => 'node_test',
+          indexHome: () => resolve(directory, 'home'),
+          platform: 'linux',
+          architecture: 'x64',
+          files: {
+            contentCandidates: (workspace) => files.index(workspace).contentCandidates(),
+            peekContentCandidates: (workspace) => files.index(workspace).peekContentCandidates(),
+            refreshContentCandidates: (workspace) =>
+              files.index(workspace).refreshContentCandidates()
+          }
+        })
       });
       const workspace = { id: 'workspace-1', path: directory } as never;
       expect(
@@ -1144,7 +1465,13 @@ describe('WorkspaceCodeNavigationService', () => {
       const [pathHash] = await readdir(resolve(directory, 'home', 'node_test'));
       const manifest = JSON.parse(
         await readFile(resolve(directory, 'home', 'node_test', pathHash!, 'manifest.json'), 'utf8')
-      ) as { generation: string };
+      ) as { generation: string; sourceFiles: Readonly<Record<string, string>> };
+      expect(Object.keys(manifest.sourceFiles).sort()).toEqual(
+        expect.arrayContaining(['sample.ts', 'page.html'])
+      );
+      expect(Object.keys(manifest.sourceFiles)).not.toEqual(
+        expect.arrayContaining(['component.tsx', 'docs/guide.md'])
+      );
       await expect(
         readFile(
           resolve(

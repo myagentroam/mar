@@ -405,38 +405,29 @@ describe.each(['zh-CN', 'en-US'] as const)('public file preview components (%s)'
     );
   });
 
+  function navValue(parserPath: string, source: string, position: number): string | undefined {
+    const result = fileSpecifierParser(parserPath)?.find(source, position);
+    return result?.outcome === 'reference' ? result.reference.value : undefined;
+  }
+
   it('registers file-navigation specifier handlers by source suffix', () => {
-    expect(fileSpecifierParser('src/main.ts')?.find('import x from "./x.js";', 17)?.value).toBe(
-      './x.js'
+    expect(navValue('src/main.ts', 'import x from "./x.js";', 17)).toBe('./x.js');
+    expect(navValue('src/Main.java', 'import com.example.Service;', 15)).toBe(
+      'com.example.Service'
     );
-    expect(
-      fileSpecifierParser('src/Main.java')?.find('import com.example.Service;', 15)?.value
-    ).toBe('com.example.Service');
-    expect(
-      fileSpecifierParser('src/main.py')?.find('from package.module import value', 10)?.value
-    ).toBe('package.module');
-    expect(
-      fileSpecifierParser('src/main.cpp')?.find('#include "hal/ZOSHalMisc.h"', 17)?.value
-    ).toBe('hal/ZOSHalMisc.h');
-    expect(fileSpecifierParser('src/lib.rs')?.find('pub mod child;', 10)?.value).toBe('child');
-    expect(
-      fileSpecifierParser('src/main.go')?.find('import "example.test/project/internal/feature"', 15)
-        ?.value
-    ).toBe('example.test/project/internal/feature');
-    expect(
-      fileSpecifierParser('src/Program.cs')?.find('using Company.Project.Models;', 12)?.value
-    ).toBe('Company.Project.Models');
-    expect(fileSpecifierParser('styles/main.css')?.find('@import "./theme.css";', 10)?.value).toBe(
-      './theme.css'
+    expect(navValue('src/main.py', 'from package.module import value', 10)).toBe('package.module');
+    expect(navValue('src/main.cpp', '#include "hal/ZOSHalMisc.h"', 17)).toBe('hal/ZOSHalMisc.h');
+    expect(navValue('src/lib.rs', 'pub mod child;', 10)).toBe('child');
+    expect(navValue('src/main.go', 'import "example.test/project/internal/feature"', 15)).toBe(
+      'example.test/project/internal/feature'
     );
-    expect(fileSpecifierParser('styles/main.scss')?.find('@use "palette";', 7)?.value).toBe(
-      'palette'
+    expect(navValue('src/Program.cs', 'using Company.Project.Models;', 12)).toBe(
+      'Company.Project.Models'
     );
+    expect(navValue('styles/main.css', '@import "./theme.css";', 10)).toBe('./theme.css');
+    expect(navValue('styles/main.scss', '@use "palette";', 7)).toBe('palette');
     expect(
-      fileSpecifierParser('components/App.vue')?.find(
-        '<template><img src="../assets/logo.svg"></template>',
-        26
-      )?.value
+      navValue('components/App.vue', '<template><img src="../assets/logo.svg"></template>', 26)
     ).toBe('../assets/logo.svg');
   });
 
@@ -702,9 +693,13 @@ describe.each(['zh-CN', 'en-US'] as const)('public file preview components (%s)'
 
     const noDefinition = await render(WorkspaceFilePage, {
       ...base,
-      navigationNoDefinition: true
+      navigationEmpty: 'SYMBOL'
     });
     expect(noDefinition).toContain(i18n.global.t('fileEditor.noDefinition'));
+
+    const noFileTarget = await render(WorkspaceFilePage, { ...base, navigationEmpty: 'FILE' });
+    expect(noFileTarget).toContain(i18n.global.t('fileEditor.noFileTarget'));
+    expect(noFileTarget).not.toContain(i18n.global.t('fileEditor.noDefinition'));
 
     for (const notice of ['LIMITED', 'UNAVAILABLE'] as const) {
       const html = await render(WorkspaceFilePage, { ...base, navigationNotice: notice });

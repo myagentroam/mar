@@ -1,6 +1,6 @@
 export type { FileNavigationRequest } from '@myagentroam/code-editor/navigation';
 
-export type WorkspaceNavigationNotice = 'LIMITED' | 'UNAVAILABLE';
+export type WorkspaceNavigationNotice = 'LIMITED' | 'UNAVAILABLE' | 'INCOMPLETE';
 
 export interface WorkspaceNavigationTarget {
   readonly source: 'DEFINITION' | 'REFERENCE' | 'FILE';

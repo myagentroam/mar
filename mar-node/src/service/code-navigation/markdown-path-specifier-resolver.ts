@@ -1,19 +1,7 @@
 import { posix } from 'node:path';
+import { isMarkdownReferencePath, markdownProseRanges } from '@myagentroam/code-navigation';
 import type { NavigationResolutionDefinition } from './navigation-resolution-definition.js';
 import type { PathSpecifierResolver } from './path-specifier-resolver.js';
-
-function accepts(value: string): boolean {
-  return value === '.' || /^(?:\.\.?\/)?[A-Za-z0-9_./$+ -]+$/u.test(value);
-}
-
-function matches(path: string, currentPath: string, specifier: string): boolean {
-  return candidates(currentPath, specifier).includes(path);
-}
-
-function score(path: string, currentPath: string, specifier: string): number {
-  const index = candidates(currentPath, specifier).indexOf(path);
-  return index >= 0 ? index : Number.MAX_SAFE_INTEGER;
-}
 
 function candidates(currentPath: string, specifier: string): readonly string[] {
   if (specifier === '.') return [currentPath];
@@ -30,29 +18,26 @@ export function markdownAnchorLine(source: string, anchor: string): number | und
   if (requested === '') return undefined;
   const counts = new Map<string, number>();
   const lines = source.split(/\r?\n/u);
-  for (let index = 0; index < lines.length; index += 1) {
-    const heading = markdownHeading(lines, index);
-    if (heading === undefined) continue;
-    const base = markdownAnchorSlug(heading.text);
-    if (base === '') continue;
-    const count = counts.get(base) ?? 0;
-    counts.set(base, count + 1);
-    const slug = count === 0 ? base : `${base}-${count}`;
-    if (slug === requested) return heading.line;
+  for (const [from, to] of markdownProseRanges(lines)) {
+    for (let index = from; index < to; index += 1) {
+      const heading = markdownHeading(lines[index]!, index + 1 < to ? lines[index + 1] : undefined);
+      if (heading === undefined) continue;
+      const base = markdownAnchorSlug(heading);
+      if (base === '') continue;
+      const count = counts.get(base) ?? 0;
+      counts.set(base, count + 1);
+      const slug = count === 0 ? base : `${base}-${count}`;
+      if (slug === requested) return index + 1;
+    }
   }
   return undefined;
 }
 
-function markdownHeading(
-  lines: readonly string[],
-  index: number
-): { readonly text: string; readonly line: number } | undefined {
-  const atx = /^[ \t]{0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$/u.exec(lines[index] ?? '');
-  if (atx !== null) return { text: atx[1]!, line: index + 1 };
-  const underline = /^[ \t]{0,3}(?:=+|-+)[ \t]*$/u.test(lines[index + 1] ?? '');
-  return underline && (lines[index] ?? '').trim().length > 0
-    ? { text: lines[index]!, line: index + 1 }
-    : undefined;
+function markdownHeading(line: string, nextLine: string | undefined): string | undefined {
+  const atx = /^[ \t]{0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$/u.exec(line);
+  if (atx !== null) return atx[1];
+  const underline = /^[ \t]{0,3}(?:=+|-+)[ \t]*$/u.test(nextLine ?? '');
+  return underline && line.trim().length > 0 ? line : undefined;
 }
 
 function markdownAnchorSlug(value: string): string {
@@ -74,10 +59,8 @@ function decodeURIComponentSafe(value: string): string {
 
 export const markdownPathSpecifierResolver: PathSpecifierResolver = {
   id: 'markdown.path-specifier',
-  accepts,
-  directCandidates: candidates,
-  matches,
-  score,
+  accepts: isMarkdownReferencePath,
+  directPaths: candidates,
   anchorLine: markdownAnchorLine
 };
 

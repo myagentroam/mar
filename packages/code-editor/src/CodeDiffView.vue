@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import type { CodeDiffModel, DiffRow } from './util/code-diff.js';
+import { diffNavigationSourceWindow, type CodeDiffModel, type DiffRow } from './util/code-diff.js';
 import { selectedTextOffsets } from './util/diff-selection.js';
 import type { InlineTextSearchResult } from './util/text-search.js';
-import {
-  navigationTargetAtTextPosition,
-  type CodeNavigationTarget
-} from './util/code-navigation-target.js';
+import { navigationTargetAt, type NavigationTarget } from '@myagentroam/code-navigation';
 import { createMobilePreviewPinchZoom } from './util/mobile-preview-pinch-zoom.js';
+import type { NavigationSourceWindow } from './util/navigation-source-window.js';
 import type { FileNavigationRequest } from './types.js';
 
 // Owns only the text surface. Hosts supply their patch and toolbar state and handle navigation intents.
@@ -34,7 +32,8 @@ interface MinimapRow {
 }
 interface DiffNavigationTarget {
   readonly rowIndex: number;
-  readonly target: CodeNavigationTarget;
+  readonly target: NavigationTarget;
+  readonly window: NavigationSourceWindow;
 }
 
 const MAX_MINIMAP_ROWS = 180;
@@ -100,8 +99,11 @@ function isActiveDiffRow(row: DiffRow): boolean {
 function navigationSegments(row: DiffRow, rowIndex: number): readonly string[] {
   const active = navigationTarget.value;
   if (active?.rowIndex !== rowIndex) return [row.text];
+  // Translate window offsets back into the clicked row, not unified-patch coordinates.
   const { from, to } = active.target;
-  return [row.text.slice(0, from), row.text.slice(from, to), row.text.slice(to)];
+  const start = Math.max(0, active.window.from + from);
+  const end = Math.min(row.text.length, active.window.from + to);
+  return [row.text.slice(0, start), row.text.slice(start, end), row.text.slice(end)];
 }
 
 function diffRowForEvent(
@@ -148,13 +150,16 @@ function targetAtEvent(event: MouseEvent): DiffNavigationTarget | undefined {
   )
     return undefined;
   const result = diffRowForEvent(event);
-  if (result === undefined || result.row.lineNumber === null) return undefined;
+  const model = props.model;
+  if (result === undefined || result.row.lineNumber === null || model === undefined)
+    return undefined;
   const content = (event.target as Element).closest<HTMLElement>('[data-diff-line-content]');
   if (content === null) return undefined;
   const offset = textOffsetAtPoint(content, event);
   if (offset === undefined) return undefined;
-  const target = navigationTargetAtTextPosition(props.path, result.row.text, offset);
-  return target === undefined ? undefined : { rowIndex: result.index, target };
+  const window = diffNavigationSourceWindow(model.afterLines, result.row.lineNumber, offset);
+  const target = navigationTargetAt(props.path, window.text, window.position);
+  return target === undefined ? undefined : { rowIndex: result.index, target, window };
 }
 
 function updateNavigationTarget(event: MouseEvent): void {
@@ -178,12 +183,8 @@ function navigateAtEvent(event: MouseEvent): void {
   }
   emit('navigateFile', {
     reference: target.target.reference,
-    sourceContext: { text: targetAtEventText(event) ?? '', position: target.target.from }
+    sourceContext: { text: target.window.text, position: target.window.position }
   });
-}
-
-function targetAtEventText(event: MouseEvent): string | undefined {
-  return diffRowForEvent(event)?.row.text;
 }
 
 function updateWorkingTreeMetrics(): void {

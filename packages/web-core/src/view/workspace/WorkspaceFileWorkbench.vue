@@ -506,7 +506,7 @@ async function moveDiffFile(tab: WorkspaceFileTab, direction: -1 | 1): Promise<v
           "
           :navigation-loading="preview.navigationLoading.value"
           :navigation-targets="preview.navigationTargets.value"
-          :navigation-no-definition="preview.navigationNoDefinition.value"
+          :navigation-empty="preview.navigationEmpty.value"
           :navigation-notice="preview.navigationNotice.value"
           :editor-identity="preview.id"
           :tab-identity="tab.identity"

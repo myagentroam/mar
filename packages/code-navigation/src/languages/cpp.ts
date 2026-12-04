@@ -8,6 +8,7 @@ export const cppNavigationSyntaxDefinition = {
   id: 'cpp',
   parser: cppFileSpecifierParser,
   suffixes: ['.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.hxx'],
+  supportsSymbolNavigation: true,
   probe: (source) =>
     !/(?:@\s*(?:interface|implementation|protocol|class|import)\b|#\s*import\b)/u.test(source) &&
     /(?:\b(?:namespace|template|constexpr|decltype)\b|\bstd\s*::|(?<!@)\bclass\s+\w+)/u.test(source)

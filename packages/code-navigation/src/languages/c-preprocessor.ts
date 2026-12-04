@@ -1,5 +1,6 @@
-import { rangeAtColumn, sourceLineAt } from '../source-ranges.js';
+import { captureAtColumn, sourceLineAt } from '../source-ranges.js';
 import { type FileSpecifierParser, type NavigationLanguageId } from '../types.js';
+import { isExternalOrAbsoluteTarget } from './file-target.js';
 
 export function createCPreprocessorFileSpecifierParser(
   languageId: Extract<
@@ -10,15 +11,15 @@ export function createCPreprocessorFileSpecifierParser(
   return {
     find(source: string, position: number) {
       const line = preprocessorDirectiveAt(source, position);
-      const match = /^\s*#\s*(?:include|import)\s*(?:\\\s*)*(?:"([^"\r\n]+)"|<([^>\r\n]+)>)/iu.exec(
+      const match = /^\s*#\s*(?:include|import)\s*(?:\\\s*)*(?:"([^"\r\n]+)"|<([^>\r\n]+)>)/du.exec(
         line.text
       );
-      const value = match?.[1] ?? match?.[2];
-      return rangeAtColumn(
-        line.text,
+      // Delimiters do not decide workspace reachability. Node resolves either
+      // spelling against workspace files only, never system include paths.
+      const result = captureAtColumn(
         line.column,
         match,
-        value,
+        match?.[1] === undefined ? 2 : 1,
         {
           languageId,
           extractorId: `${languageId}.include`,
@@ -26,6 +27,9 @@ export function createCPreprocessorFileSpecifierParser(
         },
         line.from
       );
+      return result.outcome === 'reference' && isExternalOrAbsoluteTarget(result.reference.value)
+        ? { outcome: 'rejected' }
+        : result;
     }
   };
 }

@@ -95,7 +95,7 @@ describe('Workspace code navigation', () => {
     references.resolve(response({ references: [{ ...target, column: 2 }] }));
     await pendingReferences;
     expect(f.page.navigationTargets.value).toEqual([]);
-    expect(f.page.navigationNoDefinition.value).toBe(false);
+    expect(f.page.navigationEmpty.value).toBeUndefined();
   });
 
   it('bounds BUILDING retries and immediately releases the timer on cancellation or unmount', async () => {
@@ -175,6 +175,31 @@ describe('Workspace code navigation', () => {
     expect(f.onFileTarget).toHaveBeenCalledTimes(1);
   });
 
+  it.each([{ paths: [] }, { paths: [target] }])(
+    'does not assume a truncated file result is empty or unique ($paths)',
+    async ({ paths }) => {
+      const f = fixture();
+      f.request.mockResolvedValue(response({ paths, truncated: true }));
+      await f.service.navigate(source, fileRequest);
+      expect(f.page.navigationNotice.value).toBe('INCOMPLETE');
+      expect(f.page.navigationEmpty.value).toBeUndefined();
+      expect(f.page.navigationTargets.value).toEqual(
+        paths.map((path) => ({ ...path, source: 'FILE' }))
+      );
+      expect(f.onFileTarget).not.toHaveBeenCalled();
+    }
+  );
+
+  it('does not report no symbols when either lookup was truncated', async () => {
+    const f = fixture();
+    f.request
+      .mockResolvedValueOnce(response())
+      .mockResolvedValueOnce(response({ referenceTruncated: true }));
+    await f.service.navigate(source, { symbol: 'thing' });
+    expect(f.page.navigationNotice.value).toBe('INCOMPLETE');
+    expect(f.page.navigationEmpty.value).toBeUndefined();
+  });
+
   it.each([
     ['symbol limit', { symbol: 'thing' }, 'FAILED', 'SYMBOL_INDEX_LIMIT_EXCEEDED', 'LIMITED'],
     ['file limit', fileRequest, 'FAILED', 'SYMBOL_INDEX_LIMIT_EXCEEDED', 'LIMITED'],
@@ -187,7 +212,7 @@ describe('Workspace code navigation', () => {
       await f.service.navigate(source, input);
       expect(f.page.navigationNotice.value).toBe(notice);
       expect(f.page.navigationLoading.value).toBe(false);
-      expect(f.page.navigationNoDefinition.value).toBe(false);
+      expect(f.page.navigationEmpty.value).toBeUndefined();
       expect(f.page.navigationTargets.value).toEqual([]);
       expect(f.onFailure).not.toHaveBeenCalled();
       expect(f.onFileTarget).not.toHaveBeenCalled();
@@ -215,7 +240,7 @@ describe('Workspace code navigation', () => {
         hasDefinitions ? [{ ...target, source: 'DEFINITION' }] : []
       );
       expect(f.page.navigationNotice.value).toBe('LIMITED');
-      expect(f.page.navigationNoDefinition.value).toBe(false);
+      expect(f.page.navigationEmpty.value).toBeUndefined();
       expect(f.page.navigationLoading.value).toBe(false);
       expect(f.onFailure).not.toHaveBeenCalled();
     }
@@ -241,7 +266,7 @@ describe('Workspace code navigation', () => {
       expect(f.page.navigationTargets.value).toEqual(
         hasDefinitions ? [{ ...target, source: 'DEFINITION' }] : []
       );
-      expect(f.page.navigationNoDefinition.value).toBe(false);
+      expect(f.page.navigationEmpty.value).toBeUndefined();
       expect(f.page.navigationLoading.value).toBe(false);
     }
   );
@@ -343,11 +368,29 @@ describe('Workspace code navigation', () => {
     f.request.mockResolvedValue(response());
     await f.service.navigate(source, { symbol: 'missing' });
     await Promise.resolve();
-    expect(f.page.navigationNoDefinition.value).toBe(true);
+    expect(f.page.navigationEmpty.value).toBe('SYMBOL');
     await f.service.prewarm(source);
     expect(f.request.mock.calls.at(-1)![0]).toBe(
       '/api/workspaces/workspace-1/symbols/prepare?nodeId=node-1&path=src%2Fmain.ts'
     );
     expect(f.onFailure).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes an empty file-reference result from an empty symbol result', async () => {
+    const f = fixture();
+    f.request.mockResolvedValueOnce(response({ paths: [] }));
+    await f.service.navigate(source, fileRequest);
+    expect(f.page.navigationEmpty.value).toBe('FILE');
+    expect(f.onFileTarget).not.toHaveBeenCalled();
+  });
+
+  it('prewarms only paths whose shared source policy offers symbols', async () => {
+    const f = fixture();
+    f.request.mockResolvedValue(response());
+    await f.service.prewarm({ ...source, path: 'docs/notes.txt' });
+    await f.service.prewarm({ ...source, path: 'README.md' });
+    expect(f.request).not.toHaveBeenCalled();
+    await f.service.prewarm(source);
+    expect(f.request).toHaveBeenCalledTimes(1);
   });
 });

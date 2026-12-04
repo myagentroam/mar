@@ -8,6 +8,7 @@ import {
   resolveWorkspaceEntryFromCanonicalRoot,
   resolveWorkspaceEntryMetadata
 } from './path-access.js';
+import { compareWorkspacePaths } from './path-order.js';
 
 const SEARCH_RESULT_LIMIT = 200;
 const FILE_INDEX_IDLE_TTL_MS = 60 * 60 * 1_000;
@@ -43,10 +44,25 @@ const DEFAULT_QUICK_OPEN_EXCLUDES = [
   '**/venv/**'
 ];
 
-/** A per-workspace, process-local index for the Quick Open file picker. */
+/**
+ * The single shared per-workspace, process-local candidate snapshot.
+ *
+ * It owns the scan lifecycle, the readonly entries array, the search
+ * projection and the accounted-byte budget. File `@`, Quick Open, file
+ * reference candidate ranking and Ctags input all derive from this owner;
+ * they must not start a second directory scan or keep a parallel entry list.
+ */
 export class WorkspaceFileIndex {
-  private entries: WorkspaceFileEntry[] = [];
   private fileEntries: readonly WorkspaceFileEntry[] = [];
+  /**
+   * Snapshot-scoped search projections. `search()` runs on every keystroke, so
+   * repeated locale lowercasing and file-name extraction are derived once per
+   * rebuilt snapshot and dropped together with it. The retained bytes are part
+   * of `accountedBytes`, so both the per-workspace truncation and the shared
+   * LRU byte ledger see them.
+   */
+  private searchEntries: readonly SearchableEntry[] = [];
+  private searchFileEntries: readonly SearchableEntry[] = [];
   private retainedBytes = 0;
   private failure: unknown;
   private foregroundRequested = false;
@@ -161,8 +177,9 @@ export class WorkspaceFileIndex {
     this.lifecycleGeneration += 1;
     if (this.expiryTimer !== undefined) clearTimeout(this.expiryTimer);
     this.expiryTimer = undefined;
-    this.entries = [];
     this.fileEntries = [];
+    this.searchEntries = [];
+    this.searchFileEntries = [];
     this.root = undefined;
     this.retainedBytes = 0;
     this.failure = undefined;
@@ -206,23 +223,19 @@ export class WorkspaceFileIndex {
       throw new Error('FILE_INDEX_INVALIDATED');
     this.touch();
     const terms = query.trim().toLocaleLowerCase().split(/\s+/u);
+    const source = includeDirectories ? this.searchEntries : this.searchFileEntries;
     const afterEntry =
-      after === undefined
-        ? undefined
-        : this.entries.find(
-            (entry) => entry.path === after && (includeDirectories || entry.kind === 'FILE')
-          );
-    const afterScore = afterEntry === undefined ? -1 : fuzzyPathScore(afterEntry.path, terms);
+      after === undefined ? undefined : source.find((candidate) => candidate.entry.path === after);
+    const afterScore = afterEntry === undefined ? -1 : searchScore(afterEntry, terms);
     const afterCandidate =
       afterEntry === undefined || afterScore < 0
         ? undefined
-        : { entry: afterEntry, score: afterScore };
+        : { entry: afterEntry.entry, score: afterScore };
     const ranked = new RankedCandidateHeap(limit + 1);
-    for (const entry of this.entries) {
-      if (!includeDirectories && entry.kind !== 'FILE') continue;
-      const score = fuzzyPathScore(entry.path, terms);
+    for (const candidateEntry of source) {
+      const score = searchScore(candidateEntry, terms);
       if (score < 0) continue;
-      const candidate = { entry, score };
+      const candidate = { entry: candidateEntry.entry, score };
       if (afterCandidate !== undefined && compareRankedCandidate(candidate, afterCandidate) <= 0)
         continue;
       ranked.add(candidate);
@@ -324,6 +337,7 @@ export class WorkspaceFileIndex {
     ];
     if (generation !== this.lifecycleGeneration) return;
     const indexed: WorkspaceFileEntry[] = [];
+    const searchable: SearchableEntry[] = [];
     const entryLimit = this.limits.entryLimit ?? FILE_INDEX_ENTRY_LIMIT;
     const byteLimit = this.limits.byteLimit ?? FILE_INDEX_BYTE_LIMIT;
     let bytes = 0;
@@ -354,13 +368,20 @@ export class WorkspaceFileIndex {
           if (entry === undefined) continue;
           if (entry.path === '.git' || entry.path.startsWith('.git/')) continue;
           const entryBytes = 160 + 2 * (entry.path.length + entry.name.length);
-          if (bytes + entryBytes > byteLimit) {
+          const projected = searchableEntry(entry);
+          // Retained projection cost on the same 2-byte-per-UTF-16-unit model
+          // as the entry: the single lowercased path plus the wrapper and its
+          // reference to the separately counted entry. Name text is read from
+          // `source` by offset rather than stored again.
+          const searchBytes = 48 + 2 * projected.source.length;
+          if (bytes + entryBytes + searchBytes > byteLimit) {
             truncated = true;
             break;
           }
-          bytes += entryBytes;
+          bytes += entryBytes + searchBytes;
           if (entry.kind === 'DIRECTORY') directories.push(entry.path);
           indexed.push(entry);
+          searchable.push(projected);
           if (indexed.length >= entryLimit) {
             truncated = true;
             break;
@@ -387,8 +408,9 @@ export class WorkspaceFileIndex {
     }
     if (generation !== this.lifecycleGeneration) return;
     this.root = root;
-    this.entries = indexed;
     this.fileEntries = indexed.filter((entry) => entry.kind === 'FILE');
+    this.searchEntries = searchable;
+    this.searchFileEntries = searchable.filter((candidate) => candidate.entry.kind === 'FILE');
     this.retainedBytes = bytes;
     this.failure = undefined;
     this.truncated = truncated;
@@ -428,13 +450,25 @@ function isExcluded(path: string, patterns: readonly (Minimatch | RegExp)[]): bo
   );
 }
 
+interface SearchableEntry {
+  readonly entry: WorkspaceFileEntry;
+  /** Locale-lowercased path, reused by every query against this snapshot. */
+  readonly source: string;
+  /**
+   * Offset of the final segment inside `source`. Storing the offset instead of
+   * a second lowercased string keeps the per-snapshot projection to one copy
+   * of the path while still avoiding per-query name extraction.
+   */
+  readonly nameOffset: number;
+}
+
 interface RankedFileCandidate {
   readonly entry: WorkspaceFileEntry;
   readonly score: number;
 }
 
 function compareRankedCandidate(left: RankedFileCandidate, right: RankedFileCandidate): number {
-  return right.score - left.score || left.entry.path.localeCompare(right.entry.path);
+  return right.score - left.score || compareWorkspacePaths(left.entry.path, right.entry.path);
 }
 
 /** Keeps only the best page-sized candidate set, with the current worst item at the root. */
@@ -507,23 +541,36 @@ class RankedCandidateHeap {
   }
 }
 
-function fuzzyPathScore(path: string, terms: readonly string[]): number {
-  const source = path.toLocaleLowerCase();
-  const name = source.slice(source.lastIndexOf('/') + 1);
+function searchableEntry(entry: WorkspaceFileEntry): SearchableEntry {
+  const source = entry.path.toLocaleLowerCase();
+  return { entry, source, nameOffset: source.lastIndexOf('/') + 1 };
+}
+
+/**
+ * Keeps the original scoring contract: the length penalty uses the raw path
+ * length, not the locale-lowercased projection, so Unicode case expansion does
+ * not change ranking.
+ */
+function searchScore(entry: SearchableEntry, terms: readonly string[]): number {
   let total = 0;
   for (const needle of terms) {
-    const score = fuzzyTermScore(source, name, needle);
+    const score = fuzzyTermScore(entry.source, entry.nameOffset, needle);
     if (score < 0) return -1;
     total += score;
   }
-  return total - path.length / 1_000;
+  return total - entry.entry.path.length / 1_000;
 }
 
-function fuzzyTermScore(source: string, name: string, needle: string): number {
-  if (name === needle || source === needle) return 1_000;
-  if (name.startsWith(needle) || source.startsWith(needle)) return 700;
+/**
+ * Same ranking as the original name-based form, evaluated against `source`
+ * plus the name offset so no second string has to be retained or rebuilt.
+ */
+function fuzzyTermScore(source: string, nameOffset: number, needle: string): number {
+  const nameIsNeedle = source.length - nameOffset === needle.length && source.endsWith(needle);
+  if (nameIsNeedle || source === needle) return 1_000;
+  if (source.startsWith(needle, nameOffset) || source.startsWith(needle)) return 700;
   if (source.endsWith(`/${needle}`) || source.includes(`/${needle}/`)) return 600;
-  if (name.includes(needle) || source.includes(needle)) return 500;
+  if (source.indexOf(needle, nameOffset) >= 0 || source.includes(needle)) return 500;
   let cursor = 0;
   let score = 0;
   let previous = -2;

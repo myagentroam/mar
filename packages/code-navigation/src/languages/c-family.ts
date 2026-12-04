@@ -8,5 +8,6 @@ export const cFamilyNavigationSyntaxDefinition = {
   id: 'c-family',
   parser: cFamilyFileSpecifierParser,
   suffixes: ['.h', '.m'],
+  supportsSymbolNavigation: true,
   fallbackForAmbiguousSuffix: true
 } satisfies NavigationSyntaxDefinition;

@@ -50,7 +50,7 @@ export interface WorkspaceFilePreviewFrame extends ReturnType<
   readonly targetColumn: Ref<number | undefined>;
   readonly navigationLoading: Readonly<Ref<boolean>>;
   readonly navigationTargets: Readonly<Ref<readonly WorkspaceNavigationTarget[]>>;
-  readonly navigationNoDefinition: Readonly<Ref<boolean>>;
+  readonly navigationEmpty: Readonly<Ref<'SYMBOL' | 'FILE' | undefined>>;
   readonly navigationNotice: Readonly<Ref<WorkspaceNavigationNotice | undefined>>;
 }
 

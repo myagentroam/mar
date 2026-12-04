@@ -20,7 +20,7 @@ import { createWorkspaceFileNavigationHistoryService } from '../../src/service/w
 
 import { i18n } from '../../src/service/locale-preference-service.js';
 import WorkspaceFileTabs from '../../src/view/workspace/WorkspaceFileTabs.vue';
-import { navigationTargetAtTextPosition } from '@myagentroam/code-editor/navigation';
+import { navigationTargetAt } from '@myagentroam/code-navigation';
 
 function worktree(path: string) {
   return {
@@ -273,24 +273,23 @@ describe('Code navigation targets', () => {
     const source =
       'import { target } from "./definition.js";\nimport { management } from "@myagentroam/web-core/management";\ntarget();';
     expect(
-      navigationTargetAtTextPosition('src/main.ts', source, source.indexOf('./definition.js') + 5)
-    ).toMatchObject({ kind: 'reference', reference: { value: './definition.js' } });
-    expect(
-      navigationTargetAtTextPosition('src/main.ts', "import value from './other.js'", 22)
-    ).toMatchObject({ kind: 'reference', reference: { value: './other.js' } });
-    expect(navigationTargetAtTextPosition('src/main.ts', 'const target = value;', 7)).toMatchObject(
-      {
-        kind: 'symbol',
-        value: 'target',
-        from: 6,
-        to: 12
-      }
-    );
-    expect(navigationTargetAtTextPosition('styles/theme.css', '.main-color {}', 7)).toMatchObject({
+      navigationTargetAt('src/main.ts', source, source.indexOf('./definition.js') + 5)
+    ).toMatchObject({ kind: 'fileReference', reference: { value: './definition.js' } });
+    expect(navigationTargetAt('src/main.ts', "import value from './other.js'", 22)).toMatchObject({
+      kind: 'fileReference',
+      reference: { value: './other.js' }
+    });
+    expect(navigationTargetAt('src/main.ts', 'const target = value;', 7)).toMatchObject({
+      kind: 'symbol',
+      value: 'target',
+      from: 6,
+      to: 12
+    });
+    expect(navigationTargetAt('styles/theme.css', '.main-color {}', 7)).toMatchObject({
       kind: 'symbol',
       value: 'main-color'
     });
-    expect(navigationTargetAtTextPosition('src/main.ts', 'left-right', 7)).toMatchObject({
+    expect(navigationTargetAt('src/main.ts', 'left-right', 7)).toMatchObject({
       kind: 'symbol',
       value: 'right'
     });

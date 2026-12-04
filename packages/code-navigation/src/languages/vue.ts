@@ -1,87 +1,53 @@
 import type {
-  FileReference,
+  FileSpecifierNavigation,
   FileSpecifierParser,
-  NavigationLanguageId,
   NavigationSyntaxDefinition
 } from '../types.js';
 import { ecmascriptFileSpecifierParser } from './ecmascript.js';
-import { findMarkupReference } from './markup-reference.js';
+import { markupReferenceAt, markupRegionAt } from './markup-reference.js';
 import { findStylesheetReference } from './stylesheet-reference.js';
 
-const scriptBlock = /<script\b[^>]*>([\s\S]*?)<\/script\s*>/giu;
-const styleBlock = /<style\b[^>]*>([\s\S]*?)<\/style\s*>/giu;
-const styleLanguage = /\blang\s*=\s*(["'])([^"'\r\n]+)\1/iu;
+function find(source: string, position: number): FileSpecifierNavigation {
+  const region = markupRegionAt(source, position);
+  if (region === undefined) return findReferenceWithoutBlockBoundary(source, position);
+  if (region.kind === 'tag') return markupReferenceAt(source, region.target, 'vue');
+  if (region.kind === 'non-reference') return { outcome: 'none' };
 
-function find(source: string, position: number): FileReference | undefined {
-  return (
-    findMarkupReference(source, position, 'vue') ??
-    findEmbeddedReference(source, position, scriptBlock, ecmascriptFileSpecifierParser) ??
-    findStyleReference(source, position) ??
-    findReferenceWithoutBlockBoundary(source, position)
-  );
+  const content = source.slice(region.from, region.to);
+  const offset = position - region.from;
+  const language = region.language;
+  let result: FileSpecifierNavigation;
+  if (
+    region.kind === 'script' &&
+    (language === undefined || /^(?:js|jsx|ts|tsx)$/u.test(language))
+  ) {
+    result = ecmascriptFileSpecifierParser.find(content, offset);
+  } else if (region.kind === 'style') {
+    const style = language ?? 'css';
+    if (style !== 'css' && style !== 'scss' && style !== 'sass' && style !== 'less')
+      return { outcome: 'none' };
+    result = findStylesheetReference(content, offset, style);
+  } else return { outcome: 'none' };
+
+  if (result.outcome !== 'reference') return result;
+  const { reference } = result;
+  return {
+    outcome: 'reference',
+    reference: { ...reference, from: region.from + reference.from, to: region.from + reference.to }
+  };
 }
 
 function findReferenceWithoutBlockBoundary(
   source: string,
   position: number
-): FileReference | undefined {
+): FileSpecifierNavigation {
   const ecmascript = ecmascriptFileSpecifierParser.find(source, position);
-  if (ecmascript !== undefined) return ecmascript;
+  if (ecmascript.outcome !== 'none') return ecmascript;
   const lineFrom = source.lastIndexOf('\n', Math.max(0, position - 1)) + 1;
   const stylesheetLanguage = /^[ \t]*@(?:use|forward)\b/iu.test(source.slice(lineFrom, position))
     ? 'scss'
-    : 'vue';
+    : 'css';
   return findStylesheetReference(source, position, stylesheetLanguage);
-}
-
-function findEmbeddedReference(
-  source: string,
-  position: number,
-  expression: RegExp,
-  parser: FileSpecifierParser
-): FileReference | undefined {
-  expression.lastIndex = 0;
-  for (const block of source.matchAll(expression)) {
-    const content = block[1] ?? '';
-    const contentFrom = (block.index ?? 0) + block[0].indexOf(content);
-    if (position < contentFrom || position >= contentFrom + content.length) continue;
-    const reference = parser.find(content, position - contentFrom);
-    if (reference === undefined) continue;
-    return {
-      ...reference,
-      from: contentFrom + reference.from,
-      to: contentFrom + reference.to
-    };
-  }
-  return undefined;
-}
-
-function findStyleReference(source: string, position: number): FileReference | undefined {
-  styleBlock.lastIndex = 0;
-  for (const block of source.matchAll(styleBlock)) {
-    const content = block[1] ?? '';
-    const contentFrom = (block.index ?? 0) + block[0].indexOf(content);
-    if (position < contentFrom || position >= contentFrom + content.length) continue;
-    const languageId = styleBlockLanguage(block[0]);
-    if (languageId === undefined) continue;
-    const reference = findStylesheetReference(content, position - contentFrom, languageId);
-    if (reference === undefined) continue;
-    return {
-      ...reference,
-      from: contentFrom + reference.from,
-      to: contentFrom + reference.to
-    };
-  }
-  return undefined;
-}
-
-function styleBlockLanguage(
-  block: string
-): Extract<NavigationLanguageId, 'css' | 'scss' | 'sass' | 'less'> | undefined {
-  const openingTag = block.slice(0, block.indexOf('>') + 1);
-  const value = styleLanguage.exec(openingTag)?.[2]?.toLowerCase();
-  if (value === undefined || value === 'css') return 'css';
-  return value === 'scss' || value === 'sass' || value === 'less' ? value : undefined;
 }
 
 export const vueFileSpecifierParser: FileSpecifierParser = { find };
@@ -90,5 +56,7 @@ export const vueNavigationSyntaxDefinition = {
   hyphenSeparatesSymbol: false,
   id: 'vue',
   parser: vueFileSpecifierParser,
-  suffixes: ['.vue']
+  suffixes: ['.vue'],
+  // No bundled Ctags parser; Vue remains a file-reference source only.
+  supportsSymbolNavigation: false
 } satisfies NavigationSyntaxDefinition;

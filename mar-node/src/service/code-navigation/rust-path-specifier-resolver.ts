@@ -3,18 +3,7 @@ import type { NavigationResolutionDefinition } from './navigation-resolution-def
 import type { PathSpecifierResolver } from './path-specifier-resolver.js';
 
 function accepts(value: string): boolean {
-  return (
-    /^[A-Za-z_][A-Za-z0-9_]*$/u.test(value) || /^(?:\.\.?\/)?[A-Za-z0-9_./-]+\.rs$/u.test(value)
-  );
-}
-
-function matches(path: string, currentPath: string, specifier: string): boolean {
-  return candidates(currentPath, specifier).includes(path);
-}
-
-function score(path: string, currentPath: string, specifier: string): number {
-  const index = candidates(currentPath, specifier).indexOf(path);
-  return index >= 0 ? index : Number.MAX_SAFE_INTEGER;
+  return /^[A-Za-z_][A-Za-z0-9_]*$/u.test(value) || /^(?!\/)[A-Za-z0-9_./-]+\.rs$/u.test(value);
 }
 
 function candidates(currentPath: string, specifier: string): readonly string[] {
@@ -30,9 +19,7 @@ function candidates(currentPath: string, specifier: string): readonly string[] {
 export const rustPathSpecifierResolver: PathSpecifierResolver = {
   id: 'rust.path-specifier',
   accepts,
-  directCandidates: candidates,
-  matches,
-  score
+  directPaths: candidates
 };
 
 export const rustNavigationResolutionDefinition = {

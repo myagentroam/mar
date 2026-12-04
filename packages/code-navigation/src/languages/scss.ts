@@ -5,5 +5,6 @@ export const scssNavigationSyntaxDefinition = {
   hyphenSeparatesSymbol: false,
   id: 'scss',
   parser: createStylesheetFileSpecifierParser('scss'),
-  suffixes: ['.scss']
+  suffixes: ['.scss'],
+  supportsSymbolNavigation: true
 } satisfies NavigationSyntaxDefinition;

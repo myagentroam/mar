@@ -11,6 +11,7 @@ export const objectiveCNavigationSyntaxDefinition = {
   id: 'objective-c',
   parser: objectiveCFileSpecifierParser,
   suffixes: ['.m', '.h'],
+  supportsSymbolNavigation: true,
   probe: (source) =>
     objectiveCSyntax.test(source) &&
     !/(?:\b(?:namespace|template)\b|\bstd\s*::|(?<!@)\bclass\s+\w+)/u.test(source)

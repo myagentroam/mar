@@ -24,6 +24,7 @@ import {
 import { normalizeFilePreviewPath } from './files.js';
 import { WorkspaceChangeService } from './workspace-change-service.js';
 import { WorkspaceCodeNavigationService } from './workspace-code-navigation-service.js';
+import { CtagsDeclarationIndex } from '../service/code-navigation/ctags-declaration-index.js';
 import { WorkspaceContentSearchService } from './workspace-content-search-service.js';
 import { WorkspaceFileService } from './workspace-file-service.js';
 import { WorkspaceFileStreamService } from './workspace-file-stream-service.js';
@@ -78,7 +79,17 @@ export class WorkspaceWorkbenchService {
     this.contentSearch = new WorkspaceContentSearchService(options.files);
     this.codeNavigation = new WorkspaceCodeNavigationService({
       files: options.files,
-      nodeId: options.nodeId,
+      declarations: new CtagsDeclarationIndex({
+        nodeId: options.nodeId,
+        files: {
+          contentCandidates: (workspace, requireFresh) =>
+            options.files.index(workspace).contentCandidates({ requireFresh }),
+          peekContentCandidates: (workspace) =>
+            options.files.index(workspace).peekContentCandidates(),
+          refreshContentCandidates: (workspace, requireFresh) =>
+            options.files.index(workspace).refreshContentCandidates(requireFresh)
+        }
+      }),
       searchContent: (workspace, query) => this.contentSearch.search(workspace, { query })
     });
     this.snapshots = new WorkspaceWatchSnapshotService(options);
