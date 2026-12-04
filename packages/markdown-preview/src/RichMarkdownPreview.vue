@@ -16,6 +16,7 @@ import type {
 const props = defineProps<{
   readonly content: string;
   readonly labels: RichMarkdownLabels;
+  readonly readOnlyPreview?: boolean;
   readonly resolveFile?: ((target: string) => MarkdownFileTarget | undefined) | undefined;
   readonly imageResourceUrl?: ((path: string) => string) | undefined;
   readonly thumbnailUrl?: ((source: string, direct: boolean) => string) | undefined;
@@ -121,7 +122,14 @@ renderer.renderer.rules.link_open = (tokens, index, options, environment, self) 
   const href = String(token.attrGet('href') ?? '');
   const sandboxReference = /^sandbox:/iu.test(href);
   const fileTarget = props.resolveFile?.(href);
-  if (fileTarget !== undefined) {
+  if (
+    props.readOnlyPreview &&
+    (fileTarget !== undefined || !/^(?:https?:\/\/|mailto:)/iu.test(href))
+  ) {
+    // Without a host file action, retain the label but don't expose a focusable link.
+    const hrefIndex = token.attrIndex('href');
+    if (hrefIndex >= 0) token.attrs?.splice(hrefIndex, 1);
+  } else if (fileTarget !== undefined) {
     token.attrSet('href', '#');
     token.attrSet('data-workspace-file', fileTarget.path);
     if (fileTarget.line !== undefined)
@@ -151,6 +159,7 @@ renderer.renderer.rules.image = (tokens, index, options, environment, self) => {
     if (direct) token.attrSet('data-image-direct', 'true');
     token.attrSet('loading', 'lazy');
     const image = defaultImageRenderer?.(tokens, index, options, environment, self) ?? '';
+    if (props.readOnlyPreview) return image;
     // Preserve explicit image links rather than nesting a button inside an anchor.
     for (let previous = index - 1; previous >= 0; previous -= 1) {
       if (tokens[previous]!.type === 'link_close') break;
@@ -161,6 +170,7 @@ renderer.renderer.rules.image = (tokens, index, options, environment, self) => {
     return `<button type="button" class="agent-markdown-image" data-image-preview aria-label="${accessibleLabel}">${image}</button>`;
   };
   if (/^(?:https?:\/\/|data:image\/)/iu.test(source)) return renderImage();
+  if (props.readOnlyPreview) return renderer.utils.escapeHtml(label || source);
   const fileTarget = props.resolveFile?.(source);
   if (props.imageResourceUrl !== undefined) {
     if (fileTarget === undefined) return renderer.utils.escapeHtml(label || source);

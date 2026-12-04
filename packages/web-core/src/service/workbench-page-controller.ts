@@ -110,6 +110,7 @@ import {
   createSessionNavigationProjection,
   sessionNavigationQuery
 } from './session-navigation-projection.js';
+import { readCollaborationMessagePreview } from './collaboration-message-preview.js';
 import { supportsBrowserElementPick, supportsSessionAside } from '../util/node-features.js';
 import { createWorkbenchSessionIdentity } from './workbench-session-identity.js';
 import { createWorkbenchSubmissionOwner } from './workbench-submission-service.js';
@@ -1601,9 +1602,9 @@ export function createWorkbenchPageController<
 
   const sessionTreeAnchor = ref<string>();
   const collaborationBoardSessionId = ref<string>();
-  function setSessionTreeAnchor(sessionId: string | undefined, showBoard: boolean = false): void {
+  function setSessionTreeAnchor(sessionId: string | undefined): void {
     sessionTreeAnchor.value = sessionId;
-    collaborationBoardSessionId.value = showBoard ? sessionId : undefined;
+    collaborationBoardSessionId.value = undefined;
   }
   const sessionNavigation = createSessionNavigationProjection((workspace, missing) => {
     workbenchSessionSelectionService.removeMissingAside(workspace, missing);
@@ -2361,6 +2362,11 @@ export function createWorkbenchPageController<
       setSessionTreeAnchor,
       setCollaborationBoard: (sessionId: string | undefined) => {
         collaborationBoardSessionId.value = sessionId;
+      },
+      readCollaborationMessage: async (sessionId: string, signal: AbortSignal) => {
+        const target = workspaceTarget.value;
+        if (!target) throw new Error('The collaboration workspace is unavailable.');
+        return readCollaborationMessagePreview(request, target.nodeId, sessionId, signal);
       },
       sessionNavigationSnapshot: computed(() => {
         return sessionNavigation.current(workspaceTarget.value, navigationQuery.value);

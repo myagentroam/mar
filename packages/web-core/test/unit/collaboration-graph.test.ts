@@ -107,14 +107,14 @@ it('keeps parent and board edges distinct in a bounded mixed graph', () => {
   expect((cursor.y - camera.y) / camera.scale).toBeCloseTo((cursor.y - zoomed.y) / zoomed.scale);
 });
 
-it('bounds zoom to 10–100% and follows a moving pinch center', () => {
+it('fits at most 100%, allows manual zoom to 200%, and follows a moving pinch center', () => {
   const graph = buildCollaborationGraph([{ id: 'root', parentSessionId: null }], []);
   const port = { width: 600, height: 500 };
   const camera = focusCollaborationGraph(graph, port);
   const origin = { x: 310, y: 260 };
   const destination = { x: 330, y: 275 };
   expect(camera.scale).toBe(1);
-  expect(zoomCollaborationGraph(graph, port, camera, origin, 8).scale).toBe(1);
+  expect(zoomCollaborationGraph(graph, port, camera, origin, 8).scale).toBe(2);
   expect(zoomCollaborationGraph(graph, port, camera, origin, 0.01).scale).toBe(0.1);
   expect(minimumCollaborationScale(graph, port)).toBe(0.1);
   const pinched = zoomCollaborationGraph(graph, port, camera, origin, 0.75, destination);

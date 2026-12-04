@@ -13,9 +13,11 @@ import { MarButton } from '@myagentroam/mar-ui/button';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
+import { MarSegmented } from '@myagentroam/mar-ui/segmented';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { readOverflowText } from '@myagentroam/mar-ui/tooltip';
 import type { SessionCollaborationEdge } from '@myagentroam/protocol';
+import type { CollaborationMessagePreview } from '../../service/collaboration-message-preview.js';
 import type {
   NavigationSession,
   NavigationSnapshot
@@ -23,15 +25,17 @@ import type {
 import type { CollaborationViewMode } from '../../util/collaboration-view.js';
 import { currentLocale, translate } from '../../service/locale-preference-service.js';
 import { createMobileLayerHistoryService } from '../../service/mobile-layer-history-service.js';
+import AgentMarkdown from '../conversation/AgentMarkdown.vue';
 import WorkspaceCollaborationCanvas from './WorkspaceCollaborationCanvas.vue';
 
-/** Owns the per-open view mode, selection and inspector; Workspace Watch owns all resource data. */
+/** Owns per-open canvas and inspector selection and the cancellable message preview. Workspace Watch owns graph and board data. */
 const props = defineProps<{
   anchor: string;
   title: string;
   snapshot: NavigationSnapshot | undefined;
   status: 'idle' | 'loading' | 'ready' | 'failed';
   canRetry: boolean;
+  readMessage: (sessionId: string, signal: AbortSignal) => Promise<CollaborationMessagePreview>;
 }>();
 const emit = defineEmits<{
   close: [];
@@ -47,16 +51,39 @@ const currentGraph = shallowRef<{
   readonly omittedFollowedBoards: NonNullable<NavigationSnapshot['collaboration']>['sharing'];
   readonly truncated: boolean;
 }>();
-type BoardSelection =
-  | { kind: 'session'; sessionId: string; own?: boolean }
-  | { kind: 'sharing'; edge: SessionCollaborationEdge };
-const selection = shallowRef<BoardSelection>({ kind: 'session', sessionId: props.anchor });
-const selectedSession = computed(() =>
-  selection.value.kind === 'session' ? selection.value.sessionId : undefined
+type InspectorMode = 'message' | 'board';
+const inspectorMode = shallowRef<InspectorMode>('message');
+const inspectorOptions = computed(
+  () =>
+    [
+      { value: 'message', label: translate('collaboration.recentMessage') },
+      { value: 'board', label: translate('collaboration.whiteboard') }
+    ] as const
 );
+const messageSessionId = shallowRef(props.anchor);
+const boardEdge = shallowRef<SessionCollaborationEdge>();
+const showOwnBoard = shallowRef(false);
 const selectedEdge = computed(() =>
-  selection.value.kind === 'sharing' ? selection.value.edge : undefined
+  inspectorMode.value === 'board' ? boardEdge.value : undefined
 );
+const selectedSession = computed(() =>
+  selectedEdge.value === undefined ? messageSessionId.value : undefined
+);
+const refreshMessage = shallowRef(0);
+
+function selectSession(id: string) {
+  if (messageSessionId.value === id && inspectorMode.value === 'message') refreshMessage.value++;
+  messageSessionId.value = id;
+  boardEdge.value = undefined;
+  showOwnBoard.value = false;
+  inspectorMode.value = 'message';
+}
+
+function selectBoardEdge(edge: SessionCollaborationEdge) {
+  // A sharing edge identifies a board, not a new conversation preview target.
+  boardEdge.value = edge;
+  inspectorMode.value = 'board';
+}
 const followedBoard = computed(() => {
   const graph = currentGraph.value;
   const sessionId = selectedSession.value;
@@ -67,9 +94,6 @@ const followedBoard = computed(() => {
     )?.ownerSessionId;
   }
 });
-const showOwnBoard = computed(
-  () => selection.value.kind === 'session' && selection.value.own === true
-);
 const boardId = computed(
   () =>
     selectedEdge.value?.ownerSessionId ??
@@ -113,12 +137,10 @@ watch(
   },
   { immediate: true }
 );
-// Workspace Watch still reads one board at a time; a live follow change also changes the read target.
+// Workspace Watch reads one board at a time, only while the board view is open.
 watch(
-  boardId,
-  (id, previous) => {
-    if (id !== (previous ?? props.anchor)) emit('board', id);
-  },
+  () => (inspectorMode.value === 'board' ? boardId.value : undefined),
+  (id) => emit('board', id),
   { immediate: true }
 );
 watch(followedBoard, async (ownerId) => {
@@ -134,6 +156,42 @@ watch(followedBoard, async (ownerId) => {
 const names = computed(
   () => new Map(currentGraph.value?.sessions.map((session) => [session.id, session]))
 );
+const messageSession = computed(() => names.value.get(messageSessionId.value));
+const messageTarget = computed(() =>
+  inspectorMode.value === 'message' && props.status === 'ready'
+    ? messageSession.value?.id
+    : undefined
+);
+const message = shallowRef<CollaborationMessagePreview | { kind: 'failed' }>();
+const messageHeading = useTemplateRef<HTMLElement>('messageHeading');
+const messageRetry = useTemplateRef<InstanceType<typeof MarButton>>('messageRetry');
+
+function retryMessage() {
+  const button = messageRetry.value?.ref;
+  // Move focus before the retry removes the active button; do not refocus on response.
+  if (button && button.ownerDocument.activeElement === button) {
+    messageHeading.value?.focus({ preventScroll: true });
+  }
+  refreshMessage.value++;
+}
+
+watch(
+  [messageTarget, refreshMessage],
+  async ([sessionId], _previous, onCleanup) => {
+    message.value = undefined;
+    if (sessionId === undefined) return;
+    const abort = new AbortController();
+    onCleanup(() => abort.abort());
+    try {
+      const result = await props.readMessage(sessionId, abort.signal);
+      if (!abort.signal.aborted) message.value = result;
+    } catch {
+      if (!abort.signal.aborted) message.value = { kind: 'failed' };
+    }
+  },
+  { immediate: true }
+);
+
 const boardOwner = computed(() => names.value.get(boardId.value));
 const board = computed(() => {
   if (!boardId.value || props.status !== 'ready') return undefined;
@@ -178,8 +236,8 @@ const operationLabels = {
 } as const;
 
 function switchBoard() {
-  if (selection.value.kind !== 'session' || followedBoard.value === undefined) return;
-  selection.value = { ...selection.value, own: !showOwnBoard.value };
+  if (selectedEdge.value !== undefined || followedBoard.value === undefined) return;
+  showOwnBoard.value = !showOwnBoard.value;
 }
 
 function readClippedBoardTitle() {
@@ -255,112 +313,164 @@ function time(at: number) {
           :truncated="currentGraph.truncated"
           :show-activity="status !== 'failed'"
           :can-open-session="status === 'ready'"
-          @select="(sessionId) => (selection = { kind: 'session', sessionId })"
-          @board="(edge) => (selection = { kind: 'sharing', edge })"
+          @select="selectSession"
+          @board="selectBoardEdge"
           @open="
             (sessionId, destination) => status === 'ready' && emit('open', sessionId, destination)
           "
         />
-        <section
-          class="collaboration-inspector"
-          :aria-label="translate('collaboration.whiteboard')"
-        >
-          <div class="board-heading">
-            <h3
-              ref="boardHeading"
-              v-tooltip="readClippedBoardTitle"
-              class="board-title"
-              :aria-describedby="boardKind ? boardKindId : undefined"
-              tabindex="0"
-            >
-              <span class="board-title-icon"><MarIcon name="collection" /></span>
-              <span ref="boardHeadingLabel" class="board-title-label">{{
-                boardTitle
-                  ? translate('collaboration.boardTitle', { title: boardTitle })
-                  : translate('collaboration.whiteboard')
-              }}</span>
-            </h3>
-            <MarTag
-              v-if="boardKind"
-              :id="boardKindId"
-              class="board-kind"
-              :class="{ 'board-kind--followed': boardKind === 'followedBoard' }"
-              type="info"
-              effect="plain"
-            >
-              {{ translate(`collaboration.${boardKind}`) }}
-            </MarTag>
-            <MarButton
-              v-if="followedBoard"
-              ref="boardSwitch"
-              v-tooltip="switchBoardLabel"
-              class="board-switch mar-icon-action"
-              icon="swap"
-              text
-              :aria-label="switchBoardLabel"
-              @click="switchBoard"
+        <div class="collaboration-inspector">
+          <div class="inspector-toolbar">
+            <MarSegmented
+              v-model="inspectorMode"
+              :label="translate('collaboration.inspectorMode')"
+              :options="inspectorOptions"
+              block
             />
           </div>
-          <p v-if="boardOwner && boardOwner.runner !== 'mar-agent'" role="status">
-            {{ translate('collaboration.noBoard') }}
-          </p>
-          <p v-else-if="status === 'failed' || board === null" role="status">
-            {{ translate('collaboration.boardUnavailable') }}
-          </p>
-          <span
-            v-else-if="board === undefined"
-            role="status"
-            :aria-label="translate('collaboration.boardLoading')"
+          <section
+            v-if="inspectorMode === 'message'"
+            :key="messageSessionId"
+            class="inspector-content"
+            :aria-label="translate('collaboration.recentMessage')"
           >
-            <MarBusyIndicator class="mar-read-loading-indicator" aria-hidden="true" />
-          </span>
-          <template v-else>
-            <ul v-if="board.entries.length" class="board-entries">
-              <li v-for="entry in board.entries" :key="entry.id">{{ entry.content }}</li>
-            </ul>
-            <p v-else>{{ translate('collaboration.emptyBoard') }}</p>
-            <section v-if="boardHistory.length" class="board-changes">
-              <h4>{{ translate('collaboration.recentChanges') }}</h4>
-              <ul>
-                <li v-for="change in boardHistory" :key="change.revision">
-                  <small
-                    >{{ time(change.at)
-                    }}<template v-if="change.actorTitle">
-                      · {{ change.actorTitle }}</template
-                    ></small
-                  >
-                  <template v-if="change.detail">
-                    <ul class="board-change-operations">
-                      <li v-for="(operation, index) in change.detail.operations" :key="index">
-                        <div class="board-change-kind">
-                          {{ translate(operationLabels[operation.op]) }}
-                          <small v-if="'id' in operation">· {{ operation.id }}</small>
-                        </div>
-                        <template v-if="'content' in operation">
-                          <div v-if="operation.content">{{ operation.content }}</div>
-                          <small v-if="operation.content === null">{{
-                            translate('collaboration.changeEntryNotRetained')
-                          }}</small>
-                          <small v-if="operation.contentTruncated">{{
-                            translate('collaboration.changeContentTruncated')
-                          }}</small>
-                        </template>
-                      </li>
-                    </ul>
-                    <small v-if="change.detail.omittedOperations">
-                      {{
-                        translate('collaboration.changeOperationsOmitted', {
-                          count: change.detail.omittedOperations
-                        })
-                      }}
-                    </small>
-                  </template>
-                  <div v-else>{{ change.summary }}</div>
-                </li>
+            <div class="message-heading">
+              <h3 v-if="messageSession" ref="messageHeading" class="message-title" tabindex="-1">
+                {{ messageSession.title }}
+              </h3>
+              <small v-if="message?.kind === 'message' && message.at !== undefined">
+                {{ time(message.at) }}
+              </small>
+            </div>
+            <AgentMarkdown
+              v-if="message?.kind === 'message'"
+              :content="message.text"
+              read-only-preview
+            />
+            <div
+              v-else-if="message?.kind === 'failed' || status === 'failed'"
+              class="collaboration-feedback"
+              role="status"
+            >
+              {{ translate('collaboration.messageUnavailable') }}
+              <MarButton v-if="messageTarget" ref="messageRetry" link @click="retryMessage">{{
+                translate('sessionGroups.retry')
+              }}</MarButton>
+            </div>
+            <p v-else-if="message?.kind === 'empty'" role="status">
+              {{ translate('collaboration.emptyMessage') }}
+            </p>
+            <p v-else-if="message?.kind === 'window-exhausted'" role="status">
+              {{ translate('collaboration.messageOutsideWindow') }}
+            </p>
+            <p v-else-if="status === 'ready' && !messageSession" role="status">
+              {{ translate('collaboration.missing') }}
+            </p>
+            <span v-else role="status" :aria-label="translate('collaboration.messageLoading')">
+              <MarBusyIndicator class="mar-read-loading-indicator" aria-hidden="true" />
+            </span>
+          </section>
+          <section
+            v-else
+            class="inspector-content"
+            :aria-label="translate('collaboration.whiteboard')"
+          >
+            <div class="board-heading">
+              <h3
+                v-if="boardTitle"
+                ref="boardHeading"
+                v-tooltip="readClippedBoardTitle"
+                class="board-title"
+                :aria-describedby="boardKind ? boardKindId : undefined"
+                tabindex="0"
+              >
+                <span class="board-title-icon" aria-hidden="true"
+                  ><MarIcon name="collection"
+                /></span>
+                <span ref="boardHeadingLabel" class="board-title-label">{{ boardTitle }}</span>
+              </h3>
+              <MarTag
+                v-if="boardKind"
+                :id="boardKindId"
+                class="board-kind"
+                :class="{ 'board-kind--followed': boardKind === 'followedBoard' }"
+                type="info"
+                effect="plain"
+              >
+                {{ translate(`collaboration.${boardKind}`) }}
+              </MarTag>
+              <MarButton
+                v-if="followedBoard"
+                ref="boardSwitch"
+                v-tooltip="switchBoardLabel"
+                class="board-switch mar-icon-action"
+                icon="swap"
+                text
+                :aria-label="switchBoardLabel"
+                @click="switchBoard"
+              />
+            </div>
+            <p v-if="boardOwner && boardOwner.runner !== 'mar-agent'" role="status">
+              {{ translate('collaboration.noBoard') }}
+            </p>
+            <p v-else-if="status === 'failed' || board === null" role="status">
+              {{ translate('collaboration.boardUnavailable') }}
+            </p>
+            <span
+              v-else-if="board === undefined"
+              role="status"
+              :aria-label="translate('collaboration.boardLoading')"
+            >
+              <MarBusyIndicator class="mar-read-loading-indicator" aria-hidden="true" />
+            </span>
+            <template v-else>
+              <ul v-if="board.entries.length" class="board-entries">
+                <li v-for="entry in board.entries" :key="entry.id">{{ entry.content }}</li>
               </ul>
-            </section>
-          </template>
-        </section>
+              <p v-else>{{ translate('collaboration.emptyBoard') }}</p>
+              <section v-if="boardHistory.length" class="board-changes">
+                <h4>{{ translate('collaboration.recentChanges') }}</h4>
+                <ul>
+                  <li v-for="change in boardHistory" :key="change.revision">
+                    <small
+                      >{{ time(change.at)
+                      }}<template v-if="change.actorTitle">
+                        · {{ change.actorTitle }}</template
+                      ></small
+                    >
+                    <template v-if="change.detail">
+                      <ul class="board-change-operations">
+                        <li v-for="(operation, index) in change.detail.operations" :key="index">
+                          <div class="board-change-kind">
+                            {{ translate(operationLabels[operation.op]) }}
+                            <small v-if="'id' in operation">· {{ operation.id }}</small>
+                          </div>
+                          <template v-if="'content' in operation">
+                            <div v-if="operation.content">{{ operation.content }}</div>
+                            <small v-if="operation.content === null">{{
+                              translate('collaboration.changeEntryNotRetained')
+                            }}</small>
+                            <small v-if="operation.contentTruncated">{{
+                              translate('collaboration.changeContentTruncated')
+                            }}</small>
+                          </template>
+                        </li>
+                      </ul>
+                      <small v-if="change.detail.omittedOperations">
+                        {{
+                          translate('collaboration.changeOperationsOmitted', {
+                            count: change.detail.omittedOperations
+                          })
+                        }}
+                      </small>
+                    </template>
+                    <div v-else>{{ change.summary }}</div>
+                  </li>
+                </ul>
+              </section>
+            </template>
+          </section>
+        </div>
       </div>
     </template>
   </MarDialog>
@@ -394,13 +504,33 @@ function time(at: number) {
   overflow: clip;
 }
 .collaboration-inspector {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   max-height: min(32rem, 66dvh);
+  border-inline-start: 1px solid var(--mar-border-subtle);
+}
+.inspector-toolbar {
+  padding: 0.5rem 0.75rem;
+}
+.inspector-content {
+  min-block-size: 0;
+  min-inline-size: 0;
   overflow: auto;
   overscroll-behavior: contain;
   padding: 1rem;
-  border-inline-start: 1px solid var(--mar-border-subtle);
   overflow-wrap: anywhere;
+}
+.message-heading {
+  margin-block-end: 0.75rem;
+}
+.message-heading:empty {
+  display: none;
+}
+.message-title {
+  margin: 0;
+  font-size: var(--mar-font-size-body);
+  font-weight: 400;
 }
 .board-heading {
   display: flex;
@@ -506,9 +636,11 @@ function time(at: number) {
   .collaboration-inspector {
     min-height: 0;
     max-height: none;
-    overflow: visible;
     border-inline-start: 0;
     border-top: 1px solid var(--mar-border-subtle);
+  }
+  .inspector-content {
+    overflow: visible;
   }
 }
 </style>

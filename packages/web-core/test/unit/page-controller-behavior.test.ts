@@ -2591,7 +2591,7 @@ describe('Workbench controller composition behavior', () => {
     expect(page.aside.asideSessionMetadata).toEqual([]);
   });
 
-  it('requests the anchor board on opening collaboration and removes it when the network closes', async () => {
+  it('opens the collaboration graph without a board and clears the requested board when hidden or closed', async () => {
     const { page } = controller();
     const workspace = { nodeId: 'node-a', workspaceId: 'workspace-a' };
     await captured.seedNodes!([{ ...node, nodeAppVersion: '0.11.69' }]);
@@ -2625,11 +2625,12 @@ describe('Workbench controller composition behavior', () => {
       1,
       query()
     );
-    page.sessionList.setSessionTreeAnchor('main', true);
+    page.sessionList.setSessionTreeAnchor('main');
     expect(query()).toMatchObject({
       treeAnchor: 'main',
-      collaboration: { boardSessionId: 'main' }
+      collaboration: {}
     });
+    expect(query()?.collaboration?.boardSessionId).toBeUndefined();
     page.sessionList.setCollaborationBoard('peer');
     expect(query()).toMatchObject({
       treeAnchor: 'main',
@@ -2637,6 +2638,9 @@ describe('Workbench controller composition behavior', () => {
     });
     expect(page.sessionList.sessionNavigationSummaries).toEqual(summaries);
     expect(page.sessionList.sessionNavigationSnapshot).toBeUndefined();
+    page.sessionList.setCollaborationBoard(undefined);
+    expect(query()?.collaboration?.boardSessionId).toBeUndefined();
+    page.sessionList.setCollaborationBoard('peer');
     page.sessionList.setSessionTreeAnchor(undefined);
     expect(query()?.collaboration).toBeUndefined();
   });
