@@ -1,4 +1,6 @@
 <script setup lang="ts">
+// Owns Diff-body selection and preview commands; CodeDiffView owns rendered rows.
+// WorkspacePreviewContextMenu renders commands; Composer retains draft ownership.
 import {
   diffNavigationKeys,
   fileKeys,
@@ -11,9 +13,10 @@ import './file-preview.css';
 import type { ComposerQuoteTarget } from '../../model/composer-quote.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
+import { isSupportContextMenu, preventNativeContextMenu } from '../../util/context-menu.js';
 
 import { MarIcon } from '@myagentroam/mar-ui/icons';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 
 import CodeDiffView from '@myagentroam/code-editor/diff';
 import { projectCodeDiff } from '@myagentroam/code-editor/diff-model';
@@ -24,6 +27,7 @@ import InlineFindBar from './InlineFindBar.vue';
 import WorkspaceFilePageFrame from './WorkspaceFilePageFrame.vue';
 import FilePreviewState from './FilePreviewState.vue';
 import WorkspacePreviewContextMenu from './WorkspacePreviewContextMenu.vue';
+import WorkspacePreviewQuoteButton from './WorkspacePreviewQuoteButton.vue';
 
 const props = withDefaults(
   defineProps<{
@@ -66,15 +70,24 @@ const findQuery = ref('');
 const activeFindIndex = ref(0);
 const diffRoot = ref<{ readonly root: HTMLElement | undefined }>();
 let unregisterFindShortcut: (() => void) | undefined;
-const contextMenu = ref<{ open(event: MouseEvent): Promise<void>; close(): void }>();
+const contextMenu = ref<{
+  openAt(
+    anchor: { readonly clientX: number; readonly clientY: number },
+    origin: HTMLElement
+  ): Promise<void>;
+  close(): void;
+}>();
 const quoteAction = ref<() => void>();
-let copiedSelection = '';
-watch(
-  () => props.active,
-  (active) => {
-    if (active === false) contextMenu.value?.close();
-  }
-);
+const copiedSelection = ref('');
+const contextMenuOpen = ref(false);
+const quoteBubbleVisible = ref(false);
+const quoteBubbleAnchor = shallowRef<DOMRect>();
+let dismissedSelection: Range | undefined;
+let selectionPointer: number | undefined;
+let interactionEpoch = 0;
+let selectionIntentVersion = 0;
+let menuSelection: DiffMenuSelection | undefined;
+let disposed = false;
 const value = computed(() =>
   typeof props.diff === 'object' && props.diff !== null
     ? (props.diff as {
@@ -115,6 +128,330 @@ const activeDiffNumber = computed(() =>
   activeDiffIndex.value < 0 ? 0 : activeDiffIndex.value + 1
 );
 const currentFileNumber = computed(() => props.paths.findIndex((path) => path === props.path) + 1);
+
+interface SelectedDiffLine {
+  readonly text: string;
+  readonly oldLine?: number | undefined;
+  readonly newLine?: number | undefined;
+}
+
+interface DiffSelectionSnapshot {
+  readonly epoch: number;
+  readonly rows: readonly SelectedDiffLine[];
+  readonly text: string;
+  readonly range: Range | undefined;
+}
+
+interface DiffMenuSelection {
+  readonly epoch: number;
+  readonly intentVersion: number;
+  readonly range: Range;
+}
+
+function diffTextSurfaceReady(): boolean {
+  const current = model.value;
+  return (
+    !disposed &&
+    props.active !== false &&
+    !props.loading &&
+    !props.loadFailed &&
+    current !== undefined &&
+    (current.hasFullText || current.hasUnifiedText)
+  );
+}
+
+function clipboardWriteAvailable(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function';
+}
+
+function diffTextPane(): HTMLElement | undefined {
+  return (
+    diffRoot.value?.root?.querySelector<HTMLElement>('.unified-diff-pane, .unified-history-diff') ??
+    undefined
+  );
+}
+
+function diffContextTarget(target: EventTarget | null): HTMLElement | undefined {
+  const root = diffRoot.value?.root;
+  if (!(target instanceof Element)) return undefined;
+  if (target.closest('a,button,input,textarea,select,[role="button"],.diff-minimap'))
+    return undefined;
+  const pane = target.closest<HTMLElement>('.unified-diff-pane, .unified-history-diff');
+  return pane && root?.contains(pane) ? pane : undefined;
+}
+
+function currentDiffRange(): Range | undefined {
+  const pane = diffTextPane();
+  const selection = pane?.ownerDocument.getSelection();
+  if (!pane || !selection || selection.isCollapsed || selection.rangeCount !== 1) return undefined;
+  const range = selection.getRangeAt(0);
+  return pane.contains(range.startContainer) && pane.contains(range.endContainer)
+    ? range.cloneRange()
+    : undefined;
+}
+
+function currentQuoteRange(): Range | undefined {
+  const range = currentDiffRange();
+  const pane = diffTextPane();
+  if (!range || !pane) return undefined;
+  for (const control of pane.querySelectorAll('a,button,input,textarea,select,[role="button"]'))
+    if (range.intersectsNode(control)) return undefined;
+  return range;
+}
+
+function captureDiffSelection(): DiffSelectionSnapshot | undefined {
+  if (!diffTextSurfaceReady()) return undefined;
+  const rows = diffView.value?.selectedLines() ?? [];
+  const text = rows.map(({ text }) => text).join('\n');
+  if (rows.length === 0 || text.length === 0) return undefined;
+  return { epoch: interactionEpoch, rows, text, range: currentDiffRange() };
+}
+
+function sameRange(left: Range | undefined, right: Range | undefined): boolean {
+  return (
+    left !== undefined &&
+    right !== undefined &&
+    left.startContainer === right.startContainer &&
+    left.startOffset === right.startOffset &&
+    left.endContainer === right.endContainer &&
+    left.endOffset === right.endOffset
+  );
+}
+
+function sameSelectedLines(
+  left: readonly SelectedDiffLine[],
+  right: readonly SelectedDiffLine[]
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every(
+      (line, index) =>
+        line.text === right[index]?.text &&
+        line.oldLine === right[index]?.oldLine &&
+        line.newLine === right[index]?.newLine
+    )
+  );
+}
+
+function selectionIsCurrent(selection: DiffSelectionSnapshot): boolean {
+  if (
+    !diffTextSurfaceReady() ||
+    selection.epoch !== interactionEpoch ||
+    !sameSelectedLines(selection.rows, diffView.value?.selectedLines() ?? [])
+  )
+    return false;
+  return selection.range === undefined || sameRange(currentQuoteRange(), selection.range);
+}
+
+function quoteActionFor(
+  selection: DiffSelectionSnapshot,
+  requireCurrentSelection: boolean
+): (() => void) | undefined {
+  const receive = props.quoteTarget?.capture();
+  if (!receive || !selection.text.trim()) return undefined;
+  const oldLines = selection.rows.flatMap(({ oldLine }) =>
+    oldLine === undefined ? [] : [oldLine]
+  );
+  const newLines = selection.rows.flatMap(({ newLine }) =>
+    newLine === undefined ? [] : [newLine]
+  );
+  if (oldLines.length === 0 && newLines.length === 0) return undefined;
+  const path = props.path;
+  const quote = {
+    type: 'quote' as const,
+    source: 'diff' as const,
+    path,
+    label: `${path.split('/').at(-1)} · Diff`,
+    origin: props.source ?? 'WORKING_TREE',
+    ...(props.revision ? { revision: props.revision } : {}),
+    side: (oldLines.length ? (newLines.length ? 'mixed' : 'old') : 'new') as
+      'mixed' | 'old' | 'new',
+    ...(newLines.length ? { startLine: newLines[0]!, endLine: newLines.at(-1)! } : {}),
+    ...(oldLines.length ? { oldStartLine: oldLines[0]!, oldEndLine: oldLines.at(-1)! } : {}),
+    text: selection.text
+  };
+  return () => {
+    const current =
+      selection.epoch === interactionEpoch &&
+      diffTextSurfaceReady() &&
+      (!requireCurrentSelection || selectionIsCurrent(selection));
+    const added = current && receive(quote);
+    quoteAction.value = undefined;
+    hideQuoteBubble(true);
+    if (added) emit('quoted');
+  };
+}
+
+function prepareContextMenuActions(): DiffSelectionSnapshot | undefined {
+  const selection = captureDiffSelection();
+  copiedSelection.value = selection?.text ?? '';
+  quoteAction.value = selection ? quoteActionFor(selection, false) : undefined;
+  return selection;
+}
+
+function hideQuoteBubble(dismissCurrent = false): void {
+  if (dismissCurrent) dismissedSelection = currentQuoteRange() ?? dismissedSelection;
+  quoteBubbleVisible.value = false;
+  quoteBubbleAnchor.value = undefined;
+}
+
+function refreshQuoteBubble(): void {
+  if (contextMenuOpen.value || !diffTextSurfaceReady()) {
+    hideQuoteBubble();
+    return;
+  }
+  const range = currentQuoteRange();
+  const selection = captureDiffSelection();
+  if (!range || !selection || !selection.text.trim()) {
+    quoteAction.value = undefined;
+    hideQuoteBubble();
+    return;
+  }
+  if (dismissedSelection !== undefined) {
+    if (sameRange(range, dismissedSelection)) {
+      hideQuoteBubble();
+      return;
+    }
+    dismissedSelection = undefined;
+  }
+  const rect = range.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) {
+    quoteAction.value = undefined;
+    hideQuoteBubble();
+    return;
+  }
+  const snapshot = { ...selection, range };
+  quoteAction.value = quoteActionFor(snapshot, true);
+  quoteBubbleAnchor.value = new DOMRect(rect.x, rect.y, rect.width, rect.height);
+  quoteBubbleVisible.value = quoteAction.value !== undefined;
+}
+
+function selectionPointerDown(event: PointerEvent): void {
+  if (props.active === false || !(event.target instanceof Node)) return;
+  if (
+    event.target instanceof Element &&
+    event.target.closest('[data-workspace-preview-quote-actions], .preview-context-actions')
+  )
+    return;
+  selectionIntentVersion++;
+  if (event.button !== 0) return;
+  hideQuoteBubble(true);
+  selectionPointer = diffRoot.value?.root?.contains(event.target) ? event.pointerId : undefined;
+}
+
+function finishSelectionPointer(event: PointerEvent): void {
+  if (event.pointerId !== selectionPointer) return;
+  selectionPointer = undefined;
+  refreshQuoteBubble();
+}
+
+function selectionChanged(): void {
+  if (contextMenuOpen.value) {
+    const range = currentDiffRange();
+    if (range && menuSelection && !sameRange(range, menuSelection.range)) selectionIntentVersion++;
+    return;
+  }
+  if (selectionPointer === undefined) refreshQuoteBubble();
+}
+
+function windowBlurred(): void {
+  if (props.active !== false) hideQuoteBubble(true);
+}
+
+function dismissQuoteBubbleOnScroll(): void {
+  if (quoteBubbleVisible.value) hideQuoteBubble(true);
+}
+
+function invalidateDiffInteraction(): void {
+  interactionEpoch++;
+  menuSelection = undefined;
+  contextMenuOpen.value = false;
+  contextMenu.value?.close();
+  copiedSelection.value = '';
+  quoteAction.value = undefined;
+  hideQuoteBubble();
+  dismissedSelection = undefined;
+  selectionPointer = undefined;
+}
+
+function contextMenuVisibilityChanged(visible: boolean): void {
+  contextMenuOpen.value = visible;
+  if (visible) return;
+  const previous = menuSelection;
+  menuSelection = undefined;
+  void nextTick(() => {
+    restoreDiffMenuSelection(previous, false);
+    refreshQuoteBubble();
+  });
+}
+
+function restoreDiffMenuSelection(
+  previous: DiffMenuSelection | undefined,
+  menuOpen: boolean
+): void {
+  const pane = diffTextPane();
+  const selection = pane?.ownerDocument.getSelection();
+  if (
+    contextMenuOpen.value !== menuOpen ||
+    !previous ||
+    previous.epoch !== interactionEpoch ||
+    previous.intentVersion !== selectionIntentVersion ||
+    !diffTextSurfaceReady() ||
+    !pane?.contains(previous.range.startContainer) ||
+    !pane.contains(previous.range.endContainer) ||
+    selection === null ||
+    selection === undefined ||
+    !selection.isCollapsed ||
+    (diffView.value?.selectedLines().length ?? 0) !== 0
+  )
+    return;
+  // Restore only the captured range when its source is unchanged and no newer pointer selection intervened.
+  selection.removeAllRanges();
+  selection.addRange(previous.range.cloneRange());
+}
+
+function restoreSelectionOnMenuFocus(): void {
+  if (!contextMenuOpen.value) return;
+  void nextTick(() => restoreDiffMenuSelection(menuSelection, true));
+}
+
+function openPreviewMenu(event: Event): void {
+  const pointer = event as PointerEvent;
+  const origin = diffContextTarget(event.target);
+  const menu = contextMenu.value;
+  if (
+    !origin ||
+    !diffTextSurfaceReady() ||
+    pointer.pointerType !== 'mouse' ||
+    !isSupportContextMenu() ||
+    !clipboardWriteAvailable() ||
+    !menu ||
+    !preventNativeContextMenu(event)
+  ) {
+    if (contextMenuOpen.value) {
+      contextMenuOpen.value = false;
+      contextMenu.value?.close();
+    }
+    return;
+  }
+  hideQuoteBubble(true);
+  copiedSelection.value = '';
+  quoteAction.value = undefined;
+  const selected = prepareContextMenuActions();
+  menuSelection =
+    selected?.range === undefined
+      ? undefined
+      : {
+          epoch: selected.epoch,
+          intentVersion: selectionIntentVersion,
+          range: selected.range
+        };
+  contextMenuOpen.value = true;
+  void menu
+    .openAt({ clientX: pointer.clientX, clientY: pointer.clientY }, diffRoot.value?.root ?? origin)
+    .then(() => nextTick(() => restoreDiffMenuSelection(menuSelection, true)));
+}
+
 async function focusDiff(index: number): Promise<void> {
   const count = changeCount.value;
   if (count === 0) {
@@ -157,48 +494,17 @@ function selectAll(fromMenu = false): boolean {
 }
 
 async function copySelection(): Promise<void> {
-  if (!copiedSelection) return;
+  const text = copiedSelection.value;
+  if (!text) return;
   try {
-    await navigator.clipboard.writeText(copiedSelection);
+    await navigator.clipboard.writeText(text);
   } catch {
     showMessage(translate('filePreviewContext.clipboardFailed'), 'error');
   }
 }
 
-function openPreviewMenu(event: MouseEvent): void {
-  const selected = diffView.value?.selectedLines() ?? [];
-  copiedSelection = selected.map((row) => row.text).join('\n');
-  const oldLines = selected.flatMap((row) => (row.oldLine === undefined ? [] : [row.oldLine]));
-  const newLines = selected.flatMap((row) => (row.newLine === undefined ? [] : [row.newLine]));
-  const receive = props.quoteTarget?.capture();
-  const path = props.path;
-  const diff = props.diff;
-  const snapshot = {
-    type: 'quote' as const,
-    source: 'diff' as const,
-    path,
-    label: `${path.split('/').at(-1)} · Diff`,
-    origin: props.source ?? 'WORKING_TREE',
-    ...(props.revision ? { revision: props.revision } : {}),
-    side: (oldLines.length ? (newLines.length ? 'mixed' : 'old') : 'new') as
-      'mixed' | 'old' | 'new',
-    ...(newLines.length ? { startLine: newLines[0]!, endLine: newLines.at(-1)! } : {}),
-    ...(oldLines.length ? { oldStartLine: oldLines[0]!, oldEndLine: oldLines.at(-1)! } : {}),
-    text: copiedSelection
-  };
-  quoteAction.value =
-    receive && copiedSelection.trim() && (oldLines.length || newLines.length)
-      ? () => {
-          const added =
-            props.active !== false &&
-            props.path === path &&
-            props.diff === diff &&
-            receive(snapshot);
-          quoteAction.value = undefined;
-          if (added) emit('quoted');
-        }
-      : undefined;
-  void contextMenu.value?.open(event);
+function reloadDiff(): void {
+  if (props.active !== false && !props.loading) emit('retry');
 }
 
 function toggleEdit(): 'CHANGED' | 'UNAVAILABLE' {
@@ -224,6 +530,19 @@ watch(findQuery, () => {
 });
 
 watch(
+  () => props.quoteTarget?.capture(),
+  (receive) => {
+    if (!receive) {
+      quoteAction.value = undefined;
+      hideQuoteBubble();
+    } else if (!contextMenuOpen.value) {
+      refreshQuoteBubble();
+    }
+  },
+  { flush: 'sync' }
+);
+
+watch(
   () => [props.path, props.diff],
   async () => {
     findOpen.value = false;
@@ -231,6 +550,21 @@ watch(
     await focusDiff(0);
   },
   { immediate: true, flush: 'post' }
+);
+watch(
+  () =>
+    [
+      props.active,
+      props.path,
+      props.diff,
+      props.revision,
+      props.source,
+      props.loading,
+      props.loadFailed,
+      model.value
+    ] as const,
+  invalidateDiffInteraction,
+  { flush: 'sync' }
 );
 watch(
   () => props.active !== false,
@@ -252,6 +586,7 @@ onMounted(() => {
       keys: [chord],
       when: (event) =>
         props.active !== false &&
+        !contextMenuOpen.value &&
         !(event.target as HTMLElement | null)?.closest('input, textarea, [contenteditable="true"]'),
       execute: () => {
         if (chord.key === 'ArrowLeft' || chord.key === 'ArrowRight') {
@@ -274,11 +609,27 @@ onMounted(() => {
       return 'HANDLED';
     }
   });
+  document.addEventListener('selectionchange', selectionChanged);
+  document.addEventListener('pointerdown', selectionPointerDown, true);
+  document.addEventListener('pointerup', finishSelectionPointer, true);
+  document.addEventListener('pointercancel', finishSelectionPointer, true);
+  document.addEventListener('scroll', dismissQuoteBubbleOnScroll, true);
+  window.addEventListener('blur', windowBlurred);
+  window.addEventListener('focus', refreshQuoteBubble);
   if (props.active !== false && props.focusOnMount !== false) focus();
 });
 onBeforeUnmount(() => {
   unregisterFindShortcut?.();
   unregisterNavigationShortcuts.forEach((release) => release());
+  disposed = true;
+  invalidateDiffInteraction();
+  document.removeEventListener('selectionchange', selectionChanged);
+  document.removeEventListener('pointerdown', selectionPointerDown, true);
+  document.removeEventListener('pointerup', finishSelectionPointer, true);
+  document.removeEventListener('pointercancel', finishSelectionPointer, true);
+  document.removeEventListener('scroll', dismissQuoteBubbleOnScroll, true);
+  window.removeEventListener('blur', windowBlurred);
+  window.removeEventListener('focus', refreshQuoteBubble);
   if (props.embedded !== true && props.active !== false) {
     document.documentElement.classList.remove('file-preview-open');
     document.body.classList.remove('file-preview-open');
@@ -308,7 +659,7 @@ defineExpose({
         ? (props.loadErrorMessage ?? translate('generated.gitDiffViewer.gitDiffLoadFailed'))
         : undefined
     "
-    @retry="emit('retry')"
+    @retry="reloadDiff"
     :source-label="
       translate(props.source === 'TOOL_CHANGE' ? 'presentation.thisChange' : 'common.gitDiff')
     "
@@ -402,6 +753,9 @@ defineExpose({
       <MarDropdownItem icon="download" @click="emit('download')">
         {{ translate('generated.gitDiffViewer.downloadDiff') }}
       </MarDropdownItem>
+      <MarDropdownItem icon="refresh" @click="reloadDiff">
+        {{ translate('filePreviewContext.reload') }}
+      </MarDropdownItem>
     </template>
     <template v-if="!embedded" #mobile-header-actions>
       <MarButton
@@ -418,6 +772,16 @@ defineExpose({
         class="mar-file-preview-actions diff-preview-toolbar"
         :aria-label="translate('generated.gitDiffViewer.diffToolbar')"
       >
+        <MarButton
+          class="file-toolbar-control"
+          v-tooltip="translate('filePreviewContext.reload')"
+          circle
+          :disabled="props.active === false || props.loading"
+          :aria-label="translate('filePreviewContext.reload')"
+          @click="reloadDiff"
+        >
+          <MarIcon name="refresh" />
+        </MarButton>
         <MarButton
           class="file-toolbar-control"
           v-tooltip="shortcutTooltip(translate('fileEditor.openSource'), fileKeys.toggleEdit)"
@@ -588,15 +952,24 @@ defineExpose({
         </FilePreviewState>
       </template>
     </CodeDiffView>
+    <WorkspacePreviewQuoteButton
+      :visible="quoteBubbleVisible"
+      :anchor="quoteBubbleAnchor"
+      @quote="quoteAction?.()"
+    />
     <WorkspacePreviewContextMenu
       ref="contextMenu"
       :paste-enabled="false"
+      :copy-enabled="copiedSelection.length > 0 && clipboardWriteAvailable()"
       :select-all-enabled="findAvailable"
       :quote-enabled="quoteAction !== undefined"
+      :reload-enabled="props.active !== false && !props.loading"
+      @visible-change="contextMenuVisibilityChanged"
+      @focusin="restoreSelectionOnMenuFocus"
       @select-all="selectAll(true)"
       @quote="quoteAction?.()"
       @copy="copySelection"
-      @reload="emit('retry')"
+      @reload="reloadDiff"
     />
   </WorkspaceFilePageFrame>
 </template>

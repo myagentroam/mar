@@ -40,8 +40,7 @@ export const workbenchCompositionZhCN = {
       stopping: '正在停止 · {value0}'
     },
     workbenchPageInteractionService: {
-      filePreviewIsCurrentlyUnavailable: '文件预览暂不可用。',
-      copyFailedCheckTheBrowserClipboardPermission: '复制失败，请检查浏览器剪贴板权限。'
+      filePreviewIsCurrentlyUnavailable: '文件预览暂不可用。'
     },
     workbenchNewSessionController: {
       foldersCannotBeAttachedCompressTheFolder: '不支持拖入文件夹，请先压缩后添加附件。'

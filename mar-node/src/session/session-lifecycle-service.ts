@@ -490,7 +490,6 @@ export class SessionLifecycleService {
                 ? {}
                 : { personalInstructions: input.personalInstructions }),
               [RUNNER_EXECUTION_CONTEXT]: executionContext,
-              __browserUseEnabled: input.__browserUseEnabled === true,
               ...(input.computerUse === undefined ? {} : { computerUse: input.computerUse }),
               ...(input.attachmentIds === undefined ? {} : { attachmentIds: input.attachmentIds }),
               ...(input.attachments === undefined ? {} : { attachments: input.attachments })

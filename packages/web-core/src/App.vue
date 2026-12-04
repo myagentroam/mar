@@ -54,24 +54,6 @@ function revealApplication(): void {
   document.getElementById('mar-bootstrap')?.remove();
 }
 
-function preventBrowserContextMenu(event: MouseEvent): void {
-  if (standaloneDesktop) return;
-  if (standaloneFilePreview && renderedFilePreview) return;
-  const pointerType = (event as PointerEvent).pointerType;
-  if (pointerType === 'touch' || window.matchMedia('(hover: none) and (pointer: coarse)').matches)
-    return;
-  const target = event.target;
-  if (
-    target instanceof HTMLElement &&
-    (target.isContentEditable ||
-      target.matches('input, textarea, select') ||
-      target.closest('img, video, audio') !== null ||
-      target.closest('[contenteditable]:not([contenteditable="false"])') !== null)
-  )
-    return;
-  event.preventDefault();
-}
-
 onMounted(() => {
   if (location.pathname === '/' || location.pathname === '/index.html')
     window.history.replaceState(
@@ -79,14 +61,13 @@ onMounted(() => {
       '',
       `/console${location.search}${location.hash}`
     );
-  document.addEventListener('contextmenu', preventBrowserContextMenu);
+  // Context menus belong to the local work surface, never the application shell.
   if (!standaloneDesktop)
     document.addEventListener('keydown', consoleKeyboardShortcutService.handle, { capture: true });
 });
 onBeforeUnmount(() => {
   MarMessageBox.close();
   clearMessages();
-  document.removeEventListener('contextmenu', preventBrowserContextMenu);
   document.removeEventListener('keydown', consoleKeyboardShortcutService.handle, { capture: true });
 });
 </script>

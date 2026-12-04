@@ -25,7 +25,10 @@ async function expectHostedReadRing(ring: ReturnType<Page['locator']>) {
   expect(height).toBeCloseTo(0.875);
 }
 test.beforeAll(async () => {
-  fixture = await startCustomThemeFixture();
+  fixture = await startCustomThemeFixture([
+    'test/e2e/support/hosted-entry.html',
+    'test/e2e/support/visual-alignment.html'
+  ]);
 });
 test.afterAll(async () => {
   await fixture?.close();
@@ -566,7 +569,7 @@ async function openHostedSend(
   const input = composer.locator('textarea');
   const send = composer.locator('.hosted-send-button');
   const working = composer.locator('.composer-working');
-  const sending = working.locator('.composer-submitting');
+  const sending = working.getByText('Sending...', { exact: true });
   const elapsed = composer.locator('.composer-elapsed');
   const prompt = 'Display this only from Hosted Watch.';
   const message = page.locator('.hosted-timeline-scroll').getByText(prompt, { exact: true });
@@ -714,10 +717,12 @@ test('Hosted Composer stops offering insertion while a Run is cancelling', async
   }
 });
 
-test('Hosted Files uploads, previews, and downloads through one browser Relay socket', async ({
-  page
-}) => {
-  const bodies = [Buffer.of(0, 0x80, 0xff), Buffer.from('second body')];
+async function openHostedFileThroughRelay(page: Page, format: 'text' | 'markdown') {
+  const markdown = format === 'markdown';
+  const bodies = [
+    Buffer.of(0, 0x80, 0xff),
+    Buffer.from(markdown ? '# second body' : 'second body')
+  ];
   const uploads = new Map<
     string,
     { name: string; size: number; mimeType: string; parts: Buffer[] }
@@ -726,7 +731,8 @@ test('Hosted Files uploads, previews, and downloads through one browser Relay so
   let carriers = 0;
   let oldRequests = 0;
   const rangeReads: Array<{ offset: number; length: number } | undefined> = [];
-  const textFile = 'browser-1.txt';
+  const textFile = markdown ? 'browser-1.md' : 'browser-1.txt';
+  const mimeType = markdown ? 'text/markdown' : 'text/plain';
   const filePath = '**/api/nodes/node-1/hosted-conversations/conversation-1/files/file-upload-2';
   await page.route(`${filePath}/metadata`, (route) =>
     route.fulfill({
@@ -736,7 +742,7 @@ test('Hosted Files uploads, previews, and downloads through one browser Relay so
         category: 'UPLOAD',
         relativePath: textFile,
         displayName: textFile,
-        mimeType: 'text/plain',
+        mimeType,
         size: bodies[1]!.byteLength,
         source: 'USER',
         createdAt: 2,
@@ -864,30 +870,127 @@ test('Hosted Files uploads, previews, and downloads through one browser Relay so
       socket.send(Buffer.from(encodeNodeRelayHandshake({ type: 'RELAY_READY' })));
     }
   );
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text: string) => {
+          document.body.dataset.copiedFileText = text;
+        }
+      }
+    });
+  });
   await openHostedSend(page);
   const fileInput = page.locator('.related-files-input');
   await expect(fileInput).toBeEnabled();
   await fileInput.setInputFiles(
     bodies.map((buffer, index) => ({
       name: index === 0 ? 'browser-0.bin' : textFile,
-      mimeType: index === 0 ? 'application/octet-stream' : 'text/plain',
+      mimeType: index === 0 ? 'application/octet-stream' : mimeType,
       buffer
     }))
   );
   await expect(page.locator('.file-open').filter({ hasText: 'browser-0.bin' })).toBeVisible();
   await page.locator('.file-open').filter({ hasText: textFile }).click();
   const preview = page.getByRole('dialog');
-  await expect(preview.locator('.cm-content')).toContainText('second body');
-  const downloadEvent = page.waitForEvent('download');
-  await preview.getByRole('button', { name: /^(Download file|下载文件)$/iu }).click();
-  const downloaded = await downloadEvent;
-  expect(downloaded.suggestedFilename()).toBe(textFile);
-  expect(await readFile(await downloaded.path())).toEqual(bodies[1]);
-  expect(rangeReads).toEqual([{ offset: 0, length: bodies[1]!.byteLength }, undefined]);
-  expect([...uploads.values()].map(({ parts }) => Buffer.concat(parts))).toEqual(bodies);
-  expect(order).toEqual(['fin:upload-1', 'complete:upload-1', 'fin:upload-2', 'complete:upload-2']);
-  expect(carriers).toBe(1);
-  expect(oldRequests).toBe(0);
+  const source = markdown
+    ? preview.locator('.markdown-file-preview').getByRole('heading', { name: 'second body' })
+    : preview.locator('.cm-content');
+  await expect(source).toHaveText('second body');
+
+  return {
+    source,
+    async verifyDownload() {
+      const downloadEvent = page.waitForEvent('download');
+      await preview.getByRole('button', { name: /^(Download file|下载文件)$/iu }).click();
+      const downloaded = await downloadEvent;
+      expect(downloaded.suggestedFilename()).toBe(textFile);
+      expect(await readFile(await downloaded.path())).toEqual(bodies[1]);
+      expect(rangeReads).toEqual([{ offset: 0, length: bodies[1]!.byteLength }, undefined]);
+      expect([...uploads.values()].map(({ parts }) => Buffer.concat(parts))).toEqual(bodies);
+      expect(order).toEqual([
+        'fin:upload-1',
+        'complete:upload-1',
+        'fin:upload-2',
+        'complete:upload-2'
+      ]);
+      expect(carriers).toBe(1);
+      expect(oldRequests).toBe(0);
+    }
+  };
+}
+
+test('Hosted Files uploads, previews, and downloads through one browser Relay socket', async ({
+  page
+}) => {
+  const { verifyDownload } = await openHostedFileThroughRelay(page, 'text');
+  await verifyDownload();
+});
+
+async function verifyHostedFileContextMenu(page: Page, format: 'text' | 'markdown') {
+  const { source } = await openHostedFileThroughRelay(page, format);
+  const markdown = format === 'markdown';
+  const body = page.locator('body');
+  if (markdown) {
+    await source.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+    });
+  } else {
+    await source.focus();
+    await source.press('Home');
+    await source.press('Shift+End');
+    await expect(
+      page.locator('[data-workspace-preview-quote-actions]').getByRole('button', { name: 'Quote' })
+    ).toBeVisible();
+  }
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('second body');
+  const point = await page.evaluate(() => {
+    document.addEventListener(
+      'contextmenu',
+      (event) =>
+        window.setTimeout(() => {
+          document.body.dataset.fileContext = `${event.isTrusted}:${event.defaultPrevented}`;
+        }, 0),
+      { capture: true, once: true }
+    );
+    const rect = window.getSelection()!.getRangeAt(0).getBoundingClientRect();
+    return { x: rect.left + 2, y: rect.top + rect.height / 2 };
+  });
+  await page.mouse.click(point.x, point.y, { button: 'right' });
+  const copy = page.getByRole('menuitem', { name: 'Copy', exact: true });
+  await expect(body).toHaveAttribute('data-file-context', `true:${!markdown}`);
+  if (markdown) {
+    await expect(copy).toHaveCount(0);
+    await expect(page.locator('[data-workspace-preview-quote-actions]:visible')).toHaveCount(0);
+  } else {
+    const quote = page.getByRole('menuitem', { name: 'Quote', exact: true });
+    await expect(quote).toBeEnabled();
+    await expect(page.getByRole('menuitem', { name: 'Paste', exact: true })).toBeDisabled();
+    await copy.click();
+    await expect(body).toHaveAttribute('data-copied-file-text', 'second body');
+    await source.focus();
+    await source.press('Home');
+    await source.press('Shift+End');
+    await page.mouse.click(point.x, point.y, { button: 'right' });
+    await quote.click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.locator('.composer-quote-tag')).toContainText('second body');
+  }
+}
+
+// @test-covers packages/web-core/src/view/workspace/WorkspaceTextFilePage.vue
+test('Hosted Files offers Copy and Quote without Paste in plain-text previews', async ({
+  page
+}) => {
+  await verifyHostedFileContextMenu(page, 'text');
+});
+
+// @test-covers packages/web-core/src/view/workspace/WorkspaceTextFilePage.vue
+test('Hosted Files keeps native context menus in rendered Markdown', async ({ page }) => {
+  await verifyHostedFileContextMenu(page, 'markdown');
 });
 
 for (const theme of ['daylight', 'dark']) {
@@ -1132,12 +1235,12 @@ test('Hosted send displays only request feedback before Watch, including after H
     await f.send.click();
     await expect.poll(() => f.requests.length).toBe(1);
     await expect(f.sending).toBeVisible();
-    await expect(f.sending).toHaveCSS('color', 'rgb(194, 194, 194)');
+    await expect(f.sending).toHaveCSS('color', 'rgb(77, 163, 255)');
     await expect(f.send).toBeDisabled();
     await expect(f.input).toHaveValue(f.prompt);
     await expect(f.message).toHaveCount(0);
     await expect(f.working.getByRole('status')).toHaveText('Sending...');
-    await expect(f.working.locator('.mar-busy-indicator')).toHaveCount(0);
+    await expect(f.working.locator('.mar-busy-indicator')).toHaveCSS('color', 'rgb(77, 163, 255)');
     await expect(f.elapsed).toHaveCount(0);
     await f.composer.evaluate((form: HTMLFormElement) => form.requestSubmit());
 
@@ -1196,12 +1299,12 @@ test('Hosted send shows Watch messages immediately but gives sending status prio
     await f.emitRun();
     await expect(f.message).toBeVisible();
     await expect(f.working.getByRole('status')).toHaveText('Sending...');
-    await expect(ring).toHaveCount(0);
+    await expect(ring).toHaveCount(1);
     await expect(f.elapsed).toHaveCount(0);
 
     await f.emitRun('CANCELLING');
     await expect(f.working.getByRole('status')).toHaveText('Sending...');
-    await expect(ring).toHaveCount(0);
+    await expect(ring).toHaveCount(1);
     await expect(f.elapsed).toHaveCount(0);
 
     await f.emitRun('SUCCEEDED');

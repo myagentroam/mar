@@ -24,8 +24,13 @@ interface HostedConversationContextDependencies {
 
 interface ExistingConversationAuthorization {
   readonly snapshot: HostedConversationSnapshot;
-  readonly modelCatalog: readonly MarAgentRuntimeModelConfiguration[];
   readonly runtime: Awaited<ReturnType<typeof hostedRuntimeModels>>;
+  readonly workspaceId?: string;
+}
+
+interface AuthorizedHostedBinding {
+  readonly probe: HostedConversationSnapshot;
+  readonly template: ConversationTemplateSummary;
   readonly workspaceId?: string;
 }
 
@@ -53,103 +58,150 @@ export async function hostedConversationOwnerSnapshot(
   return probe;
 }
 
-export async function authorizeExistingConversation(
+/** Resolve the current owner and template grant without preparing execution credentials. */
+async function authorizeHostedBinding(
   input: HostedConversationContextDependencies,
   actor: CurrentUserSession,
   identifiers: { readonly nodeId: string; readonly conversationId: string }
-): Promise<ExistingConversationAuthorization> {
-  const conversation = hostedConversationIdInputSchema.parse({
-    conversationId: identifiers.conversationId
-  });
+): Promise<AuthorizedHostedBinding> {
+  const probe = await hostedConversationOwnerSnapshot(input.nodeControl, actor, identifiers);
   let template: ConversationTemplateSummary;
   let workspaceId: string | undefined;
-  let runtime: Awaited<ReturnType<typeof hostedRuntimeModels>>;
-  const searchProjection =
-    input.searchBackendAvailable === undefined
-      ? {}
-      : { searchBackendAvailable: input.searchBackendAvailable() };
-  const probe = await hostedConversationOwnerSnapshot(input.nodeControl, actor, identifiers);
-
   if (input.marAgentRuntimeModels === undefined) {
     template = await input.templates.assertCanUse(actor.userId, probe.conversation.templateId);
-    runtime = await hostedRuntimeModels({
-      ...searchProjection,
-      userId: actor.userId,
-      nodeId: identifiers.nodeId,
-      models: input.models
-    });
   } else {
     const context = await input.templates.runtimeContext(
       actor.userId,
       probe.conversation.templateId
     );
-    if (
-      context.template.id !== probe.conversation.templateId ||
-      context.nodeId !== identifiers.nodeId
-    )
+    if (context.nodeId !== identifiers.nodeId)
       throw new Error('CONVERSATION_TEMPLATE_NOT_AUTHORIZED');
     template = context.template;
     workspaceId = context.workspaceId;
-    runtime = await hostedRuntimeModels({
-      ...searchProjection,
-      userId: actor.userId,
-      nodeId: identifiers.nodeId,
-      workspaceId,
-      models: input.models,
-      marAgentRuntimeModels: input.marAgentRuntimeModels
-    });
   }
-  const modelCatalog = runtime.modelCatalog;
-  let snapshot = hostedConversationSnapshotSchema.parse(
-    await requestHostedConversationNode(
-      input.nodeControl,
-      actor,
-      identifiers.nodeId,
-      'conversation.hosted.get',
-      {
-        ...conversation,
-        ...hostedRuntimePayload(runtime, template.id),
-        ...(template.status === 'DELETED' ? { __templateDeleted: true } : {})
-      }
-    )
-  );
-  assertHostedSnapshotIdentity(snapshot, identifiers);
-  if (snapshot.conversation.sessionId !== probe.conversation.sessionId)
-    throw new Error('HOSTED_CONVERSATION_NOT_AUTHORIZED');
-  if (template.id !== snapshot.conversation.templateId || template.nodeId !== identifiers.nodeId)
+  if (template.id !== probe.conversation.templateId || template.nodeId !== identifiers.nodeId)
     throw new Error('CONVERSATION_TEMPLATE_NOT_AUTHORIZED');
-  if (template.status === 'DELETED' && snapshot.template.status !== 'DELETED') {
-    const sessionId = snapshot.conversation.sessionId;
-    snapshot = hostedConversationSnapshotSchema.parse(
+  return { probe, template, ...(workspaceId === undefined ? {} : { workspaceId }) };
+}
+
+async function readBoundHostedSnapshot(
+  nodeControl: HostedNodeControl,
+  actor: CurrentUserSession,
+  { probe, template }: AuthorizedHostedBinding,
+  modelPayload: object
+): Promise<HostedConversationSnapshot> {
+  const { conversation } = probe;
+  const identifiers = { nodeId: conversation.nodeId, conversationId: conversation.id };
+  const retainTemplate = template.status === 'DELETED';
+  const read = async () => {
+    const snapshot = hostedConversationSnapshotSchema.parse(
       await requestHostedConversationNode(
-        input.nodeControl,
+        nodeControl,
         actor,
         identifiers.nodeId,
         'conversation.hosted.get',
         {
-          ...conversation,
-          ...hostedRuntimePayload(runtime, template.id),
-          __templateDeleted: true
+          conversationId: identifiers.conversationId,
+          ...modelPayload,
+          __sourceTemplateId: template.id,
+          ...(retainTemplate ? { __templateDeleted: true } : {})
         }
       )
     );
-    if (
-      snapshot.conversation.id !== identifiers.conversationId ||
-      snapshot.conversation.nodeId !== identifiers.nodeId ||
-      snapshot.template.id !== snapshot.conversation.templateId ||
-      snapshot.template.id !== template.id ||
-      snapshot.template.nodeId !== identifiers.nodeId ||
-      snapshot.conversation.sessionId !== sessionId ||
-      snapshot.template.status !== 'DELETED'
-    )
+    assertHostedSnapshotIdentity(snapshot, identifiers);
+    if (snapshot.conversation.sessionId !== conversation.sessionId)
+      throw new Error('HOSTED_CONVERSATION_NOT_AUTHORIZED');
+    if (snapshot.conversation.templateId !== template.id)
+      throw new Error('CONVERSATION_TEMPLATE_NOT_AUTHORIZED');
+    return snapshot;
+  };
+  let snapshot = await read();
+  if (retainTemplate && snapshot.template.status !== 'DELETED') {
+    snapshot = await read();
+    if (snapshot.template.status !== 'DELETED')
       throw new Error('HOSTED_CONVERSATION_NOT_AUTHORIZED');
   }
+  return snapshot;
+}
+
+export async function authorizeExistingConversation(
+  input: HostedConversationContextDependencies,
+  actor: CurrentUserSession,
+  identifiers: { readonly nodeId: string; readonly conversationId: string }
+): Promise<ExistingConversationAuthorization> {
+  const binding = await authorizeHostedBinding(input, actor, identifiers);
+  const runtime = await prepareBoundHostedModels(input, actor, binding);
+  const snapshot = await readBoundHostedSnapshot(
+    input.nodeControl,
+    actor,
+    binding,
+    hostedRuntimePayload(runtime)
+  );
   return {
     snapshot,
-    modelCatalog,
     runtime,
-    ...(workspaceId === undefined ? {} : { workspaceId })
+    ...(binding.workspaceId === undefined ? {} : { workspaceId: binding.workspaceId })
   };
+}
+
+export async function prepareHostedMessageContext(
+  input: HostedConversationContextDependencies,
+  actor: CurrentUserSession,
+  identifiers: { readonly nodeId: string; readonly conversationId: string },
+  modelId: string | undefined
+): Promise<object> {
+  const { conversation, runtime } = await prepareHostedSessionContext(input, actor, identifiers);
+  const requested = runtime.modelCatalog.find(
+    (model) => model.id === (modelId ?? conversation.modelId)
+  );
+  if (requested !== undefined && (!requested.enabled || requested.conversationModel === false))
+    throw new Error('MAR_AGENT_MODEL_DISABLED');
+  return hostedRuntimePayload(runtime, conversation.templateId);
+}
+
+export async function prepareHostedWatchContext(
+  input: HostedConversationContextDependencies,
+  actor: CurrentUserSession,
+  identifiers: { readonly nodeId: string; readonly conversationId: string }
+): Promise<object> {
+  const { conversation, runtime } = await prepareHostedSessionContext(input, actor, identifiers);
+  return hostedRuntimePayload(runtime, conversation.templateId);
+}
+
+async function prepareHostedSessionContext(
+  input: HostedConversationContextDependencies,
+  actor: CurrentUserSession,
+  identifiers: { readonly nodeId: string; readonly conversationId: string }
+) {
+  const binding = await authorizeHostedBinding(input, actor, identifiers);
+  // Message and Watch each recheck owner and template in Node, so neither needs a hydrated GET.
+  const { conversation } =
+    binding.template.status === 'DELETED' && binding.probe.template.status !== 'DELETED'
+      ? await readBoundHostedSnapshot(input.nodeControl, actor, binding, { __marAgentModels: [] })
+      : binding.probe;
+  const runtime = await prepareBoundHostedModels(input, actor, binding, conversation.sessionId);
+  return { conversation, runtime };
+}
+
+function prepareBoundHostedModels(
+  input: HostedConversationContextDependencies,
+  actor: CurrentUserSession,
+  binding: AuthorizedHostedBinding,
+  sessionId?: string
+) {
+  return hostedRuntimeModels({
+    ...(input.searchBackendAvailable === undefined
+      ? {}
+      : { searchBackendAvailable: input.searchBackendAvailable() }),
+    userId: actor.userId,
+    nodeId: binding.probe.conversation.nodeId,
+    ...(binding.workspaceId === undefined ? {} : { workspaceId: binding.workspaceId }),
+    ...(sessionId === undefined ? {} : { sessionId }),
+    models: input.models,
+    ...(input.marAgentRuntimeModels === undefined
+      ? {}
+      : { marAgentRuntimeModels: input.marAgentRuntimeModels })
+  });
 }
 
 export function assertHostedSnapshotIdentity(

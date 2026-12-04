@@ -1,7 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, reactive } from 'vue';
 import Page from '../../src/view/workbench/WorkbenchPage.vue?unit-render';
 import { renderComponent, flushComponent, trigger } from './support/component-renderer.js';
+
+afterEach(() => vi.unstubAllGlobals());
 
 vi.mock('../../src/view/workbench/WorkbenchNavigation.vue?unit-render', () => ({
   default: defineComponent({
@@ -55,6 +57,13 @@ vi.mock('../../src/view/settings/NodeDetailsDialogs.vue?unit-render', () => ({
 
 describe('Workbench default resource details wiring', () => {
   it('projects workspace permissions and refreshes live Node details without duplicate requests', async () => {
+    vi.stubGlobal('window', {
+      matchMedia: () => ({
+        matches: false,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn()
+      })
+    });
     let release!: () => void;
     const pending = new Promise<void>((resolve) => {
       release = resolve;

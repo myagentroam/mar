@@ -29,6 +29,8 @@ export const integrationTestFiles = [
   'workbench-routes.spec.ts'
 ];
 
+export const fixtureBrowserProjects = /** @type {const} */ (['chromium', 'firefox', 'webkit']);
+
 export const smokeTestTitles = [
   'Release artifacts serve the Console and enforce authentication',
   'Release Node completes a model turn, file access, and Terminal relay',
@@ -82,8 +84,12 @@ export function e2eOptions(arguments_, platform = process.platform) {
   );
   if (integrationOnly && projects.some((project) => project !== 'integration'))
     throw new Error('E2E_PROJECT_SELECTION_INVALID');
+  if (!fixtures && projects.includes('webkit')) throw new Error('E2E_PROJECT_SELECTION_INVALID');
   if (fixtures) {
-    if (integrationOnly || projects.some((project) => !['chromium', 'firefox'].includes(project)))
+    if (
+      integrationOnly ||
+      projects.some((project) => !fixtureBrowserProjects.some((name) => name === project))
+    )
       throw new Error('E2E_PROJECT_SELECTION_INVALID');
     if (!argumentsToForward.some((argument) => /^test\/e2e\/.+\.spec\.ts$/u.test(argument)))
       throw new Error('E2E_FIXTURE_SELECTION_REQUIRED');

@@ -69,7 +69,9 @@ import {
   assertHostedSnapshotIdentity,
   hostedConversationOwnerSnapshot,
   hostedRuntimeModels,
-  hostedRuntimePayload
+  hostedRuntimePayload,
+  prepareHostedMessageContext,
+  prepareHostedWatchContext
 } from './hosted-conversation-context.js';
 import type { UserNodeAuthorization } from './node-access-contracts.js';
 
@@ -396,27 +398,13 @@ export function registerHostedConversationRoutes(input: HostedRouteDependencies)
       });
       if (!nodeControl.ownsWorkbenchConnection(actor.sessionHash, data.workbenchConnectionId))
         throw new Error('HOSTED_CONVERSATION_INPUT_INVALID');
-      const authorized = await authorizeExistingConversation(input, actor, request.params);
-      const runtime = await hostedRuntimeModels({
-        ...(input.searchBackendAvailable === undefined
-          ? {}
-          : { searchBackendAvailable: input.searchBackendAvailable() }),
-        userId: actor.userId,
-        nodeId: request.params.nodeId,
-        ...(authorized.workspaceId === undefined ? {} : { workspaceId: authorized.workspaceId }),
-        sessionId: authorized.snapshot.conversation.sessionId,
-        models,
-        ...(marAgentRuntimeModels === undefined ? {} : { marAgentRuntimeModels })
-      });
+      const context = await prepareHostedWatchContext(input, actor, request.params);
       const result = await requestHostedConversationNode(
         nodeControl,
         actor,
         request.params.nodeId,
         'conversation.hosted.watch',
-        {
-          ...data,
-          ...hostedRuntimePayload(runtime, authorized.snapshot.conversation.templateId)
-        }
+        { ...data, ...context }
       );
       return data.mode === 'renew' ? reply.code(204).send() : reply.send(result);
     } catch (error) {
@@ -501,32 +489,14 @@ export function registerHostedConversationRoutes(input: HostedRouteDependencies)
       const data = parseBodyWithPath(hostedConversationMessageInputSchema, request.body, {
         conversationId: request.params.conversationId
       });
-      const authorized = await authorizeExistingConversation(input, actor, request.params);
-      const requestedModelId = data.modelId ?? authorized.snapshot.conversation.modelId;
-      const runtime = await hostedRuntimeModels({
-        ...(input.searchBackendAvailable === undefined
-          ? {}
-          : { searchBackendAvailable: input.searchBackendAvailable() }),
-        userId: actor.userId,
-        nodeId: request.params.nodeId,
-        ...(authorized.workspaceId === undefined ? {} : { workspaceId: authorized.workspaceId }),
-        sessionId: authorized.snapshot.conversation.sessionId,
-        ...(authorized.modelCatalog.some((candidate) => candidate.id === requestedModelId)
-          ? { selectedModelId: requestedModelId }
-          : {}),
-        models,
-        ...(marAgentRuntimeModels === undefined ? {} : { marAgentRuntimeModels })
-      });
+      const context = await prepareHostedMessageContext(input, actor, request.params, data.modelId);
       return reply.send(
         await requestHostedConversationNode(
           nodeControl,
           actor,
           request.params.nodeId,
           'conversation.hosted.message',
-          {
-            ...data,
-            ...hostedRuntimePayload(runtime, authorized.snapshot.conversation.templateId)
-          }
+          { ...data, ...context }
         )
       );
     } catch (error) {

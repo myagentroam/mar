@@ -1844,7 +1844,7 @@ describe('Node Workbench Manifest and command control', () => {
     }
   });
 
-  it('MAR Agent preserves model and dynamic credential context when Goal startup retries', async () => {
+  it('MAR Agent preserves execution configuration and user attribution when Goal startup retries', async () => {
     vi.useFakeTimers();
     const database = new NodeDatabase(':memory:', 'node-mar-agent-goal-run-retry-context');
     const workspace = database.saveWorkspace({
@@ -1900,7 +1900,8 @@ describe('Node Workbench Manifest and command control', () => {
       runId: 'goal-run-retry-context',
       sessionId: session.id,
       clientMessageId: 'goal-run-retry-context',
-      content: 'Goal Start'
+      content: 'Goal Start',
+      initiatedByUserId: 7
     });
     const marAgentModel = { id: 'model-1', credential: { type: 'RUNTIME_TICKET' } };
     const marAgentModels = [marAgentModel];
@@ -1911,7 +1912,8 @@ describe('Node Workbench Manifest and command control', () => {
       executionContext: new MarAgentRunner().prepareExecutionContext({
         marAgentModel,
         marAgentModels,
-        marAgentRuntimeScopeId: 'scope-1'
+        marAgentRuntimeScopeId: 'scope-1',
+        __browserUseEnabled: true
       }),
       input: 'Goal Start',
       clientMessageId: 'goal-run-retry-context',
@@ -1937,10 +1939,12 @@ describe('Node Workbench Manifest and command control', () => {
 
       expect(submitGoal).toHaveBeenCalledWith(
         expect.objectContaining({
+          initiatedByUserId: 7,
           executionContext: new MarAgentRunner().prepareExecutionContext({
             marAgentRuntimeScopeId: 'scope-1',
             marAgentModel,
-            marAgentModels
+            marAgentModels,
+            __browserUseEnabled: true
           })
         })
       );

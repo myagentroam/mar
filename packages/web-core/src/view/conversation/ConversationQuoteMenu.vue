@@ -8,10 +8,21 @@ import {
 } from '@myagentroam/mar-ui/dropdown';
 import { MarButton } from '@myagentroam/mar-ui/button';
 // Owns only this timeline's native selection and transient menus. Draft admission belongs to the supplied owner.
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  shallowRef,
+  watch,
+  watchEffect
+} from 'vue';
 import type { ComposerQuoteDraft } from '@myagentroam/protocol';
 import type { ComposerQuoteTarget } from '../../model/composer-quote.js';
+import { isSupportContextMenu, preventNativeContextMenu } from '../../util/context-menu.js';
 import { translate } from '../../service/locale-preference-service.js';
+import { createMobileLayerHistoryService } from '../../service/mobile-layer-history-service.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 
 const props = defineProps<{
@@ -31,27 +42,49 @@ const activeActions = computed(() =>
       : undefined
 );
 const menu = ref<MarDropdownInstance>();
-const bubbleAnchor = ref(new DOMRect());
+const emptyRect = {
+  x: 0,
+  y: 0,
+  top: 0,
+  right: 0,
+  bottom: 0,
+  left: 0,
+  width: 0,
+  height: 0,
+  toJSON: () => ({})
+} as DOMRect;
+const bubbleAnchor = ref(emptyRect);
 const bubbleReference = computed(() => {
   const rect = bubbleAnchor.value;
   return { getBoundingClientRect: () => rect };
 });
-const anchor = ref(new DOMRect());
+const anchor = ref(emptyRect);
 const virtualReference = computed(() => ({ getBoundingClientRect: () => anchor.value }));
-interface SelectedQuote {
+interface SelectedMessage {
   readonly body: HTMLElement;
   readonly range: Range;
-  readonly quote: ComposerQuoteDraft;
-  readonly receive: NonNullable<ReturnType<ComposerQuoteTarget['capture']>>;
+  readonly text: string;
+  readonly quote?: ComposerQuoteDraft;
+  readonly receive?: NonNullable<ReturnType<ComposerQuoteTarget['capture']>>;
 }
-let selected: SelectedQuote | undefined;
+let attachedRoot: HTMLElement | undefined;
+const selected = shallowRef<SelectedMessage>();
 let selectionPointer: number | undefined;
 let dismissedRange: Range | undefined;
+let menuRequest = 0;
+const mobileMenuHistory = createMobileLayerHistoryService({
+  isOpen: () => mode.value === 'menu',
+  close: dismiss
+});
 
 function dismiss(): void {
-  dismissedRange = selected?.range ?? dismissedRange;
-  selected = undefined;
+  menuRequest += 1;
+  dismissedRange = selected.value?.range ?? dismissedRange;
+  selected.value = undefined;
   mode.value = undefined;
+}
+function dismissMenuIfOpen(): void {
+  if (mode.value === 'menu') dismiss();
 }
 watch([() => props.contextKey, () => props.root], () => {
   dismiss();
@@ -59,13 +92,11 @@ watch([() => props.contextKey, () => props.root], () => {
   dismissedRange = undefined;
 });
 watchEffect(() => {
-  if (!props.target?.capture()) dismiss();
-});
-watch(mode, async (value) => {
-  if (value === 'menu') {
-    await nextTick();
-    if (mode.value === 'menu') menu.value?.handleOpen();
-  }
+  const value = selected.value;
+  if (!value?.quote || props.target?.capture()) return;
+  if (mode.value === 'menu')
+    selected.value = { body: value.body, range: value.range, text: value.text };
+  else dismiss();
 });
 function sameRange(range: Range, previous: Range | undefined): boolean {
   return (
@@ -76,7 +107,7 @@ function sameRange(range: Range, previous: Range | undefined): boolean {
     range.endOffset === previous.endOffset
   );
 }
-function readSelection(): SelectedQuote | undefined {
+function readSelection(): SelectedMessage | undefined {
   const selection = window.getSelection();
   if (!selection || selection.rangeCount !== 1 || selection.isCollapsed || !props.root)
     return undefined;
@@ -85,32 +116,42 @@ function readSelection(): SelectedQuote | undefined {
     range.startContainer.nodeType === Node.ELEMENT_NODE
       ? (range.startContainer as Element)
       : range.startContainer.parentElement;
-  const body = start?.closest<HTMLElement>('[data-quote-message-id]');
+  const body = start?.closest<HTMLElement>('[data-context-message-source]');
   if (!body || !props.root.contains(body) || !body.contains(range.endContainer)) return undefined;
+  const source = body.dataset.contextMessageSource;
+  if (source !== 'assistant' && source !== 'user') return undefined;
+  if (source === 'user') {
+    const textBody = start?.closest<HTMLElement>('.conversation-message');
+    if (!textBody || !body.contains(textBody) || !textBody.contains(range.endContainer))
+      return undefined;
+  }
   const text = selection.toString();
   if (!text.trim()) return undefined;
   // Links, images, rendered controls and collapsed content are not quotation text.
   if (
-    [...body.querySelectorAll('a,img,button,input,textarea,[hidden],summary')].some((element) =>
-      range.intersectsNode(element)
+    [...body.querySelectorAll('a,img,button,input,textarea,select,[hidden],summary')].some(
+      (element) => range.intersectsNode(element)
     )
   )
     return undefined;
-  const receive = props.target?.capture();
-  if (!receive) return undefined;
+  const receive = source === 'assistant' ? props.target?.capture() : undefined;
+  const quote =
+    source === 'assistant' && receive
+      ? {
+          type: 'quote' as const,
+          source: 'assistant' as const,
+          label: translate('composer.quoteAssistant'),
+          text,
+          messageId: body.dataset.quoteMessageId!,
+          ...(body.dataset.quoteTimestamp ? { timestamp: body.dataset.quoteTimestamp } : {}),
+          ...(body.dataset.quoteStreaming === 'true' ? { streaming: true } : {})
+        }
+      : undefined;
   return {
     body,
     range: range.cloneRange(),
-    receive,
-    quote: {
-      type: 'quote',
-      source: 'assistant',
-      label: translate('composer.quoteAssistant'),
-      text,
-      messageId: body.dataset.quoteMessageId!,
-      ...(body.dataset.quoteTimestamp ? { timestamp: body.dataset.quoteTimestamp } : {}),
-      ...(body.dataset.quoteStreaming === 'true' ? { streaming: true } : {})
-    }
+    text,
+    ...(quote && receive ? { quote, receive } : {})
   };
 }
 function inspectSelection(): void {
@@ -126,29 +167,45 @@ function inspectSelection(): void {
     return;
   }
   const value = readSelection();
-  if (!value) {
+  if (!value?.quote || !value.receive) {
+    const current = selected.value;
+    if (
+      mode.value === 'menu' &&
+      value &&
+      current &&
+      value.body === current.body &&
+      value.text === current.text &&
+      sameRange(value.range, current.range)
+    ) {
+      selected.value = value;
+      return;
+    }
     dismiss();
     dismissedRange = undefined;
     return;
   }
   if (
     sameRange(value.range, dismissedRange) ||
-    (sameRange(value.range, selected?.range) && value.quote.text === selected?.quote.text)
+    (sameRange(value.range, selected.value?.range) &&
+      value.quote.text === selected.value?.quote?.text)
   )
     return;
   dismissedRange = undefined;
-  selected = value;
+  selected.value = value;
   bubbleAnchor.value = value.range.getClientRects()[0] ?? value.range.getBoundingClientRect();
   mode.value = 'bubble';
 }
 function quote(): void {
-  const value = selected;
-  const current = mode.value === 'bubble' ? readSelection() : value;
+  const value = selected.value;
+  const current = readSelection();
   dismiss();
   // Native selectionchange is queued, so activation can precede its notification.
   if (
     value &&
+    value.quote &&
+    value.receive &&
     current &&
+    current.quote &&
     value.body === current.body &&
     current.body.isConnected &&
     props.root?.contains(current.body) &&
@@ -158,26 +215,87 @@ function quote(): void {
     value.receive(current.quote);
 }
 function copy(): void {
-  if (selected) emit('copy', selected.quote.text);
+  const value = selected.value;
+  const current = readSelection();
   dismiss();
+  if (
+    value &&
+    current &&
+    value.body === current.body &&
+    value.text === current.text &&
+    sameRange(current.range, value.range) &&
+    value.body.isConnected &&
+    props.root?.contains(value.body)
+  )
+    emit('copy', current.text);
 }
+
+function restoreSelection(value: SelectedMessage): void {
+  const range = value.range;
+  const selection = window.getSelection();
+  if (
+    !selection ||
+    !value.body.isConnected ||
+    !props.root?.contains(value.body) ||
+    !value.body.contains(range.startContainer) ||
+    !value.body.contains(range.endContainer)
+  )
+    return;
+  if (selection.rangeCount && !selection.isCollapsed) {
+    if (sameRange(selection.getRangeAt(0), range)) return;
+    return;
+  }
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+function restoreFocusedSelection(event: FocusEvent): void {
+  const value = selected.value;
+  if (mode.value !== 'menu' || !value) return;
+  const target = event.target;
+  if (
+    target === value.body ||
+    (target instanceof Node && Boolean(menuActions.value?.contains(target)))
+  )
+    restoreSelection(value);
+}
+
+async function openMenu(value: SelectedMessage, point: { x: number; y: number }): Promise<void> {
+  const request = ++menuRequest;
+  selected.value = value;
+  selectionPointer = undefined;
+  dismissedRange = undefined;
+  anchor.value = new DOMRect(point.x, point.y, 0, 0);
+  mode.value = 'menu';
+  await nextTick();
+  const isCurrentRequest = () => menuRequest === request && mode.value === 'menu';
+  if (!isCurrentRequest() || !value.body.isConnected || !props.root?.contains(value.body)) return;
+  const dropdown = menu.value;
+  if (!dropdown) return;
+  await dropdown.handleOpenAt({ clientX: point.x, clientY: point.y }, value.body);
+  if (!isCurrentRequest() || !value.body.isConnected || !props.root?.contains(value.body)) return;
+  restoreSelection(value);
+}
+
 function contextMenu(event: MouseEvent): void {
+  const pointerType = (event as PointerEvent).pointerType;
+  if (pointerType !== 'mouse') return dismissMenuIfOpen();
   if (
     !event.cancelable ||
+    event.defaultPrevented ||
+    !isSupportContextMenu() ||
+    typeof navigator.clipboard?.writeText !== 'function' ||
     !(event.target instanceof Element) ||
     !props.root?.contains(event.target) ||
     event.target.closest('a,img,button,input,textarea,select,summary')
   )
-    return dismiss();
+    return dismissMenuIfOpen();
   const value = readSelection();
-  if (!value?.body.contains(event.target)) return dismiss();
-  event.preventDefault();
+  if (!value?.body.contains(event.target)) return dismissMenuIfOpen();
+  if (!preventNativeContextMenu(event)) return dismissMenuIfOpen();
   event.stopPropagation();
-  selectionPointer = undefined;
-  dismissedRange = undefined;
-  selected = value;
   const rects = [...value.range.getClientRects()];
-  // Selection-handle and keyboard events need not point inside painted text.
+  // A right-click on the same message need not hit the painted selection.
   const atSelection = rects.some(
     (rect) =>
       event.clientX >= rect.left &&
@@ -185,10 +303,11 @@ function contextMenu(event: MouseEvent): void {
       event.clientY >= rect.top &&
       event.clientY <= rect.bottom
   );
-  anchor.value = atSelection
-    ? new DOMRect(event.clientX, event.clientY, 0, 0)
-    : (rects[0] ?? value.range.getBoundingClientRect());
-  mode.value = 'menu';
+  const rect = atSelection ? undefined : (rects[0] ?? value.range.getBoundingClientRect());
+  void openMenu(
+    value,
+    rect ? { x: rect.left, y: rect.bottom } : { x: event.clientX, y: event.clientY }
+  );
 }
 function pointerDown(event: PointerEvent): void {
   if (event.button !== 0 || !(event.target instanceof Node)) return;
@@ -211,25 +330,37 @@ function windowBlur(): void {
   dismiss();
 }
 function keydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') dismiss();
+  if (event.key === 'Escape' && mode.value !== 'menu') dismiss();
 }
+
+function attachRoot(root: HTMLElement | undefined): void {
+  if (attachedRoot === root) return;
+  attachedRoot?.removeEventListener('contextmenu', contextMenu);
+  attachedRoot?.removeEventListener('focusin', restoreFocusedSelection);
+  attachedRoot = root;
+  attachedRoot?.addEventListener('contextmenu', contextMenu);
+  attachedRoot?.addEventListener('focusin', restoreFocusedSelection);
+}
+
+watch(() => props.root, attachRoot, { flush: 'post', immediate: true });
 onMounted(() => {
+  mobileMenuHistory.start();
   document.addEventListener('selectionchange', inspectSelection);
   // Observe the whole gesture even if an inner control consumes a pointer event.
   document.addEventListener('pointerdown', pointerDown, true);
   document.addEventListener('pointerup', finishSelection, true);
   document.addEventListener('pointercancel', finishSelection, true);
-  document.addEventListener('contextmenu', contextMenu);
   document.addEventListener('keydown', keydown);
   document.addEventListener('scroll', dismiss, true);
   window.addEventListener('blur', windowBlur);
 });
 onBeforeUnmount(() => {
+  mobileMenuHistory.dispose();
+  attachRoot(undefined);
   document.removeEventListener('selectionchange', inspectSelection);
   document.removeEventListener('pointerdown', pointerDown, true);
   document.removeEventListener('pointerup', finishSelection, true);
   document.removeEventListener('pointercancel', finishSelection, true);
-  document.removeEventListener('contextmenu', contextMenu);
   document.removeEventListener('keydown', keydown);
   document.removeEventListener('scroll', dismiss, true);
   window.removeEventListener('blur', windowBlur);
@@ -281,12 +412,19 @@ onBeforeUnmount(() => {
     "
   >
     <template #dropdown>
-      <div ref="menuActions" class="quote-context-menu" @pointerdown.prevent>
-        <MarDropdownMenu :aria-label="translate('composer.quote')">
+      <div
+        ref="menuActions"
+        class="quote-context-menu"
+        @pointerdown.prevent
+        @focusin="restoreFocusedSelection"
+      >
+        <MarDropdownMenu
+          :aria-label="translate(selected?.quote ? 'composer.quote' : 'filePreviewContext.copy')"
+        >
           <MarDropdownItem command="copy"
             ><MarIcon name="copy" />{{ translate('filePreviewContext.copy') }}</MarDropdownItem
           >
-          <MarDropdownItem command="quote"
+          <MarDropdownItem v-if="selected?.quote" command="quote"
             ><MarIcon name="quote" />{{ translate('composer.quote') }}</MarDropdownItem
           >
         </MarDropdownMenu>

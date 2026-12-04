@@ -10,11 +10,6 @@ export async function copyConversationMessage(
     await navigator.clipboard.writeText(text);
     onSuccess();
   } catch {
-    notice(
-      translate(
-        'generated.workbenchPageInteractionService.copyFailedCheckTheBrowserClipboardPermission'
-      ),
-      'error'
-    );
+    notice(translate('generated.conversationTimeline.copyMessageFailed'), 'error');
   }
 }

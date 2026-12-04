@@ -337,6 +337,13 @@ test('File tree selects, moves, uploads and opens menus on individual compact se
     await parent.click({ button: 'right' });
     await menu.getByRole('menuitem', { name: 'Copy relative path' }).click();
     await expect(page.getByRole('status', { name: 'Menu outcome' })).toHaveText('COPY_PATH: src');
+    await last.click({ button: 'right' });
+    await expect(parent).toHaveClass(/is-selected/u);
+    await expect(last).not.toHaveClass(/is-selected/u);
+    await menu.getByRole('menuitem', { name: 'Copy relative path' }).click();
+    await expect(page.getByRole('status', { name: 'Menu outcome' })).toHaveText(
+      'COPY_PATH: src/nested'
+    );
 
     await file.dispatchEvent('dragstart', { dataTransfer: move });
     await parent.dispatchEvent('dragover', { dataTransfer: move });

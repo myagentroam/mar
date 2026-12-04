@@ -153,7 +153,7 @@ describe('SessionInputService execution entry', () => {
     }
   );
 
-  it('starts with a new runtime scope and retains trusted CLI metadata without returning secrets', async () => {
+  it('starts with Auto and a new runtime scope in one request without exposing secrets', async () => {
     const f = fixture();
     const result = await f.service.startSession(
       f.context,
@@ -163,6 +163,7 @@ describe('SessionInputService execution entry', () => {
         content: 'hello',
         clientMessageId: 'message',
         modelId: 'selected',
+        access: 'auto',
         customTitle: 'CLI title',
         parentSessionId: 'parent'
       },
@@ -174,13 +175,14 @@ describe('SessionInputService execution entry', () => {
       workspaceId: 'workspace',
       selectedModelId: 'selected'
     });
-    expect(f.requestNode).toHaveBeenLastCalledWith(
+    expect(f.requestNode).toHaveBeenCalledExactlyOnceWith(
       'node',
       'session.start',
       expect.objectContaining({
         customTitle: 'CLI title',
         parentSessionId: 'parent',
         modelId: 'selected',
+        access: 'auto',
         secretEnvironment: { TOKEN: 'private', MAR_USERNAME: 'alice' },
         marAgentRuntimeScopeId: 'scope',
         __marctlOrigin: { sessionId: 'source', name: 'Source' },

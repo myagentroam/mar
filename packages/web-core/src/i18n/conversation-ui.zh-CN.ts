@@ -280,6 +280,8 @@ export const conversationUiZhCN = {
       copyCode: '复制代码',
       codeBlock: '代码',
       copiedMessage: '消息已复制',
+      copyMessageFailed:
+        '复制失败。可尝试浏览器原生复制快捷键（Ctrl+C；Mac 上为 Command+C），或检查剪贴板权限。',
       copiedCode: '代码已复制',
       copyCodeFailed: '无法复制代码，请检查浏览器剪贴板权限。'
     },

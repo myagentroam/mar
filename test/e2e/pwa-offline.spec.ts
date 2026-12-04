@@ -457,6 +457,62 @@ for (const offline of [false, true]) {
   });
 }
 
+// @test-covers packages/web-core/src/service/pwa-application-service.ts
+test('a prepared PWA update takes over on reload even if the old worker does not reply', async ({
+  browser
+}) => {
+  test.setTimeout(90_000);
+  const fixture = await startPwaOfflineFixture({
+    suffix: 'reload-silent-old',
+    includePrevious: true
+  });
+  const context = await browser.newContext({ serviceWorkers: 'allow' });
+  try {
+    // Start with the application under test; switch to the second real artifact.
+    fixture.setRelease('current');
+    const page = await context.newPage();
+    await page.goto(`${fixture.origin}/console`);
+    await waitForController(page);
+    const entry = page.locator('script[type="module"][src]').first();
+    const originalScript = await entry.getAttribute('src');
+    fixture.setRelease('previous');
+    expect(await observeWorkerUpdate(page)).toBe('installed');
+    expect(await readWorkerStatus(page, 'waiting')).toMatchObject({
+      buildId: fixture.previous!.buildId,
+      entry: true
+    });
+
+    await page.addInitScript(() => {
+      const marker = 'pwa-fixture-old-status-dropped';
+      if (sessionStorage.getItem(marker)) return;
+      const postMessage = ServiceWorker.prototype.postMessage;
+      ServiceWorker.prototype.postMessage = function (data, transfer) {
+        if (this.state === 'activated' && data?.type === 'MAR_PWA_STATUS') {
+          sessionStorage.setItem(marker, 'true');
+          return;
+        }
+        Reflect.apply(postMessage, this, [data, transfer]);
+      };
+    });
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(entry).not.toHaveAttribute('src', originalScript!, { timeout: 15_000 });
+    expect(
+      await page.evaluate(() => sessionStorage.getItem('pwa-fixture-old-status-dropped'))
+    ).toBe('true');
+    await expect
+      .poll(() => readWorkerStatus(page, 'active'))
+      .toMatchObject({
+        buildId: fixture.previous!.buildId,
+        entry: true
+      });
+    await expect(page.locator('#app')).not.toBeEmpty();
+  } finally {
+    await context.close();
+    await fixture.close();
+  }
+});
+
 test('failed Worker updates retain the previous artifact before a successful retry', async ({
   browser
 }) => {

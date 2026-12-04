@@ -10,17 +10,21 @@ export interface MarAgentExecutionInput {
   readonly compact?: unknown;
   readonly runtimeScopeId?: unknown;
   readonly searchBackendAvailable?: unknown;
+  /** Goal continuations inherit the dispatch hint, not authorization to use the shared browser. */
+  readonly browserUseEnabled?: boolean;
 }
 
 export function captureMarAgentExecutionInput(
-  input: Readonly<Record<string, unknown>>
+  input: Readonly<Record<string, unknown>>,
+  browserUseEnabled = false
 ): MarAgentExecutionInput {
   return structuredClone({
     model: input.marAgentModel,
     models: input.marAgentModels,
     compact: input.marAgentCompact,
     runtimeScopeId: input.marAgentRuntimeScopeId,
-    searchBackendAvailable: input.searchBackendAvailable
+    searchBackendAvailable: input.searchBackendAvailable,
+    browserUseEnabled
   });
 }
 
@@ -45,6 +49,7 @@ export function resolveMarAgentExecutionInput(
     models: resolveRunModels(parsed.data, input?.models),
     compact: input?.compact,
     searchBackendAvailable: input?.searchBackendAvailable !== false,
+    browserUseEnabled: input?.browserUseEnabled === true,
     ...(typeof input?.runtimeScopeId === 'string' ? { runtimeScopeId: input.runtimeScopeId } : {})
   };
 }

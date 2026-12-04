@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { type NotificationUnreadKind } from '../../util/notification-unread.js';
 import NotificationUnreadBadge from '../session/NotificationUnreadBadge.vue';
-import { useRowContextMenu } from '../overlays/row-context-menu.js';
+import { readContextMenuTrigger, useRowContextMenu } from '../overlays/row-context-menu.js';
+import { isSupportContextMenu, preventNativeContextMenu } from '../../util/context-menu.js';
 import '../session/runner-brand-icon.css';
 import '../session/session-create-action.css';
 import '../session/session-markers.css';
@@ -307,8 +308,21 @@ function dropPinned(event: DragEvent, session: Session): void {
 
 const contextMenus = useRowContextMenu();
 
+function openSessionMenu(session: Session, event: MouseEvent | KeyboardEvent): void {
+  if (props.loading) return;
+  const source = readContextMenuTrigger(event);
+  if (!source) return;
+  if (event instanceof KeyboardEvent) event.preventDefault();
+  else {
+    // This is a pure object row. Its independent More entry stays usable even without right-click.
+    if (!preventNativeContextMenu(event) || !isSupportContextMenu()) return;
+  }
+  void contextMenus.openAt(session.id, source);
+}
+
 function sessionActionsVisible(sessionId: string): boolean {
   return (
+    props.mobileViewport ||
     contextMenus.isPending(sessionId) ||
     hoveredSessionId.value === sessionId ||
     focusedSessionId.value === sessionId ||
@@ -524,8 +538,8 @@ function submitSessionSearch(): void {
               selected: selectedSessionId === session.id
             }
           ]"
-          @contextmenu="contextMenus.open(session.id, $event)"
-          @keydown="contextMenus.open(session.id, $event)"
+          @contextmenu="openSessionMenu(session, $event)"
+          @keydown="openSessionMenu(session, $event)"
         >
           <button
             v-tooltip="title(session)"

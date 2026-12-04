@@ -31,31 +31,21 @@ function registerTooltipSSRFixture(app: ReturnType<typeof createSSRApp>): void {
 
 describe('shared product application shell', () => {
   it.each([
-    ['?standaloneFile=1&markdownPreview=1', false],
-    ['?standaloneFile=1&htmlPreview=1', false],
-    ['?standaloneFile=1&source=hosted&markdownPreview=1', false],
-    ['?standaloneFile=1&source=hosted&htmlPreview=1', false],
-    ['?standaloneFile=1', true],
-    ['?standaloneFile=1&source=hosted', true],
-    ['?markdownPreview=1', true],
-    ['?htmlPreview=1', true],
-    ['', true],
-    ['', false, 'mouse', true],
-    ['', false, 'touch', true],
-    ['', false, '', true],
-    ['', false, 'touch', false],
-    ['', true, '', false],
-    ['?node=node-1&workspace=workspace-1', true, 'mouse', false, '/'],
-    ['?next=https%3A%2F%2Fexample.com', true, 'mouse', false, '/index.html']
+    ['/console', ''],
+    ['/console', '?standaloneFile=1'],
+    ['/console', '?standaloneFile=1&markdownPreview=1'],
+    ['/console', '?standaloneFile=1&source=hosted&markdownPreview=1'],
+    ['/console', '?standaloneFile=1&htmlPreview=1'],
+    ['/console', '?standaloneFile=1&source=hosted'],
+    ['/console', '?standaloneFile=1&source=hosted&htmlPreview=1'],
+    ['/console', '?markdownPreview=1'],
+    ['/console', '?htmlPreview=1'],
+    ['/console', '?remoteDesktop=1&nodeId=node-1'],
+    ['/', '?node=node-1&workspace=workspace-1'],
+    ['/index.html', '?next=https%3A%2F%2Fexample.com']
   ] as const)(
-    'applies native context menu policy (search=%s, prevented=%s, pointerType=%s, touchDevice=%s)',
-    (
-      search,
-      prevented,
-      pointerType = 'mouse',
-      touchDevice = false,
-      pathname: string = '/console'
-    ) => {
+    'preserves native context menus and route initialization at %s%s',
+    (pathname, search) => {
       const documentTarget = Object.assign(new EventTarget(), {
         documentElement: rootElement(),
         getElementById: () => null,
@@ -63,11 +53,9 @@ describe('shared product application shell', () => {
       });
       vi.stubGlobal('location', { pathname, search, hash: '#context' });
       vi.stubGlobal('document', documentTarget);
-      vi.stubGlobal('HTMLElement', class {});
       const replaceState = vi.fn();
       const historyState = { existing: 'fixture' };
       vi.stubGlobal('window', {
-        matchMedia: () => ({ matches: touchDevice }),
         history: { state: historyState, replaceState }
       });
       const renderer = createRenderer<object, object>({
@@ -99,11 +87,13 @@ describe('shared product application shell', () => {
         expect(replaceState).toHaveBeenCalledWith(historyState, '', `/console${search}#context`);
       else expect(replaceState).not.toHaveBeenCalled();
       try {
-        const event = Object.assign(new Event('contextmenu', { cancelable: true }), {
-          pointerType
-        });
-        documentTarget.dispatchEvent(event);
-        expect(event.defaultPrevented).toBe(prevented);
+        for (const pointerType of ['mouse', 'touch', '']) {
+          const event = Object.assign(new Event('contextmenu', { cancelable: true }), {
+            pointerType
+          });
+          documentTarget.dispatchEvent(event);
+          expect(event.defaultPrevented).toBe(false);
+        }
       } finally {
         app.unmount();
       }

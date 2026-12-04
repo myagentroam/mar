@@ -61,6 +61,9 @@ if (boundaryLayout) {
     });
   }
 }
+const requestedTabCount = Number(parameters.get('tab-count'));
+if (Number.isInteger(requestedTabCount) && requestedTabCount > 0)
+  tabs.value = tabs.value.slice(0, requestedTabCount);
 const maxWidth = boundaryLayout
   ? '760px'
   : dynamicLayout
@@ -125,6 +128,21 @@ function renderWorkspaceTabs() {
         : undefined,
     onActivate: (tab: WorkspaceTab) => {
       activeTabId.value = tab.id;
+    },
+    onReorder: (tabId: string, targetIndex: number) => {
+      const sourceIndex = tabs.value.findIndex((tab) => tab.id === tabId);
+      if (sourceIndex < 0) return;
+      const reordered = [...tabs.value];
+      const [tab] = reordered.splice(sourceIndex, 1);
+      if (tab === undefined) return;
+      reordered.splice(targetIndex, 0, tab);
+      tabs.value = reordered;
+    },
+    onPin: (tabId: string, pinned: boolean) => {
+      tabs.value = tabs.value.map((tab) => (tab.id === tabId ? { ...tab, pinned } : tab));
+    },
+    onClose: (tab: WorkspaceTab) => {
+      tabs.value = tabs.value.filter((candidate) => candidate.id !== tab.id);
     }
   });
   return inHeader

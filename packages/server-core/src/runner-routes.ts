@@ -9,7 +9,6 @@ import { sendError } from './http-errors.js';
 import { requestUserNode, isNonEmptyString } from './workspace-http-support.js';
 import type { SessionRunNodeControl, ProcessSecretResolver } from './session-run-contracts.js';
 import type { MarAgentModelService } from './mar-agent-model-service.js';
-import { requireMarAgentAutoSupport } from './mar-agent-auto-support.js';
 import { prepareRunnerProfileContext } from './runner-profile-context.js';
 
 export function registerRunnerRoutes(input: {
@@ -155,12 +154,7 @@ export function registerRunnerRoutes(input: {
     if (Object.hasOwn(body, 'model') || !isNonEmptyString(body.nodeId) || !parsed.success)
       return sendError(reply, 400, 'RUNNER_DEFAULT_INVALID');
     try {
-      await requireMarAgentAutoSupport({
-        access: parsed.data.access,
-        runner: parsed.data.runner,
-        request: (operation, data) =>
-          requestUserNode(nodeControl, admin, body.nodeId as string, operation, data)
-      });
+      // The Node that stores the defaults validates the Runner's access option.
       return reply.send(
         await requestUserNode(nodeControl, admin, body.nodeId, 'runner.defaults.save', parsed.data)
       );

@@ -98,4 +98,49 @@ describe('shared execution preparation', () => {
     ).rejects.toThrow('RESOURCE_ACCESS_DENIED');
     expect(getRuntime).not.toHaveBeenCalled();
   });
+
+  it('starts independent execution preparation after resource admission, without serial waits', async () => {
+    const secrets = Promise.withResolvers<Record<string, string>>();
+    const instructions = Promise.withResolvers<string>();
+    const credentials = Promise.withResolvers<Record<string, string>>();
+    const get = vi.fn(() => instructions.promise);
+    const environment = vi.fn(() => credentials.promise);
+    const getRuntime = vi.fn(async () => ({ credentials: [] }));
+    const runtimeForUser = vi.fn(async () => ({ id: 'selected', contextGcMode: 'auto' }));
+    const pending = prepareSessionExecutionContext({
+      user: { userId: 7 },
+      nodeId: 'node',
+      workspaceId: 'workspace',
+      serverUrl: 'https://server.example.test',
+      secrets: { resolve: () => secrets.promise },
+      credentials: { environment } as never,
+      instructions: { get },
+      git: { getRuntime },
+      model: {
+        selectedModelId: 'selected',
+        marAgentModels: { runtimeForUser, runtimeConfigurationsForUser: async () => [] }
+      }
+    });
+    try {
+      expect(environment).not.toHaveBeenCalled();
+      expect(get).not.toHaveBeenCalled();
+      expect(getRuntime).not.toHaveBeenCalled();
+      expect(runtimeForUser).not.toHaveBeenCalled();
+      secrets.resolve({});
+      await Promise.resolve();
+      expect(environment).toHaveBeenCalledOnce();
+      expect(get).toHaveBeenCalledOnce();
+      expect(getRuntime).toHaveBeenCalledOnce();
+      expect(runtimeForUser).toHaveBeenCalledOnce();
+    } finally {
+      secrets.resolve({});
+      credentials.resolve({});
+      instructions.resolve('current instructions');
+      await pending;
+    }
+    await expect(pending).resolves.toMatchObject({
+      personalInstructions: 'current instructions',
+      marAgentModel: { id: 'selected' }
+    });
+  });
 });

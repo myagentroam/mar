@@ -27,39 +27,43 @@ export async function prepareSessionExecutionContext(input: {
     'userId' | 'nodeId' | 'workspaceId'
   >;
 }) {
+  // Resolve the resource boundary before preparing independent execution context.
+  const secrets = await input.secrets.resolve(input.user.userId, input.nodeId, input.workspaceId);
+  const [credentials, personalInstructions, git, model] = await Promise.all([
+    input.credentials?.environment(
+      input.user,
+      input.serverUrl,
+      input.workspaceId === undefined
+        ? undefined
+        : {
+            nodeId: input.nodeId,
+            workspaceId: input.workspaceId
+          },
+      { type: 'delegation' },
+      input.user.marctlExpiresAt
+    ),
+    input.instructions?.get(input.user.userId),
+    input.git === undefined ? undefined : prepareGitExecutionContext(input.git, input.user.userId),
+    input.model === undefined
+      ? undefined
+      : runtimeModelPayload({
+          ...input.model,
+          userId: input.user.userId,
+          nodeId: input.nodeId,
+          workspaceId: input.workspaceId as string
+        })
+  ]);
   return {
     ...(input.searchBackendAvailable === undefined
       ? {}
       : { searchBackendAvailable: input.searchBackendAvailable }),
     secretEnvironment: {
-      ...(await input.secrets.resolve(input.user.userId, input.nodeId, input.workspaceId)),
+      ...secrets,
       MAR_USERNAME: input.user.username ?? '',
-      ...(await input.credentials?.environment(
-        input.user,
-        input.serverUrl,
-        input.workspaceId === undefined
-          ? undefined
-          : {
-              nodeId: input.nodeId,
-              workspaceId: input.workspaceId
-            },
-        { type: 'delegation' },
-        input.user.marctlExpiresAt
-      ))
+      ...credentials
     },
-    ...(input.instructions === undefined
-      ? {}
-      : { personalInstructions: await input.instructions.get(input.user.userId) }),
-    ...(input.git === undefined
-      ? {}
-      : await prepareGitExecutionContext(input.git, input.user.userId)),
-    ...(input.model === undefined
-      ? {}
-      : await runtimeModelPayload({
-          ...input.model,
-          userId: input.user.userId,
-          nodeId: input.nodeId,
-          workspaceId: input.workspaceId as string
-        }))
+    ...(input.instructions === undefined ? {} : { personalInstructions }),
+    ...(git === undefined ? {} : git),
+    ...model
   };
 }

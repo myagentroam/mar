@@ -317,6 +317,8 @@ export const workbenchShellZhCN = {
     scrollPrevious: '向左浏览工作区标签',
     scrollNext: '向右浏览工作区标签',
     allOpenWorkspaces: '全部已打开工作区',
+    moreActions: '更多工作区标签操作',
+    manageTabs: '管理工作区标签',
     running: '工作区有活动任务',
     unread: '未读',
     unreadDescription: '工作区有未读会话通知',

@@ -37,7 +37,6 @@ export function domainErrorStatus(code: string): number {
     : code === 'NODE_OFFLINE' ||
         code === 'CAPABILITY_UNAVAILABLE' ||
         code === 'CAPABILITY_VERSION_UNSUPPORTED' ||
-        code === 'MAR_AGENT_AUTO_UNSUPPORTED' ||
         code === 'CAPABILITY_STALE' ||
         code === 'EVENT_CURSOR_GAP' ||
         code === 'GIT_CHANGE_RESTORE_UNAVAILABLE' ||

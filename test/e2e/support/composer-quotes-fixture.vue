@@ -55,6 +55,8 @@ const previewTabs = computed<WorkspaceFileTab[]>(() => {
 const payload = ref('');
 const copied = ref('');
 const failure = ref('');
+const reloadCount = ref(0);
+const diffLoadCount = ref(0);
 const quoteTarget: ComposerQuoteTarget = {
   capture() {
     if (locked.value) return undefined;
@@ -84,6 +86,10 @@ const diff = {
   text: '@@ -2,2 +2,2 @@\n-old value\n+new value\n same value'
 };
 const workingDiff = ref({ ...diff, afterText: 'first value\nnew value\nsame value' });
+async function loadDiff(tab: WorkspaceFileTab) {
+  diffLoadCount.value++;
+  return tab.kind === 'WORKTREE_DIFF' ? workingDiff.value : diff;
+}
 const now = 1_700_000_000_000;
 function turn(
   id: string,
@@ -151,6 +157,11 @@ Object.assign(window, {
     replaceFile(text: string) {
       file.value = { ...file.value, content: text };
     },
+    setFileSource(path: string, content: string, revision = 'r2') {
+      file.value = { ...file.value, path, content, revision };
+    },
+    reloadCount: () => reloadCount.value,
+    diffLoadCount: () => diffLoadCount.value,
     replaceWorkingDiff(value: { text: string; afterText: string }) {
       workingDiff.value = { ...workingDiff.value, ...value };
     },
@@ -191,6 +202,7 @@ Object.assign(window, {
         :save-file="async () => 'r2'"
         @close="requestClose"
         @quoted="requestCloseAll"
+        @reload="reloadCount++"
       />
       <WorkspaceGitDiffPage
         v-else
@@ -198,7 +210,7 @@ Object.assign(window, {
         v-show="active"
         :active="active"
         :tab="tab"
-        :load="async () => (tab.kind === 'WORKTREE_DIFF' ? workingDiff : diff)"
+        :load="loadDiff"
         :quote-target="quoteTarget"
         @close="requestClose"
         @quoted="requestCloseAll"

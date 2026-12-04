@@ -315,9 +315,6 @@ const generatedZhCNFlat: Readonly<Record<string, string>> = {
   'workbenchPageInteractionService.filePreviewIsCurrentlyUnavailable':
     workbenchCompositionZhCN.generated.workbenchPageInteractionService
       .filePreviewIsCurrentlyUnavailable,
-  'workbenchPageInteractionService.copyFailedCheckTheBrowserClipboardPermission':
-    workbenchCompositionZhCN.generated.workbenchPageInteractionService
-      .copyFailedCheckTheBrowserClipboardPermission,
   'workbenchWorkspaceSelectionService.thisWorkspaceIsNoLongerInThe':
     workspaceZhCN.generated.workbenchWorkspaceSelectionService.thisWorkspaceIsNoLongerInThe,
   'workbenchWorkspaceSelectionService.unableToLoadWorkspace':

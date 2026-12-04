@@ -78,7 +78,10 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
       .join('');
   }
   override prepareExecutionContext(input: Readonly<Record<string, unknown>>) {
-    return { runner: this.name, runnerInput: captureMarAgentExecutionInput(input) };
+    return {
+      runner: this.name,
+      runnerInput: captureMarAgentExecutionInput(input, input.__browserUseEnabled === true)
+    };
   }
   readonly discoveryScope = 'ALL_WORKSPACES' as const;
   // Display and usage hints only; request admission/defaults use captured resources.

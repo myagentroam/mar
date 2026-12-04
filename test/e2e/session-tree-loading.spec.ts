@@ -382,7 +382,7 @@ test('mounts context actions before opening either parent or descendant menus', 
     await page.mouse.move(0, 0);
     await page.getByTestId('tree-anchor').focus();
     await expect(row.locator('.session-tree-actions')).toHaveCount(0);
-    await row.dispatchEvent('contextmenu');
+    await row.dispatchEvent('contextmenu', { bubbles: true, cancelable: true });
     await expect(page.getByRole('menu')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menu')).toBeHidden();
@@ -403,7 +403,7 @@ test('releases keyboard context actions after closing the menu and leaving the r
     await page.getByTestId('tree-anchor').focus();
     await expect(row.locator('.session-tree-actions')).toHaveCount(0);
     await row.locator('.session-tree-node').focus();
-    await row.dispatchEvent('contextmenu');
+    await row.dispatchEvent('contextmenu', { bubbles: true, cancelable: true });
     await expect(page.getByRole('menu')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menu')).toBeHidden();

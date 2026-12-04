@@ -71,6 +71,13 @@ afterEach(() => {
 
 describe('queue interactions', () => {
   function mountQueue() {
+    vi.stubGlobal('window', {
+      matchMedia: () => ({
+        matches: false,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn()
+      })
+    });
     type HostNode = { type: string; props: Record<string, unknown> };
     const renderer = createRenderer<HostNode, HostNode>({
       patchProp() {},
@@ -133,10 +140,7 @@ describe('queue interactions', () => {
     app.config.warnHandler = () => {};
     app.mount({ type: 'root', props: {} });
     const item = { queueItemId: 'q1', content: 'First' };
-    function fire(
-      name: 'onItemPointerDown' | 'onItemPointerMove' | 'onItemPointerUp' | 'onItemContextMenu',
-      overrides: Record<string, unknown> = {}
-    ) {
+    function fire(name: 'onItemPointerDown', overrides: Record<string, unknown> = {}) {
       const event = {
         pointerId: 1,
         pointerType: 'touch',
@@ -161,14 +165,6 @@ describe('queue interactions', () => {
       getState: () => state
     };
   }
-
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-  });
 
   it('scrolls to the end for new queue identities, including equal-sized snapshots', async () => {
     const queue = mountQueue();
@@ -209,80 +205,10 @@ describe('queue interactions', () => {
     }
   });
 
-  it.each(['touch', 'pen'])('opens the move menu after a %s long-press', async (pointerType) => {
+  it('moves a selected item down with the existing queue intents', () => {
     const queue = mountQueue();
     try {
-      queue.fire('onItemPointerDown', { pointerType });
-      expect(queue.getState().contextMenu).toBeUndefined();
-      await vi.advanceTimersByTimeAsync(500);
-      await nextTick();
-      await nextTick();
-      expect(queue.getState().contextMenu).toMatchObject({ queueItemId: 'q1' });
-      expect(queue.getState().contextMenuIndex).toBe(0);
-      expect(queue.dragStart).not.toHaveBeenCalled();
-    } finally {
-      queue.app.unmount();
-    }
-  });
-
-  it('swallows the click from lifting a held long-press', async () => {
-    type Handler = (event: Event) => void;
-    const listeners: Record<string, Handler[]> = {};
-    vi.stubGlobal('addEventListener', (type: string, handler: Handler) => {
-      (listeners[type] ??= []).push(handler);
-    });
-    vi.stubGlobal('removeEventListener', (type: string, handler: Handler) => {
-      listeners[type] = (listeners[type] ?? []).filter((candidate) => candidate !== handler);
-    });
-    const queue = mountQueue();
-    try {
-      queue.fire('onItemPointerDown');
-      await vi.advanceTimersByTimeAsync(500);
-      await nextTick();
-      await nextTick();
-      expect(queue.getState().contextMenu).toMatchObject({ queueItemId: 'q1' });
-      expect(listeners.click).toHaveLength(1);
-      const clickHandler = listeners.click?.[0];
-      queue.fire('onItemContextMenu');
-      expect(listeners.click).toEqual([clickHandler]);
-      const synthetic = {
-        detail: 0,
-        preventDefault: vi.fn(),
-        stopPropagation: vi.fn(),
-        stopImmediatePropagation: vi.fn()
-      };
-      for (const handler of listeners.click ?? []) handler(synthetic as unknown as Event);
-      expect(synthetic.preventDefault).not.toHaveBeenCalled();
-      const click = {
-        detail: 1,
-        preventDefault: vi.fn(),
-        stopPropagation: vi.fn(),
-        stopImmediatePropagation: vi.fn()
-      };
-      for (const handler of listeners.click ?? []) handler(click as unknown as Event);
-      expect(click.preventDefault).toHaveBeenCalled();
-      expect(click.stopImmediatePropagation).toHaveBeenCalled();
-      expect(queue.getState().contextMenu).toMatchObject({ queueItemId: 'q1' });
-      const later = {
-        detail: 1,
-        preventDefault: vi.fn(),
-        stopPropagation: vi.fn(),
-        stopImmediatePropagation: vi.fn()
-      };
-      for (const handler of listeners.click ?? []) handler(later as unknown as Event);
-      expect(later.preventDefault).not.toHaveBeenCalled();
-    } finally {
-      queue.app.unmount();
-    }
-  });
-
-  it('moves a long-pressed item down with the existing queue intents', async () => {
-    const queue = mountQueue();
-    try {
-      queue.fire('onItemPointerDown');
-      await vi.advanceTimersByTimeAsync(500);
-      await nextTick();
-      await nextTick();
+      queue.getState().contextMenu = { queueItemId: 'q1' };
       (queue.getState().contextCommand as (command: string) => void)('down');
       expect(queue.dragStart).toHaveBeenCalledExactlyOnceWith('q1');
       expect(queue.reorder).toHaveBeenCalledExactlyOnceWith('q2');
@@ -308,65 +234,6 @@ describe('queue interactions', () => {
       queue.app.unmount();
     }
   });
-
-  it('opens the menu from a touch contextmenu without waiting', async () => {
-    const queue = mountQueue();
-    try {
-      queue.fire('onItemPointerDown');
-      const event = queue.fire('onItemContextMenu');
-      await nextTick();
-      await nextTick();
-      expect(event.preventDefault).toHaveBeenCalled();
-      expect(event.stopPropagation).toHaveBeenCalled();
-      expect(queue.getState().contextMenu).toMatchObject({ queueItemId: 'q1' });
-    } finally {
-      queue.app.unmount();
-    }
-  });
-
-  it('keeps the held long-press menu if the browser also fires contextmenu', async () => {
-    const queue = mountQueue();
-    try {
-      queue.fire('onItemPointerDown');
-      await vi.advanceTimersByTimeAsync(500);
-      await nextTick();
-      await nextTick();
-      const opened = queue.getState().contextMenu;
-      const event = queue.fire('onItemContextMenu');
-      await nextTick();
-      await nextTick();
-      expect(event.preventDefault).toHaveBeenCalled();
-      expect(queue.getState().contextMenu).toBe(opened);
-    } finally {
-      queue.app.unmount();
-    }
-  });
-
-  it.each(['move', 'cancel', 'mouse', 'button', 'loading'])(
-    'does not open the menu on %s',
-    async (scenario) => {
-      const queue = mountQueue();
-      try {
-        if (scenario === 'loading') queue.props.loading = true;
-        queue.fire('onItemPointerDown', {
-          pointerType: scenario === 'mouse' ? 'mouse' : 'touch',
-          target:
-            scenario === 'button'
-              ? { closest: (selector: string) => (selector.includes('button') ? {} : null) }
-              : { closest: () => null }
-        });
-        if (scenario === 'move') queue.fire('onItemPointerMove', { clientY: 40 });
-        if (scenario === 'cancel') queue.fire('onItemPointerUp');
-        await vi.advanceTimersByTimeAsync(500);
-        await nextTick();
-        expect(queue.getState().contextMenu).toBeUndefined();
-        expect(queue.dragStart).not.toHaveBeenCalled();
-        expect(queue.reorder).not.toHaveBeenCalled();
-      } finally {
-        queue.app.unmount();
-      }
-    }
-  );
 
   it('keeps native mouse dragging and suppresses HTML5 drag for touch', () => {
     const queue = mountQueue();
@@ -395,28 +262,16 @@ describe('queue interactions', () => {
     }
   });
 
-  it.each(['up', 'top'])('does not reorder the head with %s', async (command) => {
+  it.each(['up', 'top'])('does not reorder the head with %s', (command) => {
     const queue = mountQueue();
     try {
-      queue.fire('onItemPointerDown');
-      await vi.advanceTimersByTimeAsync(500);
-      await nextTick();
-      await nextTick();
+      queue.getState().contextMenu = { queueItemId: 'q1' };
       (queue.getState().contextCommand as (command: string) => void)(command);
       expect(queue.dragStart).not.toHaveBeenCalled();
       expect(queue.reorder).not.toHaveBeenCalled();
     } finally {
       queue.app.unmount();
     }
-  });
-
-  it('clears a pending long-press on unmount', async () => {
-    const queue = mountQueue();
-    queue.fire('onItemPointerDown');
-    queue.app.unmount();
-    await vi.advanceTimersByTimeAsync(500);
-    expect(queue.dragStart).not.toHaveBeenCalled();
-    expect(queue.reorder).not.toHaveBeenCalled();
   });
 });
 
@@ -1004,7 +859,7 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
         runnerDisabled: true
       });
       expect(runnerTriggerPattern.exec(submitting)?.[0]).toMatch(/\sdisabled(?:[\s=>])/u);
-      expect(submitting).not.toContain('composer-submitting');
+      expect(submitting).not.toContain('role="status"');
       expect(submitting).toContain(locale === 'zh-CN' ? '发送中...' : 'Sending...');
       expect(submitting).toMatch(
         /<button\b(?=[^>]*class="[^"]*\bcomposer-send-button\b)(?=[^>]*aria-busy="true")(?=[^>]*\sdisabled)[^>]*>/u
@@ -1117,10 +972,9 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
     expect(html).toContain('Submitted message');
     if (state.submitting) {
       expect(html).toMatch(
-        /class="composer-working"[^>]*>.*role="status"[^>]*composer-submitting/su
+        /class="composer-working"[^>]*>.*composer-busy-indicator.*role="status"/su
       );
       expect(html).toContain(locale === 'zh-CN' ? '发送中...' : 'Sending...');
-      expect(html).not.toContain('composer-busy-indicator');
       expect(html).not.toContain('composer-elapsed');
     }
     expect(/<textarea[^>]*readonly/u.test(html)).toBe(!state.editable);
@@ -1177,7 +1031,7 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
       const submitting = await render(ConversationComposer, { ...props, submitting: true });
       expect(submitting).toContain(locale === 'zh-CN' ? '发送中...' : 'Sending...');
       expect(submitting).not.toContain(connectionLabel || 'Original working status');
-      expect(submitting).not.toContain('composer-busy-indicator');
+      expect(submitting).toContain('composer-busy-indicator');
       expect(submitting).not.toContain('composer-elapsed');
     }
   );

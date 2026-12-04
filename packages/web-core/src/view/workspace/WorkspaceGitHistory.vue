@@ -16,6 +16,7 @@ import {
 } from '@myagentroam/mar-ui/dropdown';
 import type { MessageType } from '../../model/message-feedback.js';
 import { errorMessage } from '../../util/error-presentation.js';
+import { isSupportContextMenu, preventNativeContextMenu } from '../../util/context-menu.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import { computed, nextTick, ref, shallowRef, watch, watchEffect } from 'vue';
@@ -155,7 +156,12 @@ function historyTime(value: number): string {
 }
 
 function openHistoryContextMenu(hash: string, event: MouseEvent): void {
-  event.preventDefault();
+  if (
+    !historyCommits.value.some((commit) => commit.hash === hash) ||
+    !isSupportContextMenu() ||
+    !preventNativeContextMenu(event)
+  )
+    return;
   const row = event.currentTarget as HTMLElement;
   const rect = new DOMRect(event.clientX, event.clientY);
   closeHistoryContextMenu();

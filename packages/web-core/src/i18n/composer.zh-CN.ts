@@ -145,6 +145,8 @@ export const composerZhCN = {
       goalType: '目标',
       queueType: '队列 {position}',
       paused: '已暂停',
+      sort: '排序',
+      selectItemToSort: '选择要调整顺序的队列项',
       save: '保存',
       edit: '编辑',
       runNow: '执行',

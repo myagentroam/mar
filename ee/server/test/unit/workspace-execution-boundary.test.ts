@@ -212,9 +212,12 @@ describe('Workspace execution boundary across Server and Node', () => {
       expect(starts).toHaveLength(1);
       expect(starts[0]!.payload).toMatchObject({
         cwd: a,
-        workspaceId: workspaceA.id,
-        browserUseEnabled: true
+        workspaceId: workspaceA.id
       });
+      expect(sent.at(-1)?.payload).toMatchObject({
+        userAuthorization: { browserUseEnabled: true }
+      });
+      expect(starts[0]!.payload).not.toHaveProperty('browserUseEnabled');
     } finally {
       broker.close();
       control.mockRestore();

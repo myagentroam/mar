@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/code-editor",
-  "version": "0.15.69",
+  "version": "0.15.70",
   "private": true,
   "type": "module",
   "exports": {
@@ -19,6 +19,7 @@
   "dependencies": {
     "@myagentroam/code-navigation": "workspace:*",
     "@myagentroam/mar-ui": "workspace:*",
+    "@codemirror/commands": "^6.11.0",
     "@codemirror/autocomplete": "^6.20.3",
     "@codemirror/language": "^6.12.4",
     "@codemirror/language-data": "^6.5.2",

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+// Owns file-body selection and preview commands; CodeFileEditor owns editing.
+// WorkspacePreviewContextMenu renders commands; Composer retains draft ownership.
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarForm, MarFormItem } from '@myagentroam/mar-ui/form';
 import { MarSwitch } from '@myagentroam/mar-ui/switch';
@@ -36,6 +38,7 @@ import {
   onMounted,
   reactive,
   ref,
+  shallowRef,
   watch
 } from 'vue';
 import { currentLocale, translate } from '../../service/locale-preference-service.js';
@@ -48,6 +51,7 @@ import { markdownPreviewPreferenceService } from '../../service/markdown-preview
 import { fileEditorPreferenceService } from '../../service/file-editor-preference-service.js';
 import { createMobilePreviewPinchZoom } from '../../util/mobile-preview-pinch-zoom.js';
 import { errorCode } from '../../util/api-error.js';
+import { isSupportContextMenu, preventNativeContextMenu } from '../../util/context-menu.js';
 import {
   canUseCodeEditor,
   highlightCodeLines,
@@ -60,6 +64,7 @@ import type { DirtyTextDraft } from '../../model/workspace-file-workbench.js';
 import InlineFindBar from './InlineFindBar.vue';
 import WorkspaceFilePageFrame from './WorkspaceFilePageFrame.vue';
 import WorkspacePreviewContextMenu from './WorkspacePreviewContextMenu.vue';
+import WorkspacePreviewQuoteButton from './WorkspacePreviewQuoteButton.vue';
 
 const CodeFileEditor = defineAsyncComponent(() => import('@myagentroam/code-editor/editor'));
 const MarkdownFilePreview = defineAsyncComponent(() => import('./MarkdownFilePreview.vue'));
@@ -87,6 +92,23 @@ interface EditorTabState {
   readonly savedContent: string;
   readonly revision: string | undefined;
   readonly editing: boolean;
+}
+interface FileSelectionSnapshot {
+  readonly epoch: number;
+  readonly mode: 'code' | 'textarea';
+  readonly text: string;
+  readonly startLine: number;
+  readonly endLine: number;
+  readonly from: number;
+  readonly to: number;
+}
+type FileSelectionIdentity = Pick<FileSelectionSnapshot, 'mode' | 'text' | 'from' | 'to'>;
+interface FilePasteRequest {
+  readonly editor: {
+    isInsertionTargetValid(target: unknown): boolean;
+    insertTextAtTarget(target: unknown, text: string): boolean;
+  };
+  readonly target: unknown;
 }
 const props = withDefaults(
   defineProps<{
@@ -142,8 +164,13 @@ const codeEditor = ref<{
   cursorPosition(): { readonly line: number; readonly column: number } | undefined;
   positionAt(offset: number): { readonly line: number; readonly column: number } | undefined;
   selectedText(): string;
+  hasMultipleSelections(): boolean;
   selectionSnapshot(): { text: string; startLine: number; endLine: number } | undefined;
+  selectionOffsets(): { readonly from: number; readonly to: number } | undefined;
   insertText(text: string): void;
+  captureInsertionTarget(): unknown;
+  isInsertionTargetValid(target: unknown): boolean;
+  insertTextAtTarget(target: unknown, text: string): boolean;
   openFind(): void;
   isFindOpen(): boolean;
   closeFind(): void;
@@ -153,49 +180,296 @@ const codeEditor = ref<{
 }>();
 const previewRoot = ref<{ readonly root: HTMLElement | undefined }>();
 const fallbackTextArea = ref<HTMLTextAreaElement>();
-const contextMenu = ref<{ open(event: MouseEvent): Promise<void>; close(): void }>();
+const contextMenu = ref<{
+  openAt(
+    anchor: { readonly clientX: number; readonly clientY: number },
+    origin: HTMLElement
+  ): Promise<void>;
+  close(): void;
+}>();
 const quoteAction = ref<() => void>();
-let copiedSelection = '';
+const copiedSelection = ref('');
+const contextMenuOpen = ref(false);
+const quoteBubbleVisible = ref(false);
+const quoteBubbleAnchor = shallowRef<DOMRect>();
+const activePasteRequest = shallowRef<FilePasteRequest>();
+let dismissedSelection: FileSelectionIdentity | undefined;
+let selectionPointer: number | undefined;
+let interactionEpoch = 0;
+let disposed = false;
 
-function openPreviewMenu(event: MouseEvent): void {
+function fileTextSurfaceReady(): boolean {
+  return (
+    !disposed &&
+    props.active !== false &&
+    props.loading !== true &&
+    props.loadError === undefined &&
+    props.kind === 'text' &&
+    markdownPreview.value === undefined &&
+    (codeEditorEnabled.value || fallbackTextEnabled.value)
+  );
+}
+
+function clipboardReadAvailable(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function';
+}
+
+function clipboardWriteAvailable(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function';
+}
+
+function sourceIsCurrent(epoch: number): boolean {
+  return !disposed && props.active !== false && epoch === interactionEpoch;
+}
+
+function fileContextTarget(target: EventTarget | null): HTMLElement | undefined {
+  const root = previewRoot.value?.root;
+  if (target instanceof HTMLTextAreaElement && target === fallbackTextArea.value) return target;
+  if (!(target instanceof Element)) return undefined;
+  if (target.closest('a,button,input,select,[role="button"]')) return undefined;
+  const content = target.closest<HTMLElement>('.cm-content');
+  return content && root?.contains(content) ? content : undefined;
+}
+
+function selectedFileText(): FileSelectionSnapshot | undefined {
+  if (!fileTextSurfaceReady()) return undefined;
   const textarea = fallbackTextArea.value;
-  const from = textarea?.selectionStart ?? 0;
-  const to = textarea?.selectionEnd ?? 0;
-  const selected = codeEditorEnabled.value
-    ? codeEditor.value?.selectionSnapshot()
-    : textarea && from !== to
-      ? {
-          text: textarea.value.slice(from, to),
-          startLine: textarea.value.slice(0, from).split('\n').length,
-          endLine: textarea.value.slice(0, Math.max(from, to - 1)).split('\n').length
-        }
-      : undefined;
-  copiedSelection = selected?.text ?? '';
+  if (textarea !== undefined) {
+    const { selectionStart: from, selectionEnd: to } = textarea;
+    if (from === to) return undefined;
+    const text = textarea.value.slice(from, to);
+    return {
+      epoch: interactionEpoch,
+      mode: 'textarea',
+      text,
+      from,
+      to,
+      startLine: textarea.value.slice(0, from).split('\n').length,
+      endLine: textarea.value.slice(0, Math.max(from, to - 1)).split('\n').length
+    };
+  }
+  const selected = codeEditor.value?.selectionSnapshot();
+  const offsets = codeEditor.value?.selectionOffsets();
+  if (!selected || !offsets) return undefined;
+  return { epoch: interactionEpoch, mode: 'code', ...selected, ...offsets };
+}
+
+function selectedFileTextIsCurrent(selected: FileSelectionSnapshot): boolean {
+  if (!fileTextSurfaceReady() || !sourceIsCurrent(selected.epoch)) return false;
+  if (selected.mode === 'textarea') {
+    const textarea = fallbackTextArea.value;
+    return (
+      textarea !== undefined &&
+      textarea.selectionStart === selected.from &&
+      textarea.selectionEnd === selected.to &&
+      textarea.value.slice(selected.from, selected.to) === selected.text
+    );
+  }
+  const current = codeEditor.value?.selectionSnapshot();
+  const offsets = codeEditor.value?.selectionOffsets();
+  return (
+    current?.text === selected.text &&
+    current?.startLine === selected.startLine &&
+    current?.endLine === selected.endLine &&
+    offsets?.from === selected.from &&
+    offsets?.to === selected.to
+  );
+}
+
+function quoteActionFor(selected: FileSelectionSnapshot): (() => void) | undefined {
   const receive = props.quoteTarget?.capture();
-  const file = props.file;
-  const snapshot = selected
-    ? {
-        type: 'quote' as const,
-        source: 'file' as const,
-        label: `${file.path.split('/').at(-1)}:${selected.startLine}–${selected.endLine}`,
-        path: file.path,
-        origin: props.quoteOrigin ?? ('WORKING_TREE' as const),
-        ...((props.quoteRevision ?? revision.value)
-          ? { revision: props.quoteRevision ?? revision.value }
-          : {}),
-        unsaved: dirty.value,
-        ...selected
-      }
-    : undefined;
-  quoteAction.value =
-    receive && snapshot?.text.trim()
-      ? () => {
-          const added = props.active !== false && props.file === file && receive(snapshot);
-          quoteAction.value = undefined;
-          if (added) emit('quoted');
-        }
-      : undefined;
-  void contextMenu.value?.open(event);
+  if (!receive || !selected.text.trim()) return undefined;
+  const path = props.file.path;
+  const epoch = selected.epoch;
+  const quote = {
+    type: 'quote' as const,
+    source: 'file' as const,
+    label: `${path.split('/').at(-1)}:${selected.startLine}–${selected.endLine}`,
+    path,
+    origin: props.quoteOrigin ?? ('WORKING_TREE' as const),
+    ...((props.quoteRevision ?? revision.value)
+      ? { revision: props.quoteRevision ?? revision.value }
+      : {}),
+    unsaved: dirty.value,
+    text: selected.text,
+    startLine: selected.startLine,
+    endLine: selected.endLine
+  };
+  return () => {
+    const added = sourceIsCurrent(epoch) && selectedFileTextIsCurrent(selected) && receive(quote);
+    quoteAction.value = undefined;
+    hideQuoteBubble(true);
+    if (added) emit('quoted');
+  };
+}
+
+function currentFileSelectionRange(): Range | undefined {
+  if (!codeEditorEnabled.value) return undefined;
+  const content = previewRoot.value?.root?.querySelector<HTMLElement>('.cm-content');
+  const selection = window.getSelection();
+  if (!content || !selection || selection.isCollapsed || selection.rangeCount !== 1)
+    return undefined;
+  const range = selection.getRangeAt(0);
+  if (!content.contains(range.startContainer) || !content.contains(range.endContainer))
+    return undefined;
+  for (const control of content.querySelectorAll(
+    'a,button,input,textarea,select,img,[role="button"]'
+  ))
+    if (range.intersectsNode(control)) return undefined;
+  return range.cloneRange();
+}
+
+function sameFileSelection(
+  left: FileSelectionIdentity | undefined,
+  right: FileSelectionSnapshot
+): boolean {
+  return (
+    left !== undefined &&
+    left.mode === right.mode &&
+    left.text === right.text &&
+    left.from === right.from &&
+    left.to === right.to
+  );
+}
+
+function hideQuoteBubble(dismissCurrent = false): void {
+  if (dismissCurrent) {
+    const selected = selectedFileText();
+    if (selected) dismissedSelection = selected;
+  }
+  quoteBubbleVisible.value = false;
+  quoteBubbleAnchor.value = undefined;
+}
+
+function refreshQuoteBubble(): void {
+  if (contextMenuOpen.value || !fileTextSurfaceReady()) {
+    hideQuoteBubble();
+    return;
+  }
+  const selected = selectedFileText();
+  if (!selected || !selected.text.trim()) {
+    hideQuoteBubble();
+    return;
+  }
+  if (dismissedSelection !== undefined) {
+    if (sameFileSelection(dismissedSelection, selected)) {
+      hideQuoteBubble();
+      return;
+    }
+    dismissedSelection = undefined;
+  }
+  const action = quoteActionFor(selected);
+  if (!action) {
+    quoteAction.value = undefined;
+    hideQuoteBubble();
+    return;
+  }
+  const rect =
+    selected.mode === 'textarea'
+      ? fallbackTextArea.value?.getBoundingClientRect()
+      : currentFileSelectionRange()?.getBoundingClientRect();
+  if (!rect || (rect.width === 0 && rect.height === 0)) {
+    quoteAction.value = undefined;
+    hideQuoteBubble();
+    return;
+  }
+  quoteAction.value = action;
+  // A textarea exposes selection offsets but no DOM Range; anchor above its first line without mirroring native handles.
+  quoteBubbleAnchor.value =
+    selected.mode === 'textarea'
+      ? new DOMRect(rect.left + 8, rect.top, 1, 1)
+      : new DOMRect(rect.x, rect.y, rect.width, rect.height);
+  quoteBubbleVisible.value = true;
+}
+
+function selectionPointerDown(event: PointerEvent): void {
+  if (props.active === false || event.button !== 0 || !(event.target instanceof Node)) return;
+  if (
+    event.target instanceof Element &&
+    event.target.closest('[data-workspace-preview-quote-actions], .preview-context-actions')
+  )
+    return;
+  hideQuoteBubble(true);
+  selectionPointer = undefined;
+  if (previewRoot.value?.root?.contains(event.target)) selectionPointer = event.pointerId;
+}
+
+function finishSelectionPointer(event: PointerEvent): void {
+  if (event.pointerId !== selectionPointer) return;
+  selectionPointer = undefined;
+  refreshQuoteBubble();
+}
+
+function selectionChanged(): void {
+  if (selectionPointer === undefined) refreshQuoteBubble();
+}
+
+function windowBlurred(): void {
+  if (props.active !== false) hideQuoteBubble(true);
+}
+
+function prepareContextMenuActions(): void {
+  const selected = selectedFileText();
+  copiedSelection.value = selected?.text ?? '';
+  quoteAction.value = selected ? quoteActionFor(selected) : undefined;
+}
+
+function mouseMenuTarget(event: PointerEvent): HTMLElement | undefined {
+  // The preview menu works on one range; keep multi-range clipboard behavior with the editor.
+  if (
+    !fileTextSurfaceReady() ||
+    event.pointerType !== 'mouse' ||
+    !isSupportContextMenu() ||
+    !clipboardWriteAvailable() ||
+    (editing.value && !clipboardReadAvailable()) ||
+    codeEditor.value?.hasMultipleSelections() ||
+    !contextMenu.value
+  )
+    return undefined;
+  return fileContextTarget(event.target);
+}
+
+function preserveEditorCaret(event: PointerEvent): void {
+  // A secondary press can move the caret before contextmenu. Only intervene for our own menu.
+  if (editing.value && event.button === 2 && !event.shiftKey && mouseMenuTarget(event))
+    event.preventDefault();
+}
+
+function openPreviewMenu(event: Event): void {
+  const pointer = event as PointerEvent;
+  const origin = mouseMenuTarget(pointer);
+  const menu = contextMenu.value;
+  if (!origin || !menu || !preventNativeContextMenu(event)) {
+    if (contextMenuOpen.value) {
+      contextMenuOpen.value = false;
+      contextMenu.value?.close();
+    }
+    return;
+  }
+  hideQuoteBubble(true);
+  copiedSelection.value = '';
+  quoteAction.value = undefined;
+  prepareContextMenuActions();
+  contextMenuOpen.value = true;
+  void menu.openAt({ clientX: pointer.clientX, clientY: pointer.clientY }, origin);
+}
+
+function contextMenuVisibilityChanged(visible: boolean): void {
+  contextMenuOpen.value = visible;
+  if (!visible) void nextTick(refreshQuoteBubble);
+}
+
+function invalidatePreviewInteraction(): void {
+  interactionEpoch += 1;
+  // The previous source no longer owns Paste, even if the browser is still reading.
+  activePasteRequest.value = undefined;
+  contextMenuOpen.value = false;
+  contextMenu.value?.close();
+  copiedSelection.value = '';
+  quoteAction.value = undefined;
+  hideQuoteBubble();
+  dismissedSelection = undefined;
+  selectionPointer = undefined;
 }
 
 function selectAllFromMenu(): void {
@@ -207,12 +481,6 @@ function selectAllFromMenu(): void {
     fallbackTextArea.value.select();
   }
 }
-watch(
-  () => props.active,
-  (active) => {
-    if (active === false) contextMenu.value?.close();
-  }
-);
 const fallbackFindBar = ref<InstanceType<typeof InlineFindBar>>();
 const fallbackFindOpen = ref(false);
 const fallbackFindQuery = ref('');
@@ -256,6 +524,33 @@ const canWrite = computed(
 );
 const editing = ref(canWrite.value && editorPreference.mode.value === 'edit');
 const saving = ref(false);
+const markdownPreview = computed(() => {
+  const resourceUrl = props.markdownResourceUrl;
+  if (
+    props.markdown !== true ||
+    props.renderMarkdown !== true ||
+    resourceUrl === undefined ||
+    editing.value ||
+    !codeEditorEnabled.value
+  )
+    return undefined;
+  return { resourceUrl };
+});
+const reloadCommandEnabled = computed(
+  () => props.active !== false && props.loading !== true && !saving.value
+);
+
+function pasteCommandEnabled(): boolean {
+  return (
+    props.active !== false &&
+    props.loading !== true &&
+    props.loadError === undefined &&
+    editing.value &&
+    codeEditorEnabled.value &&
+    clipboardReadAvailable() &&
+    activePasteRequest.value === undefined
+  );
+}
 
 function saveActiveEditorTabState(): void {
   editorTabStates.set(activePath, {
@@ -301,6 +596,39 @@ watch([() => props.file, () => props.editorIdentity], ([file]) => {
     editing.value = canWrite.value && editorPreference.mode.value === 'edit';
   }
 });
+watch(
+  () =>
+    [
+      props.active,
+      props.file.path,
+      props.file.content,
+      props.file.revision,
+      props.editorIdentity,
+      props.tabIdentity,
+      props.kind,
+      props.loading,
+      props.loadError,
+      markdownPreview.value,
+      editorContent.value,
+      savedContent.value,
+      revision.value,
+      editing.value
+    ] as const,
+  invalidatePreviewInteraction,
+  { flush: 'sync' }
+);
+watch(
+  () => props.quoteTarget?.capture(),
+  (receive) => {
+    if (!receive) {
+      quoteAction.value = undefined;
+      hideQuoteBubble();
+    } else {
+      refreshQuoteBubble();
+    }
+  },
+  { flush: 'sync' }
+);
 watch([editorContent, savedContent, revision, editing], saveActiveEditorTabState);
 const confirmingClose = ref(false);
 const symbols = ref<readonly EditorSymbol[]>([]);
@@ -685,7 +1013,7 @@ const windowInteraction = createFilePreviewWindowInteractionService({
 });
 
 async function copySelection(): Promise<void> {
-  const text = copiedSelection;
+  const text = copiedSelection.value;
   if (!text) return;
   try {
     await navigator.clipboard.writeText(text);
@@ -694,17 +1022,45 @@ async function copySelection(): Promise<void> {
   }
 }
 
+function pasteRequestIsCurrent(request: FilePasteRequest): boolean {
+  return (
+    activePasteRequest.value === request &&
+    request.editor === codeEditor.value &&
+    editing.value &&
+    codeEditorEnabled.value &&
+    request.editor.isInsertionTargetValid(request.target)
+  );
+}
+
 async function pasteSelection(): Promise<void> {
-  if (!editing.value || !codeEditorEnabled.value) return;
+  const editor = codeEditor.value;
+  const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard;
+  if (!pasteCommandEnabled() || editor === undefined || typeof clipboard?.readText !== 'function')
+    return;
+  const target = editor.captureInsertionTarget();
+  if (target === undefined) return;
+  const request: FilePasteRequest = { editor, target };
+  activePasteRequest.value = request;
   try {
-    codeEditor.value?.insertText(await navigator.clipboard.readText());
+    const text = await clipboard.readText();
+    if (text.length === 0 || !pasteRequestIsCurrent(request)) return;
+    request.editor.insertTextAtTarget(request.target, text);
   } catch {
-    showMessage(translate('filePreviewContext.clipboardFailed'), 'error');
+    if (pasteRequestIsCurrent(request))
+      showMessage(translate('filePreviewContext.clipboardFailed'), 'error');
+  } finally {
+    if (activePasteRequest.value === request) activePasteRequest.value = undefined;
   }
 }
 
 async function reloadContent(): Promise<void> {
-  if (dirty.value) {
+  if (!reloadCommandEnabled.value || disposed) return;
+  const epoch = interactionEpoch;
+  const draft = editorContent.value;
+  const saved = savedContent.value;
+  const expectedRevision = revision.value;
+  const wasDirty = dirty.value;
+  if (wasDirty) {
     try {
       await MarMessageBox.confirm(
         translate('filePreviewContext.reloadUnsaved'),
@@ -714,8 +1070,21 @@ async function reloadContent(): Promise<void> {
     } catch {
       return;
     }
+    if (
+      !sourceIsCurrent(epoch) ||
+      props.loading === true ||
+      saving.value ||
+      editorContent.value !== draft ||
+      savedContent.value !== saved ||
+      revision.value !== expectedRevision ||
+      dirty.value !== wasDirty
+    )
+      return;
     editorContent.value = savedContent.value;
+    emit('reload');
+    return;
   }
+  if (!sourceIsCurrent(epoch) || props.loading === true || saving.value) return;
   emit('reload');
 }
 
@@ -767,11 +1136,27 @@ onMounted(() => {
   if (props.fullscreen) windowInteraction.mount();
 });
 onMounted(() => document.addEventListener('pointerdown', dismissFloatingPanels));
+onMounted(() => {
+  document.addEventListener('selectionchange', selectionChanged);
+  document.addEventListener('pointerdown', selectionPointerDown, true);
+  document.addEventListener('pointerup', finishSelectionPointer, true);
+  document.addEventListener('pointercancel', finishSelectionPointer, true);
+  window.addEventListener('blur', windowBlurred);
+  window.addEventListener('focus', refreshQuoteBubble);
+});
 onMounted(() => window.addEventListener('beforeunload', beforeUnload));
 onBeforeUnmount(() => {
+  disposed = true;
+  invalidatePreviewInteraction();
   windowInteraction.dispose();
   unregisterFileShortcuts?.();
   document.removeEventListener('pointerdown', dismissFloatingPanels);
+  document.removeEventListener('selectionchange', selectionChanged);
+  document.removeEventListener('pointerdown', selectionPointerDown, true);
+  document.removeEventListener('pointerup', finishSelectionPointer, true);
+  document.removeEventListener('pointercancel', finishSelectionPointer, true);
+  window.removeEventListener('blur', windowBlurred);
+  window.removeEventListener('focus', refreshQuoteBubble);
   window.removeEventListener('beforeunload', beforeUnload);
 });
 defineExpose({
@@ -795,7 +1180,7 @@ defineExpose({
     :path="file.path"
     :loading="loading"
     :load-error="loadError"
-    @retry="emit('reload')"
+    @retry="reloadContent"
     :fullscreen="fullscreen"
     :contained="contained"
     :aria-hidden="active === false || undefined"
@@ -818,6 +1203,16 @@ defineExpose({
       >
     </template>
     <template #primary-actions>
+      <MarButton
+        class="file-toolbar-control"
+        v-tooltip="translate('filePreviewContext.reload')"
+        circle
+        :disabled="!reloadCommandEnabled"
+        :aria-label="translate('filePreviewContext.reload')"
+        @click="reloadContent"
+      >
+        <MarIcon name="refresh" />
+      </MarButton>
       <MarButton
         class="file-toolbar-control"
         v-tooltip="shortcutTooltip(translate('inlineFind.label'), contained ? [] : fileKeys.find)"
@@ -932,6 +1327,14 @@ defineExpose({
       </MarButton>
     </template>
     <template #mobile-actions>
+      <MarButton
+        v-tooltip="translate('filePreviewContext.reload')"
+        circle
+        :disabled="!reloadCommandEnabled"
+        :aria-label="translate('filePreviewContext.reload')"
+        @click="reloadContent"
+        ><MarIcon name="refresh" />
+      </MarButton>
       <MarButton
         v-tooltip="shortcutTooltip(translate('inlineFind.label'), contained ? [] : fileKeys.find)"
         v-if="props.kind === 'text'"
@@ -1163,18 +1566,17 @@ defineExpose({
     <main
       class="mar-file-preview-content"
       :class="{
-        'file-preview-content-code':
-          codeEditorEnabled && !(markdown && renderMarkdown && markdownResourceUrl && !editing),
+        'file-preview-content-code': codeEditorEnabled && !markdownPreview,
         'file-preview-content-fallback': !codeEditorEnabled
       }"
       @click="focusPreviewContent"
     >
       <template v-if="!loading">
         <MarkdownFilePreview
-          v-if="markdown && renderMarkdown && markdownResourceUrl && !editing && codeEditorEnabled"
+          v-if="markdownPreview"
           :content="editorContent"
           :path="file.path"
-          :resource-url="markdownResourceUrl"
+          :resource-url="markdownPreview.resourceUrl"
           @open-file="(path, external) => emit('open-markdown-file', path, external)"
         />
         <CodeFileEditor
@@ -1189,6 +1591,7 @@ defineExpose({
           :target-column="targetColumn"
           :code-navigation-enabled="codeNavigationEnabled"
           :style="previewPinchZoom.style.value"
+          @pointerdown.capture="preserveEditorCaret"
           @pointerdown="previewPinchZoom.pointerDown"
           @pointermove="previewPinchZoom.pointerMove"
           @pointerup="previewPinchZoom.pointerEnd"
@@ -1210,16 +1613,25 @@ defineExpose({
             :aria-label="translate('generated.filePreviewDialog.codeEditorPreview')"
             readonly
             spellcheck="false"
+            @select="refreshQuoteBubble"
             @contextmenu="openPreviewMenu"
           />
         </template>
       </template>
     </main>
+    <WorkspacePreviewQuoteButton
+      :visible="quoteBubbleVisible"
+      :anchor="quoteBubbleAnchor"
+      @quote="quoteAction?.()"
+    />
     <WorkspacePreviewContextMenu
       ref="contextMenu"
-      :paste-enabled="editing && codeEditorEnabled"
+      :copy-enabled="copiedSelection.length > 0 && clipboardWriteAvailable()"
+      :paste-enabled="pasteCommandEnabled()"
       :select-all-enabled="codeEditorEnabled || fallbackTextEnabled"
       :quote-enabled="quoteAction !== undefined"
+      :reload-enabled="reloadCommandEnabled"
+      @visible-change="contextMenuVisibilityChanged"
       @select-all="selectAllFromMenu"
       @quote="quoteAction?.()"
       @copy="copySelection"

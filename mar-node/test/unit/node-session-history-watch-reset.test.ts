@@ -62,14 +62,17 @@ describe('Session history Watch reset', () => {
     } as NodeAgentSession;
     const frames: Array<Record<string, unknown>> = [];
     let removed = false;
+    let lastActivityAt = 1;
+    const present = () => ({ ...session, lastActivityAt });
+    const emitSession = vi.fn();
     const watch = createTestSessionWatch({
       resolve: async () => session,
       hasActiveRun: () => false,
       refreshActivity: async () => undefined,
-      present: () => session,
+      present,
       readPage: async () => ({ turns: removed ? [] : [{ id: 'removed-turn' }] }),
-      projectInitialPage: (_session, page) => page,
-      emitSession: vi.fn(),
+      projectInitialPage: (_session, page) => ({ ...page, session: present() }),
+      emitSession,
       emitPage: vi.fn(),
       emitWatchEvent: (frame) => frames.push(frame as Record<string, unknown>)
     });
@@ -86,6 +89,7 @@ describe('Session history Watch reset', () => {
       await vi.waitFor(() => expect(frames).toHaveLength(2));
       frames.length = 0;
       removed = true;
+      lastActivityAt = 2;
       watch.invalidate(session.id);
       await vi.waitFor(() => expect(frames).toHaveLength(2));
       expect(frames).toEqual(
@@ -95,7 +99,7 @@ describe('Session history Watch reset', () => {
             workbenchConnectionId: input.workbenchConnectionId,
             watchId: input.watchId,
             historyReset: true,
-            payload: expect.objectContaining({ turns: [] })
+            payload: expect.objectContaining({ turns: [], session: present() })
           })
         )
       );
@@ -103,6 +107,58 @@ describe('Session history Watch reset', () => {
         await expect(
           watch.operations()['session.watch']!({ ...input, mode: 'renew' })
         ).resolves.toMatchObject({ accepted: true });
+      await watch.refresh(session.id);
+      expect(emitSession).not.toHaveBeenCalled();
+      lastActivityAt = 3;
+      await watch.refresh(session.id);
+      expect(emitSession).toHaveBeenCalledExactlyOnceWith({ ...session, lastActivityAt: 3 });
+    } finally {
+      watch.clear();
+    }
+  });
+
+  it('still publishes an activity change discovered by the initial Segment Watch read', async () => {
+    const session = {
+      id: 'session-external',
+      workspaceId: 'workspace-reset',
+      runner: 'codex',
+      externalSessionId: 'native-external'
+    } as NodeAgentSession;
+    let activity = 'IDLE';
+    const present = () => ({ ...session, activity });
+    const emitSession = vi.fn();
+    const emitWatchEvent = vi.fn();
+    const watch = createTestSessionWatch({
+      resolve: async () => session,
+      hasActiveRun: () => false,
+      refreshActivity: async () => {
+        activity = 'RUNNING';
+      },
+      present,
+      readPage: async () => ({ turns: [] }),
+      projectInitialPage: (_session, page) => ({ ...page, session: present() }),
+      emitSession,
+      emitPage: vi.fn(),
+      emitWatchEvent
+    });
+    try {
+      await watch.operations()['session.watch']!({
+        sessionId: session.id,
+        workspaceId: session.workspaceId,
+        workbenchConnectionId: 'connection-external',
+        watchId: 'watch-external',
+        mode: 'initial',
+        unit: 'SEGMENT'
+      });
+      await vi.waitFor(() =>
+        expect(emitWatchEvent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            payload: expect.objectContaining({ session: { ...session, activity: 'RUNNING' } })
+          })
+        )
+      );
+      await watch.refresh(session.id);
+      expect(emitSession).toHaveBeenCalledExactlyOnceWith({ ...session, activity: 'RUNNING' });
     } finally {
       watch.clear();
     }

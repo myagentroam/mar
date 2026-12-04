@@ -10,6 +10,25 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+test('Resource navigation opens a context menu only on the blank surface', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`${fixture.url}icon-system.html?navigation=1&resources=1&locale=en-US`);
+  const sidebar = page.locator('aside.workspace-tree');
+  const emptyStatus = sidebar.getByRole('status');
+  await expect(emptyStatus).toBeVisible();
+  const childCanceled = await emptyStatus.evaluate((target) => {
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  expect(childCanceled).toBe(false);
+  await expect(sidebar.getByRole('menu')).toBeHidden();
+  await sidebar.click({ button: 'right', position: { x: 28, y: 145 } });
+  await expect(sidebar.getByRole('menuitem', { name: /refresh workspaces/i })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(sidebar.getByRole('menu')).toBeHidden();
+});
+
 for (const dpr of [1, 2, 3]) {
   test.describe(`Action stars DPR ${dpr}`, () => {
     test.use({ deviceScaleFactor: dpr });

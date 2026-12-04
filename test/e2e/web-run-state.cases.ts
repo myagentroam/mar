@@ -1012,7 +1012,7 @@ test('Ordinary sends show only submission state until Node returns STARTED', asy
 
   await expect(page.getByText('立即进入 Working', { exact: true })).toHaveCount(0);
   await expect(input).toHaveValue('立即进入 Working');
-  await expect(page.locator('.composer-submitting')).toContainText('发送中...');
+  await expect(page.locator('.composer-working').getByRole('status')).toHaveText('发送中...');
   await expect(input).toHaveValue('');
   await expect(page.getByRole('button', { name: '停止运行' })).toBeVisible();
   await expect.poll(() => writes.some((entry) => entry.url.endsWith('/messages'))).toBe(true);

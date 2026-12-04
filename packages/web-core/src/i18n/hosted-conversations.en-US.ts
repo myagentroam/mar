@@ -152,7 +152,6 @@ export const hostedConversationsEnUS = {
     upgradeFailed: 'The template upgrade failed and the message was not run.',
     operationFailed: 'The conversation operation failed.',
     copied: 'Message copied.',
-    copyFailed: 'Unable to copy the message.',
     notFound: 'The conversation does not exist or was permanently cleared.',
     stateInvalid: 'The current conversation state does not allow this operation.',
     responseInvalid: 'The Node returned invalid conversation data.',

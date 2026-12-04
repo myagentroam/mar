@@ -15,7 +15,6 @@ import {
   conversationElapsedLabel
 } from '../../util/conversation-activity.js';
 import { sessionSubmissionContext } from '../../service/workbench-submission-service.js';
-import { errorMessage } from '../../util/error-presentation.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { userInputQuestions } from '../../util/conversation-user-input.js';
 import ConversationScroll from './ConversationScroll.vue';
@@ -151,7 +150,7 @@ async function copyMessage(text: string, done: () => void): Promise<void> {
     await navigator.clipboard.writeText(text);
     done();
   } catch (error) {
-    showMessage(errorMessage(error), 'error', error);
+    showMessage(translate('generated.conversationTimeline.copyMessageFailed'), 'error', error);
   }
 }
 function confirmName(value: string): void {
