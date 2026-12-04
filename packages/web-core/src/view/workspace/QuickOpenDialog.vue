@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import '@myagentroam/mar-ui/disclosure.css';
+import './git-inline-loading.css';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarInput } from '@myagentroam/mar-ui/input';
@@ -12,6 +13,7 @@ import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } fr
 import type { NodeSummary, Session, WorkspaceTab } from '../../model/workbench.js';
 import {
   createQuickOpenQueryService,
+  isQuickOpenSourcePending,
   type QuickOpenTab,
   sortQuickOpenCandidates,
   type QuickOpenCandidate,
@@ -72,11 +74,6 @@ const scheduleSearch = () => {
   if (!dismissing.value) queryService.scheduleSearch();
 };
 const loadWorkspaces = queryService.loadWorkspaces;
-const busy = (source: QuickOpenSourceStatus) =>
-  source.phase === 'SEARCHING' || source.phase === 'BUILDING';
-const workspaceLoading = computed(() => busy(workspaceStatus));
-const fileLoading = computed(() => busy(fileStatus));
-const symbolLoading = computed(() => busy(symbolStatus));
 const rankingQuery = computed(() => {
   const location = workspaceFileTarget(
     query.value.trim(),
@@ -114,15 +111,9 @@ const activeIndex = computed(() => {
   const index = entries.value.findIndex((entry) => entry.key === activeKey.value);
   return index < 0 ? 0 : index;
 });
-const loading = computed(
-  () =>
-    ((tab.value === 'ALL' || tab.value === 'WORKSPACE') && workspaceLoading.value) ||
-    ((tab.value === 'ALL' || tab.value === 'FILE') && fileLoading.value) ||
-    ((tab.value === 'ALL' || tab.value === 'SYMBOL') && symbolLoading.value)
-);
 const statusNotices = computed(() => {
   const values: Array<{
-    readonly kind: string;
+    readonly kind: 'WORKSPACE' | 'FILE' | 'SYMBOL' | 'REFERENCE';
     readonly label: string;
     readonly status: QuickOpenSourceStatus;
   }> = [];
@@ -144,14 +135,18 @@ const statusNotices = computed(() => {
   );
 });
 
-function statusText(status: QuickOpenSourceStatus): string {
-  if (status.phase === 'READY' && status.truncated)
-    return translate('generated.quickOpenDialog.incomplete');
+function statusText({ kind, status }: (typeof statusNotices.value)[number]): string {
+  if (status.phase === 'REFRESHING') {
+    const source = kind === 'SYMBOL' ? 'DEFINITION' : 'REFERENCE';
+    if (symbols.value.some((entry) => entry.source === source))
+      return translate('generated.quickOpenDialog.refreshingPartialResults');
+  }
   const keys = {
     IDLE: 'generated.quickOpenDialog.searching',
-    READY: 'generated.quickOpenDialog.searching',
+    READY: 'generated.quickOpenDialog.incomplete',
     SEARCHING: 'generated.quickOpenDialog.searching',
     BUILDING: 'generated.quickOpenDialog.preparing',
+    REFRESHING: 'generated.quickOpenDialog.refreshing',
     FAILED: 'generated.quickOpenDialog.failed',
     UNAVAILABLE: 'generated.quickOpenDialog.unavailable',
     LIMITED: 'fileEditor.navigationLimited',
@@ -381,7 +376,6 @@ function onKeydown(event: KeyboardEvent): void {
     :model-value="open"
     :title="translate('generated.quickOpenDialog.quickOpen')"
     class="quick-open-dialog"
-    :class="{ 'has-status-notices': statusNotices.length > 0 }"
     width="min(680px, calc(100vw - 32px))"
     :show-close="false"
     @close="onDismissStart"
@@ -470,20 +464,26 @@ function onKeydown(event: KeyboardEvent): void {
         </button>
       </li>
     </ul>
-    <p v-else-if="loading" class="mar-empty" role="status">
-      <MarIcon name="loading-action" /> {{ translate('generated.quickOpenDialog.searching') }}
-    </p>
     <p v-else-if="statusNotices.length === 0" class="mar-empty">
       {{ translate('generated.quickOpenDialog.noMatches') }}
     </p>
-    <div class="quick-open-statuses" role="status" aria-live="polite">
+    <!-- Each pending source is shown and announced here only, with or without results. -->
+    <div
+      class="quick-open-statuses"
+      :class="{ 'has-status-notices': statusNotices.length > 0 }"
+      role="status"
+      aria-atomic="false"
+    >
       <div
         v-for="notice in statusNotices"
         :key="notice.kind"
         class="quick-open-status"
         :data-source="notice.kind"
       >
-        <span>{{ translate(notice.label) }}: {{ statusText(notice.status) }}</span>
+        <span :class="{ 'mar-inline-loading': isQuickOpenSourcePending(notice.status.phase) }">
+          <MarIcon v-if="isQuickOpenSourcePending(notice.status.phase)" name="loading-action" />
+          <span>{{ translate(notice.label) }}: {{ statusText(notice) }}</span>
+        </span>
         <details v-if="notice.status.error !== undefined">
           <summary class="mar-disclosure-summary">
             <MarIcon class="mar-disclosure-icon" name="chevron-right" />{{
@@ -517,11 +517,12 @@ function onKeydown(event: KeyboardEvent): void {
 
 .quick-open-statuses {
   display: grid;
+  align-content: start;
   flex: 0 1 auto;
   min-height: 0;
   max-height: min(40dvh, 20rem);
   overflow: auto;
-  gap: 0.4rem;
+  gap: 0.125rem;
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-body);
 }
@@ -530,10 +531,14 @@ function onKeydown(event: KeyboardEvent): void {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0.5rem;
+  gap: 0.125rem 0.5rem;
 }
 
-.quick-open-dialog.has-status-notices .quick-open-statuses {
+.quick-open-statuses.has-status-notices {
+  margin-top: 0.5rem;
+}
+
+.quick-open-statuses:has(details[open]) {
   min-height: min(2rem, 10dvh);
 }
 

@@ -35,6 +35,8 @@ export const fileNavigationZhCN = {
       enterANameOrPath: '输入名称、路径或完整符号名…',
       searching: '正在查找…',
       preparing: '正在准备索引…',
+      refreshing: '正在更新索引…',
+      refreshingPartialResults: '已显示部分结果，正在更新索引…',
       failed: '查询失败，其他可用结果仍可使用。',
       unavailable: '当前工作区或 Node 不支持此查询。',
       timedOut: '等待超时，后台准备可能仍在进行，请重试。',
