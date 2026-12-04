@@ -9,6 +9,7 @@ import { MarIcon } from '@myagentroam/mar-ui/icons';
 import SessionNavigationMenu from '../session/SessionNavigationMenu.vue';
 
 const props = defineProps<{
+  readonly pane?: 'main' | 'aside';
   readonly session: Session | undefined;
   readonly runner: RunnerId;
   readonly filesReady: boolean;
@@ -28,6 +29,8 @@ const emit = defineEmits<{
   sessionMenuOpen: [];
 }>();
 const titleButton = ref<HTMLButtonElement>();
+// Workspace navigation belongs to Main; Aside already has its own outer tab bar.
+const showWorkspaceNavigation = computed(() => props.pane !== 'aside');
 const asideLabel = computed(() =>
   props.asideExpanded
     ? translate('generated.conversationHeader.collapseAside')
@@ -94,6 +97,7 @@ const asideLabel = computed(() =>
       :aria-label="translate('generated.conversationHeader.workspaceTools')"
     >
       <button
+        v-if="showWorkspaceNavigation"
         class="mar-icon-button mar-icon-action conversation-header-tool conversation-header-tool-mobile-only"
         type="button"
         v-tooltip="translate('generated.conversationHeader.openSessionList')"
@@ -104,7 +108,7 @@ const asideLabel = computed(() =>
       </button>
       <slot v-if="session && !sessionIsDraft(session)" name="tree" :session-id="session.id" />
       <button
-        v-if="asideReady || filesReady || terminalReady"
+        v-if="showWorkspaceNavigation && (asideReady || filesReady || terminalReady)"
         class="mar-icon-button mar-icon-action mar-icon-action--panel-toggle conversation-header-tool"
         :class="{ 'conversation-header-tool-mobile-only': !asideControls }"
         type="button"

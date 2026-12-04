@@ -962,6 +962,7 @@ describe('Workbench surface composition behavior', () => {
         presentation: {
           composerSessionOpen: computed(() => page._test.composerSessionOpen),
           sessionPaneOpen: computed(() => page._test.composerSessionOpen),
+          nodeReady: connected,
           workspaceHost: computed(() => page.resources.workspaceHost),
           composerWorking: computed(() => page._test.composerWorking),
           composerWorkingLabel: ref('Current activity'),
@@ -992,11 +993,12 @@ describe('Workbench surface composition behavior', () => {
         openingSession: ref(false),
         openingActivityLabel: ref(''),
         loading: ref(false),
+        allowEditingWhileLoading: ref(false),
         mobileViewport: ref(false),
         completion: ref(undefined),
         attachmentInput: {}
       };
-      const view = renderComponent(SessionPane, { controller: paneController });
+      const view = renderComponent(SessionPane, { pane: 'main', controller: paneController });
       try {
         const composer = () => view.findAll('composer-fixture')[0]!.props;
         expect(page._test.mainPane.setInputFocus).toHaveBeenCalledOnce();
@@ -1043,8 +1045,8 @@ describe('Workbench surface composition behavior', () => {
           connectionLabel: '',
           working: true,
           workingLabel: 'Cached activity',
-          workingBusy: false,
-          elapsedLabel: ''
+          workingBusy: true,
+          elapsedLabel: '1s'
         });
 
         paneController.conversationSyncPending.value = false;
@@ -1058,7 +1060,7 @@ describe('Workbench surface composition behavior', () => {
         paneController.openingSession.value = false;
         paneController.conversationSyncPending.value = true;
         await flushComponent();
-        expect(composer().connectionLabel).toBe(translate('conversationActivity.syncing'));
+        expect(composer().connectionLabel).toBe('');
         connected.value = false;
         await flushComponent();
         expect(composer().connectionLabel).toBe(translate('conversationActivity.reconnecting'));

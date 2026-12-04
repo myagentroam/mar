@@ -2,9 +2,19 @@ import { grantClipboardPermissions } from './support/clipboard.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { hostedConversationSnapshotSchema } from '../../packages/protocol/src/index.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
+import {
+  fulfillMockSessionWatch,
+  fulfillMockWorkspaceWatch,
+  json,
+  mockConsoleApi
+} from './support/web-console-api.js';
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.beforeAll(async () => {
-  fixture = await startCustomThemeFixture();
+  fixture = await startCustomThemeFixture([
+    'test/e2e/support/workbench-style.html',
+    'test/e2e/support/hosted-entry.html',
+    'test/e2e/support/visual-alignment.html'
+  ]);
 });
 test.afterAll(async () => {
   await fixture?.close();
@@ -924,6 +934,122 @@ test('Browser is available in the Aside menu without a conversation header short
     );
   }
 });
+
+for (const mobile of [false, true]) {
+  test.describe(mobile ? 'Mobile' : 'Desktop', () => {
+    test.use({
+      viewport: mobile ? { width: 390, height: 844 } : { width: 1600, height: 900 },
+      isMobile: async ({ browserName }, use) => use(mobile && browserName !== 'firefox'),
+      hasTouch: mobile
+    });
+
+    test('Aside session header keeps session actions but not workspace navigation', async ({
+      page
+    }) => {
+      await mockConsoleApi(page, 'MANAGED', ['history.read'], [], 'DIRECTORY');
+      const session = {
+        id: 'aside-session',
+        workspaceId: 'plain',
+        runner: 'mar-agent',
+        externalSessionId: 'native-aside-session',
+        customTitle: 'Aside session'
+      };
+      const historyText = 'Aside conversation history';
+      await page.route('**/api/agent-sessions/aside-session?nodeId=node', (route) =>
+        json(route, { session })
+      );
+      await page.route(/\/api\/workspaces\/plain\/watch(?:\?.*)?$/u, (route) =>
+        fulfillMockWorkspaceWatch(page, route, session, 'DIRECTORY', [])
+      );
+      await page.route(/\/api\/agent-sessions\/aside-session\/watch(?:\?.*)?$/u, (route) =>
+        route.request().method() === 'DELETE'
+          ? json(route, { released: true })
+          : fulfillMockSessionWatch(page, route, session, {
+              kind: 'session-watch-snapshot',
+              sequence: 1,
+              session,
+              runs: [],
+              queue: { version: 0, paused: false, items: [] },
+              context: null,
+              conversation: {
+                unit: 'SEGMENT',
+                source: 'official',
+                readAt: 1,
+                latestVisibleAt: 1,
+                nextCursor: null,
+                snapshotSequence: 1,
+                segments: [
+                  {
+                    id: 'aside-turn:segment:0',
+                    sessionId: session.id,
+                    turnId: 'aside-turn',
+                    runId: null,
+                    index: 0,
+                    status: 'SUCCEEDED',
+                    startedAt: 1,
+                    completedAt: 1,
+                    items: [
+                      {
+                        id: 'aside-message',
+                        sessionId: session.id,
+                        turnId: 'aside-turn',
+                        runId: null,
+                        parentItemId: null,
+                        sourceSequence: null,
+                        revision: 1,
+                        kind: 'assistant_message',
+                        status: 'COMPLETED',
+                        startedAt: 1,
+                        completedAt: 1,
+                        payload: { text: historyText, format: 'markdown', model: null }
+                      }
+                    ]
+                  }
+                ]
+              }
+            })
+      );
+      await page.goto(`${fixture.url}workbench-style.html?composer&aside-session&locale=en-US`);
+      const aside = page.locator('.workspace-aside');
+      const asideHeader = aside.locator('.conversation-header');
+      const mainHeader = page.locator('.conversation-header').filter({
+        has: page.getByRole('heading', { name: 'New session', exact: true })
+      });
+      const listName = 'Open session list';
+      const toggleName = /^(Open|Collapse) auxiliary workspace$/u;
+      const mainToggle = mainHeader.getByRole('button', { name: toggleName });
+      const back = aside.getByRole('button', { name: 'Close workspace tools' });
+
+      await expect(mainToggle).toBeVisible();
+      if (mobile) await mainToggle.tap();
+      await expect(aside.getByRole('tab', { selected: true })).toBeVisible();
+      await expect(
+        asideHeader.getByRole('button', { name: 'Aside session', exact: true })
+      ).toBeVisible();
+      await expect(aside.getByText(historyText, { exact: true })).toBeVisible();
+      await expect(asideHeader.getByRole('button', { name: 'View session tree' })).toBeVisible();
+      await expect(
+        asideHeader.getByRole('button', { name: listName, includeHidden: true })
+      ).toHaveCount(0);
+      await expect(
+        asideHeader.getByRole('button', { name: toggleName, includeHidden: true })
+      ).toHaveCount(0);
+
+      if (mobile) {
+        await back.tap();
+        await expect(aside).toBeHidden();
+        await mainHeader.getByRole('button', { name: listName }).tap();
+        await expect(page.getByRole('complementary', { name: 'Workspace sessions' })).toBeVisible();
+      } else {
+        await expect(mainHeader.getByRole('button', { name: listName })).toHaveCount(0);
+        await mainToggle.click();
+        await expect(aside).toBeHidden();
+        await mainToggle.click();
+        await expect(asideHeader).toBeVisible();
+      }
+    });
+  });
+}
 
 test('Manual session dragging immediately takes over activity reorder motion', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });

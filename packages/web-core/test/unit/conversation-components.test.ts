@@ -1571,6 +1571,36 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
     expect(html).toContain('data-mar-icon="panel-right"');
   });
 
+  it('omits workspace navigation from the Aside header while keeping session actions', async () => {
+    const html = await render(
+      ConversationHeader,
+      {
+        pane: 'aside',
+        session: {
+          id: 'aside-session',
+          workspaceId: 'workspace-1',
+          runner: 'mar-agent',
+          externalSessionId: 'native-aside-session'
+        },
+        runner: 'mar-agent',
+        filesReady: true,
+        terminalReady: true,
+        asideReady: true,
+        contentSearchReady: true,
+        runnerIcon: () => '/icon.svg',
+        sessionTitle: () => 'Aside session'
+      },
+      {
+        tree: () => h(WorkspaceSessionTreeButton, { sessionId: 'aside-session', status: 'idle' })
+      }
+    );
+    expect(html).toContain('Aside session');
+    expect(html).toContain('conversation-title-button');
+    expect(html).toContain(`aria-label="${i18n.global.t('sessionGroups.tree')}"`);
+    expect(html).not.toContain(i18n.global.t('generated.conversationHeader.openSessionList'));
+    expect(html).not.toContain(i18n.global.t('generated.conversationHeader.openAside'));
+  });
+
   it.each(['ready', 'failed'] as const)(
     'keeps a localized label and tooltip on the tree icon (%s)',
     async (status) => {

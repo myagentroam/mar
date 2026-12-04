@@ -977,6 +977,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             @close="sessionDialog = undefined"
           />
           <WorkspaceSessionPane
+            pane="main"
             :controller="page.mainPaneController"
             :open-browser-link="routeBrowserLink"
             :aside-ready="page.aside.asideState?.active !== undefined"
@@ -1217,9 +1218,9 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                 </template>
                 <template #session>
                   <WorkspaceSessionPane
+                    pane="aside"
                     :controller="page.aside.asidePaneController"
                     :open-browser-link="routeBrowserLink"
-                    :aside-ready="page.aside.asideState?.active !== undefined"
                     :tree-supported="page.aside.asideSupported"
                     :collaboration-enabled="collaborationEnabled"
                     :tree-open-session-id="openTreeSessionId"
@@ -1229,7 +1230,6 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                       (id, anchor, title) => showSessionTree(id, anchor, title, 'bottom-end')
                     "
                     @session-menu-open="closeSessionTree()"
-                    @open-surface="openPaneSurface"
                     @preview-attachment="page.interactions.openAttachmentPreview"
                     @reload="page.aside.reloadAsideSession"
                   >

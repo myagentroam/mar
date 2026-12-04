@@ -28,6 +28,7 @@ import type { WorkbenchBrowserLink } from '../../service/browser-link-routing.js
 import { isHtmlFile, workspaceFileTarget } from '../../util/file-preview.js';
 
 const props = defineProps<{
+  pane: 'main' | 'aside';
   controller: WorkspaceSessionPaneView;
   openBrowserLink?: (link: WorkbenchBrowserLink, alternate: boolean) => boolean;
   treeSupported?: boolean;
@@ -183,6 +184,7 @@ onBeforeUnmount(() => {
     <template v-if="presentation.sessionPaneOpen">
       <ConversationHeader
         v-if="presentation.composerSessionOpen"
+        :pane="pane"
         :session="configuration.selectedSession"
         :runner="configuration.activeRunner"
         :files-ready="controller.filesReady.value"
