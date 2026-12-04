@@ -412,6 +412,70 @@ test('Text file commands follow the focused preview and ignore composition', asy
   }
 });
 
+for (const hasTouch of [true, false]) {
+  test.describe(() => {
+    test.use({ hasTouch, viewport: { width: 390, height: 850 } });
+    test(`File editor keeps selection-match highlights ${hasTouch ? 'off for touch' : 'on for mouse'} at the same narrow width`, async ({
+      page
+    }) => {
+      const fixture = await startCustomThemeFixture('test/e2e/support/file-tabs.html');
+      try {
+        const text = '// harness and harness';
+        await page.route('**/api/workspaces/workspace/files/read?*', (route) =>
+          route.fulfill({
+            json: {
+              file: {
+                encoding: 'utf-8',
+                content: text,
+                size: text.length,
+                revision: 'r1',
+                nextOffset: null
+              }
+            }
+          })
+        );
+        await page.goto(`${fixture.url}file-tabs.html?navigation-ownership`);
+        await page.getByRole('button', { name: 'Open navigation fixture tabs' }).click();
+        const frame = page.locator('.workspace-file-page-frame:visible');
+        const editor = frame.getByRole('textbox', { name: 'Code editor preview', exact: true });
+        await editor.focus();
+        // Seed the DOM range a long press would create; system handles need on-device verification.
+        const selectedNode = await editor.locator('.cm-line').evaluateHandle((line) => {
+          const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+          let node: Node | null;
+          while ((node = walker.nextNode())) {
+            const start = node.textContent?.indexOf('harness') ?? -1;
+            if (start < 0) continue;
+            window.getSelection()?.setBaseAndExtent(node, start, node, start + 'harness'.length);
+            return node;
+          }
+          throw new Error('Missing selection fixture text');
+        });
+        await expect(frame.locator('.cm-selectionBackground')).toBeVisible();
+        await expect(frame.locator('.cm-selectionMatch')).toHaveCount(hasTouch ? 0 : 1);
+        expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('harness');
+        if (hasTouch) {
+          const endpointsPreserved = await selectedNode.evaluate((node) => {
+            const selection = window.getSelection();
+            return selection?.anchorNode === node && selection.focusNode === node;
+          });
+          expect(endpointsPreserved).toBe(true);
+        }
+        await selectedNode.dispose();
+
+        await page.keyboard.press('ControlOrMeta+f');
+        const search = frame
+          .getByRole('search')
+          .getByRole('textbox', { name: 'Find', exact: true });
+        await search.fill('harness');
+        await expect(editor.locator('.cm-searchMatch')).toHaveCount(2);
+      } finally {
+        await fixture.close();
+      }
+    });
+  });
+}
+
 test('Read-only text selects and copies the entire file without editing it', async ({ page }) => {
   const fixture = await startCustomThemeFixture('test/e2e/support/file-tabs.html');
   try {
