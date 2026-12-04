@@ -1189,12 +1189,17 @@ describe('context GC runtime integration', () => {
               record.type === 'model.context' &&
               record.payload.role === 'tool_call' &&
               record.payload.callId === 'patch-1'
-            )
-              record.payload.arguments = 'Archived source no longer matches its checkpoint hash.';
-            return JSON.stringify(record);
+            ) {
+              record.payload.arguments = 'drifted';
+              const changed = JSON.stringify(record);
+              // Change the archived content, not the byte locators of later active records.
+              return changed + ' '.repeat(Buffer.byteLength(line) - Buffer.byteLength(changed));
+            }
+            return line;
           })
           .join('\n') + '\n';
       expect(drifted).not.toBe(archived);
+      expect(Buffer.byteLength(drifted)).toBe(Buffer.byteLength(archived));
       await writeFile(segment, drifted);
 
       // Losing the GC sidecar must not replay an older Compact's resource recovery.

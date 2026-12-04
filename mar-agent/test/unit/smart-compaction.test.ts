@@ -355,7 +355,12 @@ describe('Smart Compaction', () => {
         'New phase',
         'Next input'
       ]);
-      expect(inputs[1]!.payload).toMatchObject({ smartCompaction: true });
+      const application = (await store.read(inputs[1]!.sessionId)).find(
+        (record) =>
+          record.type === 'model.context' &&
+          (record.payload as { inputRef?: string }).inputRef === inputs[1]!.recordId
+      );
+      expect(application?.payload).toMatchObject({ input: { smartCompaction: true } });
     } finally {
       await store.close();
     }
@@ -385,7 +390,12 @@ describe('Smart Compaction', () => {
         )?.content
       ).toBe('User continues child\n\n' + marker);
       const inputs = (await store.read(child.id)).filter((record) => record.type === 'turn.user');
-      expect(inputs[1]!.payload).toMatchObject({ smartCompaction: true });
+      const application = (await store.read(inputs[1]!.sessionId)).find(
+        (record) =>
+          record.type === 'model.context' &&
+          (record.payload as { inputRef?: string }).inputRef === inputs[1]!.recordId
+      );
+      expect(application?.payload).toMatchObject({ input: { smartCompaction: true } });
     } finally {
       await store.close();
     }

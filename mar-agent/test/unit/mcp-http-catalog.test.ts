@@ -2,17 +2,20 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { describe, expect, it, vi } from 'vitest';
+import { LocalAgentHost } from '../../src/host/local-agent-host.js';
 import {
+  LocalMcpClient,
   MarAgentMcpClientCache,
   MarAgentMcpClientPool
-} from '../../src/runner/mar-agent/mcp-client-pool.js';
+} from '../../src/host/mcp/index.js';
 
-async function fixture(serverCount = 5, stateful = false) {
+async function fixture(serverCount = 5, stateful = false, firstToolName = 'find_record') {
   let active = 0;
   let maximum = 0;
   let initializeCount = 0;
   let listCount = 0;
   let callCount = 0;
+  const callAuthorizations: (string | undefined)[] = [];
   let session: string | undefined;
   let nextCallStatus: number | undefined;
   let pendingLists = 0;
@@ -33,7 +36,10 @@ async function fixture(serverCount = 5, stateful = false) {
       method: string;
       params?: { protocolVersion?: string; cursor?: string };
     };
-    if (input.method === 'tools/call') callCount++;
+    if (input.method === 'tools/call') {
+      callCount++;
+      callAuthorizations.push(request.headers.authorization);
+    }
     if (
       stateful &&
       input.method !== 'initialize' &&
@@ -74,7 +80,7 @@ async function fixture(serverCount = 5, stateful = false) {
       result = {
         tools: [
           {
-            name: input.params?.cursor ? 'read_record' : 'find_record',
+            name: input.params?.cursor ? 'read_record' : firstToolName,
             description: 'Find production records',
             inputSchema: { type: 'object', properties: {} }
           }
@@ -107,6 +113,7 @@ async function fixture(serverCount = 5, stateful = false) {
     })),
     stats: () => ({ maximum, initializeCount, listCount }),
     callCount: () => callCount,
+    callAuthorizations,
     expireSession: () => {
       session = undefined;
     },
@@ -125,8 +132,55 @@ async function fixture(serverCount = 5, stateful = false) {
   };
 }
 
+async function refreshAfterTtl(pool: MarAgentMcpClientPool) {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
+  try {
+    await pool.refreshForExecution();
+  } finally {
+    clock.mockRestore();
+  }
+}
+
 describe('HTTP MCP catalog', () => {
-  it.each(['Execution refresh', 'tool dispatch'] as const)(
+  it('publishes and dispatches Host tools alongside a prepared HTTP client', async () => {
+    const f = await fixture(1);
+    const host = new LocalAgentHost({ homeDirectory: '/fixture', workspace: '/fixture' });
+    const client = new LocalMcpClient({ servers: f.servers, cwd: '/fixture' });
+    const signal = new AbortController().signal;
+    const scope = { sessionId: 'session', executionId: 'execution' };
+    const local = { name: 'host_local', description: 'Host tool', inputSchema: { type: 'object' } };
+    const call = vi.fn(async () => ({ content: 'local result' }));
+    try {
+      await client.prepare(signal);
+      const binding = host.bindExecutionExtensions({}, { tools: [local], call }, client);
+      const catalogScope = { ...scope, claimExecutionScope: true };
+      const { tools } = await host.listMcpToolCatalog(catalogScope);
+      expect(tools.map(({ definition }) => definition.name)).toEqual(
+        expect.arrayContaining([local.name, 'mcp__records0__find_record'])
+      );
+      for (const { definition, sourceIdentity, definitionRevision } of tools) {
+        const result = await host.callMcpTool({ name: definition.name, arguments: {} }, signal, {
+          ...scope,
+          expectedTool: { sourceIdentity, definitionRevision }
+        });
+        expect(result.content).toBe(definition.name === local.name ? 'local result' : 'ok');
+      }
+      expect(call).toHaveBeenCalledOnce();
+      expect(f.callCount()).toBe(2);
+      host.unbindExecutionMcp(binding);
+      expect((await host.listMcpToolCatalog(catalogScope)).tools).toEqual([]);
+      await expect(
+        host.callMcpTool({ name: local.name, arguments: {} }, signal, scope)
+      ).rejects.toMatchObject({ code: 'MAR_AGENT_MCP_FAILED' });
+      expect(call).toHaveBeenCalledOnce();
+    } finally {
+      await host.dispose();
+      await client.close();
+      await f.close();
+    }
+  });
+
+  it.each(['expired catalog refresh', 'tool dispatch'] as const)(
     'replaces an expired HTTP session at the next %s without replaying the failed tool call',
     async (boundary) => {
       const f = await fixture(1, true);
@@ -143,7 +197,7 @@ describe('HTTP MCP catalog', () => {
           expect(f.stats().initializeCount).toBe(1);
           expect(f.callCount()).toBe(1);
         } else {
-          await pool.refreshForExecution();
+          await refreshAfterTtl(pool);
           expect(f.stats().initializeCount).toBe(2);
           expect(f.callCount()).toBe(0);
         }
@@ -227,7 +281,7 @@ describe('HTTP MCP catalog', () => {
     }
   });
 
-  it('initializes four servers concurrently and refreshes the warm catalog for each execution boundary', async () => {
+  it('limits connection concurrency and reuses both connection and catalog across warm executions', async () => {
     const f = await fixture();
     const cache = new MarAgentMcpClientCache();
     try {
@@ -239,18 +293,141 @@ describe('HTTP MCP catalog', () => {
       await first.pool.refreshForExecution();
       expect(f.stats().listCount).toBe(10);
       await first.pool.refreshForExecution();
-      expect(f.stats().listCount).toBe(20);
+      expect(f.stats().listCount).toBe(10);
       const second = await cache.acquire(f.servers, '/fixture', {
         authorizationScope: 'actor-one'
       });
       expect(second.pool).toBe(first.pool);
       expect(f.stats().initializeCount).toBe(5);
-      expect(f.stats().listCount).toBe(20);
+      expect(f.stats().listCount).toBe(10);
       await first.release();
       await second.release();
     } finally {
       f.release();
       await cache.close();
+      await f.close();
+    }
+  });
+
+  it('reuses a stateless HTTP directory across executions without sharing request credentials', async () => {
+    const f = await fixture(1);
+    const clientCache = new MarAgentMcpClientCache();
+    const client = (credential: string) =>
+      new LocalMcpClient({
+        servers: [
+          {
+            ...f.servers[0]!,
+            lifecycle: 'EXECUTION',
+            requestScopedHeaders: true,
+            headers: { Authorization: credential }
+          }
+        ],
+        cwd: '/fixture',
+        connection: { authorizationScope: 'same-session' },
+        clientCache
+      });
+    const a = client('Bearer first-execution');
+    const b = client('Bearer second-execution');
+    const signal = new AbortController().signal;
+    const tool = { callId: 'read-1', name: 'mcp__records0__find_record', arguments: {} };
+    try {
+      await a.prepare(signal);
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
+      try {
+        await b.prepare(signal);
+      } finally {
+        clock.mockRestore();
+      }
+      expect(a.catalog()).toBe(b.catalog());
+      expect(f.stats()).toEqual({ maximum: 1, initializeCount: 1, listCount: 2 });
+      await Promise.all([a.call(tool, signal), b.call(tool, signal)]);
+      await a.close();
+      await b.call(tool, signal);
+      expect(f.callAuthorizations.sort()).toEqual([
+        'Bearer first-execution',
+        'Bearer second-execution',
+        'Bearer second-execution'
+      ]);
+    } finally {
+      await Promise.all([a.close(), b.close()]);
+      await clientCache.close();
+      await f.close();
+    }
+  });
+
+  it.each([false, true])(
+    'retains the reusable HTTP directory with isolated MCP and a process executor (%s)',
+    async (withExecutor) => {
+      const shared = await fixture(1);
+      const isolated = await fixture(1);
+      const clientCache = new MarAgentMcpClientCache();
+      const spawn = vi.fn();
+      const makeClient = (credential: string) =>
+        new LocalMcpClient({
+          servers: [
+            {
+              ...shared.servers[0]!,
+              lifecycle: 'EXECUTION',
+              requestScopedHeaders: true,
+              headers: { Authorization: credential }
+            },
+            { ...isolated.servers[0]!, name: 'isolated', lifecycle: 'EXECUTION' }
+          ],
+          cwd: '/fixture',
+          connection: {
+            authorizationScope: 'same-session',
+            ...(withExecutor ? { processExecutor: { spawn } } : {})
+          },
+          clientCache
+        });
+      const first = makeClient('Bearer first');
+      const second = makeClient('Bearer second');
+      const signal = new AbortController().signal;
+      try {
+        await first.prepare(signal);
+        await first.close();
+        await second.prepare(signal);
+        expect(second.catalog().tools).toHaveLength(4);
+        await second.call({ name: 'mcp__records0__find_record', arguments: {} }, signal);
+        await second.call({ name: 'mcp__isolated__find_record', arguments: {} }, signal);
+        expect(spawn).not.toHaveBeenCalled();
+        expect(shared.stats()).toMatchObject({ initializeCount: 1, listCount: 2 });
+        expect(shared.callAuthorizations).toEqual(['Bearer second']);
+        expect(isolated.stats()).toMatchObject({ initializeCount: 2, listCount: 4 });
+        expect(isolated.callAuthorizations).toEqual([undefined]);
+      } finally {
+        await first.close();
+        await second.close();
+        await clientCache.close();
+        await Promise.all([shared.close(), isolated.close()]);
+      }
+    }
+  );
+
+  it('applies only explicitly configured caller rules to remote tool names', async () => {
+    const f = await fixture(1, false, 'toString');
+    let pool: MarAgentMcpClientPool | undefined;
+    try {
+      pool = await MarAgentMcpClientPool.connect(
+        [
+          {
+            ...f.servers[0]!,
+            defaultToolCallers: ['direct'],
+            allowedToolCallers: { read_record: ['programmatic'] }
+          }
+        ],
+        '/fixture'
+      );
+      expect(
+        pool.catalog().tools.map(({ rawName, definition }) => [rawName, definition.allowedCallers])
+      ).toEqual(
+        expect.arrayContaining([
+          ['toString', ['direct']],
+          ['read_record', ['programmatic']]
+        ])
+      );
+    } finally {
+      await pool?.close();
       await f.close();
     }
   });
@@ -276,7 +453,7 @@ describe('HTTP MCP catalog', () => {
         }
         return originalList.apply(this, args);
       });
-      await pool.refreshForExecution();
+      await refreshAfterTtl(pool);
       await vi.waitFor(() => expect(sweepOrder).toHaveLength(9));
       expect(new Set(sweepOrder.slice(0, 5)).size).toBe(5);
     } finally {
@@ -295,7 +472,8 @@ describe('HTTP MCP catalog', () => {
       const before = pool.catalog();
       await pool.refreshForExecution();
       f.malformed();
-      await expect(pool.refreshForExecution()).resolves.toBeUndefined();
+      await expect(refreshAfterTtl(pool)).resolves.toBeUndefined();
+      expect(f.stats().listCount).toBeGreaterThan(10);
       await vi.waitFor(() => expect(f.pendingLists()).toBe(0));
       expect(pool.catalog()).toEqual(before);
       await pool.close();

@@ -1,7 +1,6 @@
-import { connect } from 'node:net';
+import { callBuiltinMcp, connectBuiltinMcp } from '../support/builtin-mcp.js';
 import type { NotificationChannelsRequest } from '@myagentroam/protocol';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { describe, expect, it, vi } from 'vitest';
 import { NodeRuntimeState } from '../../src/runtime-state.js';
 import {
@@ -9,30 +8,19 @@ import {
   resolveNotificationCapability
 } from '../../src/service/notification-mcp-bridge.js';
 
-function invoke(endpoint: string, token: string, args: object, tool = 'send_notification') {
-  return new Promise<Record<string, unknown>>((resolve, reject) => {
-    const socket = connect(endpoint);
-    let body = '';
-    socket.setEncoding('utf8');
-    socket.once('connect', () =>
-      socket.write(
-        `${JSON.stringify({ token, tool, arguments: { ...args, callId: '8e1668db-88e7-4a28-9ccd-cda8814a4e73' } })}\n`
-      )
-    );
-    socket.on('data', (chunk) => (body += chunk));
-    socket.once('error', reject);
-    socket.once('end', () => {
-      try {
-        resolve(JSON.parse(body) as Record<string, unknown>);
-      } catch (error) {
-        reject(error);
-      }
-    });
-  });
+function invoke(
+  endpoint: string,
+  token: string,
+  args: Record<string, unknown>,
+  tool = 'send_notification'
+) {
+  // Some test calls used an IPC-only call identifier; HTTP now derives one at the service boundary.
+  const { callId: _callId, ...input } = args;
+  return callBuiltinMcp(endpoint, token, tool, input);
 }
 
 describe('notification MCP capability', () => {
-  it('exposes only the unified notification tool through real stdio with a fixed initiating user', async () => {
+  it('exposes only the unified notification tool through Streamable HTTP with a fixed initiating user', async () => {
     const channels = vi.fn(async (request: NotificationChannelsRequest) => ({
       callId: request.callId,
       submitted: true as const
@@ -55,34 +43,19 @@ describe('notification MCP capability', () => {
         name: 'mar_notification',
         origin: 'BUILTIN',
         lifecycle: 'EXECUTION',
-        transport: 'STDIO',
-        command: process.execPath,
+        transport: 'HTTP',
         allowedToolCallers: {
           send_notification: ['direct', 'programmatic']
         }
       });
-      const endpoint = executionServer.environment!.MAR_NOTIFICATION_MCP_ENDPOINT!;
-      const token = executionServer.environment!.MAR_NOTIFICATION_MCP_TOKEN!;
-      client = new Client({ name: 'notification-test', version: '1.0.0' });
-      await client.connect(
-        new StdioClientTransport({
-          command: executionServer.command!,
-          args: [...(executionServer.args ?? [])],
-          env: {
-            ...Object.fromEntries(
-              Object.entries(process.env).filter(
-                (entry): entry is [string, string] => typeof entry[1] === 'string'
-              )
-            ),
-            ...executionServer.environment
-          }
-        })
-      );
+      const endpoint = executionServer.url!;
+      const token = executionServer.headers!['Authorization']!;
+      client = await connectBuiltinMcp(endpoint, token);
       const tools = await client.listTools();
       expect(tools.tools.map((tool) => tool.name)).toEqual(['send_notification']);
       expect(
         await invoke(endpoint, token, { message: 'Legacy' }, 'send_email_notification')
-      ).toEqual({ error: 'NOTIFICATION_TOOL_INVALID' });
+      ).toEqual({ error: expect.stringContaining('not found') });
       const notification = tools.tools.find((tool) => tool.name === 'send_notification')!;
       expect(Object.keys(notification.inputSchema.properties ?? {}).sort()).toEqual([
         'label',
@@ -111,7 +84,7 @@ describe('notification MCP capability', () => {
         { templateId: 'notification-en-US' }
       ]) {
         expect(await invoke(endpoint, token, { ...args, message: 'Bad' })).toEqual({
-          error: 'NOTIFICATION_INPUT_INVALID'
+          error: expect.stringContaining('Input validation error')
         });
         expect(
           (
@@ -125,7 +98,7 @@ describe('notification MCP capability', () => {
       expect(channels).toHaveBeenCalledOnce();
       expect(
         await invoke(endpoint, token, { userId: 99, message: 'Bad' }, 'send_notification')
-      ).toEqual({ error: 'NOTIFICATION_INPUT_INVALID' });
+      ).toEqual({ error: expect.stringContaining('Input validation error') });
       active = false;
       const late = await client.callTool({
         name: 'send_notification',
@@ -155,8 +128,8 @@ describe('notification MCP capability', () => {
       });
       expect(
         await invoke(
-          executionServer.environment!.MAR_NOTIFICATION_MCP_ENDPOINT!,
-          executionServer.environment!.MAR_NOTIFICATION_MCP_TOKEN!,
+          executionServer.url!,
+          executionServer.headers!['Authorization']!,
           { message: 'Done' },
           'send_notification'
         )
@@ -185,8 +158,8 @@ describe('notification MCP capability', () => {
           userId: 7,
           source
         });
-        const endpoint = executionServer.environment!.MAR_NOTIFICATION_MCP_ENDPOINT!;
-        const token = executionServer.environment!.MAR_NOTIFICATION_MCP_TOKEN!;
+        const endpoint = executionServer.url!;
+        const token = executionServer.headers!['Authorization']!;
         expect(
           await invoke(endpoint, token, {
             title: 'Build completed',
@@ -212,13 +185,7 @@ describe('notification MCP capability', () => {
         ).toEqual({
           error: 'NOTIFICATION_CAPABILITY_STALE'
         });
-        expect(
-          await invoke(endpoint, 'invalid', {
-            message: 'Again'
-          })
-        ).toEqual({
-          error: 'NOTIFICATION_CAPABILITY_INVALID'
-        });
+        expect((await fetch(endpoint, { method: 'POST', body: '{}' })).status).toBe(401);
       } finally {
         await server.close();
       }
@@ -261,8 +228,8 @@ describe('notification MCP capability', () => {
         userId: 7,
         source: 'MANUAL'
       });
-      const endpoint = executionServer.environment!.MAR_NOTIFICATION_MCP_ENDPOINT!;
-      const token = executionServer.environment!.MAR_NOTIFICATION_MCP_TOKEN!;
+      const endpoint = executionServer.url!;
+      const token = executionServer.headers!['Authorization']!;
       runtime.promoteSessionIdentity(session.id, 'native-session-1');
       runtime.updateSessionMetadata({ sessionId: 'native-session-1', customTitle: 'Build review' });
       expect(
@@ -308,21 +275,18 @@ describe('notification MCP capability', () => {
         source: 'MANUAL'
       });
       expect(
-        await invoke(
-          executionServer.environment!.MAR_NOTIFICATION_MCP_ENDPOINT!,
-          executionServer.environment!.MAR_NOTIFICATION_MCP_TOKEN!,
-          { message: '\u0001'.repeat(4_000) }
-        )
+        await invoke(executionServer.url!, executionServer.headers!['Authorization']!, {
+          message: '\u0001'.repeat(4_000)
+        })
       ).toEqual({ result: { submitted: true } });
       expect(send).toHaveBeenCalledWith(
         expect.objectContaining({ message: '\u0001'.repeat(4_000) })
       );
       expect(
-        await invoke(
-          executionServer.environment!.MAR_NOTIFICATION_MCP_ENDPOINT!,
-          executionServer.environment!.MAR_NOTIFICATION_MCP_TOKEN!,
-          { title: 'Second', message: 'Again' }
-        )
+        await invoke(executionServer.url!, executionServer.headers!['Authorization']!, {
+          title: 'Second',
+          message: 'Again'
+        })
       ).toEqual({ result: { submitted: true } });
       expect(send).toHaveBeenLastCalledWith(
         expect.objectContaining({ title: 'Second', message: 'Again' })

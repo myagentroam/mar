@@ -1,3 +1,4 @@
+import { callBuiltinMcp } from '../support/builtin-mcp.js';
 import { parseComposerTags, serializeComposerTag } from '@myagentroam/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { connect } from 'node:net';
@@ -293,7 +294,7 @@ and this marker: </mar_goal_start>`;
 });
 
 describe('GoalMcpBridge', () => {
-  it('closes even if an IPC client leaves a request unfinished', async () => {
+  it('closes even if an HTTP client leaves a request unfinished', async () => {
     const runtime = new GoalRuntime(
       () => undefined,
       () => 1_000
@@ -307,10 +308,12 @@ describe('GoalMcpBridge', () => {
     const descriptor = await server.prepare({
       executionId: 'execution-1',
       sessionId: 'session-1',
+      workspaceId: 'workspace-1',
       goalId: goal.id,
       revision: goal.revision
     });
-    const socket = connect(descriptor.environment!['MAR_GOAL_MCP_ENDPOINT']!);
+    const endpoint = new URL(descriptor.url!);
+    const socket = connect(Number(endpoint.port), endpoint.hostname);
     await new Promise<void>((resolve, reject) => {
       socket.once('connect', resolve);
       socket.once('error', reject);
@@ -351,24 +354,25 @@ describe('GoalMcpBridge', () => {
     const descriptor = await server.prepare({
       executionId: 'execution-1',
       sessionId: 'session-1',
+      workspaceId: 'workspace-1',
       goalId: goal.id,
       revision: goal.revision
     });
-    const endpoint = descriptor.environment!['MAR_GOAL_MCP_ENDPOINT']!;
-    const token = descriptor.environment!['MAR_GOAL_MCP_TOKEN']!;
-    expect(token).toMatch(/^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/u);
+    const endpoint = descriptor.url!;
+    const token = descriptor.headers!['Authorization']!;
+    expect(token).toMatch(/^Bearer v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/u);
     expect(descriptor).toMatchObject({
       name: 'mar_goal',
       origin: 'BUILTIN',
       lifecycle: 'EXECUTION',
-      transport: 'STDIO'
+      transport: 'HTTP'
     });
     expect(descriptor).not.toHaveProperty('installedAt');
     try {
       const current = await goalRequest(endpoint, token, 'get_goal', {});
       expect(JSON.stringify(current)).toContain('objective');
       await expect(goalRequest(endpoint, token, 'mar_get_mission', {})).rejects.toThrow(
-        'GOAL_TOOL_INVALID'
+        'not found'
       );
       runtime.migrateSession('session-1', 'native-session');
       sessionId = 'native-session';
@@ -381,9 +385,7 @@ describe('GoalMcpBridge', () => {
       });
       expect(runtime.get('session-1')).toBeUndefined();
       expect(runtime.get('native-session')?.status).toBe('completed');
-      await expect(goalRequest(endpoint, 'invalid', 'get_goal', {})).rejects.toThrow(
-        'GOAL_CAPABILITY_INVALID'
-      );
+      expect((await fetch(endpoint, { method: 'POST', body: '{}' })).status).toBe(401);
     } finally {
       await server.close();
     }
@@ -404,24 +406,22 @@ describe('GoalMcpBridge', () => {
     const descriptor = await server.prepare({
       executionId: 'execution-1',
       sessionId: 'session-1',
+      workspaceId: 'workspace-1',
       goalId: goal.id,
       revision: goal.revision
     });
-    const token = descriptor.environment!['MAR_GOAL_MCP_TOKEN']!;
+    const token = descriptor.headers!['Authorization']!;
     try {
       for (let turn = 0; turn < 3; turn++) runtime.recordTurn('session-1');
-      const retry = (await goalRequest(
-        descriptor.environment!['MAR_GOAL_MCP_ENDPOINT']!,
-        token,
-        'update_goal',
-        { status: 'blocked' }
-      )) as Record<string, unknown>;
+      const retry = (await goalRequest(descriptor.url!, token, 'update_goal', {
+        status: 'blocked'
+      })) as Record<string, unknown>;
       expect(retry.status).toBe('active');
       expect(retry).not.toHaveProperty('elapsedWallMs');
       runtime.recordTurn('session-1');
       now += 8_000;
       expect(
-        await goalRequest(descriptor.environment!['MAR_GOAL_MCP_ENDPOINT']!, token, 'update_goal', {
+        await goalRequest(descriptor.url!, token, 'update_goal', {
           status: 'blocked'
         })
       ).toMatchObject({ status: 'blocked', turns: 4, elapsedWallMs: 8_000 });
@@ -434,22 +434,10 @@ describe('GoalMcpBridge', () => {
 async function goalRequest(
   endpoint: string,
   token: string,
-  tool: string,
-  args: unknown
-): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const socket = connect(endpoint);
-    let body = '';
-    socket.setEncoding('utf8');
-    socket.once('connect', () =>
-      socket.end(`${JSON.stringify({ token, tool, arguments: args })}\n`)
-    );
-    socket.on('data', (chunk) => (body += chunk));
-    socket.once('error', reject);
-    socket.once('end', () => {
-      const response = JSON.parse(body) as { readonly result?: unknown; readonly error?: string };
-      if (response.error !== undefined) reject(new Error(response.error));
-      else resolve(response.result);
-    });
-  });
+  name: string,
+  args: Record<string, unknown>
+) {
+  const result = await callBuiltinMcp(endpoint, token, name, args);
+  if ('error' in result) throw new Error(result.error);
+  return result.result;
 }

@@ -1,13 +1,12 @@
 import { expect, it, vi } from 'vitest';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { connectBuiltinMcp } from '../support/builtin-mcp.js';
 import {
   marctlDescription,
   marctlInstructions,
   marctlManagementDescription,
   marctlManagementInstructions
 } from '../../src/marctl-guidance.js';
-import { withMarctlGuide } from '../../src/mcp/marctl-guide.js';
+import { MarctlGuideMcp } from '../../src/mcp/marctl-guide.js';
 import { NODE_MCP } from '../../src/mcp/naming.js';
 import { CodexRunner } from '../../src/runner/codex-runner.js';
 import { ClaudeCodeRunner } from '../../src/runner/claude-code-runner.js';
@@ -74,18 +73,19 @@ it('publishes concise Agent tool descriptions and delivery parameter guidance', 
 });
 
 it('publishes paired full MCP and management-only Host guidance without credentials', async () => {
-  const [server] = withMarctlGuide([], environment);
-  expect(server).toMatchObject({ name: 'mar_cli', origin: 'BUILTIN', lifecycle: 'EXECUTION' });
+  let current = true;
+  const guide = new MarctlGuideMcp(() => current);
+  const server = await guide.prepare({ userId: 1, workspaceId: 'w', sessionId: 's' });
+  expect(server).toMatchObject({
+    name: 'mar_cli',
+    origin: 'BUILTIN',
+    lifecycle: 'EXECUTION',
+    transport: 'HTTP'
+  });
   expect(server).not.toHaveProperty('environment');
   expect(JSON.stringify(server)).not.toContain(environment.MAR_CTL_USER_TOKEN);
-  const client = new Client({ name: 'marctl-guide-test', version: '1.0.0' });
-  const transport = new StdioClientTransport({
-    command: server!.command!,
-    args: [...server!.args!],
-    env: {}
-  });
+  const client = await connectBuiltinMcp(server.url!, server.headers!['Authorization']!);
   try {
-    await client.connect(transport);
     const skill = marctlHostSkill(environment)!;
     expect(skill.description).toBe(marctlManagementDescription);
     expect(skill.description).toContain('MAR Agent session settings');
@@ -185,9 +185,11 @@ it('publishes paired full MCP and management-only Host guidance without credenti
     );
     expect(JSON.stringify(result)).not.toContain(environment.MAR_CTL_USER_TOKEN);
     expect((await client.callTool({ name: 'execute', arguments: {} })).isError).toBe(true);
+    current = false;
+    expect((await client.callTool({ name: 'load_guide', arguments: {} })).isError).toBe(true);
   } finally {
     await client.close();
-    await transport.close();
+    await guide.close();
   }
 });
 
@@ -196,61 +198,54 @@ it.each(['MAR_CTL_USER_TOKEN', 'MAR_CTL_SERVER_URL', 'MAR_CTL_NODE_ID', 'MAR_CTL
   (key) => {
     const incomplete: Record<string, string> = { ...environment };
     delete incomplete[key];
-    expect(withMarctlGuide([], incomplete)).toEqual([]);
+    expect(marctlHostSkill(incomplete)).toBeUndefined();
   }
 );
 
-it('rejects conflicting execution names instead of shadowing them', () => {
-  expect(() => withMarctlGuide(withMarctlGuide([], environment), environment)).toThrow(
-    'MCP_SERVER_NAME_CONFLICT'
-  );
-});
-
-it('keeps MAR Agent on its Host Skill without publishing duplicate MCP guidance', () => {
-  expect(new MarAgentRunner().mcpConfiguration([], environment)).toEqual([]);
-  expect(marctlHostSkill(environment)).toBeDefined();
-});
-
-it.each([
-  ['codex', () => new CodexRunner(), 'env'],
-  ['claude-code', () => new ClaudeCodeRunner(), 'env'],
-  ['opencode', () => new OpenCodeRunner(), 'environment']
-] as const)(
-  'injects only read-only guidance into the %s native configuration',
-  (_name, create, envKey) => {
-    const runner = create();
-    expect(runner.mcpConfiguration([], {})).toEqual({});
-    const native = runner.mcpConfiguration([], environment, [
-      {
-        name: NODE_MCP.schedule.name,
-        origin: 'BUILTIN',
-        lifecycle: 'EXECUTION',
-        transport: 'STDIO',
-        command: 'node',
-        args: ['schedule-fixture.js']
-      }
-    ]) as Record<string, Record<string, unknown>>;
-    expect(Object.keys(native)).toEqual(['mar_schedule', 'mar_cli']);
-    expect(native['mar_cli']![envKey]).toEqual({});
-    const [guide] = withMarctlGuide([], environment);
-    if (_name === 'opencode') {
-      expect(native['mar_cli']!['command']).toEqual([guide!.command, ...guide!.args!]);
-    } else {
-      expect(native['mar_cli']!['command']).toBe(guide!.command);
-      expect(native['mar_cli']!['args']).toEqual(guide!.args);
+it('passes one CLI guide descriptor through the four native Runner configurations', async () => {
+  const endpoint = new MarctlGuideMcp(() => true);
+  try {
+    const guide = await endpoint.prepare({ userId: 1, workspaceId: 'w', sessionId: 's' });
+    const sameScope = await endpoint.prepare({ userId: 1, workspaceId: 'w', sessionId: 's' });
+    const next = await endpoint.prepare({ userId: 2, workspaceId: 'w', sessionId: 's' });
+    expect(sameScope).toEqual(guide);
+    expect(next.url).toBe(guide.url);
+    expect(next.headers).not.toEqual(guide.headers);
+    expect(new MarAgentRunner().mcpConfiguration([], environment, [guide])).toEqual([guide]);
+    expect(new CodexRunner().mcpConfiguration([], environment, [guide])).toEqual({
+      mar_cli: { url: guide.url, http_headers: guide.headers }
+    });
+    expect(new ClaudeCodeRunner().mcpConfiguration([], environment, [guide])).toEqual({
+      mar_cli: { type: 'http', url: guide.url, headers: guide.headers }
+    });
+    expect(new OpenCodeRunner().mcpConfiguration([], environment, [guide])).toEqual({
+      mar_cli: { type: 'remote', url: guide.url, headers: guide.headers, oauth: false }
+    });
+    for (const runner of [
+      new MarAgentRunner(),
+      new CodexRunner(),
+      new ClaudeCodeRunner(),
+      new OpenCodeRunner()
+    ]) {
+      expect(() =>
+        runner.mcpConfiguration(
+          [
+            {
+              serverName: NODE_MCP.cli.name,
+              enabled: true,
+              runtime: { transport: 'STDIO', command: 'node', args: [], environment: {} },
+              configuration: {}
+            }
+          ],
+          environment,
+          [guide]
+        )
+      ).toThrow('MCP_RESERVED_NAMESPACE');
+      expect(() => runner.mcpConfiguration([], environment, [guide, guide])).toThrow(
+        'MCP_SERVER_NAME_CONFLICT'
+      );
     }
-    expect(() =>
-      runner.mcpConfiguration(
-        [
-          {
-            serverName: 'mar_cli',
-            enabled: true,
-            runtime: { transport: 'STDIO', command: 'node', args: [], environment: {} },
-            configuration: {}
-          }
-        ],
-        environment
-      )
-    ).toThrow('MCP_RESERVED_NAMESPACE');
+  } finally {
+    await endpoint.close();
   }
-);
+});

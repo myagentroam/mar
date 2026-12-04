@@ -46,6 +46,7 @@ import { NodeRuntimeState } from './runtime-state.js';
 import { CommandStateStore } from './runner-command-engine.js';
 import { GoalRuntime } from './service/goal-runtime.js';
 import { GoalContinuationCoordinator } from './service/goal-continuation-coordinator.js';
+import { MarctlGuideMcp } from './mcp/marctl-guide.js';
 import { GoalMcpBridge } from './service/goal-mcp-bridge.js';
 import { NodeOrchestration } from './orchestration/node-orchestration.js';
 import { WhiteboardService } from './orchestration/whiteboard/whiteboard-service.js';
@@ -396,6 +397,9 @@ export class NodeConnector {
   private readonly commandStates = new CommandStateStore();
   private readonly goalRuntime = new GoalRuntime(() => undefined);
   private sessionScheduleService?: SessionScheduleService;
+  private readonly marctlGuideMcp = new MarctlGuideMcp(
+    (scope) => this.runtime.getAgentSession(scope.sessionId)?.workspaceId === scope.workspaceId
+  );
   private readonly goalMcpBridge = new GoalMcpBridge(
     this.goalRuntime,
     (sessionId) => this.goalCoordinator.changed(sessionId),
@@ -534,6 +538,7 @@ export class NodeConnector {
     this.capabilities = {
       ...(options.capabilities ?? unavailableCapabilities()),
       scheduledTasks: { apiVersion: scheduledTasksApiVersion },
+      durableExecutionInput: true,
       scheduledHourly: true
     };
     this.conversationHostingProbe = options.conversationHostingProbe ?? probeBubblewrap;
@@ -634,6 +639,7 @@ export class NodeConnector {
             ...capabilities,
             ...this.browserCapability(),
             scheduledTasks: { apiVersion: scheduledTasksApiVersion },
+            durableExecutionInput: true,
             scheduledHourly: true,
             metadata: upgradeMetadata(
               capabilities.metadata,
@@ -793,7 +799,7 @@ export class NodeConnector {
           const scope = { workspaceId: run.workspaceId, userId: run.initiatedByUserId };
           const allowed = async (checkSignal: AbortSignal) =>
             this.browserService === browser && (await this.browserUse.allowed(scope, checkSignal));
-          if (!(await allowed(signal))) return;
+          // The dispatch snapshot controls exposure; every actual use still checks current access.
           const execution = { cliScope, signal, allowed };
           return async (action, actionSignal) => {
             if (!(await allowed(actionSignal))) throw new Error('BROWSER_USE_DISABLED');
@@ -1186,11 +1192,15 @@ export class NodeConnector {
         });
       },
       revokeExecutionMcps: (executionId) => this.executionLifecycle.revokeMcps(executionId),
+      marctlGuideMcp: (scope) => this.marctlGuideMcp.prepare(scope),
       goalMcp: async (input) => {
         if (input.goal === undefined) throw new Error('GOAL_NOT_ACTIVE');
+        const userId = this.runtime.activeSessionRun(input.sessionId)?.initiatedByUserId;
         return this.goalMcpBridge.prepare({
           executionId: input.runId,
           sessionId: input.sessionId,
+          workspaceId: input.workspaceId,
+          ...(userId === undefined ? {} : { userId }),
           goalId: input.goal.id,
           revision: input.goal.revision
         });
@@ -2773,6 +2783,7 @@ export class NodeConnector {
       runnerDrain,
       terminalDrain,
       uploadDrain,
+      this.marctlGuideMcp.close(),
       goalMcpDrain,
       scheduleMcpDrain,
       notificationMcpDrain,

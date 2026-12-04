@@ -156,8 +156,8 @@ describe('Workspace execution boundary across Server and Node', () => {
       { audit: async () => undefined },
       access.canRelay.bind(access),
       () => socket as never,
-      { allows: () => true },
-      testNodeBrokerServices()
+      { allows: () => true, supportsDurableExecutionInput: () => true },
+      { ...testNodeBrokerServices(), browserUseAllowed: async () => true }
     );
     requests = new NodeRequestService({
       nodeId: () => 'node-boundary',
@@ -210,7 +210,11 @@ describe('Workspace execution boundary across Server and Node', () => {
         .map(([raw]) => JSON.parse(raw) as NodeEnvelope)
         .filter((envelope) => envelope.type === 'run.start');
       expect(starts).toHaveLength(1);
-      expect(starts[0]!.payload).toMatchObject({ cwd: a, workspaceId: workspaceA.id });
+      expect(starts[0]!.payload).toMatchObject({
+        cwd: a,
+        workspaceId: workspaceA.id,
+        browserUseEnabled: true
+      });
     } finally {
       broker.close();
       control.mockRestore();

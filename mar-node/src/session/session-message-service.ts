@@ -539,6 +539,7 @@ export class SessionMessageService {
             secretEnvironment,
             ...(personalInstructions === undefined ? {} : { personalInstructions }),
             ...(input.computerUse === undefined ? {} : { computerUse: input.computerUse }),
+            ...(input.__browserUseEnabled === true ? { browserUseEnabled: true } : {}),
             ...(goal === undefined || stoppedGuidance ? {} : { goal }),
             ...(runner.serviceTier() === 'fast' ? { serviceTier: 'fast' } : {})
           });

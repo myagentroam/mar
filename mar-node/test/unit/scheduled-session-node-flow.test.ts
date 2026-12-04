@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ScheduledExecutionService } from '../../src/application/scheduled-execution-service.js';
 import { NodeConnector } from '../../src/connector.js';
 import { NodeDatabase } from '../../src/database.js';
-import { MarAgentMcpClientPool } from '../../src/runner/mar-agent/mcp-client-pool.js';
+import { MarAgentMcpClientPool } from '@myagentroam/agent/host/mcp';
 import type { ScheduleMcpBridge } from '../../src/service/schedule-mcp-bridge.js';
 import { ScheduledSessionStore } from '../../src/service/scheduled-session-store.js';
 import { SessionScheduleService } from '../../src/session/session-schedule-service.js';

@@ -437,8 +437,8 @@ describe.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
         (r) => r.type === 'model.context' && (r.payload as Record<string, unknown>).inputRef
       );
       expect(received).toHaveLength(1);
-      expect(applied).toHaveLength(1);
-      expect((applied[0]!.payload as Record<string, unknown>).inputRef).toBe(received[0]!.recordId);
+      expect(applied).toHaveLength(2);
+      expect(applied.at(-1)!.payload).toMatchObject({ inputRef: received[0]!.recordId });
       expect(records.some((r) => r.type === 'input.received')).toBe(false);
     });
 

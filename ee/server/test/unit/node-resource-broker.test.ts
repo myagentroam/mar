@@ -8,8 +8,9 @@ afterEach(() => {
   for (const broker of brokers.splice(0)) broker.close();
 });
 
-function fixture() {
-  const sent: Array<{ id: string; payload: { operation: string } }> = [];
+function fixture(durableInput: boolean | null = true) {
+  const sent: Array<{ id: string; payload: { operation: string; userAuthorization: unknown } }> =
+    [];
   const authorize = vi.fn(
     async (_user: number, _node: string, _op: string, _data: unknown, workspace?: string) =>
       workspace === 'w'
@@ -17,13 +18,14 @@ function fixture() {
   const audit = vi.fn(async (_event: unknown) => undefined);
   let socket = { OPEN: 1, readyState: 1, send: (raw: string) => sent.push(JSON.parse(raw)) };
   let upgradeOnly = false;
-  const services = testNodeBrokerServices();
+  const services = { ...testNodeBrokerServices(), browserUseAllowed: vi.fn(async () => false) };
   const broker = new NodeRequestBroker(
     { audit },
     authorize,
     () => socket as never,
     {
-      allows: (_socket, operation) => !upgradeOnly || operation === 'node.upgrade.request'
+      allows: (_socket, operation) => !upgradeOnly || operation === 'node.upgrade.request',
+      ...(durableInput === null ? {} : { supportsDurableExecutionInput: () => durableInput })
     },
     services
   );
@@ -709,3 +711,31 @@ describe('Node broker resource scope lifecycle', () => {
     expect(JSON.parse(event!.metadata).sessionName).toBe('At send');
   });
 });
+
+it.each(['session.start', 'session.message', 'conversation.hosted.message'])(
+  'rejects %s before preparing an input for a Node without durable receipts',
+  async (operation) => {
+    const f = fixture(null);
+    f.authorize.mockResolvedValue(true);
+    await expect(
+      f.broker.request('n', operation, {}, { ...f.user, workspaceId: 'w' })
+    ).rejects.toMatchObject({ code: 'NODE_UPGRADE_REQUIRED' });
+    expect(f.sent).toEqual([]);
+    expect(f.services.browserUseAllowed).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['session.start', 'session.message'])(
+  'projects Browser Use from authorized Server state for %s, not the input',
+  async (operation) => {
+    const f = fixture();
+    f.services.browserUseAllowed.mockResolvedValueOnce(true);
+    await f.call(operation, { __browserUseEnabled: false }, {}, 'w');
+    await f.call(operation, { __browserUseEnabled: true }, {}, 'w');
+    expect(f.sent.map(({ payload }) => payload.userAuthorization)).toMatchObject([
+      { browserUseEnabled: true },
+      { browserUseEnabled: false }
+    ]);
+    expect(f.services.browserUseAllowed).toHaveBeenCalledWith('n', { userId: 2, workspaceId: 'w' });
+  }
+);

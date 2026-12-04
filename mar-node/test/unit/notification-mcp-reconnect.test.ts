@@ -1,7 +1,7 @@
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { connect } from 'node:net';
+import { callBuiltinMcp } from '../support/builtin-mcp.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -17,32 +17,12 @@ import { NodeRuntimeState } from '../../src/runtime-state.js';
 import type { NodeControlChannel } from '../../src/service/node-control-channel.js';
 import type { NotificationMcpBridge } from '../../src/service/notification-mcp-bridge.js';
 
-function invoke(endpoint: string, token: string, label?: 'urgent'): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const socket = connect(endpoint);
-    let body = '';
-    socket.setEncoding('utf8');
-    socket.once('connect', () =>
-      socket.write(
-        `${JSON.stringify({
-          token,
-          tool: 'send_notification',
-          arguments: { message: 'Isolated fixture, never real email', callId: randomUUID(), label }
-        })}\n`
-      )
-    );
-    socket.on('data', (chunk) => {
-      body += chunk;
-    });
-    socket.once('error', reject);
-    socket.once('end', () => {
-      try {
-        resolve(JSON.parse(body));
-      } catch (error) {
-        reject(error);
-      }
-    });
+async function invoke(endpoint: string, token: string, label?: 'urgent') {
+  const reply = await callBuiltinMcp(endpoint, token, 'send_notification', {
+    message: 'Isolated fixture, never real email',
+    ...(label === undefined ? {} : { label })
   });
+  return 'error' in reply ? { error: reply.error?.split(':')[0] } : reply;
 }
 
 describe('notification capability across control reconnection', () => {
@@ -132,8 +112,8 @@ describe('notification capability across control reconnection', () => {
         userId: 7,
         source: 'MANUAL'
       });
-      const endpoint = descriptor.environment!.MAR_NOTIFICATION_MCP_ENDPOINT!;
-      const token = descriptor.environment!.MAR_NOTIFICATION_MCP_TOKEN!;
+      const endpoint = descriptor.url!;
+      const token = descriptor.headers!['Authorization']!;
       expect(await invoke(endpoint, token, 'urgent')).toEqual({ result: { submitted: true } });
       expect(sends).toHaveLength(1);
       expect(sends[0]?.payload).toMatchObject({ apiVersion: 3, label: 'urgent' });

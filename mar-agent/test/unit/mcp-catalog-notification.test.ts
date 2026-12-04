@@ -4,10 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import {
-  MCP_CATALOG_LIMITS,
-  MarAgentMcpClientPool
-} from '../../src/runner/mar-agent/mcp-client-pool.js';
+import { MCP_CATALOG_LIMITS, MarAgentMcpClientPool } from '../../src/host/mcp/index.js';
 
 function deferred<T = void>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -253,7 +250,7 @@ describe('MCP catalog notifications', () => {
   });
 
   it.each([{ sse: false }, { listChanged: false, initialNotification: true }])(
-    'still enumerates warm HTTP catalogs without a reliable notification contract: %j',
+    'reuses warm HTTP catalogs within the bounded no-notification interval: %j',
     async (options) => {
       const cwd = await temporaryDirectory();
       const f = await fixture(options);
@@ -264,6 +261,14 @@ describe('MCP catalog notifications', () => {
         const initialCount = f.listCount();
         if (options.sse === false) expect(initialCount).toBe(1);
         await pool.refreshForExecution();
+        expect(f.listCount()).toBe(initialCount);
+        const future = Date.now() + 31_000;
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(future);
+        try {
+          await pool.refreshForExecution();
+        } finally {
+          clock.mockRestore();
+        }
         expect(f.listCount()).toBe(initialCount + 1);
         expect(pool.catalog().tools[0]?.definition.description).toBe(
           `Catalog generation ${initialCount + 1}`

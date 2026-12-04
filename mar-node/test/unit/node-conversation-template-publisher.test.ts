@@ -440,6 +440,16 @@ describe('Node conversation template publication', () => {
     await expect(
       fixture.operations['conversation.template.source.inspect']!({
         mode: 'DRAFT_TEST',
+        draft: {
+          ...fixture.draft,
+          networkMode: 'UNRESTRICTED',
+          mcpIds: ['mcp-local', 'mcp-remote']
+        }
+      })
+    ).resolves.toMatchObject({ valid: true });
+    await expect(
+      fixture.operations['conversation.template.source.inspect']!({
+        mode: 'DRAFT_TEST',
         draft: { ...fixture.draft, mcpIds: ['mcp-missing'] }
       })
     ).resolves.toMatchObject({ valid: false, code: 'CONVERSATION_TEMPLATE_MCP_INVALID' });

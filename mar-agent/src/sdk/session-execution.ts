@@ -16,7 +16,7 @@ import type {
 import { AgentError } from '../error.js';
 import type { SessionModelMessage } from '../session/model-request.js';
 import type { ExecutionToolSources } from './extension-tools.js';
-import type { ExecutionHandle } from './types.js';
+import type { ExecutionHandle, SteerResult } from './types.js';
 import {
   createExecutionModelResources,
   createModelTurnSession,
@@ -113,14 +113,24 @@ export class SessionExecution {
   >;
   // The handle exists before its first input is committed. This only gates entry to the mailbox.
   readonly #steerReady = Promise.withResolvers<void>();
+  readonly #startingSteers = new Set<Promise<SteerResult>>();
   readonly #steerAdmission = new AbortController();
   get steerAdmissionSignal(): AbortSignal {
     return this.#steerAdmission.signal;
   }
   private readonly steer: NonNullable<SessionExecutionContext['steer']> = async (input, source) => {
     if (input.expectedExecutionId !== this.executionId) return { status: 'notAccepted' };
-    if (!this.#bindings.steer) await this.#steerReady.promise;
-    return this.#bindings.steer?.(input, source) ?? { status: 'notAccepted' };
+    if (this.#bindings.steer) return this.#bindings.steer(input, source);
+    const admitted = this.#steerReady.promise.then(
+      (): Promise<SteerResult> | SteerResult =>
+        this.#bindings.steer?.(input, source) ?? { status: 'notAccepted' }
+    );
+    this.#startingSteers.add(admitted);
+    try {
+      return await admitted;
+    } finally {
+      this.#startingSteers.delete(admitted);
+    }
   };
 
   bindViews(
@@ -131,10 +141,12 @@ export class SessionExecution {
     Object.assign(this.#bindings, views);
   }
 
-  acceptSteer(steer: NonNullable<SessionExecutionContext['steer']>): void {
+  async acceptSteer(steer: NonNullable<SessionExecutionContext['steer']>): Promise<void> {
     if (this.steerAdmissionSignal.aborted) return;
     this.#bindings = { ...this.#bindings, steer };
     this.#steerReady.resolve();
+    // Guidance waiting for the first input must reach the mailbox before the first model request.
+    await Promise.allSettled(this.#startingSteers);
   }
 
   closeSteerAdmission(): void {
@@ -255,13 +267,11 @@ export class SessionExecution {
     acquireLease(): Promise<Parameters<SessionExecution['adoptLease']>[0]>;
     waitForInputs(): Promise<void>;
     bindCommittedInputs(): void;
-    refreshAdapters(): Promise<void>;
   }): Promise<void> {
     this.controller.signal.throwIfAborted();
     this.adoptLease(await input.acquireLease());
     await input.waitForInputs();
     input.bindCommittedInputs();
-    await input.refreshAdapters();
   }
 
   get finalAnswer(): string | undefined {

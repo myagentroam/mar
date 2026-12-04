@@ -421,6 +421,7 @@ export const nodeCapabilitiesSchema = z
     terminalDirect: terminalDirectCapabilitySchema.optional(),
     browser: browserCapabilitySchema.optional(),
     browserSettings: z.literal(true).optional(),
+    durableExecutionInput: z.literal(true).optional(),
     remoteDesktop: remoteDesktopCapabilitySchema.optional(),
     sessionAside: sessionAsideCapabilitySchema.optional(),
     sessionCollaboration: z.literal(true).optional(),

@@ -9,10 +9,7 @@ import {
 } from '../../src/runner/mar-agent/session-runtime-registry.js';
 import type { MarAgentRuntimeRequest } from '../../src/runner/mar-agent/session-runtime.js';
 import { MarAgentRuntimeModelFactory } from '../../src/runner/mar-agent/runtime-model-factory.js';
-import {
-  MarAgentMcpClientCache,
-  MarAgentMcpClientPool
-} from '../../src/runner/mar-agent/mcp-client-pool.js';
+import { MarAgentMcpClientCache, MarAgentMcpClientPool } from '@myagentroam/agent/host/mcp';
 import * as operational from '../../src/operational.js';
 
 function deferred() {
@@ -49,7 +46,16 @@ async function fixture() {
   const hosts: Parameters<typeof createSdkAgent>[0]['host'][] = [];
   const createAgent = vi.fn(async (input: Parameters<typeof createSdkAgent>[0]) => {
     hosts.push(input.host);
-    return agent;
+    return {
+      ...agent,
+      async dispose() {
+        try {
+          await agent.dispose();
+        } finally {
+          await input.host.dispose().catch(() => undefined);
+        }
+      }
+    };
   });
   const releaseEnvironment = vi.fn();
   const computer = vi.fn(async (_alias: string) => undefined);
@@ -73,6 +79,13 @@ async function fixture() {
     promote,
     computer
   );
+  // Simulate preparation at the first Execution, not while opening its Runtime.
+  const acquireRuntime = registry.acquire.bind(registry);
+  vi.spyOn(registry, 'acquire').mockImplementation(async (...args) => {
+    const use = await acquireRuntime(...args);
+    await use.runtime.host.prepareExecution(use.runtime.session.id, args[1].signal);
+    return use;
+  });
   const model: MarAgentRuntimeRequest['model'] = {
     id: 'fixture',
     name: 'Fixture',
@@ -203,7 +216,7 @@ it('reserves both known aliases before opening and releases one Runtime through 
     await release;
     expect(f.agent.dispose).toHaveBeenCalledOnce();
     expect(f.releaseEnvironment).toHaveBeenCalledOnce();
-    expect(f.releases[0]).toHaveBeenCalledOnce();
+    expect(f.acquireMcp).not.toHaveBeenCalled();
     expect(f.registry.findRuntime('bootstrap')).toBeUndefined();
     expect(f.registry.findRuntime('native-session')).toBeUndefined();
   } finally {
@@ -226,7 +239,7 @@ it('handles promotion reentering release without publishing or disposing the Run
     first.finish();
     await release;
     expect(f.agent.dispose).toHaveBeenCalledOnce();
-    expect(f.releases[0]).toHaveBeenCalledOnce();
+    expect(f.acquireMcp).not.toHaveBeenCalled();
   } finally {
     await f.close();
   }
@@ -354,8 +367,9 @@ it('reuses the Host across Execution MCP changes and logs only actual Host chang
       headers: { Authorization: value }
     },
     {
-      name: 'implicit',
+      name: 'credential-stdio',
       transport: 'STDIO',
+      lifecycle: 'EXECUTION',
       command: 'fixture',
       environment: { MAR_CTL_USER_TOKEN: value }
     }
@@ -539,7 +553,7 @@ it('preserves the opening error when rollback also fails and permits a fresh acq
       throw new Error('ENVIRONMENT_FAILED');
     });
     await expect(f.registry.acquire(f.request, f.run('failed'))).rejects.toThrow('OPEN_FAILED');
-    expect(f.releases[0]).toHaveBeenCalledOnce();
+    expect(f.acquireMcp).not.toHaveBeenCalled();
     expect(f.releaseEnvironment).toHaveBeenCalledOnce();
     expect(operational.nodeLog).toHaveBeenCalledWith(
       'runner.mar-agent.runtime.cleanup_failed',

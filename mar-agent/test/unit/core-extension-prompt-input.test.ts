@@ -102,7 +102,7 @@ describe('Core prompt admission before the actual writer', () => {
     ).rejects.toHaveProperty('code', 'MAR_AGENT_SESSION_INPUT_INVALID');
   });
 
-  it('cancels a waiting admission without a late input write and allows the next run', async () => {
+  it('cancels a waiting admission without adding it to model context and allows the next run', async () => {
     let context!: SessionExtensionContext;
     let entered!: () => void;
     let release!: () => void;
@@ -137,7 +137,7 @@ describe('Core prompt admission before the actual writer', () => {
     release();
     expect(await handle.result()).toHaveProperty('status', 'cancelled');
     expect(f.adapter.requests).toHaveLength(0);
-    expect((await context.session!.describe()).userTurns).toBe(0);
+    expect((await context.session!.describe()).userTurns).toBe(1);
     expect(await f.session.run({ prompt: 'recover' }).result()).toHaveProperty(
       'status',
       'completed'
@@ -179,7 +179,7 @@ describe('Core prompt admission before the actual writer', () => {
     expect(compact?.status).toBe('completed');
   });
 
-  it('rejects malformed rewritten content before any native input write', async () => {
+  it('rejects malformed rewritten content without dropping the original receipt', async () => {
     let context!: SessionExtensionContext;
     const f = await fixture(
       [
@@ -201,10 +201,10 @@ describe('Core prompt admission before the actual writer', () => {
       errorCode: 'MAR_AGENT_SESSION_INPUT_INVALID'
     });
     expect(f.adapter.requests).toHaveLength(0);
-    expect((await context.session!.describe()).userTurns).toBe(0);
+    expect((await context.session!.describe()).userTurns).toBe(1);
   });
 
-  it('loads real tools, rewrites native input before storage, and preserves context on restore', async () => {
+  it('loads real tools, rewrites model input, and preserves context on restore', async () => {
     let context!: SessionExtensionContext;
     let calls = 0;
     const f = await fixture(
@@ -266,7 +266,7 @@ describe('Core prompt admission before the actual writer', () => {
     expect(calls).toBe(2);
   });
 
-  it('does not write or request a model when native input is handled without next', async () => {
+  it('retains only the receipt when native input is handled without next', async () => {
     let context!: SessionExtensionContext;
     const f = await fixture(
       [
@@ -287,7 +287,7 @@ describe('Core prompt admission before the actual writer', () => {
       finalAnswer: ''
     });
     expect(f.adapter.requests).toHaveLength(0);
-    expect((await context.session!.describe()).userTurns).toBe(0);
+    expect((await context.session!.describe()).userTurns).toBe(1);
     expect((await context.session!.messages()).messages).toEqual([]);
   });
 

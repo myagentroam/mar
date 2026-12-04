@@ -1,4 +1,3 @@
-import { withMarctlGuide } from '../mcp/marctl-guide.js';
 import {
   CodexAppServerClient,
   isCodexRolloutMissingError,
@@ -319,14 +318,11 @@ export class CodexRunner extends AbstractRunner<'codex'> {
     secrets: Readonly<Record<string, string>>,
     executionServers: readonly import('../mcp/model.js').ResolvedMcpServer[] = []
   ): unknown {
-    const servers = withMarctlGuide(
-      super.mcpConfiguration(
-        raw,
-        secrets,
-        executionServers
-      ) as readonly import('../mcp/model.js').ResolvedMcpServer[],
-      secrets
-    );
+    const servers = super.mcpConfiguration(
+      raw,
+      secrets,
+      executionServers
+    ) as readonly import('../mcp/model.js').ResolvedMcpServer[];
     return Object.fromEntries(
       servers.map((server) => [
         server.name,

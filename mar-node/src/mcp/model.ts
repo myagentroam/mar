@@ -1,4 +1,5 @@
 import type { McpInstallationConfiguration, McpRuntimeDescriptor } from '@myagentroam/protocol';
+import type { McpServerConfiguration } from '@myagentroam/agent/host/mcp';
 
 /** Runtime-ready MCP installation resolved from Node persistence at execution start. */
 export interface NodeMcpInstallation {
@@ -14,19 +15,7 @@ export interface NodeMcpInstallation {
   readonly installedAt: number;
 }
 
-export interface ResolvedMcpServer {
-  readonly name: string;
+export interface ResolvedMcpServer extends McpServerConfiguration {
+  /** Node-only provenance used to enforce reserved namespaces. */
   readonly origin?: 'BUILTIN' | 'USER';
-  /** Trusted publication policy, keyed by raw tool name; remote annotations never grant callers. */
-  readonly allowedToolCallers?: Readonly<Record<string, readonly ('direct' | 'programmatic')[]>>;
-  readonly sourceIdentity?: string;
-  /** Trusted non-secret Host principal; never inferred from a token value. */
-  readonly authorizationIdentity?: string;
-  readonly lifecycle?: 'SHARED' | 'EXECUTION';
-  readonly transport: 'STDIO' | 'HTTP';
-  readonly command?: string;
-  readonly args?: readonly string[];
-  readonly environment?: Readonly<Record<string, string>>;
-  readonly url?: string;
-  readonly headers?: Readonly<Record<string, string>>;
 }

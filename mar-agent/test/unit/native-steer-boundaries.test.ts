@@ -148,6 +148,68 @@ async function waitForGate(
 }
 
 describe('initial input commit evidence on cancellation', () => {
+  it('persists public text and restores the separate model text on a later execution', async () => {
+    const f = await fixture();
+    f.release();
+    const handle = f.session.run({
+      prompt: 'User text',
+      modelText: 'Model text with attachment location',
+      clientMessageId: 'with-model-text'
+    });
+    await expect(handle.initialInputCommit()).resolves.toBe(true);
+    await expect(handle.result()).resolves.toMatchObject({ status: 'completed' });
+    expect(userContents(f.requests[0]!)).toEqual(['Model text with attachment location']);
+    expect(await userHistory(f)).toMatchObject([{ text: 'User text' }]);
+    await f.agent.dispose();
+    const reopened = await f.create();
+    cleanups.push(() => reopened.dispose());
+    const session = await reopened.openSession(f.session.id);
+    await expect(session.run({ prompt: 'next input' }).result()).resolves.toMatchObject({
+      status: 'completed'
+    });
+    expect(userContents(f.requests[1]!)).toEqual([
+      'Model text with attachment location',
+      'next input'
+    ]);
+  });
+
+  it('acknowledges while host preparation is blocked and keeps one message after Stop', async () => {
+    const entered = Promise.withResolvers<void>();
+    const f = await fixture({
+      hostFactory: (options) => {
+        const host = new LocalAgentHost(options);
+        vi.spyOn(host, 'prepareExecution').mockImplementationOnce(async (_sessionId, signal) => {
+          entered.resolve();
+          await new Promise<void>((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          });
+        });
+        return host;
+      }
+    });
+    const handle = f.session.run({ prompt: 'accepted before MCP', clientMessageId: 'durable' });
+    await waitForGate(handle, entered.promise, 'host preparation');
+    await expect(handle.initialInputCommit()).resolves.toBe(true);
+    handle.cancel();
+    await expect(handle.result()).resolves.toMatchObject({
+      status: 'cancelled',
+      initialInputCommitted: true
+    });
+    expect(await userHistory(f)).toMatchObject([
+      { text: 'accepted before MCP', clientMessageId: 'durable' }
+    ]);
+    expect(f.requests).toEqual([]);
+    await f.agent.dispose();
+    const reopened = await f.create();
+    cleanups.push(() => reopened.dispose());
+    const session = await reopened.openSession(f.session.id);
+    f.release();
+    await expect(session.run({ prompt: 'next authorized input' }).result()).resolves.toMatchObject({
+      status: 'completed'
+    });
+    expect(userContents(f.requests[0]!)).toEqual(['next authorized input']);
+  });
+
   it.each([false, true])('reports whether the initial input was saved (%s)', async (committed) => {
     const f = await fixture();
     const handle = f.session.run({ prompt: 'cancelled input', clientMessageId: 'input-to-stop' });
@@ -161,7 +223,7 @@ describe('initial input commit evidence on cancellation', () => {
     expect(history.entries.some((entry) => entry.kind === 'user')).toBe(committed);
   });
 
-  it('does not write or start the model after a stop during initial prompt admission', async () => {
+  it('retains the durable receipt without starting the model after Stop during the input hook', async () => {
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const f = await fixture({
@@ -184,12 +246,12 @@ describe('initial input commit evidence on cancellation', () => {
       await waitForGate(handle, entered.promise, 'initial prompt admission');
       handle.cancel();
       release.resolve();
-      await expect(handle.initialInputCommit()).resolves.toBe(false);
+      await expect(handle.initialInputCommit()).resolves.toBe(true);
       await expect(handle.result()).resolves.toMatchObject({
         status: 'cancelled',
-        initialInputCommitted: false
+        initialInputCommitted: true
       });
-      expect(await userHistory(f)).toEqual([]);
+      expect(await userHistory(f)).toMatchObject([{ text: 'stopped before the writer' }]);
       expect(f.requests).toEqual([]);
     } finally {
       handle.cancel();
@@ -374,7 +436,7 @@ describe('native steer acceptance boundaries', () => {
         cancelled ? 'execution.cancelled' : 'execution.failed'
       );
       expect(f.requests).toHaveLength(0);
-      expect(await userHistory(f)).toEqual([]);
+      expect(await userHistory(f)).toMatchObject([{ text: 'initial' }]);
     }
   );
 
@@ -1243,7 +1305,7 @@ describe('native steer acceptance boundaries', () => {
       );
       expect(f.requests).toHaveLength(handled ? 0 : 2);
       expect((await userHistory(f)).map((entry) => entry.kind === 'user' && entry.text)).toEqual(
-        handled ? [] : ['initial', 'accepted guidance']
+        handled ? ['initial'] : ['initial', 'accepted guidance']
       );
     }
   );

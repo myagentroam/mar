@@ -24,6 +24,49 @@ import type { createExecutionModelContext } from './execution-model-context.js';
 import type { InternalExecutionOptions } from './session-execution.js';
 import type { RunInput } from './types.js';
 
+/** Store the original user input before cancellable execution preparation starts. */
+export async function receiveInitialUserInput(input: {
+  store: Pick<SessionStore, 'append' | 'persistInputImages'>;
+  sessionId: string;
+  executionId: string;
+  turnId: string;
+  request: RunInput;
+  source?: ExtensionInputSource | undefined;
+  signal: AbortSignal;
+  recordCommit(state: boolean | undefined): void;
+}): Promise<SessionRecord> {
+  const { store, sessionId, executionId, turnId, request, signal, recordCommit } = input;
+  signal.throwIfAborted();
+  const images = request.images?.length
+    ? await store.persistInputImages(sessionId, request.images)
+    : [];
+  signal.throwIfAborted();
+  recordCommit(undefined);
+  const record = await store
+    .append(
+      sessionId,
+      {
+        type: 'turn.user',
+        payload: {
+          prompt: request.prompt,
+          initialReceipt: true,
+          ...(input.source === undefined ? {} : { source: input.source }),
+          ...(request.clientMessageId ? { clientMessageId: request.clientMessageId } : {}),
+          ...(images.length ? { images } : {})
+        },
+        executionId,
+        turnId
+      },
+      { signal }
+    )
+    .catch((error: unknown) => {
+      if (signal.aborted && error === signal.reason) recordCommit(false);
+      throw error;
+    });
+  recordCommit(true);
+  return record;
+}
+
 /** Owns committed input, mailbox admission and live projection for one Execution. */
 export function createExecutionInput(input: {
   host: ResourcePublisher;
@@ -96,7 +139,8 @@ export function createExecutionInput(input: {
       recordId: string,
       metadata: NonNullable<ModelMessage['metadata']>
     ) => void,
-    recordInitialInputCommit?: (state: boolean | undefined) => void
+    recordInitialInputCommit?: (state: boolean | undefined) => void,
+    received?: SessionRecord
   ) => {
     call.signal.throwIfAborted();
     if (content.images?.length && !model().inputCapabilities.includes('IMAGE'))
@@ -135,22 +179,32 @@ export function createExecutionInput(input: {
       const images = modelImages?.length
         ? await store.persistInputImages(sessionId, modelImages)
         : [];
-      // From write admission until a receipt, an I/O failure is not evidence of absence.
+      const payload = {
+        ...metadata,
+        prompt: content.text,
+        ...(smartCompaction ? { smartCompaction: true } : {}),
+        ...(content.modelText === undefined ? {} : { modelText: content.modelText }),
+        ...(content.context === undefined ? {} : { context: content.context }),
+        ...(content.modelContext === undefined ? {} : { modelContext: content.modelContext }),
+        ...(images.length ? { images } : {})
+      };
+      // Apply the accepted input to model context only after the prompt hook admits it.
       recordInitialInputCommit?.(undefined);
       const record = await store
         .append(
           sessionId,
           {
-            type,
-            payload: {
-              ...metadata,
-              prompt: content.text,
-              ...(smartCompaction ? { smartCompaction: true } : {}),
-              ...(content.modelText === undefined ? {} : { modelText: content.modelText }),
-              ...(content.context === undefined ? {} : { context: content.context }),
-              ...(content.modelContext === undefined ? {} : { modelContext: content.modelContext }),
-              ...(images.length ? { images } : {})
-            },
+            ...(received === undefined
+              ? { type, payload }
+              : {
+                  type: 'model.context' as const,
+                  payload: {
+                    role: 'user',
+                    content: content.modelText ?? content.text,
+                    inputRef: received.recordId,
+                    input: { ...payload, deferred: true }
+                  }
+                }),
             executionId,
             turnId
           },
@@ -162,10 +216,13 @@ export function createExecutionInput(input: {
           throw error;
         });
       recordInitialInputCommit?.(true);
-      commitEvidence(record.recordId);
-      const inputMetadata = inputMetadataFromRecord(record);
+      const inputRef = received?.recordId ?? record.recordId;
+      commitEvidence(inputRef);
+      const inputMetadata = inputMetadataFromRecord(
+        received === undefined ? record : { ...received, payload }
+      );
       setSmartInput({
-        recordId: record.recordId,
+        recordId: inputRef,
         eligible: smartCompaction,
         requested: false
       });
@@ -173,13 +230,15 @@ export function createExecutionInput(input: {
         content: content.modelText ?? content.text,
         metadata: inputMetadata
       });
-      projectCommitted(actualContent, record.recordId, inputMetadata);
+      projectCommitted(actualContent, inputRef, inputMetadata);
+      const projected = messages.findLast((message) => message.metadata?.recordId === inputRef);
+      if (projected) messageSources.set(projected, record);
       for (const text of content.modelContext ?? content.context ?? [])
         messages.push({ role: 'user', content: text, contextKind: 'contextual' });
       if (metadata.clientMessageId)
         await store.append(sessionId, {
           type: 'input.applied',
-          payload: { inputRef: record.recordId },
+          payload: { inputRef },
           executionId,
           turnId
         });
@@ -315,6 +374,7 @@ export function createExecutionInput(input: {
   const startInitialInput = async (ports: {
     input: RunInput;
     internal: InternalExecutionOptions;
+    received?: SessionRecord | undefined;
     restoredImages: boolean;
     operation<T>(action: (call: ExtensionOperationContext) => T): T;
     admit(
@@ -365,15 +425,17 @@ export function createExecutionInput(input: {
         (actual, _recordId, metadata) => {
           ports.project(actual, metadata);
         },
-        ports.recordInitialInputCommit
+        ports.received ? undefined : ports.recordInitialInputCommit,
+        ports.received
       );
       if (internal.inputSource === undefined) await ports.notifyInitialUserInput();
       return {};
     };
     const { input: request, internal } = ports;
+    const modelText = internal.modelText ?? request.modelText;
     const content: ExtensionPromptInput = {
       text: request.prompt,
-      ...(internal.modelText === undefined ? {} : { modelText: internal.modelText }),
+      ...(modelText === undefined ? {} : { modelText }),
       ...(internal.inputContext === undefined ? {} : { context: internal.inputContext }),
       ...(internal.modelContext === undefined ? {} : { modelContext: internal.modelContext }),
       ...(request.images === undefined ? {} : { images: request.images })
