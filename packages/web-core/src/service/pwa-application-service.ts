@@ -298,10 +298,14 @@ export function createPwaApplicationService(
       if (disposed) return;
       if (active === null && container?.controller != null)
         throw new Error('Controller identity unavailable');
-      if (active !== null && activeStatus === undefined)
-        throw new Error('Active worker unavailable');
       if (waiting !== null && waitingStatus === undefined)
         throw new Error('Waiting worker unavailable');
+      const waitingReady =
+        waitingStatus?.supported === true && waitingStatus.entry && !waitingStatus.degraded;
+      // The waiting worker verifies its own entry and the browser confirms
+      // takeover. The worker being replaced is not part of that handoff.
+      if (!waitingReady && active !== null && activeStatus === undefined)
+        throw new Error('Active worker unavailable');
       if (value?.installing && active === null && waiting === null) {
         publish({ offline: 'preparing', checked: true });
         if (!updateSucceeded) throw new Error('Update check failed');
@@ -330,7 +334,7 @@ export function createPwaApplicationService(
             version: waitingStatus.version,
             buildId: waitingStatus.buildId
           };
-          if (!waitingStatus.entry || waitingStatus.degraded) unavailableUpdate = prepared;
+          if (!waitingReady) unavailableUpdate = prepared;
           else if (waitingStatus.buildId !== identity.buildId) update = prepared;
           else reload = prepared;
         } else if (
@@ -367,7 +371,7 @@ export function createPwaApplicationService(
         });
         if (waiting !== null && waiting === startupTarget && (update ?? reload) !== undefined)
           await applyUpdate();
-        if (waitingStatus?.supported === true && (!waitingStatus.entry || waitingStatus.degraded))
+        if (waitingStatus?.supported === true && !waitingReady)
           throw new Error('Waiting worker not ready');
         if (activeReloadUnavailable) throw new Error('Active worker not ready');
         if (!updateSucceeded) throw new Error('Update check failed');

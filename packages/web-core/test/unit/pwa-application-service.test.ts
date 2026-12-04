@@ -566,6 +566,53 @@ describe('PWA application update coordination', () => {
     f.service.dispose();
   });
 
+  it('applies a prepared update on browser reload without a status reply from the old worker', async () => {
+    vi.useFakeTimers();
+    const f = fixture('active', true, 'reload');
+    f.active.postMessage.mockImplementation(() => undefined);
+    const waiting = f.makeWorker('next');
+    const status = waiting.postMessage.getMockImplementation()!;
+    waiting.postMessage.mockImplementation((data, ports) => {
+      if (data.type === 'MAR_PWA_APPLY') {
+        ports[0]!.postMessage({ applied: true });
+        f.registration.waiting = null;
+        f.registration.active = waiting as unknown as ServiceWorker;
+        f.container.controller = waiting as unknown as ServiceWorker;
+        f.container.dispatchEvent(new Event('controllerchange'));
+      } else {
+        status(data, ports);
+      }
+    });
+    f.registration.waiting = waiting as unknown as ServiceWorker;
+    try {
+      const checked = f.service.checkForUpdate().catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(3_001);
+      expect(await checked).toBeUndefined();
+      expect(f.reload).toHaveBeenCalledOnce();
+    } finally {
+      f.service.dispose();
+    }
+  });
+
+  it('keeps the current update state when the old worker is silent and the waiting entry is unavailable', async () => {
+    vi.useFakeTimers();
+    const f = fixture('active', true, 'reload');
+    f.active.postMessage.mockImplementation(() => undefined);
+    const waiting = f.makeWorker('next', { degraded: false, entry: false });
+    f.registration.waiting = waiting as unknown as ServiceWorker;
+    try {
+      const before = f.service.state.value;
+      const checked = f.service.checkForUpdate().catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(3_001);
+      expect(await checked).toBeInstanceOf(Error);
+      expect(f.service.state.value).toEqual(before);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(f.reload).not.toHaveBeenCalled();
+    } finally {
+      f.service.dispose();
+    }
+  });
+
   it('does not auto-activate an update that finishes downloading after reload startup', async () => {
     const f = fixture('active', true, 'reload');
     await f.service.start();
