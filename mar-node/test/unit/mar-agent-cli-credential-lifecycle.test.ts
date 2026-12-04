@@ -19,7 +19,7 @@ type CreateAgent = NonNullable<
   NonNullable<ConstructorParameters<typeof MarAgentManagedRunController>[2]>['createAgent']
 >;
 
-const runCredentialLifecycle = async (usesGit: boolean, explicitLifecycle: boolean) => {
+const runCredentialLifecycle = async (usesGit: boolean, usesPrivateMcpEnvironment: boolean) => {
   const root = await mkdtemp(join(tmpdir(), 'mar-cli-warm-'));
   const log = vi.spyOn(operational, 'nodeLog').mockImplementation(() => undefined);
   const git = new GitExecutionService({ directory: join(root, 'git') });
@@ -70,6 +70,7 @@ const runCredentialLifecycle = async (usesGit: boolean, explicitLifecycle: boole
               mode: 'run' as const,
               signal: new AbortController().signal
             };
+            await host.prepareExecution?.(context.sessionId, context.signal);
             const visible = await host.listExecutionExtensions?.({
               ...context,
               claimExecutionScope: true
@@ -253,11 +254,11 @@ const runCredentialLifecycle = async (usesGit: boolean, explicitLifecycle: boole
   const mcpServer = (token: string) => ({
     name: 'credential-fixture',
     transport: 'STDIO',
-    ...(explicitLifecycle ? { lifecycle: 'EXECUTION' } : {}),
+    lifecycle: 'EXECUTION',
     command: process.execPath,
     authorizationIdentity: 'fixture-user',
     args: [fileURLToPath(new URL('../support/mar-agent-mcp-server.mjs', import.meta.url))],
-    environment: explicitLifecycle
+    environment: usesPrivateMcpEnvironment
       ? { PRIVATE_EXECUTION_VALUE: token }
       : { MAR_CTL_USER_TOKEN: token, MAR_TEST_REPORT_CLI_TOKEN: '1' }
   });
@@ -284,8 +285,8 @@ const runCredentialLifecycle = async (usesGit: boolean, explicitLifecycle: boole
     ]);
     expect(observed[1]?.oldCredential).toBe('missing');
     expect(observed[2]?.oldCredential).toBe('missing');
-    expect(observed[0]?.mcp).toContain(explicitLifecycle ? 'fixture' : 'fixture-first');
-    expect(observed[1]?.mcp).toContain(explicitLifecycle ? 'fixture' : 'fixture-second');
+    expect(observed[0]?.mcp).toContain(usesPrivateMcpEnvironment ? 'fixture' : 'fixture-first');
+    expect(observed[1]?.mcp).toContain(usesPrivateMcpEnvironment ? 'fixture' : 'fixture-second');
     expect(catalogSources[0]).toHaveLength(1);
     expect(catalogSources[1]).toEqual(catalogSources[0]);
     expect(retained).toHaveLength(2);
@@ -345,6 +346,6 @@ it.each([
   [false, true],
   [true, true]
 ])(
-  'rotates CLI credentials without losing warm resources and isolates old executions and principals (Git: %s, explicit Execution MCP: %s)',
+  'rotates CLI credentials without losing warm resources and isolates old executions and principals (Git: %s, private MCP environment: %s)',
   runCredentialLifecycle
 );

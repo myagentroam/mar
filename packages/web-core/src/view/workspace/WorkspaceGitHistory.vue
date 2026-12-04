@@ -8,18 +8,12 @@ import './file-tooltip-trigger.css';
 import { MarOption, MarOptionGroup, MarSelect } from '@myagentroam/mar-ui/select';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarAlert } from '@myagentroam/mar-ui/alert';
-import {
-  MarDropdown,
-  MarDropdownItem,
-  MarDropdownMenu,
-  type MarDropdownInstance
-} from '@myagentroam/mar-ui/dropdown';
+import { MarDropdown, MarDropdownItem, MarDropdownMenu } from '@myagentroam/mar-ui/dropdown';
 import type { MessageType } from '../../model/message-feedback.js';
 import { errorMessage } from '../../util/error-presentation.js';
-import { isSupportContextMenu, preventNativeContextMenu } from '../../util/context-menu.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
-import { computed, nextTick, ref, shallowRef, watch, watchEffect } from 'vue';
+import { computed, ref, watch, watchEffect } from 'vue';
 import type { HistoryCommit, HistoryFile } from '../../model/workspace-git.js';
 import type { WorkspaceGitService } from '../../service/workspace-git-service.js';
 import { translate } from '../../service/locale-preference-service.js';
@@ -30,6 +24,7 @@ import {
 } from '../../util/git-history-graph.js';
 import { managementDateTime } from '../../util/time-presentation.js';
 import { shortChange } from '../../util/workspace-git.js';
+import { useRowContextMenu } from '../overlays/row-context-menu.js';
 import FileTypeIcon from './FileTypeIcon.vue';
 
 const props = defineProps<{ readonly service: WorkspaceGitService }>();
@@ -97,11 +92,9 @@ const historyRepositoryPath = ref(props.service.historyRepositoryPath.value);
 const selectedHistoryRefs = ref([...props.service.selectedHistoryRefs.value]);
 const expandedHistoryCommits = ref<string[]>([]);
 const expandedHistoryDirectories = ref<Record<string, readonly string[]>>({});
-const historyMenu = ref<MarDropdownInstance>();
-const historyMenuTarget = shallowRef<{
-  readonly hash: string;
-  readonly anchor: { readonly contextElement: HTMLElement; getBoundingClientRect(): DOMRect };
-}>();
+// The history source owns the open row; the row's dropdown owns placement and focus.
+const contextMenus = useRowContextMenu();
+let openCommitMenu: string | undefined;
 watch(props.service.historyRepositoryPath, (path) => {
   historyRepositoryPath.value = path;
 });
@@ -111,7 +104,7 @@ watch(props.service.selectedHistoryRefs, (refs) => {
 watch(props.service.historySource, () => {
   expandedHistoryCommits.value = [];
   expandedHistoryDirectories.value = {};
-  closeHistoryContextMenu();
+  closeCommitMenu();
 });
 const historyRepositorySelection = computed({
   get: () =>
@@ -155,35 +148,21 @@ function historyTime(value: number): string {
   return Number.isFinite(value) ? managementDateTime(value) : '-';
 }
 
-function openHistoryContextMenu(hash: string, event: MouseEvent): void {
-  if (
-    !historyCommits.value.some((commit) => commit.hash === hash) ||
-    !isSupportContextMenu() ||
-    !preventNativeContextMenu(event)
-  )
-    return;
-  const row = event.currentTarget as HTMLElement;
-  const rect = new DOMRect(event.clientX, event.clientY);
-  closeHistoryContextMenu();
-  const target = {
-    hash,
-    anchor: { contextElement: row, getBoundingClientRect: () => rect }
-  };
-  historyMenuTarget.value = target;
-  row.focus({ preventScroll: true });
-  void nextTick(() => {
-    if (historyMenuTarget.value === target) historyMenu.value?.handleOpen();
-  });
+function closeCommitMenu(): void {
+  contextMenus.close(openCommitMenu);
 }
 
-function closeHistoryContextMenu(): void {
-  historyMenu.value?.handleClose();
-  historyMenuTarget.value = undefined;
+function setCommitMenuVisible(hash: string, visible: boolean): void {
+  if (visible) {
+    const previous = openCommitMenu;
+    openCommitMenu = hash;
+    if (previous !== undefined && previous !== hash) contextMenus.close(previous);
+  } else if (openCommitMenu === hash) {
+    openCommitMenu = undefined;
+  }
 }
 
-async function copyHistoryCommitId(): Promise<void> {
-  const hash = historyMenuTarget.value?.hash;
-  if (hash === undefined) return;
+async function copyHistoryCommitId(hash: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(hash);
     emit('notice', translate('generated.workspaceInspector.commitIdCopied'), 'info');
@@ -251,7 +230,8 @@ function toggleHistoryDirectory(commitHash: string, path: string): void {
 </script>
 
 <template>
-  <section ref="historyContainer" class="git-history" @scroll="closeHistoryContextMenu">
+  <!-- Commit commands belong to a row in this scrolling list, not to the toolbar. -->
+  <section ref="historyContainer" class="git-history" @scroll.self="closeCommitMenu">
     <div class="history-toolbar">
       <MarSelect
         v-model="historyRepositorySelection"
@@ -346,54 +326,87 @@ function toggleHistoryDirectory(commitHash: string, path: string): void {
     </MarRegionStatus>
     <ul v-show="historyCommits.length > 0" class="history-list">
       <li v-for="{ commit, graph } in historyGraphRows" :key="commit.hash" class="history-commit">
-        <button
-          v-tooltip="
-            `${commit.subject || translate('generated.workspaceInspector.untitled')}\n${commit.authorName} · ${historyTime(commit.committedAt)}${commit.refs.length > 0 ? `\n${commit.refs.join(', ')}` : ''}`
-          "
-          :aria-label="`${commit.subject || translate('generated.workspaceInspector.untitled')}\n${commit.authorName} · ${historyTime(commit.committedAt)}${commit.refs.length > 0 ? `\n${commit.refs.join(', ')}` : ''}`"
-          class="history-commit-row mar-inspector-row mar-inspector-row-action"
-          type="button"
-          @click="toggleHistoryCommit(commit)"
-          @contextmenu="openHistoryContextMenu(commit.hash, $event)"
+        <div
+          class="history-commit-header mar-inspector-row"
+          @contextmenu="contextMenus.open(commit.hash, $event)"
         >
-          <svg
-            class="history-graph"
-            :style="{ width: `${gitGraphWidth(graph)}px` }"
-            :viewBox="`0 0 ${gitGraphWidth(graph)} 38`"
-            aria-hidden="true"
+          <button
+            v-tooltip="
+              `${commit.subject || translate('generated.workspaceInspector.untitled')}\n${commit.authorName} · ${historyTime(commit.committedAt)}${commit.refs.length > 0 ? `\n${commit.refs.join(', ')}` : ''}`
+            "
+            :aria-label="`${commit.subject || translate('generated.workspaceInspector.untitled')}\n${commit.authorName} · ${historyTime(commit.committedAt)}${commit.refs.length > 0 ? `\n${commit.refs.join(', ')}` : ''}`"
+            class="history-commit-row mar-inspector-row-action"
+            type="button"
+            @click="toggleHistoryCommit(commit)"
           >
-            <path
-              v-for="(edge, edgeIndex) in graph.edges"
-              :key="`${commit.hash}:${edgeIndex}`"
-              class="history-graph-edge"
-              :class="`history-graph-color-${edge.color % 6}`"
-              :d="edge.path"
-            />
-            <circle class="history-graph-node-ring" :cx="gitGraphNodeX(graph)" cy="19" r="4.5" />
-            <circle
-              class="history-graph-node"
-              :class="`history-graph-color-${graph.lane % 6}`"
-              :cx="gitGraphNodeX(graph)"
-              cy="19"
-              r="3"
-            />
-          </svg>
-          <span class="history-content">
-            <span class="history-title-row">
-              <span class="history-subject">{{
-                commit.subject || translate('generated.workspaceInspector.untitled2')
-              }}</span>
-              <span
-                v-tooltip="refName"
-                v-for="refName in commit.refs"
-                :key="refName"
-                class="history-ref"
-                >{{ refName }}</span
-              >
+            <svg
+              class="history-graph"
+              :style="{ width: `${gitGraphWidth(graph)}px` }"
+              :viewBox="`0 0 ${gitGraphWidth(graph)} 38`"
+              aria-hidden="true"
+            >
+              <path
+                v-for="(edge, edgeIndex) in graph.edges"
+                :key="`${commit.hash}:${edgeIndex}`"
+                class="history-graph-edge"
+                :class="`history-graph-color-${edge.color % 6}`"
+                :d="edge.path"
+              />
+              <circle class="history-graph-node-ring" :cx="gitGraphNodeX(graph)" cy="19" r="4.5" />
+              <circle
+                class="history-graph-node"
+                :class="`history-graph-color-${graph.lane % 6}`"
+                :cx="gitGraphNodeX(graph)"
+                cy="19"
+                r="3"
+              />
+            </svg>
+            <span class="history-content">
+              <span class="history-title-row">
+                <span class="history-subject">{{
+                  commit.subject || translate('generated.workspaceInspector.untitled2')
+                }}</span>
+                <span
+                  v-tooltip="refName"
+                  v-for="refName in commit.refs"
+                  :key="refName"
+                  class="history-ref"
+                  >{{ refName }}</span
+                >
+              </span>
+              <small>{{ commit.authorName }} · {{ historyTime(commit.committedAt) }}</small>
             </span>
-            <small>{{ commit.authorName }} · {{ historyTime(commit.committedAt) }}</small>
-          </span>
-        </button>
+          </button>
+          <MarDropdown
+            :ref="contextMenus.bind(commit.hash)"
+            class="history-commit-actions"
+            trigger="click"
+            placement="bottom-start"
+            :offset="12"
+            :persistent="false"
+            @command="copyHistoryCommitId(commit.hash)"
+            @visible-change="setCommitMenuVisible(commit.hash, $event)"
+          >
+            <button
+              type="button"
+              class="history-commit-more mar-inspector-row-more mar-icon-action mar-icon-action--inline"
+              :aria-label="
+                translate('generated.workspaceInspector.commitActions', {
+                  subject: commit.subject || translate('generated.workspaceInspector.untitled')
+                })
+              "
+            >
+              <MarIcon name="more" />
+            </button>
+            <template #dropdown>
+              <MarDropdownMenu :aria-label="translate('generated.workspaceInspector.gitHistory')">
+                <MarDropdownItem command="copy" icon="copy">{{
+                  translate('generated.workspaceInspector.copyCommitId')
+                }}</MarDropdownItem>
+              </MarDropdownMenu>
+            </template>
+          </MarDropdown>
+        </div>
         <div
           v-if="expandedHistoryCommits.includes(commit.hash)"
           class="history-expanded"
@@ -515,25 +528,6 @@ function toggleHistoryDirectory(commitHash: string, path: string): void {
         </div>
       </li>
     </ul>
-    <MarDropdown
-      v-if="historyMenuTarget"
-      ref="historyMenu"
-      trigger="contextmenu"
-      virtual-triggering
-      :virtual-ref="historyMenuTarget.anchor"
-      placement="bottom-start"
-      :offset="2"
-      @command="copyHistoryCommitId"
-      @visible-change="!$event && (historyMenuTarget = undefined)"
-    >
-      <template #dropdown>
-        <MarDropdownMenu :aria-label="translate('generated.workspaceInspector.gitHistory')">
-          <MarDropdownItem command="copy" icon="copy">{{
-            translate('generated.workspaceInspector.copyCommitId')
-          }}</MarDropdownItem>
-        </MarDropdownMenu>
-      </template>
-    </MarDropdown>
     <MarButton
       v-if="historyError && readPlacement === 'append'"
       link
@@ -578,6 +572,7 @@ function toggleHistoryDirectory(commitHash: string, path: string): void {
   font-size: var(--mar-font-size-meta);
 }
 
+.history-commit-header,
 .history-commit-row,
 .history-files :deep(.mar-ui-button) {
   border-radius: var(--mar-radius-selection);
@@ -633,11 +628,28 @@ button.history-refresh {
   min-width: 0;
 }
 
+.history-commit-header {
+  display: flex;
+  align-items: center;
+}
+
+.history-commit-header .history-commit-actions {
+  display: contents;
+}
+
+@media (hover: hover) and (any-pointer: fine) and (not (any-pointer: coarse)) {
+  .history-commit-header:not(:hover, :focus-within)
+    .history-commit-more:not([aria-expanded='true']) {
+    opacity: 0;
+  }
+}
+
 .history-commit-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   border: 0;
   background: transparent;
   color: inherit;

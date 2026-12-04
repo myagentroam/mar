@@ -1,7 +1,7 @@
 import {
   isComposerAttachmentResourcePath,
   type DirectTransferDescriptor,
-  type ModelUsageGrant
+  type PreparedExecution
 } from '@myagentroam/protocol';
 
 export interface NodeResourceScope {
@@ -34,9 +34,8 @@ export function isOrdinaryFileStream(descriptor: DirectTransferDescriptor): bool
 }
 
 export interface UserNodeAuthorization {
-  readonly usageGrant?: ModelUsageGrant | undefined;
-  /** Server projection for this dispatch; not an authorization for browser access. */
-  readonly browserUseEnabled?: boolean;
+  /** Server-prepared resources for this dispatch, separate from its operation data. */
+  readonly preparedExecution?: PreparedExecution;
   readonly userId: number;
   readonly sessionHash: string;
   /** Set only on authenticated marctl Workbench connections. */
@@ -46,9 +45,8 @@ export interface UserNodeAuthorization {
   /** Server-verified marctl caller; never derived from a request body or environment. */
   readonly marctlCaller?:
     | { readonly type: 'terminal' }
-    | { readonly type: 'execution'; readonly sessionId: string; readonly executionId: string };
-  /** Server-prepared target model resources, bound to a verified marctl Execution request. */
-  readonly marctlExecutionResources?: Readonly<Record<string, unknown>>;
+    | { readonly type: 'execution'; readonly sessionId: string; readonly executionId: string }
+    | { readonly type: 'execution'; readonly sessionId: string; readonly bindingId: string };
 }
 
 export type NodeRequestAuthorization = (

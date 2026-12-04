@@ -13,6 +13,7 @@ import type { ConversationImageAttachment } from '../../service/conversation-ima
 // Conversation owns HTML cache scope, workspace links and authorized image loading, not Markdown rendering.
 const props = defineProps<{
   readonly content: string;
+  readonly readOnlyPreview?: boolean;
   readonly workspaceRoot?: string;
   readonly imageResourceUrl?: ((path: string) => string) | undefined;
   readonly cacheIdentity?: readonly string[] | undefined;
@@ -62,7 +63,12 @@ function renderCached(render: () => string): string {
   const language = locale.value;
   const identity = stableCacheIdentity.value;
   // Resource callbacks can depend on live context; never reuse HTML containing image syntax.
-  if (!cache || !identity || (props.imageResourceUrl && props.content.includes('!')))
+  if (
+    !cache ||
+    !identity ||
+    props.readOnlyPreview ||
+    (props.imageResourceUrl && props.content.includes('!'))
+  )
     return render();
   return cache.render([...identity, props.content, props.workspaceRoot ?? '', language], render);
 }
@@ -72,6 +78,7 @@ function renderCached(render: () => string): string {
   <RichMarkdownPreview
     :content="content"
     :labels="labels"
+    :read-only-preview="readOnlyPreview"
     :resolve-file="resolveFile"
     :image-resource-url="imageResourceUrl"
     :thumbnail-url="conversationThumbnailUrl"

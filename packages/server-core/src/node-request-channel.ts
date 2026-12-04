@@ -182,13 +182,9 @@ export class NodeRequestChannel {
               userId: user.userId,
               sessionHash: user.sessionHash,
               ...(user.marctlCaller === undefined ? {} : { marctlCaller: user.marctlCaller }),
-              ...(user.marctlExecutionResources === undefined
+              ...(user.preparedExecution === undefined
                 ? {}
-                : { marctlExecutionResources: user.marctlExecutionResources }),
-              ...(user.usageGrant === undefined ? {} : { usageGrant: user.usageGrant }),
-              ...(user.browserUseEnabled === undefined
-                ? {}
-                : { browserUseEnabled: user.browserUseEnabled }),
+                : { preparedExecution: user.preparedExecution }),
               nodeId,
               operation,
               requestId: id,

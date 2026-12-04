@@ -1155,7 +1155,14 @@ for (const scenario of [
     const menu = async (path: string) => {
       await expect(page.getByRole('menuitem', { name: scenario.copy, exact: true })).toBeHidden();
       const row = inspector.locator(`[data-file-path="${path}"]`);
-      await row.press('Shift+F10');
+      if (scenario.width === 390) {
+        await row
+          .locator('..')
+          .getByRole('button', { name: /更多操作/u })
+          .click();
+      } else {
+        await row.click({ button: 'right' });
+      }
     };
     for (const [path, absolute] of [
       ['.', '/home/example/my-agent-roam'],

@@ -385,11 +385,11 @@ onBeforeUnmount(() => {
 .workbench-aside-back {
   display: grid;
   width: 30px;
+  height: var(--mar-compact-control-size);
   flex: 0 0 30px;
+  align-self: center;
   place-items: center;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
+  margin-inline: 4px;
 }
 .workbench-aside-content {
   display: flex;

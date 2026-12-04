@@ -14,7 +14,10 @@ export function requestHostedConversationNode(
     data,
     {
       userId: actor.userId,
-      sessionHash: actor.sessionHash
+      sessionHash: actor.sessionHash,
+      ...(actor.preparedExecution === undefined
+        ? {}
+        : { preparedExecution: actor.preparedExecution })
     },
     timeoutMs
   );

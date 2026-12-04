@@ -89,6 +89,7 @@ export const workspaceInspectorZhCN = {
       gitHistory: 'Git 历史',
       refreshGitHistory2: '刷新 Git 历史',
       noGitCommitHistory: '暂无 Git 提交历史。',
+      commitActions: '提交「{subject}」的更多操作',
       copyCommitId: '复制 Commit ID',
       commitIdCopied: '已复制 Commit ID。',
       untitled: '（无标题）',

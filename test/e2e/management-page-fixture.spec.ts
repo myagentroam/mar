@@ -219,6 +219,33 @@ test('Audit retains rows during a full refresh but clears them after a failed re
   await expect(refresh).toBeEnabled();
 });
 
+test('Usage totals only offer keyboard tooltips for additional information', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1200 });
+  await page.goto(`${fixture.url}management-page.html?area=usage&precision=1&tall=1`);
+  const panel = page.getByTestId('usage-statistics');
+  await expect.poll(() => page.evaluate(() => window.managementPageFixture.calls().length)).toBe(2);
+  await page.evaluate(() =>
+    Promise.all([
+      window.managementPageFixture.settle(0, true),
+      window.managementPageFixture.settle(1, true)
+    ])
+  );
+  const firstRow = panel.locator('.records tbody tr.mar-ui-table__row').first();
+  const complete = firstRow.getByText('10', { exact: true });
+  await expect(complete).toBeVisible();
+  const expand = firstRow.getByRole('button', { name: 'Expand row' });
+  const cache = firstRow.getByText('5 (50%)', { exact: true });
+  const compact = firstRow.getByText('1.2K', { exact: true });
+  await expand.scrollIntoViewIfNeeded();
+  await expand.focus();
+  await page.keyboard.press('Tab');
+  await expect(cache).toBeFocused();
+  await expect(page.getByRole('tooltip')).toContainText('Cache write tokens: 2');
+  await page.keyboard.press('Tab');
+  await expect(compact).toBeFocused();
+  await expect(page.getByRole('tooltip')).toContainText('1,249');
+});
+
 test('Usage details retain rows and retry a failed automatic page in place', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${fixture.url}management-page.html?area=usage`);

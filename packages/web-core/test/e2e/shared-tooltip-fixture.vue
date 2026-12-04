@@ -33,6 +33,8 @@ const dialogOpen = ref(false);
 const editing = ref(true);
 const selection = ref('one');
 const menuActions = ref(0);
+const menuAction = 'Menu action with a long label for overflow';
+const mobileMenuAction = 'Mobile menu action with a long label for overflow';
 const mobileSidebarOpen = ref(false);
 const mobileSidebar = ref<HTMLElement>();
 const mobileFocus = createMobileSurfaceFocusService({
@@ -94,14 +96,12 @@ getCurrentInstance()!.appContext.app.mixin({
       Open mobile sidebar
     </button>
     <aside v-if="mobileSidebarOpen" ref="mobileSidebar" aria-label="Mobile sidebar" tabindex="-1">
-      <MarDropdown trigger="click" @command="menuActions++">
+      <MarDropdown trigger="click" :popper-style="{ width: '144px' }" @command="menuActions++">
         <button>Mobile sidebar menu</button>
         <template #dropdown>
-          <div v-tooltip="'Mobile menu action details'">
-            <MarDropdownMenu>
-              <MarDropdownItem command="action">Mobile menu action</MarDropdownItem>
-            </MarDropdownMenu>
-          </div>
+          <MarDropdownMenu>
+            <MarDropdownItem command="action">{{ mobileMenuAction }}</MarDropdownItem>
+          </MarDropdownMenu>
         </template>
       </MarDropdown>
     </aside>
@@ -119,14 +119,12 @@ getCurrentInstance()!.appContext.app.mixin({
           <MarOption label="Two" value="two" />
         </MarSelect>
       </div>
-      <MarDropdown trigger="click" @command="menuActions++">
+      <MarDropdown trigger="click" :popper-style="{ width: '144px' }" @command="menuActions++">
         <button>Escape menu</button>
         <template #dropdown>
-          <div v-tooltip="'Menu action details'">
-            <MarDropdownMenu>
-              <MarDropdownItem command="action">Menu action</MarDropdownItem>
-            </MarDropdownMenu>
-          </div>
+          <MarDropdownMenu>
+            <MarDropdownItem command="action">{{ menuAction }}</MarDropdownItem>
+          </MarDropdownMenu>
         </template>
       </MarDropdown>
     </MarDialog>

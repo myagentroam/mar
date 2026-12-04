@@ -365,7 +365,20 @@ async function invoke(context: Awaited<ReturnType<typeof fixture>>, entry: Entry
   if (!call) throw new Error('EXPECTED_NODE_OPERATION_MISSING');
   expect(call[0]).toBe(nodeId);
   const data = call[2] as { secretEnvironment?: Record<string, string> };
-  return data.secretEnvironment;
+  if (terminal) return data.secretEnvironment;
+  expect(data).not.toHaveProperty('secretEnvironment');
+  const prepared = call[3]?.preparedExecution;
+  if (operation !== 'session.message') return prepared?.environment;
+  if (!prepared?.marctl) throw new Error('PREPARED_CREDENTIAL_MISSING');
+  const credential = await context.credentials.authenticateContext(
+    `Bearer ${prepared.marctl.token}`
+  );
+  expect(credential?.source).toEqual({
+    type: 'execution',
+    sessionId: 'session-1',
+    bindingId: prepared.marctl.bindingId
+  });
+  return { ...prepared.environment, MAR_CTL_USER_TOKEN: prepared.marctl.token };
 }
 
 async function assertEnvironment(
@@ -382,7 +395,9 @@ async function assertEnvironment(
   if (typeof token !== 'string') throw new Error('EXECUTION_CREDENTIAL_MISSING');
   const credential = await context.credentials.authenticateContext(`Bearer ${token}`);
   expect(credential?.user.userId).toBe(1);
-  expect(credential?.source.type).toBe(entry.endsWith('terminal') ? 'terminal' : 'delegation');
+  expect(credential?.source.type).toBe(
+    entry === 'send' ? 'execution' : entry.endsWith('terminal') ? 'terminal' : 'delegation'
+  );
   expect(credential?.scope).toEqual(
     entry === 'terminal' ? undefined : { nodeId: context.nodeId, workspaceId: WORKSPACE }
   );

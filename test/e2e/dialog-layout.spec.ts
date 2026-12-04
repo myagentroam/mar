@@ -491,6 +491,130 @@ test('Quick Open accepts typing during its enter animation without taking focus 
   await expect(input).toBeFocused();
 });
 
+for (const { width, theme, locale, messages } of [
+  {
+    width: 1280,
+    theme: 'dark',
+    locale: 'zh-CN',
+    messages: {
+      title: '快速打开',
+      symbol: '符号',
+      all: '全部',
+      searching: '定义: 正在查找…',
+      preparing: '定义: 正在准备索引…',
+      refreshing: '定义: 已显示部分结果，正在更新索引…',
+      refreshingEmpty: '定义: 正在更新索引…',
+      files: '文件: 正在准备索引…',
+      references: '引用: 正在查找…'
+    }
+  },
+  {
+    width: 390,
+    theme: 'daylight',
+    locale: 'en-US',
+    messages: {
+      title: 'Quick Open',
+      symbol: 'Symbol',
+      all: 'All',
+      searching: 'Definition: Searching…',
+      preparing: 'Definition: Preparing the index…',
+      refreshing: 'Definition: Showing partial results while the index updates…',
+      refreshingEmpty: 'Definition: Updating the index…',
+      files: 'File: Preparing the index…',
+      references: 'Reference: Searching…'
+    }
+  }
+]) {
+  test(`Quick Open shows compact non-duplicate source feedback while indexing at ${width}px`, async ({
+    page
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 720 });
+    const firstDefinition = Promise.withResolvers<void>();
+    const referenceQuery = Promise.withResolvers<void>();
+    let state: 'BUILDING' | 'STALE' | 'READY' = 'BUILDING';
+    let includeTargets = true;
+    await page.route('**/api/workspaces?*', (route) => route.fulfill({ json: { workspaces: [] } }));
+    await page.route('**/files/search?*', (route) =>
+      route.fulfill({ json: { files: { entries: [], indexState: 'BUILDING' } } })
+    );
+    await page.route('**/symbols/definition?*', async (route) => {
+      const references = new URL(route.request().url()).searchParams.get('references') === '1';
+      await (references ? referenceQuery.promise : firstDefinition.promise);
+      await route.fulfill({
+        json: {
+          definition: {
+            state,
+            targets:
+              state === 'BUILDING' || !includeTargets
+                ? []
+                : [
+                    { path: 'src/foo.ts', line: 2, preview: 'export function foo() {' },
+                    { path: 'src/tools/foo.ts', line: 14, preview: 'export const foo = () => {' },
+                    { path: 'src/widgets/foo.ts', line: 28, preview: 'function foo() {' }
+                  ],
+            references: []
+          }
+        }
+      });
+    });
+    try {
+      await page.goto(
+        `${fixture.url}dialog-layout.html?kind=quick&quick-search&theme=${theme}&locale=${locale}`
+      );
+      await page.getByRole('button', { name: 'Open content' }).click();
+      const dialog = page.getByRole('dialog', { name: messages.title });
+      const panel = dialog.locator('.quick-open-dialog');
+      const input = dialog.getByRole('textbox');
+      const status = dialog.getByRole('status');
+      await dialog.getByRole('button', { name: messages.symbol, exact: true }).click();
+      await input.fill('foo');
+      await expect(status).toHaveCount(1);
+      await expect(status).toHaveText(messages.searching);
+      await panel.screenshot({ path: testInfo.outputPath('quick-open-searching.png') });
+
+      firstDefinition.resolve();
+      await expect(status).toHaveText(messages.preparing);
+      await expect(dialog.getByRole('option')).toHaveCount(0);
+
+      state = 'STALE';
+      const result = dialog.getByRole('option').filter({ hasText: 'src/foo.ts:2' });
+      await expect(result.getByRole('button')).toBeEnabled();
+      await expect(status).toHaveText(messages.refreshing);
+      await expectBounded(dialog);
+      const gap = async (before: Locator, after: Locator) => {
+        const [first, second] = await Promise.all([before.boundingBox(), after.boundingBox()]);
+        return second!.y - (first!.y + first!.height);
+      };
+      const list = dialog.getByRole('listbox');
+      await expect.poll(() => gap(list, status)).toBeGreaterThanOrEqual(6);
+      await panel.screenshot({ path: testInfo.outputPath('quick-open-refreshing.png') });
+
+      includeTargets = false;
+      await expect(status).toHaveText(messages.refreshingEmpty);
+      await expect(dialog.getByRole('option')).toHaveCount(0);
+
+      await dialog.getByRole('button', { name: messages.all, exact: true }).click();
+      state = 'READY';
+      includeTargets = true;
+      await expect(result).toBeVisible();
+      const file = status.getByText(messages.files, { exact: true });
+      const reference = status.getByText(messages.references, { exact: true });
+      await expect(file).toBeVisible();
+      await expect(reference).toBeVisible();
+      await expect(status.getByText(messages.refreshing, { exact: true })).toHaveCount(0);
+      await expect.poll(() => gap(file, reference)).toBeLessThanOrEqual(6);
+      await panel.screenshot({ path: testInfo.outputPath('quick-open-all-sources.png') });
+
+      referenceQuery.resolve();
+      await expect(reference).toHaveCount(0);
+      await expect(result).toBeVisible();
+    } finally {
+      firstDefinition.resolve();
+      referenceQuery.resolve();
+    }
+  });
+}
+
 test('Quick Open keeps source feedback visible until its exit animation completes', async ({
   page
 }) => {

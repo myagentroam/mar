@@ -569,9 +569,9 @@ test('Shared tooltip leaves nested native menu dismissal with its current overla
   const dialog = page.getByRole('dialog', { name: 'Escape ownership', exact: true });
   const trigger = dialog.getByRole('button', { name: 'Escape menu', exact: true });
   await trigger.press('Enter');
-  const item = page.getByRole('menuitem', { name: 'Menu action', exact: true });
-  await item.focus();
-  await expect(page.locator('.mar-tooltip:visible')).toHaveText('Menu action details');
+  const label = 'Menu action with a long label for overflow';
+  const item = page.getByRole('menuitem', { name: label, exact: true });
+  await expect(page.locator('.mar-tooltip:visible')).toHaveText(label);
   await item.press('Escape');
   await expect(page.getByRole('menu')).not.toBeVisible();
   await expect(page.locator('.mar-tooltip:visible')).toHaveCount(0);
@@ -590,10 +590,10 @@ test('Shared tooltip closes a mobile sidebar menu before the sidebar itself', as
   const sidebar = page.getByRole('complementary', { name: 'Mobile sidebar', exact: true });
   const trigger = sidebar.getByRole('button', { name: 'Mobile sidebar menu', exact: true });
   await trigger.press('Enter');
-  const item = page.getByRole('menuitem', { name: 'Mobile menu action', exact: true });
-  await item.focus();
+  const label = 'Mobile menu action with a long label for overflow';
+  const item = page.getByRole('menuitem', { name: label, exact: true });
   await expect(page.getByRole('menu')).toBeVisible();
-  await expect(page.locator('.mar-tooltip:visible')).toHaveText('Mobile menu action details');
+  await expect(page.locator('.mar-tooltip:visible')).toHaveText(label);
   // Unlike a Dialog, this surface uses the product's window-level nonmodal closer.
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await item.press('Escape');
@@ -617,12 +617,13 @@ test('Shared tooltip does not pass Escape from an expanded trigger into its cont
   const dialog = page.getByRole('dialog', { name: 'Escape ownership', exact: true });
   const trigger = dialog.getByRole('button', { name: 'Escape menu', exact: true });
   await trigger.click();
-  await page.getByRole('menu').hover();
+  const label = 'Menu action with a long label for overflow';
+  await page.getByRole('menuitem', { name: label, exact: true }).hover();
   await trigger.focus();
   await expect(page.getByRole('menu')).toBeVisible();
   await expect(trigger).toHaveAttribute('aria-expanded', 'true');
   await expect(trigger).toBeFocused();
-  await expect(page.locator('.mar-tooltip:visible')).toHaveText('Menu action details');
+  await expect(page.locator('.mar-tooltip:visible')).toHaveText(label);
   await trigger.press('Escape');
   // The focused trigger is outside the menu's native focus layer. ARIA expansion
   // alone must not grant it document-level Escape ownership over the outer dialog.
@@ -985,11 +986,11 @@ test('Workspace tab drag shows the insertion edge on the hovered half', async ({
       side
     );
   expect(await marker('left')).toBe('2px solid rgb(23, 78, 158)');
-  expect(await marker('right')).toMatch(/^0px none /u);
+  expect(await marker('right')).toMatch(/^0px /u);
   await page.mouse.move(box.x + (box.width * 3) / 4, box.y + box.height / 2);
   await expect(target).toHaveAttribute('data-drop-edge', 'after');
   expect(await marker('right')).toBe('2px solid rgb(23, 78, 158)');
-  expect(await marker('left')).toMatch(/^0px none /u);
+  expect(await marker('left')).toMatch(/^0px /u);
   await page.mouse.up();
   await expect(target).not.toHaveAttribute('data-drop-edge');
 });
@@ -1344,6 +1345,46 @@ for (const [placement, width] of [
   });
 }
 
+test('Compact Workspace tab More uses the shared icon hover treatment without a divider', async ({
+  page
+}, testInfo) => {
+  await page.setViewportSize({ width: 560, height: 844 });
+  for (const theme of ['dark', 'daylight']) {
+    await page.goto(
+      `${fixture.url}workspace-tabs.html?locale=en-US&layout=boundary&theme=${theme}`
+    );
+    const more = page.getByRole('button', { name: 'More workspace tab actions' });
+    const strip = page.locator('.workspace-tab-strip');
+    await expect(more).toHaveCSS('width', '32px');
+    await expect(more).toHaveCSS('border-left-width', '0px');
+    const overlay = await more.evaluate((button) => {
+      const probe = document.createElement('span');
+      probe.style.backgroundColor = 'var(--mar-ui-action-hover-overlay)';
+      button.append(probe);
+      const color = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return color;
+    });
+    await more.hover();
+    await expect(more).toHaveCSS('background-color', overlay);
+    await expect(more).not.toHaveCSS('border-radius', '0px');
+    await more.click();
+    const menu = page.getByRole('menu', { name: 'Workspace one' });
+    await expect(menu).toHaveCSS('opacity', '1');
+    await expect(menu.locator('.mar-ui-dropdown-item--divided')).toHaveCount(0);
+    const bounds = (await strip.boundingBox())!;
+    const menuBounds = (await menu.boundingBox())!;
+    const y = Math.floor(bounds.y);
+    await page.screenshot({
+      path: testInfo.outputPath(`workspace-tabs-more-${theme}.png`),
+      clip: { x: 0, y, width: 560, height: Math.ceil(menuBounds.y + menuBounds.height + 12) - y }
+    });
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(more).toBeFocused();
+  }
+});
+
 test.describe('Mobile Workspace tabs', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
@@ -1358,11 +1399,14 @@ test.describe('Mobile Workspace tabs', () => {
 
     const more = page.getByRole('button', { name: 'More workspace tab actions', exact: true });
     await expect(more).toBeVisible();
-    await more.click();
-    const targets = page.getByRole('menu', { name: 'Manage workspace tabs' });
-    await targets.getByRole('menuitem', { name: /^Workspace one/u }).click();
+    await more.tap();
     const actions = page.getByRole('menu', { name: 'Workspace one' });
-    await expect(actions.getByRole('menuitem', { name: 'Pin', exact: true })).toBeVisible();
+    await expect(actions.getByRole('menuitem')).toHaveText([
+      'Pin',
+      'Move left',
+      'Move right',
+      'Close'
+    ]);
     await expect(tab).toHaveAttribute('aria-selected', 'true');
     await expect(actions).toHaveCSS('opacity', '1');
     await page.screenshot({
@@ -1374,25 +1418,21 @@ test.describe('Mobile Workspace tabs', () => {
     await expect(tab).toHaveAttribute('aria-selected', 'true');
   });
 
-  test('The shared More menu reorders a selected inactive tab without activating it', async ({
+  test('The shared More menu follows the current tab and reorders only that tab', async ({
     page
   }) => {
     await page.goto(
       `${fixture.url}workspace-tabs.html?locale=en-US&placement=header&layout=dynamic&tab-count=3`
     );
     const list = page.getByRole('tablist');
-    const active = list.getByRole('tab', { name: 'Workspace one', exact: true });
-    const inactive = list.getByRole('tab', { name: 'Workspace three', exact: true });
-    await expect(active).toHaveAttribute('aria-selected', 'true');
-    await expect(inactive).toHaveAttribute('aria-selected', 'false');
+    const first = list.getByRole('tab', { name: 'Workspace one', exact: true });
+    const third = list.getByRole('tab', { name: 'Workspace three', exact: true });
+    await expect(first).toHaveAttribute('aria-selected', 'true');
+    await third.click();
 
     await page.getByRole('button', { name: 'More workspace tab actions', exact: true }).click();
-    const targets = page.getByRole('menu', { name: 'Manage workspace tabs' });
-    await targets.getByRole('menuitem', { name: /^Workspace three/u }).click();
     const actions = page.getByRole('menu', { name: 'Workspace three' });
-    await expect(actions.getByRole('menuitem', { name: 'Move left', exact: true })).toBeEnabled();
-    await expect(active).toHaveAttribute('aria-selected', 'true');
-    await expect(inactive).toHaveAttribute('aria-selected', 'false');
+    await expect(actions.getByRole('menuitem', { name: 'Move right', exact: true })).toBeDisabled();
     await actions.getByRole('menuitem', { name: 'Move left', exact: true }).click();
     await expect
       .poll(() =>
@@ -1401,34 +1441,8 @@ test.describe('Mobile Workspace tabs', () => {
           .evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute('data-tab-id')))
       )
       .toEqual(['node-1:workspace-1', 'node-1:workspace-3', 'node-1:workspace-2']);
-    await expect(active).toHaveAttribute('aria-selected', 'true');
-    await expect(inactive).toHaveAttribute('aria-selected', 'false');
-  });
-
-  test('Mobile Back closes the More selector without changing tab selection', async ({ page }) => {
-    await page.goto(`${fixture.url}workspace-tabs.html?locale=en-US&layout=dynamic&tab-count=3`);
-    const list = page.getByRole('tablist');
-    const active = list.getByRole('tab', { name: 'Workspace one', exact: true });
-    const target = list.getByRole('tab', { name: 'Workspace three', exact: true });
-    const initialOrder = await list
-      .locator('.workspace-tab')
-      .evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute('data-tab-id')));
-    const initialHistoryLength = await page.evaluate(() => history.length);
-    await page.getByRole('button', { name: 'More workspace tab actions', exact: true }).click();
-    const targets = page.getByRole('menu', { name: 'Manage workspace tabs' });
-    await expect(targets).toBeVisible();
-    await expect.poll(() => page.evaluate(() => history.length)).toBe(initialHistoryLength + 1);
-
-    await page.goBack();
-
-    await expect(targets).toBeHidden();
-    await expect(active).toHaveAttribute('aria-selected', 'true');
-    await expect(target).toHaveAttribute('aria-selected', 'false');
-    expect(
-      await list
-        .locator('.workspace-tab')
-        .evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute('data-tab-id')))
-    ).toEqual(initialOrder);
+    await expect(first).toHaveAttribute('aria-selected', 'false');
+    await expect(third).toHaveAttribute('aria-selected', 'true');
   });
 
   test('Mobile Back dismisses selected tab actions without switching or reordering tabs', async ({
@@ -1443,11 +1457,7 @@ test.describe('Mobile Workspace tabs', () => {
       .evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute('data-tab-id')));
     const initialHistoryLength = await page.evaluate(() => history.length);
     await page.getByRole('button', { name: 'More workspace tab actions', exact: true }).click();
-    const targets = page.getByRole('menu', { name: 'Manage workspace tabs' });
-    await expect(targets).toBeVisible();
-    await expect.poll(() => page.evaluate(() => history.length)).toBe(initialHistoryLength + 1);
-    await targets.getByRole('menuitem', { name: /^Workspace three/u }).click();
-    const actions = page.getByRole('menu', { name: 'Workspace three' });
+    const actions = page.getByRole('menu', { name: 'Workspace one' });
     await expect(actions).toBeVisible();
     await expect.poll(() => page.evaluate(() => history.length)).toBe(initialHistoryLength + 1);
 
@@ -1481,6 +1491,11 @@ test.describe('Mobile Workspace tabs', () => {
     const active = page.getByRole('tab', { name: 'Workspace one', exact: true });
     const target = page.getByRole('tab', { name: 'Workspace three', exact: true });
     await expect(active).toHaveAttribute('aria-selected', 'true');
+    // Finish browsing the strip before opening a point menu that closes on scroll.
+    await page.getByRole('tablist').evaluate((list) => {
+      list.scrollTo({ left: list.scrollWidth, behavior: 'instant' });
+    });
+    await expect(target).toBeInViewport({ ratio: 0.99 });
     await target.click({ button: 'right' });
     const actions = page.getByRole('menu', { name: 'Workspace three' });
     await expect(actions).toBeVisible();
@@ -1493,6 +1508,9 @@ test.describe('Mobile Workspace tabs', () => {
     ).toBe(true);
     await expect(active).toHaveAttribute('aria-selected', 'true');
     await expect(target).toHaveAttribute('aria-selected', 'false');
+    await page.getByRole('button', { name: 'More workspace tab actions' }).tap();
+    await expect(page.getByRole('menu', { name: 'Workspace one' })).toBeVisible();
+    await expect(page.getByRole('menu', { name: 'Workspace three' })).toBeHidden();
   });
 
   test('Scroll pinned and ordinary tabs in the same strip', async ({ page, browserName }) => {

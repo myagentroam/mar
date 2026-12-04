@@ -26,6 +26,7 @@ it('allows an external strict NodeNext consumer to use execution handles and inj
       [
         "import { createAgent, openAgentSessionCatalog, type CreateAgentOptions } from '@myagentroam/agent';",
         "import type { CompactInput, ExecutionHandle, ExecutionResult, AgentEvent, AgentSession, RunInput } from '@myagentroam/agent';",
+        "import { openJsonlSessionStore } from '@myagentroam/agent/session-store';",
         "import type { SessionStore, SessionStoreCompactInput, CompactHistoryMessage, ModelMessage, ModelUsage, ModelInputMetadata, ModelTextBlock, ModelContextualBlock, EnvironmentContextState } from '@myagentroam/agent/session-store';",
         "import type { SessionExecutionState, TodoSnapshot, TodoItem, CodeToolCallRecord, CodeObservation } from '@myagentroam/agent/session-store';",
         "import type { SessionInputImageMetadata, SessionInputImageData } from '@myagentroam/agent/session-store';",
@@ -92,6 +93,8 @@ it('allows an external strict NodeNext consumer to use execution handles and inj
         "  return store.commitContextGc('session', { ...draft, base, trigger: { ...draft.trigger, platform }, economics, metrics, replacements });",
         '}',
         'declare const options: CreateAgentOptions;',
+        "const defaultStore: Promise<SessionStore> = openJsonlSessionStore('/tmp/example');",
+        'void defaultStore.then(sessionStore => sessionStore.close());',
         'void createAgent({ ...options, sessionStore: store });',
         'void openAgentSessionCatalog({ sessionStore: store }).then(catalog => catalog.listSnapshot());',
         "void openAgentSessionCatalog({ homeDirectory: '/tmp/example' });",

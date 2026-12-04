@@ -21,7 +21,8 @@ import {
   type PersonalUsageQuery,
   type PersonalUsageRecords,
   type PersonalUsageOverview,
-  type UsageGroup
+  type UsageGroup,
+  type UsageTotals
 } from '@myagentroam/protocol';
 import { UsageStatisticsService } from '../../service/usage-statistics-service.js';
 import { errorMessage } from '../../util/error-presentation.js';
@@ -62,6 +63,21 @@ const purposeOptions = computed(() =>
 );
 const metric = ref<'totalTokens' | 'requests'>('totalTokens');
 const tokenColumns = ['inputTokens', 'cacheReadTokens', 'outputTokens', 'totalTokens'] as const;
+const expandedTokenFields = ['cacheReadTokens', 'cacheWriteTokens', 'reasoningTokens'] as const;
+const detailFields = [
+  'requestedModel',
+  'actualModel',
+  'sessionId',
+  'runId',
+  'requestId',
+  'responseId',
+  ...expandedTokenFields
+] as const;
+function isExpandedTokenField(
+  key: (typeof detailFields)[number]
+): key is (typeof expandedTokenFields)[number] {
+  return expandedTokenFields.some((field) => field === key);
+}
 const usageStateTypes: Record<PersonalUsageRecords['records'][number]['state'], TagProps['type']> =
   {
     running: 'primary',
@@ -187,11 +203,19 @@ watch(
     service.setRecordsInteracting(expandedRecords.value.length > 0);
   }
 );
+const countFormats = computed(() => ({
+  exact: new Intl.NumberFormat(locale.value),
+  compact: new Intl.NumberFormat(locale.value, { notation: 'compact', maximumFractionDigits: 1 })
+}));
 function number(value: string | null | undefined, compact = false): string {
-  return new Intl.NumberFormat(locale.value, {
-    notation: compact ? 'compact' : 'standard',
-    maximumFractionDigits: 1
-  }).format(BigInt(value ?? '0'));
+  return countFormats.value[compact ? 'compact' : 'exact'].format(BigInt(value ?? '0'));
+}
+// Full counts are already readable; only genuinely additional details get a tab stop.
+function additionalDetail(exact: string, visible: string) {
+  return exact !== visible ? { content: exact, touch: true } : undefined;
+}
+function countTooltip(value: string | null | undefined) {
+  return additionalDetail(number(value), number(value, true));
 }
 function time(value: number | null | undefined): string {
   return value == null ? t('usageStatistics.unknown') : absoluteMessageTime(value);
@@ -204,20 +228,18 @@ function countDetail(value: string): string {
 function fraction(value: string, maximum: string): number {
   return BigInt(maximum) === 0n ? 0 : Number((BigInt(value) * 10_000n) / BigInt(maximum)) / 10_000;
 }
-function cacheLabel(
-  value: { cacheReadTokens?: string | null; inputTokens?: string | null },
-  compact = false
-): string {
+type CacheCounts = {
+  cacheReadTokens?: string | null | undefined;
+  cacheWriteTokens?: string | null | undefined;
+  inputTokens?: string | null | undefined;
+};
+function cacheLabel(value: CacheCounts, compact = false): string {
   return t('usageStatistics.cacheWithRate', {
     tokens: number(value.cacheReadTokens, compact),
     rate: cacheHitRate(value.cacheReadTokens, value.inputTokens, locale.value)
   });
 }
-function cacheTooltip(value: {
-  cacheReadTokens?: string | null;
-  cacheWriteTokens?: string | null;
-  inputTokens?: string | null;
-}): string {
+function cacheTooltip(value: CacheCounts): string {
   return `${t('usageStatistics.cacheReadTokens')}: ${cacheLabel(value)} · ${t('usageStatistics.cacheWriteTokens')}: ${number(value.cacheWriteTokens)}`;
 }
 function bucketDetails(bucket: UsageBucket): string[] {
@@ -230,12 +252,32 @@ function bucketDetails(bucket: UsageBucket): string[] {
     `${t('usageStatistics.totalTokens')}: ${countDetail(bucket.totalTokens)}`
   ];
 }
-function hasCacheDetails(value: {
-  cacheReadTokens?: string | null;
-  cacheWriteTokens?: string | null;
-}): boolean {
+function hasCacheDetails(value: CacheCounts): boolean {
   return value.cacheReadTokens != null || value.cacheWriteTokens != null;
 }
+function recordTokenTooltip(
+  row: PersonalUsageRecords['records'][number],
+  key: (typeof tokenColumns)[number] | (typeof expandedTokenFields)[number]
+) {
+  if (key === 'cacheReadTokens')
+    return hasCacheDetails(row) ? { content: cacheTooltip(row), touch: true } : undefined;
+  return countTooltip(row[key]);
+}
+function summarizeUsage(value: UsageTotals, compact: boolean): string {
+  return t('usageStatistics.selected', {
+    tokens: number(value.totalTokens, compact),
+    input: number(value.inputTokens, compact),
+    cache: cacheLabel(value, compact),
+    output: number(value.outputTokens, compact),
+    requests: number(value.requests)
+  });
+}
+const trendSummary = computed(() => {
+  const value = state.overview?.selected;
+  if (!value) return;
+  const text = summarizeUsage(value, true);
+  return { text, tooltip: additionalDetail(summarizeUsage(value, false), text) };
+});
 const chartMax = computed(() =>
   (state.overview?.buckets ?? []).reduce(
     (max, bucket) => (BigInt(bucket.totalTokens) > BigInt(max) ? bucket.totalTokens : max),
@@ -322,9 +364,9 @@ onUnmounted(() => {
           <p>
             {{ t('usageStatistics.input') }}
             <span
-              v-tooltip="{ content: number(card.value.inputTokens), touch: true }"
+              v-tooltip="countTooltip(card.value.inputTokens)"
               class="usage-count"
-              tabindex="0"
+              :tabindex="countTooltip(card.value.inputTokens) ? 0 : undefined"
               >{{ number(card.value.inputTokens, true) }}</span
             >
             · {{ t('usageStatistics.cache') }}
@@ -340,16 +382,16 @@ onUnmounted(() => {
             >
             · {{ t('usageStatistics.output') }}
             <span
-              v-tooltip="{ content: number(card.value.outputTokens), touch: true }"
+              v-tooltip="countTooltip(card.value.outputTokens)"
               class="usage-count"
-              tabindex="0"
+              :tabindex="countTooltip(card.value.outputTokens) ? 0 : undefined"
               >{{ number(card.value.outputTokens, true) }}</span
             >
           </p>
           <strong
-            v-tooltip="{ content: number(card.value.totalTokens), touch: true }"
+            v-tooltip="countTooltip(card.value.totalTokens)"
             class="usage-count"
-            tabindex="0"
+            :tabindex="countTooltip(card.value.totalTokens) ? 0 : undefined"
             >{{ number(card.value.totalTokens, true) }}</strong
           ><span>{{ t('usageStatistics.totalTokens') }}</span>
           <span class="metadata">
@@ -455,27 +497,10 @@ onUnmounted(() => {
           <h3>{{ t('usageStatistics.trend') }}</h3>
           <span
             :id="`${trendId}-summary`"
-            v-tooltip="{
-              content: t('usageStatistics.selected', {
-                tokens: number(state.overview.selected.totalTokens),
-                input: number(state.overview.selected.inputTokens),
-                cache: cacheLabel(state.overview.selected),
-                output: number(state.overview.selected.outputTokens),
-                requests: number(state.overview.selected.requests)
-              }),
-              touch: true
-            }"
+            v-tooltip="trendSummary?.tooltip"
             class="usage-count"
-            tabindex="0"
-            >{{
-              t('usageStatistics.selected', {
-                tokens: number(state.overview.selected.totalTokens, true),
-                input: number(state.overview.selected.inputTokens, true),
-                cache: cacheLabel(state.overview.selected, true),
-                output: number(state.overview.selected.outputTokens, true),
-                requests: number(state.overview.selected.requests)
-              })
-            }}</span
+            :tabindex="trendSummary?.tooltip ? 0 : undefined"
+            >{{ trendSummary?.text }}</span
           >
         </div>
         <p class="metadata">
@@ -628,9 +653,9 @@ onUnmounted(() => {
                     )
                   }}
                   <strong
-                    v-tooltip="{ content: number(group[metric]), touch: true }"
+                    v-tooltip="countTooltip(group[metric])"
                     class="usage-count"
-                    tabindex="0"
+                    :tabindex="countTooltip(group[metric]) ? 0 : undefined"
                     >{{ number(group[metric], true) }}</strong
                   >
                 </div>
@@ -673,38 +698,14 @@ onUnmounted(() => {
           <MarTableColumn type="expand"
             ><template #default="{ row }"
               ><dl class="record-detail">
-                <template
-                  v-for="key in [
-                    'requestedModel',
-                    'actualModel',
-                    'sessionId',
-                    'runId',
-                    'requestId',
-                    'responseId',
-                    'cacheReadTokens',
-                    'cacheWriteTokens',
-                    'reasoningTokens'
-                  ]"
-                  :key="key"
+                <template v-for="key in detailFields" :key="key"
                   ><dt>{{ t(`usageStatistics.${key}`) }}</dt>
                   <dd>
                     <span
-                      v-tooltip="{
-                        touch: true,
-                        content: key === 'cacheReadTokens' ? cacheTooltip(row) : number(row[key]),
-                        disabled:
-                          key === 'cacheReadTokens' ? !hasCacheDetails(row) : row[key] == null
-                      }"
-                      v-if="key.endsWith('Tokens')"
-                      :class="{
-                        'usage-count':
-                          key === 'cacheReadTokens' ? hasCacheDetails(row) : row[key] != null
-                      }"
-                      :tabindex="
-                        (key === 'cacheReadTokens' ? hasCacheDetails(row) : row[key] != null)
-                          ? 0
-                          : undefined
-                      "
+                      v-tooltip="recordTokenTooltip(row, key)"
+                      v-if="isExpandedTokenField(key)"
+                      class="usage-count"
+                      :tabindex="recordTokenTooltip(row, key) ? 0 : undefined"
                       >{{
                         key === 'cacheReadTokens' ? cacheLabel(row, true) : number(row[key], true)
                       }}</span
@@ -747,19 +748,9 @@ onUnmounted(() => {
           >
             <template #default="{ row }">
               <span
-                v-tooltip="{
-                  touch: true,
-                  content: key === 'cacheReadTokens' ? cacheTooltip(row) : number(row[key]),
-                  disabled: key === 'cacheReadTokens' ? !hasCacheDetails(row) : row[key] == null
-                }"
-                :class="{
-                  'usage-count': key === 'cacheReadTokens' ? hasCacheDetails(row) : row[key] != null
-                }"
-                :tabindex="
-                  (key === 'cacheReadTokens' ? hasCacheDetails(row) : row[key] != null)
-                    ? 0
-                    : undefined
-                "
+                v-tooltip="recordTokenTooltip(row, key)"
+                class="usage-count"
+                :tabindex="recordTokenTooltip(row, key) ? 0 : undefined"
                 >{{
                   key === 'cacheReadTokens' ? cacheLabel(row, true) : number(row[key], true)
                 }}</span
@@ -954,7 +945,7 @@ p {
 .trend {
   padding: 0.5rem 0 1rem;
 }
-.usage-count,
+.usage-count[tabindex],
 .trend-bucket {
   cursor: pointer;
 }

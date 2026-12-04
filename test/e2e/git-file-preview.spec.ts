@@ -311,11 +311,11 @@ for (const [locale, theme, width, historyLabel, filesLabel, copyLabel, copiedLab
   ['zh-CN', 'dark', 390, 'Git 历史', '文件', '复制 Commit ID', '已复制 Commit ID。']
 ] as const) {
   test.describe(`Git History menu in ${locale}`, () => {
-    test.use({ locale, viewport: { width, height: 900 } });
+    test.use({ locale, viewport: { width, height: 900 }, hasTouch: width < 768 });
 
     test('uses the standard context menu to copy the targeted commit and report the result', async ({
       page
-    }) => {
+    }, testInfo) => {
       const commits = ['a', 'b'].map((char, index) => ({
         hash: char.repeat(40),
         parents: [],
@@ -354,7 +354,9 @@ for (const [locale, theme, width, historyLabel, filesLabel, copyLabel, copiedLab
           ? { commits, nextCursor: null }
           : path.endsWith('/git/refs')
             ? { refs: [] }
-            : { entries: [], nextCursor: null };
+            : path.endsWith('/git/fetch')
+              ? { fetchFailed: false, updated: false }
+              : { entries: [], nextCursor: null };
         await route.fulfill({ json });
       });
       await page.goto(
@@ -364,8 +366,8 @@ for (const [locale, theme, width, historyLabel, filesLabel, copyLabel, copiedLab
       const historyTab = inspector.getByRole('tab', { name: historyLabel, exact: true });
       const filesTab = inspector.getByRole('tab', { name: filesLabel, exact: true });
       await historyTab.click();
-      const firstRow = inspector.getByRole('button', { name: /First commit/ });
-      const secondRow = inspector.getByRole('button', { name: /Second commit/ });
+      const firstRow = inspector.getByRole('button', { name: /^First commit\s/u });
+      const secondRow = inspector.getByRole('button', { name: /^Second commit\s/u });
       const menu = page.locator('.mar-ui-dropdown__popup:popover-open');
       const copy = menu.getByRole('menuitem', { name: copyLabel });
       const feedback = page.getByLabel('File operation feedback');
@@ -405,9 +407,85 @@ for (const [locale, theme, width, historyLabel, filesLabel, copyLabel, copiedLab
       await historyTab.click();
       await expect(firstRow).toBeVisible();
       await expect(menu).toHaveCount(0);
+
+      rejectCopy = false;
+      expect(
+        await secondRow.evaluate((row) => {
+          Object.defineProperty(navigator, 'userAgent', { value: 'Unsupported context menu host' });
+          const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+          row.dispatchEvent(event);
+          return event.defaultPrevented;
+        })
+      ).toBe(false);
+      await expect(menu).toHaveCount(0);
+      const more = inspector.getByRole('button', {
+        name:
+          locale === 'en-US'
+            ? 'More actions for commit “Second commit”'
+            : '提交「Second commit」的更多操作',
+        exact: true
+      });
+      if (width >= 768) await secondRow.hover();
+      await expect(more).toHaveCSS('opacity', '1');
+      if (width < 768) await more.tap();
+      else await more.click();
+      await expect(menu).toHaveAccessibleName(historyLabel);
+      await expect(more).toHaveAttribute('aria-controls', (await menu.getAttribute('id'))!);
+      await expect(inspector.locator('.history-expanded')).toHaveCount(0);
+      await expect(more).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      if (testInfo.project.name === 'chromium')
+        await page.screenshot({
+          path: testInfo.outputPath('git-history-more.png'),
+          animations: 'disabled'
+        });
+      await copy.click();
+      await expect(menu).toHaveCount(0);
+      await expect(feedback).toHaveText(copiedLabel);
+      expect(copied).toEqual([commits[1]!.hash, commits[0]!.hash, commits[1]!.hash]);
     });
   });
 }
+
+test('Git History closes commit actions when the row scrolls out of the pane', async ({ page }) => {
+  const commits = Array.from({ length: 24 }, (_, index) => ({
+    hash: index.toString(16).padStart(40, '0'),
+    parents: [],
+    subject: `Commit ${index}`,
+    authorName: 'Example',
+    authorEmail: 'example@example.com',
+    committedAt: 24 - index,
+    refs: []
+  }));
+  await page.route('**/api/workspaces/workspace/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    return route.fulfill({
+      json: path.endsWith('/git/history')
+        ? { commits, nextCursor: null }
+        : path.endsWith('/git/refs')
+          ? { refs: [] }
+          : path.endsWith('/git/fetch')
+            ? { fetchFailed: false, updated: false }
+            : { entries: [], nextCursor: null }
+    });
+  });
+  await page.goto(`${fixture.url}workbench-style.html?git-previews=1&locale=en-US`);
+  const inspector = page.getByRole('region', { name: 'Inspector fixture' });
+  await inspector.getByRole('tab', { name: 'Git History' }).click();
+  const pane = inspector.locator('.git-history');
+  await pane.evaluate((element) => {
+    element.style.maxHeight = '260px';
+  });
+  const first = inspector.getByRole('button', { name: /^Commit 0\s/u });
+  await first.hover();
+  await inspector.getByRole('button', { name: 'More actions for commit “Commit 0”' }).click();
+  const menu = page.getByRole('menu', { name: 'Git History' });
+  await expect(menu).toBeVisible();
+  await pane.evaluate((element) => {
+    element.scrollTop = 240;
+  });
+  await expect(first).not.toBeInViewport();
+  await expect(menu).toBeHidden();
+});
 
 for (const width of [1280, 390]) {
   test.describe(`Git preview at ${width}px`, () => {

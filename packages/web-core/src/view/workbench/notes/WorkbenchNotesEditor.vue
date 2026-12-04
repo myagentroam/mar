@@ -104,16 +104,42 @@ onBeforeUnmount(() => {
   lifetime.abort();
 });
 
+let editIntent = 0;
 function select(id: string): void {
+  editIntent++;
   selected.value = id;
 }
 
+function edit(id: string, body: string): void {
+  editIntent++;
+  props.service.edit(id, body);
+}
+
 async function add(): Promise<void> {
-  const id = await props.service.create();
-  if (id && !lifetime.signal.aborted) {
-    select(id);
+  const document = root.value!.ownerDocument;
+  const origin = document.activeElement;
+  const selection = selected.value;
+  const intent = editIntent;
+  // Disabling New note may leave focus on the body. A later focus transfer still
+  // takes precedence even if focus has returned to the body when the reply arrives.
+  let movedFocus = false;
+  const recordFocus = (event: FocusEvent) => {
+    if (event.target !== origin && event.target !== document.body) movedFocus = true;
+  };
+  const canHandOff = () =>
+    !lifetime.signal.aborted &&
+    !movedFocus &&
+    editIntent === intent &&
+    (document.activeElement === origin || document.activeElement === document.body);
+  document.addEventListener('focus', recordFocus, { capture: true, signal: lifetime.signal });
+  try {
+    const id = await props.service.create();
+    if (!id || selected.value !== selection || !canHandOff()) return;
+    selected.value = id;
     await nextTick();
-    editor.value?.focus({ preventScroll: true });
+    if (selected.value === id && canHandOff()) editor.value?.focus({ preventScroll: true });
+  } finally {
+    document.removeEventListener('focus', recordFocus, true);
   }
 }
 
@@ -319,7 +345,7 @@ async function saveCopy(): Promise<void> {
             :aria-label="t('notes.body')"
             :placeholder="t('notes.placeholder')"
             :model-value="service.body(tab.name)"
-            @update:model-value="service.edit(tab.name, $event)"
+            @update:model-value="edit(tab.name, $event)"
             @change="service.endComposition"
           />
         </section>

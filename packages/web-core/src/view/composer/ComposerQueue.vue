@@ -13,7 +13,7 @@ import {
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
 import { createMobileLayerHistoryService } from '../../service/mobile-layer-history-service.js';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
 import { queueKeys } from '../../service/console-shortcut-keys.js';
 import { translate } from '../../service/locale-preference-service.js';
@@ -68,23 +68,13 @@ function setQueueEditor(value: unknown): void {
 function setEditingQueueItem(value: unknown): void {
   editingQueueItem = value instanceof HTMLElement ? value : undefined;
 }
-const contextMenu = ref<{ queueItemId: string }>();
-const contextDropdown = ref<MarDropdownInstance>();
-const sortMenuOpen = ref(false);
+type SortCommand = 'top' | 'up' | 'down';
+const openSortItemId = ref<string>();
+const sortMenus = new Map<string, MarDropdownInstance>();
 const mobileContextMenuHistory = createMobileLayerHistoryService({
-  isOpen: () => sortMenuOpen.value || contextMenu.value !== undefined,
-  close: () => {
-    sortDropdown.value?.handleClose();
-    contextDropdown.value?.handleClose();
-    sortMenuOpen.value = false;
-    contextMenu.value = undefined;
-  }
+  isOpen: () => openSortItemId.value !== undefined,
+  close: closeSortMenu
 });
-const contextMenuIndex = computed(() =>
-  props.items.findIndex((item) => item.queueItemId === contextMenu.value?.queueItemId)
-);
-const sortDropdown = ref<MarDropdownInstance>();
-const sortTrigger = useTemplateRef<HTMLButtonElement>('sortTrigger');
 const nativeDragSource = ref<string>();
 const nativeDragTarget = ref<string>();
 const nativeDragSourceIndex = computed(() =>
@@ -93,8 +83,21 @@ const nativeDragSourceIndex = computed(() =>
 const nativeDropEdge = computed(() => getNativeDropEdge(nativeDragTarget.value));
 let lastPointerType: string | undefined;
 
-function closeContextMenu(): void {
-  contextMenu.value = undefined;
+function bindSortMenu(itemId: string, instance: unknown): void {
+  if (instance) sortMenus.set(itemId, instance as MarDropdownInstance);
+  else sortMenus.delete(itemId);
+}
+
+function closeSortMenu(): void {
+  const itemId = openSortItemId.value;
+  if (itemId !== undefined) sortMenus.get(itemId)?.handleClose();
+}
+
+function sortMenuVisibilityChanged(itemId: string, visible: boolean): void {
+  if (visible) {
+    if (openSortItemId.value !== itemId) closeSortMenu();
+    openSortItemId.value = itemId;
+  } else if (openSortItemId.value === itemId) openSortItemId.value = undefined;
 }
 
 function onItemPointerDown(event: PointerEvent): void {
@@ -162,45 +165,20 @@ function requestReorder(source: string, target: string): void {
   emit('reorder', target);
 }
 
-async function openContextMenu(item: WorkspaceQueueItem, origin: HTMLElement): Promise<void> {
-  if (props.loading || !props.items.some((candidate) => candidate.queueItemId === item.queueItemId))
-    return;
-  contextMenu.value = { queueItemId: item.queueItemId };
-  const request = contextMenu.value;
-  await nextTick();
-  if (
-    contextMenu.value === request &&
-    origin.isConnected &&
-    props.items.some((candidate) => candidate.queueItemId === item.queueItemId)
-  )
-    await contextDropdown.value?.handleOpenAt(origin, origin);
-}
-
-function openSortMenuForItem(value: string | number | object): void {
-  if (typeof value !== 'string' || props.loading) return;
-  const item = props.items.find((candidate) => candidate.queueItemId === value);
-  const origin = sortTrigger.value;
-  if (item === undefined || origin === null) return;
-  void openContextMenu(item, origin);
-}
-
-function contextCommand(command: string | number | object): void {
-  const menu = contextMenu.value;
-  contextMenu.value = undefined;
-  if (menu === undefined || props.loading) return;
-  if (command !== 'top' && command !== 'up' && command !== 'down') return;
-  const index = props.items.findIndex((item) => item.queueItemId === menu.queueItemId);
+function sortItem(command: SortCommand, itemId: string): void {
+  if (props.loading) return;
+  // The grip owns its item ID even when the queue order changes while the menu is open.
+  const index = props.items.findIndex((item) => item.queueItemId === itemId);
   if (index < 0) return;
   // Reorder inserts at the target index; using the head moves the item in a single request.
   const target = props.items[command === 'top' ? 0 : index + (command === 'up' ? -1 : 1)];
-  if (target === undefined || target.queueItemId === menu.queueItemId) return;
-  requestReorder(menu.queueItemId, target.queueItemId);
+  if (target === undefined || target.queueItemId === itemId) return;
+  requestReorder(itemId, target.queueItemId);
 }
 
 watch(
   () => props.items.map((item) => item.queueItemId),
   (itemIds, previousItemIds) => {
-    if (contextMenu.value && !itemIds.includes(contextMenu.value.queueItemId)) closeContextMenu();
     if (nativeDragSource.value !== undefined && !itemIds.includes(nativeDragSource.value)) {
       clearNativeDrag();
     }
@@ -211,17 +189,10 @@ watch(
   },
   { flush: 'post' }
 );
-watch(
-  () => [props.loading, props.editingQueueItemId],
-  () => {
-    closeContextMenu();
-    sortDropdown.value?.handleClose();
-  }
-);
+watch(() => props.editingQueueItemId, closeSortMenu);
 onBeforeUnmount(() => {
   mobileContextMenuHistory.dispose();
   for (const unregister of unregisterShortcuts) unregister();
-  closeContextMenu();
 });
 watch(
   () => props.goal?.goal?.objective,
@@ -275,7 +246,7 @@ onMounted(() => {
       scope: 'pane',
       owner: () => editingQueueItem,
       keys: [{ key: 'Escape' }],
-      when: () => props.editingQueueItemId !== undefined,
+      when: () => props.editingQueueItemId !== undefined && openSortItemId.value === undefined,
       execute: () => {
         if (!props.loading) emit('cancelEdit');
         return 'HANDLED';
@@ -415,48 +386,13 @@ onMounted(() => {
         </dl>
       </MarDialog>
     </div>
-    <div v-if="paused || items.length > 1" class="composer-queue-toolbar">
-      <span v-if="paused" class="composer-queue-paused" role="status">{{
+    <div v-if="paused" class="composer-queue-toolbar">
+      <span class="composer-queue-paused" role="status">{{
         translate('generated.composerQueue.paused')
       }}</span>
-      <MarDropdown
-        v-if="items.length > 1"
-        ref="sortDropdown"
-        class="composer-queue-sort"
-        trigger="click"
-        @command="openSortMenuForItem"
-        @visible-change="sortMenuOpen = $event"
-      >
-        <button
-          ref="sortTrigger"
-          class="mar-text-action composer-queue-sort-trigger"
-          type="button"
-          :disabled="loading"
-        >
-          {{ translate('generated.composerQueue.sort') }}
-        </button>
-        <template #dropdown>
-          <MarDropdownMenu
-            class="composer-queue-sort-list"
-            :aria-label="translate('generated.composerQueue.selectItemToSort')"
-          >
-            <MarDropdownItem
-              v-for="(item, index) in items"
-              :key="item.queueItemId"
-              :command="item.queueItemId"
-            >
-              <span>{{
-                translate('generated.composerQueue.queueType', { position: index + 1 })
-              }}</span>
-              <small v-if="conversationItemText('user_message', { text: item.content })">{{
-                conversationItemText('user_message', { text: item.content })
-              }}</small>
-            </MarDropdownItem>
-          </MarDropdownMenu>
-        </template>
-      </MarDropdown>
     </div>
-    <div v-if="items.length" ref="workList" class="composer-work-list">
+    <!-- Keep an open sort menu with its row, not over a different part of the queue. -->
+    <div v-if="items.length" ref="workList" class="composer-work-list" @scroll.self="closeSortMenu">
       <ol>
         <li
           v-for="(item, index) in items"
@@ -471,22 +407,56 @@ onMounted(() => {
           @dragleave="onNativeDragLeave($event, item.queueItemId)"
           @drop="onNativeDrop($event, item.queueItemId)"
         >
-          <span class="queue-item-label">
+          <div class="queue-item-label">
             <!-- Only the grip starts a queue drag; a draggable row can steal textarea selection. -->
-            <span
-              class="queue-drag"
-              aria-hidden="true"
-              draggable="true"
-              @dragstart="onNativeDragStart($event, item.queueItemId)"
-              @dragend="clearNativeDrag"
-              >⠿</span
+            <!-- @vue-generic {SortCommand} -->
+            <MarDropdown
+              v-if="items.length > 1"
+              :ref="(instance) => bindSortMenu(item.queueItemId, instance)"
+              :disabled="loading"
+              :persistent="false"
+              placement="top-start"
+              @command="sortItem($event, item.queueItemId)"
+              @visible-change="sortMenuVisibilityChanged(item.queueItemId, $event)"
             >
+              <button
+                class="queue-drag mar-icon-button mar-icon-action mar-icon-action--inline"
+                type="button"
+                :aria-label="translate('generated.composerQueue.sortItem', { position: index + 1 })"
+                :draggable="!loading"
+                @dragstart="onNativeDragStart($event, item.queueItemId)"
+                @dragend="clearNativeDrag"
+              >
+                <span aria-hidden="true">⠿</span>
+              </button>
+              <template #dropdown>
+                <MarDropdownMenu
+                  :aria-label="
+                    translate('generated.composerQueue.queueType', { position: index + 1 })
+                  "
+                >
+                  <MarDropdownItem command="top" icon="arrow-up" :disabled="index === 0">
+                    {{ translate('generated.composerQueue.moveToTop') }}
+                  </MarDropdownItem>
+                  <MarDropdownItem command="up" icon="chevron-up" :disabled="index === 0">
+                    {{ translate('generated.composerQueue.moveUp') }}
+                  </MarDropdownItem>
+                  <MarDropdownItem
+                    command="down"
+                    icon="chevron-down"
+                    :disabled="index === items.length - 1"
+                  >
+                    {{ translate('generated.composerQueue.moveDown') }}
+                  </MarDropdownItem>
+                </MarDropdownMenu>
+              </template>
+            </MarDropdown>
             <span class="work-item-kind">{{
               composerMessagePresentation({ text: item.content }).restarted
                 ? translate('presentation.systemRestart')
                 : translate('generated.composerQueue.queueType', { position: index + 1 })
             }}</span>
-          </span>
+          </div>
           <div class="queue-item-content">
             <small
               v-tooltip="messageSource(item)?.title"
@@ -565,35 +535,6 @@ onMounted(() => {
         </li>
       </ol>
     </div>
-    <MarDropdown
-      v-if="contextMenu !== undefined"
-      ref="contextDropdown"
-      virtual-triggering
-      @command="contextCommand"
-      @visible-change="!$event && (contextMenu = undefined)"
-    >
-      <template #dropdown>
-        <MarDropdownMenu
-          :aria-label="
-            translate('generated.composerQueue.queueType', { position: contextMenuIndex + 1 })
-          "
-        >
-          <MarDropdownItem command="top" icon="arrow-up" :disabled="contextMenuIndex <= 0">
-            {{ translate('generated.composerQueue.moveToTop') }}
-          </MarDropdownItem>
-          <MarDropdownItem command="up" icon="chevron-up" :disabled="contextMenuIndex <= 0">
-            {{ translate('generated.composerQueue.moveUp') }}
-          </MarDropdownItem>
-          <MarDropdownItem
-            command="down"
-            icon="chevron-down"
-            :disabled="contextMenuIndex < 0 || contextMenuIndex >= items.length - 1"
-          >
-            {{ translate('generated.composerQueue.moveDown') }}
-          </MarDropdownItem>
-        </MarDropdownMenu>
-      </template>
-    </MarDropdown>
   </section>
 </template>
 <style scoped>
@@ -630,35 +571,6 @@ onMounted(() => {
   align-items: center;
   justify-content: flex-end;
   gap: 0.5rem;
-}
-
-.composer-queue-sort {
-  display: none;
-}
-
-.composer-queue-sort-trigger {
-  min-inline-size: 44px;
-  min-block-size: 44px;
-  padding: 4px 8px;
-}
-
-:global(.composer-queue-sort-list .mar-ui-dropdown-item) {
-  display: grid;
-  min-width: min(16rem, calc(100vw - 2rem));
-  grid-template-columns: minmax(0, 1fr);
-  gap: 1px;
-}
-
-:global(.composer-queue-sort-list .mar-ui-dropdown-item__label > span),
-:global(.composer-queue-sort-list .mar-ui-dropdown-item__label > small) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:global(.composer-queue-sort-list .mar-ui-dropdown-item__label > small) {
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
 }
 
 .composer-work-list {
@@ -946,13 +858,21 @@ onMounted(() => {
 }
 
 .queue-drag {
-  flex: 0 0 12px;
-  cursor: grab;
-  color: var(--mar-text-secondary);
+  display: inline-grid;
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+  place-items: center;
   font-size: 14px;
   line-height: 1;
   -webkit-user-select: none;
   user-select: none;
+}
+
+@media (any-pointer: fine) {
+  .queue-drag:not(:disabled) {
+    cursor: grab;
+  }
 }
 
 .queue-item-actions {
@@ -966,15 +886,6 @@ onMounted(() => {
 @media (max-width: 767px) {
   .composer-queue {
     --composer-work-max-height: 120px;
-  }
-
-  .composer-queue-toolbar {
-    min-height: 36px;
-    justify-content: space-between;
-  }
-
-  .composer-queue-sort {
-    display: block;
   }
 
   .composer-queue-input :deep(textarea) {
@@ -1044,12 +955,6 @@ onMounted(() => {
 
   .goal-details > div {
     grid-template-columns: 96px minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 767px) and (not (any-pointer: fine)) {
-  .queue-drag {
-    display: none;
   }
 }
 </style>

@@ -129,6 +129,79 @@ describe('Quick Open progressive queries', () => {
     expect(service.symbols.value.map((entry) => entry.source)).toEqual(['REFERENCE']);
   });
 
+  it('keeps revalidated definitions and references usable while the index is refreshing', async () => {
+    const { service, request } = fixture('SYMBOL', 1_000);
+    const stale = { ...ready, state: 'STALE' };
+    request
+      .mockResolvedValueOnce({ definition: building })
+      .mockResolvedValueOnce({ definition: stale })
+      .mockResolvedValueOnce({ definition: ready })
+      .mockResolvedValue({
+        definition: {
+          ...stale,
+          references: [{ path: 'src/caller.ts', line: 4, column: 2, preview: 'foo()' }]
+        }
+      });
+    service.scheduleSearch();
+    await vi.advanceTimersByTimeAsync(120);
+    expect(service.symbolStatus.phase).toBe('BUILDING');
+    expect(service.symbols.value).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(250);
+    expect(service.symbolStatus.phase).toBe('REFRESHING');
+    expect(service.symbols.value.map((entry) => entry.source)).toEqual(['DEFINITION']);
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect(service.symbolStatus.phase).toBe('READY');
+    expect(service.referenceStatus.phase).toBe('REFRESHING');
+    expect(service.symbols.value.map((entry) => entry.source)).toEqual(['DEFINITION', 'REFERENCE']);
+
+    await vi.advanceTimersByTimeAsync(250);
+    expect(service.referenceStatus.phase).toBe('TIMED_OUT');
+    expect(service.symbols.value.map((entry) => entry.source)).toEqual(['DEFINITION', 'REFERENCE']);
+  });
+
+  it.each(['STALE', 'BUILDING'] as const)(
+    'replaces previous partial hits with the latest empty %s response for each source',
+    async (state) => {
+      const { service, request } = fixture();
+      const stale = { ...ready, state: 'STALE' };
+      const empty = { ...building, state };
+      const waiting = state === 'STALE' ? 'REFRESHING' : 'BUILDING';
+      request
+        .mockResolvedValueOnce({ definition: stale })
+        .mockResolvedValueOnce({ definition: empty })
+        .mockResolvedValueOnce({ definition: ready })
+        .mockResolvedValueOnce({
+          definition: {
+            ...stale,
+            references: [{ path: 'src/caller.ts', line: 4, column: 2, preview: 'foo()' }],
+            referenceTruncated: true
+          }
+        })
+        .mockResolvedValue({ definition: empty });
+      service.scheduleSearch();
+
+      await vi.advanceTimersByTimeAsync(120);
+      expect(service.symbols.value.map((entry) => entry.source)).toEqual(['DEFINITION']);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(service.symbolStatus.phase).toBe(waiting);
+      expect(service.symbols.value).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(500);
+      expect(service.referenceStatus.phase).toBe('REFRESHING');
+      expect(service.referenceStatus.truncated).toBe(true);
+      expect(service.symbols.value.map((entry) => entry.source)).toEqual([
+        'DEFINITION',
+        'REFERENCE'
+      ]);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(service.referenceStatus.phase).toBe(waiting);
+      expect(service.referenceStatus.truncated).toBe(false);
+      expect(service.symbols.value.map((entry) => entry.source)).toEqual(['DEFINITION']);
+    }
+  );
+
   it('cancels a poll delay before another request is sent, including on disposal', async () => {
     const { service, request } = fixture();
     service.scheduleSearch();

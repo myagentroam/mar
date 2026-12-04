@@ -69,7 +69,7 @@ import {
   assertHostedSnapshotIdentity,
   hostedConversationOwnerSnapshot,
   hostedRuntimeModels,
-  hostedRuntimePayload,
+  prepareHostedRuntimeResources,
   prepareHostedMessageContext,
   prepareHostedWatchContext
 } from './hosted-conversation-context.js';
@@ -240,13 +240,12 @@ export function registerHostedConversationRoutes(input: HostedRouteDependencies)
         );
         const result = await requestHostedConversationNode(
           nodeControl,
-          actor,
+          { ...actor, preparedExecution: prepareHostedRuntimeResources(runtime) },
           request.params.nodeId,
           'conversation.hosted.model-options',
           {
             templateId: request.params.templateId,
-            __template: template,
-            ...hostedRuntimePayload(runtime)
+            __template: template
           }
         );
         return reply.send(hostedConversationModelOptionsSchema.parse(result));
@@ -306,13 +305,12 @@ export function registerHostedConversationRoutes(input: HostedRouteDependencies)
       );
       const result = await requestHostedConversationNode(
         nodeControl,
-        actor,
+        { ...actor, preparedExecution: prepareHostedRuntimeResources(runtime) },
         request.params.nodeId,
         'conversation.hosted.create',
         {
           ...data,
-          __template: template,
-          ...hostedRuntimePayload(runtime)
+          __template: template
         }
       );
       return reply.code(201).send(hostedConversationSnapshotSchema.parse(result));
@@ -401,10 +399,10 @@ export function registerHostedConversationRoutes(input: HostedRouteDependencies)
       const context = await prepareHostedWatchContext(input, actor, request.params);
       const result = await requestHostedConversationNode(
         nodeControl,
-        actor,
+        { ...actor, preparedExecution: context.preparedExecution },
         request.params.nodeId,
         'conversation.hosted.watch',
-        { ...data, ...context }
+        { ...data, __sourceTemplateId: context.templateId }
       );
       return data.mode === 'renew' ? reply.code(204).send() : reply.send(result);
     } catch (error) {
@@ -431,10 +429,10 @@ export function registerHostedConversationRoutes(input: HostedRouteDependencies)
       const parsed = hostedConversationTemplateSwitchResultSchema.safeParse(
         await requestHostedConversationNode(
           nodeControl,
-          actor,
+          { ...actor, preparedExecution: prepareHostedRuntimeResources(runtime) },
           request.params.nodeId,
           'conversation.hosted.template.switch',
-          { ...data, __template: template, ...hostedRuntimePayload(runtime) }
+          { ...data, __template: template }
         )
       );
       if (!parsed.success) throw new Error('NODE_RESPONSE_INVALID');
@@ -493,10 +491,10 @@ export function registerHostedConversationRoutes(input: HostedRouteDependencies)
       return reply.send(
         await requestHostedConversationNode(
           nodeControl,
-          actor,
+          { ...actor, preparedExecution: context.preparedExecution },
           request.params.nodeId,
           'conversation.hosted.message',
-          { ...data, ...context }
+          { ...data, __sourceTemplateId: context.templateId }
         )
       );
     } catch (error) {
@@ -518,12 +516,12 @@ export function registerHostedConversationRoutes(input: HostedRouteDependencies)
       const snapshot = hostedConversationSnapshotSchema.parse(
         await requestHostedConversationNode(
           nodeControl,
-          actor,
+          { ...actor, preparedExecution: prepareHostedRuntimeResources(authorized.runtime) },
           request.params.nodeId,
           'conversation.hosted.rollback',
           {
             ...data,
-            ...hostedRuntimePayload(authorized.runtime, authorized.snapshot.conversation.templateId)
+            __sourceTemplateId: authorized.snapshot.conversation.templateId
           }
         )
       );
@@ -593,12 +591,12 @@ export function registerHostedConversationRoutes(input: HostedRouteDependencies)
       return reply.send(
         await requestHostedConversationNode(
           nodeControl,
-          actor,
+          { ...actor, preparedExecution: prepareHostedRuntimeResources(runtime) },
           request.params.nodeId,
           'conversation.hosted.config.update',
           {
             ...data,
-            ...hostedRuntimePayload(runtime, authorized.snapshot.conversation.templateId)
+            __sourceTemplateId: authorized.snapshot.conversation.templateId
           }
         )
       );

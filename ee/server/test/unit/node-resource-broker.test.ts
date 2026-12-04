@@ -737,8 +737,8 @@ it.each([
     await f.call(operation, { ...data, __browserUseEnabled: false }, {}, 'w');
     await f.call(operation, { ...data, __browserUseEnabled: true }, {}, 'w');
     expect(f.sent.map(({ payload }) => payload.userAuthorization)).toMatchObject([
-      { browserUseEnabled: true },
-      { browserUseEnabled: false }
+      { preparedExecution: { dispatchHints: { browserUseEnabled: true } } },
+      { preparedExecution: { dispatchHints: { browserUseEnabled: false } } }
     ]);
     expect(f.services.browserUseAllowed).toHaveBeenCalledWith('n', { userId: 2, workspaceId: 'w' });
   }
@@ -749,5 +749,7 @@ it('does not project Browser Use for unrelated session commands', async () => {
   f.services.browserUseAllowed.mockResolvedValue(true);
   await f.call('session.command.execute', { commandId: 'compact', input: '/compact' }, {}, 'w');
   expect(f.services.browserUseAllowed).not.toHaveBeenCalled();
-  expect(f.sent[0]?.payload.userAuthorization).toMatchObject({ browserUseEnabled: false });
+  expect(f.sent[0]?.payload.userAuthorization).toMatchObject({
+    preparedExecution: { dispatchHints: { browserUseEnabled: false } }
+  });
 });

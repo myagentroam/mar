@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// Owns the tab strip's interactions; the workbench owns tab selection, order and persistence.
 import { type NotificationUnreadKind, unreadLabelKey } from '../../util/notification-unread.js';
 import NotificationUnreadBadge from '../session/NotificationUnreadBadge.vue';
 import { closeTabKeys, shortcutTooltip } from '../../service/console-shortcut-keys.js';
@@ -44,25 +45,22 @@ const suppressActivation = ref(false);
 const tabStrip = useTemplateRef<HTMLElement>('tabStrip');
 // Pinning does not reserve space in the scroll viewport shared by all tabs.
 const tabList = useTemplateRef<HTMLElement>('tabList');
-const mobileMenuDropdown = ref<MarDropdownInstance>();
-const mobileMenuTrigger = useTemplateRef<HTMLButtonElement>('mobileMenuTrigger');
-const mobileMenuOpen = ref(false);
+const tabActionsOpen = ref(false);
 const canScrollLeft = ref(false);
 const canScrollRight = ref(false);
 const hasOverflow = ref(false);
 const contextMenu = ref<{ tabId: string }>();
 const contextDropdown = ref<MarDropdownInstance>();
 const mobileContextMenuHistory = createMobileLayerHistoryService({
-  isOpen: () => mobileMenuOpen.value || contextMenu.value !== undefined,
-  close: () => {
-    mobileMenuDropdown.value?.handleClose();
-    contextDropdown.value?.handleClose();
-    mobileMenuOpen.value = false;
-    contextMenu.value = undefined;
-  }
+  isOpen: () => tabActionsOpen.value,
+  close: closeTabActions
 });
+const activeTabIndex = computed(() => props.tabs.findIndex((tab) => tab.id === props.activeTabId));
+// More acts on the active tab; a context gesture can target another without switching to it.
 const contextTabIndex = computed(() =>
-  props.tabs.findIndex((tab) => tab.id === contextMenu.value?.tabId)
+  contextMenu.value === undefined
+    ? activeTabIndex.value
+    : props.tabs.findIndex((tab) => tab.id === contextMenu.value?.tabId)
 );
 const contextTabPinned = computed(() => props.tabs[contextTabIndex.value]?.pinned === true);
 function tabStatusDescription(tab: WorkspaceTab): string | undefined {
@@ -177,12 +175,14 @@ async function openContextMenuAt(tab: WorkspaceTab, source: ContextMenuSource): 
     await contextDropdown.value?.handleOpenAt(source.anchor, source.origin);
 }
 
-function openMobileContextMenu(value: string | number | object): void {
-  if (typeof value !== 'string') return;
-  const tab = props.tabs.find((candidate) => candidate.id === value);
-  const origin = mobileMenuTrigger.value;
-  if (tab === undefined || origin === null) return;
-  void openContextMenuAt(tab, { anchor: origin, origin });
+function closeTabActions(): void {
+  contextDropdown.value?.handleClose();
+  contextMenu.value = undefined;
+}
+
+function tabActionsVisibilityChanged(visible: boolean): void {
+  tabActionsOpen.value = visible;
+  if (!visible) contextMenu.value = undefined;
 }
 
 function openContextMenu(event: MouseEvent | KeyboardEvent, tab: WorkspaceTab): void {
@@ -200,7 +200,6 @@ type TabCommand = 'previous' | 'next' | 'close' | 'pin';
 function contextCommand(command: TabCommand): void {
   const index = contextTabIndex.value;
   const tab = props.tabs[index];
-  contextMenu.value = undefined;
   if (tab === undefined) return;
   if (command === 'pin') emit('pin', tab.id, tab.pinned !== true);
   else if (command === 'close') {
@@ -213,10 +212,19 @@ function contextCommand(command: TabCommand): void {
 
 let unregisterContextMenuShortcut: (() => void) | undefined;
 
+// Never retarget an already open More menu when the active tab changes.
+watch(
+  () => props.activeTabId,
+  () => {
+    if (contextMenu.value === undefined) closeTabActions();
+  },
+  { flush: 'sync' }
+);
+
 watch(
   [tabList, () => props.tabs, () => props.activeTabId],
   ([list, tabs, activeId], [previousList, previousTabs, previousActiveId]) => {
-    if (contextTabIndex.value < 0) contextMenu.value = undefined;
+    if (contextTabIndex.value < 0) closeTabActions();
     // Tab records also change when session selection is saved; only order changes affect the list.
     const listChanged =
       list !== previousList ||
@@ -239,10 +247,9 @@ onMounted(() => {
     scope: 'overlay',
     allowedInBlockedScopes: ['file-preview', 'terminal'],
     keys: [{ key: 'Escape' }],
-    when: () => contextMenu.value !== undefined,
+    when: () => tabActionsOpen.value || contextMenu.value !== undefined,
     execute: () => {
-      contextDropdown.value?.handleClose();
-      contextMenu.value = undefined;
+      closeTabActions();
       return 'HANDLED';
     }
   });
@@ -474,40 +481,6 @@ function activate(tab: WorkspaceTab): void {
         </button>
       </div>
     </div>
-    <div v-if="tabs.length > 0" class="workspace-tab-mobile-actions">
-      <MarDropdown
-        ref="mobileMenuDropdown"
-        trigger="click"
-        @command="openMobileContextMenu"
-        @visible-change="mobileMenuOpen = $event"
-      >
-        <button
-          ref="mobileMenuTrigger"
-          class="workspace-tab-mobile-more mar-icon-action"
-          v-tooltip="translate('workspaceTabs.moreActions')"
-          :aria-label="translate('workspaceTabs.moreActions')"
-          type="button"
-        >
-          <MarIcon name="more" />
-        </button>
-        <template #dropdown>
-          <MarDropdownMenu
-            class="workspace-tab-menu-list"
-            :aria-label="translate('workspaceTabs.manageTabs')"
-          >
-            <MarDropdownItem
-              v-for="tab in tabs"
-              :key="tab.id"
-              :aria-description="tabStatusDescription(tab)"
-              :command="tab.id"
-            >
-              <span>{{ tab.label }}</span>
-              <small>{{ nodeLabel(tab) }}</small>
-            </MarDropdownItem>
-          </MarDropdownMenu>
-        </template>
-      </MarDropdown>
-    </div>
     <div v-if="hasOverflow" class="workspace-tab-overflow-actions">
       <button
         class="tab-strip-scroll mar-icon-action"
@@ -569,12 +542,24 @@ function activate(tab: WorkspaceTab): void {
     </div>
     <!-- @vue-generic {TabCommand} -->
     <MarDropdown
-      v-if="contextMenu !== undefined"
+      v-if="tabs.length > 0"
       ref="contextDropdown"
-      virtual-triggering
+      class="workspace-tab-actions"
+      :persistent="false"
+      placement="bottom-end"
       @command="contextCommand"
-      @visible-change="!$event && (contextMenu = undefined)"
+      @visible-change="tabActionsVisibilityChanged"
     >
+      <button
+        v-if="activeTabIndex >= 0"
+        class="workspace-tab-mobile-more mar-icon-action"
+        v-tooltip="translate('workspaceTabs.moreActions')"
+        :aria-label="translate('workspaceTabs.moreActions')"
+        type="button"
+        @pointerdown.left="contextMenu !== undefined && closeTabActions()"
+      >
+        <MarIcon name="more" />
+      </button>
       <template #dropdown>
         <MarDropdownMenu :aria-label="tabs[contextTabIndex]?.label">
           <MarDropdownItem command="pin">
@@ -591,7 +576,7 @@ function activate(tab: WorkspaceTab): void {
           >
             <MarIcon name="chevron-right" />{{ translate('workspaceTabs.moveNext') }}
           </MarDropdownItem>
-          <MarDropdownItem command="close" divided :disabled="contextTabPinned">
+          <MarDropdownItem command="close" :disabled="contextTabPinned">
             <MarIcon name="close" />{{ translate('workspaceTabs.close') }}
           </MarDropdownItem>
         </MarDropdownMenu>
@@ -679,7 +664,11 @@ function activate(tab: WorkspaceTab): void {
   z-index: 1;
 }
 
-.workspace-tab-mobile-actions {
+.workspace-tab-actions {
+  display: contents;
+}
+
+.workspace-tab-mobile-more {
   display: none;
 }
 
@@ -868,24 +857,16 @@ function activate(tab: WorkspaceTab): void {
     display: none;
   }
 
-  .workspace-tab-mobile-actions {
-    display: flex;
-    flex: 0 0 auto;
-    align-items: center;
-    border-left: 1px solid var(--mar-border-subtle);
-    background: var(--workspace-tab-base-bg);
-  }
-
   .workspace-tab-mobile-more {
     display: inline-grid;
-    width: 44px;
-    min-width: 44px;
-    height: 44px;
+    flex: none;
+    align-self: center;
+    inline-size: 32px;
+    block-size: 32px;
+    margin-inline: 2px 4px;
+    padding: 0;
     place-items: center;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    cursor: pointer;
+    font-size: var(--mar-ui-action-icon-size, 18px);
   }
 }
 

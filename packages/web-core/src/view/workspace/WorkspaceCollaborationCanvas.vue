@@ -14,6 +14,7 @@ import {
   buildCollaborationGraph,
   collaborationNodeSize,
   focusCollaborationGraph,
+  COLLABORATION_DEFAULT_SCALE,
   MAX_COLLABORATION_SCALE,
   MIN_COLLABORATION_SCALE,
   minimumCollaborationScale,
@@ -135,7 +136,7 @@ const descriptions = computed(() => {
 function isRunning(session: NavigationSession) {
   return props.showActivity && session.status === 'RUNNING';
 }
-const camera = shallowRef<GraphCamera>({ scale: 1, x: 0, y: 0 });
+const camera = shallowRef<GraphCamera>({ scale: COLLABORATION_DEFAULT_SCALE, x: 0, y: 0 });
 const minimumScale = computed(() =>
   viewMode.value === 'all' && large.value
     ? minimumCollaborationScale(graph.value, size.value)
@@ -250,7 +251,7 @@ function position(id?: string, keepScale = false) {
 async function locateRunning(id: string) {
   if (!graph.value.nodes.has(id) || !size.value.width) return;
   manual = true;
-  camera.value = focusCollaborationGraph(graph.value, size.value, id, MAX_COLLABORATION_SCALE);
+  camera.value = focusCollaborationGraph(graph.value, size.value, id, COLLABORATION_DEFAULT_SCALE);
   // The dropdown restores focus on command before the canvas transfers it to the located node.
   await nextTick();
   port.value
@@ -406,7 +407,8 @@ function stopDragClick(event: MouseEvent) {
 }
 
 function keyboard(event: KeyboardEvent) {
-  if (event.target !== port.value) return;
+  // Browser zoom must not double as a canvas command. Shift is needed to type '+'.
+  if (event.target !== port.value || event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.key === '+' || event.key === '=') zoom(1.2);
   else if (event.key === '-') zoom(1 / 1.2);
   else if (event.key === 'Home') position(props.anchor, true);

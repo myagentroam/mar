@@ -1,6 +1,6 @@
 ---
 title: Git History
-lastUpdated: 2026-10-30
+lastUpdated: 2026-12-04
 ---
 
 # Git History
@@ -10,6 +10,8 @@ Git History displays commits for the selected Git Workspace in reverse chronolog
 In the file panel, select **Git History**, then choose the root repository or an initialized submodule and one or more local or remote branches. Opening the tab, refreshing manually, or changing repositories first attempts to fetch the selected repository before reading branches and commits. If fetching fails, local records remain available with a subtle orange text notice, cleared after the next successful fetch. Changing only branch filters or loading more does not fetch again. The default page contains 50 commits; scroll near the bottom to load more automatically, and retry in place if loading fails. Root commits compare against empty content. Use Refresh to attempt another remote update. Check that the commit order matches the selected repository and branches.
 
 History is read-only. It does not switch branches, reset files, or change `HEAD`. Use the Workspace terminal or another approved Git client for repository mutations.
+
+To copy the full commit ID, click or tap **More actions** at the end of its row and choose **Copy commit ID**. In supported browsers, right-clicking the row opens the same menu. You don't need to expand the commit.
 
 Missing history usually means the directory is not a Git repository, the Node service account cannot read it, or the current Node version does not support the feature.
 

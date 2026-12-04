@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -223,7 +223,57 @@ describe('initial input commit evidence on cancellation', () => {
     expect(history.entries.some((entry) => entry.kind === 'user')).toBe(committed);
   });
 
-  it('retains the durable receipt without starting the model after Stop during the input hook', async () => {
+  it('acknowledges a complete write before sync and retains the input on Stop', async () => {
+    const f = await fixture();
+    const probe = await open(join(f.homeDirectory, 'sync-probe'), 'w');
+    const prototype = Object.getPrototypeOf(probe);
+    await probe.close();
+    const prompt = 'stop after the complete write';
+    const syncing = Promise.withResolvers<void>();
+    const allowSync = Promise.withResolvers<void>();
+    const write = prototype.write;
+    const sync = prototype.sync;
+    let inputFile: object | undefined;
+    const writeSpy = vi.spyOn(prototype, 'write').mockImplementation(function (
+      this: object,
+      ...args: unknown[]
+    ) {
+      if (Buffer.isBuffer(args[0]) && args[0].includes(prompt)) inputFile = this;
+      return write.apply(this, args);
+    });
+    const syncSpy = vi.spyOn(prototype, 'sync').mockImplementation(async function (this: object) {
+      if (this === inputFile) {
+        syncing.resolve();
+        await allowSync.promise;
+      }
+      return sync.call(this);
+    });
+    const handle = f.session.run({ prompt, clientMessageId: 'complete-write' });
+    const receipt = vi.fn();
+    void handle.initialInputCommit().then(receipt);
+    try {
+      await waitForGate(handle, syncing.promise, 'input sync');
+      expect(receipt).toHaveBeenCalledExactlyOnceWith(true);
+      handle.cancel();
+      allowSync.resolve();
+      await expect(handle.result()).resolves.toMatchObject({
+        status: 'cancelled',
+        initialInputCommitted: true
+      });
+      expect(await userHistory(f)).toMatchObject([
+        { text: prompt, clientMessageId: 'complete-write' }
+      ]);
+      expect(f.requests).toEqual([]);
+    } finally {
+      handle.cancel();
+      allowSync.resolve();
+      await handle.result();
+      syncSpy.mockRestore();
+      writeSpy.mockRestore();
+    }
+  });
+
+  it('retains the receipt without starting the model after Stop during the input hook', async () => {
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const f = await fixture({
@@ -274,7 +324,14 @@ describe('initial input commit evidence on cancellation', () => {
           writing.resolve();
           await release.promise;
           // After admission the actual writer finishes without checking the signal again.
-          return append.call(this, sessionId, record, admitted ? undefined : options);
+          return append.call(
+            this,
+            sessionId,
+            record,
+            admitted
+              ? { ...(options?.onWritten === undefined ? {} : { onWritten: options.onWritten }) }
+              : options
+          );
         });
       try {
         const handle = f.session.run({ prompt: 'input at the write boundary' });

@@ -632,14 +632,13 @@ test('File tree updates rendered rows, permissions and locale while keeping its 
     await expect(row).toContainText('Renamed.ts');
     await page.getByRole('button', { name: 'Select', exact: true }).click();
     await expect(row).toHaveAttribute('aria-selected', 'true');
-    await row.press('Shift+F10');
+    const rowShell = row.locator('..');
+    const more = rowShell.getByRole('button', { name: 'More actions for Renamed.ts' });
+    await row.hover();
+    await more.click();
     const menu = page.getByRole('menu', { name: 'More actions for Renamed.ts' });
     await expect(menu).toBeVisible();
-    const rowShell = row.locator('..');
-    await expect(rowShell.getByRole('button', { name: 'More actions for Renamed.ts' })).toHaveCSS(
-      'background-color',
-      'rgba(0, 0, 0, 0)'
-    );
+    await expect(more).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     const rowBox = await rowShell.boundingBox();
     await expect
       .poll(async () => {
@@ -653,7 +652,9 @@ test('File tree updates rendered rows, permissions and locale while keeping its 
     });
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Change locale' }).click();
-    await row.press('Shift+F10');
+    const localizedMore = rowShell.getByRole('button', { name: 'Renamed.ts 更多操作' });
+    await row.hover();
+    await localizedMore.click();
     await expect(page.getByRole('menu', { name: 'Renamed.ts 更多操作' })).toBeVisible();
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Toggle loading' }).click();
@@ -671,7 +672,7 @@ test('File tree updates rendered rows, permissions and locale while keeping its 
     await page.getByRole('button', { name: 'Toggle mutations' }).click();
     await page.getByRole('button', { name: 'Toggle mobile' }).click();
     await expect(row).toHaveAttribute('draggable', 'false');
-    await row.press('Shift+F10');
+    await localizedMore.click();
     const openMenu = page.getByRole('menu');
     await expect(openMenu).toBeVisible();
     await page

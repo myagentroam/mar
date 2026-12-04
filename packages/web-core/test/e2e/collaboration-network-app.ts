@@ -5,6 +5,7 @@ import type {
 } from '../../src/service/session-navigation-projection.js';
 import { i18n, localePreferenceService } from '../../src/service/locale-preference-service.js';
 import { themePreferenceService } from '../../src/service/theme-preference-service.js';
+import { readCollaborationMessagePreview } from '../../src/service/collaboration-message-preview.js';
 import WorkspaceCollaborationDialog from '../../src/view/workspace/WorkspaceCollaborationDialog.vue';
 import WorkspaceSessionTreeButton from '../../src/view/workspace/WorkspaceSessionTreeButton.vue';
 import { createTooltipApp } from './tooltip-app.js';
@@ -214,7 +215,7 @@ const Fixture = defineComponent({
         },
         onShow: () => {
           entry.value = session;
-          board.value = session.id;
+          board.value = undefined;
           open.value = true;
         }
       });
@@ -243,6 +244,19 @@ const Fixture = defineComponent({
               snapshot: view.value,
               status: status.value,
               canRetry: status.value === 'failed',
+              readMessage: (id: string, signal: AbortSignal) =>
+                query.has('messageRequests')
+                  ? readCollaborationMessagePreview(
+                      async (path, init) => {
+                        const response = await fetch(path, init);
+                        if (!response.ok) throw new Error('Fixture history request failed.');
+                        return response.json();
+                      },
+                      'node',
+                      id,
+                      signal
+                    )
+                  : Promise.resolve({ kind: 'empty' as const }),
               onRetry: () => (status.value = 'loading'),
               onClose: () => {
                 open.value = false;

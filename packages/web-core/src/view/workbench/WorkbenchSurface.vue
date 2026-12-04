@@ -494,7 +494,7 @@ function showSessionTree(
     placement,
     collaboration: collaborationEnabled.value
   };
-  props.page.sessionList.setSessionTreeAnchor(sessionId, treePopup.value.collaboration);
+  props.page.sessionList.setSessionTreeAnchor(sessionId);
 }
 function openAsideTarget(target: {
   nodeId: string;
@@ -1391,6 +1391,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       :snapshot="page.sessionList.sessionNavigationSnapshot"
       :status="treeStatus"
       :can-retry="!workspaceOffline && treeStatus === 'failed'"
+      :read-message="page.sessionList.readCollaborationMessage"
       @close="closeSessionTree()"
       @open="openSessionFromTree"
       @board="page.sessionList.setCollaborationBoard"

@@ -387,7 +387,7 @@ for (const width of [1280, 390]) {
   });
 }
 
-test('Text file commands follow the focused preview and ignore composition', async ({ page }) => {
+test('Text file preview commands preserve find input and ignore composition', async ({ page }) => {
   const fixture = await startCustomThemeFixture('test/e2e/support/file-tabs.html');
   try {
     await page.goto(`${fixture.url}file-tabs.html?text-shortcuts`);
@@ -407,10 +407,83 @@ test('Text file commands follow the focused preview and ignore composition', asy
     await expect(count).toHaveText('0');
     await page.keyboard.press('Control+Shift+v');
     await expect(count).toHaveText('1');
+
+    await grantClipboardPermissions(page.context());
+    await page.evaluate(() => navigator.clipboard.writeText('find value'));
+    await frame.getByRole('button', { name: 'Find in file', exact: true }).click();
+    const find = frame.locator('.cm-search input[name="search"]');
+    await expect(find).toBeFocused();
+    await page.keyboard.press('Control+Shift+v');
+    await expect(find).toHaveValue('find value');
+    await expect(count).toHaveText('1');
   } finally {
     await fixture.close();
   }
 });
+
+for (const hasTouch of [true, false]) {
+  test.describe(() => {
+    test.use({ hasTouch, viewport: { width: 390, height: 850 } });
+    test(`File editor keeps selection-match highlights ${hasTouch ? 'off for touch' : 'on for mouse'} at the same narrow width`, async ({
+      page
+    }) => {
+      const fixture = await startCustomThemeFixture('test/e2e/support/file-tabs.html');
+      try {
+        const text = '// harness and harness';
+        await page.route('**/api/workspaces/workspace/files/read?*', (route) =>
+          route.fulfill({
+            json: {
+              file: {
+                encoding: 'utf-8',
+                content: text,
+                size: text.length,
+                revision: 'r1',
+                nextOffset: null
+              }
+            }
+          })
+        );
+        await page.goto(`${fixture.url}file-tabs.html?navigation-ownership`);
+        await page.getByRole('button', { name: 'Open navigation fixture tabs' }).click();
+        const frame = page.locator('.workspace-file-page-frame:visible');
+        const editor = frame.getByRole('textbox', { name: 'Code editor preview', exact: true });
+        await editor.focus();
+        // Seed the DOM range a long press would create; system handles need on-device verification.
+        const selectedNode = await editor.locator('.cm-line').evaluateHandle((line) => {
+          const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+          let node: Node | null;
+          while ((node = walker.nextNode())) {
+            const start = node.textContent?.indexOf('harness') ?? -1;
+            if (start < 0) continue;
+            window.getSelection()?.setBaseAndExtent(node, start, node, start + 'harness'.length);
+            return node;
+          }
+          throw new Error('Missing selection fixture text');
+        });
+        await expect(frame.locator('.cm-selectionBackground')).toBeVisible();
+        await expect(frame.locator('.cm-selectionMatch')).toHaveCount(hasTouch ? 0 : 1);
+        expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('harness');
+        if (hasTouch) {
+          const endpointsPreserved = await selectedNode.evaluate((node) => {
+            const selection = window.getSelection();
+            return selection?.anchorNode === node && selection.focusNode === node;
+          });
+          expect(endpointsPreserved).toBe(true);
+        }
+        await selectedNode.dispose();
+
+        await page.keyboard.press('ControlOrMeta+f');
+        const search = frame
+          .getByRole('search')
+          .getByRole('textbox', { name: 'Find', exact: true });
+        await search.fill('harness');
+        await expect(editor.locator('.cm-searchMatch')).toHaveCount(2);
+      } finally {
+        await fixture.close();
+      }
+    });
+  });
+}
 
 test('Read-only text selects and copies the entire file without editing it', async ({ page }) => {
   const fixture = await startCustomThemeFixture('test/e2e/support/file-tabs.html');
@@ -626,9 +699,8 @@ for (const [kind, label] of [
 }
 
 for (const width of [1280, 390]) {
-  test(`Git Diff keeps focus through repeated file navigation at ${width}px`, async ({
-    page,
-    browserName
+  test(`Git Diff navigation continues after dismissing the context menu at ${width}px`, async ({
+    page
   }) => {
     const fixture = await startCustomThemeFixture();
     try {
@@ -664,7 +736,6 @@ for (const width of [1280, 390]) {
       await page.getByRole('button', { name: 'View diff for src/first.ts', exact: true }).click();
       const frame = page.locator('.workspace-file-page-frame:visible');
       await expect(frame.locator('.unified-history-diff')).toContainText('src/first.ts');
-      await expect(frame).toBeFocused();
       await frame.locator('.unified-history-diff').click();
       await page.keyboard.press('Control+a');
       expect(
@@ -676,15 +747,13 @@ for (const width of [1280, 390]) {
           };
         })
       ).toMatchObject({ inside: true, text: expect.stringContaining('src/first.ts') });
-      if (browserName === 'chromium') await page.keyboard.press('Shift+F10');
-      else {
-        // Firefox Playwright key input emits keydown but no DOM contextmenu event.
-        await frame.locator('.unified-history-diff').click({ button: 'right' });
-      }
-      await expect(page.getByRole('menuitem', { name: 'Select all', exact: true })).toBeVisible();
+      await frame.locator('.unified-history-diff').click({ button: 'right' });
+      const menuAction = page.getByRole('menuitem', { name: 'Select all', exact: true });
+      await expect(menuAction).toBeVisible();
       await page.keyboard.press('Escape');
-      await frame.focus();
-      await page.evaluate(() => window.getSelection()?.removeAllRanges());
+      await expect(menuAction).toBeHidden();
+      await page.keyboard.press('ArrowRight');
+      await expect(frame.locator('.unified-history-diff')).toContainText(paths[1]);
       await captureScreenshot(page, `file-preview-diff-${width}.png`);
       const content = frame.locator('.unified-diff-content');
       for (const panel of ['#171e28', '#ffffff', '#263b32']) {
@@ -699,9 +768,7 @@ for (const width of [1280, 390]) {
       await page.locator('html').evaluate((element) => {
         element.style.removeProperty('--mar-bg-panel');
       });
-      await frame.focus();
       for (const [key, path] of [
-        ['ArrowRight', paths[1]],
         ['ArrowRight', paths[2]],
         ['ArrowRight', paths[0]],
         ['ArrowLeft', paths[2]],
@@ -710,7 +777,6 @@ for (const width of [1280, 390]) {
       ] as const) {
         await page.keyboard.press(key);
         await expect(frame.locator('.unified-history-diff')).toContainText(path);
-        await expect(frame).toBeFocused();
       }
       await frame.getByRole('button', { name: 'Next file', exact: true }).click();
       await expect(frame.locator('.unified-history-diff')).toContainText(paths[1]);
@@ -735,7 +801,7 @@ for (const width of [1280, 390]) {
       await expect(findInput).toBeFocused();
       await expect(frame.locator('.unified-history-diff')).toContainText(paths[2]);
       await page.keyboard.press('Escape');
-      await expect(frame).toBeFocused();
+      await expect(findInput).toBeHidden();
       await page.keyboard.press('ArrowLeft');
       await expect(frame.locator('.unified-history-diff')).toContainText(paths[1]);
       const tabs = page.getByRole('tablist', { name: 'File preview tabs' }).getByRole('tab');

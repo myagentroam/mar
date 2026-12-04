@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { publicErrorMessage } from '@myagentroam/protocol';
 import type { UserNodeAuthorization } from './node-access-contracts.js';
 import type {
@@ -8,7 +9,11 @@ import type {
   MarAgentRuntimeModelService
 } from './session-run-contracts.js';
 import type { MarctlServerUrlForNode, MarctlUserCredentials } from './marctl-user-credentials.js';
-import { prepareSessionExecutionContext } from './session-execution-context.js';
+import type { PreparedExecution } from '@myagentroam/protocol';
+import {
+  preparedSessionResources,
+  prepareSessionExecutionContext
+} from './session-execution-context.js';
 import {
   recordSharedConversationAudit,
   sharedConversationFailureResult,
@@ -20,10 +25,7 @@ import { NodeRequestError } from './node-request-error.js';
 export interface SessionExecutionContext {
   readonly nodeId: string;
   readonly workspaceId: string;
-  readonly user: Pick<
-    UserNodeAuthorization,
-    'userId' | 'sessionHash' | 'usageGrant' | 'marctlCaller'
-  > & {
+  readonly user: Pick<UserNodeAuthorization, 'userId' | 'sessionHash' | 'marctlCaller'> & {
     readonly username?: string;
     readonly channel?: boolean;
     readonly scheduled?: boolean;
@@ -130,13 +132,15 @@ export class SessionInputService {
           {
             ...input,
             workspaceId,
-            ...this.originPayload(origin),
-            ...(await this.prepareExecution(
+            ...this.originPayload(origin)
+          },
+          this.authorization(
+            context,
+            await this.prepareExecution(
               context,
               input.runner === 'mar-agent' ? input.modelId : undefined
-            ))
-          },
-          this.authorization(context),
+            )
+          ),
           undefined
         )
         .catch(rethrowInputReceiptFailure);
@@ -163,6 +167,21 @@ export class SessionInputService {
     let result: unknown;
     try {
       const { modelId, ...messageInput } = message;
+      const prepared = await this.prepareExecution(context, modelId);
+      if (prepared.environment?.MAR_CTL_USER_TOKEN && this.options.userCredentials) {
+        // Send the usable credential with the input. Do not introduce a Node exchange or
+        // assign an Execution ID here; Node binds this dispatch only if the input starts work.
+        const bindingId = randomUUID();
+        prepared.marctl = {
+          bindingId,
+          token: this.options.userCredentials.issue(
+            context.user,
+            { nodeId, workspaceId },
+            { type: 'execution', sessionId, bindingId },
+            context.user.marctlExpiresAt
+          )
+        };
+      }
       result = await nodeControl
         .requestNode(
           nodeId,
@@ -171,10 +190,9 @@ export class SessionInputService {
             ...messageInput,
             sessionId,
             workspaceId,
-            ...this.originPayload(origin),
-            ...(await this.prepareExecution(context, modelId))
+            ...this.originPayload(origin)
           },
-          this.authorization(context),
+          this.authorization(context, prepared),
           undefined
         )
         .catch(rethrowInputReceiptFailure);
@@ -219,8 +237,11 @@ export class SessionInputService {
           : this.workspaceScope(context.workspaceId)),
         commandId: input.commandId,
         input: input.input,
-        ...this.originPayload(origin),
-        ...(await this.prepareExecution(
+        ...this.originPayload(origin)
+      },
+      this.authorization(
+        context,
+        await this.prepareExecution(
           context,
           input.modelId,
           input.commandId === 'compact'
@@ -228,9 +249,8 @@ export class SessionInputService {
             : input.commandId === 'plan'
               ? 'plan-toggle'
               : undefined
-        ))
-      },
-      this.authorization(context),
+        )
+      ),
       undefined
     );
   }
@@ -239,14 +259,17 @@ export class SessionInputService {
     return workspaceId === undefined ? {} : { workspaceId };
   }
 
-  private authorization(context: Pick<SessionControlContext, 'user' | 'workspaceId'>) {
+  private authorization(
+    context: Pick<SessionControlContext, 'user' | 'workspaceId'>,
+    preparedExecution?: PreparedExecution
+  ) {
     return {
       userId: context.user.userId,
       sessionHash: context.user.sessionHash,
       ...(context.user.marctlCaller === undefined
         ? {}
         : { marctlCaller: context.user.marctlCaller }),
-      ...(context.user.usageGrant === undefined ? {} : { usageGrant: context.user.usageGrant }),
+      ...(preparedExecution === undefined ? {} : { preparedExecution }),
       ...this.workspaceScope(context.workspaceId)
     };
   }
@@ -264,10 +287,10 @@ export class SessionInputService {
     context: Omit<SessionControlContext, 'sessionId'> & { readonly sessionId?: string },
     modelId: string | undefined,
     purpose?: 'compact' | 'plan-toggle'
-  ): Promise<object> {
+  ): Promise<PreparedExecution> {
     const serverUrl =
       (await this.options.marctlServerUrlForNode?.(context.nodeId)) ?? this.options.publicOrigin;
-    return prepareSessionExecutionContext({
+    const prepared = await prepareSessionExecutionContext({
       user: context.user,
       nodeId: context.nodeId,
       workspaceId: context.workspaceId,
@@ -294,6 +317,7 @@ export class SessionInputService {
             }
           })
     });
+    return preparedSessionResources(prepared);
   }
 
   private auditRejection(

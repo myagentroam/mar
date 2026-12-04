@@ -545,7 +545,7 @@ describe('execution-private attribution to durable outbox', () => {
             requestId: envelope.id,
             issuedAt: Date.now(),
             expiresAt: Date.now() + 15000,
-            usageGrant
+            preparedExecution: { usageGrant }
           }
         }
       });
@@ -626,7 +626,7 @@ describe('execution-private attribution to durable outbox', () => {
       };
       const execute = vi.fn(async (operation: string, _data: Record<string, unknown>) =>
         operation === 'session.create'
-          ? { session: { id: 'bootstrap', runner } }
+          ? { session: { id: 'bootstrap', workspaceId: 'workspace', runner } }
           : { run: { id: 'run' }, delivery: 'STARTED', idempotent: false }
       );
       const prepareExecutionContext = vi.fn(() => undefined);
@@ -637,7 +637,8 @@ describe('execution-private attribution to durable outbox', () => {
         interceptedSessionId: () => undefined,
         runtime: {
           getAgentSession: () => ({ id: 'native', runner }),
-          getRun: () => ({ id: 'run' }),
+          getWorkspaceRun: (id: string, workspaceId: string) =>
+            id === 'run' && workspaceId === 'workspace' ? { id } : undefined,
           conversationTurnForRun: () => ({ id: 'turn' })
         },
         present: (value: unknown) => value

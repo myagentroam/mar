@@ -36,6 +36,32 @@ async function placeCursor(page: Page, position: number) {
     }, position);
 }
 
+test('Open Composer pickers preserve native Shift+Arrow text selection', async ({ page }) => {
+  await page.goto(`${fixture.url}composer-reference-browser.html`);
+  const editor = page.locator('textarea.composer-input');
+  const list = page.getByRole('listbox');
+  for (const query of ['@alpha', '#review']) {
+    const text = `First line of the draft\n${query}`;
+    await editor.fill(text);
+    await expect(list.getByRole('option', { selected: true })).toBeVisible();
+    if (query === '@alpha') {
+      const selected = await list.getByRole('option', { selected: true }).innerText();
+      await page.keyboard.press('ArrowUp');
+      await expect(list.getByRole('option', { selected: true })).not.toHaveText(selected);
+    }
+    await page.keyboard.press('Shift+ArrowUp');
+    await expect
+      .poll(() =>
+        editor.evaluate((input: HTMLTextAreaElement) => input.selectionEnd - input.selectionStart)
+      )
+      .toBeGreaterThan(0);
+    await expect(editor).toHaveValue(text);
+  }
+  expect(
+    await page.evaluate(() => (window as ReferenceHarnessWindow).__referenceHarness.sends)
+  ).toBe(0);
+});
+
 test('quick prompt matches and empty results keep the correct listbox name', async ({ page }) => {
   await page.goto(`${fixture.url}composer-reference-browser.html`);
   const editor = page.locator('textarea.composer-input');

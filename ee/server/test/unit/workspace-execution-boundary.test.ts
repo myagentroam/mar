@@ -215,7 +215,12 @@ describe('Workspace execution boundary across Server and Node', () => {
         workspaceId: workspaceA.id
       });
       expect(sent.at(-1)?.payload).toMatchObject({
-        userAuthorization: { browserUseEnabled: true }
+        userAuthorization: {
+          preparedExecution: {
+            dispatchHints: { browserUseEnabled: true },
+            environment: { MAR_USERNAME: expect.any(String) }
+          }
+        }
       });
       expect(starts[0]!.payload).not.toHaveProperty('browserUseEnabled');
     } finally {

@@ -822,7 +822,7 @@ defineExpose({ reveal });
               @visible-change="setActionMenuVisible($event, row.node.path, activeSegment(row).path)"
             >
               <button
-                class="file-tree-more mar-icon-action mar-icon-action--inline"
+                class="file-tree-more mar-inspector-row-more mar-icon-action mar-icon-action--inline"
                 type="button"
                 v-tooltip="
                   translate('generated.workspaceFileTree.moreActionsFor', {
@@ -916,7 +916,7 @@ defineExpose({ reveal });
                 </MarDropdownMenu>
               </template>
             </MarDropdown>
-            <span v-else class="file-tree-more" aria-hidden="true"></span>
+            <span v-else class="file-tree-more mar-inspector-row-more" aria-hidden="true"></span>
           </div>
           <div v-else class="file-tree-load-more" :style="{ '--tree-depth': row.depth }">
             <MarButton
@@ -1091,21 +1091,6 @@ defineExpose({ reveal });
 
 .file-tree-context-menu {
   display: contents;
-}
-
-/* Reserve the same row-end space when the action is hidden, without covering the label. */
-.file-tree-more {
-  --mar-ui-action-icon-size: 14px;
-  display: inline-flex;
-  height: 20px;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  border-radius: var(--mar-radius-control);
-  color: var(--mar-text-secondary);
-  align-self: center;
-  flex: 0 0 22px;
 }
 
 .tree-chevron,

@@ -1,6 +1,6 @@
 ---
 title: Keyboard Shortcuts
-lastUpdated: 2026-11-28
+lastUpdated: 2026-12-04
 ---
 
 # Keyboard Shortcuts
@@ -43,8 +43,8 @@ While typing into a page in the [Workspace browser](../workbench/browser.md), `E
 | Text file editor              | `Ctrl+H`                                                    | `Cmd+H`                                                           | Open find and replace                                                          | The file is writable and editing is enabled                                                                 |
 | Text file editor              | `Ctrl+S`                                                    | `Cmd+S`                                                           | Save the current file                                                          | The file is writable and editing is enabled                                                                 |
 | Text file preview             | `Alt+M`                                                     | `Option+M`                                                        | Open the current file symbol list                                              | The file type supports symbol parsing                                                                       |
-| Markdown file preview         | `Ctrl+Shift+V`                                              | `Cmd+Shift+V`                                                     | Open the rendered preview in a separate window                                 | A Markdown file is open in the file preview                                                                 |
-| HTML file preview             | `Ctrl+Shift+V`                                              | `Cmd+Shift+V`                                                     | Preview the saved file in Aside; companion source windows open a separate page | A current Workspace HTML file is open in the file preview                                                   |
+| Markdown file preview         | `Ctrl+Shift+V`                                              | `Cmd+Shift+V`                                                     | Open the rendered preview in a separate window                                 | A Markdown file is open in the file preview (not in find or replace fields)                                 |
+| HTML file preview             | `Ctrl+Shift+V`                                              | `Cmd+Shift+V`                                                     | Preview the saved file in Aside; companion source windows open a separate page | A current Workspace HTML file is open in the file preview (not in find or replace fields)                   |
 | Composer model menu           | `Alt+M`                                                     | `Option+M`                                                        | Open the model menu                                                            | The Composer has focus                                                                                      |
 | Composer model menu           | `Tab/Shift+Tab`                                             | `Tab/Shift+Tab`                                                   | Switch between model and effort groups                                         | The menu is open and both groups are available                                                              |
 | Queue editor                  | `Enter` / `Ctrl+Enter`                                      | `Enter` / `Control+Enter`                                         | Save edits / steer with the edited message                                     | Editing a queued message                                                                                    |

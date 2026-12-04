@@ -1,0 +1,37 @@
+import { z } from 'zod';
+import { marctlUserTokenSchema } from './marctl-execution-credential.js';
+import { modelUsageGrantSchema } from './model-usage.js';
+
+// Strip unknown additions at the relay boundary. Model, instruction and Git values retain their
+// existing domain validation; moving them into this envelope does not change their contracts.
+const preparedModelSchema = z.object({
+  selected: z.unknown().optional(),
+  catalog: z.unknown().optional(),
+  compact: z.unknown().optional(),
+  runtimeScopeId: z.unknown().optional()
+});
+
+export const preparedExecutionSchema = z.object({
+  model: preparedModelSchema.optional(),
+  environment: z.record(z.string(), z.string()).optional(),
+  personalInstructions: z.unknown().optional(),
+  gitConfiguration: z.unknown().optional(),
+  marctl: z.object({ bindingId: z.string().uuid(), token: marctlUserTokenSchema }).optional(),
+  usageGrant: modelUsageGrantSchema.optional(),
+  dispatchHints: z
+    .object({
+      searchBackendAvailable: z.boolean().optional(),
+      browserUseEnabled: z.boolean().optional()
+    })
+    .optional()
+});
+
+export type PreparedExecution = z.infer<typeof preparedExecutionSchema>;
+
+export function isWorkspaceSessionExecution(operation: string): boolean {
+  return (
+    operation === 'session.start' ||
+    operation === 'session.message' ||
+    operation === 'session.command.execute'
+  );
+}

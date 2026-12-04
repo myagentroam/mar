@@ -151,6 +151,7 @@ export type QuickOpenQueryPhase =
   | 'IDLE'
   | 'SEARCHING'
   | 'BUILDING'
+  | 'REFRESHING'
   | 'READY'
   | 'FAILED'
   | 'UNAVAILABLE'
@@ -161,6 +162,10 @@ export interface QuickOpenSourceStatus {
   phase: QuickOpenQueryPhase;
   error: unknown;
   truncated: boolean;
+}
+
+export function isQuickOpenSourcePending(phase: QuickOpenQueryPhase): boolean {
+  return phase === 'SEARCHING' || phase === 'BUILDING' || phase === 'REFRESHING';
 }
 
 interface QuickOpenQueryOptions {
@@ -269,7 +274,7 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
   function timedOut(value: QueryScope): void {
     if (!current(value)) return;
     for (const source of [fileStatus, symbolStatus, referenceStatus]) {
-      if (source.phase === 'SEARCHING' || source.phase === 'BUILDING') source.phase = 'TIMED_OUT';
+      if (isQuickOpenSourcePending(source.phase)) source.phase = 'TIMED_OUT';
     }
     value.controller.abort();
   }
@@ -476,8 +481,8 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
         const result = await requestDefinition(value, false);
         if (!current(value)) return;
         if (definitionFailure(symbolStatus, result)) return;
-        if (result.targets.length > 0 || result.state === 'READY')
-          symbols.value = definitionCandidates(value, result);
+        // The latest verified snapshot can withdraw hits, even before the index is ready.
+        symbols.value = definitionCandidates(value, result);
         symbolStatus.truncated = result.truncated === true;
         if (result.state === 'READY') {
           symbolStatus.phase = 'READY';
@@ -485,7 +490,8 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
           await searchReferences(value);
           return;
         }
-        symbolStatus.phase = 'BUILDING';
+        // A stale index can serve revalidated hits while the Node refreshes it.
+        symbolStatus.phase = result.state === 'STALE' ? 'REFRESHING' : 'BUILDING';
         if (!(await pause(value, Math.min(250 * 2 ** attempt, 2_000)))) return;
       }
     } catch (error) {
@@ -502,13 +508,12 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
         const result = await requestDefinition(value, true);
         if (!current(value)) return;
         if (definitionFailure(referenceStatus, result)) return;
-        if (result.references.length > 0 || result.state === 'READY')
-          applyReferences(value, result);
+        applyReferences(value, result);
         if (result.state === 'READY') {
           referenceStatus.phase = 'READY';
           return;
         }
-        referenceStatus.phase = 'BUILDING';
+        referenceStatus.phase = result.state === 'STALE' ? 'REFRESHING' : 'BUILDING';
         if (!(await pause(value, Math.min(250 * 2 ** attempt, 2_000)))) return;
       }
     } catch (error) {

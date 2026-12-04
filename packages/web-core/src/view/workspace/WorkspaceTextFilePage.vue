@@ -806,7 +806,12 @@ const fileShortcuts: readonly ConsoleShortcutBinding[] = [
     scope: 'file-preview',
     owner: shortcutOwner,
     keys: workspaceKeys.preview,
-    when: () => editableFileActive() && (props.markdown === true || props.html === true),
+    when: (event) =>
+      editableFileActive() &&
+      (props.markdown === true || props.html === true) &&
+      // Preserve paste in find/replace fields, without changing the source editor's command.
+      (event.target === fallbackTextArea.value ||
+        !(event.target instanceof Element && event.target.matches('input, textarea'))),
     execute: () => {
       if (props.html) emit('open-html-preview');
       else emit('open-markdown-preview');

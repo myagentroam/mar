@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { rollbackBoundaryIndex, type AgentSessionRollbackInput } from '../../rollback.js';
 import type {
+  SessionAppendOptions,
   SessionStore,
   SessionStoreMaintenance,
   SessionRecordInput,
@@ -333,7 +334,13 @@ export class JsonlSessionStore implements SessionStore {
     await this.#recoverPublications();
   }
   async #recoverPublications(): Promise<void> {
-    this.#shared.publicationRecovery ??= reclaimUnpublishedSessions(this.#shared.root);
+    this.#shared.publicationRecovery ??= reclaimUnpublishedSessions(this.#shared.root).catch(
+      (error: unknown) => {
+        // Share the scan, but do not pin a failed scan to a long-lived Store.
+        delete this.#shared.publicationRecovery;
+        throw error;
+      }
+    );
     await this.#shared.publicationRecovery;
   }
   async #refreshIndex() {
@@ -1251,11 +1258,7 @@ export class JsonlSessionStore implements SessionStore {
     );
   }
   /** Serialize physical writes and honor cancellation before entering the writer. */
-  async append(
-    sessionId: string,
-    input: SessionRecordInput,
-    options: { readonly signal?: AbortSignal } = {}
-  ) {
+  async append(sessionId: string, input: SessionRecordInput, options: SessionAppendOptions = {}) {
     this.#assertOpen();
     options.signal?.throwIfAborted();
     return this.#serializeRecordOperation(sessionId, () =>
@@ -1263,7 +1266,7 @@ export class JsonlSessionStore implements SessionStore {
         options.signal?.throwIfAborted();
         const writer = this.#shared.writerLeases.get(sessionId);
         try {
-          const result = await this.#appendRecord(sessionId, input);
+          const result = await this.#appendRecord(sessionId, input, undefined, options.onWritten);
           if (writer?.pendingResource) {
             for (const name of resourceFiles([result]))
               if (name.endsWith('.bin'))
@@ -1353,7 +1356,8 @@ export class JsonlSessionStore implements SessionStore {
     legacyCompactState?: Pick<
       ReturnType<typeof deriveExecutionState>,
       'resume' | 'automaticTitlePending'
-    >
+    >,
+    onWritten?: SessionAppendOptions['onWritten']
   ) {
     this.#assertOpen();
     const recoveryFailure = this.#shared.migrationFailures.get(sessionId);
@@ -1367,6 +1371,7 @@ export class JsonlSessionStore implements SessionStore {
     const published = !this.#shared.pendingSessions.has(sessionId);
     return appendSessionRecord(sessionId, input, {
       sequence: before.nextSequence,
+      onWritten,
       directory: () => this.#sessionDirectory(sessionId),
       readRecordAtSequence: (sequence) => this.#readRecordAtSequence(before, sequence),
       currentSegment: () => this.#currentSegment(sessionId),
@@ -2215,7 +2220,8 @@ export class JsonlSessionStore implements SessionStore {
       await rm(join(this.#sessionRoot(sessionId), 'publication-pending'), { force: true });
       if (mode !== 'delete') {
         await withSessionReadDrain(this.#sessionRoot(sessionId), async () => {
-          await this.#refreshIndex();
+          // Root admission refreshed the index; the writer lock keeps the selected generation
+          // stable while recovery repairs its files.
           const sessionRoot = this.#sessionRoot(sessionId);
           const activeDirectory = this.#sessionDirectory(sessionId);
           if (
@@ -2233,7 +2239,6 @@ export class JsonlSessionStore implements SessionStore {
             sessionRoot
           );
           await recoverContextualWorldStateTransactions(this.#shared.root, current);
-          await this.#refreshIndex();
           await this.#reconcileTail(sessionId);
         });
         if (mode === 'clear' && this.#shared.indexDirty) await this.#saveIndex();

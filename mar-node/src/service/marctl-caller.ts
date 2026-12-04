@@ -4,6 +4,9 @@ import type { ContinuousRunCoordinator } from './continuous-run-coordinator.js';
 import type { NodeAgentSession } from '../session/contracts.js';
 import { assertSessionControlOwner } from './run-ownership-policy.js';
 
+// In-process credential slot; the operation body cannot populate it.
+export const PREPARED_MARCTL_CREDENTIAL = Symbol('prepared-marctl-credential');
+
 const executionReadOperations = new Set([
   'agent.network',
   'session.cli.context',
@@ -95,19 +98,27 @@ export function resolveMarctlCaller(input: {
   if (
     input.caller.type !== 'execution' ||
     typeof input.caller.sessionId !== 'string' ||
-    typeof input.caller.executionId !== 'string' ||
     !isPlainRecord(input.data) ||
     typeof input.data.workspaceId !== 'string'
   )
     return undefined;
   const session = input.runtime.getAgentSession(input.caller.sessionId);
-  const execution = input.runtime.executionSnapshot(input.caller.executionId);
-  const prepared = input.coordinator.pending(input.caller.executionId);
+  const active = session && input.runtime.activeSessionRun(session.id);
+  // An opaque Server dispatch credential gets its Execution identity only from Node state.
+  const bindingId = input.caller.bindingId;
+  const executionId =
+    typeof bindingId === 'string'
+      ? active && input.runtime.currentExecutionId(active.id)
+      : input.caller.executionId;
+  if (typeof executionId !== 'string') return undefined;
+  const execution = input.runtime.executionSnapshot(executionId);
+  const prepared = input.coordinator.pending(executionId);
   const run = execution && input.runtime.getRun(execution.runId);
   if (
     !session ||
     !execution ||
     !prepared ||
+    (typeof bindingId === 'string' && prepared.marctl?.bindingId !== bindingId) ||
     !run ||
     session.workspaceId !== input.data.workspaceId ||
     execution.sessionId !== session.id ||
@@ -115,7 +126,7 @@ export function resolveMarctlCaller(input: {
     prepared.workspaceId !== session.workspaceId ||
     run.initiatedByUserId !== input.userId ||
     execution.status !== 'RUNNING' ||
-    input.runtime.activeSessionRun(session.id)?.id !== run.id ||
+    active?.id !== run.id ||
     input.runtime.currentExecutionId(run.id) !== execution.executionId
   )
     return undefined;

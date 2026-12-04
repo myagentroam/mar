@@ -1,7 +1,18 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 const addAsideLabel = /^(Add Aside tab|添加辅助面标签页)$/u;
+
+function actionHoverOverlay(action: Locator) {
+  return action.evaluate((button) => {
+    const swatch = document.createElement('span');
+    swatch.style.backgroundColor = 'var(--mar-ui-action-hover-overlay)';
+    button.append(swatch);
+    const color = getComputedStyle(swatch).backgroundColor;
+    swatch.remove();
+    return color;
+  });
+}
 
 for (const [width, theme] of [
   [1280, 'dark'],
@@ -26,14 +37,7 @@ for (const [width, theme] of [
       await expect(add).toHaveAttribute('aria-haspopup', 'menu');
       await expect(tabs.getByRole('button', { name: addAsideLabel })).toHaveCount(0);
       await expect(add).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      const overlay = await add.evaluate((button) => {
-        const swatch = document.createElement('span');
-        swatch.style.backgroundColor = 'var(--mar-ui-action-hover-overlay)';
-        button.append(swatch);
-        const color = getComputedStyle(swatch).backgroundColor;
-        swatch.remove();
-        return color;
-      });
+      const overlay = await actionHoverOverlay(add);
       if (width === 1280) {
         await add.hover();
         await expect(add).toHaveCSS('background-color', overlay);
@@ -70,6 +74,54 @@ for (const [width, theme] of [
     }
   });
 }
+
+test('Aside back button keeps its hover surface clear of the header edges and tabs', async ({
+  page
+}) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/workbench-aside.html');
+  try {
+    await page.setViewportSize({ width: 640, height: 740 });
+    for (const theme of ['dark', 'daylight']) {
+      await page.goto(`${fixture.url}workbench-aside.html?mobile&theme=${theme}`);
+      await page.mouse.move(639, 739);
+      const back = page.getByRole('button', { name: 'Back to Main' });
+      const files = page.getByRole('tab', { name: 'Files', exact: true });
+      const selectedSurface = files.locator('..');
+      await expect(files).toHaveAttribute('aria-selected', 'true');
+      const tabBackground = await selectedSurface.evaluate(
+        (tab) => getComputedStyle(tab).backgroundColor
+      );
+      await expect(back).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      const idleColor = await back.evaluate((button) => getComputedStyle(button).color);
+      const gaps = await back.evaluate((button) => {
+        const bounds = button.getBoundingClientRect();
+        const header = button.parentElement!.getBoundingClientRect();
+        const tabs = button
+          .parentElement!.querySelector('[role="tablist"]')!
+          .getBoundingClientRect();
+        return [
+          bounds.left - header.left,
+          bounds.top - header.top,
+          header.bottom - bounds.bottom,
+          tabs.left - bounds.right
+        ];
+      });
+      expect(Math.min(...gaps), `${theme} header gutters`).toBeGreaterThan(0);
+      const overlay = await actionHoverOverlay(back);
+      await back.hover();
+      await expect(back).toHaveCSS('background-color', overlay);
+      await expect(back).toHaveCSS('outline-style', 'none');
+      await expect(back).not.toHaveCSS('color', idleColor);
+      await expect(selectedSurface).toHaveCSS('background-color', tabBackground);
+      await page.mouse.move(639, 739);
+      await page.keyboard.press('Tab');
+      await expect(back).toBeFocused();
+      await expect(back).toHaveCSS('outline-style', 'solid');
+    }
+  } finally {
+    await fixture.close();
+  }
+});
 
 test('Aside close shortcuts stay in the focused layer and preserve the session draft', async ({
   page
@@ -701,7 +753,7 @@ test('Aside tool tabs keep balanced label spacing on touch screens', async ({ br
             };
           });
           expect(headerGeometry.button.width).toBe(30);
-          expect(headerGeometry.tabsLeft).toBe(headerGeometry.button.right);
+          expect(headerGeometry.tabsLeft).toBeGreaterThan(headerGeometry.button.right);
           expect(headerGeometry.icon.right).toBeLessThanOrEqual(headerGeometry.button.right);
           await expect(tabs.getByRole('tab').first()).toHaveCSS('font-size', '12px');
           await expect(tabs.getByRole('tab').last()).toHaveCSS('font-size', '12px');

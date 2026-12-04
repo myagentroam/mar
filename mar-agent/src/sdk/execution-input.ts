@@ -57,12 +57,13 @@ export async function receiveInitialUserInput(input: {
         executionId,
         turnId
       },
-      { signal }
+      { signal, onWritten: () => recordCommit(true) }
     )
     .catch((error: unknown) => {
       if (signal.aborted && error === signal.reason) recordCommit(false);
       throw error;
     });
+  // Stores without an early write signal acknowledge after append completes.
   recordCommit(true);
   return record;
 }

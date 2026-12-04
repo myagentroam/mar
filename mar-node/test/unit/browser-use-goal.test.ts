@@ -104,7 +104,6 @@ it.each([
                 ...(operation === 'session.message'
                   ? { clientMessageId: requestId, content: objective }
                   : { commandId: 'goal', input: `/goal ${objective}` }),
-                marAgentModel: model,
                 __browserUseEnabled: !browserUseEnabled
               },
               userAuthorization: {
@@ -115,7 +114,10 @@ it.each([
                 requestId,
                 issuedAt,
                 expiresAt: issuedAt + 15_000,
-                browserUseEnabled
+                preparedExecution: {
+                  model: { selected: model },
+                  dispatchHints: { browserUseEnabled }
+                }
               }
             },
             { id: requestId }

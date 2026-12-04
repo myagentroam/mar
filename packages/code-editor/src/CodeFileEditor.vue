@@ -9,7 +9,12 @@ import {
 } from '@codemirror/autocomplete';
 import { EditorState, Compartment, type Extension } from '@codemirror/state';
 import { keymap, Decoration, EditorView } from '@codemirror/view';
-import { closeSearchPanel, openSearchPanel, searchPanelOpen } from '@codemirror/search';
+import {
+  closeSearchPanel,
+  highlightSelectionMatches,
+  openSearchPanel,
+  searchPanelOpen
+} from '@codemirror/search';
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -590,6 +595,11 @@ onMounted(() => {
       doc: props.modelValue,
       extensions: [
         basicSetup,
+        // Match marks can split the selected line's text nodes. CodeMirror then rebuilds the
+        // DOM selection, which can dismiss native touch handles. Prevent the marks, not the gesture.
+        window.matchMedia('(pointer: coarse)').matches
+          ? highlightSelectionMatches({ maxMatches: 0 })
+          : [],
         vscodeEditorTheme,
         // Use the scroll surface's CSS inset for caret and selection navigation as well.
         EditorView.scrollMargins.of(({ scrollDOM }) => ({

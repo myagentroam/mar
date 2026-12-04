@@ -179,6 +179,12 @@ export function createWorkbenchComposerInteractionController(
         return;
       }
     }
+    // Candidate navigation owns plain arrows only; let the field extend its native selection.
+    if (
+      (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
+      (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey)
+    )
+      return;
     if (options.fileReferences.open.value) {
       if (
         (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&

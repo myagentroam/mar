@@ -27,7 +27,11 @@ import {
   type ConversationAuditObserver
 } from './conversation-audit.js';
 import { nodeModelSummary, prepareRunnerProfileContext } from './runner-profile-context.js';
-import { prepareSessionExecutionContext } from './session-execution-context.js';
+import type { PreparedExecution } from '@myagentroam/protocol';
+import {
+  preparedSessionResources,
+  prepareSessionExecutionContext
+} from './session-execution-context.js';
 import { runtimeModelPayload } from './run-model-payload.js';
 
 const id = z.string().min(1).max(512);
@@ -337,7 +341,7 @@ export function registerMarctlSessionRoutes(
           data: Record<string, unknown> = {},
           timeoutMs?: number,
           signal?: AbortSignal,
-          marctlExecutionResources?: Readonly<Record<string, unknown>>
+          preparedExecution?: PreparedExecution
         ) => {
           const nodeData = {
             ...data,
@@ -358,7 +362,7 @@ export function registerMarctlSessionRoutes(
           const authorization = {
             ...user,
             workspaceId: scope.workspaceId,
-            ...(marctlExecutionResources === undefined ? {} : { marctlExecutionResources })
+            ...(preparedExecution === undefined ? {} : { preparedExecution })
           };
           return timeoutMs === undefined
             ? input.requestNode(scope.nodeId, operation, nodeData, authorization)
@@ -626,10 +630,14 @@ export function registerMarctlSessionRoutes(
             const timeoutMs = effectiveWait === undefined ? undefined : effectiveWait + 5_000;
             const result = await call(
               'agent.network',
-              { action: peerStart ? 'start-peer' : operation, input: networkInput, ...resources },
+              { action: peerStart ? 'start-peer' : operation, input: networkInput },
               timeoutMs,
               controller?.signal,
-              executionResources
+              executionResources !== undefined
+                ? preparedSessionResources(executionResources)
+                : caller.type === 'terminal' && requiresExecutionResources
+                  ? preparedSessionResources(resources)
+                  : undefined
             );
             if (hasMessage && receipt) {
               const outer = object(result);

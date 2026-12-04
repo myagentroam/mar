@@ -24,7 +24,8 @@ export interface CollaborationGraph extends GraphSize {
 
 export const collaborationNodeSize = { width: 156, height: 50 };
 export const MIN_COLLABORATION_SCALE = 0.1;
-export const MAX_COLLABORATION_SCALE = 1;
+export const COLLABORATION_DEFAULT_SCALE = 1;
+export const MAX_COLLABORATION_SCALE = 2;
 const col = 180;
 const row = 112;
 const halfHeight = collaborationNodeSize.height / 2;
@@ -213,8 +214,9 @@ export function focusCollaborationGraph(
 }
 
 function fitCollaborationScale(graph: GraphSize, port: GraphSize): number {
+  // Fitting a small network must not magnify it; only explicit zoom can exceed 100%.
   return Math.min(
-    MAX_COLLABORATION_SCALE,
+    COLLABORATION_DEFAULT_SCALE,
     Math.max(1, port.width - 24) / graph.width,
     Math.max(1, port.height - 24) / graph.height
   );

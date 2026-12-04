@@ -16,10 +16,13 @@ const credentialSchema = z
     scheduled: z.boolean(),
     channel: z.boolean(),
     scope: z.object({ nodeId: id, workspaceId: id }).strict().optional(),
-    source: z.discriminatedUnion('type', [
+    source: z.union([
       z.object({ type: z.literal('terminal') }).strict(),
       z.object({ type: z.literal('delegation') }).strict(),
-      z.object({ type: z.literal('execution'), sessionId: id, executionId: id }).strict()
+      z.object({ type: z.literal('execution'), sessionId: id, executionId: id }).strict(),
+      z
+        .object({ type: z.literal('execution'), sessionId: id, bindingId: z.string().uuid() })
+        .strict()
     ]),
     nonce: z.string().regex(/^[A-Za-z0-9_-]{43}$/u)
   })
@@ -37,7 +40,8 @@ export type MarctlServerUrlForNode = (
 export type MarctlCredentialSource =
   | { readonly type: 'terminal' }
   | { readonly type: 'delegation' }
-  | { readonly type: 'execution'; readonly sessionId: string; readonly executionId: string };
+  | { readonly type: 'execution'; readonly sessionId: string; readonly executionId: string }
+  | { readonly type: 'execution'; readonly sessionId: string; readonly bindingId: string };
 
 /** Signed, user-scoped CLI credentials. No browser session secret leaves Server. */
 export class MarctlUserCredentials {

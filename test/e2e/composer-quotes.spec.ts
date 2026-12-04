@@ -360,7 +360,9 @@ test('context menu replaces the bubble, keeps native link menus, and rejects a s
   const native = await page
     .locator('[data-quote-message-id] a')
     .evaluate((element) =>
-      element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+      element.dispatchEvent(
+        new PointerEvent('contextmenu', { bubbles: true, cancelable: true, pointerType: 'mouse' })
+      )
     );
   expect(native).toBe(true);
   await selectReply(page);
@@ -380,7 +382,7 @@ test('context menu replaces the bubble, keeps native link menus, and rejects a s
 
 for (const excluded of ['a', 'img']) {
   for (const previous of ['none', 'bubble', 'menu']) {
-    test(`a selection crossing ${excluded} preserves native text context menus after ${previous}`, async ({
+    test(`a selection crossing ${excluded} opens a copy-only menu on ordinary text after ${previous}`, async ({
       page
     }) => {
       await addInlineQuoteImage(page);
@@ -423,7 +425,11 @@ for (const excluded of ['a', 'img']) {
             propagated = true;
           };
           window.addEventListener('contextmenu', observe);
-          const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+          const event = new PointerEvent('contextmenu', {
+            bubbles: true,
+            cancelable: true,
+            pointerType: 'mouse'
+          });
           const dispatched = text.dispatchEvent(event);
           window.removeEventListener('contextmenu', observe);
           return {
@@ -434,16 +440,20 @@ for (const excluded of ['a', 'img']) {
           };
         });
       expect(native).toEqual({
-        dispatched: true,
-        defaultPrevented: false,
-        propagated: true,
+        dispatched: false,
+        defaultPrevented: true,
+        propagated: false,
         ordinaryTarget: true
       });
       await expect(menu).toBeHidden();
       await expect(bubble).toHaveCount(0);
       expect(await page.evaluate(() => window.getSelection()!.toString())).toBe(selectionText.text);
+      await page
+        .getByRole('menu', { name: 'Copy', exact: true })
+        .getByRole('menuitem', { name: 'Copy', exact: true })
+        .click();
       expect(await result(page, 'references')).toEqual([]);
-      expect(await result(page, 'copied')).toBe('');
+      expect(await result(page, 'copied')).toBe(selectionText.text);
       await expect(page.locator('textarea.composer-input')).toHaveValue(
         'Keep my opinion unchanged.'
       );
@@ -492,7 +502,7 @@ test.describe('Chat context menu ownership', () => {
 
   async function selectUserText(page: Page): Promise<string> {
     return page
-      .locator('[data-context-message-source="user"] .conversation-message')
+      .locator('.conversation-user-message-body .conversation-message')
       .evaluate((paragraph) => {
         const selectedText = 'only available for copying.';
         const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
@@ -551,6 +561,137 @@ test.describe('Chat context menu ownership', () => {
     expect(await chatValue(page, 'copied')).toBe('only available for copying.');
     expect(await chatValue(page, 'quotes')).toEqual([]);
     expect(await chatValue(page, 'captureCalls')).toBe(0);
+  });
+
+  test('anchors the Copy menu at the pointer when a timeline selection starts above the viewport', async ({
+    page
+  }, testInfo) => {
+    await page.setViewportSize({ width: 800, height: 161 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.locator('.reasoning-group summary').click();
+    const reply = page.locator('[data-quote-message-id] p');
+    await reply.scrollIntoViewIfNeeded();
+    const selected = await reply.evaluate(async (element) => {
+      const timeline = element.closest('.conversation-timeline')!;
+      const userText = document
+        .createTreeWalker(
+          timeline.querySelector('.conversation-user-message-body .conversation-message')!,
+          NodeFilter.SHOW_TEXT
+        )
+        .nextNode()!;
+      const range = document.createRange();
+      range.setStart(userText, 0);
+      range.setEnd(element.firstChild!, 'Assistant reply'.length);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      // Scroll delivery must finish before dispatching a contextmenu without a mouse gesture.
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const rect = element.getBoundingClientRect();
+      const x = rect.right - 16;
+      const y = rect.top + rect.height / 2;
+      const hit = document.elementFromPoint(x, y);
+      if (!hit || !element.contains(hit))
+        throw new Error('The context-menu point is not on the visible reply.');
+      const event = new PointerEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        pointerType: 'mouse',
+        clientX: x,
+        clientY: y
+      });
+      const firstBottom = range.getClientRects()[0]!.bottom;
+      const text = selection.toString();
+      hit.dispatchEvent(event);
+      return {
+        firstBottom,
+        text,
+        x: event.clientX,
+        y: event.clientY,
+        cancelled: event.defaultPrevented
+      };
+    });
+    expect(selected.firstBottom).toBeLessThan(0);
+    expect(selected.cancelled).toBe(true);
+    const copy = page.getByRole('menuitem', { name: 'Copy', exact: true });
+    await expect(copy).toBeVisible();
+    const bounds = await copy.boundingBox();
+    expect(bounds).not.toBeNull();
+    expect(
+      Math.min(Math.abs(bounds!.x - selected.x), Math.abs(bounds!.x + bounds!.width - selected.x))
+    ).toBeLessThan(16);
+    expect(
+      Math.min(Math.abs(bounds!.y - selected.y), Math.abs(bounds!.y + bounds!.height - selected.y))
+    ).toBeLessThan(16);
+    if (testInfo.project.name === 'chromium')
+      await page.screenshot({
+        path: testInfo.outputPath('chat-copy-at-pointer.png'),
+        animations: 'disabled'
+      });
+    await copy.click();
+    expect(await chatValue(page, 'copied')).toBe(selected.text);
+  });
+
+  test('copies process text and selections spanning entries without offering Quote', async ({
+    page
+  }, testInfo) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const timeline = page.locator('.conversation-timeline');
+    await timeline.locator('.reasoning-group summary').click();
+    const process = timeline.locator('.reasoning-group .mar-conversation-detail-text');
+    await expect(process).toBeVisible();
+    for (const acrossEntries of [false, true]) {
+      const selection = await process.evaluate((start, acrossEntries) => {
+        const range = document.createRange();
+        range.selectNodeContents(start);
+        if (acrossEntries) {
+          const end = start
+            .closest('.conversation-timeline')!
+            .querySelector('[data-quote-message-id] p')!;
+          range.setEnd(end.firstChild!, 'Assistant reply'.length);
+        }
+        const selected = window.getSelection()!;
+        selected.removeAllRanges();
+        selected.addRange(range);
+        return selected.toString();
+      }, acrossEntries);
+      if (acrossEntries) expect(selection).toContain('Assistant reply');
+      else expect(selection).toBe('Process record text can also be copied.');
+      await rightClickSelection(page);
+      const menu = page.getByRole('menu', { name: 'Copy', exact: true });
+      await expect(menu).toBeVisible();
+      await expect(menu.getByRole('menuitem', { name: 'Quote', exact: true })).toHaveCount(0);
+      if (!acrossEntries && testInfo.project.name === 'chromium')
+        await page.screenshot({
+          path: testInfo.outputPath('chat-process-copy-menu.png'),
+          animations: 'disabled'
+        });
+      await menu.getByRole('menuitem', { name: 'Copy', exact: true }).click();
+      expect(await chatValue(page, 'copied')).toBe(selection);
+    }
+    expect(await chatValue(page, 'captureCalls')).toBe(0);
+  });
+
+  test('leaves selections crossing the timeline boundary to the browser', async ({ page }) => {
+    const reply = page.locator('[data-quote-message-id] p');
+    const notCancelled = await reply.evaluate((element) => {
+      const range = document.createRange();
+      range.setStartBefore(element.closest('.conversation-timeline')!);
+      range.setEnd(element.firstChild!, 12);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return element.dispatchEvent(
+        new PointerEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          pointerType: 'mouse'
+        })
+      );
+    });
+    expect(notCancelled).toBe(true);
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    expect(await chatValue(page, 'copied')).toBe('');
   });
 
   test('quote bubble disappears when its target locks, while the selection remains copyable', async ({
@@ -685,7 +826,7 @@ test.describe('Chat context menu ownership', () => {
     await rightClickSelection(page);
     const menu = page.getByRole('menu', { name: 'Quote', exact: true });
     await expect(menu.getByRole('menuitem', { name: 'Copy', exact: true })).toBeVisible();
-    await page.locator('[data-context-message-source="assistant"]').evaluate((body) => {
+    await page.locator('[data-quote-message-id]').evaluate((body) => {
       const replacement = body.cloneNode(true);
       body.replaceWith(replacement);
     });
@@ -814,35 +955,36 @@ for (const pointerType of ['mouse', 'touch', 'pen', 'missing']) {
       .locator('[data-quote-message-id] p')
       .first()
       .evaluate((element, pointerType) => {
+        const bounds = element.getBoundingClientRect();
         const options: PointerEventInit = {
           bubbles: true,
           cancelable: true,
-          clientX: 0,
-          clientY: 0
+          clientX: bounds.right - 8,
+          clientY: bounds.bottom
         };
         if (pointerType !== 'missing') options.pointerType = pointerType;
         const event = new PointerEvent('contextmenu', options);
         return {
           dispatched: element.dispatchEvent(event),
-          defaultPrevented: event.defaultPrevented
+          defaultPrevented: event.defaultPrevented,
+          pointerY: event.clientY
         };
       }, pointerType);
     if (pointerType === 'mouse') {
       await expect(bubble).toHaveCount(0);
-      expect(outcome).toEqual({ dispatched: false, defaultPrevented: true });
-      const bodyBounds = (await page.locator('[data-quote-message-id] p').first().boundingBox())!;
+      expect(outcome).toMatchObject({ dispatched: false, defaultPrevented: true });
       await expect
         .poll(
           async () =>
             (await page.getByRole('menu', { name: 'Quote', exact: true }).boundingBox())?.y ?? -1
         )
-        .toBeGreaterThanOrEqual(Math.floor(bodyBounds.y + bodyBounds.height));
+        .toBeGreaterThanOrEqual(Math.floor(outcome.pointerY));
       await page.getByRole('menuitem', { name: 'Quote', exact: true }).click();
       expect(await result(page, 'references')).toMatchObject([
         { source: 'assistant', text: 'Select this reply excerpt.' }
       ]);
     } else {
-      expect(outcome).toEqual({ dispatched: true, defaultPrevented: false });
+      expect(outcome).toMatchObject({ dispatched: true, defaultPrevented: false });
       await expect(bubble).toBeVisible();
       await expect(page.getByRole('menu', { name: 'Quote', exact: true })).toHaveCount(0);
       expect(await page.evaluate(() => window.getSelection()!.toString())).toBe(
@@ -888,9 +1030,10 @@ for (const nativeAction of ['link', 'noncancelable', 'outside', 'empty']) {
       const native = await target.evaluate((element, nativeAction) => {
         if (nativeAction === 'empty') window.getSelection()!.removeAllRanges();
         return element.dispatchEvent(
-          new MouseEvent('contextmenu', {
+          new PointerEvent('contextmenu', {
             bubbles: true,
-            cancelable: nativeAction !== 'noncancelable'
+            cancelable: nativeAction !== 'noncancelable',
+            pointerType: 'mouse'
           })
         );
       }, nativeAction);
@@ -1804,6 +1947,18 @@ test('file selection exposes a quote button and the menu keeps the captured exce
   await rightClickSelection(page);
   const quoteItem = page.getByRole('menuitem', { name: 'Quote', exact: true });
   await expect(quoteItem).toBeEnabled();
+  const menu = quoteItem.locator('xpath=ancestor::*[@role="menu"]');
+  await menu.evaluate((element) => {
+    element.addEventListener(
+      'contextmenu',
+      (event) => element.setAttribute('data-native-menu-cancelled', String(event.defaultPrevented)),
+      { once: true }
+    );
+  });
+  await quoteItem.click({ button: 'right' });
+  await expect(menu).toHaveAttribute('data-native-menu-cancelled', 'true');
+  await expect(quoteItem).toBeEnabled();
+  expect(await result(page, 'references')).toEqual([]);
   if (testInfo.project.name === 'chromium')
     await page.screenshot({
       path: testInfo.outputPath('file-context-menu.png'),

@@ -49,6 +49,38 @@ function fixture(
 afterEach(() => vi.restoreAllMocks());
 
 describe('Node request user authorization', () => {
+  it('ignores unknown dispatch additions and rejects body-controlled resources', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(ISSUED_AT);
+    const f = fixture({
+      operation: 'session.message',
+      preparedExecution: {
+        model: { selected: { id: 'approved' }, futureField: 'do not forward' },
+        environment: { MAR_USERNAME: 'authorized' },
+        futureField: 'do not forward'
+      }
+    });
+    await f.service.handle({
+      ...f.request,
+      payload: {
+        ...(f.request.payload as object),
+        operation: 'session.message',
+        data: {
+          sessionId: 'existing',
+          secretEnvironment: { BAD: 'forged' },
+          marAgentModels: ['forged'],
+          preparedExecution: { environment: { BAD: 'forged' } }
+        }
+      }
+    });
+    expect(f.execute).toHaveBeenCalledExactlyOnceWith('session.message', {
+      sessionId: 'existing',
+      secretEnvironment: { MAR_USERNAME: 'authorized' },
+      marAgentModel: { id: 'approved' },
+      __workspaceWatchSessionHash: SESSION_HASH,
+      __requestUserId: 1
+    });
+  });
+
   it('binds Server-prepared execution model resources and strips a forged body value', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(ISSUED_AT);
     const caller = { type: 'execution', sessionId: 'source', executionId: 'execution' };
@@ -77,7 +109,12 @@ describe('Node request user authorization', () => {
           issuedAt: ISSUED_AT,
           expiresAt: EXPIRES_AT,
           marctlCaller: caller,
-          marctlExecutionResources: prepared
+          preparedExecution: {
+            model: {
+              selected: prepared.marAgentModel,
+              runtimeScopeId: prepared.marAgentRuntimeScopeId
+            }
+          }
         }
       },
       { id: REQUEST_ID }
@@ -132,7 +169,7 @@ describe('Node request user authorization', () => {
       scopeId: '00000000-0000-4000-8000-000000000001',
       token: 'signed-usage-assertion'
     };
-    const f = fixture({ usageGrant });
+    const f = fixture({ preparedExecution: { usageGrant } });
     await f.service.handle({
       ...f.request,
       payload: {

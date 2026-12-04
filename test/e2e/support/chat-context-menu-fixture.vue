@@ -9,7 +9,7 @@ import ConversationTimeline from '../../../packages/web-core/src/view/conversati
 const now = 1_700_000_000_000;
 function turn(
   id: string,
-  kind: 'assistant_message' | 'user_message',
+  kind: 'assistant_message' | 'user_message' | 'reasoning',
   text: string
 ): ConversationTurn {
   return {
@@ -28,7 +28,10 @@ function turn(
         id: `${id}-message`,
         kind,
         status: 'COMPLETED',
-        payload: { text },
+        payload:
+          kind === 'reasoning'
+            ? { representation: 'summary', sections: [{ index: 0, text }] }
+            : { text },
         startedAt: now,
         completedAt: now + 1000
       }
@@ -45,6 +48,7 @@ const quoteTargetEnabled = ref(true);
 const quoteTargetLocked = ref(false);
 const turns: ConversationTurn[] = [
   turn('user-turn', 'user_message', 'User message text is only available for copying.'),
+  turn('reasoning-turn', 'reasoning', 'Process record text can also be copied.'),
   turn('assistant-turn', 'assistant_message', 'Assistant reply text can be copied or quoted.')
 ];
 const quoteTarget: ComposerQuoteTarget = {

@@ -1,4 +1,9 @@
-import { isFileRelayOperation, type NodeEnvelope } from '@myagentroam/protocol';
+import { projectPreparedExecution } from './node-prepared-execution.js';
+import {
+  isFileRelayOperation,
+  preparedExecutionSchema,
+  type NodeEnvelope
+} from '@myagentroam/protocol';
 import { nodeLog } from '../operational.js';
 import { validUserAuthorization } from '../connection/authorization.js';
 import { safePublicError } from '../util/safe-error.js';
@@ -79,8 +84,8 @@ export class NodeRequestService {
       const authorization = payload.userAuthorization as {
         userId: number;
         marctlCaller?: unknown;
-        marctlExecutionResources?: unknown;
-        browserUseEnabled?: unknown;
+        preparedExecution?: unknown;
+        sessionHash: string;
       };
       const marctlCaller =
         authorization.marctlCaller === undefined
@@ -102,11 +107,11 @@ export class NodeRequestService {
           authorization.userId
         );
       }
-      const usageGrant = (
-        payload.userAuthorization as {
-          usageGrant?: import('@myagentroam/protocol').ModelUsageGrant;
-        }
-      ).usageGrant;
+      const prepared = preparedExecutionSchema
+        .optional()
+        .safeParse(authorization.preparedExecution);
+      if (!prepared.success) throw new Error('MESSAGE_INVALID');
+      const usageGrant = prepared.data?.usageGrant;
       const data =
         payload.data !== null && typeof payload.data === 'object' && !Array.isArray(payload.data)
           ? (() => {
@@ -116,30 +121,19 @@ export class NodeRequestService {
                 __marctlExecutionResources: _untrustedExecutionResources,
                 __requestAbortSignal: _untrustedSignal,
                 __browserUseEnabled: _untrustedBrowserUse,
+                preparedExecution: _untrustedPreparation,
                 ...input
               } = payload.data as Record<string, unknown>;
               return {
-                ...input,
-                __workspaceWatchSessionHash: (payload.userAuthorization as { sessionHash: string })
-                  .sessionHash,
+                ...projectPreparedExecution(
+                  payload.operation as string,
+                  input,
+                  prepared.data,
+                  marctlCaller
+                ),
+                __workspaceWatchSessionHash: authorization.sessionHash,
                 __requestUserId: authorization.userId,
-                ...((payload.operation === 'session.start' ||
-                  payload.operation === 'session.message' ||
-                  (payload.operation === 'session.command.execute' &&
-                    input.commandId === 'goal')) &&
-                authorization.browserUseEnabled === true
-                  ? { __browserUseEnabled: true }
-                  : {}),
                 ...(marctlCaller === undefined ? {} : { __marctlCaller: marctlCaller }),
-                ...(payload.operation === 'agent.network' &&
-                marctlCaller !== null &&
-                typeof marctlCaller === 'object' &&
-                (marctlCaller as { type?: unknown }).type === 'execution' &&
-                authorization.marctlExecutionResources !== null &&
-                typeof authorization.marctlExecutionResources === 'object' &&
-                !Array.isArray(authorization.marctlExecutionResources)
-                  ? { __marctlExecutionResources: authorization.marctlExecutionResources }
-                  : {}),
                 ...(usageGrant === undefined ? {} : { __usageGrant: usageGrant }),
                 ...(controller === undefined ? {} : { __requestAbortSignal: controller.signal })
               };

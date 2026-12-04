@@ -20,6 +20,7 @@ import {
 } from '../../../packages/protocol/src/index.js';
 import type { ClientToolDefinition, AgentHost } from '../../../mar-agent/src/host.js';
 import type { AgentEvent } from '../../../mar-agent/src/index.js';
+import type { SessionStore } from '@myagentroam/agent/session-store';
 import { AgentError } from '../../../mar-agent/src/error.js';
 import { acquireFileLock } from '../../../mar-agent/src/storage/file-lock.js';
 
@@ -349,6 +350,8 @@ describe('MAR Agent managed run projection', () => {
   it('renews a Session runtime lease at Execution admission before asynchronous setup', async () => {
     vi.useFakeTimers();
     try {
+      const store = { close: vi.fn(async () => undefined) };
+      const openSessionStore = vi.fn(async () => store as unknown as SessionStore);
       let blockDispose = false;
       let releaseBlockedDispose: (() => void) | undefined;
       const dispose = vi.fn(async () => {
@@ -377,7 +380,7 @@ describe('MAR Agent managed run projection', () => {
         compact: vi.fn(handle),
         cancel: vi.fn()
       };
-      const createAgent = vi.fn(async () => ({
+      const createAgent = vi.fn(async (_options: Parameters<CreateAgent>[0]) => ({
         createSession: vi.fn(async () => session),
         openSession: vi.fn(async () => session),
         listSessions: vi.fn(),
@@ -419,7 +422,7 @@ describe('MAR Agent managed run projection', () => {
           commandStates: vi.fn(() => []),
           webSearch: vi.fn()
         },
-        { createAgent }
+        { createAgent, openSessionStore }
       );
       const current: MarAgentRuntimeModelConfiguration = {
         id: 'coding',
@@ -459,6 +462,7 @@ describe('MAR Agent managed run projection', () => {
         images: [] as const
       };
 
+      expect(openSessionStore).not.toHaveBeenCalled();
       await run({ ...input, runId: 'run-1' });
       await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
       const continuation = run({ ...input, runId: 'run-2' });
@@ -480,6 +484,12 @@ describe('MAR Agent managed run projection', () => {
       releaseBlockedDispose?.();
       await takeover;
       expect(createAgent).toHaveBeenCalledTimes(2);
+      expect(openSessionStore).toHaveBeenCalledTimes(1);
+      expect(createAgent.mock.calls.map(([options]) => options.sessionStore)).toEqual([
+        store,
+        store
+      ]);
+      expect(store.close).not.toHaveBeenCalled();
       await run({ ...input, runId: 'run-4', personalInstructions: 'changed' });
       expect(createAgent).toHaveBeenCalledTimes(2);
       expect(dispose).toHaveBeenCalledTimes(1);
@@ -489,7 +499,19 @@ describe('MAR Agent managed run projection', () => {
       expect(dispose).toHaveBeenCalledTimes(2);
       await vi.advanceTimersByTimeAsync(10 * 60_000);
       expect(dispose).toHaveBeenCalledTimes(2);
+      expect(store.close).not.toHaveBeenCalled();
+      await run({ ...input, runId: 'run-5' });
+      blockDispose = true;
+      const shutdown = controller.dispose();
+      await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(3));
+      try {
+        expect(store.close).not.toHaveBeenCalled();
+      } finally {
+        releaseBlockedDispose?.();
+      }
+      await shutdown;
       await controller.dispose();
+      expect(store.close).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }

@@ -104,6 +104,7 @@ window.managementPageFixture = {
         }));
         entry.resolve({ events, page, pageSize: 20, total, hasMore: page * 20 < total });
       } else if (usage) {
+        const precision = new URLSearchParams(location.search).has('precision');
         const totals = {
           inputTokens: '10',
           outputTokens: '14',
@@ -169,8 +170,9 @@ window.managementPageFixture = {
               startedAt: now - 1000,
               endedAt: now,
               inputTokens: '10',
-              outputTokens: '14',
-              totalTokens: '24',
+              outputTokens: precision && i === 0 ? '1249' : '14',
+              totalTokens: precision && i === 0 ? '1259' : '24',
+              ...(precision && i === 0 ? { cacheReadTokens: '5', cacheWriteTokens: '2' } : {}),
               mode: 'conversation'
             })),
             total: '40',
