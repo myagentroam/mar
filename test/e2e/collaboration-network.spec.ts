@@ -89,6 +89,72 @@ async function edgeHitPoint(edge: Locator, distance = 0) {
   }, distance);
 }
 
+test('centers recent-message feedback below the title on desktop and mobile', async ({
+  page
+}, info) => {
+  await page.setViewportSize({ width: 1360, height: 900 });
+  const response = Promise.withResolvers<void>();
+  let firstRead = true;
+  await page.route('**/api/agent-sessions/*/turns?**', async (route) => {
+    if (firstRead) {
+      firstRead = false;
+      await response.promise;
+      return route.fulfill({ status: 503 });
+    }
+    await route.fulfill({ json: { unit: 'SEGMENT', nextCursor: null, segments: [] } });
+  });
+  await page.goto(`${fixture.url}collaboration-network.html?theme=dark&compact&messageRequests`);
+  await page.getByRole('button', { name: '查看协作网络' }).click();
+  const dialog = page.getByRole('dialog', { name: '协作网络', exact: true });
+  const messages = dialog.getByRole('region', { name: '最近消息' });
+  const title = messages.getByRole('heading', { name: '发布协调' });
+  const loading = messages.getByRole('status', { name: '正在读取最近消息' });
+  const spinner = loading.locator('.mar-busy-indicator');
+
+  async function expectCentered(feedback: Locator) {
+    await expect(title).toBeVisible();
+    await expect(feedback).toBeVisible();
+    await expect
+      .poll(() =>
+        feedback.evaluate((el) => {
+          const section = el.closest('section')!;
+          const heading = section.querySelector('h3')!.parentElement!;
+          const bounds = section.getBoundingClientRect();
+          const start =
+            heading.getBoundingClientRect().bottom +
+            parseFloat(getComputedStyle(heading).marginBlockEnd);
+          const end =
+            section.parentElement!.getBoundingClientRect().bottom -
+            parseFloat(getComputedStyle(section).paddingBlockEnd);
+          const content = el.getBoundingClientRect();
+          return {
+            room: end - start > content.height,
+            x: Math.abs(content.x + content.width / 2 - (bounds.x + bounds.width / 2)) < 2,
+            y: Math.abs(content.y + content.height / 2 - (start + end) / 2) < 2
+          };
+        })
+      )
+      .toEqual({ room: true, x: true, y: true });
+  }
+
+  try {
+    await expectCentered(spinner);
+    await dialog.locator('.mar-ui-dialog').screenshot({
+      path: info.outputPath('collaboration-message-loading.png'),
+      animations: 'disabled'
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expectCentered(spinner);
+  } finally {
+    response.resolve();
+  }
+  const failure = messages.getByRole('status').filter({ hasText: '无法读取最近消息。' });
+  await expectCentered(failure);
+  await failure.getByRole('button', { name: '重试' }).click();
+  await expectCentered(messages.getByText('此会话还没有 Agent 回复。'));
+  await expect(loading).toHaveCount(0);
+});
+
 test('opens on the entry reply, switches to a dashed edge board, and returns to the selected reply', async ({
   page
 }, info) => {

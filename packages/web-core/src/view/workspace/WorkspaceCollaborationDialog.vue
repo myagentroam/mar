@@ -331,7 +331,7 @@ function time(at: number) {
           <section
             v-if="inspectorMode === 'message'"
             :key="messageSessionId"
-            class="inspector-content"
+            class="inspector-content message-content"
             :aria-label="translate('collaboration.recentMessage')"
           >
             <div class="message-heading">
@@ -347,28 +347,30 @@ function time(at: number) {
               :content="message.text"
               read-only-preview
             />
-            <div
-              v-else-if="message?.kind === 'failed' || status === 'failed'"
-              class="collaboration-feedback"
-              role="status"
-            >
-              {{ translate('collaboration.messageUnavailable') }}
-              <MarButton v-if="messageTarget" ref="messageRetry" link @click="retryMessage">{{
-                translate('sessionGroups.retry')
-              }}</MarButton>
+            <div v-else class="message-state">
+              <div
+                v-if="message?.kind === 'failed' || status === 'failed'"
+                class="collaboration-feedback"
+                role="status"
+              >
+                {{ translate('collaboration.messageUnavailable') }}
+                <MarButton v-if="messageTarget" ref="messageRetry" link @click="retryMessage">{{
+                  translate('sessionGroups.retry')
+                }}</MarButton>
+              </div>
+              <p v-else-if="message?.kind === 'empty'" role="status">
+                {{ translate('collaboration.emptyMessage') }}
+              </p>
+              <p v-else-if="message?.kind === 'window-exhausted'" role="status">
+                {{ translate('collaboration.messageOutsideWindow') }}
+              </p>
+              <p v-else-if="status === 'ready' && !messageSession" role="status">
+                {{ translate('collaboration.missing') }}
+              </p>
+              <span v-else role="status" :aria-label="translate('collaboration.messageLoading')">
+                <MarBusyIndicator class="mar-read-loading-indicator" aria-hidden="true" />
+              </span>
             </div>
-            <p v-else-if="message?.kind === 'empty'" role="status">
-              {{ translate('collaboration.emptyMessage') }}
-            </p>
-            <p v-else-if="message?.kind === 'window-exhausted'" role="status">
-              {{ translate('collaboration.messageOutsideWindow') }}
-            </p>
-            <p v-else-if="status === 'ready' && !messageSession" role="status">
-              {{ translate('collaboration.missing') }}
-            </p>
-            <span v-else role="status" :aria-label="translate('collaboration.messageLoading')">
-              <MarBusyIndicator class="mar-read-loading-indicator" aria-hidden="true" />
-            </span>
           </section>
           <section
             v-else
@@ -521,6 +523,11 @@ function time(at: number) {
   padding: 1rem;
   overflow-wrap: anywhere;
 }
+.message-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
 .message-heading {
   margin-block-end: 0.75rem;
 }
@@ -531,6 +538,19 @@ function time(at: number) {
   margin: 0;
   font-size: var(--mar-font-size-body);
   font-weight: 400;
+}
+.message-state {
+  display: grid;
+  flex: 1 0 auto;
+  place-items: center;
+  text-align: center;
+}
+.message-state > * {
+  margin: 0;
+}
+.message-state .collaboration-feedback {
+  justify-content: center;
+  margin-block-end: 0;
 }
 .board-heading {
   display: flex;
@@ -641,6 +661,10 @@ function time(at: number) {
   }
   .inspector-content {
     overflow: visible;
+  }
+  .message-state {
+    /* The stacked inspector has no canvas height to fill. */
+    min-block-size: 5rem;
   }
 }
 </style>
