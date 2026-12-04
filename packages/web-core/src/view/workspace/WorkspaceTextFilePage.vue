@@ -164,6 +164,7 @@ const codeEditor = ref<{
   cursorPosition(): { readonly line: number; readonly column: number } | undefined;
   positionAt(offset: number): { readonly line: number; readonly column: number } | undefined;
   selectedText(): string;
+  hasMultipleSelections(): boolean;
   selectionSnapshot(): { text: string; startLine: number; endLine: number } | undefined;
   selectionOffsets(): { readonly from: number; readonly to: number } | undefined;
   insertText(text: string): void;
@@ -414,24 +415,32 @@ function prepareContextMenuActions(): void {
   quoteAction.value = selected ? quoteActionFor(selected) : undefined;
 }
 
-function mouseMenuTarget(event: PointerEvent): HTMLElement | undefined {
+function fileMenuTarget(target: EventTarget | null): HTMLElement | undefined {
+  // The preview menu works on one range; keep multi-range clipboard behavior with the editor.
   if (
     !fileTextSurfaceReady() ||
-    event.pointerType !== 'mouse' ||
-    !isSupportContextMenu() ||
     !clipboardWriteAvailable() ||
     (editing.value && !clipboardReadAvailable()) ||
-    !contextMenu.value
+    codeEditor.value?.hasMultipleSelections()
   )
     return undefined;
-  return fileContextTarget(event.target);
+  return fileContextTarget(target);
 }
 
-function preserveEditorCaret(event: PointerEvent): void {
-  // Firefox may move the caret on the secondary press, before contextmenu. Preserve it only
-  // on eligible editable text; do not handle touch, Shift+right-click or native-only controls.
-  if (editing.value && event.button === 2 && !event.shiftKey && mouseMenuTarget(event))
-    event.preventDefault();
+function mouseMenuTarget(event: PointerEvent): HTMLElement | undefined {
+  return event.pointerType === 'mouse' && isSupportContextMenu() && contextMenu.value
+    ? fileMenuTarget(event.target)
+    : undefined;
+}
+
+function preserveEditorSelection(event: PointerEvent): void {
+  if (event.pointerType !== 'mouse' || event.button !== 2 || event.shiftKey) return;
+  const editor = codeEditor.value;
+  // A secondary press can move the caret before contextmenu. It can also collapse a focused
+  // multi-selection even when the menu itself is left native; protect the selection separately.
+  const preserveMultiple =
+    editor?.isFocused() && editor.hasMultipleSelections() && fileContextTarget(event.target);
+  if (preserveMultiple || (editing.value && mouseMenuTarget(event))) event.preventDefault();
 }
 
 function openPreviewMenu(event: Event): void {
@@ -454,16 +463,8 @@ function openPreviewMenu(event: Event): void {
 }
 
 function openKeyboardPreviewMenu(event: KeyboardEvent): 'HANDLED' | 'IGNORED' {
-  const origin = fileContextTarget(event.target);
-  if (
-    !origin ||
-    !fileTextSurfaceReady() ||
-    !clipboardWriteAvailable() ||
-    (editing.value && !clipboardReadAvailable()) ||
-    contextMenuOpen.value ||
-    !contextMenu.value
-  )
-    return 'IGNORED';
+  const origin = fileMenuTarget(event.target);
+  if (!origin || contextMenuOpen.value || !contextMenu.value) return 'IGNORED';
   prepareContextMenuActions();
   hideQuoteBubble();
   contextMenuOpen.value = true;
@@ -1620,7 +1621,7 @@ defineExpose({
           :target-column="targetColumn"
           :code-navigation-enabled="codeNavigationEnabled"
           :style="previewPinchZoom.style.value"
-          @pointerdown.capture="preserveEditorCaret"
+          @pointerdown.capture="preserveEditorSelection"
           @pointerdown="previewPinchZoom.pointerDown"
           @pointermove="previewPinchZoom.pointerMove"
           @pointerup="previewPinchZoom.pointerEnd"

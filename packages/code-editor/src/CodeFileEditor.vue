@@ -285,6 +285,10 @@ function selectedText(): string {
   return view.state.doc.sliceString(selection.from, selection.to);
 }
 
+function hasMultipleSelections(): boolean {
+  return view !== undefined && view.state.selection.ranges.length > 1;
+}
+
 function selectionSnapshot(): { text: string; startLine: number; endLine: number } | undefined {
   if (!view || view.state.selection.ranges.length !== 1) return undefined;
   const { from, to } = view.state.selection.main;
@@ -314,7 +318,7 @@ function insertText(text: string): void {
 }
 
 function captureInsertionTarget(): object | undefined {
-  if (view === undefined || props.readOnly) return undefined;
+  if (view === undefined || props.readOnly || hasMultipleSelections()) return undefined;
   const { from, to } = view.state.selection.main;
   const target = {};
   insertionTargets.set(target, { editor: view, version: insertionVersion, from, to });
@@ -561,6 +565,7 @@ defineExpose({
   cursorPosition,
   positionAt,
   selectedText,
+  hasMultipleSelections,
   selectionSnapshot,
   selectionOffsets,
   insertText,
