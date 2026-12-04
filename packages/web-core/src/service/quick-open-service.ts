@@ -411,7 +411,12 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
   }
 
   function applyReferences(value: QueryScope, result: WorkspaceSymbolDefinition): void {
-    const definitions = symbols.value.filter((entry) => entry.source === 'DEFINITION');
+    // READY and STALE both carry revalidated declarations. BUILDING does not.
+    const revalidated = result.state === 'READY' || result.state === 'STALE';
+    const definitions = revalidated
+      ? definitionCandidates(value, result)
+      : symbols.value.filter((entry) => entry.source === 'DEFINITION');
+    if (revalidated) symbolStatus.truncated = result.truncated === true;
     symbols.value = [
       ...definitions,
       ...result.references.map((reference, index): QuickOpenSymbolCandidate => ({

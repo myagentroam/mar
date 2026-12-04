@@ -3,6 +3,7 @@ export {
   hyphenSeparatesNavigationSymbol,
   isNavigationSymbol,
   navigationSourceForPath,
+  navigationSymbolLineMatcher,
   navigationSymbolTargetAt,
   navigationLanguageForPath,
   navigationLanguages,

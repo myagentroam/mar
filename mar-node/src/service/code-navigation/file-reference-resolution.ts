@@ -6,6 +6,7 @@ import { pathSpecifierResolver } from './navigation-resolution-registry.js';
 import type { PathSpecifierResolver } from './path-specifier-resolver.js';
 
 const MAX_RESULTS = 20;
+const MAX_RANKED_VALIDATIONS = 100;
 
 export interface FileNavigationTarget {
   readonly path: string;
@@ -68,16 +69,23 @@ export async function resolveFileReference(
   ranked.sort(
     (left, right) => left.score - right.score || compareWorkspacePaths(left.path, right.path)
   );
-  const page = ranked.slice(0, MAX_RESULTS);
-  return {
-    targets: await validateAll(
-      root,
-      reference,
-      page.map((candidate) => candidate.path),
-      resolver.anchorLine
-    ),
-    truncated: ranked.length > MAX_RESULTS || snapshot.truncated
-  };
+  // Stale entries cannot consume result slots. Probe one extra valid target
+  // to distinguish a full page from truncation, without unbounded disk probes.
+  const targets: FileNavigationTarget[] = [];
+  const limit = Math.min(ranked.length, MAX_RANKED_VALIDATIONS);
+  for (let offset = 0; offset < limit; offset += MAX_RESULTS) {
+    targets.push(
+      ...(await validateAll(
+        root,
+        reference,
+        ranked.slice(offset, Math.min(offset + MAX_RESULTS, limit)).map(({ path }) => path),
+        resolver.anchorLine
+      ))
+    );
+    if (targets.length > MAX_RESULTS)
+      return { targets: targets.slice(0, MAX_RESULTS), truncated: true };
+  }
+  return { targets, truncated: ranked.length > limit || snapshot.truncated };
 }
 
 async function validateAll(

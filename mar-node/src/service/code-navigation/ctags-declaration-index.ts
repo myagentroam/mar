@@ -4,6 +4,10 @@ import { access, open, realpath, rename, rm, stat, writeFile } from 'node:fs/pro
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { relative, resolve, sep } from 'node:path';
+import {
+  navigationLanguageForPath,
+  navigationSymbolLineMatcher
+} from '@myagentroam/code-navigation';
 import { contributesDeclarations } from '@myagentroam/code-navigation/symbol-navigation';
 import type { WorkspaceFileEntry } from '../../workspace/contracts.js';
 import type { NodeWorkspace } from '../../workspace/contracts.js';
@@ -369,12 +373,8 @@ export class CtagsDeclarationIndex {
     /** All verified hits within the lookup budget, before the response limit. */
     readonly verifiedTargets: readonly DeclarationTarget[];
     readonly truncated: boolean;
-    /**
-     * False only for the persisted-manifest fallback, where targets are
-     * re-checked against historical fingerprints during a known write. That
-     * branch deliberately never supplements targets with text references.
-     */
-    readonly referencesUsable: boolean;
+    /** Reference search needs a live snapshot and non-clipped declaration lookup. */
+    readonly referenceLookup: 'READY' | 'PERSISTED' | 'TRUNCATED';
     readonly failure?: SymbolIndexFailure;
   }> {
     if (!(await this.available()))
@@ -382,7 +382,7 @@ export class CtagsDeclarationIndex {
         state: 'UNAVAILABLE',
         verifiedTargets: [],
         truncated: false,
-        referencesUsable: true
+        referenceLookup: 'READY'
       };
     const location = await this.location(workspace.path, workspace.id);
     const cachedCandidates = this.options.files.peekContentCandidates(workspace);
@@ -401,11 +401,16 @@ export class CtagsDeclarationIndex {
             state: 'FAILED',
             verifiedTargets: [],
             truncated: false,
-            referencesUsable: true,
+            referenceLookup: 'READY',
             failure
           };
         this.startPreparation(workspace, location);
-        return { state: 'BUILDING', verifiedTargets: [], truncated: false, referencesUsable: true };
+        return {
+          state: 'BUILDING',
+          verifiedTargets: [],
+          truncated: false,
+          referenceLookup: 'READY'
+        };
       }
       if (generation !== undefined) {
         const { verifiedTargets, truncated } = await this.findTargets(generation, {
@@ -422,7 +427,7 @@ export class CtagsDeclarationIndex {
           state: 'STALE',
           verifiedTargets,
           truncated: truncated || generation.manifest.truncated,
-          referencesUsable: false
+          referenceLookup: 'PERSISTED'
         };
       }
     }
@@ -436,7 +441,7 @@ export class CtagsDeclarationIndex {
           state: 'FAILED',
           verifiedTargets: [],
           truncated: prepared.truncated,
-          referencesUsable: true,
+          referenceLookup: 'READY',
           failure
         };
       this.startBuild(prepared, location);
@@ -444,7 +449,7 @@ export class CtagsDeclarationIndex {
         state: 'BUILDING',
         verifiedTargets: [],
         truncated: prepared.truncated,
-        referencesUsable: true
+        referenceLookup: 'READY'
       };
     }
     const fresh = generation.manifest.sourceFingerprint === prepared.sourceFingerprint;
@@ -462,7 +467,7 @@ export class CtagsDeclarationIndex {
             state: 'FAILED',
             verifiedTargets: [],
             truncated: false,
-            referencesUsable: true,
+            referenceLookup: 'READY',
             failure
           };
         this.startBuild(prepared, location, generation.manifest);
@@ -470,7 +475,7 @@ export class CtagsDeclarationIndex {
           state: 'BUILDING',
           verifiedTargets: [],
           truncated: prepared.truncated,
-          referencesUsable: true
+          referenceLookup: 'READY'
         };
       }
       this.startBuild(prepared, location, generation.manifest);
@@ -481,7 +486,9 @@ export class CtagsDeclarationIndex {
       // READY is derived from the current snapshot, so its truncation flag must
       // follow that snapshot. A stale generation keeps its own manifest flag.
       truncated: truncated || prepared.truncated || (!fresh && generation.manifest.truncated),
-      referencesUsable: true
+      // A name was skipped before validation; treating that line as a use
+      // would turn another declaration into a reference.
+      referenceLookup: truncated ? 'TRUNCATED' : 'READY'
     };
   }
 
@@ -495,8 +502,14 @@ export class CtagsDeclarationIndex {
   }> {
     const handle = await open(generation.tags, 'r');
     try {
+      // The bundled SCSS parser strips '$' from variable tags. Keep the actual
+      // token for source verification and never substitute a same-name class.
+      const scssVariable =
+        query.symbol.startsWith('$') && navigationLanguageForPath(query.currentPath)?.id === 'scss';
+      const name = scssVariable ? query.symbol.slice(1) : query.symbol;
+      const matcherForPath = navigationSymbolLineMatcher(query.symbol);
       const size = (await handle.stat()).size;
-      const first = await firstTagOffset(handle, size, query.symbol);
+      const first = await firstTagOffset(handle, size, name);
       const records = [];
       let offset = first;
       let truncated = false;
@@ -505,10 +518,15 @@ export class CtagsDeclarationIndex {
         if (line === undefined) break;
         offset = line.nextOffset;
         const tag = parseTag(line.text);
-        if (tag === undefined || tag.name !== query.symbol) {
-          if (tag !== undefined && compareTagNames(tag.name, query.symbol) > 0) break;
+        if (tag === undefined || tag.name !== name) {
+          if (tag !== undefined && compareTagNames(tag.name, name) > 0) break;
           continue;
         }
+        if (
+          scssVariable &&
+          (tag.kind !== 'variable' || navigationLanguageForPath(tag.path)?.id !== 'scss')
+        )
+          continue;
         const fingerprint = Object.hasOwn(generation.sourceFiles, tag.path)
           ? generation.sourceFiles[tag.path]
           : undefined;
@@ -533,7 +551,12 @@ export class CtagsDeclarationIndex {
           record: tag,
           // A live snapshot may be behind an external write, or newer than the
           // tags. The per-file fingerprint must belong to the queried generation.
-          preview: await validateSymbolTarget(query.root, tag, query.symbol, fingerprint)
+          preview: await validateSymbolTarget(
+            query.root,
+            tag,
+            matcherForPath(tag.path).matchColumn,
+            fingerprint
+          )
         }))
       );
       const verifiedTargets = valid

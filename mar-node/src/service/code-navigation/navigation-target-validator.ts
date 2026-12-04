@@ -21,13 +21,13 @@ export function sourceFileFingerprint(size: number, modifiedAt: number | null): 
 export async function validateSymbolTarget(
   root: string,
   target: NavigationTagRecord,
-  symbol: string,
+  matchColumn: (line: string) => number,
   expectedFingerprint: string
 ): Promise<string | undefined> {
   const actual = await validatedFile(root, target.path, expectedFingerprint);
   if (actual === undefined) return undefined;
   const line = await lineAt(actual, target.line);
-  return line !== undefined && containsSymbol(line, symbol) ? targetPreview(line) : undefined;
+  return line !== undefined && matchColumn(line) >= 0 ? targetPreview(line) : undefined;
 }
 
 export async function validatePathTarget(
@@ -117,15 +117,6 @@ async function lineAt(path: string, targetLine: number): Promise<string | undefi
   } finally {
     await handle.close();
   }
-}
-
-export function containsSymbol(line: string, symbol: string): boolean {
-  const escaped = symbol.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-  const optionalScssPrefix = symbol.startsWith('$') ? '' : '\\$?';
-  return new RegExp(
-    `(?:^|[^\\p{L}\\p{N}_$])${optionalScssPrefix}${escaped}(?![\\p{L}\\p{N}_$])`,
-    'u'
-  ).test(line);
 }
 
 export function compareTargets(

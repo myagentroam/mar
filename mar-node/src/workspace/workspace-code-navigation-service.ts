@@ -1,8 +1,13 @@
 import { realpath } from 'node:fs/promises';
-import { isNavigationSymbol, navigationSourceForPath } from '@myagentroam/code-navigation';
+import {
+  isNavigationSymbol,
+  navigationSourceForPath,
+  navigationSymbolLineMatcher
+} from '@myagentroam/code-navigation';
 import { workspaceFileReferenceSchema, type WorkspaceContentSearch } from '@myagentroam/protocol';
 import type { NodeWorkspace } from './contracts.js';
 import type { WorkspaceFileService } from './workspace-file-service.js';
+import type { ReferenceSearchFilter } from './workspace-content-search-service.js';
 import { reparseFileReference } from '../service/code-navigation/file-reference-parser.js';
 import {
   resolveFileReference,
@@ -14,7 +19,6 @@ import {
   type SymbolIndexFailure,
   type WorkspaceSymbolIndexState
 } from '../service/code-navigation/ctags-declaration-index.js';
-import { containsSymbol } from '../service/code-navigation/navigation-target-validator.js';
 
 const MAX_DEFINITIONS = 20;
 const MAX_REFERENCES = 100;
@@ -46,9 +50,10 @@ export interface WorkspaceSymbolIndexPreparation {
 export interface WorkspaceCodeNavigationServiceOptions {
   readonly files: WorkspaceFileService;
   readonly declarations: CtagsDeclarationIndex;
-  readonly searchContent?: (
+  readonly searchReferences?: (
     workspace: NodeWorkspace,
-    query: string
+    symbol: string,
+    filter: ReferenceSearchFilter
   ) => Promise<WorkspaceContentSearch>;
 }
 
@@ -115,11 +120,13 @@ export class WorkspaceCodeNavigationService {
       return emptyDefinition(declared.state, declared.failure, declared.truncated);
     if (declared.state === 'FAILED')
       return emptyDefinition('FAILED', declared.failure, declared.truncated);
-    // Filter references with every verified definition, not just the visible page.
+    const include = includeReferences !== false;
+    // Filter against every verified definition, not just the visible page.
+    // If lookup hit its own cap, do not present unverified definitions as uses.
     const references =
-      includeReferences === false || !declared.referencesUsable
-        ? { matches: [], truncated: false }
-        : await this.findReferences(workspace, symbol as string, declared.verifiedTargets);
+      include && declared.referenceLookup === 'READY'
+        ? await this.findReferences(workspace, symbol as string, declared.verifiedTargets)
+        : { matches: [], truncated: include && declared.referenceLookup === 'TRUNCATED' };
     return {
       state: declared.state,
       targets: declared.verifiedTargets.slice(0, MAX_DEFINITIONS),
@@ -168,25 +175,24 @@ export class WorkspaceCodeNavigationService {
     readonly matches: WorkspaceSymbolDefinition['references'];
     readonly truncated: boolean;
   }> {
-    if (this.options.searchContent === undefined) return { matches: [], truncated: false };
+    if (this.options.searchReferences === undefined) return { matches: [], truncated: false };
     try {
-      const search = await this.options.searchContent(workspace, symbol);
-      const definitionLocations = new Set(
-        definitions.map((target) => `${target.path}:${target.line}`)
-      );
-      const references = search.matches.filter(
-        (match) =>
-          !definitionLocations.has(`${match.path}:${match.line}`) &&
-          containsSymbol(match.preview, symbol)
-      );
+      const excludedLines = new Map<string, Set<number>>();
+      for (const { path, line } of definitions) {
+        let lines = excludedLines.get(path);
+        if (lines === undefined) excludedLines.set(path, (lines = new Set()));
+        lines.add(line);
+      }
+      const search = await this.options.searchReferences(workspace, symbol, {
+        excludedLines,
+        matcherForPath: navigationSymbolLineMatcher(symbol)
+      });
       return {
-        matches: references
-          .slice(0, MAX_REFERENCES)
-          .map(({ path, line, column, preview }) => ({ path, line, column, preview })),
-        truncated: search.truncated || references.length > MAX_REFERENCES
+        matches: search.matches.slice(0, MAX_REFERENCES),
+        truncated: search.truncated || search.matches.length > MAX_REFERENCES
       };
     } catch {
-      return { matches: [], truncated: false };
+      return { matches: [], truncated: true };
     }
   }
 }

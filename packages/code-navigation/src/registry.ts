@@ -20,6 +20,12 @@ import type { NavigationSyntaxDefinition, NavigationTarget } from './types.js';
 import { symbolNavigationLanguageForPath } from './symbol-matcher.js';
 
 const MAX_NAVIGATION_SYMBOL_LENGTH = 512;
+const SYMBOL_BODY = '\\p{L}\\p{N}_$';
+const symbolExpressions = [false, true].map((hyphenSeparates) => {
+  const body = symbolBody(hyphenSeparates);
+  const start = hyphenSeparates ? '' : '-*';
+  return new RegExp(`(?<![${body}])${start}[\\p{L}_$][${body}]*`, 'gu');
+});
 
 const languages: readonly NavigationSyntaxDefinition[] = [
   cssNavigationSyntaxDefinition,
@@ -70,9 +76,7 @@ export function navigationSymbolAt(
   source: string,
   position: number
 ): { readonly value: string; readonly from: number; readonly to: number } | undefined {
-  const expression = hyphenSeparatesNavigationSymbol(path)
-    ? /[\p{L}_$][\p{L}\p{N}_$]*/gu
-    : /-*[\p{L}_$][\p{L}\p{N}_$-]*/gu;
+  const expression = symbolExpressions[Number(hyphenSeparatesNavigationSymbol(path))]!;
   for (const candidate of source.matchAll(expression)) {
     const value = candidate[0];
     const from = candidate.index ?? 0;
@@ -94,6 +98,29 @@ export function isNavigationSymbol(path: string, value: string): boolean {
 
 export function hyphenSeparatesNavigationSymbol(path: string): boolean {
   return navigationLanguageForPath(path)?.hyphenSeparatesSymbol ?? false;
+}
+
+function symbolBody(hyphenSeparates: boolean): string {
+  return hyphenSeparates ? SYMBOL_BODY : `${SYMBOL_BODY}-`;
+}
+
+/** Compiles the registry's identifier rule for line search in Node and ripgrep. */
+export function navigationSymbolLineMatcher(symbol: string) {
+  const escaped = symbol.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  const matchers = [false, true].map((hyphenSeparates) => {
+    // Consume boundaries so ripgrep's default engine does not need lookaround.
+    const boundary = `[^${symbolBody(hyphenSeparates)}]`;
+    const pattern = `(^|${boundary})${escaped}(?:$|${boundary})`;
+    const expression = new RegExp(pattern, 'u');
+    return {
+      pattern,
+      matchColumn(line: string): number {
+        const match = expression.exec(line);
+        return match === null ? -1 : match.index + match[1]!.length;
+      }
+    };
+  });
+  return (path: string) => matchers[Number(hyphenSeparatesNavigationSymbol(path))]!;
 }
 
 /**

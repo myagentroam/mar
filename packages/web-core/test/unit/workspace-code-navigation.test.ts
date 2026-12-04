@@ -62,7 +62,11 @@ describe('Workspace code navigation', () => {
     expect(urls[0]?.searchParams.get('path')).toBe('src/main.ts');
     expect(urls[0]?.searchParams.get('symbol')).toBe('thing');
     references.resolve(
-      response({ state: 'STALE', references: [{ ...target, column: 2, path: 'src/use.ts' }] })
+      response({
+        state: 'STALE',
+        targets: [target],
+        references: [{ ...target, column: 2, path: 'src/use.ts' }]
+      })
     );
     await vi.waitFor(() =>
       expect(f.page.navigationTargets.value.map((entry) => entry.source)).toEqual([
@@ -71,6 +75,23 @@ describe('Workspace code navigation', () => {
       ])
     );
   });
+
+  it.each(['READY', 'STALE'] as const)(
+    'withdraws a definition omitted by a successful %s supplement',
+    async (state) => {
+      const f = fixture();
+      const supplement = deferred();
+      f.request
+        .mockResolvedValueOnce(response({ targets: [target], truncated: true }))
+        .mockReturnValueOnce(supplement.promise);
+      await f.service.navigate(source, { symbol: 'thing' });
+      expect(f.page.navigationTargets.value).toHaveLength(1);
+      supplement.resolve(response({ state }));
+      await vi.waitFor(() => expect(f.page.navigationTargets.value).toEqual([]));
+      expect(f.page.navigationEmpty.value).toBe(state === 'READY' ? 'SYMBOL' : undefined);
+      expect(f.page.navigationNotice.value).toBe(state === 'STALE' ? 'INCOMPLETE' : undefined);
+    }
+  );
 
   it('keeps newer navigation when old declarations, references or errors arrive', async () => {
     const f = fixture();
@@ -279,7 +300,9 @@ describe('Workspace code navigation', () => {
       f.request
         .mockResolvedValueOnce(response({ targets: [target] }))
         .mockResolvedValueOnce(response({ state: 'BUILDING' }))
-        .mockResolvedValueOnce(response({ references: [{ ...target, column: 2 }] }));
+        .mockResolvedValueOnce(
+          response({ targets: [target], references: [{ ...target, column: 2 }] })
+        );
       await f.service.navigate(source, { symbol: 'thing' });
       expect(f.page.navigationLoading.value).toBe(false);
       expect(f.page.navigationTargets.value).toEqual([{ ...target, source: 'DEFINITION' }]);

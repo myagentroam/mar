@@ -5,6 +5,7 @@ import {
   navigationLanguageForPath,
   navigationLanguages,
   navigationSourceForPath,
+  navigationSymbolLineMatcher,
   navigationTargetAt,
   navigationSymbolAt
 } from '../../src/index.js';
@@ -795,6 +796,20 @@ describe('shared code-navigation language registry', () => {
     expect(isNavigationSymbol('styles/theme.scss', '--main-color')).toBe(true);
     expect(isNavigationSymbol('src/main.ts', 'left-right')).toBe(false);
   });
+
+  it.each([
+    ['style.css', '.foo-bar {}', 2, 'foo-bar'],
+    ['style.scss', 'color: $foo;', 9, '$foo'],
+    ['code.ts', 'value = foo-bar', 9, 'foo'],
+    ['Example.java', 'value = foo-bar', 9, 'foo']
+  ])(
+    'matches the same token in %s in the editor and across the workspace',
+    (path, line, cursor, value) => {
+      const token = navigationSymbolAt(path, line, cursor);
+      expect(token?.value).toBe(value);
+      expect(navigationSymbolLineMatcher(value)(path).matchColumn(line)).toBe(token?.from);
+    }
+  );
 
   it.each([
     ['file.css', 'left-right'],

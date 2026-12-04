@@ -189,7 +189,8 @@ export function createWorkspaceCodeNavigationService(options: {
         state.navigationTargets.value = definitions;
         if (definition.truncated) state.navigationNotice.value = 'INCOMPLETE';
         state.navigationLoading.value = definitions.length === 0;
-        // References supplement the accepted declarations without blocking their presentation.
+        // A successful supplement carries its own revalidated declaration snapshot.
+        // Only a failed supplement leaves the first response in place.
         const loadReferences = async () => {
           try {
             const result = await query(() => symbolRequest(symbol, '1'), current);
@@ -199,25 +200,20 @@ export function createWorkspaceCodeNavigationService(options: {
               state.navigationNotice.value = referenceNotice;
               return;
             }
-            const targets =
-              result.targets.length === 0
-                ? definitions
-                : result.targets.map((target) => ({
-                    ...target,
-                    source: 'DEFINITION' as const
-                  }));
+            const targets = result.targets.map((target) => ({
+              ...target,
+              source: 'DEFINITION' as const
+            }));
             const references = result.references.map((target) => ({
               ...target,
               source: 'REFERENCE' as const
             }));
             state.navigationTargets.value = [...targets, ...references];
+            const empty = targets.length === 0 && references.length === 0;
             const incomplete =
-              result.truncated ||
-              result.referenceTruncated === true ||
-              (result.targets.length === 0 && definitions.length > 0 && definition.truncated);
+              result.truncated || result.referenceTruncated || (empty && result.state === 'STALE');
             state.navigationNotice.value = incomplete ? 'INCOMPLETE' : undefined;
-            state.navigationEmpty.value =
-              !incomplete && targets.length === 0 && references.length === 0 ? 'SYMBOL' : undefined;
+            state.navigationEmpty.value = !incomplete && empty ? 'SYMBOL' : undefined;
           } catch (error) {
             if (current()) options.onFailure(error);
           }

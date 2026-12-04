@@ -3,11 +3,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fileSpecifierParser } from '@myagentroam/code-navigation';
-import type { WorkspaceContentSearch } from '@myagentroam/protocol';
-import type { NodeWorkspace } from '../../src/database.js';
 import * as operational from '../../src/operational.js';
 import type { WorkspaceFileEntry } from '../../src/workspace/contracts.js';
-import { WorkspaceCodeNavigationService } from '../../src/workspace/workspace-code-navigation-service.js';
+import {
+  WorkspaceCodeNavigationService,
+  type WorkspaceCodeNavigationServiceOptions
+} from '../../src/workspace/workspace-code-navigation-service.js';
+import { WorkspaceContentSearchService } from '../../src/workspace/workspace-content-search-service.js';
 import { runCtags } from '../../src/service/code-navigation/ctags-index-storage.js';
 import { CtagsDeclarationIndex } from '../../src/service/code-navigation/ctags-declaration-index.js';
 import type { WorkspaceFileService } from '../../src/workspace/workspace-file-service.js';
@@ -93,7 +95,7 @@ interface Fixture {
 }
 
 async function fixture(
-  searchContent?: (workspace: NodeWorkspace, query: string) => Promise<WorkspaceContentSearch>,
+  searchReferences?: WorkspaceCodeNavigationServiceOptions['searchReferences'],
   initialOptions: { readonly waitForRefresh?: boolean; readonly waitForCandidates?: boolean } = {}
 ): Promise<Fixture> {
   const directory = await mkdtemp(join(tmpdir(), 'mar-code-navigation-'));
@@ -215,7 +217,7 @@ async function fixture(
             files.index(workspace).refreshContentCandidates(requireFresh)
         }
       }),
-      ...(searchContent === undefined ? {} : { searchContent })
+      ...(searchReferences === undefined ? {} : { searchReferences })
     });
     services.push(service);
     return service;
@@ -794,18 +796,12 @@ describe('WorkspaceCodeNavigationService', () => {
 
   it('returns textual references after indexed declarations while excluding definition lines', async () => {
     let searches = 0;
-    const { service, root } = await fixture(async () => {
+    const { service, root } = await fixture(async (_workspace, symbol, filter) => {
       searches += 1;
+      expect(symbol).toBe('foo');
+      expect(filter.excludedLines).toEqual(new Map([['src/foo.ts', new Set([1])]]));
       return {
-        matches: [
-          {
-            path: 'src/foo.ts',
-            line: 1,
-            column: 17,
-            preview: 'export function foo() { return 1; }'
-          },
-          { path: 'src/use.ts', line: 4, column: 1, preview: 'foo();' }
-        ],
+        matches: [{ path: 'src/use.ts', line: 4, column: 1, preview: 'foo();' }],
         engine: 'NODE',
         truncated: true,
         skippedFiles: 0
@@ -835,45 +831,56 @@ describe('WorkspaceCodeNavigationService', () => {
     expect(searches).toBe(1);
   });
 
-  it.each([21, 100])('keeps references accurate with %i verified definitions', async (count) => {
-    const content = 'export function foo() {}';
-    const definitions = Array.from(
-      { length: count - 1 },
-      (_, index) => `src/definition-${index}.ts`
-    );
-    const usage = { path: 'src/use.ts', line: 1, column: 1, preview: 'foo();' };
-    const { service, root, entries } = await fixture(async () => ({
-      matches: [
-        ...['src/foo.ts', ...definitions].map((path) => ({
+  it.each([21, 100, 101])(
+    'keeps references accurate with %i indexed definitions',
+    async (count) => {
+      const content = 'export function foo() {}';
+      const definitions = Array.from(
+        { length: count - 1 },
+        (_, index) => `src/definition-${index}.ts`
+      );
+      const usage = { path: 'src/use.ts', line: 1, column: 1, preview: 'foo();' };
+      const search = new WorkspaceContentSearchService(
+        {
+          index: () => ({ contentCandidates: async () => ({ entries, truncated: false }) })
+        } as unknown as WorkspaceFileService,
+        process.platform,
+        null
+      );
+      const { service, root, entries } = await fixture((workspace, symbol, filter) =>
+        search.searchReferences(workspace, symbol, filter)
+      );
+      for (const path of [...definitions, usage.path]) {
+        const absolute = resolve(root, path);
+        await writeFile(absolute, `${path === usage.path ? usage.preview : content}\n`);
+        const metadata = await stat(absolute);
+        entries.push({
           path,
-          line: 1,
-          column: 17,
-          preview: content
-        })),
-        usage
-      ],
-      engine: 'NODE',
-      truncated: false,
-      skippedFiles: 0
-    }));
-    for (const path of [...definitions, usage.path]) {
-      const absolute = resolve(root, path);
-      await writeFile(absolute, `${path === usage.path ? usage.preview : content}\n`);
-      const metadata = await stat(absolute);
-      entries.push({
-        path,
-        name: path.slice('src/'.length),
-        kind: 'FILE',
-        size: metadata.size,
-        modifiedAt: metadata.mtimeMs
-      });
-    }
+          name: path.slice('src/'.length),
+          kind: 'FILE',
+          size: metadata.size,
+          modifiedAt: metadata.mtimeMs
+        });
+      }
 
-    const result = await eventuallyReady(service, root);
-    expect(result.targets).toHaveLength(20);
-    expect(result.truncated).toBe(true);
-    expect(result.references).toEqual([usage]);
-    expect(result.referenceTruncated).toBe(false);
+      const result = await eventuallyReady(service, root);
+      expect(result.targets).toHaveLength(20);
+      expect(result.truncated).toBe(true);
+      expect(result.references).toEqual(count > 100 ? [] : [usage]);
+      expect(result.referenceTruncated).toBe(count > 100);
+    }
+  );
+
+  it('keeps verified declarations but marks references incomplete when the shared search fails', async () => {
+    const { service, root } = await fixture(async () => {
+      throw new Error('FILE_CONTENT_SEARCH_BUSY');
+    });
+    await expect(eventuallyReady(service, root)).resolves.toMatchObject({
+      state: 'READY',
+      targets: [expect.objectContaining({ path: 'src/foo.ts', line: 1 })],
+      references: [],
+      referenceTruncated: true
+    });
   });
 
   it.each(['Button.jsx', 'Button/index.jsx'])(
@@ -1324,6 +1331,40 @@ describe('WorkspaceCodeNavigationService', () => {
     });
   });
 
+  it.each([20, 100])(
+    'does not spend result slots on %i deleted ranked include candidates',
+    async (count) => {
+      const { service, root, entries } = await fixture();
+      const paths = Array.from(
+        { length: count + 1 },
+        (_, index) => `vendor/board-${String(index).padStart(3, '0')}/config.h`
+      );
+      const existing = paths.at(-1)!;
+      await mkdir(dirname(resolve(root, existing)), { recursive: true });
+      await writeFile(resolve(root, existing), '#pragma once\n');
+      entries.push(
+        ...paths.map((path) => ({
+          path,
+          name: 'config.h',
+          kind: 'FILE' as const,
+          size: 13,
+          modifiedAt: 1
+        }))
+      );
+      const result = await service.definition({ id: 'workspace-1', path: root } as never, {
+        path: 'src/main.c',
+        reference: fileReference('config.h', '#include "config.h"')
+      });
+      if (count === 20) {
+        expect(result.paths).toEqual([expect.objectContaining({ path: existing, line: 1 })]);
+        expect(result.truncated).toBe(false);
+      } else {
+        expect(result.paths).toEqual([]);
+        expect(result.truncated).toBe(true);
+      }
+    }
+  );
+
   it('resolves a space-delimited Markdown destination and skips sample headings', async () => {
     const { service, root, candidateRequests } = await fixture();
     const path = 'docs/current.md';
@@ -1449,7 +1490,7 @@ describe('WorkspaceCodeNavigationService', () => {
         'sample.c': 'void cDefinition(void) {}\n',
         'sample.cpp': 'void cppDefinition() {}\n',
         'Sample.cs': 'class Sample { void csharpDefinition() {} }\n',
-        'style.scss': '$accent: red;\n',
+        'style.scss': '$accent: red;\n.accent { color: $accent; }\n',
         'page.html': '<main id="app">Hello</main>\n',
         // Browser symbol sources without a generated Ctags map, plus the
         // Markdown product exception, must stay out of the indexed inputs.
@@ -1520,7 +1561,6 @@ describe('WorkspaceCodeNavigationService', () => {
         ['cDefinition', 'sample.c'],
         ['cppDefinition', 'sample.cpp'],
         ['csharpDefinition', 'Sample.cs'],
-        ['accent', 'style.scss'],
         ['app', 'page.html']
       ] as const) {
         const definition = await eventuallyReady(service, directory, symbol);
@@ -1528,6 +1568,19 @@ describe('WorkspaceCodeNavigationService', () => {
           expect.arrayContaining([expect.objectContaining({ path, line: expect.any(Number) })])
         );
       }
+      // The editor sends the complete SCSS token; the bundled parser omits `$` in tags.
+      await expect(
+        service.definition(workspace, { path: 'style.scss', symbol: '$accent' })
+      ).resolves.toMatchObject({
+        state: 'READY',
+        targets: [{ path: 'style.scss', line: 1, kind: 'variable' }]
+      });
+      await expect(
+        service.definition(workspace, { path: 'style.scss', symbol: 'accent' })
+      ).resolves.toMatchObject({
+        state: 'READY',
+        targets: [{ path: 'style.scss', line: 2, kind: 'class' }]
+      });
       const [pathHash] = await readdir(resolve(directory, 'home', 'node_test'));
       const manifest = JSON.parse(
         await readFile(resolve(directory, 'home', 'node_test', pathHash!, 'manifest.json'), 'utf8')

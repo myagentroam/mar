@@ -1970,6 +1970,63 @@ for (const [member, path, source, token] of [
   });
 }
 
+test('code navigation removes a deleted declaration when the reference response arrives', async ({
+  page
+}) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/file-tabs.html');
+  const supplement = Promise.withResolvers<void>();
+  try {
+    await page.route('**/api/workspaces/workspace/files/read?*', (route) =>
+      route.fulfill({
+        json: {
+          file: {
+            encoding: 'utf-8',
+            content: 'findThing();',
+            size: 12,
+            revision: 'r1',
+            nextOffset: null
+          }
+        }
+      })
+    );
+    await page.route('**/api/workspaces/workspace/symbols/definition?*', async (route) => {
+      const includeReferences =
+        new URL(route.request().url()).searchParams.get('references') === '1';
+      if (includeReferences) await supplement.promise;
+      await route.fulfill({
+        json: {
+          definition: {
+            state: 'READY',
+            targets: includeReferences ? [] : [{ path: 'deleted.ts', line: 1, kind: 'function' }],
+            truncated: false
+          }
+        }
+      });
+    });
+    await page.goto(
+      `${fixture.url}file-tabs.html?navigation-ownership&navigation-any-file=source.ts`
+    );
+    await page.locator('#open-navigation-path').click();
+    const frame = page.locator('.workspace-file-page-frame:visible');
+    const line = frame.locator('.cm-line').filter({ hasText: 'findThing();' });
+    await expect(line).toBeVisible();
+    const point = await navigationPoint(line, 'findThing');
+    await page.keyboard.down('Control');
+    await page.mouse.move(point.x, point.y);
+    await expect(frame.locator('.cm-code-navigation-target')).toHaveText('findThing');
+    await page.mouse.click(point.x, point.y);
+    await page.keyboard.up('Control');
+    const target = frame.getByRole('option', { name: /deleted\.ts/ });
+    await expect(target).toBeVisible();
+    supplement.resolve();
+    await expect(target).toHaveCount(0);
+    await expect(frame.getByText('No definitions or references found.')).toBeVisible();
+  } finally {
+    supplement.resolve();
+    await fixture.close();
+  }
+});
+
 test('long UTF-8 source lines submit one bounded window that still contains the link', async ({
   page
 }) => {

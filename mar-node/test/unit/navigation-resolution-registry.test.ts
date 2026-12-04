@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { navigationLanguages } from '@myagentroam/code-navigation';
+import { navigationLanguages, navigationSymbolLineMatcher } from '@myagentroam/code-navigation';
 import {
   navigationResolutionDefinitions,
   pathSpecifierResolver
@@ -9,10 +9,7 @@ import {
   manifestEntry,
   sourceDelta
 } from '../../src/service/code-navigation/ctags-index-storage.js';
-import {
-  containsSymbol,
-  targetPreview
-} from '../../src/service/code-navigation/navigation-target-validator.js';
+import { targetPreview } from '../../src/service/code-navigation/navigation-target-validator.js';
 
 describe('Node navigation resolution registry', () => {
   it('keeps each resolution definition paired with one public syntax language and resolver', () => {
@@ -100,8 +97,9 @@ describe('Node navigation resolution registry', () => {
       changed: ['src/changed.ts', 'src/added.ts'],
       removed: ['src/removed.ts']
     });
-    expect(containsSymbol('$accent: red;', 'accent')).toBe(true);
-    expect(containsSymbol('accented: red;', 'accent')).toBe(false);
+    const variable = navigationSymbolLineMatcher('$accent')('theme.scss');
+    expect(variable.matchColumn('$accent: red;')).toBe(0);
+    expect(variable.matchColumn('$accent-dark: red;')).toBe(-1);
     expect(targetPreview('x'.repeat(600))).toHaveLength(512);
   });
 });
