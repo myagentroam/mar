@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { fulfillMockSessionWatch, json, mockConsoleApi } from './support/web-console-api.js';
 
-test('Session schedules identify an empty scope, lock creation, and exit for a conversation notification', async ({
+test('Session schedules identify an empty scope, lock creation, and exit for activity panel session links', async ({
   page
 }, info) => {
   await page.setViewportSize({ width: 1280, height: 860 });
@@ -73,6 +73,43 @@ test('Session schedules identify an empty scope, lock creation, and exit for a c
     })
   );
   const now = Date.now();
+  const occurrence = {
+    ...scope,
+    nodeName: '开发节点',
+    workspaceName: 'project',
+    taskId: 'created',
+    occurrenceId: 'finished',
+    name: '每日巡检',
+    dueAt: now,
+    state: 'SUCCEEDED',
+    reason: null,
+    startedAt: now,
+    endedAt: now,
+    run: { sessionId: session.id, runId: 'historical-run' }
+  };
+  await page.route(/\/api\/scheduled-occurrences\?/, (route) =>
+    json(route, {
+      items: [occurrence],
+      unavailableNodeIds: [],
+      page: 1,
+      pageSize: 20,
+      total: 1,
+      hasMore: false
+    })
+  );
+  await page.route('**/api/scheduled-occurrences/finished?**', (route) =>
+    json(route, { ...occurrence, snapshot: { objective: '汇总构建结果。' } })
+  );
+  await page.route('**/api/agent-runs/historical-run?**', (route) =>
+    json(route, {
+      run: {
+        id: occurrence.run.runId,
+        workspaceId: scope.workspaceId,
+        sessionId: session.id,
+        status: 'SUCCEEDED'
+      }
+    })
+  );
   const entry = {
     id: 'schedule-session-notification',
     kind: 'run',
@@ -84,7 +121,29 @@ test('Session schedules identify an empty scope, lock creation, and exit for a c
     read: false,
     target: { ...scope, targetType: 'WORKSPACE_SESSION', sessionId: session.id }
   };
-  await page.route('**/api/notifications', (route) => json(route, { notifications: [entry] }));
+  await page.route('**/api/notifications', (route) =>
+    json(route, {
+      notifications: [entry],
+      recentRuns: [
+        {
+          ...scope,
+          workspaceName: 'project',
+          sessionId: session.id,
+          sessionTitle: title,
+          userMessage: '汇总构建结果。',
+          runId: 'run-1',
+          runner: 'codex',
+          status: 'RUNNING',
+          createdAt: now,
+          startedAt: now,
+          sortAt: now,
+          completedAt: null,
+          updatedAt: now,
+          version: 1
+        }
+      ]
+    })
+  );
   await page.route('**/api/notifications/*/read', (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
     entry.read = true;
@@ -169,4 +228,35 @@ test('Session schedules identify an empty scope, lock creation, and exit for a c
     .click();
   await expect(all).toBeVisible();
   await expect.poll(() => reads.at(-1)).toEqual({ mine: 'false', page: '1' });
+
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    if (width === 390) await openFromSession();
+    await expect(page).toHaveURL(/\bview=schedules\b/);
+    await page.getByRole('button', { name: '会话与通知', exact: true }).click();
+    await activity.getByRole('tab', { name: '最近会话', exact: true }).click();
+    await activity.getByRole('button', { name: `project: ${title}` }).click();
+    await expect(page.getByRole('button', { name: '工作', exact: true })).toHaveAttribute(
+      'aria-current',
+      'page'
+    );
+    await expect(page).not.toHaveURL(/\bview=schedules\b/);
+    await expect(all.or(scoped)).toHaveCount(0);
+    await expect(activity).toBeHidden();
+    await expect(conversation).toBeVisible();
+  }
+
+  const schedules = page.getByRole('button', { name: '定时任务', exact: true });
+  await schedules.click();
+  await schedules.click();
+  await page
+    .getByRole('navigation', { name: '定时任务', exact: true })
+    .getByRole('button', { name: '执行记录', exact: true })
+    .click();
+  await page.getByRole('button', { name: occurrence.name, exact: true }).click();
+  await expect(page.getByText(occurrence.run.runId, { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '打开运行所在会话', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page).not.toHaveURL(/\bview=schedules\b/);
+  await expect(conversation).toBeVisible();
 });

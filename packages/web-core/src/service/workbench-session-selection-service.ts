@@ -73,6 +73,10 @@ export interface WorkbenchSessionSelectionOptions {
 export function createWorkbenchSessionSelectionService(options: WorkbenchSessionSelectionOptions) {
   let navigationRevision = 0;
 
+  function invalidateNavigation(): void {
+    navigationRevision += 1;
+  }
+
   function hasAsideSession(workspace: WorkspaceTarget, sessionId: string): boolean {
     return options.aside.current(workspace).sessions.includes(sessionId);
   }
@@ -80,13 +84,16 @@ export function createWorkbenchSessionSelectionService(options: WorkbenchSession
   async function openNavigatedSession(
     sessionId: string,
     onSessionResolved?: (session: Session) => void,
-    onAsideRevealed?: (target: AsideSession) => void
+    onAsideRevealed?: (target: AsideSession) => void,
+    isNavigationCurrent?: () => boolean
   ): Promise<void> {
     const revision = ++navigationRevision;
     const workspace = options.workspaceTarget.value;
     if (workspace === undefined) return;
     const current = () =>
-      revision === navigationRevision && options.workspaceTarget.value === workspace;
+      revision === navigationRevision &&
+      options.workspaceTarget.value === workspace &&
+      isNavigationCurrent?.() !== false;
     const resolved =
       onSessionResolved &&
       ((session: Session) => {
@@ -219,6 +226,8 @@ export function createWorkbenchSessionSelectionService(options: WorkbenchSession
   }
 
   return {
+    currentNavigationRevision: () => navigationRevision,
+    invalidateNavigation,
     restoreDraftSelection: () => {
       options.setDraftOpen(true);
       options.setSelectedSessionId(undefined);
@@ -226,7 +235,7 @@ export function createWorkbenchSessionSelectionService(options: WorkbenchSession
     prepareTarget,
     openSession: options.pane.open,
     selectSession: (sessionId: string, onSessionResolved?: (session: Session) => void) => {
-      navigationRevision += 1;
+      invalidateNavigation();
       return options.pane.openTab(sessionId, onSessionResolved);
     },
     hasAsideSession,

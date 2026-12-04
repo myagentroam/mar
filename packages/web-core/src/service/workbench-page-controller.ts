@@ -353,10 +353,11 @@ export function createWorkbenchPageController<
   });
   const scheduleInvalidation =
     shallowRef<import('./scheduled-task-client.js').ScheduleInvalidation>();
-  const scheduleNotificationNavigation =
-    shallowRef<
-      import('./workbench-notification-navigation-service.js').ScheduleNotificationNavigation
-    >();
+  const defaultScheduleLocation = { section: 'mine' } as const;
+  const scheduleLocation =
+    shallowRef<import('../view/schedule/scheduled-task-navigation.js').ScheduledTasksLocation>(
+      defaultScheduleLocation
+    );
   const workbenchLiveConnection = createWorkbenchLiveService({
     diagnostics: webPerformanceDiagnostics,
     canConnect: () => admin.value.authenticated && !admin.value.mustChangePassword,
@@ -718,7 +719,6 @@ export function createWorkbenchPageController<
     defaultManagement: options.systemManagementSection,
     canOpenWorkspaceSidebar: () => workspaceStartupStatus.value === 'ready',
     layout: workbenchLayoutService,
-    transition: (previous, next) => navigationWatchService.transition(previous, next),
     recoverNotifications: () => workbenchNotificationService.recover()
   });
   const {
@@ -731,6 +731,43 @@ export function createWorkbenchPageController<
     closeHostedConversationMobileHistory,
     closeHostedConversationMobileFiles
   } = navigationPresentation;
+
+  function setScheduleLocation(location: typeof scheduleLocation.value): void {
+    closeMobileSidebar();
+    closeMobileWorkspaceSurface();
+    closeHostedConversationMobileHistory();
+    closeHostedConversationMobileFiles();
+    scheduleLocation.value = location;
+  }
+
+  function openSchedules(
+    session: import('../view/schedule/scheduled-task-navigation.js').ScheduleSessionContext
+  ): void {
+    setScheduleLocation({ section: 'all', session });
+    if (view.value !== 'schedules') selectNavigation('schedules');
+  }
+
+  function selectScheduleSection(section: typeof scheduleLocation.value.section): void {
+    if (view.value === 'schedules') setScheduleLocation({ section });
+  }
+
+  watch(view, (next, previous) => {
+    // Route changes, including links that bypass the rail, own foreground Watch recovery.
+    navigationWatchService.transition(previous, next);
+  });
+  watch(
+    view,
+    (next) => {
+      if (next !== 'schedules') scheduleLocation.value = defaultScheduleLocation;
+    },
+    { flush: 'sync' }
+  );
+  watch(
+    () => admin.value.userId,
+    () => {
+      scheduleLocation.value = defaultScheduleLocation;
+    }
+  );
 
   const locked = computed(() => admin.value.authenticated && admin.value.mustChangePassword);
 
@@ -1072,15 +1109,29 @@ export function createWorkbenchPageController<
   const asideSessionLocation = shallowRef<import('./workbench-aside-service.js').AsideSession>();
   const targetNavigation = createWorkbenchTargetNavigation({
     workspaceTarget,
+    view,
     sessions,
-    selectView: (target) => navigationService.selectView(target, 'preserve-layout'),
+    selectView: (target) => {
+      if (view.value !== target) {
+        closeMobileSidebar();
+        closeMobileWorkspaceSurface();
+        closeHostedConversationMobileHistory();
+        closeHostedConversationMobileFiles();
+      }
+      navigationService.selectView(target, 'preserve-layout');
+    },
     applyWebUpdate,
     closeMobileSidebar,
     selectWorkspace,
-    syncWorkspaceSessions: (...args) => workspaceSessionDiscovery.synchronize(...args),
+    syncWorkspaceSessions: (workspaceId, isCurrent) =>
+      workspaceSessionDiscovery.synchronize(workspaceId, { reportFailure: isCurrent }),
     openHostedConversationTarget: (...args) => openHostedConversationTarget(...args),
-    onScheduleNavigation: (navigation) => {
-      scheduleNotificationNavigation.value = navigation;
+    openLinkedSchedule: (link) => {
+      setScheduleLocation({
+        section: link.reference.kind === 'occurrence' ? 'history' : 'mine',
+        link
+      });
+      if (view.value !== 'schedules') selectNavigation('schedules');
     },
     discovery: workspaceSessionDiscovery,
     selection: () => workbenchSessionSelectionService,
@@ -1966,6 +2017,7 @@ export function createWorkbenchPageController<
   });
   function openNewSessionComposer(): void {
     // Explicit New starts a main session; restoring an empty Workspace keeps its group.
+    workbenchSessionSelectionService.invalidateNavigation();
     selectWorkspaceSessionGroup('MAIN');
     openDraftSessionComposer();
   }
@@ -2493,7 +2545,9 @@ export function createWorkbenchPageController<
       retryWorkspaceWatch: () => workspaceWatchService.retryFailed(),
       liveConnected: workbenchLiveConnection.connected,
       scheduleInvalidation,
-      scheduleNotificationNavigation,
+      scheduleLocation,
+      openSchedules,
+      selectScheduleSection,
       networkUnavailable: workbenchHttpService.networkUnavailable,
       codeNavigationReady,
       managementItems,

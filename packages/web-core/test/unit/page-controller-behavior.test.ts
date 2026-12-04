@@ -2220,6 +2220,16 @@ describe('Workbench controller composition behavior', () => {
       { targetType: 'WORKSPACE_SESSION', ...workspace, sessionId: 'main' },
       { targetType: 'WORKSPACE_SESSION', ...workspace, sessionId: 'aside' }
     ]);
+    page.application.selectNavigation('schedules');
+    expect(page.application.view).toBe('schedules');
+    expect(visible()).toEqual([]);
+    page.application.selectNavigation('nodes');
+    expect(page.aside.asideState?.active).toEqual({ kind: 'session', sessionId: 'aside' });
+    page.aside.asidePaneController.state.conversation.loadingInitial.value = false;
+    expect(visible()).toEqual([
+      { targetType: 'WORKSPACE_SESSION', ...workspace, sessionId: 'main' },
+      { targetType: 'WORKSPACE_SESSION', ...workspace, sessionId: 'aside' }
+    ]);
     await captured.seedNodes!([{ ...page.resources.nodes[0]!, connected: false }]);
     expect(visible()).toEqual([]);
     await captured.seedNodes!([{ ...page.resources.nodes[0]!, connected: true }]);
@@ -3179,6 +3189,62 @@ describe('Workbench controller composition behavior', () => {
       expect(page.selection.selectedSessionId).toBe(session.id);
     }
   );
+
+  it.each([
+    'new draft',
+    'new draft before a failed lookup',
+    'leave before a failed lookup'
+  ] as const)('abandons scheduled session navigation after %s', async (action) => {
+    const show = vi.spyOn(feedback, 'showMessage').mockImplementation(() => {});
+    const { page } = controller(undefined, 'schedules');
+    const target = { nodeId: 'node-a', workspaceId: 'workspace-a', sessionId: 'linked-session' };
+    const session: Session = {
+      id: target.sessionId,
+      workspaceId: target.workspaceId,
+      runner: 'codex'
+    };
+    captured.setTarget!({ nodeId: target.nodeId, workspaceId: target.workspaceId });
+    captured.setWorkspaces!([{ id: target.workspaceId, path: '/project', kind: 'DIRECTORY' }]);
+    const lookup = Promise.withResolvers<Response>();
+    const lookupStarted = Promise.withResolvers<void>();
+    const detailRequested = vi.fn();
+    vi.mocked(fetch).mockImplementation(async (url) => {
+      if (String(url).startsWith('/api/agent-sessions?')) {
+        lookupStarted.resolve();
+        return lookup.promise;
+      }
+      if (String(url).startsWith('/api/agent-sessions/linked-session?')) detailRequested();
+      return Response.json({ session, turns: [], notifications: [], recentRuns: [] });
+    });
+    const opening = page.selection.openSessionGroupTarget(target);
+    await lookupStarted.promise;
+    expect(page.application.view).toBe('nodes');
+
+    if (action !== 'leave before a failed lookup') {
+      page.selection.openNewSessionComposer();
+      expect(page.selection.draftSessionOpen).toBe(true);
+    } else {
+      page.application.selectNavigation('schedules');
+    }
+    lookup.resolve(
+      action === 'new draft'
+        ? Response.json({ sessions: [session], nextCursor: null })
+        : Response.json({}, { status: 503 })
+    );
+    await flushComponent();
+    page.mainPaneController.state.conversation.confirmInitialRender(
+      page.mainPaneController.state.conversation.initialRenderVersion.value
+    );
+    await opening;
+    expect(show.mock.calls.map(([message]) => message).join('\n')).not.toMatch(
+      /Unable to synchronize sessions|无法同步会话/
+    );
+    expect(detailRequested).not.toHaveBeenCalled();
+    expect(page.selection.selectedSessionId).toBeUndefined();
+    if (action !== 'leave before a failed lookup')
+      expect(page.selection.draftSessionOpen).toBe(true);
+    else expect(page.application.view).toBe('schedules');
+  });
 
   it('coordinates a group change only within the same Workspace', async () => {
     const { page } = controller();

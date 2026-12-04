@@ -231,6 +231,32 @@ test('Scheduled execution records open the matching details by row click or keyb
       json(route, { ...record, snapshot: { objective: `Prompt for ${record.occurrenceId}` } })
     );
   }
+  const now = Date.now();
+  await page.route('**/api/notifications', (route) =>
+    json(route, {
+      notifications: [
+        {
+          id: 'schedule-occurrence-notification',
+          kind: 'run',
+          title: '定时结果已就绪',
+          message: '查看定时执行记录。',
+          createdAt: now,
+          updatedAt: now,
+          expiresAt: now + 300_000,
+          read: false,
+          target: {
+            nodeId,
+            workspaceId,
+            targetType: 'SCHEDULED_TASK',
+            taskId,
+            taskName: name,
+            reference: { kind: 'occurrence', id: 'latest' }
+          }
+        }
+      ]
+    })
+  );
+  await page.route('**/api/notifications/*/read', (route) => json(route, {}));
 
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
@@ -252,6 +278,20 @@ test('Scheduled execution records open the matching details by row click or keyb
   await expect(recordButtons.last()).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(dialog.getByText('Prompt for previous')).toBeVisible();
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.getByRole('button', { name: '工作', exact: true }).click();
+    await expect(page).not.toHaveURL(/\bview=schedules\b/);
+    await page.getByRole('button', { name: '会话与通知', exact: true }).click();
+    const activity = page.locator('.workbench-activity-panel:visible');
+    await activity.getByRole('tab', { name: '通知', exact: true }).click();
+    await activity.getByRole('button', { name: /^定时结果已就绪/ }).click();
+    await expect(page).toHaveURL(/\bview=schedules\b/);
+    await expect(dialog.getByText('Prompt for latest')).toBeVisible();
+    await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+  }
 });
 
 test('Mobile scheduled task navigation switches pages before opening their menus', async ({
@@ -282,6 +322,7 @@ test('Mobile scheduled task navigation switches pages before opening their menus
   const schedules = page.getByRole('button', { name: '定时任务', exact: true });
   const scheduleMenu = page.getByRole('navigation', { name: '定时任务', exact: true });
   const schedulePage = page.getByRole('region', { name: '我的定时', exact: true });
+  const currentView = () => new URL(page.url()).searchParams.get('view');
 
   async function switchTo(destination: typeof work): Promise<void> {
     await destination.click();
@@ -290,22 +331,37 @@ test('Mobile scheduled task navigation switches pages before opening their menus
     await expect(scheduleMenu).toBeHidden();
     if (destination === schedules) await expect(schedulePage).toBeInViewport();
     else await expect(schedulePage).toBeHidden();
+    await expect
+      .poll(currentView)
+      .toBe(
+        destination === schedules ? 'schedules' : destination === chat ? 'conversations' : null
+      );
   }
 
   await expect(work).toHaveAttribute('aria-current', 'page');
   await switchTo(schedules);
-  await switchTo(work); // Work is still the underlying view.
+  await switchTo(work);
 
   await switchTo(schedules);
   await schedules.click();
   await expect(schedules).toHaveAttribute('aria-expanded', 'true');
+  await expect(scheduleMenu.getByRole('button', { name: '全部定时' })).toBeVisible();
+  await page.goBack();
+  await expect(scheduleMenu).toBeHidden();
+  await expect(schedulePage).toBeInViewport();
+  await expect.poll(currentView).toBe('schedules');
+  await page.reload();
+  await expect(schedules).toHaveAttribute('aria-current', 'page');
+  await expect(schedulePage).toBeInViewport();
+  await expect(scheduleMenu).toBeHidden();
+  await schedules.click();
   await expect(scheduleMenu.getByRole('button', { name: '全部定时' })).toBeVisible();
   await switchTo(chat);
   await chat.click();
   await expect(chat).toHaveAttribute('aria-expanded', 'true');
 
   await switchTo(schedules); // Leaving Chat also dismisses its open history.
-  await switchTo(chat); // Chat is now the underlying view.
+  await switchTo(chat);
   await switchTo(schedules);
   await switchTo(work);
 });

@@ -266,9 +266,13 @@ export interface WorkbenchApplicationView<ManagementSection extends string> {
   retryWorkspaceWatch: () => Promise<void>;
   liveConnected: boolean;
   scheduleInvalidation?: import('./scheduled-task-client.js').ScheduleInvalidation | undefined;
-  scheduleNotificationNavigation?:
-    | import('./workbench-notification-navigation-service.js').ScheduleNotificationNavigation
-    | undefined;
+  scheduleLocation: import('../view/schedule/scheduled-task-navigation.js').ScheduledTasksLocation;
+  openSchedules: (
+    session: import('../view/schedule/scheduled-task-navigation.js').ScheduleSessionContext
+  ) => void;
+  selectScheduleSection: (
+    section: import('../view/schedule/scheduled-task-navigation.js').ScheduleSection
+  ) => void;
   networkUnavailable: boolean;
   codeNavigationReady: boolean;
   managementItems: readonly {
@@ -288,7 +292,7 @@ export interface WorkbenchApplicationView<ManagementSection extends string> {
   openRecentRun: (run: import('./workbench-notification-service.js').RecentRun) => Promise<void>;
   runnerBrandIcon: (value: Session['runner']) => string;
   selectManagementSection: (section: ManagementSection) => void;
-  selectNavigation: (nextView: WorkbenchView, mode?: 'enter-content') => void;
+  selectNavigation: (nextView: WorkbenchView) => void;
   selectSettingsSection: (section: SettingsSection) => void;
   settingsItems: readonly { readonly id: SettingsSection; readonly label: string }[];
   settingsSection: SettingsSection;

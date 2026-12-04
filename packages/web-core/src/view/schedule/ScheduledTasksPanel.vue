@@ -58,7 +58,7 @@ const props = defineProps<{
   invalidation?: ScheduleInvalidation | undefined;
 }>();
 const emit = defineEmits<{
-  openTarget: [target: ScheduleSessionScope & { runId?: string }];
+  openTarget: [target: ScheduleSessionScope];
   backToAll: [];
 }>();
 const client = scheduledTaskClient(props.request);
@@ -315,11 +315,16 @@ async function openOccurrence(item: OccurrenceKey) {
     if (!read.signal.aborted) detailLoading.value = false;
   }
 }
-function openRun() {
+function openRunSession() {
   const item = selectedOccurrence.value;
   const run = occurrence.value?.run;
+  // The receipt identifies a historical Run, not the destination pane's active Run.
   if (item && run && runReceipt.value)
-    emit('openTarget', { nodeId: item.nodeId, workspaceId: item.workspaceId, ...run });
+    emit('openTarget', {
+      nodeId: item.nodeId,
+      workspaceId: item.workspaceId,
+      sessionId: run.sessionId
+    });
 }
 function openTaskHistory({ nodeId, workspaceId, id, name }: ScheduleCard) {
   closeDetail();
@@ -528,7 +533,7 @@ watch(
         <MarButton v-if="taskHistory && selectedOccurrence" @click="backToTaskHistory">{{
           msg('backToHistory')
         }}</MarButton>
-        <MarButton v-if="runReceipt" type="primary" @click="openRun">{{
+        <MarButton v-if="runReceipt" type="primary" @click="openRunSession">{{
           msg('openRun')
         }}</MarButton>
         <MarButton @click="closeDetail">{{ msg('close') }}</MarButton>

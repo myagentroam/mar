@@ -108,9 +108,7 @@ const props = defineProps<{
   readonly uploadStatusLabel: (task: WorkspaceUploadTask) => string;
 }>();
 
-const sidebarView = computed(() =>
-  props.scheduleSection === undefined ? props.view : 'schedules'
-);
+const sidebarView = computed(() => props.view);
 const version = computed(() => `v${props.webVersion}`);
 const mobileVersionLabel = computed(() =>
   translate('navigation.brandVersion', { version: version.value })
@@ -188,7 +186,6 @@ const emit = defineEmits<{
   moveNode: [nodeId: string, targetIndex: number];
   moveWorkspace: [nodeId: string, workspaceId: string, direction: -1 | 1];
   selectNavigation: [view: WorkbenchView];
-  openScheduledTasks: [];
   selectScheduleSection: [section: ScheduleSection];
   selectMobileUtilityPanel: [panel: MobileUtilityPanel | undefined];
   closeMobileSidebar: [];
@@ -375,14 +372,18 @@ function runBlankMenuCommand(command: string): void {
               ? sidebarView === item.id &&
                 (item.id === 'conversations'
                   ? mobileHistoryOpen === true
-                  : mobileSidebarOpen && mobileUtilityPanel === undefined)
+                  : item.id === 'schedules'
+                    ? mobileUtilityPanel === 'schedules'
+                    : mobileSidebarOpen && mobileUtilityPanel === undefined)
               : undefined
           "
+          :aria-controls="mobileViewport && item.id === 'schedules' ? sidebarId : undefined"
           type="button"
           @click="emit('selectNavigation', item.id)"
         >
           <span class="nav-item-content">
             <MarIcon name="workspace" aria-hidden="true" v-if="item.id === 'nodes'" />
+            <MarIcon name="calendar-check" aria-hidden="true" v-else-if="item.id === 'schedules'" />
             <MarIcon
               name="conversation"
               aria-hidden="true"
@@ -391,23 +392,6 @@ function runBlankMenuCommand(command: string): void {
             <MarIcon name="settings" aria-hidden="true" v-else-if="item.id === 'settings'" />
             <MarIcon name="administration" aria-hidden="true" v-else />
           </span>
-        </button>
-        <button
-          v-if="item.id === 'nodes'"
-          type="button"
-          class="nav-menu-button"
-          :class="{ active: scheduleSection !== undefined }"
-          :aria-current="scheduleSection === undefined ? undefined : 'page'"
-          :aria-expanded="mobileViewport ? mobileUtilityPanel === 'schedules' : undefined"
-          :aria-controls="mobileViewport ? sidebarId : undefined"
-          :aria-label="$t('generated.scheduledSession.panelTitle')"
-          v-tooltip="{
-            content: $t('generated.scheduledSession.panelTitle'),
-            placement: mobileViewport ? 'bottom' : 'right'
-          }"
-          @click="emit('openScheduledTasks')"
-        >
-          <span class="nav-item-content"><MarIcon name="calendar-check" aria-hidden="true" /></span>
         </button>
         <WorkbenchActivityCenter
           v-if="item.id === 'conversations'"

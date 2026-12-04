@@ -17,7 +17,9 @@ export interface TestElement {
   parent: TestElement | null;
   children: TestElement[];
   clientWidth: number;
+  ownerDocument: { activeElement: null };
   querySelector(): null;
+  querySelectorAll(): [];
   addEventListener(): void;
   getRootNode(): null;
 }
@@ -31,7 +33,9 @@ function element(type: string, text = ''): TestElement {
     parent: null,
     children: [],
     clientWidth: 1280,
+    ownerDocument: { activeElement: null },
     querySelector: () => null,
+    querySelectorAll: () => [],
     addEventListener() {},
     getRootNode: () => null
   };

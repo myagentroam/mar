@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
-import { parseWorkbenchRoute } from '../../src/util/workbench-route.js';
+import { parseWorkbenchRoute, type WorkbenchView } from '../../src/util/workbench-route.js';
 import { createWorkbenchRouteService } from '../../src/service/workbench-route-service.js';
 
 describe('Shared workbench routes', () => {
@@ -9,6 +9,7 @@ describe('Shared workbench routes', () => {
   it.each([
     ['?view=conversations&node=n&conversation=c', { nodeId: 'n', conversationId: 'c' }],
     ['?view=nodes&node=n&conversation=c', undefined],
+    ['?view=schedules&node=n&conversation=c', undefined],
     ['?view=conversations&node=n', undefined],
     ['?view=conversations&node=&conversation=c', undefined],
     ['?view=unknown&node=n&conversation=c', undefined]
@@ -27,7 +28,7 @@ describe('Shared workbench routes', () => {
     });
   });
 
-  it('synchronizes Hosted, work, settings and opaque management routes without losing unrelated URL fields', () => {
+  it('synchronizes all primary views without losing unrelated URL or history fields', () => {
     let url = new URL(
       'https://example.test/console?view=conversations&node=n&conversation=c&skill=old&keep=1#anchor'
     );
@@ -41,7 +42,7 @@ describe('Shared workbench routes', () => {
       history: { replaceState, state: { __marMobileMenu: 'menu-existing', unrelated: 'keep' } }
     });
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() });
-    const view = ref<'nodes' | 'conversations' | 'settings' | 'management'>('conversations');
+    const view = ref<WorkbenchView>('conversations');
     const selectedHostedNodeId = ref<string | undefined>('node / one');
     const selectedHostedConversationId = ref<string | undefined>('conversation&two');
     const service = createWorkbenchRouteService({
@@ -72,13 +73,16 @@ describe('Shared workbench routes', () => {
     view.value = 'management';
     service.sync();
     expect(url.searchParams.get('management')).toBe('custom-section');
+    view.value = 'schedules';
+    service.sync();
+    expect(parseWorkbenchRoute(url)).toEqual({ view: 'schedules' });
     view.value = 'settings';
     service.sync();
     expect(url.searchParams.has('management')).toBe(false);
     view.value = 'nodes';
     service.sync();
     expect(url.pathname + url.search + url.hash).toBe('/console?keep=1#anchor');
-    expect(replaceState).toHaveBeenCalledTimes(5);
+    expect(replaceState).toHaveBeenCalledTimes(6);
     expect(
       replaceState.mock.calls.every(
         ([state]) => (state as Record<string, unknown>)?.['__marMobileMenu'] === 'menu-existing'

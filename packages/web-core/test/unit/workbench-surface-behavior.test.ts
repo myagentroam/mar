@@ -95,6 +95,26 @@ vi.mock('../../src/view/workspace/WorkspaceRegistrationPicker.vue?unit-render', 
     })
   };
 });
+vi.mock('../../src/view/schedule/ScheduledTasksPanel.vue?unit-render', async () => {
+  const { defineComponent, h } = await import('vue');
+  return {
+    default: defineComponent({
+      emits: ['openTarget'],
+      setup:
+        (_, { emit }) =>
+        () =>
+          h('button', {
+            'data-testid': 'scheduled-run',
+            onClick: () =>
+              emit('openTarget', {
+                nodeId: 'node',
+                workspaceId: 'one',
+                sessionId: 'session'
+              })
+          })
+    })
+  };
+});
 vi.mock('../../src/view/terminal/TerminalDock.vue?unit-render', async () => {
   const { defineComponent, h, onMounted, onUnmounted } = await import('vue');
   return {
@@ -340,6 +360,39 @@ function installMainPane(page: ReturnType<typeof pageFixture>): void {
 }
 
 describe('Workbench surface composition behavior', () => {
+  it.each([false, true])(
+    'opens the session linked from a scheduled execution in Work (mobile=%s)',
+    async (mobileViewport) => {
+      const page = extendPage(pageFixture(), {
+        application: { view: 'schedules', scheduleLocation: { section: 'history' } },
+        layout: { mobileViewport },
+        selection: { workspaceStartupStatus: 'loading' }
+      });
+      installMainPane(page);
+      const openSessionGroupTarget = vi.fn(async () => {
+        page.application.view = 'nodes';
+      });
+      extendPage(page, { selection: { openSessionGroupTarget } });
+      const view = renderComponent(Surface, { page });
+      try {
+        await trigger(
+          view.findAll('button').find((node) => node.props['data-testid'] === 'scheduled-run')!,
+          'onClick'
+        );
+        await flushComponent();
+        expect(openSessionGroupTarget).toHaveBeenCalledExactlyOnceWith({
+          nodeId: 'node',
+          workspaceId: 'one',
+          sessionId: 'session'
+        });
+        expect(
+          view.findAll('button').some((node) => node.props['data-testid'] === 'scheduled-run')
+        ).toBe(false);
+      } finally {
+        view.unmount();
+      }
+    }
+  );
   it.each([false, true])(
     'hides Workspace Tab markers while offline without clearing unread state (mobile=%s)',
     async (mobileViewport) => {

@@ -985,38 +985,32 @@ test('English mobile navigation stays on one line without hiding notifications',
   await selectAppearanceOption(page, '语言', 'English');
 
   const navigation = page.locator('.activity-rail nav');
-  const bounds = await page
-    .getByRole('button', { name: 'Admin', exact: true })
-    .evaluate((button) => {
-      const rail = button.closest('.activity-rail');
-      const navigation = button.closest('nav');
-      const notification = document.querySelector<HTMLElement>('.global-notification-center');
-      const railBounds = rail?.getBoundingClientRect();
-      const notificationBounds = notification?.getBoundingClientRect();
-      const buttonBounds = button.getBoundingClientRect();
-      const navigationStyle =
-        navigation instanceof HTMLElement ? getComputedStyle(navigation) : undefined;
-      return {
-        whiteSpace: getComputedStyle(button.querySelector<HTMLElement>('.rail-label')!).whiteSpace,
-        buttonHeight: Math.round(buttonBounds.height),
-        labelHeight: Math.round(
-          button.querySelector<HTMLElement>('.rail-label')!.getBoundingClientRect().height
-        ),
-        railRight: Math.round(railBounds?.right ?? 0),
-        notificationLeft: Math.round(notificationBounds?.left ?? 0),
-        navigationClientWidth: navigation?.clientWidth ?? 0,
-        navigationScrollWidth: navigation?.scrollWidth ?? 0,
-        navigationMinWidth: navigationStyle?.minWidth,
-        navigationTouchAction: navigationStyle?.touchAction,
-        navigationOverscrollInline: navigationStyle?.overscrollBehaviorInline,
-        documentWidth: document.documentElement.scrollWidth,
-        viewportWidth: window.innerWidth
-      };
-    });
-
-  expect(bounds.whiteSpace).toBe('nowrap');
-  expect(bounds.labelHeight).toBeLessThan(bounds.buttonHeight / 2);
-  expect(bounds.railRight).toBeLessThanOrEqual(bounds.notificationLeft);
+  await expect(navigation.getByRole('button', { name: 'Admin', exact: true })).toBeVisible();
+  const activity = navigation.getByRole('button', {
+    name: 'Sessions & notifications',
+    exact: true
+  });
+  await expect(activity).toBeInViewport({ ratio: 1 });
+  const row = await navigation.getByRole('button').evaluateAll((buttons) =>
+    buttons.map((button) => {
+      const bounds = button.getBoundingClientRect();
+      return Math.round(bounds.top + bounds.height / 2);
+    })
+  );
+  expect(row).toHaveLength(6);
+  expect(new Set(row).size).toBe(1);
+  const bounds = await navigation.evaluate((nav) => {
+    const style = getComputedStyle(nav);
+    return {
+      navigationClientWidth: nav.clientWidth,
+      navigationScrollWidth: nav.scrollWidth,
+      navigationMinWidth: style.minWidth,
+      navigationTouchAction: style.touchAction,
+      navigationOverscrollInline: style.overscrollBehaviorInline,
+      documentWidth: document.documentElement.scrollWidth,
+      viewportWidth: window.innerWidth
+    };
+  });
   expect(bounds.navigationScrollWidth).toBeGreaterThanOrEqual(bounds.navigationClientWidth);
   expect(bounds.navigationMinWidth).toBe('0px');
   expect(bounds.navigationTouchAction).toContain('pan-x');
@@ -1034,6 +1028,8 @@ test('English mobile navigation stays on one line without hiding notifications',
       .poll(() => navigation.evaluate((element) => element.scrollLeft))
       .toBe(maxScrollLeft);
   }
+  await activity.click();
+  await expect(page.getByRole('tab', { name: 'Notifications', exact: true })).toBeVisible();
   expect(writes).toEqual([]);
 });
 
