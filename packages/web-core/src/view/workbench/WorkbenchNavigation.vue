@@ -36,6 +36,7 @@ import type { NodeSummary, Workspace, WorkspaceTarget } from '../../model/workbe
 
 import type { SettingsSection } from '../../model/settings.js';
 import type { WorkbenchView } from '../../util/workbench-route.js';
+import { isSupportContextMenu, preventNativeContextMenu } from '../../util/context-menu.js';
 import { scheduleSections, type ScheduleSection } from '../schedule/scheduled-task-navigation.js';
 
 const settingsIcons = {
@@ -282,15 +283,13 @@ watch(blankMenu, (menu) => {
 function openBlankMenu(event: MouseEvent): void {
   if (
     event.defaultPrevented ||
-    (event.target instanceof Element &&
-      event.target.closest(
-        '.tree-node-row, .workspace-branches li, .workspace-tree-filter, .tree-filter-empty, .tree-foot'
-      ))
+    !(event.target instanceof Element) ||
+    (event.target !== sidebarElement.value && !event.target.matches('.node-tree'))
   ) {
     blankMenu.value?.handleClose();
     return;
   }
-  event.preventDefault();
+  if (!sidebarVisible.value || !isSupportContextMenu() || !preventNativeContextMenu(event)) return;
   blankMenuAnchor.value = new DOMRect(event.clientX, event.clientY);
   if (!blankMenuVisible.value) sidebarElement.value?.focus({ preventScroll: true });
   void nextTick(() => blankMenu.value?.handleOpen());

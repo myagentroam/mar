@@ -640,7 +640,6 @@ function stepDuration(item: ConversationItem): string | undefined {
     @click="animateDisclosure"
   >
     <ConversationQuoteMenu
-      v-if="props.quoteTarget"
       :root="timelineElement"
       :target="props.quoteTarget"
       :context-key="props.turns[0]?.sessionId"
@@ -1103,22 +1102,28 @@ function stepDuration(item: ConversationItem): string | undefined {
             <strong>{{ conversationItemLabel('file_change') }}</strong>
           </div>
         </template>
-        <ConversationUserMessage
+        <div
           v-else-if="displayItem.item.kind === 'user_message'"
-          v-bind="userMessageProps(turn, displayItem.item)"
-          v-on="userMessageActions(turn, displayItem.item)"
-          :timestamp="messageTimestamp(displayItem.item, turn)"
-          :can-rewind="props.rewindEnabled && Boolean(turn.rewind)"
-          :can-rollback="
-            props.rollbackEnabled &&
-            conversationRollbackBoundary(turn) !== undefined &&
-            rollbackTarget(turn, displayItem.item)
-          "
-          @rewind="emit('rewind', turn, displayItem.item)"
-          @rollback="emit('rollback', turn, displayItem.item)"
-        />
+          data-context-message-source="user"
+          tabindex="-1"
+        >
+          <ConversationUserMessage
+            v-bind="userMessageProps(turn, displayItem.item)"
+            v-on="userMessageActions(turn, displayItem.item)"
+            :timestamp="messageTimestamp(displayItem.item, turn)"
+            :can-rewind="props.rewindEnabled && Boolean(turn.rewind)"
+            :can-rollback="
+              props.rollbackEnabled &&
+              conversationRollbackBoundary(turn) !== undefined &&
+              rollbackTarget(turn, displayItem.item)
+            "
+            @rewind="emit('rewind', turn, displayItem.item)"
+            @rollback="emit('rollback', turn, displayItem.item)"
+          />
+        </div>
         <template v-else-if="displayItem.item.kind === 'assistant_message'">
           <div
+            data-context-message-source="assistant"
             :data-quote-message-id="displayItem.item.id"
             :data-quote-timestamp="
               messageTimestamp(displayItem.item, turn) !== undefined
@@ -1128,6 +1133,7 @@ function stepDuration(item: ConversationItem): string | undefined {
             :data-quote-streaming="
               displayItem.item.status === 'IN_PROGRESS' || displayItem.item.status === 'PENDING'
             "
+            tabindex="-1"
           >
             <AgentMarkdown
               :content="conversationItemText(displayItem.item.kind, displayItem.item.payload)"

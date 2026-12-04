@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { translate } from '../../service/locale-preference-service.js';
+import { preventNativeContextMenu } from '../../util/context-menu.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 
 // Owns the mobile send gesture and its compatibility-click guard.
@@ -213,6 +214,12 @@ function preserveEditorFocus(event: MouseEvent): void {
   if (editor === button.ownerDocument.activeElement) event.preventDefault();
 }
 
+function onContextMenu(event: MouseEvent): void {
+  // Only the current send gesture owns its conflicting touch menu, not mouse or keyboard menus.
+  if (gestureTarget === event.currentTarget && (event as PointerEvent).pointerType === 'touch')
+    preventNativeContextMenu(event);
+}
+
 function onClick(event: MouseEvent): void {
   // A completed or cancelled touch must not fall through to ordinary sending.
   if (suppressClick && event.detail !== 0) {
@@ -256,7 +263,7 @@ onBeforeUnmount(() => {
     @pointermove="onPointerMove"
     @lostpointercapture="onLostPointerCapture"
     @blur="cancelGesture"
-    @contextmenu="gestureEnabled && $event.preventDefault()"
+    @contextmenu="onContextMenu"
     @click="onClick"
   >
     <MarIcon v-if="submitting" name="loading-action" aria-hidden="true" />

@@ -288,6 +288,9 @@ export const conversationUiEnUS = {
       copyCode: 'Copy code',
       codeBlock: 'Code',
       copiedMessage: 'Message copied',
+      copyMessageFailed:
+        'Copy failed. Try the browser’s native keyboard shortcut (Ctrl+C, ' +
+        'or Command+C on Mac), or check browser clipboard permissions.',
       copiedCode: 'Code copied',
       copyCodeFailed: 'Unable to copy the code. Check browser clipboard permissions.'
     },

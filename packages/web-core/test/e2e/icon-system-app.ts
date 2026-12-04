@@ -433,6 +433,7 @@ const app = createApp({
     }
     if (new URL(location.href).searchParams.has('navigation')) {
       const mobile = new URL(location.href).searchParams.has('mobile');
+      const resources = new URL(location.href).searchParams.has('resources');
       const mobileUtilityPanel = ref<'recent-sessions' | 'notifications'>();
       const count = Number(new URL(location.href).searchParams.get('count') ?? 6);
       let unread = new URL(location.href).searchParams.has('unread');
@@ -489,7 +490,7 @@ const app = createApp({
         h('div', [
           h(WorkbenchNavigation, {
             webVersion: 'test',
-            view: 'conversations',
+            view: resources ? 'nodes' : 'conversations',
             navigationItems: [
               { id: 'nodes', label: 'Work' },
               { id: 'conversations', label: 'Conversations' },
@@ -500,9 +501,9 @@ const app = createApp({
             settingsItems: [],
             managementSection: 'overview',
             managementItems: [],
-            sidebarCollapsed: true,
+            sidebarCollapsed: !resources,
             mobileSidebarOpen: true,
-            sidebarContentVisible: false,
+            sidebarContentVisible: resources,
             nodes: [],
             expandedNodeIds: [],
             workspaceTarget: undefined,

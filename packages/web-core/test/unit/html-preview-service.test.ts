@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, provide, ref } from 'vue';
 import { createHtmlPreviewService } from '../../src/service/html-preview-service.js';
+import { translate } from '../../src/service/locale-preference-service.js';
 import {
   createWorkbenchHttpService,
   WORKBENCH_HTTP_KEY
@@ -15,6 +16,7 @@ describe('HTML preview grants', () => {
   it.each(['NETWORK_UNAVAILABLE', 'PERMISSION_DENIED'])(
     'uses the shared HTTP owner for %s and recovers on reload',
     async (code) => {
+      vi.stubGlobal('window', {});
       const http = createWorkbenchHttpService({
         csrfToken: ref('owner-token'),
         csrfStorageKey: 'fixture-csrf',
@@ -48,7 +50,10 @@ describe('HTML preview grants', () => {
         expect(view.findAll('p').some((node) => node.props.role === 'alert')).toBe(true);
         expect(fetch.mock.calls[0]?.[1]?.headers).toMatchObject({ 'x-csrf-token': 'owner-token' });
         expect(renewCsrfToken).not.toHaveBeenCalled();
-        await trigger(view.findAll('MarButton')[0]!, 'onClick');
+        const reload = view
+          .findAll('MarButton')
+          .find((node) => node.props['aria-label'] === translate('htmlPreview.reload'))!;
+        await trigger(reload, 'onClick');
         await flushComponent();
         expect(http.networkUnavailable.value).toBe(false);
         expect(view.findAll('p').some((node) => node.props.role === 'alert')).toBe(false);

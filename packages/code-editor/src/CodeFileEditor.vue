@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import '@myagentroam/mar-ui/code-syntax.css';
 import { basicSetup } from 'codemirror';
+import { isolateHistory, selectAll as selectEditorDocument } from '@codemirror/commands';
 import {
   autocompletion,
   type CompletionContext,
@@ -18,7 +19,7 @@ import type { EditorSymbol, FileNavigationRequest } from './types.js';
 import { codeEditorLanguage } from './util/code-editor-language.js';
 import { navigationTargetAtTextPosition } from './util/code-navigation-target.js';
 
-// Owns the CodeMirror instance and DOM navigation; file reads, writes and target resolution belong to the host.
+// Owns CodeMirror, text insertion and DOM navigation; the host owns file IO and source lifetime.
 type EditorNavigationTarget =
   | {
       readonly kind: 'symbol';
@@ -33,6 +34,12 @@ type EditorNavigationTarget =
       readonly from: number;
       readonly to: number;
     };
+interface InsertionPoint {
+  readonly editor: EditorView;
+  readonly version: number;
+  readonly from: number;
+  readonly to: number;
+}
 const props = defineProps<{
   readonly modelValue: string;
   readonly path: string;
@@ -57,6 +64,8 @@ const searchPhrases = new Compartment();
 const navigationTarget = new Compartment();
 const navigationDestination = new Compartment();
 let view: EditorView | undefined;
+const insertionTargets = new WeakMap<object, InsertionPoint>();
+let insertionVersion = 0;
 let applyingExternalValue = false;
 function publishViewed(editor: EditorView): void {
   if (
@@ -287,14 +296,55 @@ function selectionSnapshot(): { text: string; startLine: number; endLine: number
   };
 }
 
+function selectionOffsets(): { readonly from: number; readonly to: number } | undefined {
+  if (!view || view.state.selection.ranges.length !== 1) return undefined;
+  const { from, to } = view.state.selection.main;
+  return from === to ? undefined : { from, to };
+}
+
 function insertText(text: string): void {
   if (view === undefined || props.readOnly) return;
   const selection = view.state.selection.main;
+  const inserted = view.state.toText(text);
   view.dispatch({
-    changes: { from: selection.from, to: selection.to, insert: text },
-    selection: { anchor: selection.from + text.length }
+    changes: { from: selection.from, to: selection.to, insert: inserted },
+    selection: { anchor: selection.from + inserted.length }
   });
   view.focus();
+}
+
+function captureInsertionTarget(): object | undefined {
+  if (view === undefined || props.readOnly) return undefined;
+  const { from, to } = view.state.selection.main;
+  const target = {};
+  insertionTargets.set(target, { editor: view, version: insertionVersion, from, to });
+  return target;
+}
+
+function insertionPoint(target: unknown): InsertionPoint | undefined {
+  if (view === undefined || props.readOnly || typeof target !== 'object' || target === null)
+    return undefined;
+  const point = insertionTargets.get(target);
+  return point?.editor === view && point.version === insertionVersion ? point : undefined;
+}
+
+function isInsertionTargetValid(target: unknown): boolean {
+  return insertionPoint(target) !== undefined;
+}
+
+function insertTextAtTarget(target: unknown, text: string): boolean {
+  const point = insertionPoint(target);
+  if (point === undefined || text.length === 0 || view === undefined) return false;
+  insertionTargets.delete(target as object);
+  const inserted = view.state.toText(text);
+  view.dispatch({
+    changes: { from: point.from, to: point.to, insert: inserted },
+    selection: { anchor: point.from + inserted.length },
+    // Keep one clipboard insertion isolated from both earlier and later typing for a single-step Undo.
+    annotations: isolateHistory.of('full')
+  });
+  view.focus();
+  return true;
 }
 
 function positionAt(
@@ -495,10 +545,8 @@ function editorMode(readOnly: boolean, accessibleLabel: string): Extension {
 
 function selectAll(): boolean {
   if (view === undefined) return false;
-  view.dispatch({
-    selection: { anchor: 0, head: view.state.doc.length },
-    scrollIntoView: true
-  });
+  // Do not scroll to the end of the selection and redraw a virtualized line during menu focus.
+  selectEditorDocument(view);
   view.focus();
   return true;
 }
@@ -514,7 +562,11 @@ defineExpose({
   positionAt,
   selectedText,
   selectionSnapshot,
+  selectionOffsets,
   insertText,
+  captureInsertionTarget,
+  isInsertionTargetValid,
+  insertTextAtTarget,
   openFind,
   isFindOpen: () => view !== undefined && searchPanelOpen(view.state),
   closeFind: () => {
@@ -573,6 +625,17 @@ onMounted(() => {
           }
         }),
         EditorView.updateListener.of((update) => {
+          // A document, selection or edit-mode change invalidates a pending insertion even if
+          // reverted later. Language and decoration reconfiguration do not move its target.
+          if (
+            update.transactions.some(
+              (transaction) =>
+                transaction.docChanged ||
+                !transaction.startState.selection.eq(transaction.newSelection) ||
+                transaction.startState.readOnly !== transaction.state.readOnly
+            )
+          )
+            insertionVersion += 1;
           if (update.viewportChanged || update.selectionSet || update.focusChanged)
             publishViewed(update.view);
           if (update.docChanged && !applyingExternalValue)

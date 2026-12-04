@@ -119,12 +119,12 @@ async function add(): Promise<void> {
 
 function openTabMenu(event: MouseEvent | KeyboardEvent): void {
   const target = event.target;
-  if (!(target instanceof Element)) return;
+  if (saving.value || !(target instanceof Element)) return;
   const id = target
     .closest('button')
     ?.closest('[data-tab-item]')
     ?.querySelector<HTMLElement>('[data-note-id]')?.dataset.noteId;
-  if (id) void tabMenus.open(id, event);
+  if (id && noteIndex(id) >= 0) void tabMenus.open(id, event);
 }
 
 async function command(id: string, action: Command): Promise<void> {

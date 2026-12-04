@@ -361,5 +361,16 @@ test('Standalone HTML fills desktop and mobile widths without changing document 
 
   await page.setViewportSize({ width: 390, height: 844 });
   await checkWidth(390);
-  await expect(frame.getByRole('heading', { name: 'Mobile document' })).toBeVisible();
+  const heading = frame.getByRole('heading', { name: 'Mobile document' });
+  await expect(heading).toBeVisible();
+  await heading.evaluate((element) => {
+    element.ownerDocument.addEventListener(
+      'contextmenu',
+      (event) => ((element as HTMLElement).dataset.nativeMenu = `${!event.defaultPrevented}`),
+      { once: true }
+    );
+  });
+  await heading.click({ button: 'right' });
+  await expect(heading).toHaveAttribute('data-native-menu', 'true');
+  await expect(page.getByRole('menu')).toHaveCount(0);
 });

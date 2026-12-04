@@ -1,0 +1,61 @@
+<script setup lang="ts">
+import { MarButton } from '@myagentroam/mar-ui/button';
+import { MarPopover } from '@myagentroam/mar-ui/popover';
+import { computed } from 'vue';
+import { translate } from '../../service/locale-preference-service.js';
+
+const props = defineProps<{
+  readonly visible: boolean;
+  readonly anchor: DOMRect | undefined;
+}>();
+const emit = defineEmits<{ quote: [] }>();
+
+const virtualReference = computed(() => ({
+  getBoundingClientRect: () => props.anchor ?? new DOMRect()
+}));
+</script>
+
+<template>
+  <MarPopover
+    :outside-dismiss="false"
+    :visible="props.visible && props.anchor !== undefined"
+    :virtual-ref="virtualReference"
+    placement="top-start"
+    width="auto"
+    :show-arrow="false"
+    popper-class="mar-compact-popover"
+    :popper-style="{
+      padding: '0',
+      minWidth: 'unset',
+      overflow: 'hidden',
+      pointerEvents: props.visible ? undefined : 'none'
+    }"
+  >
+    <div
+      class="workspace-preview-quote-actions"
+      data-workspace-preview-quote-actions
+      role="group"
+      :aria-label="translate('composer.quote')"
+      :inert="!props.visible"
+      @pointerdown.prevent
+    >
+      <MarButton text icon="quote" @click="emit('quote')">
+        {{ translate('composer.quote') }}
+      </MarButton>
+    </div>
+  </MarPopover>
+</template>
+
+<style scoped>
+.workspace-preview-quote-actions {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.workspace-preview-quote-actions :deep(.mar-ui-button) {
+  --mar-ui-action-icon-size: 1em;
+  margin: 0;
+  justify-content: flex-start;
+  border-radius: var(--mar-radius-surface);
+}
+</style>

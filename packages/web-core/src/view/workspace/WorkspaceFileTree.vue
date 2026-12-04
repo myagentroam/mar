@@ -16,6 +16,7 @@ import type { FileTreeViewMode } from '../../service/file-tree-view-preference-s
 import { localePreferenceService, translate } from '../../service/locale-preference-service.js';
 import FileTypeIcon from './FileTypeIcon.vue';
 import { errorMessage } from '../../util/error-presentation.js';
+import { isSupportContextMenu, preventNativeContextMenu } from '../../util/context-menu.js';
 import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
 import { isHtmlFile } from '../../util/file-preview.js';
 
@@ -194,10 +195,11 @@ function openRowMenu(event: MouseEvent | KeyboardEvent, row: WorkspaceFileTreeVi
   if (!source) return;
   const segment =
     (event instanceof MouseEvent ? segmentAt(row, event.target) : undefined) ?? activeSegment(row);
+  if (event instanceof KeyboardEvent) event.preventDefault();
+  else if (!isSupportContextMenu() || !preventNativeContextMenu(event)) return;
   if (actionNodePath.value !== undefined && actionNodePath.value !== row.node.path)
     contextMenus.close(actionNodePath.value);
-  focusedPath.value = segment.path;
-  if (row.segments) emit('select', segment);
+  // The compact path segment is a command target, not a change to the current tree selection.
   menuTargetPath.value = segment.path;
   void contextMenus.openAt(row.node.path, source);
 }

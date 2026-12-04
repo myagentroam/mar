@@ -139,7 +139,6 @@ export const hostedConversationsZhCN = {
     upgradeFailed: '模板升级失败，当前消息未执行。',
     operationFailed: '对话操作失败。',
     copied: '已复制消息。',
-    copyFailed: '无法复制消息。',
     notFound: '对话不存在或已被永久清理。',
     stateInvalid: '当前对话状态不允许此操作。',
     responseInvalid: 'Node 返回了无效的对话数据。',

@@ -24,7 +24,9 @@ test('Application bootstrap remains until the selected asynchronous page resolve
   await expect(page.locator('#mar-bootstrap')).toHaveCount(0);
 });
 
-test('Application context menus preserve editing, media and touch defaults', async ({ page }) => {
+test('Application context menus leave ordinary content, editing, media and touch native', async ({
+  page
+}) => {
   await page.goto(`${fixture.url}app-shell.html`);
   await page.locator('#resolve-page').click();
   await expect(page.getByTestId('workbench')).toBeVisible();
@@ -40,11 +42,15 @@ test('Application context menus preserve editing, media and touch defaults', asy
     'audio'
   ]) {
     const prevented = await page.locator(`#${id}`).evaluate((target) => {
-      const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+      const event = new PointerEvent('contextmenu', {
+        pointerType: 'mouse',
+        bubbles: true,
+        cancelable: true
+      });
       target.dispatchEvent(event);
       return event.defaultPrevented;
     });
-    expect(prevented, id).toBe(id === 'ordinary' || id === 'noneditable');
+    expect(prevented, id).toBe(false);
   }
   expect(
     await page.locator('#ordinary').evaluate((target) => {

@@ -71,6 +71,16 @@ test('standalone browser fixtures require explicit files and do not select servi
     arguments: [file, '--project=chromium']
   });
   assert.equal(e2eOptions(['--fixtures', file, '--project', 'firefox']).mode, 'fixtures');
+  assert.deepEqual(e2eOptions(['--fixtures', file, '--project=webkit', '--list']), {
+    mode: 'fixtures',
+    list: true,
+    arguments: [file, '--project=webkit', '--list']
+  });
+  assert.throws(() => e2eOptions([file, '--project=webkit']), /E2E_PROJECT_SELECTION_INVALID/);
+  assert.throws(
+    () => e2eOptions(['--fixtures', '--project=webkit']),
+    /E2E_FIXTURE_SELECTION_REQUIRED/
+  );
   assert.throws(() => e2eOptions(['--fixtures']), /E2E_FIXTURE_SELECTION_REQUIRED/);
   assert.throws(
     () => e2eOptions(['--fixtures', '--grep', 'File tabs']),
@@ -97,7 +107,7 @@ test('standalone fixture configuration needs no database, license or implicit ap
       'tsx',
       '--input-type=module',
       '-e',
-      "import config from './playwright.config.mts'; console.log(JSON.stringify({servers:config.webServer,origin:config.use.baseURL ?? null}));"
+      "import config from './playwright.config.mts'; console.log(JSON.stringify({servers:config.webServer,origin:config.use.baseURL ?? null,webkit:config.projects.find(project=>project.name==='webkit')?.use.browserName}));"
     ],
     {
       cwd: root,
@@ -106,7 +116,7 @@ test('standalone fixture configuration needs no database, license or implicit ap
       timeout: 30_000
     }
   );
-  assert.deepEqual(JSON.parse(output), { servers: [], origin: null });
+  assert.deepEqual(JSON.parse(output), { servers: [], origin: null, webkit: 'webkit' });
   assert.equal(existsSync(resolve(root, `test/runs/playwright-license-${runId}.json`)), false);
   assert.equal(existsSync(resolve(root, `test/runs/playwright-license-host-${runId}.txt`)), false);
 });

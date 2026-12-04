@@ -20,6 +20,17 @@ test('Busy session list blocks its context menu through every trigger', async ({
   await row.hover();
   const more = sidebar.getByRole('button', { name: /more.*Normal/i });
   await expect(more).toBeDisabled();
+  expect(
+    await row.evaluate((element) => {
+      const event = new PointerEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        pointerType: 'mouse'
+      });
+      element.dispatchEvent(event);
+      return event.defaultPrevented;
+    })
+  ).toBe(false);
   await row.click({ button: 'right' });
   await expect(menu).toBeHidden();
   await row.press('Shift+F10');
@@ -34,6 +45,95 @@ test('Busy session list blocks its context menu through every trigger', async ({
     select.dispatchEvent(new Event('change', { bubbles: true }));
   });
   await expect(menu).toBeHidden();
+});
+
+for (const supported of [true, false]) {
+  test(`Session row ${supported ? 'opens its menu' : 'only cancels'} while preserving the active session`, async ({
+    page
+  }, info) => {
+    if (!supported) {
+      await page.addInitScript(() =>
+        Object.defineProperty(navigator, 'userAgent', { value: 'Unknown/1.0' })
+      );
+    }
+    // The fixture stacks several independent regions above the target list.
+    await page.setViewportSize({ width: 1280, height: 1050 });
+    await page.goto(`${fixture.url}workbench-style.html?session-markers&locale=en-US`);
+    const sidebar = page.getByRole('region', { name: 'Session fixture' });
+    const row = sidebar.getByRole('button', { name: /^Normal\b/ });
+    const search = sidebar.locator('.session-search input');
+    const menu = sidebar.getByRole('menu');
+    const contextMenu = (target: Locator) =>
+      target.evaluate((element) => {
+        const { left, top } = element.getBoundingClientRect();
+        const event = new PointerEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          pointerType: 'mouse',
+          clientX: left + 8,
+          clientY: top + 8
+        });
+        element.dispatchEvent(event);
+        return event.defaultPrevented;
+      });
+    const active = await sidebar.locator('[aria-current="page"]').allTextContents();
+    await search.evaluate((input) => (input as HTMLInputElement).focus({ preventScroll: true }));
+    expect(await contextMenu(search)).toBe(false);
+    if (supported) {
+      // A point-anchored menu dismisses on scroll. Use a real click so Playwright settles the
+      // scroll position and hit-tests the row before sending the mouse event.
+      await page.evaluate(() => {
+        document.addEventListener(
+          'contextmenu',
+          (event) =>
+            (document.documentElement.dataset.rowMenuPrevented = `${event.defaultPrevented}`),
+          { once: true }
+        );
+      });
+      await row.click({ button: 'right', position: { x: 39, y: 12 } });
+      await expect(page.locator('html')).toHaveAttribute('data-row-menu-prevented', 'true');
+      await expect(menu).toBeVisible();
+      await sidebar.screenshot({
+        path: info.outputPath('session-row-context-menu.png'),
+        animations: 'disabled'
+      });
+    } else {
+      expect(await contextMenu(row)).toBe(true);
+      await expect(menu).toHaveCount(0);
+      await expect(search).toBeFocused();
+      await row.hover();
+      await sidebar.getByRole('button', { name: /more.*Normal/i }).click();
+      await expect(menu).toBeVisible();
+    }
+    expect(await sidebar.locator('[aria-current="page"]').allTextContents()).toEqual(active);
+  });
+}
+
+test('Plain clipboard text uses native paste in workspace and hosted Composer', async ({
+  page,
+  context
+}) => {
+  await grantClipboardPermissions(context, { origin: new URL(fixture.url).origin });
+  for (const query of ['send-gesture=1', 'hosted-gesture=1']) {
+    const text = `${query.split('-')[0]} clipboard text`;
+    await page.goto(`${fixture.url}workbench-style.html?${query}`);
+    const draft = page.locator('textarea.composer-input');
+    await draft.fill('Draft: ');
+    await draft.press('End');
+    await page.evaluate(async (value) => {
+      await navigator.clipboard.writeText(value);
+      document.addEventListener(
+        'paste',
+        (event) => {
+          document.documentElement.dataset.nativePaste = `${event.isTrusted && !event.defaultPrevented}`;
+        },
+        { once: true }
+      );
+    }, text);
+    await draft.press('ControlOrMeta+V');
+    await expect(draft).toHaveValue(`Draft: ${text}`);
+    await expect(page.locator('html')).toHaveAttribute('data-native-paste', 'true');
+  }
 });
 
 for (const [theme, locale, width, titles] of [

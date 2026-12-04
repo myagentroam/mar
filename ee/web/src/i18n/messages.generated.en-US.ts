@@ -315,9 +315,6 @@ const generatedEnUSFlat: Readonly<Record<string, string>> = {
   'workbenchPageInteractionService.filePreviewIsCurrentlyUnavailable':
     workbenchCompositionEnUS.generated.workbenchPageInteractionService
       .filePreviewIsCurrentlyUnavailable,
-  'workbenchPageInteractionService.copyFailedCheckTheBrowserClipboardPermission':
-    workbenchCompositionEnUS.generated.workbenchPageInteractionService
-      .copyFailedCheckTheBrowserClipboardPermission,
   'workbenchWorkspaceSelectionService.thisWorkspaceIsNoLongerInThe':
     workspaceEnUS.generated.workbenchWorkspaceSelectionService.thisWorkspaceIsNoLongerInThe,
   'workbenchWorkspaceSelectionService.unableToLoadWorkspace':

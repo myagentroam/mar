@@ -618,6 +618,7 @@ const contextMenus = useRowContextMenu();
 
 function conversationActionsVisible(key: string): boolean {
   return (
+    props.mobileViewport ||
     contextMenus.isPending(key) ||
     hoveredConversationKey.value === key ||
     focusedConversationKey.value === key ||
@@ -665,7 +666,7 @@ async function copyMessage(text: string, onSuccess: () => void): Promise<void> {
     await navigator.clipboard.writeText(text);
     onSuccess();
   } catch {
-    showMessage(translate('hostedConversations.copyFailed'), 'error');
+    showMessage(translate('generated.conversationTimeline.copyMessageFailed'), 'error');
   }
 }
 
@@ -1103,8 +1104,14 @@ onBeforeUnmount(() => {
           @mouseleave="hoveredConversationKey = undefined"
           @focusin="focusedConversationKey = conversationKey(conversation)"
           @focusout="clearConversationFocus"
-          @contextmenu="contextMenus.open(conversationKey(conversation), $event)"
-          @keydown="contextMenus.open(conversationKey(conversation), $event)"
+          @contextmenu="
+            mutatingConversationKey === undefined &&
+            contextMenus.open(conversationKey(conversation), $event)
+          "
+          @keydown="
+            mutatingConversationKey === undefined &&
+            contextMenus.open(conversationKey(conversation), $event)
+          "
         >
           <button
             class="history-open"

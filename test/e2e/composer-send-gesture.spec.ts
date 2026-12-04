@@ -134,6 +134,29 @@ test('Sliding back to Send restores ordinary sending', async ({ page }) => {
   await expect(ui.submitted).toHaveText('SEND');
 });
 
+test('The send button cancels only the current touch gesture context menu', async ({ page }) => {
+  const ui = await openWorkspace(page);
+  const contextMenu = (pointerType: string) =>
+    ui.button.evaluate((element, pointerType) => {
+      const event = new PointerEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        pointerType
+      });
+      element.dispatchEvent(event);
+      return event.defaultPrevented;
+    }, pointerType);
+  expect(await contextMenu('mouse')).toBe(false);
+  expect(await contextMenu('touch')).toBe(false);
+  expect(await contextMenu('')).toBe(false);
+  const touch = await touchButton(page, ui.button);
+  expect(await contextMenu('touch')).toBe(true);
+  expect(await contextMenu('mouse')).toBe(false);
+  await touch.end(true);
+  expect(await contextMenu('touch')).toBe(false);
+  await expect(ui.submitted).toBeEmpty();
+});
+
 test('An idle conversation sends after sliding up within the Composer', async ({ page }, info) => {
   const ui = await openWorkspace(page, '&idle-composer=1');
   await ui.draft.tap();

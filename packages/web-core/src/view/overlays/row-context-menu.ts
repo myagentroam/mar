@@ -1,5 +1,6 @@
 import type { DropdownPoint, MarDropdownInstance } from '@myagentroam/mar-ui/dropdown';
 import { nextTick, shallowRef } from 'vue';
+import { isSupportContextMenu, preventNativeContextMenu } from '../../util/context-menu.js';
 
 export function readContextMenuTrigger(event: MouseEvent | KeyboardEvent) {
   if (
@@ -13,7 +14,9 @@ export function readContextMenuTrigger(event: MouseEvent | KeyboardEvent) {
   if (
     !(row instanceof HTMLElement) ||
     !(target instanceof Element) ||
-    target.closest('[role="menu"]')
+    target.closest(
+      '[role="menu"], a[href], input, textarea, select, [contenteditable]:not([contenteditable="false"]), img:not([aria-hidden="true"]), video, audio'
+    )
   )
     return;
   const control = target.closest<HTMLElement>('button, a[href], [tabindex]');
@@ -21,7 +24,6 @@ export function readContextMenuTrigger(event: MouseEvent | KeyboardEvent) {
     control && row.contains(control) ? control : row.querySelector<HTMLElement>('button');
   if (!origin || origin.matches(':disabled, [aria-disabled="true"]') || origin.closest('[inert]'))
     return;
-  event.preventDefault();
   const anchor: DropdownPoint | HTMLElement =
     event instanceof KeyboardEvent ? origin : { clientX: event.clientX, clientY: event.clientY };
   return { anchor, origin };
@@ -42,6 +44,9 @@ export function useRowContextMenu() {
   async function open(key: string, event: MouseEvent | KeyboardEvent): Promise<void> {
     const source = readContextMenuTrigger(event);
     if (!source) return;
+    // Browser requests are progressive enhancement; explicit keyboard commands stay available.
+    if (event instanceof KeyboardEvent) event.preventDefault();
+    else if (!isSupportContextMenu() || !preventNativeContextMenu(event)) return;
     await openAt(key, source);
   }
 

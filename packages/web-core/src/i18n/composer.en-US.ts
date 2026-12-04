@@ -148,6 +148,8 @@ export const composerEnUS = {
       goalType: 'Goal',
       queueType: 'Queue {position}',
       paused: 'Paused',
+      sort: 'Sort',
+      selectItemToSort: 'Choose a queued message to reorder',
       save: 'Save',
       edit: 'Edit',
       runNow: 'Steer',

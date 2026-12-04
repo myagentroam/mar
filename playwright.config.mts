@@ -1,6 +1,10 @@
 import { defineConfig } from '@playwright/test';
 import { resolve } from 'node:path';
-import { integrationTestFiles, smokeTitlesForPlatform } from './scripts/test-e2e-policy.mjs';
+import {
+  fixtureBrowserProjects,
+  integrationTestFiles,
+  smokeTitlesForPlatform
+} from './scripts/test-e2e-policy.mjs';
 import { resolvePlaywrightTestDatabase } from './test/e2e/support/playwright-test-database.js';
 import { initializePlaywrightTestLicense } from './test/e2e/support/playwright-test-license.js';
 
@@ -9,6 +13,7 @@ const listing = process.env.MAR_E2E_LIST === '1';
 const smoke = mode === 'smoke';
 const integration = mode === 'integration';
 const fixtures = mode === 'fixtures';
+const browserProjects = fixtures ? fixtureBrowserProjects : (['chromium', 'firefox'] as const);
 const testRunId = (process.env.MAR_TEST_RUN_ID ?? String(process.pid)).replace(
   /[^a-zA-Z0-9_-]/gu,
   '_'
@@ -67,14 +72,14 @@ export default defineConfig({
           use: { browserName: 'chromium' }
         },
         ...(!integration
-          ? ['chromium', 'firefox'].map((browserName) => ({
+          ? browserProjects.map((browserName) => ({
               name: browserName,
               testIgnore: [
                 ...integrationTestFiles.map((file) => `**/${file}`),
                 '**/release-smoke.spec.ts'
               ],
               use: {
-                browserName: browserName as 'chromium' | 'firefox',
+                browserName,
                 ...(browserName === 'firefox'
                   ? {
                       launchOptions: {

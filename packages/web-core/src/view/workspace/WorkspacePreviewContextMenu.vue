@@ -3,31 +3,56 @@ import {
   MarDropdown,
   MarDropdownItem,
   MarDropdownMenu,
+  type DropdownPoint,
   type MarDropdownInstance
 } from '@myagentroam/mar-ui/dropdown';
-import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { translate } from '../../service/locale-preference-service.js';
 import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
+import { createMobileLayerHistoryService } from '../../service/mobile-layer-history-service.js';
 
 const props = defineProps<{
+  readonly copyEnabled?: boolean;
   readonly pasteEnabled: boolean;
   readonly selectAllEnabled?: boolean;
   readonly quoteEnabled?: boolean;
+  readonly reloadEnabled?: boolean;
 }>();
-const emit = defineEmits<{ copy: []; paste: []; reload: []; selectAll: []; quote: [] }>();
+const emit = defineEmits<{
+  copy: [];
+  paste: [];
+  reload: [];
+  selectAll: [];
+  quote: [];
+  'visible-change': [visible: boolean];
+  focusin: [event: FocusEvent];
+}>();
 const menu = ref<MarDropdownInstance>();
 const actions = ref<HTMLElement>();
 const visible = ref(false);
-const anchor = shallowRef<DOMRect>();
-const virtualReference = { getBoundingClientRect: () => anchor.value ?? new DOMRect() };
+let openVersion = 0;
+const mobileLayerHistory = createMobileLayerHistoryService({
+  isOpen: () => visible.value,
+  close
+});
 
-async function open(event: MouseEvent): Promise<void> {
-  event.preventDefault();
-  event.stopPropagation();
-  anchor.value = new DOMRect(event.clientX, event.clientY);
+async function openAt(anchor: DropdownPoint | HTMLElement, origin: HTMLElement): Promise<void> {
+  const version = ++openVersion;
+  // Move an open menu in place; a close would discard the preview's newly captured selection.
   visible.value = true;
   await nextTick();
-  menu.value?.handleOpen();
+  if (version === openVersion && visible.value) await menu.value?.handleOpenAt(anchor, origin);
+}
+
+function close(): void {
+  openVersion++;
+  menu.value?.handleClose();
+  visible.value = false;
+}
+
+function visibleChange(value: boolean): void {
+  visible.value = value;
+  emit('visible-change', value);
 }
 
 type PreviewCommand = 'copy' | 'paste' | 'reload' | 'selectAll' | 'quote';
@@ -51,13 +76,17 @@ onMounted(() => {
     keys: [{ key: 'Escape' }],
     when: () => visible.value,
     execute: () => {
-      menu.value?.handleClose();
+      close();
       return 'HANDLED';
     }
   });
+  mobileLayerHistory.start();
 });
-onBeforeUnmount(() => unregisterEscape?.());
-defineExpose({ open, close: () => (visible.value = false) });
+onBeforeUnmount(() => {
+  unregisterEscape?.();
+  mobileLayerHistory.dispose();
+});
+defineExpose({ openAt, close });
 </script>
 
 <template>
@@ -67,15 +96,19 @@ defineExpose({ open, close: () => (visible.value = false) });
     ref="menu"
     trigger="contextmenu"
     virtual-triggering
-    :virtual-ref="virtualReference"
     placement="bottom-start"
     @command="command"
-    @visible-change="!$event && (visible = false)"
+    @visible-change="visibleChange"
   >
     <template #dropdown>
-      <div ref="actions" class="preview-context-actions" @pointerdown.stop.prevent>
+      <div
+        ref="actions"
+        class="preview-context-actions"
+        @focusin="emit('focusin', $event)"
+        @pointerdown.stop.prevent
+      >
         <MarDropdownMenu>
-          <MarDropdownItem command="copy" icon="copy">{{
+          <MarDropdownItem command="copy" icon="copy" :disabled="!props.copyEnabled">{{
             translate('filePreviewContext.copy')
           }}</MarDropdownItem>
           <MarDropdownItem command="paste" icon="paste" :disabled="!props.pasteEnabled">{{
@@ -87,7 +120,7 @@ defineExpose({ open, close: () => (visible.value = false) });
           <MarDropdownItem command="quote" icon="quote" :disabled="!props.quoteEnabled">{{
             translate('composer.quote')
           }}</MarDropdownItem>
-          <MarDropdownItem command="reload" icon="refresh">{{
+          <MarDropdownItem command="reload" icon="refresh" :disabled="!props.reloadEnabled">{{
             translate('filePreviewContext.reload')
           }}</MarDropdownItem>
         </MarDropdownMenu>

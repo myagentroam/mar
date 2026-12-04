@@ -1,5 +1,5 @@
 import { grantClipboardPermissions } from './support/clipboard.js';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 test.use({ locale: 'en-US' });
@@ -36,6 +36,24 @@ async function rightClickSelection(page: Page) {
     return { x: rect.left + 5, y: rect.top + rect.height / 2 };
   });
   await page.mouse.click(point.x, point.y, { button: 'right' });
+}
+async function observeClipboardWrites(page: Page, context: BrowserContext) {
+  if (context.browser()?.browserType().name() !== 'webkit') {
+    await grantClipboardPermissions(context, { origin: fixture.url });
+    return () => page.evaluate(() => navigator.clipboard.readText());
+  }
+  // WebKit cannot grant passive clipboard reads; verify the text handed to the clipboard API.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          document.documentElement.dataset.contextMenuCopied = text;
+        }
+      }
+    });
+  });
+  return () => page.locator('html').getAttribute('data-context-menu-copied');
 }
 async function addInlineQuoteImage(page: Page) {
   await page
@@ -299,6 +317,7 @@ test('context menu replaces the bubble, keeps native link menus, and rejects a s
   page
 }) => {
   await selectReply(page);
+  const selectedText = 'Select this reply excerpt.';
   await expect(page.getByRole('group', { name: 'Quote', exact: true })).toBeVisible();
   await rightClickSelection(page);
   await expect(page.getByRole('group', { name: 'Quote', exact: true })).toHaveCount(0);
@@ -321,6 +340,9 @@ test('context menu replaces the bubble, keeps native link menus, and rejects a s
   await copyItem.focus();
   await page.keyboard.press('ArrowDown');
   await expect(quoteItem).toBeFocused();
+  await expect
+    .poll(() => page.evaluate(() => window.getSelection()?.toString() ?? ''))
+    .toBe(selectedText);
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
   await rightClickSelection(page);
@@ -335,8 +357,17 @@ test('context menu replaces the bubble, keeps native link menus, and rejects a s
     );
   expect(native).toBe(true);
   await selectReply(page);
+  await rightClickSelection(page);
+  const openMenu = page.getByRole('menu', { name: 'Quote', exact: true });
+  await expect(openMenu.getByRole('menuitem', { name: 'Quote', exact: true })).toBeVisible();
   await action(page, 'lock');
+  const copyMenu = page.getByRole('menu', { name: 'Copy', exact: true });
+  await expect(copyMenu.getByRole('menuitem', { name: 'Quote', exact: true })).toHaveCount(0);
+  const copyItemAfterLock = copyMenu.getByRole('menuitem', { name: 'Copy', exact: true });
+  await expect(copyItemAfterLock).toBeVisible();
   await expect(page.getByRole('group', { name: 'Quote', exact: true })).toHaveCount(0);
+  await copyItemAfterLock.click();
+  expect(await result(page, 'copied')).toBe('Select this reply excerpt.');
   await expect(page.locator('.composer-file-reference-state')).toHaveCount(0);
 });
 
@@ -426,41 +457,403 @@ test('ordinary text remains quotable with nonintersecting links and images in th
   ]);
 });
 
-for (const pointerType of ['touch', 'mouse']) {
+test.describe('Chat context menu ownership', () => {
+  let chatFixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
+
+  async function setUserAgent(page: Page, userAgent: string): Promise<void> {
+    await page.evaluate(
+      (value) =>
+        Object.defineProperty(navigator, 'userAgent', {
+          configurable: true,
+          get: () => value
+        }),
+      userAgent
+    );
+  }
+
+  async function chatValue(
+    page: Page,
+    name: 'copied' | 'copyFailure' | 'quotes' | 'captureCalls'
+  ): Promise<unknown> {
+    return page.evaluate(
+      (key) =>
+        (window as unknown as { chatContextFixture: Record<string, () => unknown> })
+          .chatContextFixture[key]!(),
+      name
+    );
+  }
+
+  async function selectUserText(page: Page): Promise<string> {
+    return page
+      .locator('[data-context-message-source="user"] .conversation-message')
+      .evaluate((paragraph) => {
+        const selectedText = 'only available for copying.';
+        const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+        let text = walker.nextNode();
+        let start = -1;
+        while (text) {
+          start = text.textContent!.indexOf(selectedText);
+          if (start !== -1) break;
+          text = walker.nextNode();
+        }
+        if (!text || start === -1)
+          throw new Error('Selected text is missing from the user message.');
+        const range = document.createRange();
+        range.setStart(text, start);
+        range.setEnd(text, start + selectedText.length);
+        const selection = window.getSelection()!;
+        selection.removeAllRanges();
+        selection.addRange(range);
+        return selection.toString();
+      });
+  }
+
+  test.beforeAll(async () => {
+    chatFixture = await startCustomThemeFixture('test/e2e/support/chat-context-menu.html');
+  });
+
+  test.afterAll(async () => {
+    await chatFixture?.close();
+  });
+
+  test.beforeEach(async ({ page }, testInfo) => {
+    await page.goto(`${chatFixture.url}chat-context-menu.html`);
+    if (testInfo.project.name === 'webkit')
+      await setUserAgent(
+        page,
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15'
+      );
+  });
+
+  test('user message context menu copies only the selection and never offers Quote', async ({
+    page
+  }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await selectUserText(page)).toBe('only available for copying.');
+    await rightClickSelection(page);
+
+    const menu = page.getByRole('menu', { name: 'Copy', exact: true });
+    await expect(menu.getByRole('menuitem', { name: 'Copy', exact: true })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'Quote', exact: true })).toHaveCount(0);
+    if (testInfo.project.name === 'chromium')
+      await page.screenshot({
+        path: testInfo.outputPath('chat-user-copy-only.png'),
+        animations: 'disabled'
+      });
+    await menu.getByRole('menuitem', { name: 'Copy', exact: true }).click();
+    expect(await chatValue(page, 'copied')).toBe('only available for copying.');
+    expect(await chatValue(page, 'quotes')).toEqual([]);
+    expect(await chatValue(page, 'captureCalls')).toBe(0);
+  });
+
+  test('quote bubble disappears when its target locks, while the selection remains copyable', async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const selectedText = 'Assistant reply text can be copied or quoted.';
+    await selectReply(page);
+    const bubble = page.getByRole('group', { name: 'Quote', exact: true });
+    await expect(bubble).toBeVisible();
+
+    await page.evaluate(() =>
+      (
+        window as unknown as { chatContextFixture: { lockQuoteTarget: () => void } }
+      ).chatContextFixture.lockQuoteTarget()
+    );
+    await expect(bubble).toHaveCount(0);
+    await rightClickSelection(page);
+    const menu = page.getByRole('menu', { name: 'Copy', exact: true });
+    await expect(menu.getByRole('menuitem', { name: 'Quote', exact: true })).toHaveCount(0);
+    await menu.getByRole('menuitem', { name: 'Copy', exact: true }).click();
+
+    expect(await chatValue(page, 'copied')).toBe(selectedText);
+    expect(await chatValue(page, 'quotes')).toEqual([]);
+  });
+
+  test('an open quote menu drops Quote when its target locks but keeps Copy', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const selectedText = 'Assistant reply text can be copied or quoted.';
+    await selectReply(page);
+    await rightClickSelection(page);
+    const quoteMenu = page.getByRole('menu', { name: 'Quote', exact: true });
+    await expect(quoteMenu.getByRole('menuitem', { name: 'Quote', exact: true })).toBeVisible();
+
+    await page.evaluate(() =>
+      (
+        window as unknown as { chatContextFixture: { lockQuoteTarget: () => void } }
+      ).chatContextFixture.lockQuoteTarget()
+    );
+    const copyMenu = page.getByRole('menu', { name: 'Copy', exact: true });
+    await expect(copyMenu.getByRole('menuitem', { name: 'Quote', exact: true })).toHaveCount(0);
+    await expect(copyMenu.getByRole('menuitem', { name: 'Copy', exact: true })).toBeVisible();
+    await copyMenu.getByRole('menuitem', { name: 'Copy', exact: true }).click();
+
+    expect(await chatValue(page, 'copied')).toBe(selectedText);
+    expect(await chatValue(page, 'quotes')).toEqual([]);
+  });
+
+  test('keeps opening a Copy-only menu when its quote target locks before mount', async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await selectReply(page);
+    const outcome = await page.evaluate(() => {
+      const target = document.querySelector<HTMLElement>('[data-quote-message-id] p');
+      if (!target) throw new Error('Assistant message text is missing.');
+      const event = new PointerEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        pointerType: 'mouse'
+      });
+      const dispatched = target.dispatchEvent(event);
+      (
+        window as unknown as { chatContextFixture: { lockQuoteTarget: () => void } }
+      ).chatContextFixture.lockQuoteTarget();
+      return { dispatched, defaultPrevented: event.defaultPrevented };
+    });
+    expect(outcome).toEqual({ dispatched: false, defaultPrevented: true });
+
+    const menu = page.getByRole('menu', { name: 'Copy', exact: true });
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'Quote', exact: true })).toHaveCount(0);
+    await menu.getByRole('menuitem', { name: 'Copy', exact: true }).click();
+    expect(await chatValue(page, 'copied')).toBe('Assistant reply text can be copied or quoted.');
+    expect(await chatValue(page, 'quotes')).toEqual([]);
+  });
+
+  test('clipboard rejection suggests the native keyboard copy shortcut', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: () => Promise.reject(new DOMException('Denied', 'NotAllowedError')) }
+      });
+      (
+        window as unknown as {
+          chatContextFixture: { failClipboardWrites: () => void };
+        }
+      ).chatContextFixture.failClipboardWrites();
+    });
+    expect(await selectUserText(page)).toBe('only available for copying.');
+    await rightClickSelection(page);
+    const menu = page.getByRole('menu', { name: 'Copy', exact: true });
+    await menu.getByRole('menuitem', { name: 'Copy', exact: true }).click();
+
+    await expect(page.getByRole('alert')).toHaveText(
+      'Copy failed. Try the browser’s native keyboard shortcut ' +
+        '(Ctrl+C, or Command+C on Mac), or check browser clipboard permissions.'
+    );
+    expect(await chatValue(page, 'copied')).toBe('');
+  });
+
+  test('mobile Back closes only the Chat context menu', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await selectReply(page);
+    await rightClickSelection(page);
+    const menu = page.getByRole('menu', { name: 'Quote', exact: true });
+    await expect(menu).toBeVisible();
+    const currentUrl = page.url();
+
+    await page.evaluate(() => window.history.back());
+
+    await expect(menu).toHaveCount(0);
+    expect(page.url()).toBe(currentUrl);
+    expect(await page.evaluate(() => window.getSelection()!.toString())).toBe(
+      'Assistant reply text can be copied or quoted.'
+    );
+  });
+
+  test('does not copy a cached selection after the live selection changes', async ({ page }) => {
+    await selectReply(page);
+    await rightClickSelection(page);
+    const menu = page.getByRole('menu', { name: 'Quote', exact: true });
+    await expect(menu.getByRole('menuitem', { name: 'Copy', exact: true })).toBeVisible();
+    expect(await selectUserText(page)).toBe('only available for copying.');
+    await menu.getByRole('menuitem', { name: 'Copy', exact: true }).click();
+    expect(await chatValue(page, 'copied')).toBe('');
+  });
+
+  test('does not copy a selection whose message body was replaced', async ({ page }) => {
+    await selectReply(page);
+    await rightClickSelection(page);
+    const menu = page.getByRole('menu', { name: 'Quote', exact: true });
+    await expect(menu.getByRole('menuitem', { name: 'Copy', exact: true })).toBeVisible();
+    await page.locator('[data-context-message-source="assistant"]').evaluate((body) => {
+      const replacement = body.cloneNode(true);
+      body.replaceWith(replacement);
+    });
+    await menu.getByRole('menuitem', { name: 'Copy', exact: true }).click();
+    expect(await chatValue(page, 'copied')).toBe('');
+  });
+
+  test('keyboard context menu works without browser-menu support and retains selection', async ({
+    page
+  }) => {
+    await setUserAgent(page, 'Unknown browser');
+    await selectReply(page);
+    const native = await page
+      .locator('[data-quote-message-id] p')
+      .first()
+      .evaluate((element) => {
+        const event = new PointerEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          pointerType: 'mouse'
+        });
+        return {
+          dispatched: element.dispatchEvent(event),
+          defaultPrevented: event.defaultPrevented
+        };
+      });
+    expect(native).toEqual({ dispatched: true, defaultPrevented: false });
+    await expect(page.getByRole('menu', { name: 'Quote', exact: true })).toHaveCount(0);
+
+    await page.keyboard.press('Shift+F10');
+    const menu = page.getByRole('menu', { name: 'Quote', exact: true });
+    await expect(menu.getByRole('menuitem', { name: 'Quote', exact: true })).toBeVisible();
+    expect(await page.evaluate(() => window.getSelection()!.toString())).toBe(
+      'Assistant reply text can be copied or quoted.'
+    );
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    expect(await page.evaluate(() => window.getSelection()!.toString())).toBe(
+      'Assistant reply text can be copied or quoted.'
+    );
+  });
+
+  test('leaves the browser menu native when the Clipboard API is unavailable', async ({ page }) => {
+    await selectReply(page);
+    await page.evaluate(() =>
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+    );
+    const native = await page
+      .locator('[data-quote-message-id] p')
+      .first()
+      .evaluate((element) => {
+        const event = new PointerEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          pointerType: 'mouse'
+        });
+        return {
+          dispatched: element.dispatchEvent(event),
+          defaultPrevented: event.defaultPrevented
+        };
+      });
+    expect(native).toEqual({ dispatched: true, defaultPrevented: false });
+    await expect(page.getByRole('menu', { name: 'Quote', exact: true })).toHaveCount(0);
+    const bubble = page.getByRole('group', { name: 'Quote', exact: true });
+    await expect(bubble).toBeVisible();
+    await bubble.getByRole('button', { name: 'Quote', exact: true }).click();
+    expect(await chatValue(page, 'quotes')).toMatchObject([
+      { text: 'Assistant reply text can be copied or quoted.' }
+    ]);
+    expect(await page.evaluate(() => window.getSelection()!.toString())).toBe(
+      'Assistant reply text can be copied or quoted.'
+    );
+  });
+
+  test('narrow Chat keeps the native selection through menu focus, Escape and reopening', async ({
+    page
+  }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await selectUserText(page);
+    await expect(page.getByRole('group', { name: 'Quote', exact: true })).toHaveCount(0);
+    if (testInfo.project.name === 'chromium')
+      await page.screenshot({
+        path: testInfo.outputPath('chat-narrow-selection.png'),
+        animations: 'disabled'
+      });
+
+    await selectReply(page);
+    const selectedText = 'Assistant reply text can be copied or quoted.';
+    await expect(page.getByRole('group', { name: 'Quote', exact: true })).toBeVisible();
+    if (testInfo.project.name === 'chromium')
+      await page.screenshot({
+        path: testInfo.outputPath('chat-narrow-assistant-quote-bubble.png'),
+        animations: 'disabled'
+      });
+
+    await rightClickSelection(page);
+    const menu = page.getByRole('menu', { name: 'Quote', exact: true });
+    const copyItem = menu.getByRole('menuitem', { name: 'Copy', exact: true });
+    const quoteItem = menu.getByRole('menuitem', { name: 'Quote', exact: true });
+    await expect(copyItem).toBeVisible();
+    await expect(quoteItem).toBeVisible();
+    expect(await page.evaluate(() => window.getSelection()!.toString())).toBe(selectedText);
+    await expect(copyItem).toBeFocused();
+
+    if (testInfo.project.name === 'chromium')
+      await page.screenshot({
+        path: testInfo.outputPath('chat-body-context-menu.png'),
+        animations: 'disabled'
+      });
+
+    await page.keyboard.press('ArrowDown');
+    await expect(quoteItem).toBeFocused();
+    expect(await page.evaluate(() => window.getSelection()!.toString())).toBe(selectedText);
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(page.locator('[data-context-message-source="assistant"]')).toBeFocused();
+    expect(await page.evaluate(() => window.getSelection()!.toString())).toBe(selectedText);
+
+    await rightClickSelection(page);
+    await expect(quoteItem).toBeVisible();
+    expect(await page.evaluate(() => window.getSelection()!.toString())).toBe(selectedText);
+  });
+});
+
+for (const pointerType of ['mouse', 'touch', 'pen', 'missing']) {
   test(`selection context menus do not require character-hit coordinates for ${pointerType}`, async ({
     page
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await selectReply(page);
-    const native = await page
+    const bubble = page.getByRole('group', { name: 'Quote', exact: true });
+    await expect(bubble).toBeVisible();
+    const outcome = await page
       .locator('[data-quote-message-id] p')
       .first()
-      .evaluate(
-        (element, pointerType) =>
-          element.dispatchEvent(
-            new PointerEvent('contextmenu', {
-              bubbles: true,
-              cancelable: true,
-              pointerType,
-              clientX: 0,
-              clientY: 0
-            })
-          ),
-        pointerType
+      .evaluate((element, pointerType) => {
+        const options: PointerEventInit = {
+          bubbles: true,
+          cancelable: true,
+          clientX: 0,
+          clientY: 0
+        };
+        if (pointerType !== 'missing') options.pointerType = pointerType;
+        const event = new PointerEvent('contextmenu', options);
+        return {
+          dispatched: element.dispatchEvent(event),
+          defaultPrevented: event.defaultPrevented
+        };
+      }, pointerType);
+    if (pointerType === 'mouse') {
+      await expect(bubble).toHaveCount(0);
+      expect(outcome).toEqual({ dispatched: false, defaultPrevented: true });
+      const bodyBounds = (await page.locator('[data-quote-message-id] p').first().boundingBox())!;
+      await expect
+        .poll(
+          async () =>
+            (await page.getByRole('menu', { name: 'Quote', exact: true }).boundingBox())?.y ?? -1
+        )
+        .toBeGreaterThanOrEqual(Math.floor(bodyBounds.y + bodyBounds.height));
+      await page.getByRole('menuitem', { name: 'Quote', exact: true }).click();
+      expect(await result(page, 'references')).toMatchObject([
+        { source: 'assistant', text: 'Select this reply excerpt.' }
+      ]);
+    } else {
+      expect(outcome).toEqual({ dispatched: true, defaultPrevented: false });
+      await expect(bubble).toBeVisible();
+      await expect(page.getByRole('menu', { name: 'Quote', exact: true })).toHaveCount(0);
+      expect(await page.evaluate(() => window.getSelection()!.toString())).toBe(
+        'Select this reply excerpt.'
       );
-    expect(native).toBe(false);
-    await expect(page.getByRole('group', { name: 'Quote', exact: true })).toHaveCount(0);
-    const bodyBounds = (await page.locator('[data-quote-message-id] p').first().boundingBox())!;
-    await expect
-      .poll(
-        async () =>
-          (await page.getByRole('menu', { name: 'Quote', exact: true }).boundingBox())?.y ?? -1
-      )
-      .toBeGreaterThanOrEqual(bodyBounds.y + bodyBounds.height);
-    await page.getByRole('menuitem', { name: 'Quote', exact: true }).click();
-    expect(await result(page, 'references')).toMatchObject([
-      { source: 'assistant', text: 'Select this reply excerpt.' }
-    ]);
+      await bubble.getByRole('button', { name: 'Quote', exact: true }).click();
+      expect(await result(page, 'references')).toMatchObject([
+        { source: 'assistant', text: 'Select this reply excerpt.' }
+      ]);
+    }
   });
 }
 
@@ -479,16 +872,31 @@ for (const nativeAction of ['link', 'noncancelable', 'outside', 'empty']) {
           ? '#send'
           : '[data-quote-message-id] p:first-child'
     );
-    const native = await target.evaluate((element, nativeAction) => {
-      if (nativeAction === 'empty') window.getSelection()!.removeAllRanges();
-      return element.dispatchEvent(
-        new MouseEvent('contextmenu', {
-          bubbles: true,
-          cancelable: nativeAction !== 'noncancelable'
-        })
-      );
-    }, nativeAction);
-    expect(native).toBe(true);
+    if (nativeAction === 'outside') {
+      await page.evaluate(() => {
+        document.documentElement.dataset.contextMenuPrevented = 'not-fired';
+        document.addEventListener(
+          'contextmenu',
+          (event) => {
+            document.documentElement.dataset.contextMenuPrevented = String(event.defaultPrevented);
+          },
+          { once: true }
+        );
+      });
+      await target.click({ button: 'right' });
+      expect(await page.locator('html').getAttribute('data-context-menu-prevented')).toBe('false');
+    } else {
+      const native = await target.evaluate((element, nativeAction) => {
+        if (nativeAction === 'empty') window.getSelection()!.removeAllRanges();
+        return element.dispatchEvent(
+          new MouseEvent('contextmenu', {
+            bubbles: true,
+            cancelable: nativeAction !== 'noncancelable'
+          })
+        );
+      }, nativeAction);
+      expect(native).toBe(true);
+    }
     await expect(menu).toBeHidden();
     await expect(page.getByRole('group', { name: 'Quote', exact: true })).toHaveCount(0);
     expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(
@@ -515,9 +923,10 @@ test('an explicit context menu refreshes the selection while the previous menu h
       selection.addRange(range);
       const rect = range.getBoundingClientRect();
       return element.dispatchEvent(
-        new MouseEvent('contextmenu', {
+        new PointerEvent('contextmenu', {
           bubbles: true,
           cancelable: true,
+          pointerType: 'mouse',
           clientX: rect.left + 1,
           clientY: rect.top + 1
         })
@@ -720,7 +1129,14 @@ for (const source of ['File', 'Diff'] as const) {
       await page.getByRole('menuitem', { name: 'Select all', exact: true }).click();
       await body.click({ button: 'right' });
       await action(page, invalidation);
-      await page.getByRole('menuitem', { name: 'Quote', exact: true }).click();
+      const quoteItem = page.getByRole('menuitem', { name: 'Quote', exact: true });
+      if (invalidation === 'lock') {
+        await expect(quoteItem).toBeDisabled();
+        await expect(page.getByRole('menuitem', { name: 'Copy', exact: true })).toBeEnabled();
+      } else {
+        await expect(quoteItem).toBeEnabled();
+        await quoteItem.click();
+      }
       await expect(body).toBeVisible();
       expect(await result(page, 'references')).toEqual([]);
     });
@@ -735,11 +1151,22 @@ test('an oversized file quote leaves the source and opinion unchanged', async ({
   );
   await page.getByRole('button', { name: 'File', exact: true }).click();
   const editor = page.locator('.cm-content');
-  await editor.click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Select all', exact: true }).click();
-  await editor.click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Quote', exact: true }).click();
+  await editor.click();
+  const scroller = page.locator('.cm-scroller');
+  const scrollLeft = await scroller.evaluate((element) => element.scrollLeft);
+  await editor.press('Control+a');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      value: 'Unknown native-menu host'
+    });
+  });
+  await page.keyboard.press('Shift+F10');
+  const quoteItem = page.getByRole('menuitem', { name: 'Quote', exact: true });
+  await expect(quoteItem).toBeEnabled();
+  await quoteItem.click();
   await expect(page.locator('#failure')).toHaveText('Quote rejected');
+  expect(await scroller.evaluate((element) => element.scrollLeft)).toBe(scrollLeft);
   await expect(editor).toBeVisible();
   expect(await result(page, 'references')).toEqual([]);
   await expect(page.locator('textarea.composer-input')).toHaveValue('Keep my opinion unchanged.');
@@ -887,6 +1314,251 @@ test('the mobile file context menu preserves selection until quoting closes the 
   ]);
 });
 
+test('File Paste survives menu close and transient blur, and has one undo boundary at EOF', async ({
+  page
+}) => {
+  const initial = 'const first = 1;\nconst second = 2;\nreturn first + second;';
+  const editorText = async () =>
+    (await page.locator('.cm-content .cm-line').allTextContents()).join('\n');
+  await page.getByRole('button', { name: 'File', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit file', exact: true }).click();
+  const editor = page.locator('.cm-content');
+  await editor.focus();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.press('A');
+  await page.evaluate(() => {
+    const owner = window as Window & {
+      pasteProbe?: { calls: number; started: boolean; resolve?: (text: string) => void };
+    };
+    owner.pasteProbe = { calls: 0, started: false };
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        readText: () =>
+          new Promise<string>((resolve) => {
+            const probe = owner.pasteProbe!;
+            probe.calls++;
+            probe.started = true;
+            probe.resolve = resolve;
+          }),
+        writeText: async () => {}
+      }
+    });
+  });
+
+  await page.keyboard.press('Shift+F10');
+  const pasteItem = page.getByRole('menuitem', { name: 'Paste', exact: true });
+  await expect(pasteItem).toBeEnabled();
+  await pasteItem.click();
+  await expect(pasteItem).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as Window & { pasteProbe?: { started: boolean } }).pasteProbe?.started
+      )
+    )
+    .toBe(true);
+
+  await editor.focus();
+  await page.keyboard.press('Shift+F10');
+  const pendingPaste = page.getByRole('menuitem', { name: 'Paste', exact: true });
+  await expect(pendingPaste).toBeDisabled();
+  expect(
+    await page.evaluate(
+      () => (window as Window & { pasteProbe?: { calls: number } }).pasteProbe?.calls
+    )
+  ).toBe(1);
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await page.evaluate(() =>
+    (
+      window as Window & {
+        pasteProbe?: { resolve?: (text: string) => void };
+      }
+    ).pasteProbe?.resolve?.('\r\nTOP\r\nBOTTOM')
+  );
+
+  await expect.poll(editorText).toBe(`${initial}A\nTOP\nBOTTOM`);
+  await page.keyboard.press('B');
+  await expect.poll(editorText).toBe(`${initial}A\nTOP\nBOTTOMB`);
+  await page.keyboard.press('Control+z');
+  await expect.poll(editorText).toBe(`${initial}A\nTOP\nBOTTOM`);
+  await page.keyboard.press('Control+z');
+  await expect.poll(editorText).toBe(`${initial}A`);
+  await page.keyboard.press('Control+z');
+  await expect.poll(editorText).toBe(initial);
+});
+
+test('File Paste keeps the CRLF insertion cursor at the logical middle offset', async ({
+  page
+}) => {
+  const initial = 'const first = 1;\nconst second = 2;\nreturn first + second;';
+  const editor = page.locator('.cm-content');
+  const editorText = async () =>
+    (await page.locator('.cm-content .cm-line').allTextContents()).join('\n');
+  await page.getByRole('button', { name: 'File', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit file', exact: true }).click();
+  await editor.focus();
+  await page.keyboard.press('Control+Home');
+  for (let index = 0; index < 6; index++) await page.keyboard.press('ArrowRight');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { readText: async () => 'LEFT\r\nRIGHT', writeText: async () => {} }
+    });
+  });
+  await page.keyboard.press('Shift+F10');
+  await page.getByRole('menuitem', { name: 'Paste', exact: true }).click();
+  const expected = `${initial.slice(0, 6)}LEFT\nRIGHT${initial.slice(6)}`;
+  await expect.poll(editorText).toBe(expected);
+  await page.keyboard.insertText('!');
+  await expect.poll(editorText).toBe(`${initial.slice(0, 6)}LEFT\nRIGHT!${initial.slice(6)}`);
+});
+
+for (const clipboardResult of ['empty', 'denied'] as const) {
+  test(`File Paste handles a ${clipboardResult} clipboard result without inserting text`, async ({
+    page
+  }) => {
+    const initial = 'const first = 1;\nconst second = 2;\nreturn first + second;';
+    const editorText = async () =>
+      (await page.locator('.cm-content .cm-line').allTextContents()).join('\n');
+    await page.getByRole('button', { name: 'File', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit file', exact: true }).click();
+    const editor = page.locator('.cm-content');
+    await editor.focus();
+    await page.keyboard.press('Control+End');
+    await page.evaluate((result) => {
+      const owner = window as Window & { pasteProbe?: { calls: number } };
+      owner.pasteProbe = { calls: 0 };
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          readText: () => {
+            owner.pasteProbe!.calls++;
+            return result === 'empty'
+              ? Promise.resolve('')
+              : Promise.reject(new DOMException('Denied', 'NotAllowedError'));
+          },
+          writeText: async () => {}
+        }
+      });
+    }, clipboardResult);
+    await page.keyboard.press('Shift+F10');
+    await page.getByRole('menuitem', { name: 'Paste', exact: true }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => (window as Window & { pasteProbe?: { calls: number } }).pasteProbe?.calls
+        )
+      )
+      .toBe(1);
+    await expect.poll(editorText).toBe(initial);
+    if (clipboardResult === 'denied') await expect(page.getByRole('alert')).toBeVisible();
+  });
+}
+
+test('File Paste releases an old read when switching sources without clearing the new read', async ({
+  page
+}) => {
+  const editorText = async () =>
+    (await page.locator('.cm-content .cm-line').allTextContents()).join('\n');
+  await page.getByRole('button', { name: 'File', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit file', exact: true }).click();
+  const editor = page.locator('.cm-content');
+  await page.evaluate(() => {
+    const owner = window as Window & {
+      sourcePasteReads?: ((text: string) => void)[];
+    };
+    const reads: ((text: string) => void)[] = [];
+    owner.sourcePasteReads = reads;
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        readText: () => new Promise<string>((resolve) => reads.push(resolve)),
+        writeText: async () => {}
+      }
+    });
+  });
+  const pasteItem = page.getByRole('menuitem', { name: 'Paste', exact: true });
+  const startRead = async (count: number) => {
+    await editor.focus();
+    await editor.press('Control+End');
+    await page.keyboard.press('Shift+F10');
+    await expect(pasteItem).toBeEnabled();
+    await pasteItem.click();
+    await expect(pasteItem).toBeHidden();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => (window as Window & { sourcePasteReads?: unknown[] }).sourcePasteReads?.length
+        )
+      )
+      .toBe(count);
+  };
+  await startRead(1);
+
+  await page.evaluate(() =>
+    (
+      window as unknown as {
+        quoteFixture: { setFileSource(path: string, content: string, revision?: string): void };
+      }
+    ).quoteFixture.setFileSource('src/other.ts', 'Other source draft', 'r2')
+  );
+  await expect.poll(editorText).toBe('Other source draft');
+  if ((await editor.getAttribute('contenteditable')) !== 'true')
+    await page.getByRole('button', { name: 'Edit file', exact: true }).click();
+  await startRead(2);
+  const finishRead = (index: number, text: string) =>
+    page.evaluate(
+      async ({ index, text }) => {
+        (window as Window & { sourcePasteReads?: ((text: string) => void)[] }).sourcePasteReads![
+          index
+        ]!(text);
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      },
+      { index, text }
+    );
+  await finishRead(0, 'STALE CLIPBOARD TEXT');
+  await expect.poll(editorText).toBe('Other source draft');
+  await editor.focus();
+  await page.keyboard.press('Shift+F10');
+  await expect(pasteItem).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await finishRead(1, ' + current text');
+  await expect.poll(editorText).toBe('Other source draft + current text');
+});
+
+test('a late dirty reload confirmation cannot discard the newly selected file source', async ({
+  page
+}) => {
+  await page.getByRole('button', { name: 'File', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit file', exact: true }).click();
+  const editor = page.locator('.cm-content');
+  await editor.click();
+  await page.keyboard.insertText('Unsaved source draft');
+  await page.getByRole('button', { name: 'Reload', exact: true }).click();
+  const confirmation = page.getByRole('dialog', { name: 'Unsaved changes', exact: true });
+  await expect(confirmation).toBeVisible();
+
+  await page.evaluate(() =>
+    (
+      window as unknown as {
+        quoteFixture: { setFileSource(path: string, content: string, revision?: string): void };
+      }
+    ).quoteFixture.setFileSource('src/other.ts', 'Other source draft', 'r2')
+  );
+  await expect(editor).toContainText('Other source draft');
+  await confirmation.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(confirmation).toHaveCount(0);
+
+  await expect(editor).toContainText('Other source draft');
+  expect(
+    await page.evaluate(() =>
+      (window as unknown as { quoteFixture: { reloadCount(): number } }).quoteFixture.reloadCount()
+    )
+  ).toBe(0);
+});
+
 test('working Diff selection quotes model content without line gutters or minimap', async ({
   page
 }) => {
@@ -961,6 +1633,14 @@ for (const selectionCase of [
     lines: { startLine: 1, endLine: 1 }
   },
   {
+    name: 'a whitespace-only selection',
+    start: [0, 0],
+    end: [0, 2],
+    text: '  ',
+    side: 'new',
+    lines: { startLine: 1, endLine: 1 }
+  },
+  {
     name: 'a partial cross-line selection with source symbols and whitespace',
     start: [0, 2],
     end: [4, 8],
@@ -970,9 +1650,7 @@ for (const selectionCase of [
   }
 ]) {
   test(`working Diff copies and quotes only ${selectionCase.name}`, async ({ page, context }) => {
-    await grantClipboardPermissions(context, {
-      origin: fixture.url
-    });
+    const copied = await observeClipboardWrites(page, context);
     await page.evaluate(() => {
       const fixture = (
         window as unknown as {
@@ -1020,12 +1698,17 @@ for (const selectionCase of [
 
     await selectBody();
     await rightClickSelection(page);
-    await page.getByRole('menuitem', { name: 'Copy', exact: true }).click();
-    await expect
-      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-      .toBe(selectionCase.text);
+    const copyItem = page.getByRole('menuitem', { name: 'Copy', exact: true });
+    const quoteItem = page.getByRole('menuitem', { name: 'Quote', exact: true });
+    await expect(copyItem).toBeEnabled();
+    if (selectionCase.text.trim()) await expect(quoteItem).toBeEnabled();
+    else await expect(quoteItem).toBeDisabled();
+    await copyItem.click();
+    await expect.poll(copied).toBe(selectionCase.text);
     await expect(pane).toBeVisible();
     expect(await result(page, 'references')).toEqual([]);
+
+    if (!selectionCase.text.trim()) return;
 
     await selectBody();
     await rightClickSelection(page);
@@ -1044,9 +1727,439 @@ for (const selectionCase of [
     for (const key of ['startLine', 'endLine', 'oldStartLine', 'oldEndLine']) {
       if (!(key in selectionCase.lines)) expect(references[0]).not.toHaveProperty(key);
     }
-    expect(references[0]!.text).toBe(await page.evaluate(() => navigator.clipboard.readText()));
+    expect(references[0]!.text).toBe(await copied());
     await expect(page.locator('textarea.composer-input')).toHaveValue('Keep my opinion unchanged.');
     await expect(page.locator('#failure')).toBeEmpty();
+  });
+}
+
+for (const source of ['File', 'Diff'] as const) {
+  test(`${source} body context menu gates pointer events and keeps the explicit keyboard entry`, async ({
+    page
+  }) => {
+    await page.getByRole('button', { name: source, exact: true }).click();
+    const body = page.locator(source === 'File' ? '.cm-content' : '.unified-history-diff');
+    await expect(body).toBeVisible();
+    const pointerResults = await body.evaluate((element) => {
+      Object.defineProperty(navigator, 'userAgent', {
+        configurable: true,
+        value: 'Unknown native-menu host'
+      });
+      const cases: { readonly pointerType?: string; readonly cancelable: boolean }[] = [
+        { pointerType: 'mouse', cancelable: true },
+        { pointerType: 'touch', cancelable: true },
+        { pointerType: 'pen', cancelable: true },
+        { cancelable: true },
+        { pointerType: 'mouse', cancelable: false }
+      ];
+      return cases.map(({ pointerType, cancelable }) => {
+        const init: PointerEventInit = { bubbles: true, cancelable };
+        if (pointerType !== undefined) init.pointerType = pointerType;
+        const event = new PointerEvent('contextmenu', init);
+        const dispatched = element.dispatchEvent(event);
+        return { dispatched, defaultPrevented: event.defaultPrevented };
+      });
+    });
+    expect(pointerResults).toEqual(
+      Array.from({ length: 5 }, () => ({ dispatched: true, defaultPrevented: false }))
+    );
+    await expect(page.getByRole('menuitem', { name: 'Copy', exact: true })).toHaveCount(0);
+
+    const clipboardFallback = await body.evaluate((element) => {
+      Object.defineProperty(navigator, 'userAgent', {
+        configurable: true,
+        value: 'Mozilla/5.0 AppleWebKit/605.1.15 Version/18.2 Safari/605.1.15'
+      });
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+      const event = new PointerEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        pointerType: 'mouse'
+      });
+      element.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    expect(clipboardFallback).toBe(false);
+    await expect(page.getByRole('menuitem', { name: 'Copy', exact: true })).toHaveCount(0);
+
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'userAgent', {
+        configurable: true,
+        value: 'Unknown native-menu host'
+      });
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { readText: async () => '', writeText: async () => undefined }
+      });
+    });
+    if (source === 'File') await body.focus();
+    else await page.getByRole('region', { name: 'src/example.ts Git Diff', exact: true }).focus();
+    await page.keyboard.press('Shift+F10');
+    const copyItem = page.getByRole('menuitem', { name: 'Copy', exact: true });
+    await expect(copyItem).toBeVisible();
+    await expect(copyItem).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(copyItem).toHaveCount(0);
+    await expect(body).toBeVisible();
+  });
+}
+
+test('file selection exposes a quote button and the menu keeps the captured excerpt', async ({
+  page
+}, testInfo) => {
+  await page.getByRole('button', { name: 'File', exact: true }).click();
+  const editor = page.locator('.cm-content');
+  await editor.click();
+  await editor.press('Control+a');
+  const bubble = page.getByRole('group', { name: 'Quote', exact: true });
+  await expect(bubble).toBeVisible();
+  if (testInfo.project.name === 'chromium')
+    await page.screenshot({
+      path: testInfo.outputPath('file-quote-selection.png'),
+      animations: 'disabled'
+    });
+
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 AppleWebKit/605.1.15 Version/18.2 Safari/605.1.15'
+    });
+  });
+  await rightClickSelection(page);
+  const quoteItem = page.getByRole('menuitem', { name: 'Quote', exact: true });
+  await expect(quoteItem).toBeEnabled();
+  if (testInfo.project.name === 'chromium')
+    await page.screenshot({
+      path: testInfo.outputPath('file-context-menu.png'),
+      animations: 'disabled'
+    });
+  await quoteItem.click();
+  await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
+  expect(await result(page, 'references')).toMatchObject([
+    { source: 'file', text: 'const first = 1;\nconst second = 2;\nreturn first + second;' }
+  ]);
+});
+
+test('Diff selection exposes a quote button and keeps line identity in the context menu', async ({
+  page
+}, testInfo) => {
+  await page.getByRole('button', { name: 'Diff', exact: true }).click();
+  const pane = page.locator('.unified-history-diff');
+  await pane.evaluate((element) => {
+    const line = [...element.querySelectorAll('code > span')].find((candidate) =>
+      candidate.textContent?.includes('+new value')
+    );
+    if (!line) throw new Error('Added Diff line was not rendered');
+    const range = document.createRange();
+    range.selectNodeContents(line);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  const bubble = page.getByRole('group', { name: 'Quote', exact: true });
+  await expect(bubble).toBeVisible();
+  if (testInfo.project.name === 'chromium')
+    await page.screenshot({
+      path: testInfo.outputPath('diff-quote-selection.png'),
+      animations: 'disabled'
+    });
+
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 AppleWebKit/605.1.15 Version/18.2 Safari/605.1.15'
+    });
+  });
+  await rightClickSelection(page);
+  const quoteItem = page.getByRole('menuitem', { name: 'Quote', exact: true });
+  await expect(quoteItem).toBeEnabled();
+  if (testInfo.project.name === 'chromium')
+    await page.screenshot({
+      path: testInfo.outputPath('diff-context-menu.png'),
+      animations: 'disabled'
+    });
+  await quoteItem.click();
+  await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
+  expect(await result(page, 'references')).toMatchObject([
+    { source: 'diff', text: '+new value', side: 'new', startLine: 2, endLine: 2 }
+  ]);
+});
+
+test('WebKit restores an unchanged Diff selection after Escape for a second context-menu copy', async ({
+  page,
+  context
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'webkit', 'Covers WebKit DOM Range loss on menu focus.');
+  await page.getByRole('button', { name: 'Diff', exact: true }).click();
+  const pane = page.locator('.unified-history-diff');
+  const selectedText = await pane.evaluate((element) => {
+    const line = [...element.querySelectorAll('code > span')].find((candidate) =>
+      candidate.textContent?.includes('+new value')
+    );
+    if (!line) throw new Error('Added Diff line was not rendered');
+    const range = document.createRange();
+    range.selectNodeContents(line);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return selection.toString();
+  });
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 AppleWebKit/605.1.15 Version/18.2 Safari/605.1.15'
+    });
+  });
+  const copied = await observeClipboardWrites(page, context);
+
+  await rightClickSelection(page);
+  const copyItem = page.getByRole('menuitem', { name: 'Copy', exact: true });
+  const quoteItem = page.getByRole('menuitem', { name: 'Quote', exact: true });
+  await expect(copyItem).toBeFocused();
+  await expect
+    .poll(() => page.evaluate(() => window.getSelection()?.toString()))
+    .toBe(selectedText);
+  await rightClickSelection(page);
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('menuitem', { name: 'Select all', exact: true })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(quoteItem).toBeFocused();
+  await expect
+    .poll(() => page.evaluate(() => window.getSelection()?.toString()))
+    .toBe(selectedText);
+  await page.keyboard.press('Escape');
+  await expect(copyItem).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => window.getSelection()?.toString() ?? ''))
+    .toBe(selectedText);
+
+  await rightClickSelection(page);
+  await page.getByRole('menuitem', { name: 'Copy', exact: true }).click();
+  await expect.poll(copied).toBe(selectedText);
+});
+
+test('WebKit does not restore an old Diff selection over a newer selection', async ({
+  page
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'webkit', 'Diff selection-retention regression.');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 AppleWebKit/605.1.15 Version/18.2 Safari/605.1.15'
+    });
+  });
+  await page.getByRole('button', { name: 'Diff', exact: true }).click();
+  const pane = page.locator('.unified-history-diff');
+  await pane.evaluate((element) => {
+    const line = [...element.querySelectorAll('code > span')].find((candidate) =>
+      candidate.textContent?.includes('+new value')
+    );
+    if (!line) throw new Error('Added Diff line was not rendered');
+    const range = document.createRange();
+    range.selectNodeContents(line);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  await rightClickSelection(page);
+  await expect(page.getByRole('menuitem', { name: 'Copy', exact: true })).toBeVisible();
+  const newerSelection = await pane.evaluate((element) => {
+    const line = [...element.querySelectorAll('code > span')].find((candidate) =>
+      candidate.textContent?.includes('same value')
+    );
+    if (!line) throw new Error('Context Diff line was not rendered');
+    const range = document.createRange();
+    range.selectNodeContents(line);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return selection.toString();
+  });
+  await expect
+    .poll(() => page.evaluate(() => window.getSelection()?.toString() ?? ''))
+    .toBe(newerSelection);
+  await page.keyboard.press('Escape');
+  await expect
+    .poll(() => page.evaluate(() => window.getSelection()?.toString() ?? ''))
+    .toBe(newerSelection);
+});
+
+test('Diff removes Quote when the composer target locks without disabling Copy', async ({
+  page,
+  context
+}) => {
+  const copied = await observeClipboardWrites(page, context);
+  await page.getByRole('button', { name: 'Diff', exact: true }).click();
+  await page.locator('.unified-history-diff').evaluate((element) => {
+    const line = [...element.querySelectorAll('code > span')].find((candidate) =>
+      candidate.textContent?.includes('+new value')
+    );
+    if (!line) throw new Error('Added Diff line was not rendered');
+    const range = document.createRange();
+    range.selectNodeContents(line);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  await rightClickSelection(page);
+  const copyItem = page.getByRole('menuitem', { name: 'Copy', exact: true });
+  const quoteItem = page.getByRole('menuitem', { name: 'Quote', exact: true });
+  await expect(quoteItem).toBeEnabled();
+
+  await action(page, 'lock');
+  await expect(quoteItem).toBeDisabled();
+  await expect(copyItem).toBeEnabled();
+  await copyItem.click();
+  await expect.poll(copied).toBe('+new value');
+});
+
+for (const surface of ['File', 'Diff'] as const) {
+  test(`${surface} keeps its Quote button after a native touch context-menu event`, async ({
+    page
+  }) => {
+    await page.getByRole('button', { name: surface, exact: true }).click();
+    const body = page.locator(surface === 'File' ? '.cm-content' : '.unified-history-diff');
+    if (surface === 'File') {
+      await body.click();
+      await body.press('Control+a');
+    } else {
+      await body.evaluate((element) => {
+        const line = [...element.querySelectorAll('code > span')].find((candidate) =>
+          candidate.textContent?.includes('+new value')
+        );
+        if (!line) throw new Error('Added Diff line was not rendered');
+        const range = document.createRange();
+        range.selectNodeContents(line);
+        const selection = window.getSelection()!;
+        selection.removeAllRanges();
+        selection.addRange(range);
+      });
+    }
+    const bubble = page.getByRole('group', { name: 'Quote', exact: true });
+    await expect(bubble).toBeVisible();
+    const eventResult = await body.evaluate((element) => {
+      const event = new PointerEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        pointerType: 'touch'
+      });
+      return { dispatched: element.dispatchEvent(event), defaultPrevented: event.defaultPrevented };
+    });
+    expect(eventResult).toEqual({ dispatched: true, defaultPrevented: false });
+    await expect(bubble).toBeVisible();
+    await bubble.getByRole('button', { name: 'Quote', exact: true }).click();
+    await expect(page.locator('.composer-file-reference-state')).toHaveCount(1);
+    expect(await result(page, 'references')).toMatchObject([
+      {
+        source: surface === 'File' ? 'file' : 'diff',
+        text:
+          surface === 'File'
+            ? 'const first = 1;\nconst second = 2;\nreturn first + second;'
+            : '+new value'
+      }
+    ]);
+  });
+}
+
+for (const surface of ['File', 'Diff'] as const) {
+  test(`${surface} leaves the contextmenu event native when clipboard writing is unavailable`, async ({
+    page
+  }) => {
+    await page.getByRole('button', { name: surface, exact: true }).click();
+    const body = page.locator(surface === 'File' ? '.cm-content' : '.unified-history-diff');
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'userAgent', {
+        configurable: true,
+        value: 'Mozilla/5.0 AppleWebKit/605.1.15 Version/18.2 Safari/605.1.15'
+      });
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {} });
+    });
+    const contextMenu = await body.evaluate((element) => {
+      const event = new PointerEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        pointerType: 'mouse'
+      });
+      return { dispatched: element.dispatchEvent(event), defaultPrevented: event.defaultPrevented };
+    });
+    expect(contextMenu).toEqual({ dispatched: true, defaultPrevented: false });
+    await expect(page.getByRole('menuitem', { name: 'Copy', exact: true })).toHaveCount(0);
+  });
+}
+
+test('large read-only fallback keeps native textarea selection and Quote after touch contextmenu', async ({
+  page
+}, testInfo) => {
+  const excerpt = 'Select this excerpt';
+  await page.evaluate((excerpt) => {
+    const fixture = (window as unknown as { quoteFixture: { replaceFile(text: string): void } })
+      .quoteFixture;
+    fixture.replaceFile(`${excerpt} ${'x'.repeat(512 * 1024 + 1)}`);
+  }, excerpt);
+  await page.getByRole('button', { name: 'File', exact: true }).click();
+  const textarea = page.locator('textarea.file-text-preview');
+  await expect(textarea).toBeVisible();
+  await expect(page.locator('.cm-content')).toHaveCount(0);
+  await textarea.evaluate((element, excerpt) => {
+    const input = element as HTMLTextAreaElement;
+    input.setSelectionRange(0, excerpt.length);
+    input.dispatchEvent(new Event('select', { bubbles: true }));
+  }, excerpt);
+  const bubble = page.getByRole('group', { name: 'Quote', exact: true });
+  await expect(bubble).toBeVisible();
+  if (testInfo.project.name === 'chromium')
+    await page.screenshot({
+      path: testInfo.outputPath('file-fallback-touch-quote.png'),
+      animations: 'disabled'
+    });
+  const contextMenu = await textarea.evaluate((element) => {
+    const event = new PointerEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      pointerType: 'touch'
+    });
+    const dispatched = element.dispatchEvent(event);
+    const input = element as HTMLTextAreaElement;
+    return {
+      dispatched,
+      defaultPrevented: event.defaultPrevented,
+      from: input.selectionStart,
+      to: input.selectionEnd
+    };
+  });
+  expect(contextMenu).toEqual({
+    dispatched: true,
+    defaultPrevented: false,
+    from: 0,
+    to: excerpt.length
+  });
+  await expect(bubble).toBeVisible();
+  await bubble.getByRole('button', { name: 'Quote', exact: true }).click();
+  expect(await result(page, 'references')).toMatchObject([{ source: 'file', text: excerpt }]);
+});
+
+for (const surface of ['File', 'Diff'] as const) {
+  test(`mobile Back dismisses the ${surface} context menu without closing its preview`, async ({
+    page
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'chromium', 'Narrow viewport Back-history contract.');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: surface, exact: true }).click();
+    const body = page.locator(surface === 'File' ? '.cm-content' : '.unified-history-diff');
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'userAgent', {
+        configurable: true,
+        value: 'Mozilla/5.0 AppleWebKit/605.1.15 Version/18.2 Safari/605.1.15'
+      });
+    });
+    await body.click({ button: 'right' });
+    const reloadItem = page.getByRole('menuitem', { name: 'Reload', exact: true });
+    await expect(reloadItem).toBeVisible();
+    const location = await page.evaluate(() => window.location.href);
+    await page.evaluate(() => window.history.back());
+    await expect(reloadItem).toHaveCount(0);
+    await expect(body).toBeVisible();
+    expect(await page.evaluate(() => window.location.href)).toBe(location);
   });
 }
 
@@ -1217,9 +2330,10 @@ test.describe('touch quote actions', () => {
       .first()
       .evaluate((element) => {
         const rect = window.getSelection()!.getRangeAt(0).getClientRects()[0]!;
-        const event = new MouseEvent('contextmenu', {
+        const event = new PointerEvent('contextmenu', {
           bubbles: true,
           cancelable: true,
+          pointerType: 'touch',
           clientX: rect.left + 5,
           clientY: rect.top + rect.height / 2
         });
@@ -1228,8 +2342,11 @@ test.describe('touch quote actions', () => {
         document.dispatchEvent(new Event('selectionchange'));
         return event.defaultPrevented;
       });
-    expect(intercepted).toBe(true);
-    await page.getByRole('menuitem', { name: 'Quote', exact: true }).tap();
-    await expect(tag).toHaveCount(1);
+    expect(intercepted).toBe(false);
+    await expect(page.getByRole('menu', { name: 'Quote', exact: true })).toHaveCount(0);
+    await expect(tag).toHaveCount(0);
+    expect(await page.evaluate(() => window.getSelection()!.toString())).toBe(
+      'Select this reply excerpt.'
+    );
   });
 });

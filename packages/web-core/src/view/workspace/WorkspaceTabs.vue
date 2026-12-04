@@ -14,7 +14,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, wa
 import type { WorkspaceTab } from '../../model/workbench.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
+import { createMobileLayerHistoryService } from '../../service/mobile-layer-history-service.js';
 import { readContextMenuTrigger } from '../overlays/row-context-menu.js';
+import { isSupportContextMenu, preventNativeContextMenu } from '../../util/context-menu.js';
 
 const props = defineProps<{
   readonly placement: 'header' | 'body';
@@ -42,11 +44,23 @@ const suppressActivation = ref(false);
 const tabStrip = useTemplateRef<HTMLElement>('tabStrip');
 // Pinning does not reserve space in the scroll viewport shared by all tabs.
 const tabList = useTemplateRef<HTMLElement>('tabList');
+const mobileMenuDropdown = ref<MarDropdownInstance>();
+const mobileMenuTrigger = useTemplateRef<HTMLButtonElement>('mobileMenuTrigger');
+const mobileMenuOpen = ref(false);
 const canScrollLeft = ref(false);
 const canScrollRight = ref(false);
 const hasOverflow = ref(false);
 const contextMenu = ref<{ tabId: string }>();
 const contextDropdown = ref<MarDropdownInstance>();
+const mobileContextMenuHistory = createMobileLayerHistoryService({
+  isOpen: () => mobileMenuOpen.value || contextMenu.value !== undefined,
+  close: () => {
+    mobileMenuDropdown.value?.handleClose();
+    contextDropdown.value?.handleClose();
+    mobileMenuOpen.value = false;
+    contextMenu.value = undefined;
+  }
+});
 const contextTabIndex = computed(() =>
   props.tabs.findIndex((tab) => tab.id === contextMenu.value?.tabId)
 );
@@ -153,18 +167,32 @@ function activateFromMenu(tabId: string | number | object): void {
   if (tab !== undefined) activate(tab);
 }
 
-async function openContextMenu(
-  event: MouseEvent | KeyboardEvent,
-  tab: WorkspaceTab
-): Promise<void> {
-  const source = readContextMenuTrigger(event);
-  if (!source) return;
-  event.stopPropagation();
+type ContextMenuSource = NonNullable<ReturnType<typeof readContextMenuTrigger>>;
+
+async function openContextMenuAt(tab: WorkspaceTab, source: ContextMenuSource): Promise<void> {
   contextMenu.value = { tabId: tab.id };
   const request = contextMenu.value;
   await nextTick();
   if (contextMenu.value === request && source.origin.isConnected)
     await contextDropdown.value?.handleOpenAt(source.anchor, source.origin);
+}
+
+function openMobileContextMenu(value: string | number | object): void {
+  if (typeof value !== 'string') return;
+  const tab = props.tabs.find((candidate) => candidate.id === value);
+  const origin = mobileMenuTrigger.value;
+  if (tab === undefined || origin === null) return;
+  void openContextMenuAt(tab, { anchor: origin, origin });
+}
+
+function openContextMenu(event: MouseEvent | KeyboardEvent, tab: WorkspaceTab): void {
+  if (!props.tabs.some((candidate) => candidate.id === tab.id)) return;
+  const source = readContextMenuTrigger(event);
+  if (source === undefined) return;
+  if (event instanceof KeyboardEvent) event.preventDefault();
+  else if (!isSupportContextMenu() || !preventNativeContextMenu(event)) return;
+  event.stopPropagation();
+  void openContextMenuAt(tab, source);
 }
 
 type TabCommand = 'previous' | 'next' | 'close' | 'pin';
@@ -204,6 +232,7 @@ watch(
 );
 
 onMounted(() => {
+  mobileContextMenuHistory.start();
   unregisterContextMenuShortcut = consoleKeyboardShortcutService.register({
     command: 'workspaceTabs.dismissMenu',
     priority: 150,
@@ -219,6 +248,7 @@ onMounted(() => {
   });
 });
 onBeforeUnmount(() => {
+  mobileContextMenuHistory.dispose();
   resizeObserver?.disconnect();
   unregisterContextMenuShortcut?.();
 });
@@ -444,6 +474,40 @@ function activate(tab: WorkspaceTab): void {
         </button>
       </div>
     </div>
+    <div v-if="tabs.length > 0" class="workspace-tab-mobile-actions">
+      <MarDropdown
+        ref="mobileMenuDropdown"
+        trigger="click"
+        @command="openMobileContextMenu"
+        @visible-change="mobileMenuOpen = $event"
+      >
+        <button
+          ref="mobileMenuTrigger"
+          class="workspace-tab-mobile-more mar-icon-action"
+          v-tooltip="translate('workspaceTabs.moreActions')"
+          :aria-label="translate('workspaceTabs.moreActions')"
+          type="button"
+        >
+          <MarIcon name="more" />
+        </button>
+        <template #dropdown>
+          <MarDropdownMenu
+            class="workspace-tab-menu-list"
+            :aria-label="translate('workspaceTabs.manageTabs')"
+          >
+            <MarDropdownItem
+              v-for="tab in tabs"
+              :key="tab.id"
+              :aria-description="tabStatusDescription(tab)"
+              :command="tab.id"
+            >
+              <span>{{ tab.label }}</span>
+              <small>{{ nodeLabel(tab) }}</small>
+            </MarDropdownItem>
+          </MarDropdownMenu>
+        </template>
+      </MarDropdown>
+    </div>
     <div v-if="hasOverflow" class="workspace-tab-overflow-actions">
       <button
         class="tab-strip-scroll mar-icon-action"
@@ -613,6 +677,10 @@ function activate(tab: WorkspaceTab): void {
   flex: 0 0 auto;
   position: relative;
   z-index: 1;
+}
+
+.workspace-tab-mobile-actions {
+  display: none;
 }
 
 :global(.workspace-tab-menu-list .mar-ui-dropdown-item) {
@@ -798,6 +866,26 @@ function activate(tab: WorkspaceTab): void {
   .tab-strip-scroll,
   .workspace-tab-overflow-actions {
     display: none;
+  }
+
+  .workspace-tab-mobile-actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    border-left: 1px solid var(--mar-border-subtle);
+    background: var(--workspace-tab-base-bg);
+  }
+
+  .workspace-tab-mobile-more {
+    display: inline-grid;
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    place-items: center;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    cursor: pointer;
   }
 }
 

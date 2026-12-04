@@ -12,7 +12,8 @@ import {
   mountMobileDialogReturn,
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { createMobileLayerHistoryService } from '../../service/mobile-layer-history-service.js';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
 import { queueKeys } from '../../service/console-shortcut-keys.js';
 import { translate } from '../../service/locale-preference-service.js';
@@ -69,119 +70,35 @@ function setEditingQueueItem(value: unknown): void {
 }
 const contextMenu = ref<{ queueItemId: string }>();
 const contextDropdown = ref<MarDropdownInstance>();
+const sortMenuOpen = ref(false);
+const mobileContextMenuHistory = createMobileLayerHistoryService({
+  isOpen: () => sortMenuOpen.value || contextMenu.value !== undefined,
+  close: () => {
+    sortDropdown.value?.handleClose();
+    contextDropdown.value?.handleClose();
+    sortMenuOpen.value = false;
+    contextMenu.value = undefined;
+  }
+});
 const contextMenuIndex = computed(() =>
   props.items.findIndex((item) => item.queueItemId === contextMenu.value?.queueItemId)
 );
+const sortDropdown = ref<MarDropdownInstance>();
+const sortTrigger = useTemplateRef<HTMLButtonElement>('sortTrigger');
 const nativeDragSource = ref<string>();
 const nativeDragTarget = ref<string>();
 const nativeDragSourceIndex = computed(() =>
   props.items.findIndex((item) => item.queueItemId === nativeDragSource.value)
 );
 const nativeDropEdge = computed(() => getNativeDropEdge(nativeDragTarget.value));
-const LONG_PRESS_MS = 500;
 let lastPointerType: string | undefined;
-let pressItem: WorkspaceQueueItem | undefined;
-let pressPointerId: number | undefined;
-let pressTimer: ReturnType<typeof setTimeout> | undefined;
-let pressStartX = 0;
-let pressStartY = 0;
-let clickGuard: (() => void) | undefined;
-
-function clearPress(): void {
-  if (pressTimer !== undefined) {
-    clearTimeout(pressTimer);
-    pressTimer = undefined;
-  }
-  pressItem = undefined;
-  pressPointerId = undefined;
-}
-
-function releaseClickGuard(): void {
-  clickGuard?.();
-  clickGuard = undefined;
-}
-
-function suppressPostPressClick(pointerId: number): void {
-  if (typeof globalThis.addEventListener !== 'function') return;
-  if (clickGuard !== undefined) return;
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  const onClick = (event: Event): void => {
-    if ('detail' in event && event.detail === 0) return;
-    event.preventDefault();
-    event.stopPropagation();
-    event.stopImmediatePropagation();
-    releaseClickGuard();
-  };
-  const onPointerUp = (event: Event): void => {
-    if ((event as PointerEvent).pointerId !== pointerId) return;
-    globalThis.removeEventListener('pointerup', onPointerUp, true);
-    globalThis.removeEventListener('pointercancel', onPointerUp, true);
-    timeout = globalThis.setTimeout(releaseClickGuard, 50);
-  };
-  globalThis.addEventListener('click', onClick, true);
-  globalThis.addEventListener('pointerup', onPointerUp, true);
-  globalThis.addEventListener('pointercancel', onPointerUp, true);
-  clickGuard = () => {
-    if (timeout !== undefined) globalThis.clearTimeout(timeout);
-    globalThis.removeEventListener('click', onClick, true);
-    globalThis.removeEventListener('pointerup', onPointerUp, true);
-    globalThis.removeEventListener('pointercancel', onPointerUp, true);
-  };
-}
 
 function closeContextMenu(): void {
   contextMenu.value = undefined;
 }
 
-function isInteractivePointerTarget(event: Event): boolean {
-  const target = event.target as Element | null;
-  return (
-    typeof target?.closest === 'function' &&
-    target.closest('button, textarea, a, .mar-ui-input') !== null
-  );
-}
-
-function onItemPointerDown(event: PointerEvent, item: WorkspaceQueueItem): void {
+function onItemPointerDown(event: PointerEvent): void {
   lastPointerType = event.pointerType;
-  if (event.pointerType === 'mouse' || !event.isPrimary || event.button !== 0 || props.loading)
-    return;
-  if (isInteractivePointerTarget(event) || props.editingQueueItemId === item.queueItemId) return;
-  clearPress();
-  pressItem = item;
-  pressPointerId = event.pointerId;
-  pressStartX = event.clientX;
-  pressStartY = event.clientY;
-  const row = event.currentTarget as HTMLElement;
-  pressTimer = setTimeout(() => {
-    pressTimer = undefined;
-    const current = pressItem;
-    const pointerId = pressPointerId;
-    if (current === undefined || pointerId === undefined) return;
-    suppressPostPressClick(pointerId);
-    void openContextMenu(pressStartX, pressStartY, current, row);
-  }, LONG_PRESS_MS);
-}
-
-function onItemPointerMove(event: PointerEvent): void {
-  if (pressPointerId !== event.pointerId) return;
-  if (Math.hypot(event.clientX - pressStartX, event.clientY - pressStartY) >= 8) clearPress();
-}
-
-function onItemPointerUp(event: PointerEvent): void {
-  if (pressPointerId !== event.pointerId) return;
-  clearPress();
-}
-
-function onItemContextMenu(event: MouseEvent, item: WorkspaceQueueItem): void {
-  if (lastPointerType === 'mouse' || props.loading || isInteractivePointerTarget(event)) return;
-  event.preventDefault();
-  event.stopPropagation();
-  const heldPointerId = pressPointerId;
-  const openedByPress = pressTimer === undefined && pressItem?.queueItemId === item.queueItemId;
-  clearPress();
-  if (heldPointerId !== undefined) suppressPostPressClick(heldPointerId);
-  if (openedByPress || contextMenu.value?.queueItemId === item.queueItemId) return;
-  void openContextMenu(event.clientX, event.clientY, item, event.currentTarget as HTMLElement);
 }
 
 function onNativeDragStart(event: DragEvent, queueItemId: string): void {
@@ -245,17 +162,26 @@ function requestReorder(source: string, target: string): void {
   emit('reorder', target);
 }
 
-async function openContextMenu(
-  clientX: number,
-  clientY: number,
-  item: WorkspaceQueueItem,
-  row: HTMLElement
-): Promise<void> {
+async function openContextMenu(item: WorkspaceQueueItem, origin: HTMLElement): Promise<void> {
+  if (props.loading || !props.items.some((candidate) => candidate.queueItemId === item.queueItemId))
+    return;
   contextMenu.value = { queueItemId: item.queueItemId };
   const request = contextMenu.value;
   await nextTick();
-  if (contextMenu.value === request)
-    await contextDropdown.value?.handleOpenAt({ clientX, clientY }, row);
+  if (
+    contextMenu.value === request &&
+    origin.isConnected &&
+    props.items.some((candidate) => candidate.queueItemId === item.queueItemId)
+  )
+    await contextDropdown.value?.handleOpenAt(origin, origin);
+}
+
+function openSortMenuForItem(value: string | number | object): void {
+  if (typeof value !== 'string' || props.loading) return;
+  const item = props.items.find((candidate) => candidate.queueItemId === value);
+  const origin = sortTrigger.value;
+  if (item === undefined || origin === null) return;
+  void openContextMenu(item, origin);
 }
 
 function contextCommand(command: string | number | object): void {
@@ -288,15 +214,14 @@ watch(
 watch(
   () => [props.loading, props.editingQueueItemId],
   () => {
-    clearPress();
     closeContextMenu();
+    sortDropdown.value?.handleClose();
   }
 );
 onBeforeUnmount(() => {
+  mobileContextMenuHistory.dispose();
   for (const unregister of unregisterShortcuts) unregister();
-  clearPress();
   closeContextMenu();
-  releaseClickGuard();
 });
 watch(
   () => props.goal?.goal?.objective,
@@ -337,6 +262,7 @@ function executeQueueItem(item: WorkspaceQueueItem): void {
 }
 
 onMounted(() => {
+  mobileContextMenuHistory.start();
   unregisterShortcuts = [
     consoleKeyboardShortcutService.registerRegion({
       scope: 'pane',
@@ -489,9 +415,47 @@ onMounted(() => {
         </dl>
       </MarDialog>
     </div>
-    <span v-if="paused" class="composer-queue-paused" role="status">{{
-      translate('generated.composerQueue.paused')
-    }}</span>
+    <div v-if="paused || items.length > 1" class="composer-queue-toolbar">
+      <span v-if="paused" class="composer-queue-paused" role="status">{{
+        translate('generated.composerQueue.paused')
+      }}</span>
+      <MarDropdown
+        v-if="items.length > 1"
+        ref="sortDropdown"
+        class="composer-queue-sort"
+        trigger="click"
+        @command="openSortMenuForItem"
+        @visible-change="sortMenuOpen = $event"
+      >
+        <button
+          ref="sortTrigger"
+          class="mar-text-action composer-queue-sort-trigger"
+          type="button"
+          :disabled="loading"
+        >
+          {{ translate('generated.composerQueue.sort') }}
+        </button>
+        <template #dropdown>
+          <MarDropdownMenu
+            class="composer-queue-sort-list"
+            :aria-label="translate('generated.composerQueue.selectItemToSort')"
+          >
+            <MarDropdownItem
+              v-for="(item, index) in items"
+              :key="item.queueItemId"
+              :command="item.queueItemId"
+            >
+              <span>{{
+                translate('generated.composerQueue.queueType', { position: index + 1 })
+              }}</span>
+              <small v-if="conversationItemText('user_message', { text: item.content })">{{
+                conversationItemText('user_message', { text: item.content })
+              }}</small>
+            </MarDropdownItem>
+          </MarDropdownMenu>
+        </template>
+      </MarDropdown>
+    </div>
     <div v-if="items.length" ref="workList" class="composer-work-list">
       <ol>
         <li
@@ -502,11 +466,7 @@ onMounted(() => {
           :class="{ editing: editingQueueItemId === item.queueItemId }"
           :data-queue-item-id="item.queueItemId"
           :data-drop-edge="nativeDragTarget === item.queueItemId ? nativeDropEdge : undefined"
-          @pointerdown="onItemPointerDown($event, item)"
-          @pointermove="onItemPointerMove"
-          @pointerup="onItemPointerUp"
-          @pointercancel="onItemPointerUp"
-          @contextmenu="onItemContextMenu($event, item)"
+          @pointerdown="onItemPointerDown"
           @dragover="onNativeDragOver($event, item.queueItemId)"
           @dragleave="onNativeDragLeave($event, item.queueItemId)"
           @drop="onNativeDrop($event, item.queueItemId)"
@@ -662,6 +622,43 @@ onMounted(() => {
   padding: 0 4px 4px;
   font-size: var(--mar-font-size-meta);
   color: var(--mar-color-warning-text);
+}
+
+.composer-queue-toolbar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.composer-queue-sort {
+  display: none;
+}
+
+.composer-queue-sort-trigger {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  padding: 4px 8px;
+}
+
+:global(.composer-queue-sort-list .mar-ui-dropdown-item) {
+  display: grid;
+  min-width: min(16rem, calc(100vw - 2rem));
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+}
+
+:global(.composer-queue-sort-list .mar-ui-dropdown-item__label > span),
+:global(.composer-queue-sort-list .mar-ui-dropdown-item__label > small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:global(.composer-queue-sort-list .mar-ui-dropdown-item__label > small) {
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-meta);
 }
 
 .composer-work-list {
@@ -856,7 +853,6 @@ onMounted(() => {
   grid-template-columns: max-content minmax(0, 1fr) max-content;
   align-items: center;
   gap: 8px;
-  -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
 }
@@ -970,6 +966,15 @@ onMounted(() => {
 @media (max-width: 767px) {
   .composer-queue {
     --composer-work-max-height: 120px;
+  }
+
+  .composer-queue-toolbar {
+    min-height: 36px;
+    justify-content: space-between;
+  }
+
+  .composer-queue-sort {
+    display: block;
   }
 
   .composer-queue-input :deep(textarea) {
