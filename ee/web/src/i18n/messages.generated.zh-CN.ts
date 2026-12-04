@@ -600,12 +600,6 @@ const generatedZhCNFlat: Readonly<Record<string, string>> = {
   'skillDetailsDialog.tags': skillConfigurationZhCN.generated.skillDetailsDialog.tags,
   'skillDetailsDialog.featured': skillConfigurationZhCN.generated.skillDetailsDialog.featured,
   'skillDetailsDialog.close': skillConfigurationZhCN.generated.skillDetailsDialog.close,
-  'workbenchRunnerChannelService.theMessageWasAddedToTheCurrent':
-    composerZhCN.generated.workbenchRunnerChannelService.theMessageWasAddedToTheCurrent,
-  'workbenchRunnerChannelService.theMessageWasNotDeliveredToThe':
-    composerZhCN.generated.workbenchRunnerChannelService.theMessageWasNotDeliveredToThe,
-  'workbenchRunnerChannelService.unableToSendThroughTheClaudeChannel':
-    composerZhCN.generated.workbenchRunnerChannelService.unableToSendThroughTheClaudeChannel,
 
   'skillCenterPage.theSkillOperationDidNotCompleteTry':
     skillConfigurationZhCN.generated.skillCenterPage.theSkillOperationDidNotCompleteTry,

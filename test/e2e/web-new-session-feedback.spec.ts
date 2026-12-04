@@ -163,7 +163,13 @@ for (const { width, theme, lateSuccess } of [
         );
       await expect(agent).toBeVisible();
       await expect(agent).toBeDisabled();
-      await expect(page.locator('.composer-working')).toHaveCount(0);
+      const status = page.locator('.composer-working');
+      await expect(status.getByRole('status')).toHaveText('发送中...');
+      await expect(status.locator('.composer-busy-indicator, .composer-elapsed')).toHaveCount(0);
+      await expect(page.locator('.composer-toolbar .composer-submitting')).toHaveCount(0);
+      const statusBox = (await status.boundingBox())!;
+      expect(statusBox.y).toBeLessThan(before!.y);
+      expect(statusBox.x).toBeLessThan(before!.x + before!.width / 2);
       await expect(page.locator('.conversation-message')).toHaveCount(0);
       await expect(shell).toHaveCSS('background-color', background);
       const pending = await shell.boundingBox();
@@ -187,12 +193,19 @@ for (const { width, theme, lateSuccess } of [
         await send.click();
         await expect.poll(() => requests.length).toBe(count + 2);
         expect(bodies[count + 1]).toEqual(bodies[count]);
+        await expect(status.getByRole('status')).toHaveText('发送中...');
         const lateResponse = page.waitForResponse((candidate) =>
           candidate.url().endsWith('/api/agent-sessions/start')
         );
         requests[count]!(lateSuccess);
         expect((await lateResponse).status()).toBe(lateSuccess ? 200 : 503);
-        await expect(send).toHaveAttribute('aria-busy', 'true');
+        if (lateSuccess) {
+          await expect(page.locator('.composer-submitting')).toHaveCount(0);
+          await expect(page.getByRole('button', { name: '停止运行' })).toBeVisible();
+        } else {
+          await expect(send).toHaveAttribute('aria-busy', 'true');
+          await expect(status.getByRole('status')).toHaveText('发送中...');
+        }
         await expect(input).toHaveValue(lateSuccess ? '' : 'First message feedback');
         await expect(page.locator('.mar-message').filter({ hasText: '无法发送消息' })).toHaveCount(
           0
@@ -219,18 +232,17 @@ for (const { width, theme, lateSuccess } of [
       }
     }
     await expect(input).toHaveValue('');
-    await expect(page.locator('.composer-working')).toBeVisible();
-    await expect(page.locator('.composer-working')).toContainText('同步');
+    const runStatus = page.locator('.composer-working').getByRole('status');
+    await expect(runStatus).toHaveText('运行中');
     await expect(page.locator('.conversation-message')).toHaveCount(0);
-    await page.screenshot({ path: testInfo.outputPath('syncing-before-snapshot.png') });
+    await page.screenshot({ path: testInfo.outputPath('running-before-snapshot.png') });
     releaseWatch();
     await expect(page.locator('.conversation-message')).toContainText('First message feedback');
-    await expect(page.locator('.composer-working')).toBeVisible();
-    await expect(page.locator('.composer-working')).not.toContainText('同步');
+    await expect(runStatus).toHaveText('运行中');
   });
 }
 
-test('Session activity does not hide synchronization feedback before the initial Watch snapshot', async ({
+test('The conversation body shows initial Watch loading without adding a Composer sync status', async ({
   page
 }) => {
   await mockConsoleApi(
@@ -255,9 +267,9 @@ test('Session activity does not hide synchronization feedback before the initial
   await tree.getByRole('button', { name: /node-1/ }).click();
   await tree.getByRole('button', { name: 'project', exact: true }).click();
   await page.locator('.session-list .session-link').first().click();
-  await expect(page.locator('.composer-working')).toContainText('同步');
-  await expect(page.locator('.composer-elapsed')).toHaveCount(0);
+  await expect(page.locator('.conversation-loading-initial')).toBeVisible();
+  await expect(page.locator('.composer-working').filter({ hasText: '同步' })).toHaveCount(0);
   releaseWatch();
-  await expect(page.locator('.composer-working')).toBeVisible();
-  await expect(page.locator('.composer-working')).not.toContainText('同步');
+  await expect(page.locator('.conversation-loading-initial')).toHaveCount(0);
+  await expect(page.locator('.composer-working').getByRole('status')).toHaveText('等待你的确认');
 });

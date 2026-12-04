@@ -982,12 +982,6 @@ onBeforeUnmount(() => {
               })
             }}
           </span>
-          <span
-            v-if="submitting"
-            class="composer-submitting mar-composer-submitting mar-composer-mobile-status"
-            role="status"
-            >{{ translate('workbench.sending') }}</span
-          >
           <button
             v-tooltip="
               stopStatus === 'CANCELLING'

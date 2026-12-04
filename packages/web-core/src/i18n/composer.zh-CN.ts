@@ -197,11 +197,6 @@ export const composerZhCN = {
       answersWereNotSubmitted: '回答未提交：{value0}'
     },
     workbenchApprovalService: { approvalWasNotSubmitted: '审批未提交：{value0}' },
-    workbenchRunnerChannelService: {
-      theMessageWasAddedToTheCurrent: '消息已插入当前 Claude Turn。',
-      theMessageWasNotDeliveredToThe: '消息未送达当前 Claude Turn。',
-      unableToSendThroughTheClaudeChannel: 'Claude 通道发送失败：{value0}'
-    },
     workbenchContextCommandService: {
       confirmCompactContext: '确定压缩当前会话的上下文吗？',
       compactContext: '压缩上下文',

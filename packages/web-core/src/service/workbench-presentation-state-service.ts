@@ -77,7 +77,6 @@ interface WorkbenchPresentationStateOptions {
   >['accessOptions'];
   readonly currentSessionQueue: Readonly<Ref<WorkspaceQueue>>;
   readonly sessionContextUsage: Ref<SessionContextUsage | null | undefined>;
-  readonly channelToken: Ref<string | undefined>;
   readonly loading: Ref<boolean>;
   readonly submissionPending: Ref<boolean>;
   readonly nodes: Readonly<Ref<readonly NodeSummary[]>>;
@@ -296,12 +295,6 @@ export function createWorkspaceSessionPresentationStateService(
   const canInterruptTurn = computed(
     () => interruptVisible.value && activeComposerRun.value?.status !== 'CANCELLING'
   );
-  const canSendClaudeChannel = computed(
-    () =>
-      nodeReady.value &&
-      options.selectedSession.value?.runner === 'claude-code' &&
-      options.channelToken.value !== undefined
-  );
   return {
     activeComposerRun,
     workspaceHost,
@@ -336,8 +329,7 @@ export function createWorkspaceSessionPresentationStateService(
     composerWorkingLabel,
     composerWorkingBusy,
     interruptVisible,
-    canInterruptTurn,
-    canSendClaudeChannel
+    canInterruptTurn
   };
 }
 

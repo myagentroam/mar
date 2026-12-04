@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as operational from '../../src/operational.js';
 import type { ExecutionHandle } from '@myagentroam/agent';
+import type { LocalAgentHost } from '@myagentroam/agent/host';
 import { createEnvelope, type MarAgentRuntimeModelConfiguration } from '@myagentroam/protocol';
-import { browserCliRoot } from '../../src/browser/browser-cli-scope.js';
+import * as browserCli from '../../src/browser/browser-cli-scope.js';
 import { MarAgentRunner } from '../../src/runner/mar-agent-runner.js';
 import { RunnerRegistry } from '../../src/runner/runner-registry.js';
 import { NodeControlMessageService } from '../../src/service/node-control-message-service.js';
@@ -15,13 +16,10 @@ import {
   MarAgentManagedRunController,
   resolveRunModels
 } from '../../src/runner/mar-agent/managed-run-controller.js';
-import {
-  MarAgentMcpClientCache,
-  MarAgentMcpClientPool
-} from '../../src/runner/mar-agent/mcp-client-pool.js';
+import { MarAgentMcpClientCache, MarAgentMcpClientPool } from '@myagentroam/agent/host/mcp';
 
 type Options = NonNullable<ConstructorParameters<typeof MarAgentManagedRunController>[2]>;
-type Phase = 'admission' | 'open' | 'refresh' | 'computer' | 'mcp' | 'metadata';
+type Phase = 'admission' | 'open' | 'refresh' | 'computer' | 'mcp' | 'browser';
 
 afterEach(() => vi.restoreAllMocks());
 beforeEach(() => vi.spyOn(operational, 'nodeLog').mockImplementation(() => undefined));
@@ -58,23 +56,76 @@ async function fixture(phase: Phase, mode: 'run' | 'plan' | 'compact' = 'run') {
     plan: vi.fn(() => handle),
     compact: vi.fn(() => handle)
   };
+  let sdkHost!: LocalAgentHost;
+  // The port mock follows the SDK boundary: a receipt is available independently
+  // of preparation; completion and execution events remain behind preparation.
+  const sdkSession = {
+    id: session.id,
+    ...Object.fromEntries(
+      (['run', 'plan', 'compact'] as const).map((kind) => [
+        kind,
+        () => {
+          const execution = session[kind]();
+          const lifetime = new AbortController();
+          const prepared = sdkHost.prepareExecution(session.id, lifetime.signal);
+          void prepared.catch(() => undefined);
+          return {
+            ...execution,
+            cancel: () => {
+              lifetime.abort();
+              execution.cancel();
+            },
+            async *[Symbol.asyncIterator]() {
+              try {
+                await prepared;
+              } catch {
+                return;
+              }
+              yield* execution;
+            },
+            async result() {
+              try {
+                await prepared;
+              } catch (error) {
+                if (!lifetime.signal.aborted) throw error;
+                return { executionId: execution.executionId, status: 'cancelled', finalAnswer: '' };
+              }
+              return execution.result();
+            }
+          };
+        }
+      ])
+    )
+  };
   const agent = {
     createSession: vi.fn(async () => {
       await wait('open');
-      return session;
+      return sdkSession;
     }),
     openSession: vi.fn(async () => {
       await wait('open');
-      return session;
+      return sdkSession;
     }),
-    getSession: vi.fn(async () => {
-      await wait('metadata');
-      return { id: session.id, title: 'Fixture', automaticTitlePending: false };
-    }),
+    getSession: vi.fn(async () => ({
+      id: session.id,
+      title: 'Fixture',
+      automaticTitlePending: false
+    })),
     reconfigureModels: vi.fn(async () => undefined),
-    dispose: vi.fn(async () => undefined)
+    dispose: vi.fn(async () => sdkHost?.dispose())
   };
-  const createAgent = vi.fn(async () => agent);
+  const createAgent = vi.fn(async (input: { host: LocalAgentHost }) => {
+    sdkHost = input.host;
+    return agent;
+  });
+  if (phase === 'browser') {
+    const open = browserCli.openBrowserCliScope;
+    vi.spyOn(browserCli, 'openBrowserCliScope').mockImplementation(async (scope) => {
+      const binding = await open(scope);
+      await wait('browser');
+      return binding;
+    });
+  }
   const releaseEnvironment = vi.fn();
   const retainEnvironment = vi.fn(() => releaseEnvironment);
   const binding = { tools: [], call: vi.fn(), close: vi.fn(async () => undefined) };
@@ -219,7 +270,7 @@ async function fixture(phase: Phase, mode: 'run' | 'plan' | 'compact' = 'run') {
 it.each(['run', 'plan'] as const)(
   'forwards the SDK input receipt before %s finishes',
   async (mode) => {
-    const f = await fixture('metadata', mode);
+    const f = await fixture('open', mode);
     const committed = Promise.withResolvers<boolean>();
     const done = Promise.withResolvers<Awaited<ReturnType<ExecutionHandle['result']>>>();
     const result = {
@@ -264,7 +315,7 @@ it.each(['run', 'plan'] as const)(
 it.each(['result', 'events'] as const)(
   'reports ambiguous input independently of a rejected SDK %s',
   async (failure) => {
-    const f = await fixture('metadata');
+    const f = await fixture('open');
     const error = Object.assign(new Error('Fixture execution failed.'), {
       code: 'FIXTURE_EXECUTION_FAILED'
     });
@@ -305,19 +356,19 @@ it.each(['result', 'events'] as const)(
 it.each(['SUCCEEDED', 'FAILED', 'CANCELLED'] as const)(
   'closes the Playwright scope when a Run ends as %s',
   async (status) => {
-    const f = await fixture('metadata');
+    const f = await fixture('browser');
     f.host.browserUse.mockResolvedValue(vi.fn());
-    const running = f.run('browser-scope');
+    if (status === 'FAILED')
+      f.handle.result = async () => {
+        throw new Error('FIXTURE_EXECUTION_FAILED');
+      };
+    const running = f.run('browser-scope', { browserUseEnabled: true });
     try {
       await f.reached;
       const [, scope, signal] = f.host.browserUse.mock.calls[0]!;
-      const root = browserCliRoot(scope);
+      const root = browserCli.browserCliRoot(scope);
       await access(join(root, 'active'));
       if (status === 'CANCELLED') expect(f.controller.cancel('browser-scope', 'CANCEL')).toBe(true);
-      if (status === 'FAILED')
-        f.session.run.mockImplementationOnce(() => {
-          throw new Error('FIXTURE_EXECUTION_FAILED');
-        });
       f.unblock();
       await running;
       await expect(access(root)).rejects.toMatchObject({ code: 'ENOENT' });
@@ -581,11 +632,11 @@ it('drains a late Computer Use binding before Session release completes', async 
     expect(f.agent.dispose).not.toHaveBeenCalled();
     f.unblock();
     await Promise.all([running, release]);
-    expect(f.session.run).not.toHaveBeenCalled();
+    expect(f.session.run).toHaveBeenCalledOnce();
     expect(f.binding.close).toHaveBeenCalledOnce();
     expect(f.agent.dispose).toHaveBeenCalledOnce();
     await f.run('next');
-    expect(f.session.run).toHaveBeenCalledOnce();
+    expect(f.session.run).toHaveBeenCalledTimes(2);
   } finally {
     await f.close();
   }
@@ -673,13 +724,14 @@ it('correlates Runtime reuse and release without logging Host configuration', as
   }
 });
 
-it('prepares execution-local tools while waiting for the shared catalog before starting the SDK', async () => {
+it('confirms the SDK receipt while preparing local tools and waiting for the shared catalog', async () => {
   const f = await fixture('refresh');
   const pending = f.run('first');
   try {
     await f.reached;
     await vi.waitFor(() => expect(f.computerUse.bind).toHaveBeenCalledTimes(1));
-    expect(f.session.run).not.toHaveBeenCalled();
+    expect(f.host.settleSdkInitialInput).toHaveBeenCalledWith('first', 'committed');
+    expect(f.session.run).toHaveBeenCalledOnce();
     f.unblock();
     await pending;
     expect(f.session.run).toHaveBeenCalledTimes(1);
@@ -705,7 +757,7 @@ it('settles and closes a late execution binding when the shared catalog wait fai
     expect(f.binding.close).not.toHaveBeenCalled();
     f.unblock();
     await pending;
-    expect(f.session.run).not.toHaveBeenCalled();
+    expect(f.session.run).toHaveBeenCalledOnce();
     expect(f.binding.close).toHaveBeenCalledTimes(1);
     expect(f.host.emit).toHaveBeenCalledWith('first', 'run.failed', expect.anything(), 'FAILED');
   } finally {
@@ -716,7 +768,7 @@ it('settles and closes a late execution binding when the shared catalog wait fai
   }
 });
 
-it.each(['admission', 'open', 'refresh', 'computer', 'mcp', 'metadata'] as const)(
+it.each(['admission', 'open', 'refresh', 'computer', 'mcp'] as const)(
   'handles interruption during %s without a late SDK start or a busy continuation',
   async (phase) => {
     const f = await fixture(phase);
@@ -734,7 +786,8 @@ it.each(['admission', 'open', 'refresh', 'computer', 'mcp', 'metadata'] as const
       f.unblock();
       await pending;
 
-      expect(f.session.run).not.toHaveBeenCalled();
+      const started = phase === 'admission' || phase === 'open' ? 0 : 1;
+      expect(f.session.run).toHaveBeenCalledTimes(started);
       expect(f.host.emitItem).not.toHaveBeenCalled();
       expect(f.host.emit).toHaveBeenCalledWith(
         'first',
@@ -744,12 +797,11 @@ it.each(['admission', 'open', 'refresh', 'computer', 'mcp', 'metadata'] as const
       );
       expect(f.host.active.has('first')).toBe(false);
       expect(f.controller.cancel('first', 'INTERRUPT')).toBe(false);
-      if (phase === 'computer' || phase === 'metadata')
-        expect(f.binding.close).toHaveBeenCalledTimes(1);
+      if (phase === 'computer') expect(f.binding.close).toHaveBeenCalledTimes(1);
       if (phase === 'mcp') expect(f.releaseMcp).toHaveBeenCalledTimes(1);
 
       await f.run('second');
-      expect(f.session.run).toHaveBeenCalledTimes(1);
+      expect(f.session.run).toHaveBeenCalledTimes(started + 1);
       expect(f.host.emit).toHaveBeenCalledWith(
         'second',
         'run.completed',
@@ -775,9 +827,9 @@ it.each(['run', 'plan', 'compact'] as const)(
       expect(f.controller.cancel('first', 'INTERRUPT')).toBe(true);
       f.unblock();
       await pending;
-      expect(f.session[mode]).not.toHaveBeenCalled();
+      expect(f.session[mode]).toHaveBeenCalledOnce();
       await f.run('second');
-      expect(f.session[mode]).toHaveBeenCalledTimes(1);
+      expect(f.session[mode]).toHaveBeenCalledTimes(2);
       expect(f.host.emitItem).not.toHaveBeenCalled();
     } finally {
       f.unblock();
@@ -803,6 +855,7 @@ it.each([
     const disconnected = vi.fn();
     let stall = scope !== 'warm';
     let initializations = 0;
+    let clock: ReturnType<typeof vi.spyOn> | undefined;
     const server = createServer(async (request, response) => {
       if (request.method !== 'POST') {
         response.writeHead(405).end();
@@ -854,6 +907,7 @@ it.each([
       if (scope === 'warm') {
         await f.run('warmup', { mcpServers });
         stall = true;
+        clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
       }
       const previousExecutions = f.session.run.mock.calls.length;
       pending = f.run('stopped', { mcpServers });
@@ -867,7 +921,7 @@ it.each([
           'CANCELLED'
         )
       );
-      expect(f.session.run).toHaveBeenCalledTimes(previousExecutions);
+      expect(f.session.run).toHaveBeenCalledTimes(previousExecutions + 1);
       expect(f.host.emitItem).not.toHaveBeenCalled();
       if (scope !== 'warm') await vi.waitFor(() => expect(disconnected).toHaveBeenCalled());
       else expect(disconnected).not.toHaveBeenCalled();
@@ -876,7 +930,7 @@ it.each([
       if (scope === 'warm') unblock.resolve();
       await f.run('next', { mcpServers });
       expect(initializations).toBe(scope === 'warm' ? 1 : 2);
-      expect(f.session.run).toHaveBeenCalledTimes(previousExecutions + 1);
+      expect(f.session.run).toHaveBeenCalledTimes(previousExecutions + 2);
       expect(f.host.emit).toHaveBeenCalledWith(
         'next',
         'run.completed',
@@ -885,6 +939,7 @@ it.each([
       );
     } finally {
       unblock.resolve();
+      clock?.mockRestore();
       try {
         await pending;
         await f.close();
@@ -990,7 +1045,7 @@ it.each(['run', 'plan', 'compact'] as const)(
 );
 
 it('keeps control ownership until cancelled preparation cleanup finishes', async () => {
-  const f = await fixture('metadata');
+  const f = await fixture('computer');
   let cleanupEntered!: () => void;
   let finishCleanup!: () => void;
   const reachedCleanup = new Promise<void>((resolve) => (cleanupEntered = resolve));
@@ -1016,7 +1071,7 @@ it('keeps control ownership until cancelled preparation cleanup finishes', async
     finishCleanup();
     await pending;
     await f.run('second');
-    expect(f.session.run).toHaveBeenCalledTimes(1);
+    expect(f.session.run).toHaveBeenCalledTimes(2);
     expect(f.host.emitItem).not.toHaveBeenCalled();
   } finally {
     f.unblock();
@@ -1040,7 +1095,6 @@ it('does not use the uncontrolled-cancellation fallback while the Runner is prep
     handleNodeRequest: vi.fn(),
     handleRuntimeCredentialResponse: () => false,
     runners: f.runners,
-    deliverSessionChannelMessage: vi.fn(),
     completeUncontrolledCancellation,
     send
   });
@@ -1054,9 +1108,9 @@ it('does not use the uncontrolled-cancellation fallback while the Runner is prep
     expect(completeUncontrolledCancellation).not.toHaveBeenCalled();
     f.unblock();
     await pending;
-    expect(f.session.run).not.toHaveBeenCalled();
+    expect(f.session.run).toHaveBeenCalledOnce();
     await f.run('second');
-    expect(f.session.run).toHaveBeenCalledTimes(1);
+    expect(f.session.run).toHaveBeenCalledTimes(2);
     expect(f.host.emitItem).not.toHaveBeenCalled();
   } finally {
     f.unblock();

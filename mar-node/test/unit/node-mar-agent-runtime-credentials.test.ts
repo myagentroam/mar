@@ -1043,7 +1043,8 @@ describe('Node MAR Agent runtime credentials', () => {
 
   it('forwards the runtime credential scope from session start into the first message', async () => {
     const execute = vi.fn(async (operation: string) => {
-      if (operation === 'session.create') return { session: { id: 'bootstrap-session' } };
+      if (operation === 'session.create')
+        return { session: { id: 'bootstrap-session', workspaceId: 'workspace-1' } };
       if (operation === 'session.message')
         return { run: { id: 'run-1' }, delivery: 'STARTED', idempotent: false };
       throw new Error('UNEXPECTED_OPERATION');
@@ -1052,7 +1053,7 @@ describe('Node MAR Agent runtime credentials', () => {
       database: () => ({}) as never,
       runtime: {
         getAgentSession: () => ({ id: 'native-session' }),
-        getRun: () => ({ id: 'run-1' }),
+        getWorkspaceRun: () => ({ id: 'run-1' }),
         conversationTurnForRun: () => ({ id: 'turn-1' }),
         removeAgentSession: vi.fn()
       } as never,
@@ -1145,7 +1146,6 @@ describe('Node MAR Agent runtime credentials', () => {
       }),
       present: (value) => value,
       emitSession: vi.fn(),
-      channelToken: () => undefined,
       goalMessage: () => undefined,
       prepareGoalInsertion: vi.fn(),
       goalPreparationFailed: vi.fn()

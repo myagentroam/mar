@@ -813,7 +813,6 @@ describe('single shared Web implementation', () => {
   it('keeps the ordinary execution transaction chain public without enterprise copies', () => {
     for (const [name, entry] of [
       ['workbench-approval-service', 'approval'],
-      ['workbench-runner-channel-service', 'runner-channel'],
       ['workspace-queue-service', 'workspace-queue'],
       ['workbench-session-message-service', 'session-message'],
       ['conversation-user-input-service', 'user-input']

@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { HostDescription, AgentHost } from '../../../mar-agent/src/host.js';
+import { LocalAgentHost } from '@myagentroam/agent/host';
 import type { AgentEvent, AgentSession } from '../../../mar-agent/src/index.js';
 import { AgentError } from '../../../mar-agent/src/index.js';
 import type { ExtensionSource } from '@myagentroam/agent/extensions';
@@ -13,7 +17,7 @@ import {
   type HostedLocalAgentHostInput
 } from '../../src/runner/mar-agent/hosted-conversation-runtime.js';
 import type { NativeTranscriptImageAttachment } from '../../src/native-transcript-model.js';
-import { MarAgentMcpClientPool } from '../../src/runner/mar-agent/mcp-client-pool.js';
+import { LocalMcpClient, MarAgentMcpClientPool } from '@myagentroam/agent/host/mcp';
 
 describe('MAR Agent hosted conversation runtime', () => {
   it.each(['shutdown', 'release', 'dispose'] as const)(
@@ -957,7 +961,8 @@ describe('MAR Agent hosted conversation runtime', () => {
     expect(delta.itemId).toBe(item.item.itemId);
   });
 
-  it('cancels a stalled MCP handshake before creating the Hosted Agent', async () => {
+  it('returns a durable Hosted input receipt while MCP is stalled and preserves it after Stop', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-hosted-receipt-'));
     const reached = vi.fn();
     const disconnected = vi.fn();
     const server = createServer((request, response) => {
@@ -968,58 +973,145 @@ describe('MAR Agent hosted conversation runtime', () => {
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Fixture server did not bind.');
-    const controller = new AbortController();
-    const createAgent = vi.fn();
-    const runtime = new MarAgentHostedConversationRuntime({ createAgent });
-    const stopped = new Error('START_STOPPED');
-    let startupError: unknown;
-    const started = runtime
-      .startRun({
-        conversationId: 'conversation-1',
-        sessionId: 'session-1',
+    const runtime = new MarAgentHostedConversationRuntime({ generateTitle: async () => undefined });
+    const shared = {
+      conversationId: 'conversation-1',
+      models: [model],
+      systemInstruction: 'Hosted.',
+      homeDirectory: root,
+      workspaceDirectory: root,
+      pathMounts: [],
+      processExecutor: { spawn: vi.fn() }
+    };
+    try {
+      const { sessionId } = await runtime.createSession({ ...shared, defaultModelId: model.id });
+      const run = await runtime.startRun({
+        ...shared,
+        sessionId,
         clientMessageId: 'message-mcp-stopped',
         userPrompt: 'Run.',
-        prompt: 'Run.',
+        prompt: 'Run.\n\nAttachments:\n- /workspace/inbox/input.txt',
         attachmentIds: [],
         access: 'full-access',
-        modelId: 'model-1',
-        models: [model],
-        systemInstruction: 'Hosted.',
-        homeDirectory: '/private/home',
-        workspaceDirectory: '/private/work',
-        temporaryDirectory: '/private/tmp/run-1',
-        pathMounts: [],
-        processExecutor: { spawn: vi.fn() },
+        modelId: model.id,
+        temporaryDirectory: root,
         mcpServers: [
           { name: 'stalled', transport: 'HTTP', url: `http://127.0.0.1:${address.port}/mcp` }
         ],
-        webAccess: false,
-        signal: controller.signal
-      })
-      .catch((error: unknown) => {
-        startupError = error;
+        webAccess: false
       });
-    try {
       await vi.waitFor(() => expect(reached).toHaveBeenCalledOnce());
-      controller.abort(stopped);
-      await vi.waitFor(() => expect(startupError).toBe(stopped));
+      expect(run.cancel()).toBe(true);
+      await expect(run.completion).resolves.toMatchObject({ status: 'INTERRUPTED' });
       await vi.waitFor(() => expect(disconnected).toHaveBeenCalledOnce());
-      expect(createAgent).not.toHaveBeenCalled();
+      const history = await runtime.history({ ...shared, sessionId });
+      expect(history.turns).toHaveLength(1);
+      expect(JSON.stringify(history.turns)).toContain('message-mcp-stopped');
+      expect(JSON.stringify(history.turns)).not.toContain('/workspace/inbox/input.txt');
     } finally {
-      controller.abort(stopped);
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
-      await started;
+      await runtime.dispose();
+      await rm(root, { recursive: true, force: true });
     }
   });
 
-  it('closes the Execution MCP pool when Host creation fails', async () => {
-    const close = vi.fn(async () => undefined);
-    const connect = vi.spyOn(MarAgentMcpClientPool, 'connect').mockResolvedValue({
-      definitions: () => [],
-      call: vi.fn(),
-      close
-    } as never);
+  it('reuses a Hosted HTTP catalog across Runs but not across changed credentials', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-hosted-mcp-'));
+    const requests: Array<{ method: string; authorization: string | undefined }> = [];
+    const server = createServer(async (request, response) => {
+      if (request.method !== 'POST') return response.writeHead(405).end();
+      let body = '';
+      for await (const chunk of request) body += String(chunk);
+      const { id, method, params } = JSON.parse(body);
+      requests.push({ method, authorization: request.headers.authorization });
+      if (id === undefined) return response.writeHead(202).end();
+      const result =
+        method === 'initialize'
+          ? {
+              protocolVersion: params.protocolVersion,
+              capabilities: { tools: {} },
+              serverInfo: { name: 'fixture', version: '1.0.0' }
+            }
+          : { tools: [] };
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Fixture server did not bind.');
+    const prepared = vi.fn();
+    class GatedHost extends LocalAgentHost {
+      override async prepareExecution(sessionId: string, signal: AbortSignal) {
+        await super.prepareExecution(sessionId, signal);
+        await new Promise<void>((resolve) => {
+          signal.addEventListener('abort', () => resolve(), { once: true });
+          prepared();
+        });
+      }
+    }
+    const runtime = new MarAgentHostedConversationRuntime({
+      createHost: (input) => new GatedHost(input)
+    });
+    const shared = {
+      conversationId: 'conversation-1',
+      models: [model],
+      systemInstruction: 'Hosted.',
+      homeDirectory: root,
+      workspaceDirectory: root,
+      pathMounts: [],
+      processExecutor: { spawn: vi.fn() }
+    };
+    try {
+      const { sessionId } = await runtime.createSession({ ...shared, defaultModelId: model.id });
+      for (const [index, authorization] of [
+        'Bearer first',
+        'Bearer first',
+        'Bearer next'
+      ].entries()) {
+        const run = await runtime.startRun({
+          ...shared,
+          sessionId,
+          clientMessageId: `message-${index}`,
+          userPrompt: 'Run.',
+          prompt: 'Run.',
+          attachmentIds: [],
+          access: 'full-access',
+          modelId: model.id,
+          temporaryDirectory: root,
+          mcpServers: [
+            {
+              name: 'remote',
+              transport: 'HTTP',
+              url: `http://127.0.0.1:${address.port}/mcp`,
+              headers: { Authorization: authorization }
+            }
+          ],
+          webAccess: true
+        });
+        await vi.waitFor(() => expect(prepared).toHaveBeenCalledTimes(index + 1));
+        expect(run.cancel()).toBe(true);
+        await expect(run.completion).resolves.toMatchObject({ status: 'INTERRUPTED' });
+      }
+      for (const method of ['initialize', 'tools/list']) {
+        expect(
+          requests
+            .filter((request) => request.method === method)
+            .map(({ authorization }) => authorization)
+        ).toEqual(['Bearer first', 'Bearer next']);
+      }
+      expect(shared.processExecutor.spawn).not.toHaveBeenCalled();
+    } finally {
+      await runtime.dispose();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('disposes the unprepared MCP configuration when Hosted Host creation fails', async () => {
+    const close = vi.spyOn(LocalMcpClient.prototype, 'close');
+    const connect = vi.spyOn(MarAgentMcpClientPool, 'connect');
     const runtime = new MarAgentHostedConversationRuntime({
       createAgent: vi.fn() as never,
       createHost: () => {
@@ -1056,8 +1148,10 @@ describe('MAR Agent hosted conversation runtime', () => {
         webAccess: false
       })
     ).rejects.toThrow('HOST_CREATE_FAILED');
-    expect(connect).toHaveBeenCalledOnce();
+    expect(connect).not.toHaveBeenCalled();
     expect(close).toHaveBeenCalledOnce();
+    connect.mockRestore();
+    close.mockRestore();
   });
 });
 

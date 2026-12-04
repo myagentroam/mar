@@ -820,7 +820,6 @@ function session(
     runner: 'claude-code',
     externalSessionId: id,
     nativeControl: 'EXTERNAL',
-    channelToken: null,
     cwd: '/workspace/cleanup',
     modelId: null,
     effort: null,

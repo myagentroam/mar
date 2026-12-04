@@ -71,7 +71,6 @@ export * from './service/workbench-run-control-service.js';
 export * from './service/workbench-plan-service.js';
 export * from './service/workbench-context-command-service.js';
 export * from './service/workbench-approval-service.js';
-export * from './service/workbench-runner-channel-service.js';
 export * from './service/workspace-queue-service.js';
 export * from './service/workbench-session-message-service.js';
 export * from './service/conversation-user-input-service.js';

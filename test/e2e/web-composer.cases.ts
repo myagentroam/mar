@@ -1734,7 +1734,8 @@ test('Composer displays Node-reported context usage and compacts only after conf
   await expect(
     confirmation.getByText('确定压缩当前会话的上下文吗？', { exact: true })
   ).toBeVisible();
-  await expect(confirmation).not.toContainText('tokens');
+  await expect(confirmation).toContainText('上下文窗口：156k / 258k tokens (60.4%)');
+  await expect(confirmation).toContainText('GC：0 次 · 0 tokens');
   const working = page.locator('.composer-working');
   await Promise.all([
     page.waitForResponse((item) => item.url().includes('/commands')),
@@ -1742,7 +1743,8 @@ test('Composer displays Node-reported context usage and compacts only after conf
       try {
         await confirmation.getByRole('button', { name: '压缩', exact: true }).click();
         await expect(page.getByRole('button', { name: '发送中...', exact: true })).toBeDisabled();
-        await expect(working).toHaveCount(0);
+        await expect(working.getByRole('status')).toHaveText('发送中...');
+        await expect(working.locator('.composer-elapsed')).toHaveCount(0);
       } finally {
         releaseCompact?.();
       }

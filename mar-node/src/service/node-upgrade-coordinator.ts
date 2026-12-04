@@ -93,7 +93,6 @@ export class NodeUpgradeCoordinator {
         operation === 'session.message' ||
         operation === 'session.command.execute' ||
         operation === 'runner.command.execute' ||
-        operation === 'session.channel.message' ||
         operation === 'workspace.queue.message.execute' ||
         operation === 'terminal.open')
     );

@@ -117,7 +117,6 @@ async function fixture(parentSessionId?: string) {
     workspacePath: () => directory,
     present: (value) => value,
     emitSession: vi.fn(),
-    channelToken: () => undefined,
     goalMessage: () => undefined,
     prepareGoalInsertion: () => true,
     goalPreparationFailed: vi.fn()

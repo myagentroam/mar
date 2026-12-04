@@ -119,7 +119,7 @@ it('preserves an unclassified Claude native message through normalization and wa
   const runner = {
     execution: { runs: new Map(), managedNativeIds: new Set() },
     mcpConfiguration: () => ({}),
-    startChannel: (value: ClaudeQueryInput) => {
+    start: (value: ClaudeQueryInput) => {
       query = value;
       return { cancel: vi.fn(), completed: new Promise<void>(() => undefined) };
     }
@@ -130,10 +130,10 @@ it('preserves an unclassified Claude native message through normalization and wa
     parseAttachments: () => [],
     adopt: vi.fn(),
     run: () => undefined,
+    interrupted: () => false,
     completeCancelled: () => false,
     emit: vi.fn(),
     emitItem: (_run: string, item: unknown) => items.push(item),
-    setChannelToken: vi.fn(),
     send: vi.fn(),
     session: () => undefined,
     promote: vi.fn(),

@@ -195,7 +195,6 @@ export class NodeRuntimeState {
       externalSessionId: input.externalSessionId ?? null,
       nativeControl:
         input.externalSessionId === undefined ? 'MAR_MANAGED' : (input.nativeControl ?? 'EXTERNAL'),
-      channelToken: null,
       cwd: input.cwd,
       modelId: input.modelId ?? null,
       effort: input.effort ?? null,
@@ -239,7 +238,6 @@ export class NodeRuntimeState {
         runner: input.runner,
         externalSessionId: input.externalSessionId ?? null,
         nativeControl: input.externalSessionId === undefined ? 'MAR_MANAGED' : 'EXTERNAL',
-        channelToken: null,
         cwd: input.cwd,
         modelId: null,
         effort: null,
@@ -464,10 +462,6 @@ export class NodeRuntimeState {
         });
       }
     }
-  }
-  setChannelToken(id: string, channelToken: string): void {
-    if (channelToken.length < 16) throw new Error('SESSION_CHANNEL_TOKEN_INVALID');
-    this.replaceSession(id, { channelToken });
   }
   updateSessionMetadata(input: {
     readonly sessionId: string;

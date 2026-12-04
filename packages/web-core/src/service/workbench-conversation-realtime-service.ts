@@ -1,16 +1,12 @@
 import type { WorkspaceTarget } from '../model/workbench.js';
 import type { Ref } from 'vue';
-import type { AgentRun, ConversationTurn } from '../model/workbench.js';
+import type { ConversationTurn } from '../model/workbench.js';
 
 /** Owns selected Run opening and normalized realtime event projection. */
 export function createWorkbenchConversationRealtimeService(options: {
   readonly workspaceTarget: Readonly<Ref<WorkspaceTarget | undefined>>;
-  readonly selectedSessionId: Ref<string | undefined>;
   readonly selectedRunId: Ref<string | undefined>;
-  readonly runs: Readonly<Ref<readonly AgentRun[]>>;
   readonly syncTurnStatus: (runId: string, status: ConversationTurn['status']) => void;
-  readonly channelToken: Ref<string | undefined>;
-  readonly refreshChannelToken: () => Promise<void>;
   readonly syncCachedRunStatus: (
     sessionId: string,
     runId: string,
@@ -29,8 +25,6 @@ export function createWorkbenchConversationRealtimeService(options: {
   function openRun(runId: string): void {
     if (options.workspaceTarget.value?.nodeId === undefined) return;
     options.selectedRunId.value = runId;
-    options.channelToken.value = undefined;
-    void options.refreshChannelToken();
   }
 
   return {

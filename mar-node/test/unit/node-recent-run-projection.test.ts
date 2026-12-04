@@ -13,7 +13,6 @@ function session(): NodeAgentSession {
     runner: 'codex',
     externalSessionId: 'session-1',
     nativeControl: 'MAR_MANAGED',
-    channelToken: null,
     cwd: '/workspace',
     modelId: null,
     effort: null,

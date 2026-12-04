@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ScheduledExecutionService } from '../../src/application/scheduled-execution-service.js';
 import { NodeConnector } from '../../src/connector.js';
 import { NodeDatabase } from '../../src/database.js';
-import { MarAgentMcpClientPool } from '../../src/runner/mar-agent/mcp-client-pool.js';
+import { MarAgentMcpClientPool } from '@myagentroam/agent/host/mcp';
 import type { ScheduleMcpBridge } from '../../src/service/schedule-mcp-bridge.js';
 import { ScheduledSessionStore } from '../../src/service/scheduled-session-store.js';
 import { SessionScheduleService } from '../../src/session/session-schedule-service.js';
@@ -1002,16 +1002,18 @@ describe('scheduled Node session flow', () => {
       kind: 'DIRECTORY',
       gitSummary: null
     });
-    const executions: ReturnType<typeof Promise.withResolvers<void>>[] = [];
-    const startChannel = vi.fn((input: { onMessage(message: unknown): void }) => {
+    const completions: (() => void)[] = [];
+    const start = vi.fn((input: { onMessage(message: unknown): void }) => {
       const execution = Promise.withResolvers<void>();
-      const nativeId = `scheduled-native-${executions.push(execution)}`;
+      const nativeId = `scheduled-native-${completions.length + 1}`;
+      completions.push(() => {
+        input.onMessage({ type: 'result', subtype: 'success', session_id: nativeId });
+      });
       const promote = setTimeout(() => {
         input.onMessage({ type: 'system', subtype: 'init', session_id: nativeId });
       }, 21_000);
       return {
         completed: execution.promise,
-        deliver: async () => undefined,
         interrupt: async () => undefined,
         cancel: () => {
           clearTimeout(promote);
@@ -1022,7 +1024,7 @@ describe('scheduled Node session flow', () => {
     const connector = new NodeConnector({
       database,
       reconnect: false,
-      claudeClient: { startChannel } as never,
+      claudeClient: { start } as never,
       capabilities: {
         platform: 'linux',
         architecture: 'x64',
@@ -1067,7 +1069,7 @@ describe('scheduled Node session flow', () => {
       await vi.advanceTimersByTimeAsync(60_000);
       await vi.waitFor(
         () => {
-          expect(startChannel).toHaveBeenCalledTimes(4);
+          expect(start).toHaveBeenCalledTimes(4);
           expect(occurrences()).toEqual(
             tasks.map(() =>
               expect.objectContaining({
@@ -1097,15 +1099,14 @@ describe('scheduled Node session flow', () => {
       expect(occurrences().map((entry) => entry?.run_id)).toEqual(runIds);
       expect(occurrences().map((entry) => entry?.status)).toEqual(tasks.map(() => 'SUBMITTED'));
 
-      for (const execution of executions) execution.resolve();
+      for (const complete of completions) complete();
       await vi.waitFor(() => {
         expect(occurrences().map((entry) => entry?.status)).toEqual(tasks.map(() => 'SUCCEEDED'));
       });
       expect(occurrences().map((entry) => entry?.execution_session_id)).toEqual(nativeIds);
       expect(occurrences().map((entry) => entry?.run_id)).toEqual(runIds);
-      expect(startChannel).toHaveBeenCalledTimes(4);
+      expect(start).toHaveBeenCalledTimes(4);
     } finally {
-      for (const execution of executions) execution.resolve();
       await connector.stop();
     }
   });
@@ -1136,21 +1137,25 @@ describe('scheduled Node session flow', () => {
         access: 'default'
       });
       database.saveRunnerDefaults(defaults('before-saving'));
-      const startChannel = vi.fn((input: { onMessage(message: unknown): void }) => ({
+      const start = vi.fn((input: { onMessage(message: unknown): void }) => ({
         completed: new Promise<void>((resolve) =>
           setTimeout(() => {
             input.onMessage({ type: 'system', subtype: 'init', session_id: 'promoted-scheduled' });
+            input.onMessage({
+              type: 'result',
+              subtype: 'success',
+              session_id: 'promoted-scheduled'
+            });
             resolve();
           }, 5)
         ),
-        deliver: async () => undefined,
         interrupt: async () => undefined,
         cancel: () => undefined
       }));
       const connector = new NodeConnector({
         database,
         reconnect: false,
-        claudeClient: { startChannel } as never,
+        claudeClient: { start } as never,
         capabilities: {
           platform: 'linux',
           architecture: 'x64',
@@ -1190,7 +1195,7 @@ describe('scheduled Node session flow', () => {
           notifyOnTerminal: true,
           triggers: hourlyTriggers
         })) as { task: { id: string; nextRunAt: number } };
-        expect(startChannel).not.toHaveBeenCalled();
+        expect(start).not.toHaveBeenCalled();
         expect(events).toHaveBeenCalledExactlyOnceWith('workspace', {
           workspaceId: workspace.id,
           topic: 'schedule.changed'
@@ -1211,7 +1216,7 @@ describe('scheduled Node session flow', () => {
             bootstrapId = request.sessionId;
             expect(node.runtime.getAgentSession(bootstrapId)?.externalSessionId).toBeNull();
             expect(database.getSessionRecord(bootstrapId)).toBeUndefined();
-            expect(startChannel).not.toHaveBeenCalled();
+            expect(start).not.toHaveBeenCalled();
             if (outcome === 'denied') throw new Error('WORKSPACE_ACCESS_DENIED');
             if (outcome === 'changed') await update({ enabled: false });
             return { secretEnvironment: {} };
@@ -1323,7 +1328,7 @@ describe('scheduled Node session flow', () => {
               })
             ]
           ]);
-          expect(startChannel).toHaveBeenCalledExactlyOnceWith(
+          expect(start).toHaveBeenCalledExactlyOnceWith(
             expect.objectContaining({
               model: 'at-trigger-model',
               effort: 'high',
@@ -1332,7 +1337,7 @@ describe('scheduled Node session flow', () => {
               })
             })
           );
-          expect(startChannel.mock.calls[0]![0]).not.toHaveProperty('resumeSessionId');
+          expect(start.mock.calls[0]![0]).not.toHaveProperty('resumeSessionId');
           expect(database.getSessionRecord('promoted-scheduled')?.workspaceId).toBe(workspace.id);
           expect(
             database.getNativeSessionMetadata('claude-code', 'promoted-scheduled', workspace.id)
@@ -1340,7 +1345,7 @@ describe('scheduled Node session flow', () => {
           ).toBeNull();
         } else {
           expect(node.runtime.getAgentSession(bootstrapId)).toBeUndefined();
-          expect(startChannel).not.toHaveBeenCalled();
+          expect(start).not.toHaveBeenCalled();
           expect(events).toHaveBeenCalledWith(
             'conversation',
             expect.objectContaining({
@@ -1419,12 +1424,11 @@ describe('scheduled Node session flow', () => {
         claudeCode: { available: true, version: '2.1.0' }
       },
       claudeClient: {
-        startChannel(input: { prompt: string; model?: string; effort?: string; access?: string }) {
+        start(input: { prompt: string; model?: string; effort?: string; access?: string }) {
           prompts.push(input.prompt);
           startedConfigurations.push(input);
           return {
             completed: new Promise<void>(() => undefined),
-            deliver: async () => undefined,
             interrupt: async () => undefined,
             cancel: () => undefined,
             getContextUsage: async () => ({
@@ -1586,7 +1590,7 @@ describe('scheduled Node session flow', () => {
         kind: 'DIRECTORY',
         gitSummary: null
       });
-      const startChannel = vi.fn(() => {
+      const start = vi.fn(() => {
         throw new Error('CLAUDE_RUN_START_FAILED');
       });
       const connector = new NodeConnector({
@@ -1599,7 +1603,7 @@ describe('scheduled Node session flow', () => {
           codex: { available: false },
           claudeCode: { available: true }
         },
-        claudeClient: { startChannel } as never
+        claudeClient: { start } as never
       });
       const internals = connector as unknown as {
         runtime: {
@@ -1733,12 +1737,12 @@ describe('scheduled Node session flow', () => {
         );
         if (failDuringInputPreparation) {
           expect(occurrence).toMatchObject({ status: 'FAILED' });
-          expect(startChannel).not.toHaveBeenCalled();
+          expect(start).not.toHaveBeenCalled();
           expect(emitted.mock.calls.find((call) => call[1] === 'run.rejected')).toBeDefined();
         } else {
           const runId = submittedRunId!;
           expect(occurrence).toMatchObject({ status: 'FAILED', run_id: runId });
-          expect(startChannel).toHaveBeenCalledExactlyOnceWith(
+          expect(start).toHaveBeenCalledExactlyOnceWith(
             expect.objectContaining({ cwd: directory, resumeSessionId: session.id })
           );
           expect(emitted.mock.calls.find((call) => call[1] === 'run.failed')?.[2]).toMatchObject({

@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/agent",
-  "version": "0.15.68",
+  "version": "0.15.69",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/myagentroam/mar.git",
@@ -21,6 +21,10 @@
     "./sandbox/linux": {
       "types": "./dist/sandbox/linux/index.d.ts",
       "default": "./dist/sandbox/linux/index.js"
+    },
+    "./host/mcp": {
+      "types": "./dist/host/mcp/index.d.ts",
+      "default": "./dist/host/mcp/index.js"
     },
     "./host/network": {
       "types": "./dist/host/network.d.ts",
@@ -62,6 +66,7 @@
   },
   "dependencies": {
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+    "@modelcontextprotocol/sdk": "1.32.0",
     "js-yaml": "4.3.2",
     "quickjs-emscripten-core": "0.32.0",
     "sharp": "0.35.5",

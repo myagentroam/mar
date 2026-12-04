@@ -650,9 +650,6 @@ export async function mockConsoleApi(
   await routing.route('**/api/agent-sessions/session-1?nodeId=node-1', (route) =>
     json(route, { session })
   );
-  await routing.route('**/api/agent-sessions/*/channel-token?nodeId=node-1', (route) =>
-    json(route, { token: 'test-channel-token' })
-  );
   await routing.route('**/api/agent-sessions/discover', (route) => json(route, { sessions: [] }));
   await routing.route(/\/api\/runner-profiles\?.*\bnodeId=node-1(?:&|$)/, (route) =>
     json(route, {

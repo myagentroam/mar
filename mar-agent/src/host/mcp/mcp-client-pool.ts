@@ -1,6 +1,7 @@
-import { mcpNameAlias, NODE_MCP_CLIENT_INFO } from '../../mcp/naming.js';
+import { createRequire } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
 import { addAbortListener } from 'node:events';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import {
   getDefaultEnvironment,
@@ -14,14 +15,23 @@ import type {
   McpToolCatalog,
   McpCatalogTool,
   McpToolCallContext,
-  LocalProcessExecutor
-} from '@myagentroam/agent/host';
-import type { ToolExecutionResult } from '@myagentroam/agent';
-import { assertMcpToolDefinition, assertMcpToolCatalog } from '@myagentroam/agent/host';
-import { AgentError } from '@myagentroam/agent';
-import type { ResolvedMcpServer } from '../../mcp/model.js';
-import { canonicalJson } from '../../util/canonical-json.js';
+  ToolExecutionResult
+} from '../../tools/contracts.js';
+import type { LocalProcessExecutor } from '../local-process-executor.js';
+import { assertMcpToolDefinition, assertMcpToolCatalog } from '../../tools/mcp/catalog.js';
+import { AgentError } from '../../error.js';
+import type { McpServerConfiguration } from './configuration.js';
+import { canonicalJson } from './canonical-json.js';
 import { ExecutorStdioClientTransport } from './executor-stdio-client-transport.js';
+
+const { version } = createRequire(import.meta.url)('../../../package.json') as { version: string };
+const MCP_CLIENT_INFO = { name: 'mar-agent', version };
+type RequestHeaders = Readonly<Record<string, string>>;
+const requestHeaders = new AsyncLocalStorage<ReadonlyMap<string, RequestHeaders>>();
+
+export function mcpAlias(value: string): string {
+  return value.replace(/[^a-zA-Z0-9_-]/gu, '_').slice(0, 64);
+}
 
 interface ToolBinding {
   state: ServerCatalog;
@@ -39,6 +49,7 @@ interface CachedPool {
 
 export interface MarAgentMcpClientLease {
   readonly pool: MarAgentMcpClientPool;
+  withRequestHeaders?<T>(action: () => T): T;
   release(): Promise<void>;
 }
 
@@ -64,9 +75,32 @@ export class MarAgentMcpClientCache {
   }
 
   async acquire(
-    servers: readonly ResolvedMcpServer[],
+    servers: readonly McpServerConfiguration[],
     cwd: string,
     options: MarAgentMcpProcessOptions & { readonly reusable?: boolean } = {}
+  ): Promise<MarAgentMcpClientLease> {
+    if (options.reusable === false || !servers.some((server) => server.requestScopedHeaders))
+      return this.#acquire(servers, cwd, options);
+    // Lease credentials never enter a cached configuration or transport. A fixed-catalog
+    // stateless endpoint can share the client without sharing the authority of any request.
+    const headers = new Map<string, RequestHeaders>();
+    const configuration = servers.map((server) => {
+      if (!server.requestScopedHeaders) return server;
+      if (server.transport !== 'HTTP' || !server.headers)
+        throw new Error('MAR_AGENT_MCP_REQUEST_HEADERS_INVALID');
+      const { headers: credentials, ...rest } = server;
+      headers.set(server.name, { ...credentials });
+      return rest;
+    });
+    const withRequestHeaders = <T>(action: () => T): T => requestHeaders.run(headers, action);
+    const lease = await withRequestHeaders(() => this.#acquire(configuration, cwd, options));
+    return { ...lease, withRequestHeaders };
+  }
+
+  async #acquire(
+    servers: readonly McpServerConfiguration[],
+    cwd: string,
+    options: MarAgentMcpProcessOptions & { readonly reusable?: boolean }
   ): Promise<MarAgentMcpClientLease> {
     if (this.#closed) throw new Error('MAR_AGENT_MCP_CACHE_CLOSED');
     const { signal, ...sharedOptions } = options;
@@ -188,13 +222,14 @@ export class MarAgentMcpClientCache {
 export const MCP_CATALOG_LIMITS = Object.freeze({
   httpConcurrency: 4,
   retryMs: 30_000,
+  unobservedCatalogTtlMs: 30_000,
   timeoutMs: 30_000,
   maximumPages: 256,
   maximumTools: 10_000,
   maximumBytes: 16 * 1024 * 1024
 });
 interface ServerCatalog {
-  server: ResolvedMcpServer;
+  server: McpServerConfiguration;
   client: Client;
   close: () => Promise<void>;
   isAvailable: () => boolean;
@@ -202,6 +237,7 @@ interface ServerCatalog {
   sourceIdentity: string;
   retryAt: number;
   dirty: boolean;
+  listedAt: number;
   notificationEpoch: () => symbol | undefined;
   observedNotificationGap: () => boolean;
   catalogNotificationEpoch: symbol | undefined;
@@ -225,7 +261,7 @@ export class MarAgentMcpClientPool {
   readonly #httpWaiters: Array<() => void> = [];
 
   static async connect(
-    servers: readonly ResolvedMcpServer[],
+    servers: readonly McpServerConfiguration[],
     cwd: string,
     options: MarAgentMcpProcessOptions = {}
   ) {
@@ -272,6 +308,10 @@ export class MarAgentMcpClientPool {
     return this.#snapshot;
   }
 
+  hasTool(name: string): boolean {
+    return this.#tools.has(name);
+  }
+
   async refreshForExecution(signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted();
     const initial = this.#initialCatalogAvailable;
@@ -281,8 +321,14 @@ export class MarAgentMcpClientPool {
       if (state.isAvailable() && !state.dirty) {
         const epoch = state.notificationEpoch();
         if (epoch !== undefined && epoch === state.catalogNotificationEpoch) return [];
-        // Initial listing needs no duplicate request unless we already observed a gap.
-        if (initial && !state.observedNotificationGap()) return [];
+        // Without notifications, reuse a bounded snapshot; a known gap invalidates it immediately.
+        if (
+          !state.observedNotificationGap() &&
+          (state.server.requestScopedHeaders ||
+            initial ||
+            Date.now() - state.listedAt < MCP_CATALOG_LIMITS.unobservedCatalogTtlMs)
+        )
+          return [];
       }
       return [this.#refresh(state).catch(() => undefined)];
     });
@@ -463,6 +509,7 @@ export class MarAgentMcpClientPool {
           if (!state.isAvailable()) throw mcpConnectionUnavailable();
           this.#publish({ state, tools });
           state.catalogNotificationEpoch = notificationEpoch;
+          state.listedAt = Date.now();
           state.retryAt = 0;
           return state;
         } catch (error) {
@@ -534,14 +581,18 @@ export class MarAgentMcpClientPool {
       bytes += Buffer.byteLength(JSON.stringify(listed));
       if (bytes > MCP_CATALOG_LIMITS.maximumBytes) throw new Error('MAR_AGENT_MCP_CATALOG_LIMIT');
       for (const tool of listed.tools) {
-        const name = `mcp__${mcpNameAlias(state.server.name)}__${mcpNameAlias(tool.name)}`;
+        const name = `mcp__${mcpAlias(state.server.name)}__${mcpAlias(tool.name)}`;
         if (tools.has(name)) throw new Error('MAR_AGENT_MCP_TOOL_NAME_CONFLICT');
+        const callerPolicy = state.server.allowedToolCallers;
+        const callers =
+          callerPolicy && Object.hasOwn(callerPolicy, tool.name)
+            ? callerPolicy[tool.name]
+            : undefined;
         const definition: ClientToolDefinition = {
           name,
           description: tool.description ?? `MCP tool ${tool.name}.`,
           allowedCallers: [
-            ...(state.server.allowedToolCallers?.[tool.name] ??
-              (state.server.origin === 'BUILTIN' ? ['direct'] : ['direct', 'programmatic']))
+            ...(callers ?? state.server.defaultToolCallers ?? ['direct', 'programmatic'])
           ],
           inputSchema: tool.inputSchema as Record<string, unknown>,
           ...(tool.outputSchema
@@ -556,7 +607,7 @@ export class MarAgentMcpClientPool {
           sourceIdentity: state.sourceIdentity,
           definitionRevision: fingerprint(definition),
           lifetime: state.server.lifecycle === 'EXECUTION' ? 'execution' : 'session',
-          exposure: state.server.origin === 'BUILTIN' ? 'direct' : 'deferred',
+          exposure: state.server.exposure ?? 'deferred',
           ...(tool.annotations ? { annotations: tool.annotations } : {})
         };
         tools.set(name, {
@@ -576,7 +627,7 @@ export class MarAgentMcpClientPool {
   }
 
   async #connect(
-    server: ResolvedMcpServer,
+    server: McpServerConfiguration,
     cwd: string,
     options: MarAgentMcpProcessOptions,
     signal: AbortSignal
@@ -591,6 +642,8 @@ export class MarAgentMcpClientPool {
       },
       cwd,
       allowedToolCallers: server.allowedToolCallers,
+      defaultToolCallers: server.defaultToolCallers,
+      exposure: server.exposure,
       authorizationScope: options.authorizationScope ?? cwd,
       principal: server.authorizationIdentity ?? this.#unknownPrincipal
     });
@@ -600,7 +653,10 @@ export class MarAgentMcpClientPool {
     const state = await open(signal);
     if (this.#servers.has(sourceIdentity)) throw new Error('MAR_AGENT_MCP_SERVER_NAME_CONFLICT');
     // Execution capabilities and sandboxed processes belong to the original Run only.
-    if (server.lifecycle !== 'EXECUTION' && options.processExecutor === undefined) {
+    if (
+      (server.lifecycle !== 'EXECUTION' || server.requestScopedHeaders) &&
+      options.processExecutor === undefined
+    ) {
       const reopen = async () => {
         const recovered = await open(this.#controller.signal);
         recovered.reopen = reopen;
@@ -612,7 +668,7 @@ export class MarAgentMcpClientPool {
   }
 
   async #open(
-    server: ResolvedMcpServer,
+    server: McpServerConfiguration,
     cwd: string,
     options: MarAgentMcpProcessOptions,
     sourceIdentity: string,
@@ -620,11 +676,12 @@ export class MarAgentMcpClientPool {
     signal: AbortSignal
   ): Promise<ServerCatalog> {
     signal.throwIfAborted();
-    const client = new Client(NODE_MCP_CLIENT_INFO);
+    const client = new Client(MCP_CLIENT_INFO);
     let state: ServerCatalog | undefined;
     let initialDirty = false;
     let invalidated = false;
     const stdio = server.transport === 'STDIO';
+    const scopedHttp = server.requestScopedHeaders === true && server.headers === undefined;
     let notificationEpoch = stdio ? Symbol() : undefined;
     let observedNotificationGap = false;
     const loseNotificationCoverage = () => {
@@ -676,12 +733,26 @@ export class MarAgentMcpClientPool {
             // The initialization notification has no SDK request options. Its HTTP I/O
             // follows the same lifetime as the handshake, not a single shared waiter.
             fetch: async (input, init) => {
+              if (scopedHttp) {
+                // This transport cannot open a session stream or retain credentials after a lease.
+                if (init?.method === 'GET') return new Response(null, { status: 405 });
+                const credentials = requestHeaders.getStore()?.get(server.name);
+                if (!credentials) throw new Error('MAR_AGENT_MCP_REQUEST_HEADERS_MISSING');
+                const headers = new Headers(init?.headers);
+                for (const [key, value] of Object.entries(credentials)) headers.set(key, value);
+                init = { ...init, headers };
+              }
               const response = await (initializing
                 ? fetch(input, {
                     ...init,
                     signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal
                   })
                 : fetch(input, init));
+              if (scopedHttp && response.headers.has('Mcp-Session-Id')) {
+                void response.body?.cancel();
+                invalidate();
+                throw new Error('MAR_AGENT_MCP_STATEFUL_RESPONSE_UNSUPPORTED');
+              }
               // A session-bound 404 ends the HTTP session without an SDK onclose.
               // Leave response handling to the SDK; retire the transport on next use.
               if (response.status === 404 && new Headers(init?.headers).has('Mcp-Session-Id'))
@@ -733,6 +804,7 @@ export class MarAgentMcpClientPool {
         isAvailable: () => !invalidated,
         sourceIdentity,
         retryAt: 0,
+        listedAt: Date.now(),
         dirty: initialDirty,
         notificationEpoch: () => (listChanged ? notificationEpoch : undefined),
         observedNotificationGap: () => listChanged && observedNotificationGap,
@@ -789,7 +861,7 @@ function singleUseLease(pool: MarAgentMcpClientPool): MarAgentMcpClientLease {
 }
 
 function mcpConfigurationFingerprint(
-  servers: readonly ResolvedMcpServer[],
+  servers: readonly McpServerConfiguration[],
   cwd: string,
   authorizationScope?: string
 ): string {

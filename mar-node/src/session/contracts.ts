@@ -11,7 +11,6 @@ export interface NodeAgentSession {
   readonly runner: RunnerName;
   readonly externalSessionId: string | null;
   readonly nativeControl: NativeSessionControl;
-  readonly channelToken: string | null;
   readonly cwd: string;
   /** Runner preferences chosen when this managed session was created. */
   readonly modelId: string | null;

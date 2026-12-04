@@ -37,7 +37,7 @@ import { boundedConversationItemId } from '../normalization.js';
 import { MarAgentRunner } from '../mar-agent-runner.js';
 import { parseSecretEnvironment } from '../../mcp/secret-environment.js';
 import type { RunnerCommandContext } from '../contracts.js';
-import { MarAgentMcpClientCache, type MarAgentMcpClientLease } from './mcp-client-pool.js';
+import { LocalMcpClient, MarAgentMcpClientCache } from '@myagentroam/agent/host/mcp';
 import {
   MarAgentConversationNormalizer,
   normalizeMarAgentUsage,
@@ -429,6 +429,7 @@ export class MarAgentManagedRunController {
       ...(typeof payload.personalInstructions === 'string'
         ? { personalInstructions: payload.personalInstructions }
         : {}),
+      browserUseEnabled: payload.browserUseEnabled === true,
       computerUseEnabled: payload.computerUse === true
     });
   }
@@ -475,6 +476,7 @@ export class MarAgentManagedRunController {
     images: readonly { name: string; mimeType: string; dataBase64: string }[];
     clientMessageId?: string;
     initiatedByUserId?: number;
+    browserUseEnabled?: boolean;
     computerUseEnabled?: boolean;
   }) {
     const controller = new AbortController();
@@ -482,6 +484,7 @@ export class MarAgentManagedRunController {
     let browserCli: Awaited<ReturnType<typeof openBrowserCliScope>> | undefined;
     const steerTarget = Promise.withResolvers<ManagedSteer | undefined>();
     if (input.mode === 'compact') steerTarget.resolve(undefined);
+    let clearPreparation: (() => void) | undefined;
     let cancelExecution: (() => void) | undefined;
     let sdkExecutionId: string | undefined;
     // Own cancellation before any asynchronous preparation, not only after SDK admission.
@@ -509,7 +512,7 @@ export class MarAgentManagedRunController {
           readonly status: RunnerExecutionStatus;
         }
       | undefined;
-    let executionMcpLease: MarAgentMcpClientLease | undefined;
+    let executionMcp: LocalMcpClient | undefined;
     let executionMcpBinding: LocalAgentExecutionMcpBinding | undefined;
     let computerUseBinding: ComputerUseExecutionBinding | undefined;
     let executionModels: readonly MarAgentRuntimeModel[] = [];
@@ -553,163 +556,135 @@ export class MarAgentManagedRunController {
       runtime = runtimeUse.runtime;
       executionModels = runtime.models;
       runtimeUse.assertUsable();
-      const marctlSkill = marctlHostSkill(input.secretEnvironment);
-      const executionMcpServers = input.mcpServers
-        .filter(isExecutionScopedMcp)
-        .filter((server) => marctlSkill === undefined || server.name !== NODE_MCP.schedule.name)
-        .map((server) => ({ ...server, lifecycle: 'EXECUTION' as const }));
-      // Overlap the independent waits without admitting SDK input against a stale catalog.
-      const preparation = new AbortController();
-      const preparationSignal = AbortSignal.any([controller.signal, preparation.signal]);
-      const refreshCatalog = runtime.mcpLease.pool.refreshForExecution(preparationSignal);
-      const sessionId = runtime.session.id;
-      const prepareExecutionTools = (async () => {
-        computerUseBinding = await this.#computerUse?.bind({
-          runId: input.runId,
-          sessionId,
-          mode: input.mode,
-          enabled: input.computerUseEnabled === true,
-          signal: preparationSignal,
-          modelSupportsImages: input.model.inputCapabilities.includes('IMAGE')
-        });
-        preparationSignal.throwIfAborted();
-        runtimeUse.assertUsable();
-        if (executionMcpServers.length > 0) {
-          executionMcpLease = await this.#mcpClients.acquire(executionMcpServers, input.cwd, {
-            reusable: false,
-            authorizationScope: sessionId,
-            signal: preparationSignal
+      // Tool preparation belongs to the SDK Execution after its durable input receipt.
+      clearPreparation = runtime.host.stageExecutionPreparation(
+        runtime.session.id,
+        async (sdkSignal) => {
+          const marctlSkill = marctlHostSkill(input.secretEnvironment);
+          const executionMcpServers = input.mcpServers
+            .filter(isExecutionScopedMcp)
+            .map((server) => ({ ...server, lifecycle: 'EXECUTION' as const }));
+          const sessionId = runtimeUse.runtime.session.id;
+          const preparationSignal = AbortSignal.any([controller.signal, sdkSignal]);
+          computerUseBinding = await this.#computerUse?.bind({
+            runId: input.runId,
+            sessionId,
+            mode: input.mode,
+            enabled: input.computerUseEnabled === true,
+            signal: preparationSignal,
+            modelSupportsImages: input.model.inputCapabilities.includes('IMAGE')
           });
-        }
-      })();
-      try {
-        await Promise.all([refreshCatalog, prepareExecutionTools]);
-      } catch (error) {
-        preparation.abort(error);
-        // A binding can still finish during cancellation; let the owner collect it before cleanup.
-        await Promise.allSettled([refreshCatalog, prepareExecutionTools]);
-        throw error;
-      }
-      runtimeUse.assertUsable();
-      const userTools = executionMcpLease?.pool.definitions() ?? [];
-      const nodeTools = computerUseBinding?.tools ?? [];
-      if (userTools.some((tool) => tool.name.startsWith('mcp__mar_computer__')))
-        throw new Error('MAR_AGENT_MCP_RESERVED_NAMESPACE');
-      if (
-        new Set([...userTools, ...nodeTools].map((tool) => tool.name)).size !==
-        userTools.length + nodeTools.length
-      )
-        throw new Error('MAR_AGENT_MCP_TOOL_NAMES_CONFLICT');
-      const imageExtensions = createImageGenerationExtensions({
-        configuration: executionModels.find((model) => model.id === input.model.id)
-          ?.imageGeneration,
-        homeDirectory: homedir(),
-        host: () => runtime!.host
-      });
-      const browserCliScope = randomUUID().replaceAll('-', '');
-      const browserUse =
-        input.mode === 'run'
-          ? await this.host.browserUse?.(
-              input.runId,
-              browserCliScope,
-              AbortSignal.any([controller.signal, browserUseLifetime.signal])
+          preparationSignal.throwIfAborted();
+          runtimeUse.assertUsable();
+          if (executionMcpServers.length > 0) {
+            executionMcp = new LocalMcpClient({
+              servers: executionMcpServers,
+              cwd: input.cwd,
+              clientCache: this.#mcpClients,
+              connection: { authorizationScope: sessionId }
+            });
+            await executionMcp.prepare(preparationSignal);
+            if (
+              executionMcp
+                .catalog()
+                .tools.some(({ definition }) => definition.name.startsWith('mcp__mar_computer__'))
             )
-          : undefined;
-      use.assertUsable();
-      if (browserUse) browserCli = await openBrowserCliScope(browserCliScope);
-      use.assertUsable();
-      const browserExtensions =
-        browserUse &&
-        createBrowserUseExtensions({
-          runId: input.runId,
-          cliScope: browserCliScope,
-          commandPath: runtime.commandPath,
-          execute: browserUse
-        });
-      const extensions = combineExecutionExtensions(
-        imageExtensions,
-        ...(browserExtensions ? [browserExtensions] : []),
-        createWebToolsExtensions({
-          enabled: true,
-          ...(input.searchBackendAvailable === undefined
-            ? {}
-            : { searchBackendAvailable: input.searchBackendAvailable }),
-          hostedSearchModelIds: executionModels
-            .filter((model) => model.hostedWebSearch)
-            .map((model) => model.id),
-          hostedWebSearch:
-            executionModels.find((model) => model.id === input.model.id)?.hostedWebSearch ?? false,
-          webSearch: (request, signal) => this.host.webSearch(request, signal),
-          ...(this.host.webFetch === undefined
-            ? {}
-            : {
-                webFetch: (request, signal, sessionId) =>
-                  this.host.webFetch!(
-                    request,
-                    signal,
-                    webSessionScope('workspace', homedir(), sessionId)
-                  )
-              })
-        })
-      );
-      executionMcpBinding = runtime.host.bindExecutionExtensions(
-        {
-          ...extensions,
-          environment: {
-            ...marctlExecutionEnvironment(input.secretEnvironment),
-            ...browserExtensions?.environment
-          },
-          skills: [
-            ...(extensions.skills ?? []),
-            computerUseHostSkill,
-            ...(marctlSkill === undefined ? [] : [marctlSkill])
-          ]
-        },
-        {
-          tools: [...nodeTools, ...userTools],
-          catalog: () => {
-            const external = executionMcpLease?.pool.catalog() ?? {
-              revision: '',
-              servers: [],
-              tools: []
-            };
-            const computer = nodeTools.map((definition) => ({
-              definition,
-              serverId: NODE_MCP.computer.name,
-              rawName:
-                definition.name === NODE_COMPUTER_WAIT_TOOL_NAME
-                  ? NODE_MCP.computer.tools.wait
-                  : NODE_MCP.computer.tools.exec,
-              sourceIdentity: `node:${input.runId}:computer`,
-              definitionRevision: createHash('sha256')
-                .update(JSON.stringify(definition))
-                .digest('hex'),
-              lifetime: 'execution' as const,
-              exposure: 'direct' as const
-            }));
-            return {
-              revision: `${external.revision}:${input.runId}`,
-              servers: [
-                ...external.servers,
-                ...(computer.length
-                  ? [{ id: NODE_MCP.computer.name, name: NODE_MCP.computer.name }]
-                  : [])
-              ],
-              tools: [...external.tools, ...computer]
-            };
-          },
-          call: async (call, signal, context) => {
-            if (computerUseBinding?.tools.some((tool) => tool.name === call.name))
-              return computerUseBinding.call(call, signal);
-            if (executionMcpLease?.pool.definitions().some((tool) => tool.name === call.name))
-              return executionMcpLease.pool.call(
-                call.name,
-                call.arguments,
-                signal,
-                context?.expectedTool
-              );
-            throw new Error('MAR_AGENT_MCP_TOOL_NOT_FOUND');
+              throw new Error('MAR_AGENT_MCP_RESERVED_NAMESPACE');
           }
+          runtimeUse.assertUsable();
+          const nodeTools = computerUseBinding?.tools ?? [];
+          const imageExtensions = createImageGenerationExtensions({
+            configuration: executionModels.find((model) => model.id === input.model.id)
+              ?.imageGeneration,
+            homeDirectory: homedir(),
+            host: () => runtime!.host
+          });
+          const browserCliScope = randomUUID().replaceAll('-', '');
+          const browserUse =
+            input.mode === 'run' && input.browserUseEnabled === true
+              ? await this.host.browserUse?.(
+                  input.runId,
+                  browserCliScope,
+                  AbortSignal.any([controller.signal, browserUseLifetime.signal])
+                )
+              : undefined;
+          runtimeUse.assertUsable();
+          if (browserUse) browserCli = await openBrowserCliScope(browserCliScope);
+          runtimeUse.assertUsable();
+          const browserExtensions =
+            browserUse &&
+            createBrowserUseExtensions({
+              runId: input.runId,
+              cliScope: browserCliScope,
+              commandPath: runtimeUse.runtime.commandPath,
+              execute: browserUse
+            });
+          const extensions = combineExecutionExtensions(
+            imageExtensions,
+            ...(browserExtensions ? [browserExtensions] : []),
+            createWebToolsExtensions({
+              enabled: true,
+              ...(input.searchBackendAvailable === undefined
+                ? {}
+                : { searchBackendAvailable: input.searchBackendAvailable }),
+              hostedSearchModelIds: executionModels
+                .filter((model) => model.hostedWebSearch)
+                .map((model) => model.id),
+              hostedWebSearch:
+                executionModels.find((model) => model.id === input.model.id)?.hostedWebSearch ??
+                false,
+              webSearch: (request, signal) => this.host.webSearch(request, signal),
+              ...(this.host.webFetch === undefined
+                ? {}
+                : {
+                    webFetch: (request, signal, sessionId) =>
+                      this.host.webFetch!(
+                        request,
+                        signal,
+                        webSessionScope('workspace', homedir(), sessionId)
+                      )
+                  })
+            })
+          );
+          executionMcpBinding = runtimeUse.runtime.host.bindExecutionExtensions(
+            {
+              ...extensions,
+              environment: {
+                ...marctlExecutionEnvironment(input.secretEnvironment),
+                ...browserExtensions?.environment
+              },
+              skills: [
+                ...(extensions.skills ?? []),
+                computerUseHostSkill,
+                ...(marctlSkill === undefined ? [] : [marctlSkill])
+              ]
+            },
+            {
+              tools: nodeTools,
+              catalog: () => ({
+                revision: input.runId,
+                servers: nodeTools.length
+                  ? [{ id: NODE_MCP.computer.name, name: NODE_MCP.computer.name }]
+                  : [],
+                tools: nodeTools.map((definition) => ({
+                  definition,
+                  serverId: NODE_MCP.computer.name,
+                  rawName:
+                    definition.name === NODE_COMPUTER_WAIT_TOOL_NAME
+                      ? NODE_MCP.computer.tools.wait
+                      : NODE_MCP.computer.tools.exec,
+                  sourceIdentity: `node:${input.runId}:computer`,
+                  definitionRevision: createHash('sha256')
+                    .update(JSON.stringify(definition))
+                    .digest('hex'),
+                  lifetime: 'execution' as const,
+                  exposure: 'direct' as const
+                }))
+              }),
+              call: (call, signal) => computerUseBinding!.call(call, signal)
+            },
+            executionMcp
+          );
         }
       );
       const session = runtime.session;
@@ -730,7 +705,7 @@ export class MarAgentManagedRunController {
       const metadata =
         input.mode === 'compact' || !runtime.automaticTitleEnabled
           ? undefined
-          : await runtime.agent.getSession(session.id).catch(() => undefined);
+          : await agent.getSession(session.id).catch(() => undefined);
       use.assertUsable();
       controller.signal.throwIfAborted();
       const target = input.mode === 'compact' ? session : this.#executionTarget(input.runId, use);
@@ -931,6 +906,7 @@ export class MarAgentManagedRunController {
       }
     } finally {
       sdkExecutionId = undefined;
+      clearPreparation?.();
       browserUseLifetime.abort();
       const cleanup = [
         async () => {
@@ -949,7 +925,7 @@ export class MarAgentManagedRunController {
           runtime?.host.unbindExecutionMcp(executionMcpBinding);
         },
         async () => {
-          await executionMcpLease?.release();
+          await executionMcp?.close();
         }
       ];
       try {

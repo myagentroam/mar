@@ -46,6 +46,7 @@ import { NodeRuntimeState } from './runtime-state.js';
 import { CommandStateStore } from './runner-command-engine.js';
 import { GoalRuntime } from './service/goal-runtime.js';
 import { GoalContinuationCoordinator } from './service/goal-continuation-coordinator.js';
+import { MarctlGuideMcp } from './mcp/marctl-guide.js';
 import { GoalMcpBridge } from './service/goal-mcp-bridge.js';
 import { NodeOrchestration } from './orchestration/node-orchestration.js';
 import { WhiteboardService } from './orchestration/whiteboard/whiteboard-service.js';
@@ -173,7 +174,6 @@ import { NodeRunEventBridge } from './service/node-run-event-bridge.js';
 import { workbenchPayloadSessionId } from './service/workbench-event-projection.js';
 import { NodeWorkspaceCoordinator } from './service/node-workspace-coordinator.js';
 import { FakeManagedRunService } from './service/fake-managed-run-service.js';
-import { RunnerChannelMessageService } from './service/runner-channel-message-service.js';
 import { ManagedRunnerSessionService } from './service/managed-runner-session-service.js';
 import { NodeConnectionLifecycleService } from './service/node-connection-lifecycle-service.js';
 import {
@@ -339,7 +339,6 @@ export class NodeConnector {
   private readonly promptCompletion: PromptCompletionNodeService;
   private readonly conversationSegmentService: ConversationSegmentService;
   private readonly runnerInteractionService: RunnerInteractionService;
-  private readonly runnerChannelMessages: RunnerChannelMessageService;
   private readonly managedRunnerSessions: ManagedRunnerSessionService;
   private readonly sessionPresentationService: SessionPresentationService;
   private readonly sessionLifecycleService: SessionLifecycleService;
@@ -398,6 +397,9 @@ export class NodeConnector {
   private readonly commandStates = new CommandStateStore();
   private readonly goalRuntime = new GoalRuntime(() => undefined);
   private sessionScheduleService?: SessionScheduleService;
+  private readonly marctlGuideMcp = new MarctlGuideMcp(
+    (scope) => this.runtime.getAgentSession(scope.sessionId)?.workspaceId === scope.workspaceId
+  );
   private readonly goalMcpBridge = new GoalMcpBridge(
     this.goalRuntime,
     (sessionId) => this.goalCoordinator.changed(sessionId),
@@ -536,6 +538,7 @@ export class NodeConnector {
     this.capabilities = {
       ...(options.capabilities ?? unavailableCapabilities()),
       scheduledTasks: { apiVersion: scheduledTasksApiVersion },
+      durableExecutionInput: true,
       scheduledHourly: true
     };
     this.conversationHostingProbe = options.conversationHostingProbe ?? probeBubblewrap;
@@ -636,6 +639,7 @@ export class NodeConnector {
             ...capabilities,
             ...this.browserCapability(),
             scheduledTasks: { apiVersion: scheduledTasksApiVersion },
+            durableExecutionInput: true,
             scheduledHourly: true,
             metadata: upgradeMetadata(
               capabilities.metadata,
@@ -795,7 +799,7 @@ export class NodeConnector {
           const scope = { workspaceId: run.workspaceId, userId: run.initiatedByUserId };
           const allowed = async (checkSignal: AbortSignal) =>
             this.browserService === browser && (await this.browserUse.allowed(scope, checkSignal));
-          if (!(await allowed(signal))) return;
+          // The dispatch snapshot controls exposure; every actual use still checks current access.
           const execution = { cliScope, signal, allowed };
           return async (action, actionSignal) => {
             if (!(await allowed(actionSignal))) throw new Error('BROWSER_USE_DISABLED');
@@ -963,6 +967,7 @@ export class NodeConnector {
       run: (runId) => this.runtime.getRun(runId),
       hasActiveSessionLease: (sessionId) => this.runtime.hasActiveSessionLease(sessionId),
       session: (sessionId) => this.runtime.getAgentSession(sessionId),
+      interrupted: (runId) => this.runtime.isExecutionInterruptRequested(runId),
       completeCancelled: (runId) => this.runnerInteractionService.completeCancelledRun(runId),
       requestUserInput: (runId, input, toolUseId) =>
         this.runnerInteractionService.requestClaudeUserInput(runId, input, toolUseId),
@@ -977,7 +982,6 @@ export class NodeConnector {
       syncTitle: async (sessionId, nativeSessionId, cwd) => {
         await this.managedRunnerSessions.refreshTitle(sessionId, nativeSessionId, cwd);
       },
-      setChannelToken: (sessionId, token) => this.runtime.setChannelToken(sessionId, token),
       commandState: (sessionId, commandId) => this.commandStates.get(sessionId, commandId),
       setCommandState: (sessionId, state) => this.commandStates.set(sessionId, state),
       clearCommandState: (sessionId, commandId) => this.commandStates.clear(sessionId, commandId),
@@ -1003,10 +1007,6 @@ export class NodeConnector {
       emitItem: (runId, item) => this.emitConversationItem(runId, item),
       approvalTimeoutMs: this.claudeApprovalTimeoutMs,
       publishApproval: (input) => this.runEventBridge.publishApproval(input)
-    });
-    this.runnerChannelMessages = new RunnerChannelMessageService({
-      interactions: this.runnerInteractionService,
-      send: (type, payload, replyTo) => this.send(type, payload, replyTo)
     });
     const sessionProjection = composeSessionProjection({
       database: () => this.database,
@@ -1192,11 +1192,15 @@ export class NodeConnector {
         });
       },
       revokeExecutionMcps: (executionId) => this.executionLifecycle.revokeMcps(executionId),
+      marctlGuideMcp: (scope) => this.marctlGuideMcp.prepare(scope),
       goalMcp: async (input) => {
         if (input.goal === undefined) throw new Error('GOAL_NOT_ACTIVE');
+        const userId = this.runtime.activeSessionRun(input.sessionId)?.initiatedByUserId;
         return this.goalMcpBridge.prepare({
           executionId: input.runId,
           sessionId: input.sessionId,
+          workspaceId: input.workspaceId,
+          ...(userId === undefined ? {} : { userId }),
           goalId: input.goal.id,
           revision: input.goal.revision
         });
@@ -1481,10 +1485,6 @@ export class NodeConnector {
         this.emitSessionWorkbenchEvent({
           session: this.sessionPresentationService.present(session)
         }),
-      channelToken: (sessionId) => {
-        const session = this.runtime.getAgentSession(sessionId);
-        return session?.channelToken ?? undefined;
-      },
       goalMessage: (session, content, intent) =>
         this.goalCoordinator.goalMessage(session, content, intent),
       prepareGoalInsertion: (sessionId, submissionId, goal) =>
@@ -1805,7 +1805,6 @@ export class NodeConnector {
       handleDesktopDirect: (envelope) => this.handleDesktopDirect(envelope),
       handleDesktopRelay: (envelope) => this.handleDesktopRelay(envelope),
       runners: this.runners,
-      deliverSessionChannelMessage: (envelope) => this.runnerChannelMessages.handle(envelope),
       completeUncontrolledCancellation: (runId) => {
         const run = this.runtime.getRun(runId);
         if (run?.status === 'CANCELLING') this.runnerInteractionService.completeCancelledRun(runId);
@@ -2784,6 +2783,7 @@ export class NodeConnector {
       runnerDrain,
       terminalDrain,
       uploadDrain,
+      this.marctlGuideMcp.close(),
       goalMcpDrain,
       scheduleMcpDrain,
       notificationMcpDrain,

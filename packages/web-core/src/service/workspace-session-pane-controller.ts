@@ -648,17 +648,8 @@ export function createWorkspaceSessionPaneController(
         result.error
       );
   }
-  const channel = state.createRunnerChannel({
-    selectedSession: configuration.selectedSession,
-    loading: presentationOptions.loading,
-    notice: common.notice,
-    request: common.request,
-    sessionPathId: options.sessionPathId,
-    errorMessage: common.errorMessage
-  });
   const realtime = state.createRealtime({
     syncTurnStatus: state.conversation.projection.syncRunStatus,
-    refreshChannelToken: channel.refreshClaudeChannelToken,
     syncCachedRunStatus: (sessionId, runId, status) => {
       const target = cachedTarget(sessionId);
       if (target !== undefined)
@@ -1311,7 +1302,6 @@ export function createWorkspaceSessionPaneController(
     history,
     rewindConversation,
     rollbackConversation,
-    channel,
     realtime,
     watch,
     commands,

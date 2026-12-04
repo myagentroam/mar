@@ -80,6 +80,7 @@ export class NodeRequestService {
         userId: number;
         marctlCaller?: unknown;
         marctlExecutionResources?: unknown;
+        browserUseEnabled?: unknown;
       };
       const marctlCaller =
         authorization.marctlCaller === undefined
@@ -114,13 +115,19 @@ export class NodeRequestService {
                 __usageGrant: _untrustedGrant,
                 __marctlExecutionResources: _untrustedExecutionResources,
                 __requestAbortSignal: _untrustedSignal,
+                __browserUseEnabled: _untrustedBrowserUse,
                 ...input
               } = payload.data as Record<string, unknown>;
               return {
                 ...input,
                 __workspaceWatchSessionHash: (payload.userAuthorization as { sessionHash: string })
                   .sessionHash,
-                __requestUserId: (payload.userAuthorization as { userId: number }).userId,
+                __requestUserId: authorization.userId,
+                ...((payload.operation === 'session.start' ||
+                  payload.operation === 'session.message') &&
+                authorization.browserUseEnabled === true
+                  ? { __browserUseEnabled: true }
+                  : {}),
                 ...(marctlCaller === undefined ? {} : { __marctlCaller: marctlCaller }),
                 ...(payload.operation === 'agent.network' &&
                 marctlCaller !== null &&

@@ -62,8 +62,6 @@ const FIXED_SERVER_NODE_OPERATIONS = new Set<string>([
   'workspace.queue.message.update',
   'workspace.queue.message.delete',
   'workspace.queue.message.execute',
-  'session.channel.message',
-  'session.channel.token',
   'runner.command.execute',
   'run.get',
   'run.image.read',
@@ -145,10 +143,14 @@ export class NodeRequestBroker {
     private readonly connectionPolicy: {
       readonly allows: (socket: WebSocket, operation: string) => boolean;
       readonly supportsScheduledTasks?: (nodeId: string) => boolean;
+      readonly supportsDurableExecutionInput?: (nodeId: string) => boolean;
     },
     private readonly services: {
       readonly usageGrants: Pick<ModelUsageGrants, 'issue'>;
       readonly gitForwarding: Pick<GitExecutionForwarding, 'prepare'>;
+      readonly browserUseAllowed?:
+        | ((nodeId: string, scope: { userId: number; workspaceId: string }) => Promise<boolean>)
+        | undefined;
     },
     log: (event: string, fields: Record<string, unknown>) => void = () => undefined,
     traffic?: ServerTrafficMetrics,
@@ -398,12 +400,22 @@ export class NodeRequestBroker {
   ): Promise<unknown> {
     if (connection !== undefined && !this.connectionPolicy.allows(connection, operation))
       throw new NodeRequestAdmissionError('NODE_UPGRADE_REQUIRED');
-    const prepared = await this.services.gitForwarding.prepare(
-      nodeId,
-      operation,
-      data,
-      user.userId
-    );
+    const workInput = operation === 'session.message' || operation === 'session.start';
+    if (
+      connection !== undefined &&
+      (workInput || operation === 'conversation.hosted.message') &&
+      this.connectionPolicy.supportsDurableExecutionInput?.(nodeId) !== true
+    )
+      throw new NodeRequestAdmissionError('NODE_UPGRADE_REQUIRED');
+    const [prepared, browserUseEnabled] = await Promise.all([
+      this.services.gitForwarding.prepare(nodeId, operation, data, user.userId),
+      // Project from the authenticated actor/workspace; never forward a caller-supplied flag.
+      workInput && workspaceId !== undefined
+        ? (this.services
+            .browserUseAllowed?.(nodeId, { userId: user.userId, workspaceId })
+            ?.catch(() => false) ?? false)
+        : false
+    ]);
     let context = auditContext(nodeId, data, workspaceId);
     const audit = this.auditContexts.context(nodeId, context.agentSessionId, context.runId);
     if (audit.sessionId) context = { ...context, agentSessionId: audit.sessionId };
@@ -449,10 +461,10 @@ export class NodeRequestBroker {
         prepared,
         {
           ...user,
+          browserUseEnabled,
           usageGrant:
             [
               'session.message',
-              'session.channel.message',
               'session.start',
               'session.command.execute',
               'runner.command.execute',

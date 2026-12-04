@@ -12,6 +12,8 @@ export interface AgentImageMetadata {
 }
 export interface RunInput {
   prompt: string;
+  /** Optional model-facing text; the durable public receipt still stores prompt. */
+  modelText?: string;
   clientMessageId?: string;
   modelId?: string;
   reasoningEffort?: AgentReasoningEffort;

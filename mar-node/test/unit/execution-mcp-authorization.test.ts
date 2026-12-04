@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { connect } from 'node:net';
-import { randomUUID } from 'node:crypto';
+import { connectBuiltinMcp } from '../support/builtin-mcp.js';
 import { NodeRuntimeState } from '../../src/runtime-state.js';
-import { NodeDatabase } from '../../src/database.js';
 import { GoalRuntime } from '../../src/service/goal-runtime.js';
 import { GoalMcpBridge } from '../../src/service/goal-mcp-bridge.js';
 import { ScheduleMcpBridge } from '../../src/service/schedule-mcp-bridge.js';
@@ -80,7 +78,6 @@ describe.each(['goal', 'schedule', 'notification'] as const)(
       'rejects an otherwise valid signed credential after %s',
       async (action) => {
         const f = fixture();
-        const database = new NodeDatabase(':memory:', 'mcp-live-authorization');
         const goals = new GoalRuntime(() => undefined);
         const goal = goals.start(f.session.id, 'Check authorization');
         const bridge =
@@ -112,51 +109,38 @@ describe.each(['goal', 'schedule', 'notification'] as const)(
             goalId: goal.id,
             revision: goal.revision
           });
-          const prefix = `MAR_${domain.toUpperCase()}_MCP_`;
-          const endpoint = descriptor.environment![`${prefix}ENDPOINT`]!;
-          const token = descriptor.environment![`${prefix}TOKEN`]!;
+          const endpoint = descriptor.url!;
+          const token = descriptor.headers!['Authorization']!;
+          const client = await connectBuiltinMcp(endpoint, token);
           const tool =
             domain === 'goal'
               ? 'get_goal'
               : domain === 'schedule'
                 ? 'list_scheduled_tasks'
                 : 'send_notification';
-          const invoke = (credential: string): Promise<Record<string, unknown>> =>
-            new Promise((resolve, reject) => {
-              const socket = connect(endpoint);
-              let body = '';
-              socket.setEncoding('utf8');
-              socket.once('connect', () =>
-                socket.write(
-                  `${JSON.stringify({ token: credential, tool, arguments: { message: 'Fixture only', callId: randomUUID() } })}\n`
-                )
-              );
-              socket.on('data', (chunk) => {
-                body += chunk;
-              });
-              socket.once('error', reject);
-              socket.once('end', () => {
-                try {
-                  resolve(JSON.parse(body));
-                } catch (error) {
-                  reject(error);
-                }
-              });
+          const invoke = () =>
+            client.callTool({
+              name: tool,
+              arguments: domain === 'notification' ? { message: 'Fixture only' } : {}
             });
-          expect(await invoke(token)).toHaveProperty('result');
-          expect(await invoke('invalid')).toEqual({
-            error: `${domain.toUpperCase()}_CAPABILITY_INVALID`
-          });
-          if (action === 'release') f.runtime.revokeExecutionMcps(f.execution.id);
-          if (action === 'interrupt') f.runtime.requestExecutionInterrupt(f.execution.id);
-          if (action === 'cancelling') f.runtime.transitionRun(f.run.id, 'CANCELLING');
-          if (action === 'terminal') f.runtime.finishRun(f.run.id, 'SUCCEEDED');
-          expect(await invoke(token)).toEqual({
-            error: `${domain.toUpperCase()}_CAPABILITY_STALE`
-          });
+          try {
+            expect((await invoke()).isError).not.toBe(true);
+            const unauthenticated = await fetch(endpoint, {
+              method: 'POST',
+              headers: { Authorization: 'Bearer invalid' },
+              body: '{}'
+            });
+            expect(unauthenticated.status).toBe(401);
+            if (action === 'release') f.runtime.revokeExecutionMcps(f.execution.id);
+            if (action === 'interrupt') f.runtime.requestExecutionInterrupt(f.execution.id);
+            if (action === 'cancelling') f.runtime.transitionRun(f.run.id, 'CANCELLING');
+            if (action === 'terminal') f.runtime.finishRun(f.run.id, 'SUCCEEDED');
+            expect((await invoke()).isError).toBe(true);
+          } finally {
+            await client.close();
+          }
         } finally {
           await bridge.close();
-          database.close();
         }
       }
     );

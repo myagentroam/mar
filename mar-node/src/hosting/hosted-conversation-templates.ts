@@ -310,11 +310,11 @@ export function resolveMcpServers(
   assertMcpServerNames(version.mcpServers.map((server) => ({ name: server.serverName })));
   return version.mcpServers.flatMap((server): readonly ResolvedMcpServer[] => {
     if (server.runtime.transport === 'HTTP') {
+      // HTTP runs outside the process sandbox. A restricted template cannot route it through stdio.
       if (version.draft.networkMode !== 'UNRESTRICTED') return [];
       return [
         {
           name: server.serverName,
-          lifecycle: 'EXECUTION',
           transport: 'HTTP',
           url: server.runtime.url,
           headers: {

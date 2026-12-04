@@ -1,3 +1,4 @@
+import type { LocalMcpClient } from './mcp/local-client.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
@@ -78,6 +79,8 @@ export class LocalAgentHost implements AgentHost {
       ) => Promise<Record<string, unknown>>)
     | undefined;
   readonly #mcpTools: readonly import('../tools/contracts.js').ClientToolDefinition[];
+  readonly #mcpClient: LocalMcpClient | undefined;
+  readonly #executionPreparation = new Map<string, (signal: AbortSignal) => Promise<void>>();
   readonly #mcpCatalog: (() => McpToolCatalog) | undefined;
   readonly #legacyOperationCatalog: McpToolCatalog;
   readonly #mcpSource = randomUUID();
@@ -136,6 +139,7 @@ export class LocalAgentHost implements AgentHost {
       signal: AbortSignal
     ) => Promise<Record<string, unknown>>;
     mcpTools?: readonly import('../tools/contracts.js').ClientToolDefinition[];
+    mcpClient?: LocalMcpClient;
     mcpCatalog?: () => McpToolCatalog;
     callMcp?: (
       call: ToolCall,
@@ -197,21 +201,14 @@ export class LocalAgentHost implements AgentHost {
     this.#mode = input.mode ?? 'normal';
     this.#question = input.question;
     this.#mcpTools = structuredClone(input.mcpTools ?? []);
-    this.#legacyOperationCatalog = {
-      revision: '',
-      servers: [{ id: 'legacy', name: 'External MCP' }],
-      tools: this.#mcpTools.map((definition) => ({
-        definition,
-        serverId: 'legacy',
-        rawName: definition.name,
-        sourceIdentity: this.#mcpSource,
-        definitionRevision: createHash('sha256').update(JSON.stringify(definition)).digest('hex'),
-        lifetime: 'session',
-        exposure: 'deferred'
-      }))
-    };
-    this.#mcpCatalog = input.mcpCatalog;
-    this.#callMcp = input.callMcp;
+    this.#legacyOperationCatalog = this.#catalogFromTools(this.#mcpTools, 'session');
+    this.#mcpClient = input.mcpClient;
+    this.#mcpCatalog =
+      input.mcpClient === undefined
+        ? input.mcpCatalog
+        : input.mcpClient.catalog.bind(input.mcpClient);
+    this.#callMcp =
+      input.mcpClient === undefined ? input.callMcp : input.mcpClient.call.bind(input.mcpClient);
     this.#extensions = input.extensions;
   }
   async describe(): Promise<HostDescription> {
@@ -351,18 +348,59 @@ export class LocalAgentHost implements AgentHost {
       throw new AgentError('MAR_AGENT_EXTENSION_TOOL_CONFLICT', 'Host tool sources conflict.');
     return sources;
   }
+  /** An integration stages effects for the next SDK Execution of this Session only. */
+  stageExecutionPreparation(sessionId: string, prepare: (signal: AbortSignal) => Promise<void>) {
+    this.#executionPreparation.set(sessionId, prepare);
+    return () => {
+      if (this.#executionPreparation.get(sessionId) === prepare)
+        this.#executionPreparation.delete(sessionId);
+    };
+  }
+
+  async prepareExecution(sessionId: string, signal: AbortSignal): Promise<void> {
+    const prepare = this.#executionPreparation.get(sessionId);
+    this.#executionPreparation.delete(sessionId);
+    const sibling = new AbortController();
+    const preparationSignal = AbortSignal.any([signal, sibling.signal]);
+    const tasks = [this.#mcpClient?.prepare(preparationSignal), prepare?.(preparationSignal)];
+    try {
+      await Promise.all(tasks);
+      signal.throwIfAborted();
+    } catch (error) {
+      sibling.abort(error);
+      await Promise.allSettled(tasks);
+      throw error;
+    }
+  }
+
   bindExecutionExtensions(
     extensions: LocalAgentExecutionExtensions,
-    mcp?: LocalAgentMcpBinding
+    mcp?: LocalAgentMcpBinding,
+    client?: LocalMcpClient
   ): LocalAgentExecutionMcpBinding {
+    const staticLocal =
+      mcp && !mcp.catalog ? this.#catalogFromTools(mcp.tools, 'execution') : undefined;
+    const localCatalog = () => mcp?.catalog?.() ?? staticLocal;
+    // Membership and dispatch use the same local projection, including tools-only bindings.
+    const catalog = () => {
+      const external = client?.catalog();
+      const local = localCatalog();
+      if (!local || !external) return local ?? external ?? { revision: '', servers: [], tools: [] };
+      return {
+        revision: `${external.revision}:${local.revision}`,
+        servers: [...external.servers, ...local.servers],
+        tools: [...external.tools, ...local.tools]
+      };
+    };
     const binding: LocalAgentExecutionMcpBinding = {
       tools: mcp?.tools ?? [],
-      ...(mcp?.catalog ? { catalog: mcp.catalog } : {}),
-      call:
-        mcp?.call.bind(mcp) ??
-        (async () => {
-          throw new AgentError('MAR_AGENT_MCP_FAILED', 'MCP execution is unavailable.');
-        }),
+      catalog,
+      call: async (call, signal, context) => {
+        if (mcp && localCatalog()?.tools.some(({ definition }) => definition.name === call.name))
+          return mcp.call(call, signal, context);
+        if (client) return client.call(call, signal, context);
+        throw new AgentError('MAR_AGENT_MCP_FAILED', 'MCP execution is unavailable.');
+      },
       extensions: {
         ...extensions,
         ...(extensions.environment === undefined
@@ -433,27 +471,9 @@ export class LocalAgentHost implements AgentHost {
   }
   async listMcpToolCatalog(context: McpToolCatalogContext): Promise<McpToolCatalog> {
     const execution = this.#executionBinding(context);
-    const fallback = (
-      tools: readonly import('../tools/contracts.js').ClientToolDefinition[],
-      lifetime: 'session' | 'execution'
-    ): McpToolCatalog => ({
-      revision: '',
-      servers: [{ id: 'legacy', name: 'External MCP' }],
-      tools: tools.map((definition) => ({
-        definition,
-        serverId: 'legacy',
-        rawName: definition.name,
-        sourceIdentity: this.#mcpSource,
-        definitionRevision: createHash('sha256').update(JSON.stringify(definition)).digest('hex'),
-        lifetime,
-        exposure: 'deferred'
-      }))
-    });
-    const shared =
-      this.#mcpCatalog?.() ??
-      fallback(execution ? this.#mcpTools : await this.listMcpTools(context), 'session');
+    const shared = this.#mcpCatalog?.() ?? this.#legacyOperationCatalog;
     const scoped = execution?.active
-      ? (execution.catalog?.() ?? fallback(execution.tools, 'execution'))
+      ? (execution.catalog?.() ?? this.#catalogFromTools(execution.tools, 'execution'))
       : { revision: '', servers: [], tools: [] };
     const servers = [
       ...new Map(
@@ -474,6 +494,24 @@ export class LocalAgentHost implements AgentHost {
           })
         )
         .digest('hex')
+    };
+  }
+  #catalogFromTools(
+    tools: readonly import('../tools/contracts.js').ClientToolDefinition[],
+    lifetime: 'session' | 'execution'
+  ): McpToolCatalog {
+    return {
+      revision: '',
+      servers: [{ id: 'legacy', name: 'External MCP' }],
+      tools: tools.map((definition) => ({
+        definition,
+        serverId: 'legacy',
+        rawName: definition.name,
+        sourceIdentity: this.#mcpSource,
+        definitionRevision: createHash('sha256').update(JSON.stringify(definition)).digest('hex'),
+        lifetime,
+        exposure: 'deferred'
+      }))
     };
   }
   #executionBinding(context?: McpToolCatalogContext) {
@@ -554,7 +592,7 @@ export class LocalAgentHost implements AgentHost {
   }
   async dispose() {
     try {
-      await this.#tools.dispose();
+      await Promise.all([this.#tools.dispose(), this.#mcpClient?.close()]);
     } finally {
       this.#sessionEnvironment.clear();
     }

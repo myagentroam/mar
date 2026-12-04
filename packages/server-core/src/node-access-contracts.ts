@@ -35,6 +35,8 @@ export function isOrdinaryFileStream(descriptor: DirectTransferDescriptor): bool
 
 export interface UserNodeAuthorization {
   readonly usageGrant?: ModelUsageGrant | undefined;
+  /** Server projection for this dispatch; not an authorization for browser access. */
+  readonly browserUseEnabled?: boolean;
   readonly userId: number;
   readonly sessionHash: string;
   /** Set only on authenticated marctl Workbench connections. */

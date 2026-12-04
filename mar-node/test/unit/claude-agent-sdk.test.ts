@@ -8,7 +8,6 @@ import {
   denyPermission,
   probeClaudeCode
 } from '../../src/runner/claude/claude-agent-sdk.js';
-import { ClaudeChannelGate } from '../../src/runner/claude/claude-channel.js';
 
 describe('T008 Claude Agent SDK adapter', () => {
   it('detects the fixed Claude Code compatibility version and authentication state', async () => {
@@ -81,7 +80,7 @@ describe('T008 Claude Agent SDK adapter', () => {
         append: 'Check the tests before execution'
       }
     });
-    expect(options?.includePartialMessages).toBeUndefined();
+    expect(options?.includePartialMessages).toBe(true);
     expect(seen).toEqual(['result']);
     expect(interrupted).toBe(1);
     expect(closed).toBe(1);
@@ -112,25 +111,7 @@ describe('T008 Claude Agent SDK adapter', () => {
     });
   });
 
-  it('confirms managed Channel delivery only after the SDK consumes the input', async () => {
-    let queried = false;
-    const collisionAdapter = new ClaudeAgentSdkAdapter(
-      bindings(() => {
-        queried = true;
-        return pendingStream();
-      })
-    );
-    expect(() =>
-      collisionAdapter.startChannel({
-        prompt: 'initial',
-        cwd: '/workspace',
-        mcpServers: { mar_channel: { type: 'stdio', command: 'user-command' } },
-        onPermission: async () => denyPermission(),
-        onMessage: () => undefined
-      })
-    ).toThrow('MCP_SERVER_NAME_CONFLICT');
-    expect(queried).toBe(false);
-
+  it('streams one structured prompt, preserves configured MCP servers, and closes input on cancel', async () => {
     let input: AsyncIterable<{ message: { content: unknown } }> | undefined;
     let options: Parameters<ClaudeSdkBindings['query']>[0]['options'] | undefined;
     const adapter = new ClaudeAgentSdkAdapter(
@@ -140,24 +121,17 @@ describe('T008 Claude Agent SDK adapter', () => {
         return pendingStream();
       })
     );
-    const run = adapter.startChannel({
+    const run = adapter.start({
       prompt: 'initial',
       cwd: '/workspace',
       attachments: [{ mime: 'image/png', dataBase64: 'cG5n' }],
-      personalInstructions: 'Validate the result before replying',
+      mcpServers: { custom: { type: 'stdio', command: 'user-command' } },
       onPermission: async () => denyPermission(),
       onMessage: () => undefined
     });
     const iterator = input?.[Symbol.asyncIterator]();
     expect(iterator).toBeDefined();
-    expect(options?.mcpServers).toHaveProperty('mar_channel');
-    expect(options?.mcpServers).not.toHaveProperty('myagentroam');
-    expect(options?.includePartialMessages).toBe(true);
-    expect(options?.systemPrompt).toEqual({
-      type: 'preset',
-      preset: 'claude_code',
-      append: 'Validate the result before replying'
-    });
+    expect(options?.mcpServers).toEqual({ custom: { type: 'stdio', command: 'user-command' } });
     await expect(iterator!.next()).resolves.toMatchObject({
       value: {
         message: {
@@ -171,39 +145,9 @@ describe('T008 Claude Agent SDK adapter', () => {
         }
       }
     });
-    const delivered = run.deliver('inserted');
-    let settled = false;
-    void delivered.then(() => (settled = true));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(settled).toBe(false);
-    await expect(iterator!.next()).resolves.toMatchObject({
-      value: { message: { content: 'inserted' } }
-    });
-    await expect(delivered).resolves.toBeUndefined();
+    const waiting = iterator!.next();
     run.cancel();
-  });
-});
-
-describe('T008 MyAgentRoam Channel authorization and acknowledgments', () => {
-  it('accepts only short-lived tokens from allowlisted senders and remains pending until Claude acknowledges', () => {
-    let clock = 100;
-    const channel = new ClaudeChannelGate('session-1', 'token', ['admin'], 200, () => clock);
-    expect(channel.accept({ id: 'bad', senderId: 'other', token: 'token', content: 'hello' })).toBe(
-      'REJECTED'
-    );
-    expect(channel.accept({ id: 'one', senderId: 'admin', token: 'token', content: 'hello' })).toBe(
-      'PENDING_RECEIPT'
-    );
-    expect(channel.delivery('one')).toBe('PENDING_RECEIPT');
-    expect(channel.acknowledge({ messageId: 'one', result: 'STEERED' })).toBe('STEERED');
-    expect(
-      channel.accept({ id: 'one', senderId: 'admin', token: 'token', content: 'duplicate' })
-    ).toBe('STEERED');
-    expect(channel.acknowledge({ messageId: 'one', result: 'QUEUED_NEXT_TURN' })).toBe('REJECTED');
-    clock = 200;
-    expect(
-      channel.accept({ id: 'expired', senderId: 'admin', token: 'token', content: 'hello' })
-    ).toBe('REJECTED');
+    await expect(waiting).resolves.toEqual({ done: true, value: undefined });
   });
 });
 

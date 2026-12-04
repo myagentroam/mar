@@ -1,7 +1,5 @@
-import { withMarctlGuide } from '../mcp/marctl-guide.js';
 import {
   ClaudeAgentSdkAdapter,
-  type ClaudeChannelRunHandle,
   type ClaudeQueryInput,
   type ClaudeRunHandle
 } from './claude/claude-agent-sdk.js';
@@ -21,8 +19,6 @@ import type {
   RunnerProfile
 } from '@myagentroam/protocol';
 import { claudeDefaultModel, declaredRunnerProfiles } from '../runner-profiles.js';
-import { ClaudeChannelGate } from './claude/claude-channel.js';
-import type { ChannelDelivery } from './contracts.js';
 import { claudeUserInputQuestions } from './claude/conversation-parser.js';
 import { withClaudePlanTag } from '../runner-command-engine.js';
 import type { NodeAgentSession } from '../session/contracts.js';
@@ -100,14 +96,11 @@ export class ClaudeCodeRunner extends AbstractRunner<'claude-code'> {
     secrets: Readonly<Record<string, string>>,
     executionServers: readonly import('../mcp/model.js').ResolvedMcpServer[] = []
   ): unknown {
-    const servers = withMarctlGuide(
-      super.mcpConfiguration(
-        raw,
-        secrets,
-        executionServers
-      ) as readonly import('../mcp/model.js').ResolvedMcpServer[],
-      secrets
-    );
+    const servers = super.mcpConfiguration(
+      raw,
+      secrets,
+      executionServers
+    ) as readonly import('../mcp/model.js').ResolvedMcpServer[];
     return Object.fromEntries(
       servers.map((server) => [
         server.name,
@@ -270,39 +263,6 @@ export class ClaudeCodeRunner extends AbstractRunner<'claude-code'> {
     return collaborationMode === 'plan' ? withClaudePlanTag(input) : input;
   }
 
-  override channelToken(sessionId: string): string | undefined {
-    return [...this.execution.runs.values()].find((run) => run.marSessionId === sessionId)?.gate
-      .token;
-  }
-
-  override deliverChannel(
-    sessionId: string,
-    messageId: string,
-    senderId: string,
-    token: string,
-    content: string,
-    notify: (runId: string, messageId: string, delivery: ChannelDelivery) => void
-  ): ChannelDelivery {
-    const found = [...this.execution.runs.entries()].find(
-      ([, value]) => value.marSessionId === sessionId
-    );
-    if (found === undefined) return 'REJECTED';
-    const [runId, active] = found;
-    const prior = active.gate.delivery(messageId);
-    const accepted = active.gate.accept({ id: messageId, senderId, token, content });
-    if (accepted === 'REJECTED') {
-      if (prior === undefined) notify(runId, messageId, 'REJECTED');
-      return 'REJECTED';
-    }
-    if (prior === undefined && accepted === 'PENDING_RECEIPT') {
-      void active.handle.deliver(content).then(
-        () => notify(runId, messageId, active.gate.acknowledge({ messageId, result: 'STEERED' })),
-        () => notify(runId, messageId, active.gate.acknowledge({ messageId, result: 'REJECTED' }))
-      );
-    }
-    return accepted;
-  }
-
   override managedAliasId(nativeSessionId: string): string | undefined {
     return this.execution.managedSessionByNativeId.get(nativeSessionId);
   }
@@ -400,10 +360,6 @@ export class ClaudeCodeRunner extends AbstractRunner<'claude-code'> {
     return this.client.start(input);
   }
 
-  startChannel(input: ClaudeQueryInput): ClaudeChannelRunHandle {
-    return this.client.startChannel(input);
-  }
-
   listSessions(cwd: string): ReturnType<ClaudeAgentSdkAdapter['listSessions']> {
     return this.client.listSessions(cwd);
   }
@@ -420,8 +376,7 @@ export class ClaudeExecutionState {
       marSessionId: string;
       nativeSessionId?: string;
       cwd: string;
-      handle: ClaudeChannelRunHandle;
-      gate: ClaudeChannelGate;
+      handle: ClaudeRunHandle;
     }
   >();
   readonly managedNativeIds = new Set<string>();

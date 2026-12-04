@@ -1,11 +1,8 @@
-import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { createServer, connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { connectBuiltinMcp } from '../support/builtin-mcp.js';
 import { expect, it, vi } from 'vitest';
 import { LocalAgentHost } from '../../../mar-agent/src/host.js';
 import {
@@ -17,81 +14,39 @@ import { NodeDatabase } from '../../src/database.js';
 import { NodeRuntimeState } from '../../src/runtime-state.js';
 import { MarAgentRunner } from '../../src/runner/mar-agent-runner.js';
 import type { ResolvedMcpServer } from '../../src/mcp/model.js';
-import { MarAgentMcpClientPool } from '../../src/runner/mar-agent/mcp-client-pool.js';
+import { MarAgentMcpClientPool } from '@myagentroam/agent/host/mcp';
 import { ContinuousRunCoordinator } from '../../src/service/continuous-run-coordinator.js';
 import { ScheduledSessionStore } from '../../src/service/scheduled-session-store.js';
 import { ScheduleMcpBridge } from '../../src/service/schedule-mcp-bridge.js';
 import { SessionScheduleService } from '../../src/session/session-schedule-service.js';
 import { dailyTriggers } from './scheduled-task-fixtures.js';
 
-interface ScheduleIpcRequest {
-  readonly token: string;
-  readonly tool: string;
-  readonly arguments: Record<string, unknown>;
-}
-
-type ScheduleIpcResponse = Record<string, unknown>;
-
-async function createScheduleResponseProxy(bridgeEndpoint: string, directory: string) {
-  const endpoint =
-    process.platform === 'win32'
-      ? `\\\\.\\pipe\\mar-schedule-proxy-${randomUUID()}`
-      : join(directory, 'schedule-proxy.sock');
-  const clients = new Set<Socket>();
-  const upstreams = new Set<Socket>();
-  const requests: ScheduleIpcRequest[] = [];
-  const responses: ScheduleIpcResponse[] = [];
+function createScheduleResponseProxy() {
+  const requests: { token: string | null }[] = [];
+  const responses: string[] = [];
   let dropNextTool: string | undefined;
-  const server = createServer((client) => {
-    clients.add(client);
-    client.once('close', () => clients.delete(client));
-    client.on('error', () => undefined);
-    const upstream = connect(bridgeEndpoint);
-    upstreams.add(upstream);
-    upstream.once('close', () => upstreams.delete(upstream));
-    upstream.on('error', () => client.destroy());
-    let requestBody = '';
-    let responseBody = '';
-    client.setEncoding('utf8');
-    upstream.setEncoding('utf8');
-    client.on('data', (chunk) => {
-      requestBody += chunk;
-      upstream.write(chunk);
-    });
-    upstream.on('data', (chunk) => {
-      responseBody += chunk;
-    });
-    upstream.once('end', () => {
-      const request = JSON.parse(
-        requestBody.slice(0, requestBody.indexOf('\n'))
-      ) as ScheduleIpcRequest;
-      const response = JSON.parse(
-        responseBody.slice(0, responseBody.indexOf('\n'))
-      ) as ScheduleIpcResponse;
-      requests.push(request);
-      responses.push(response);
-      if (request.tool === dropNextTool) {
-        dropNextTool = undefined;
-        client.end();
-      } else client.end(responseBody);
-    });
-    client.once('close', () => upstream.destroy());
-  });
-  server.listen(endpoint);
-  await once(server, 'listening');
+  const proxyFetch: typeof fetch = async (input, init) => {
+    const response = await fetch(input, init);
+    if (init?.method === 'POST' && typeof init.body === 'string') {
+      const request = JSON.parse(init.body) as { method: string; params?: { name?: string } };
+      if (request.method === 'tools/call') {
+        requests.push({ token: new Headers(init.headers).get('Authorization') });
+        responses.push(await response.clone().text());
+        if (request.params?.name === dropNextTool) {
+          dropNextTool = undefined;
+          await response.body?.cancel();
+          throw new Error('fixture lost response');
+        }
+      }
+    }
+    return response;
+  };
   return {
-    endpoint,
     requests,
     responses,
+    fetch: proxyFetch,
     dropNextResponse(tool: string) {
       dropNextTool = tool;
-    },
-    async close() {
-      for (const socket of clients) socket.destroy();
-      for (const socket of upstreams) socket.destroy();
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) => (error === undefined ? resolve() : reject(error)))
-      );
     }
   };
 }
@@ -128,7 +83,7 @@ function makeBridge(database: NodeDatabase, runtime: NodeRuntimeState, changed =
   );
 }
 
-it('reads committed writes after lost IPC replies without replay or capability renewal', async () => {
+it('reads committed writes after lost HTTP replies without replay or capability renewal', async () => {
   const home = await mkdtemp(join(tmpdir(), 'mar-schedule-lost-renewal-'));
   const database = new NodeDatabase(':memory:', 'schedule-mcp-lost-renewal');
   const workspace = database.saveWorkspace({ path: home, kind: 'DIRECTORY', gitSummary: null });
@@ -151,17 +106,14 @@ it('reads committed writes after lost IPC replies without replay or capability r
   const changed = vi.fn();
   const bridge = makeBridge(database, runtime, changed);
   const clients: Client[] = [];
-  let proxy: Awaited<ReturnType<typeof createScheduleResponseProxy>> | undefined;
+  const proxy = createScheduleResponseProxy();
   const connectClient = async (descriptor: ResolvedMcpServer) => {
-    const client = new Client({ name: 'schedule-lost-renewal-fixture', version: '1' });
-    clients.push(client);
-    await client.connect(
-      new StdioClientTransport({
-        command: descriptor.command!,
-        args: [...(descriptor.args ?? [])],
-        env: { ...descriptor.environment, MAR_SCHEDULE_MCP_ENDPOINT: proxy!.endpoint }
-      })
+    const client = await connectBuiltinMcp(
+      descriptor.url!,
+      descriptor.headers!['Authorization']!,
+      proxy.fetch
     );
+    clients.push(client);
     return client;
   };
 
@@ -179,22 +131,20 @@ it('reads committed writes after lost IPC replies without replay or capability r
       workspaceId: workspace.id,
       actorUserId: 7
     });
-    const bridgeEndpoint = createServer.environment!.MAR_SCHEDULE_MCP_ENDPOINT!;
-    proxy = await createScheduleResponseProxy(bridgeEndpoint, home);
-    const createToken = createServer.environment!.MAR_SCHEDULE_MCP_TOKEN!;
+    const createToken = createServer.headers!['Authorization']!;
     const createClient = await connectClient(createServer);
 
     proxy.dropNextResponse('create_scheduled_task');
-    const lostCreate = await createClient.callTool({
-      name: 'create_scheduled_task',
-      arguments: {
-        name: 'Daily check',
-        objective: 'Created despite lost reply',
-        triggers: dailyTriggers('09:00')
-      }
-    });
-    expect(lostCreate.isError).toBe(true);
-    expect(scheduleToolText(lostCreate)).toContain('SCHEDULE_IPC_RESPONSE_INVALID');
+    await expect(
+      createClient.callTool({
+        name: 'create_scheduled_task',
+        arguments: {
+          name: 'Daily check',
+          objective: 'Created despite lost reply',
+          triggers: dailyTriggers('09:00')
+        }
+      })
+    ).rejects.toThrow('fixture lost response');
     expect(changed).toHaveBeenCalledTimes(1);
     const recovered = await createClient.callTool({ name: 'list_scheduled_tasks', arguments: {} });
     const listed = JSON.parse(scheduleToolText(recovered)) as {
@@ -202,7 +152,7 @@ it('reads committed writes after lost IPC replies without replay or capability r
     };
     expect(listed.items).toEqual([expect.objectContaining({ name: 'Daily check', revision: 1 })]);
     const { taskId } = listed.items[0]!;
-    expect(proxy.responses.some((response) => 'token' in response)).toBe(false);
+    expect(proxy.responses.some((response) => response.includes(createToken))).toBe(false);
     expect(proxy.requests.every((request) => request.token === createToken)).toBe(true);
 
     proxy.dropNextResponse('update_scheduled_task');
@@ -211,12 +161,13 @@ it('reads committed writes after lost IPC replies without replay or capability r
       expectedRevision: 1,
       patch: { objective: 'Updated despite lost reply' }
     };
-    const lostUpdate = await createClient.callTool({
-      name: 'update_scheduled_task',
-      arguments: patch
-    });
-    expect(lostUpdate.isError).toBe(true);
-    expect(scheduleToolText(lostUpdate)).toContain('SCHEDULE_IPC_RESPONSE_INVALID');
+    await expect(
+      createClient.callTool({
+        name: 'update_scheduled_task',
+        arguments: patch
+      })
+    ).rejects.toThrow('fixture lost response');
+
     const readback = await createClient.callTool({
       name: 'get_scheduled_task',
       arguments: { taskId }
@@ -263,7 +214,6 @@ it('reads committed writes after lost IPC replies without replay or capability r
     expect(scheduleToolText(released)).toContain('SCHEDULE_CAPABILITY_STALE');
   } finally {
     await Promise.all(clients.map((client) => client.close().catch(() => undefined)));
-    await proxy?.close();
     await bridge.close();
     database.close();
     await rm(home, { recursive: true, force: true });
@@ -345,7 +295,10 @@ it.each(
       titleGeneration: false
     };
     // Exercise public SDK adapters without depending on package-internal test seams.
-    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+    const realFetch = globalThis.fetch;
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      if (new URL(url instanceof Request ? url.url : url).hostname === '127.0.0.1')
+        return realFetch(url, init);
       const round = requests.length;
       const body = JSON.parse(String(init?.body));
       const liteTools = body.input?.find(
@@ -487,7 +440,7 @@ it.each(
             name: 'mar_schedule',
             origin: 'BUILTIN',
             lifecycle: 'EXECUTION',
-            transport: 'STDIO',
+            transport: 'HTTP',
             allowedToolCallers: {
               list_scheduled_tasks: ['direct', 'programmatic'],
               list_scheduled_task_runs: ['direct', 'programmatic'],

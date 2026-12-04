@@ -18,7 +18,7 @@ export interface CompactSnapshotAnchor {
 export type AgentEvent = AgentEventBase &
   (
     | {
-        /** The initial native user input is durable; its content remains in Session history. */
+        /** The durable initial user input was admitted to the execution context. */
         type: 'input.committed';
       }
     | {

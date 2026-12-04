@@ -1,8 +1,11 @@
+import { GoalRuntime } from '../../src/service/goal-runtime.js';
+import { GoalMcpBridge } from '../../src/service/goal-mcp-bridge.js';
+import { ScheduleMcpBridge } from '../../src/service/schedule-mcp-bridge.js';
+import { NotificationMcpBridge } from '../../src/service/notification-mcp-bridge.js';
 import { createRequire } from 'node:module';
 import { createServer as createHttpServer } from 'node:http';
-import { createServer as createNetServer, type Server as NetServer, type Socket } from 'node:net';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, unlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { once } from 'node:events';
@@ -23,7 +26,7 @@ import type {
 } from '../../../mar-agent/src/model/contracts.js';
 import { createAgentWithAdapter } from '../../../mar-agent/src/sdk/agent.js';
 import type { ResolvedMcpServer } from '../../src/mcp/model.js';
-import { MarAgentMcpClientPool } from '../../src/runner/mar-agent/mcp-client-pool.js';
+import { MarAgentMcpClientPool } from '@myagentroam/agent/host/mcp';
 
 const roots: string[] = [];
 afterAll(async () => {
@@ -283,100 +286,53 @@ describe.runIf(process.env['MAR_AGENT_REAL_E2E'] === '1')(
   }
 );
 
-async function builtinFixture(root: string): Promise<{
-  readonly servers: readonly ResolvedMcpServer[];
-  readonly calls: string[];
-  close(): Promise<void>;
-}> {
-  const endpoint =
-    process.platform === 'win32'
-      ? `\\\\.\\pipe\\mar-tool-search-real-${process.pid}-${Date.now()}`
-      : join(root, 'builtins.sock');
+async function builtinFixture(_root: string) {
   const calls: string[] = [];
-  const sockets = new Set<Socket>();
-  const server = createNetServer((socket) => {
-    sockets.add(socket);
-    socket.once('close', () => sockets.delete(socket));
-    socket.setEncoding('utf8');
-    let body = '';
-    socket.on('data', (chunk) => {
-      body += chunk;
-      const newline = body.indexOf('\n');
-      if (newline < 0) return;
-      const request = JSON.parse(body.slice(0, newline)) as {
-        readonly token?: string;
-        readonly tool?: string;
-      };
-      if (request.token !== 'fixture-token' || request.tool === undefined) {
-        socket.end(`${JSON.stringify({ error: 'FIXTURE_CAPABILITY_INVALID' })}\n`);
-        return;
-      }
-      calls.push(request.tool);
-      const result =
-        request.tool === 'get_goal'
-          ? { objective: 'Verify MAR built-in MCP', status: 'active' }
-          : request.tool === 'get_scheduled_task'
-            ? null
-            : request.tool === 'send_notification'
-              ? { submitted: true }
-              : undefined;
-      socket.end(
-        `${JSON.stringify(result === undefined ? { error: 'FIXTURE_TOOL_INVALID' } : { result })}\n`
-      );
-    });
+  const goals = new GoalRuntime(() => undefined);
+  const goal = goals.start('fixture-session', 'Verify MAR built-in MCP');
+  const goalServer = new GoalMcpBridge(
+    goals,
+    () => undefined,
+    (claims) => {
+      calls.push('get_goal');
+      return claims.sessionId;
+    }
+  );
+  const schedule = new ScheduleMcpBridge(
+    async (claims) => claims.sessionId,
+    async (_scope, tool) => {
+      calls.push(tool);
+      return null;
+    }
+  );
+  const notification = new NotificationMcpBridge((claims) => claims, {
+    supported: () => true,
+    send: async ({ callId }) => {
+      calls.push('send_notification');
+      return { callId, submitted: true };
+    }
   });
-  server.listen(endpoint);
-  await once(server, 'listening');
-  const tsx = import.meta.resolve('tsx');
-  const stdio = (name: string, file: string, environment: Record<string, string>) =>
-    ({
-      name,
-      origin: 'BUILTIN',
-      lifecycle: 'EXECUTION',
-      transport: 'STDIO',
-      command: process.execPath,
-      args: ['--import', tsx, file],
-      environment
-    }) satisfies ResolvedMcpServer;
+  const common = { executionId: 'fixture-execution', sessionId: 'fixture-session' };
   return {
     calls,
-    servers: [
-      stdio(
-        'mar_goal',
-        fileURLToPath(new URL('../../src/service/goal-mcp-stdio.ts', import.meta.url)),
-        {
-          MAR_GOAL_MCP_ENDPOINT: endpoint,
-          MAR_GOAL_MCP_TOKEN: 'fixture-token'
-        }
-      ),
-      stdio(
-        'mar_schedule',
-        fileURLToPath(new URL('../../src/service/schedule-mcp-stdio.ts', import.meta.url)),
-        {
-          MAR_SCHEDULE_MCP_ENDPOINT: endpoint,
-          MAR_SCHEDULE_MCP_TOKEN: 'fixture-token'
-        }
-      ),
-      stdio(
-        'mar_notification',
-        fileURLToPath(new URL('../../src/service/notification-mcp-stdio.ts', import.meta.url)),
-        {
-          MAR_NOTIFICATION_MCP_ENDPOINT: endpoint,
-          MAR_NOTIFICATION_MCP_TOKEN: 'fixture-token'
-        }
-      )
-    ],
+    servers: await Promise.all([
+      goalServer.prepare({
+        ...common,
+        workspaceId: 'fixture-workspace',
+        userId: 1,
+        goalId: goal.id,
+        revision: goal.revision
+      }),
+      schedule.prepare({ ...common, workspaceId: 'fixture-workspace', actorUserId: 1 }),
+      notification.prepare({
+        ...common,
+        workspaceId: 'fixture-workspace',
+        userId: 1,
+        source: 'MANUAL'
+      })
+    ]),
     async close() {
-      for (const socket of sockets) socket.destroy();
-      await closeNetServer(server);
-      if (process.platform !== 'win32') await unlink(endpoint).catch(() => undefined);
+      await Promise.all([goalServer.close(), schedule.close(), notification.close()]);
     }
   };
-}
-
-async function closeNetServer(server: NetServer): Promise<void> {
-  if (!server.listening) return;
-  await new Promise<void>((resolve, reject) =>
-    server.close((error) => (error === undefined ? resolve() : reject(error)))
-  );
 }

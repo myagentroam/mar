@@ -286,7 +286,7 @@ test('Idle transitions preserve input and late responses cannot switch back to t
   await expect(page.getByText('第二会话最终回答', { exact: true })).toHaveCount(1);
 });
 
-test('Composer send and stop share submission state without speculative business-state projection', async ({
+test('Composer prioritizes sending without blocking Stop or projecting business state', async ({
   page
 }) => {
   const writes: {
@@ -295,12 +295,9 @@ test('Composer send and stop share submission state without speculative business
     readonly body: string;
   }[] = [];
   let releaseMessageRequest: (() => void) | undefined;
-  let releaseStopRequest: (() => void) | undefined;
+  const stopRequests: (() => void)[] = [];
   const messageRequest = new Promise<void>((resolve) => {
     releaseMessageRequest = resolve;
-  });
-  const stopRequest = new Promise<void>((resolve) => {
-    releaseStopRequest = resolve;
   });
   let releaseWorkspaceRequest!: () => void;
   let workspacePending = false;
@@ -349,7 +346,7 @@ test('Composer send and stop share submission state without speculative business
       csrf: route.request().headers()['x-csrf-token'],
       body: route.request().postData() ?? ''
     });
-    await stopRequest;
+    await new Promise<void>((resolve) => stopRequests.push(resolve));
     await json(route, { error: { code: 'NODE_REJECTED' } }, 409);
   });
 
@@ -371,14 +368,23 @@ test('Composer send and stop share submission state without speculative business
   await input.press('Enter');
   await expect(input).toHaveValue('无需等待回显');
   await expect(page.getByLabel('待执行工作').getByText('无需等待回显')).toHaveCount(0);
-  await expect(page.locator('.composer-submitting')).toContainText('发送中...');
-  await expect(page.locator('.composer-working')).not.toContainText('发送中');
-  await expect(page.getByRole('button', { name: '停止运行' })).toBeDisabled();
+  const status = page.locator('.composer-working').getByRole('status');
+  await expect(status).toHaveText('发送中...');
+  const stop = page.getByRole('button', { name: '停止运行' });
+  await expect(stop).toBeEnabled();
+  await stop.click();
+  await expect.poll(() => stopRequests.length).toBe(1);
+  await expect(stop).toBeDisabled();
+  await expect(status).toHaveText('发送中...');
+  stopRequests[0]!();
+  await expect(stop).toBeEnabled();
+  await expect(status).toHaveText('发送中...');
+
   releaseMessageRequest?.();
+  await expect(status).toBeVisible();
+  await expect(status).not.toHaveText('发送中...');
   await expect(input).toHaveValue('无需等待回显');
   await expect(page.getByLabel('待执行工作').getByText('无需等待回显')).toHaveCount(0);
-
-  await expect(page.locator('.composer-working')).toBeVisible();
   const workspaceRow = page
     .locator('.workspace-tree')
     .getByRole('button', { name: 'project', exact: true })
@@ -390,13 +396,14 @@ test('Composer send and stop share submission state without speculative business
   await rename.getByRole('textbox').fill('renamed-project');
   await rename.getByRole('button', { name: '保存', exact: true }).click();
   await expect.poll(() => workspacePending).toBe(true);
-  await expect(page.getByRole('button', { name: '停止运行' })).toBeEnabled();
-  await page.getByRole('button', { name: '停止运行' }).click();
-  await expect(page.locator('.composer-submitting')).toContainText('发送中...');
-  await expect(page.getByRole('button', { name: '停止运行' })).toBeDisabled();
-  releaseStopRequest?.();
-  await expect(page.locator('.composer-working')).toBeVisible();
-  await expect(page.getByRole('button', { name: '停止运行' })).toBeEnabled();
+  await expect(stop).toBeEnabled();
+  await stop.click();
+  await expect.poll(() => stopRequests.length).toBe(2);
+  await expect(stop).toBeDisabled();
+  await expect(status).toBeVisible();
+  await expect(status).not.toHaveText('发送中...');
+  stopRequests[1]!();
+  await expect(stop).toBeEnabled();
   expect(workspacePending).toBe(true);
   releaseWorkspaceRequest();
   await expect.poll(() => workspacePending).toBe(false);

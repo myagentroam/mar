@@ -1,34 +1,56 @@
-import { existsSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { hasMarctlContext } from '../marctl-guidance.js';
-import type { ResolvedMcpServer } from './model.js';
-import { assertMcpServerNames, NODE_MCP } from './naming.js';
+import { z } from 'zod';
+import { BuiltinMcpEndpoint } from './builtin-endpoint.js';
+import { McpCapabilityToken } from './capability-token.js';
+import { NODE_MCP } from './naming.js';
+import { marctlDescription, marctlInstructions } from '../marctl-guidance.js';
 
-/** Add read-only guidance after credential-bearing MCP configuration has been resolved. */
-export function withMarctlGuide(
-  servers: readonly ResolvedMcpServer[],
-  environment: Readonly<Record<string, string>>
-): readonly ResolvedMcpServer[] {
-  if (!hasMarctlContext({ ...environment, MAR_CTL_CONTEXT_REQUIRED: '1' })) return servers;
-  const javascript = fileURLToPath(new URL('./marctl-guide-stdio.js', import.meta.url));
-  const args = existsSync(javascript)
-    ? [javascript]
-    : [
-        '--import',
-        import.meta.resolve('tsx'),
-        fileURLToPath(new URL('./marctl-guide-stdio.ts', import.meta.url))
-      ];
-  const result: readonly ResolvedMcpServer[] = [
-    ...servers,
-    {
-      name: NODE_MCP.cli.name,
-      origin: 'BUILTIN',
-      lifecycle: 'EXECUTION',
-      transport: 'STDIO',
-      command: process.execPath,
-      args
+const scopeSchema = z.object({
+  userId: z.number().int().positive(),
+  workspaceId: z.string(),
+  sessionId: z.string()
+});
+type Scope = z.infer<typeof scopeSchema>;
+const description =
+  marctlDescription +
+  ' This tool only returns guidance; use your native shell tool to run marctl. Reuse loaded guidance while it remains in context.';
+
+/** Serves the same read-only CLI guide to any Runner without exposing CLI credentials. */
+export class MarctlGuideMcp {
+  readonly #tokens = new McpCapabilityToken(NODE_MCP.cli.name, scopeSchema);
+  readonly #endpoint = new BuiltinMcpEndpoint({
+    name: NODE_MCP.cli.name,
+    instructions: description,
+    callers: { [NODE_MCP.cli.tools.load]: ['direct', 'programmatic'] },
+    verify: (token) => this.#tokens.verify(token),
+    register: (server, context) => {
+      server.registerTool(
+        NODE_MCP.cli.tools.load,
+        {
+          description,
+          inputSchema: {},
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+            openWorldHint: false
+          }
+        },
+        async () => {
+          if (!this.isCurrent(context().claims)) throw new Error('MARCTL_GUIDE_CAPABILITY_STALE');
+          return { content: [{ type: 'text', text: marctlInstructions }] };
+        }
+      );
     }
-  ];
-  assertMcpServerNames(result);
-  return result;
+  });
+
+  constructor(private readonly isCurrent: (scope: Scope) => boolean) {}
+
+  prepare(scope: Scope) {
+    // The guide is static, so its credentials don't need an Execution or a clock.
+    return this.#endpoint.descriptor(this.#tokens.sign(scope));
+  }
+
+  close() {
+    return this.#endpoint.close();
+  }
 }

@@ -14,7 +14,6 @@ import { NodeDatabase } from '../../src/database.js';
 import type { NodeRuntimeState } from '../../src/runtime-state.js';
 import { ClaudeCodeRunner } from '../../src/runner/claude-code-runner.js';
 import type { NodeAgentSession } from '../../src/session/contracts.js';
-import { ClaudeChannelGate } from '../../src/runner/claude/claude-channel.js';
 import {
   preparedDatabase,
   attachSocket,
@@ -40,7 +39,7 @@ afterEach(() => {
     rmSync(directory, { recursive: true, force: true });
 });
 
-describe('Claude Run queue, Channel, and lifecycle', () => {
+describe('Claude Run queue and lifecycle', () => {
   it('looks up owned native aliases without scanning the full registry and maintains reassignment', () => {
     const runner = new ClaudeCodeRunner();
     const first = { id: 'managed-first' } as NodeAgentSession;
@@ -96,11 +95,9 @@ describe('Claude Run queue, Channel, and lifecycle', () => {
     runner.execution.runs.set('run', {
       marSessionId: 'session',
       cwd: '/workspace',
-      gate: new ClaudeChannelGate('session'),
       handle: {
         completed: Promise.resolve(),
         interrupt: async () => {},
-        deliver: async () => {},
         cancel
       }
     });
@@ -122,8 +119,8 @@ describe('Claude Run queue, Channel, and lifecycle', () => {
     }
   });
 
-  it('routes external Channel input through the message coordinator and assigns it to the continuous Run of the requesting user', async () => {
-    const database = new NodeDatabase(':memory:', 'node-claude-channel-continuous-run');
+  it('keeps queued input on the continuous Run of the requesting user', async () => {
+    const database = new NodeDatabase(':memory:', 'node-claude-queue-ownership');
     const workspace = database.saveWorkspace({
       path: temporaryWorkspace(),
       kind: 'DIRECTORY',
@@ -137,7 +134,6 @@ describe('Claude Run queue, Channel, and lifecycle', () => {
     const internals = connector as unknown as {
       runtime: {
         createAgentSession(input: Record<string, unknown>): { readonly id: string };
-        setChannelToken(sessionId: string, token: string): void;
         sessionQueue(sessionId: string): { readonly itemIds: readonly string[] };
         activeSessionRun(sessionId: string): { readonly id: string } | undefined;
       };
@@ -149,17 +145,15 @@ describe('Claude Run queue, Channel, and lifecycle', () => {
       runner: 'claude-code',
       cwd: workspace.path
     });
-    const token = 'channel-token-for-continuous-run';
-    internals.runtime.setChannelToken(session.id, token);
     vi.spyOn(internals.continuousRunCoordinator, 'schedule').mockImplementation(() => undefined);
 
     try {
       await expect(
-        internals.executeNodeOperation('session.channel.message', {
+        internals.executeNodeOperation('session.message', {
           sessionId: session.id,
-          token,
-          clientMessageId: 'channel-first',
-          content: 'first external message',
+          deliveryIntent: 'QUEUE',
+          clientMessageId: 'owner-first',
+          content: 'first message',
           __requestUserId: 7
         })
       ).resolves.toMatchObject({ delivery: 'STARTED' });
@@ -167,21 +161,21 @@ describe('Claude Run queue, Channel, and lifecycle', () => {
       expect(active).toBeDefined();
 
       await expect(
-        internals.executeNodeOperation('session.channel.message', {
+        internals.executeNodeOperation('session.message', {
           sessionId: session.id,
-          token,
-          clientMessageId: 'channel-next',
-          content: 'subsequent external message',
+          deliveryIntent: 'QUEUE',
+          clientMessageId: 'owner-next',
+          content: 'subsequent message',
           __requestUserId: 7
         })
       ).resolves.toMatchObject({ delivery: 'QUEUED', run: { id: active?.id } });
       expect(internals.runtime.sessionQueue(session.id).itemIds).toHaveLength(1);
 
       await expect(
-        internals.executeNodeOperation('session.channel.message', {
+        internals.executeNodeOperation('session.message', {
           sessionId: session.id,
-          token,
-          clientMessageId: 'channel-other-user',
+          deliveryIntent: 'QUEUE',
+          clientMessageId: 'other-user',
           content: 'message from another user',
           __requestUserId: 8
         })
@@ -484,77 +478,7 @@ describe('Claude Run queue, Channel, and lifecycle', () => {
     connector.stop();
   });
 
-  it('reports STEERED only after the managed SDK stream consumes the Channel message', async () => {
-    let input: AsyncIterator<unknown> | undefined;
-    const connector = new NodeConnector({
-      reconnect: false,
-      capabilities: capabilities(),
-      claudeClient: new ClaudeAgentSdkAdapter(
-        bindings((request) => {
-          if (typeof request.prompt !== 'string') input = request.prompt[Symbol.asyncIterator]();
-          return pendingStream();
-        })
-      )
-    });
-    const sent = attachSocket(connector);
-    const runtime = (
-      connector as unknown as {
-        runtime: { lastRunSequence(id: string): number };
-      }
-    ).runtime;
-    const receive = (
-      connector as unknown as { handleMessage(raw: string): void }
-    ).handleMessage.bind(connector);
-    receive(
-      JSON.stringify(
-        createEnvelope('run.start', {
-          runId: 'channel-run',
-          sessionId: 'channel-session',
-          runner: 'claude-code',
-          input: 'initial',
-          cwd: '/workspace'
-        })
-      )
-    );
-    await eventually(() => sent.some((message) => message.type === 'session.channel.ready'));
-    await input?.next();
-    const ready = sent.find((message) => message.type === 'session.channel.ready');
-    receive(
-      JSON.stringify(
-        createEnvelope('session.channel.message', {
-          sessionId: 'channel-session',
-          id: 'message-1',
-          senderId: 'admin',
-          token: ready?.payload.token,
-          content: 'inserted'
-        })
-      )
-    );
-    receive(
-      JSON.stringify(
-        createEnvelope('session.channel.message', {
-          sessionId: 'channel-session',
-          id: 'message-1',
-          senderId: 'admin',
-          token: ready?.payload.token,
-          content: 'duplicate must not be delivered'
-        })
-      )
-    );
-    expect(sent).toContainEqual(
-      expect.objectContaining({
-        type: 'ack',
-        payload: { type: 'session.channel.message', delivery: 'PENDING_RECEIPT' }
-      })
-    );
-    expect(sent.some((message) => message.payload?.eventType === 'channel.delivery')).toBe(false);
-    const sequenceBeforeDelivery = runtime.lastRunSequence('channel-run');
-    await input?.next();
-    await eventually(() => runtime.lastRunSequence('channel-run') === sequenceBeforeDelivery + 1);
-    expect(sent.some((message) => message.payload?.eventType === 'channel.delivery')).toBe(false);
-  });
-
-  it('settles the Run and releases its lease when the Channel stream remains open after result', async () => {
+  it('settles the Run and releases its lease when the SDK stream remains open after result', async () => {
     const database = preparedDatabase();
     let closed = 0;
     const connector = new NodeConnector({
@@ -587,7 +511,7 @@ describe('Claude Run queue, Channel, and lifecycle', () => {
     });
     const run = runtime.createMessageRun({
       sessionId: session.id,
-      clientMessageId: 'result-with-open-channel',
+      clientMessageId: 'result-with-open-stream',
       content: 'run'
     }).run;
     receive(
@@ -606,7 +530,7 @@ describe('Claude Run queue, Channel, and lifecycle', () => {
       id: 'native-1',
       externalSessionId: 'native-1'
     });
-    expect(runtime.findMessageSubmission('native-1', 'result-with-open-channel')).toMatchObject({
+    expect(runtime.findMessageSubmission('native-1', 'result-with-open-stream')).toMatchObject({
       run: { id: run.id, sessionId: 'native-1', status: 'SUCCEEDED' }
     });
     expect(runner.execution.runs.size).toBe(0);
@@ -615,6 +539,76 @@ describe('Claude Run queue, Channel, and lifecycle', () => {
     expect(closed).toBe(1);
     connector.stop();
   });
+
+  it.each([{ status: 'FAILED' }, { status: 'INTERRUPTED' }, { status: 'CANCELLED' }])(
+    'settles a Run as $status when the SDK stream closes before sending a result',
+    async ({ status }) => {
+      const endStream = Promise.withResolvers<void>();
+      const connector = new NodeConnector({
+        reconnect: false,
+        capabilities: capabilities(),
+        database: preparedDatabase(),
+        claudeClient: new ClaudeAgentSdkAdapter(
+          bindings(({ prompt }) => ({
+            ...pendingStream(),
+            async next() {
+              if (typeof prompt !== 'string') await prompt[Symbol.asyncIterator]().next();
+              await endStream.promise;
+              return { value: undefined, done: true } as const;
+            }
+          }))
+        )
+      });
+      attachSocket(connector);
+      const { runtime, runEventBridge } = connector as unknown as {
+        runtime: NodeRuntimeState;
+        runEventBridge: import('../../src/service/node-run-event-bridge.js').NodeRunEventBridge;
+      };
+      const emitRun = vi.spyOn(runEventBridge, 'emitRun');
+      const session = runtime.createAgentSession({
+        workspaceId: 'workspace-1',
+        runner: 'claude-code',
+        cwd: '/workspace'
+      });
+      const run = runtime.createMessageRun({
+        sessionId: session.id,
+        clientMessageId: 'result-missing',
+        content: 'run'
+      }).run;
+      try {
+        receive(
+          connector,
+          createEnvelope('run.start', {
+            runId: run.id,
+            sessionId: session.id,
+            runner: 'claude-code',
+            input: 'run',
+            cwd: '/workspace'
+          })
+        );
+        await eventually(() => runtime.getRun(run.id)?.status === 'RUNNING');
+        if (status !== 'FAILED') runtime.transitionRun(run.id, 'CANCELLING');
+        if (status === 'INTERRUPTED') runtime.requestExecutionInterrupt(run.id);
+        endStream.resolve();
+        await eventually(() => runtime.getRun(run.id) === undefined);
+        expect(runtime.findMessageSubmission(session.id, 'result-missing')).toMatchObject({
+          run: { id: run.id, status: status === 'CANCELLED' ? 'INTERRUPTED' : status }
+        });
+        if (status !== 'FAILED')
+          expect(emitRun).toHaveBeenCalledWith(run.id, 'run.completed', { status }, status);
+        const failures = runtime
+          .conversationTurnForRun(run.id)
+          ?.items.filter(({ kind }) => kind === 'error');
+        if (status === 'FAILED')
+          expect(failures).toMatchObject([{ payload: { code: 'CLAUDE_RESULT_MISSING' } }]);
+        else expect(failures).toEqual([]);
+        expect(runtime.activeWorkspaceLeaseCount()).toBe(0);
+      } finally {
+        endStream.resolve();
+        connector.stop();
+      }
+    }
+  );
 
   it('keeps expired Claude approvals in memory, rejects SDK tools, and emits an event', async () => {
     const database = preparedDatabase();

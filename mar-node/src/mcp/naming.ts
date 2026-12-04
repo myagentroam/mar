@@ -18,8 +18,7 @@ export const NODE_MCP = {
     name: 'mar_notification',
     tools: { send: 'send_notification' }
   },
-  computer: { name: 'mar_computer', tools: { exec: 'exec', wait: 'wait' } },
-  channel: { name: 'mar_channel', tools: { reply: 'reply' } }
+  computer: { name: 'mar_computer', tools: { exec: 'exec', wait: 'wait' } }
 } as const;
 
 const { version } = createRequire(import.meta.url)('../../package.json') as { version: string };

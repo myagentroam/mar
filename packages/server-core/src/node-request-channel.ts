@@ -186,6 +186,9 @@ export class NodeRequestChannel {
                 ? {}
                 : { marctlExecutionResources: user.marctlExecutionResources }),
               ...(user.usageGrant === undefined ? {} : { usageGrant: user.usageGrant }),
+              ...(user.browserUseEnabled === undefined
+                ? {}
+                : { browserUseEnabled: user.browserUseEnabled }),
               nodeId,
               operation,
               requestId: id,

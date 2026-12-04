@@ -6,9 +6,8 @@ import type {
   RunnerCommandState
 } from '@myagentroam/protocol';
 import { createEnvelope } from '@myagentroam/protocol';
-import type { ClaudeChannelRunHandle, ClaudeImageAttachment } from './claude-agent-sdk.js';
+import type { ClaudeRunHandle, ClaudeImageAttachment } from './claude-agent-sdk.js';
 import { denyPermission } from './claude-agent-sdk.js';
-import { ClaudeChannelGate } from './claude-channel.js';
 import type { NodeAgentSession } from '../../session/contracts.js';
 import { nodeExecutionEnvironment } from '../../node-execution-environment.js';
 import type { RunnerExecutionStatus } from '../contracts.js';
@@ -45,6 +44,7 @@ export interface ClaudeManagedRunHost<TAttachment extends ClaudeRunnerImageAttac
     initiatedByUserId?: number;
   }): void;
   run(runId: string): { readonly status: string } | undefined;
+  interrupted(runId: string): boolean;
   hasActiveSessionLease(sessionId: string): boolean;
   session(sessionId: string): NodeAgentSession | undefined;
   completeCancelled(runId: string, cwd: string): boolean;
@@ -63,7 +63,6 @@ export interface ClaudeManagedRunHost<TAttachment extends ClaudeRunnerImageAttac
   send(type: string, payload: unknown): void;
   emitItem(runId: string, item: PublicConversationItem): void;
   syncTitle(sessionId: string, nativeSessionId: string, cwd: string): Promise<void>;
-  setChannelToken(sessionId: string, token: string): void;
   commandState(sessionId: string, commandId: string): RunnerCommandState | undefined;
   setCommandState(sessionId: string, state: RunnerCommandState): void;
   clearCommandState(sessionId: string, commandId: string): void;
@@ -203,8 +202,8 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
         ? { externalSessionId: payload.externalSessionId }
         : {})
     });
-    // An insert request may interrupt a Claude Run while its SDK Channel is
-    // still starting. Do not start that stale Channel after the replacement
+    // An insert request may interrupt a Claude Run while its SDK stream is
+    // still starting. Do not start that stale stream after the replacement
     // message has been accepted; emit its terminal projection to release the
     // replacement queued behind it.
     if (this.host.run(runId)?.status === 'INTERRUPTED') {
@@ -230,7 +229,7 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
         merge: true
       });
     let terminal = false;
-    let handle: ClaudeChannelRunHandle | undefined;
+    let handle: ClaudeRunHandle | undefined;
     const toolKinds = new Map<string, PublicConversationItem['kind']>();
     const toolInputs = new Map<string, { name: string; input: unknown; inputTruncated: boolean }>();
     const knownSubagents = new Map<string, string>();
@@ -276,7 +275,6 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
       handle?.cancel();
     };
     try {
-      const gate = new ClaudeChannelGate(sessionId);
       const responseLatency = new ResponseLatencyTracker();
       const generationTiming = new GenerationTimingTracker();
       const finalOutputTokens = new Map<string, number>();
@@ -296,7 +294,7 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
         if (result !== undefined)
           this.host.emit(runId, 'run.performance', { tokensPerSecond: result.tokensPerSecond });
       };
-      handle = this.runner.startChannel({
+      handle = this.runner.start({
         prompt: payload.input,
         cwd,
         ...(typeof payload.externalSessionId === 'string'
@@ -344,7 +342,6 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
               this.host.requestUserInput(runId, toolInput, options.toolUseID))
             : this.host.requestApproval(runId, toolName, toolInput);
         },
-        onChannelReply: (content) => this.host.emit(runId, 'channel.reply', { content }),
         onMessage: (message) => {
           if (terminal) return;
           usage.observe(message);
@@ -657,10 +654,8 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
             this.host.emit(runId, 'turn.completed', {
               subtype
             });
-            // A Channel uses a long-lived input iterable. Receiving an SDK
-            // result completes this AgentRun even though that iterable can
-            // remain open waiting for another user turn; waiting only for
-            // stream closure would leave the WorkspaceLease permanently held.
+            // The SDK input stays open for control until this result. Settle the
+            // Execution here rather than holding the WorkspaceLease until stream closure.
             finish(
               subtype === 'success' && record.is_error !== true ? 'SUCCEEDED' : 'FAILED',
               subtype === 'success' && record.is_error !== true ? 'run.completed' : 'run.failed',
@@ -672,12 +667,22 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
           }
         }
       });
-      this.runner.execution.runs.set(runId, { marSessionId: sessionId, cwd, handle, gate });
-      this.host.setChannelToken(sessionId, gate.token);
-      this.host.send('session.channel.ready', { sessionId, token: gate.token });
+      this.runner.execution.runs.set(runId, { marSessionId: sessionId, cwd, handle });
       this.host.emit(runId, 'run.running', {}, 'RUNNING');
       void handle.completed.then(
-        () => finish('SUCCEEDED', 'run.completed', { subtype: 'stream_closed' }),
+        () => {
+          if (terminal) return;
+          if (this.host.run(runId)?.status === 'CANCELLING') {
+            const status = this.host.interrupted(runId) ? 'INTERRUPTED' : 'CANCELLED';
+            finish(status, 'run.completed', { status });
+            return;
+          }
+          // EOF only describes the transport; it cannot confirm a successful turn.
+          finish('FAILED', 'run.failed', {
+            code: 'CLAUDE_RESULT_MISSING',
+            message: 'The Claude SDK stream closed before reporting a result.'
+          });
+        },
         (error: unknown) =>
           finish('FAILED', 'run.failed', { code: safeErrorCode(error, 'CLAUDE_RUN_FAILED') }, error)
       );

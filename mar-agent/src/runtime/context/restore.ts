@@ -94,7 +94,8 @@ export async function restoreMessages(
     if (
       (applied ||
         ((record.type === 'turn.user' || record.type === 'extension.input') &&
-          payload.deferred !== true)) &&
+          payload.deferred !== true &&
+          payload.initialReceipt !== true)) &&
       typeof payload.prompt === 'string'
     ) {
       const content = typeof payload.modelText === 'string' ? payload.modelText : payload.prompt;

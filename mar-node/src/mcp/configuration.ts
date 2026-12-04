@@ -16,9 +16,6 @@ export function resolveMcpServers(
     ...(secrets['MAR_CTL_SERVER_URL'] === undefined
       ? {}
       : { MAR_CTL_SERVER_URL: secrets['MAR_CTL_SERVER_URL'] }),
-    ...(secrets['MAR_CTL_USER_TOKEN'] === undefined
-      ? {}
-      : { MAR_CTL_USER_TOKEN: secrets['MAR_CTL_USER_TOKEN'] }),
     MAR_CTL_CONTEXT_REQUIRED: '1'
   };
   const mcpEnvironment = (provided: Readonly<Record<string, string>>) =>
@@ -45,16 +42,20 @@ export function resolveMcpServers(
       )
       .digest('hex');
     const authorizationIdentity = secrets['MAR_USERNAME']?.trim() || undefined;
+    // Only explicit references give this MCP the per-Execution marctl credential.
+    let executionCredential = false;
     const resolveReferences = (
       candidate: unknown
     ): Readonly<Record<string, string>> | undefined => {
       if (!isRecord(candidate)) return {};
       const result: Record<string, string> = {};
-      for (const [name, reference] of Object.entries(candidate)) {
+      for (const [key, reference] of Object.entries(candidate)) {
         if (!isRecord(reference) || typeof reference['secretName'] !== 'string') return undefined;
-        const secret = secrets[reference['secretName']];
+        const name = reference['secretName'];
+        const secret = secrets[name];
         if (secret === undefined) return undefined;
-        result[name] = secret;
+        if (name === 'MAR_CTL_USER_TOKEN') executionCredential = true;
+        result[key] = secret;
       }
       return result;
     };
@@ -65,6 +66,7 @@ export function resolveMcpServers(
       result.push({
         name: record['serverName'],
         origin: 'USER',
+        ...(executionCredential ? { lifecycle: 'EXECUTION' as const } : {}),
         sourceIdentity,
         ...(authorizationIdentity === undefined ? {} : { authorizationIdentity }),
         transport: 'STDIO' as const,
@@ -87,6 +89,7 @@ export function resolveMcpServers(
       result.push({
         name: record['serverName'],
         origin: 'USER',
+        ...(executionCredential ? { lifecycle: 'EXECUTION' as const } : {}),
         sourceIdentity,
         ...(authorizationIdentity === undefined ? {} : { authorizationIdentity }),
         transport: 'HTTP' as const,

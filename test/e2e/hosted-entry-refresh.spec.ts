@@ -565,8 +565,8 @@ async function openHostedSend(
   const composer = page.locator('form.composer-host');
   const input = composer.locator('textarea');
   const send = composer.locator('.hosted-send-button');
-  const sending = composer.locator('.composer-submitting');
   const working = composer.locator('.composer-working');
+  const sending = working.locator('.composer-submitting');
   const elapsed = composer.locator('.composer-elapsed');
   const prompt = 'Display this only from Hosted Watch.';
   const message = page.locator('.hosted-timeline-scroll').getByText(prompt, { exact: true });
@@ -1136,7 +1136,8 @@ test('Hosted send displays only request feedback before Watch, including after H
     await expect(f.send).toBeDisabled();
     await expect(f.input).toHaveValue(f.prompt);
     await expect(f.message).toHaveCount(0);
-    await expect(f.working).toHaveCount(0);
+    await expect(f.working.getByRole('status')).toHaveText('Sending...');
+    await expect(f.working.locator('.mar-busy-indicator')).toHaveCount(0);
     await expect(f.elapsed).toHaveCount(0);
     await f.composer.evaluate((form: HTMLFormElement) => form.requestSubmit());
 
@@ -1173,12 +1174,17 @@ test('Hosted send displays only request feedback before Watch, including after H
     await expect(f.elapsed).toBeVisible();
     await page.mouse.move(0, 0);
     await page.screenshot({ path: testInfo.outputPath('chat-running-dark.png') });
+
+    await f.emitRun('CANCELLING');
+    await expect(f.working.getByRole('status')).toHaveText('Stopping');
+    await expect(f.working.locator('.mar-busy-indicator')).toHaveCSS('color', 'rgb(77, 163, 255)');
+    await expect(f.elapsed).toBeVisible();
   } finally {
     f.release();
   }
 });
 
-test('Hosted send shows Watch activity immediately and does not revive a terminal Run on HTTP success', async ({
+test('Hosted send shows Watch messages immediately but gives sending status priority over Run activity', async ({
   page
 }) => {
   const f = await openHostedSend(page);
@@ -1187,24 +1193,19 @@ test('Hosted send shows Watch activity immediately and does not revive a termina
     await f.send.click();
     await expect.poll(() => f.requests.length).toBe(1);
     const ring = f.working.locator('.mar-busy-indicator');
-    const activityColor = 'rgb(77, 163, 255)';
     await f.emitRun();
-    await expect(f.sending).toBeVisible();
     await expect(f.message).toBeVisible();
-    await expect(f.working).toBeVisible();
-    await expect(f.working.getByRole('status')).toHaveText('Running');
-    await expect(f.working).toHaveCSS('color', activityColor);
-    await expect(ring).toHaveCSS('color', activityColor);
-    await expect(f.elapsed).toBeVisible();
+    await expect(f.working.getByRole('status')).toHaveText('Sending...');
+    await expect(ring).toHaveCount(0);
+    await expect(f.elapsed).toHaveCount(0);
 
     await f.emitRun('CANCELLING');
-    await expect(f.working.getByRole('status')).toHaveText('Stopping');
-    await expect(f.working).toHaveCSS('color', activityColor);
-    await expect(ring).toHaveCSS('color', activityColor);
-    await expect(f.elapsed).toBeVisible();
+    await expect(f.working.getByRole('status')).toHaveText('Sending...');
+    await expect(ring).toHaveCount(0);
+    await expect(f.elapsed).toHaveCount(0);
 
     await f.emitRun('SUCCEEDED');
-    await expect(f.working).toHaveCount(0);
+    await expect(f.working.getByRole('status')).toHaveText('Sending...');
     await expect(f.elapsed).toHaveCount(0);
     await expect(f.sending).toBeVisible();
     f.reply();

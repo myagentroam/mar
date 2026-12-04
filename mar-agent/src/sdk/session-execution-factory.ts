@@ -32,7 +32,7 @@ import {
   ExecutionContextCoordinator,
   previousNaturalTurnGc
 } from './execution-context-coordinator.js';
-import { createExecutionInput } from './execution-input.js';
+import { createExecutionInput, receiveInitialUserInput } from './execution-input.js';
 import { createExecutionModelContext } from './execution-model-context.js';
 import { ExecutionModelLifecycle } from './execution-model-lifecycle.js';
 import { createExecutionModelRequest } from './execution-model-request.js';
@@ -120,6 +120,7 @@ export function createSessionExecutionFactory(ports: {
       | 'modelUsage'
       | 'listMcpToolCatalog'
       | 'listMcpTools'
+      | 'prepareExecution'
       | 'listExecutionExtensions'
     >;
   store: Pick<
@@ -378,15 +379,35 @@ export function createSessionExecutionFactory(ports: {
                 }
               }
             });
-          },
-          refreshAdapters: () => refreshSessionAdapters(executionModelGeneration)
+          }
         });
+        const received =
+          mode !== 'compact' && internal.inputSource === undefined
+            ? await receiveInitialUserInput({
+                store,
+                sessionId,
+                executionId,
+                turnId,
+                request: input,
+                source: internal.extensionSource,
+                signal: controller.signal,
+                recordCommit: (state) => executionOwner.recordInitialInputCommit(state)
+              })
+            : undefined;
+        controller.signal.throwIfAborted();
+        await host.prepareExecution?.(sessionId, controller.signal);
+        await refreshSessionAdapters(executionModelGeneration);
         const {
           todo,
-          contextRecords,
+          contextRecords: storedContextRecords,
           generation: contextualWorldStateGeneration,
           world: initialContextualWorldState
         } = await sessionRuntime.restoreExecutionState(store, sessionWriterOwner);
+        // A just-received input is not part of the prior model context or usage boundary.
+        const contextRecords =
+          received === undefined
+            ? storedContextRecords
+            : storedContextRecords.filter((record) => record.recordId !== received.recordId);
         const compactMayContainAgentInstructions = contextRecords.some(
           (record) => compactSummaryFromCheckpoint(record) !== undefined
         );
@@ -864,6 +885,7 @@ export function createSessionExecutionFactory(ports: {
             internal,
             recordInitialInputCommit: (state) => executionOwner.recordInitialInputCommit(state),
             notifyInitialUserInput: () => emit({ type: 'input.committed' }),
+            received,
             restoredImages: hasRestoredUserImages,
             operation,
             admit: (content, call, write) =>
@@ -886,7 +908,7 @@ export function createSessionExecutionFactory(ports: {
             }
           });
           if (!entered) return { inputHandled: true as const };
-          executionOwner.acceptSteer(
+          await executionOwner.acceptSteer(
             createNativeSteer({
               executionId,
               inputs,

@@ -826,59 +826,6 @@ export function registerSessionRunRoutes(input: {
     }
   );
 
-  app.get<{ Params: { sessionId: string }; Querystring: { nodeId?: string } }>(
-    '/api/agent-sessions/:sessionId/channel-token',
-    async (request, reply) => {
-      const admin = protectedAdmin(database, request, reply);
-      if (admin === undefined) return;
-      if (typeof request.query.nodeId !== 'string' || request.query.nodeId.length === 0) {
-        return sendError(reply, 400, 'NODE_ID_REQUIRED');
-      }
-      try {
-        return reply.send(
-          await requestUserNode(nodeControl, admin, request.query.nodeId, 'session.channel.token', {
-            sessionId: request.params.sessionId
-          })
-        );
-      } catch (error) {
-        return databaseError(reply, error);
-      }
-    }
-  );
-
-  app.post<{
-    Params: { sessionId: string };
-    Body: { nodeId?: unknown; token?: unknown; content?: unknown; clientMessageId?: unknown };
-  }>('/api/agent-sessions/:sessionId/channel-messages', async (request, reply) => {
-    if (!isAllowedOrigin(request, publicOrigin)) return sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
-    const admin = protectedAdmin(database, request, reply);
-    if (admin === undefined) return;
-    if (!validCsrf(request, admin)) return sendError(reply, 403, 'CSRF_INVALID');
-    const { nodeId, token, content, clientMessageId } = request.body ?? {};
-    if (
-      typeof nodeId !== 'string' ||
-      typeof token !== 'string' ||
-      typeof content !== 'string' ||
-      content.length === 0 ||
-      typeof clientMessageId !== 'string' ||
-      clientMessageId.length === 0
-    ) {
-      return sendError(reply, 400, 'MESSAGE_INVALID');
-    }
-    try {
-      return reply.code(202).send(
-        await requestUserNode(nodeControl, admin, nodeId, 'session.channel.message', {
-          sessionId: request.params.sessionId,
-          token,
-          content,
-          clientMessageId
-        })
-      );
-    } catch (error) {
-      return databaseError(reply, error);
-    }
-  });
-
   app.post<{
     Params: { sessionId: string };
     Body: {

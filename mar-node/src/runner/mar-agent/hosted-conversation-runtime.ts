@@ -41,7 +41,7 @@ import {
   marAgentGeneratedImageSources,
   marAgentGeneratedImagesDirectory
 } from './generated-images.js';
-import { MarAgentMcpClientPool } from './mcp-client-pool.js';
+import { LocalMcpClient, MarAgentMcpClientCache } from '@myagentroam/agent/host/mcp';
 import {
   MarAgentRuntimeModelFactory,
   sdkModelConfigurations,
@@ -114,7 +114,7 @@ interface ActiveExecution {
 
 /**
  * Opens one short-lived MAR Agent Host per hosted Run so template mounts cannot leak across Run
- * boundaries. Conversation-scoped tmp and Session history may remain available to later Runs.
+ * boundaries. The runtime owns an SDK cache for reusable MCP leases, not the Run's stdio processes.
  */
 export class MarAgentHostedConversationRuntime implements HostedConversationRuntime {
   readonly #createAgent: typeof createAgent;
@@ -134,6 +134,7 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
   readonly #webFetch: WebFetchHandler | undefined;
   readonly #invalidateWebSession: MarAgentHostedConversationRuntimeOptions['invalidateWebSession'];
   readonly #active = new Map<string, ActiveExecution>();
+  readonly #mcpClients = new MarAgentMcpClientCache();
   readonly #modelFactory: Pick<MarAgentRuntimeModelFactory, 'create'>;
   readonly #registerNativeImages:
     | ((
@@ -289,7 +290,8 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
       session = await agent.openSession(input.sessionId);
       input.signal?.throwIfAborted();
       execution = session.run({
-        prompt: input.prompt,
+        prompt: input.userPrompt,
+        ...(input.prompt === input.userPrompt ? {} : { modelText: input.prompt }),
         clientMessageId: input.clientMessageId,
         modelId: input.modelId,
         permissionMode: 'full-access',
@@ -304,10 +306,10 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
     const startedAt = this.#now();
     let settled = false;
     const normalizer = new MarAgentConversationNormalizer();
-    const titleInputCommitted = Promise.withResolvers<string | undefined>();
+    const titleInputCommitted = Promise.withResolvers<boolean>();
     const automaticTitle = titleInputCommitted.promise
-      .then(async (expectedTitle) => {
-        if (expectedTitle !== undefined && !titleController.signal.aborted) {
+      .then(async (committed) => {
+        if (committed && metadata?.automaticTitlePending && !titleController.signal.aborted) {
           const title = await this.#generateTitle({
             models: sdkModelConfigurations(
               models.filter((model) => input.models.some((candidate) => candidate.id === model.id))
@@ -332,7 +334,7 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
             const saved = await agent
               .setSessionTitle(input.sessionId, title, {
                 automatic: true,
-                expectedTitle,
+                expectedTitle: metadata.title,
                 executionId: execution.executionId
               })
               .catch(() => false);
@@ -347,12 +349,8 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
     const completion = (async () => {
       try {
         for await (const event of execution) {
-          if (
-            event.type === 'input.committed' &&
-            metadata?.automaticTitlePending &&
-            input.userPrompt.trim().length > 0
-          )
-            titleInputCommitted.resolve(metadata.title);
+          if (event.type === 'input.committed' && input.userPrompt.trim().length > 0)
+            titleInputCommitted.resolve(true);
           await this.#onEvent?.(input.conversationId, event);
           for (const projected of projectHostedEvent(
             normalizer,
@@ -366,7 +364,7 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
             await input.onEvent?.(projected);
         }
         const result = await execution.result();
-        titleInputCommitted.resolve(undefined);
+        titleInputCommitted.resolve(false);
         await automaticTitle;
         return {
           status:
@@ -384,7 +382,7 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
         };
       } finally {
         titleController.abort();
-        titleInputCommitted.resolve(undefined);
+        titleInputCommitted.resolve(false);
         await automaticTitle;
         settled = true;
         this.#active.delete(input.sessionId);
@@ -425,7 +423,22 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
       }
     };
     this.#active.set(input.sessionId, { handle, completion });
-    return handle;
+    const abort = () => {
+      handle.cancel();
+    };
+    if (input.signal?.aborted) abort();
+    else input.signal?.addEventListener('abort', abort, { once: true });
+    try {
+      if ((await execution.initialInputCommit()) !== true) {
+        handle.cancel();
+        await completion.catch(() => undefined);
+        input.signal?.throwIfAborted();
+        throw new Error('MESSAGE_INPUT_NOT_CONFIRMED');
+      }
+      return handle;
+    } finally {
+      input.signal?.removeEventListener('abort', abort);
+    }
   }
 
   async releaseSession(input: HostedConversationRuntimeHistoryInput): Promise<void> {
@@ -441,6 +454,7 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
       execution.handle.cancel('shutdown');
     }
     await Promise.allSettled(active.map((execution) => execution.completion));
+    await this.#mcpClients.close();
   }
 
   async #readGeneratedTitle(homeDirectory: string, sessionId: string): Promise<string | undefined> {
@@ -472,7 +486,7 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
     signal?: AbortSignal
   ): Promise<{
     readonly agent: Agent;
-    readonly mcp?: MarAgentMcpClientPool;
+    readonly mcp?: LocalMcpClient;
     readonly closeImages: () => Promise<void>;
     readonly models: readonly MarAgentRuntimeModel[];
   }> {
@@ -483,13 +497,14 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
         : undefined;
     const mcp =
       'mcpServers' in input && input.mcpServers.length > 0
-        ? await MarAgentMcpClientPool.connect(input.mcpServers, input.workspaceDirectory, {
-            authorizationScope: JSON.stringify([input.homeDirectory, input.sessionId]),
-            processExecutor: input.processExecutor,
-            ...(signal === undefined ? {} : { signal }),
-            owner: {
-              sessionId: input.sessionId,
-              executionId: input.clientMessageId
+        ? new LocalMcpClient({
+            servers: input.mcpServers,
+            cwd: input.workspaceDirectory,
+            clientCache: this.#mcpClients,
+            connection: {
+              authorizationScope: JSON.stringify([input.homeDirectory, input.sessionId]),
+              processExecutor: input.processExecutor,
+              owner: { sessionId: input.sessionId, executionId: input.clientMessageId }
             }
           })
         : undefined;
@@ -568,16 +583,7 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
         restrictPaths: true,
         workspaceWritable: false,
         pathMounts: hostedPathMounts(input),
-        ...(mcp === undefined
-          ? {}
-          : {
-              mcpCatalog: () => mcp.catalog(),
-              callMcp: (
-                call: { name: string; arguments: unknown },
-                signal: AbortSignal,
-                context?: import('@myagentroam/agent/host').McpToolCallContext
-              ) => mcp.call(call.name, call.arguments, signal, context?.expectedTool)
-            })
+        ...(mcp === undefined ? {} : { mcpClient: mcp })
       });
     } catch (error) {
       await closeImages();

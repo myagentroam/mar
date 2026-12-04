@@ -68,6 +68,7 @@ export interface AgentHost {
   readonly extensionPorts?: AgentHostExtensionPorts;
   describe(): Promise<HostDescription>;
   executeTool(call: ToolCall, context: ToolExecutionContext): Promise<ToolExecutionResult>;
+  prepareExecution?(sessionId: string, signal: AbortSignal): Promise<void>;
   listExecutionExtensions?(context: McpToolCatalogContext): Promise<HostExecutionExtensions>;
   listSessionSkills?(
     context: Pick<McpToolCatalogContext, 'sessionId' | 'modelId'>

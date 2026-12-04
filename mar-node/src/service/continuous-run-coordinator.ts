@@ -1,3 +1,4 @@
+import { hasMarctlContext } from '../marctl-guidance.js';
 import type { RunnerExecutionContext } from '../runner/execution-context.js';
 import type { OrchestrationInputSource } from '../orchestration/input-source.js';
 import type { ComposerAttachmentFile, PermissionStop } from '@myagentroam/protocol';
@@ -46,6 +47,7 @@ export interface PreparedExecutionInput<TAttachment = unknown> {
   readonly executionContext: RunnerExecutionContext;
   readonly usageGrant?: import('@myagentroam/protocol').ModelUsageGrant;
   readonly computerUse?: unknown;
+  readonly browserUseEnabled?: boolean;
 }
 
 interface AcceptedMessage {
@@ -147,6 +149,11 @@ export interface ContinuousRunCoordinatorOptions {
     input: PreparedExecutionInput<unknown>,
     error: unknown
   ) => void;
+  readonly marctlGuideMcp?: (scope: {
+    userId: number;
+    workspaceId: string;
+    sessionId: string;
+  }) => Promise<ResolvedMcpServer>;
   readonly goalMcp?: (
     input: PreparedExecutionInput<unknown>
   ) => Promise<ResolvedMcpServer | undefined>;
@@ -1034,13 +1041,9 @@ export class ContinuousRunCoordinator<TAttachment> {
         cwd: executionCwd ?? pending.cwd,
         runId: executionId
       };
-      const goalMcp =
-        pending.goal === undefined ? undefined : await this.options.goalMcp?.(executionInput);
-      const scheduleMcp = await this.options.scheduleMcp?.(executionInput);
-      const notificationMcp = await this.options.notificationMcp?.(executionInput);
       const { MAR_CTL_USER_TOKEN: parentToken, ...runnerEnvironment } = pending.secretEnvironment;
-      let executionToken: string | undefined;
-      if (parentToken !== undefined) {
+      const mintCredential = async () => {
+        if (parentToken === undefined) return undefined;
         const execution = this.options.runtime.executionSnapshot(executionId);
         if (
           !this.options.mintMarctlExecutionCredential ||
@@ -1050,14 +1053,39 @@ export class ContinuousRunCoordinator<TAttachment> {
           !Number.isSafeInteger(active.initiatedByUserId)
         )
           throw new Error('MARCTL_EXECUTION_AUTHORIZATION_INVALID');
-        executionToken = await this.options.mintMarctlExecutionCredential({
+        return this.options.mintMarctlExecutionCredential({
           parentToken,
           workspaceId: pending.workspaceId,
           sessionId: pending.sessionId,
           executionId,
           userId: active.initiatedByUserId!
         });
-      }
+      };
+      const [goalMcp, scheduleMcp, notificationMcp, executionToken] = await Promise.all([
+        pending.goal === undefined ? undefined : this.options.goalMcp?.(executionInput),
+        this.options.scheduleMcp?.(executionInput),
+        this.options.notificationMcp?.(executionInput),
+        mintCredential()
+      ]);
+      const secretEnvironment = {
+        ...runnerEnvironment,
+        ...(executionToken === undefined ? {} : { MAR_CTL_USER_TOKEN: executionToken }),
+        MAR_CTL_NODE_ID: this.options.runtime.getAgentSession(pending.sessionId)?.nodeId ?? '',
+        MAR_CTL_WORKSPACE_ID: pending.workspaceId,
+        MAR_CTL_SESSION_ID:
+          this.options.runtime.getAgentSession(pending.sessionId)?.id ?? pending.sessionId,
+        MAR_CTL_RUN_ID: active.id,
+        MAR_CTL_RUNNER: pending.executionContext.runner
+      };
+      const cliMcp =
+        active.initiatedByUserId !== undefined &&
+        hasMarctlContext({ ...secretEnvironment, MAR_CTL_CONTEXT_REQUIRED: '1' })
+          ? await this.options.marctlGuideMcp?.({
+              userId: active.initiatedByUserId,
+              workspaceId: pending.workspaceId,
+              sessionId: pending.sessionId
+            })
+          : undefined;
       if (this.suspended || this.options.stopped() || !this.executionDispatches.has(executionId))
         return;
       if (
@@ -1096,20 +1124,12 @@ export class ContinuousRunCoordinator<TAttachment> {
         ...(pending.access === null ? {} : { access: pending.access }),
         collaborationMode: pending.collaborationMode,
         ...(pending.serviceTier === undefined ? {} : { serviceTier: pending.serviceTier }),
-        secretEnvironment: {
-          ...runnerEnvironment,
-          ...(executionToken === undefined ? {} : { MAR_CTL_USER_TOKEN: executionToken }),
-          MAR_CTL_NODE_ID: this.options.runtime.getAgentSession(pending.sessionId)?.nodeId ?? '',
-          MAR_CTL_WORKSPACE_ID: pending.workspaceId,
-          MAR_CTL_SESSION_ID:
-            this.options.runtime.getAgentSession(pending.sessionId)?.id ?? pending.sessionId,
-          MAR_CTL_RUN_ID: active.id,
-          MAR_CTL_RUNNER: pending.executionContext.runner
-        },
+        secretEnvironment,
         ...(personalInstructions === undefined ? {} : { personalInstructions }),
         ...(pending.computerUse === undefined ? {} : { computerUse: pending.computerUse }),
+        ...(pending.browserUseEnabled === true ? { browserUseEnabled: true } : {}),
         mcpInstallations: this.options.mcps(pending.workspaceId),
-        executionMcpServers: [goalMcp, scheduleMcp, notificationMcp].filter(
+        executionMcpServers: [goalMcp, scheduleMcp, notificationMcp, cliMcp].filter(
           (server): server is ResolvedMcpServer => server !== undefined
         )
       });

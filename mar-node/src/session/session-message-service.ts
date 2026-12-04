@@ -72,7 +72,6 @@ interface SessionMessageServiceOptions {
   readonly present: (session: NodeAgentSession) => unknown;
   readonly emitSession: (session: NodeAgentSession) => void;
   readonly awaitsMarAgentInput?: boolean;
-  readonly channelToken: (sessionId: string) => string | undefined;
   readonly goalMessage: (
     session: NodeAgentSession,
     content: string,
@@ -128,9 +127,7 @@ export class SessionMessageService {
 
   operations(): Readonly<Record<string, NodeOperationHandler>> {
     return {
-      'session.message': (data) => this.message(record(data)),
-      'session.channel.message': (data) => this.channelMessage(record(data)),
-      'session.channel.token': (data) => this.channelToken(record(data))
+      'session.message': (data) => this.message(record(data))
     };
   }
 
@@ -542,6 +539,7 @@ export class SessionMessageService {
             secretEnvironment,
             ...(personalInstructions === undefined ? {} : { personalInstructions }),
             ...(input.computerUse === undefined ? {} : { computerUse: input.computerUse }),
+            ...(input.__browserUseEnabled === true ? { browserUseEnabled: true } : {}),
             ...(goal === undefined || stoppedGuidance ? {} : { goal }),
             ...(runner.serviceTier() === 'fast' ? { serviceTier: 'fast' } : {})
           });
@@ -637,36 +635,6 @@ export class SessionMessageService {
     attachments: readonly ResolvedComposerAttachment['attachment'][]
   ): Promise<readonly string[]> {
     return this.options.attachments.persistFiles(session.workspaceId, runId, attachments);
-  }
-
-  private async channelMessage(input: Record<string, unknown>): Promise<unknown> {
-    if (
-      typeof input.sessionId !== 'string' ||
-      typeof input.token !== 'string' ||
-      typeof input.clientMessageId !== 'string' ||
-      typeof input.content !== 'string' ||
-      input.content.length === 0 ||
-      !Number.isSafeInteger(input.__requestUserId)
-    )
-      throw new Error('MESSAGE_INVALID');
-    const session = this.options.runtime.getAgentSession(input.sessionId);
-    if (session === undefined || session.channelToken !== input.token)
-      throw new Error('SESSION_CHANNEL_UNAVAILABLE');
-    return this.message({
-      sessionId: input.sessionId,
-      clientMessageId: input.clientMessageId,
-      content: input.content,
-      deliveryIntent: 'QUEUE',
-      secretEnvironment: input.secretEnvironment,
-      __requestUserId: input.__requestUserId
-    });
-  }
-
-  private channelToken(input: Record<string, unknown>): unknown {
-    if (typeof input.sessionId !== 'string') throw new Error('SESSION_INVALID');
-    const token = this.options.channelToken(input.sessionId);
-    if (token === undefined) throw new Error('SESSION_CHANNEL_UNAVAILABLE');
-    return { token };
   }
 }
 

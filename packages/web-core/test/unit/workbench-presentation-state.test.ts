@@ -89,7 +89,6 @@ function controlsFixture(sessionResolved = true) {
       items: queue.value.items.filter((item) => item.sessionId === selectedSessionId.value)
     })),
     sessionContextUsage,
-    channelToken: ref(undefined),
     loading,
     submissionPending,
     nodes: ref([

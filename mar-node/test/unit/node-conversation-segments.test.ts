@@ -1050,7 +1050,7 @@ describe('Node Conversation Segment', () => {
     }).run;
     emitRealtime.mockClear();
 
-    internals.emitRunEvent(run.id, 'channel.reply', { content: 'Received' });
+    internals.emitRunEvent(run.id, 'runner.internal', {});
 
     const conversationFrames = emitRealtime.mock.calls
       .map(([, event]) => event)

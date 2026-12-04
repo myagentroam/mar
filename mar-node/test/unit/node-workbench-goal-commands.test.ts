@@ -152,11 +152,10 @@ describe('Node Workbench Manifest and command control', () => {
         claudeCode: { available: true, version: '2.1.0' }
       },
       claudeClient: {
-        startChannel(input: { prompt: string }) {
+        start(input: { prompt: string }) {
           prompts.push(input.prompt);
           return {
             completed: new Promise<void>(() => undefined),
-            deliver: async () => undefined,
             interrupt: async () => undefined,
             cancel: () => undefined,
             getContextUsage: async () => null
@@ -780,13 +779,12 @@ describe('Node Workbench Manifest and command control', () => {
         claudeCode: { available: true, version: '2.1.0' }
       },
       claudeClient: {
-        startChannel(input: { prompt: string }) {
+        start(input: { prompt: string }) {
           prompts.push(input.prompt);
           const interrupt = vi.fn(async () => undefined);
           interrupts.push(interrupt);
           return {
             completed: new Promise<void>(() => undefined),
-            deliver: async () => undefined,
             interrupt,
             cancel: () => undefined,
             getContextUsage: async () => ({
@@ -1097,11 +1095,15 @@ describe('Node Workbench Manifest and command control', () => {
           claudeCode: { available: true, version: '2.1.0' }
         },
         claudeClient: {
-          startChannel(input: { prompt: string }) {
+          start(input: { prompt: string; onMessage(message: unknown): void }) {
             prompts.push(input.prompt);
             return {
-              completed: new Promise<void>((resolve) => complete.push(resolve)),
-              deliver: async () => undefined,
+              completed: new Promise<void>((resolve) =>
+                complete.push(() => {
+                  input.onMessage({ type: 'result', subtype: 'success' });
+                  resolve();
+                })
+              ),
               interrupt,
               cancel: () => undefined,
               getContextUsage: async () => null
@@ -1227,11 +1229,10 @@ describe('Node Workbench Manifest and command control', () => {
           claudeCode: { available: true, version: '2.1.0' }
         },
         claudeClient: {
-          startChannel(input: { prompt: string }) {
+          start(input: { prompt: string }) {
             prompts.push(input.prompt);
             return {
               completed: new Promise<void>(() => undefined),
-              deliver: async () => undefined,
               interrupt: async () => undefined,
               cancel: () => undefined,
               getContextUsage: async () => null
@@ -1370,10 +1371,9 @@ describe('Node Workbench Manifest and command control', () => {
         claudeCode: { available: true, version: '2.1.0' }
       },
       claudeClient: {
-        startChannel() {
+        start() {
           return {
             completed: new Promise<void>(() => undefined),
-            deliver: async () => undefined,
             interrupt: async () => undefined,
             cancel: () => undefined,
             getContextUsage: async () => null
@@ -1471,10 +1471,9 @@ describe('Node Workbench Manifest and command control', () => {
         claudeCode: { available: true, version: '2.1.0' }
       },
       claudeClient: {
-        startChannel() {
+        start() {
           return {
             completed: new Promise<void>(() => undefined),
-            deliver: async () => undefined,
             interrupt: async () => undefined,
             cancel: () => undefined,
             getContextUsage: async () => null
@@ -1600,10 +1599,9 @@ describe('Node Workbench Manifest and command control', () => {
         claudeCode: { available: true, version: '2.1.0' }
       },
       claudeClient: {
-        startChannel() {
+        start() {
           return {
             completed: new Promise<void>(() => undefined),
-            deliver: async () => undefined,
             interrupt: async () => undefined,
             cancel: () => undefined,
             getContextUsage: async () => null
@@ -1752,10 +1750,9 @@ describe('Node Workbench Manifest and command control', () => {
         claudeCode: { available: true, version: '2.1.0' }
       },
       claudeClient: {
-        startChannel() {
+        start() {
           return {
             completed: new Promise<void>(() => undefined),
-            deliver: async () => undefined,
             interrupt: async () => undefined,
             cancel: () => undefined,
             getContextUsage: async () => null
@@ -1972,11 +1969,10 @@ describe('Node Workbench Manifest and command control', () => {
         claudeCode: { available: true, version: '2.1.0' }
       },
       claudeClient: {
-        startChannel(input: { prompt: string }) {
+        start(input: { prompt: string }) {
           prompts.push(input.prompt);
           return {
             completed: new Promise<void>(() => undefined),
-            deliver: async () => undefined,
             interrupt: async () => undefined,
             cancel: () => undefined,
             getContextUsage: async () => null
@@ -2109,10 +2105,9 @@ describe('Node Workbench Manifest and command control', () => {
         claudeCode: { available: true, version: '2.1.0' }
       },
       claudeClient: {
-        startChannel() {
+        start() {
           return {
             completed: new Promise<void>(() => undefined),
-            deliver: async () => undefined,
             interrupt: async () => undefined,
             cancel: () => undefined,
             getContextUsage: async () => null
@@ -2255,10 +2250,9 @@ describe('Node Workbench Manifest and command control', () => {
         claudeCode: { available: true, version: '2.1.0' }
       },
       claudeClient: {
-        startChannel() {
+        start() {
           return {
             completed: new Promise<void>(() => undefined),
-            deliver: async () => undefined,
             interrupt: async () => undefined,
             cancel: () => undefined,
             getContextUsage: async () => null
@@ -2317,10 +2311,9 @@ describe('Node Workbench Manifest and command control', () => {
         claudeCode: { available: true, version: '2.1.0' }
       },
       claudeClient: {
-        startChannel() {
+        start() {
           return {
             completed: new Promise<void>(() => undefined),
-            deliver: async () => undefined,
             interrupt: async () => undefined,
             cancel: () => undefined,
             getContextUsage: async () => null
@@ -2394,10 +2387,9 @@ describe('Node Workbench Manifest and command control', () => {
         claudeCode: { available: true, version: '2.1.0' }
       },
       claudeClient: {
-        startChannel() {
+        start() {
           return {
             completed: new Promise<void>(() => undefined),
-            deliver: async () => undefined,
             interrupt: async () => undefined,
             cancel: () => undefined,
             getContextUsage: async () => null
@@ -2549,10 +2541,9 @@ async function nativeGoalFixture() {
       claudeCode: { available: true, version: '2.1.0' }
     },
     claudeClient: {
-      startChannel() {
+      start() {
         return {
           completed: new Promise<void>(() => undefined),
-          deliver: async () => undefined,
           interrupt,
           cancel: () => undefined,
           getContextUsage: async () => null

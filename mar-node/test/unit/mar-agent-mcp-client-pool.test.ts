@@ -24,7 +24,7 @@ import {
   MCP_CATALOG_LIMITS,
   MarAgentMcpClientCache,
   MarAgentMcpClientPool
-} from '../../src/runner/mar-agent/mcp-client-pool.js';
+} from '@myagentroam/agent/host/mcp';
 import type { ResolvedMcpServer } from '../../src/mcp/model.js';
 import { MarAgentManagedRunController } from '../../src/runner/mar-agent/managed-run-controller.js';
 import { MarAgentRunner } from '../../src/runner/mar-agent-runner.js';
@@ -448,6 +448,7 @@ describe('MAR Agent MCP client pool', () => {
     const executionServer = await goalBridge.prepare({
       executionId: 'goal-run',
       sessionId: goal.sessionId,
+      workspaceId: 'workspace-1',
       goalId: goal.id,
       revision: goal.revision
     });
@@ -459,13 +460,13 @@ describe('MAR Agent MCP client pool', () => {
           name: 'mar_goal',
           origin: 'BUILTIN',
           lifecycle: 'EXECUTION',
-          transport: 'STDIO',
-          command: process.execPath,
+          transport: 'HTTP',
+          url: executionServer.url,
           allowedToolCallers: {
             get_goal: ['direct', 'programmatic'],
             update_goal: ['direct', 'programmatic']
           },
-          environment: expect.objectContaining({ MAR_GOAL_MCP_TOKEN: expect.any(String) })
+          headers: { Authorization: expect.stringMatching(/^Bearer /u) }
         })
       ];
       expect(runner.mcpConfiguration(userInstallations, {}, [executionServer])).toEqual(expected);
@@ -530,7 +531,7 @@ describe('MAR Agent MCP client pool', () => {
     }
   });
 
-  it('starts Goal stdio MCP in source mode and reads the current goal', async () => {
+  it('connects to the Goal HTTP MCP and reads the current goal', async () => {
     const goals = new GoalRuntime(() => undefined);
     const goal = goals.start('goal-session', 'Complete source-mode verification');
     const server = new GoalMcpBridge(
@@ -541,6 +542,7 @@ describe('MAR Agent MCP client pool', () => {
     const descriptor = await server.prepare({
       executionId: 'goal-execution',
       sessionId: goal.sessionId,
+      workspaceId: 'workspace-1',
       goalId: goal.id,
       revision: goal.revision
     });
@@ -1072,13 +1074,14 @@ describe('MAR Agent MCP client pool', () => {
     }
   });
 
-  it('keeps undeclared built-in MCP callers direct-only', async () => {
+  it('applies Host exposure and default caller policy without a tool override', async () => {
     const pool = await MarAgentMcpClientPool.connect(
-      [{ ...server(), origin: 'BUILTIN' }],
+      [{ ...server(), exposure: 'direct', defaultToolCallers: ['direct'] }],
       process.cwd()
     );
     try {
       expect(pool.definitions()[0]?.allowedCallers).toEqual(['direct']);
+      expect(pool.catalog().tools[0]?.exposure).toBe('direct');
     } finally {
       await pool.close();
     }

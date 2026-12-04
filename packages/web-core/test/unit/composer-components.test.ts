@@ -1004,9 +1004,7 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
         runnerDisabled: true
       });
       expect(runnerTriggerPattern.exec(submitting)?.[0]).toMatch(/\sdisabled(?:[\s=>])/u);
-      expect(submitting).toMatch(
-        /<span\b(?=[^>]*class="[^"]*\bcomposer-submitting\b)(?=[^>]*role="status")[^>]*>/u
-      );
+      expect(submitting).not.toContain('composer-submitting');
       expect(submitting).toContain(locale === 'zh-CN' ? '发送中...' : 'Sending...');
       expect(submitting).toMatch(
         /<button\b(?=[^>]*class="[^"]*\bcomposer-send-button\b)(?=[^>]*aria-busy="true")(?=[^>]*\sdisabled)[^>]*>/u
@@ -1117,6 +1115,14 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
     };
     const html = await render(ConversationComposer, props);
     expect(html).toContain('Submitted message');
+    if (state.submitting) {
+      expect(html).toMatch(
+        /class="composer-working"[^>]*>.*role="status"[^>]*composer-submitting/su
+      );
+      expect(html).toContain(locale === 'zh-CN' ? '发送中...' : 'Sending...');
+      expect(html).not.toContain('composer-busy-indicator');
+      expect(html).not.toContain('composer-elapsed');
+    }
     expect(/<textarea[^>]*readonly/u.test(html)).toBe(!state.editable);
     for (const token of ['composer-skill-state', 'composer-file-reference-state']) {
       const button = html.match(new RegExp(`<button[^>]*class="[^"]*${token}[^"]*"[^>]*>`, 'u'));
@@ -1133,7 +1139,7 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
   ])(
     'renders the shared input with ring=$ring and connection feedback "$connectionLabel"',
     async ({ connectionLabel, workingBusy, connectionBusy, ring }) => {
-      const html = await render(ConversationComposer, {
+      const props = {
         input: 'Raw user input',
         placeholder: 'Original placeholder',
         working: true,
@@ -1148,7 +1154,8 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
         commandStates: [],
         loading: false,
         skillTokens: []
-      });
+      };
+      const html = await render(ConversationComposer, props);
       expect(html).toContain('Raw user input');
       expect(html).toMatch(
         /class="[^"]*\bcomposer-working\b[^"]*"[^>]*>.*class="composer-shell readonly has-working"/su
@@ -1166,6 +1173,12 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
       expect(html).not.toMatch(
         /generated\.|composer\.removeSkill|composer\.skillUnavailableToken/u
       );
+
+      const submitting = await render(ConversationComposer, { ...props, submitting: true });
+      expect(submitting).toContain(locale === 'zh-CN' ? '发送中...' : 'Sending...');
+      expect(submitting).not.toContain(connectionLabel || 'Original working status');
+      expect(submitting).not.toContain('composer-busy-indicator');
+      expect(submitting).not.toContain('composer-elapsed');
     }
   );
 });

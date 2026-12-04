@@ -11,10 +11,7 @@ import type {
   RunnerCommandDescriptor
 } from '../../../packages/protocol/src/index.js';
 import type { NodeAgentSession } from '../../src/database.js';
-import {
-  MarAgentMcpClientCache,
-  MarAgentMcpClientPool
-} from '../../src/runner/mar-agent/mcp-client-pool.js';
+import { MarAgentMcpClientCache, MarAgentMcpClientPool } from '@myagentroam/agent/host/mcp';
 import { MarAgentRunner } from '../../src/runner/mar-agent-runner.js';
 import { GitExecutionService } from '../../src/service/git-execution-service.js';
 import { GitOperationService } from '../../src/service/git-operation-service.js';

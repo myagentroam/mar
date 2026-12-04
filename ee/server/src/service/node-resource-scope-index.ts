@@ -45,8 +45,6 @@ const SESSION_TARGETS = new Set([
   'session.runs',
   'session.message',
   'session.interrupt',
-  'session.channel.message',
-  'session.channel.token',
   'session.metadata.update',
   'session.config.update',
   'session.pin.move',
@@ -158,14 +156,12 @@ const SESSION_RESULTS = new Set([
   'session.rewind',
   'session.rollback',
   'session.message',
-  'session.channel.message',
   'session.command.execute',
   'session.cli.context'
 ]);
 const RUN_RESULTS = new Set([
   'session.start',
   'session.message',
-  'session.channel.message',
   'session.command.execute',
   'session.cli.context',
   'run.get',

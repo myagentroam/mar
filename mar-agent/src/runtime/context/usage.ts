@@ -41,6 +41,9 @@ export function latestModelUsage(
         toolCallIds.add(payload.callId);
       else usage = undefined;
     }
+    // A received-but-unadmitted input is transcript-only. It cannot invalidate
+    // calibration for the prior model context, even after a failed/stopped Run.
+    if (record.type === 'turn.user' && payload.initialReceipt === true) continue;
     if (usage !== undefined) {
       if (record.type === 'model.context') {
         const role = payload.role;

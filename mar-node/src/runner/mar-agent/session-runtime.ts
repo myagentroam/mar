@@ -33,7 +33,7 @@ import {
 } from './compact-extensions.js';
 import { marAgentRuntimeExtensionSource } from './runtime-extensions.js';
 import { MarAgentConversationNormalizer } from './conversation-normalizer.js';
-import { type MarAgentMcpClientCache, type MarAgentMcpClientLease } from './mcp-client-pool.js';
+import { LocalMcpClient, type MarAgentMcpClientCache } from '@myagentroam/agent/host/mcp';
 import {
   type MarAgentRuntimeModelFactory,
   type MarAgentRuntimeModel,
@@ -49,7 +49,6 @@ export interface MarAgentSessionRuntime {
   readonly host: LocalAgentHost;
   readonly commandPath: string | undefined;
   readonly normalizer: MarAgentConversationNormalizer;
-  readonly mcpLease: MarAgentMcpClientLease;
   readonly releaseEnvironment: (() => void) | undefined;
   readonly releaseOrchestrationContext?: () => void;
   readonly automaticTitleEnabled: boolean;
@@ -139,10 +138,13 @@ export async function createSessionRuntime(
   signal: AbortSignal
 ): Promise<MarAgentSessionRuntime> {
   const sharedMcpServers = input.mcpServers.filter((server) => !isExecutionScopedMcp(server));
-  const mcpLease = await dependencies.mcpClients.acquire(sharedMcpServers, input.cwd, {
-    // An unowned Run can keep its own Session warm, not share tools with other Sessions.
-    authorizationScope: input.mcpAuthorizationScope ?? canonicalJson(['session', sessionKey]),
-    signal
+  const mcp = new LocalMcpClient({
+    servers: sharedMcpServers,
+    cwd: input.cwd,
+    clientCache: dependencies.mcpClients,
+    connection: {
+      authorizationScope: input.mcpAuthorizationScope ?? canonicalJson(['session', sessionKey])
+    }
   });
   let agent: Awaited<ReturnType<typeof createAgent>> | undefined;
   let models: MarAgentRuntimeModel[] = [];
@@ -153,7 +155,6 @@ export async function createSessionRuntime(
     signal.throwIfAborted();
     releaseEnvironment = dependencies.retainEnvironment?.(input.secretEnvironment ?? {});
     orchestrationContext = dependencies.attachOrchestrationContext?.(input.sessionId, currentRunId);
-    const mcp = mcpLease.pool;
     const localHost = new LocalAgentHost({
       publishModelResource:
         dependencies.publishModelResource === undefined
@@ -184,9 +185,7 @@ export async function createSessionRuntime(
             return dependencies.approval!(runId, request, signal);
           }
         : undefined,
-      mcpCatalog: () => mcp.catalog(),
-      callMcp: async (call, signal, context) =>
-        mcp.call(call.name, call.arguments, signal, context?.expectedTool),
+      mcpClient: mcp,
       resourceIdleTtlMs: dependencies.resourceIdleTtlMs
     });
     models = dependencies.modelFactory.create(
@@ -261,7 +260,6 @@ export async function createSessionRuntime(
         hostConfiguration.environment[process.platform === 'win32' ? 'Path' : 'PATH'] ??
         hostConfiguration.environment['PATH'],
       normalizer: new MarAgentConversationNormalizer(),
-      mcpLease,
       releaseEnvironment,
       ...(orchestrationContext === undefined
         ? {}
@@ -278,7 +276,7 @@ export async function createSessionRuntime(
       () => agent?.dispose(),
       () => orchestrationContext?.close(),
       () => closeModelCredentialProviders(models),
-      () => mcpLease.release(),
+      () => mcp.close(),
       () => releaseEnvironment?.()
     ]) {
       try {
@@ -349,7 +347,6 @@ export async function releaseSessionRuntime(runtime: MarAgentSessionRuntime): Pr
   for (const [resource, cleanup] of [
     ['agent', () => runtime.agent.dispose()],
     ['orchestration', () => runtime.releaseOrchestrationContext?.()],
-    ['mcp', () => runtime.mcpLease.release()],
     ['environment', () => runtime.releaseEnvironment?.()]
   ] as const) {
     try {
@@ -374,10 +371,7 @@ export async function releaseSessionRuntime(runtime: MarAgentSessionRuntime): Pr
 export function isExecutionScopedMcp(
   server: import('../../mcp/model.js').ResolvedMcpServer
 ): boolean {
-  return (
-    server.lifecycle === 'EXECUTION' ||
-    (server.transport === 'STDIO' && server.environment?.['MAR_CTL_USER_TOKEN'] !== undefined)
-  );
+  return server.lifecycle === 'EXECUTION';
 }
 
 export function sessionHostFingerprint(

@@ -4,6 +4,7 @@ import type { McpCatalogEntry } from '../../../packages/protocol/src/mcp.js';
 import { NodeDatabase } from '../../src/database.js';
 import { ClaudeCodeRunner } from '../../src/runner/claude-code-runner.js';
 import { CodexRunner } from '../../src/runner/codex-runner.js';
+import { MarAgentRunner } from '../../src/runner/mar-agent-runner.js';
 import { OpenCodeRunner } from '../../src/runner/opencode-runner.js';
 import { McpNodeOperationService } from '../../src/service/mcp-node-operation-service.js';
 
@@ -336,7 +337,7 @@ describe('Runner MCP native configuration conversion', () => {
     expect(new CodexRunner().mcpConfiguration(installations, {})).toEqual({});
   });
 
-  it('passes only the active user CLI context to local MCP processes and fails closed without it', () => {
+  it('shares ordinary stdio MCP and only passes the execution credential by explicit reference', () => {
     const local = [
       {
         ...installations[0],
@@ -348,10 +349,11 @@ describe('Runner MCP native configuration conversion', () => {
       MAR_CTL_SERVER_URL: 'https://server.test',
       MAR_CTL_USER_TOKEN: 'marctl_user_token'
     };
+    const { MAR_CTL_USER_TOKEN, ...userContext } = context;
     const expected = {
       MAR_CTL_CONTEXT_REQUIRED: '1',
       MAR_NODE_CONTEXT: '1',
-      ...context
+      ...userContext
     };
     const codex = new CodexRunner().mcpConfiguration(local, context) as Record<
       string,
@@ -369,6 +371,22 @@ describe('Runner MCP native configuration conversion', () => {
     expect(new OpenCodeRunner().mcpConfiguration(local, context)).toMatchObject({
       [entry.serverName]: { environment: expected }
     });
+    expect(codex[entry.serverName]?.env).not.toHaveProperty('MAR_CTL_USER_TOKEN');
+    const marAgent = new MarAgentRunner();
+    const shared = marAgent.mcpConfiguration(local, context);
+    expect(
+      marAgent.mcpConfiguration(local, { ...context, MAR_CTL_USER_TOKEN: 'next-token' })
+    ).toEqual(shared);
+    const scoped = [
+      {
+        ...local[0],
+        configuration: { environment: { MAR_CTL_USER_TOKEN: { secretName: 'MAR_CTL_USER_TOKEN' } } }
+      }
+    ];
+    expect(marAgent.mcpConfiguration(scoped, context)).toMatchObject([
+      { lifecycle: 'EXECUTION', environment: { MAR_CTL_USER_TOKEN } }
+    ]);
+    expect(marAgent.mcpConfiguration(scoped, userContext)).toEqual([]);
     expect(new CodexRunner().mcpConfiguration(local, {})).toMatchObject({
       [entry.serverName]: {
         env: { MAR_CTL_CONTEXT_REQUIRED: '1', MAR_NODE_CONTEXT: '1', MAR_USERNAME: '' }
