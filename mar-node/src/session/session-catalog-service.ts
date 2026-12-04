@@ -669,9 +669,9 @@ export class SessionCatalogService {
           ? { ...source, lastActivityAt }
           : this.options.runtime.resetAgentSessionHistory(runtimeSession.id, lastActivityAt);
       this.options.projection.remember([session]);
+      // Rollback changes the existing session's history; its receipt and Watch carry the summary.
+      // Directory invalidation and the general session event both restart Workspace discovery.
       this.options.invalidateHistory(session.id, session.workspaceId);
-      this.options.invalidateWorkspaceSessions(session.workspaceId);
-      this.options.emitSession(session);
       return { session: this.options.present(session) };
     } finally {
       releaseMutation();

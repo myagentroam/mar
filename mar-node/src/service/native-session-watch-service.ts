@@ -450,6 +450,12 @@ export class NativeSessionWatchService {
       const watch = this.watches.get(session.id);
       if (watch === undefined) return;
       watch.observation.session = session;
+      // The receipt and reset snapshot already cover the rollback state. Use the pre-read
+      // summary so deduplication does not absorb real changes detected by the initial read.
+      const initialSignature =
+        lease.unit === 'SEGMENT' && watch.sessionSignature === undefined
+          ? JSON.stringify(this.options.present(session))
+          : undefined;
       // Every Turn contributes at least one Segment, including an empty Turn.
       const update = await watch.observation.initial(
         lease.unit === 'SEGMENT' ? SNAPSHOT_SEGMENT_LIMIT : undefined
@@ -463,6 +469,8 @@ export class NativeSessionWatchService {
       stage = 'project_snapshot';
       const page = update.page;
       const payload = this.projectSnapshot(lease, session, page);
+      if (isPlainRecord(payload) && isPlainRecord(payload.session))
+        watch.sessionSignature ??= initialSignature;
       this.recordSnapshotSegments(lease, payload, page);
       this.emitSnapshot(lease, session, payload);
       this.releaseSnapshotPendingEvents(lease, page);

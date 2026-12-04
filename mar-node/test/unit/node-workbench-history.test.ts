@@ -426,6 +426,9 @@ describe('Node Workbench history projection and pagination', () => {
         };
         nativeSessionWatchService: { invalidate(sessionId: string): void };
         workspaceSessionService: { invalidateCache(workspaceId: string): void };
+        workspaceWorkbenchService: {
+          invalidateTopic(workspaceId: string, topic: 'sessions'): Promise<void>;
+        };
         promptCompletion: { invalidateSession(workspaceId: string, sessionId: string): void };
         runtime: {
           createAgentSession(input: Record<string, unknown>): NodeAgentSession;
@@ -542,6 +545,7 @@ describe('Node Workbench history projection and pagination', () => {
       );
       const invalidateHistory = vi.spyOn(internals.nativeSessionWatchService, 'invalidate');
       const invalidateWorkspace = vi.spyOn(internals.workspaceSessionService, 'invalidateCache');
+      const refreshDirectory = vi.spyOn(internals.workspaceWorkbenchService, 'invalidateTopic');
       const invalidatePrediction = vi.spyOn(internals.promptCompletion, 'invalidateSession');
 
       try {
@@ -621,7 +625,8 @@ describe('Node Workbench history projection and pagination', () => {
         }
         expect(internals.runtime.listConversationTurns({ sessionId: source.id }).turns).toEqual([]);
         expect(invalidateHistory).toHaveBeenCalledWith(source.id);
-        expect(invalidateWorkspace).toHaveBeenCalledWith(workspace.id);
+        expect(invalidateWorkspace).not.toHaveBeenCalled();
+        expect(refreshDirectory).not.toHaveBeenCalledWith(workspace.id, 'sessions');
         expect(invalidatePrediction).toHaveBeenCalledExactlyOnceWith(workspace.id, source.id);
         expect(() =>
           internals.runtime.createMessageRun({
