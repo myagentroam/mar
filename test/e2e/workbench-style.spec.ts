@@ -1020,8 +1020,7 @@ for (const mobile of [false, true]) {
       const mainToggle = mainHeader.getByRole('button', { name: toggleName });
       const back = aside.getByRole('button', { name: 'Close workspace tools' });
 
-      await expect(mainToggle).toBeVisible();
-      if (mobile) await mainToggle.tap();
+      // Opening the fixture session also opens the mobile Aside. Main is only tappable after Back.
       await expect(aside.getByRole('tab', { selected: true })).toBeVisible();
       await expect(
         asideHeader.getByRole('button', { name: 'Aside session', exact: true })
@@ -1036,6 +1035,12 @@ for (const mobile of [false, true]) {
       ).toHaveCount(0);
 
       if (mobile) {
+        await back.tap();
+        await expect(aside).toBeHidden();
+        await mainToggle.tap();
+        await expect(
+          asideHeader.getByRole('button', { name: 'Aside session', exact: true })
+        ).toBeVisible();
         await back.tap();
         await expect(aside).toBeHidden();
         await mainHeader.getByRole('button', { name: listName }).tap();
