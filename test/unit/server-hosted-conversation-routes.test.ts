@@ -1,3 +1,4 @@
+import { projectPreparedExecution } from '../../mar-node/src/service/node-prepared-execution.js';
 import Fastify from '../../ee/server/node_modules/fastify/fastify.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -388,13 +389,12 @@ describe('Server hosted conversation routes', () => {
     expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenCalledWith(
       'node-1',
       'conversation.hosted.create',
-      {
-        templateId: 'template-1',
-        clientRequestId: 'create-1',
-        __template: template,
-        __marAgentModels: [model]
-      },
-      expect.objectContaining({ userId: 7, sessionHash: 'session-hash' }),
+      { templateId: 'template-1', clientRequestId: 'create-1', __template: template },
+      expect.objectContaining({
+        preparedExecution: { model: { catalog: [model] } },
+        userId: 7,
+        sessionHash: 'session-hash'
+      }),
       undefined
     );
     expect(fixture.nodeControl.requestNode).not.toHaveBeenCalled();
@@ -463,8 +463,8 @@ describe('Server hosted conversation routes', () => {
       1,
       'node-1',
       'conversation.hosted.model-options',
-      { templateId: 'template-1', __template: template, __marAgentModels: [model] },
-      expect.objectContaining({ userId: 7 }),
+      { templateId: 'template-1', __template: template },
+      expect.objectContaining({ preparedExecution: { model: { catalog: [model] } }, userId: 7 }),
       undefined
     );
     expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenNthCalledWith(
@@ -475,11 +475,12 @@ describe('Server hosted conversation routes', () => {
         templateId: 'template-1',
         clientRequestId: 'create-model',
         modelId: 'model-1',
-        __template: template,
-        __marAgentModel: model,
-        __marAgentModels: [model]
+        __template: template
       },
-      expect.objectContaining({ userId: 7 }),
+      expect.objectContaining({
+        preparedExecution: { model: { selected: model, catalog: [model] } },
+        userId: 7
+      }),
       undefined
     );
   });
@@ -522,8 +523,8 @@ describe('Server hosted conversation routes', () => {
       1,
       'node-1',
       'conversation.hosted.get',
-      { conversationId: 'conversation-1', __marAgentModels: [] },
-      expect.objectContaining({ userId: 7 }),
+      { conversationId: 'conversation-1' },
+      expect.objectContaining({ preparedExecution: { model: { catalog: [] } }, userId: 7 }),
       undefined
     );
     expect(prepare).toHaveBeenCalledExactlyOnceWith({
@@ -542,11 +543,12 @@ describe('Server hosted conversation routes', () => {
         mode: 'initial',
         workbenchConnectionId: 'connection-hosted',
         watchId: 'watch-hosted-1',
-        __sourceTemplateId: 'template-1',
-        __marAgentRuntimeScopeId: 'watch-scope',
-        __marAgentModels: [model]
+        __sourceTemplateId: 'template-1'
       },
-      expect.objectContaining({ userId: 7 }),
+      expect.objectContaining({
+        preparedExecution: { model: { runtimeScopeId: 'watch-scope', catalog: [model] } },
+        userId: 7
+      }),
       undefined
     );
     expect(fixture.nodeControl.requestNode).not.toHaveBeenCalled();
@@ -584,8 +586,8 @@ describe('Server hosted conversation routes', () => {
     expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenCalledExactlyOnceWith(
       'node-1',
       'conversation.hosted.get',
-      { conversationId: 'conversation-1', __marAgentModels: [] },
-      expect.objectContaining({ userId: 7 }),
+      { conversationId: 'conversation-1' },
+      expect.objectContaining({ preparedExecution: { model: { catalog: [] } }, userId: 7 }),
       undefined
     );
   });
@@ -675,14 +677,11 @@ describe('Server hosted conversation routes', () => {
     expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenCalledWith(
       'node-1',
       'conversation.hosted.create',
-      {
-        templateId: 'template-1',
-        clientRequestId: 'create-runtime-1',
-        __template: template,
-        __marAgentRuntimeScopeId: 'scope-create',
-        __marAgentModels: [model]
-      },
-      expect.objectContaining({ userId: 7 }),
+      { templateId: 'template-1', clientRequestId: 'create-runtime-1', __template: template },
+      expect.objectContaining({
+        preparedExecution: { model: { runtimeScopeId: 'scope-create', catalog: [model] } },
+        userId: 7
+      }),
       undefined
     );
     expect(
@@ -721,11 +720,8 @@ describe('Server hosted conversation routes', () => {
       1,
       'node-1',
       'conversation.hosted.get',
-      {
-        conversationId: 'conversation-1',
-        __marAgentModels: []
-      },
-      expect.objectContaining({ userId: 7 }),
+      { conversationId: 'conversation-1' },
+      expect.objectContaining({ preparedExecution: { model: { catalog: [] } }, userId: 7 }),
       undefined
     );
     expect(fixture.templates.runtimeContext).toHaveBeenCalledWith(7, 'template-1');
@@ -738,13 +734,11 @@ describe('Server hosted conversation routes', () => {
       2,
       'node-1',
       'conversation.hosted.get',
-      {
-        conversationId: 'conversation-1',
-        __marAgentRuntimeScopeId: 'scope-existing',
-        __sourceTemplateId: 'template-1',
-        __marAgentModels: [model]
-      },
-      expect.objectContaining({ userId: 7 }),
+      { conversationId: 'conversation-1', __sourceTemplateId: 'template-1' },
+      expect.objectContaining({
+        preparedExecution: { model: { runtimeScopeId: 'scope-existing', catalog: [model] } },
+        userId: 7
+      }),
       undefined
     );
   });
@@ -804,21 +798,19 @@ describe('Server hosted conversation routes', () => {
       1,
       'node-1',
       'conversation.hosted.get',
-      { conversationId: 'conversation-1', __marAgentModels: [] },
-      expect.objectContaining({ userId: 7 }),
+      { conversationId: 'conversation-1' },
+      expect.objectContaining({ preparedExecution: { model: { catalog: [] } }, userId: 7 }),
       undefined
     );
     expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenNthCalledWith(
       2,
       'node-1',
       'conversation.hosted.get',
-      {
-        conversationId: 'conversation-1',
-        __sourceTemplateId: 'template-1',
-        __marAgentRuntimeScopeId: 'scope-source',
-        __marAgentModels: [model]
-      },
-      expect.objectContaining({ userId: 7 }),
+      { conversationId: 'conversation-1', __sourceTemplateId: 'template-1' },
+      expect.objectContaining({
+        preparedExecution: { model: { runtimeScopeId: 'scope-source', catalog: [model] } },
+        userId: 7
+      }),
       undefined
     );
     expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenNthCalledWith(
@@ -829,11 +821,12 @@ describe('Server hosted conversation routes', () => {
         conversationId: 'conversation-1',
         expectedTemplateId: 'template-1',
         templateId: target.id,
-        __template: target,
-        __marAgentRuntimeScopeId: 'scope-target',
-        __marAgentModels: [model]
+        __template: target
       },
-      expect.objectContaining({ userId: 7 }),
+      expect.objectContaining({
+        preparedExecution: { model: { runtimeScopeId: 'scope-target', catalog: [model] } },
+        userId: 7
+      }),
       undefined
     );
     expect(
@@ -877,9 +870,18 @@ describe('Server hosted conversation routes', () => {
           if (handler === undefined) throw new Error('FIXTURE_NODE_OPERATION_NOT_FOUND');
           if (data === null || typeof data !== 'object' || Array.isArray(data))
             throw new Error('FIXTURE_NODE_INPUT_INVALID');
-          const actor = authorization as { userId: number; sessionHash: string };
+          const actor = authorization as {
+            userId: number;
+            sessionHash: string;
+            preparedExecution?: import('@myagentroam/protocol').PreparedExecution;
+          };
           return handler({
-            ...(data as Record<string, unknown>),
+            ...projectPreparedExecution(
+              operation,
+              data as Record<string, unknown>,
+              actor.preparedExecution,
+              undefined
+            ),
             __requestUserId: actor.userId,
             __workspaceWatchSessionHash: actor.sessionHash
           });
@@ -949,12 +951,11 @@ describe('Server hosted conversation routes', () => {
         5,
         'node-1',
         'conversation.hosted.get',
-        {
-          conversationId: original.id,
-          __sourceTemplateId: target.id,
-          __marAgentModels: [nodeModelOne, nodeModelTwo]
-        },
-        expect.objectContaining({ userId: 7 }),
+        { conversationId: original.id, __sourceTemplateId: target.id },
+        expect.objectContaining({
+          preparedExecution: { model: { catalog: [nodeModelOne, nodeModelTwo] } },
+          userId: 7
+        }),
         undefined
       );
     } finally {
@@ -1207,8 +1208,8 @@ describe('Server hosted conversation routes', () => {
       1,
       'node-1',
       'conversation.hosted.get',
-      { conversationId: 'conversation-1', __marAgentModels: [] },
-      expect.objectContaining({ userId: 7 }),
+      { conversationId: 'conversation-1' },
+      expect.objectContaining({ preparedExecution: { model: { catalog: [] } }, userId: 7 }),
       undefined
     );
     expect(fixture.templates.runtimeContext).toHaveBeenCalledExactlyOnceWith(7, 'template-1');
@@ -1230,11 +1231,12 @@ describe('Server hosted conversation routes', () => {
         attachmentIds: [],
         modelId: 'model-1',
         deliveryIntent: 'REPLACE_CURRENT',
-        __sourceTemplateId: 'template-1',
-        __marAgentRuntimeScopeId: 'run-scope',
-        __marAgentModels: [model]
+        __sourceTemplateId: 'template-1'
       },
-      expect.objectContaining({ userId: 7 }),
+      expect.objectContaining({
+        preparedExecution: { model: { runtimeScopeId: 'run-scope', catalog: [model] } },
+        userId: 7
+      }),
       undefined
     );
   });
@@ -1281,21 +1283,22 @@ describe('Server hosted conversation routes', () => {
       {
         conversationId: 'conversation-1',
         __sourceTemplateId: 'template-1',
-        __templateDeleted: true,
-        __marAgentModels: []
+        __templateDeleted: true
       },
-      expect.objectContaining({ userId: 7 }),
+      expect.objectContaining({ preparedExecution: { model: { catalog: [] } }, userId: 7 }),
       undefined
     );
     expect(prepare).toHaveBeenCalledOnce();
     expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenLastCalledWith(
       'node-1',
       'conversation.hosted.message',
+      expect.objectContaining({ __sourceTemplateId: 'template-1' }),
       expect.objectContaining({
-        __sourceTemplateId: 'template-1',
-        __marAgentRuntimeScopeId: 'retained-run-scope'
+        userId: 7,
+        preparedExecution: {
+          model: { runtimeScopeId: 'retained-run-scope', catalog: [model, previousModel] }
+        }
       }),
-      expect.objectContaining({ userId: 7 }),
       undefined
     );
   });
@@ -1369,8 +1372,8 @@ describe('Server hosted conversation routes', () => {
       1,
       'node-1',
       'conversation.hosted.get',
-      { conversationId: 'conversation-1', __marAgentModels: [] },
-      expect.objectContaining({ userId: 7 }),
+      { conversationId: 'conversation-1' },
+      expect.objectContaining({ preparedExecution: { model: { catalog: [] } }, userId: 7 }),
       undefined
     );
     expect(fixture.templates.assertCanUse).toHaveBeenCalledWith(7, 'template-1');
@@ -1378,12 +1381,8 @@ describe('Server hosted conversation routes', () => {
       2,
       'node-1',
       'conversation.hosted.get',
-      {
-        conversationId: 'conversation-1',
-        __sourceTemplateId: 'template-1',
-        __marAgentModels: [model]
-      },
-      expect.objectContaining({ userId: 7 }),
+      { conversationId: 'conversation-1', __sourceTemplateId: 'template-1' },
+      expect.objectContaining({ preparedExecution: { model: { catalog: [model] } }, userId: 7 }),
       undefined
     );
     expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenNthCalledWith(
@@ -1395,10 +1394,9 @@ describe('Server hosted conversation routes', () => {
         turnId: 'turn-2',
         boundary: 'turn-1',
         itemId: 'steered-user-item',
-        __sourceTemplateId: 'template-1',
-        __marAgentModels: [model]
+        __sourceTemplateId: 'template-1'
       },
-      expect.objectContaining({ userId: 7 }),
+      expect.objectContaining({ preparedExecution: { model: { catalog: [model] } }, userId: 7 }),
       undefined
     );
     expect(fixture.nodeControl.requestNode).not.toHaveBeenCalled();
@@ -1539,10 +1537,12 @@ describe('Server hosted conversation routes', () => {
         prompt: 'Continue with the available upstream configuration.',
         attachmentIds: [],
         modelId: 'model-old',
-        __sourceTemplateId: 'template-1',
-        __marAgentModels: [alternative]
+        __sourceTemplateId: 'template-1'
       },
-      expect.objectContaining({ userId: 7 }),
+      expect.objectContaining({
+        preparedExecution: { model: { catalog: [alternative] } },
+        userId: 7
+      }),
       undefined
     );
   });
@@ -1702,20 +1702,16 @@ describe('Server hosted conversation routes', () => {
       1,
       'node-1',
       'conversation.hosted.get',
-      { conversationId: 'conversation-1', __marAgentModels: [] },
-      expect.objectContaining({ userId: 7 }),
+      { conversationId: 'conversation-1' },
+      expect.objectContaining({ preparedExecution: { model: { catalog: [] } }, userId: 7 }),
       undefined
     );
     expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenNthCalledWith(
       2,
       'node-1',
       'conversation.hosted.get',
-      {
-        conversationId: 'conversation-1',
-        __sourceTemplateId: 'template-1',
-        __marAgentModels: [model]
-      },
-      expect.objectContaining({ userId: 7 }),
+      { conversationId: 'conversation-1', __sourceTemplateId: 'template-1' },
+      expect.objectContaining({ preparedExecution: { model: { catalog: [model] } }, userId: 7 }),
       undefined
     );
     fixture.nodeControl.requestHostedConversationNode.mockClear();

@@ -15,6 +15,7 @@ import { ModelUsageOutbox } from './service/model-usage-outbox.js';
 import { NodeModelUsageService } from './service/model-usage-service.js';
 import { dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
+import { openJsonlSessionStore } from '@myagentroam/agent/session-store';
 import WebSocket from 'ws';
 import {
   createEnvelope,
@@ -818,6 +819,7 @@ export class NodeConnector {
       },
       {
         modelFactory: this.marAgentRuntimeModels,
+        openSessionStore: () => openJsonlSessionStore(homedir()),
         attachOrchestrationContext: (sessionId, currentExecution) => {
           const observations = this.agentNetworkObservations.attach(sessionId);
           const current = () => {

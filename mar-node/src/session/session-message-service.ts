@@ -1,3 +1,5 @@
+import { PREPARED_MARCTL_CREDENTIAL } from '../service/marctl-caller.js';
+import type { PreparedExecution } from '@myagentroam/protocol';
 import type { RunnerExecutionContext } from '../runner/execution-context.js';
 import {
   ORCHESTRATION_INPUT_SOURCE,
@@ -499,7 +501,9 @@ export class SessionMessageService {
           const orchestrationSource = (input as Record<PropertyKey, unknown>)[
             ORCHESTRATION_INPUT_SOURCE
           ] as OrchestrationInputSource | undefined;
+          const marctl = input[PREPARED_MARCTL_CREDENTIAL] as PreparedExecution['marctl'];
           this.options.coordinator.prepare(submissionId, {
+            ...(marctl === undefined ? {} : { marctl }),
             ...(orchestrationSource === undefined ? {} : { orchestrationSource }),
             restartMessage: {
               content: sourceContent,

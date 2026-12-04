@@ -598,11 +598,10 @@ describe('Server hosted conversation routes', () => {
       'conversation.hosted.get',
       {
         conversationId: 'conversation-1',
-        __marAgentModels: [model],
         __sourceTemplateId: 'template-1',
         __templateDeleted: true
       },
-      expect.objectContaining({ userId: 7 }),
+      expect.objectContaining({ preparedExecution: { model: { catalog: [model] } }, userId: 7 }),
       undefined
     );
   });
@@ -652,7 +651,12 @@ describe('Server hosted conversation routes', () => {
       });
       expect(response.statusCode).toBe(403);
       expect(response.json()).toMatchObject({
-        error: { code: 'HOSTED_CONVERSATION_NOT_AUTHORIZED' }
+        error: {
+          code:
+            changed === 'template'
+              ? 'CONVERSATION_TEMPLATE_NOT_AUTHORIZED'
+              : 'HOSTED_CONVERSATION_NOT_AUTHORIZED'
+        }
       });
       expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenCalledTimes(3);
       await app.close();

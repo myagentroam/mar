@@ -216,7 +216,7 @@ describe('Workspace-bound marctl agents', () => {
         const call = f.requestNode.mock.calls.at(-1)!;
         expect(call[1]).toBe('agent.network');
         expect(call[2]).toEqual({ workspaceId: 'workspace', action: 'list', input });
-        expect(call[3]).not.toHaveProperty('marctlExecutionResources');
+        expect(call[3]).not.toHaveProperty('preparedExecution');
       }
       expect(f.secrets.resolve).not.toHaveBeenCalled();
       for (const input of [
@@ -313,7 +313,7 @@ describe('Workspace-bound marctl agents', () => {
       input: { agentId: 'unrelated', ...control }
     });
     expect(network[2].input).not.toHaveProperty('clientMessageId');
-    expect(network[3]).not.toHaveProperty('marctlExecutionResources');
+    expect(network[3]).not.toHaveProperty('preparedExecution');
   });
 
   it('rejects malformed network approval decisions before contacting Node', async () => {
@@ -366,7 +366,7 @@ describe('Workspace-bound marctl agents', () => {
       input: { agentId: 'unrelated', goal: { objective: 'Continue the work' } }
     });
     expect(network[3]).toMatchObject({
-      marctlExecutionResources: { marAgentModel: { id: 'goal-model' } }
+      preparedExecution: { model: { selected: { id: 'goal-model' } } }
     });
   });
 
@@ -487,10 +487,12 @@ describe('Workspace-bound marctl agents', () => {
       );
       const network = f.requestNode.mock.calls.find((call) => call[1] === 'agent.network')!;
       expect(network[3]).toMatchObject({
-        marctlExecutionResources: {
-          marAgentRuntimeScopeId: 'scope',
-          marAgentModel: { id: 'eligible' },
-          marAgentModels: [{ id: 'eligible' }]
+        preparedExecution: {
+          model: {
+            runtimeScopeId: 'scope',
+            selected: { id: 'eligible' },
+            catalog: [{ id: 'eligible' }]
+          }
         }
       });
       expect(network[2]).not.toHaveProperty('marAgentModel');
@@ -529,9 +531,9 @@ describe('Workspace-bound marctl agents', () => {
       });
       expect(response.statusCode).toBe(200);
       const network = f.requestNode.mock.calls.find((call) => call[1] === 'agent.network')!;
-      const resources = network[3]?.marctlExecutionResources;
-      if (available === undefined) expect(resources).not.toHaveProperty('searchBackendAvailable');
-      else expect(resources).toHaveProperty('searchBackendAvailable', available);
+      const resources = network[3]?.preparedExecution;
+      if (available === undefined) expect(resources?.dispatchHints).toBeUndefined();
+      else expect(resources?.dispatchHints).toHaveProperty('searchBackendAvailable', available);
       expect(network[2]).not.toHaveProperty('searchBackendAvailable');
     }
   );
@@ -565,9 +567,8 @@ describe('Workspace-bound marctl agents', () => {
     );
     const network = f.requestNode.mock.calls.find((call) => call[1] === 'agent.network')!;
     expect(network[3]).toMatchObject({
-      marctlExecutionResources: {
-        marAgentRuntimeScopeId: 'peer-scope',
-        marAgentModel: { id: 'eligible' }
+      preparedExecution: {
+        model: { runtimeScopeId: 'peer-scope', selected: { id: 'eligible' } }
       }
     });
     expect(response.body).not.toContain('marAgentModel');
@@ -602,7 +603,7 @@ describe('Workspace-bound marctl agents', () => {
     }
     expect(prepare).not.toHaveBeenCalled();
     for (const call of f.requestNode.mock.calls.filter((entry) => entry[1] === 'agent.network'))
-      expect(call[3]).not.toHaveProperty('marctlExecutionResources');
+      expect(call[3]).not.toHaveProperty('preparedExecution');
   });
   it.each(['goal.clear', 'goal.set'] as const)(
     'routes legacy %s through the Node network authorization',
@@ -879,7 +880,7 @@ describe('Workspace-bound marctl agents', () => {
             clientMessageId: expect.any(String)
           }
         },
-        expect.not.objectContaining({ marctlExecutionResources: expect.anything() })
+        expect.not.objectContaining({ preparedExecution: expect.anything() })
       );
       expect(requestNode).toHaveBeenCalledWith(
         'node',
@@ -889,7 +890,7 @@ describe('Workspace-bound marctl agents', () => {
           action: 'list',
           input: { scope: 'active', query: 'Review', limit: 1 }
         },
-        expect.not.objectContaining({ marctlExecutionResources: expect.anything() })
+        expect.not.objectContaining({ preparedExecution: expect.anything() })
       );
       expect(requestNode).toHaveBeenCalledWith(
         'node',
@@ -1624,10 +1625,11 @@ describe('Workspace-bound marctl agents', () => {
         });
         expect(result.statusCode).toBe(200);
         const operation = action === 'start' ? 'session.start' : 'session.message';
-        const payload = requestNode.mock.calls.find((call) => call[1] === operation)?.[2];
-        expect(payload).toBeDefined();
-        if (available === undefined) expect(payload).not.toHaveProperty('searchBackendAvailable');
-        else expect(payload).toHaveProperty('searchBackendAvailable', false);
+        const call = requestNode.mock.calls.find((call) => call[1] === operation)!;
+        expect(call[2]).not.toHaveProperty('searchBackendAvailable');
+        const hints = call[3]?.preparedExecution?.dispatchHints;
+        if (available === undefined) expect(hints).toBeUndefined();
+        else expect(hints).toHaveProperty('searchBackendAvailable', false);
       }
     }
   );
@@ -2016,18 +2018,19 @@ describe('Workspace-bound marctl agents', () => {
       content: 'Develop fixture',
       modelId: 'codex-workspace-default',
       effort: 'high',
-      customTitle: 'fixer#17 Add importer retries',
-      personalInstructions: { common: 'Account rule' }
+      customTitle: 'fixer#17 Add importer retries'
     });
-    const environment = start[2].secretEnvironment as Record<string, string>;
-    expect(environment.MAR_CTL_USER_TOKEN).not.toBe(headers.authorization.slice(7));
+    expect(start[3]?.preparedExecution?.personalInstructions).toEqual({ common: 'Account rule' });
+    const environment = start[3]?.preparedExecution?.environment;
+    expect(environment).toBeDefined();
+    expect(environment!.MAR_CTL_USER_TOKEN).not.toBe(headers.authorization.slice(7));
     expect(
-      await credentials.authenticateContext('Bearer ' + environment.MAR_CTL_USER_TOKEN)
+      await credentials.authenticateContext('Bearer ' + environment!.MAR_CTL_USER_TOKEN)
     ).toMatchObject({ scheduled: true, scope: { nodeId: 'node', workspaceId: 'workspace' } });
     expect(secrets.resolve).toHaveBeenCalledWith(7, 'node', 'workspace');
     expect(instructions.get).toHaveBeenCalledWith(7);
     expect(responseBodies.join('\n')).not.toContain('not-public');
-    expect(responseBodies.join('\n')).not.toContain(environment.MAR_CTL_USER_TOKEN);
+    expect(responseBodies.join('\n')).not.toContain(environment!.MAR_CTL_USER_TOKEN);
   });
 
   it('preserves channel identity when preparing a marctl message credential', async () => {
@@ -2049,11 +2052,9 @@ describe('Workspace-bound marctl agents', () => {
 
     expect(response.statusCode).toBe(200);
     const message = requestNode.mock.calls.find(([, operation]) => operation === 'session.message');
-    const environment = message?.[2].secretEnvironment as Record<string, string> | undefined;
-    expect(environment?.MAR_CTL_USER_TOKEN).toBeDefined();
-    expect(
-      await credentials.authenticateContext('Bearer ' + environment?.MAR_CTL_USER_TOKEN)
-    ).toMatchObject({
+    const token = message?.[3]?.preparedExecution?.marctl?.token;
+    expect(token).toBeDefined();
+    expect(await credentials.authenticateContext('Bearer ' + token)).toMatchObject({
       scheduled: false,
       channel: true,
       scope: { nodeId: 'node', workspaceId: 'workspace' }
@@ -2123,24 +2124,64 @@ describe('Workspace-bound marctl agents', () => {
     expect(
       requestNode.mock.calls.find(([, operation]) => operation === 'session.start')?.[2]
     ).toMatchObject({
-      modelId: 'workspace-default-model',
-      marAgentRuntimeScopeId: 'runtime-workspace-default-model'
+      modelId: 'workspace-default-model'
     });
+    expect(
+      requestNode.mock.calls.find(([, operation]) => operation === 'session.start')?.[3]
+        ?.preparedExecution?.model
+    ).toMatchObject({ runtimeScopeId: 'runtime-workspace-default-model' });
     expect(
       requestNode.mock.calls.find(([, operation]) => operation === 'session.message')?.[2]
     ).toMatchObject({
       sessionId: 'target',
-      deliveryIntent: 'QUEUE',
-      marAgentRuntimeScopeId: 'runtime-target-session-model'
+      deliveryIntent: 'QUEUE'
     });
+    expect(
+      requestNode.mock.calls.find(([, operation]) => operation === 'session.message')?.[3]
+        ?.preparedExecution?.model
+    ).toMatchObject({ runtimeScopeId: 'runtime-target-session-model' });
     expect(
       requestNode.mock.calls.find(([, operation]) => operation === 'session.command.execute')?.[2]
     ).toMatchObject({
       sessionId: 'target',
       commandId: 'goal',
-      input: '/goal new objective',
-      marAgentRuntimeScopeId: 'runtime-target-session-model'
+      input: '/goal new objective'
     });
+    expect(
+      requestNode.mock.calls.find(([, operation]) => operation === 'session.command.execute')?.[3]
+        ?.preparedExecution?.model
+    ).toMatchObject({ runtimeScopeId: 'runtime-target-session-model' });
+  });
+
+  it('ships a usable marctl credential with an existing-session message, without naming an Execution', async () => {
+    const f = await fixture();
+    const response = await f.app.inject({
+      method: 'POST',
+      url: '/api/marctl/sessions',
+      headers: f.headers,
+      payload: {
+        action: 'send',
+        sessionId: 'target',
+        content: 'continue task',
+        clientMessageId: 'prepared-dispatch',
+        deliveryIntent: 'SEND'
+      }
+    });
+    expect(response.statusCode).toBe(200);
+    const request = f.requestNode.mock.calls.find(
+      ([, operation]) => operation === 'session.message'
+    )!;
+    const prepared = request[3]?.preparedExecution?.marctl;
+    expect(prepared).toBeDefined();
+    const credential = await f.credentials.authenticateContext(`Bearer ${prepared!.token}`);
+    expect(credential?.scope).toEqual(f.scope);
+    expect(credential?.source).toEqual({
+      type: 'execution',
+      sessionId: 'target',
+      bindingId: prepared!.bindingId
+    });
+    expect(request[2]).not.toHaveProperty('secretEnvironment');
+    expect(response.body).not.toContain(prepared!.token);
   });
 
   it('does not prepare a MAR runtime model for a non-MAR Session continuation', async () => {

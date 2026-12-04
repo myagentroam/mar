@@ -10,6 +10,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return {
     ...actual,
     open: vi.fn(actual.open),
+    readdir: vi.fn(actual.readdir),
+    readFile: vi.fn(actual.readFile),
     rename: vi.fn(actual.rename),
     rm: vi.fn(actual.rm)
   };
@@ -36,6 +38,8 @@ async function openStore(home: string) {
 afterEach(async () => {
   vi.restoreAllMocks();
   vi.mocked(fs.open).mockImplementation(actualFs.open);
+  vi.mocked(fs.readdir).mockImplementation(actualFs.readdir);
+  vi.mocked(fs.readFile).mockImplementation(actualFs.readFile);
   vi.mocked(fs.rename).mockImplementation(actualFs.rename);
   vi.mocked(fs.rm).mockImplementation(actualFs.rm);
   await Promise.all(stores.splice(0).map((store) => store.close()));
@@ -45,6 +49,86 @@ afterEach(async () => {
 });
 
 describe('Session append and directory index concurrency', () => {
+  it('recovers from a failed publication scan without closing the shared Store', async () => {
+    const home = await fs.mkdtemp(join(tmpdir(), 'mar-agent-publication-scan-'));
+    homes.push(home);
+    const store = await openStore(home);
+    const directory = join(home, '.mar', 'agent', 'sessions');
+    const failure = new Error('Publication directory temporarily unavailable');
+    const scans = vi.mocked(fs.readdir);
+    scans.mockClear().mockRejectedValueOnce(failure);
+
+    await expect(store.createSession({ workspace: home })).rejects.toBe(failure);
+    const next = await store.createSession({ workspace: home });
+    const later = await store.createSession({ workspace: home });
+
+    expect((await store.list()).sessions.map(({ id }) => id).sort()).toEqual(
+      [next.id, later.id].sort()
+    );
+    expect(scans.mock.calls.filter(([path]) => path === directory)).toHaveLength(2);
+  });
+
+  it('syncs and publishes the record even if the write observer throws', async () => {
+    const home = await fs.mkdtemp(join(tmpdir(), 'mar-agent-write-observer-'));
+    homes.push(home);
+    const store = await openStore(home);
+    const session = await store.createSession({ workspace: home });
+    const events = join(await activeSessionDirectory(home, session.id), 'events-000001.jsonl');
+    const steps: string[] = [];
+    vi.mocked(fs.open).mockImplementation(async (...args) => {
+      const handle = await actualFs.open(...args);
+      if (args[0] === events && args[1] === 'a') {
+        const sync = handle.sync.bind(handle);
+        vi.spyOn(handle, 'sync').mockImplementation(async () => {
+          steps.push('sync');
+          await sync();
+        });
+      }
+      return handle;
+    });
+
+    const input = {
+      type: 'turn.user' as const,
+      payload: { prompt: 'Continue.' },
+      executionId: 'e1',
+      turnId: 't1'
+    };
+    const record = await store.append(session.id, input, {
+      onWritten() {
+        steps.push('observe');
+        throw new Error('Observer failure');
+      }
+    });
+
+    expect(steps).toEqual(['observe', 'sync']);
+    expect(await store.read(session.id)).toContainEqual(record);
+  });
+
+  it('does not reload the directory index during recovery after writer admission', async () => {
+    const home = await fs.mkdtemp(join(tmpdir(), 'mar-agent-writer-index-'));
+    homes.push(home);
+    const store = await openStore(home);
+    const session = await store.createSession({ workspace: home });
+    const indexPath = join(home, '.mar', 'agent', 'sessions', 'index.json');
+    vi.mocked(fs.readFile).mockClear();
+
+    const release = await store.acquireSessionLease(session.id);
+    try {
+      expect(
+        vi.mocked(fs.readFile).mock.calls.filter(([path]) => path === indexPath).length
+      ).toBeLessThanOrEqual(3);
+      const record = await store.append(session.id, {
+        type: 'turn.user',
+        payload: { prompt: 'Continue.' },
+        executionId: 'e1',
+        turnId: 't1'
+      });
+      expect(record.sequence).toBe(2);
+    } finally {
+      await release();
+    }
+  });
+
   it.each(['clear', 'rollback'] as const)(
     'restores current metadata when %s index commit fails after another index save',
     async (operation) => {

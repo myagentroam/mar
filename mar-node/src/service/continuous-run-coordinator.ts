@@ -1,7 +1,11 @@
 import { hasMarctlContext } from '../marctl-guidance.js';
 import type { RunnerExecutionContext } from '../runner/execution-context.js';
 import type { OrchestrationInputSource } from '../orchestration/input-source.js';
-import type { ComposerAttachmentFile, PermissionStop } from '@myagentroam/protocol';
+import type {
+  ComposerAttachmentFile,
+  PermissionStop,
+  PreparedExecution
+} from '@myagentroam/protocol';
 import type { RunnerExecutionStatus } from '../runner/contracts.js';
 import type { GoalState } from './goal-runtime.js';
 import type { NodeMcpInstallation, ResolvedMcpServer } from '../mcp/model.js';
@@ -42,6 +46,7 @@ export interface PreparedExecutionInput<TAttachment = unknown> {
   readonly collaborationMode: 'default' | 'plan';
   readonly serviceTier?: 'fast';
   readonly secretEnvironment: Readonly<Record<string, string>>;
+  readonly marctl?: NonNullable<PreparedExecution['marctl']>;
   readonly personalInstructions?: string;
   readonly goal?: { readonly id: string; readonly revision: number; readonly epoch: number };
   readonly executionContext: RunnerExecutionContext;
@@ -1041,6 +1046,8 @@ export class ContinuousRunCoordinator<TAttachment> {
         runId: executionId
       };
       const { MAR_CTL_USER_TOKEN: parentToken, ...runnerEnvironment } = pending.secretEnvironment;
+      // Only legacy and Node-originated inputs still derive a credential via Server.
+      // A prepared dispatch already carries the usable token and must not exchange it.
       const mintCredential = async () => {
         if (parentToken === undefined) return undefined;
         const execution = this.options.runtime.executionSnapshot(executionId);
@@ -1064,7 +1071,7 @@ export class ContinuousRunCoordinator<TAttachment> {
         pending.goal === undefined ? undefined : this.options.goalMcp?.(executionInput),
         this.options.scheduleMcp?.(executionInput),
         this.options.notificationMcp?.(executionInput),
-        mintCredential()
+        pending.marctl?.token ?? mintCredential()
       ]);
       const secretEnvironment = {
         ...runnerEnvironment,

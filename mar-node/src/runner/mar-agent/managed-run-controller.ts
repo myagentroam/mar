@@ -24,6 +24,7 @@ import {
   type RunInput
 } from '@myagentroam/agent';
 import type { LocalAgentExecutionMcpBinding } from '@myagentroam/agent/host';
+import type { SessionStore } from '@myagentroam/agent/session-store';
 import {
   marAgentReasoningEffortSchema,
   resolveMarAgentDefaultReasoningEffort,
@@ -163,6 +164,7 @@ interface MarAgentManagedRunControllerOptions {
   readonly resourceIdleTtlMs?: number;
   readonly retainEnvironment?: (environment: Readonly<Record<string, string>>) => () => void;
   readonly createAgent?: typeof createAgent;
+  readonly openSessionStore?: () => Promise<SessionStore>;
   readonly modelFactory?: Pick<MarAgentRuntimeModelFactory, 'create'>;
   readonly computerUse?: ComputerUseExecutionProvider;
   readonly generateTitle?: typeof generateSessionTitle;
@@ -174,7 +176,7 @@ type ManagedSteer = (
   input: import('../contracts.js').RunnerSteerInput
 ) => Promise<import('../contracts.js').RunnerSteerResult>;
 
-/** Owns SDK bindings for Node Runs and Executions; transport and input admission remain in the SDK. */
+/** Owns workspace SDK bindings and the shared Store; the runtime registry owns each Agent. */
 export class MarAgentManagedRunController {
   readonly #mcpClients = new MarAgentMcpClientCache();
   readonly #runs = new Map<
@@ -202,6 +204,7 @@ export class MarAgentManagedRunController {
   readonly #normalizers = new Map<string, MarAgentConversationNormalizer>();
   readonly #computerUse: ComputerUseExecutionProvider | undefined;
   readonly #generateTitle: typeof generateSessionTitle;
+  #sessionStore: Promise<SessionStore> | undefined;
   #disposePromise?: Promise<void>;
   #disposed = false;
   constructor(
@@ -209,6 +212,8 @@ export class MarAgentManagedRunController {
     private readonly host: MarAgentRunHost,
     options: MarAgentManagedRunControllerOptions = {}
   ) {
+    const createRuntimeAgent = options.createAgent ?? createAgent;
+    const openSessionStore = options.openSessionStore;
     this.#runtimes = new MarAgentSessionRuntimeRegistry(
       {
         mcpClients: this.#mcpClients,
@@ -216,7 +221,11 @@ export class MarAgentManagedRunController {
         ...(options.retainEnvironment === undefined
           ? {}
           : { retainEnvironment: options.retainEnvironment }),
-        createAgent: options.createAgent ?? createAgent,
+        createAgent:
+          openSessionStore === undefined
+            ? createRuntimeAgent
+            : async (input) =>
+                createRuntimeAgent({ ...input, sessionStore: await this.#store(openSessionStore) }),
         modelFactory:
           options.modelFactory ??
           new MarAgentRuntimeModelFactory({
@@ -250,6 +259,14 @@ export class MarAgentManagedRunController {
     this.#generateTitle = options.generateTitle ?? generateSessionTitle;
   }
 
+  #store(open: () => Promise<SessionStore>): Promise<SessionStore> {
+    // Session idle eviction must not reset storage recovery for the whole workspace domain.
+    return (this.#sessionStore ??= open().catch((error) => {
+      this.#sessionStore = undefined;
+      throw error;
+    }));
+  }
+
   dispose(): Promise<void> {
     if (this.#disposePromise !== undefined) return this.#disposePromise;
     this.#disposed = true;
@@ -261,7 +278,15 @@ export class MarAgentManagedRunController {
       ]);
       for (const runId of this.#runs.keys()) this.closeRun(runId);
       results.push(...(await Promise.allSettled([this.#mcpClients.close()])));
-      results.push(...(await Promise.allSettled([this.#computerUse?.dispose()])));
+      // All borrowing Agents have settled before the Store can be closed.
+      const store = this.#sessionStore;
+      this.#sessionStore = undefined;
+      results.push(
+        ...(await Promise.allSettled([
+          this.#computerUse?.dispose(),
+          store?.then((value) => value.close())
+        ]))
+      );
       const failure = results.find((result) => result.status === 'rejected');
       if (failure?.status === 'rejected') throw failure.reason;
     });
@@ -555,7 +580,7 @@ export class MarAgentManagedRunController {
       runtime = runtimeUse.runtime;
       executionModels = runtime.models;
       runtimeUse.assertUsable();
-      // Tool preparation belongs to the SDK Execution after its durable input receipt.
+      // Tool preparation belongs to the SDK Execution after the initial input is stored.
       clearPreparation = runtime.host.stageExecutionPreparation(
         runtime.session.id,
         async (sdkSignal) => {

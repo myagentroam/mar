@@ -1,0 +1,101 @@
+import { isWorkspaceSessionExecution, type PreparedExecution } from '@myagentroam/protocol';
+import { PREPARED_MARCTL_CREDENTIAL } from './marctl-caller.js';
+
+const HOSTED_RUNTIME_OPERATIONS = new Set([
+  'conversation.hosted.get',
+  'conversation.hosted.watch',
+  'conversation.hosted.model-options',
+  'conversation.hosted.create',
+  'conversation.hosted.template.switch',
+  'conversation.hosted.message',
+  'conversation.hosted.rollback',
+  'conversation.hosted.config.update'
+]);
+
+/** Projects only Server-authorized resources into the existing Node domain inputs. */
+export function projectPreparedExecution(
+  operation: string,
+  body: Record<string, unknown>,
+  prepared: PreparedExecution | undefined,
+  marctlCaller: unknown
+): Record<PropertyKey, unknown> {
+  const workspace = isWorkspaceSessionExecution(operation);
+  const hosted = HOSTED_RUNTIME_OPERATIONS.has(operation);
+  const network = operation === 'agent.network';
+  if (!workspace && !hosted && !network) return body;
+
+  // Flat resource names belong to domain inputs, never to untrusted operation data.
+  const {
+    secretEnvironment: _environment,
+    personalInstructions: _instructions,
+    gitConfiguration: _git,
+    marAgentModel: _model,
+    marAgentModels: _catalog,
+    marAgentCompact: _compact,
+    marAgentRuntimeScopeId: _scope,
+    searchBackendAvailable: _search,
+    __marAgentModel: _hostedModel,
+    __marAgentModels: _hostedCatalog,
+    __marAgentCompact: _hostedCompact,
+    __marAgentRuntimeScopeId: _hostedScope,
+    __searchBackendAvailable: _hostedSearch,
+    ...input
+  } = body;
+  const model = prepared?.model;
+  const search = prepared?.dispatchHints?.searchBackendAvailable;
+  if (hosted) {
+    return {
+      ...input,
+      ...(model?.selected === undefined ? {} : { __marAgentModel: model.selected }),
+      ...(model?.catalog === undefined ? {} : { __marAgentModels: model.catalog }),
+      ...(model?.compact === undefined ? {} : { __marAgentCompact: model.compact }),
+      ...(model?.runtimeScopeId === undefined
+        ? {}
+        : { __marAgentRuntimeScopeId: model.runtimeScopeId }),
+      ...(search === undefined ? {} : { __searchBackendAvailable: search })
+    };
+  }
+  const modelResources = {
+    ...(model?.selected === undefined ? {} : { marAgentModel: model.selected }),
+    ...(model?.catalog === undefined ? {} : { marAgentModels: model.catalog }),
+    ...(model?.compact === undefined ? {} : { marAgentCompact: model.compact }),
+    ...(model?.runtimeScopeId === undefined
+      ? {}
+      : { marAgentRuntimeScopeId: model.runtimeScopeId }),
+    ...(search === undefined ? {} : { searchBackendAvailable: search })
+  };
+  if (network) {
+    if (marctlCaller === null || typeof marctlCaller !== 'object' || !('type' in marctlCaller))
+      return input;
+    if (marctlCaller.type === 'execution') {
+      return ['start', 'start-peer', 'send'].includes(String(input.action)) &&
+        (model !== undefined || search !== undefined)
+        ? { ...input, __marctlExecutionResources: modelResources }
+        : input;
+    }
+    if (
+      marctlCaller.type !== 'terminal' ||
+      !['start', 'start-peer', 'send'].includes(String(input.action))
+    )
+      return input;
+  }
+  return {
+    ...input,
+    ...modelResources,
+    ...(operation === 'session.message' && prepared?.marctl !== undefined
+      ? { [PREPARED_MARCTL_CREDENTIAL]: prepared.marctl }
+      : {}),
+    ...(prepared?.environment === undefined ? {} : { secretEnvironment: prepared.environment }),
+    ...(prepared?.personalInstructions === undefined
+      ? {}
+      : { personalInstructions: prepared.personalInstructions }),
+    ...(workspace && prepared?.gitConfiguration !== undefined
+      ? { gitConfiguration: prepared.gitConfiguration }
+      : {}),
+    ...(workspace &&
+    prepared?.dispatchHints?.browserUseEnabled === true &&
+    (operation !== 'session.command.execute' || input.commandId === 'goal')
+      ? { __browserUseEnabled: true }
+      : {})
+  };
+}

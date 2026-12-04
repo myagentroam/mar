@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   hostedRuntimeModels,
-  hostedRuntimePayload
+  prepareHostedRuntimeResources
 } from '../../src/hosted-conversation-context.js';
 
 describe('hosted execution search projection', () => {
@@ -17,8 +17,10 @@ describe('hosted execution search projection', () => {
       }
     } as Parameters<typeof hostedRuntimeModels>[0];
     const unavailable = await hostedRuntimeModels({ ...base, searchBackendAvailable: false });
-    expect(hostedRuntimePayload(unavailable)).toMatchObject({ __searchBackendAvailable: false });
+    expect(prepareHostedRuntimeResources(unavailable)).toMatchObject({
+      dispatchHints: { searchBackendAvailable: false }
+    });
     const legacy = await hostedRuntimeModels(base);
-    expect(hostedRuntimePayload(legacy)).not.toHaveProperty('__searchBackendAvailable');
+    expect(prepareHostedRuntimeResources(legacy)).not.toHaveProperty('dispatchHints');
   });
 });

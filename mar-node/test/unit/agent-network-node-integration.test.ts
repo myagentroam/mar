@@ -2143,7 +2143,9 @@ describe('Node Agent Network owner integration', () => {
                 issuedAt,
                 expiresAt: issuedAt + 15000,
                 marctlCaller: caller,
-                marctlExecutionResources: resources
+                preparedExecution: {
+                  model: { selected: resources.marAgentModel, catalog: resources.marAgentModels }
+                }
               }
             },
             { id }

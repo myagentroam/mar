@@ -104,6 +104,84 @@ describe('Node Runtime history boundaries', () => {
     coordinator.clear();
   });
 
+  it('uses the Server dispatch credential without exchanging it or letting it follow the next Execution', async () => {
+    const { runtime, session } = fixture();
+    const mint = vi.fn();
+    const control = vi.fn();
+    const coordinator = new ContinuousRunCoordinator({
+      runtime,
+      mintMarctlExecutionCredential: mint,
+      control,
+      executionTerminating: () => undefined,
+      keepRunActive: () => false,
+      emitQueue: vi.fn(),
+      emitConversation: vi.fn(),
+      clearImages: vi.fn(),
+      cleanupAttachments: vi.fn(),
+      migrateAssets: vi.fn(),
+      emitRun: vi.fn(),
+      stopped: () => false,
+      markInterrupted: vi.fn(),
+      mcps: () => []
+    });
+    const run = runtime.createMessageRun({
+      sessionId: session.id,
+      initiatedByUserId: 7,
+      clientMessageId: 'first',
+      content: 'work'
+    }).run;
+    const firstCredential = { bindingId: 'binding-1', token: 'server-signed-first' };
+    const secondCredential = { bindingId: 'binding-2', token: 'server-signed-second' };
+    const check = (bindingId: string, userId = 7) =>
+      resolveMarctlCaller({
+        caller: { type: 'execution', sessionId: session.id, bindingId },
+        userId,
+        data: { workspaceId: session.workspaceId },
+        runtime,
+        coordinator
+      });
+    try {
+      coordinator.prepare(run.id, {
+        ...prepared(run.id, session.id),
+        marctl: firstCredential,
+        secretEnvironment: { MAR_CTL_USER_TOKEN: 'workspace-delegation' }
+      });
+      expect(check(firstCredential.bindingId)).toBeUndefined();
+      await coordinator.dispatch(session.id);
+      const first = runtime.currentExecutionId(run.id)!;
+      expect(check(firstCredential.bindingId)).toMatchObject({ executionId: first });
+      expect(check(firstCredential.bindingId, 8)).toBeUndefined();
+      runtime.appendRunEvent({
+        runId: first,
+        sequence: 1,
+        eventType: 'run.completed',
+        payload: {},
+        status: 'SUCCEEDED'
+      });
+      const { item } = runtime.createQueueItem({
+        sessionId: session.id,
+        initiatedByUserId: 7,
+        clientMessageId: 'second',
+        content: 'continue'
+      });
+      coordinator.prepare(item.id, { ...prepared(item.id, session.id), marctl: secondCredential });
+      await coordinator.dispatch(session.id);
+      const second = runtime.currentExecutionId(run.id);
+      expect(second).toBeDefined();
+      expect(second).not.toBe(first);
+      expect(check(firstCredential.bindingId)).toBeUndefined();
+      expect(check(secondCredential.bindingId)).toMatchObject({ executionId: second });
+      expect(mint).not.toHaveBeenCalled();
+      const starts = control.mock.calls.filter(([action]) => action === 'run.start');
+      expect(starts.map(([, input]) => input.secretEnvironment.MAR_CTL_USER_TOKEN)).toEqual([
+        firstCredential.token,
+        secondCredential.token
+      ]);
+    } finally {
+      coordinator.clear();
+    }
+  });
+
   it('does not start a process if its Execution changes while the credential is issued', async () => {
     const { runtime, session } = fixture();
     const issued = Promise.withResolvers<string>();

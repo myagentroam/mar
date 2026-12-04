@@ -1597,18 +1597,12 @@ async function expectTemplateMemberUploads(
     await expect(relay.openStream({ kind: 'file-upload', grant: ticket }, signal)).rejects.toThrow(
       'RESOURCE_DENIED'
     );
-    await sendFileUploadBody(
-      async () => {
-        const stream = await relay.openStream(
-          { kind: 'hosted-file-upload', grant: ticket },
-          signal
-        );
-        if (stream === undefined) throw new Error('Expected Hosted upload stream');
-        return stream;
-      },
-      file,
+    const uploadStream = await relay.openStream(
+      { kind: 'hosted-file-upload', grant: ticket },
       signal
     );
+    if (uploadStream === undefined) throw new Error('Expected Hosted upload stream');
+    await sendFileUploadBody(uploadStream, file, signal);
     await expect(
       relay.openStream({ kind: 'hosted-file-upload', grant: ticket }, signal)
     ).rejects.toThrow('RESOURCE_DENIED');

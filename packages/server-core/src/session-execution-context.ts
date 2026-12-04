@@ -1,3 +1,4 @@
+import type { PreparedExecution } from '@myagentroam/protocol';
 import type { MarctlUserCredentials } from './marctl-user-credentials.js';
 import type { PersonalInstructionReader, ProcessSecretResolver } from './session-run-contracts.js';
 import type { PersonalGitService } from './personal-git-service.js';
@@ -65,5 +66,34 @@ export async function prepareSessionExecutionContext(input: {
     ...(input.instructions === undefined ? {} : { personalInstructions }),
     ...(git === undefined ? {} : git),
     ...model
+  };
+}
+
+/** Project the established execution preparation result into the trusted dispatch envelope. */
+export function preparedSessionResources(context: Record<string, unknown>): PreparedExecution {
+  const {
+    marAgentModel,
+    marAgentModels,
+    marAgentCompact,
+    marAgentRuntimeScopeId,
+    searchBackendAvailable,
+    personalInstructions,
+    gitConfiguration
+  } = context;
+  return {
+    model: {
+      selected: marAgentModel,
+      catalog: marAgentModels,
+      compact: marAgentCompact,
+      runtimeScopeId: marAgentRuntimeScopeId
+    },
+    ...(typeof searchBackendAvailable === 'boolean'
+      ? { dispatchHints: { searchBackendAvailable } }
+      : {}),
+    ...(typeof context.secretEnvironment === 'object' && context.secretEnvironment !== null
+      ? { environment: context.secretEnvironment as Readonly<Record<string, string>> }
+      : {}),
+    personalInstructions,
+    gitConfiguration
   };
 }

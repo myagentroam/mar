@@ -20,6 +20,9 @@ import { ModelSettingsStore } from '../../../packages/server-core/src/model-sett
 
 const executeFile = promisify(execFile);
 
+// Both cases boot Server with a fresh MySQL database before exercising the Node.
+test.describe.configure({ timeout: 180_000 });
+
 test('MAR Agent restores resources through the real Server and NodeConnector and releases them on Session deletion', async ({
   browserName
 }) => {
@@ -27,7 +30,6 @@ test('MAR Agent restores resources through the real Server and NodeConnector and
     browserName !== 'chromium',
     'Cross-module API coverage only runs in one browser project'
   );
-  test.setTimeout(60_000); // Starting and polling the live process take 10 seconds each.
   const directory = await mkdtemp(join(tmpdir(), 'my-agent-roam-mar-agent-warm-e2e-'));
   const workspacePath = join(directory, 'workspace');
   const agentHome = join(directory, 'home');
@@ -202,11 +204,11 @@ test('MAR Agent restores resources through the real Server and NodeConnector and
       .toBe(true);
     await expect.poll(() => processAlive(pid), { timeout: 5_000 }).toBe(false);
   } finally {
-    connector?.stop();
+    await connector?.stop();
     if (previousHome === undefined) delete process.env['HOME'];
     else process.env['HOME'] = previousHome;
     try {
-      await app.close();
+      await app.shutdown();
     } finally {
       await fakeAnthropic.close();
       await rm(directory, { recursive: true, force: true });
@@ -232,7 +234,6 @@ test('MAR Agent Goal continues through the real Server and NodeConnector and com
   );
   await createPlaywrightTestDatabase(testDatabase);
   const databaseUrl = testDatabase.databaseUrl;
-  const nodeAppVersion = await projectVersion();
   const nodeDisplayName = `MAR Agent goal ${randomUUID()}`;
   const app = (
     await createServerApp({
@@ -265,16 +266,7 @@ test('MAR Agent Goal continues through the real Server and NodeConnector and com
         allowedRoots: [directory],
         registrationToken: token.json<{ token: string }>().token
       },
-      capabilities: {
-        platform: 'linux',
-        architecture: 'x64',
-        nodeAppVersion,
-        nodeVersion: process.version,
-        codex: { available: false },
-        claudeCode: { available: false },
-        openCode: { available: false },
-        marAgent: { available: true, version: nodeAppVersion }
-      }
+      capabilities: unavailableCapabilities()
     });
     await connector.start();
     const nodeId = await waitForConnectedNode(app, admin.headers.cookie, nodeDisplayName);
@@ -375,7 +367,7 @@ test('MAR Agent Goal continues through the real Server and NodeConnector and com
     if (previousHome === undefined) delete process.env['HOME'];
     else process.env['HOME'] = previousHome;
     try {
-      await app.close();
+      await app.shutdown();
     } finally {
       await fakeAnthropic.close();
       await rm(directory, { recursive: true, force: true });
@@ -545,6 +537,7 @@ class FakeAnthropicServer {
             name: 'exec',
             input: {
               command: `${JSON.stringify(process.execPath)} -e ${JSON.stringify(script)}`,
+              yieldMs: 10_000,
               timeoutMs: 60_000
             }
           },
@@ -715,7 +708,7 @@ function latestUserText(messages: unknown): string | undefined {
     if (!isRecord(message) || message['role'] !== 'user') continue;
     const content = message['content'];
     if (typeof content === 'string') {
-      if (!content.startsWith('# Contextual instruction "')) return content;
+      if (isFixtureInput(content)) return content;
       continue;
     }
     if (!Array.isArray(content)) continue;
@@ -724,11 +717,23 @@ function latestUserText(messages: unknown): string | undefined {
         isRecord(block) &&
         block['type'] === 'text' &&
         typeof block['text'] === 'string' &&
-        !block['text'].startsWith('# Contextual instruction "')
+        isFixtureInput(block['text'])
       )
         return block['text'];
   }
   return undefined;
+}
+
+/** Select the latest scenario input rather than SDK context text carried as user blocks. */
+function isFixtureInput(text: string): boolean {
+  return (
+    text === 'start warm resources' ||
+    text === 'resume warm resources' ||
+    text === 'stop warm child' ||
+    text.includes('验证空转自动收口') ||
+    text.includes('A Goal has started or changed.') ||
+    text.includes('Continue the active Goal.')
+  );
 }
 
 function userTextIncludes(messages: unknown, text: string): boolean {
@@ -944,15 +949,6 @@ function requiredEnvironment(name: string): string {
   const value = process.env[name]?.trim();
   if (!value) throw new Error(`${name}_REQUIRED`);
   return value;
-}
-
-async function projectVersion(): Promise<string> {
-  const value = JSON.parse(await readFile(join(process.cwd(), 'package.json'), 'utf8')) as {
-    version?: unknown;
-  };
-  if (typeof value.version !== 'string' || value.version.length === 0)
-    throw new Error('PROJECT_VERSION_INVALID');
-  return value.version;
 }
 
 function cookie(value: string | string[] | undefined): string {

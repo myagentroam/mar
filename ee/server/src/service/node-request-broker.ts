@@ -1,3 +1,4 @@
+import { isWorkspaceSessionExecution } from '@myagentroam/protocol';
 import type { ModelUsageGrants } from '@myagentroam/server-core/model-usage-grant';
 import { emitAudit, safeAuditMetadata, type AuditObserver } from '@myagentroam/server-core/audit';
 import { randomUUID } from 'node:crypto';
@@ -409,7 +410,7 @@ export class NodeRequestBroker {
       throw new NodeRequestAdmissionError('NODE_UPGRADE_REQUIRED');
     const goalCommand =
       operation === 'session.command.execute' && record(data) && data.commandId === 'goal';
-    const [prepared, browserUseEnabled] = await Promise.all([
+    const [gitPrepared, browserUseEnabled] = await Promise.all([
       this.services.gitForwarding.prepare(nodeId, operation, data, user.userId),
       // Project from the authenticated actor/workspace; never forward a caller-supplied flag.
       (workInput || goalCommand) && workspaceId !== undefined
@@ -418,6 +419,17 @@ export class NodeRequestBroker {
             ?.catch(() => false) ?? false)
         : false
     ]);
+    let operationData = gitPrepared;
+    let preparedExecution = user.preparedExecution;
+    if (isWorkspaceSessionExecution(operation) && record(gitPrepared)) {
+      const { gitConfiguration, ...body } = gitPrepared;
+      operationData = body;
+      preparedExecution = {
+        ...preparedExecution,
+        gitConfiguration,
+        dispatchHints: { ...preparedExecution?.dispatchHints, browserUseEnabled }
+      };
+    }
     let context = auditContext(nodeId, data, workspaceId);
     const audit = this.auditContexts.context(nodeId, context.agentSessionId, context.runId);
     if (audit.sessionId) context = { ...context, agentSessionId: audit.sessionId };
@@ -457,32 +469,30 @@ export class NodeRequestBroker {
       throw new NodeRequestAdmissionError('CAPABILITY_VERSION_UNSUPPORTED');
     const observation = observesRelayResources(operation) ? this.scopes.begin(nodeId) : undefined;
     try {
+      const usageGrant =
+        [
+          'session.message',
+          'session.start',
+          'session.command.execute',
+          'runner.command.execute',
+          'conversation.hosted.message',
+          'prompt-completion.generate'
+        ].includes(operation) ||
+        (operation === 'agent.network' &&
+          record(data) &&
+          (data.action === 'start' || data.action === 'send'))
+          ? this.services.usageGrants.issue(
+              nodeId,
+              user.userId,
+              operation.startsWith('conversation.hosted.') ? 'conversation' : 'work'
+            )
+          : undefined;
+      if (usageGrant !== undefined) preparedExecution = { ...preparedExecution, usageGrant };
       const result = await this.channel.request(
         nodeId,
         operation,
-        prepared,
-        {
-          ...user,
-          browserUseEnabled,
-          usageGrant:
-            [
-              'session.message',
-              'session.start',
-              'session.command.execute',
-              'runner.command.execute',
-              'conversation.hosted.message',
-              'prompt-completion.generate'
-            ].includes(operation) ||
-            (operation === 'agent.network' &&
-              record(data) &&
-              (data.action === 'start' || data.action === 'send'))
-              ? this.services.usageGrants.issue(
-                  nodeId,
-                  user.userId,
-                  operation.startsWith('conversation.hosted.') ? 'conversation' : 'work'
-                )
-              : undefined
-        },
+        operationData,
+        { ...user, ...(preparedExecution === undefined ? {} : { preparedExecution }) },
         timeoutMs,
         (phase, id, errorCode) =>
           this.auditRelay(operation, phase, id, user.userId, context, errorCode, metadata),

@@ -34,6 +34,7 @@ export function createSessionOpen<Handle>(ports: SessionOpenPorts<Handle>) {
     ports.assertAdmission(id);
     const epoch = ports.epoch(id);
     return ports.registry.trackOpen(id, async () => {
+      let initialized: { handle: Handle } | undefined;
       const runtime = await ports.registry.getOrCreate(
         id,
         epoch,
@@ -47,18 +48,24 @@ export function createSessionOpen<Handle>(ports: SessionOpenPorts<Handle>) {
             ports.hasCustomAdapters,
             ports.onExecutionRegistered
           );
-          ports.createHandle(id, candidate, stored, workspace);
+          const handle = ports.createHandle(id, candidate, stored, workspace);
           if (!publish(candidate))
             throw new AgentError('MAR_AGENT_SESSION_CLOSING', 'Session is closing.');
+          initialized = { handle };
           return candidate;
         }
       );
       ports.assertAdmission(id);
-      const stored = await ports.getSession(id);
+      // Only the opener that just validated and published its own handle can reuse it.
+      const opened: { handle: Handle } | { stored: StoredSession } = initialized ?? {
+        stored: await ports.getSession(id)
+      };
       ports.assertAdmission(id);
       if (!ports.canPublish(id, epoch))
         throw new AgentError('MAR_AGENT_SESSION_CLOSING', 'Session is closing.');
-      return ports.createHandle(id, runtime, stored, workspace);
+      return 'handle' in opened
+        ? opened.handle
+        : ports.createHandle(id, runtime, opened.stored, workspace);
     });
   };
 }

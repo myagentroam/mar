@@ -97,6 +97,15 @@ export interface SessionStoreMaintenance {
   release(): Promise<void>;
 }
 
+export interface SessionAppendOptions {
+  readonly signal?: AbortSignal;
+  /** Optional SDK receipt hook, called synchronously after the complete write, before sync and
+   * publication. A synchronous exception must not affect the append. Stores without this hook
+   * acknowledge on append return.
+   */
+  readonly onWritten?: () => void;
+}
+
 /**
  * Session persistence port. Implementations preserve record order, committed-resource
  * visibility and the existing per-Session writer/checkpoint atomic boundaries.
@@ -139,7 +148,7 @@ export interface SessionStore {
   append(
     sessionId: string,
     input: SessionRecordInput,
-    options?: { readonly signal?: AbortSignal }
+    options?: SessionAppendOptions
   ): Promise<SessionRecord>;
   read(sessionId: string): Promise<SessionRecord[]>;
   readPage(

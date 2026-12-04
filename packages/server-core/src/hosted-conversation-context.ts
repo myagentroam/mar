@@ -1,3 +1,4 @@
+import type { PreparedExecution } from '@myagentroam/protocol';
 import {
   hostedConversationIdInputSchema,
   hostedConversationSnapshotSchema,
@@ -45,13 +46,10 @@ export async function hostedConversationOwnerSnapshot(
   const probe = hostedConversationSnapshotSchema.parse(
     await requestHostedConversationNode(
       nodeControl,
-      actor,
+      { ...actor, preparedExecution: { model: { catalog: [] } } },
       identifiers.nodeId,
       'conversation.hosted.get',
-      {
-        ...conversation,
-        __marAgentModels: []
-      }
+      conversation
     )
   );
   assertHostedSnapshotIdentity(probe, identifiers);
@@ -88,7 +86,7 @@ async function readBoundHostedSnapshot(
   nodeControl: HostedNodeControl,
   actor: CurrentUserSession,
   { probe, template }: AuthorizedHostedBinding,
-  modelPayload: object
+  preparedExecution: PreparedExecution
 ): Promise<HostedConversationSnapshot> {
   const { conversation } = probe;
   const identifiers = { nodeId: conversation.nodeId, conversationId: conversation.id };
@@ -97,12 +95,11 @@ async function readBoundHostedSnapshot(
     const snapshot = hostedConversationSnapshotSchema.parse(
       await requestHostedConversationNode(
         nodeControl,
-        actor,
+        { ...actor, preparedExecution },
         identifiers.nodeId,
         'conversation.hosted.get',
         {
           conversationId: identifiers.conversationId,
-          ...modelPayload,
           __sourceTemplateId: template.id,
           ...(retainTemplate ? { __templateDeleted: true } : {})
         }
@@ -135,7 +132,7 @@ export async function authorizeExistingConversation(
     input.nodeControl,
     actor,
     binding,
-    hostedRuntimePayload(runtime)
+    prepareHostedRuntimeResources(runtime)
   );
   return {
     snapshot,
@@ -149,23 +146,29 @@ export async function prepareHostedMessageContext(
   actor: CurrentUserSession,
   identifiers: { readonly nodeId: string; readonly conversationId: string },
   modelId: string | undefined
-): Promise<object> {
+) {
   const { conversation, runtime } = await prepareHostedSessionContext(input, actor, identifiers);
   const requested = runtime.modelCatalog.find(
     (model) => model.id === (modelId ?? conversation.modelId)
   );
   if (requested !== undefined && (!requested.enabled || requested.conversationModel === false))
     throw new Error('MAR_AGENT_MODEL_DISABLED');
-  return hostedRuntimePayload(runtime, conversation.templateId);
+  return {
+    templateId: conversation.templateId,
+    preparedExecution: prepareHostedRuntimeResources(runtime)
+  };
 }
 
 export async function prepareHostedWatchContext(
   input: HostedConversationContextDependencies,
   actor: CurrentUserSession,
   identifiers: { readonly nodeId: string; readonly conversationId: string }
-): Promise<object> {
+) {
   const { conversation, runtime } = await prepareHostedSessionContext(input, actor, identifiers);
-  return hostedRuntimePayload(runtime, conversation.templateId);
+  return {
+    templateId: conversation.templateId,
+    preparedExecution: prepareHostedRuntimeResources(runtime)
+  };
 }
 
 async function prepareHostedSessionContext(
@@ -177,7 +180,7 @@ async function prepareHostedSessionContext(
   // Message and Watch each recheck owner and template in Node, so neither needs a hydrated GET.
   const { conversation } =
     binding.template.status === 'DELETED' && binding.probe.template.status !== 'DELETED'
-      ? await readBoundHostedSnapshot(input.nodeControl, actor, binding, { __marAgentModels: [] })
+      ? await readBoundHostedSnapshot(input.nodeControl, actor, binding, { model: { catalog: [] } })
       : binding.probe;
   const runtime = await prepareBoundHostedModels(input, actor, binding, conversation.sessionId);
   return { conversation, runtime };
@@ -267,26 +270,23 @@ export async function hostedRuntimeModels(input: {
   };
 }
 
-export function hostedRuntimePayload(
-  runtime: {
-    readonly searchBackendAvailable?: boolean;
-    readonly compact?: import('@myagentroam/protocol').MarAgentRuntimeCompactConfiguration;
-    readonly runtimeScopeId?: string;
-    readonly model?: MarAgentRuntimeModelConfiguration;
-    readonly modelCatalog: readonly MarAgentRuntimeModelConfiguration[];
-  },
-  sourceTemplateId?: string
-): object {
+/** Hosted resources never carry Workspace environment, Git or personal instructions. */
+export function prepareHostedRuntimeResources(runtime: {
+  readonly searchBackendAvailable?: boolean;
+  readonly compact?: import('@myagentroam/protocol').MarAgentRuntimeCompactConfiguration;
+  readonly runtimeScopeId?: string;
+  readonly model?: MarAgentRuntimeModelConfiguration;
+  readonly modelCatalog: readonly MarAgentRuntimeModelConfiguration[];
+}): PreparedExecution {
   return {
+    model: {
+      selected: runtime.model,
+      catalog: runtime.modelCatalog,
+      compact: runtime.compact,
+      runtimeScopeId: runtime.runtimeScopeId
+    },
     ...(runtime.searchBackendAvailable === undefined
       ? {}
-      : { __searchBackendAvailable: runtime.searchBackendAvailable }),
-    ...(sourceTemplateId === undefined ? {} : { __sourceTemplateId: sourceTemplateId }),
-    ...(runtime.runtimeScopeId === undefined
-      ? {}
-      : { __marAgentRuntimeScopeId: runtime.runtimeScopeId }),
-    ...(runtime.model === undefined ? {} : { __marAgentModel: runtime.model }),
-    __marAgentModels: runtime.modelCatalog,
-    ...(runtime.compact === undefined ? {} : { __marAgentCompact: runtime.compact })
+      : { dispatchHints: { searchBackendAvailable: runtime.searchBackendAvailable } })
   };
 }

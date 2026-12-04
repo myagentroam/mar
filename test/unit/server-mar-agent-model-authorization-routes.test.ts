@@ -248,22 +248,26 @@ describe('Server MAR Agent model authorization routes', () => {
     expect(fixture.nodeControl.requestNode).toHaveBeenCalledWith(
       'node-1',
       'session.start',
-      expect.objectContaining({
-        marAgentModel: expect.objectContaining({ id: 'coding-id' }),
-        marAgentModels: [
-          expect.objectContaining({ id: 'coding-id' }),
-          expect.objectContaining({ id: 'review-id' })
-        ]
-      }),
+      expect.objectContaining({ workspaceId: 'workspace-1' }),
       expect.objectContaining({
         userId: 8,
         sessionHash: 'session-hash',
-        workspaceId: 'workspace-1'
+        workspaceId: 'workspace-1',
+        preparedExecution: expect.objectContaining({
+          model: expect.objectContaining({
+            selected: expect.objectContaining({ id: 'coding-id' }),
+            catalog: [
+              expect.objectContaining({ id: 'coding-id' }),
+              expect.objectContaining({ id: 'review-id' })
+            ]
+          })
+        })
       }),
       undefined
     );
-    const request = fixture.nodeControl.requestNode.mock.calls[0]?.[2];
-    expect(JSON.stringify(request)).not.toContain('restricted-id');
+    const [, , body, authorization] = fixture.nodeControl.requestNode.mock.calls[0]!;
+    expect(body).not.toHaveProperty('marAgentModels');
+    expect(JSON.stringify(authorization)).not.toContain('restricted-id');
     await app.close();
   });
 
@@ -342,13 +346,18 @@ describe('Server MAR Agent model authorization routes', () => {
     expect(fixture.nodeControl.requestNode).toHaveBeenCalledWith(
       'node-1',
       'session.start',
+      expect.objectContaining({ workspaceId: 'workspace-1', modelId: 'coding-id' }),
       expect.objectContaining({
-        marAgentRuntimeScopeId: 'scope-1',
-        marAgentModel: expect.objectContaining({
-          credential: expect.objectContaining({ type: 'RUNTIME_TICKET' })
+        workspaceId: 'workspace-1',
+        preparedExecution: expect.objectContaining({
+          model: expect.objectContaining({
+            runtimeScopeId: 'scope-1',
+            selected: expect.objectContaining({
+              credential: expect.objectContaining({ type: 'RUNTIME_TICKET' })
+            })
+          })
         })
       }),
-      expect.objectContaining({ workspaceId: 'workspace-1' }),
       undefined
     );
     expect(fixture.models.runtimeForUser).not.toHaveBeenCalled();
@@ -374,7 +383,8 @@ describe('Server MAR Agent model authorization routes', () => {
       nodeId: 'node-1',
       workspaceId: 'workspace-1',
       sessionId: 'session-1',
-      selectedModelId: 'coding-id'
+      selectedModelId: 'coding-id',
+      purpose: 'compact'
     });
     expect(fixture.nodeControl.requestNode).toHaveBeenCalledWith(
       'node-1',
@@ -382,13 +392,19 @@ describe('Server MAR Agent model authorization routes', () => {
       expect.objectContaining({
         sessionId: 'session-1',
         commandId: 'compact',
-        input: '/compact',
-        marAgentRuntimeScopeId: 'scope-1',
-        marAgentModel: expect.objectContaining({
-          credential: expect.objectContaining({ type: 'RUNTIME_TICKET' })
+        input: '/compact'
+      }),
+      expect.objectContaining({
+        workspaceId: 'workspace-1',
+        preparedExecution: expect.objectContaining({
+          model: expect.objectContaining({
+            runtimeScopeId: 'scope-1',
+            selected: expect.objectContaining({
+              credential: expect.objectContaining({ type: 'RUNTIME_TICKET' })
+            })
+          })
         })
       }),
-      expect.objectContaining({ workspaceId: 'workspace-1' }),
       undefined
     );
     await app.close();
@@ -606,6 +622,7 @@ function runtimeModel(id: string): MarAgentRuntimeModelConfiguration {
     inputCapabilities: ['TEXT'],
     outputCapabilities: ['TEXT'],
     reasoningEfforts: ['high'],
+    contextGcMode: 'auto',
     hostedWebSearch: false,
     responsesPreviousResponseId: false,
     enabled: true

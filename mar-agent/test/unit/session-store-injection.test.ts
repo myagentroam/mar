@@ -78,6 +78,41 @@ it('creates ordinary child sessions through the public API', async () => {
   }
 });
 
+it('reads Session metadata once per open and still checks a warm open against the Store', async () => {
+  const { workspace, host } = await fixture();
+  const { store } = textSessionStore();
+  const reads = vi.spyOn(store, 'getSession');
+  const agent = await createAgent({
+    mode: 'normal',
+    host: host(),
+    models: [model],
+    sessionStore: store
+  });
+  try {
+    const session = await agent.createSession({ workspace });
+    expect(reads.mock.calls).toEqual([[session.id]]);
+
+    reads.mockClear();
+    expect((await agent.openSession(session.id)).id).toBe(session.id);
+    expect(reads.mock.calls).toEqual([[session.id]]);
+
+    const missing = new Error('Session removed from the Store');
+    reads.mockRejectedValueOnce(missing);
+    await expect(agent.openSession(session.id)).rejects.toBe(missing);
+
+    const other = await store.createSession({ workspace });
+    reads.mockClear();
+    const [initial, joined] = await Promise.all([
+      agent.openSession(other.id),
+      agent.openSession(other.id)
+    ]);
+    expect([initial.id, joined.id]).toEqual([other.id, other.id]);
+    expect(reads.mock.calls).toEqual([[other.id], [other.id]]);
+  } finally {
+    await agent.dispose();
+  }
+});
+
 it('runs and restores through an injected Store without a Host storage capability', async () => {
   const { home, workspace, host } = await fixture();
   const backend = textSessionStore();

@@ -475,7 +475,8 @@ export class SessionHistoryPageReader {
 export async function appendRecordBytes(
   path: string,
   serialized: string,
-  onWriteFailure: (error: unknown) => void
+  onWriteFailure: (error: unknown) => void,
+  onWritten?: () => void
 ): Promise<void> {
   const bytes = Buffer.from(serialized);
   const handle = await open(path, 'a', 0o600);
@@ -487,6 +488,11 @@ export async function appendRecordBytes(
       if (bytesWritten === 0)
         throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Session append is incomplete.');
       offset += bytesWritten;
+    }
+    try {
+      onWritten?.();
+    } catch {
+      // A receipt observer cannot interrupt sync or fault the Session writer.
     }
     await handle.sync();
   } catch (error) {

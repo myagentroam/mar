@@ -13,6 +13,7 @@ import type { SessionRecord } from '../types.js';
 
 interface AppendRecordContext {
   readonly sequence: number;
+  readonly onWritten?: (() => void) | undefined;
   directory(): string;
   readRecordAtSequence(sequence: number): Promise<SessionRecord | undefined>;
   currentSegment(): Promise<number>;
@@ -59,7 +60,7 @@ export async function appendSessionRecord(
     path = context.segmentPath(segment);
   }
   try {
-    await appendRecordBytes(path, serialized, context.markWriteFailure);
+    await appendRecordBytes(path, serialized, context.markWriteFailure, context.onWritten);
   } catch (error) {
     context.invalidateAfterWriteFailure();
     throw error;
