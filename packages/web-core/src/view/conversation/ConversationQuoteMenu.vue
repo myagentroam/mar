@@ -58,17 +58,17 @@ const bubbleReference = computed(() => {
   const rect = bubbleAnchor.value;
   return { getBoundingClientRect: () => rect };
 });
-const anchor = ref(emptyRect);
-const virtualReference = computed(() => ({ getBoundingClientRect: () => anchor.value }));
-interface SelectedMessage {
-  readonly body: HTMLElement;
+interface TimelineSelection {
+  readonly root: HTMLElement;
   readonly range: Range;
   readonly text: string;
-  readonly quote?: ComposerQuoteDraft;
+}
+interface SelectedText extends TimelineSelection {
+  readonly quote?: Extract<ComposerQuoteDraft, { source: 'assistant' }>;
   readonly receive?: NonNullable<ReturnType<ComposerQuoteTarget['capture']>>;
 }
 let attachedRoot: HTMLElement | undefined;
-const selected = shallowRef<SelectedMessage>();
+const selected = shallowRef<SelectedText>();
 let selectionPointer: number | undefined;
 let dismissedRange: Range | undefined;
 let menuRequest = 0;
@@ -95,7 +95,7 @@ watchEffect(() => {
   const value = selected.value;
   if (!value?.quote || props.target?.capture()) return;
   if (mode.value === 'menu')
-    selected.value = { body: value.body, range: value.range, text: value.text };
+    selected.value = { root: value.root, range: value.range, text: value.text };
   else dismiss();
 });
 function sameRange(range: Range, previous: Range | undefined): boolean {
@@ -107,51 +107,52 @@ function sameRange(range: Range, previous: Range | undefined): boolean {
     range.endOffset === previous.endOffset
   );
 }
-function readSelection(): SelectedMessage | undefined {
+function readSelection(): TimelineSelection | undefined {
+  const root = props.root;
   const selection = window.getSelection();
-  if (!selection || selection.rangeCount !== 1 || selection.isCollapsed || !props.root)
-    return undefined;
+  if (!root || !selection || selection.rangeCount !== 1 || selection.isCollapsed) return undefined;
   const range = selection.getRangeAt(0);
+  if (!root.contains(range.commonAncestorContainer)) return undefined;
+  const text = selection.toString();
+  return text ? { root, range: range.cloneRange(), text } : undefined;
+}
+
+function withQuote(value: TimelineSelection): SelectedText {
+  const { root, range, text } = value;
   const start =
     range.startContainer.nodeType === Node.ELEMENT_NODE
       ? (range.startContainer as Element)
       : range.startContainer.parentElement;
-  const body = start?.closest<HTMLElement>('[data-context-message-source]');
-  if (!body || !props.root.contains(body) || !body.contains(range.endContainer)) return undefined;
-  const source = body.dataset.contextMessageSource;
-  if (source !== 'assistant' && source !== 'user') return undefined;
-  if (source === 'user') {
-    const textBody = start?.closest<HTMLElement>('.conversation-message');
-    if (!textBody || !body.contains(textBody) || !textBody.contains(range.endContainer))
-      return undefined;
-  }
-  const text = selection.toString();
-  if (!text.trim()) return undefined;
-  // Links, images, rendered controls and collapsed content are not quotation text.
+  const body = start?.closest<HTMLElement>('[data-quote-message-id]');
+  const messageId = body?.dataset.quoteMessageId;
+  // Copy follows the timeline selection; only a single eligible reply can supply a draft reference.
   if (
-    [...body.querySelectorAll('a,img,button,input,textarea,select,[hidden],summary')].some(
-      (element) => range.intersectsNode(element)
-    )
+    !body ||
+    !messageId ||
+    !root.contains(body) ||
+    !body.contains(range.endContainer) ||
+    !text.trim() ||
+    [
+      ...body.querySelectorAll(
+        'a,img,button,input,textarea,select,[contenteditable],[hidden],summary'
+      )
+    ].some((element) => range.intersectsNode(element))
   )
-    return undefined;
-  const receive = source === 'assistant' ? props.target?.capture() : undefined;
-  const quote =
-    source === 'assistant' && receive
-      ? {
-          type: 'quote' as const,
-          source: 'assistant' as const,
-          label: translate('composer.quoteAssistant'),
-          text,
-          messageId: body.dataset.quoteMessageId!,
-          ...(body.dataset.quoteTimestamp ? { timestamp: body.dataset.quoteTimestamp } : {}),
-          ...(body.dataset.quoteStreaming === 'true' ? { streaming: true } : {})
-        }
-      : undefined;
+    return value;
+  const receive = props.target?.capture();
+  if (!receive) return value;
   return {
-    body,
-    range: range.cloneRange(),
-    text,
-    ...(quote && receive ? { quote, receive } : {})
+    ...value,
+    receive,
+    quote: {
+      type: 'quote',
+      source: 'assistant',
+      label: translate('composer.quoteAssistant'),
+      text,
+      messageId,
+      ...(body.dataset.quoteTimestamp ? { timestamp: body.dataset.quoteTimestamp } : {}),
+      ...(body.dataset.quoteStreaming === 'true' ? { streaming: true } : {})
+    }
   };
 }
 function inspectSelection(): void {
@@ -166,14 +167,15 @@ function inspectSelection(): void {
     }
     return;
   }
-  const value = readSelection();
+  const selection = readSelection();
+  const value = selection && withQuote(selection);
   if (!value?.quote || !value.receive) {
     const current = selected.value;
     if (
       mode.value === 'menu' &&
       value &&
       current &&
-      value.body === current.body &&
+      value.root === current.root &&
       value.text === current.text &&
       sameRange(value.range, current.range)
     ) {
@@ -197,7 +199,8 @@ function inspectSelection(): void {
 }
 function quote(): void {
   const value = selected.value;
-  const current = readSelection();
+  const selection = readSelection();
+  const current = selection && withQuote(selection);
   dismiss();
   // Native selectionchange is queued, so activation can precede its notification.
   if (
@@ -206,9 +209,8 @@ function quote(): void {
     value.receive &&
     current &&
     current.quote &&
-    value.body === current.body &&
-    current.body.isConnected &&
-    props.root?.contains(current.body) &&
+    value.root === current.root &&
+    current.quote.messageId === value.quote.messageId &&
     sameRange(current.range, value.range) &&
     current.quote.text === value.quote.text
   )
@@ -221,30 +223,25 @@ function copy(): void {
   if (
     value &&
     current &&
-    value.body === current.body &&
+    value.root === current.root &&
     value.text === current.text &&
-    sameRange(current.range, value.range) &&
-    value.body.isConnected &&
-    props.root?.contains(value.body)
+    sameRange(current.range, value.range)
   )
     emit('copy', current.text);
 }
 
-function restoreSelection(value: SelectedMessage): void {
+function restoreSelection(value: SelectedText): void {
   const range = value.range;
   const selection = window.getSelection();
   if (
     !selection ||
-    !value.body.isConnected ||
-    !props.root?.contains(value.body) ||
-    !value.body.contains(range.startContainer) ||
-    !value.body.contains(range.endContainer)
+    range.collapsed ||
+    !value.root.isConnected ||
+    props.root !== value.root ||
+    !value.root.contains(range.commonAncestorContainer)
   )
     return;
-  if (selection.rangeCount && !selection.isCollapsed) {
-    if (sameRange(selection.getRangeAt(0), range)) return;
-    return;
-  }
+  if (selection.rangeCount && !selection.isCollapsed) return;
   selection.removeAllRanges();
   selection.addRange(range);
 }
@@ -254,27 +251,29 @@ function restoreFocusedSelection(event: FocusEvent): void {
   if (mode.value !== 'menu' || !value) return;
   const target = event.target;
   if (
-    target === value.body ||
+    target === value.root ||
     (target instanceof Node && Boolean(menuActions.value?.contains(target)))
   )
     restoreSelection(value);
 }
 
-async function openMenu(value: SelectedMessage, point: { x: number; y: number }): Promise<void> {
+async function openMenu(value: SelectedText, point: { x: number; y: number }): Promise<void> {
   const request = ++menuRequest;
   selected.value = value;
   selectionPointer = undefined;
   dismissedRange = undefined;
-  anchor.value = new DOMRect(point.x, point.y, 0, 0);
   mode.value = 'menu';
   await nextTick();
-  const isCurrentRequest = () => menuRequest === request && mode.value === 'menu';
-  if (!isCurrentRequest() || !value.body.isConnected || !props.root?.contains(value.body)) return;
+  const isCurrentRequest = () =>
+    menuRequest === request &&
+    mode.value === 'menu' &&
+    props.root === value.root &&
+    value.root.isConnected;
+  if (!isCurrentRequest()) return;
   const dropdown = menu.value;
   if (!dropdown) return;
-  await dropdown.handleOpenAt({ clientX: point.x, clientY: point.y }, value.body);
-  if (!isCurrentRequest() || !value.body.isConnected || !props.root?.contains(value.body)) return;
-  restoreSelection(value);
+  await dropdown.handleOpenAt({ clientX: point.x, clientY: point.y }, value.root);
+  if (isCurrentRequest()) restoreSelection(value);
 }
 
 function contextMenu(event: MouseEvent): void {
@@ -287,27 +286,17 @@ function contextMenu(event: MouseEvent): void {
     typeof navigator.clipboard?.writeText !== 'function' ||
     !(event.target instanceof Element) ||
     !props.root?.contains(event.target) ||
-    event.target.closest('a,img,button,input,textarea,select,summary')
+    event.target.closest(
+      'a,img,button,input,textarea,select,[contenteditable]:not([contenteditable="false"])'
+    )
   )
     return dismissMenuIfOpen();
   const value = readSelection();
-  if (!value?.body.contains(event.target)) return dismissMenuIfOpen();
+  if (!value) return dismissMenuIfOpen();
   if (!preventNativeContextMenu(event)) return dismissMenuIfOpen();
   event.stopPropagation();
-  const rects = [...value.range.getClientRects()];
-  // A right-click on the same message need not hit the painted selection.
-  const atSelection = rects.some(
-    (rect) =>
-      event.clientX >= rect.left &&
-      event.clientX <= rect.right &&
-      event.clientY >= rect.top &&
-      event.clientY <= rect.bottom
-  );
-  const rect = atSelection ? undefined : (rects[0] ?? value.range.getBoundingClientRect());
-  void openMenu(
-    value,
-    rect ? { x: rect.left, y: rect.bottom } : { x: event.clientX, y: event.clientY }
-  );
+  // The captured selection identifies the text, not the anchor; its start may be offscreen.
+  void openMenu(withQuote(value), { x: event.clientX, y: event.clientY });
 }
 function pointerDown(event: PointerEvent): void {
   if (event.button !== 0 || !(event.target instanceof Node)) return;
@@ -400,10 +389,7 @@ onBeforeUnmount(() => {
     v-if="mode === 'menu'"
     ref="menu"
     virtual-triggering
-    :virtual-ref="virtualReference"
     trigger="contextmenu"
-    placement="bottom-start"
-    :offset="12"
     @command="(command: string) => (command === 'copy' ? copy() : quote())"
     @visible-change="
       (visible: boolean) => {

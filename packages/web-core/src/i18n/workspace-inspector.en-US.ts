@@ -96,6 +96,7 @@ export const workspaceInspectorEnUS = {
       gitHistory: 'Git History',
       refreshGitHistory2: 'Refresh Git history',
       noGitCommitHistory: 'No Git commit history.',
+      commitActions: 'More actions for commit “{subject}”',
       copyCommitId: 'Copy commit ID',
       commitIdCopied: 'Commit ID copied.',
       untitled: '(untitled)',

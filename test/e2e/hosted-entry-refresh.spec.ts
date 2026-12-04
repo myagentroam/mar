@@ -487,7 +487,13 @@ function hostedHistoryTurn(
 
 async function openHostedSend(
   page: Page,
-  { theme = 'dark', historyMessage }: { theme?: string; historyMessage?: string } = {}
+  {
+    theme = 'dark',
+    historyTurns = []
+  }: {
+    theme?: string;
+    historyTurns?: HostedConversationSnapshot['turns'];
+  } = {}
 ) {
   const snapshot = hostedConversationSnapshotSchema.parse({
     conversation: {
@@ -508,7 +514,7 @@ async function openHostedSend(
     },
     template,
     run: null,
-    turns: historyMessage ? [hostedHistoryTurn('session-1', historyMessage)] : [],
+    turns: historyTurns,
     historyNextCursor: null,
     files: [],
     models,
@@ -650,6 +656,60 @@ async function openHostedSend(
     }
   };
 }
+
+test('Hosted timeline copies process text without treating it as a reply quote', async ({
+  page
+}) => {
+  const text = 'Hosted process output';
+  const history = hostedHistoryTurn('session-1', 'Initial user message');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          document.body.dataset.copiedTimelineText = text;
+        }
+      }
+    });
+  });
+  await openHostedSend(page, {
+    historyTurns: [
+      {
+        ...history,
+        items: [
+          ...history.items,
+          {
+            ...history.items[0]!,
+            id: 'reasoning-1',
+            kind: 'reasoning',
+            payload: { representation: 'summary', sections: [{ index: 0, text }] }
+          }
+        ]
+      }
+    ]
+  });
+  const process = page.locator('.hosted-timeline-scroll .reasoning-group');
+  await process.locator('summary').click();
+  const content = process.locator('.mar-conversation-detail-text');
+  await expect(content).toHaveText(text);
+  await content.scrollIntoViewIfNeeded();
+  const point = await content.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const rect = range.getBoundingClientRect();
+    return { x: rect.left + 4, y: rect.top + rect.height / 2 };
+  });
+  await page.mouse.click(point.x, point.y, { button: 'right' });
+  const menu = page.getByRole('menu', { name: /^(Copy|复制)$/u });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('menuitem')).toHaveCount(1);
+  await menu.getByRole('menuitem').click();
+  await expect(page.locator('body')).toHaveAttribute('data-copied-timeline-text', text);
+});
 
 test('Hosted Composer stops a pending startup before a Run exists and keeps the draft', async ({
   page
@@ -1022,7 +1082,10 @@ for (const theme of ['daylight', 'dark']) {
     });
 
     const historyMessage = 'Previously sent message';
-    await openHostedSend(page, { theme, historyMessage });
+    await openHostedSend(page, {
+      theme,
+      historyTurns: [hostedHistoryTurn('session-1', historyMessage)]
+    });
     const main = page.locator('#hosted-pane-conversation');
     const history = main.locator('.conversation-scroll');
     await expect(history.getByText(historyMessage)).toBeVisible();

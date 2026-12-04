@@ -1,4 +1,5 @@
 <script setup lang="ts">
+// Consume contextmenu on the command surface without affecting the trigger or its source content.
 import { inject, shallowRef } from 'vue';
 import { dropdownContext } from './dropdown-context.js';
 import '../popup/surface.css';
@@ -18,6 +19,7 @@ const surface = dropdown?.surface ?? shallowRef(null);
     :style="[dropdown?.popupStyle.value]"
     popover="manual"
     :aria-labelledby="$attrs['aria-label'] ? undefined : dropdown?.triggerId.value"
+    @contextmenu.prevent.stop
   >
     <div class="mar-ui-popup__content"><slot /></div>
   </div>

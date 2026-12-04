@@ -208,14 +208,12 @@ describe('queue interactions', () => {
   it('moves a selected item down with the existing queue intents', () => {
     const queue = mountQueue();
     try {
-      queue.getState().contextMenu = { queueItemId: 'q1' };
-      (queue.getState().contextCommand as (command: string) => void)('down');
+      (queue.getState().sortItem as (command: string, id: string) => void)('down', 'q1');
       expect(queue.dragStart).toHaveBeenCalledExactlyOnceWith('q1');
       expect(queue.reorder).toHaveBeenCalledExactlyOnceWith('q2');
       expect(queue.dragStart.mock.invocationCallOrder[0]).toBeLessThan(
         queue.reorder.mock.invocationCallOrder[0]!
       );
-      expect(queue.getState().contextMenu).toBeUndefined();
     } finally {
       queue.app.unmount();
     }
@@ -225,11 +223,9 @@ describe('queue interactions', () => {
     const queue = mountQueue();
     try {
       queue.props.items.push({ ...queue.props.items[1]!, queueItemId: 'q3' });
-      queue.getState().contextMenu = { queueItemId: 'q3' };
-      (queue.getState().contextCommand as (command: string) => void)('top');
+      (queue.getState().sortItem as (command: string, id: string) => void)('top', 'q3');
       expect(queue.dragStart).toHaveBeenCalledExactlyOnceWith('q3');
       expect(queue.reorder).toHaveBeenCalledExactlyOnceWith('q1');
-      expect(queue.getState().contextMenu).toBeUndefined();
     } finally {
       queue.app.unmount();
     }
@@ -265,8 +261,7 @@ describe('queue interactions', () => {
   it.each(['up', 'top'])('does not reorder the head with %s', (command) => {
     const queue = mountQueue();
     try {
-      queue.getState().contextMenu = { queueItemId: 'q1' };
-      (queue.getState().contextCommand as (command: string) => void)(command);
+      (queue.getState().sortItem as (command: string, id: string) => void)(command, 'q1');
       expect(queue.dragStart).not.toHaveBeenCalled();
       expect(queue.reorder).not.toHaveBeenCalled();
     } finally {
@@ -749,7 +744,15 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
         'u'
       )
     );
-    expect(html).toContain('draggable="true"');
+    expect(html).not.toContain('class="queue-drag');
+    const sortable = {
+      ...props,
+      items: [...props.items, { ...props.items[0]!, queueItemId: 'queue-2' }]
+    };
+    const enabled = await render(ComposerQueue, { ...sortable, loading: false });
+    expect(enabled).toContain('draggable="true"');
+    expect(enabled).toContain(i18n.global.t('generated.composerQueue.sortItem', { position: 2 }));
+    expect(await render(ComposerQueue, sortable)).not.toContain('draggable="true"');
     expect(html).toContain('disabled');
   });
 

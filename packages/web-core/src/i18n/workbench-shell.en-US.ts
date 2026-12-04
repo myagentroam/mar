@@ -325,7 +325,6 @@ export const workbenchShellEnUS = {
     scrollNext: 'Browse next workspace tabs',
     allOpenWorkspaces: 'All open workspaces',
     moreActions: 'More workspace tab actions',
-    manageTabs: 'Manage workspace tabs',
     running: 'Workspace has an active task',
     unread: 'Unread',
     unreadDescription: 'Workspace has unread session notifications',

@@ -8,3 +8,18 @@
 .mar-inspector-row-action:focus-visible {
   outline-offset: -2px;
 }
+
+/* A compact sibling control leaves the row label available for the primary action. */
+.mar-inspector-row-more {
+  --mar-ui-action-icon-size: 14px;
+  display: inline-flex;
+  height: 20px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--mar-radius-control);
+  color: var(--mar-text-secondary);
+  align-self: center;
+  flex: 0 0 22px;
+}

@@ -25,6 +25,8 @@ Uploaded attachments that have not been sent remain available for one hour. Add 
 
 In ordinary workspaces, each Composer pane keeps its message draft and unsent attachments together. Switching sessions or opening a new session does not remove attachments or restart uploads. Main and Aside remain independent, as do different workspaces; returning to a workspace restores that pane's attachments. Attachments stay only in the current page's memory and must be added again after refreshing or leaving the page.
 
+In workspace sessions and hosted conversations, select text in the timeline and right-click to **Copy**, including activity records and selections spanning messages. **Quote** appears only when the selection can be added to the current draft. On touch screens, long-press still uses the system text selection and copy controls.
+
 An excerpt quoted from an Agent reply belongs to the original session and Composer pane (Main or Aside). It does not carry over when you switch sessions or open a new session. Return to the same session and pane to resume using an unsent excerpt. `@` references and excerpts from files, diffs, or the browser still stay with that pane's workspace draft.
 
 During the short sending window, the input stays visible but is temporarily read-only so the next message cannot mix with the previous one. Success clears the submitted content; failure or the five-second timeout restores editing. For ordinary workspace messages, a late success removes sent attachments while preserving subsequently edited text and newly added attachments, without switching sessions. Removing an attachment while a request is in flight only changes the next draft; it does not withdraw the message already sent.
@@ -33,7 +35,7 @@ In an existing ordinary session, a timeout or unknown network outcome preserves 
 
 An idle session starts a sent message immediately and displays it in the conversation. During a run, an ordinary message first appears in the queue above the editor and enters the conversation when execution begins. Selecting Stop enters the stopping state and pauses the session queue; confirm the outcome before resuming or changing the queue.
 
-On desktop, use the handle to the left of a queued message to drag it into a new position. When multiple messages are queued, tap **Sort** at the top of the queue on mobile, choose the message to reorder, then choose **Move to top**, **Move up**, or **Move down**. Choosing a target or opening the menu does not send or reorder a message. Moving an item to the top does not send it immediately and is unavailable if the item is already first.
+On desktop, use the handle to the left of a queued message to drag it into a new position. When multiple messages are queued, click or tap the handle on the message you want to move, then choose **Move to top**, **Move up**, or **Move down**. Opening the menu does not send or reorder a message. Moving an item to the top does not send it immediately and is unavailable if the item is already first.
 
 While editing a queued message, press `Esc` to discard unsaved changes and exit that editor without stopping the run.
 

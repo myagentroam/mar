@@ -637,6 +637,7 @@ function stepDuration(item: ConversationItem): string | undefined {
     :class="{ 'is-initializing': initializing }"
     :aria-hidden="initializing"
     :inert="initializing"
+    tabindex="-1"
     @click="animateDisclosure"
   >
     <ConversationQuoteMenu
@@ -1102,11 +1103,7 @@ function stepDuration(item: ConversationItem): string | undefined {
             <strong>{{ conversationItemLabel('file_change') }}</strong>
           </div>
         </template>
-        <div
-          v-else-if="displayItem.item.kind === 'user_message'"
-          data-context-message-source="user"
-          tabindex="-1"
-        >
+        <template v-else-if="displayItem.item.kind === 'user_message'">
           <ConversationUserMessage
             v-bind="userMessageProps(turn, displayItem.item)"
             v-on="userMessageActions(turn, displayItem.item)"
@@ -1120,10 +1117,9 @@ function stepDuration(item: ConversationItem): string | undefined {
             @rewind="emit('rewind', turn, displayItem.item)"
             @rollback="emit('rollback', turn, displayItem.item)"
           />
-        </div>
+        </template>
         <template v-else-if="displayItem.item.kind === 'assistant_message'">
           <div
-            data-context-message-source="assistant"
             :data-quote-message-id="displayItem.item.id"
             :data-quote-timestamp="
               messageTimestamp(displayItem.item, turn) !== undefined
@@ -1133,7 +1129,6 @@ function stepDuration(item: ConversationItem): string | undefined {
             :data-quote-streaming="
               displayItem.item.status === 'IN_PROGRESS' || displayItem.item.status === 'PENDING'
             "
-            tabindex="-1"
           >
             <AgentMarkdown
               :content="conversationItemText(displayItem.item.kind, displayItem.item.payload)"

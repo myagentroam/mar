@@ -17,15 +17,11 @@ test.afterAll(async () => {
 });
 
 // @test-covers packages/web-core/src/view/composer/ComposerQueue.vue
-test('Queue mobile Sort selects a target before opening reorder commands', async ({ page }) => {
+test('Queue grip opens reorder commands for its own row', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${fixture.url}visual-alignment.html?utility-interaction&queue-count=3`);
-  const sort = page.getByRole('button', { name: 'Sort', exact: true });
-  await expect(sort).toBeVisible();
-  await sort.click();
-  const targets = page.getByRole('menu', { name: 'Choose a queued message to reorder' });
-  await expect(targets.getByRole('menuitem')).toHaveCount(3);
-  await targets.getByRole('menuitem', { name: /^Queue 1\b/u }).click();
+  await expect(page.getByRole('button', { name: 'Sort', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Reorder queue item 1', exact: true }).click();
   const menu = page.getByRole('menu', { name: 'Queue 1' });
   await expect(menu.getByRole('menuitem', { name: 'Move to top' })).toBeDisabled();
   await expect(menu.getByRole('menuitem', { name: 'Move up' })).toBeDisabled();
@@ -39,25 +35,21 @@ test('Queue mobile Sort selects a target before opening reorder commands', async
   await expect(page.getByTestId('events')).toHaveText('drag:queue-one|reorder:queue-2');
 });
 
-// @test-covers packages/web-core/src/view/composer/ComposerQueue.vue
-test('Mobile Back closes the queue Sort selector without changing queued work', async ({
-  page
-}) => {
+test('Queue sorting closes when the grip scrolls out of the list', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`${fixture.url}visual-alignment.html?utility-interaction&queue-count=3`);
-  const queueItems = page.locator('.composer-queue .queue-item');
-  const initialItems = await queueItems.allTextContents();
-  const initialHistoryLength = await page.evaluate(() => history.length);
-  await page.getByRole('button', { name: 'Sort', exact: true }).click();
-  const targets = page.getByRole('menu', { name: 'Choose a queued message to reorder' });
-  await expect(targets).toBeVisible();
-  await expect.poll(() => page.evaluate(() => history.length)).toBe(initialHistoryLength + 1);
+  await page.goto(`${fixture.url}visual-alignment.html?utility-interaction&queue-count=12`);
+  const list = page.locator('.composer-work-list');
+  const grip = page.getByRole('button', { name: 'Reorder queue item 1', exact: true });
+  await grip.click();
+  const menu = page.getByRole('menu', { name: 'Queue 1' });
+  await expect(menu).toBeVisible();
 
-  await page.evaluate(() => history.back());
-
-  await expect(targets).toBeHidden();
+  await list.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect(grip).not.toBeInViewport();
+  await expect(menu).toBeHidden();
   await expect(page.getByTestId('events')).toHaveText('');
-  expect(await queueItems.allTextContents()).toEqual(initialItems);
 });
 
 // @test-covers packages/web-core/src/view/composer/ComposerQueue.vue
@@ -69,11 +61,7 @@ test('Mobile Back dismisses selected queue sorting without reordering or removin
   const queueItems = page.locator('.composer-queue .queue-item');
   const initialItems = await queueItems.allTextContents();
   const initialHistoryLength = await page.evaluate(() => history.length);
-  await page.getByRole('button', { name: 'Sort', exact: true }).click();
-  const targets = page.getByRole('menu', { name: 'Choose a queued message to reorder' });
-  await expect(targets).toBeVisible();
-  await expect.poll(() => page.evaluate(() => history.length)).toBe(initialHistoryLength + 1);
-  await targets.getByRole('menuitem', { name: /^Queue 2\b/u }).click();
+  await page.getByRole('button', { name: 'Reorder queue item 2', exact: true }).click();
   const menu = page.getByRole('menu', { name: 'Queue 2' });
   await expect(menu).toBeVisible();
   await expect.poll(() => page.evaluate(() => history.length)).toBe(initialHistoryLength + 1);
@@ -90,23 +78,24 @@ test.describe('Queue on a touch screen', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
   // @test-covers packages/web-core/src/view/composer/ComposerQueue.vue
-  test('Queue mobile Sort moves the last item straight to the top', async ({ page }, testInfo) => {
+  test('Tapping the last queue grip moves that item straight to the top', async ({
+    page
+  }, testInfo) => {
     await page.goto(`${fixture.url}visual-alignment.html?utility-interaction&queue-count=3`);
-    await page.getByRole('button', { name: 'Sort', exact: true }).tap();
-    const targets = page.getByRole('menu', { name: 'Choose a queued message to reorder' });
-    await targets.getByRole('menuitem', { name: /^Queue 3\b/u }).tap();
+    await page.getByRole('button', { name: 'Reorder queue item 3', exact: true }).tap();
     const menu = page.getByRole('menu', { name: 'Queue 3' });
     await expect(menu.getByRole('menuitem')).toHaveText(['Move to top', 'Move up', 'Move down']);
     const moveToTop = menu.getByRole('menuitem', { name: 'Move to top' });
     await expect(moveToTop).toBeFocused();
     await expect(page.getByTestId('events')).toHaveText('');
     await expect(menu).toHaveCSS('opacity', '1');
-    const queueBounds = await page.locator('.composer-queue').boundingBox();
-    expect(queueBounds).not.toBeNull();
-    const screenshotY = Math.max(0, Math.floor(queueBounds!.y - 20));
+    const queueBounds = (await page.locator('.composer-queue').boundingBox())!;
+    const menuBounds = (await menu.boundingBox())!;
+    const screenshotY = Math.max(0, Math.floor(Math.min(queueBounds.y, menuBounds.y) - 12));
+    const screenshotBottom = Math.min(844, Math.ceil(queueBounds.y + queueBounds.height + 12));
     await page.screenshot({
       path: testInfo.outputPath('queue-mobile-sort-menu.png'),
-      clip: { x: 0, y: screenshotY, width: 390, height: Math.min(180, 844 - screenshotY) }
+      clip: { x: 0, y: screenshotY, width: 390, height: screenshotBottom - screenshotY }
     });
     await moveToTop.tap();
     await expect(menu).toBeHidden();
@@ -144,14 +133,18 @@ test.describe('Queue on a touch screen', () => {
         getComputedStyle(element).getPropertyValue('-webkit-touch-callout')
       )
     ).not.toBe('none');
-    expect(await editor.evaluate((element) => getComputedStyle(element).userSelect)).toBe('text');
+    await editor.fill('Queue text stays selectable');
+    await editor.press('Control+a');
+    expect(
+      await editor.evaluate((element: HTMLTextAreaElement) =>
+        element.value.slice(element.selectionStart, element.selectionEnd)
+      )
+    ).toBe('Queue text stays selectable');
   });
 
   test('Queue sorting closes when its selected target disappears', async ({ page }) => {
     await page.goto(`${fixture.url}visual-alignment.html?utility-interaction&queue-count=3`);
-    await page.getByRole('button', { name: 'Sort', exact: true }).tap();
-    const targets = page.getByRole('menu', { name: 'Choose a queued message to reorder' });
-    await targets.getByRole('menuitem', { name: /^Queue 2\b/u }).tap();
+    await page.getByRole('button', { name: 'Reorder queue item 2', exact: true }).tap();
     const menu = page.getByRole('menu', { name: 'Queue 2' });
     await expect(menu).toBeVisible();
     await page.evaluate(() => {
@@ -219,6 +212,7 @@ test('Queue editing permits mouse text selection while the drag handle still reo
   await expect(last).toHaveAttribute('data-drop-edge', 'after');
   await page.mouse.up();
   await expect(events).toHaveText('edit|drag:queue-one|reorder:queue-3');
+  await expect(page.getByRole('menu', { name: 'Queue 1' })).toBeHidden();
 });
 
 // @test-covers packages/web-core/src/view/composer/ComposerAttachments.vue
@@ -757,12 +751,11 @@ for (const width of [1280, 390]) {
       hasTouch: width < 768
     });
     try {
-      await page.goto(`${fixture.url}visual-alignment.html?utility-interaction`);
-      const row = page.locator('.queue-item');
+      await page.goto(`${fixture.url}visual-alignment.html?utility-interaction&queue-count=3`);
+      const row = page.locator('.queue-item').first();
       await expect(row).toBeVisible();
       const drag = row.locator('.queue-drag');
-      if (width < 768) await expect(drag).toBeHidden();
-      else await expect(drag).toBeVisible();
+      await expect(drag).toBeVisible();
       const layout = await row.evaluate((element) => {
         const drag = element.querySelector('.queue-drag')!.getBoundingClientRect();
         const label = element.querySelector('.work-item-kind')!.getBoundingClientRect();
@@ -777,10 +770,8 @@ for (const width of [1280, 390]) {
           actionsRight: actions.right
         };
       });
-      if (width >= 768) {
-        expect(layout.dragWidth).toBe(12);
-        expect(layout.dragGap).toBeCloseTo(4, 0);
-      }
+      expect(layout.dragWidth).toBe(24);
+      expect(layout.dragGap).toBeCloseTo(4, 0);
       expect(layout.contentGap).toBeCloseTo(width < 768 ? 6 : 8, 0);
       expect(layout.actionGap).toBeCloseTo(width < 768 ? 6 : 8, 0);
       expect(layout.actionsRight).toBeLessThanOrEqual(layout.right);
