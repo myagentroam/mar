@@ -99,7 +99,7 @@ MAR Agent, Codex, Claude Code, and OpenCode support Goals with no execution-coun
 2. Send the next message as the objective. The tag disappears and the queue area shows a Goal heading and objective row. Running `/goal` again only reports that this mode is already active.
 3. Hover or focus a shortened objective to read its tooltip, or select **View** for the full objective, execution count, and revision.
 
-The first execution, or a restart after editing the objective, shows `Goal Start` followed by the full objective on the next line. Automatic continuation shows only `Goal Continue`, without repeating the objective. Working time continues accumulating during handoffs and failed-run retry waits.
+The first execution, or a restart after editing the objective, shows **Goal started** followed by the full objective. When an Agent sets a Goal for its own session, no other session is shown as the source. When another session sets the Goal, the heading shows both **Goal started** and the source. Automatic continuation shows **Goal continued** without repeating the objective. Working time continues accumulating during handoffs and failed-run retry waits.
 A Goal's wall-clock time starts with its first objective and does not reset on edits; it includes waiting and retries, not just model or tool execution. When the Agent marks it completed or finally blocked, it receives the elapsed time through that status update and should summarize the work, verification, and remaining issues in the same turn. The subsequent summary and Run shutdown are not included in that measurement. Automatic blocking after Agent execution failures may leave no Agent available to summarize.
 
 ### Steer, update, and exit

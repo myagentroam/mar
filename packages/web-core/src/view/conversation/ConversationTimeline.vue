@@ -553,6 +553,7 @@ function collaborationSource(payload: unknown): string | undefined {
 function userMessageProps(turn: ConversationTurn, item: ConversationItem) {
   return {
     payload: item.payload,
+    sessionId: turn.sessionId,
     sharerName: props.sharerName,
     images: props.imageAttachments(turn.runId, item.payload),
     imageResourceUrl: props.imageResourceUrl,

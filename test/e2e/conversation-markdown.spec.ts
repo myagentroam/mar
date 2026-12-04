@@ -175,15 +175,17 @@ test('copying a user message with an image only copies the message text', async 
   }
 });
 
-for (const [width, theme] of [
-  [1280, 'dark'],
-  [320, 'daylight']
+for (const [width, theme, peerGoal] of [
+  [1280, 'dark', false],
+  [320, 'daylight', true]
 ] as const) {
   test(`Goal heading, references, body and attachments are evenly spaced at ${width}px`, async ({
     page
   }, testInfo) => {
     await page.setViewportSize({ width, height: 844 });
-    await page.goto(`${fixture.url}conversation-style.html?goal-references&theme=${theme}`);
+    await page.goto(
+      `${fixture.url}conversation-style.html?goal-references&theme=${theme}${peerGoal ? '&peer-goal' : ''}`
+    );
     const message = page.locator('.conversation-timeline .user_message');
     const heading = message.locator('.conversation-item-heading');
     const references = message.locator('.message-reference-tags');
@@ -191,7 +193,14 @@ for (const [width, theme] of [
     const quote = references.locator('blockquote');
     const body = message.locator('.conversation-message');
     const attachments = message.locator('.conversation-file-attachments');
-    await expect(heading).toHaveText('Goal started');
+    await expect(heading).toHaveText(
+      peerGoal
+        ? 'Goal started · From another session Workspace review and follow-up'
+        : 'Goal started'
+    );
+    if (peerGoal)
+      await expect(heading.locator('strong')).toHaveAttribute('aria-description', /review/u);
+    else await expect(heading.locator('strong')).not.toHaveAttribute('aria-description');
     await expect(tags).toHaveText([/Review workspace updates/u, 'tasks.ts', 'components']);
     await expect(quote).toContainText('Check the initialization order.');
     await expect(body).toHaveText('Follow up on the review.');
@@ -201,6 +210,9 @@ for (const [width, theme] of [
     );
     const headingGap = context!.y - (title!.y + title!.height);
     const bodyGap = text!.y - (context!.y + context!.height);
+    expect(await heading.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
+      title!.width + 1
+    );
     expect(headingGap).toBeGreaterThan(0);
     expect(bodyGap).toBeCloseTo(headingGap, 1);
     expect(files!.y - (text!.y + text!.height)).toBeCloseTo(headingGap, 1);

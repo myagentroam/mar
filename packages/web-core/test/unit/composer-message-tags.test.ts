@@ -568,22 +568,22 @@ describe('Composer product tag presentation', () => {
   it('persists reference-only drafts per Workspace and restores metadata safely', () => {
     const values = new Map<string, string>();
     const target = ref({ nodeId: 'node', workspaceId: 'workspace' });
-    const draft = createSessionDraftService({
-      target: computed(() => ({ kind: 'workspace' as const, ...target.value })),
-      storage: {
-        getItem: (key) => values.get(key) ?? null,
-        setItem: (key, value) => void values.set(key, value),
-        removeItem: (key) => void values.delete(key)
-      }
-    });
+    const openDraft = () =>
+      createSessionDraftService({
+        target: computed(() => ({ kind: 'workspace' as const, ...target.value })),
+        storage: {
+          getItem: (key) => values.get(key) ?? null,
+          setItem: (key, value) => void values.set(key, value),
+          removeItem: (key) => void values.delete(key)
+        }
+      });
     const selected = [
       { type: 'file' as const, path: 'src/main.ts', label: 'main.ts' },
       { type: 'session' as const, sessionId: 'session-42', label: 'Alpha & <review>' }
     ];
-    draft.references.value = selected;
-    draft.persist();
-    draft.references.value = [];
-    draft.restore();
+    openDraft().references.value = selected;
+    // Reopen the draft: clearing references through the public setter also clears storage.
+    const draft = openDraft();
     expect(draft.references.value).toEqual(selected);
     target.value = { nodeId: 'node', workspaceId: 'other' };
     draft.restore();

@@ -13,7 +13,7 @@ import {
 } from '../../util/composer-message.js';
 import {
   absoluteMessageTime,
-  composerMessageSource,
+  composerMessageHeading,
   conversationItemLabel
 } from '../../util/conversation-presentation.js';
 import { conversationUrlSegments } from '../../util/conversation-url-segments.js';
@@ -21,6 +21,7 @@ import { conversationUrlSegments } from '../../util/conversation-url-segments.js
 /** Shared public message content for the main timeline and collaboration details. */
 const props = defineProps<{
   payload: unknown;
+  sessionId?: string;
   collaborationDetail?: boolean;
   sharerName?: string | undefined;
   timestamp?: number | undefined;
@@ -51,17 +52,9 @@ const text = computed(() =>
   message.value.restarted ? translate('presentation.systemRestartMessage') : message.value.text
 );
 const copyText = computed(() => composerMessageCopyText(props.payload));
-const heading = computed(() => {
-  const input = message.value;
-  const label =
-    props.sharerName ??
-    (input.restarted || input.scheduled || input.goal
-      ? conversationItemLabel('user_message', props.payload)
-      : undefined);
-  return (
-    composerMessageSource(input) ?? (label === undefined ? undefined : { label, title: undefined })
-  );
-});
+const heading = computed(() =>
+  composerMessageHeading(message.value, props.sessionId, props.sharerName)
+);
 function openPlainUrl(event: MouseEvent, url: string): void {
   if (event.button === 0 && props.openUrl?.(url, event.ctrlKey || event.metaKey))
     event.preventDefault();

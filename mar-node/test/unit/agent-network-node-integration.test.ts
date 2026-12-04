@@ -31,7 +31,7 @@ import {
 } from '../../src/orchestration/agent-network/agent-network-observations.js';
 import { waitForAgentTargets } from '../../src/orchestration/agent-network/agent-network-wait.js';
 import { NodeRequestService } from '../../src/service/node-request-service.js';
-import { createEnvelope } from '@myagentroam/protocol';
+import { createEnvelope, parseComposerTags } from '@myagentroam/protocol';
 import { LocalAgentHost } from '../../../mar-agent/dist/host.js';
 import { SecretValue, type AgentModelConfiguration } from '../../../mar-agent/dist/index.js';
 import { createAgentWithAdapter } from '../../../mar-agent/dist/sdk/agent.js';
@@ -2509,6 +2509,29 @@ describe('Node Agent Network owner integration', () => {
           )
         ).toMatchObject({ goal: { status: 'applied' } });
         const targetRun = core.runtime.activeSessionRun(target.id)!;
+        const queuedGoal = core.runtime
+          .sessionQueue(target.id)
+          .itemIds.map((id) => core.runtime.getQueueItem(id))
+          .find((item) => item?.goalInput === true);
+        expect(parseComposerTags(queuedGoal!.content)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              kind: 'mar_goal_start',
+              payload: { objective: 'Continue the existing target work' }
+            }),
+            expect.objectContaining({
+              kind: 'mar_session_origin',
+              payload: expect.objectContaining({
+                sessionId: child.id,
+                relation: ancestorTarget
+                  ? kind === 'grandparent'
+                    ? 'descendant'
+                    : 'child'
+                  : 'other'
+              })
+            })
+          ])
+        );
         expect(targetRun.initiatedByUserId).toBe(7);
         await vi.waitFor(() => expect(core.runtime.currentExecutionId(targetRun.id)).toBeTruthy());
         expect(
@@ -3096,6 +3119,7 @@ describe('Node Agent Network owner integration', () => {
     const internals = connector as unknown as {
       runtime: NodeRuntimeState;
       goalRuntime: GoalRuntime;
+      continuousRunCoordinator: ContinuousRunCoordinator<unknown>;
       agentNetworkService: AgentNetworkService;
       agentNetworkObservations: AgentNetworkObservations;
       emitRunEvent(
@@ -3143,6 +3167,20 @@ describe('Node Agent Network owner integration', () => {
       await vi.waitFor(() => expect(internals.runtime.currentExecutionId(run.id)).toBeTruthy());
       const executionId = internals.runtime.currentExecutionId(run.id)!;
       expect(executionId).toBeTruthy();
+      const goalInput = (runId: string) => {
+        const item = internals.runtime
+          .conversationTurnForRun(runId)
+          ?.items.find(({ kind }) => kind === 'user_message');
+        return parseComposerTags((item!.payload as { text: string }).text);
+      };
+      expect(goalInput(run.id)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: 'mar_session_origin',
+            payload: { sessionId: parent.id, name: parent.id, relation: 'parent' }
+          })
+        ])
+      );
       internals.emitRunEvent(executionId, 'conversation.item', {
         itemId: 'child-progress',
         kind: 'assistant_message',
@@ -3202,6 +3240,46 @@ describe('Node Agent Network owner integration', () => {
         cancel: { status: 'idle', result: { status: 'IDLE' } },
         goal: { status: 'unchanged' }
       });
+      expect(
+        await internals.agentNetworkService.send(actor, {
+          agentId: parent.id,
+          goal: { objective: 'Review the result locally' }
+        })
+      ).toMatchObject({ goal: { status: 'applied' } });
+      const selfRunId = internals.runtime.activeSessionRun(parent.id)!.id;
+      await vi.waitFor(() => expect(internals.runtime.currentExecutionId(selfRunId)).toBeTruthy());
+      expect(goalInput(selfRunId)).toEqual([
+        expect.objectContaining({
+          kind: 'mar_goal_start',
+          payload: { objective: 'Review the result locally' }
+        })
+      ]);
+      const selfExecutionId = internals.runtime.currentExecutionId(selfRunId)!;
+      const invoke = agentNetworkInvoke({
+        sessionId: parent.id,
+        runtime: internals.runtime,
+        coordinator: internals.continuousRunCoordinator,
+        service: internals.agentNetworkService
+      });
+      expect(
+        await invoke(
+          selfExecutionId,
+          'send',
+          { agentId: parent.id, goal: { objective: 'Verify the result next' } },
+          { signal: new AbortController().signal } as ExtensionOperationContext
+        )
+      ).toMatchObject({ goal: { status: 'applied' } });
+      expect(internals.runtime.currentExecutionId(selfRunId)).toBe(selfExecutionId);
+      const queuedSelfGoal = internals.runtime
+        .sessionQueue(parent.id)
+        .itemIds.map((id) => internals.runtime.getQueueItem(id))
+        .find((item) => item?.goalInput === true);
+      expect(parseComposerTags(queuedSelfGoal!.content)).toEqual([
+        expect.objectContaining({
+          kind: 'mar_goal_start',
+          payload: { objective: 'Verify the result next' }
+        })
+      ]);
     } finally {
       observations.close();
       await connector.stop();

@@ -386,7 +386,10 @@ export function createNodeAgentNetwork(options: Bindings): AgentNetworkService {
                 }
               }
             : {}),
-          ...(parent ? { messageOrigin: origin(parent, session.id) } : {}),
+          // Setting a Goal for this session is not a cross-session input.
+          ...(parent && parent.id !== session.id
+            ? { messageOrigin: origin(parent, session.id) }
+            : {}),
           ...(message === undefined
             ? {}
             : {
