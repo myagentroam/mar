@@ -325,28 +325,16 @@ function selectFiles(event: Event): void {
       <i aria-hidden="true" />
       <span>{{ Math.round(contextPercentage * 10) / 10 }}%</span>
     </button>
-    <span
-      v-if="!mobileViewport || submitting"
-      class="composer-hint"
-      :class="{ 'is-submitting mar-composer-mobile-status': submitting }"
-    >
-      <span
-        v-if="!mobileViewport"
-        class="composer-keyboard-hint"
-        :aria-hidden="submitting || undefined"
-        >{{
-          activeRun
-            ? translate('generated.composerToolbar.enterToSendCtrlEnterToSteer', {
-                send: shortcutKeyLabel(composerSendKeys[0]),
-                steer: shortcutKeyLabel(composerSendKeys[1])
-              })
-            : translate('generated.composerToolbar.enterToSendShiftAltEnterFor', {
-                send: shortcutKeyLabel(composerSendKeys[0])
-              })
-        }}</span
-      >
-      <span v-if="submitting" class="composer-submitting mar-composer-submitting" role="status">{{
-        translate('workbench.sending')
+    <span v-if="!mobileViewport && !submitting" class="composer-hint">
+      <span class="composer-keyboard-hint">{{
+        activeRun
+          ? translate('generated.composerToolbar.enterToSendCtrlEnterToSteer', {
+              send: shortcutKeyLabel(composerSendKeys[0]),
+              steer: shortcutKeyLabel(composerSendKeys[1])
+            })
+          : translate('generated.composerToolbar.enterToSendShiftAltEnterFor', {
+              send: shortcutKeyLabel(composerSendKeys[0])
+            })
       }}</span>
     </span>
     <button
@@ -470,22 +458,9 @@ function selectFiles(event: Event): void {
   white-space: nowrap;
 }
 
-.composer-hint.is-submitting .composer-keyboard-hint {
-  display: none;
-}
-
 @container (max-width: 680px) {
-  .composer-hint:not(.is-submitting) {
+  .composer-hint {
     display: none;
-  }
-
-  /* The busy send button already shows progress; keep the live status without reflow. */
-  .composer-hint.is-submitting {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
   }
 }
 

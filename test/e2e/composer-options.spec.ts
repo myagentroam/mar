@@ -109,7 +109,7 @@ for (const locale of ['en-US', 'zh-CN']) {
     });
   }
 
-  test(`Composer keeps mobile hints hidden and submission feedback visible (${locale})`, async ({
+  test(`Composer keeps hints hidden during submission and the sending control busy (${locale})`, async ({
     page
   }) => {
     await page.setViewportSize({ width: 1280, height: 844 });
@@ -121,7 +121,8 @@ for (const locale of ['en-US', 'zh-CN']) {
         element.style.width = `${width}px`;
       }, width);
       await expect(toolbar.locator('.composer-keyboard-hint')).toBeHidden();
-      await expect(toolbar.locator('.composer-submitting')).toBeVisible();
+      await expect(toolbar.locator('.composer-submitting')).toHaveCount(0);
+      await expect(toolbar.locator('.composer-send-button')).toHaveAttribute('aria-busy', 'true');
     }
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(

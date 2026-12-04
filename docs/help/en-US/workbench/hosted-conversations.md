@@ -1,6 +1,6 @@
 ---
 title: Start a Conversation from a Template
-lastUpdated: 2026-11-29
+lastUpdated: 2026-12-04
 ---
 
 # Start a Conversation from a Template
@@ -53,7 +53,7 @@ New and idle conversations on mobile also support sliding up from **Send** and r
 
 After an explicit request error, correct the input and retry. If the network disconnects while the result is unknown, the page keeps the same send intent to avoid duplicate execution.
 
-History loading, inline retry, and Run duration follow the [session reading behavior](sessions.md). Sending appears beside the send controls without replacing an active Run's status. Connection hints use the page connection state; they do not mean the Agent failed or restarted.
+History loading, inline retry, and Run duration follow the [session reading behavior](sessions.md). The Composer shows one status at its upper left: **Sending…** takes precedence, followed by connection status, then Run status. A connection hint does not mean the Agent failed or restarted.
 
 ## Roll back conversation history
 

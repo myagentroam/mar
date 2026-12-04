@@ -107,13 +107,6 @@
   padding: 0;
 }
 
-.mar-composer-submitting {
-  flex: none;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  white-space: nowrap;
-}
-
 .mar-composer-action {
   display: inline-grid;
   flex: none;
@@ -206,14 +199,5 @@
 
   .mar-composer-action .mar-icon {
     font-size: var(--mar-ui-action-icon-size, 18px);
-  }
-
-  .mar-composer-toolbar.is-mobile .mar-composer-mobile-status {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 }

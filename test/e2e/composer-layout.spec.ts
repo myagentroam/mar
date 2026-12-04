@@ -53,7 +53,10 @@ for (const theme of ['daylight', 'dark']) {
         else await expect(hostedAction).toBeDisabled();
         if (state === 'submitting') {
           await expect(hostedAction).toHaveAttribute('aria-busy', 'true');
-          await expect(hostedToolbar.getByRole('status')).toHaveText('Sending...');
+          await expect(page.locator('.composer-working').getByRole('status')).toHaveText(
+            'Sending...'
+          );
+          await expect(hostedToolbar.getByRole('status')).toHaveCount(0);
         }
         expect(await composerActionStyle(hostedAction)).toEqual(
           await composerActionStyle(workspaceAction)

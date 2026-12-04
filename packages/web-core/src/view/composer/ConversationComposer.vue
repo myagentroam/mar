@@ -82,6 +82,20 @@ const busy = computed(() => props.loading || props.submitting);
 const draftLocked = computed(
   () => props.readonly || props.submitting || (props.loading && !props.allowEditingWhileLoading)
 );
+// Select one display state without changing the underlying connection or Run state.
+const status = computed(() => {
+  if (props.submitting) return { kind: 'sending', label: translate('workbench.sending') };
+  if (props.connectionLabel)
+    return { kind: 'connection', label: props.connectionLabel, busy: props.connectionBusy };
+  if (props.working)
+    return {
+      kind: 'activity',
+      label: props.workingLabel,
+      busy: props.workingBusy,
+      elapsed: props.elapsedLabel
+    };
+  return undefined;
+});
 
 function requestCompletion(
   draft: CompletionDraft,
@@ -185,22 +199,22 @@ const emit = defineEmits<{
     @submit.prevent="emit('submit')"
   >
     <div ref="composerElement" class="composer">
-      <span v-if="working || connectionLabel" class="composer-working">
-        <MarBusyIndicator
-          v-if="connectionLabel ? connectionBusy : working && workingBusy"
-          class="composer-busy-indicator"
-        />
-        <span role="status" aria-live="polite">{{ connectionLabel || workingLabel }}</span>
-        <span v-if="elapsedLabel && !connectionLabel" class="composer-elapsed">{{
-          elapsedLabel
-        }}</span>
+      <span v-if="status" class="composer-working">
+        <MarBusyIndicator v-if="status.busy" class="composer-busy-indicator" />
+        <span
+          role="status"
+          aria-live="polite"
+          :class="{ 'composer-submitting': status.kind === 'sending' }"
+          >{{ status.label }}</span
+        >
+        <span v-if="status.elapsed" class="composer-elapsed">{{ status.elapsed }}</span>
       </span>
       <div
         :class="[
           'composer-shell',
           {
             readonly,
-            'has-working': working || Boolean(connectionLabel),
+            'has-working': status !== undefined,
             'composer-drop-target': dropTarget
           }
         ]"
@@ -334,13 +348,14 @@ const emit = defineEmits<{
 
 .composer {
   --composer-padding-inline: 0.8rem;
+  --composer-padding-block-start: 0.4rem;
   --composer-surface: var(--mar-surface-composer);
   position: relative;
   z-index: 3;
   background: var(--mar-conversation-canvas);
   color: var(--mar-text-primary);
   font-size: var(--mar-font-size-body);
-  padding: 0.4rem var(--composer-padding-inline) 0.75rem;
+  padding: var(--composer-padding-block-start) var(--composer-padding-inline) 0.75rem;
 }
 
 .composer:has(> .composer-drop-target) {
@@ -403,6 +418,20 @@ const emit = defineEmits<{
   height: 10px;
   border-width: 1.5px;
   color: inherit;
+}
+
+.composer-submitting {
+  color: var(--mar-text-secondary);
+}
+
+/* Keep the centered draft in place when its status appears. */
+:global(
+  .conversation-scroll-region.is-workspace-welcome + .composer-host > .composer > .composer-working
+),
+:global(.conversation-create-panel > .composer-host > .composer > .composer-working) {
+  position: absolute;
+  inset-block-end: calc(100% - var(--composer-padding-block-start));
+  inset-inline-start: var(--composer-padding-inline);
 }
 
 .composer-shell {
@@ -531,12 +560,14 @@ const emit = defineEmits<{
 
   .composer {
     --composer-padding-inline: 0.6rem;
+    --composer-padding-block-start: 0.35rem;
     position: var(--mobile-composer-position, fixed);
     z-index: 6;
     right: 0;
     bottom: 0;
     left: 0;
-    padding: 0.35rem var(--composer-padding-inline) calc(0.55rem + env(safe-area-inset-bottom));
+    padding: var(--composer-padding-block-start) var(--composer-padding-inline)
+      calc(0.55rem + env(safe-area-inset-bottom));
   }
 }
 
