@@ -26,7 +26,6 @@ import type {
 } from './session-run-contracts.js';
 import { runnerNameSchema, workspaceSessionCleanupResultSchema } from '@myagentroam/protocol';
 import type { MarctlServerUrlForNode, MarctlUserCredentials } from './marctl-user-credentials.js';
-import { requireMarAgentAutoSupport } from './mar-agent-auto-support.js';
 import { SessionInputService } from './session-input-service.js';
 import { prepareRunnerProfileContext } from './runner-profile-context.js';
 
@@ -206,19 +205,7 @@ export function registerSessionRunRoutes(input: {
     )
       return sendError(reply, 400, 'SESSION_INVALID');
     try {
-      await requireMarAgentAutoSupport({
-        access: body.access,
-        sessionId: request.params.sessionId,
-        request: (operation, data) =>
-          requestUserNode(
-            nodeControl,
-            admin,
-            body.nodeId as string,
-            operation,
-            data,
-            typeof body.workspaceId === 'string' ? body.workspaceId : undefined
-          )
-      });
+      // Node validates access against the Session's current Runner when applying the configuration.
       return reply.send(
         await requestUserNode(
           nodeControl,

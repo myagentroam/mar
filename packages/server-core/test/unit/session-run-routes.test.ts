@@ -7,6 +7,7 @@ import { registerRunnerRoutes } from '../../src/runner-routes.js';
 import { hashOpaque } from '../../src/session-token.js';
 import { SESSION_COOKIE_NAME } from '../../src/auth.js';
 import { sendError } from '../../src/http-errors.js';
+import { NodeRequestError } from '../../src/node-request-error.js';
 import type { ConversationAuditObserver } from '../../src/conversation-audit.js';
 import type { MarAgentRuntimeModelService } from '../../src/session-run-contracts.js';
 import type {
@@ -828,10 +829,18 @@ describe('shared ordinary Session and Run routes', () => {
     expect(recordSharedConversation.mock.calls[0]?.[0]).not.toHaveProperty('userMessage');
   });
 
-  it('audits Auto preflight failure once through the execution service', async () => {
+  it('audits a rejected Auto start once without querying Node capabilities', async () => {
     const recordSharedConversation = vi.fn().mockResolvedValue(undefined);
     const { app, requestNode, headers, secrets } = fixture({
       audits: { recordSharedConversation }
+    });
+    requestNode.mockImplementation(async (_nodeId, operation) => {
+      if (operation !== 'session.start') throw new Error('UNEXPECTED_OPERATION');
+      throw new NodeRequestError(
+        { error: 'MESSAGE_SEND_CANCELLED', message: 'The message submission was cancelled.' },
+        'start-request',
+        'node'
+      );
     });
     const response = await app.inject({
       method: 'POST',
@@ -850,18 +859,24 @@ describe('shared ordinary Session and Run routes', () => {
     });
 
     expect(response.statusCode).toBe(403);
-    expect(response.json().error.code).toBe('MAR_AGENT_AUTO_UNSUPPORTED');
-    expect(requestNode).toHaveBeenCalledTimes(1);
-    expect(requestNode.mock.calls[0]?.[1]).toBe('node.workbench.capabilities');
-    expect(requestNode.mock.calls.some(([, operation]) => operation === 'session.start')).toBe(
-      false
+    expect(response.json().error.code).toBe('MESSAGE_SEND_CANCELLED');
+    expect(requestNode).toHaveBeenCalledExactlyOnceWith(
+      'node-one',
+      'session.start',
+      expect.objectContaining({
+        runner: 'mar-agent',
+        access: 'auto',
+        clientMessageId: 'auto-start'
+      }),
+      { userId: 1, sessionHash: 'fingerprint', workspaceId: 'workspace-one' },
+      undefined
     );
-    expect(secrets.resolve).not.toHaveBeenCalled();
+    expect(secrets.resolve).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(recordSharedConversation).toHaveBeenCalledTimes(1));
     expect(recordSharedConversation.mock.calls[0]?.[0]).toMatchObject({
       eventType: 'shared_conversation_input_rejected',
       clientMessageId: 'auto-start',
-      errorCode: 'MAR_AGENT_AUTO_UNSUPPORTED',
+      errorCode: 'MESSAGE_SEND_CANCELLED',
       receipt: { inputMode: 'NEW_SESSION' }
     });
     expect(recordSharedConversation.mock.calls[0]?.[0]).not.toHaveProperty('userMessage');
@@ -931,20 +946,6 @@ describe('shared ordinary Session and Run routes', () => {
     async (configuration) => {
       const { app, requestNode, headers, secrets } = fixture();
       requestNode.mockImplementation(async (...args: unknown[]) => {
-        if (args[1] === 'node.workbench.capabilities')
-          return {
-            manifest: {
-              runners: [
-                {
-                  runner: 'mar-agent',
-                  models: [],
-                  accessOptions: [{ id: 'auto', label: 'Auto', description: 'Automatic approval' }],
-                  commands: [],
-                  capabilities: ['turn.start']
-                }
-              ]
-            }
-          };
         const parsed = runnerDefaultConfigurationSchema.safeParse(args[2]);
         if (!parsed.success) throw new Error('RUNNER_DEFAULT_INVALID');
         return { defaults: parsed.data };
@@ -959,7 +960,7 @@ describe('shared ordinary Session and Run routes', () => {
 
       expect(response.statusCode).toBe(200);
       expect(response.json()).toEqual({ defaults: configuration });
-      expect(requestNode).toHaveBeenLastCalledWith(
+      expect(requestNode).toHaveBeenCalledExactlyOnceWith(
         'node-one',
         'runner.defaults.save',
         configuration,
@@ -1015,7 +1016,7 @@ describe('shared ordinary Session and Run routes', () => {
     expect(requestNode.mock.calls[0]?.[2]).not.toHaveProperty('workspaceId');
   });
 
-  it('passes optional Workspace scope to session config resolver and authorization context only', async () => {
+  it('applies Auto directly and scopes the session config resolver and authorization', async () => {
     const { app, requestNode, headers, secrets } = fixture();
     requestNode.mockResolvedValueOnce({ session: { id: 'session-one' } });
     const response = await app.inject({
@@ -1027,20 +1028,20 @@ describe('shared ordinary Session and Run routes', () => {
         workspaceId: 'workspace-one',
         modelId: 'gpt-5.6-terra',
         effort: '',
-        access: 'workspace-write'
+        access: 'auto'
       }
     });
 
     expect(response.statusCode).toBe(200);
     expect(secrets.resolve).toHaveBeenCalledWith(1, 'node-one', 'workspace-one');
-    expect(requestNode).toHaveBeenCalledWith(
+    expect(requestNode).toHaveBeenCalledExactlyOnceWith(
       'node-one',
       'session.config.update',
       expect.objectContaining({
         sessionId: 'session-one',
         modelId: 'gpt-5.6-terra',
         effort: '',
-        access: 'workspace-write',
+        access: 'auto',
         secretEnvironment: { FIXTURE_TOKEN: 'private-value' }
       }),
       { userId: 1, sessionHash: 'fingerprint', workspaceId: 'workspace-one' },

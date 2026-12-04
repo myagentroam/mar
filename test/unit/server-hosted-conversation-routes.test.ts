@@ -486,8 +486,8 @@ describe('Server hosted conversation routes', () => {
 
   it('uses the hosted relay for owner-scoped Watch when ordinary Node access is denied', async () => {
     const fixture = routeFixture();
+    const prepare = vi.fn(async () => ({ runtimeScopeId: 'watch-scope', models: [model] }));
     fixture.nodeControl.requestHostedConversationNode
-      .mockResolvedValueOnce(hostedSnapshot())
       .mockResolvedValueOnce(hostedSnapshot())
       .mockResolvedValueOnce({
         accepted: true,
@@ -501,6 +501,7 @@ describe('Server hosted conversation routes', () => {
       database: fixture.database,
       templates: fixture.templates,
       models: fixture.models,
+      marAgentRuntimeModels: { prepare } as unknown as MarAgentRuntimeModelService,
       nodeControl: fixture.nodeControl,
       publicOrigin: undefined
     });
@@ -525,20 +526,15 @@ describe('Server hosted conversation routes', () => {
       expect.objectContaining({ userId: 7 }),
       undefined
     );
+    expect(prepare).toHaveBeenCalledExactlyOnceWith({
+      userId: 7,
+      nodeId: 'node-1',
+      workspaceId: 'workspace-source',
+      sessionId: 'session-1'
+    });
+    expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenCalledTimes(2);
     expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenNthCalledWith(
       2,
-      'node-1',
-      'conversation.hosted.get',
-      {
-        conversationId: 'conversation-1',
-        __sourceTemplateId: 'template-1',
-        __marAgentModels: [model]
-      },
-      expect.objectContaining({ userId: 7 }),
-      undefined
-    );
-    expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenNthCalledWith(
-      3,
       'node-1',
       'conversation.hosted.watch',
       {
@@ -547,12 +543,51 @@ describe('Server hosted conversation routes', () => {
         workbenchConnectionId: 'connection-hosted',
         watchId: 'watch-hosted-1',
         __sourceTemplateId: 'template-1',
+        __marAgentRuntimeScopeId: 'watch-scope',
         __marAgentModels: [model]
       },
       expect.objectContaining({ userId: 7 }),
       undefined
     );
     expect(fixture.nodeControl.requestNode).not.toHaveBeenCalled();
+  });
+
+  it('does not prepare credentials or dispatch a message after template access is revoked', async () => {
+    const fixture = routeFixture();
+    fixture.templates.runtimeContext.mockRejectedValue(
+      new Error('CONVERSATION_TEMPLATE_NOT_AUTHORIZED')
+    );
+    const prepare = vi.fn();
+    const app = Fastify();
+    registerHostedConversationRoutes({
+      app,
+      database: fixture.database,
+      templates: fixture.templates,
+      models: fixture.models,
+      marAgentRuntimeModels: { prepare } as unknown as MarAgentRuntimeModelService,
+      nodeControl: fixture.nodeControl,
+      publicOrigin: undefined
+    });
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/nodes/node-1/hosted-conversations/conversation-1/messages',
+      headers,
+      payload: { clientMessageId: 'revoked-message', prompt: 'Continue.', attachmentIds: [] }
+    });
+
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({
+      error: { code: 'CONVERSATION_TEMPLATE_NOT_AUTHORIZED' }
+    });
+    expect(prepare).not.toHaveBeenCalled();
+    expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenCalledExactlyOnceWith(
+      'node-1',
+      'conversation.hosted.get',
+      { conversationId: 'conversation-1', __marAgentModels: [] },
+      expect.objectContaining({ userId: 7 }),
+      undefined
+    );
   });
 
   it('authorizes and forwards opaque hosted history pagination without caching the page', async () => {
@@ -1140,14 +1175,16 @@ describe('Server hosted conversation routes', () => {
     });
   });
 
-  it('rechecks the owner snapshot, template and requested model before sending a message', async () => {
+  it('authorizes the owner snapshot and prepares only the Session-bound Run model catalog for a message', async () => {
     const fixture = routeFixture();
+    const prepare = vi.fn(async () => ({ runtimeScopeId: 'run-scope', models: [model] }));
     const app = Fastify();
     registerHostedConversationRoutes({
       app,
       database: fixture.database,
       templates: fixture.templates,
       models: fixture.models,
+      marAgentRuntimeModels: { prepare } as unknown as MarAgentRuntimeModelService,
       nodeControl: fixture.nodeControl,
       publicOrigin: undefined
     });
@@ -1174,22 +1211,16 @@ describe('Server hosted conversation routes', () => {
       expect.objectContaining({ userId: 7 }),
       undefined
     );
-    expect(fixture.templates.assertCanUse).toHaveBeenCalledWith(7, 'template-1');
-    expect(fixture.models.runtimeForUser).toHaveBeenCalledWith(7, 'model-1');
+    expect(fixture.templates.runtimeContext).toHaveBeenCalledExactlyOnceWith(7, 'template-1');
+    expect(prepare).toHaveBeenCalledExactlyOnceWith({
+      userId: 7,
+      nodeId: 'node-1',
+      workspaceId: 'workspace-source',
+      sessionId: 'session-1'
+    });
+    expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenCalledTimes(2);
     expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenNthCalledWith(
       2,
-      'node-1',
-      'conversation.hosted.get',
-      {
-        conversationId: 'conversation-1',
-        __sourceTemplateId: 'template-1',
-        __marAgentModels: [model]
-      },
-      expect.objectContaining({ userId: 7 }),
-      undefined
-    );
-    expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenNthCalledWith(
-      3,
       'node-1',
       'conversation.hosted.message',
       {
@@ -1200,9 +1231,70 @@ describe('Server hosted conversation routes', () => {
         modelId: 'model-1',
         deliveryIntent: 'REPLACE_CURRENT',
         __sourceTemplateId: 'template-1',
-        __marAgentModel: model,
+        __marAgentRuntimeScopeId: 'run-scope',
         __marAgentModels: [model]
       },
+      expect.objectContaining({ userId: 7 }),
+      undefined
+    );
+  });
+
+  it('uses the current model after confirming deleted-template retention without extra credentials', async () => {
+    const fixture = routeFixture();
+    const previousModel = { ...model, id: 'auxiliary-model', conversationModel: false };
+    fixture.templates.runtimeContext.mockResolvedValue({
+      template: { ...template, status: 'DELETED', available: false },
+      nodeId: 'node-1',
+      workspaceId: 'workspace-source'
+    });
+    fixture.nodeControl.requestHostedConversationNode
+      .mockResolvedValueOnce(hostedSnapshot({ conversation: { modelId: previousModel.id } }))
+      .mockResolvedValueOnce(hostedSnapshot({ template: { status: 'DELETED', available: false } }));
+    const prepare = vi.fn(async () => ({
+      runtimeScopeId: 'retained-run-scope',
+      models: [model, previousModel]
+    }));
+    const app = Fastify();
+    registerHostedConversationRoutes({
+      app,
+      database: fixture.database,
+      templates: fixture.templates,
+      models: fixture.models,
+      marAgentRuntimeModels: { prepare } as unknown as MarAgentRuntimeModelService,
+      nodeControl: fixture.nodeControl,
+      publicOrigin: undefined
+    });
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/nodes/node-1/hosted-conversations/conversation-1/messages',
+      headers,
+      payload: { clientMessageId: 'retained-message', prompt: 'Continue.', attachmentIds: [] }
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenCalledTimes(3);
+    expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenNthCalledWith(
+      2,
+      'node-1',
+      'conversation.hosted.get',
+      {
+        conversationId: 'conversation-1',
+        __sourceTemplateId: 'template-1',
+        __templateDeleted: true,
+        __marAgentModels: []
+      },
+      expect.objectContaining({ userId: 7 }),
+      undefined
+    );
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenLastCalledWith(
+      'node-1',
+      'conversation.hosted.message',
+      expect.objectContaining({
+        __sourceTemplateId: 'template-1',
+        __marAgentRuntimeScopeId: 'retained-run-scope'
+      }),
       expect.objectContaining({ userId: 7 }),
       undefined
     );
@@ -1410,14 +1502,6 @@ describe('Server hosted conversation routes', () => {
     fixture.models.runtimeForUser.mockRejectedValue(new Error('MAR_AGENT_MODEL_FORBIDDEN'));
     fixture.nodeControl.requestHostedConversationNode
       .mockResolvedValueOnce(hostedSnapshot())
-      .mockResolvedValueOnce(
-        hostedSnapshot({
-          conversation: {
-            status: 'ACTIVE',
-            modelId: 'model-old'
-          }
-        })
-      )
       .mockResolvedValueOnce({ run: { id: 'run-fallback' } });
     const app = Fastify();
     registerHostedConversationRoutes({
@@ -1443,20 +1527,10 @@ describe('Server hosted conversation routes', () => {
 
     expect(response.statusCode).toBe(200);
     expect(fixture.models.runtimeForUser).not.toHaveBeenCalled();
+    expect(fixture.models.runtimeConfigurationsForUser).toHaveBeenCalledExactlyOnceWith(7);
+    expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenCalledTimes(2);
     expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenNthCalledWith(
       2,
-      'node-1',
-      'conversation.hosted.get',
-      {
-        conversationId: 'conversation-1',
-        __sourceTemplateId: 'template-1',
-        __marAgentModels: [alternative]
-      },
-      expect.objectContaining({ userId: 7 }),
-      undefined
-    );
-    expect(fixture.nodeControl.requestHostedConversationNode).toHaveBeenNthCalledWith(
-      3,
       'node-1',
       'conversation.hosted.message',
       {

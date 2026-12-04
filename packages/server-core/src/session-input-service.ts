@@ -14,7 +14,6 @@ import {
   sharedConversationFailureResult,
   type ConversationAuditObserver
 } from './conversation-audit.js';
-import { requireMarAgentAutoSupport } from './mar-agent-auto-support.js';
 import { safeErrorCode } from './http-errors.js';
 import { NodeRequestError } from './node-request-error.js';
 
@@ -123,18 +122,7 @@ export class SessionInputService {
     const { nodeId, workspaceId } = context;
     let result: unknown;
     try {
-      await requireMarAgentAutoSupport({
-        access: input.access,
-        runner: input.runner,
-        request: (operation, data) =>
-          this.options.nodeControl.requestNode(
-            nodeId,
-            operation,
-            data,
-            this.authorization(context),
-            undefined
-          )
-      });
+      // Node validates the requested access in the start operation itself.
       result = await this.options.nodeControl
         .requestNode(
           nodeId,
