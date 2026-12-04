@@ -1,10 +1,6 @@
 <script setup lang="ts">
-import '@myagentroam/mar-ui/code-syntax.css';
-import 'highlight.js/styles/github.css';
 import { computed, ref, watch } from 'vue';
-import DOMPurify from 'dompurify';
 import type { CodeDiffModel, DiffRow } from './util/code-diff.js';
-import { highlightCodeLines } from './util/code-highlight.js';
 import { selectedTextOffsets } from './util/diff-selection.js';
 import type { InlineTextSearchResult } from './util/text-search.js';
 import {
@@ -33,9 +29,8 @@ const emit = defineEmits<{
 }>();
 
 interface MinimapRow {
-  readonly kind: 'context' | 'added' | 'deleted' | 'mixed';
-  readonly text: string;
-  readonly html: string | undefined;
+  readonly kind: DiffRow['kind'] | 'mixed';
+  readonly representative: DiffRow;
 }
 interface DiffNavigationTarget {
   readonly rowIndex: number;
@@ -64,7 +59,6 @@ const minimapRows = computed(() => {
   if (!model?.hasFullText) return [];
   const rows = workingTreeRows.value;
   if (rows.length === 0) return [];
-  const highlighted = highlightCodeLines(model.afterLines.join('\n'), props.path);
   const bucketCount = Math.min(MAX_MINIMAP_ROWS, rows.length);
   return Array.from({ length: bucketCount }, (_, index): MinimapRow => {
     const start = Math.floor((index * rows.length) / bucketCount);
@@ -72,18 +66,11 @@ const minimapRows = computed(() => {
     const bucket = rows.slice(start, Math.max(start + 1, end));
     const hasAdded = bucket.some((row) => row.kind === 'added');
     const hasDeleted = bucket.some((row) => row.kind === 'deleted');
-    const representative = bucket.find((row) => row.lineNumber !== null) ?? bucket[0];
-    const lineNumber = representative?.lineNumber ?? null;
-    const html = lineNumber === null ? undefined : highlighted[lineNumber - 1];
     return {
       kind:
         hasAdded && hasDeleted ? 'mixed' : hasAdded ? 'added' : hasDeleted ? 'deleted' : 'context',
-      text: representative?.text ?? '',
-      // Restrict the HTML sink to syntax spans and only sanitize rows actually displayed.
-      html:
-        html === undefined
-          ? undefined
-          : DOMPurify.sanitize(html, { ALLOWED_TAGS: ['span'], ALLOWED_ATTR: ['class'] })
+      // Mirror one body row's literal text and foreground; the band summarizes the entire bucket.
+      representative: bucket.find((row) => row.kind !== 'deleted') ?? rows[start]!
     };
   });
 });
@@ -351,14 +338,13 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
       @pointerup="onMinimapPointerUp"
       @pointercancel="onMinimapPointerUp"
     >
-      <div class="diff-minimap-content mar-code-syntax" aria-hidden="true">
+      <div class="diff-minimap-content" aria-hidden="true">
         <span
           v-for="(row, index) in minimapRows"
           :key="index"
           class="diff-minimap-row"
           :class="`is-${row.kind}`"
-          ><span v-if="row.html !== undefined" v-html="row.html" />
-          <span v-else>{{ row.text }}</span></span
+          ><span :class="`is-${row.representative.kind}`">{{ row.representative.text }}</span></span
         >
       </div>
       <span class="diff-minimap-viewport" aria-hidden="true" :style="minimapViewportStyle" />
@@ -498,7 +484,7 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
   display: block;
   min-width: 0;
   overflow: hidden;
-  color: var(--mar-text-secondary);
+  color: var(--mar-text-primary, inherit);
   opacity: 0.42;
   white-space: pre;
 }
@@ -567,10 +553,16 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
 }
 .unified-diff-line.is-deleted {
   background: var(--mar-color-danger-bg);
-  color: var(--mar-color-diff-del-text);
 }
 .unified-diff-line.is-added {
   background: var(--mar-color-success-bg);
+}
+.unified-diff-line.is-deleted,
+.diff-minimap-row > .is-deleted {
+  color: var(--mar-color-diff-del-text);
+}
+.unified-diff-line.is-added,
+.diff-minimap-row > .is-added {
   color: var(--mar-color-diff-add-text);
 }
 .unified-diff-line.is-active {

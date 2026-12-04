@@ -675,7 +675,6 @@ function onLinkClick(event: MouseEvent): void {
   display: block;
 }
 
-/* Keep syntax scoped above legacy global hljs themes, including asynchronously loaded Diff CSS. */
 .agent-markdown
   :deep(pre code :is(.hljs-keyword, .hljs-name, .hljs-selector-tag, .hljs-meta .hljs-keyword)) {
   color: var(--mar-editor-keyword);

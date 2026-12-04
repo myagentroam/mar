@@ -216,8 +216,13 @@ createApp({
           source,
           diff: {
             binary: query.get('diff-state') === 'binary',
+            afterTruncated: query.has('diff-truncated'),
             afterText:
-              source === 'WORKING_TREE' ? (code ? 'const preview = true;' : content) : undefined,
+              source === 'WORKING_TREE'
+                ? code
+                  ? 'const preview = true;\n// unchanged context'
+                  : content
+                : undefined,
             text:
               query.get('diff-state') === 'empty' ? undefined : patch + (longContent ? content : '')
           },
