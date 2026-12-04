@@ -406,7 +406,8 @@ function stopDragClick(event: MouseEvent) {
 }
 
 function keyboard(event: KeyboardEvent) {
-  if (event.target !== port.value) return;
+  // Browser zoom must not double as a canvas command. Shift is needed to type '+'.
+  if (event.target !== port.value || event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.key === '+' || event.key === '=') zoom(1.2);
   else if (event.key === '-') zoom(1 / 1.2);
   else if (event.key === 'Home') position(props.anchor, true);

@@ -81,15 +81,17 @@ for (const { theme, mobile } of [
       await page.route('**/api/notifications', (route) => json(route, { notifications: [] }));
       const response = gate();
       const retryResponse = gate();
+      const retryAfterMoving = gate();
       const recovery = gate();
       let reads = 0;
       await page.route('**/api/nodes', async (route) => {
         const read = ++reads;
         if (read === 1) await response.promise;
         if (read === 2) await retryResponse.promise;
-        if (read <= 2)
+        if (read === 3) await retryAfterMoving.promise;
+        if (read <= 3)
           return route.fulfill({ status: 503, json: { error: 'SERVICE_UNAVAILABLE' } });
-        if (read === 3) await recovery.promise;
+        if (read === 4) await recovery.promise;
         return json(route, { nodes: [] });
       });
       try {
@@ -115,9 +117,15 @@ for (const { theme, mobile } of [
         await expect(noNodes).toBeHidden();
         await expect(page.getByRole('button', { name: '收起侧栏' })).toHaveCount(0);
         const indicator = ring.locator('.mar-busy-indicator');
-        expect(await indicator.evaluate((element) => getComputedStyle(element).color)).toBe(
-          await ring.evaluate((element) => getComputedStyle(element).color)
-        );
+        const primary = await ring.evaluate((element) => {
+          const probe = document.createElement('span');
+          probe.style.color = 'var(--mar-ui-control-primary-bg)';
+          element.append(probe);
+          const color = getComputedStyle(probe).color;
+          probe.remove();
+          return color;
+        });
+        await expect(indicator).toHaveCSS('color', primary);
         await page.emulateMedia({ reducedMotion: 'reduce' });
         await expect(indicator).toHaveCSS('animation-name', 'none');
         await page.screenshot({ path: testInfo.outputPath('work-startup-loading.png') });
@@ -140,15 +148,21 @@ for (const { theme, mobile } of [
         await page.screenshot({ path: testInfo.outputPath('work-startup-retry.png') });
         await page.keyboard.press('Enter');
         await expect(ring).toBeVisible();
-        await expect(page.locator('.session-layout')).toBeFocused();
         retryResponse.release();
         await expect(retry).toBeFocused();
         await page.keyboard.press('Space');
         await expect(ring).toBeVisible();
-        if (mobile) await work.focus();
+        await work.focus();
+        retryAfterMoving.release();
+        await expect(retry).toBeVisible();
+        await expect(work).toBeFocused();
+        await retry.focus();
+        await page.keyboard.press('Enter');
+        await expect(ring).toBeVisible();
+        await work.focus();
         recovery.release();
         await expect(page.getByRole('heading', { name: '选择一个工作区' })).toBeVisible();
-        await expect(mobile ? work : page.locator('.session-layout')).toBeFocused();
+        await expect(work).toBeFocused();
         await expect(readingNodes).toHaveCount(0);
         await expect(unavailableNodes).toHaveCount(0);
         if (mobile) {
@@ -164,10 +178,11 @@ for (const { theme, mobile } of [
         await expect(noNodes).toBeInViewport({ ratio: 1 });
         await expectTopCenteredInNodeSidebar(noNodes);
         await page.screenshot({ path: testInfo.outputPath('work-startup-empty.png') });
-        expect(reads).toBe(3);
+        expect(reads).toBe(4);
       } finally {
         response.release();
         retryResponse.release();
+        retryAfterMoving.release();
         recovery.release();
       }
     });

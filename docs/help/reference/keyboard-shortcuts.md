@@ -1,6 +1,6 @@
 ---
 title: 键盘快捷键
-lastUpdated: 2026-11-28
+lastUpdated: 2026-12-04
 ---
 
 # 键盘快捷键
@@ -43,8 +43,8 @@ Aside 和文件标签聚焦后，使用方向键或 Home/End 移动焦点，再�
 | 文本文件编辑                 | Ctrl+H                                            | Cmd+H                                                   | 打开查找与替换                                         | 文件可写且当前处于编辑模式                                                    |
 | 文本文件编辑                 | Ctrl+S                                            | Cmd+S                                                   | 保存当前文件                                           | 文件可写且当前处于编辑模式                                                    |
 | 文本文件预览                 | Alt+M                                             | Option+M                                                | 打开当前文件的符号表                                   | 当前文件类型支持符号解析                                                      |
-| Markdown 文件预览            | Ctrl+Shift+V                                      | Cmd+Shift+V                                             | 在独立窗口打开渲染预览                                 | 已在文件预览中打开 Markdown 文件                                              |
-| HTML 文件预览                | Ctrl+Shift+V                                      | Cmd+Shift+V                                             | 在侧栏浏览器预览已保存文件；独立源码窗口仍打开独立页面 | 已在文件预览中打开当前工作区 HTML 文件                                        |
+| Markdown 文件预览            | Ctrl+Shift+V                                      | Cmd+Shift+V                                             | 在独立窗口打开渲染预览                                 | 已在文件预览中打开 Markdown 文件，查找和替换输入框内除外                      |
+| HTML 文件预览                | Ctrl+Shift+V                                      | Cmd+Shift+V                                             | 在侧栏浏览器预览已保存文件；独立源码窗口仍打开独立页面 | 已在文件预览中打开当前工作区 HTML 文件，查找和替换输入框内除外                |
 | Composer 模型菜单            | Alt+M                                             | Option+M                                                | 打开模型菜单                                           | 输入框已聚焦                                                                  |
 | Composer 模型菜单            | Tab/Shift+Tab                                     | Tab/Shift+Tab                                           | 切换模型与推理强度分组                                 | 菜单已打开且包含两个分组                                                      |
 | 队列编辑                     | Enter / Ctrl+Enter                                | Enter / Control+Enter                                   | 保存修改 / 执行修改后的消息                            | 正在编辑排队消息                                                              |

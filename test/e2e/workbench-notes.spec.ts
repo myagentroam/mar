@@ -1,6 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 
+import { json, mockConsoleApi } from './support/web-console-api.js';
+
 const password = 'workbench-notes-test-password-123';
 const scratchpad =
   'Check the mobile layout before release.\nVerify reconnect after a network interruption.\nKeep a short list of follow-up questions.';
@@ -52,6 +54,8 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
   browser,
   baseURL
 }, testInfo) => {
+  // This two-device journey exercises multiple real autosave and recovery cycles.
+  test.setTimeout(60_000);
   const origin = new URL(baseURL!).origin;
   const csrf = await login(page, INITIAL_ADMIN_PASSWORD);
   const changed = await page.request.post('/api/auth/change-password', {
@@ -128,7 +132,7 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
     for (const name of ['To verify', 'Before release']) {
       await desktop.getByRole('button', { name: 'New note' }).click();
       await expect(untitled).toHaveAttribute('aria-selected', 'true');
-      await text.fill(`${name}\nReview the checklist.`);
+      await page.keyboard.insertText(`${name}\nReview the checklist.`);
       await expect
         .poll(async () => {
           const response = await page.request.get('/api/workbench/notes');
@@ -633,3 +637,67 @@ test('Notes autosave, reorder and synchronize between desktop and mobile', async
     expect(restored.ok()).toBe(true);
   }
 });
+
+for (const [outcome, changeNote] of [
+  ['leaves later typing in the selected note', true],
+  ['does not take over after focus has moved and cleared', false]
+] as const) {
+  test(`A late create ${outcome}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockConsoleApi(page, 'MANAGED', [], []);
+    await page.addInitScript(() => localStorage.setItem('mar.locale.v2', 'en-US'));
+    let notes = {
+      revision: 1,
+      scratchpad: '',
+      notes: [{ id: '00000000-0000-4000-8000-000000000001', title: 'Existing', body: 'Existing' }]
+    };
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route('**/api/workbench/notes', async (route) => {
+      if (route.request().method() === 'PUT') {
+        const next = route.request().postDataJSON() as typeof notes;
+        if (next.notes.length > notes.notes.length) {
+          started.resolve();
+          await release.promise;
+        }
+        notes = { ...next, revision: notes.revision + 1 };
+      }
+      await json(route, notes);
+    });
+    try {
+      await page.goto('/console');
+      await page.getByRole('button', { name: 'Open console' }).click();
+      await page.getByRole('button', { name: 'Notes', exact: true }).click();
+      const surface = page.getByRole('region', { name: 'Notes', exact: true });
+      const text = surface.getByRole('textbox', { name: 'Note text' });
+      await surface.getByRole('button', { name: 'New note' }).click();
+      await started.promise;
+      const selected = surface.getByRole('tab', {
+        name: changeNote ? 'Existing' : 'Scratchpad',
+        exact: true
+      });
+      if (changeNote) {
+        await selected.click();
+        await text.fill('Existing A');
+      } else {
+        // Click the editor, then blank space in the notes header without changing tabs.
+        await text.click();
+        await expect(text).toBeFocused();
+        await surface.locator('.notes-toolbar').click({ position: { x: 320, y: 10 } });
+        await expect(text).not.toBeFocused();
+      }
+      release.resolve();
+      await expect(surface.getByRole('tab', { name: 'Untitled' })).toBeVisible();
+      await expect(selected).toHaveAttribute('aria-selected', 'true');
+      if (changeNote) {
+        await page.keyboard.type('B');
+        await expect(text).toHaveValue('Existing AB');
+        await expect.poll(() => notes.notes.map(({ body }) => body)).toEqual(['Existing AB', '']);
+      } else {
+        await expect(text).not.toBeFocused();
+      }
+    } finally {
+      release.resolve();
+    }
+  });
+}

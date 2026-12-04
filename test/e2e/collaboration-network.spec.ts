@@ -756,6 +756,28 @@ test('opens the same node menu by More and right click without selecting that no
   await expect(page.getByRole('status')).toHaveText('main: peer-a');
 });
 
+test('Canvas zoom keys do not take over browser zoom combinations', async ({ page }) => {
+  const { dialog, port } = await openFullNetwork(page, 'daylight');
+  const scale = dialog.locator('output');
+  const initial = await scale.innerText();
+  await port.evaluate((canvas) => {
+    const document = canvas.ownerDocument;
+    function recordZoom(event: KeyboardEvent) {
+      if (event.target !== canvas || !event.ctrlKey || event.key !== '-') return;
+      canvas.setAttribute('data-test-zoom-prevented', String(event.defaultPrevented));
+      document.removeEventListener('keydown', recordZoom);
+    }
+    document.addEventListener('keydown', recordZoom);
+  });
+  await port.press('Control+Minus');
+  await expect(port).toHaveAttribute('data-test-zoom-prevented', 'false');
+  await expect(scale).toHaveText(initial);
+  await page.keyboard.press('Minus');
+  await expect(scale).not.toHaveText(initial);
+  await page.keyboard.press('Equal');
+  await expect(scale).toHaveText(initial);
+});
+
 test('keeps the three zoom controls together and fits the network at 320px in English', async ({
   page
 }, info) => {
