@@ -429,7 +429,6 @@ export class MarAgentManagedRunController {
       ...(typeof payload.personalInstructions === 'string'
         ? { personalInstructions: payload.personalInstructions }
         : {}),
-      browserUseEnabled: payload.browserUseEnabled === true,
       computerUseEnabled: payload.computerUse === true
     });
   }

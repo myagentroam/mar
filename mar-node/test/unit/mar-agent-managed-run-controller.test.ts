@@ -686,6 +686,8 @@ describe('MAR Agent managed run projection', () => {
             initialInputCommit: async () => true,
             async *[Symbol.asyncIterator]() {},
             result: async () => {
+              const signal = new AbortController().signal;
+              await options.host.prepareExecution?.('native-session', signal);
               const tools =
                 (await options.host.listMcpTools?.({
                   sessionId: 'native-session',
@@ -697,7 +699,7 @@ describe('MAR Agent managed run projection', () => {
                   name: 'mcp__execution_server__echo',
                   arguments: { value: executionId }
                 },
-                new AbortController().signal,
+                signal,
                 { sessionId: 'native-session', executionId }
               );
               observed.push({
@@ -906,6 +908,8 @@ describe('MAR Agent managed run projection', () => {
             initialInputCommit: async () => true,
             async *[Symbol.asyncIterator]() {},
             result: async () => {
+              const signal = new AbortController().signal;
+              await options.host.prepareExecution?.('native-session', signal);
               const tools =
                 (await options.host.listMcpTools?.({
                   sessionId: 'native-session',
@@ -946,7 +950,7 @@ describe('MAR Agent managed run projection', () => {
               ).toContain('computer-use');
               await options.host.callMcpTool?.(
                 { name: 'mcp__mar_computer__exec', arguments: { code: '' } },
-                new AbortController().signal,
+                signal,
                 { sessionId: 'native-session', executionId }
               );
               return {

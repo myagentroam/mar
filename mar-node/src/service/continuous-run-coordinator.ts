@@ -47,7 +47,6 @@ export interface PreparedExecutionInput<TAttachment = unknown> {
   readonly executionContext: RunnerExecutionContext;
   readonly usageGrant?: import('@myagentroam/protocol').ModelUsageGrant;
   readonly computerUse?: unknown;
-  readonly browserUseEnabled?: boolean;
 }
 
 interface AcceptedMessage {
@@ -1127,7 +1126,6 @@ export class ContinuousRunCoordinator<TAttachment> {
         secretEnvironment,
         ...(personalInstructions === undefined ? {} : { personalInstructions }),
         ...(pending.computerUse === undefined ? {} : { computerUse: pending.computerUse }),
-        ...(pending.browserUseEnabled === true ? { browserUseEnabled: true } : {}),
         mcpInstallations: this.options.mcps(pending.workspaceId),
         executionMcpServers: [goalMcp, scheduleMcp, notificationMcp, cliMcp].filter(
           (server): server is ResolvedMcpServer => server !== undefined
