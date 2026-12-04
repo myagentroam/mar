@@ -36,7 +36,7 @@ const mobileLayerHistory = createMobileLayerHistoryService({
   close
 });
 
-async function openAt(anchor: DropdownPoint | HTMLElement, origin: HTMLElement): Promise<void> {
+async function openAt(anchor: DropdownPoint, origin: HTMLElement): Promise<void> {
   const version = ++openVersion;
   // Move an open menu in place; a close would discard the preview's newly captured selection.
   visible.value = true;

@@ -260,25 +260,19 @@ function restoreFocusedSelection(event: FocusEvent): void {
     restoreSelection(value);
 }
 
-async function openMenu(value: SelectedMessage, point?: { x: number; y: number }): Promise<void> {
+async function openMenu(value: SelectedMessage, point: { x: number; y: number }): Promise<void> {
   const request = ++menuRequest;
   selected.value = value;
   selectionPointer = undefined;
   dismissedRange = undefined;
-  const rect = value.range.getBoundingClientRect();
-  anchor.value = point
-    ? new DOMRect(point.x, point.y, 0, 0)
-    : new DOMRect(rect.left, rect.top, rect.width, rect.height);
+  anchor.value = new DOMRect(point.x, point.y, 0, 0);
   mode.value = 'menu';
   await nextTick();
   const isCurrentRequest = () => menuRequest === request && mode.value === 'menu';
   if (!isCurrentRequest() || !value.body.isConnected || !props.root?.contains(value.body)) return;
   const dropdown = menu.value;
   if (!dropdown) return;
-  await dropdown.handleOpenAt(
-    point ? { clientX: point.x, clientY: point.y } : value.body,
-    value.body
-  );
+  await dropdown.handleOpenAt({ clientX: point.x, clientY: point.y }, value.body);
   if (!isCurrentRequest() || !value.body.isConnected || !props.root?.contains(value.body)) return;
   restoreSelection(value);
 }
@@ -301,7 +295,7 @@ function contextMenu(event: MouseEvent): void {
   if (!preventNativeContextMenu(event)) return dismissMenuIfOpen();
   event.stopPropagation();
   const rects = [...value.range.getClientRects()];
-  // Selection-handle and keyboard events need not point inside painted text.
+  // A right-click on the same message need not hit the painted selection.
   const atSelection = rects.some(
     (rect) =>
       event.clientX >= rect.left &&
@@ -336,31 +330,7 @@ function windowBlur(): void {
   dismiss();
 }
 function keydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') {
-    if (mode.value !== 'menu') dismiss();
-    return;
-  }
-  if (
-    event.defaultPrevented ||
-    !event.cancelable ||
-    typeof navigator.clipboard?.writeText !== 'function' ||
-    (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey))
-  )
-    return;
-  const value = readSelection();
-  const active = document.activeElement;
-  if (
-    !value ||
-    (active !== document.body && active !== value.body && !value.body.contains(active)) ||
-    (active instanceof HTMLElement &&
-      (active.matches('input,textarea,select,button,[contenteditable="true"]') ||
-        active.isContentEditable))
-  )
-    return;
-  event.preventDefault();
-  if (!event.defaultPrevented) return;
-  event.stopPropagation();
-  void openMenu(value);
+  if (event.key === 'Escape' && mode.value !== 'menu') dismiss();
 }
 
 function attachRoot(root: HTMLElement | undefined): void {

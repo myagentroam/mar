@@ -182,7 +182,7 @@ const previewRoot = ref<{ readonly root: HTMLElement | undefined }>();
 const fallbackTextArea = ref<HTMLTextAreaElement>();
 const contextMenu = ref<{
   openAt(
-    anchor: { readonly clientX: number; readonly clientY: number } | HTMLElement,
+    anchor: { readonly clientX: number; readonly clientY: number },
     origin: HTMLElement
   ): Promise<void>;
   close(): void;
@@ -224,7 +224,6 @@ function sourceIsCurrent(epoch: number): boolean {
 
 function fileContextTarget(target: EventTarget | null): HTMLElement | undefined {
   const root = previewRoot.value?.root;
-  if (target === root) return root;
   if (target instanceof HTMLTextAreaElement && target === fallbackTextArea.value) return target;
   if (!(target instanceof Element)) return undefined;
   if (target.closest('a,button,input,select,[role="button"]')) return undefined;
@@ -415,32 +414,25 @@ function prepareContextMenuActions(): void {
   quoteAction.value = selected ? quoteActionFor(selected) : undefined;
 }
 
-function fileMenuTarget(target: EventTarget | null): HTMLElement | undefined {
+function mouseMenuTarget(event: PointerEvent): HTMLElement | undefined {
   // The preview menu works on one range; keep multi-range clipboard behavior with the editor.
   if (
     !fileTextSurfaceReady() ||
+    event.pointerType !== 'mouse' ||
+    !isSupportContextMenu() ||
     !clipboardWriteAvailable() ||
     (editing.value && !clipboardReadAvailable()) ||
-    codeEditor.value?.hasMultipleSelections()
+    codeEditor.value?.hasMultipleSelections() ||
+    !contextMenu.value
   )
     return undefined;
-  return fileContextTarget(target);
+  return fileContextTarget(event.target);
 }
 
-function mouseMenuTarget(event: PointerEvent): HTMLElement | undefined {
-  return event.pointerType === 'mouse' && isSupportContextMenu() && contextMenu.value
-    ? fileMenuTarget(event.target)
-    : undefined;
-}
-
-function preserveEditorSelection(event: PointerEvent): void {
-  if (event.pointerType !== 'mouse' || event.button !== 2 || event.shiftKey) return;
-  const editor = codeEditor.value;
-  // A secondary press can move the caret before contextmenu. It can also collapse a focused
-  // multi-selection even when the menu itself is left native; protect the selection separately.
-  const preserveMultiple =
-    editor?.isFocused() && editor.hasMultipleSelections() && fileContextTarget(event.target);
-  if (preserveMultiple || (editing.value && mouseMenuTarget(event))) event.preventDefault();
+function preserveEditorCaret(event: PointerEvent): void {
+  // A secondary press can move the caret before contextmenu. Only intervene for our own menu.
+  if (editing.value && event.button === 2 && !event.shiftKey && mouseMenuTarget(event))
+    event.preventDefault();
 }
 
 function openPreviewMenu(event: Event): void {
@@ -460,16 +452,6 @@ function openPreviewMenu(event: Event): void {
   prepareContextMenuActions();
   contextMenuOpen.value = true;
   void menu.openAt({ clientX: pointer.clientX, clientY: pointer.clientY }, origin);
-}
-
-function openKeyboardPreviewMenu(event: KeyboardEvent): 'HANDLED' | 'IGNORED' {
-  const origin = fileMenuTarget(event.target);
-  if (!origin || contextMenuOpen.value || !contextMenu.value) return 'IGNORED';
-  prepareContextMenuActions();
-  hideQuoteBubble();
-  contextMenuOpen.value = true;
-  void contextMenu.value.openAt(origin, origin);
-  return 'HANDLED';
 }
 
 function contextMenuVisibilityChanged(visible: boolean): void {
@@ -817,18 +799,6 @@ const fileShortcuts: readonly ConsoleShortcutBinding[] = [
       else closeSymbols();
       return 'HANDLED';
     }
-  },
-  {
-    command: 'filePreview.openContextMenu',
-    priority: 130,
-    scope: 'file-preview',
-    owner: shortcutOwner,
-    keys: [{ key: 'ContextMenu' }, { key: 'F10', shift: true }],
-    when: (event) =>
-      fileTextSurfaceReady() &&
-      !contextMenuOpen.value &&
-      fileContextTarget(event.target) !== undefined,
-    execute: openKeyboardPreviewMenu
   },
   {
     command: 'filePreview.openFormat',
@@ -1621,7 +1591,7 @@ defineExpose({
           :target-column="targetColumn"
           :code-navigation-enabled="codeNavigationEnabled"
           :style="previewPinchZoom.style.value"
-          @pointerdown.capture="preserveEditorSelection"
+          @pointerdown.capture="preserveEditorCaret"
           @pointerdown="previewPinchZoom.pointerDown"
           @pointermove="previewPinchZoom.pointerMove"
           @pointerup="previewPinchZoom.pointerEnd"

@@ -70,10 +70,9 @@ const findQuery = ref('');
 const activeFindIndex = ref(0);
 const diffRoot = ref<{ readonly root: HTMLElement | undefined }>();
 let unregisterFindShortcut: (() => void) | undefined;
-let unregisterContextMenuShortcut: (() => void) | undefined;
 const contextMenu = ref<{
   openAt(
-    anchor: { readonly clientX: number; readonly clientY: number } | HTMLElement,
+    anchor: { readonly clientX: number; readonly clientY: number },
     origin: HTMLElement
   ): Promise<void>;
   close(): void;
@@ -165,13 +164,15 @@ function clipboardWriteAvailable(): boolean {
   return typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function';
 }
 
-function diffTextPane(root = diffRoot.value?.root): HTMLElement | undefined {
-  return root?.querySelector<HTMLElement>('.unified-diff-pane, .unified-history-diff') ?? undefined;
+function diffTextPane(): HTMLElement | undefined {
+  return (
+    diffRoot.value?.root?.querySelector<HTMLElement>('.unified-diff-pane, .unified-history-diff') ??
+    undefined
+  );
 }
 
 function diffContextTarget(target: EventTarget | null): HTMLElement | undefined {
   const root = diffRoot.value?.root;
-  if (target === root) return root;
   if (!(target instanceof Element)) return undefined;
   if (target.closest('a,button,input,textarea,select,[role="button"],.diff-minimap'))
     return undefined;
@@ -414,55 +415,17 @@ function restoreSelectionOnMenuFocus(): void {
   void nextTick(() => restoreDiffMenuSelection(menuSelection, true));
 }
 
-function openContextMenuAt(
-  anchor: { readonly clientX: number; readonly clientY: number } | HTMLElement,
-  origin: HTMLElement
-): void {
-  const menu = contextMenu.value;
-  if (menu === undefined) return;
-  void menu.openAt(anchor, origin).then(() => {
-    void nextTick(() => restoreDiffMenuSelection(menuSelection, true));
-  });
-}
-
-function openKeyboardPreviewMenu(event: KeyboardEvent): 'HANDLED' | 'IGNORED' {
-  const origin = diffContextTarget(event.target);
-  const root = diffRoot.value?.root;
-  if (
-    !origin ||
-    !root ||
-    !diffTextSurfaceReady() ||
-    !clipboardWriteAvailable() ||
-    contextMenuOpen.value ||
-    !contextMenu.value
-  )
-    return 'IGNORED';
-  const selected = prepareContextMenuActions();
-  hideQuoteBubble();
-  menuSelection =
-    selected?.range === undefined
-      ? undefined
-      : {
-          epoch: selected.epoch,
-          intentVersion: selectionIntentVersion,
-          range: selected.range
-        };
-  contextMenuOpen.value = true;
-  const body = diffTextPane(root) ?? origin;
-  openContextMenuAt(body, root);
-  return 'HANDLED';
-}
-
 function openPreviewMenu(event: Event): void {
   const pointer = event as PointerEvent;
   const origin = diffContextTarget(event.target);
+  const menu = contextMenu.value;
   if (
     !origin ||
     !diffTextSurfaceReady() ||
     pointer.pointerType !== 'mouse' ||
     !isSupportContextMenu() ||
     !clipboardWriteAvailable() ||
-    !contextMenu.value ||
+    !menu ||
     !preventNativeContextMenu(event)
   ) {
     if (contextMenuOpen.value) {
@@ -484,10 +447,9 @@ function openPreviewMenu(event: Event): void {
           range: selected.range
         };
   contextMenuOpen.value = true;
-  openContextMenuAt(
-    { clientX: pointer.clientX, clientY: pointer.clientY },
-    diffRoot.value?.root ?? origin
-  );
+  void menu
+    .openAt({ clientX: pointer.clientX, clientY: pointer.clientY }, diffRoot.value?.root ?? origin)
+    .then(() => nextTick(() => restoreDiffMenuSelection(menuSelection, true)));
 }
 
 async function focusDiff(index: number): Promise<void> {
@@ -647,19 +609,6 @@ onMounted(() => {
       return 'HANDLED';
     }
   });
-  unregisterContextMenuShortcut = consoleKeyboardShortcutService.register({
-    command: 'diff.openContextMenu',
-    scope: 'file-preview',
-    priority: 130,
-    owner: () => diffRoot.value?.root,
-    keys: [{ key: 'ContextMenu' }, { key: 'F10', shift: true }],
-    when: (event) =>
-      diffTextSurfaceReady() &&
-      clipboardWriteAvailable() &&
-      !contextMenuOpen.value &&
-      diffContextTarget(event.target) !== undefined,
-    execute: openKeyboardPreviewMenu
-  });
   document.addEventListener('selectionchange', selectionChanged);
   document.addEventListener('pointerdown', selectionPointerDown, true);
   document.addEventListener('pointerup', finishSelectionPointer, true);
@@ -671,7 +620,6 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   unregisterFindShortcut?.();
-  unregisterContextMenuShortcut?.();
   unregisterNavigationShortcuts.forEach((release) => release());
   disposed = true;
   invalidateDiffInteraction();
