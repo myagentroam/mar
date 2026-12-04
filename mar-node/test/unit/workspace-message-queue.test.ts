@@ -740,7 +740,6 @@ describe('Node Session message FIFO', () => {
         resolve: async () => ({ session: current }),
         present: (value) => value,
         emitSession: vi.fn(),
-        channelToken: () => undefined,
         goalMessage: () => undefined,
         prepareGoalInsertion: () => true,
         goalPreparationFailed: vi.fn()
@@ -876,7 +875,6 @@ describe('Node Session message FIFO', () => {
         }),
         present: (value) => value,
         emitSession: () => undefined,
-        channelToken: () => undefined,
         goalMessage: (_session, content) =>
           activated === undefined
             ? undefined

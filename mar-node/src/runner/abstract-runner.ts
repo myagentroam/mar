@@ -38,8 +38,7 @@ import type {
   RunnerConversationRewindInput,
   RunnerRollbackUserMessageTarget,
   RunnerSessionPresentationContext,
-  RunnerSessionPresentation,
-  ChannelDelivery
+  RunnerSessionPresentation
 } from './contracts.js';
 /**
  * Stable lifecycle boundary for every Node Runner implementation.
@@ -157,23 +156,6 @@ export abstract class AbstractRunner<TName extends RegisteredRunnerName = Regist
     executionServers: readonly ResolvedMcpServer[] = []
   ): unknown {
     return resolveMcpServers(rawInstallations, secretEnvironment, executionServers);
-  }
-
-  channelToken(sessionId: string): string | undefined {
-    void sessionId;
-    return undefined;
-  }
-
-  deliverChannel(
-    sessionId: string,
-    messageId: string,
-    senderId: string,
-    token: string,
-    content: string,
-    notify: (runId: string, messageId: string, delivery: ChannelDelivery) => void
-  ): ChannelDelivery {
-    void [sessionId, messageId, senderId, token, content, notify];
-    return 'REJECTED';
   }
 
   executeGlobalCommand(commandId: string, input: string): unknown {

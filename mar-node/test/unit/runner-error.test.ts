@@ -194,7 +194,7 @@ describe('Runner error projection', () => {
     const runner = {
       execution: { managedNativeIds: new Set(), runs: new Map() },
       mcpConfiguration: () => undefined,
-      startChannel: () => {
+      start: () => {
         throw failure;
       }
     };
@@ -206,6 +206,7 @@ describe('Runner error projection', () => {
         parseAttachments: () => [],
         adopt: () => undefined,
         run: () => ({ status: 'RUNNING' }),
+        interrupted: () => false,
         completeCancelled: () => false,
         emitItem: (_runId: string, item: unknown) => calls.push({ type: 'item', value: item }),
         emit: (_runId: string, eventType: string, payload: unknown) =>

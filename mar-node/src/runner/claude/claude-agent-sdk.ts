@@ -1,7 +1,5 @@
-import { NODE_MCP, NODE_MCP_VERSION } from '../../mcp/naming.js';
 import { spawnSync } from 'node:child_process';
 import {
-  createSdkMcpServer,
   forkSession,
   getSessionInfo,
   getSessionMessages,
@@ -16,8 +14,6 @@ import {
   type SDKUserMessage,
   type SessionMessage
 } from '@anthropic-ai/claude-agent-sdk';
-import { tool } from '@anthropic-ai/claude-agent-sdk';
-import { z } from 'zod';
 import {
   minimalRunnerEnvironment,
   platformCliInvocation,
@@ -29,11 +25,6 @@ export interface ClaudeCodeProbe {
   readonly compatible: boolean;
   readonly version?: string;
   readonly authenticated: boolean;
-  readonly channel: {
-    readonly researchPreview: true;
-    readonly requiresExplicitOptIn: true;
-    readonly organizationPolicy: 'UNKNOWN';
-  };
 }
 
 export interface ClaudeQueryInput {
@@ -46,7 +37,6 @@ export interface ClaudeQueryInput {
   readonly attachments?: readonly ClaudeImageAttachment[];
   readonly onPermission: CanUseTool;
   readonly onMessage: (message: SDKMessage) => void;
-  readonly onChannelReply?: (content: string) => void;
   readonly environment?: Readonly<Record<string, string>>;
   readonly mcpServers?: NonNullable<Options['mcpServers']>;
   readonly personalInstructions?: string;
@@ -62,11 +52,6 @@ export interface ClaudeRunHandle {
   readonly completed: Promise<void>;
   interrupt(): Promise<void>;
   cancel(): void;
-}
-
-/** A live, SDK-owned session accepts input only after the SDK consumes it. */
-export interface ClaudeChannelRunHandle extends ClaudeRunHandle {
-  deliver(content: string): Promise<void>;
 }
 
 /** The small injectable surface prevents tests from depending on authentication. */
@@ -105,47 +90,15 @@ export class ClaudeAgentSdkAdapter {
   constructor(private readonly sdk: ClaudeSdkBindings = nativeBindings) {}
 
   start(input: ClaudeQueryInput): ClaudeRunHandle {
-    return this.startWithPrompt(input, input.prompt);
-  }
-
-  /**
-   * Opens one managed SDK stream and leaves it alive for verified Channel
-   * input. This is never used for foreign CLI/VS Code sessions.
-   */
-  startChannel(input: ClaudeQueryInput): ClaudeChannelRunHandle {
-    const channel = new ClaudeInputStream();
-    const run = this.startWithPrompt(input, channel, true);
-    const initial = channel.deliver(input.prompt, input.attachments);
-    return {
-      ...run,
-      async deliver(content: string): Promise<void> {
-        if (content.length === 0) throw new Error('CLAUDE_CHANNEL_MESSAGE_INVALID');
-        await channel.deliver(content);
-      },
-      cancel() {
-        channel.close();
-        run.cancel();
-      },
-      completed: initial.then(() => run.completed)
-    };
-  }
-
-  private startWithPrompt(
-    input: ClaudeQueryInput,
-    prompt: string | AsyncIterable<SDKUserMessage>,
-    channelEnabled = false
-  ): ClaudeRunHandle {
-    if (channelEnabled && Object.hasOwn(input.mcpServers ?? {}, NODE_MCP.channel.name))
-      throw Object.assign(
-        new Error('MCP_SERVER_NAME_CONFLICT: A user MCP conflicts with the managed Channel.'),
-        { code: 'MCP_SERVER_NAME_CONFLICT' }
-      );
     const abortController = new AbortController();
     const stream = this.sdk.query({
-      prompt,
+      prompt: streamUserMessage(
+        toUserMessage(input.prompt, input.attachments),
+        abortController.signal
+      ),
       options: {
         cwd: input.cwd,
-        ...(channelEnabled ? { includePartialMessages: true } : {}),
+        includePartialMessages: true,
         // Claude SDK defaults CLAUDE_CODE_ENTRYPOINT to sdk-ts. Keep the
         // transcript discoverable by the same VS Code session filters used by
         // the external Claude Code extension.
@@ -172,14 +125,7 @@ export class ClaudeAgentSdkAdapter {
             }),
         abortController,
         canUseTool: input.onPermission,
-        ...(input.mcpServers !== undefined || channelEnabled
-          ? {
-              mcpServers: {
-                ...(input.mcpServers ?? {}),
-                ...(channelEnabled ? { [NODE_MCP.channel.name]: channelMcpServer(input) } : {})
-              }
-            }
-          : {})
+        ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers })
       }
     });
     const completed = consume(stream, input.onMessage);
@@ -286,74 +232,14 @@ function claudePermissionMode(
   return 'default';
 }
 
-function channelMcpServer(input: ClaudeQueryInput) {
-  return createSdkMcpServer({
-    name: NODE_MCP.channel.name,
-    version: NODE_MCP_VERSION,
-    instructions:
-      'Use the reply tool from the mar_channel MCP server only to send a concise reply to the Admin Channel.',
-    alwaysLoad: true,
-    tools: [
-      tool(
-        NODE_MCP.channel.tools.reply,
-        'Send one text reply to the authorized MyAgentRoam Admin Channel.',
-        { content: z.string().min(1).max(20_000) },
-        async ({ content }) => {
-          input.onChannelReply?.(content);
-          return { content: [{ type: 'text', text: 'Channel reply delivered.' }] };
-        },
-        { alwaysLoad: true }
-      )
-    ]
-  });
-}
-
-interface QueuedInput {
-  readonly message: SDKUserMessage;
-  readonly received: () => void;
-}
-
-class ClaudeInputStream implements AsyncIterable<SDKUserMessage>, AsyncIterator<SDKUserMessage> {
-  private readonly queued: QueuedInput[] = [];
-  private waiting: ((result: IteratorResult<SDKUserMessage>) => void) | undefined;
-  private closed = false;
-
-  deliver(content: string, attachments: readonly ClaudeImageAttachment[] = []): Promise<void> {
-    if (this.closed) return Promise.reject(new Error('CLAUDE_CHANNEL_CLOSED'));
-    return new Promise<void>((received) => {
-      const entry: QueuedInput = { message: toUserMessage(content, attachments), received };
-      const waiting = this.waiting;
-      this.waiting = undefined;
-      if (waiting !== undefined) {
-        received();
-        waiting({ value: entry.message, done: false });
-      } else {
-        this.queued.push(entry);
-      }
-    });
-  }
-
-  async next(): Promise<IteratorResult<SDKUserMessage>> {
-    const entry = this.queued.shift();
-    if (entry !== undefined) {
-      entry.received();
-      return { value: entry.message, done: false };
-    }
-    if (this.closed) return { value: undefined, done: true };
-    return new Promise((resolve) => {
-      this.waiting = resolve;
-    });
-  }
-
-  [Symbol.asyncIterator](): AsyncIterator<SDKUserMessage> {
-    return this;
-  }
-
-  close(): void {
-    this.closed = true;
-    const waiting = this.waiting;
-    this.waiting = undefined;
-    waiting?.({ value: undefined, done: true });
+/** Keeps the SDK control stream open for approvals and interruption until the Run ends. */
+async function* streamUserMessage(message: SDKUserMessage, signal: AbortSignal) {
+  if (signal.aborted) return;
+  yield message;
+  if (!signal.aborted) {
+    await new Promise<void>((resolve) =>
+      signal.addEventListener('abort', () => resolve(), { once: true })
+    );
   }
 }
 
@@ -392,11 +278,6 @@ async function consume(
   for await (const message of stream) onMessage(message);
 }
 
-/**
- * Channel availability deliberately remains conservative. The CLI does not
- * expose an API to read organization allowlists, so a successful executable
- * probe must never be interpreted as permission to activate a channel.
- */
 export function probeClaudeCode(command = 'claude'): ClaudeCodeProbe {
   const versionInvocation = platformCliInvocation(command, ['--version']);
   const versionResult = spawnSync(versionInvocation.command, versionInvocation.args, {
@@ -422,12 +303,7 @@ export function probeClaudeCode(command = 'claude'): ClaudeCodeProbe {
     available: version !== undefined,
     compatible: version !== undefined && /^2\.1\./.test(version),
     ...(version === undefined ? {} : { version }),
-    authenticated,
-    channel: {
-      researchPreview: true,
-      requiresExplicitOptIn: true,
-      organizationPolicy: 'UNKNOWN'
-    }
+    authenticated
   };
 }
 
@@ -457,12 +333,7 @@ export async function probeClaudeCodeAsync(command = 'claude'): Promise<ClaudeCo
     available: version !== undefined,
     compatible: version !== undefined && /^2\.1\./.test(version),
     ...(version === undefined ? {} : { version }),
-    authenticated,
-    channel: {
-      researchPreview: true,
-      requiresExplicitOptIn: true,
-      organizationPolicy: 'UNKNOWN'
-    }
+    authenticated
   };
 }
 

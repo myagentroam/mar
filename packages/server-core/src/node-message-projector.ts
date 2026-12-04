@@ -26,7 +26,6 @@ const PROJECTED_TYPES = new Set([
   'watch.event',
   'approval.request',
   'session.external-id',
-  'session.channel.ready',
   'recent-runs',
   'session.group.changed'
 ]);
@@ -106,9 +105,6 @@ export class NodeMessageProjector {
         return;
       case 'session.external-id':
         this.externalSessionId(socket, envelope);
-        return;
-      case 'session.channel.ready':
-        this.channelReady(socket, envelope);
         return;
       case 'recent-runs':
         void this.enqueueSessionProjection(nodeId, async () =>
@@ -221,13 +217,6 @@ export class NodeMessageProjector {
     if (typeof payload.sessionId !== 'string' || typeof payload.externalSessionId !== 'string')
       return this.options.sendInvalid(socket, envelope.id);
     this.options.send(socket, 'ack', { type: 'session.external-id' }, envelope.id);
-  }
-
-  private channelReady(socket: WebSocket, envelope: NodeEnvelope): void {
-    const payload = envelope.payload as { sessionId?: unknown; token?: unknown };
-    if (typeof payload.sessionId !== 'string' || typeof payload.token !== 'string')
-      return this.options.sendInvalid(socket, envelope.id);
-    this.options.send(socket, 'ack', { type: 'session.channel.ready' }, envelope.id);
   }
 }
 

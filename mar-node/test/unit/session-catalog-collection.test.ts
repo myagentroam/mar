@@ -122,7 +122,6 @@ describe('Session Catalog collection', () => {
         title: 'Child title',
         status: 'IDLE'
       });
-      expect(result.sessions[0]).not.toHaveProperty('channelToken');
       expect(result.sessions[0]).not.toHaveProperty('cwd');
       expect(result.nextCursor).toBeNull();
       expect(await f.catalog.listRegisteredChildren('workspace-a', 'missing-parent')).toEqual({

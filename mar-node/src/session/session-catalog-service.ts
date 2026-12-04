@@ -594,7 +594,6 @@ export class SessionCatalogService {
           runner: persisted.runner,
           externalSessionId: persisted.id,
           nativeControl: 'EXTERNAL',
-          channelToken: null,
           cwd: workspace.path,
           modelId: persisted.metadata.modelId,
           effort: persisted.metadata.effort,

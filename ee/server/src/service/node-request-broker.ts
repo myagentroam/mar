@@ -62,8 +62,6 @@ const FIXED_SERVER_NODE_OPERATIONS = new Set<string>([
   'workspace.queue.message.update',
   'workspace.queue.message.delete',
   'workspace.queue.message.execute',
-  'session.channel.message',
-  'session.channel.token',
   'runner.command.execute',
   'run.get',
   'run.image.read',
@@ -452,7 +450,6 @@ export class NodeRequestBroker {
           usageGrant:
             [
               'session.message',
-              'session.channel.message',
               'session.start',
               'session.command.execute',
               'runner.command.execute',

@@ -106,6 +106,30 @@ describe('shared ordinary Session and Run routes', () => {
     expect(requestNode).not.toHaveBeenCalled();
   });
 
+  it('does not register the retired Claude Channel endpoints', async () => {
+    const { app, requestNode, headers } = fixture();
+    const base = '/api/agent-sessions/session-one';
+    expect(
+      (await app.inject({ url: `${base}/channel-token?nodeId=node-one`, headers })).statusCode
+    ).toBe(404);
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: `${base}/channel-messages`,
+          headers,
+          payload: {
+            nodeId: 'node-one',
+            token: 'token',
+            content: 'message',
+            clientMessageId: 'one'
+          }
+        })
+      ).statusCode
+    ).toBe(404);
+    expect(requestNode).not.toHaveBeenCalled();
+  });
+
   it('only permits an empty Rewind boundary before a Turn', async () => {
     const { app, requestNode, headers } = fixture();
     const base = { nodeId: 'node-one', turnId: 'turn-one', boundary: null };

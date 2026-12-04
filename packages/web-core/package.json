@@ -91,7 +91,6 @@
     "./plan": "./src/service/workbench-plan-service.ts",
     "./context-command": "./src/service/workbench-context-command-service.ts",
     "./approval": "./src/service/workbench-approval-service.ts",
-    "./runner-channel": "./src/service/workbench-runner-channel-service.ts",
     "./workspace-queue": "./src/service/workspace-queue-service.ts",
     "./session-message": "./src/service/workbench-session-message-service.ts",
     "./user-input": "./src/service/conversation-user-input-service.ts",

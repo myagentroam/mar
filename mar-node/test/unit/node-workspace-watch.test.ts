@@ -1704,7 +1704,6 @@ function session(id: string, runner: NodeAgentSession['runner']): NodeAgentSessi
     workspaceId: 'workspace-1',
     externalSessionId: id,
     nativeControl: 'EXTERNAL',
-    channelToken: null,
     cwd: '/workspace',
     modelId: null,
     effort: null,

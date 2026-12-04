@@ -32,7 +32,6 @@ interface NodeControlMessageServiceOptions {
   readonly handleDesktopDirect?: (envelope: NodeEnvelope) => boolean;
   readonly handleDesktopRelay?: (envelope: NodeEnvelope) => boolean;
   readonly runners: RunnerRegistry;
-  readonly deliverSessionChannelMessage: (envelope: NodeEnvelope) => void;
   readonly completeUncontrolledCancellation: (runId: string) => void;
   readonly send: (type: string, payload: unknown, replyTo?: string) => void;
 }
@@ -145,10 +144,6 @@ export class NodeControlMessageService {
         // A delayed internal start may arrive after the terminal projection was removed.
         if (!(error instanceof Error) || error.message !== 'RUN_TERMINAL') throw error;
       }
-      return;
-    }
-    if (envelope.type === 'session.channel.message') {
-      this.options.deliverSessionChannelMessage(envelope);
       return;
     }
     if (envelope.type === 'run.cancel' || envelope.type === 'run.interrupt') {

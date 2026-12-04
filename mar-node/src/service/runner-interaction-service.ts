@@ -1,5 +1,4 @@
 import type { NodeRuntimeState } from '../runtime-state.js';
-import type { NodeAgentSession } from '../session/contracts.js';
 import type { RunnerRegistry } from '../runner/runner-registry.js';
 import type { ClaudeCodeRunner } from '../runner/claude-code-runner.js';
 import { denyPermission } from '../runner/claude/claude-agent-sdk.js';
@@ -148,30 +147,6 @@ export class RunnerInteractionService {
         payload: { requestId, questions }
       });
     });
-  }
-
-  deliverChannel(
-    runner: NodeAgentSession['runner'],
-    sessionId: string,
-    messageId: string,
-    senderId: string,
-    token: string,
-    content: string
-  ) {
-    return this.options.runners
-      .require(runner)
-      .deliverChannel(
-        sessionId,
-        messageId,
-        senderId,
-        token,
-        content,
-        (runId, deliveredMessageId, delivery) =>
-          this.options.emitRun(runId, 'channel.delivery', {
-            messageId: deliveredMessageId,
-            delivery
-          })
-      );
   }
 
   createCodexApproval(input: Parameters<NodeRuntimeState['createApproval']>[0]): void {

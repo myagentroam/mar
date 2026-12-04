@@ -603,12 +603,6 @@ const generatedEnUSFlat: Readonly<Record<string, string>> = {
   'skillDetailsDialog.tags': skillConfigurationEnUS.generated.skillDetailsDialog.tags,
   'skillDetailsDialog.featured': skillConfigurationEnUS.generated.skillDetailsDialog.featured,
   'skillDetailsDialog.close': skillConfigurationEnUS.generated.skillDetailsDialog.close,
-  'workbenchRunnerChannelService.theMessageWasAddedToTheCurrent':
-    composerEnUS.generated.workbenchRunnerChannelService.theMessageWasAddedToTheCurrent,
-  'workbenchRunnerChannelService.theMessageWasNotDeliveredToThe':
-    composerEnUS.generated.workbenchRunnerChannelService.theMessageWasNotDeliveredToThe,
-  'workbenchRunnerChannelService.unableToSendThroughTheClaudeChannel':
-    composerEnUS.generated.workbenchRunnerChannelService.unableToSendThroughTheClaudeChannel,
 
   'skillCenterPage.theSkillOperationDidNotCompleteTry':
     skillConfigurationEnUS.generated.skillCenterPage.theSkillOperationDidNotCompleteTry,

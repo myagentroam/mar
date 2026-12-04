@@ -95,8 +95,6 @@ export function createConversationStateService(onRecentWindowOverflow: () => voi
     initialLoadFailed: ref(false),
     initialFailureCause: shallowRef<unknown>(),
     loadingOlder: ref(false),
-    channelInput: ref(''),
-    channelToken: ref<string>(),
     contextUsage: ref<SessionContextUsage | null>(),
     initialRenderVersion,
     beginInitialRender,

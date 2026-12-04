@@ -173,36 +173,12 @@ describe('shared Workbench state composition', () => {
     aside.run.mergeSnapshots([]);
     expect(main.run.runs.value.map((run) => run.id)).toEqual(['main-run']);
     expect(aside.run.runs.value.map((run) => run.id)).toEqual(['child-run']);
-    main.conversation.channelToken.value = 'main-token';
-    aside.conversation.channelToken.value = 'child-token';
-    const refresh = vi.fn(async () => undefined);
     const realtime = aside.createRealtime({
       syncTurnStatus: vi.fn(),
-      refreshChannelToken: refresh,
       syncCachedRunStatus: vi.fn()
     });
     realtime.openRun('child-run');
     expect(aside.run.selectedRunId.value).toBe('child-run');
-    expect(aside.conversation.channelToken.value).toBeUndefined();
-    expect(main.conversation.channelToken.value).toBe('main-token');
-    expect(refresh).toHaveBeenCalledOnce();
-    const channelRequest = vi.fn(async (_path: string) => ({ token: 'new-child-token' }));
-    const channel = aside.createRunnerChannel({
-      selectedSession: computed(
-        () => ({ id: 'child', workspaceId: 'w', runner: 'claude-code' }) as never
-      ),
-      loading: ref(false),
-      notice: vi.fn(),
-      request: channelRequest as never,
-      sessionPathId: String,
-      errorMessage: String
-    });
-    await channel.refreshClaudeChannelToken();
-    expect(channelRequest.mock.calls[0]?.[0]).toContain(
-      '/agent-sessions/child/channel-token?nodeId=n'
-    );
-    expect(aside.conversation.channelToken.value).toBe('new-child-token');
-    expect(main.conversation.channelToken.value).toBe('main-token');
     expect(main.conversation.nextDetailRequest()).toBe(1);
     expect(main.conversation.nextDetailRequest()).toBe(2);
     expect(aside.conversation.nextDetailRequest()).toBe(1);
@@ -225,20 +201,6 @@ describe('shared Workbench state composition', () => {
     expect(asideConfiguration.selectedSession.value).toBeUndefined();
     asideTarget.value = { kind: 'session', nodeId: 'n', workspaceId: 'w', sessionId: 'child' };
     expect(asideConfiguration.selectedSession.value).toBeUndefined();
-    let finishToken!: (value: { token: string }) => void;
-    channelRequest.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finishToken = resolve;
-        })
-    );
-    const pendingToken = channel.refreshClaudeChannelToken();
-    asideTarget.value = { ...asideTarget.value, sessionId: 'other' };
-    asideTarget.value = { ...asideTarget.value, sessionId: 'child' };
-    aside.conversation.channelToken.value = 'current-token';
-    finishToken({ token: 'stale-token' });
-    await pendingToken;
-    expect(aside.conversation.channelToken.value).toBe('current-token');
     main.queue.startEditing({ queueItemId: 'one', content: 'main edit' });
     aside.queue.startEditing({ queueItemId: 'two', content: 'aside edit' });
     expect(main.queue.editingContent.value).toBe('main edit');

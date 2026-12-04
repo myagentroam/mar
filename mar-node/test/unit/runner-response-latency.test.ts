@@ -445,7 +445,7 @@ describe('Native Runner observed response latency', () => {
     const runner = {
       execution: { runs: new Map(), managedNativeIds: new Set() },
       mcpConfiguration: () => ({}),
-      startChannel: (value: ClaudeQueryInput) => {
+      start: (value: ClaudeQueryInput) => {
         input = value;
         return { cancel: vi.fn(), completed: new Promise<void>(() => undefined) };
       }
@@ -456,10 +456,10 @@ describe('Native Runner observed response latency', () => {
       parseAttachments: () => [],
       adopt: vi.fn(),
       run: () => undefined,
+      interrupted: () => false,
       completeCancelled: () => false,
       emit,
       emitItem,
-      setChannelToken: vi.fn(),
       send: vi.fn(),
       session: () => undefined,
       promote: vi.fn(),
@@ -570,7 +570,7 @@ describe('Native Runner observed response latency', () => {
     const runner = {
       execution: { runs: new Map(), managedNativeIds: new Set() },
       mcpConfiguration: () => ({}),
-      startChannel: (value: ClaudeQueryInput) => {
+      start: (value: ClaudeQueryInput) => {
         input = value;
         return { cancel: vi.fn(), completed: new Promise<void>(() => undefined) };
       }
@@ -581,10 +581,10 @@ describe('Native Runner observed response latency', () => {
       parseAttachments: () => [],
       adopt: vi.fn(),
       run: () => undefined,
+      interrupted: () => false,
       completeCancelled: () => false,
       emit,
       emitItem: vi.fn(),
-      setChannelToken: vi.fn(),
       send: vi.fn(),
       requestApproval: vi.fn(),
       session: () => undefined,

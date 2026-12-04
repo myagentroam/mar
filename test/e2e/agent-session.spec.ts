@@ -40,6 +40,10 @@ test('Admin queries and controls sessions through Server and Node without storin
       )
     );
     const registered = await message(socket);
+    expect(registered).toMatchObject({
+      type: 'registered',
+      payload: { nodeId: expect.any(String) }
+    });
     const nodeId = (registered.payload as { nodeId: string }).nodeId;
 
     const workspaceRequest = app.inject({
@@ -48,7 +52,7 @@ test('Admin queries and controls sessions through Server and Node without storin
       headers: admin.headers,
       payload: { nodeId, path: '/project' }
     });
-    const workspaceCommand = await message(socket);
+    const workspaceCommand = await relayedMessage(socket, workspaceRequest, 'workspace.register');
     expect(workspaceCommand).toMatchObject({
       type: 'node.request',
       payload: {
@@ -105,7 +109,7 @@ test('Admin queries and controls sessions through Server and Node without storin
         content: '开始'
       }
     });
-    const sessionCommand = await message(socket);
+    const sessionCommand = await relayedMessage(socket, sessionRequest, 'session.start');
     expect(sessionCommand).toMatchObject({
       type: 'node.request',
       payload: { operation: 'session.start' }
@@ -138,7 +142,7 @@ test('Admin queries and controls sessions through Server and Node without storin
       url: `/api/agent-sessions?nodeId=${nodeId}&workspaceId=workspace-node-1&limit=10&cursor=previous&query=release`,
       headers: admin.headers
     });
-    const listCommand = await message(socket);
+    const listCommand = await relayedMessage(socket, listRequest, 'session.list');
     expect(listCommand).toMatchObject({
       type: 'node.request',
       payload: {
@@ -164,34 +168,13 @@ test('Admin queries and controls sessions through Server and Node without storin
     );
     expect((await listRequest).json()).toMatchObject({ sessions: [{ id: 'session-node-1' }] });
 
-    const channelTokenRequest = app.inject({
-      method: 'GET',
-      url: `/api/agent-sessions/session-node-1/channel-token?nodeId=${nodeId}`,
-      headers: admin.headers
-    });
-    const channelTokenCommand = await message(socket);
-    expect(channelTokenCommand).toMatchObject({
-      type: 'node.request',
-      payload: { operation: 'session.channel.token', data: { sessionId: 'session-node-1' } }
-    });
-    socket.send(
-      JSON.stringify(
-        createEnvelope(
-          'node.response',
-          { result: { token: 'node-local-channel-token' } },
-          { replyTo: channelTokenCommand.id }
-        )
-      )
-    );
-    expect((await channelTokenRequest).json()).toEqual({ token: 'node-local-channel-token' });
-
     const discoverRequest = app.inject({
       method: 'POST',
       url: '/api/agent-sessions/discover',
       headers: admin.headers,
       payload: { nodeId, runner: 'codex', workspaceId: 'workspace-node-1' }
     });
-    const discoverCommand = await message(socket);
+    const discoverCommand = await relayedMessage(socket, discoverRequest, 'session.discover');
     expect(discoverCommand).toMatchObject({
       type: 'node.request',
       payload: {
@@ -236,7 +219,7 @@ test('Admin queries and controls sessions through Server and Node without storin
         attachmentIds: ['00000000-0000-4000-8000-000000000001']
       }
     });
-    const messageCommand = await message(socket);
+    const messageCommand = await relayedMessage(socket, messageRequest, 'session.message');
     expect(messageCommand).toMatchObject({
       type: 'node.request',
       payload: {
@@ -262,7 +245,7 @@ test('Admin queries and controls sessions through Server and Node without storin
       url: `/api/agent-sessions/session-node-1/runs?nodeId=${nodeId}`,
       headers: admin.headers
     });
-    const sessionRunsCommand = await message(socket);
+    const sessionRunsCommand = await relayedMessage(socket, sessionRunsRequest, 'session.runs');
     expect(sessionRunsCommand).toMatchObject({
       type: 'node.request',
       payload: { operation: 'session.runs', data: { sessionId: 'session-node-1' } }
@@ -296,7 +279,7 @@ test('Admin queries and controls sessions through Server and Node without storin
       url: `/api/workspaces/workspace-node-1/diff?nodeId=${nodeId}&from=main&to=feature`,
       headers: admin.headers
     });
-    const diffCommand = await message(socket);
+    const diffCommand = await relayedMessage(socket, diffRequest, 'workspace.diff');
     expect(diffCommand).toMatchObject({
       type: 'node.request',
       payload: {
@@ -399,4 +382,20 @@ function message(socket: WebSocket): Promise<NodeEnvelope> {
     socket.addEventListener('message', onMessage, { once: true });
     socket.addEventListener('error', onError, { once: true });
   });
+}
+
+function relayedMessage(
+  socket: WebSocket,
+  request: PromiseLike<{ statusCode: number; json<T>(): T }>,
+  operation: string
+): Promise<NodeEnvelope> {
+  return Promise.race([
+    message(socket),
+    request.then((response) => {
+      const code = response.json<{ error?: { code?: string } }>().error?.code;
+      throw new Error(
+        `${operation} returned HTTP ${response.statusCode}${code ? ` (${code})` : ''} before reaching Node`
+      );
+    })
+  ]);
 }

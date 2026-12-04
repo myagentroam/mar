@@ -20,7 +20,6 @@ import { createWorkbenchComposerInteractionController } from './workbench-compos
 import { createWorkbenchApprovalService } from './workbench-approval-service.js';
 import { createConversationUserInputService } from './conversation-user-input-service.js';
 import { createWorkbenchConversationRealtimeService } from './workbench-conversation-realtime-service.js';
-import { createWorkbenchRunnerChannelService } from './workbench-runner-channel-service.js';
 import { createWorkbenchPlanService } from './workbench-plan-service.js';
 import { createWorkbenchContextCommandService } from './workbench-context-command-service.js';
 import { createWorkbenchSessionHistoryMutationService } from './workbench-session-history-mutation-service.js';
@@ -433,7 +432,6 @@ export function createWorkspaceSessionPaneState(options: {
         | 'turns'
         | 'attachments'
         | 'sessionContextUsage'
-        | 'channelToken'
         | 'submissionPending'
         | 'runService'
       > & { readonly provisionalSessionId: Readonly<Ref<string | undefined>> }
@@ -454,7 +452,6 @@ export function createWorkspaceSessionPaneState(options: {
         turns: conversation.turns,
         attachments: attachments.attachments,
         sessionContextUsage: conversation.contextUsage,
-        channelToken: conversation.channelToken,
         submissionPending: submission.pending,
         runService: run
       });
@@ -658,29 +655,13 @@ export function createWorkspaceSessionPaneState(options: {
     createRealtime: (
       realtime: Omit<
         Parameters<typeof createWorkbenchConversationRealtimeService>[0],
-        'workspaceTarget' | 'selectedSessionId' | 'selectedRunId' | 'runs' | 'channelToken'
+        'workspaceTarget' | 'selectedRunId'
       >
     ) =>
       createWorkbenchConversationRealtimeService({
         ...realtime,
         workspaceTarget,
-        selectedSessionId: sessionId,
-        selectedRunId: run.selectedRunId,
-        runs: run.runs,
-        channelToken: conversation.channelToken
-      }),
-    createRunnerChannel: (
-      channel: Omit<
-        Parameters<typeof createWorkbenchRunnerChannelService>[0],
-        'workspaceTarget' | 'token' | 'input' | 'currentRevision'
-      >
-    ) =>
-      createWorkbenchRunnerChannelService({
-        ...channel,
-        workspaceTarget,
-        token: conversation.channelToken,
-        input: conversation.channelInput,
-        currentRevision: conversation.currentDetailRequest
+        selectedRunId: run.selectedRunId
       }),
     createPlan: (
       plan: Omit<

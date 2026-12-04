@@ -1,7 +1,7 @@
 import { workspaceTargetRef } from './support/workspace-fixture.js';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { ref } from 'vue';
-import type { AgentRun, CachedSessionDetail, ConversationTurn } from '../../src/model/workbench.js';
+import type { CachedSessionDetail, ConversationTurn } from '../../src/model/workbench.js';
 import { createWorkbenchConversationRealtimeService } from '../../src/service/workbench-conversation-realtime-service.js';
 import { createWorkspaceViewCacheService } from '../../src/service/workspace-view-cache-service.js';
 import { conversationProjectionFixture } from './support/conversation-paging-fixture.js';
@@ -46,16 +46,10 @@ function fixture() {
     2
   );
   const selectedRunId = ref<string>();
-  const channelToken = ref<string | undefined>('old-token');
-  const refreshChannelToken = vi.fn(async () => undefined);
   const service = createWorkbenchConversationRealtimeService({
     workspaceTarget: workspaceTargetRef(selectedNodeId),
-    selectedSessionId: ref('session-1'),
     selectedRunId,
-    runs: ref<AgentRun[]>([]),
     syncTurnStatus: conversationProjectionFixture(turns, ref<string | null>(null)).syncRunStatus,
-    channelToken,
-    refreshChannelToken,
     syncCachedRunStatus: (sessionId, runId, status) =>
       cache.syncRunStatus('node-1', 'workspace-1', sessionId, runId, status)
   });
@@ -63,25 +57,19 @@ function fixture() {
     service,
     selectedNodeId,
     selectedRunId,
-    channelToken,
-    refreshChannelToken,
     turns,
     cached: () => cache.detail('node-1', 'workspace-1', 'session-1')!
   };
 }
 
 describe('Public Conversation Real-Time Coordination', () => {
-  it('Do not open a run without a selected Node; clear the old channel after selection and use the single refresh path', () => {
+  it('does not open a run without a selected Node', () => {
     const state = fixture();
     state.service.openRun('run-1');
     expect(state.selectedRunId.value).toBeUndefined();
-    expect(state.channelToken.value).toBe('old-token');
-    expect(state.refreshChannelToken).not.toHaveBeenCalled();
     state.selectedNodeId.value = 'node-1';
     state.service.openRun('run-1');
     expect(state.selectedRunId.value).toBe('run-1');
-    expect(state.channelToken.value).toBeUndefined();
-    expect(state.refreshChannelToken).toHaveBeenCalledOnce();
   });
 
   it.each([
@@ -95,16 +83,14 @@ describe('Public Conversation Real-Time Coordination', () => {
       state.service.syncConversationTurnStatus('run-1', status, 'session-1');
       expect(state.turns.value.map((turn) => turn.status)).toEqual(['SUCCEEDED', expected]);
       expect(state.cached().turns.map((turn) => turn.status)).toEqual(['SUCCEEDED', expected]);
-      expect(state.refreshChannelToken).not.toHaveBeenCalled();
     }
   );
 
-  it('Do not project onto unrelated records or issue a request when no run or cache entry matches', () => {
+  it('does not project onto unrelated records when no run or cache entry matches', () => {
     const state = fixture();
     const previous = [...state.turns.value];
     state.service.syncConversationTurnStatus('other-run', 'FAILED', 'missing-session');
     expect(state.turns.value).toEqual(previous);
     expect(state.cached().turns.map((turn) => turn.status)).toEqual(['SUCCEEDED', 'RUNNING']);
-    expect(state.refreshChannelToken).not.toHaveBeenCalled();
   });
 });

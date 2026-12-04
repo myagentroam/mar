@@ -62,7 +62,7 @@ describe('Runner neutral contract dependency boundary', () => {
           /^runner\/(?:mar-agent|codex|claude|opencode)\//u
         );
         expect(name, chain.join(' -> ')).not.toMatch(
-          /^(?:database\.ts|fake-runner\.ts|(?:codex-app-server|claude-channel|opencode-server)\.ts|runner\/(?:mar-agent|codex|claude-code|opencode)-runner\.ts)$/u
+          /^(?:database\.ts|fake-runner\.ts|(?:codex-app-server|opencode-server)\.ts|runner\/(?:mar-agent|codex|claude-code|opencode)-runner\.ts)$/u
         );
         expect(existsSync(target), chain.join(' -> ')).toBe(true);
         pending.push({ file: target, chain });

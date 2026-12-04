@@ -202,11 +202,6 @@ export const composerEnUS = {
       answersWereNotSubmitted: 'Answers were not submitted: {value0}'
     },
     workbenchApprovalService: { approvalWasNotSubmitted: 'Approval was not submitted: {value0}' },
-    workbenchRunnerChannelService: {
-      theMessageWasAddedToTheCurrent: 'The message was added to the current Claude turn.',
-      theMessageWasNotDeliveredToThe: 'The message was not delivered to the current Claude turn.',
-      unableToSendThroughTheClaudeChannel: 'Unable to send through the Claude channel: {value0}'
-    },
     workbenchContextCommandService: {
       confirmCompactContext: 'Compact the current conversation’s context?',
       compactContext: 'Compact Context',

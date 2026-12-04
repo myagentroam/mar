@@ -1040,7 +1040,6 @@ it('does not use the uncontrolled-cancellation fallback while the Runner is prep
     handleNodeRequest: vi.fn(),
     handleRuntimeCredentialResponse: () => false,
     runners: f.runners,
-    deliverSessionChannelMessage: vi.fn(),
     completeUncontrolledCancellation,
     send
   });

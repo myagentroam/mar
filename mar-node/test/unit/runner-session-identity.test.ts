@@ -14,9 +14,8 @@ import type { ClaudeCodeRunner } from '../../src/runner/claude-code-runner.js';
 import type { OpenCodeRunner } from '../../src/runner/opencode-runner.js';
 import type { RunnerRegistry } from '../../src/runner/runner-registry.js';
 import type { CodexAppServerClient } from '../../src/runner/codex/codex-app-server.js';
-import type { ClaudeChannelRunHandle } from '../../src/runner/claude/claude-agent-sdk.js';
+import type { ClaudeRunHandle } from '../../src/runner/claude/claude-agent-sdk.js';
 import type { OpenCodeServerClient } from '../../src/runner/opencode/opencode-server.js';
-import { ClaudeChannelGate } from '../../src/runner/claude/claude-channel.js';
 import { capabilities } from './support/codex-connector.js';
 
 async function fixture(runner: 'codex' | 'claude-code' | 'opencode', modelId?: string) {
@@ -158,17 +157,15 @@ describe('Runner-owned active execution identity migration', () => {
     }
   );
 
-  it('keeps Claude handle, gate, native ID, approval and stop on the original execution', async () => {
+  it('keeps Claude handle, native ID, approval and stop on the original execution', async () => {
     const { node, session, run, execution, root } = await fixture('claude-code');
     const interrupt = vi.fn(async () => undefined);
-    const handle = { interrupt, cancel: vi.fn() } as unknown as ClaudeChannelRunHandle;
-    const gate = new ClaudeChannelGate(session.id);
+    const handle = { interrupt, cancel: vi.fn() } as unknown as ClaudeRunHandle;
     const record = {
       marSessionId: session.id,
       nativeSessionId: 'native-claude',
       cwd: root,
-      handle,
-      gate
+      handle
     };
     const state = node.claudeClient.execution;
     state.runs.set(execution.id, record);
@@ -186,7 +183,6 @@ describe('Runner-owned active execution identity migration', () => {
     node.claudeClient.migrateSessionIdentity(session.id, 'native-claude');
     expect(state.runs.get(execution.id)).toBe(migrated);
     expect(migrated?.handle).toBe(handle);
-    expect(migrated?.gate).toBe(gate);
     expect(state.runs.get('other-execution')).toBe(unrelated);
     expect(state.approvals.get(approvalId)).toBe(approval);
     expect(node.runtime.conversationTurnForRun(run.id)?.sessionId).toBe('native-claude');

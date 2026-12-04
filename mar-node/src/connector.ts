@@ -173,7 +173,6 @@ import { NodeRunEventBridge } from './service/node-run-event-bridge.js';
 import { workbenchPayloadSessionId } from './service/workbench-event-projection.js';
 import { NodeWorkspaceCoordinator } from './service/node-workspace-coordinator.js';
 import { FakeManagedRunService } from './service/fake-managed-run-service.js';
-import { RunnerChannelMessageService } from './service/runner-channel-message-service.js';
 import { ManagedRunnerSessionService } from './service/managed-runner-session-service.js';
 import { NodeConnectionLifecycleService } from './service/node-connection-lifecycle-service.js';
 import {
@@ -339,7 +338,6 @@ export class NodeConnector {
   private readonly promptCompletion: PromptCompletionNodeService;
   private readonly conversationSegmentService: ConversationSegmentService;
   private readonly runnerInteractionService: RunnerInteractionService;
-  private readonly runnerChannelMessages: RunnerChannelMessageService;
   private readonly managedRunnerSessions: ManagedRunnerSessionService;
   private readonly sessionPresentationService: SessionPresentationService;
   private readonly sessionLifecycleService: SessionLifecycleService;
@@ -963,6 +961,7 @@ export class NodeConnector {
       run: (runId) => this.runtime.getRun(runId),
       hasActiveSessionLease: (sessionId) => this.runtime.hasActiveSessionLease(sessionId),
       session: (sessionId) => this.runtime.getAgentSession(sessionId),
+      interrupted: (runId) => this.runtime.isExecutionInterruptRequested(runId),
       completeCancelled: (runId) => this.runnerInteractionService.completeCancelledRun(runId),
       requestUserInput: (runId, input, toolUseId) =>
         this.runnerInteractionService.requestClaudeUserInput(runId, input, toolUseId),
@@ -977,7 +976,6 @@ export class NodeConnector {
       syncTitle: async (sessionId, nativeSessionId, cwd) => {
         await this.managedRunnerSessions.refreshTitle(sessionId, nativeSessionId, cwd);
       },
-      setChannelToken: (sessionId, token) => this.runtime.setChannelToken(sessionId, token),
       commandState: (sessionId, commandId) => this.commandStates.get(sessionId, commandId),
       setCommandState: (sessionId, state) => this.commandStates.set(sessionId, state),
       clearCommandState: (sessionId, commandId) => this.commandStates.clear(sessionId, commandId),
@@ -1003,10 +1001,6 @@ export class NodeConnector {
       emitItem: (runId, item) => this.emitConversationItem(runId, item),
       approvalTimeoutMs: this.claudeApprovalTimeoutMs,
       publishApproval: (input) => this.runEventBridge.publishApproval(input)
-    });
-    this.runnerChannelMessages = new RunnerChannelMessageService({
-      interactions: this.runnerInteractionService,
-      send: (type, payload, replyTo) => this.send(type, payload, replyTo)
     });
     const sessionProjection = composeSessionProjection({
       database: () => this.database,
@@ -1481,10 +1475,6 @@ export class NodeConnector {
         this.emitSessionWorkbenchEvent({
           session: this.sessionPresentationService.present(session)
         }),
-      channelToken: (sessionId) => {
-        const session = this.runtime.getAgentSession(sessionId);
-        return session?.channelToken ?? undefined;
-      },
       goalMessage: (session, content, intent) =>
         this.goalCoordinator.goalMessage(session, content, intent),
       prepareGoalInsertion: (sessionId, submissionId, goal) =>
@@ -1805,7 +1795,6 @@ export class NodeConnector {
       handleDesktopDirect: (envelope) => this.handleDesktopDirect(envelope),
       handleDesktopRelay: (envelope) => this.handleDesktopRelay(envelope),
       runners: this.runners,
-      deliverSessionChannelMessage: (envelope) => this.runnerChannelMessages.handle(envelope),
       completeUncontrolledCancellation: (runId) => {
         const run = this.runtime.getRun(runId);
         if (run?.status === 'CANCELLING') this.runnerInteractionService.completeCancelledRun(runId);

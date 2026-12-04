@@ -1145,7 +1145,6 @@ describe('Node MAR Agent runtime credentials', () => {
       }),
       present: (value) => value,
       emitSession: vi.fn(),
-      channelToken: () => undefined,
       goalMessage: () => undefined,
       prepareGoalInsertion: vi.fn(),
       goalPreparationFailed: vi.fn()

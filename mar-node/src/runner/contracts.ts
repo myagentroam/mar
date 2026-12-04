@@ -14,7 +14,6 @@ import type { RunnerExecutionContext } from './execution-context.js';
 export type RunnerExecutionStatus =
   'STARTING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'INTERRUPTED';
 
-export type ChannelDelivery = 'PENDING_RECEIPT' | 'STEERED' | 'QUEUED_NEXT_TURN' | 'REJECTED';
 export interface RunnerSessionControl {
   readonly level: 'MANAGED';
   readonly capabilities: readonly (

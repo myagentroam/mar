@@ -429,12 +429,20 @@ describe('Node Workbench Manifest and command control', () => {
       config: unknown;
       runtime: { createAgentSession(input: unknown): NodeAgentSession };
       controlMessages: { handle(raw: string): void };
-      connectionLifecycle: { register(nodeId: string, credential: string): Promise<void> };
+      connectionLifecycle: {
+        register(
+          nodeId: string,
+          credential: string,
+          onConnectionReady: () => void,
+          connection: unknown
+        ): Promise<void>;
+      };
       pendingSessionGroups: Map<string, unknown>;
       send(type: string, payload: unknown): void;
     };
     try {
-      internals.config = {};
+      internals.config = { serverUrl: 'http://127.0.0.1' };
+      connectTestSocket(connector, captureSocket([]));
       const session = internals.runtime.createAgentSession({
         workspaceId: workspace.id,
         runner: 'mar-agent',
@@ -450,7 +458,7 @@ describe('Node Workbench Manifest and command control', () => {
       });
       const register = vi
         .spyOn(internals.connectionLifecycle, 'register')
-        .mockResolvedValue(undefined);
+        .mockImplementation(async (_nodeId, _credential, onConnectionReady) => onConnectionReady());
       const send = vi.spyOn(internals, 'send');
       const sendControl = (type: string, payload: unknown) =>
         internals.controlMessages.handle(JSON.stringify(createEnvelope(type, payload)));
@@ -466,7 +474,12 @@ describe('Node Workbench Manifest and command control', () => {
 
       sendControl('registered', { nodeId: session.nodeId, credential: 'test-credential' });
       await vi.waitFor(() =>
-        expect(register).toHaveBeenCalledWith(session.nodeId, 'test-credential')
+        expect(register).toHaveBeenCalledWith(
+          session.nodeId,
+          'test-credential',
+          expect.any(Function),
+          expect.any(Object)
+        )
       );
       sendControl('authenticated', {});
       sendControl('session.group.ack', {
@@ -1468,14 +1481,16 @@ describe('Node Workbench Manifest and command control', () => {
         claudeCode: { available: true, version: '2.1.0' }
       },
       claudeClient: {
-        startChannel(input: { prompt: string; model?: string }) {
+        start(input: { prompt: string; model?: string; onMessage(message: unknown): void }) {
           prompt = input.prompt;
           sdkModel = input.model;
           return {
             completed: new Promise<void>((resolve) => {
-              complete = resolve;
+              complete = () => {
+                input.onMessage({ type: 'result', subtype: 'success' });
+                resolve();
+              };
             }),
-            deliver: async () => undefined,
             interrupt: async () => undefined,
             cancel: () => undefined,
             getContextUsage: async () => ({
@@ -1794,11 +1809,10 @@ describe('Node Workbench Manifest and command control', () => {
         claudeCode: { available: true, version: '2.1.0' }
       },
       claudeClient: {
-        startChannel(input: { prompt: string }) {
+        start(input: { prompt: string }) {
           prompt = input.prompt;
           return {
             completed: new Promise<void>(() => undefined),
-            deliver: async () => undefined,
             interrupt: async () => undefined,
             cancel: () => undefined,
             getContextUsage: async () => ({
