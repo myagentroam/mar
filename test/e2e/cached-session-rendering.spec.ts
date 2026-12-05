@@ -75,6 +75,7 @@ for (const [width, itemsPerSegment, running] of [
       externalSessionId: `native-${name}`,
       nativeControl: 'MAR_MANAGED',
       activity: running ? 'RUNNING' : 'IDLE',
+      runtime: { level: 'MANAGED', capabilities: ['session.rollback'], reasonCode: null },
       control: { level: 'MANAGED', capabilities: ['turn.start'] }
     }));
     await page.route('**/api/agent-sessions?*', (route) =>
@@ -84,10 +85,32 @@ for (const [width, itemsPerSegment, running] of [
       const id = new URL(route.request().url()).pathname.split('/').at(-1);
       return route.fulfill({ json: { session: sessions.find((session) => session.id === id) } });
     });
+    let compactRequests = 0;
+    let rollbackRequests = 0;
+    await page.route('**/api/agent-sessions/cached-session/commands', (route) => {
+      expect(route.request().postDataJSON()).toMatchObject({ commandId: 'compact' });
+      compactRequests++;
+      return route.fulfill({ json: {} });
+    });
+    await page.route('**/api/agent-sessions/cached-session/rollback', (route) => {
+      rollbackRequests++;
+      return route.fulfill({
+        status: 409,
+        json: {
+          error: {
+            code: 'SESSION_FIXTURE_STALE_HISTORY',
+            message: 'Fixture rollback boundary changed.'
+          }
+        }
+      });
+    });
+    const checkUncached = !running && width >= 768 && itemsPerSegment === 1;
+    const catchUpMessages = Array.from({ length: 4 }, (_, index) => `Catch-up reply ${index}`);
     let pendingWatch: Route | undefined;
     let holdWatch = false;
     let generation = 0;
     let snapshots = 0;
+    const initialWatchSessions: string[] = [];
     let olderReads = 0;
     let cachedRunFinished = false;
     let releaseMessage: (() => Promise<void>) | undefined;
@@ -168,6 +191,7 @@ for (const [width, itemsPerSegment, running] of [
         running && message.deliveryIntent === 'SEND';
       const conversation = {
         unit: 'SEGMENT',
+        snapshotSequence: snapshots + 1,
         segments: Array.from({ length: 3 }, (_, segment) => ({
           id: `${session.id}-${segment}`,
           turnId: `${session.id}-turn`,
@@ -175,7 +199,20 @@ for (const [width, itemsPerSegment, running] of [
           runId: running ? `${session.id}-run` : null,
           index: segment,
           status: liveRunning ? 'RUNNING' : 'SUCCEEDED',
+          ...(segment === 2 && itemsPerSegment === 1
+            ? { rewind: { before: 'before-cached-message', after: 'after-cached-message' } }
+            : {}),
           items: [
+            ...(segment === 2 && itemsPerSegment === 1
+              ? [
+                  {
+                    id: `${session.id}-user`,
+                    kind: 'user_message',
+                    status: 'COMPLETED',
+                    payload: { text: 'Branchable cached message' }
+                  }
+                ]
+              : []),
             ...(segment === 2
               ? submissions
                   .filter((message) => !queued(message))
@@ -209,6 +246,28 @@ for (const [width, itemsPerSegment, running] of [
         })),
         nextCursor: itemsPerSegment === 1 && session.id === 'cached-session' ? 'older-page' : null
       };
+      if (cachedSession && generation === 1 && checkUncached) {
+        // The six-segment page shares two IDs with the restored window and delivers four new IDs.
+        conversation.segments.shift();
+        for (const [index, text] of catchUpMessages.entries()) {
+          conversation.segments.push({
+            id: `catch-up-${index}`,
+            turnId: `catch-up-${index}`,
+            sessionId: session.id,
+            index: 0,
+            runId: null,
+            status: 'SUCCEEDED',
+            items: [
+              {
+                id: `catch-up-item-${index}`,
+                kind: 'assistant_message',
+                status: 'COMPLETED',
+                payload: { text }
+              }
+            ]
+          });
+        }
+      }
       await fulfillMockSessionWatch(
         page,
         route,
@@ -250,6 +309,8 @@ for (const [width, itemsPerSegment, running] of [
     };
     await page.route('**/api/agent-sessions/*/watch', async (route) => {
       if (route.request().method() !== 'POST') return route.fulfill({ json: {} });
+      if (route.request().postDataJSON().mode === 'initial')
+        initialWatchSessions.push(new URL(route.request().url()).pathname.split('/').at(-2)!);
       if (holdWatch) pendingWatch = route;
       else await finishWatch(route);
     });
@@ -264,7 +325,6 @@ for (const [width, itemsPerSegment, running] of [
     const cachedRow = page.locator('.session-row').filter({ hasText: 'cached conversation' });
     const otherRow = page.locator('.session-row').filter({ hasText: 'other conversation' });
     const editor = page.locator('.composer-input');
-    const checkUncached = !running && width >= 768 && itemsPerSegment === 1;
     if (checkUncached) holdWatch = true;
     await cachedRow.locator('.session-link').click();
     if (checkUncached) {
@@ -276,9 +336,14 @@ for (const [width, itemsPerSegment, running] of [
       holdWatch = false;
     }
     const latest = (id: string, version: number) =>
-      page.getByText(`${id}-session generation ${version} body 2-${itemsPerSegment - 1}`, {
-        exact: true
-      });
+      page.getByText(
+        checkUncached && id === 'cached' && version === 1
+          ? catchUpMessages.at(-1)!
+          : `${id}-session generation ${version} body 2-${itemsPerSegment - 1}`,
+        {
+          exact: true
+        }
+      );
     await expect(latest('cached', 0)).toBeInViewport();
     await expect(latest('cached', 0)).toBeVisible();
     await expect.poll(() => snapshots).toBe(1);
@@ -304,22 +369,43 @@ for (const [width, itemsPerSegment, running] of [
     await otherRow.locator('.session-link').click();
     await expect(latest('other', 0)).toBeInViewport();
     await expect.poll(() => snapshots).toBe(2);
+    expect(initialWatchSessions).toEqual(['cached-session', 'other-session']);
     await page.locator('.conversation-scroll').focus();
     await page.locator('.conversation-scroll').press('Home');
     holdWatch = true;
     if (width < 768) await openSessionList.click();
     await cachedRow.locator('.session-link').click();
     await expect.poll(() => pendingWatch !== undefined).toBe(true);
+    expect(initialWatchSessions).toEqual(['cached-session', 'other-session', 'cached-session']);
+    expect(pendingWatch!.request().postDataJSON()).toMatchObject({
+      mode: 'initial',
+      unit: 'SEGMENT'
+    });
+    expect(pendingWatch!.request().postDataJSON()).not.toHaveProperty('resume');
     await expect(latest('cached', 0)).toBeInViewport();
     await expect(latest('cached', 0)).toBeVisible();
     await expect(page.locator('.conversation-loading-initial')).toHaveCount(0);
     await expect(editor).toBeEditable();
     if (checkUncached) {
       const send = page.locator('.composer-send-button');
+      const rewind = page.getByRole('button', {
+        name: /从此消息之前创建会话分支|Create a session branch before this message/u
+      });
+      const rollback = page.getByRole('button', {
+        name: /永久删除此用户消息及其后的对话记录|Permanently delete this user message and all later conversation history/u
+      });
+      await expect(rewind).toBeEnabled();
+      await expect(rollback).toBeEnabled();
+      await page.getByText('Branchable cached message').hover();
+      await rollback.click();
+      await page.getByRole('button', { name: /^(确认回滚|Rollback)$/u }).click();
+      await expect(page.getByText(/Fixture rollback boundary changed/)).toBeVisible();
+      expect(rollbackRequests).toBe(1);
+      await expect(page.getByText('Branchable cached message')).toBeVisible();
       await editor.fill('/compact');
-      await expect(send).toBeDisabled();
       await editor.press('Enter');
-      await expect(editor).toHaveValue('/compact');
+      await expect.poll(() => compactRequests).toBe(1);
+      await expect(editor).toHaveValue('');
       expect(sends).toHaveLength(0);
       await editor.fill('/project/README.md');
       await expect(send).toBeEnabled();
@@ -378,14 +464,29 @@ for (const [width, itemsPerSegment, running] of [
       await expect(retry).toBeVisible();
       await expect(latest('cached', 0)).toBeVisible();
       await expect(processLabel).toHaveText(knownProcess);
-      await expect(process.locator('.process-activity-indicator')).toHaveCount(0);
+      await expect(process.locator('.process-activity-indicator')).toBeVisible();
       await expect(activity.getByRole('status')).toHaveText(knownActivity);
-      await expect(activity.locator('.composer-busy-indicator, .composer-elapsed')).toHaveCount(0);
+      await expect(activity.locator('.composer-busy-indicator')).toBeVisible();
+      await expect(activity.locator('.composer-elapsed')).toBeVisible();
+      // Wait for the actual history head. Progressive mounting preserves the currently
+      // visible Item, so navigating to the top before it finishes can leave Retry above it.
+      await expect(page.getByText('Older body 0-0', { exact: true })).toBeAttached();
+      await expect(latest('cached', 0)).toBeInViewport();
+      const scroll = page.locator('.conversation-scroll');
+      await scroll.focus();
+      await scroll.press('Home');
+      await expect(retry).toBeInViewport();
       await retry.click();
       await expect.poll(() => pendingWatch !== undefined).toBe(true);
     }
     generation = 1;
     await finishWatch(pendingWatch!);
+    if (running) {
+      await expect(latest('cached', 1)).toBeAttached();
+      await expect(page.getByText('Older body 0-0', { exact: true })).toBeInViewport();
+      await expect(latest('cached', 1)).not.toBeInViewport();
+      await page.getByRole('button', { name: /回到最新|Jump to latest/u }).click();
+    }
     await expect(latest('cached', 1)).toBeInViewport();
     for (const message of sends)
       await expect(page.getByText(message.content, { exact: true })).toBeVisible();
@@ -397,9 +498,16 @@ for (const [width, itemsPerSegment, running] of [
       await expect(process.locator('.process-activity-indicator')).toBeVisible();
     }
     if (itemsPerSegment === 1) {
-      await expect.poll(() => olderReads).toBe(2);
+      expect(olderReads).toBe(1);
       await expect(page.getByText('Older body 2-199', { exact: true })).toBeAttached();
       await expect(latest('cached', 1)).toBeInViewport();
+    }
+    if (checkUncached) {
+      expect(await page.getByText(/^Catch-up reply \d+$/u).allTextContents()).toEqual(
+        catchUpMessages
+      );
+      expect(rollbackRequests).toBe(1);
+      expect(compactRequests).toBe(1);
     }
     await expect(page.locator('.conversation-timeline')).not.toHaveClass(/is-initializing/);
     holdWatch = false;

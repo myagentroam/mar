@@ -303,7 +303,7 @@ describe('shared Workbench state composition', () => {
           return { nodeGeneration: 'g' } as T;
         },
         sessionPathId: (id) => id,
-        applySnapshot: () => true,
+        applySnapshot: () => ({ accepted: true, changed: true }),
         refreshSnapshot: vi.fn(),
         openSession: async () => undefined,
         openRun: vi.fn()
@@ -503,7 +503,6 @@ describe('shared Workbench state composition', () => {
       canWatch: () => true,
       beginWatch: vi.fn().mockResolvedValue(true),
       applySnapshot: vi.fn(),
-      mergeTurns: vi.fn(),
       saveCurrent: vi.fn()
     });
     const mainProjection = projection();
@@ -1474,7 +1473,7 @@ describe('shared Workbench state composition', () => {
       sessionPathId: String,
       notice: vi.fn(),
       errorMessage: String,
-      replaceCached: vi.fn()
+      commitCached: vi.fn()
     };
     const mainWindow = main.createConversationWindow(options);
     const asideWindow = aside.createConversationWindow(options);

@@ -1,6 +1,7 @@
-import { computed, getCurrentScope, nextTick, ref, watch, type Ref } from 'vue';
+import { getCurrentScope, nextTick, ref, watch, type Ref } from 'vue';
 import type { AgentRun, ConversationTurnPage, Session } from '../model/workbench.js';
-import { ApiError } from '../util/api-error.js';
+import { ApiError, errorCode } from '../util/api-error.js';
+import type { DraftTarget } from './session-draft-service.js';
 
 export function createWorkspaceSessionPaneWatchGate<
   T extends { readonly sessionId?: string }
@@ -26,8 +27,6 @@ export function createWorkspaceSessionPaneWatchGate<
     return options.begin(sessionId);
   };
 }
-import { errorCode } from '../util/api-error.js';
-import type { DraftTarget } from './session-draft-service.js';
 
 /** Owns the initial-content and positioning state for one Pane. */
 export function createWorkspaceSessionPaneRenderLifecycle(options: {
@@ -41,12 +40,11 @@ export function createWorkspaceSessionPaneRenderLifecycle(options: {
 }) {
   const scope = getCurrentScope();
   const positioning = options.positioning ?? ref(false);
-  const restoredContent = ref(false);
   let positioningRequest: number | undefined;
-  function begin(): void {
+  function begin(usable: boolean): void {
     positioningRequest = undefined;
     positioning.value = false;
-    options.loading.value = true;
+    options.loading.value = !usable;
     options.failed.value = false;
     options.failureCause.value = undefined;
   }
@@ -86,6 +84,7 @@ export function createWorkspaceSessionPaneRenderLifecycle(options: {
     readonly requestId: number;
     readonly isCurrent: () => boolean;
     readonly restored: boolean;
+    readonly hasAcceptedHistory: boolean;
     readonly switching: boolean;
     readonly deferInitialScroll: boolean;
     readonly activeRunId: string | undefined;
@@ -97,8 +96,8 @@ export function createWorkspaceSessionPaneRenderLifecycle(options: {
     if (options.content === undefined) throw new Error('Pane content is not configured.');
     if (input.activeRunId !== undefined) options.content.openRun(input.activeRunId);
     const hasContent = options.content.hasContent();
-    const restoredView = input.restored || hasContent;
-    restoredContent.value = restoredView;
+    const restoredView = input.hasAcceptedHistory || hasContent;
+    begin(restoredView);
     const cachedPositioning =
       input.restored && hasContent && !input.deferInitialScroll
         ? positionRestored(input.requestId, input.isCurrent)
@@ -109,6 +108,7 @@ export function createWorkspaceSessionPaneRenderLifecycle(options: {
       sessionId: input.sessionId,
       isCurrent: input.isCurrent,
       onResolved: input.onResolved,
+      useCachedSession: restoredView,
       loading: options.loading,
       failed: options.failed,
       failureCause: options.failureCause,
@@ -134,10 +134,6 @@ export function createWorkspaceSessionPaneRenderLifecycle(options: {
   }
   return {
     begin,
-    setRestoredContent: (present: boolean) => {
-      restoredContent.value = present;
-    },
-    loadingContent: computed(() => options.loading.value && !restoredContent.value),
     positionRestored,
     finish,
     openRestored,
@@ -163,6 +159,7 @@ export function createWorkspaceSessionPaneRenderLifecycle(options: {
 /** Loads one Pane's session and initial conversation through its existing reader and Watch. */
 export function createWorkspaceSessionPaneLoader(options: {
   readonly runs: Readonly<Ref<readonly AgentRun[]>>;
+  readonly currentSession?: () => Session | undefined;
   readonly readSession: (nodeId: string, sessionId: string) => Promise<{ session: Session }>;
   readonly readInitialHistory: (nodeId: string, sessionId: string) => Promise<ConversationTurnPage>;
   readonly replaceSession: (previousId: string, session: Session) => void;
@@ -172,16 +169,40 @@ export function createWorkspaceSessionPaneLoader(options: {
   readonly canWatch: (session: Session) => boolean;
   readonly beginWatch: (sessionId: string) => Promise<boolean>;
   readonly applySnapshot: (sessionId: string, page: ConversationTurnPage) => boolean;
-  readonly mergeTurns: (page: ConversationTurnPage) => boolean;
   readonly saveCurrent: () => void;
 }) {
+  async function beginWatch(sessionId: string): Promise<void> {
+    if (!(await options.beginWatch(sessionId)))
+      throw new ApiError(
+        'SESSION_HISTORY_INITIAL_FAILED',
+        'The initial session snapshot has not been applied.'
+      );
+  }
+
   async function load(input: {
     readonly nodeId: string;
     readonly workspaceId: string | undefined;
     readonly sessionId: string;
     readonly isCurrent: () => boolean;
     readonly onResolved: (session: Session) => void;
+    readonly useCachedSession?: boolean;
   }): Promise<{ readonly session: Session; readonly changed: boolean } | undefined> {
+    const cached = input.useCachedSession ? options.currentSession?.() : undefined;
+    if (
+      cached?.id === input.sessionId &&
+      cached.workspaceId === input.workspaceId &&
+      options.canWatch(cached)
+    ) {
+      // Cached identity is enough to address the Watch; Node still validates the resource.
+      input.onResolved(cached);
+      if (!input.isCurrent()) return undefined;
+      await beginWatch(input.sessionId);
+      if (!input.isCurrent()) return undefined;
+      const session = options.currentSession?.() ?? cached;
+      options.applyComposerConfiguration(session, true);
+      options.saveCurrent();
+      return { session, changed: false };
+    }
     const result = await options.readSession(input.nodeId, input.sessionId);
     if (!input.isCurrent()) return undefined;
     if (input.workspaceId !== undefined && result.session.workspaceId !== input.workspaceId)
@@ -203,20 +224,10 @@ export function createWorkspaceSessionPaneLoader(options: {
     if (!input.isCurrent()) return undefined;
     const watchable = options.canWatch(result.session);
     let page: ConversationTurnPage | undefined;
-    if (watchable) {
-      if (!(await options.beginWatch(input.sessionId)))
-        throw new ApiError(
-          'SESSION_HISTORY_INITIAL_FAILED',
-          'The initial session snapshot has not been applied.'
-        );
-    } else page = await options.readInitialHistory(input.nodeId, input.sessionId);
+    if (watchable) await beginWatch(input.sessionId);
+    else page = await options.readInitialHistory(input.nodeId, input.sessionId);
     if (!input.isCurrent()) return undefined;
-    const changed =
-      page === undefined
-        ? false
-        : active === undefined
-          ? options.applySnapshot(result.session.id, page)
-          : options.mergeTurns(page);
+    const changed = page === undefined ? false : options.applySnapshot(result.session.id, page);
     options.saveCurrent();
     return { session: result.session, changed };
   }
@@ -231,6 +242,7 @@ export function createWorkspaceSessionPaneRead(
     readonly sessionId: string;
     readonly isCurrent: () => boolean;
     readonly onResolved: (session: Session) => void;
+    readonly useCachedSession?: boolean;
   }) => Promise<{ readonly session: Session; readonly changed: boolean } | undefined>
 ) {
   return async function read(
@@ -269,13 +281,13 @@ export function createWorkspaceSessionPaneLifecycle(options: {
   readonly target: Readonly<Ref<DraftTarget | undefined>>;
   readonly visible: Readonly<Ref<boolean>>;
   readonly loading: Ref<boolean>;
-  readonly loadingContent: Ref<boolean>;
   readonly failed: Ref<boolean>;
   readonly failureCause: Ref<unknown>;
   readonly currentRequest: () => number;
   readonly loader: ReturnType<typeof createWorkspaceSessionPaneLoader>;
   readonly getWatchedSession: (sessionId: string) => Session | undefined;
-  readonly restore: (target: Extract<DraftTarget, { kind: 'session' }>) => boolean;
+  readonly restore: (target: Extract<DraftTarget, { kind: 'session' }>) => void;
+  readonly hasAcceptedHistory: (sessionId: string) => boolean;
   readonly save: () => void;
   readonly cancel: () => void;
   readonly stopWatch: () => void;
@@ -293,7 +305,6 @@ export function createWorkspaceSessionPaneLifecycle(options: {
   let completeOpening: (() => Promise<Session | undefined>) | undefined;
   let renderedTarget: Extract<DraftTarget, { kind: 'session' }> | undefined;
   let renderedElement: HTMLElement | undefined;
-  const openingSession = ref(false);
   const renderer = createWorkspaceSessionPaneRenderLifecycle({
     loading: options.loading,
     failed: options.failed,
@@ -344,67 +355,60 @@ export function createWorkspaceSessionPaneLifecycle(options: {
         options.cancel();
         options.stopWatch();
         options.loading.value = false;
-        options.loadingContent.value = false;
-        openingSession.value = false;
         reload = undefined;
         completeOpening = undefined;
       });
       let opened: Session | undefined;
-      const run = async (navigating: boolean) => {
+      options.restore(captured);
+      function rememberRenderedView(): void {
+        if (!current()) return;
+        renderedTarget = captured;
+        renderedElement = options.scrollElement();
+      }
+      const run = async () => {
         opened = undefined;
-        renderer.begin();
-        const restored = options.restore(captured);
-        options.loadingContent.value = !restored;
-        // Only a new exposure is a navigation; explicit reloads use the existing feedback.
-        openingSession.value = navigating;
+        const usable = options.hasAcceptedHistory(captured.sessionId);
+        renderer.begin(usable);
+        const sameView =
+          renderedTarget !== undefined && options.scrollElement() === renderedElement;
+        const cachedPositioning =
+          usable && !sameView
+            ? renderer.positionRestored(revision, current).then(rememberRenderedView)
+            : undefined;
         await renderer.read(options.loader, {
           ...captured,
           isCurrent: current,
+          useCachedSession: usable,
           onResolved: () => {},
+          beforeFailure: async () => {
+            await cachedPositioning;
+          },
           afterLoad: async ({ session }) => {
-            let element: HTMLElement | undefined;
             await renderer.finish({
               isCurrent: current,
-              // A visible cached history already owns its render window.
-              initialRender: !restored,
-              shouldScroll: () => {
-                element = options.scrollElement();
-                return !(
-                  restored &&
-                  element !== undefined &&
-                  element === renderedElement &&
-                  renderedTarget?.nodeId === captured.nodeId &&
-                  renderedTarget.workspaceId === captured.workspaceId &&
-                  renderedTarget.sessionId === captured.sessionId
-                );
-              }
+              initialRender: !usable,
+              shouldScroll: () => !usable,
+              cachedPositioning
             });
             if (!current()) return;
-            renderedTarget = captured;
-            renderedElement = element;
+            rememberRenderedView();
             opened = session;
             await options.markRead(captured.nodeId, captured.workspaceId, captured.sessionId);
-          },
-          onSettle: () => {
-            if (current()) {
-              options.loadingContent.value = false;
-              openingSession.value = false;
-            }
           }
         });
       };
       let pending: Promise<void> | undefined;
-      const load = (navigating: boolean) => {
+      const load = () => {
         if (!current()) return Promise.resolve();
         if (pending !== undefined) return pending;
-        const operation = run(navigating);
+        const operation = run();
         pending = operation;
         void operation.finally(() => {
           if (pending === operation) pending = undefined;
         });
         return operation;
       };
-      reload = () => load(false);
+      reload = load;
       completeOpening = async () => {
         const opening = pending;
         if (opening !== undefined) await opening;
@@ -416,7 +420,7 @@ export function createWorkspaceSessionPaneLifecycle(options: {
           void options.markRead(captured.nodeId, captured.workspaceId, captured.sessionId);
         return session;
       };
-      void load(true);
+      void load();
     },
     { immediate: true, flush: 'sync' }
   );
@@ -429,7 +433,6 @@ export function createWorkspaceSessionPaneLifecycle(options: {
       );
   }
   return {
-    openingSession,
     reload: () => reload?.() ?? Promise.resolve(),
     reloadChecked,
     completeOpening: () => completeOpening?.() ?? Promise.resolve(undefined),

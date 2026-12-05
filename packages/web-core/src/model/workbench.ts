@@ -271,6 +271,7 @@ export interface ComposerAttachment {
 
 export interface CachedSessionDetail {
   readonly sessionId: string;
+  session?: Session;
   runs: readonly AgentRun[];
   turns: readonly ConversationTurn[];
   nextCursor: string | null;

@@ -13,7 +13,7 @@ import {
 } from '../../src/util/conversation-history.js';
 import { createWorkbenchConversationPagingService } from '../../src/service/workbench-conversation-paging-service.js';
 import { createWorkbenchConversationComposition } from '../../src/service/workbench-conversation-composition.js';
-import { createConversationProjectionService } from '../../src/service/conversation-projection-service.js';
+import { createConversationProjectionState } from '../../src/service/conversation-projection-service.js';
 import { ApiError } from '../../src/util/api-error.js';
 import type { ConversationTurn, ConversationTurnPage } from '../../src/model/workbench.js';
 
@@ -44,12 +44,8 @@ function segmentPage(turns: ReturnType<typeof turn>[], nextCursor: string | null
 function cursorRecoveryFixture() {
   const workspaceTarget = ref({ nodeId: 'node-1', workspaceId: 'workspace-1' });
   const selectedSessionId = ref('session-1');
-  const turns = ref<ConversationTurn[]>([]);
-  const nextCursor = ref<string | null>(null);
   const loadingOlder = ref(false);
-  const projection = createConversationProjectionService({
-    turns,
-    nextCursor,
+  const { turns, nextCursor, projection } = createConversationProjectionState({
     limitHistory: limitConversationHistory,
     onRecentWindowOverflow: vi.fn(),
     // Hold frame-batched text until the projection explicitly reconciles it.
@@ -99,7 +95,12 @@ function cursorRecoveryFixture() {
       return turns.value.length * 100;
     }
   };
-  const capturePrependAnchor = vi.fn(pagingAnchor(scrollElement as never));
+  const capturePrependAnchor = vi.fn(
+    pagingAnchor(
+      scrollElement,
+      () => turns.value.findIndex(({ id }) => id === 'cached-earlier') * 100
+    )
+  );
   const composition = createWorkbenchConversationComposition({
     workspaceTarget,
     selectedSessionId,
@@ -110,7 +111,7 @@ function cursorRecoveryFixture() {
     capturePrependAnchor,
     pageSize: 3,
     recentSegmentWindowSize: 6,
-    replaceCached: vi.fn(),
+    commitCached: vi.fn(),
     request: async (path) => (await request(path)) as never,
     sessionPathId: (value) => value,
     notice: vi.fn(),
@@ -259,7 +260,10 @@ describe('Conversation History Pagination', () => {
       nextCursor: nextCursor as never,
       loadingOlder: { value: false } as never,
       ...conversationProjectionFixture(turns, nextCursor),
-      capturePrependAnchor: pagingAnchor(scrollElement as never),
+      capturePrependAnchor: pagingAnchor(
+        scrollElement,
+        () => turns.value.findIndex(({ id }) => id === 'already-loaded') * 100
+      ),
       pageSize: 10,
       recentSegmentWindowSize: 15,
       replaceRecent: vi.fn(),
@@ -269,7 +273,7 @@ describe('Conversation History Pagination', () => {
           throw new ApiError('EVENT_CURSOR_INVALID', 'The request failed (EVENT_CURSOR_INVALID).');
         if (!path.includes('cursor='))
           return segmentPage([turn('current'), turn('latest')], 'recovered-cursor') as never;
-        return segmentPage([turn('older')], null) as never;
+        return segmentPage([turn('older'), turn('already-loaded')], null) as never;
       },
       sessionPathId: (value) => value,
       notice,
@@ -292,6 +296,230 @@ describe('Conversation History Pagination', () => {
     expect(notice).not.toHaveBeenCalled();
     expect(scrollElement.scrollTop).toBe(150);
   });
+
+  it.each(['fresh', 'stale'] as const)(
+    'keeps pagination ordered when cursor recovery gets a disjoint %s recent window',
+    async (freshness) => {
+      const cached = {
+        ...turn('old-cache'),
+        turnId: 'old-cache',
+        segmentIndex: 0
+      };
+      const turns = ref<ConversationTurn[]>([cached]);
+      const nextCursor = ref<string | null>('expired');
+      const projection = conversationProjectionFixture(turns, nextCursor);
+      projection.replaceAuthoritative({
+        turns: [cached],
+        nextCursor: 'expired',
+        snapshotSequence: 10
+      });
+      const request = vi.fn(async (path: string) => {
+        const cursor = new URL(path, 'https://fixture.invalid').searchParams.get('cursor');
+        if (cursor === 'expired') throw new ApiError('EVENT_CURSOR_INVALID', 'Cursor expired');
+        if (cursor === null)
+          return {
+            ...segmentPage([turn('recent-1'), turn('recent-2')], 'recovered'),
+            snapshotSequence: freshness === 'fresh' ? 11 : 9
+          };
+        return segmentPage([turn('direct-predecessor')], 'before-predecessor');
+      });
+      const service = createWorkbenchConversationPagingService({
+        workspaceTarget: workspaceTargetRef({ value: 'node-1' }),
+        selectedSessionId: ref('session-1'),
+        nextCursor,
+        loadingOlder: ref(false),
+        ...projection,
+        capturePrependAnchor: pagingAnchor(),
+        pageSize: 3,
+        recentSegmentWindowSize: 6,
+        request: async (path) => (await request(path)) as never,
+        sessionPathId: (value) => value,
+        notice: vi.fn(),
+        errorMessage: String
+      });
+
+      await service.loadOlderConversationTurns();
+
+      if (freshness === 'fresh') {
+        expect(turns.value.map(({ id }) => id)).toEqual([
+          'direct-predecessor',
+          'recent-1',
+          'recent-2'
+        ]);
+        expect(nextCursor.value).toBe('before-predecessor');
+        expect(request).toHaveBeenCalledTimes(3);
+        expect(service.olderHistoryError.value).toBe('');
+      } else {
+        expect(turns.value).toEqual([cached]);
+        expect(nextCursor.value).toBe('expired');
+        expect(request).toHaveBeenCalledTimes(2);
+        expect(service.olderHistoryError.value).toContain('out of date');
+      }
+    }
+  );
+
+  it('uses the shared Segment to place recovered older history without replacing cached content', async () => {
+    const cached = turn('shared', { status: 'SUCCEEDED' });
+    const turns = ref([cached, turn('current')]);
+    const nextCursor = ref<string | null>('expired');
+    const service = createWorkbenchConversationPagingService({
+      workspaceTarget: workspaceTargetRef({ value: 'node-1' }),
+      selectedSessionId: ref('session-1'),
+      nextCursor,
+      loadingOlder: ref(false),
+      ...conversationProjectionFixture(turns, nextCursor),
+      capturePrependAnchor: pagingAnchor(),
+      pageSize: 3,
+      recentSegmentWindowSize: 6,
+      request: async (path) => {
+        const cursor = new URL(path, 'https://fixture.invalid').searchParams.get('cursor');
+        if (cursor === 'expired') throw new ApiError('EVENT_CURSOR_INVALID', 'Cursor expired');
+        if (cursor === null) return segmentPage([turn('current')], 'recovered') as never;
+        return segmentPage([turn('shared'), turn('between')], 'before-shared') as never;
+      },
+      sessionPathId: (value) => value,
+      notice: vi.fn(),
+      errorMessage: String
+    });
+
+    await service.loadOlderConversationTurns();
+
+    expect(turns.value.map(({ id }) => id)).toEqual(['shared', 'between', 'current']);
+    expect(turns.value[0]?.status).toBe('SUCCEEDED');
+    expect(nextCursor.value).toBe('before-shared');
+  });
+
+  it('replaces an unverified cached prefix when a retry starts before an interior boundary', () => {
+    const shared = turn('shared', { status: 'SUCCEEDED' });
+    const turns = ref([turn('obsolete-prefix'), shared, turn('boundary'), turn('tail')]);
+    const nextCursor = ref<string | null>('expired');
+    const projection = conversationProjectionFixture(turns, nextCursor);
+
+    const retry = projection.recoverWindow({
+      turns: [turn('boundary'), turn('tail')],
+      nextCursor: 'before-boundary'
+    });
+    expect(retry.outcome).toBe('retry');
+    if (retry.outcome !== 'retry')
+      throw new Error('Expected a retry bound to the interior Segment');
+    retry.applyPage({ turns: [turn('earlier'), turn('shared')], nextCursor: 'before-earlier' });
+
+    expect(turns.value.map(({ id }) => id)).toEqual(['earlier', 'shared', 'boundary', 'tail']);
+    expect(turns.value[1]?.status).toBe('SUCCEEDED');
+    expect(nextCursor.value).toBe('before-earlier');
+  });
+
+  it('does not retry a recovered cursor whose head cannot fit in the visible window', async () => {
+    const current = { ...turn('current'), turnId: 'current', segmentIndex: 0 };
+    const { projection, turns, nextCursor } = createConversationProjectionState({
+      limitHistory: (values) => values.slice(-1),
+      onRecentWindowOverflow: vi.fn()
+    });
+    projection.restoreWindow([current], 'expired');
+    const request = vi.fn(async (path: string) => {
+      if (path.includes('cursor=expired'))
+        throw new ApiError('EVENT_CURSOR_INVALID', 'Cursor expired');
+      if (!path.includes('cursor='))
+        return segmentPage([turn('too-old'), current], 'before-too-old');
+      throw new Error('Unexpected retry past the retained head');
+    });
+    const { paging } = createWorkbenchConversationComposition({
+      workspaceTarget: ref({ nodeId: 'node-1', workspaceId: 'workspace-1' }),
+      selectedSessionId: ref('session-1'),
+      nextCursor,
+      turns,
+      projection,
+      loadingOlder: ref(false),
+      capturePrependAnchor: pagingAnchor(),
+      pageSize: 3,
+      recentSegmentWindowSize: 6,
+      commitCached: vi.fn(),
+      request: async (path) => (await request(path)) as never,
+      sessionPathId: (value) => value,
+      notice: vi.fn(),
+      errorMessage: String
+    });
+
+    await paging.loadOlderConversationTurns();
+
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(turns.value.map(({ id }) => id)).toEqual(['current']);
+    expect(nextCursor.value).toBeNull();
+    expect(paging.olderHistoryError.value).toBe('');
+  });
+
+  it.each([
+    ['empty response', 'removed boundary'],
+    ['request failure', 'removed boundary'],
+    ['nonempty response', 'inserted segment'],
+    ['nonempty response', 'unchanged prefix']
+  ] as const)(
+    'applies a retry %s only if its recovery prefix still matches: %s',
+    async (result, change) => {
+      const head = { ...turn('head'), turnId: 'head', segmentIndex: 0 };
+      const interior = { ...head, id: 'interior', turnId: 'interior' };
+      const tail = { ...head, id: 'tail', turnId: 'tail' };
+      const { projection, turns, nextCursor } = createConversationProjectionState({
+        limitHistory: limitConversationHistory,
+        onRecentWindowOverflow: vi.fn()
+      });
+      projection.restoreWindow([head, interior, tail], 'before-head');
+      const retryStarted = Promise.withResolvers<void>();
+      const retry = Promise.withResolvers<ReturnType<typeof segmentPage>>();
+      const loadingOlder = ref(false);
+      const { applySnapshot, paging } = createWorkbenchConversationComposition({
+        workspaceTarget: ref({ nodeId: 'node-1', workspaceId: 'workspace-1' }),
+        selectedSessionId: ref('session-1'),
+        nextCursor,
+        turns,
+        projection,
+        loadingOlder,
+        capturePrependAnchor: pagingAnchor(),
+        pageSize: 3,
+        recentSegmentWindowSize: 6,
+        commitCached: vi.fn(),
+        request: async (path) => {
+          if (path.includes('cursor=before-head'))
+            throw new ApiError('EVENT_CURSOR_INVALID', 'Cursor expired');
+          if (!path.includes('cursor='))
+            return segmentPage([interior, tail], 'before-interior') as never;
+          retryStarted.resolve();
+          return (await retry.promise) as never;
+        },
+        sessionPathId: (value) => value,
+        notice: vi.fn(),
+        errorMessage: String
+      });
+      const read = paging.loadOlderConversationTurns();
+      await retryStarted.promise;
+      // Insertion before the recovery boundary is significant even if both the visible
+      // head and the recovery Segment survive the authoritative update.
+      const fresh = { ...head, id: 'fresh', turnId: 'fresh' };
+      const updatedHead = { ...head, status: 'SUCCEEDED' };
+      const accepted =
+        change === 'removed boundary'
+          ? [head, tail]
+          : change === 'inserted segment'
+            ? [head, fresh, interior, tail]
+            : [updatedHead, interior, tail, fresh];
+      applySnapshot('session-1', { turns: accepted, nextCursor: 'before-head' });
+      const earlier = turn('earlier');
+      if (result === 'nonempty response')
+        retry.resolve(segmentPage([earlier, head], 'before-earlier'));
+      else if (result === 'empty response') retry.resolve(segmentPage([], null));
+      else retry.reject(new Error('Retry failed'));
+      await read;
+
+      const applied = change === 'unchanged prefix';
+      expect(turns.value.map(({ id }) => id)).toEqual(
+        (applied ? [earlier, ...accepted] : accepted).map(({ id }) => id)
+      );
+      if (applied) expect(turns.value[1]).toBe(updatedHead);
+      expect(nextCursor.value).toBe(applied ? 'before-earlier' : 'before-head');
+      expect(loadingOlder.value).toBe(false);
+      expect(paging.olderHistoryError.value).toBe('');
+    }
+  );
 
   it.each([
     ['applied Watch update', 10, 'one two'],
@@ -391,6 +619,63 @@ describe('Conversation History Pagination', () => {
     }
   );
 
+  it('does not append a late Watch delta already included in the recovered Segment', async () => {
+    const fixture = cursorRecoveryFixture();
+    const pending = fixture.paging.loadOlderConversationTurns();
+    await fixture.recoveryStarted;
+    fixture.finishRecovery(12);
+    await pending;
+
+    // A pending Watch can confirm shortly after HTTP with an older copy of the same Segment.
+    const recovered = fixture.turns.value.at(-1)!;
+    fixture.applySnapshot('session-1', {
+      turns: [{ ...recovered, items: [] }],
+      nextCursor: 'initial-cursor',
+      snapshotSequence: 11
+    });
+
+    const reply = {
+      itemId: 'reply',
+      turnId: 'live-turn',
+      segmentId: 'live-segment',
+      segmentIndex: 2
+    };
+    expect(fixture.projection.mergeTextDelta('run-1', { ...reply, text: 'one' }, 12)).toBe(false);
+    expect(fixture.projection.mergeTextDelta('run-1', { ...reply, text: ' two' }, 13)).toBe(true);
+    fixture.projection.flushPendingTextDeltas();
+
+    expect(fixture.turns.value.at(-1)?.items[0]?.payload).toMatchObject({ text: 'one two' });
+    expect(fixture.nextCursor.value).toBe('more');
+  });
+
+  it.each(['overlap', 'disjoint'] as const)(
+    'keeps the recovered newer window when an older initial snapshot arrives: %s',
+    async (relationship) => {
+      const fixture = cursorRecoveryFixture();
+      const pending = fixture.paging.loadOlderConversationTurns();
+      await fixture.recoveryStarted;
+      fixture.finishRecovery(12);
+      await pending;
+
+      const current = fixture.turns.value;
+      const shared = current.find(({ id }) => id === 'cached-earlier')!;
+      const page = {
+        turns: [relationship === 'overlap' ? shared : { ...shared, id: 'obsolete' }],
+        nextCursor: 'obsolete-cursor',
+        snapshotSequence: 11
+      };
+
+      expect(fixture.applySnapshot('session-1', page)).toBe(false);
+      expect(fixture.projection.replaceRecent(page)).toBe(false);
+      expect(fixture.turns.value).toBe(current);
+      expect(fixture.nextCursor.value).toBe('more');
+
+      fixture.rebaseConversation();
+      expect(fixture.applySnapshot('session-1', { ...page, snapshotSequence: 1 })).toBe(true);
+      expect(fixture.turns.value.at(-1)?.id).toBe(page.turns[0]?.id);
+    }
+  );
+
   it.each([false, true])(
     'preserves the viewport when recovery exhausts history without clearing another session: switch=%s',
     async (switchSession) => {
@@ -404,7 +689,20 @@ describe('Conversation History Pagination', () => {
           return turns.value.length * 100 + (nextCursor.value === null ? 0 : 38);
         }
       };
-      const capture = vi.fn(pagingAnchor(element as never));
+      const restore = vi.fn();
+      const captureAnchor = pagingAnchor(
+        element,
+        () =>
+          turns.value.findIndex(({ id }) => id === 'current') * 100 +
+          (nextCursor.value === null ? 0 : 38)
+      );
+      const capture = () => {
+        const apply = captureAnchor();
+        return () => {
+          restore();
+          apply();
+        };
+      };
       const request = vi.fn(async (path: string) => {
         if (path.includes('cursor=')) throw new ApiError('EVENT_CURSOR_INVALID', 'Cursor expired');
         return segmentPage([turn('current'), turn('latest')], null) as never;
@@ -416,11 +714,12 @@ describe('Conversation History Pagination', () => {
         loadingOlder: ref(false),
         ...projection,
         recoverWindow: (page) => {
-          projection.recoverWindow(page);
+          const accepted = projection.recoverWindow(page);
           if (switchSession) {
             selectedSessionId.value = 'session-2';
             nextCursor.value = 'session-2-cursor';
           }
+          return accepted;
         },
         capturePrependAnchor: capture,
         pageSize: 3,
@@ -437,7 +736,7 @@ describe('Conversation History Pagination', () => {
       expect(request).toHaveBeenCalledTimes(2);
       expect(nextCursor.value).toBe(switchSession ? 'session-2-cursor' : null);
       expect(element.scrollTop).toBe(switchSession ? 100 : 62);
-      expect(capture).toHaveBeenCalledTimes(switchSession ? 0 : 1);
+      expect(restore).toHaveBeenCalledTimes(switchSession ? 0 : 1);
     }
   );
 
@@ -567,6 +866,53 @@ describe('Conversation History Pagination', () => {
     expect(turns.value.map((value) => value.id)).toEqual(['current']);
     expect(nextCursor.value).toBe('current-cursor');
   });
+
+  it.each(['new-cursor', null])(
+    'uses the initial page cursor at the same Segment boundary and invalidates an older read: %s',
+    async (cursor) => {
+      const head = { ...turn('head'), turnId: 'head', segmentIndex: 0 };
+      const { turns, nextCursor, projection } = createConversationProjectionState({
+        limitHistory: limitConversationHistory,
+        onRecentWindowOverflow: vi.fn()
+      });
+      projection.restoreWindow([head], 'old-cursor');
+      const loadingOlder = ref(false);
+      const oldPage = Promise.withResolvers<ReturnType<typeof segmentPage>>();
+      const restoreAnchor = vi.fn();
+      const save = vi.fn();
+      const window = createWorkbenchConversationComposition({
+        workspaceTarget: ref({ nodeId: 'node-1', workspaceId: 'workspace-1' }),
+        selectedSessionId: ref('session-1'),
+        turns,
+        nextCursor,
+        loadingOlder,
+        projection,
+        commitCached: save,
+        capturePrependAnchor: () => restoreAnchor,
+        pageSize: 3,
+        recentSegmentWindowSize: 15,
+        request: () => oldPage.promise as never,
+        sessionPathId: (id) => id,
+        notice: vi.fn(),
+        errorMessage: String
+      });
+
+      const pending = window.paging.loadOlderConversationTurns();
+      expect(loadingOlder.value).toBe(true);
+      const previous = turns.value;
+      expect(window.applySnapshot('session-1', { turns: [head], nextCursor: cursor })).toBe(false);
+      expect(turns.value).toBe(previous);
+      expect(nextCursor.value).toBe(cursor);
+      expect(loadingOlder.value).toBe(false);
+      expect(save).toHaveBeenLastCalledWith('session-1', { turns: previous, nextCursor: cursor });
+
+      oldPage.resolve(segmentPage([turn('stale-older')], 'stale-next'));
+      await pending;
+      expect(turns.value).toBe(previous);
+      expect(nextCursor.value).toBe(cursor);
+      expect(restoreAnchor).not.toHaveBeenCalled();
+    }
+  );
 
   it('Invalidates old recovery when the authoritative window changes during cursor repair', async () => {
     const turns = { value: [turn('current')] };

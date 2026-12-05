@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
 import type { ConversationTurn } from '../../src/model/workbench.js';
-import { createConversationProjectionService } from '../../src/service/conversation-projection-service.js';
+import { createConversationProjectionState } from '../../src/service/conversation-projection-service.js';
 import { createWorkbenchConversationComposition } from '../../src/service/workbench-conversation-composition.js';
 import { createWorkbenchSessionWatchController } from '../../src/service/workbench-session-watch-controller.js';
 
@@ -21,13 +21,9 @@ describe('Session history Watch reset composition', () => {
       const pages = ['page-one', 'page-two'].map((id) => {
         const workspaceTarget = ref({ nodeId: 'node-1', workspaceId: 'workspace-1' });
         const selectedSessionId = ref<string | undefined>('session-1');
-        const turns = ref<ConversationTurn[]>([]);
-        const nextCursor = ref<string | null>(null);
         const loadingOlder = ref(false);
         const older = Promise.withResolvers<unknown>();
-        const projection = createConversationProjectionService({
-          turns,
-          nextCursor,
+        const { turns, nextCursor, projection } = createConversationProjectionState({
           onRecentWindowOverflow: () => undefined,
           limitHistory: (values) => [...values]
         });
@@ -46,7 +42,7 @@ describe('Session history Watch reset composition', () => {
           sessionPathId: (value) => value,
           notice: vi.fn(),
           errorMessage: String,
-          replaceCached
+          commitCached: replaceCached
         });
         let identity: Record<string, unknown> = {};
         const watch = createWorkbenchSessionWatchController({
@@ -62,7 +58,7 @@ describe('Session history Watch reset composition', () => {
             return { nodeGeneration: 'generation-1' } as T;
           },
           sessionPathId: (value) => value,
-          applySnapshot: window.applySnapshot,
+          applySnapshot: window.applyWatchSnapshot,
           scrollAfterLayout: async () => undefined,
           refreshSnapshot: vi.fn(),
           openSession: async () => undefined
@@ -123,7 +119,10 @@ describe('Session history Watch reset composition', () => {
         await Promise.all(requests);
         for (const page of pages) {
           expect(page.turns.value).toEqual([]);
-          expect(page.replaceCached).toHaveBeenLastCalledWith('session-1', [], null);
+          expect(page.replaceCached).toHaveBeenLastCalledWith('session-1', {
+            turns: [],
+            nextCursor: null
+          });
         }
       } finally {
         for (const page of pages) page.watch.stopSelectedSessionWatch();

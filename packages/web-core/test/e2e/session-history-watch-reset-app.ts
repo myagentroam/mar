@@ -1,7 +1,7 @@
 import { defineComponent, h, onBeforeUnmount, ref } from 'vue';
 import { watchEventSchema } from '@myagentroam/protocol';
 import type { ConversationItem, ConversationTurn, Session } from '../../src/model/workbench.js';
-import { createConversationProjectionService } from '../../src/service/conversation-projection-service.js';
+import { createConversationProjectionState } from '../../src/service/conversation-projection-service.js';
 import { createWorkbenchConversationComposition } from '../../src/service/workbench-conversation-composition.js';
 import { createWorkbenchEventProjectionService } from '../../src/service/workbench-event-projection-service.js';
 import { createWorkbenchSessionWatchController } from '../../src/service/workbench-session-watch-controller.js';
@@ -16,8 +16,6 @@ localePreferenceService().setLocale('en-US');
 createTooltipApp(
   defineComponent({
     setup() {
-      const turns = ref<ConversationTurn[]>([]);
-      const nextCursor = ref<string | null>(null);
       const draft = ref('');
       const identity = ref<Record<string, unknown>>();
       const workspaceTarget = ref({ nodeId: 'node-1', workspaceId: 'workspace-1' });
@@ -29,9 +27,7 @@ createTooltipApp(
         externalSessionId: 'native-1',
         activity: 'IDLE'
       };
-      const projection = createConversationProjectionService({
-        turns,
-        nextCursor,
+      const { turns, nextCursor, projection } = createConversationProjectionState({
         limitHistory: (values) => [...values],
         onRecentWindowOverflow: () => undefined
       });
@@ -56,13 +52,12 @@ createTooltipApp(
         sessionPathId: (value) => value,
         notice: () => undefined,
         errorMessage: String,
-        replaceCached: () => undefined
+        commitCached: () => undefined
       });
       const events = createWorkbenchEventProjectionService({
         workspaceTarget,
         selectedSessionId,
         sessions: ref([session]),
-        conversationNextCursor: nextCursor,
         cacheQueue: () => undefined,
         mergeQueue: () => undefined,
         mergeSessions: () => undefined,
@@ -73,9 +68,7 @@ createTooltipApp(
         cacheRun: () => undefined,
         acceptRun: (run) => run,
         openRun: () => undefined,
-        markLiveTurn: projection.markLive,
-        cacheTurn: () => undefined,
-        mergeTurns: projection.mergeLatest,
+        mergeLiveSegments: projection.mergeLiveSegments,
         applyConversationSnapshot: conversation.applySnapshot,
         mergeItem: projection.mergeItem,
         mergeTextDelta: projection.mergeTextDelta,
@@ -92,7 +85,7 @@ createTooltipApp(
         confirmationTimeoutMs: 60_000,
         request,
         sessionPathId: (value) => value,
-        applySnapshot: conversation.applySnapshot,
+        applySnapshot: conversation.applyWatchSnapshot,
         applyEvent: events.apply,
         scrollAfterLayout: async () => undefined,
         refreshSnapshot: () => undefined,

@@ -130,19 +130,19 @@ export function createSessionShareConversationService(options: {
     mode?: 'initial' | 'refresh' | 'reset'
   ) => {
     if (mode !== 'refresh') paging.resetWindow();
-    if (mode === 'reset') projection.resetHistory();
-    const changed =
-      mode === 'refresh' ? projection.mergeLatest(page) : projection.replaceRecent(page);
+    const result = projection.applySnapshot(
+      page,
+      mode === 'refresh' ? mode : mode === 'reset' ? mode : 'recent'
+    );
     state.loadingInitial.value = false;
     state.initialLoadFailed.value = false;
     if (scroll.following.value) void nextTick(scroll.scrollToLatestAfterLayout);
-    return changed;
+    return result;
   };
   const events = createWorkbenchEventProjectionService({
     sessions,
     workspaceTarget,
     selectedSessionId,
-    conversationNextCursor: state.nextCursor,
     cacheQueue: () => undefined,
     mergeQueue: (value, source) => {
       queue.value = reconcileWorkspaceQueueSnapshot(queue.value, value, source);
@@ -166,10 +166,8 @@ export function createSessionShareConversationService(options: {
     openRun: (id) => {
       runState.selectedRunId.value = id;
     },
-    markLiveTurn: projection.markLive,
-    cacheTurn: () => undefined,
-    mergeTurns: projection.mergeLatest,
-    applyConversationSnapshot: applySnapshot,
+    mergeLiveSegments: projection.mergeLiveSegments,
+    applyConversationSnapshot: (id, page, mode) => applySnapshot(id, page, mode).changed,
     mergeItem: projection.mergeItem,
     mergeTextDelta: projection.mergeTextDelta,
     invalidateWorkspace: () => undefined,
@@ -283,7 +281,7 @@ export function createSessionShareConversationService(options: {
     replaceRecent: projection.replaceRecent,
     mergeOlderPage: projection.mergeOlderPage,
     recoverWindow: projection.recoverWindow,
-    clearCursor: projection.clearCursor,
+    oldestSegmentId: () => state.turns.value[0]?.id,
     request,
     sessionPathId: encodeURIComponent,
     notice,

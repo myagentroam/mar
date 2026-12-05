@@ -33,9 +33,9 @@ describe('secondary session Pane lifecycle', () => {
       const failed = ref(false);
       const failureCause = ref<unknown>();
       const loading = ref(false);
-      const loadingContent = ref(false);
       const failure = new Error('SESSION_HISTORY_INITIAL_FAILED');
       const beginInitialRender = vi.fn(async () => {});
+      const scrollLatest = vi.fn(async () => {});
       const load = vi
         .fn()
         .mockRejectedValueOnce(failure)
@@ -49,40 +49,38 @@ describe('secondary session Pane lifecycle', () => {
           target: ref({ kind: 'session', nodeId: 'n', workspaceId: 'w', sessionId: 's' }),
           visible: ref(true),
           loading,
-          loadingContent,
           failed,
           failureCause,
           currentRequest: () => 0,
           getWatchedSession: () => undefined,
           loader: fakeLoader(load),
-          restore: () => cached,
+          restore: () => {},
+          hasAcceptedHistory: () => cached,
           save: vi.fn(),
           cancel: vi.fn(),
           stopWatch: vi.fn(),
           beginInitialRender,
           scrollElement: () => undefined,
-          scrollLatest: async () => {},
+          scrollLatest,
           markRead: vi.fn()
         })
       )!;
       try {
-        expect(lifecycle.openingSession.value).toBe(true);
+        expect(loading.value).toBe(!cached);
         await lifecycle.reload();
-        expect(lifecycle.openingSession.value).toBe(false);
         expect(failed.value).toBe(true);
         expect(failureCause.value).toBe(failure);
         expect(loading.value).toBe(false);
-        expect(loadingContent.value).toBe(false);
         expect(load).toHaveBeenCalledOnce();
+        expect(scrollLatest).toHaveBeenCalledTimes(cached ? 1 : 0);
         const retry = lifecycle.reload();
-        expect(lifecycle.openingSession.value).toBe(false);
         expect(failed.value).toBe(false);
         expect(failureCause.value).toBeUndefined();
-        expect(loading.value).toBe(true);
-        expect(loadingContent.value).toBe(!cached);
+        expect(loading.value).toBe(!cached);
         await retry;
         expect(load).toHaveBeenCalledTimes(2);
         expect(beginInitialRender).toHaveBeenCalledTimes(cached ? 0 : 1);
+        expect(scrollLatest).toHaveBeenCalledOnce();
         expect(loading.value).toBe(false);
         expect(failed.value).toBe(false);
       } finally {
@@ -90,6 +88,50 @@ describe('secondary session Pane lifecycle', () => {
       }
     }
   );
+
+  it('loads and renders again when a same-session rollback invalidates Aside history', async () => {
+    const session = { id: 's', workspaceId: 'w', runner: 'codex' as const };
+    const loading = ref(false);
+    const beginInitialRender = vi.fn(async () => {});
+    let hasHistory = true;
+    const scope = effectScope();
+    const lifecycle = scope.run(() =>
+      createWorkspaceSessionPaneLifecycle({
+        target: ref({ kind: 'session', nodeId: 'n', workspaceId: 'w', sessionId: 's' }),
+        visible: ref(true),
+        loading,
+        failed: ref(false),
+        failureCause: ref(),
+        currentRequest: () => 0,
+        getWatchedSession: () => undefined,
+        hasAcceptedHistory: () => hasHistory,
+        loader: fakeLoader(async () => {
+          hasHistory = true;
+          return { session, changed: true };
+        }),
+        restore: () => {},
+        save: vi.fn(),
+        cancel: vi.fn(),
+        stopWatch: vi.fn(),
+        beginInitialRender,
+        scrollElement: () => undefined,
+        scrollLatest: async () => {},
+        markRead: vi.fn()
+      })
+    )!;
+    try {
+      await lifecycle.completeOpening();
+      expect(beginInitialRender).not.toHaveBeenCalled();
+      hasHistory = false;
+      const reopening = lifecycle.reloadChecked();
+      expect(loading.value).toBe(true);
+      await reopening;
+      expect(beginInitialRender).toHaveBeenCalledOnce();
+      expect(loading.value).toBe(false);
+    } finally {
+      scope.stop();
+    }
+  });
 
   it('preserves the same visible session reading position and follow intent while positioning a different target', async () => {
     const target = ref<DraftTarget>({
@@ -116,7 +158,6 @@ describe('secondary session Pane lifecycle', () => {
         target,
         visible,
         loading: ref(false),
-        loadingContent: ref(false),
         failed: ref(false),
         currentRequest: () => 0,
         getWatchedSession: () => undefined,
@@ -126,7 +167,8 @@ describe('secondary session Pane lifecycle', () => {
             changed: true
           })
         ),
-        restore: () => cached,
+        restore: () => {},
+        hasAcceptedHistory: () => cached,
         save: () => {
           cached = true;
         },
@@ -213,7 +255,6 @@ describe('secondary session Pane lifecycle', () => {
         target,
         visible,
         loading: ref(false),
-        loadingContent: ref(false),
         failed: ref(false),
         currentRequest: () => revision,
         getWatchedSession: () => undefined,
@@ -223,7 +264,8 @@ describe('secondary session Pane lifecycle', () => {
             return first.promise;
           })
         ),
-        restore: () => false,
+        restore: () => {},
+        hasAcceptedHistory: () => false,
         save: vi.fn(),
         cancel: vi.fn(),
         stopWatch: vi.fn(),
@@ -265,7 +307,6 @@ describe('secondary session Pane lifecycle', () => {
         target,
         visible: ref(true),
         loading: ref(false),
-        loadingContent: ref(false),
         failed: ref(false),
         currentRequest: () => 0,
         getWatchedSession: () => undefined,
@@ -275,7 +316,8 @@ describe('secondary session Pane lifecycle', () => {
             changed: true
           })
         ),
-        restore: () => false,
+        restore: () => {},
+        hasAcceptedHistory: () => false,
         save: vi.fn(),
         cancel,
         stopWatch: vi.fn(),
@@ -314,7 +356,6 @@ describe('secondary session Pane lifecycle', () => {
           target,
           visible: ref(true),
           loading: ref(false),
-          loadingContent: ref(false),
           failed: ref(false),
           currentRequest: () => 0,
           getWatchedSession: () => undefined,
@@ -324,7 +365,8 @@ describe('secondary session Pane lifecycle', () => {
               changed: true
             })
           ),
-          restore: () => false,
+          restore: () => {},
+          hasAcceptedHistory: () => false,
           save: vi.fn(),
           cancel: vi.fn(),
           stopWatch: vi.fn(),

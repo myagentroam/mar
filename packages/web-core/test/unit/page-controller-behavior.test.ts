@@ -29,7 +29,7 @@ import type {
 import { STANDALONE_FILE_OPEN_EVENT } from '../../src/service/standalone-file-window-service.js';
 import { MarMessageBox } from '../../src/service/message-box-service.js';
 import * as feedback from '../../src/service/message-feedback-service.js';
-import { localePreferenceService, translate } from '../../src/service/locale-preference-service.js';
+import { translate } from '../../src/service/locale-preference-service.js';
 import type { NodeSummary } from '../../src/model/node.js';
 import type {
   NodeWorkbenchManifest,
@@ -1473,6 +1473,56 @@ describe('Workbench controller composition behavior', () => {
     ]);
   });
 
+  it('repairs the Aside paging cursor through its own recent-window read after overflow', async () => {
+    const { page } = controller();
+    const workspace = { nodeId: 'node-a', workspaceId: 'workspace-a' };
+    await captured.seedNodes!([{ ...node, nodeAppVersion: '0.11.69' }]);
+    captured.setTarget!(workspace);
+    captured.setWorkspaces!([{ id: workspace.workspaceId, path: '/project', kind: 'DIRECTORY' }]);
+    await captured.seedManifest!({
+      manifestVersion: 1,
+      observedAt: 1,
+      conversation: { available: true, reasonCode: null },
+      files: { available: true, reasonCode: null },
+      sessionAside: { apiVersion: 1 }
+    });
+    expect(page.aside.openAsideSession({ ...workspace, sessionId: 'aside' })).toBe(true);
+    const segment = (index: number) => ({
+      id: `segment-${index}`,
+      sessionId: 'aside',
+      turnId: `turn-${index}`,
+      runId: null,
+      index: 0,
+      status: 'SUCCEEDED',
+      items: []
+    });
+    const previous = vi.mocked(fetch).getMockImplementation()!;
+    const reads: string[] = [];
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const path = String(input);
+      if (!path.startsWith('/api/agent-sessions/aside/turns?')) return previous(input, init);
+      reads.push(path);
+      return new Response(
+        JSON.stringify({
+          unit: 'SEGMENT',
+          segments: Array.from({ length: 15 }, (_, offset) => segment(16 + offset)),
+          nextCursor: 'before-segment-16'
+        })
+      );
+    });
+    const history = page.aside.asidePaneController.state.conversation;
+    const projected = (index: number) => ({ ...segment(index), segmentIndex: 0 });
+    history.projection.restoreWindow(
+      Array.from({ length: 30 }, (_, index) => projected(index)),
+      'older'
+    );
+    history.projection.mergeLatest({ turns: [projected(30)], nextCursor: 'before-segment-30' });
+    expect(history.nextCursor.value).toBeNull();
+    await vi.waitFor(() => expect(history.nextCursor.value).toBe('before-segment-16'));
+    expect(reads).toEqual(['/api/agent-sessions/aside/turns?nodeId=node-a&limit=15&unit=SEGMENT']);
+    expect(history.turns.value[0]?.id).toBe('segment-16');
+  });
+
   it('keeps history operation loading independent for Main and Aside', () => {
     const { page } = controller();
     const main = page.mainPaneController;
@@ -2703,19 +2753,7 @@ describe('Workbench controller composition behavior', () => {
       });
       const opening = page.selection.openSessionFromList(session.id);
       await flushComponent();
-      expect(page.mainPaneController.conversationSyncPending.value).toBe(true);
-      if (outcome === 'ready') {
-        const preference = localePreferenceService();
-        const previous = preference.locale.value;
-        try {
-          preference.setLocale(previous === 'zh-CN' ? 'en-US' : 'zh-CN');
-          expect(page.mainPaneController.openingActivityLabel.value).toBe(
-            translate('conversationActivity.running')
-          );
-        } finally {
-          preference.setLocale(previous);
-        }
-      }
+      expect(page.mainPaneController.state.conversation.loadingInitial.value).toBe(true);
       resolveSession(Response.json({ session }));
       await flushComponent();
       expect(captured.waitForReady).toHaveBeenCalledOnce();
@@ -2736,7 +2774,8 @@ describe('Workbench controller composition behavior', () => {
       const synchronized = outcome === 'ready' || outcome === 'unlisted';
       expect(watchRequests).toHaveLength(synchronized ? 1 : 0);
       expect(page.mainPaneController.state.conversation.initialLoadFailed.value).toBe(false);
-      if (synchronized) expect(page.mainPaneController.conversationSyncPending.value).toBe(false);
+      if (synchronized)
+        expect(page.mainPaneController.state.conversation.loadingInitial.value).toBe(false);
     }
   );
   it.each(['initial Watch failure', 'session promoted to Main'] as const)(

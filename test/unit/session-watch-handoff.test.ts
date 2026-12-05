@@ -21,11 +21,13 @@ import { conversationSegments } from '../../mar-node/src/service/conversation-se
 import type {
   AgentRun,
   ConversationSegmentPage,
+  ConversationTurnPage,
   Session
 } from '../../packages/web-core/src/model/workbench.js';
 import { createConversationProjectionState } from '../../packages/web-core/src/service/conversation-projection-service.js';
-import { createWorkbenchConversationSnapshotService } from '../../packages/web-core/src/service/workbench-conversation-snapshot-service.js';
+import type { ConversationSnapshotMode } from '../../packages/web-core/src/service/conversation-projection-service.js';
 import { createWorkbenchEventProjectionService } from '../../packages/web-core/src/service/workbench-event-projection-service.js';
+import { segmentPageAsTurnPage } from '../../packages/web-core/src/util/conversation-segments.js';
 import { createWorkbenchSessionWatchController } from '../../packages/web-core/src/service/workbench-session-watch-controller.js';
 
 type SessionFrame = Extract<
@@ -163,18 +165,15 @@ describe('ordinary Session Watch Segment handoff', () => {
           onRecentWindowOverflow: vi.fn()
         });
         const noEffect = () => undefined;
-        const snapshots = createWorkbenchConversationSnapshotService({
-          selectedSessionId,
-          replaceCurrent: projection.replaceAuthoritative,
-          mergeCurrent: projection.mergeLatest,
-          currentWindow: () => ({ turns: turns.value, nextCursor: nextCursor.value }),
-          replaceCached: noEffect
-        });
+        const applySnapshot = (
+          _id: string,
+          page: ConversationTurnPage,
+          mode: ConversationSnapshotMode = 'initial'
+        ) => projection.applySnapshot(page, mode);
         const eventProjection = createWorkbenchEventProjectionService({
           workspaceTarget,
           selectedSessionId,
           sessions: ref<Session[]>([]),
-          conversationNextCursor: nextCursor,
           cacheQueue: noEffect,
           mergeQueue: noEffect,
           mergeSessions: noEffect,
@@ -185,10 +184,8 @@ describe('ordinary Session Watch Segment handoff', () => {
           cacheRun: noEffect,
           acceptRun: (value: AgentRun) => value,
           openRun: noEffect,
-          markLiveTurn: projection.markLive,
-          cacheTurn: noEffect,
-          mergeTurns: projection.mergeLatest,
-          applyConversationSnapshot: snapshots.apply,
+          mergeLiveSegments: projection.mergeLiveSegments,
+          applyConversationSnapshot: (id, page, mode) => applySnapshot(id, page, mode).changed,
           mergeItem: projection.mergeItem,
           mergeTextDelta: projection.mergeTextDelta,
           invalidateWorkspace: noEffect,
@@ -231,7 +228,7 @@ describe('ordinary Session Watch Segment handoff', () => {
             }
           },
           applyEvent: eventProjection.apply,
-          applySnapshot: snapshots.apply,
+          applySnapshot,
           scrollAfterLayout: async () => undefined,
           refreshSnapshot: vi.fn(),
           openSession: async () => undefined
@@ -349,6 +346,15 @@ describe('ordinary Session Watch Segment handoff', () => {
         expect(deliver((await initial(otherId)).frame)).toEqual([false, true]);
         await Promise.all([first.done, other.done]);
         expect(primary.turns.value).toHaveLength(6);
+        expect(secondary.turns.value).toHaveLength(6);
+        // Only Main has paged the omitted Segment into its visible window.
+        primary.projection.mergeOlderPage(
+          segmentPageAsTurnPage({
+            unit: 'SEGMENT',
+            segments: [omitted],
+            nextCursor: null
+          })
+        );
         const offset = frames.length;
         const blocked = { reached: gate(), release: gate() };
         admission = blocked;
@@ -397,7 +403,12 @@ describe('ordinary Session Watch Segment handoff', () => {
         expect(deliver(fresh.frame)).toEqual([true, false]);
         await replacement.done;
         expectResult(primary);
-        expectResult(secondary);
+        expect(secondary.turns.value.map(({ id }) => id)).toEqual(
+          segments.slice(1).map(({ id }) => id)
+        );
+        expect(
+          secondary.turns.value.at(-1)?.items.find(({ id }) => id === `${run.id}:reply-6`)?.payload
+        ).toMatchObject({ text: 'authoritative 6 / covered' });
         for (const frame of pendingWire) expect(deliver(frame)).toEqual([true, false]);
         expectResult(primary);
         expect(deliver(oldInitial.frame)).toEqual([false, false]);

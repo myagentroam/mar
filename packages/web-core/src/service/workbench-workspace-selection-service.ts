@@ -27,7 +27,6 @@ import type { Session, Workspace, WorkspaceTarget } from '../model/workbench.js'
 import type { WorkspaceCacheView } from './workspace-view-cache-service.js';
 import { translate } from './locale-preference-service.js';
 import { errorCode } from '../util/api-error.js';
-import { sessionHasNativeIdentity } from '../util/session-presentation.js';
 import type { WorkspacePaneOpenOptions } from './workspace-session-pane-controller.js';
 
 export type WorkspaceSessionRestoration = boolean | 'behind-aside';
@@ -175,22 +174,17 @@ export function createWorkbenchWorkspaceSelectionService(
     }
     options.initializePaging(options.tabId(target.nodeId, target.workspaceId));
     options.resetQueue();
+    const cachedSessionId = cache.selectedSessionId;
     const keepSelected =
       !switching &&
       options.selectedSessionId.value !== undefined &&
-      options.sessions.value.some((session) => session.id === options.selectedSessionId.value);
+      (options.selectedSessionId.value === cachedSessionId ||
+        options.sessions.value.some((session) => session.id === options.selectedSessionId.value));
     const stored = options.takeRestoredSelection(target.nodeId, target.workspaceId);
     if (!keepSelected) {
-      const cachedSession = cache.sessions.find(
-        (session) => session.id === cache.selectedSessionId
-      );
-      if (
-        restoreSession &&
-        restoreView &&
-        cachedSession !== undefined &&
-        sessionHasNativeIdentity(cachedSession)
-      ) {
-        void options.openSession(cachedSession.id, {
+      // The cache retains only native selections, including details outside the list page.
+      if (restoreSession && restoreView && cachedSessionId !== undefined) {
+        void options.openSession(cachedSessionId, {
           skipSaveCurrent: true,
           ...(restoreSession === 'behind-aside' ? restoreBehindAside : {})
         });

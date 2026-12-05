@@ -62,6 +62,24 @@ describe('Web session scrolling status', () => {
     expect(element.scrollTop).toBe(600);
   });
 
+  it.each([0, 100])(
+    'compensates only the content inserted above the reading anchor: %s',
+    (above) => {
+      const element = scrollElement({ scrollHeight: 1000, scrollTop: 300, clientHeight: 200 });
+      const anchor = readingAnchor(element);
+      const state = createConversationScrollService();
+      state.setElement(element);
+      state.stopFollowing();
+      const restore = state.capturePrependAnchor();
+      anchor.shiftContent(above);
+      Object.defineProperty(element, 'scrollHeight', { value: 1600 });
+
+      restore();
+
+      expect(element.scrollTop).toBe(300 + above);
+    }
+  );
+
   it.each([
     { height: 220, top: 20 },
     { height: 220, top: 0 },

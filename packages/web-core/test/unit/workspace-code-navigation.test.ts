@@ -76,6 +76,29 @@ describe('Workspace code navigation', () => {
     );
   });
 
+  it.each(['STALE', 'READY'] as const)(
+    'reports completeness for a %s supplement with a definition but no references',
+    async (state) => {
+      vi.useFakeTimers();
+      const f = fixture();
+      const verifiedTarget = { ...target, line: 5 };
+      f.request
+        .mockResolvedValueOnce(response({ targets: [target] }))
+        .mockResolvedValueOnce(
+          response({ state, targets: [verifiedTarget], referenceTruncated: false })
+        );
+
+      await f.service.navigate(source, { symbol: 'thing' });
+      await vi.advanceTimersByTimeAsync(2_000);
+
+      expect(f.page.navigationTargets.value).toEqual([{ ...verifiedTarget, source: 'DEFINITION' }]);
+      expect(f.page.navigationNotice.value).toBe(state === 'STALE' ? 'INCOMPLETE' : undefined);
+      expect(f.page.navigationEmpty.value).toBeUndefined();
+      expect(f.page.navigationLoading.value).toBe(false);
+      expect(f.request).toHaveBeenCalledTimes(2);
+    }
+  );
+
   it.each(['READY', 'STALE'] as const)(
     'withdraws a definition omitted by a successful %s supplement',
     async (state) => {

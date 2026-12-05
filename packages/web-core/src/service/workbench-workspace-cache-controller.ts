@@ -27,7 +27,7 @@ interface WorkbenchWorkspaceCacheControllerOptions {
     snapshot(): WorkspaceSessionListSnapshot;
     restore(snapshot: WorkspaceSessionListSnapshot | undefined): void;
   };
-  readonly captureDetail: (sessionId: string) => CachedSessionDetail;
+  readonly captureDetail: (sessionId: string) => CachedSessionDetail | undefined;
   readonly queue: Readonly<Ref<WorkspaceQueue>>;
   readonly runner: Readonly<Ref<Session['runner']>>;
   readonly modelId: Readonly<Ref<string>>;
@@ -78,6 +78,7 @@ function connectWorkspaceCache(options: WorkbenchWorkspaceCacheControllerOptions
     options.persistDraft();
     if (!options.cacheService.hasActive()) return;
     const sessionId = options.selectedSessionId.value;
+    const detail = sessionId === undefined ? undefined : options.captureDetail(sessionId);
     if (sessionId === undefined) options.flushConversation();
     options.cacheService.captureActive(
       {
@@ -111,8 +112,7 @@ function connectWorkspaceCache(options: WorkbenchWorkspaceCacheControllerOptions
           : {
               selectedSessionId: sessionId,
               queue: options.queue.value,
-              detail: options.captureDetail(sessionId),
-              detailHistoryAlreadyBounded: true
+              ...(detail === undefined ? {} : { detail, detailHistoryAlreadyBounded: true })
             })
       },
       options.maximumDetails,
@@ -184,24 +184,6 @@ function connectWorkspaceCache(options: WorkbenchWorkspaceCacheControllerOptions
     if (workspaceId !== undefined) cacheRunSnapshotFor(nodeId, workspaceId, run);
   }
 
-  function cacheConversationTurn(turn: ConversationTurn): void {
-    const session = options.sessions.value.find((candidate) => candidate.id === turn.sessionId);
-    const nodeId = options.workspaceTarget.value?.nodeId;
-    if (session !== undefined && nodeId !== undefined)
-      options.cacheService.cacheTurn(nodeId, session.workspaceId, turn);
-  }
-
-  function replaceConversationTurns(
-    sessionId: string,
-    turns: readonly ConversationTurn[],
-    nextCursor: string | null
-  ): void {
-    const session = options.sessions.value.find((candidate) => candidate.id === sessionId);
-    const nodeId = options.workspaceTarget.value?.nodeId;
-    if (session !== undefined && nodeId !== undefined)
-      options.cacheService.replaceTurns(nodeId, session.workspaceId, sessionId, turns, nextCursor);
-  }
-
   return {
     workspaceViewCache,
     discardWorkspaceViewCache,
@@ -212,9 +194,7 @@ function connectWorkspaceCache(options: WorkbenchWorkspaceCacheControllerOptions
     updateCachedContext,
     syncCachedRunStatus,
     cacheRunSnapshotFor,
-    cacheRunSnapshot,
-    cacheConversationTurn,
-    replaceConversationTurns
+    cacheRunSnapshot
   };
 }
 

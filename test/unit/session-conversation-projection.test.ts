@@ -7,21 +7,17 @@ import { ContinuousRunCoordinator } from '../../mar-node/src/service/continuous-
 import { projectWorkbenchPayload } from '../../mar-node/src/service/workbench-event-projection.js';
 import { marctlSessionProgress } from '../../mar-node/src/service/session-recent-activity.js';
 import { conversationSegments } from '../../mar-node/src/service/conversation-segment-service.js';
-import { createConversationProjectionService } from '../../packages/web-core/src/service/conversation-projection-service.js';
+import { createConversationProjectionState } from '../../packages/web-core/src/service/conversation-projection-service.js';
 import { createWorkbenchEventProjectionService } from '../../packages/web-core/src/service/workbench-event-projection-service.js';
 import {
   isConversationSegment,
   segmentPageAsTurnPage
 } from '../../packages/web-core/src/util/conversation-segments.js';
-import type { ConversationTurn } from '../../packages/web-core/src/model/workbench.js';
 import type { WorkbenchEventCategory } from '../../packages/protocol/src/index.js';
 
 describe('Node-to-Web conversation projection boundary', () => {
   it('Runtime and native Turn frames for one submission produce only one user message', () => {
-    const turns = ref<ConversationTurn[]>([]);
-    const projection = createConversationProjectionService({
-      turns,
-      nextCursor: ref<string | null>(null),
+    const { turns, projection } = createConversationProjectionState({
       limitHistory: (values) => [...values],
       onRecentWindowOverflow: () => undefined
     });
@@ -105,22 +101,15 @@ describe('Node-to-Web conversation projection boundary', () => {
       runner: 'mar-agent',
       cwd: '/isolated'
     });
-    const turns = ref<ConversationTurn[]>([]);
-    const nextCursor = ref<string | null>(null);
     const selectedSessionId = ref(session.id);
-    const projection = createConversationProjectionService({
-      turns,
-      nextCursor,
+    const { turns, projection } = createConversationProjectionState({
       limitHistory: (values) => [...values],
       onRecentWindowOverflow: noop
     });
     const web = createWorkbenchEventProjectionService({
       workspaceTarget: ref({ nodeId: 'node', workspaceId: 'workspace' }),
       selectedSessionId,
-      conversationNextCursor: nextCursor,
-      markLiveTurn: projection.markLive,
-      cacheTurn: noop,
-      mergeTurns: projection.mergeLatest,
+      mergeLiveSegments: projection.mergeLiveSegments,
       mergeItem: projection.mergeItem,
       mergeTextDelta: projection.mergeTextDelta
     } as never);

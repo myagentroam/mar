@@ -80,9 +80,7 @@ const paging = createWorkbenchConversationPagingService({
   },
   recoverWindow: (page) => {
     nextCursor.value = page.nextCursor;
-  },
-  clearCursor: () => {
-    nextCursor.value = null;
+    return { outcome: 'exhausted' };
   },
   request: <T,>() => {
     const page = ++olderRequests.value;
@@ -178,7 +176,6 @@ const loader = createWorkspaceSessionPaneLoader({
   canWatch: () => true,
   beginWatch: () => new Promise<boolean>((resolve) => (releaseWatch = () => resolve(true))),
   applySnapshot: () => false,
-  mergeTurns: () => false,
   saveCurrent: () => undefined
 });
 const renderer = createWorkspaceSessionPaneRenderLifecycle({

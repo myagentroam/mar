@@ -67,8 +67,11 @@ function fixture(
   const normalizeDraft = vi.fn(configuration.apply);
   const persistDraft = vi.fn();
   const projection = createConversationProjectionService({
-    turns,
-    nextCursor,
+    currentWindow: () => ({ turns: turns.value, nextCursor: nextCursor.value }),
+    publishWindow: (page) => {
+      turns.value = [...page.turns];
+      nextCursor.value = page.nextCursor;
+    },
     onRecentWindowOverflow: vi.fn(),
     limitHistory: (values) => [...values]
   });
@@ -309,9 +312,12 @@ describe('Public Workspace Cache Controller', () => {
       nextCursor: 'before-turn-1',
       contextUsage: f.contextUsage.value
     });
-    expect(f.cacheService.detail('node-1', 'workspace-1', 'session-1')?.turns).not.toBe(
-      f.turns.value
-    );
+    const capturedTurns = f.turns.value;
+    const detail = f.cacheService.detail('node-1', 'workspace-1', 'session-1');
+    expect(detail?.turns).toBe(capturedTurns);
+    f.turns.value = [];
+    expect(detail?.turns).toBe(capturedTurns);
+    expect(detail?.turns.map(({ id }) => id)).toEqual(['turn-1']);
     expect(cache.fileWorkbench).toEqual(savedFileWorkbench.snapshot());
     expect(cache.draft).toMatchObject({
       runner: 'codex',

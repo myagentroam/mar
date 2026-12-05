@@ -2,9 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { watch } from 'vue';
 import {
   createConversationProjectionService,
-  createConversationProjectionState
+  createConversationProjectionState,
+  type ConversationWindow
 } from '../../src/service/conversation-projection-service.js';
-import { createWorkbenchConversationSnapshotService } from '../../src/service/workbench-conversation-snapshot-service.js';
 import type { ConversationTurn } from '../../src/model/workbench.js';
 import {
   limitConversationHistory,
@@ -26,9 +26,11 @@ function state(initial: ConversationTurn[] = [turn()], onRecentWindowOverflow = 
   const turns = { value: initial };
   const nextCursor = { value: null as string | null };
   const controller = createConversationProjectionService({
-    turns: turns as never,
-    nextCursor: nextCursor as never,
-
+    currentWindow: () => ({ turns: turns.value, nextCursor: nextCursor.value }),
+    publishWindow: (page) => {
+      turns.value = [...page.turns];
+      nextCursor.value = page.nextCursor;
+    },
     onRecentWindowOverflow,
     limitHistory: (values) => [...values]
   });
@@ -36,6 +38,22 @@ function state(initial: ConversationTurn[] = [turn()], onRecentWindowOverflow = 
 }
 
 describe('Web Conversation Projection State', () => {
+  it('publishes restored Segments and their cursor as one observation', () => {
+    const { turns, nextCursor, projection } = createConversationProjectionState({
+      onRecentWindowOverflow: vi.fn(),
+      limitHistory: (values) => [...values]
+    });
+    const observed: unknown[] = [];
+    const stop = watch(
+      () => [turns.value[0]?.id, nextCursor.value],
+      (value) => observed.push(value),
+      { flush: 'sync' }
+    );
+    projection.restoreWindow([turn()], 'before-turn-1');
+    expect(observed).toEqual([['turn-1', 'before-turn-1']]);
+    stop();
+  });
+
   it('does not reserialize completed exec output when only the live tail Item changes', () => {
     const readOutput = vi.fn(() => 'retained output '.repeat(2_000));
     const completedItems = Array.from({ length: 40 }, (_, index) => ({
@@ -179,7 +197,7 @@ describe('Web Conversation Projection State', () => {
     });
     expect(turns.value.map((segment) => segment.id)).toEqual(segments.map((segment) => segment.id));
     expect(turns.value.every((segment) => segment.rewind === rewind)).toBe(true);
-    expect(nextCursor.value).toBe('before-segment-6');
+    expect(nextCursor.value).toBeNull();
     expect(overflow).not.toHaveBeenCalled();
     controller.mergeLatest({
       turns: [{ ...segments.at(-1)!, id: 'segment-36', segmentIndex: 36 }],
@@ -365,27 +383,29 @@ describe('Web Conversation Projection State', () => {
     expect(turns.value[0]?.items[0]?.payload).toMatchObject({ text: 'Covered newer' });
   });
 
-  it('Keeps only uncovered chunks when a frame batch straddles the snapshot boundary', () => {
+  it('keeps a frame batch intact when it makes an authoritative snapshot stale', () => {
     const { turns, controller } = state();
     controller.mergeTextDelta('run-1', { itemId: 'reply', text: 'Covered' }, 5);
     controller.mergeTextDelta('run-1', { itemId: 'reply', text: ' newer' }, 7);
-    controller.replaceAuthoritative({
-      turns: [
-        {
-          ...turn(),
-          items: [
-            {
-              id: 'reply',
-              kind: 'assistant_message',
-              status: 'IN_PROGRESS',
-              payload: { text: 'Covered' }
-            }
-          ]
-        }
-      ],
-      nextCursor: null,
-      snapshotSequence: 6
-    });
+    expect(
+      controller.replaceAuthoritative({
+        turns: [
+          {
+            ...turn(),
+            items: [
+              {
+                id: 'reply',
+                kind: 'assistant_message',
+                status: 'IN_PROGRESS',
+                payload: { text: 'Covered' }
+              }
+            ]
+          }
+        ],
+        nextCursor: null,
+        snapshotSequence: 6
+      })
+    ).toBe(false);
     controller.flushPendingTextDeltas();
     expect(turns.value[0]?.items[0]?.payload).toMatchObject({ text: 'Covered newer' });
   });
@@ -548,21 +568,21 @@ describe('Web Conversation Projection State', () => {
     expect(nextCursor.value).toBe('current-cursor');
 
     const replaceCached = vi.fn();
-    const snapshot = createWorkbenchConversationSnapshotService({
-      selectedSessionId: { value: 'session-1' } as never,
-      replaceCurrent: controller.replaceAuthoritative,
-      mergeCurrent: controller.mergeLatest,
-      currentWindow: () => ({ turns: turns.value, nextCursor: nextCursor.value }),
-      replaceCached
-    });
+    controller.onWindowCommit(replaceCached);
     const authoritative = {
       source: 'official' as const,
       latestVisibleAt: 50,
       turns: [{ ...current, id: 'authoritative', runId: null, completedAt: 50 }],
       nextCursor: 'authoritative-cursor'
     };
-    expect(snapshot.apply('session-1', authoritative)).toBe(true);
-    expect(replaceCached).toHaveBeenCalledWith('session-1', authoritative);
+    expect(controller.applySnapshot(authoritative, 'initial')).toEqual({
+      accepted: true,
+      changed: true
+    });
+    expect(replaceCached).toHaveBeenCalledExactlyOnceWith({
+      turns: authoritative.turns,
+      nextCursor: authoritative.nextCursor
+    });
     expect(turns.value.map((value) => value.id)).toEqual(['authoritative']);
     expect(nextCursor.value).toBe('authoritative-cursor');
   });
@@ -573,27 +593,177 @@ describe('Web Conversation Projection State', () => {
     nextCursor.value = 'live-cursor';
     controller.markLive(live, 12);
     const replaceCached = vi.fn();
-    const snapshot = createWorkbenchConversationSnapshotService({
-      selectedSessionId: { value: 'session-1' } as never,
-      replaceCurrent: controller.replaceAuthoritative,
-      mergeCurrent: controller.mergeLatest,
-      currentWindow: () => ({ turns: turns.value, nextCursor: nextCursor.value }),
-      replaceCached
-    });
+    controller.onWindowCommit(replaceCached);
     expect(
-      snapshot.apply('session-1', {
-        turns: [{ ...turn('SUCCEEDED'), id: 'old:segment:0' }],
-        nextCursor: 'old-cursor',
+      controller.applySnapshot(
+        {
+          turns: [{ ...turn('SUCCEEDED'), id: 'old:segment:0' }],
+          nextCursor: 'old-cursor',
+          snapshotSequence: 11
+        },
+        'initial'
+      )
+    ).toEqual({ accepted: false, changed: false });
+    expect(turns.value.map((entry) => entry.id)).toEqual([live.id]);
+    expect(nextCursor.value).toBe('live-cursor');
+    expect(replaceCached).not.toHaveBeenCalled();
+  });
+
+  it('rejects a recent window that predates text still waiting for its render frame', () => {
+    const old = { ...turn('SUCCEEDED'), id: 'old', runId: 'old-run', segmentIndex: 0 };
+    const live = { ...turn(), segmentIndex: 0 };
+    const { turns, nextCursor, projection } = createConversationProjectionState({
+      onRecentWindowOverflow: vi.fn(),
+      limitHistory: (values) => [...values],
+      scheduleTextDeltaFlush: () => () => undefined
+    });
+    projection.restoreWindow([old, live], 'before-old');
+    projection.markLive(live, 10);
+    const commit = vi.fn();
+    projection.onWindowCommit(commit);
+    expect(projection.mergeTextDelta('run-1', { itemId: 'reply', text: 'New reply' }, 12)).toBe(
+      true
+    );
+
+    expect(
+      projection.replaceRecent({
+        turns: [old],
+        nextCursor: 'stale-cursor',
         snapshotSequence: 11
       })
     ).toBe(false);
-    expect(turns.value.map((entry) => entry.id)).toEqual([live.id]);
-    expect(nextCursor.value).toBe('live-cursor');
-    expect(replaceCached).toHaveBeenCalledWith(
-      'session-1',
-      expect.objectContaining({ turns: [live], nextCursor: 'live-cursor' })
-    );
+    expect(turns.value.map(({ id }) => id)).toEqual([old.id, live.id]);
+    expect(turns.value[1]?.items[0]?.payload).toMatchObject({ text: 'New reply' });
+    expect(nextCursor.value).toBe('before-old');
+    expect(commit).toHaveBeenCalledExactlyOnceWith({
+      turns: turns.value,
+      nextCursor: 'before-old'
+    });
   });
+
+  it('discards buffered text on a history reset even if its sequence is higher', () => {
+    const live = { ...turn(), segmentIndex: 0 };
+    const { turns, projection } = createConversationProjectionState({
+      onRecentWindowOverflow: vi.fn(),
+      limitHistory: (values) => [...values],
+      scheduleTextDeltaFlush: () => () => undefined
+    });
+    projection.restoreWindow([live], null);
+    const commit = vi.fn();
+    projection.onWindowCommit(commit);
+    expect(projection.mergeTextDelta('run-1', { itemId: 'reply', text: 'Old reply' }, 12)).toBe(
+      true
+    );
+
+    projection.applySnapshot(
+      { turns: [live], nextCursor: 'reset-cursor', snapshotSequence: 2 },
+      'reset'
+    );
+    projection.flushPendingTextDeltas();
+    expect(turns.value).toEqual([live]);
+    expect(commit).toHaveBeenCalledExactlyOnceWith({ turns: [live], nextCursor: 'reset-cursor' });
+  });
+
+  it('applies late complete frames to loaded uncovered Segments but not to unread history', () => {
+    const current = { ...turn(), segmentIndex: 0 };
+    const older = { ...current, id: 'older', runId: 'older-run' };
+    const { controller, turns } = state([older, current]);
+    controller.markLive(current, 12);
+
+    expect(
+      controller.mergeLiveSegments(
+        [
+          { ...older, status: 'SUCCEEDED' },
+          { ...older, id: 'unread' }
+        ],
+        11,
+        false
+      )
+    ).toBe(true);
+    expect(turns.value.map(({ id, status }) => [id, status])).toEqual([
+      [older.id, 'SUCCEEDED'],
+      [current.id, current.status]
+    ]);
+  });
+
+  it('does not replay covered bodies or insert unread history at the snapshot sequence', () => {
+    const recent = { ...turn('SUCCEEDED'), id: 'recent', turnId: 'recent-turn', segmentIndex: 0 };
+    const older: ConversationTurn = {
+      ...recent,
+      id: 'older',
+      turnId: 'older-turn',
+      status: 'RUNNING'
+    };
+    const unread = { ...older, id: 'unread', turnId: 'unread-turn' };
+    const { controller, turns, nextCursor } = state([older, recent]);
+    nextCursor.value = 'before-older';
+    controller.applySnapshot(
+      { turns: [recent], nextCursor: 'before-recent', snapshotSequence: 12 },
+      'initial'
+    );
+
+    controller.mergeLiveSegments(
+      [unread, { ...older, status: 'SUCCEEDED' }, { ...recent, status: 'RUNNING' }],
+      12,
+      false
+    );
+
+    expect(turns.value.map(({ id, status }) => [id, status])).toEqual([
+      ['older', 'SUCCEEDED'],
+      ['recent', 'SUCCEEDED']
+    ]);
+    expect(nextCursor.value).toBe('before-older');
+
+    const newest = { ...older, id: 'newest', turnId: 'newest-turn' };
+    expect(controller.mergeLiveSegments([newest], 13, false)).toBe(true);
+    expect(turns.value.map(({ id }) => id)).toEqual(['older', 'recent', 'newest']);
+    expect(nextCursor.value).toBe('before-older');
+  });
+
+  it.each(['item', 'delta'] as const)(
+    'allows a replayed %s to patch a loaded Segment but not create a missing one',
+    (type) => {
+      const older = { ...turn(), id: 'old:segment:0', turnId: 'old', segmentIndex: 0 };
+      const recent = { ...turn(), id: 'new:segment:0', turnId: 'new', segmentIndex: 0 };
+      const { controller, turns, nextCursor } = state([older, recent]);
+      nextCursor.value = 'before-old';
+      controller.applySnapshot(
+        { turns: [recent], nextCursor: 'before-new', snapshotSequence: 12 },
+        'initial'
+      );
+      const apply = (index: number, sequence: number) => {
+        const target = {
+          turnId: 'old',
+          segmentId: `old:segment:${index}`,
+          segmentIndex: index,
+          itemId: `reply-${index}`
+        };
+        return type === 'item'
+          ? controller.mergeItem(
+              'run-1',
+              {
+                ...target,
+                kind: 'assistant_message',
+                status: 'IN_PROGRESS',
+                payload: { text: 'Reply' }
+              },
+              sequence
+            )
+          : controller.mergeTextDelta('run-1', { ...target, text: 'Reply' }, sequence);
+      };
+
+      expect(apply(0, 11)).toBe(true);
+      expect(apply(1, 12)).toBe(false);
+      controller.flushPendingTextDeltas();
+      expect(turns.value.map(({ id }) => id)).toEqual([older.id, recent.id]);
+      expect(turns.value[0]?.items[0]?.payload).toMatchObject({ text: 'Reply' });
+      expect(nextCursor.value).toBe('before-old');
+
+      expect(apply(1, 13)).toBe(true);
+      controller.flushPendingTextDeltas();
+      expect(turns.value.map(({ id }) => id)).toEqual([older.id, 'old:segment:1', recent.id]);
+    }
+  );
 
   it('keeps an idle send and streamed Agent reply when a later Watch snapshot covers only older history', () => {
     const previous = { ...turn('SUCCEEDED'), id: 'previous', runId: 'previous-run' };
@@ -619,15 +789,8 @@ describe('Web Conversation Projection State', () => {
     };
     const { turns, nextCursor, controller } = state([previous, active]);
     const replaceCached = vi.fn();
-    const snapshot = createWorkbenchConversationSnapshotService({
-      selectedSessionId: { value: 'session-1' } as never,
-      replaceCurrent: controller.replaceAuthoritative,
-      mergeCurrent: controller.mergeLatest,
-      currentWindow: () => ({ turns: turns.value, nextCursor: nextCursor.value }),
-      replaceCached
-    });
-    snapshot.apply(
-      'session-1',
+    controller.onWindowCommit(replaceCached);
+    controller.applySnapshot(
       { turns: [previous], nextCursor: null, snapshotSequence: 10 },
       'refresh'
     );
@@ -636,10 +799,7 @@ describe('Web Conversation Projection State', () => {
       'user_message',
       'assistant_message'
     ]);
-    expect(replaceCached).toHaveBeenLastCalledWith(
-      'session-1',
-      expect.objectContaining({ turns: [previous, active] })
-    );
+    expect(replaceCached).not.toHaveBeenCalled();
   });
 
   it('routes a late live delta by stable Segment ID after native history changes the Turn ID', () => {
@@ -665,6 +825,163 @@ describe('Web Conversation Projection State', () => {
     expect(turns.value[0]?.items[0]?.payload).toMatchObject({ text: 'Live reply' });
     expect(turns.value[0]?.runId).toBe('run-1');
   });
+
+  it('reconciles the latest six Segments in Node order without moving the loaded prefix or its cursor', () => {
+    const segment = (index: number): ConversationTurn => ({
+      ...turn('SUCCEEDED'),
+      id: `turn-${index}:segment:0`,
+      turnId: `turn-${index}`,
+      segmentIndex: 0,
+      startedAt: 1_000 - index
+    });
+    const cached = [...Array.from({ length: 35 }, (_, index) => segment(index)), segment(40)];
+    const overflow = vi.fn();
+    const { turns, nextCursor, controller } = state(cached, overflow);
+    nextCursor.value = 'cached-prefix-cursor';
+    const updated = { ...cached[33]!, rewind: { before: 'turn-32', after: 'turn-33' } };
+    const incoming = [segment(42), updated, segment(43), segment(34), segment(44), segment(45)];
+    const page = { turns: incoming, nextCursor: 'before-node-page', snapshotSequence: 42 };
+    expect(controller.reconcileInitial(page)).toBe(true);
+    expect(turns.value.map((value) => value.id)).toEqual(
+      [...cached.slice(0, 33), ...incoming].map(({ id }) => id)
+    );
+    expect(turns.value[0]).toBe(cached[0]);
+    expect(turns.value[34]!.rewind).toEqual(updated.rewind);
+    expect(turns.value[36]).toBe(cached[34]);
+    expect(nextCursor.value).toBe('cached-prefix-cursor');
+    expect(overflow).not.toHaveBeenCalled();
+    const merged = turns.value;
+    expect(controller.reconcileInitial({ ...page, snapshotSequence: 43 })).toBe(false);
+    expect(turns.value).toBe(merged);
+  });
+
+  it('keeps a confirmed Rewind boundary when initial reconciliation gets a Runtime Segment without it', () => {
+    const runtime = {
+      ...turn('RUNNING'),
+      id: 'turn-1:segment:0',
+      turnId: 'turn-1',
+      segmentIndex: 0
+    };
+    const cached = {
+      ...runtime,
+      status: 'SUCCEEDED',
+      rewind: { before: 'native-before', after: 'native-after' }
+    };
+    const { turns, controller } = state([cached]);
+    controller.reconcileInitial({ source: 'runtime', turns: [runtime], nextCursor: null });
+    expect(turns.value[0]).toMatchObject({ status: 'RUNNING', rewind: cached.rewind });
+
+    const rewind = { before: 'corrected-before', after: 'native-after' };
+    controller.reconcileInitial({
+      source: 'native',
+      turns: [{ ...cached, rewind }],
+      nextCursor: null
+    });
+    expect(turns.value[0]?.rewind).toEqual(rewind);
+
+    controller.replaceAuthoritative({ turns: [runtime], nextCursor: null });
+    expect(turns.value[0]?.rewind).toBeUndefined();
+  });
+
+  it.each(['older page', 'live update', 'refresh', 'cursor recovery'] as const)(
+    'does not keep a cursor past Segments dropped by the history budget: %s',
+    (source) => {
+      const { turns, nextCursor, projection } = createConversationProjectionState({
+        onRecentWindowOverflow: vi.fn(),
+        limitHistory: (values) => values.slice(-2)
+      });
+      const segment = (id: string) => ({ ...turn('SUCCEEDED'), id });
+      if (source === 'older page') {
+        projection.restoreWindow([segment('c')], 'before-c');
+        projection.mergeOlderPage({ turns: [segment('a'), segment('b')], nextCursor: 'before-a' });
+      } else {
+        projection.restoreWindow([segment('a'), segment('b'), segment('c')], 'before-a');
+        if (source === 'cursor recovery')
+          projection.recoverWindow({ turns: [segment('a'), segment('b')], nextCursor: 'before-a' });
+        else if (source === 'refresh')
+          projection.mergeLatest({ turns: [segment('c')], nextCursor: 'before-c' });
+        else
+          projection.mergeItem(
+            'run-1',
+            {
+              segmentId: 'c',
+              itemId: 'tool',
+              kind: 'tool_call',
+              status: 'COMPLETED',
+              payload: {}
+            },
+            1
+          );
+      }
+      expect(turns.value.map((value) => value.id)).toEqual(['b', 'c']);
+      expect(nextCursor.value).toBeNull();
+    }
+  );
+
+  it('closes pagination when the window budget cannot retain any of the older page', () => {
+    const { turns, nextCursor, projection } = createConversationProjectionState({
+      onRecentWindowOverflow: vi.fn(),
+      limitHistory: (values) => values.slice(-1)
+    });
+    const current = turn();
+    projection.restoreWindow([current], 'before-current');
+    projection.mergeOlderPage({
+      turns: [{ ...current, id: 'older' }],
+      nextCursor: 'before-older'
+    });
+    expect(turns.value).toEqual([current]);
+    expect(nextCursor.value).toBeNull();
+  });
+
+  it('does not treat a shared Segment as covering older Segments of the same Run', () => {
+    const earlier = { ...turn(), id: 'turn-1:segment:0', turnId: 'turn-1', segmentIndex: 0 };
+    const later = { ...earlier, id: 'turn-1:segment:1', segmentIndex: 1 };
+    const { controller, turns } = state([earlier, later]);
+    const item = { itemId: 'tool', kind: 'tool_call', status: 'COMPLETED', payload: {} };
+    const update = (segment: ConversationTurn, sequence: number) =>
+      controller.mergeItem('run-1', { ...item, segmentId: segment.id, turnId: 'turn-1' }, sequence);
+    controller.reconcileInitial({
+      turns: [later],
+      nextCursor: 'before-later',
+      snapshotSequence: 20
+    });
+    expect(update(earlier, 19)).toBe(true);
+    expect(update(later, 21)).toBe(true);
+    expect(turns.value.map((value) => value.items[0]!.id)).toEqual(['tool', 'tool']);
+  });
+
+  it.each(['disjoint', 'empty', 'reset', 'budget'] as const)(
+    'replaces the cached window and paging boundary on %s',
+    (reason) => {
+      const first = { ...turn('SUCCEEDED'), id: 'old:segment:0', segmentIndex: 0 };
+      const overlap = { ...first, id: 'old:segment:1', segmentIndex: 1 };
+      const latest = { ...first, id: 'new:segment:0' };
+      const {
+        turns,
+        nextCursor,
+        projection: controller
+      } = createConversationProjectionState({
+        onRecentWindowOverflow: vi.fn(),
+        limitHistory: (values) => (reason === 'budget' ? values.slice(-2) : [...values])
+      });
+      controller.restoreWindow([first, overlap], 'old-boundary');
+      const page = {
+        turns:
+          reason === 'empty'
+            ? []
+            : reason === 'reset'
+              ? [overlap]
+              : reason === 'budget'
+                ? [overlap, latest]
+                : [latest],
+        nextCursor: reason === 'empty' ? null : 'node-boundary'
+      };
+      const mode = reason === 'reset' ? 'reset' : 'initial';
+      expect(controller.applySnapshot(page, mode)).toEqual({ accepted: true, changed: true });
+      expect(turns.value).toEqual(page.turns);
+      expect(nextCursor.value).toBe(page.nextCursor);
+    }
+  );
 
   it('Keeps Turns ordered from oldest to newest after a live merge', () => {
     const earlier = { ...turn('SUCCEEDED'), startedAt: 10, completedAt: 10 };
@@ -718,9 +1035,8 @@ describe('Web Conversation Projection State', () => {
     const turns = { value: [turn()] };
     const scheduled: Array<() => void> = [];
     const controller = createConversationProjectionService({
-      turns: turns as never,
-      nextCursor: { value: null } as never,
-
+      currentWindow: () => ({ turns: turns.value, nextCursor: null }),
+      publishWindow: (page) => (turns.value = [...page.turns]),
       onRecentWindowOverflow: vi.fn(),
       limitHistory: (values) => [...values],
       scheduleTextDeltaFlush: (flush) => {
@@ -747,9 +1063,8 @@ describe('Web Conversation Projection State', () => {
     const turns = { value: [turn()] };
     let flush: (() => void) | undefined;
     const controller = createConversationProjectionService({
-      turns: turns as never,
-      nextCursor: { value: null } as never,
-
+      currentWindow: () => ({ turns: turns.value, nextCursor: null }),
+      publishWindow: (page) => (turns.value = [...page.turns]),
       onRecentWindowOverflow: vi.fn(),
       limitHistory: (values) => [...values],
       scheduleTextDeltaFlush: (operation) => {
@@ -777,6 +1092,34 @@ describe('Web Conversation Projection State', () => {
       status: 'COMPLETED',
       payload: { text: 'final' }
     });
+  });
+
+  it('publishes accepted text and terminal Run status together before the next browser frame', () => {
+    let window: ConversationWindow = { turns: [turn()], nextCursor: 'older' };
+    const publishWindow = vi.fn((page: ConversationWindow) => {
+      window = page;
+    });
+    const cancelFlush = vi.fn();
+    const controller = createConversationProjectionService({
+      currentWindow: () => window,
+      publishWindow,
+      onRecentWindowOverflow: vi.fn(),
+      limitHistory: (values) => [...values],
+      scheduleTextDeltaFlush: () => cancelFlush
+    });
+
+    expect(controller.mergeTextDelta('run-1', { itemId: 'reply', text: 'accepted' }, 2)).toBe(true);
+    expect(publishWindow).not.toHaveBeenCalled();
+
+    controller.syncRunStatus('run-1', 'SUCCEEDED');
+
+    expect(cancelFlush).toHaveBeenCalledOnce();
+    expect(publishWindow).toHaveBeenCalledOnce();
+    expect(window).toMatchObject({
+      turns: [{ status: 'SUCCEEDED', items: [{ id: 'reply', payload: { text: 'accepted' } }] }],
+      nextCursor: 'older'
+    });
+    expect(controller.mergeTextDelta('run-1', { itemId: 'reply', text: 'late' }, 3)).toBe(false);
   });
 
   it('keeps a streaming reply continuous when a projected collaboration message arrives', () => {
@@ -1684,6 +2027,45 @@ describe('Web Conversation Projection State', () => {
     }
   );
 
+  it('updates loaded Segments without inserting an unread Segment before its history page', () => {
+    const segment = (index: number): ConversationTurn => ({
+      ...turn('SUCCEEDED'),
+      id: `turn-1:segment:${index}`,
+      turnId: 'turn-1',
+      segmentIndex: index
+    });
+    const loaded = [segment(3), segment(4)];
+    const { turns, nextCursor, controller } = state(loaded);
+    nextCursor.value = 'before-3';
+    const patch = (index: number) => ({
+      ...segment(index),
+      items: [
+        { id: `tool-${index}`, kind: 'tool_call', status: 'COMPLETED', payload: { text: 'Done' } }
+      ]
+    });
+
+    expect(
+      controller.mergeLatest(
+        { turns: [patch(0)], nextCursor: 'before-3', snapshotSequence: 20 },
+        'segment-update'
+      )
+    ).toBe(false);
+    expect(turns.value).toBe(loaded);
+    expect(nextCursor.value).toBe('before-3');
+
+    controller.mergeOlderPage({ turns: [patch(0), segment(1), segment(2)], nextCursor: null });
+    expect(turns.value.map((entry) => entry.segmentIndex)).toEqual([0, 1, 2, 3, 4]);
+    expect(nextCursor.value).toBeNull();
+    expect(
+      controller.mergeLatest(
+        { turns: [patch(1)], nextCursor: null, snapshotSequence: 21 },
+        'segment-update'
+      )
+    ).toBe(true);
+    expect(turns.value.map((entry) => entry.segmentIndex)).toEqual([0, 1, 2, 3, 4]);
+    expect(turns.value[1]?.items).toEqual(patch(1).items);
+  });
+
   it('accepts a replayed tool completion for a loaded Segment omitted from the latest-six snapshot', () => {
     const loaded = Array.from({ length: 7 }, (_, index) => ({
       ...turn('SUCCEEDED'),
@@ -1727,6 +2109,118 @@ describe('Web Conversation Projection State', () => {
     });
     expect(turns.value).toHaveLength(7);
   });
+
+  it('rejects a pre-page patch only for a Segment inserted by history pagination', () => {
+    const segment = (index: number, text: string): ConversationTurn => ({
+      ...turn('SUCCEEDED'),
+      id: `turn-1:segment:${index}`,
+      turnId: 'turn-1',
+      segmentIndex: index,
+      items: [{ id: `tool-${index}`, kind: 'tool_call', status: 'COMPLETED', payload: { text } }]
+    });
+    const latest = segment(1, 'Cached');
+    const { turns, controller } = state([latest]);
+    const older = segment(0, 'Tool output from the page');
+    controller.mergeOlderPage({ turns: [older, latest], nextCursor: null, snapshotSequence: 20 });
+
+    const patch = (entry: ConversationTurn, sequence: number) =>
+      controller.mergeLatest(
+        { turns: [entry], nextCursor: null, snapshotSequence: sequence },
+        'segment-update'
+      );
+    expect(patch(segment(0, 'Earlier tool output'), 19)).toBe(false);
+    expect(patch(segment(1, 'Update to the cached Segment'), 19)).toBe(true);
+    expect(turns.value[0]?.items).toEqual(older.items);
+    expect(patch(segment(0, 'Later tool output'), 21)).toBe(true);
+  });
+
+  it('does not let an older-page read advance the recent window watermark', () => {
+    const recent = {
+      ...turn('SUCCEEDED'),
+      id: 'recent:segment:0',
+      turnId: 'recent',
+      segmentIndex: 0
+    };
+    const earlier = { ...recent, id: 'earlier:segment:0', turnId: 'earlier' };
+    const newest = { ...recent, id: 'newest:segment:0', turnId: 'newest' };
+    const { turns, controller } = state([recent]);
+    controller.mergeOlderPage({ turns: [earlier], nextCursor: null, snapshotSequence: 20 });
+    expect(
+      controller.reconcileInitial({
+        turns: [recent, newest],
+        nextCursor: 'before-recent',
+        snapshotSequence: 19
+      })
+    ).toBe(true);
+    expect(turns.value).toEqual([earlier, recent, newest]);
+  });
+
+  it('protects an older page Segment at its own watermark while admitting a live append', () => {
+    const earlier = { ...turn('SUCCEEDED'), id: 'earlier', turnId: 'turn-1', segmentIndex: 0 };
+    const recent = { ...earlier, id: 'recent', segmentIndex: 1 };
+    const newest = { ...earlier, id: 'newest', segmentIndex: 2, status: 'RUNNING' };
+    const { turns, nextCursor, controller } = state();
+    controller.applySnapshot(
+      { turns: [recent], nextCursor: 'older', snapshotSequence: 10 },
+      'reset'
+    );
+    controller.mergeOlderPage({ turns: [earlier], nextCursor: 'earliest', snapshotSequence: 12 });
+
+    expect(
+      controller.mergeLiveSegments([{ ...earlier, status: 'RUNNING' }, newest], 12, false)
+    ).toBe(true);
+    expect(turns.value).toEqual([earlier, recent, newest]);
+    expect(nextCursor.value).toBe('earliest');
+  });
+
+  it.each(['initial', 'refresh', 'cursor recovery'] as const)(
+    'filters late updates only for the covered Segment: %s',
+    (source) => {
+      const segment = (index: number, text: string): ConversationTurn => ({
+        ...turn(),
+        id: `turn-1:segment:${index}`,
+        turnId: 'turn-1',
+        segmentIndex: index,
+        items: [
+          {
+            id: `reply-${index}`,
+            kind: 'assistant_message',
+            status: 'IN_PROGRESS',
+            payload: { text }
+          }
+        ]
+      });
+      const earlier = segment(0, 'Earlier');
+      const current = segment(1, 'Current');
+      const { turns, controller } = state([earlier, current]);
+      const page = {
+        turns: [segment(1, 'Current from snapshot')],
+        nextCursor: 'older',
+        snapshotSequence: 12
+      };
+      if (source === 'initial') controller.reconcileInitial(page);
+      else if (source === 'refresh') controller.mergeLatest(page);
+      else controller.recoverWindow(page);
+
+      const event = (index: number) => ({
+        segmentId: `turn-1:segment:${index}`,
+        itemId: `reply-${index}`
+      });
+      expect(controller.mergeTextDelta('run-1', { ...event(1), text: ' from snapshot' }, 12)).toBe(
+        false
+      );
+      expect(controller.mergeLatest({ ...page, turns: [current] }, 'segment-update')).toBe(false);
+      expect(
+        controller.mergeTextDelta('run-1', { ...event(0), text: ' retained update' }, 11)
+      ).toBe(true);
+      expect(controller.mergeTextDelta('run-1', { ...event(1), text: ' + live' }, 13)).toBe(true);
+      controller.flushPendingTextDeltas();
+      expect(turns.value.map((turn) => turn.items[0]?.payload)).toEqual([
+        expect.objectContaining({ text: 'Earlier retained update' }),
+        expect.objectContaining({ text: 'Current from snapshot + live' })
+      ]);
+    }
+  );
 
   it('Preserves the older page cursor when a native history snapshot matches cached content', () => {
     const cached = { ...turn('SUCCEEDED'), startedAt: 20, completedAt: 20 };

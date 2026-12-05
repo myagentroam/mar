@@ -92,7 +92,7 @@ describe('Selected Workspace session performance', () => {
         return { nodeGeneration: 'generation' } as never;
       },
       sessionPathId: (id) => id,
-      applySnapshot: () => true,
+      applySnapshot: () => ({ accepted: true, changed: true }),
       applyEvent: (event) => {
         const payload = event.payload as { sessionId?: string; performance?: unknown };
         if (event.category === 'conversation' && payload.sessionId !== undefined)

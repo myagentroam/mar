@@ -174,7 +174,6 @@ describe('Workbench Event Projection', () => {
       runs: { value: [] },
       workspaceTarget: workspaceTargetRef({ value: 'node-1' }),
       selectedSessionId: { value: undefined },
-      conversationNextCursor: { value: null },
       cacheQueue: vi.fn(),
       mergeQueue: vi.fn(),
       mergeSessions: vi.fn(),
@@ -185,9 +184,7 @@ describe('Workbench Event Projection', () => {
       cacheRun: vi.fn(),
       acceptRun: (next: AgentRun) => next,
       openRun: vi.fn(),
-      markLiveTurn: vi.fn(),
-      cacheTurn: vi.fn(),
-      mergeTurns: () => false,
+      mergeLiveSegments: () => false,
       applyConversationSnapshot: () => false,
       mergeTextDelta: vi.fn(),
       invalidateWorkspace: vi.fn(),
@@ -215,7 +212,6 @@ describe('Workbench Event Projection', () => {
       runs: { value: [] },
       workspaceTarget: workspaceTargetRef({ value: 'node-1' }),
       selectedSessionId: { value: undefined },
-      conversationNextCursor: { value: null },
       cacheQueue: vi.fn(),
       mergeQueue: vi.fn(),
       mergeSessions,
@@ -226,9 +222,7 @@ describe('Workbench Event Projection', () => {
       cacheRun: vi.fn(),
       acceptRun: (next: AgentRun) => next,
       openRun: vi.fn(),
-      markLiveTurn: vi.fn(),
-      cacheTurn: vi.fn(),
-      mergeTurns: () => false,
+      mergeLiveSegments: () => false,
       applyConversationSnapshot: () => false,
       mergeTextDelta: vi.fn(),
       invalidateWorkspace: vi.fn(),
@@ -276,7 +270,6 @@ describe('Workbench Event Projection', () => {
       runs: { value: [] },
       workspaceTarget: workspaceTargetRef({ value: 'node-1' }),
       selectedSessionId: { value: 'bootstrap-1' },
-      conversationNextCursor: { value: null },
       cacheQueue,
       mergeQueue: vi.fn(),
       mergeSessions: vi.fn(),
@@ -287,9 +280,7 @@ describe('Workbench Event Projection', () => {
       cacheRun: vi.fn(),
       acceptRun: (next: AgentRun) => next,
       openRun: vi.fn(),
-      markLiveTurn: vi.fn(),
-      cacheTurn: vi.fn(),
-      mergeTurns: () => false,
+      mergeLiveSegments: () => false,
       applyConversationSnapshot: () => false,
       mergeTextDelta: vi.fn(),
       invalidateWorkspace: vi.fn(),
@@ -334,7 +325,6 @@ describe('Workbench Event Projection', () => {
       runs: { value: [] },
       workspaceTarget: workspaceTargetRef({ value: 'node-1' }, { value: 'workspace-1' }),
       selectedSessionId: { value: 'session-1' },
-      conversationNextCursor: { value: null },
       cacheQueue: cacheService.cacheQueue,
       mergeQueue,
       mergeSessions: vi.fn(),
@@ -345,9 +335,7 @@ describe('Workbench Event Projection', () => {
       cacheRun: vi.fn(),
       acceptRun: (next: AgentRun) => next,
       openRun: vi.fn(),
-      markLiveTurn: vi.fn(),
-      cacheTurn: vi.fn(),
-      mergeTurns: () => false,
+      mergeLiveSegments: () => false,
       applyConversationSnapshot: () => false,
       mergeTextDelta: vi.fn(),
       invalidateWorkspace: vi.fn(),
@@ -482,7 +470,7 @@ describe('Workbench Event Projection', () => {
     await Promise.resolve();
     await service.refreshRecentConversationTurns();
     pending[1]?.(segmentPage([turn('stale-recent')], 'stale-cursor') as never);
-    await Promise.resolve();
+    await vi.waitFor(() => expect(pending).toHaveLength(3));
     pending[2]?.(segmentPage([turn('latest-recent')], 'latest-cursor') as never);
     await recent;
     pending[0]?.(segmentPage([turn('stale-older')], 'older-cursor') as never);
@@ -516,7 +504,6 @@ describe('Workbench Event Projection', () => {
         } as AgentRun
       ]
     };
-    const nextCursor = { value: 'runtime-cursor' as string | null };
     const mergeItem = vi.fn();
     const mergeTextDelta = vi.fn();
     const service = createWorkbenchEventProjectionService({
@@ -525,7 +512,6 @@ describe('Workbench Event Projection', () => {
       runs,
       workspaceTarget: workspaceTargetRef({ value: 'node-1' }),
       selectedSessionId: { value: 'session-1' },
-      conversationNextCursor: nextCursor,
       cacheQueue: vi.fn(),
       mergeQueue: vi.fn(),
       mergeSessions: (incoming: readonly Session[]) => {
@@ -538,9 +524,7 @@ describe('Workbench Event Projection', () => {
       cacheRun: vi.fn(),
       acceptRun: (next: AgentRun) => next,
       openRun: vi.fn(),
-      markLiveTurn: vi.fn(),
-      cacheTurn: vi.fn(),
-      mergeTurns: () => false,
+      mergeLiveSegments: () => false,
       applyConversationSnapshot: () => false,
       mergeItem,
       mergeTextDelta,
@@ -560,9 +544,6 @@ describe('Workbench Event Projection', () => {
         }
       }
     });
-
-    // SDK Runtime remains authoritative after completion; its pagination cursor stays valid.
-    expect(nextCursor.value).toBe('runtime-cursor');
 
     service.apply({
       nodeId: 'node-1',
@@ -671,7 +652,6 @@ describe('Workbench Event Projection', () => {
         runs,
         workspaceTarget: workspaceTargetRef({ value: 'node-1' }),
         selectedSessionId: { value: selectedSessionId },
-        conversationNextCursor: { value: 'runtime-cursor' },
         cacheQueue: vi.fn(),
         mergeQueue: vi.fn(),
         mergeSessions: (incoming: readonly Session[]) => {
@@ -700,9 +680,7 @@ describe('Workbench Event Projection', () => {
         cacheRun: vi.fn(),
         acceptRun: (next: AgentRun) => next,
         openRun: vi.fn(),
-        markLiveTurn: vi.fn(),
-        cacheTurn: vi.fn(),
-        mergeTurns: () => false,
+        mergeLiveSegments: () => false,
         applyConversationSnapshot: () => false,
         mergeItem: vi.fn(),
         mergeTextDelta: vi.fn(),
@@ -749,16 +727,11 @@ describe('Segment-only conversation ingress', () => {
   it.each([undefined, [{ id: 'malformed', items: [] }]])(
     'rejects raw Turn fallback when Segments are %j',
     (segments) => {
-      const mergeTurns = vi.fn();
-      const cacheTurn = vi.fn();
-      const markLiveTurn = vi.fn();
+      const mergeLiveSegments = vi.fn();
       const service = createWorkbenchEventProjectionService({
         workspaceTarget: workspaceTargetRef({ value: 'node-1' }),
         selectedSessionId: { value: 'session-1' },
-        conversationNextCursor: { value: null },
-        mergeTurns,
-        cacheTurn,
-        markLiveTurn
+        mergeLiveSegments
       } as never);
       service.apply({
         nodeId: 'node-1',
@@ -769,9 +742,7 @@ describe('Segment-only conversation ingress', () => {
           ...(segments === undefined ? {} : { segments })
         }
       });
-      expect(mergeTurns).not.toHaveBeenCalled();
-      expect(cacheTurn).not.toHaveBeenCalled();
-      expect(markLiveTurn).not.toHaveBeenCalled();
+      expect(mergeLiveSegments).not.toHaveBeenCalled();
     }
   );
 });

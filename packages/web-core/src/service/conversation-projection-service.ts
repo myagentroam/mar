@@ -1,10 +1,9 @@
-import { ref, shallowRef, type Ref } from 'vue';
+import { computed, shallowRef } from 'vue';
 import { conversationProcessGroupSchema } from '@myagentroam/protocol';
 import {
   CONVERSATION_RECENT_SEGMENT_BUFFER_LIMIT,
   CONVERSATION_RECENT_SEGMENT_LIMIT,
   conversationPayload,
-  conversationTurnHasRunId,
   reconcileOptimisticConversationTurns,
   isOptimisticSteerItem,
   limitConversationPayloadText,
@@ -19,6 +18,7 @@ import type { ConversationTurn, ConversationTurnPage } from '../model/workbench.
 import {
   latestConversationProjectionIndex,
   mergeConversationProjectionUnits,
+  retainConversationRewind,
   syncConversationRunStatus
 } from '../util/conversation-segments.js';
 
@@ -47,17 +47,38 @@ function sameProjectionValue(previous: unknown, next: unknown): boolean {
   );
 }
 
+export interface ConversationWindow {
+  readonly turns: readonly ConversationTurn[];
+  readonly nextCursor: string | null;
+}
+
+export type ConversationSnapshotMode = 'initial' | 'refresh' | 'reset';
+export type ConversationSnapshotResult = { readonly accepted: boolean; readonly changed: boolean };
+type RetainedCursorRecovery =
+  | { readonly outcome: 'exhausted' }
+  | {
+      readonly outcome: 'retry';
+      readonly cursor: string;
+      readonly isCurrent: () => boolean;
+      readonly applyPage: (page: ConversationTurnPage) => void;
+    };
+export type ConversationCursorRecovery = RetainedCursorRecovery | { readonly outcome: 'stale' };
+
 export function createConversationProjectionState(options: {
   readonly onRecentWindowOverflow: () => void;
   readonly limitHistory: (turns: readonly ConversationTurn[]) => ConversationTurn[];
+  readonly scheduleTextDeltaFlush?: (flush: () => void) => () => void;
 }) {
   // Projection updates replace immutable windows; deep proxies break history/cache identities.
-  const turns = shallowRef<ConversationTurn[]>([]);
-  const nextCursor = ref<string | null>(null);
-  const projection = createConversationProjectionService({ ...options, turns, nextCursor });
+  const window = shallowRef<ConversationWindow>({ turns: [], nextCursor: null });
+  const projection = createConversationProjectionService({
+    ...options,
+    currentWindow: () => window.value,
+    publishWindow: (next) => (window.value = next)
+  });
   return {
-    turns: turns as Readonly<Ref<readonly ConversationTurn[]>>,
-    nextCursor: nextCursor as Readonly<Ref<string | null>>,
+    turns: computed<readonly ConversationTurn[]>(() => window.value.turns),
+    nextCursor: computed(() => window.value.nextCursor),
     projection
   };
 }
@@ -66,12 +87,43 @@ export function createConversationProjectionState(options: {
  * publishes only its final window; subscription and rendering lifecycles remain with callers.
  */
 export function createConversationProjectionService(options: {
-  readonly turns: Ref<ConversationTurn[]>;
-  readonly nextCursor: Ref<string | null>;
+  readonly currentWindow: () => ConversationWindow;
+  readonly publishWindow: (window: ConversationWindow) => void;
   readonly onRecentWindowOverflow: () => void;
   readonly limitHistory: (turns: readonly ConversationTurn[]) => ConversationTurn[];
   readonly scheduleTextDeltaFlush?: (flush: () => void) => () => void;
 }) {
+  let stagedWindow: ConversationWindow | undefined;
+  const currentWindow = () => stagedWindow ?? options.currentWindow();
+  const turns = () => currentWindow().turns;
+  const cursor = () => currentWindow().nextCursor;
+  let onCommit: ((window: ConversationWindow) => void) | undefined;
+  function publish(next: readonly ConversationTurn[], nextCursor = cursor(), cache = true): void {
+    const previous = currentWindow();
+    if (next === previous.turns && nextCursor === previous.nextCursor) return;
+    const window = { turns: next, nextCursor };
+    if (stagedWindow !== undefined) {
+      stagedWindow = window;
+      return;
+    }
+    // Cache the same immutable window. Restore is a read, not a write to the cache.
+    if (cache) onCommit?.(window);
+    options.publishWindow(window);
+  }
+  // Publish related text, status and boundary changes as one observable window update.
+  function commitWindow<T>(apply: () => T): T {
+    stagedWindow = options.currentWindow();
+    try {
+      const result = apply();
+      const window = stagedWindow;
+      stagedWindow = undefined;
+      publish(window.turns, window.nextCursor);
+      return result;
+    } finally {
+      stagedWindow = undefined;
+    }
+  }
+
   const liveSequences = new Map<string, number>();
   const itemSequences = new Map<string, number>();
   const snapshotSequences = new Map<string, number>();
@@ -85,7 +137,6 @@ export function createConversationProjectionService(options: {
       readonly turnId?: string;
       readonly segmentId?: string;
       readonly segmentIndex?: number;
-      readonly chunks: Array<{ readonly text: string; readonly sequence: number | undefined }>;
       text: string;
       sequence?: number;
       createdAt: number;
@@ -114,37 +165,22 @@ export function createConversationProjectionService(options: {
     previous: readonly ConversationTurn[],
     next: readonly ConversationTurn[]
   ): void {
-    if (next.length < previous.length) {
-      const retained = new Set(next.map((turn) => turnKey(turn)));
-      const retainedRuns = new Set(next.map((turn) => turn.runId));
-      for (const turn of previous) {
-        if (retained.has(turnKey(turn))) continue;
-        liveSequences.delete(turnKey(turn));
-        const itemPrefix = `${turnKey(turn)}:`;
-        for (const key of itemSequences.keys())
-          if (key.startsWith(itemPrefix)) itemSequences.delete(key);
-        if (conversationTurnHasRunId(turn) && !retainedRuns.has(turn.runId))
-          snapshotSequences.delete(turn.runId);
-      }
+    const retained = new Set(next.map(turnKey));
+    for (const turn of previous) {
+      const key = turnKey(turn);
+      if (retained.has(key)) continue;
+      liveSequences.delete(key);
+      snapshotSequences.delete(key);
+      const itemPrefix = `${key}:`;
+      for (const item of itemSequences.keys())
+        if (item.startsWith(itemPrefix)) itemSequences.delete(item);
     }
   }
 
-  function installTurns(next: readonly ConversationTurn[]): void {
-    discardRemovedTurnSequences(options.turns.value, next);
-    options.turns.value = [...next];
-  }
-
-  function limitTurns(): void {
-    installTurns(options.limitHistory(options.turns.value));
-  }
-
-  function collapseRecentWindow(): boolean {
-    if (options.turns.value.length <= CONVERSATION_RECENT_SEGMENT_BUFFER_LIMIT) return false;
-    installTurns(
-      limitRecentConversationSegments(options.turns.value, CONVERSATION_RECENT_SEGMENT_LIMIT)
-    );
-    options.nextCursor.value = null;
-    return true;
+  function publishBounded(next: ConversationTurn[]): void {
+    const bounded = options.limitHistory(next);
+    if (bounded.length < next.length) discardRemovedTurnSequences(next, bounded);
+    publish(bounded, bounded.length < next.length ? null : cursor());
   }
 
   function resetHistory(): void {
@@ -162,49 +198,190 @@ export function createConversationProjectionService(options: {
 
   function restoreWindow(turns: readonly ConversationTurn[], nextCursor: string | null): void {
     resetHistory();
-    options.turns.value = [...turns];
-    options.nextCursor.value = nextCursor;
+    publish(turns, nextCursor, false);
   }
 
-  function mergeOlderPage(page: Pick<ConversationTurnPage, 'turns' | 'nextCursor'>): void {
-    const known = new Set(options.turns.value.map((turn) => turn.id));
-    options.turns.value = options.limitHistory([
-      ...page.turns.filter((turn) => !known.has(turn.id)),
-      ...options.turns.value
-    ]);
-    options.nextCursor.value = page.nextCursor;
+  function mergeOlderPage(page: ConversationTurnPage, recoveryBoundary?: string): void {
+    const prior = turns();
+    let merged: readonly ConversationTurn[];
+    if (recoveryBoundary !== undefined) {
+      const boundaryIndex = prior.findIndex((turn) => turn.id === recoveryBoundary);
+      // An initial snapshot can replace an interior boundary without changing the visible head.
+      // Even an empty retry must still prove its boundary before clearing the visible cursor.
+      if (boundaryIndex < 0) return;
+      if (page.turns.length === 0) merged = prior;
+      else {
+        const known = new Map(prior.slice(0, boundaryIndex).map((turn) => [turn.id, turn]));
+        const suffix = prior.slice(boundaryIndex);
+        const suffixIds = new Set(suffix.map((turn) => turn.id));
+        // A repaired cursor reads the contiguous prefix of its own (possibly interior) boundary.
+        // Reuse shared bodies, but don't splice in cached gaps from the invalid paging chain.
+        merged = [
+          ...page.turns
+            .filter((turn) => !suffixIds.has(turn.id))
+            .map((turn) => known.get(turn.id) ?? turn),
+          ...suffix
+        ];
+      }
+    } else merged = insertOlderPage(prior, page.turns);
+    const bounded = options.limitHistory(merged);
+    discardRemovedTurnSequences(prior, bounded);
+    // An older page covers only newly adopted units, not overlaps or the latest window.
+    const priorIds = new Set(prior.map((turn) => turn.id));
+    for (const turn of bounded)
+      if (!priorIds.has(turn.id)) recordSnapshot(turn, page.snapshotSequence);
+    const head = bounded[0]?.id;
+    const nextCursor =
+      head === page.turns[0]?.id || page.nextCursor === null
+        ? page.nextCursor
+        : bounded.length === merged.length &&
+            recoveryBoundary === undefined &&
+            head === prior[0]?.id
+          ? cursor()
+          : null;
+    publish(bounded, nextCursor);
   }
 
-  function recoverWindow(page: ConversationTurnPage): void {
+  function insertOlderPage(
+    current: readonly ConversationTurn[],
+    incoming: readonly ConversationTurn[]
+  ): ConversationTurn[] {
+    const known = new Map(current.map((turn, index) => [turn.id, index]));
+    const merged: ConversationTurn[] = [];
+    let offset = 0;
+    let insert: ConversationTurn[] = [];
+    // Use shared Segments as ordering anchors without replacing their displayed bodies.
+    for (const turn of incoming) {
+      const anchor = known.get(turn.id);
+      if (anchor === undefined) insert.push(turn);
+      else if (anchor >= offset) {
+        merged.push(...current.slice(offset, anchor), ...insert, current[anchor]!);
+        offset = anchor + 1;
+        insert = [];
+      }
+    }
+    merged.push(...insert, ...current.slice(offset));
+    return merged;
+  }
+
+  function recoverWindow(page: ConversationTurnPage): ConversationCursorRecovery {
+    return commitWindow(() => reconcileRecovery(page));
+  }
+
+  function reconcileRecovery(page: ConversationTurnPage): ConversationCursorRecovery {
     // Apply accepted text to its current Segment before merging an older snapshot.
     flushPendingTextDeltas();
-    const priorTurns = options.turns.value;
+    const priorTurns = turns();
     const previous = new Map(priorTurns.map((turn) => [turnKey(turn), turn]));
+    if (!page.turns.some((turn) => previous.has(turnKey(turn)))) {
+      if (staleSnapshot(page)) return { outcome: 'stale' };
+      // The new cursor is relative to this window, not to an unrelated cached prefix.
+      if (page.turns.length > 0) {
+        replaceWindow(page);
+        return recoveredCursor(page, turns());
+      }
+    }
     // Even an older snapshot can repair the cursor and fill missing history.
     const incoming = page.turns.map((turn) => {
       const prior = previous.get(turnKey(turn));
-      return prior !== undefined && hasNewerProjection(turn, page.snapshotSequence) ? prior : turn;
+      if (prior === undefined) return turn;
+      if (hasNewerProjection(turn, page.snapshotSequence)) return prior;
+      const next = retainConversationRewind(prior, turn);
+      return sameProjectionValue(prior, next) ? prior : next;
     });
-    options.turns.value = options.limitHistory(
-      mergeConversationProjectionUnits(priorTurns, incoming)
-    );
-    options.nextCursor.value = page.nextCursor;
+    const merged = mergeConversationProjectionUnits(priorTurns, incoming);
+    const bounded = options.limitHistory(merged);
+    if (bounded.length < merged.length) discardRemovedTurnSequences(merged, bounded);
+    // The recovery reads the recent window. A delayed initial must not remove newer tail
+    // units that it never saw, even if its shared units pass the per-Segment checks.
+    if (incoming.length > 0) recordRecentSnapshot(page, bounded);
+    const recovery = recoveredCursor(page, bounded);
+    // Only a retained Segment can anchor the retry. An interior boundary belongs to the
+    // retry, not the visible head; preserve that head's cursor until the retry commits.
+    const nextCursor =
+      recovery.outcome !== 'retry'
+        ? null
+        : bounded[0]?.id === page.turns[0]?.id
+          ? recovery.cursor
+          : bounded[0]?.id === priorTurns[0]?.id
+            ? cursor()
+            : null;
+    publish(bounded, nextCursor);
+    return recovery;
   }
 
-  function clearCursor(): void {
-    options.nextCursor.value = null;
+  function recoveredCursor(
+    page: ConversationTurnPage,
+    retained: readonly ConversationTurn[]
+  ): RetainedCursorRecovery {
+    const beforeSegmentId = page.turns[0]?.id;
+    if (page.nextCursor === null || beforeSegmentId === undefined) return { outcome: 'exhausted' };
+    const boundaryIndex = retained.findIndex((turn) => turn.id === beforeSegmentId);
+    if (boundaryIndex < 0) return { outcome: 'exhausted' };
+    // A retry replaces the prefix before its boundary. Bind that exact order, not the
+    // entire window or the bodies, so unrelated streaming updates do not cancel paging.
+    const prefix = retained.slice(0, boundaryIndex + 1).map((turn) => turn.id);
+    return {
+      outcome: 'retry',
+      cursor: page.nextCursor,
+      isCurrent: () => {
+        const current = turns();
+        return prefix.every((id, index) => id === current[index]?.id);
+      },
+      applyPage: (olderPage) => mergeOlderPage(olderPage, beforeSegmentId)
+    };
   }
 
-  function syncRunStatus(runId: string, status: ConversationTurn['status']): void {
-    options.turns.value = syncConversationRunStatus(options.turns.value, runId, status);
+  function applyRunStatus(
+    runId: string,
+    status: ConversationTurn['status'],
+    execution?: { readonly turnId: string; readonly sequence: number; readonly createdAt: number }
+  ): void {
+    commitWindow(() => {
+      const terminal = completedConversationTurnStatus(status);
+      // Compose the status with the current body after draining already admitted text.
+      // In particular, a terminal frame must not close the Turn against a pre-flush body.
+      if (terminal || execution !== undefined) flushPendingTextDeltas();
+      const prior = turns();
+      if (execution !== undefined) {
+        if (execution.sequence < latestSequence) return;
+        // Persisted full Turns may omit their runtime association. Bind only the exact Turn,
+        // never one already associated with a different Run.
+        const index = prior.findIndex(
+          (turn) => turn.id === execution.turnId && (turn.runId === null || turn.runId === runId)
+        );
+        const turn = prior[index];
+        if (turn === undefined || hasNewerProjection(turn, execution.sequence)) return;
+        const updated: ConversationTurn = {
+          ...turn,
+          runId,
+          status,
+          completedAt: terminal ? execution.createdAt : null,
+          items: terminal
+            ? turn.items.map((item) =>
+                item.kind === 'assistant_message' && item.status === 'IN_PROGRESS'
+                  ? { ...item, status: 'COMPLETED', completedAt: execution.createdAt }
+                  : item
+              )
+            : turn.items
+        };
+        markLive(turn, execution.sequence);
+        if (!sameProjectionValue(turn, updated))
+          publish(prior.map((candidate, position) => (position === index ? updated : candidate)));
+        return;
+      }
+      const next = syncConversationRunStatus(prior, runId, status);
+      if (next.some((turn, index) => turn !== prior[index])) publish(next);
+    });
   }
 
-  function clearSession(sessionId: string, runIds: readonly string[]): void {
+  function clearSession(sessionId: string): void {
     flushPendingTextDeltas();
     const prefix = `${sessionId}:`;
     for (const key of liveSequences.keys()) if (key.startsWith(prefix)) liveSequences.delete(key);
     for (const key of itemSequences.keys()) if (key.startsWith(prefix)) itemSequences.delete(key);
-    for (const runId of runIds) snapshotSequences.delete(runId);
+    for (const key of snapshotSequences.keys())
+      if (key.startsWith(prefix)) snapshotSequences.delete(key);
   }
 
   function markLive(turn: ConversationTurn, sequence?: number): void {
@@ -215,38 +392,49 @@ export function createConversationProjectionService(options: {
   }
 
   function latestRunProjectionIndex(runId: string, turnId?: string): number {
-    return latestConversationProjectionIndex(options.turns.value, runId, turnId);
+    return latestConversationProjectionIndex(turns(), runId, turnId);
   }
 
-  function coveredBySnapshot(runId: string, sequence?: number): boolean {
-    return sequence !== undefined && sequence <= (snapshotSequences.get(runId) ?? -1);
+  function coveredBySnapshot(turn: ConversationTurn, sequence?: number): boolean {
+    return sequence !== undefined && sequence <= (snapshotSequences.get(turnKey(turn)) ?? -1);
+  }
+
+  // Replay can update loaded Segments, but only a newer live event can extend the window.
+  function canInsertLiveSegment(sequence: number | undefined): boolean {
+    return sequence === undefined || sequence > latestSequence;
   }
 
   /** One identity resolver for full Items and streaming deltas. */
-  function resolveProjection(runId: string, event: Record<string, unknown>): number {
+  function resolveProjection(
+    runId: string,
+    event: Record<string, unknown>,
+    sequence?: number
+  ): number {
     const segmentId = typeof event.segmentId === 'string' ? event.segmentId : undefined;
     const turnId = typeof event.turnId === 'string' ? event.turnId : undefined;
     if (segmentId === undefined) {
-      if (typeof event.itemId === 'string') {
-        const existing = options.turns.value.findIndex(
-          (turn) =>
-            turn.runId === runId &&
-            (turnId === undefined || (turn.turnId ?? turn.id) === turnId) &&
-            turn.items.some((item) => item.id === event.itemId)
-        );
-        if (existing >= 0) return existing;
-      }
-      return latestRunProjectionIndex(runId, turnId);
+      const existing =
+        typeof event.itemId === 'string'
+          ? turns().findIndex(
+              (turn) =>
+                turn.runId === runId &&
+                (turnId === undefined || (turn.turnId ?? turn.id) === turnId) &&
+                turn.items.some((item) => item.id === event.itemId)
+            )
+          : -1;
+      const index = existing >= 0 ? existing : latestRunProjectionIndex(runId, turnId);
+      const turn = turns()[index];
+      return turn === undefined || coveredBySnapshot(turn, sequence) ? -1 : index;
     }
-    const existing = options.turns.value.findIndex(
+    const existing = turns().findIndex(
       (turn) => turn.id === segmentId && (turn.runId === runId || turn.runId === null)
     );
     if (existing >= 0) {
+      const turn = turns()[existing]!;
+      if (coveredBySnapshot(turn, sequence)) return -1;
       // Native history may omit runtime identity; the matching live event restores it.
-      if (options.turns.value[existing]!.runId === null)
-        options.turns.value = options.turns.value.map((turn, index) =>
-          index === existing ? { ...turn, runId } : turn
-        );
+      if (turn.runId === null)
+        publish(turns().map((turn, index) => (index === existing ? { ...turn, runId } : turn)));
       return existing;
     }
     if (
@@ -258,14 +446,13 @@ export function createConversationProjectionService(options: {
       return -1;
     // Apply queued text before closing its Segment; frame batching must not change event order.
     flushPendingTextDeltas();
+    if (!canInsertLiveSegment(sequence)) return -1;
     const managedIndex = latestRunProjectionIndex(runId, turnId);
     const previousIndex =
       managedIndex >= 0
         ? managedIndex
-        : options.turns.value.findLastIndex(
-            (turn) => turn.turnId === turnId && turn.runId === null
-          );
-    const previous = options.turns.value[previousIndex];
+        : turns().findLastIndex((turn) => turn.turnId === turnId && turn.runId === null);
+    const previous = turns()[previousIndex];
     if (previous === undefined) return -1;
     const segmentIndex = event.segmentIndex;
     // Missing older units are outside this window, not new live Segments.
@@ -280,18 +467,22 @@ export function createConversationProjectionService(options: {
       startedAt: null,
       completedAt: null
     };
-    options.turns.value = mergeConversationProjectionUnits(options.turns.value, [
+    const merged = mergeConversationProjectionUnits(turns(), [
       { ...previous, status: 'SUCCEEDED' },
       created
     ]);
-    if (collapseRecentWindow()) options.onRecentWindowOverflow();
-    return options.turns.value.findIndex((turn) => turn.id === segmentId && turn.runId === runId);
+    if (merged.length > CONVERSATION_RECENT_SEGMENT_BUFFER_LIMIT) {
+      const bounded = limitRecentConversationSegments(merged, CONVERSATION_RECENT_SEGMENT_LIMIT);
+      discardRemovedTurnSequences(merged, bounded);
+      publish(bounded, null);
+      options.onRecentWindowOverflow();
+    } else publish(merged);
+    return turns().findIndex((turn) => turn.id === segmentId && turn.runId === runId);
   }
 
   function streamingTarget(runId: string, payload: Record<string, unknown>, sequence?: number) {
-    if (coveredBySnapshot(runId, sequence)) return undefined;
-    const turnIndex = resolveProjection(runId, payload);
-    const turn = options.turns.value[turnIndex];
+    const turnIndex = resolveProjection(runId, payload, sequence);
+    const turn = turns()[turnIndex];
     if (turn === undefined || completedConversationTurnStatus(turn.status)) return undefined;
     const itemId = typeof payload.itemId === 'string' ? payload.itemId : undefined;
     const current =
@@ -320,10 +511,9 @@ export function createConversationProjectionService(options: {
     const { itemId, kind, status } = event;
     if (typeof itemId !== 'string' || typeof kind !== 'string' || typeof status !== 'string')
       return false;
-    if (coveredBySnapshot(runId, sequence)) return false;
-    const turnIndex = resolveProjection(runId, event);
+    const turnIndex = resolveProjection(runId, event, sequence);
     if (turnIndex < 0) return false;
-    const turn = options.turns.value[turnIndex]!;
+    const turn = turns()[turnIndex]!;
     const existingIndex = turn.items.findIndex((item) => item.id === itemId);
     const current = existingIndex < 0 ? undefined : turn.items[existingIndex];
     const sequenceKey = itemKey(turn, itemId);
@@ -377,14 +567,14 @@ export function createConversationProjectionService(options: {
     };
     if (existingIndex < 0) items.push(item);
     else items.splice(existingIndex, 1, item);
-    options.turns.value = options.turns.value.map((candidate, index) =>
+    const next = turns().map((candidate, index) =>
       index === turnIndex
         ? { ...candidate, items, startedAt: candidate.startedAt ?? item.startedAt }
         : candidate
     );
     if (sequence !== undefined) itemSequences.set(sequenceKey, sequence);
     markLive(turn, sequence);
-    limitTurns();
+    publishBounded(next);
     return true;
   }
 
@@ -443,20 +633,18 @@ export function createConversationProjectionService(options: {
     const items = [...turn.items];
     if (existingIndex < 0) items.push(item);
     else items.splice(existingIndex, 1, item);
-    options.turns.value = options.turns.value.map((candidate, index) =>
+    const next = turns().map((candidate, index) =>
       index === turnIndex
         ? { ...candidate, items, startedAt: candidate.startedAt ?? item.startedAt }
         : candidate
     );
     if (sequence !== undefined) itemSequences.set(sequenceKey, sequence);
     pendingDeltaBytes += deltaEncoder.encode(text).byteLength;
-    if (pendingDeltaBytes >= 64 * 1024) {
-      markLive(turn, sequence);
-      limitTurns();
-      pendingDeltaBytes = 0;
-      return true;
-    }
     markLive(turn, sequence);
+    if (pendingDeltaBytes >= 64 * 1024) {
+      pendingDeltaBytes = 0;
+      publishBounded(next);
+    } else publish(next);
     return true;
   }
 
@@ -510,13 +698,11 @@ export function createConversationProjectionService(options: {
           ? {}
           : { segmentId: turn.id, segmentIndex: turn.segmentIndex }),
         text,
-        chunks: [{ text, sequence }],
         ...(sequence === undefined ? {} : { sequence }),
         createdAt
       });
     } else {
       pending.text += text;
-      pending.chunks.push({ text, sequence });
       if (sequence !== undefined) pending.sequence = sequence;
     }
     if (!textDeltaFlushScheduled) {
@@ -533,9 +719,10 @@ export function createConversationProjectionService(options: {
   }
 
   function recordSnapshot(turn: ConversationTurn, sequence: number | undefined): void {
-    markLive(turn, sequence);
-    if (!conversationTurnHasRunId(turn) || sequence === undefined) return;
-    snapshotSequences.set(turn.runId, Math.max(snapshotSequences.get(turn.runId) ?? 0, sequence));
+    if (sequence === undefined) return;
+    // Only this Segment is covered, even when the same Run owns units outside the page.
+    const key = turnKey(turn);
+    snapshotSequences.set(key, Math.max(snapshotSequences.get(key) ?? 0, sequence));
   }
 
   function staleSnapshot(page: ConversationTurnPage): boolean {
@@ -546,30 +733,47 @@ export function createConversationProjectionService(options: {
     turn: ConversationTurn,
     snapshotSequence: number | undefined
   ): boolean {
-    const liveSequence = liveSequences.get(turnKey(turn));
+    const key = turnKey(turn);
     return (
-      liveSequence !== undefined &&
       snapshotSequence !== undefined &&
-      liveSequence > snapshotSequence
+      Math.max(liveSequences.get(key) ?? -1, snapshotSequences.get(key) ?? -1) > snapshotSequence
     );
   }
 
-  function mergeLatest(page: ConversationTurnPage, scope?: 'segment-update'): boolean {
+  function mergeLatest(
+    page: ConversationTurnPage,
+    scope?: 'segment-update' | 'snapshot' | 'live'
+  ): boolean {
     flushPendingTextDeltas();
+    // A live event at or below the window watermark can patch uncovered loaded
+    // Segments, but cannot insert history. A read at the same watermark can still
+    // bring new native history or metadata, so snapshot admission stays strict <.
+    if (scope === 'live' && !canInsertLiveSegment(page.snapshotSequence)) scope = 'segment-update';
     // A targeted update does not replace the page or cover unrelated Segments in its Run.
     if (scope !== 'segment-update' && staleSnapshot(page)) return false;
-    const priorTurns = options.turns.value;
-    const pageTurns = page.turns.map(limitConversationSegmentText);
-    const incoming = pageTurns;
+    const priorTurns = turns();
     const previous = new Map(priorTurns.map((turn) => [turn.id, turn]));
+    // Paging owns insertion of older history. It can also cover a Segment at a
+    // higher sequence than the recent window, so check coverage even on live appends.
+    const live = scope === 'segment-update' || scope === 'live';
+    const pageTurns = live
+      ? page.turns.filter(
+          (turn) =>
+            (scope !== 'segment-update' || previous.get(turn.id)?.sessionId === turn.sessionId) &&
+            !coveredBySnapshot(turn, page.snapshotSequence)
+        )
+      : page.turns;
+    if (pageTurns.length === 0) return false;
+    const incoming = pageTurns.map(limitConversationSegmentText);
     const mergedIncoming = incoming.map((turn) => {
       const previousTurn = previous.get(turn.id);
-      if (previousTurn === undefined) {
-        markLive(turn, page.snapshotSequence);
-        return turn;
-      }
-      if (hasNewerProjection(turn, page.snapshotSequence)) return previousTurn;
+      if (previousTurn !== undefined && hasNewerProjection(turn, page.snapshotSequence))
+        return previousTurn;
+      // Unsegmented runtime merges can install a Hosted Turn immediately before applying
+      // an Item from that same event. They mark progress but do not cover the Item.
+      if (turn.segmentIndex !== undefined) recordSnapshot(turn, page.snapshotSequence);
       markLive(turn, page.snapshotSequence);
+      if (previousTurn === undefined) return turn;
       const localSteers = previousTurn.items.filter(isOptimisticSteerItem);
       return localSteers.length === 0
         ? turn
@@ -585,7 +789,9 @@ export function createConversationProjectionService(options: {
       .slice(previousTailIndex + 1)
       .some((turn) => !previous.has(turn.id));
     const overflowed =
-      appendsNewTurn && mergedTurns.length > CONVERSATION_RECENT_SEGMENT_BUFFER_LIMIT;
+      scope !== 'snapshot' &&
+      appendsNewTurn &&
+      mergedTurns.length > CONVERSATION_RECENT_SEGMENT_BUFFER_LIMIT;
     const nextTurns = options
       .limitHistory(
         overflowed
@@ -599,80 +805,158 @@ export function createConversationProjectionService(options: {
     const changed =
       priorTurns.length !== nextTurns.length ||
       priorTurns.some((turn, index) => turn !== nextTurns[index]);
-    discardRemovedTurnSequences(mergedTurns, nextTurns);
-    if (overflowed) options.nextCursor.value = null;
-    // A latest-window cursor cannot reopen history that an older loaded prefix exhausted.
+    if (nextTurns.length < mergedTurns.length) discardRemovedTurnSequences(mergedTurns, nextTurns);
+    const head = nextTurns[0]?.id;
+    let nextCursor = overflowed || head !== priorTurns[0]?.id ? null : cursor();
+    // A partial page supplies a cursor only when it also supplies the first retained Segment.
     if (
       !overflowed &&
-      options.nextCursor.value === null &&
-      page.nextCursor !== null &&
-      nextTurns[0]?.id === page.turns[0]?.id
+      scope !== 'segment-update' &&
+      scope !== 'live' &&
+      head !== undefined &&
+      head === page.turns[0]?.id &&
+      (scope === 'snapshot' ? head !== priorTurns[0]?.id || cursor() !== null : nextCursor === null)
     )
-      options.nextCursor.value = page.nextCursor;
+      nextCursor = page.nextCursor;
     // Compute the bounded projection before publishing. Unchanged confirmations must not
     // invalidate consumers, and observers must never receive an intermediate unbounded window.
-    if (changed) options.turns.value = nextTurns;
+    publish(changed ? nextTurns : priorTurns, nextCursor);
     if (overflowed) options.onRecentWindowOverflow();
     return changed;
   }
 
-  function replaceRecent(page: ConversationTurnPage): boolean {
+  /** Reconcile the usual latest page against a visible Workspace window, without a history replay. */
+  function reconcileInitial(page: ConversationTurnPage): boolean | undefined {
     flushPendingTextDeltas();
-    if (staleSnapshot(page)) return false;
-    replaceWindow(page);
-    return true;
+    const prior = turns();
+    const incomingIds = new Set(
+      page.turns.filter((turn) => turn.segmentIndex !== undefined).map(turnKey)
+    );
+    const firstShared = prior.findIndex(
+      (turn) => turn.segmentIndex !== undefined && incomingIds.has(turnKey(turn))
+    );
+    if (firstShared < 0) return undefined;
+    const previous = new Map(prior.map((turn) => [turnKey(turn), turn]));
+    const incoming = page.turns.map((turn) => {
+      const old = previous.get(turnKey(turn));
+      if (old === undefined) return limitConversationSegmentText(turn);
+      // A cursor repair may have fetched this Segment while the initial Watch was pending.
+      if (hasNewerProjection(old, page.snapshotSequence)) return old;
+      const normalized = limitConversationSegmentText(retainConversationRewind(old, turn));
+      const steers = old.items.filter(isOptimisticSteerItem);
+      const next =
+        steers.length === 0
+          ? normalized
+          : { ...normalized, items: restoreLocalSteers(normalized.items, old.items, steers) };
+      return sameProjectionValue(old, next) ? old : next;
+    });
+    // A shared Segment anchors the cached prefix. The new page owns the tail, including
+    // insertions in the middle and removal of cached Segments no longer in that range.
+    const merged = reconcileOptimisticConversationTurns([
+      ...prior.slice(0, firstShared),
+      ...incoming
+    ]);
+    const bounded = options.limitHistory(merged);
+    if (bounded[0]?.id !== merged[0]?.id) return undefined;
+    const pageOwnsBoundary = bounded[0]?.id === page.turns[0]?.id;
+    if (!pageOwnsBoundary && bounded[0]?.id !== prior[0]?.id) return undefined;
+    // Keep the cached cursor only for a prefix outside the authoritative page.
+    const nextCursor = pageOwnsBoundary ? page.nextCursor : cursor();
+    const changed =
+      prior.length !== bounded.length || prior.some((turn, index) => turn !== bounded[index]);
+    discardRemovedTurnSequences(prior, bounded);
+    recordRecentSnapshot(page, bounded);
+    publish(changed ? bounded : prior, nextCursor);
+    return changed;
   }
 
-  function replaceWindow(page: ConversationTurnPage): void {
-    // Reset to the snapshot, then replay only buffered deltas beyond its sequence boundary.
-    const pageTurns = page.turns.map(limitConversationSegmentText);
-    const pending = [...pendingTextDeltas.values()];
+  function recordRecentSnapshot(
+    page: ConversationTurnPage,
+    retained: readonly ConversationTurn[]
+  ): void {
+    if (page.snapshotSequence === undefined) return;
+    latestSequence = Math.max(latestSequence, page.snapshotSequence);
+    const covered = new Set(page.turns.map(turnKey));
+    for (const turn of retained)
+      if (covered.has(turnKey(turn)) && !hasNewerProjection(turn, page.snapshotSequence))
+        recordSnapshot(turn, page.snapshotSequence);
+  }
+
+  function replaceWindow(page: ConversationTurnPage): boolean {
+    const bounded = options.limitHistory(page.turns.map(limitConversationSegmentText));
+    const previous = turns();
+    const nextCursor = bounded.length < page.turns.length ? null : page.nextCursor;
     resetHistory();
-    options.turns.value = options.limitHistory(pageTurns);
-    options.nextCursor.value = page.nextCursor;
-    latestSequence = page.snapshotSequence ?? 0;
-    for (const turn of options.turns.value) {
-      recordSnapshot(turn, page.snapshotSequence);
-    }
-    for (const delta of pending) {
-      const boundary = page.snapshotSequence;
-      if (boundary === undefined) continue;
-      const chunks = delta.chunks.filter(
-        (chunk) => chunk.sequence !== undefined && chunk.sequence > boundary
-      );
-      if (chunks.length === 0) continue;
-      applyTextDelta(
-        delta.runId,
-        { ...delta, text: chunks.map((chunk) => chunk.text).join('') },
-        chunks.at(-1)!.sequence,
-        delta.createdAt
-      );
-    }
+    recordRecentSnapshot(page, bounded);
+    const changed =
+      previous.length !== bounded.length ||
+      previous.some((turn, index) => !sameProjectionValue(turn, bounded[index]));
+    publish(changed ? bounded : previous, nextCursor);
+    return changed;
   }
 
+  /** One admission decision; a bounded update is not an authoritative tail replacement. */
+  function applySnapshot(
+    page: ConversationTurnPage,
+    mode: ConversationSnapshotMode | 'recent'
+  ): ConversationSnapshotResult {
+    return commitWindow(() => {
+      if (mode === 'reset') return { accepted: true, changed: replaceWindow(page) };
+      // Frame batching affects rendering, not snapshot admission. Flush into the staged
+      // window before testing staleness so a recent read cannot delete a live delta's target.
+      flushPendingTextDeltas();
+      if (staleSnapshot(page)) return { accepted: false, changed: false };
+      if (mode === 'refresh' || (mode === 'initial' && page.deferredOlderHistory === true)) {
+        const changed = mergeLatest(page, 'snapshot');
+        recordRecentSnapshot(page, turns());
+        return { accepted: true, changed };
+      }
+      const changed = mode === 'initial' ? reconcileInitial(page) : undefined;
+      return { accepted: true, changed: changed ?? replaceWindow(page) };
+    });
+  }
+
+  // Other conversation surfaces deliberately use authoritative replacement rather than reconciliation.
   function replaceAuthoritative(page: ConversationTurnPage): boolean {
-    flushPendingTextDeltas();
-    if (staleSnapshot(page)) return false;
-    replaceWindow(page);
-    return true;
+    return applySnapshot(page, 'recent').accepted;
+  }
+
+  function mergeLiveSegments(
+    segments: ConversationTurn[],
+    sequence: number,
+    targeted: boolean
+  ): boolean {
+    return mergeLatest(
+      { turns: segments, nextCursor: null, snapshotSequence: sequence },
+      targeted ? 'segment-update' : 'live'
+    );
   }
 
   return {
+    onWindowCommit: (listener: (window: ConversationWindow) => void) => (onCommit = listener),
     resetHistory,
     restore,
     restoreWindow,
-    mergeOlderPage,
+    mergeOlderPage: (page: ConversationTurnPage) => mergeOlderPage(page),
     recoverWindow,
-    clearCursor,
-    syncRunStatus,
+    syncRunStatus: (runId: string, status: ConversationTurn['status']) =>
+      applyRunStatus(runId, status),
+    applyRuntimeRunStatus: (
+      runId: string,
+      status: ConversationTurn['status'],
+      execution: { readonly turnId: string; readonly sequence: number; readonly createdAt: number }
+    ) => applyRunStatus(runId, status, execution),
     clearSession,
     markLive,
     mergeItem,
     mergeTextDelta,
     flushPendingTextDeltas,
     mergeLatest,
-    replaceRecent,
-    replaceAuthoritative
+    mergeLiveSegments,
+    reconcileInitial,
+    replaceRecent: replaceAuthoritative,
+    replaceAuthoritative,
+    applySnapshot
   };
 }
 

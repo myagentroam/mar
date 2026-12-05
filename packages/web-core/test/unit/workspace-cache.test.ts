@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createWorkspaceViewCacheService } from '../../src/service/workspace-view-cache-service.js';
+import {
+  limitConversationHistory,
+  MAX_CONVERSATION_HISTORY_BYTES,
+  MAX_CONVERSATION_ITEM_TEXT_CHARACTERS
+} from '../../src/util/conversation-history.js';
 
 describe('Web Workspace View Cache', () => {
   it('bounds background queue snapshots while retaining the visible session', () => {
@@ -164,8 +169,10 @@ describe('Web Workspace View Cache', () => {
       },
       2
     );
-    state.cacheTurn('node-1', 'workspace-1', { ...turns[0]!, status: 'SUCCEEDED' });
+    const window = { turns: [{ ...turns[0]!, status: 'SUCCEEDED' }, turns[1]!], nextCursor: null };
+    state.commitConversationWindow('node-1', 'workspace-1', 'session-1', window);
     const cached = state.detail('node-1', 'workspace-1', 'session-1')!.turns;
+    expect(cached).toBe(window.turns);
     expect(cached.map((turn) => turn.id)).toEqual(['old', 'new']);
     expect(cached.map((turn) => turn.status)).toEqual(['SUCCEEDED', 'RUNNING']);
   });
@@ -255,7 +262,7 @@ describe('Web Workspace View Cache', () => {
     expect(state.touchDetail('node-1', 'workspace-1', 'current', 10)?.lastAccessedAt).toBe(10);
   });
 
-  it('Retains only the newest 15 Segments and clears an old cursor that can no longer be used', () => {
+  it('retains loaded Segments within the byte budget and only keeps cursors for the retained boundary', () => {
     const state = createWorkspaceViewCacheService(
       (nodeId, workspaceId) => `${nodeId}:${workspaceId}`
     );
@@ -290,27 +297,31 @@ describe('Web Workspace View Cache', () => {
     );
 
     const detail = state.detail('node-1', 'workspace-1', 'session-1');
-    expect(detail?.turns).toHaveLength(15);
-    expect(detail?.turns[0]?.id).toBe('turn-26');
-    expect(detail?.nextCursor).toBeNull();
+    expect(detail?.turns).toHaveLength(40);
+    expect(detail?.turns[0]?.id).toBe('turn-1');
+    expect(detail?.nextCursor).toBe('before-turn-1');
 
-    state.cacheTurn('node-1', 'workspace-1', {
-      id: 'turn-41',
-      sessionId: 'session-1',
-      runId: 'run-41',
-      status: 'RUNNING',
-      startedAt: 1,
-      items: []
+    state.commitConversationWindow('node-1', 'workspace-1', 'session-1', {
+      turns: [
+        ...detail!.turns,
+        {
+          id: 'turn-41',
+          sessionId: 'session-1',
+          runId: 'run-41',
+          status: 'RUNNING',
+          startedAt: 1,
+          items: []
+        }
+      ],
+      nextCursor: 'before-turn-1'
     });
-    expect(detail?.turns).toHaveLength(15);
-    expect(detail?.turns[0]?.id).toBe('turn-27');
+    expect(detail?.turns).toHaveLength(41);
+    expect(detail?.turns[0]?.id).toBe('turn-1');
     expect(detail?.turns.at(-1)?.id).toBe('turn-41');
+    expect(detail?.nextCursor).toBe('before-turn-1');
 
-    state.replaceTurns(
-      'node-1',
-      'workspace-1',
-      'session-1',
-      [
+    state.commitConversationWindow('node-1', 'workspace-1', 'session-1', {
+      turns: [
         {
           id: 'authoritative-1',
           sessionId: 'session-1',
@@ -326,10 +337,39 @@ describe('Web Workspace View Cache', () => {
           items: []
         }
       ],
-      'before-authoritative-1'
-    );
+      nextCursor: 'before-authoritative-1'
+    });
     expect(detail?.turns.map((turn) => turn.id)).toEqual(['authoritative-1', 'authoritative-2']);
     expect(detail?.nextCursor).toBe('before-authoritative-1');
+
+    const text = 'x'.repeat(MAX_CONVERSATION_ITEM_TEXT_CHARACTERS);
+    const largePage = Array.from(
+      { length: Math.ceil(MAX_CONVERSATION_HISTORY_BYTES / text.length) },
+      (_, index) => ({
+        ...detail!.turns[0]!,
+        id: `large-${index}`,
+        items: [
+          {
+            id: `reply-${index}`,
+            kind: 'assistant_message',
+            status: 'COMPLETED',
+            payload: { text }
+          }
+        ]
+      })
+    );
+    const bounded = limitConversationHistory(largePage);
+    state.commitConversationWindow('node-1', 'workspace-1', 'session-1', {
+      turns: bounded,
+      nextCursor: null
+    });
+    expect(detail?.turns).toBe(bounded);
+    expect(detail?.turns[0]?.id).not.toBe(largePage[0]!.id);
+    expect(detail?.turns.at(-1)?.id).toBe(largePage.at(-1)!.id);
+    expect(Buffer.byteLength(JSON.stringify(detail?.turns))).toBeLessThanOrEqual(
+      MAX_CONVERSATION_HISTORY_BYTES
+    );
+    expect(detail?.nextCursor).toBeNull();
   });
 
   it('Atomically migrates details, queue, and Workspace selection after Session identity is confirmed', () => {

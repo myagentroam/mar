@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/web-core",
-  "version": "0.15.72",
+  "version": "0.15.73",
   "private": true,
   "type": "module",
   "files": [
@@ -49,7 +49,6 @@
     "./run-state": "./src/service/run-service.ts",
     "./conversation-state": "./src/service/conversation-state-service.ts",
     "./conversation-projection": "./src/service/conversation-projection-service.ts",
-    "./conversation-snapshot": "./src/service/workbench-conversation-snapshot-service.ts",
     "./workspace-cache": "./src/service/workspace-view-cache-service.ts",
     "./conversation-history": "./src/util/conversation-history.ts",
     "./conversation-messages": "./src/i18n/conversation-history.ts",

@@ -13,7 +13,6 @@ import { sessionSubmissionContext } from './workbench-submission-service.js';
 import { errorCode } from '../util/api-error.js';
 import { agentSessionPathId } from '../util/workbench-presentation.js';
 import { temporarySessionTitle } from '../util/session-presentation.js';
-import { conversationActivityState } from '../util/conversation-activity.js';
 import {
   CONVERSATION_RECENT_SEGMENT_LIMIT,
   CONVERSATION_SEGMENT_PAGE_SIZE
@@ -152,13 +151,12 @@ export function createWorkspaceSessionPaneController(
       ReturnType<
         typeof import('./workspace-view-cache-service.js').createWorkspaceViewCacheService
       >,
-      | 'replaceTurns'
+      | 'commitConversationWindow'
       | 'syncRunStatus'
       | 'cacheQueue'
       | 'updateContext'
       | 'cacheRun'
       | 'cacheAcknowledgedRun'
-      | 'cacheTurn'
       | 'captureCommandTarget'
       | 'invalidateDetail'
       | 'touchDetail'
@@ -246,7 +244,6 @@ export function createWorkspaceSessionPaneController(
       | 'workspaceTarget'
       | 'selectedSessionId'
       | 'selectedSession'
-      | 'conversationNextCursor'
       | 'settleSessionRuns'
       | 'observeSessionRunning'
       | 'updateContext'
@@ -254,9 +251,7 @@ export function createWorkspaceSessionPaneController(
       | 'cacheRun'
       | 'acceptRun'
       | 'openRun'
-      | 'markLiveTurn'
-      | 'cacheTurn'
-      | 'mergeTurns'
+      | 'mergeLiveSegments'
       | 'applyConversationSnapshot'
       | 'mergeItem'
       | 'mergeTextDelta'
@@ -290,27 +285,30 @@ export function createWorkspaceSessionPaneController(
   )
 ) {
   const { state } = options;
-  const secondaryInitialLoading = ref(false);
   const operationLoading = ref(false);
+  const configurationPending = ref(false);
   const secondaryDraftOpen = ref(false);
   const secondaryProvisionalSession = ref<string>();
   let opening: ReturnType<typeof createWorkspaceSessionPaneOpening> | undefined;
+  // Only a cold pane or a real transaction blocks operations; cached Watch catch-up never does.
   const paneLoading = computed(
-    () => state.conversation.loadingInitial.value || operationLoading.value
+    () =>
+      state.conversation.loadingInitial.value ||
+      operationLoading.value ||
+      configurationPending.value
   );
   const position =
     options.secondary === undefined
       ? {
           ...options.position,
           loading: paneLoading,
-          initialContentLoading: () =>
-            opening?.loadingContent.value ?? state.conversation.loadingInitial.value
+          initialContentLoading: () => state.conversation.loadingInitial.value
         }
       : {
           provisionalSessionId: secondaryProvisionalSession,
           draftOpen: secondaryDraftOpen,
           loading: paneLoading,
-          initialContentLoading: () => secondaryInitialLoading.value
+          initialContentLoading: () => state.conversation.loadingInitial.value
         };
   function stopWatch(): void {
     const coordinator = options.watchConnection.coordinator();
@@ -393,8 +391,9 @@ export function createWorkspaceSessionPaneController(
   function cachedTarget(sessionId: string): { nodeId: string; workspaceId: string } | undefined {
     const target = state.workspaceTarget.value;
     if (target === undefined) return undefined;
-    if (options.secondary !== undefined)
-      return state.sessionId.value === sessionId ? target : undefined;
+    // A selected detail need not be present in the current directory page.
+    if (state.sessionId.value === sessionId) return target;
+    if (options.secondary !== undefined) return undefined;
     const session = sessions.value.find((item) => item.id === sessionId);
     return session === undefined
       ? undefined
@@ -482,7 +481,7 @@ export function createWorkspaceSessionPaneController(
     replaceSessionProjection: options.discovery.projection.replaceExisting,
     profiles: options.profiles.profiles,
     draftOpen: presentationOptions.draftOpen,
-    loading: presentationOptions.loading,
+    loading: configurationPending,
     runner: configuration.runner,
     modelId: configuration.modelId,
     effort: configuration.effort,
@@ -536,10 +535,15 @@ export function createWorkspaceSessionPaneController(
   const conversationWindow = state.createConversationWindow({
     pageSize: CONVERSATION_SEGMENT_PAGE_SIZE,
     recentSegmentWindowSize: CONVERSATION_RECENT_SEGMENT_LIMIT,
-    replaceCached: (sessionId, turns, cursor) => {
+    commitCached: (sessionId, window) => {
       const target = cachedTarget(sessionId);
       if (target !== undefined)
-        options.cache.replaceTurns(target.nodeId, target.workspaceId, sessionId, turns, cursor);
+        options.cache.commitConversationWindow(
+          target.nodeId,
+          target.workspaceId,
+          sessionId,
+          window
+        );
     },
     request: common.request,
     sessionPathId: options.sessionPathId,
@@ -599,12 +603,9 @@ export function createWorkspaceSessionPaneController(
     invalidateDetail: (nodeId, session) =>
       options.cache.invalidateDetail(nodeId, session.workspaceId, session.id),
     clearHistory: (sessionId) => {
-      state.conversation.projection.clearSession(
-        sessionId,
-        state.run.runs.value.map((run) => run.id)
-      );
-      state.conversation.projection.restoreWindow([], null);
-      state.run.replaceRuns([]);
+      conversationWindow.paging.resetWindow();
+      state.conversation.projection.clearSession(sessionId);
+      state.restoreDetail(undefined);
       stopWatch();
     }
   });
@@ -652,7 +653,7 @@ export function createWorkspaceSessionPaneController(
     syncTurnStatus: state.conversation.projection.syncRunStatus,
     syncCachedRunStatus: (sessionId, runId, status) => {
       const target = cachedTarget(sessionId);
-      if (target !== undefined)
+      if (target !== undefined && sessionId !== state.sessionId.value)
         options.cache.syncRunStatus(target.nodeId, target.workspaceId, sessionId, runId, status);
     }
   });
@@ -665,7 +666,6 @@ export function createWorkspaceSessionPaneController(
     workspaceTarget: state.workspaceTarget,
     selectedSessionId: state.sessionId,
     selectedSession: configuration.selectedSession,
-    conversationNextCursor: state.conversation.nextCursor,
     mergeSessions: (incoming) => {
       const nodeId = state.workspaceTarget.value?.nodeId;
       if (nodeId !== undefined)
@@ -703,12 +703,7 @@ export function createWorkspaceSessionPaneController(
     },
     acceptRun: state.run.acceptRun,
     openRun: realtime.openRun,
-    markLiveTurn: state.conversation.projection.markLive,
-    cacheTurn: (turn) => {
-      const target = state.workspaceTarget.value;
-      if (target !== undefined) options.cache.cacheTurn(target.nodeId, target.workspaceId, turn);
-    },
-    mergeTurns: state.conversation.projection.mergeLatest,
+    mergeLiveSegments: state.conversation.projection.mergeLiveSegments,
     applyConversationSnapshot: conversationWindow.applySnapshot,
     mergeItem: (runId, payload, sequence, createdAt) => {
       const merged = state.conversation.projection.mergeItem(runId, payload, sequence, createdAt);
@@ -731,7 +726,8 @@ export function createWorkspaceSessionPaneController(
     request: common.request,
     sessionPathId: options.sessionPathId,
     openRun: realtime.openRun,
-    applySnapshot: conversationWindow.applySnapshot
+    rebaseConversation: conversationWindow.rebaseConversation,
+    applySnapshot: conversationWindow.applyWatchSnapshot
   });
   watchRef(
     () => {
@@ -764,6 +760,7 @@ export function createWorkspaceSessionPaneController(
     const loader = state.createLoader({
       request: common.request,
       sessionPathId: options.sessionPathId,
+      currentSession: () => configuration.selectedSession.value,
       applyComposerConfiguration: composer.applyConfiguration,
       replaceSession:
         options.secondary === undefined
@@ -774,7 +771,6 @@ export function createWorkspaceSessionPaneController(
       canWatch: watch.canWatchSessionHistory,
       beginWatch: createWatchGate(),
       applySnapshot: conversationWindow.applySnapshot,
-      mergeTurns: state.conversation.projection.mergeLatest,
       saveCurrent: ports.saveCurrent
     });
     const renderer = createWorkspaceSessionPaneRenderLifecycle({
@@ -796,16 +792,20 @@ export function createWorkspaceSessionPaneController(
       sessionId: state.sessionId,
       currentRequest: state.conversation.currentDetailRequest,
       nextRequest: state.conversation.nextDetailRequest,
-      loading: state.conversation.loadingInitial,
       failed: state.conversation.initialLoadFailed,
       hasInitialSnapshot: watch.hasInitialSessionSnapshot,
-      prepareSession: (nodeId, workspaceId, sessionId, session) =>
-        state.prepareSession(
+      hasAcceptedHistory: state.hasAcceptedHistory,
+      currentSession: () => configuration.selectedSession.value,
+      prepareSession: (nodeId, workspaceId, sessionId, session) => {
+        const prepared = state.prepareSession(
           workspaceId === undefined ? undefined : { nodeId, workspaceId, sessionId },
           options.cache,
-          state.queueProjection.restore,
-          () => composer.applyConfiguration(session, false)
-        ),
+          state.queueProjection.restore
+        );
+        composer.applyConfiguration(session ?? prepared.session, false);
+        return prepared;
+      },
+      acceptPreparedSession: state.acceptResolvedSession,
       resetInteraction: () => {
         runner.composerMode.value = 'message';
         runner.selectedCommand.value = undefined;
@@ -828,6 +828,7 @@ export function createWorkspaceSessionPaneController(
     const loader = state.createLoader({
       request: common.request,
       sessionPathId: options.sessionPathId,
+      currentSession: () => configuration.selectedSession.value,
       replaceSession: replaceSecondarySession,
       applyComposerConfiguration: composer.applyConfiguration,
       markActive: (session) => {
@@ -839,22 +840,28 @@ export function createWorkspaceSessionPaneController(
       canWatch: watch.canWatchSessionHistory,
       beginWatch: createWatchGate(),
       applySnapshot: conversationWindow.applySnapshot,
-      mergeTurns: state.conversation.projection.mergeLatest,
       saveCurrent: save
     });
     const lifecycle = createWorkspaceSessionPaneLifecycle({
       target: ports.target,
       visible: ports.visible,
       loading: state.conversation.loadingInitial,
-      loadingContent: secondaryInitialLoading,
       failed: state.conversation.initialLoadFailed,
       failureCause: state.conversation.initialFailureCause,
       currentRequest: state.conversation.currentDetailRequest,
       loader,
       getWatchedSession: (sessionId) =>
         watch.hasInitialSessionSnapshot(sessionId) ? state.resolvedSession() : undefined,
-      restore: (target) =>
-        state.restoreCachedSession(target, options.cache, state.queueProjection.restore),
+      hasAcceptedHistory: state.hasAcceptedHistory,
+      restore: (target) => {
+        const restored = state.restoreCachedSession(
+          target,
+          options.cache,
+          state.queueProjection.restore
+        );
+        if (restored) composer.applyConfiguration(configuration.selectedSession.value, false);
+        return restored;
+      },
       save,
       cancel: () => {
         state.cancelRead();
@@ -870,31 +877,8 @@ export function createWorkspaceSessionPaneController(
   }
   const secondary =
     options.secondary === undefined ? undefined : createSecondary(options.secondary);
-  const openingSession = computed(
-    () => opening?.openingSession.value ?? secondary?.openingSession.value ?? false
-  );
-  // Navigation can render cached history before Watch confirms it. Only plain composer messages
-  // are independent of that read; commands and other session operations still need their guards.
-  const allowEditingWhileLoading = computed(
-    () =>
-      openingSession.value &&
-      !position.initialContentLoading() &&
-      !operationLoading.value &&
-      options.watchConnection.connected()
-  );
-  const draftBlockedByLoading = computed(
-    () => paneLoading.value && !allowEditingWhileLoading.value
-  );
   function submissionAvailable(source: MessageSubmissionSource): boolean {
-    if (source === 'action') return !paneLoading.value;
-    if (!presentation.canUseComposer.value) return false;
-    if (!paneLoading.value) return true;
-    // Runner commands hidden during a read must not fall through to ordinary message delivery.
-    return (
-      source === 'composer-message' &&
-      allowEditingWhileLoading.value &&
-      !runner.hasLeadingCommand.value
-    );
+    return !paneLoading.value && (source === 'action' || presentation.canUseComposer.value);
   }
   const composerSendBlocked = computed(
     () =>
@@ -925,12 +909,8 @@ export function createWorkspaceSessionPaneController(
     configure: composer.applyConfiguration,
     resetHistory: async (nodeId, session) => {
       options.cache.invalidateDetail(nodeId, session.workspaceId, session.id);
-      state.conversation.projection.clearSession(
-        session.id,
-        state.run.runs.value.map((run) => run.id)
-      );
-      state.conversation.projection.restoreWindow([], null);
-      state.run.replaceRuns([]);
+      state.conversation.projection.clearSession(session.id);
+      state.restoreDetail(undefined);
       stopWatch();
       await options.commands.reopen(session.id);
     },
@@ -1065,8 +1045,7 @@ export function createWorkspaceSessionPaneController(
     Boolean(
       options.completion.automaticSupported() &&
       state.sessionId.value &&
-      !state.conversation.loadingInitial.value &&
-      !state.conversation.initialLoadFailed.value
+      !state.conversation.loadingInitial.value
     )
   );
   const completion = options.completion.client.bind({
@@ -1112,34 +1091,6 @@ export function createWorkspaceSessionPaneController(
   });
   const conversationRuns = computed(() =>
     state.run.runs.value.filter((run) => run.sessionId === selectedSessionId.value)
-  );
-  const conversationSyncPending = computed(() => {
-    // The target can already display cached history while its Session metadata is still loading.
-    const sessionId = state.sessionId.value;
-    return (
-      sessionId !== undefined &&
-      !state.conversation.initialLoadFailed.value &&
-      watch.canWatchSessionHistory({ id: sessionId }) &&
-      !watch.hasInitialSessionSnapshot(sessionId)
-    );
-  });
-  const openingActivity = ref<ReturnType<typeof conversationActivityState>>('');
-  watchRef(
-    openingSession,
-    (pending) => {
-      const run = pending
-        ? conversationRuns.value.find((run) => ['RUNNING', 'CANCELLING'].includes(run.status))
-        : undefined;
-      // Capture only presentation state before the read; translate it in the current locale.
-      openingActivity.value =
-        pending && (run !== undefined || presentation.composerWorking.value)
-          ? conversationActivityState(run, state.conversation.turns.value)
-          : '';
-    },
-    { immediate: true, flush: 'sync' }
-  );
-  const openingActivityLabel = computed(() =>
-    openingActivity.value ? translate(`conversationActivity.${openingActivity.value}`) : ''
   );
   const submitting = computed(
     () =>
@@ -1190,7 +1141,7 @@ export function createWorkspaceSessionPaneController(
           sessionId !== undefined &&
           !presentationOptions.draftOpen.value &&
           !presentation.composerInputDisabled.value &&
-          !draftBlockedByLoading.value &&
+          !paneLoading.value &&
           !submitting.value &&
           sentHistory.recall({ ...workspace, sessionId }, direction, replace)
         );
@@ -1273,7 +1224,6 @@ export function createWorkspaceSessionPaneController(
     effortLabel: effortPresentation,
     request: common.request,
     loading: presentationOptions.loading,
-    allowEditingWhileLoading,
     composerSendBlocked,
     draftOpen: presentationOptions.draftOpen,
     nodeManifest: presentationOptions.nodeManifest,
@@ -1283,9 +1233,6 @@ export function createWorkspaceSessionPaneController(
     selectedWorkspace: options.messaging.selectedWorkspace,
     selectedSessionId,
     conversationRuns,
-    conversationSyncPending,
-    openingSession,
-    openingActivityLabel,
     composer,
     runnerOptions,
     selectEffort,
@@ -1340,7 +1287,6 @@ export function createWorkspaceSessionPaneController(
     },
     activeGoal: controller.activeGoal,
     activePlanContinuation: controller.activePlanContinuation,
-    allowEditingWhileLoading: controller.allowEditingWhileLoading,
     approvals: controller.approvals,
     attachmentInput: controller.attachmentInput,
     canInterrupt: controller.canInterrupt,
@@ -1352,9 +1298,6 @@ export function createWorkspaceSessionPaneController(
     configuration: controller.configuration,
     context: controller.context,
     conversationRuns: controller.conversationRuns,
-    conversationSyncPending: controller.conversationSyncPending,
-    openingSession: controller.openingSession,
-    openingActivityLabel: controller.openingActivityLabel,
     conversationWindow: controller.conversationWindow,
     copyMessage: controller.copyMessage,
     currentSessionQueue: controller.currentSessionQueue,
@@ -1415,15 +1358,21 @@ export function createWorkspaceSessionPaneOpening(input: {
   readonly sessionId: Readonly<Ref<string | undefined>>;
   readonly currentRequest: () => number;
   readonly nextRequest: () => number;
-  readonly loading: Readonly<Ref<boolean>>;
   readonly failed: Readonly<Ref<boolean>>;
   readonly hasInitialSnapshot: (sessionId: string) => boolean;
+  readonly hasAcceptedHistory: (sessionId: string) => boolean;
+  readonly currentSession: () => Session | undefined;
   readonly prepareSession: (
     nodeId: string,
     workspaceId: string | undefined,
     sessionId: string,
     session: Session | undefined
-  ) => { readonly restored: boolean; readonly activeRunId: string | undefined };
+  ) => {
+    readonly restored: boolean;
+    readonly activeRunId: string | undefined;
+    readonly session?: Session | undefined;
+  };
+  readonly acceptPreparedSession: (nodeId: string, session: Session) => void;
   readonly loader: ReturnType<PaneState['createLoader']>;
   readonly renderer: ReturnType<typeof createWorkspaceSessionPaneRenderLifecycle>;
   readonly resetInteraction: () => void;
@@ -1434,7 +1383,6 @@ export function createWorkspaceSessionPaneOpening(input: {
 }) {
   const scope = getCurrentScope();
   const { loader, renderer, ports } = input;
-  const openingSession = ref(false);
   let opening:
     | {
         requestId: number;
@@ -1469,19 +1417,23 @@ export function createWorkspaceSessionPaneOpening(input: {
       markRead: false
     };
     opening = operation;
-    openingSession.value = false;
-    renderer.begin();
     const { switching, session } = ports.navigate(sessionId, nodeId, openOptions);
     let restored = false;
     let activeRunId: string | undefined;
+    let cachedSession: Session | undefined;
     if (switching) {
       input.resetInteraction();
       ports.setSession(undefined);
       const prepared = input.prepareSession(nodeId, workspaceId, sessionId, session);
       restored = prepared.restored;
       activeRunId = prepared.activeRunId;
+      cachedSession = prepared.session;
     }
+    // Revealing the mobile pane resumes its selected Watch. Clear the old selection first;
+    // the loader below owns the initial Watch for the incoming session.
+    if (!openOptions.preserveMobileWorkspaceSurface) ports.closeMobile();
     ports.setSession(sessionId);
+    if (cachedSession !== undefined) input.acceptPreparedSession(nodeId, cachedSession);
     operation.preparing = false;
     if (opening !== operation) return;
     if (input.workspaceTarget.value?.nodeId !== nodeId || input.sessionId.value !== sessionId) {
@@ -1491,8 +1443,6 @@ export function createWorkspaceSessionPaneOpening(input: {
     const requestId = input.currentRequest();
     operation.requestId = requestId;
     const readWorkspaceId = input.workspaceTarget.value.workspaceId;
-    // Same-target refreshes retain their own synchronization feedback.
-    openingSession.value = switching;
     await renderer.openRestored({
       loader,
       nodeId,
@@ -1501,6 +1451,7 @@ export function createWorkspaceSessionPaneOpening(input: {
       requestId,
       switching,
       restored,
+      hasAcceptedHistory: restored || input.hasAcceptedHistory(sessionId),
       activeRunId,
       deferInitialScroll: openOptions.deferInitialScroll === true,
       throwOnFailure: openOptions.throwOnFailure === true,
@@ -1512,10 +1463,7 @@ export function createWorkspaceSessionPaneOpening(input: {
         delete operation.onSessionResolved;
       },
       onSettle: () => {
-        if (opening === operation) {
-          opening = undefined;
-          openingSession.value = false;
-        }
+        if (opening === operation) opening = undefined;
       },
       onLoaded: (resolved) => {
         if (
@@ -1538,25 +1486,24 @@ export function createWorkspaceSessionPaneOpening(input: {
     if (target === undefined) return;
     if (input.sessionId.value === sessionId && !ports.draftOpen.value) {
       ports.closeMobile();
-      if (input.loading.value) {
-        if (
-          (opening?.preparing === true || opening?.requestId === input.currentRequest()) &&
-          opening.nodeId === target.nodeId &&
-          opening.workspaceId === target.workspaceId &&
-          opening.sessionId === sessionId
-        ) {
-          if (onSessionResolved !== undefined) {
-            if (opening.session !== undefined) onSessionResolved(opening.session);
-            else opening.onSessionResolved = onSessionResolved;
-          }
-          opening.markRead = true;
+      if (
+        (opening?.preparing === true || opening?.requestId === input.currentRequest()) &&
+        opening.nodeId === target.nodeId &&
+        opening.workspaceId === target.workspaceId &&
+        opening.sessionId === sessionId
+      ) {
+        if (onSessionResolved !== undefined) {
+          if (opening.session !== undefined) onSessionResolved(opening.session);
+          else opening.onSessionResolved = onSessionResolved;
         }
+        opening.markRead = true;
         return;
       }
-      if (!input.failed.value && input.hasInitialSnapshot(sessionId)) {
-        const session = ports.sessions.value.find(
-          (item) => item.id === sessionId && item.workspaceId === target.workspaceId
-        );
+      if (
+        !input.failed.value &&
+        (input.hasInitialSnapshot(sessionId) || input.hasAcceptedHistory(sessionId))
+      ) {
+        const session = input.currentSession();
         if (session === undefined && onSessionResolved !== undefined) {
           await open(sessionId, { markReadAfterOpen: true, onSessionResolved });
           return;
@@ -1573,7 +1520,7 @@ export function createWorkspaceSessionPaneOpening(input: {
       ...(onSessionResolved === undefined ? {} : { onSessionResolved })
     });
   }
-  return { open, openTab, openingSession, loadingContent: renderer.loadingContent };
+  return { open, openTab };
 }
 
 type PaneControllerPorts = Parameters<typeof createWorkspaceSessionPaneController>[0];
@@ -1705,8 +1652,6 @@ export function createWorkspaceSessionPane(
             return;
           }
           const sessionId = location.selection.sessionId.value;
-          // An opening already owns the next Watch; resuming here could restart the previous
-          // session while mobile navigation is closing.
           if (
             services.view.value === 'nodes' &&
             state.workspaceTarget.value !== undefined &&

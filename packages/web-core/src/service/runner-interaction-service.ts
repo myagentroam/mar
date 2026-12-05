@@ -57,15 +57,6 @@ export function createRunnerInteractionService(options: {
   let pickerQuery: string | undefined;
   let pickerCursor = commandCursor.value;
 
-  const hasLeadingCommand = computed(() => {
-    const firstWord = options.input.value.trimStart().split(/\s/u, 1)[0] ?? '';
-    const id = slashCommandAtCursor(firstWord);
-    return (
-      id !== undefined &&
-      options.profile.value?.commands.some((command) => command.id === id) === true
-    );
-  });
-
   const visibleCommands = computed(() => {
     const query = slashCommandAtCursor(options.input.value, commandCursor.value);
     if (query === undefined) return [];
@@ -315,7 +306,6 @@ export function createRunnerInteractionService(options: {
   }
 
   return {
-    hasLeadingCommand,
     selectedCommand,
     deferredDraftCommands,
     codexFastEnabled,
