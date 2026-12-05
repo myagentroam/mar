@@ -391,6 +391,35 @@ describe('Conversation History Pagination', () => {
     }
   );
 
+  it('does not append a late Watch delta already included in the recovered Segment', async () => {
+    const fixture = cursorRecoveryFixture();
+    const pending = fixture.paging.loadOlderConversationTurns();
+    await fixture.recoveryStarted;
+    fixture.finishRecovery(12);
+    await pending;
+
+    // A pending Watch can confirm shortly after HTTP with an older copy of the same Segment.
+    const recovered = fixture.turns.value.at(-1)!;
+    fixture.applySnapshot('session-1', {
+      turns: [{ ...recovered, items: [] }],
+      nextCursor: 'initial-cursor',
+      snapshotSequence: 11
+    });
+
+    const reply = {
+      itemId: 'reply',
+      turnId: 'live-turn',
+      segmentId: 'live-segment',
+      segmentIndex: 2
+    };
+    expect(fixture.projection.mergeTextDelta('run-1', { ...reply, text: 'one' }, 12)).toBe(false);
+    expect(fixture.projection.mergeTextDelta('run-1', { ...reply, text: ' two' }, 13)).toBe(true);
+    fixture.projection.flushPendingTextDeltas();
+
+    expect(fixture.turns.value.at(-1)?.items[0]?.payload).toMatchObject({ text: 'one two' });
+    expect(fixture.nextCursor.value).toBe('more');
+  });
+
   it.each([false, true])(
     'preserves the viewport when recovery exhausts history without clearing another session: switch=%s',
     async (switchSession) => {

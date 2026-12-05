@@ -341,11 +341,7 @@ export function createWorkspaceSessionPaneState(options: {
   };
   function resetRealtime(): void {
     queueProjection.reset();
-    if (sessionId.value !== undefined)
-      conversation.projection.clearSession(
-        sessionId.value,
-        run.runs.value.map((item) => item.id)
-      );
+    if (sessionId.value !== undefined) conversation.projection.clearSession(sessionId.value);
   }
   return {
     resetRealtime,

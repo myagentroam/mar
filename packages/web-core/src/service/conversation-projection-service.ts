@@ -4,7 +4,6 @@ import {
   CONVERSATION_RECENT_SEGMENT_BUFFER_LIMIT,
   CONVERSATION_RECENT_SEGMENT_LIMIT,
   conversationPayload,
-  conversationTurnHasRunId,
   reconcileOptimisticConversationTurns,
   isOptimisticSteerItem,
   limitConversationPayloadText,
@@ -19,6 +18,7 @@ import type { ConversationTurn, ConversationTurnPage } from '../model/workbench.
 import {
   latestConversationProjectionIndex,
   mergeConversationProjectionUnits,
+  retainConversationRewind,
   syncConversationRunStatus
 } from '../util/conversation-segments.js';
 
@@ -114,23 +114,21 @@ export function createConversationProjectionService(options: {
     previous: readonly ConversationTurn[],
     next: readonly ConversationTurn[]
   ): void {
-    if (next.length < previous.length) {
-      const retained = new Set(next.map((turn) => turnKey(turn)));
-      const retainedRuns = new Set(next.map((turn) => turn.runId));
-      for (const turn of previous) {
-        if (retained.has(turnKey(turn))) continue;
-        liveSequences.delete(turnKey(turn));
-        const itemPrefix = `${turnKey(turn)}:`;
-        for (const key of itemSequences.keys())
-          if (key.startsWith(itemPrefix)) itemSequences.delete(key);
-        if (conversationTurnHasRunId(turn) && !retainedRuns.has(turn.runId))
-          snapshotSequences.delete(turn.runId);
-      }
+    const retained = new Set(next.map(turnKey));
+    for (const turn of previous) {
+      const key = turnKey(turn);
+      if (retained.has(key)) continue;
+      liveSequences.delete(key);
+      snapshotSequences.delete(key);
+      const itemPrefix = `${key}:`;
+      for (const item of itemSequences.keys())
+        if (item.startsWith(itemPrefix)) itemSequences.delete(item);
     }
   }
 
   function installTurns(next: readonly ConversationTurn[]): void {
-    discardRemovedTurnSequences(options.turns.value, next);
+    if (next.length < options.turns.value.length)
+      discardRemovedTurnSequences(options.turns.value, next);
     options.turns.value = [...next];
   }
 
@@ -175,6 +173,7 @@ export function createConversationProjectionService(options: {
     const bounded = options.limitHistory(merged);
     // The cursor cannot skip past Segments the browser could not retain.
     options.nextCursor.value = bounded.length < merged.length ? null : page.nextCursor;
+    if (bounded.length < merged.length) discardRemovedTurnSequences(options.turns.value, bounded);
     options.turns.value = bounded;
   }
 
@@ -186,10 +185,13 @@ export function createConversationProjectionService(options: {
     // Even an older snapshot can repair the cursor and fill missing history.
     const incoming = page.turns.map((turn) => {
       const prior = previous.get(turnKey(turn));
-      return prior !== undefined && hasNewerProjection(turn, page.snapshotSequence) ? prior : turn;
+      if (prior !== undefined && hasNewerProjection(turn, page.snapshotSequence)) return prior;
+      recordSnapshot(turn, page.snapshotSequence);
+      return turn;
     });
     const merged = mergeConversationProjectionUnits(priorTurns, incoming);
     const bounded = options.limitHistory(merged);
+    if (bounded.length < merged.length) discardRemovedTurnSequences(merged, bounded);
     // Recovery cannot advance past its own boundary if the budget dropped that Segment.
     options.nextCursor.value =
       bounded.length < merged.length && !bounded.some((turn) => turn.id === incoming[0]?.id)
@@ -206,12 +208,13 @@ export function createConversationProjectionService(options: {
     options.turns.value = syncConversationRunStatus(options.turns.value, runId, status);
   }
 
-  function clearSession(sessionId: string, runIds: readonly string[]): void {
+  function clearSession(sessionId: string): void {
     flushPendingTextDeltas();
     const prefix = `${sessionId}:`;
     for (const key of liveSequences.keys()) if (key.startsWith(prefix)) liveSequences.delete(key);
     for (const key of itemSequences.keys()) if (key.startsWith(prefix)) itemSequences.delete(key);
-    for (const runId of runIds) snapshotSequences.delete(runId);
+    for (const key of snapshotSequences.keys())
+      if (key.startsWith(prefix)) snapshotSequences.delete(key);
   }
 
   function markLive(turn: ConversationTurn, sequence?: number): void {
@@ -225,32 +228,40 @@ export function createConversationProjectionService(options: {
     return latestConversationProjectionIndex(options.turns.value, runId, turnId);
   }
 
-  function coveredBySnapshot(runId: string, sequence?: number): boolean {
-    return sequence !== undefined && sequence <= (snapshotSequences.get(runId) ?? -1);
+  function coveredBySnapshot(turn: ConversationTurn, sequence?: number): boolean {
+    return sequence !== undefined && sequence <= (snapshotSequences.get(turnKey(turn)) ?? -1);
   }
 
   /** One identity resolver for full Items and streaming deltas. */
-  function resolveProjection(runId: string, event: Record<string, unknown>): number {
+  function resolveProjection(
+    runId: string,
+    event: Record<string, unknown>,
+    sequence?: number
+  ): number {
     const segmentId = typeof event.segmentId === 'string' ? event.segmentId : undefined;
     const turnId = typeof event.turnId === 'string' ? event.turnId : undefined;
     if (segmentId === undefined) {
-      if (typeof event.itemId === 'string') {
-        const existing = options.turns.value.findIndex(
-          (turn) =>
-            turn.runId === runId &&
-            (turnId === undefined || (turn.turnId ?? turn.id) === turnId) &&
-            turn.items.some((item) => item.id === event.itemId)
-        );
-        if (existing >= 0) return existing;
-      }
-      return latestRunProjectionIndex(runId, turnId);
+      const existing =
+        typeof event.itemId === 'string'
+          ? options.turns.value.findIndex(
+              (turn) =>
+                turn.runId === runId &&
+                (turnId === undefined || (turn.turnId ?? turn.id) === turnId) &&
+                turn.items.some((item) => item.id === event.itemId)
+            )
+          : -1;
+      const index = existing >= 0 ? existing : latestRunProjectionIndex(runId, turnId);
+      const turn = options.turns.value[index];
+      return turn === undefined || coveredBySnapshot(turn, sequence) ? -1 : index;
     }
     const existing = options.turns.value.findIndex(
       (turn) => turn.id === segmentId && (turn.runId === runId || turn.runId === null)
     );
     if (existing >= 0) {
+      const turn = options.turns.value[existing]!;
+      if (coveredBySnapshot(turn, sequence)) return -1;
       // Native history may omit runtime identity; the matching live event restores it.
-      if (options.turns.value[existing]!.runId === null)
+      if (turn.runId === null)
         options.turns.value = options.turns.value.map((turn, index) =>
           index === existing ? { ...turn, runId } : turn
         );
@@ -296,8 +307,7 @@ export function createConversationProjectionService(options: {
   }
 
   function streamingTarget(runId: string, payload: Record<string, unknown>, sequence?: number) {
-    if (coveredBySnapshot(runId, sequence)) return undefined;
-    const turnIndex = resolveProjection(runId, payload);
+    const turnIndex = resolveProjection(runId, payload, sequence);
     const turn = options.turns.value[turnIndex];
     if (turn === undefined || completedConversationTurnStatus(turn.status)) return undefined;
     const itemId = typeof payload.itemId === 'string' ? payload.itemId : undefined;
@@ -327,8 +337,7 @@ export function createConversationProjectionService(options: {
     const { itemId, kind, status } = event;
     if (typeof itemId !== 'string' || typeof kind !== 'string' || typeof status !== 'string')
       return false;
-    if (coveredBySnapshot(runId, sequence)) return false;
-    const turnIndex = resolveProjection(runId, event);
+    const turnIndex = resolveProjection(runId, event, sequence);
     if (turnIndex < 0) return false;
     const turn = options.turns.value[turnIndex]!;
     const existingIndex = turn.items.findIndex((item) => item.id === itemId);
@@ -540,9 +549,10 @@ export function createConversationProjectionService(options: {
   }
 
   function recordSnapshot(turn: ConversationTurn, sequence: number | undefined): void {
-    markLive(turn, sequence);
-    if (!conversationTurnHasRunId(turn) || sequence === undefined) return;
-    snapshotSequences.set(turn.runId, Math.max(snapshotSequences.get(turn.runId) ?? 0, sequence));
+    if (sequence === undefined) return;
+    // Only this Segment is covered, even when the same Run owns units outside the page.
+    const key = turnKey(turn);
+    snapshotSequences.set(key, Math.max(snapshotSequences.get(key) ?? 0, sequence));
   }
 
   function staleSnapshot(page: ConversationTurnPage): boolean {
@@ -553,11 +563,10 @@ export function createConversationProjectionService(options: {
     turn: ConversationTurn,
     snapshotSequence: number | undefined
   ): boolean {
-    const liveSequence = liveSequences.get(turnKey(turn));
+    const key = turnKey(turn);
     return (
-      liveSequence !== undefined &&
       snapshotSequence !== undefined &&
-      liveSequence > snapshotSequence
+      Math.max(liveSequences.get(key) ?? -1, snapshotSequences.get(key) ?? -1) > snapshotSequence
     );
   }
 
@@ -571,18 +580,23 @@ export function createConversationProjectionService(options: {
     // Segments here: pagination owns insertion of older history and its ordering boundary.
     const pageTurns =
       scope === 'segment-update'
-        ? page.turns.filter((turn) => previous.get(turn.id)?.sessionId === turn.sessionId)
+        ? page.turns.filter(
+            (turn) =>
+              previous.get(turn.id)?.sessionId === turn.sessionId &&
+              !coveredBySnapshot(turn, page.snapshotSequence)
+          )
         : page.turns;
     if (scope === 'segment-update' && pageTurns.length === 0) return false;
     const incoming = pageTurns.map(limitConversationSegmentText);
     const mergedIncoming = incoming.map((turn) => {
       const previousTurn = previous.get(turn.id);
-      if (previousTurn === undefined) {
-        markLive(turn, page.snapshotSequence);
-        return turn;
-      }
-      if (hasNewerProjection(turn, page.snapshotSequence)) return previousTurn;
+      if (previousTurn !== undefined && hasNewerProjection(turn, page.snapshotSequence))
+        return previousTurn;
+      // Unsegmented runtime merges can install a Hosted Turn immediately before applying
+      // an Item from that same event. They mark progress but do not cover the Item.
+      if (turn.segmentIndex !== undefined) recordSnapshot(turn, page.snapshotSequence);
       markLive(turn, page.snapshotSequence);
+      if (previousTurn === undefined) return turn;
       const localSteers = previousTurn.items.filter(isOptimisticSteerItem);
       return localSteers.length === 0
         ? turn
@@ -612,7 +626,7 @@ export function createConversationProjectionService(options: {
     const changed =
       priorTurns.length !== nextTurns.length ||
       priorTurns.some((turn, index) => turn !== nextTurns[index]);
-    discardRemovedTurnSequences(mergedTurns, nextTurns);
+    if (nextTurns.length < mergedTurns.length) discardRemovedTurnSequences(mergedTurns, nextTurns);
     if (overflowed || nextTurns.length < mergedTurns.length) options.nextCursor.value = null;
     // A latest-window cursor cannot reopen history that an older loaded prefix exhausted.
     if (
@@ -643,9 +657,11 @@ export function createConversationProjectionService(options: {
     if (firstShared < 0) return undefined;
     const previous = new Map(prior.map((turn) => [turnKey(turn), turn]));
     const incoming = page.turns.map((turn) => {
-      const normalized = limitConversationSegmentText(turn);
       const old = previous.get(turnKey(turn));
-      if (old === undefined) return normalized;
+      if (old === undefined) return limitConversationSegmentText(turn);
+      // A cursor repair may have fetched this Segment while the initial Watch was pending.
+      if (hasNewerProjection(old, page.snapshotSequence)) return old;
+      const normalized = limitConversationSegmentText(retainConversationRewind(old, turn));
       const steers = old.items.filter(isOptimisticSteerItem);
       const next =
         steers.length === 0
@@ -668,7 +684,11 @@ export function createConversationProjectionService(options: {
     const changed =
       prior.length !== bounded.length || prior.some((turn, index) => turn !== bounded[index]);
     discardRemovedTurnSequences(prior, bounded);
-    for (const turn of incoming) markLive(turn, page.snapshotSequence);
+    for (const turn of incoming) {
+      if (!hasNewerProjection(turn, page.snapshotSequence))
+        recordSnapshot(turn, page.snapshotSequence);
+      markLive(turn, page.snapshotSequence);
+    }
     options.nextCursor.value = cursor;
     if (changed) options.turns.value = bounded;
     return changed;

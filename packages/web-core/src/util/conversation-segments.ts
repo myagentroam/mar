@@ -125,6 +125,15 @@ export function segmentPageAsTurnPage(
   };
 }
 
+/** A partial projection can omit a confirmed history boundary; an explicit reset never merges it. */
+export function retainConversationRewind(previous: ConversationTurn, next: ConversationTurn) {
+  return next.rewind === undefined &&
+    previous.sessionId === next.sessionId &&
+    previous.rewind !== undefined
+    ? { ...next, rewind: previous.rewind }
+    : next;
+}
+
 /** Preserve Node Turn order and update existing units in place in both views and caches. */
 export function mergeConversationProjectionUnits(
   current: readonly ConversationTurn[],
@@ -134,11 +143,7 @@ export function mergeConversationProjectionUnits(
   for (const [incomingIndex, turn] of incoming.entries()) {
     const existing = merged.findIndex((candidate) => candidate.id === turn.id);
     if (existing >= 0) {
-      const previous = merged[existing]!;
-      // A live update can omit history metadata; only an explicit history reset discards it.
-      const rewind =
-        turn.rewind ?? (previous.sessionId === turn.sessionId ? previous.rewind : undefined);
-      merged.splice(existing, 1, rewind === undefined ? turn : { ...turn, rewind });
+      merged.splice(existing, 1, retainConversationRewind(merged[existing]!, turn));
       continue;
     }
     if (turn.turnId !== undefined && turn.segmentIndex !== undefined) {

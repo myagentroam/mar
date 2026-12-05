@@ -698,6 +698,34 @@ describe('Web Conversation Projection State', () => {
     expect(turns.value).toBe(merged);
   });
 
+  it('keeps a confirmed Rewind boundary when initial reconciliation gets a Runtime Segment without it', () => {
+    const runtime = {
+      ...turn('RUNNING'),
+      id: 'turn-1:segment:0',
+      turnId: 'turn-1',
+      segmentIndex: 0
+    };
+    const cached = {
+      ...runtime,
+      status: 'SUCCEEDED',
+      rewind: { before: 'native-before', after: 'native-after' }
+    };
+    const { turns, controller } = state([cached]);
+    controller.reconcileInitial({ source: 'runtime', turns: [runtime], nextCursor: null });
+    expect(turns.value[0]).toMatchObject({ status: 'RUNNING', rewind: cached.rewind });
+
+    const rewind = { before: 'corrected-before', after: 'native-after' };
+    controller.reconcileInitial({
+      source: 'native',
+      turns: [{ ...cached, rewind }],
+      nextCursor: null
+    });
+    expect(turns.value[0]?.rewind).toEqual(rewind);
+
+    controller.replaceAuthoritative({ turns: [runtime], nextCursor: null });
+    expect(turns.value[0]?.rewind).toBeUndefined();
+  });
+
   it.each(['older page', 'live update', 'refresh', 'cursor recovery'] as const)(
     'does not keep a cursor past Segments dropped by the history budget: %s',
     (source) => {
@@ -1894,6 +1922,55 @@ describe('Web Conversation Projection State', () => {
     });
     expect(turns.value).toHaveLength(7);
   });
+
+  it.each(['initial', 'refresh', 'cursor recovery'] as const)(
+    'filters late updates only for the covered Segment: %s',
+    (source) => {
+      const segment = (index: number, text: string): ConversationTurn => ({
+        ...turn(),
+        id: `turn-1:segment:${index}`,
+        turnId: 'turn-1',
+        segmentIndex: index,
+        items: [
+          {
+            id: `reply-${index}`,
+            kind: 'assistant_message',
+            status: 'IN_PROGRESS',
+            payload: { text }
+          }
+        ]
+      });
+      const earlier = segment(0, 'Earlier');
+      const current = segment(1, 'Current');
+      const { turns, controller } = state([earlier, current]);
+      const page = {
+        turns: [segment(1, 'Current from snapshot')],
+        nextCursor: 'older',
+        snapshotSequence: 12
+      };
+      if (source === 'initial') controller.reconcileInitial(page);
+      else if (source === 'refresh') controller.mergeLatest(page);
+      else controller.recoverWindow(page);
+
+      const event = (index: number) => ({
+        segmentId: `turn-1:segment:${index}`,
+        itemId: `reply-${index}`
+      });
+      expect(controller.mergeTextDelta('run-1', { ...event(1), text: ' from snapshot' }, 12)).toBe(
+        false
+      );
+      expect(controller.mergeLatest({ ...page, turns: [current] }, 'segment-update')).toBe(false);
+      expect(
+        controller.mergeTextDelta('run-1', { ...event(0), text: ' retained update' }, 11)
+      ).toBe(true);
+      expect(controller.mergeTextDelta('run-1', { ...event(1), text: ' + live' }, 13)).toBe(true);
+      controller.flushPendingTextDeltas();
+      expect(turns.value.map((turn) => turn.items[0]?.payload)).toEqual([
+        expect.objectContaining({ text: 'Earlier retained update' }),
+        expect.objectContaining({ text: 'Current from snapshot + live' })
+      ]);
+    }
+  );
 
   it('Preserves the older page cursor when a native history snapshot matches cached content', () => {
     const cached = { ...turn('SUCCEEDED'), startedAt: 20, completedAt: 20 };

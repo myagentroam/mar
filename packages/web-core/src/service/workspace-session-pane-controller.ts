@@ -602,10 +602,7 @@ export function createWorkspaceSessionPaneController(
       options.cache.invalidateDetail(nodeId, session.workspaceId, session.id),
     clearHistory: (sessionId) => {
       conversationWindow.paging.resetWindow();
-      state.conversation.projection.clearSession(
-        sessionId,
-        state.run.runs.value.map((run) => run.id)
-      );
+      state.conversation.projection.clearSession(sessionId);
       state.restoreDetail(undefined);
       stopWatch();
     }
@@ -918,10 +915,7 @@ export function createWorkspaceSessionPaneController(
     configure: composer.applyConfiguration,
     resetHistory: async (nodeId, session) => {
       options.cache.invalidateDetail(nodeId, session.workspaceId, session.id);
-      state.conversation.projection.clearSession(
-        session.id,
-        state.run.runs.value.map((run) => run.id)
-      );
+      state.conversation.projection.clearSession(session.id);
       state.restoreDetail(undefined);
       stopWatch();
       await options.commands.reopen(session.id);
