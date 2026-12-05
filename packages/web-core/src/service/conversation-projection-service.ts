@@ -167,13 +167,16 @@ export function createConversationProjectionService(options: {
     options.nextCursor.value = nextCursor;
   }
 
-  function mergeOlderPage(page: Pick<ConversationTurnPage, 'turns' | 'nextCursor'>): void {
+  function mergeOlderPage(page: ConversationTurnPage): void {
     const known = new Set(options.turns.value.map((turn) => turn.id));
     const merged = [...page.turns.filter((turn) => !known.has(turn.id)), ...options.turns.value];
     const bounded = options.limitHistory(merged);
     // The cursor cannot skip past Segments the browser could not retain.
     options.nextCursor.value = bounded.length < merged.length ? null : page.nextCursor;
     if (bounded.length < merged.length) discardRemovedTurnSequences(options.turns.value, bounded);
+    // An older page covers only newly adopted units, not overlaps or the latest window.
+    for (const turn of bounded)
+      if (!known.has(turn.id)) recordSnapshot(turn, page.snapshotSequence);
     options.turns.value = bounded;
   }
 
@@ -192,6 +195,10 @@ export function createConversationProjectionService(options: {
     const merged = mergeConversationProjectionUnits(priorTurns, incoming);
     const bounded = options.limitHistory(merged);
     if (bounded.length < merged.length) discardRemovedTurnSequences(merged, bounded);
+    // The recovery reads the recent window. A delayed initial must not remove newer tail
+    // units that it never saw, even if its shared units pass the per-Segment checks.
+    if (page.snapshotSequence !== undefined && incoming.length > 0)
+      latestSequence = Math.max(latestSequence, page.snapshotSequence);
     // Recovery cannot advance past its own boundary if the budget dropped that Segment.
     options.nextCursor.value =
       bounded.length < merged.length && !bounded.some((turn) => turn.id === incoming[0]?.id)

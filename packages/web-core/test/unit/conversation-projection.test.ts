@@ -1923,6 +1923,51 @@ describe('Web Conversation Projection State', () => {
     expect(turns.value).toHaveLength(7);
   });
 
+  it('rejects a pre-page patch only for a Segment inserted by history pagination', () => {
+    const segment = (index: number, text: string): ConversationTurn => ({
+      ...turn('SUCCEEDED'),
+      id: `turn-1:segment:${index}`,
+      turnId: 'turn-1',
+      segmentIndex: index,
+      items: [{ id: `tool-${index}`, kind: 'tool_call', status: 'COMPLETED', payload: { text } }]
+    });
+    const latest = segment(1, 'Cached');
+    const { turns, controller } = state([latest]);
+    const older = segment(0, 'Tool output from the page');
+    controller.mergeOlderPage({ turns: [older, latest], nextCursor: null, snapshotSequence: 20 });
+
+    const patch = (entry: ConversationTurn, sequence: number) =>
+      controller.mergeLatest(
+        { turns: [entry], nextCursor: null, snapshotSequence: sequence },
+        'segment-update'
+      );
+    expect(patch(segment(0, 'Earlier tool output'), 19)).toBe(false);
+    expect(patch(segment(1, 'Update to the cached Segment'), 19)).toBe(true);
+    expect(turns.value[0]?.items).toEqual(older.items);
+    expect(patch(segment(0, 'Later tool output'), 21)).toBe(true);
+  });
+
+  it('does not let an older-page read advance the recent window watermark', () => {
+    const recent = {
+      ...turn('SUCCEEDED'),
+      id: 'recent:segment:0',
+      turnId: 'recent',
+      segmentIndex: 0
+    };
+    const earlier = { ...recent, id: 'earlier:segment:0', turnId: 'earlier' };
+    const newest = { ...recent, id: 'newest:segment:0', turnId: 'newest' };
+    const { turns, controller } = state([recent]);
+    controller.mergeOlderPage({ turns: [earlier], nextCursor: null, snapshotSequence: 20 });
+    expect(
+      controller.reconcileInitial({
+        turns: [recent, newest],
+        nextCursor: 'before-recent',
+        snapshotSequence: 19
+      })
+    ).toBe(true);
+    expect(turns.value).toEqual([earlier, recent, newest]);
+  });
+
   it.each(['initial', 'refresh', 'cursor recovery'] as const)(
     'filters late updates only for the covered Segment: %s',
     (source) => {

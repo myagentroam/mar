@@ -420,6 +420,34 @@ describe('Conversation History Pagination', () => {
     expect(fixture.nextCursor.value).toBe('more');
   });
 
+  it.each(['overlap', 'disjoint'] as const)(
+    'keeps the recovered newer window when an older initial snapshot arrives: %s',
+    async (relationship) => {
+      const fixture = cursorRecoveryFixture();
+      const pending = fixture.paging.loadOlderConversationTurns();
+      await fixture.recoveryStarted;
+      fixture.finishRecovery(12);
+      await pending;
+
+      const current = fixture.turns.value;
+      const shared = current.find(({ id }) => id === 'cached-earlier')!;
+      const page = {
+        turns: [relationship === 'overlap' ? shared : { ...shared, id: 'obsolete' }],
+        nextCursor: 'obsolete-cursor',
+        snapshotSequence: 11
+      };
+
+      expect(fixture.applySnapshot('session-1', page)).toBe(false);
+      expect(fixture.projection.replaceRecent(page)).toBe(false);
+      expect(fixture.turns.value).toBe(current);
+      expect(fixture.nextCursor.value).toBe('more');
+
+      fixture.rebaseConversation();
+      expect(fixture.applySnapshot('session-1', { ...page, snapshotSequence: 1 })).toBe(true);
+      expect(fixture.turns.value.at(-1)?.id).toBe(page.turns[0]?.id);
+    }
+  );
+
   it.each([false, true])(
     'preserves the viewport when recovery exhausts history without clearing another session: switch=%s',
     async (switchSession) => {
