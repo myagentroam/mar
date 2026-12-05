@@ -57,6 +57,7 @@ import type {
   Session
 } from '../model/workbench.js';
 import { createWorkspaceSessionPaneState } from './workspace-session-pane-state.js';
+import { WORKSPACE_SESSION_DETAIL_CACHE_LIMIT } from './workspace-view-cache-service.js';
 import { createWorkbenchMessageReceiptProjection } from './workbench-message-receipt-projection.js';
 import type { MessageSubmissionSource } from './workbench-session-message-service.js';
 import {
@@ -1710,7 +1711,7 @@ export function createWorkspaceSessionPane(
       secondary: {
         target: location.target,
         visible: location.visible,
-        maxDetails: 5,
+        maxDetails: WORKSPACE_SESSION_DETAIL_CACHE_LIMIT,
         markRead: location.markRead,
         replaceAsideSession: location.replaceSession
       },

@@ -123,6 +123,7 @@ import {
   type WorkspaceSessionRestoration
 } from './workbench-workspace-selection-service.js';
 import { createWorkbenchWorkspaceCache } from './workbench-workspace-cache-controller.js';
+import { WORKSPACE_SESSION_DETAIL_CACHE_LIMIT } from './workspace-view-cache-service.js';
 import { createWorkbenchWorkspaceTreeController } from './workbench-workspace-tree-controller.js';
 import { createWorkbenchPresentationStateService } from './workbench-presentation-state-service.js';
 import { createWorkbenchEntityController } from './workbench-entity-controller.js';
@@ -151,8 +152,6 @@ import {
 } from '../util/session-presentation.js';
 
 const MAX_WORKSPACE_TABS = 8;
-
-const MAX_CACHED_SESSION_DETAILS = 5;
 
 const WORKSPACE_WATCH_HEARTBEAT_MS = 15_000;
 
@@ -1179,7 +1178,7 @@ export function createWorkbenchPageController<
     restoreDraftConfiguration: applyComposerDefaultConfiguration,
     persistDraft: persistSessionDraft,
     flushConversation: conversationProjectionService.flushPendingTextDeltas,
-    maximumDetails: MAX_CACHED_SESSION_DETAILS,
+    maximumDetails: WORKSPACE_SESSION_DETAIL_CACHE_LIMIT,
     otherVisibleSessionId: () =>
       view.value === 'nodes' &&
       (!mobileViewport.value || mobileWorkspaceSurface.value === 'inspector')
