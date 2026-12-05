@@ -42,8 +42,13 @@ export function createWorkbenchConversationComposition(
     mergeCurrent: projection.mergeLatest,
     reconcileInitial: (page) => {
       const first = turns.value[0]?.id;
+      const cursor = options.nextCursor.value;
       const changed = projection.reconcileInitial(page);
-      if (changed && turns.value[0]?.id !== first) paging.resetWindow();
+      if (
+        changed !== undefined &&
+        (turns.value[0]?.id !== first || options.nextCursor.value !== cursor)
+      )
+        paging.resetWindow();
       return changed;
     },
     resetCurrent: (mode) => {

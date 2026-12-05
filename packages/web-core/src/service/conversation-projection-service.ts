@@ -655,9 +655,10 @@ export function createConversationProjectionService(options: {
     ]);
     const bounded = options.limitHistory(merged);
     if (bounded[0]?.id !== merged[0]?.id) return undefined;
-    const keepsBoundary = bounded[0]?.id === prior[0]?.id;
-    if (!keepsBoundary && bounded[0]?.id !== page.turns[0]?.id) return undefined;
-    const cursor = keepsBoundary ? options.nextCursor.value : page.nextCursor;
+    const pageOwnsBoundary = bounded[0]?.id === page.turns[0]?.id;
+    if (!pageOwnsBoundary && bounded[0]?.id !== prior[0]?.id) return undefined;
+    // Keep the cached cursor only for a prefix outside the authoritative page.
+    const cursor = pageOwnsBoundary ? page.nextCursor : options.nextCursor.value;
     const changed =
       prior.length !== bounded.length || prior.some((turn, index) => turn !== bounded[index]);
     discardRemovedTurnSequences(prior, bounded);

@@ -1267,6 +1267,8 @@ describe('Session Watch failure phases', () => {
         });
       });
       const refreshSnapshot = vi.fn();
+      const applySnapshot = vi.fn();
+      const applyEvent = vi.fn();
       const controller = createWorkbenchSessionWatchController({
         workspaceTarget: workspaceTargetRef(ref('node-1'), ref('workspace-1')),
         selectedSessionId: ref('session-1'),
@@ -1276,7 +1278,8 @@ describe('Session Watch failure phases', () => {
         confirmationTimeoutMs: 45_000,
         request,
         sessionPathId: (value) => value,
-        applySnapshot: vi.fn(),
+        applySnapshot,
+        applyEvent,
         scrollAfterLayout: vi.fn(),
         refreshSnapshot,
         openSession: vi.fn()
@@ -1295,10 +1298,66 @@ describe('Session Watch failure phases', () => {
           expect(await result).toMatchObject({
             code: acknowledged ? 'SESSION_WATCH_SNAPSHOT_TIMEOUT' : 'WATCH_REQUEST_TIMEOUT'
           });
+        const watchId = JSON.parse(String(request.mock.calls[0]?.[1]?.body)).watchId;
+        const late = {
+          workbenchConnectionId: 'local-test-connection',
+          nodeGeneration: 'generation',
+          nodeId: 'node-1',
+          workspaceId: 'workspace-1',
+          sessionId: 'session-1',
+          watchId
+        };
+        expect(
+          controller.handleEvent({
+            ...late,
+            type: 'watch.session.snapshot',
+            payload: { unit: 'SEGMENT', segments: [segment('late')], nextCursor: null }
+          })
+        ).toBe(false);
+        expect(
+          controller.handleEvent({
+            ...late,
+            type: 'watch.session.event',
+            event: { sequence: 3, category: 'run', payload: { run: { id: 'stale' } } }
+          })
+        ).toBe(false);
+        expect(
+          controller.handleEvent({ ...late, type: 'watch.failed', watchType: 'session' })
+        ).toBe(false);
+        expect(applySnapshot).not.toHaveBeenCalled();
+        expect(applyEvent).not.toHaveBeenCalled();
         const count = request.mock.calls.length;
         await vi.advanceTimersByTimeAsync(60_000);
         expect(request).toHaveBeenCalledTimes(count);
         expect(refreshSnapshot).not.toHaveBeenCalled();
+
+        if (mode === 'snapshot-timeout') {
+          const retry = controller.initializeSelectedSessionWatch('session-1');
+          const nextWatchId = JSON.parse(String(request.mock.calls.at(-1)?.[1]?.body)).watchId;
+          expect(nextWatchId).not.toBe(watchId);
+          expect(
+            controller.handleEvent({
+              ...late,
+              type: 'watch.session.event',
+              event: { sequence: 4, category: 'run', payload: { run: { id: 'still-stale' } } }
+            })
+          ).toBe(false);
+          expect(
+            controller.handleEvent({
+              ...late,
+              watchId: nextWatchId,
+              type: 'watch.session.snapshot',
+              payload: { unit: 'SEGMENT', segments: [segment('current')], nextCursor: null }
+            })
+          ).toBe(true);
+          await retry;
+          expect(applySnapshot).toHaveBeenCalledExactlyOnceWith(
+            'session-1',
+            expect.objectContaining({ turns: [expect.objectContaining({ id: 'current' })] }),
+            'initial'
+          );
+          expect(applyEvent).not.toHaveBeenCalled();
+        }
       } finally {
         controller.stopSelectedSessionWatch();
         vi.useRealTimers();

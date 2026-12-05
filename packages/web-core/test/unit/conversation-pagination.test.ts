@@ -568,6 +568,50 @@ describe('Conversation History Pagination', () => {
     expect(nextCursor.value).toBe('current-cursor');
   });
 
+  it.each(['new-cursor', null])(
+    'uses the initial page cursor at the same Segment boundary and invalidates an older read: %s',
+    async (cursor) => {
+      const head = { ...turn('head'), turnId: 'head', segmentIndex: 0 };
+      const turns = ref<ConversationTurn[]>([head]);
+      const nextCursor = ref<string | null>('old-cursor');
+      const loadingOlder = ref(false);
+      const oldPage = Promise.withResolvers<ReturnType<typeof segmentPage>>();
+      const restoreAnchor = vi.fn();
+      const save = vi.fn();
+      const window = createWorkbenchConversationComposition({
+        workspaceTarget: ref({ nodeId: 'node-1', workspaceId: 'workspace-1' }),
+        selectedSessionId: ref('session-1'),
+        turns,
+        nextCursor,
+        loadingOlder,
+        projection: conversationProjectionFixture(turns, nextCursor),
+        replaceCached: save,
+        capturePrependAnchor: () => restoreAnchor,
+        pageSize: 3,
+        recentSegmentWindowSize: 15,
+        request: () => oldPage.promise as never,
+        sessionPathId: (id) => id,
+        notice: vi.fn(),
+        errorMessage: String
+      });
+
+      const pending = window.paging.loadOlderConversationTurns();
+      expect(loadingOlder.value).toBe(true);
+      const previous = turns.value;
+      expect(window.applySnapshot('session-1', { turns: [head], nextCursor: cursor })).toBe(false);
+      expect(turns.value).toBe(previous);
+      expect(nextCursor.value).toBe(cursor);
+      expect(loadingOlder.value).toBe(false);
+      expect(save).toHaveBeenLastCalledWith('session-1', previous, cursor);
+
+      oldPage.resolve(segmentPage([turn('stale-older')], 'stale-next'));
+      await pending;
+      expect(turns.value).toBe(previous);
+      expect(nextCursor.value).toBe(cursor);
+      expect(restoreAnchor).not.toHaveBeenCalled();
+    }
+  );
+
   it('Invalidates old recovery when the authoritative window changes during cursor repair', async () => {
     const turns = { value: [turn('current')] };
     const nextCursor = { value: 'expired-cursor' as string | null };

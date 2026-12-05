@@ -295,6 +295,7 @@ export function createWorkbenchSessionWatchController(options: {
     const target = options.workspaceTarget.value;
     const predecessor =
       watchId !== undefined &&
+      appliedInitialSnapshot.value?.watchId === watchId &&
       nodeGeneration !== undefined &&
       watchedConnectionId === connectionId() &&
       watchedNodeId === target?.nodeId &&
@@ -328,6 +329,15 @@ export function createWorkbenchSessionWatchController(options: {
     lifecycle.pause();
   }
 
+  function acceptsCurrentWatchFrames(): boolean {
+    // The identifier can outlive a failed initial request. Its late frames must not
+    // be applied as incremental updates to a window the lease never confirmed.
+    return (
+      watchId !== undefined &&
+      (pendingInitial?.watchId === watchId || appliedInitialSnapshot.value?.watchId === watchId)
+    );
+  }
+
   function handleEvent(value: unknown): boolean {
     if (typeof value !== 'object' || value === null) return false;
     const event = value as Record<string, unknown>;
@@ -349,7 +359,7 @@ export function createWorkbenchSessionWatchController(options: {
       event.workspaceId !== watchedWorkspaceId ||
       event.sessionId !== options.selectedSessionId.value ||
       event.sessionId !== watchedSessionId ||
-      watchId === undefined ||
+      !acceptsCurrentWatchFrames() ||
       (event.watchId !== watchId && !previous) ||
       typeof event.nodeGeneration !== 'string' ||
       (nodeGeneration !== undefined && event.nodeGeneration !== nodeGeneration)
@@ -524,6 +534,7 @@ export function createWorkbenchSessionWatchController(options: {
     if (
       event.type !== 'watch.failed' ||
       event.watchType !== 'session' ||
+      !acceptsCurrentWatchFrames() ||
       event.watchId !== watchId ||
       event.workbenchConnectionId !== connectionId() ||
       event.sessionId !== watchedSessionId ||
