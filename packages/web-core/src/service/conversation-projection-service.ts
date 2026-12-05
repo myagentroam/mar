@@ -110,8 +110,8 @@ export function createConversationProjectionService(options: {
     if (cache) onCommit?.(window);
     options.publishWindow(window);
   }
-  // A snapshot and the buffered text it reconciles are one observable window update.
-  function commitSnapshot<T>(apply: () => T): T {
+  // Publish related text, status and boundary changes as one observable window update.
+  function commitWindow<T>(apply: () => T): T {
     stagedWindow = options.currentWindow();
     try {
       const result = apply();
@@ -265,7 +265,7 @@ export function createConversationProjectionService(options: {
   }
 
   function recoverWindow(page: ConversationTurnPage): ConversationCursorRecovery {
-    return commitSnapshot(() => reconcileRecovery(page));
+    return commitWindow(() => reconcileRecovery(page));
   }
 
   function reconcileRecovery(page: ConversationTurnPage): ConversationCursorRecovery {
@@ -332,10 +332,47 @@ export function createConversationProjectionService(options: {
     };
   }
 
-  function syncRunStatus(runId: string, status: ConversationTurn['status']): void {
-    const prior = turns();
-    const next = syncConversationRunStatus(prior, runId, status);
-    if (next.some((turn, index) => turn !== prior[index])) publish(next);
+  function applyRunStatus(
+    runId: string,
+    status: ConversationTurn['status'],
+    execution?: { readonly turnId: string; readonly sequence: number; readonly createdAt: number }
+  ): void {
+    commitWindow(() => {
+      const terminal = completedConversationTurnStatus(status);
+      // Compose the status with the current body after draining already admitted text.
+      // In particular, a terminal frame must not close the Turn against a pre-flush body.
+      if (terminal || execution !== undefined) flushPendingTextDeltas();
+      const prior = turns();
+      if (execution !== undefined) {
+        if (execution.sequence < latestSequence) return;
+        // Persisted full Turns may omit their runtime association. Bind only the exact Turn,
+        // never one already associated with a different Run.
+        const index = prior.findIndex(
+          (turn) => turn.id === execution.turnId && (turn.runId === null || turn.runId === runId)
+        );
+        const turn = prior[index];
+        if (turn === undefined || hasNewerProjection(turn, execution.sequence)) return;
+        const updated: ConversationTurn = {
+          ...turn,
+          runId,
+          status,
+          completedAt: terminal ? execution.createdAt : null,
+          items: terminal
+            ? turn.items.map((item) =>
+                item.kind === 'assistant_message' && item.status === 'IN_PROGRESS'
+                  ? { ...item, status: 'COMPLETED', completedAt: execution.createdAt }
+                  : item
+              )
+            : turn.items
+        };
+        markLive(turn, execution.sequence);
+        if (!sameProjectionValue(turn, updated))
+          publish(prior.map((candidate, position) => (position === index ? updated : candidate)));
+        return;
+      }
+      const next = syncConversationRunStatus(prior, runId, status);
+      if (next.some((turn, index) => turn !== prior[index])) publish(next);
+    });
   }
 
   function clearSession(sessionId: string): void {
@@ -360,6 +397,11 @@ export function createConversationProjectionService(options: {
 
   function coveredBySnapshot(turn: ConversationTurn, sequence?: number): boolean {
     return sequence !== undefined && sequence <= (snapshotSequences.get(turnKey(turn)) ?? -1);
+  }
+
+  // Replay can update loaded Segments, but only a newer live event can extend the window.
+  function canInsertLiveSegment(sequence: number | undefined): boolean {
+    return sequence === undefined || sequence > latestSequence;
   }
 
   /** One identity resolver for full Items and streaming deltas. */
@@ -404,6 +446,7 @@ export function createConversationProjectionService(options: {
       return -1;
     // Apply queued text before closing its Segment; frame batching must not change event order.
     flushPendingTextDeltas();
+    if (!canInsertLiveSegment(sequence)) return -1;
     const managedIndex = latestRunProjectionIndex(runId, turnId);
     const previousIndex =
       managedIndex >= 0
@@ -705,12 +748,7 @@ export function createConversationProjectionService(options: {
     // A live event at or below the window watermark can patch uncovered loaded
     // Segments, but cannot insert history. A read at the same watermark can still
     // bring new native history or metadata, so snapshot admission stays strict <.
-    if (
-      scope === 'live' &&
-      page.snapshotSequence !== undefined &&
-      page.snapshotSequence <= latestSequence
-    )
-      scope = 'segment-update';
+    if (scope === 'live' && !canInsertLiveSegment(page.snapshotSequence)) scope = 'segment-update';
     // A targeted update does not replace the page or cover unrelated Segments in its Run.
     if (scope !== 'segment-update' && staleSnapshot(page)) return false;
     const priorTurns = turns();
@@ -862,7 +900,7 @@ export function createConversationProjectionService(options: {
     page: ConversationTurnPage,
     mode: ConversationSnapshotMode | 'recent'
   ): ConversationSnapshotResult {
-    return commitSnapshot(() => {
+    return commitWindow(() => {
       if (mode === 'reset') return { accepted: true, changed: replaceWindow(page) };
       // Frame batching affects rendering, not snapshot admission. Flush into the staged
       // window before testing staleness so a recent read cannot delete a live delta's target.
@@ -901,7 +939,13 @@ export function createConversationProjectionService(options: {
     restoreWindow,
     mergeOlderPage: (page: ConversationTurnPage) => mergeOlderPage(page),
     recoverWindow,
-    syncRunStatus,
+    syncRunStatus: (runId: string, status: ConversationTurn['status']) =>
+      applyRunStatus(runId, status),
+    applyRuntimeRunStatus: (
+      runId: string,
+      status: ConversationTurn['status'],
+      execution: { readonly turnId: string; readonly sequence: number; readonly createdAt: number }
+    ) => applyRunStatus(runId, status, execution),
     clearSession,
     markLive,
     mergeItem,

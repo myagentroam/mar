@@ -2198,7 +2198,7 @@ describe('Web Hosted Conversation Workspace Service', () => {
     });
   });
 
-  it('projects authoritative user items and streaming completion while the message POST is pending', async () => {
+  async function assertStreamingCompletion(completion: 'ITEM' | 'RUN') {
     const response = deferred<unknown>();
     let watchId = '';
     const workspace = service(async (path, init) => {
@@ -2331,22 +2331,32 @@ describe('Web Hosted Conversation Workspace Service', () => {
     expect(workspace.snapshot.value?.turns).toBe(workspace.turns.value);
 
     runtimeEvent(6, {
-      kind: 'ITEM',
+      kind: 'DELTA',
       sequence: 4,
-      payload: {
-        item: {
-          itemId: 'message:assistant-1',
-          kind: 'assistant_message',
-          status: 'COMPLETED',
-          payload: { text: 'Partial answer', format: 'markdown', model: null }
-        }
-      }
+      payload: { itemId: 'message:assistant-1', text: '.' }
+    });
+    runtimeEvent(7, {
+      kind: completion,
+      sequence: 5,
+      payload:
+        completion === 'RUN'
+          ? { status: 'SUCCEEDED' }
+          : {
+              item: {
+                itemId: 'message:assistant-1',
+                kind: 'assistant_message',
+                status: 'COMPLETED',
+                payload: { text: 'Partial answer.', format: 'markdown', model: null }
+              }
+            }
     });
     expect(workspace.turns.value[0]?.items[1]).toMatchObject({
       id: 'message:assistant-1',
       status: 'COMPLETED',
-      payload: { text: 'Partial answer' }
+      payload: { text: 'Partial answer.' }
     });
+    if (completion === 'RUN')
+      expect(workspace.turns.value[0]).toMatchObject({ status: 'SUCCEEDED', completedAt: 7 });
     expect(workspace.messageSubmitting.value).toBe(true);
 
     response.resolve({
@@ -2374,8 +2384,67 @@ describe('Web Hosted Conversation Workspace Service', () => {
         workspace.turns.value[0]?.items.find((item) => item.kind === 'assistant_message')
           ?.payload as { text?: string }
       ).text
-    ).toBe('Partial answer');
-  });
+    ).toBe('Partial answer.');
+  }
+
+  it.each(['ITEM', 'RUN'] as const)(
+    'projects authoritative user items and %s streaming completion while the message POST is pending',
+    assertStreamingCompletion
+  );
+
+  it.each([null, 'different-run'])(
+    'reconciles a runtime status with the exact persisted Turn only if its Run is compatible (%s)',
+    async (runId) => {
+      const { workspace, frame, requests } = recoveryHarness();
+      workspace.selectConversation('node-1', 'conversation-1');
+      const ready = workspace.beginSelectedConversationWatch();
+      const identity = frame(requests[0]!.watchId);
+      const persisted = {
+        ...hostedTurn('turn-stream', 1, 'Persisted user message'),
+        runId,
+        status: 'INTERRUPTED',
+        completedAt: null
+      };
+      workspace.handleWatchEvent({
+        ...identity,
+        payload: { ...snapshot, turns: [persisted], historyNextCursor: 'older' }
+      });
+      await ready;
+
+      workspace.handleWatchEvent({
+        ...identity,
+        type: 'watch.hosted-conversation.event',
+        event: {
+          sequence: 2,
+          category: 'hosted-conversation',
+          payload: {
+            conversationId: 'conversation-1',
+            kind: 'runtime',
+            runtimeEvent: {
+              kind: 'RUN',
+              sequence: 1,
+              executionId: 'run-stream',
+              turnId: persisted.id,
+              createdAt: 3,
+              payload: { status: 'SUCCEEDED' }
+            }
+          }
+        }
+      });
+
+      expect(workspace.turns.value).toMatchObject([
+        {
+          id: persisted.id,
+          runId: runId ?? 'run-stream',
+          status: runId === null ? 'SUCCEEDED' : 'INTERRUPTED',
+          completedAt: runId === null ? 3 : null,
+          items: [{ payload: { text: 'Persisted user message' } }]
+        }
+      ]);
+      expect(workspace.snapshot.value?.historyNextCursor).toBe('older');
+      workspace.stopSelectedConversationWatch();
+    }
+  );
 
   it.each(['SEND', 'REPLACE_CURRENT'] as const)(
     'maps %s to the Hosted wire contract and leaves history untouched on failure',

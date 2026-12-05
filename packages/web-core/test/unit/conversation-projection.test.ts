@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { watch } from 'vue';
 import {
   createConversationProjectionService,
-  createConversationProjectionState
+  createConversationProjectionState,
+  type ConversationWindow
 } from '../../src/service/conversation-projection-service.js';
 import type { ConversationTurn } from '../../src/model/workbench.js';
 import {
@@ -719,6 +720,51 @@ describe('Web Conversation Projection State', () => {
     expect(nextCursor.value).toBe('before-older');
   });
 
+  it.each(['item', 'delta'] as const)(
+    'allows a replayed %s to patch a loaded Segment but not create a missing one',
+    (type) => {
+      const older = { ...turn(), id: 'old:segment:0', turnId: 'old', segmentIndex: 0 };
+      const recent = { ...turn(), id: 'new:segment:0', turnId: 'new', segmentIndex: 0 };
+      const { controller, turns, nextCursor } = state([older, recent]);
+      nextCursor.value = 'before-old';
+      controller.applySnapshot(
+        { turns: [recent], nextCursor: 'before-new', snapshotSequence: 12 },
+        'initial'
+      );
+      const apply = (index: number, sequence: number) => {
+        const target = {
+          turnId: 'old',
+          segmentId: `old:segment:${index}`,
+          segmentIndex: index,
+          itemId: `reply-${index}`
+        };
+        return type === 'item'
+          ? controller.mergeItem(
+              'run-1',
+              {
+                ...target,
+                kind: 'assistant_message',
+                status: 'IN_PROGRESS',
+                payload: { text: 'Reply' }
+              },
+              sequence
+            )
+          : controller.mergeTextDelta('run-1', { ...target, text: 'Reply' }, sequence);
+      };
+
+      expect(apply(0, 11)).toBe(true);
+      expect(apply(1, 12)).toBe(false);
+      controller.flushPendingTextDeltas();
+      expect(turns.value.map(({ id }) => id)).toEqual([older.id, recent.id]);
+      expect(turns.value[0]?.items[0]?.payload).toMatchObject({ text: 'Reply' });
+      expect(nextCursor.value).toBe('before-old');
+
+      expect(apply(1, 13)).toBe(true);
+      controller.flushPendingTextDeltas();
+      expect(turns.value.map(({ id }) => id)).toEqual([older.id, 'old:segment:1', recent.id]);
+    }
+  );
+
   it('keeps an idle send and streamed Agent reply when a later Watch snapshot covers only older history', () => {
     const previous = { ...turn('SUCCEEDED'), id: 'previous', runId: 'previous-run' };
     const active = {
@@ -1046,6 +1092,34 @@ describe('Web Conversation Projection State', () => {
       status: 'COMPLETED',
       payload: { text: 'final' }
     });
+  });
+
+  it('publishes accepted text and terminal Run status together before the next browser frame', () => {
+    let window: ConversationWindow = { turns: [turn()], nextCursor: 'older' };
+    const publishWindow = vi.fn((page: ConversationWindow) => {
+      window = page;
+    });
+    const cancelFlush = vi.fn();
+    const controller = createConversationProjectionService({
+      currentWindow: () => window,
+      publishWindow,
+      onRecentWindowOverflow: vi.fn(),
+      limitHistory: (values) => [...values],
+      scheduleTextDeltaFlush: () => cancelFlush
+    });
+
+    expect(controller.mergeTextDelta('run-1', { itemId: 'reply', text: 'accepted' }, 2)).toBe(true);
+    expect(publishWindow).not.toHaveBeenCalled();
+
+    controller.syncRunStatus('run-1', 'SUCCEEDED');
+
+    expect(cancelFlush).toHaveBeenCalledOnce();
+    expect(publishWindow).toHaveBeenCalledOnce();
+    expect(window).toMatchObject({
+      turns: [{ status: 'SUCCEEDED', items: [{ id: 'reply', payload: { text: 'accepted' } }] }],
+      nextCursor: 'older'
+    });
+    expect(controller.mergeTextDelta('run-1', { itemId: 'reply', text: 'late' }, 3)).toBe(false);
   });
 
   it('keeps a streaming reply continuous when a projected collaboration message arrives', () => {

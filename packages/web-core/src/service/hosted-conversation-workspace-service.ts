@@ -441,10 +441,6 @@ export function createHostedConversationWorkspaceService(
         : executionId;
     const createdAt = Math.max(0, runtime.createdAt as number);
     ensureRuntimeTurn(current, executionId, turnId, createdAt, sourceSequence);
-    const turn = projectedTurns.value.findLast(
-      (candidate) => candidate.id === turnId || candidate.runId === executionId
-    );
-    if (turn === undefined) return;
     if (runtime.kind === 'ITEM') {
       if (
         conversationProjection.mergeItem(
@@ -471,26 +467,10 @@ export function createHostedConversationWorkspaceService(
     }
     const status = runtimeStatus(runtime.payload.status);
     if (status === undefined) return;
-    const terminal = terminalTurnStatus(status);
-    conversationProjection.mergeLatest({
-      turns: [
-        {
-          ...turn,
-          status,
-          items: terminal
-            ? turn.items.map((item) =>
-                item.kind === 'assistant_message' && item.status === 'IN_PROGRESS'
-                  ? { ...item, status: 'COMPLETED', completedAt: createdAt }
-                  : item
-              )
-            : turn.items,
-          completedAt: terminal ? createdAt : null
-        }
-      ],
-      nextCursor: null,
-      source: 'runtime',
-      snapshotSequence: sourceSequence,
-      readAt: createdAt
+    conversationProjection.applyRuntimeRunStatus(executionId, status, {
+      turnId,
+      sequence: sourceSequence,
+      createdAt
     });
     commitHistoryMetadata(current);
   }
@@ -1088,10 +1068,6 @@ function runtimeStatus(value: unknown): WorkbenchConversationTurn['status'] | un
   if (value === 'RUNNING' || value === 'SUCCEEDED' || value === 'FAILED' || value === 'INTERRUPTED')
     return value;
   return undefined;
-}
-
-function terminalTurnStatus(status: WorkbenchConversationTurn['status']): boolean {
-  return ['SUCCEEDED', 'FAILED', 'CANCELLED', 'INTERRUPTED', 'LOST'].includes(status);
 }
 
 function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {

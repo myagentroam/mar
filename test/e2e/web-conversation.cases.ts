@@ -1682,7 +1682,10 @@ test('Work processes preserve manual disclosure, static reasoning and authoritat
               payload: {
                 representation: 'summary',
                 sections: [
-                  { index: 0, text: 'Inspecting patch ordering\nFurther reasoning detail' }
+                  {
+                    index: 0,
+                    text: `${append ? `**${latestSummary}**` : 'Inspecting patch ordering'}\nFurther reasoning detail`
+                  }
                 ]
               }
             },
@@ -1698,7 +1701,7 @@ test('Work processes preserve manual disclosure, static reasoning and authoritat
                     payload: {
                       representation: 'visible_thinking',
                       sections: [
-                        { index: 0, text: `**${latestSummary}**\nFurther appended detail` }
+                        { index: 0, text: 'Reviewing the current output\nFurther appended detail' }
                       ]
                     }
                   },
@@ -1856,9 +1859,9 @@ test('Work processes preserve manual disclosure, static reasoning and authoritat
   );
   await expect(processes.last().locator('.process-heading')).not.toContainText('有需关注的记录');
   await heading.click();
-  const cards = processes.first().locator('.conversation-item.reasoning-group');
-  await expect(cards).toHaveCount(2);
-  const card = cards.last();
+  const card = processes.first().locator('.conversation-item.reasoning-group');
+  // Both representations share one row; its folded preview favors the public summary.
+  await expect(card).toHaveCount(1);
   await expect(card.locator('.reasoning-subtitle')).toHaveText(latestSummary);
   await expect(card.locator('.reasoning-subtitle')).not.toContainText('Further appended detail');
   const desktopPreviewBounds = await card.locator('summary').evaluate((element) => ({
@@ -1898,8 +1901,7 @@ test('Work processes preserve manual disclosure, static reasoning and authoritat
   );
   await card.locator('summary').click();
   await expect(card.locator('details p')).toContainText(latestSummary);
-  await cards.first().locator('summary').click();
-  await expect(cards.first().locator('details p')).toContainText('Further reasoning detail');
+  await expect(card.locator('details p')).toContainText('Further reasoning detail');
   await expect(card.locator('details p')).toContainText('Further appended detail');
   await card.locator('summary').focus();
   await page.keyboard.press('Space');

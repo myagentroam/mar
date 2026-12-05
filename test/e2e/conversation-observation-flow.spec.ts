@@ -17,6 +17,7 @@ test('Conversation observation preserves streaming text through real Node relay 
   baseURL
 }) => {
   test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1600, height: 900 });
   const root = await mkdtemp(join(tmpdir(), 'mar-conversation-observation-'));
   const previousHome = process.env.HOME;
   process.env.HOME = root;
@@ -253,7 +254,7 @@ test('Conversation observation preserves streaming text through real Node relay 
     const asideRow = page.locator('.session-row').filter({ hasText: 'Observation aside' });
     await asideRow.hover();
     await asideRow.locator('.session-more-button').click();
-    const openAside = page.getByText('在侧栏打开', { exact: true });
+    const openAside = page.getByRole('menuitem', { name: '在侧栏打开', exact: true });
     await expect(openAside).toBeEnabled();
     await openAside.click();
     const aside = page.locator('.workspace-aside');
