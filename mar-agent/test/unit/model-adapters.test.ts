@@ -490,9 +490,13 @@ describe('model adapters', () => {
     );
   });
 
-  it.each([true, false])(
-    'keeps the Anthropic native Compact wire options equal to a warmed conversation (tools=%s)',
-    async (hasTools) => {
+  it.each([
+    [true, undefined],
+    [true, 'auto'],
+    [false, undefined]
+  ] as const)(
+    'keeps Anthropic native Compact wire options equal to the warm request (tools=%s, choice=%s)',
+    async (hasTools, toolChoice) => {
       const bodies: Record<string, unknown>[] = [];
       const baseUrl = await sseServer(
         [
@@ -509,7 +513,8 @@ describe('model adapters', () => {
         messages: [{ role: 'user', content: 'warm prefix' }],
         tools: hasTools
           ? [{ name: 'read', description: 'Read', inputSchema: { type: 'object' } }]
-          : []
+          : [],
+        ...(toolChoice === undefined ? {} : { toolChoice })
       };
       await drain(adapter.start(request, signal));
       await drain(

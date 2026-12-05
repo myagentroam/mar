@@ -161,6 +161,12 @@ export class AnthropicMessagesAdapter implements ModelAdapter {
     // tools are declared here, so Compact can reject attempted calls before dispatch.
     const preserveToolChoiceForCache =
       request.toolChoice === 'none' && request.preserveToolChoiceForCache === true;
+    // With declared tools, explicit auto and the default have the same semantics.
+    // Use one wire form so middleware selecting auto does not split the cache.
+    const toolChoice =
+      preserveToolChoiceForCache || (tools.length > 0 && request.toolChoice === 'auto')
+        ? undefined
+        : request.toolChoice;
     const response = await fetchModelResponse(
       `${this.configuration.baseUrl.replace(/\/$/, '')}/v1/messages`,
       {
@@ -199,9 +205,7 @@ export class AnthropicMessagesAdapter implements ModelAdapter {
               request.cachePrefixMessages
             ),
             tools,
-            ...(request.toolChoice === undefined || preserveToolChoiceForCache
-              ? {}
-              : { tool_choice: { type: request.toolChoice } }),
+            ...(toolChoice === undefined ? {} : { tool_choice: { type: toolChoice } }),
             stream: true,
             max_tokens: Math.min(
               request.outputLimit ?? this.configuration.maxOutputTokens,
