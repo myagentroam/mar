@@ -169,7 +169,6 @@ export function createWorkspaceSessionPaneLoader(options: {
   readonly canWatch: (session: Session) => boolean;
   readonly beginWatch: (sessionId: string) => Promise<boolean>;
   readonly applySnapshot: (sessionId: string, page: ConversationTurnPage) => boolean;
-  readonly mergeTurns: (page: ConversationTurnPage) => boolean;
   readonly saveCurrent: () => void;
 }) {
   async function beginWatch(sessionId: string): Promise<void> {
@@ -228,12 +227,7 @@ export function createWorkspaceSessionPaneLoader(options: {
     if (watchable) await beginWatch(input.sessionId);
     else page = await options.readInitialHistory(input.nodeId, input.sessionId);
     if (!input.isCurrent()) return undefined;
-    const changed =
-      page === undefined
-        ? false
-        : active === undefined || input.useCachedSession === true
-          ? options.applySnapshot(result.session.id, page)
-          : options.mergeTurns(page);
+    const changed = page === undefined ? false : options.applySnapshot(result.session.id, page);
     options.saveCurrent();
     return { session: result.session, changed };
   }

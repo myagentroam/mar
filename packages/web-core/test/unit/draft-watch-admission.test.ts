@@ -126,7 +126,7 @@ function fixture() {
     workbenchConnectionId: () => connectionId.value,
     request,
     sessionPathId: (id) => id,
-    applySnapshot: () => true,
+    applySnapshot: () => ({ accepted: true, changed: true }),
     scrollAfterLayout: async () => {},
     refreshSnapshot: vi.fn(),
     openSession: async () => {}

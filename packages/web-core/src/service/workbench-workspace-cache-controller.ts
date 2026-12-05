@@ -184,24 +184,6 @@ function connectWorkspaceCache(options: WorkbenchWorkspaceCacheControllerOptions
     if (workspaceId !== undefined) cacheRunSnapshotFor(nodeId, workspaceId, run);
   }
 
-  function cacheConversationTurn(turn: ConversationTurn): void {
-    const session = options.sessions.value.find((candidate) => candidate.id === turn.sessionId);
-    const nodeId = options.workspaceTarget.value?.nodeId;
-    if (session !== undefined && nodeId !== undefined)
-      options.cacheService.cacheTurn(nodeId, session.workspaceId, turn);
-  }
-
-  function replaceConversationTurns(
-    sessionId: string,
-    turns: readonly ConversationTurn[],
-    nextCursor: string | null
-  ): void {
-    const session = options.sessions.value.find((candidate) => candidate.id === sessionId);
-    const nodeId = options.workspaceTarget.value?.nodeId;
-    if (session !== undefined && nodeId !== undefined)
-      options.cacheService.replaceTurns(nodeId, session.workspaceId, sessionId, turns, nextCursor);
-  }
-
   return {
     workspaceViewCache,
     discardWorkspaceViewCache,
@@ -212,9 +194,7 @@ function connectWorkspaceCache(options: WorkbenchWorkspaceCacheControllerOptions
     updateCachedContext,
     syncCachedRunStatus,
     cacheRunSnapshotFor,
-    cacheRunSnapshot,
-    cacheConversationTurn,
-    replaceConversationTurns
+    cacheRunSnapshot
   };
 }
 

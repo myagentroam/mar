@@ -2,6 +2,7 @@ import { createUuid } from '../util/uuid.js';
 import { isPublicErrorCode } from '@myagentroam/protocol';
 import type { WorkspaceTarget } from '../model/workbench.js';
 import { ApiError, errorCode } from '../util/api-error.js';
+import { conversationPayload } from '../util/conversation-history.js';
 import { shallowRef, type Ref } from 'vue';
 import type { ConversationSegmentPage, ConversationTurnPage, Session } from '../model/workbench.js';
 import { sessionActivity } from '../util/session-presentation.js';
@@ -12,7 +13,10 @@ import {
 import { createSessionWatchService } from './session-watch-service.js';
 import type { WorkbenchLiveEvent } from './workbench-live-service.js';
 import type { WorkspaceQueueSnapshotSource } from './workspace-queue-projection-service.js';
-import type { ConversationSnapshotMode } from './workbench-conversation-snapshot-service.js';
+import type {
+  ConversationSnapshotMode,
+  ConversationSnapshotResult
+} from './conversation-projection-service.js';
 
 /** Owns one pane's Session Watch and its same-resource handoff until the replacement initial. */
 export function createWorkbenchSessionWatchController(options: {
@@ -32,7 +36,7 @@ export function createWorkbenchSessionWatchController(options: {
     sessionId: string,
     page: ConversationTurnPage,
     mode?: ConversationSnapshotMode
-  ) => boolean;
+  ) => ConversationSnapshotResult;
   readonly rebaseConversation?: () => void;
   readonly applyEvent?: (event: WorkbenchLiveEvent, source?: WorkspaceQueueSnapshotSource) => void;
   readonly scrollAfterLayout: () => Promise<void>;
@@ -479,7 +483,7 @@ export function createWorkbenchSessionWatchController(options: {
         (generationChanged && options.rebaseConversation === undefined);
       if (generationChanged && !reset) options.rebaseConversation?.();
       initialBaseline = baseline;
-      options.applySnapshot(sessionId, page, reset ? 'reset' : 'initial');
+      const { accepted } = options.applySnapshot(sessionId, page, reset ? 'reset' : 'initial');
       appliedInitialSnapshot.value = {
         watchId: pending.watchId,
         nodeId: baseline.nodeId,
@@ -504,17 +508,26 @@ export function createWorkbenchSessionWatchController(options: {
           realtime.category === 'conversation'
             ? (page.snapshotSequence ?? snapshotSequence)
             : snapshotSequence;
-        if (coveredSequence !== undefined && realtime.sequence <= coveredSequence) {
-          // Only replay complete, explicitly targeted Segments that the bounded window did not cover.
+        if (
+          coveredSequence !== undefined &&
+          realtime.sequence <= coveredSequence &&
+          (realtime.category !== 'conversation' || accepted)
+        ) {
           if (event.historyReset === true || realtime.category !== 'conversation') continue;
-          const payload = realtime.payload as
-            { turn?: unknown; segments?: { id?: string }[] } | undefined;
-          if (payload?.turn !== undefined || !Array.isArray(payload?.segments)) continue;
+          const payload = conversationPayload(realtime.payload);
+          const content = conversationPayload(payload?.item ?? payload?.delta);
+          if (typeof content?.segmentId === 'string') {
+            if (!snapshotIds.has(content.segmentId)) options.applyEvent?.(realtime);
+            continue;
+          }
+          // A bounded initial covers only its own Segments. Reapply the rest as targeted
+          // updates so a retired frame cannot insert unread history or change the cursor.
+          if (!Array.isArray(payload?.segments)) continue;
           const uncovered = payload.segments.filter(
             (segment) => typeof segment?.id === 'string' && !snapshotIds.has(segment.id)
           );
           if (uncovered.length > 0)
-            options.applyEvent?.({ ...realtime, payload: { ...payload, segments: uncovered } });
+            options.applyEvent?.({ ...realtime, payload: { sessionId, segments: uncovered } });
           continue;
         }
         options.applyEvent?.(realtime);
@@ -524,7 +537,7 @@ export function createWorkbenchSessionWatchController(options: {
     }
     void Promise.resolve(
       options.applySnapshot(sessionId, page, event.historyReset === true ? 'reset' : 'refresh')
-    ).then((changed) => {
+    ).then(({ changed }) => {
       if (changed && options.followConversation.value) return options.scrollAfterLayout();
     });
     return true;

@@ -468,8 +468,9 @@ for (const [width, itemsPerSegment, running] of [
       await expect(activity.getByRole('status')).toHaveText(knownActivity);
       await expect(activity.locator('.composer-busy-indicator')).toBeVisible();
       await expect(activity.locator('.composer-elapsed')).toBeVisible();
-      // The retry is at the history head. Explicitly read there instead of letting
-      // Playwright scroll the button into view while assuming we are still following.
+      // Wait for the actual history head. Progressive mounting preserves the currently
+      // visible Item, so navigating to the top before it finishes can leave Retry above it.
+      await expect(page.getByText('Older body 0-0', { exact: true })).toBeAttached();
       await expect(latest('cached', 0)).toBeInViewport();
       const scroll = page.locator('.conversation-scroll');
       await scroll.focus();

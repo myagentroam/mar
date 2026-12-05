@@ -1,11 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
-import type { AgentRun, Session, WorkspaceTarget } from '../../src/model/workbench.js';
+import type {
+  AgentRun,
+  ConversationTurnPage,
+  Session,
+  WorkspaceTarget
+} from '../../src/model/workbench.js';
 import {
   createWorkbenchLiveService,
   type WorkbenchLiveEvent
 } from '../../src/service/workbench-live-service.js';
 import { createWorkbenchEventProjectionService } from '../../src/service/workbench-event-projection-service.js';
+import type { ConversationSnapshotMode } from '../../src/service/conversation-projection-service.js';
 import { createWorkbenchSessionWatchController } from '../../src/service/workbench-session-watch-controller.js';
 
 // Real transport routing, Watch admission, and domain projection; only the wire and I/O are faked.
@@ -48,10 +54,10 @@ describe('Session Watch projection composition', () => {
       syncTurnStatus: vi.fn(),
       cacheRun: vi.fn(),
       openRun: vi.fn(),
-      markLiveTurn: vi.fn(),
-      cacheTurn: vi.fn(),
-      mergeTurns: vi.fn(() => false),
-      applyConversationSnapshot: vi.fn(() => false),
+      mergeLiveSegments: vi.fn(() => false),
+      applyConversationSnapshot: vi.fn(
+        (_id: string, _page: ConversationTurnPage, _mode?: ConversationSnapshotMode) => false
+      ),
       mergeItem: vi.fn(() => false),
       mergeTextDelta: vi.fn(),
       receivePerformance: vi.fn()
@@ -71,7 +77,6 @@ describe('Session Watch projection composition', () => {
       sessions,
       workspaceTarget,
       selectedSessionId,
-      conversationNextCursor: ref(null),
       cacheQueue: vi.fn(),
       acceptRun: (next) => {
         runs.value = [next, ...runs.value.filter((run) => run.id !== next.id)];
@@ -101,7 +106,10 @@ describe('Session Watch projection composition', () => {
       },
       sessionPathId: (id) => id,
       applyEvent: projection.apply,
-      applySnapshot: effects.applyConversationSnapshot,
+      applySnapshot: (id, page, mode) => ({
+        accepted: true,
+        changed: effects.applyConversationSnapshot(id, page, mode)
+      }),
       scrollAfterLayout: async () => undefined,
       refreshSnapshot: vi.fn(),
       openSession: async () => undefined

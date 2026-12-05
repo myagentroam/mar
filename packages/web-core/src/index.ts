@@ -29,7 +29,6 @@ export * from './service/run-service.js';
 export * from './util/run-state.js';
 export * from './service/conversation-state-service.js';
 export * from './service/conversation-projection-service.js';
-export * from './service/workbench-conversation-snapshot-service.js';
 export * from './service/workspace-view-cache-service.js';
 export * from './service/workspace-file-tools-controller.js';
 export * from './util/conversation-history.js';

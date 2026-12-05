@@ -1038,7 +1038,8 @@ for (const width of [1280, 390]) {
       const region = page.locator('.conversation-scroll');
       await page.getByTestId('restore-cache').click();
       await expect(page.getByTestId('positioning')).toHaveText('false');
-      await expect(page.getByTestId('loading')).toHaveText('true');
+      await expect(page.getByTestId('opened')).toHaveText('false');
+      await expect(page.getByTestId('loading')).toHaveText('false');
       await expect(page.getByTestId('following')).toHaveText('true');
       await expect
         .poll(() => region.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))

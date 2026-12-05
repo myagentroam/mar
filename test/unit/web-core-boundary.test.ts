@@ -649,7 +649,6 @@ describe('single shared Web implementation', () => {
       ['run-service', 'run-state'],
       ['conversation-state-service', 'conversation-state'],
       ['conversation-projection-service', 'conversation-projection'],
-      ['workbench-conversation-snapshot-service', 'conversation-snapshot'],
       ['workspace-view-cache-service', 'workspace-cache']
     ]) {
       expectSharedEntry(`ee/web/src/service/${file}.ts`, entry!);

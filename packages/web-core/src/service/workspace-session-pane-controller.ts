@@ -151,13 +151,12 @@ export function createWorkspaceSessionPaneController(
       ReturnType<
         typeof import('./workspace-view-cache-service.js').createWorkspaceViewCacheService
       >,
-      | 'replaceTurns'
+      | 'commitConversationWindow'
       | 'syncRunStatus'
       | 'cacheQueue'
       | 'updateContext'
       | 'cacheRun'
       | 'cacheAcknowledgedRun'
-      | 'cacheTurn'
       | 'captureCommandTarget'
       | 'invalidateDetail'
       | 'touchDetail'
@@ -245,7 +244,6 @@ export function createWorkspaceSessionPaneController(
       | 'workspaceTarget'
       | 'selectedSessionId'
       | 'selectedSession'
-      | 'conversationNextCursor'
       | 'settleSessionRuns'
       | 'observeSessionRunning'
       | 'updateContext'
@@ -253,9 +251,7 @@ export function createWorkspaceSessionPaneController(
       | 'cacheRun'
       | 'acceptRun'
       | 'openRun'
-      | 'markLiveTurn'
-      | 'cacheTurn'
-      | 'mergeTurns'
+      | 'mergeLiveSegments'
       | 'applyConversationSnapshot'
       | 'mergeItem'
       | 'mergeTextDelta'
@@ -395,8 +391,9 @@ export function createWorkspaceSessionPaneController(
   function cachedTarget(sessionId: string): { nodeId: string; workspaceId: string } | undefined {
     const target = state.workspaceTarget.value;
     if (target === undefined) return undefined;
-    if (options.secondary !== undefined)
-      return state.sessionId.value === sessionId ? target : undefined;
+    // A selected detail need not be present in the current directory page.
+    if (state.sessionId.value === sessionId) return target;
+    if (options.secondary !== undefined) return undefined;
     const session = sessions.value.find((item) => item.id === sessionId);
     return session === undefined
       ? undefined
@@ -538,10 +535,15 @@ export function createWorkspaceSessionPaneController(
   const conversationWindow = state.createConversationWindow({
     pageSize: CONVERSATION_SEGMENT_PAGE_SIZE,
     recentSegmentWindowSize: CONVERSATION_RECENT_SEGMENT_LIMIT,
-    replaceCached: (sessionId, turns, cursor) => {
+    commitCached: (sessionId, window) => {
       const target = cachedTarget(sessionId);
       if (target !== undefined)
-        options.cache.replaceTurns(target.nodeId, target.workspaceId, sessionId, turns, cursor);
+        options.cache.commitConversationWindow(
+          target.nodeId,
+          target.workspaceId,
+          sessionId,
+          window
+        );
     },
     request: common.request,
     sessionPathId: options.sessionPathId,
@@ -651,7 +653,7 @@ export function createWorkspaceSessionPaneController(
     syncTurnStatus: state.conversation.projection.syncRunStatus,
     syncCachedRunStatus: (sessionId, runId, status) => {
       const target = cachedTarget(sessionId);
-      if (target !== undefined)
+      if (target !== undefined && sessionId !== state.sessionId.value)
         options.cache.syncRunStatus(target.nodeId, target.workspaceId, sessionId, runId, status);
     }
   });
@@ -664,7 +666,6 @@ export function createWorkspaceSessionPaneController(
     workspaceTarget: state.workspaceTarget,
     selectedSessionId: state.sessionId,
     selectedSession: configuration.selectedSession,
-    conversationNextCursor: state.conversation.nextCursor,
     mergeSessions: (incoming) => {
       const nodeId = state.workspaceTarget.value?.nodeId;
       if (nodeId !== undefined)
@@ -702,12 +703,7 @@ export function createWorkspaceSessionPaneController(
     },
     acceptRun: state.run.acceptRun,
     openRun: realtime.openRun,
-    markLiveTurn: state.conversation.projection.markLive,
-    cacheTurn: (turn) => {
-      const target = state.workspaceTarget.value;
-      if (target !== undefined) options.cache.cacheTurn(target.nodeId, target.workspaceId, turn);
-    },
-    mergeTurns: state.conversation.projection.mergeLatest,
+    mergeLiveSegments: state.conversation.projection.mergeLiveSegments,
     applyConversationSnapshot: conversationWindow.applySnapshot,
     mergeItem: (runId, payload, sequence, createdAt) => {
       const merged = state.conversation.projection.mergeItem(runId, payload, sequence, createdAt);
@@ -731,7 +727,7 @@ export function createWorkspaceSessionPaneController(
     sessionPathId: options.sessionPathId,
     openRun: realtime.openRun,
     rebaseConversation: conversationWindow.rebaseConversation,
-    applySnapshot: conversationWindow.applySnapshot
+    applySnapshot: conversationWindow.applyWatchSnapshot
   });
   watchRef(
     () => {
@@ -775,7 +771,6 @@ export function createWorkspaceSessionPaneController(
       canWatch: watch.canWatchSessionHistory,
       beginWatch: createWatchGate(),
       applySnapshot: conversationWindow.applySnapshot,
-      mergeTurns: state.conversation.projection.mergeLatest,
       saveCurrent: ports.saveCurrent
     });
     const renderer = createWorkspaceSessionPaneRenderLifecycle({
@@ -845,7 +840,6 @@ export function createWorkspaceSessionPaneController(
       canWatch: watch.canWatchSessionHistory,
       beginWatch: createWatchGate(),
       applySnapshot: conversationWindow.applySnapshot,
-      mergeTurns: state.conversation.projection.mergeLatest,
       saveCurrent: save
     });
     const lifecycle = createWorkspaceSessionPaneLifecycle({

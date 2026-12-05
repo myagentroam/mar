@@ -67,8 +67,11 @@ function fixture(
   const normalizeDraft = vi.fn(configuration.apply);
   const persistDraft = vi.fn();
   const projection = createConversationProjectionService({
-    turns,
-    nextCursor,
+    currentWindow: () => ({ turns: turns.value, nextCursor: nextCursor.value }),
+    publishWindow: (page) => {
+      turns.value = [...page.turns];
+      nextCursor.value = page.nextCursor;
+    },
     onRecentWindowOverflow: vi.fn(),
     limitHistory: (values) => [...values]
   });

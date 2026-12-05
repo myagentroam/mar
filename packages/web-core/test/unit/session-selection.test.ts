@@ -86,7 +86,6 @@ interface LegacySelectionFixtureOptions {
   readonly hasAcceptedHistory?: (sessionId: string) => boolean;
   readonly beginWatch: (sessionId: string) => Promise<boolean>;
   readonly applySnapshot: (sessionId: string, page: ConversationTurnPage) => boolean;
-  readonly mergeTurns: (page: ConversationTurnPage) => boolean;
 }
 
 type SelectionFixtureOptions = Omit<LegacySelectionFixtureOptions, 'createPaneLoader'> & {
@@ -119,7 +118,6 @@ function createSelection(
     canWatch: (session) => options.canWatch(session),
     beginWatch: (id) => options.beginWatch(id),
     applySnapshot: (id, page) => options.applySnapshot(id, page),
-    mergeTurns: (page) => options.mergeTurns(page),
     saveCurrent: () => options.saveCurrent()
   });
   const renderer = createWorkspaceSessionPaneRenderLifecycle({
@@ -268,8 +266,7 @@ function tabSessionFixture(sessionTabLimit = 1) {
     canWatch: () => true,
     hasInitialSnapshot: () => true,
     beginWatch: vi.fn(async () => true),
-    applySnapshot: vi.fn(() => false),
-    mergeTurns: vi.fn(() => false)
+    applySnapshot: vi.fn(() => false)
   };
   return {
     session,
@@ -654,7 +651,7 @@ async function watchedTabFixture() {
     }) as SelectionFixtureOptions['request']
   });
   await notifications.load();
-  const snapshot = vi.fn(() => true);
+  const snapshot = vi.fn(() => ({ accepted: true, changed: true }));
   const watchRequest = vi.fn(async (_path: string, _init?: RequestInit) => ({
     nodeGeneration: 'generation'
   }));
@@ -1434,8 +1431,7 @@ describe('Shared session selection', () => {
       canWatch: () => true,
       hasInitialSnapshot: () => true,
       beginWatch: vi.fn(async () => true),
-      applySnapshot: vi.fn(() => false),
-      mergeTurns: vi.fn(() => false)
+      applySnapshot: vi.fn(() => false)
     };
     const service = createSelection(options);
     const pending = service.selectSession(session.id);
@@ -1487,12 +1483,8 @@ describe('Shared session selection', () => {
     const sessions: { value: Session[] } = {
       value: [{ id: 'session-1', workspaceId: 'workspace-1', runner: 'codex' }]
     };
-    const mergeTurns = vi.fn(() => {
-      order.push('merge');
-      return true;
-    });
     const applySnapshot = vi.fn(() => {
-      order.push('replace');
+      order.push('snapshot');
       return true;
     });
     const backfill = vi.fn(async () => {
@@ -1572,20 +1564,19 @@ describe('Shared session selection', () => {
       },
       canWatch: () => false,
       beginWatch: async () => true,
-      applySnapshot,
-      mergeTurns
+      applySnapshot
     } as never);
 
     const opening = service.openSession('session-1', { skipSaveCurrent: true });
-    await vi.waitFor(() => expect(order).toEqual(['merge', 'render']));
+    await vi.waitFor(() => expect(order).toEqual(['snapshot', 'render']));
     expect(backfill).not.toHaveBeenCalled();
     confirmInitialRender();
     await opening;
     expect(saveCurrent).toHaveBeenCalledOnce();
     await Promise.resolve();
 
-    expect(applySnapshot).not.toHaveBeenCalled();
-    expect(mergeTurns).toHaveBeenCalledWith(
+    expect(applySnapshot).toHaveBeenCalledWith(
+      'session-1',
       expect.objectContaining({ deferredOlderHistory: true })
     );
     expect(openRun).toHaveBeenCalledWith('run-stale');
@@ -1596,7 +1587,7 @@ describe('Shared session selection', () => {
     );
     expect(requests).not.toContain('/api/agent-sessions/session-1/runs?nodeId=node-1');
     expect(requests).not.toContain('/api/agent-sessions/session-1/context?nodeId=node-1');
-    expect(order).toEqual(['merge', 'render', 'scroll']);
+    expect(order).toEqual(['snapshot', 'render', 'scroll']);
   });
   it('applies the initial Watch snapshot and marks notifications read when switching to a cached session', async () => {
     const order: string[] = [];
@@ -1667,8 +1658,7 @@ describe('Shared session selection', () => {
         applySnapshot('session-1', initialPage);
         return true;
       },
-      applySnapshot,
-      mergeTurns: () => false
+      applySnapshot
     } as never);
 
     await service.selectSession('session-1');
@@ -1732,8 +1722,7 @@ describe('Shared session selection', () => {
       replaceSession: vi.fn(),
       canWatch: () => false,
       beginWatch: async () => true,
-      applySnapshot: vi.fn(),
-      mergeTurns: vi.fn(() => false)
+      applySnapshot: vi.fn()
     } as never);
 
     await service.openSession('session-1');
@@ -1797,8 +1786,7 @@ describe('Shared session selection', () => {
       beginWatch: async () => {
         throw failure;
       },
-      applySnapshot: vi.fn(),
-      mergeTurns: vi.fn()
+      applySnapshot: vi.fn()
     } as never);
 
     await service.openSession('session-1');

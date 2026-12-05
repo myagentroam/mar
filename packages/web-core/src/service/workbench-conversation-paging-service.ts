@@ -5,20 +5,21 @@ import type { ConversationSegmentPage, ConversationTurnPage } from '../model/wor
 import { translate } from './locale-preference-service.js';
 import { segmentPageAsTurnPage } from '../util/conversation-segments.js';
 import { ApiError, errorCode } from '../util/api-error.js';
+import type { ConversationCursorRecovery } from './conversation-projection-service.js';
 
-/** Owns older-turn pagination and scroll-position preservation. */
+/** Owns HTTP requests and the reading anchor; only projection callbacks can commit a window. */
 export function createWorkbenchConversationPagingService(options: {
   readonly workspaceTarget: Readonly<Ref<WorkspaceTarget | undefined>>;
   readonly selectedSessionId: Readonly<Ref<string | undefined>>;
   readonly nextCursor: Readonly<Ref<string | null>>;
+  readonly oldestSegmentId?: () => string | undefined;
   readonly loadingOlder: Ref<boolean>;
   readonly capturePrependAnchor: () => () => void;
   readonly pageSize: number;
   readonly recentSegmentWindowSize: number;
   readonly replaceRecent: (page: ConversationTurnPage) => boolean | void;
   readonly mergeOlderPage: (page: ConversationTurnPage) => void;
-  readonly recoverWindow: (page: ConversationTurnPage) => boolean;
-  readonly clearCursor: () => void;
+  readonly recoverWindow: (page: ConversationTurnPage) => ConversationCursorRecovery;
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
   readonly sessionPathId: (sessionId: string) => string;
   readonly notice: MessageFeedback;
@@ -53,81 +54,55 @@ export function createWorkbenchConversationPagingService(options: {
     )
       return;
     const revision = windowRevision;
+    const current = () => revision === windowRevision;
+    const boundary = () => [options.nextCursor.value, options.oldestSegmentId?.()] as const;
+    let [expectedCursor, expectedHead] = boundary();
+    let retry: Extract<ConversationCursorRecovery, { outcome: 'retry' }> | undefined;
+    const matchesBoundary = () =>
+      current() &&
+      options.nextCursor.value === expectedCursor &&
+      options.oldestSegmentId?.() === expectedHead &&
+      (retry?.isCurrent() ?? true);
     options.loadingOlder.value = true;
     olderHistoryError.value = '';
-    let requestCursor = cursor;
     try {
       let page: ConversationTurnPage;
       try {
-        page = await requestOlderPage(nodeId, sessionId, limit, requestCursor);
+        page = await requestOlderPage(nodeId, sessionId, limit, cursor);
       } catch (error) {
         if (errorCode(error) !== 'EVENT_CURSOR_INVALID') throw error;
-        if (
-          options.workspaceTarget.value?.nodeId !== nodeId ||
-          options.selectedSessionId.value !== sessionId ||
-          windowRevision !== revision ||
-          options.nextCursor.value !== requestCursor
-        )
-          return;
-        const recoveredCursor = await recoverPaginationCursor(
-          nodeId,
-          sessionId,
-          requestCursor,
-          revision
-        );
-        if (
-          recoveredCursor === undefined ||
-          options.workspaceTarget.value?.nodeId !== nodeId ||
-          options.selectedSessionId.value !== sessionId ||
-          windowRevision !== revision ||
-          options.nextCursor.value !== (recoveredCursor ?? requestCursor)
-        )
-          return;
-        if (recoveredCursor === null) {
-          const restoreAnchor = options.capturePrependAnchor();
-          options.clearCursor();
-          await nextTick();
-          if (
-            windowRevision === revision &&
-            options.workspaceTarget.value?.nodeId === nodeId &&
-            options.selectedSessionId.value === sessionId &&
-            options.nextCursor.value === null
-          )
-            restoreAnchor();
-          return;
-        }
-        requestCursor = recoveredCursor;
-        page = await requestOlderPage(nodeId, sessionId, limit, requestCursor);
-      }
-      if (
-        options.workspaceTarget.value?.nodeId !== nodeId ||
-        options.selectedSessionId.value !== sessionId ||
-        windowRevision !== revision ||
-        options.nextCursor.value !== requestCursor
-      )
-        return;
-      const restoreAnchor = options.capturePrependAnchor();
-      options.mergeOlderPage(page);
-      await nextTick();
-      if (
-        windowRevision === revision &&
-        options.workspaceTarget.value?.nodeId === nodeId &&
-        options.selectedSessionId.value === sessionId
-      )
+        if (!matchesBoundary()) return;
+        const recovery = await requestRecentPage(nodeId, sessionId);
+        if (!matchesBoundary()) return;
+        const restoreAnchor = options.capturePrependAnchor();
+        const result = options.recoverWindow(recovery);
+        if (result.outcome === 'stale')
+          throw new ApiError(
+            'EVENT_CURSOR_INVALID',
+            'The recovered history window is out of date.'
+          );
+        if (!current()) return;
+        [expectedCursor, expectedHead] = boundary();
+        if (result.outcome === 'retry') retry = result;
+        await nextTick();
+        if (!matchesBoundary()) return;
         restoreAnchor();
+        if (result.outcome !== 'retry') return;
+        page = await requestOlderPage(nodeId, sessionId, limit, result.cursor);
+      }
+      if (!matchesBoundary()) return;
+      const restoreAnchor = options.capturePrependAnchor();
+      (retry?.applyPage ?? options.mergeOlderPage)(page);
+      await nextTick();
+      if (current()) restoreAnchor();
     } catch (error) {
-      if (
-        options.workspaceTarget.value?.nodeId === nodeId &&
-        options.selectedSessionId.value === sessionId &&
-        windowRevision === revision &&
-        options.nextCursor.value === requestCursor
-      )
+      if (matchesBoundary())
         olderHistoryError.value = translate(
           'generated.workbenchConversationPagingService.unableToLoadEarlierConversationHistory',
           { value0: options.errorMessage(error) }
         );
     } finally {
-      if (windowRevision === revision) options.loadingOlder.value = false;
+      if (current()) options.loadingOlder.value = false;
     }
   }
 
@@ -143,37 +118,14 @@ export function createWorkbenchConversationPagingService(options: {
     return segmentPageAsTurnPage(response);
   }
 
-  async function recoverPaginationCursor(
+  async function requestRecentPage(
     nodeId: string,
-    sessionId: string,
-    expiredCursor: string,
-    revision: number
-  ): Promise<string | null | undefined> {
+    sessionId: string
+  ): Promise<ConversationTurnPage> {
     const response = await options.request<ConversationTurnPage | ConversationSegmentPage>(
       `/api/agent-sessions/${options.sessionPathId(sessionId)}/turns?nodeId=${encodeURIComponent(nodeId)}&limit=${options.recentSegmentWindowSize}&unit=SEGMENT`
     );
-    const page = segmentPageAsTurnPage(response);
-    if (
-      options.workspaceTarget.value?.nodeId !== nodeId ||
-      options.selectedSessionId.value !== sessionId ||
-      windowRevision !== revision ||
-      options.nextCursor.value !== expiredCursor
-    )
-      return undefined;
-    // Render recovered content before removing an exhausted history boundary so that
-    // its anchor compensation excludes any newly appended recent content.
-    const recoveryPage = page.nextCursor === null ? { ...page, nextCursor: expiredCursor } : page;
-    if (!options.recoverWindow(recoveryPage))
-      throw new ApiError('EVENT_CURSOR_INVALID', 'The recovered history window is out of date.');
-    await nextTick();
-    if (
-      options.workspaceTarget.value?.nodeId !== nodeId ||
-      options.selectedSessionId.value !== sessionId ||
-      windowRevision !== revision ||
-      options.nextCursor.value !== recoveryPage.nextCursor
-    )
-      return undefined;
-    return page.nextCursor;
+    return segmentPageAsTurnPage(response);
   }
 
   async function refreshRecentConversationTurns(): Promise<void> {
@@ -192,16 +144,8 @@ export function createWorkbenchConversationPagingService(options: {
         revision = ++windowRevision;
         options.loadingOlder.value = false;
         olderHistoryError.value = '';
-        const response = await options.request<ConversationTurnPage | ConversationSegmentPage>(
-          `/api/agent-sessions/${options.sessionPathId(sessionId)}/turns?nodeId=${encodeURIComponent(nodeId)}&limit=${options.recentSegmentWindowSize}&unit=SEGMENT`
-        );
-        const page = segmentPageAsTurnPage(response);
-        if (
-          windowRevision !== revision ||
-          options.workspaceTarget.value?.nodeId !== nodeId ||
-          options.selectedSessionId.value !== sessionId
-        )
-          return;
+        const page = await requestRecentPage(nodeId, sessionId);
+        if (windowRevision !== revision) return;
         if (!refreshQueued) options.replaceRecent(page);
       } while (refreshQueued);
     } catch {

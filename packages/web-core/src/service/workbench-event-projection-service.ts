@@ -18,13 +18,13 @@ import {
   segmentPageAsTurnPage
 } from '../util/conversation-segments.js';
 
+/** Routes admitted Watch events to their owners; it never persists raw conversation frames. */
 export function createWorkbenchEventProjectionService(options: {
   readonly setNodeConnection?: (nodeId: string, connected: boolean) => boolean;
   readonly sessions: Readonly<Ref<readonly Session[]>>;
   readonly workspaceTarget: Readonly<Ref<WorkspaceTarget | undefined>>;
   readonly selectedSessionId: Readonly<Ref<string | undefined>>;
   readonly selectedSession?: Readonly<Ref<Session | undefined>>;
-  readonly conversationNextCursor: Readonly<Ref<string | null>>;
   readonly cacheQueue: (
     nodeId: string,
     workspaceId: string,
@@ -41,9 +41,11 @@ export function createWorkbenchEventProjectionService(options: {
   readonly cacheRun: (run: AgentRun) => void;
   readonly acceptRun: (run: AgentRun) => AgentRun;
   readonly openRun: (runId: string) => void;
-  readonly markLiveTurn: (turn: ConversationTurn, sequence?: number) => void;
-  readonly cacheTurn: (turn: ConversationTurn) => void;
-  readonly mergeTurns: (page: ConversationTurnPage, scope?: 'segment-update') => boolean;
+  readonly mergeLiveSegments: (
+    segments: ConversationTurn[],
+    sequence: number,
+    targeted: boolean
+  ) => boolean;
   readonly applyConversationSnapshot: (
     sessionId: string,
     page: ConversationTurnPage,
@@ -197,47 +199,21 @@ export function createWorkbenchEventProjectionService(options: {
       return;
     }
     const turn = payload.turn;
+    const sessionId = isConversationTurn(turn) ? turn.sessionId : payload.sessionId;
     if (
-      turn === undefined &&
-      event.nodeId === options.workspaceTarget.value?.nodeId &&
-      typeof payload.sessionId === 'string' &&
-      payload.sessionId === options.selectedSessionId.value &&
-      Array.isArray(payload.segments) &&
-      payload.segments.every(
-        (segment) => isConversationSegment(segment) && segment.sessionId === payload.sessionId
+      (turn !== undefined && !isConversationTurn(turn)) ||
+      typeof sessionId !== 'string' ||
+      sessionId !== options.selectedSessionId.value ||
+      event.nodeId !== options.workspaceTarget.value?.nodeId ||
+      !Array.isArray(payload.segments) ||
+      payload.segments.length === 0 ||
+      !payload.segments.every(
+        (segment) => isConversationSegment(segment) && segment.sessionId === sessionId
       )
-    ) {
-      const page = segmentPageAsTurnPage({
-        segments: payload.segments,
-        nextCursor: options.conversationNextCursor.value,
-        snapshotSequence: event.sequence
-      });
-      if (options.mergeTurns(page, 'segment-update') && page.turns.length === 1)
-        options.cacheTurn(page.turns[0]!);
+    )
       return;
-    }
-    if (isConversationTurn(turn) && event.nodeId === options.workspaceTarget.value?.nodeId) {
-      if (!Array.isArray(payload.segments) || !payload.segments.every(isConversationSegment))
-        return;
-      const projected = segmentPageAsTurnPage({
-        segments: payload.segments,
-        nextCursor: options.conversationNextCursor.value,
-        snapshotSequence: event.sequence
-      }).turns;
-      if (projected.length === 0) return;
-      for (const segment of projected) {
-        options.markLiveTurn(segment, event.sequence);
-        options.cacheTurn(segment);
-      }
-      if (turn.sessionId === options.selectedSessionId.value) {
-        options.mergeTurns({
-          turns: projected,
-          nextCursor: options.conversationNextCursor.value,
-          snapshotSequence: event.sequence
-        });
-      }
-      return;
-    }
+    const { turns } = segmentPageAsTurnPage({ segments: payload.segments, nextCursor: null });
+    options.mergeLiveSegments(turns, event.sequence, turn === undefined);
   }
 
   function applyBroadcast(event: WorkbenchLiveEvent): void {

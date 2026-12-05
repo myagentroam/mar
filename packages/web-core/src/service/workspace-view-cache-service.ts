@@ -1,7 +1,5 @@
-import {
-  mergeConversationProjectionUnits,
-  syncConversationRunStatus
-} from '../util/conversation-segments.js';
+import { syncConversationRunStatus } from '../util/conversation-segments.js';
+import type { ConversationWindow } from './conversation-projection-service.js';
 import { shallowRef } from 'vue';
 import type { WorkspaceContentSearchSnapshot } from './workspace-content-search-service.js';
 import type { WorkspaceFileTreeSnapshot } from './workspace-file-tree-service.js';
@@ -479,28 +477,16 @@ export function createWorkspaceViewCacheService(
     cacheRun(nodeId, workspaceId, run);
   }
 
-  function cacheTurn(nodeId: string, workspaceId: string, turn: ConversationTurn): void {
-    const cached = mutableDetail(nodeId, workspaceId, turn.sessionId);
-    if (cached === undefined) return;
-    const historyLimited = limitConversationHistory(
-      mergeConversationProjectionUnits(cached.turns, [turn])
-    );
-    if (cached.turns[0]?.id !== historyLimited[0]?.id) cached.nextCursor = null;
-    cached.turns = historyLimited;
-  }
-
-  function replaceTurns(
+  /** Mirrors the owning pane's bounded window without reconciling raw events again. */
+  function commitConversationWindow(
     nodeId: string,
     workspaceId: string,
     sessionId: string,
-    turns: readonly ConversationTurn[],
-    nextCursor: string | null
+    window: ConversationWindow
   ): void {
     const cached = mutableDetail(nodeId, workspaceId, sessionId);
     if (cached === undefined) return;
-    const bounded = limitConversationHistory(turns);
-    cached.turns = bounded;
-    cached.nextCursor = bounded.length < turns.length ? null : nextCursor;
+    Object.assign(cached, window);
   }
 
   return {
@@ -527,9 +513,8 @@ export function createWorkspaceViewCacheService(
     migrateSession,
     cacheRun,
     cacheAcknowledgedRun,
-    cacheTurn,
     cacheQueue,
-    replaceTurns,
+    commitConversationWindow,
     clear: () => {
       active.value = undefined;
       caches.clear();
