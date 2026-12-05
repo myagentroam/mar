@@ -124,6 +124,8 @@ export interface ModelRequest {
   allowHostedTools?: boolean;
   /** Preserve the visible tool catalog while controlling whether the model may call it. */
   toolChoice?: 'auto' | 'none';
+  /** Native Compact only: an adapter may preserve wire cache settings if it rejects tool use locally. */
+  preserveToolChoiceForCache?: boolean;
   reasoningEffort?: AgentReasoningEffort;
   /** Stable request-level effort while native configuration updates select the current effort. */
   requestReasoningEffort?: AgentReasoningEffort;

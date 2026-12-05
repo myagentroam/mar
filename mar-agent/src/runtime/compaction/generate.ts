@@ -104,17 +104,22 @@ export async function generateCompactionCandidate(
     let summary = '';
     let usage: ModelUsage | undefined;
     try {
-      const request = await dependencies.transformRequest({
-        retryState,
-        system: snapshot.system,
-        ...(snapshot.systemBlocks === undefined ? {} : { systemBlocks: snapshot.systemBlocks }),
-        messages,
-        tools: snapshot.tools,
+      const request: ModelRequest = {
+        ...(await dependencies.transformRequest({
+          retryState,
+          system: snapshot.system,
+          ...(snapshot.systemBlocks === undefined ? {} : { systemBlocks: snapshot.systemBlocks }),
+          messages,
+          tools: snapshot.tools,
+          toolChoice: 'none',
+          promptCacheKey: snapshot.promptCacheKey,
+          reasoningEffort: snapshot.reasoningEffort,
+          onAttemptDiagnostic: dependencies.onAttemptDiagnostic
+        })),
+        // Middleware cannot relax Compact's tool policy.
         toolChoice: 'none',
-        promptCacheKey: snapshot.promptCacheKey,
-        reasoningEffort: snapshot.reasoningEffort,
-        onAttemptDiagnostic: dependencies.onAttemptDiagnostic
-      });
+        preserveToolChoiceForCache: usingNativeMessages
+      };
       for await (const event of dependencies.stream(
         (signal) => operation.start({ start: (request) => turn.start(request, signal) }, request),
         operation.signal
@@ -124,7 +129,7 @@ export async function generateCompactionCandidate(
         else if (event.type === 'usage') {
           usage = event.usage;
           await dependencies.observeUsage(event.usage);
-        } else if (event.type === 'client_tool.call')
+        } else if (event.type === 'client_tool.call' || event.type === 'hosted_tool')
           throw new AgentError(
             'MAR_AGENT_MODEL_PROTOCOL_ERROR',
             'Compaction returned a tool call while tools were disabled.'

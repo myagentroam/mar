@@ -490,6 +490,102 @@ describe('model adapters', () => {
     );
   });
 
+  it.each([true, false])(
+    'keeps the Anthropic native Compact wire options equal to a warmed conversation (tools=%s)',
+    async (hasTools) => {
+      const bodies: Record<string, unknown>[] = [];
+      const baseUrl = await sseServer(
+        [
+          { type: 'message_start', message: { id: 'msg_compact', usage: {} } },
+          { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: {} },
+          { type: 'message_stop' }
+        ],
+        (body) => bodies.push(body as Record<string, unknown>)
+      );
+      const adapter = new AnthropicMessagesAdapter(configuration('ANTHROPIC_MESSAGES', baseUrl));
+      const signal = new AbortController().signal;
+      const request: ModelRequest = {
+        system: 'stable system',
+        messages: [{ role: 'user', content: 'warm prefix' }],
+        tools: hasTools
+          ? [{ name: 'read', description: 'Read', inputSchema: { type: 'object' } }]
+          : []
+      };
+      await drain(adapter.start(request, signal));
+      await drain(
+        adapter.start(
+          {
+            ...request,
+            messages: [
+              ...request.messages,
+              { role: 'assistant', content: 'reply' },
+              {
+                role: 'user',
+                contextKind: 'compact_control',
+                content: 'Summarize. Do not call tools.'
+              }
+            ],
+            toolChoice: 'none',
+            preserveToolChoiceForCache: true
+          },
+          signal
+        )
+      );
+      expect(bodies).toHaveLength(2);
+      const { messages: _warm, ...warmParameters } = bodies[0]!;
+      const { messages: _compact, ...compactParameters } = bodies[1]!;
+      expect(compactParameters).toEqual(warmParameters);
+      expect(compactParameters).not.toHaveProperty('tool_choice');
+    }
+  );
+
+  it.each([
+    ['tool_use', true],
+    ['tool_use', false],
+    ['server_tool_use', true],
+    ['mcp_tool_use', true]
+  ] as const)(
+    'rejects a %s block before projecting a tool event (cache-first=%s)',
+    async (type, cacheFirst) => {
+      const bodies: unknown[] = [];
+      const baseUrl = await sseServer(
+        [
+          { type: 'message_start', message: { id: 'msg_compact', usage: {} } },
+          {
+            type: 'content_block_start',
+            index: 0,
+            content_block: { type, id: 'unexpected', name: 'read', input: {} }
+          },
+          { type: 'content_block_stop', index: 0 },
+          { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: {} },
+          { type: 'message_stop' }
+        ],
+        (body) => bodies.push(body)
+      );
+      const observed: ModelEvent[] = [];
+      const adapter = new AnthropicMessagesAdapter(configuration('ANTHROPIC_MESSAGES', baseUrl));
+      const consume = async () => {
+        for await (const event of adapter.start(
+          {
+            system: 'stable system',
+            messages: [{ role: 'user', contextKind: 'compact_control', content: 'Summarize.' }],
+            tools: [{ name: 'read', description: 'Read', inputSchema: { type: 'object' } }],
+            toolChoice: 'none',
+            preserveToolChoiceForCache: cacheFirst
+          },
+          new AbortController().signal
+        ))
+          observed.push(event);
+      };
+      await expect(consume()).rejects.toMatchObject({
+        code: 'MAR_AGENT_MODEL_PROTOCOL_ERROR',
+        retryable: false
+      });
+      expect(bodies).toHaveLength(1);
+      expect(observed).toEqual([]);
+    }
+  );
+
   it('uses the model default when direct adapter requests omit or blank reasoning effort', async () => {
     const anthropicBaseUrl = await sseServer(
       [
@@ -1565,53 +1661,64 @@ describe('model adapters', () => {
     });
   });
 
-  it('retries an Anthropic stream overload error before any semantic event', async () => {
-    const server = await sequencedSseServer([
-      [
-        { type: 'message_start', message: { id: 'msg_dropped', usage: { input_tokens: 1 } } },
-        {
-          type: 'error',
-          error: {
-            type: 'system_cpu_overloaded',
-            message: 'system cpu overloaded (current: 91.6%, threshold: 90%)'
+  it.each([false, true])(
+    'retries an Anthropic stream overload error before any semantic event (native Compact=%s)',
+    async (compact) => {
+      const server = await sequencedSseServer([
+        [
+          { type: 'message_start', message: { id: 'msg_dropped', usage: { input_tokens: 1 } } },
+          {
+            type: 'error',
+            error: {
+              type: 'system_cpu_overloaded',
+              message: 'system cpu overloaded (current: 91.6%, threshold: 90%)'
+            }
           }
-        }
-      ],
-      [
-        { type: 'message_start', message: { id: 'msg_recovered', usage: { input_tokens: 1 } } },
-        {
-          type: 'content_block_start',
-          index: 0,
-          content_block: { type: 'text', id: 'blk_recovered', text: 'recovered' }
-        },
-        {
-          type: 'message_delta',
-          delta: { stop_reason: 'end_turn' },
-          usage: { output_tokens: 1 }
-        },
-        { type: 'message_stop' }
-      ]
-    ]);
+        ],
+        [
+          { type: 'message_start', message: { id: 'msg_recovered', usage: { input_tokens: 1 } } },
+          {
+            type: 'content_block_start',
+            index: 0,
+            content_block: { type: 'text', id: 'blk_recovered', text: 'recovered' }
+          },
+          {
+            type: 'message_delta',
+            delta: { stop_reason: 'end_turn' },
+            usage: { output_tokens: 1 }
+          },
+          { type: 'message_stop' }
+        ]
+      ]);
 
-    const events = await collect(
-      new AnthropicMessagesAdapter(configuration('ANTHROPIC_MESSAGES', server.baseUrl)).start(
-        { system: 'system', messages: [{ role: 'user', content: 'write it' }], tools: [] },
-        new AbortController().signal
-      )
-    );
+      const events = await collect(
+        new AnthropicMessagesAdapter(configuration('ANTHROPIC_MESSAGES', server.baseUrl)).start(
+          compact
+            ? {
+                system: 'system',
+                messages: [{ role: 'user', contextKind: 'compact_control', content: 'Summarize.' }],
+                tools: [{ name: 'read', description: 'Read', inputSchema: { type: 'object' } }],
+                toolChoice: 'none',
+                preserveToolChoiceForCache: true
+              }
+            : { system: 'system', messages: [{ role: 'user', content: 'write it' }], tools: [] },
+          new AbortController().signal
+        )
+      );
 
-    expect(server.requestCount()).toBe(2);
-    expect(events.filter((event) => event.type === 'response.started')).toEqual([
-      { type: 'response.started', responseId: 'msg_recovered' }
-    ]);
-    expect(events).toContainEqual({
-      type: 'text.delta',
-      itemId: 'blk_recovered',
-      phase: 'commentary',
-      delta: 'recovered'
-    });
-    expect(events).toContainEqual({ type: 'completed', reason: 'completed' });
-  });
+      expect(server.requestCount()).toBe(2);
+      expect(events.filter((event) => event.type === 'response.started')).toEqual([
+        { type: 'response.started', responseId: 'msg_recovered' }
+      ]);
+      expect(events).toContainEqual({
+        type: 'text.delta',
+        itemId: 'blk_recovered',
+        phase: 'commentary',
+        delta: 'recovered'
+      });
+      expect(events).toContainEqual({ type: 'completed', reason: 'completed' });
+    }
+  );
 
   it('preserves an Anthropic stream overload error after the bounded retry budget is exhausted', async () => {
     const server = await sequencedSseServer([

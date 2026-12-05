@@ -157,6 +157,10 @@ export class AnthropicMessagesAdapter implements ModelAdapter {
             description: tool.description,
             input_schema: stableToolSchema(tool.inputSchema)
           }));
+    // Messages invalidates the message cache when tool_choice changes. Only client
+    // tools are declared here, so Compact can reject attempted calls before dispatch.
+    const preserveToolChoiceForCache =
+      request.toolChoice === 'none' && request.preserveToolChoiceForCache === true;
     const response = await fetchModelResponse(
       `${this.configuration.baseUrl.replace(/\/$/, '')}/v1/messages`,
       {
@@ -195,7 +199,7 @@ export class AnthropicMessagesAdapter implements ModelAdapter {
               request.cachePrefixMessages
             ),
             tools,
-            ...(request.toolChoice === undefined
+            ...(request.toolChoice === undefined || preserveToolChoiceForCache
               ? {}
               : { tool_choice: { type: request.toolChoice } }),
             stream: true,
@@ -278,6 +282,17 @@ export class AnthropicMessagesAdapter implements ModelAdapter {
       } else if (type === 'content_block_start') {
         const block = record(event.content_block);
         const blockType = text(block.type) ?? 'unknown';
+        if (
+          request.toolChoice === 'none' &&
+          (blockType === 'tool_use' ||
+            blockType === 'server_tool_use' ||
+            blockType === 'mcp_tool_use')
+        ) {
+          throw new AgentError(
+            'MAR_AGENT_MODEL_PROTOCOL_ERROR',
+            'Anthropic returned tool use while tools were disabled.'
+          );
+        }
         if (
           blockType === 'thinking' &&
           ((block.thinking !== undefined && typeof block.thinking !== 'string') ||
