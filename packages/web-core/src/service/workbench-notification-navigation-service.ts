@@ -1,4 +1,4 @@
-import type { Ref } from 'vue';
+import { watch, type Ref } from 'vue';
 import type { AsideSession } from './workbench-aside-service.js';
 import type { Session } from '../model/workbench.js';
 import type { WorkbenchView } from '../util/workbench-route.js';
@@ -9,9 +9,6 @@ import { translate } from './locale-preference-service.js';
 import type { WorkspaceTarget } from '../model/workbench.js';
 import type { WorkbenchNotificationTarget } from './workbench-notification-service.js';
 import type { ScheduleTaskLink } from './scheduled-task-client.js';
-
-export type ScheduleNotificationNavigation =
-  { readonly kind: 'conversation' } | { readonly kind: 'task'; readonly task: ScheduleTaskLink };
 
 type SessionNotificationTarget = Exclude<
   WorkbenchNotificationTarget,
@@ -25,12 +22,14 @@ export async function navigateWorkbenchNotification(
     readonly hasSession: (sessionId: string) => boolean;
     readonly showNodes: () => void;
     readonly activateWorkspace: (target: WorkspaceTarget) => Promise<boolean>;
-    readonly synchronizeSessions: (workspaceId: string) => Promise<void>;
+    readonly synchronizeSessions: (workspaceId: string, isCurrent: () => boolean) => Promise<void>;
     readonly openSession: (sessionId: string) => Promise<void>;
     readonly showConversations?: () => void;
     readonly openHostedConversation?: (nodeId: string, conversationId: string) => Promise<void>;
+    readonly isCurrent?: () => boolean;
   }
 ): Promise<void> {
+  const current = options.isCurrent ?? (() => true);
   if (target.targetType === 'HOSTED_CONVERSATION') {
     if (options.showConversations === undefined || options.openHostedConversation === undefined)
       throw new Error('NOTIFICATION_TARGET_NOT_SELECTED');
@@ -40,21 +39,26 @@ export async function navigateWorkbenchNotification(
   }
   options.showNodes();
   if (target.workspaceId === undefined) return;
-  if (
-    !(await options.activateWorkspace({ nodeId: target.nodeId, workspaceId: target.workspaceId }))
-  )
-    throw new Error('NOTIFICATION_TARGET_NOT_SELECTED');
+  const activated = await options.activateWorkspace({
+    nodeId: target.nodeId,
+    workspaceId: target.workspaceId
+  });
+  if (!current()) return;
+  if (!activated) throw new Error('NOTIFICATION_TARGET_NOT_SELECTED');
   const selected = options.workspaceTarget();
   if (selected?.nodeId !== target.nodeId || selected.workspaceId !== target.workspaceId)
     throw new Error('NOTIFICATION_TARGET_NOT_SELECTED');
   if (target.sessionId === undefined) return;
-  if (!options.hasSession(target.sessionId)) await options.synchronizeSessions(target.workspaceId);
-  if (options.workspaceTarget() !== selected) return;
+  if (!options.hasSession(target.sessionId))
+    await options.synchronizeSessions(target.workspaceId, current);
+  if (!current() || options.workspaceTarget() !== selected) return;
   await options.openSession(target.sessionId);
 }
 
+/** Coordinates explicit activity and scheduled-record links without overriding newer navigation. */
 export function createWorkbenchTargetNavigation(input: {
   readonly workspaceTarget: Readonly<Ref<WorkspaceTarget | undefined>>;
+  readonly view: Readonly<Ref<WorkbenchView>>;
   readonly sessions: Readonly<Ref<readonly Session[]>>;
   readonly selectView: (view: WorkbenchView) => void;
   readonly applyWebUpdate: () => Promise<void>;
@@ -63,9 +67,9 @@ export function createWorkbenchTargetNavigation(input: {
     target: WorkspaceTarget,
     restoreSession?: import('./workbench-workspace-selection-service.js').WorkspaceSessionRestoration
   ) => Promise<boolean>;
-  readonly syncWorkspaceSessions: (workspaceId: string) => Promise<void>;
+  readonly syncWorkspaceSessions: (workspaceId: string, isCurrent: () => boolean) => Promise<void>;
   readonly openHostedConversationTarget: (nodeId: string, conversationId: string) => Promise<void>;
-  readonly onScheduleNavigation: (navigation: ScheduleNotificationNavigation) => void;
+  readonly openLinkedSchedule: (link: ScheduleTaskLink) => void;
   readonly discovery: Pick<
     ReturnType<typeof import('./workspace-session-service.js').createWorkspaceSessionService>,
     'groupSelectionRevision' | 'selectGroup'
@@ -74,7 +78,7 @@ export function createWorkbenchTargetNavigation(input: {
     ReturnType<
       typeof import('./workbench-session-selection-service.js').createWorkbenchSessionSelectionService
     >,
-    'hasAsideSession' | 'openNavigatedSession' | 'selectSession'
+    'currentNavigationRevision' | 'hasAsideSession' | 'openNavigatedSession' | 'selectSession'
   >;
   readonly onAsideRevealed: (target: AsideSession) => void;
   readonly notice: MessageFeedback;
@@ -92,6 +96,17 @@ export function createWorkbenchTargetNavigation(input: {
   } = input;
   const workspaceSessionDiscovery = input.discovery;
   const selectWorkspaceSessionGroup = input.discovery.selectGroup;
+  let viewRevision = 0;
+  let targetRevision = 0;
+  // Leaving and returning to Work can retain the same Workspace and Session identities.
+  watch(
+    input.view,
+    () => {
+      viewRevision += 1;
+    },
+    { flush: 'sync' }
+  );
+
   async function openWorkbenchNotification(notification: WorkbenchNotification): Promise<void> {
     if (notification.action === 'RELOAD_PAGE') {
       await applyWebUpdate();
@@ -100,23 +115,14 @@ export function createWorkbenchTargetNavigation(input: {
     const target = notification.target;
     if (target === undefined) return;
     if (target.targetType === 'SCHEDULED_TASK') {
-      input.onScheduleNavigation({
-        kind: 'task',
-        task: {
-          nodeId: target.nodeId,
-          workspaceId: target.workspaceId,
-          id: target.taskId,
-          reference: target.reference
-        }
+      input.openLinkedSchedule({
+        nodeId: target.nodeId,
+        workspaceId: target.workspaceId,
+        id: target.taskId,
+        reference: target.reference
       });
       return;
     }
-    // Reveal the conversation surface before Main/Aside navigation measures or reuses it.
-    if (
-      target.targetType === 'HOSTED_CONVERSATION' ||
-      (target.workspaceId !== undefined && target.sessionId !== undefined)
-    )
-      input.onScheduleNavigation({ kind: 'conversation' });
     await navigateWorkbenchTarget(target, 'reuse');
   }
 
@@ -124,9 +130,22 @@ export function createWorkbenchTargetNavigation(input: {
     target: SessionNotificationTarget,
     destination: 'main' | 'reuse'
   ): Promise<void> {
+    const revision = ++targetRevision;
+    let expectedViewRevision = viewRevision;
+    let paneRevision: number | undefined;
+    const isCurrent = () =>
+      revision === targetRevision &&
+      expectedViewRevision === viewRevision &&
+      (paneRevision === undefined ||
+        paneRevision === input.selection().currentNavigationRevision());
+    const show = (view: WorkbenchView) => {
+      selectView(view);
+      expectedViewRevision = viewRevision;
+    };
     try {
       let groupRevision: number | undefined;
       await navigateWorkbenchNotification(target, {
+        isCurrent,
         workspaceTarget: () => workspaceTarget.value,
         hasSession: (sessionId) =>
           (destination === 'reuse' &&
@@ -139,8 +158,8 @@ export function createWorkbenchTargetNavigation(input: {
                 target.workspaceId === undefined ||
                 session.workspaceId === target.workspaceId)
           ),
-        showNodes: () => selectView('nodes'),
-        showConversations: () => selectView('conversations'),
+        showNodes: () => show('nodes'),
+        showConversations: () => show('conversations'),
         activateWorkspace: async (workspace) => {
           const current = workspaceTarget.value;
           const hasSessionTarget = 'sessionId' in target && target.sessionId !== undefined;
@@ -151,9 +170,10 @@ export function createWorkbenchTargetNavigation(input: {
           ) {
             closeMobileSidebar();
             groupRevision = workspaceSessionDiscovery.groupSelectionRevision();
+            paneRevision = input.selection().currentNavigationRevision();
             return true;
           }
-          const activated = await selectWorkspace(
+          const activation = selectWorkspace(
             workspace,
             !hasSessionTarget
               ? true
@@ -161,14 +181,21 @@ export function createWorkbenchTargetNavigation(input: {
                   input.selection().hasAsideSession(workspace, target.sessionId) &&
                   'behind-aside'
           );
+          paneRevision = input.selection().currentNavigationRevision();
+          const activated = await activation;
           if (activated) groupRevision = workspaceSessionDiscovery.groupSelectionRevision();
           return activated;
         },
         synchronizeSessions: syncWorkspaceSessions,
-        openSession: (sessionId) => openNavigatedSession(sessionId, groupRevision, destination),
+        openSession: (sessionId) => {
+          // The pane advances its own revision when this navigation commits.
+          paneRevision = undefined;
+          return openNavigatedSession(sessionId, groupRevision, destination, isCurrent);
+        },
         openHostedConversation: openHostedConversationTarget
       });
     } catch (error) {
+      if (!isCurrent()) return;
       notice(
         translate('generated.workbenchPageController.unableToOpenTheSessionLinkedTo', {
           value0: message(error)
@@ -194,22 +221,24 @@ export function createWorkbenchTargetNavigation(input: {
     );
   }
 
-  async function openSessionGroupTarget(target: {
+  function openSessionGroupTarget(target: {
     nodeId: string;
     workspaceId: string;
     sessionId: string;
   }): Promise<void> {
-    await navigateWorkbenchTarget({ targetType: 'WORKSPACE_SESSION', ...target }, 'main');
+    return navigateWorkbenchTarget({ targetType: 'WORKSPACE_SESSION', ...target }, 'main');
   }
 
   function openNavigatedSession(
     sessionId: string,
     groupRevision = workspaceSessionDiscovery.groupSelectionRevision(),
-    destination: 'main' | 'reuse' = 'reuse'
+    destination: 'main' | 'reuse' = 'reuse',
+    isCurrent?: () => boolean
   ): Promise<void> {
     const target = workspaceTarget.value;
     const onSessionResolved = (session: Session) => {
       if (
+        isCurrent?.() !== false &&
         target !== undefined &&
         workspaceTarget.value?.nodeId === target.nodeId &&
         workspaceTarget.value.workspaceId === target.workspaceId &&
@@ -222,7 +251,12 @@ export function createWorkbenchTargetNavigation(input: {
     const selection = input.selection();
     return destination === 'main'
       ? selection.selectSession(sessionId, onSessionResolved)
-      : selection.openNavigatedSession(sessionId, onSessionResolved, input.onAsideRevealed);
+      : selection.openNavigatedSession(
+          sessionId,
+          onSessionResolved,
+          input.onAsideRevealed,
+          isCurrent
+        );
   }
 
   return { openWorkbenchNotification, openRecentRun, openSessionGroupTarget, openNavigatedSession };

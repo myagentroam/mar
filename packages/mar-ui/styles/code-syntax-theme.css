@@ -88,11 +88,11 @@ html[data-theme='dark'] .mar-code-syntax.hljs {
   color: var(--mar-editor-operator);
   background: var(--mar-fill-subtle);
 }
-html[data-theme='dark'] :where(.mar-code-syntax) :is(.hljs-comment, .hljs-punctuation) {
-  color: var(--mar-editor-comment);
-}
-html[data-theme='dark']
-  :where(.mar-code-syntax)
+/* Standalone highlighted snippets opt into both palettes without loading a global hljs theme. */
+:where(.mar-code-syntax.hljs, html[data-theme='dark'] .mar-code-syntax) {
+  :is(.hljs-comment, .hljs-punctuation) {
+    color: var(--mar-editor-comment);
+  }
   :is(
     .hljs-attr,
     .hljs-attribute,
@@ -102,44 +102,39 @@ html[data-theme='dark']
     .hljs-selector-id,
     .hljs-selector-pseudo
   ) {
-  color: var(--mar-editor-property);
-}
-html[data-theme='dark'] :where(.mar-code-syntax) :is(.hljs-variable, .hljs-template-variable) {
-  color: var(--mar-editor-variable);
-}
-html[data-theme='dark']
-  :where(.mar-code-syntax)
+    color: var(--mar-editor-property);
+  }
+  :is(.hljs-variable, .hljs-template-variable) {
+    color: var(--mar-editor-variable);
+  }
   :is(.hljs-doctag, .hljs-keyword, .hljs-meta .hljs-keyword, .hljs-template-tag) {
-  color: var(--mar-editor-keyword);
-}
-html[data-theme='dark']
-  :where(.mar-code-syntax)
+    color: var(--mar-editor-keyword);
+  }
   :is(.hljs-type, .hljs-built_in, .hljs-title.class_) {
-  color: var(--mar-editor-type);
-}
-html[data-theme='dark'] :where(.mar-code-syntax) :is(.hljs-literal, .hljs-number, .hljs-symbol) {
-  color: var(--mar-editor-number);
-}
-html[data-theme='dark']
-  :where(.mar-code-syntax)
+    color: var(--mar-editor-type);
+  }
+  :is(.hljs-literal, .hljs-number, .hljs-symbol) {
+    color: var(--mar-editor-number);
+  }
   :is(.hljs-name, .hljs-quote, .hljs-selector-tag, .hljs-title.function_) {
-  color: var(--mar-editor-function);
-}
-html[data-theme='dark'] :where(.mar-code-syntax) .hljs-string {
-  color: var(--mar-editor-string);
-}
-html[data-theme='dark'] :where(.mar-code-syntax) .hljs-regexp {
-  color: var(--mar-editor-regexp);
-}
-html[data-theme='dark'] :where(.mar-code-syntax) .hljs-section {
-  color: var(--mar-editor-control-keyword);
-}
-html[data-theme='dark'] :where(.mar-code-syntax) .hljs-title:not(:where(.class_, .function_)) {
-  color: var(--mar-editor-control-keyword);
-}
-html[data-theme='dark'] :where(.mar-code-syntax) .hljs-emphasis {
-  font-style: italic;
-}
-html[data-theme='dark'] :where(.mar-code-syntax) .hljs-strong {
-  font-weight: 600;
+    color: var(--mar-editor-function);
+  }
+  .hljs-string {
+    color: var(--mar-editor-string);
+  }
+  .hljs-regexp {
+    color: var(--mar-editor-regexp);
+  }
+  .hljs-section {
+    color: var(--mar-editor-control-keyword);
+  }
+  .hljs-title:not(:where(.class_, .function_)) {
+    color: var(--mar-editor-control-keyword);
+  }
+  .hljs-emphasis {
+    font-style: italic;
+  }
+  .hljs-strong {
+    font-weight: 600;
+  }
 }

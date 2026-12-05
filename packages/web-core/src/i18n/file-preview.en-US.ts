@@ -104,7 +104,9 @@ export const filePreviewEnUS = {
     navigationLimited:
       'The symbol index has reached its size limit. Navigation results may be incomplete.',
     navigationUnavailable: 'Symbol indexing is unavailable on this Node.',
-    noDefinition: 'No definitions or references found.'
+    navigationIncomplete: 'Search limits were reached. Navigation results may be incomplete.',
+    noDefinition: 'No definitions or references found.',
+    noFileTarget: 'No matching file found.'
   },
   filePreviewContext: {
     actions: 'File actions',

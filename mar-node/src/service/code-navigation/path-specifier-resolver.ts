@@ -1,9 +1,26 @@
+/** Ranks one shared-snapshot path, or rejects it with `undefined`. */
+export type CandidateRanking = (path: string) => number | undefined;
+
+/**
+ * A language's file-reference rules, owned here rather than in the navigation
+ * service. Each resolver decides:
+ * - which exact workspace paths to probe first (`directPaths`, no snapshot),
+ * - whether a shared candidate snapshot may help at all (`candidateRanking`
+ *   returning `undefined` for direct-only, rejected, or workspace-escaping
+ *   specifiers), and
+ * - how a document anchor maps to a line.
+ *
+ * The returned ranking is called once per candidate path, so scoring and
+ * matching stay a single pass and no resolver re-derives path variants.
+ */
 export interface PathSpecifierResolver {
   readonly id: string;
   readonly accepts: (specifier: string) => boolean;
-  readonly directCandidates?: (currentPath: string, specifier: string) => readonly string[];
-  readonly matches: (path: string, currentPath: string, specifier: string) => boolean;
-  readonly score: (path: string, currentPath: string, specifier: string) => number;
+  readonly directPaths?: (currentPath: string, specifier: string) => readonly string[];
+  readonly candidateRanking?: (
+    currentPath: string,
+    specifier: string
+  ) => CandidateRanking | undefined;
   readonly anchorLine?: (source: string, anchor: string) => number | undefined;
 }
 

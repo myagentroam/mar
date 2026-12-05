@@ -208,18 +208,14 @@ describe('system prompt', () => {
     expect(prompt).not.toContain('rg 15.1.0');
     expect(normalized).not.toContain('only for what its result actually proves');
     expect(normalized).not.toContain('use bounded waits rather than busy polling');
-    expect(normalized).toContain('tools execute without per-call agent approval');
-    expect(normalized).toContain('host hooks, validation, and operating-system restrictions');
-    expect(normalized).toContain('only the host approval channel when available');
-    expect(normalized).toContain('question is not an approval tool');
-    expect(normalized).toContain(
-      'before a high-risk operation, verify its target, scope, and expected impact'
-    );
+    expect(normalized).toContain('full access does not require per-call agent approval');
+    expect(normalized).toContain('host hooks, validation, and os restrictions apply in every mode');
+    expect(normalized).toContain('approval uses the host channel, not question');
+    expect(normalized).toContain('proceed within scope without asking again or assuming a block');
     expect(normalized).not.toContain('ordinary local file operations');
     expect(normalized).not.toContain('universally recognized highest-risk actions');
     expect(normalized).not.toContain('iam/security-control changes');
-    expect(normalized).toContain('does not itself provide an operating-system sandbox');
-    expect(normalized).toContain('remain authoritative regardless of approval mode');
+    expect(normalized).toContain('the sdk is not an os sandbox');
     expect(normalized).not.toContain('because no agent sandbox exists');
     expect(normalized).toContain('an agent working in the host-provided workspace');
     expect(prompt).not.toContain('SUPER_SECRET');
@@ -266,30 +262,24 @@ describe('system prompt', () => {
     expect(normalized).not.toContain('candidates discovered under this rule apply');
     expect(normalized).not.toContain('named or clearly relevant skill');
     expect(normalized).not.toContain('before generic tools');
-    expect(normalized).toContain(
-      "safety boundaries apply only to mar agent's own actions and outputs"
-    );
     expect(normalized).not.toContain(
       "task-level requirements come from the user's instructions and project rules"
     );
     expect(normalized).not.toContain('always follow security best practices');
     expect(normalized).not.toContain('do not introduce code that exposes or logs secrets and keys');
-    expect(normalized).toContain('do not read credentials unless the task explicitly requires it');
-    expect(normalized).toContain('do not expose credentials in replies, logs, or events');
+    expect(normalized).toContain(
+      'do not echo credentials in replies, logs, or events unless that disclosure is explicitly requested by the user or necessary for the authorized task'
+    );
+    expect(normalized).not.toContain('read credentials');
     expect(normalized).not.toContain('secret-bearing');
     expect(normalized).not.toContain('later re-approval');
     expect(normalized).not.toContain('planned commit or transfer');
     expect(normalized).not.toContain('proceed without another prompt');
-    expect(normalized).toContain("mar agent's hidden or encrypted reasoning");
-    expect(normalized).toContain('its unredacted internal model-provider payloads');
-    expect(normalized).not.toContain(
-      'never expose hidden reasoning, encrypted reasoning, or raw internal payloads'
-    );
     expect(normalized).not.toContain('never commit secrets or keys');
     expect(normalized).not.toContain('resolve pending work needed for this task');
     expect(normalized).not.toContain('terminal caches need no cleanup');
     expect(normalized).not.toContain('# output and communication style');
-    expect(MAR_AGENT_PROMPT_VERSION).toBe('1.88');
+    expect(MAR_AGENT_PROMPT_VERSION).toBe('1.89');
   });
 
   it('adds the default tool-call preference as an SDK instruction outside the fixed prefix', () => {
@@ -405,7 +395,7 @@ describe('system prompt', () => {
     );
   });
 
-  it('keeps the internal-data boundary only in Security under the existing safety hook ID', () => {
+  it('keeps Security under the existing safety hook ID without internal model details', () => {
     const sections = buildSystemPromptSections({
       mode: 'run',
       platform: 'linux',
@@ -413,14 +403,10 @@ describe('system prompt', () => {
       tools: ['read', 'exec']
     });
 
-    expect(
-      sections.filter(({ text }) => text?.startsWith('# Security\n')).map(({ id }) => id)
-    ).toEqual(['core:safety']);
-    expect(
-      sections
-        .filter(({ text }) => text && /\bhidden (?:or encrypted )?reasoning\b/u.test(text))
-        .map(({ id }) => id)
-    ).toEqual(['core:safety']);
+    const security = sections.filter(({ text }) => text?.startsWith('# Security\n'));
+    expect(security.map(({ id }) => id)).toEqual(['core:safety']);
+    expect(security[0]?.text).not.toMatch(/\b(?:hidden|encrypted) (?:or encrypted )?reasoning\b/u);
+    expect(security[0]?.text).not.toContain('internal model-provider payloads');
   });
 
   it('leaves tool use and editing strategy to the model and applicable instructions', () => {
@@ -691,12 +677,13 @@ describe('system prompt', () => {
   });
 
   it('preserves reasoning and authority boundaries without imposing a record syntax', () => {
-    const prompt = buildSystemPrompt({
+    const sections = buildSystemPromptSections({
       mode: 'compact',
       platform: 'linux',
       workspace: '/workspace',
       tools: []
     });
+    const prompt = sections.find(({ id }) => id === 'core:compaction')?.text;
     for (const instruction of [
       'Compress wording, not meaning',
       '- Goal and constraints',
@@ -720,10 +707,10 @@ describe('system prompt', () => {
       'Code Exec cell, and Subagent inventories',
       'Omit constraints derived solely from these restored instructions',
       'retain the names of Skills still needed',
-      'Preserve task-relevant outcomes and dependencies not otherwise restored',
-      'secrets, credentials, or private deliberation'
+      'Preserve task-relevant outcomes and dependencies not otherwise restored'
     ])
       expect(prompt).toContain(instruction);
+    expect(prompt).not.toMatch(/\b(?:secrets|credentials|private deliberation)\b/u);
     expect(prompt).not.toMatch(
       /Textual Continuation IR|Use these English section names|1\. Goal contract|<key>=<value>|state=conflict|observed HEAD|Responses continuation|Revalidate mutable state/u
     );

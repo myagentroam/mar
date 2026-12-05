@@ -1,6 +1,8 @@
 import type { SymbolNavigationLanguageDefinition } from './types.js';
 import { symbolNavigationMaps } from './symbol-maps.js';
 
+export { symbolNavigationMaps };
+
 let compiled:
   | readonly {
       readonly language: SymbolNavigationLanguageDefinition;

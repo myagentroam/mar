@@ -1037,6 +1037,48 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
     expect(html).not.toContain('mar_restart');
   });
 
+  it.each([false, true])(
+    'shows Goal headings with only real session sources (shared: %s)',
+    async (shared) => {
+      const goal = serializeComposerTag('mar_goal_start', { objective: 'Review the result' });
+      const legacySelf = serializeComposerTag('mar_session_origin', {
+        sessionId: 'session-1',
+        name: 'Original session title',
+        relation: 'other'
+      });
+      const other = serializeComposerTag('mar_session_origin', {
+        sessionId: 'peer',
+        name: 'Original session title',
+        relation: 'other'
+      });
+      const html = await render(ConversationTimeline, {
+        ...timelineProps,
+        ...(shared ? { sharerName: 'Shared session owner' } : {}),
+        turns: [
+          conversationTurn([
+            conversationItem('self-goal', 'user_message', { text: goal }),
+            conversationItem('legacy-goal', 'user_message', { text: `${goal}\n${legacySelf}` }),
+            conversationItem('other-goal', 'user_message', { text: `${goal}\n${other}` })
+          ])
+        ]
+      });
+      const label = locale === 'zh-CN' ? '目标开始' : 'Goal started';
+      const source = i18n.global.t('generated.conversationPresentation.messageFromOtherSession', {
+        name: 'Original session title'
+      });
+      expect(
+        Array.from(html.matchAll(/<strong[^>]*>([^<]*)<\/strong>/gu), (match) => match[1])
+      ).toEqual([label, label, `${label} · ${source}`]);
+      expect(html).toContain(
+        i18n.global.t('generated.conversationPresentation.sessionSourceDetails', {
+          sessionId: 'peer'
+        })
+      );
+      expect(html).not.toContain('mar_session_origin');
+      expect(html).not.toContain('Shared session owner');
+    }
+  );
+
   it('preserves a sharer identity even when its name equals the default user label', async () => {
     const name = i18n.global.t('generated.conversationPresentation.you');
     const html = await render(ConversationTimeline, {
@@ -1527,6 +1569,36 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
     });
     expect(html).toContain(i18n.global.t('generated.conversationHeader.openAside'));
     expect(html).toContain('data-mar-icon="panel-right"');
+  });
+
+  it('omits workspace navigation from the Aside header while keeping session actions', async () => {
+    const html = await render(
+      ConversationHeader,
+      {
+        pane: 'aside',
+        session: {
+          id: 'aside-session',
+          workspaceId: 'workspace-1',
+          runner: 'mar-agent',
+          externalSessionId: 'native-aside-session'
+        },
+        runner: 'mar-agent',
+        filesReady: true,
+        terminalReady: true,
+        asideReady: true,
+        contentSearchReady: true,
+        runnerIcon: () => '/icon.svg',
+        sessionTitle: () => 'Aside session'
+      },
+      {
+        tree: () => h(WorkspaceSessionTreeButton, { sessionId: 'aside-session', status: 'idle' })
+      }
+    );
+    expect(html).toContain('Aside session');
+    expect(html).toContain('conversation-title-button');
+    expect(html).toContain(`aria-label="${i18n.global.t('sessionGroups.tree')}"`);
+    expect(html).not.toContain(i18n.global.t('generated.conversationHeader.openSessionList'));
+    expect(html).not.toContain(i18n.global.t('generated.conversationHeader.openAside'));
   });
 
   it.each(['ready', 'failed'] as const)(

@@ -39,11 +39,6 @@ import WorkspaceSessionActionsMenu from '../workspace/WorkspaceSessionActionsMen
 import SessionPromptDialog from '../workspace/SessionPromptDialog.vue';
 import ScheduledTasksPanel from '../schedule/ScheduledTasksPanel.vue';
 import type { ScheduleSessionScope } from '../../service/scheduled-task-client.js';
-import type {
-  ScheduleSessionContext,
-  ScheduledTasksLocation,
-  ScheduleSection
-} from '../schedule/scheduled-task-navigation.js';
 import SessionShareDialog from '../workspace/SessionShareDialog.vue';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import WorkspaceSessionCleanupDialog from '../../view/workspace/WorkspaceSessionCleanupDialog.vue';
@@ -83,30 +78,12 @@ const SettingsContent = defineAsyncComponent({
 
 const props = defineProps<{
   page: WorkbenchSurfaceView<ManagementSection, RegistrationContext, NodeRegistrationContext>;
-  schedules?: ScheduledTasksLocation | undefined;
 }>();
-const emit = defineEmits<{
-  openSchedules: [session: ScheduleSessionContext];
-  closeSchedules: [];
-  selectScheduleSection: [section: ScheduleSection];
-}>();
-async function openScheduledTarget(
-  target: ScheduleSessionScope & { runId?: string }
-): Promise<void> {
-  const source = props.schedules;
-  const { selection } = props.page;
-  await selection.openSessionGroupTarget(target);
-  if (props.schedules !== source) return;
-  const selected = selection.workspaceTarget;
-  const pane = props.page.mainPaneController;
-  if (
-    selected?.nodeId === target.nodeId &&
-    selected.workspaceId === target.workspaceId &&
-    pane.selectedSessionId.value === target.sessionId
-  ) {
-    if (target.runId !== undefined) pane.selectRun(target.runId);
-    emit('closeSchedules');
-  }
+const schedules = computed(() =>
+  props.page.application.view === 'schedules' ? props.page.application.scheduleLocation : undefined
+);
+function openScheduledTarget(target: ScheduleSessionScope): void {
+  void props.page.selection.openSessionGroupTarget(target);
 }
 const browserSource = ref<AsideWorkspace & { browserId: string }>();
 const browserReturn = ref<AsideWorkspace & { browserId: string }>();
@@ -523,7 +500,7 @@ function openSessionDialog(kind: 'share' | 'prompt' | 'schedule', session: Sessi
   const target = props.page.selection.workspaceTarget;
   if (target?.workspaceId !== session.workspaceId) return;
   if (kind === 'schedule') {
-    emit('openSchedules', {
+    props.page.application.openSchedules({
       scope: { ...target, sessionId: session.externalSessionId ?? session.id },
       title: props.page.sessionList.sessionTitle(session)
     });
@@ -648,11 +625,8 @@ onBeforeUnmount(mobileToolsFocus.dispose);
     :class="[
       'workbench',
       {
-        settings:
-          schedules === undefined &&
-          page.application.view !== 'nodes' &&
-          page.application.view !== 'conversations',
-        standalone: schedules === undefined && page.application.view === 'conversations',
+        settings: page.application.view === 'settings' || page.application.view === 'management',
+        standalone: page.application.view === 'conversations',
         compact: page.layout.sidebarCollapsed
       }
     ]"
@@ -698,10 +672,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
     >
       <template
         v-if="
-          schedules === undefined &&
-          page.application.view === 'nodes' &&
-          !page.layout.mobileViewport &&
-          !workStartupBlocked
+          page.application.view === 'nodes' && !page.layout.mobileViewport && !workStartupBlocked
         "
         #workspace-tabs
       >
@@ -737,10 +708,10 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       :request="page.identity.request"
       :invalidation="page.application.scheduleInvalidation"
       @open-target="openScheduledTarget"
-      @back-to-all="emit('selectScheduleSection', 'all')"
+      @back-to-all="page.application.selectScheduleSection('all')"
     />
     <section
-      v-show="schedules === undefined && page.application.view === 'nodes'"
+      v-show="page.application.view === 'nodes'"
       ref="workContent"
       class="session-layout"
       tabindex="-1"
@@ -977,6 +948,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             @close="sessionDialog = undefined"
           />
           <WorkspaceSessionPane
+            pane="main"
             :controller="page.mainPaneController"
             :open-browser-link="routeBrowserLink"
             :aside-ready="page.aside.asideState?.active !== undefined"
@@ -1217,9 +1189,9 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                 </template>
                 <template #session>
                   <WorkspaceSessionPane
+                    pane="aside"
                     :controller="page.aside.asidePaneController"
                     :open-browser-link="routeBrowserLink"
-                    :aside-ready="page.aside.asideState?.active !== undefined"
                     :tree-supported="page.aside.asideSupported"
                     :collaboration-enabled="collaborationEnabled"
                     :tree-open-session-id="openTreeSessionId"
@@ -1229,7 +1201,6 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                       (id, anchor, title) => showSessionTree(id, anchor, title, 'bottom-end')
                     "
                     @session-menu-open="closeSessionTree()"
-                    @open-surface="openPaneSurface"
                     @preview-attachment="page.interactions.openAttachmentPreview"
                     @reload="page.aside.reloadAsideSession"
                   >
@@ -1308,7 +1279,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       </Teleport>
     </section>
     <HostedConversationWorkspacePage
-      v-if="schedules === undefined && page.application.view === 'conversations'"
+      v-if="page.application.view === 'conversations'"
       :connected="page.application.liveConnected"
       :workspace="page.hosted.hostedConversationWorkspace"
       :request="page.identity.request"
@@ -1323,7 +1294,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       :conversation-unread-kind="page.notifications.conversationUnreadKind"
       @close-mobile-history="page.hosted.closeHostedConversationMobileHistory"
     />
-    <template v-else-if="schedules === undefined && page.application.view === 'settings'">
+    <template v-else-if="page.application.view === 'settings'">
       <BrowserSettings
         v-if="page.application.settingsSection === 'browser'"
         :user-id="page.identity.admin.userId"
@@ -1363,7 +1334,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
         />
       </slot>
     </template>
-    <template v-else-if="schedules === undefined && page.application.view === 'management'">
+    <template v-else-if="page.application.view === 'management'">
       <slot name="management-notice" />
       <component
         :is="managementPage.component"

@@ -551,7 +551,7 @@ for (const { width, theme, locale, messages } of [
                     { path: 'src/foo.ts', line: 2, preview: 'export function foo() {' },
                     { path: 'src/tools/foo.ts', line: 14, preview: 'export const foo = () => {' },
                     { path: 'src/widgets/foo.ts', line: 28, preview: 'function foo() {' }
-                  ],
+                  ].filter((target) => !references || target.path !== 'src/foo.ts'),
             references: []
           }
         }
@@ -607,7 +607,10 @@ for (const { width, theme, locale, messages } of [
 
       referenceQuery.resolve();
       await expect(reference).toHaveCount(0);
-      await expect(result).toBeVisible();
+      await expect(result).toHaveCount(0);
+      await expect(
+        dialog.getByRole('option').filter({ hasText: 'src/tools/foo.ts:14' })
+      ).toBeVisible();
     } finally {
       firstDefinition.resolve();
       referenceQuery.resolve();

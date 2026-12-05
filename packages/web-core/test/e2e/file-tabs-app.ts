@@ -192,6 +192,18 @@ createTooltipApp({
           },
           'Open navigation fixture tabs'
         ),
+        ...(query.has('navigation-any-file')
+          ? [
+              h(
+                'button',
+                {
+                  id: 'open-navigation-path',
+                  onClick: () => void fileWorkbench.openFile(query.get('navigation-any-file')!)
+                },
+                'Open navigation path'
+              )
+            ]
+          : []),
         fileView(true)
       ]);
     if (query.has('standalone-submodule'))

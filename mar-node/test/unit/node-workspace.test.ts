@@ -650,11 +650,13 @@ describe('Node path and reconnection safety', () => {
     const root = await temporaryDirectory();
     await writeFile(join(root, 'first.ts'), 'safe');
     await writeFile(join(root, 'second.ts'), 'safe');
-    const index = new WorkspaceFileIndex(root, { byteLimit: 220 });
+    // Holds one `first.ts` entry plus its search projection, not both files.
+    const index = new WorkspaceFileIndex(root, { byteLimit: 300 });
     try {
       const page = await index.search('ts');
       expect(page.truncated).toBe(true);
-      expect(index.accountedBytes).toBeLessThanOrEqual(220);
+      expect(page.entries).toHaveLength(1);
+      expect(index.accountedBytes).toBeLessThanOrEqual(300);
       expect(index.accountedBytes).toBeGreaterThan(0);
       index.dispose();
       expect(index.accountedBytes).toBe(0);
@@ -723,6 +725,23 @@ describe('Node path and reconnection safety', () => {
       const third = await index.search('file', second.nextCursor ?? undefined, 2);
       expect([...first.entries, ...second.entries, ...third.entries]).toEqual(complete.entries);
       expect(third.nextCursor).toBeNull();
+    } finally {
+      index.dispose();
+    }
+  });
+
+  it('paginates distinct paths that compare equally under locale sorting', async () => {
+    const root = await temporaryDirectory();
+    const paths = ['report\u200c.txt', 'report\u200d.txt'];
+    for (const path of [...paths].reverse()) await writeFile(join(root, path), 'report');
+    const index = new WorkspaceFileIndex(root);
+    try {
+      const first = await index.search('report', undefined, 1);
+      expect(first.entries.map((entry) => entry.path)).toEqual(paths.slice(0, 1));
+      expect(first.nextCursor).not.toBeNull();
+      const second = await index.search('report', first.nextCursor ?? undefined, 1);
+      expect(second.entries.map((entry) => entry.path)).toEqual(paths.slice(1));
+      expect(second.nextCursor).toBeNull();
     } finally {
       index.dispose();
     }

@@ -545,21 +545,59 @@ test('Working-tree Diff keeps its minimap inside the content inset across viewpo
   }
 });
 
-test('Working-tree Diff minimap uses the near-black syntax palette only in dark mode', async ({
+test('Working-tree Diff minimap text follows the body colors in dark and light themes', async ({
   page
-}) => {
+}, testInfo) => {
   for (const theme of ['dark', 'light']) {
     await page.goto(
       `${fixture.url}file-editor-layout.html?diff=WORKING_TREE&diff-code=1&theme=${theme}`
     );
-    const keyword = page.locator('.diff-minimap .hljs-keyword');
-    await expect(keyword).toHaveText('const');
-    await expect(keyword).toHaveCSS(
-      'color',
-      theme === 'dark' ? 'rgb(155, 188, 242)' : 'rgb(215, 58, 73)'
-    );
+    for (const kind of ['added', 'deleted', 'context']) {
+      const bodyText = page.locator(`.unified-diff-line.is-${kind} .unified-diff-line-content`);
+      const mapRow = page.locator(`.diff-minimap-row.is-${kind}`);
+      const mapText = mapRow.locator(':scope > span');
+      await expect(mapText).toHaveText((await bodyText.textContent())!);
+      await expect(mapText).toHaveCSS(
+        'color',
+        await bodyText.evaluate((element) => getComputedStyle(element).color)
+      );
+      await expect(mapText.locator('*')).toHaveCount(0);
+      if (kind !== 'context')
+        await expect(mapRow).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    }
+    await page.locator('.unified-diff-content').screenshot({
+      path: testInfo.outputPath(`diff-minimap-colors-${theme}.png`)
+    });
   }
 });
+
+test('The Diff minimap mirrors the displayed rows when the file preview is truncated', async ({
+  page
+}) => {
+  await page.goto(
+    `${fixture.url}file-editor-layout.html?diff=WORKING_TREE&diff-code&diff-truncated`
+  );
+  await expect(page.getByText('Showing the first 512 KiB')).toBeVisible();
+  const lines = ['old', 'const preview = true;', '// unchanged context'];
+  await expect(page.locator('.unified-diff-line-content')).toHaveText(lines);
+  await expect(page.locator('.diff-minimap-row')).toHaveText(lines);
+});
+
+for (const [theme, color] of [
+  ['light', 'rgb(0, 0, 255)'],
+  ['dark', 'rgb(155, 188, 242)']
+] as const) {
+  test(`Source navigation snippets use the ${theme} editor palette without opening a Diff`, async ({
+    page
+  }) => {
+    await page.goto(
+      `${fixture.url}file-editor-layout.html?text=code&navigationNotice=LIMITED&navigationCandidate=1&theme=${theme}`
+    );
+    const keyword = page.locator('.file-navigation-preview .hljs-keyword');
+    await expect(keyword).toHaveText('const');
+    await expect(keyword).toHaveCSS('color', color);
+  });
+}
 
 for (const theme of ['light', 'dark']) {
   test(`Text selections stand out above same-word matches and the current line in ${theme} theme`, async ({

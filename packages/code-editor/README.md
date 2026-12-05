@@ -7,4 +7,4 @@ Internal Vue workspace package for source editing and unified diffs. It does not
 
 Import the component subpaths separately to keep CodeMirror lazy in consumers that only display diffs. Both views expect MAR theme tokens and a height-constrained container for independent scrolling.
 
-The Diff minimap and source snippets share filename-based highlighting and preserve syntax across line breaks. Unknown file types use plain text. Diff body lines and deleted minimap rows remain literal text. Grammar registration is shared with Markdown through the opt-in `@myagentroam/mar-ui/code-highlighter` subpath, separate from general controls and base styles.
+The Diff minimap mirrors the body’s literal text and line colors, with separate bands for changes. Source snippets still use filename-based highlighting via the opt-in `@myagentroam/mar-ui/code-highlighter` subpath shared with Markdown.

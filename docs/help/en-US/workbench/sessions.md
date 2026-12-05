@@ -1,6 +1,6 @@
 ---
 title: Create and Manage Sessions
-lastUpdated: 2026-12-04
+lastUpdated: 2026-12-05
 ---
 
 # Create and Manage Sessions
@@ -24,6 +24,8 @@ A session can be open in both the main work area and Aside. Opening either side 
 In work mode, closing a Workspace preserves its drafts in the current browser tab for reopening. Signing out or losing authentication clears that tab’s saved input drafts and queued-message edits so another account cannot restore them. Save important unsent content elsewhere first. This does not delete messages already sent or queued.
 
 Aside keeps at most one session tab per Workspace. Opening another session replaces the previous session tab while preserving Aside's current input and leaving the previous session's task running. Tool tabs such as Files and Terminal are unaffected.
+
+The Aside session header has no session list or split-pane button. On mobile, tap the back button to the left of the Aside tabs, then open the session list from the main conversation header. On desktop, use the main conversation header to collapse or expand Aside.
 
 Agent operations and messages from other sessions appear in the [Agent collaboration](conversation.md) group inside the work process. The group does not provide session shortcuts. To view a target session, send a message, or stop its run, open it from the session list or collaboration network. Normal session permissions still apply.
 

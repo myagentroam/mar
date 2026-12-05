@@ -8,6 +8,7 @@ import { renderComponent, textContent } from './support/component-renderer.js';
 const originalLocale = i18n.global.locale.value;
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   i18n.global.locale.value = originalLocale;
 });
 
@@ -16,6 +17,15 @@ describe('Activity panel lifecycle', () => {
     'keeps both panel identities and unloads inactive content, starting on %s',
     async (page) => {
       vi.useFakeTimers();
+      // The non-DOM renderer has no layout or focus to observe.
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          observe() {}
+          disconnect() {}
+        }
+      );
+      vi.stubGlobal('HTMLButtonElement', class {});
       i18n.global.locale.value = 'en-US';
       const service = createWorkbenchNotificationService(ref('activity-fixture'));
       const baselineTimers = vi.getTimerCount();

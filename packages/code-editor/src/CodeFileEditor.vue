@@ -18,13 +18,18 @@ import {
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { FileReference } from '@myagentroam/code-navigation';
 import { codeEditorSearchLabels } from './i18n/search-labels.js';
 import type { EditorSymbol, FileNavigationRequest } from './types.js';
 import { codeEditorLanguage } from './util/code-editor-language.js';
-import { navigationTargetAtTextPosition } from './util/code-navigation-target.js';
+import { navigationTargetAt, type NavigationTarget } from '@myagentroam/code-navigation';
+import {
+  MAX_NAVIGATION_SOURCE_CONTEXT_BYTES,
+  navigationSourceWindow
+} from './util/navigation-source-window.js';
 
 // Owns CodeMirror, text insertion and DOM navigation; the host owns file IO and source lifetime.
+// The shared registry decides source eligibility; this component only attaches the
+// bounded window that Node must reparse, so its click target is emitted as a request.
 type EditorNavigationTarget =
   | {
       readonly kind: 'symbol';
@@ -33,8 +38,8 @@ type EditorNavigationTarget =
       readonly to: number;
     }
   | {
-      readonly kind: 'reference';
-      readonly reference: FileReference;
+      readonly kind: 'fileReference';
+      readonly reference: FileNavigationRequest['reference'];
       readonly sourceContext: FileNavigationRequest['sourceContext'];
       readonly from: number;
       readonly to: number;
@@ -90,8 +95,6 @@ let navigationTargetRange: { readonly from: number; readonly to: number } | unde
 let navigationDestinationTimer: ReturnType<typeof setTimeout> | undefined;
 let languageLoadVersion = 0;
 const RICH_EDITOR_LIMIT = 1024 * 1024;
-const MAX_NAVIGATION_SOURCE_CONTEXT_BYTES = 8 * 1024;
-const utf8Encoder = new TextEncoder();
 const navigationTargetMark = Decoration.mark({ class: 'cm-code-navigation-target' });
 const navigationDestinationMark = Decoration.line({ class: 'cm-code-navigation-destination' });
 const vscodeEditorTheme = EditorView.theme({
@@ -376,69 +379,12 @@ function navigationSourceContext(
 ): FileNavigationRequest['sourceContext'] & { readonly from: number } {
   const from = Math.max(0, position - MAX_NAVIGATION_SOURCE_CONTEXT_BYTES);
   const to = Math.min(editor.state.doc.length, position + MAX_NAVIGATION_SOURCE_CONTEXT_BYTES);
-  const bounded = boundedNavigationSourceContext(editor.state.sliceDoc(from, to), position - from);
+  const bounded = navigationSourceWindow(editor.state.sliceDoc(from, to), position - from);
   return {
     text: bounded.text,
     position: bounded.position,
     from: from + bounded.from
   };
-}
-
-function boundedNavigationSourceContext(
-  source: string,
-  position: number
-): { readonly text: string; readonly position: number; readonly from: number } {
-  if (utf8Encoder.encode(source).byteLength <= MAX_NAVIGATION_SOURCE_CONTEXT_BYTES)
-    return { text: source, position, from: 0 };
-
-  let from = position;
-  let to = position;
-  if (from > 0 && isLowSurrogate(source.charCodeAt(from))) from -= 1;
-  if (to < source.length && isLowSurrogate(source.charCodeAt(to))) to += 1;
-  let bytes = 0;
-  let preferBefore = true;
-
-  while (from > 0 || to < source.length) {
-    const before = from > 0 ? previousCodePoint(source, from) : undefined;
-    const after = to < source.length ? nextCodePoint(source, to) : undefined;
-    const candidates = preferBefore ? [before, after] : [after, before];
-    const candidate = candidates.find(
-      (value) =>
-        value !== undefined &&
-        bytes + utf8Encoder.encode(value.text).byteLength <= MAX_NAVIGATION_SOURCE_CONTEXT_BYTES
-    );
-    if (candidate === undefined) break;
-    if (candidate.direction === 'before') from = candidate.offset;
-    else to = candidate.offset;
-    bytes += utf8Encoder.encode(candidate.text).byteLength;
-    preferBefore = !preferBefore;
-  }
-
-  return { text: source.slice(from, to), position: position - from, from };
-}
-
-function previousCodePoint(
-  source: string,
-  to: number
-): { readonly direction: 'before'; readonly offset: number; readonly text: string } {
-  const offset = to - (to > 1 && isLowSurrogate(source.charCodeAt(to - 1)) ? 2 : 1);
-  return { direction: 'before', offset, text: source.slice(offset, to) };
-}
-
-function nextCodePoint(
-  source: string,
-  from: number
-): { readonly direction: 'after'; readonly offset: number; readonly text: string } {
-  const offset = from + (isHighSurrogate(source.charCodeAt(from)) ? 2 : 1);
-  return { direction: 'after', offset, text: source.slice(from, offset) };
-}
-
-function isHighSurrogate(value: number): boolean {
-  return value >= 0xd800 && value <= 0xdbff;
-}
-
-function isLowSurrogate(value: number): boolean {
-  return value >= 0xdc00 && value <= 0xdfff;
 }
 
 function navigationTargetAtEvent(
@@ -449,7 +395,11 @@ function navigationTargetAtEvent(
   const position = editor.posAtCoords({ x: event.clientX, y: event.clientY });
   if (position === null) return undefined;
   const context = navigationSourceContext(editor, position);
-  const target = navigationTargetAtTextPosition(props.path, context.text, context.position);
+  const target: NavigationTarget | undefined = navigationTargetAt(
+    props.path,
+    context.text,
+    context.position
+  );
   if (target === undefined) return undefined;
   if (target.kind === 'symbol')
     return {
@@ -459,7 +409,7 @@ function navigationTargetAtEvent(
       to: context.from + target.to
     };
   return {
-    kind: 'reference',
+    kind: 'fileReference',
     reference: target.reference,
     sourceContext: { text: context.text, position: context.position },
     from: context.from + target.from,
@@ -501,7 +451,7 @@ function navigateSymbol(event: MouseEvent, editor: EditorView): boolean {
       anchor: editor.posAtCoords({ x: event.clientX, y: event.clientY }) ?? target.from
     }
   });
-  if (target.kind === 'reference') emit('navigate-file', target);
+  if (target.kind === 'fileReference') emit('navigate-file', target);
   else emit('navigate-symbol', target.value);
   return true;
 }

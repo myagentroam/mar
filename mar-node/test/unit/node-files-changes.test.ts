@@ -963,7 +963,7 @@ describe('Node Files and Changes fixed operations', () => {
           })
         ),
         engine: 'RIPGREP',
-        truncated: false
+        truncated: true
       }
     });
     await expect(
@@ -1116,6 +1116,7 @@ describe('Node Files and Changes fixed operations', () => {
             data: {
               path: { text: path },
               lines: { text: 'bounded match\n' },
+              submatches: [{ match: { text: 'bounded match' }, start: 0, end: 13 }],
               line_number: 1
             }
           }) + '\n'

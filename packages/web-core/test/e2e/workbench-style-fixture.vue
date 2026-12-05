@@ -521,6 +521,7 @@ const offlineSurfacePage = {
 };
 let composerSurfacePage: ReturnType<typeof createWorkbenchPageController> | undefined;
 if (composerFixture) {
+  const withAsideSession = new URLSearchParams(location.search).has('aside-session');
   const originalFetch = window.fetch;
   window.fetch = (input, init) => {
     if (input === '/api/auth/me') {
@@ -532,7 +533,9 @@ if (composerFixture) {
       return Promise.resolve(Response.json({ csrfToken: 'fixture-csrf-token' }));
     }
     if (typeof input === 'string' && input === '/api/nodes') {
-      return Promise.resolve(Response.json({ nodes: [node] }));
+      return Promise.resolve(
+        Response.json({ nodes: [withAsideSession ? { ...node, nodeAppVersion: '0.11.69' } : node] })
+      );
     }
     if (typeof input === 'string' && input.startsWith('/api/workspaces?')) {
       return Promise.resolve(Response.json({ workspaces }));
@@ -587,6 +590,18 @@ if (composerFixture) {
     nodeManagementSection: 'system',
     webVersion: 'fixture'
   });
+  if (withAsideSession)
+    watch(
+      () => panePage.aside.asideSupported,
+      (supported) => {
+        if (supported)
+          panePage.aside.openAsideSession({
+            nodeId: node.id,
+            workspaceId: workspaces[0]!.id,
+            sessionId: 'aside-session'
+          });
+      }
+    );
   void (async () => {
     await panePage.resources.refreshNodes();
     await panePage.selection.activateWorkspaceTab({

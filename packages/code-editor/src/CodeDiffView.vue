@@ -1,17 +1,11 @@
 <script setup lang="ts">
-import '@myagentroam/mar-ui/code-syntax.css';
-import 'highlight.js/styles/github.css';
 import { computed, ref, watch } from 'vue';
-import DOMPurify from 'dompurify';
-import type { CodeDiffModel, DiffRow } from './util/code-diff.js';
-import { highlightCodeLines } from './util/code-highlight.js';
+import { diffNavigationSourceWindow, type CodeDiffModel, type DiffRow } from './util/code-diff.js';
 import { selectedTextOffsets } from './util/diff-selection.js';
 import type { InlineTextSearchResult } from './util/text-search.js';
-import {
-  navigationTargetAtTextPosition,
-  type CodeNavigationTarget
-} from './util/code-navigation-target.js';
+import { navigationTargetAt, type NavigationTarget } from '@myagentroam/code-navigation';
 import { createMobilePreviewPinchZoom } from './util/mobile-preview-pinch-zoom.js';
+import type { NavigationSourceWindow } from './util/navigation-source-window.js';
 import type { FileNavigationRequest } from './types.js';
 
 // Owns only the text surface. Hosts supply their patch and toolbar state and handle navigation intents.
@@ -33,13 +27,13 @@ const emit = defineEmits<{
 }>();
 
 interface MinimapRow {
-  readonly kind: 'context' | 'added' | 'deleted' | 'mixed';
-  readonly text: string;
-  readonly html: string | undefined;
+  readonly kind: DiffRow['kind'] | 'mixed';
+  readonly representative: DiffRow;
 }
 interface DiffNavigationTarget {
   readonly rowIndex: number;
-  readonly target: CodeNavigationTarget;
+  readonly target: NavigationTarget;
+  readonly window: NavigationSourceWindow;
 }
 
 const MAX_MINIMAP_ROWS = 180;
@@ -64,7 +58,6 @@ const minimapRows = computed(() => {
   if (!model?.hasFullText) return [];
   const rows = workingTreeRows.value;
   if (rows.length === 0) return [];
-  const highlighted = highlightCodeLines(model.afterLines.join('\n'), props.path);
   const bucketCount = Math.min(MAX_MINIMAP_ROWS, rows.length);
   return Array.from({ length: bucketCount }, (_, index): MinimapRow => {
     const start = Math.floor((index * rows.length) / bucketCount);
@@ -72,18 +65,11 @@ const minimapRows = computed(() => {
     const bucket = rows.slice(start, Math.max(start + 1, end));
     const hasAdded = bucket.some((row) => row.kind === 'added');
     const hasDeleted = bucket.some((row) => row.kind === 'deleted');
-    const representative = bucket.find((row) => row.lineNumber !== null) ?? bucket[0];
-    const lineNumber = representative?.lineNumber ?? null;
-    const html = lineNumber === null ? undefined : highlighted[lineNumber - 1];
     return {
       kind:
         hasAdded && hasDeleted ? 'mixed' : hasAdded ? 'added' : hasDeleted ? 'deleted' : 'context',
-      text: representative?.text ?? '',
-      // Restrict the HTML sink to syntax spans and only sanitize rows actually displayed.
-      html:
-        html === undefined
-          ? undefined
-          : DOMPurify.sanitize(html, { ALLOWED_TAGS: ['span'], ALLOWED_ATTR: ['class'] })
+      // Mirror one body row's literal text and foreground; the band summarizes the entire bucket.
+      representative: bucket.find((row) => row.kind !== 'deleted') ?? rows[start]!
     };
   });
 });
@@ -113,8 +99,11 @@ function isActiveDiffRow(row: DiffRow): boolean {
 function navigationSegments(row: DiffRow, rowIndex: number): readonly string[] {
   const active = navigationTarget.value;
   if (active?.rowIndex !== rowIndex) return [row.text];
+  // Translate window offsets back into the clicked row, not unified-patch coordinates.
   const { from, to } = active.target;
-  return [row.text.slice(0, from), row.text.slice(from, to), row.text.slice(to)];
+  const start = Math.max(0, active.window.from + from);
+  const end = Math.min(row.text.length, active.window.from + to);
+  return [row.text.slice(0, start), row.text.slice(start, end), row.text.slice(end)];
 }
 
 function diffRowForEvent(
@@ -161,13 +150,16 @@ function targetAtEvent(event: MouseEvent): DiffNavigationTarget | undefined {
   )
     return undefined;
   const result = diffRowForEvent(event);
-  if (result === undefined || result.row.lineNumber === null) return undefined;
+  const model = props.model;
+  if (result === undefined || result.row.lineNumber === null || model === undefined)
+    return undefined;
   const content = (event.target as Element).closest<HTMLElement>('[data-diff-line-content]');
   if (content === null) return undefined;
   const offset = textOffsetAtPoint(content, event);
   if (offset === undefined) return undefined;
-  const target = navigationTargetAtTextPosition(props.path, result.row.text, offset);
-  return target === undefined ? undefined : { rowIndex: result.index, target };
+  const window = diffNavigationSourceWindow(model.afterLines, result.row.lineNumber, offset);
+  const target = navigationTargetAt(props.path, window.text, window.position);
+  return target === undefined ? undefined : { rowIndex: result.index, target, window };
 }
 
 function updateNavigationTarget(event: MouseEvent): void {
@@ -191,12 +183,8 @@ function navigateAtEvent(event: MouseEvent): void {
   }
   emit('navigateFile', {
     reference: target.target.reference,
-    sourceContext: { text: targetAtEventText(event) ?? '', position: target.target.from }
+    sourceContext: { text: target.window.text, position: target.window.position }
   });
-}
-
-function targetAtEventText(event: MouseEvent): string | undefined {
-  return diffRowForEvent(event)?.row.text;
 }
 
 function updateWorkingTreeMetrics(): void {
@@ -351,14 +339,13 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
       @pointerup="onMinimapPointerUp"
       @pointercancel="onMinimapPointerUp"
     >
-      <div class="diff-minimap-content mar-code-syntax" aria-hidden="true">
+      <div class="diff-minimap-content" aria-hidden="true">
         <span
           v-for="(row, index) in minimapRows"
           :key="index"
           class="diff-minimap-row"
           :class="`is-${row.kind}`"
-          ><span v-if="row.html !== undefined" v-html="row.html" />
-          <span v-else>{{ row.text }}</span></span
+          ><span :class="`is-${row.representative.kind}`">{{ row.representative.text }}</span></span
         >
       </div>
       <span class="diff-minimap-viewport" aria-hidden="true" :style="minimapViewportStyle" />
@@ -498,7 +485,7 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
   display: block;
   min-width: 0;
   overflow: hidden;
-  color: var(--mar-text-secondary);
+  color: var(--mar-text-primary, inherit);
   opacity: 0.42;
   white-space: pre;
 }
@@ -567,10 +554,16 @@ defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
 }
 .unified-diff-line.is-deleted {
   background: var(--mar-color-danger-bg);
-  color: var(--mar-color-diff-del-text);
 }
 .unified-diff-line.is-added {
   background: var(--mar-color-success-bg);
+}
+.unified-diff-line.is-deleted,
+.diff-minimap-row > .is-deleted {
+  color: var(--mar-color-diff-del-text);
+}
+.unified-diff-line.is-added,
+.diff-minimap-row > .is-added {
   color: var(--mar-color-diff-add-text);
 }
 .unified-diff-line.is-active {

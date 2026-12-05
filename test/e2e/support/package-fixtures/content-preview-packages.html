@@ -12,6 +12,8 @@
       #diff {
         display: flex;
         height: 250px;
+        --mar-color-diff-add-text: green;
+        --mar-color-diff-del-text: red;
       }
     </style>
   </head>
@@ -28,13 +30,17 @@
 
       const original = 'const before = 1;';
       const updated = 'const after = 2;';
-      const minimapSample = new URLSearchParams(location.search).get('minimap');
+      const query = new URLSearchParams(location.search);
+      const minimapSample = query.get('minimap');
       const literalSample = '<b>literal</b> & text';
       const minimapFixture =
-        minimapSample === 'vue'
+        minimapSample === 'markdown'
           ? {
-              path: 'src/App.vue',
-              model: projectCodeDiff({ afterText: '<script>\n/* first\nsecond */\n<\/script>' })
+              path: 'notes.md',
+              model: projectCodeDiff({
+                text: `@@ -1 +1 @@\n-## Old heading\n+## New heading\n`,
+                afterText: `## New heading\n${literalSample}`
+              })
             }
           : minimapSample === 'plain'
             ? {
@@ -81,7 +87,7 @@
             text,
             afterText: [
               updated,
-              ...Array.from({ length: 250 }, (_, index) => `Line ${index}`)
+              ...Array.from({ length: 360 }, (_, index) => `Line ${index}`)
             ].join('\n')
           });
           const removedDiff = projectCodeDiff({
@@ -184,7 +190,7 @@
             ]),
             h('section', { id: 'rich' }, [
               h(RichMarkdownPreview, {
-                content,
+                content: query.has('markdown-diff') ? '```diff\n-old\n+new\n```' : content,
                 tooltips: tooltipOwners[tooltipOwner.value],
                 labels: richLabels,
                 resolveFile: resolveRichFile,

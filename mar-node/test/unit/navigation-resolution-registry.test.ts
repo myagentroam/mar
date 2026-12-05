@@ -1,19 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { navigationLanguages } from '@myagentroam/code-navigation';
+import { navigationLanguages, navigationSymbolLineMatcher } from '@myagentroam/code-navigation';
 import {
   navigationResolutionDefinitions,
   pathSpecifierResolver
 } from '../../src/service/code-navigation/navigation-resolution-registry.js';
-import { referenceCandidatePositions } from '../../src/service/code-navigation/file-reference-parser.js';
 import { parseTag } from '../../src/service/code-navigation/ctags-query.js';
 import {
   manifestEntry,
   sourceDelta
 } from '../../src/service/code-navigation/ctags-index-storage.js';
-import {
-  containsSymbol,
-  targetPreview
-} from '../../src/service/code-navigation/navigation-target-validator.js';
+import { targetPreview } from '../../src/service/code-navigation/navigation-target-validator.js';
 
 describe('Node navigation resolution registry', () => {
   it('keeps each resolution definition paired with one public syntax language and resolver', () => {
@@ -57,57 +53,20 @@ describe('Node navigation resolution registry', () => {
   it('prefers the longest trailing path for unresolved ECMAScript aliases', () => {
     const resolver = pathSpecifierResolver('ecmascript', '@/features/account/Profile');
     expect(resolver).toBeDefined();
-    expect(
-      resolver?.matches(
-        'src/features/account/Profile.ts',
-        'src/view/current.ts',
-        '@/features/account/Profile'
-      )
-    ).toBe(true);
-    expect(
-      resolver?.matches(
-        'src/legacy/Profile.ts',
-        'src/view/current.ts',
-        '@/features/account/Profile'
-      )
-    ).toBe(true);
-    expect(
-      resolver!.score(
-        'src/features/account/Profile.ts',
-        'src/view/current.ts',
-        '@/features/account/Profile'
-      )
-    ).toBeLessThan(
-      resolver!.score('src/legacy/Profile.ts', 'src/view/current.ts', '@/features/account/Profile')
-    );
+    const rank = resolver!.candidateRanking!('src/view/current.ts', '@/features/account/Profile')!;
+    expect(rank('src/features/account/Profile.ts')).toBeDefined();
+    expect(rank('src/legacy/Profile.ts')).toBeDefined();
+    expect(rank('src/features/account/Profile.ts')).toBeLessThan(rank('src/legacy/Profile.ts')!);
   });
 
   it('applies alias suffix fallback only to path-based stylesheet languages', () => {
     const resolver = pathSpecifierResolver('scss', '@/styles/palette');
     expect(resolver).toBeDefined();
-    expect(
-      resolver?.matches('styles/_palette.scss', 'components/App.vue', '@/styles/palette')
-    ).toBe(true);
-    expect(
-      resolver!.score('styles/_palette.scss', 'components/App.vue', '@/styles/palette')
-    ).toBeLessThan(
-      resolver!.score('legacy/_palette.scss', 'components/App.vue', '@/styles/palette')
-    );
+    const rank = resolver!.candidateRanking!('components/App.vue', '@/styles/palette')!;
+    expect(rank('styles/_palette.scss')).toBeDefined();
+    expect(rank('styles/_palette.scss')).toBeLessThan(rank('legacy/_palette.scss')!);
     expect(pathSpecifierResolver('python', '@/package/module')).toBeUndefined();
     expect(pathSpecifierResolver('jvm', '@/com/example/Service')).toBeUndefined();
-  });
-
-  it('bounds repeated untrusted reference positions before reparsing', () => {
-    const text = Array.from({ length: 1_000 }, () => './same').join(' ');
-    const positions = referenceCandidatePositions({
-      value: './same',
-      from: 0,
-      to: './same'.length,
-      sourceContext: { text, position: Math.floor(text.length / 2) }
-    });
-
-    expect(positions.length).toBeLessThanOrEqual(8);
-    expect(positions).toContain(Math.floor(text.length / 2));
   });
 
   it('parses only bounded workspace-relative ctags records', () => {
@@ -138,8 +97,9 @@ describe('Node navigation resolution registry', () => {
       changed: ['src/changed.ts', 'src/added.ts'],
       removed: ['src/removed.ts']
     });
-    expect(containsSymbol('$accent: red;', 'accent')).toBe(true);
-    expect(containsSymbol('accented: red;', 'accent')).toBe(false);
+    const variable = navigationSymbolLineMatcher('$accent')('theme.scss');
+    expect(variable.matchColumn('$accent: red;')).toBe(0);
+    expect(variable.matchColumn('$accent-dark: red;')).toBe(-1);
     expect(targetPreview('x'.repeat(600))).toHaveLength(512);
   });
 });

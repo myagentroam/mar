@@ -6,6 +6,7 @@ import {
   navigateWorkbenchNotification
 } from '../../src/service/workbench-notification-navigation-service.js';
 import type { WorkbenchNotification } from '../../src/service/workbench-notification-service.js';
+import type { WorkbenchView } from '../../src/util/workbench-route.js';
 
 function fixture() {
   const workspaceTarget = ref<WorkspaceTarget>();
@@ -35,14 +36,82 @@ const notification = {
 };
 
 describe('Workspace notification navigation', () => {
-  it('reveals an already selected conversation for every notification, but keeps task links in scheduling', async () => {
+  it.each([
+    'leave',
+    'leave before a failed lookup',
+    'leave and return',
+    'open another target',
+    'select from the session list'
+  ])('discards a pending session lookup after users %s', async (action) => {
+    const workspaceTarget = ref<WorkspaceTarget>({
+      nodeId: 'node-2',
+      workspaceId: 'workspace-2'
+    });
+    const view = ref<WorkbenchView>('schedules');
+    const selectSession = vi.fn<(sessionId: string) => Promise<void>>(async () => undefined);
+    const notice = vi.fn();
+    let paneRevision = 0;
+    const syncStarted = Promise.withResolvers<void>();
+    const syncFinished = Promise.withResolvers<void>();
+    const navigation = createWorkbenchTargetNavigation({
+      workspaceTarget,
+      view,
+      sessions: ref([]),
+      selectView: (target) => {
+        view.value = target;
+      },
+      applyWebUpdate: vi.fn(),
+      closeMobileSidebar: vi.fn(),
+      selectWorkspace: vi.fn(),
+      syncWorkspaceSessions: vi.fn().mockImplementationOnce(() => {
+        syncStarted.resolve();
+        return syncFinished.promise;
+      }),
+      openHostedConversationTarget: vi.fn(),
+      openLinkedSchedule: vi.fn(),
+      discovery: { groupSelectionRevision: () => 0, selectGroup: vi.fn() },
+      selection: () => ({
+        currentNavigationRevision: () => paneRevision,
+        hasAsideSession: () => false,
+        openNavigatedSession: vi.fn(),
+        selectSession
+      }),
+      onAsideRevealed: vi.fn(),
+      notice
+    });
+    const pending = navigation.openSessionGroupTarget(notification);
+    await syncStarted.promise;
+    expect(view.value).toBe('nodes');
+    if (action === 'open another target') {
+      await navigation.openSessionGroupTarget({ ...notification, sessionId: 'new-session' });
+    } else if (action === 'select from the session list') {
+      paneRevision += 1;
+      await selectSession('new-session');
+    } else {
+      view.value = 'schedules';
+      if (action === 'leave and return') view.value = 'nodes';
+    }
+    if (action === 'leave before a failed lookup') syncFinished.reject(new Error('Late lookup'));
+    else syncFinished.resolve();
+    await pending;
+    expect(notice).not.toHaveBeenCalled();
+    expect(selectSession.mock.calls.map(([sessionId]) => sessionId)).toEqual(
+      action === 'open another target' || action === 'select from the session list'
+        ? ['new-session']
+        : []
+    );
+  });
+
+  it('reveals the conversation for notifications and recent runs, but keeps task links in scheduling', async () => {
     const target = { nodeId: 'node-2', workspaceId: 'workspace-2' };
     const workspaceTarget = ref<WorkspaceTarget>(target);
-    const onScheduleNavigation = vi.fn();
+    const openLinkedSchedule = vi.fn();
     const openNavigatedSession = vi.fn(async () => undefined);
+    const selectSession = vi.fn(async () => undefined);
     const selectView = vi.fn();
     const navigation = createWorkbenchTargetNavigation({
       workspaceTarget,
+      view: ref<WorkbenchView>('nodes'),
       sessions: ref([]),
       selectView,
       applyWebUpdate: vi.fn(),
@@ -50,12 +119,13 @@ describe('Workspace notification navigation', () => {
       selectWorkspace: vi.fn(),
       syncWorkspaceSessions: vi.fn(async () => undefined),
       openHostedConversationTarget: vi.fn(),
-      onScheduleNavigation,
+      openLinkedSchedule,
       discovery: { groupSelectionRevision: () => 0, selectGroup: vi.fn() },
       selection: () => ({
+        currentNavigationRevision: () => 0,
         hasAsideSession: () => false,
         openNavigatedSession,
-        selectSession: vi.fn()
+        selectSession
       }),
       onAsideRevealed: vi.fn(),
       notice: vi.fn()
@@ -75,14 +145,35 @@ describe('Workspace notification navigation', () => {
 
     await navigation.openWorkbenchNotification(entry);
     await navigation.openWorkbenchNotification(entry);
-    expect(onScheduleNavigation.mock.calls).toEqual([
-      [{ kind: 'conversation' }],
-      [{ kind: 'conversation' }]
-    ]);
-    expect(onScheduleNavigation.mock.invocationCallOrder[0]).toBeLessThan(
-      selectView.mock.invocationCallOrder[0]!
+    expect(selectView.mock.calls).toEqual([['nodes'], ['nodes']]);
+    expect(selectView.mock.invocationCallOrder[0]).toBeLessThan(
+      openNavigatedSession.mock.invocationCallOrder[0]!
     );
     expect(openNavigatedSession).toHaveBeenCalledTimes(2);
+
+    await navigation.openRecentRun({
+      ...target,
+      workspaceName: 'Workspace',
+      sessionId: notification.sessionId,
+      sessionTitle: 'Build checks',
+      userMessage: 'Run checks',
+      runId: 'run-1',
+      runner: 'codex',
+      status: 'RUNNING',
+      createdAt: 1,
+      startedAt: 1,
+      sortAt: 1,
+      completedAt: null,
+      updatedAt: 1,
+      version: 1
+    });
+    expect(selectView).toHaveBeenNthCalledWith(3, 'nodes');
+    expect(selectView.mock.invocationCallOrder[2]).toBeLessThan(
+      selectSession.mock.invocationCallOrder[0]!
+    );
+    expect(selectSession).toHaveBeenCalledWith(notification.sessionId, expect.any(Function));
+    expect(openNavigatedSession).toHaveBeenCalledTimes(2);
+    expect(openLinkedSchedule).not.toHaveBeenCalled();
 
     const reference = { kind: 'occurrence', id: 'occurrence-1' } as const;
     await navigation.openWorkbenchNotification({
@@ -95,11 +186,12 @@ describe('Workspace notification navigation', () => {
         reference
       }
     });
-    expect(onScheduleNavigation).toHaveBeenLastCalledWith({
-      kind: 'task',
-      task: { ...target, id: 'task-1', reference }
+    expect(openLinkedSchedule).toHaveBeenCalledExactlyOnceWith({
+      ...target,
+      id: 'task-1',
+      reference
     });
-    expect(selectView).toHaveBeenCalledTimes(2);
+    expect(selectView).toHaveBeenCalledTimes(3);
   });
 
   it('activates the target Workspace before synchronizing and opening its session', async () => {

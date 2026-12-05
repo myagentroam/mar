@@ -426,9 +426,15 @@ function fileChangeStatus(change: string): string {
   return key === undefined ? '' : translate(key);
 }
 
-export function composerMessageSource(input: ReturnType<typeof composerMessagePresentation>) {
+export function composerMessageSource(
+  input: ReturnType<typeof composerMessagePresentation>,
+  ignoredSessionId?: string
+) {
   const origin = input.sessionOrigin;
-  if (origin !== undefined) {
+  if (
+    origin !== undefined &&
+    (ignoredSessionId === undefined || origin.sessionId !== ignoredSessionId)
+  ) {
     if (origin.sessionId !== undefined && origin.name !== undefined)
       return {
         label: translate(
@@ -463,20 +469,34 @@ export function composerMessageSource(input: ReturnType<typeof composerMessagePr
   return undefined;
 }
 
-export function conversationItemLabel(kind: string, payload?: unknown): string {
-  if (kind === 'user_message') {
-    const input = composerMessagePresentation(payload);
-    const source = composerMessageSource(input);
-    if (source !== undefined) return source.label;
-    const labels: string[] = [];
-    if (input.restarted) labels.push(translate('presentation.systemRestart'));
-    if (input.scheduled) labels.push(translate('generated.scheduledSession.title'));
-    if (input.goal === 'start')
-      labels.push(translate('generated.conversationPresentation.goalStart'));
-    if (input.goal === 'continue')
-      labels.push(translate('generated.conversationPresentation.goalContinue'));
-    if (labels.length > 0) return labels.join(' · ');
+export function composerMessageHeading(
+  input: ReturnType<typeof composerMessagePresentation>,
+  sessionId?: string,
+  sharerName?: string
+) {
+  // Older Goal inputs can carry an origin pointing back to the receiving session.
+  const source = composerMessageSource(input, input.goal === undefined ? undefined : sessionId);
+  if (input.goal === undefined) {
+    if (source !== undefined) return source;
+    if (sharerName !== undefined) return { label: sharerName, title: undefined };
   }
+  const labels: string[] = [];
+  if (input.restarted) labels.push(translate('presentation.systemRestart'));
+  if (input.scheduled) labels.push(translate('generated.scheduledSession.title'));
+  if (input.goal === 'start')
+    labels.push(translate('generated.conversationPresentation.goalStart'));
+  if (input.goal === 'continue')
+    labels.push(translate('generated.conversationPresentation.goalContinue'));
+  if (source !== undefined) labels.push(source.label);
+  return labels.length === 0 ? undefined : { label: labels.join(' · '), title: source?.title };
+}
+
+export function conversationItemLabel(kind: string, payload?: unknown): string {
+  if (kind === 'user_message')
+    return (
+      composerMessageHeading(composerMessagePresentation(payload))?.label ??
+      translate('generated.conversationPresentation.you')
+    );
   if (kind === 'tool_call') {
     const value = conversationPayload(payload);
     const board = whiteboardOperation(value);
@@ -489,7 +509,6 @@ export function conversationItemLabel(kind: string, payload?: unknown): string {
   }
   return (
     {
-      user_message: translate('generated.conversationPresentation.you'),
       assistant_message: 'Agent',
       reasoning: translate('generated.conversationPresentation.reasoning'),
       plan: translate('generated.conversationPresentation.plan'),

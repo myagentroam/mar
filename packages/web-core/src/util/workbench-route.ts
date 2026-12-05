@@ -1,7 +1,8 @@
-export type WorkbenchView = 'nodes' | 'conversations' | 'settings' | 'management';
+export type WorkbenchView = 'nodes' | 'schedules' | 'conversations' | 'settings' | 'management';
 
 const WORKBENCH_VIEWS: readonly WorkbenchView[] = [
   'nodes',
+  'schedules',
   'conversations',
   'settings',
   'management'

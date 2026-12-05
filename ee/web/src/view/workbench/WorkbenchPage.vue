@@ -32,14 +32,8 @@ watch(
     <template #identity-extension
       ><EnterpriseLoginExtension :request="page.identity.request"
     /></template>
-    <template #surface="{ schedules, showSchedules, closeSchedules, selectScheduleSection }">
-      <WorkbenchSurface
-        :page="page"
-        :schedules="schedules"
-        @open-schedules="showSchedules"
-        @close-schedules="closeSchedules"
-        @select-schedule-section="selectScheduleSection"
-      />
+    <template #surface>
+      <WorkbenchSurface :page="page" />
     </template>
   </CorePage>
 </template>

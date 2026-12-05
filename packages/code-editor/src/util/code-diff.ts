@@ -1,4 +1,9 @@
 import { unifiedDiffLines, type UnifiedDiffLine } from './diff-selection.js';
+import {
+  MAX_NAVIGATION_SOURCE_CONTEXT_BYTES,
+  navigationSourceWindow,
+  type NavigationSourceWindow
+} from './navigation-source-window.js';
 
 interface DiffHunk {
   readonly addedLines: readonly number[];
@@ -70,6 +75,37 @@ export function projectCodeDiff({ text = '', afterText, afterTruncated }: CodeDi
 }
 
 export type CodeDiffModel = ReturnType<typeof projectCodeDiff>;
+
+/** Uses contiguous new-side text only; `from` is relative to the clicked row. */
+export function diffNavigationSourceWindow(
+  afterLines: CodeDiffModel['afterLines'],
+  lineNumber: number,
+  column: number
+): NavigationSourceWindow {
+  const lineIndex = lineNumber - 1;
+  const line = afterLines[lineIndex]!;
+  const limit = MAX_NAVIGATION_SOURCE_CONTEXT_BYTES;
+  const before = [line.slice(Math.max(0, column - limit), column)];
+  const after = [line.slice(column, column + limit)];
+  let beforeLength = before[0]!.length;
+  let afterLength = after[0]!.length;
+  // One UTF-16 unit consumes at least one byte. Bound the source we assemble
+  // before applying the shared UTF-8 window, including the intervening newlines.
+  for (let i = lineIndex - 1; i >= 0 && beforeLength < limit; i -= 1) {
+    const previous = afterLines[i]!;
+    const text = previous.slice(Math.max(0, previous.length - (limit - beforeLength - 1)));
+    before.push(`${text}\n`);
+    beforeLength += text.length + 1;
+  }
+  for (let i = lineIndex + 1; i < afterLines.length && afterLength < limit; i += 1) {
+    const text = afterLines[i]!.slice(0, limit - afterLength - 1);
+    after.push('\n', text);
+    afterLength += text.length + 1;
+  }
+  const source = before.reverse().join('') + after.join('');
+  const window = navigationSourceWindow(source, beforeLength);
+  return { ...window, from: column - beforeLength + window.from };
+}
 
 function textLines(value: string): readonly string[] {
   if (value.length === 0) return [];

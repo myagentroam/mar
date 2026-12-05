@@ -1,6 +1,6 @@
 ---
 title: Configure and Use MAR Agent
-lastUpdated: 2026-12-03
+lastUpdated: 2026-12-05
 ---
 
 # Configure and Use MAR Agent
@@ -113,7 +113,7 @@ For tool-based work beyond a quick lookup, MAR Agent is guided to briefly explai
 
 Nodes offer **Auto** and **Full access**. New ordinary work sessions default to Auto; existing sessions retain their saved setting. Entering a Goal never upgrades MAR Auto to Full access. The standalone SDK/CLI still defaults to Full access, and hosted conversations keep their existing isolation and permission policy.
 
-Auto uses the current model's judgment: routine engineering and explicitly authorized work continue automatically; material risk or unclear authorization produces ask. Deny is reserved for an effective explicit prohibition, higher-priority/Host prohibition, or known extreme danger whose impact cannot reasonably be bounded. Authorization is reused within the same task, target and impact, across tools, retries, turns and subagents; material expansion or withdrawal requires reassessment.
+Auto uses the current model's judgment. Routine work proceeds, as does work whose target, scope, and material effects the user has explicitly authorized. Sensitivity alone is not a reason to ask again. Ask only when a material authorization question remains; deny is reserved for an effective prohibition or extreme danger whose impact cannot reasonably be bounded. Authorization carries across tools, retries, turns, and delegation. Reassess only if the scope or effects materially change or the user withdraws authorization.
 
 The session tools `thought`, `todo`, `sleep`, `skill_load`, and `tool_search` do not show an Auto `permission` field to the model. MCP tools found by search still use the ordinary policy.
 

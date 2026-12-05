@@ -521,15 +521,19 @@ export function createWorkspaceSessionService(options: {
     }
   }
 
-  async function synchronize(workspaceId: string): Promise<void>;
+  async function synchronize(
+    workspaceId: string,
+    feedback?: { readonly reportFailure: () => boolean }
+  ): Promise<void>;
   async function synchronize(
     workspaceId: string,
     throwOnError: true
   ): Promise<SessionPage | undefined>;
   async function synchronize(
     workspaceId: string,
-    throwOnError = false
+    feedback?: true | { readonly reportFailure: () => boolean }
   ): Promise<SessionPage | void> {
+    const throwOnError = feedback === true;
     const workspaceSelection = options.workspaceTarget.value;
     const nodeId = workspaceSelection?.nodeId;
     if (nodeId === undefined) return;
@@ -551,6 +555,8 @@ export function createWorkspaceSessionService(options: {
       .catch((error) => {
         if (!isCurrent()) return undefined;
         if (throwOnError) throw error;
+        // A superseded navigation may still refresh the list, but cannot report a failure.
+        if (feedback?.reportFailure() === false) return undefined;
         options.notice(
           translate('generated.workspaceSessionService.unableToSynchronizeSessions', {
             value0: options.errorMessage(error)

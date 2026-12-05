@@ -7,25 +7,21 @@ function accepts(value: string): boolean {
   );
 }
 
-function matches(path: string, _currentPath: string, specifier: string): boolean {
-  if (!path.endsWith('.cs')) return false;
-  return namespaceSuffixes(specifier).some(
-    (suffix) =>
-      matchesPathSuffix(path, `${suffix}.cs`) ||
-      path.startsWith(`${suffix}/`) ||
-      path.includes(`/${suffix}/`)
-  );
-}
-
-function score(path: string, _currentPath: string, specifier: string): number {
+function candidateRanking(
+  _currentPath: string,
+  specifier: string
+): (path: string) => number | undefined {
   const suffixes = namespaceSuffixes(specifier);
-  const index = suffixes.findIndex(
-    (suffix) =>
-      matchesPathSuffix(path, `${suffix}.cs`) ||
-      path.startsWith(`${suffix}/`) ||
-      path.includes(`/${suffix}/`)
-  );
-  return index < 0 ? Number.MAX_SAFE_INTEGER : index * 10_000 + path.length;
+  return (path) => {
+    if (!path.endsWith('.cs')) return undefined;
+    const index = suffixes.findIndex(
+      (suffix) =>
+        matchesPathSuffix(path, `${suffix}.cs`) ||
+        path.startsWith(`${suffix}/`) ||
+        path.includes(`/${suffix}/`)
+    );
+    return index < 0 ? undefined : index * 10_000 + path.length;
+  };
 }
 
 function namespaceSuffixes(specifier: string): readonly string[] {
@@ -36,8 +32,7 @@ function namespaceSuffixes(specifier: string): readonly string[] {
 export const csharpPathSpecifierResolver: PathSpecifierResolver = {
   id: 'csharp.path-specifier',
   accepts,
-  matches,
-  score
+  candidateRanking
 };
 
 export const csharpNavigationResolutionDefinition = {

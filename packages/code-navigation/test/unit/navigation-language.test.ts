@@ -4,15 +4,103 @@ import {
   isNavigationSymbol,
   navigationLanguageForPath,
   navigationLanguages,
+  navigationSourceForPath,
+  navigationSymbolLineMatcher,
+  navigationTargetAt,
   navigationSymbolAt
 } from '../../src/index.js';
 import {
+  contributesDeclarations,
   supportsSymbolNavigationPath,
   symbolNavigationLanguageForPath,
   symbolNavigationLanguages
 } from '../../src/symbol-navigation.js';
 
+/** Test-only adapter: keep assertions focused on the extracted reference. */
+function referenceAt(
+  parser: ReturnType<typeof fileSpecifierParser>,
+  source: string,
+  position: number
+) {
+  const result = parser?.find(source, position);
+  return result?.outcome === 'reference' ? result.reference : undefined;
+}
+
 describe('shared code-navigation language registry', () => {
+  it.each([
+    ['main.ts', 'import "/assets/config.js";'],
+    ['main.ts', 'import("//assets.test/config.js");'],
+    ['main.c', '#include "/assets/config.h"']
+  ] as const)('does not offer an absolute reference in %s: %s', (path, source) => {
+    expect(navigationTargetAt(path, source, source.indexOf('config'))).toBeUndefined();
+  });
+
+  it.each([
+    ['main.py', 'import port # package', 'port #', 'port'],
+    ['main.py', 'import alpha as second, second as local', 'second as local', 'second'],
+    ['main.py', 'from . import member', '. import', '.'],
+    ['main.cs', 'using Tools = Tools;', 'Tools;', 'Tools'],
+    [
+      'main.kt',
+      '\nimport company.project.Tools as Local',
+      'company.project.Tools',
+      'company.project.Tools'
+    ],
+    ['main.rs', '#[path = "path.rs"] mod path;', 'path.rs', 'path.rs'],
+    ['main.c', '#include "include"', 'include"', 'include'],
+    ['main.go', 'import local "local" // package', 'local"', 'local'],
+    [
+      'main.go',
+      'import (\n  /*\n  )\n  */\n  alias `example.test/project/tools` // package\n)',
+      'example.test',
+      'example.test/project/tools'
+    ],
+    ['main.css', '.icon { background: url("url"); }', 'url"', 'url'],
+    ['main.less', '@import (reference) "./theme.less";', './theme.less', './theme.less'],
+    ['main.html', '<link href="href">', 'href"', 'href'],
+    ['main.vue', '<style lang="less">\n@import "./theme";', './theme', './theme']
+  ] as const)('extracts the exact target token in %s: %s', (path, source, clicked, value) => {
+    const from = source.indexOf(clicked);
+    expect(referenceAt(fileSpecifierParser(path), source, from)).toMatchObject({
+      value,
+      from,
+      to: from + value.length
+    });
+  });
+
+  it.each([
+    ['main.py', 'import alpha as alias, beta', 'alias'],
+    ['main.rs', "#[path = 'fake.rs'] mod sample;", 'fake.rs'],
+    ['main.rs', '#[path = "/tmp/fake.rs"] mod sample;', '/tmp/fake.rs'],
+    ['main.c', '#INCLUDE "fake.h"', 'fake.h'],
+    ['main.ts', 'loader.require("./fake.ts");', './fake.ts'],
+    ['main.ts', 'loader. require("./fake.ts");', './fake.ts'],
+    ['main.html', '<!-- <img src="./fake.svg"> -->', './fake.svg'],
+    ['main.html', '<img title=\'sample src="./fake.svg"\'>', './fake.svg'],
+    ['main.css', '@use "./fake.css";', './fake.css'],
+    ['main.css', '@import (reference) "./fake.css";', './fake.css'],
+    ['main.css', '/* @import "./fake.css"; */', './fake.css'],
+    ['main.scss', '// @use "./fake";', './fake'],
+    ['main.css', '.root::before { content: \'url("./fake.svg")\'; }', './fake.svg'],
+    ['main.go', '/*\nimport "example.com/fake"\n*/', 'example.com/fake'],
+    ['main.go', 'var example = `\nimport "example.com/fake"\n`', 'example.com/fake'],
+    ['main.go', 'importβ "example.com/fake"', 'example.com/fake'],
+    ['main.less', '@forward "./fake.less";', './fake.less'],
+    ['main.vue', '<template>\nimport "./fake.ts";\n</template>', './fake.ts'],
+    ['main.vue', '<!-- <script>import "./fake.ts";</script> -->', './fake.ts'],
+    ['main.vue', '<script lang="coffee">\nimport "./fake.ts";\n</script>', './fake.ts'],
+    ['main.vue', '<script>const text = \'<img src="./fake.svg">\';</script>', './fake.svg'],
+    ['main.vue', '<style lang="unknown">@import "./fake.css";</style>', './fake.css'],
+    ['main.vue', '<style>@use "./fake.scss";</style>', './fake.scss']
+  ] as const)(
+    'does not interpret %s text outside its directive syntax: %s',
+    (path, source, clicked) => {
+      expect(
+        referenceAt(fileSpecifierParser(path), source, source.indexOf(clicked))
+      ).toBeUndefined();
+    }
+  );
+
   it.each([
     ['src/main.ts', 'ecmascript'],
     ['src/theme.css', 'css'],
@@ -55,6 +143,37 @@ describe('shared code-navigation language registry', () => {
     expect(supportsSymbolNavigationPath('src/App.tsx')).toBe(false);
     expect(supportsSymbolNavigationPath('src/main.mts')).toBe(false);
     expect(supportsSymbolNavigationPath('src/main.cts')).toBe(false);
+  });
+
+  it('derives click sources and declaration inputs from separate capabilities', () => {
+    expect(navigationSourceForPath('src/App.tsx')).toEqual({ reference: true, symbol: true });
+    expect(navigationSourceForPath('src/main.mts')).toEqual({ reference: true, symbol: true });
+    expect(navigationSourceForPath('src/main.cts')).toEqual({ reference: true, symbol: true });
+    expect(navigationSourceForPath('src/main.ts').symbol).toBe(true);
+    expect(navigationSourceForPath('docs/guide.md')).toEqual({ reference: true, symbol: false });
+    expect(navigationSourceForPath('README.md')).toEqual({ reference: true, symbol: false });
+    expect(navigationSourceForPath('components/App.vue').symbol).toBe(false);
+    expect(navigationSourceForPath('notes.txt')).toEqual({ reference: false, symbol: false });
+
+    // Declaration inputs follow the generated maps, not the browser source rule.
+    expect(contributesDeclarations('src/main.ts')).toBe(true);
+    expect(contributesDeclarations('src/App.tsx')).toBe(false);
+    expect(contributesDeclarations('src/main.mts')).toBe(false);
+    expect(contributesDeclarations('docs/guide.md')).toBe(false);
+    expect(contributesDeclarations('components/App.vue')).toBe(false);
+    // Several generated languages share `.xml`. The lookup returns one
+    // deterministic first match, but capability is the union: no single Ctags
+    // id may be treated as the file's only type.
+    const xmlLanguages = symbolNavigationLanguages()
+      .filter((language) => language.fileNamePatterns.includes('*.xml'))
+      .map((language) => language.id);
+    expect(xmlLanguages).toEqual(
+      expect.arrayContaining(['Ant', 'DBusIntrospect', 'Maven2', 'XML'])
+    );
+    expect(['Ant', 'DBusIntrospect', 'Maven2', 'XML']).toContain(
+      symbolNavigationLanguageForPath('pom.xml')?.id
+    );
+    expect(contributesDeclarations('src/AndroidManifest.xml')).toBe(true);
   });
 
   it('matches Ctags basenames consistently across separators and preserves map order', () => {
@@ -102,7 +221,7 @@ describe('shared code-navigation language registry', () => {
     const to = from + value.length;
     expect(from).toBeGreaterThan(0);
     for (let column = 0; column <= source.length; column += 1) {
-      const reference = parser?.find(source, column);
+      const reference = referenceAt(parser, source, column);
       if (column >= from && column < to) {
         expect(reference, 'column ' + column).toEqual({
           value,
@@ -120,7 +239,7 @@ describe('shared code-navigation language registry', () => {
 
   it('extracts existing file-reference forms without selecting plain symbols', () => {
     expect(
-      fileSpecifierParser('src/main.ts')?.find('import { x } from "./module.js";', 22)
+      referenceAt(fileSpecifierParser('src/main.ts'), 'import { x } from "./module.js";', 22)
     ).toMatchObject({
       value: './module.js',
       from: 19,
@@ -135,22 +254,24 @@ describe('shared code-navigation language registry', () => {
       'import {\n  first,\n  second\n} from "./module.js";'
     ]) {
       const value = source.includes('setup') ? './setup.js' : './module.js';
-      expect(fileSpecifierParser('src/main.ts')?.find(source, source.indexOf(value))).toMatchObject(
-        {
-          value,
-          extractorId: 'ecmascript.static-module'
-        }
-      );
+      expect(
+        referenceAt(fileSpecifierParser('src/main.ts'), source, source.indexOf(value))
+      ).toMatchObject({
+        value,
+        extractorId: 'ecmascript.static-module'
+      });
     }
     const unrelatedString = 'import "./setup.js";\nconst image = "./logo.png";';
     expect(
-      fileSpecifierParser('src/main.ts')?.find(
+      referenceAt(
+        fileSpecifierParser('src/main.ts'),
         unrelatedString,
         unrelatedString.indexOf('./logo.png')
       )
     ).toBeUndefined();
     expect(
-      fileSpecifierParser('src/main.cpp', '#include "hal/ZOSHalMisc.h"')?.find(
+      referenceAt(
+        fileSpecifierParser('src/main.cpp', '#include "hal/ZOSHalMisc.h"'),
         '#include "hal/ZOSHalMisc.h"',
         15
       )
@@ -161,7 +282,9 @@ describe('shared code-navigation language registry', () => {
       languageId: 'cpp',
       kind: 'include'
     });
-    expect(fileSpecifierParser('src/lib.rs')?.find('pub(crate) mod child;', 16)).toMatchObject({
+    expect(
+      referenceAt(fileSpecifierParser('src/lib.rs'), 'pub(crate) mod child;', 16)
+    ).toMatchObject({
       value: 'child',
       from: 15,
       to: 20,
@@ -169,7 +292,7 @@ describe('shared code-navigation language registry', () => {
       kind: 'module'
     });
     expect(
-      fileSpecifierParser('package/sub/current.py')?.find('from ..parent import value', 7)
+      referenceAt(fileSpecifierParser('package/sub/current.py'), 'from ..parent import value', 7)
     ).toMatchObject({
       value: '..parent',
       languageId: 'python',
@@ -177,7 +300,7 @@ describe('shared code-navigation language registry', () => {
       kind: 'relative-file'
     });
     expect(
-      fileSpecifierParser('package/sub/current.py')?.find('from . import sibling', 5)
+      referenceAt(fileSpecifierParser('package/sub/current.py'), 'from . import sibling', 5)
     ).toMatchObject({
       value: '.',
       languageId: 'python',
@@ -185,7 +308,7 @@ describe('shared code-navigation language registry', () => {
       kind: 'relative-file'
     });
     expect(
-      fileSpecifierParser('package/sub/current.py')?.find('from .. import parent', 5)
+      referenceAt(fileSpecifierParser('package/sub/current.py'), 'from .. import parent', 5)
     ).toMatchObject({
       value: '..',
       languageId: 'python',
@@ -193,7 +316,7 @@ describe('shared code-navigation language registry', () => {
       kind: 'relative-file'
     });
     expect(
-      fileSpecifierParser('src/lib.rs')?.find('#[path = "child.rs"] mod child;', 12)
+      referenceAt(fileSpecifierParser('src/lib.rs'), '#[path = "child.rs"] mod child;', 12)
     ).toMatchObject({
       value: 'child.rs',
       languageId: 'rust',
@@ -201,7 +324,11 @@ describe('shared code-navigation language registry', () => {
       kind: 'relative-file'
     });
     expect(
-      fileSpecifierParser('src/Current.java')?.find('import static com.example.Service.member;', 20)
+      referenceAt(
+        fileSpecifierParser('src/Current.java'),
+        'import static com.example.Service.member;',
+        20
+      )
     ).toMatchObject({
       value: 'com.example.Service.member',
       languageId: 'jvm',
@@ -210,7 +337,11 @@ describe('shared code-navigation language registry', () => {
     });
     const cssImport = '@import "./theme.css";';
     expect(
-      fileSpecifierParser('styles/main.css')?.find(cssImport, cssImport.indexOf('./theme.css'))
+      referenceAt(
+        fileSpecifierParser('styles/main.css'),
+        cssImport,
+        cssImport.indexOf('./theme.css')
+      )
     ).toMatchObject({
       value: './theme.css',
       languageId: 'css',
@@ -218,7 +349,7 @@ describe('shared code-navigation language registry', () => {
     });
     const scssUse = '@use "palette";';
     expect(
-      fileSpecifierParser('styles/main.scss')?.find(scssUse, scssUse.indexOf('palette'))
+      referenceAt(fileSpecifierParser('styles/main.scss'), scssUse, scssUse.indexOf('palette'))
     ).toMatchObject({
       value: 'palette',
       languageId: 'scss',
@@ -226,7 +357,11 @@ describe('shared code-navigation language registry', () => {
     });
     const sassForward = '@forward "palette";';
     expect(
-      fileSpecifierParser('styles/main.sass')?.find(sassForward, sassForward.indexOf('palette'))
+      referenceAt(
+        fileSpecifierParser('styles/main.sass'),
+        sassForward,
+        sassForward.indexOf('palette')
+      )
     ).toMatchObject({
       value: 'palette',
       languageId: 'sass',
@@ -234,7 +369,7 @@ describe('shared code-navigation language registry', () => {
     });
     const lessImport = '@import (reference) "theme";';
     expect(
-      fileSpecifierParser('styles/main.less')?.find(lessImport, lessImport.indexOf('theme'))
+      referenceAt(fileSpecifierParser('styles/main.less'), lessImport, lessImport.indexOf('theme'))
     ).toMatchObject({
       value: 'theme',
       languageId: 'less',
@@ -242,7 +377,11 @@ describe('shared code-navigation language registry', () => {
     });
     const html = '<link href="../styles/theme.css">';
     expect(
-      fileSpecifierParser('pages/index.html')?.find(html, html.indexOf('../styles/theme.css'))
+      referenceAt(
+        fileSpecifierParser('pages/index.html'),
+        html,
+        html.indexOf('../styles/theme.css')
+      )
     ).toMatchObject({
       value: '../styles/theme.css',
       languageId: 'html',
@@ -251,7 +390,8 @@ describe('shared code-navigation language registry', () => {
     const vueSource =
       '<template><img src="../assets/logo.svg"></template><script setup>import Child from "./Child.vue";</script><style>@use "../styles/palette";</style>';
     expect(
-      fileSpecifierParser('components/App.vue')?.find(
+      referenceAt(
+        fileSpecifierParser('components/App.vue'),
         vueSource,
         vueSource.indexOf('../assets/logo.svg')
       )
@@ -261,7 +401,11 @@ describe('shared code-navigation language registry', () => {
       extractorId: 'vue.attribute'
     });
     expect(
-      fileSpecifierParser('components/App.vue')?.find(vueSource, vueSource.indexOf('./Child.vue'))
+      referenceAt(
+        fileSpecifierParser('components/App.vue'),
+        vueSource,
+        vueSource.indexOf('./Child.vue')
+      )
     ).toMatchObject({
       value: './Child.vue',
       languageId: 'ecmascript',
@@ -269,7 +413,11 @@ describe('shared code-navigation language registry', () => {
     });
     const vueScss = '<style lang="scss">@use "../styles/palette";</style>';
     expect(
-      fileSpecifierParser('components/App.vue')?.find(vueScss, vueScss.indexOf('../styles/palette'))
+      referenceAt(
+        fileSpecifierParser('components/App.vue'),
+        vueScss,
+        vueScss.indexOf('../styles/palette')
+      )
     ).toMatchObject({
       value: '../styles/palette',
       languageId: 'scss',
@@ -278,7 +426,8 @@ describe('shared code-navigation language registry', () => {
     const boundedVueScript =
       'const filler = true;\nimport Child from "./Child.vue";\nconst tail = true;';
     expect(
-      fileSpecifierParser('components/App.vue')?.find(
+      referenceAt(
+        fileSpecifierParser('components/App.vue'),
         boundedVueScript,
         boundedVueScript.indexOf('./Child.vue')
       )
@@ -290,7 +439,8 @@ describe('shared code-navigation language registry', () => {
     const boundedVueStyle =
       '.root { color: red; }\n@use "../styles/palette";\n.tail { color: blue; }';
     expect(
-      fileSpecifierParser('components/App.vue')?.find(
+      referenceAt(
+        fileSpecifierParser('components/App.vue'),
         boundedVueStyle,
         boundedVueStyle.indexOf('../styles/palette')
       )
@@ -302,26 +452,30 @@ describe('shared code-navigation language registry', () => {
     const staticMarkup =
       '<img :src="../assets/dynamic.svg" data-src="../assets/ignored.svg" src="../assets/static.svg">';
     expect(
-      fileSpecifierParser('components/App.vue')?.find(
+      referenceAt(
+        fileSpecifierParser('components/App.vue'),
         staticMarkup,
         staticMarkup.indexOf('../assets/dynamic.svg')
       )
     ).toBeUndefined();
     expect(
-      fileSpecifierParser('components/App.vue')?.find(
+      referenceAt(
+        fileSpecifierParser('components/App.vue'),
         staticMarkup,
         staticMarkup.indexOf('../assets/ignored.svg')
       )
     ).toBeUndefined();
     expect(
-      fileSpecifierParser('components/App.vue')?.find(
+      referenceAt(
+        fileSpecifierParser('components/App.vue'),
         staticMarkup,
         staticMarkup.indexOf('../assets/static.svg')
       )
     ).toMatchObject({ value: '../assets/static.svg', extractorId: 'vue.attribute' });
     const goImports = 'import (\n  "example.test/project/internal/feature"\n)';
     expect(
-      fileSpecifierParser('cmd/main.go')?.find(
+      referenceAt(
+        fileSpecifierParser('cmd/main.go'),
         goImports,
         goImports.indexOf('example.test/project/internal/feature')
       )
@@ -333,7 +487,8 @@ describe('shared code-navigation language registry', () => {
     });
     const csharpUsing = 'global using Alias = Company.Project.Models.Widget;';
     expect(
-      fileSpecifierParser('src/Program.cs')?.find(
+      referenceAt(
+        fileSpecifierParser('src/Program.cs'),
         csharpUsing,
         csharpUsing.indexOf('Company.Project.Models.Widget')
       )
@@ -345,7 +500,8 @@ describe('shared code-navigation language registry', () => {
     });
     const multilineImport = 'import {\n  value\n} from "./module.js";';
     expect(
-      fileSpecifierParser('src/main.ts')?.find(
+      referenceAt(
+        fileSpecifierParser('src/main.ts'),
         multilineImport,
         multilineImport.indexOf('./module.js')
       )
@@ -354,14 +510,17 @@ describe('shared code-navigation language registry', () => {
       extractorId: 'ecmascript.static-module',
       kind: 'relative-file'
     });
-    expect(fileSpecifierParser('src/main.ts')?.find('const target = call();', 7)).toBeUndefined();
+    expect(
+      referenceAt(fileSpecifierParser('src/main.ts'), 'const target = call();', 7)
+    ).toBeUndefined();
   });
 
   it('uses source probes for ambiguous C-family suffixes and preserves a conservative fallback', () => {
     const objectiveCSource = '@interface Service\n#import "Service.h"';
     expect(navigationLanguageForPath('src/Service.m', objectiveCSource)?.id).toBe('objective-c');
     expect(
-      fileSpecifierParser('src/Service.m', objectiveCSource)?.find(
+      referenceAt(
+        fileSpecifierParser('src/Service.m', objectiveCSource),
         objectiveCSource,
         objectiveCSource.indexOf('Service.h')
       )
@@ -389,9 +548,10 @@ describe('shared code-navigation language registry', () => {
     expect(navigationLanguageForPath('include/plain.h', '#pragma once')?.id).toBe('c-family');
   });
 
-  it('extracts quoted and angle-bracket C-family includes without restricting the file suffix', () => {
+  it('extracts quoted and angle-bracket workspace include candidates', () => {
     expect(
-      fileSpecifierParser('src/main.c', '#include "generated/config.inc"')?.find(
+      referenceAt(
+        fileSpecifierParser('src/main.c', '#include "generated/config.inc"'),
         '#include "generated/config.inc"',
         22
       )
@@ -401,10 +561,7 @@ describe('shared code-navigation language registry', () => {
       extractorId: 'c.include'
     });
     expect(
-      fileSpecifierParser('src/main.mm', '#import <Foundation/Foundation.h>')?.find(
-        '#import <Foundation/Foundation.h>',
-        23
-      )
+      referenceAt(fileSpecifierParser('src/main.mm'), '#import <Foundation/Foundation.h>', 23)
     ).toMatchObject({
       value: 'Foundation/Foundation.h',
       languageId: 'objective-cpp',
@@ -412,7 +569,8 @@ describe('shared code-navigation language registry', () => {
     });
     const continued = '#include \\\n  "generated/config.ipp"';
     expect(
-      fileSpecifierParser('src/main.cpp', continued)?.find(
+      referenceAt(
+        fileSpecifierParser('src/main.cpp', continued),
         continued,
         continued.indexOf('generated/config.ipp')
       )
@@ -426,7 +584,8 @@ describe('shared code-navigation language registry', () => {
   it('extracts Markdown links and anchors from the fixed source window', () => {
     const inline = 'Read [the guide](../guides/setup.md#Install%20Now).';
     expect(
-      fileSpecifierParser('docs/current.md', inline)?.find(
+      referenceAt(
+        fileSpecifierParser('docs/current.md', inline),
         inline,
         inline.indexOf('../guides/setup.md')
       )
@@ -439,7 +598,11 @@ describe('shared code-navigation language registry', () => {
 
     const reference = '[Guide][setup]\n\n[setup]: ../guides/setup.md#install';
     expect(
-      fileSpecifierParser('docs/current.md', reference)?.find(reference, reference.indexOf('Guide'))
+      referenceAt(
+        fileSpecifierParser('docs/current.md', reference),
+        reference,
+        reference.indexOf('Guide')
+      )
     ).toMatchObject({
       value: '../guides/setup.md',
       anchor: 'install',
@@ -448,7 +611,8 @@ describe('shared code-navigation language registry', () => {
     });
     const autolink = '<../guides/setup.md#install>';
     expect(
-      fileSpecifierParser('docs/current.md', autolink)?.find(
+      referenceAt(
+        fileSpecifierParser('docs/current.md', autolink),
         autolink,
         autolink.indexOf('../guides/setup.md')
       )
@@ -459,13 +623,15 @@ describe('shared code-navigation language registry', () => {
     });
     const html = '<img src="../images/diagram.png">';
     expect(
-      fileSpecifierParser('docs/current.md', html)?.find(
+      referenceAt(
+        fileSpecifierParser('docs/current.md', html),
         html,
         html.indexOf('../images/diagram.png')
       )
     ).toMatchObject({ value: '../images/diagram.png', extractorId: 'markdown.html-attribute' });
     expect(
-      fileSpecifierParser('docs/current.md', '<img src="../images/diagram.png">')?.find(
+      referenceAt(
+        fileSpecifierParser('docs/current.md', '<img src="../images/diagram.png">'),
         '<img src="../images/diagram.png">',
         1
       )
@@ -473,34 +639,128 @@ describe('shared code-navigation language registry', () => {
     const staticHtml =
       '<img :src="../images/dynamic.png" data-src="../images/ignored.png" src="../images/static.png">';
     expect(
-      fileSpecifierParser('docs/current.md', staticHtml)?.find(
+      referenceAt(
+        fileSpecifierParser('docs/current.md', staticHtml),
         staticHtml,
         staticHtml.indexOf('../images/dynamic.png')
       )
     ).toBeUndefined();
     expect(
-      fileSpecifierParser('docs/current.md', staticHtml)?.find(
+      referenceAt(
+        fileSpecifierParser('docs/current.md', staticHtml),
         staticHtml,
         staticHtml.indexOf('../images/ignored.png')
       )
     ).toBeUndefined();
     expect(
-      fileSpecifierParser('docs/current.md', staticHtml)?.find(
+      referenceAt(
+        fileSpecifierParser('docs/current.md', staticHtml),
         staticHtml,
         staticHtml.indexOf('../images/static.png')
       )
     ).toMatchObject({ value: '../images/static.png', extractorId: 'markdown.html-attribute' });
     expect(
-      fileSpecifierParser('docs/current.md', '[Guide][missing]')?.find('[Guide][missing]', 2)
+      referenceAt(fileSpecifierParser('docs/current.md', '[Guide][missing]'), '[Guide][missing]', 2)
     ).toBeUndefined();
     const fenced = '```md\n[hidden](../hidden.md)\n```';
     expect(
-      fileSpecifierParser('docs/current.md', fenced)?.find(fenced, fenced.indexOf('../hidden.md'))
+      referenceAt(
+        fileSpecifierParser('docs/current.md', fenced),
+        fenced,
+        fenced.indexOf('../hidden.md')
+      )
     ).toBeUndefined();
     const external = '[web](https://example.test/guide.md)';
     expect(
-      fileSpecifierParser('docs/current.md', external)?.find(external, external.indexOf('https://'))
+      referenceAt(
+        fileSpecifierParser('docs/current.md', external),
+        external,
+        external.indexOf('https://')
+      )
     ).toBeUndefined();
+  });
+
+  it('keeps Markdown code spans and prose attributes out of file navigation', () => {
+    const parser = fileSpecifierParser('docs/current.md');
+    // A code span owns every extraction form, including look-alike links.
+    expect(
+      referenceAt(
+        parser,
+        'Use `<./target.md>` here.',
+        'Use `<./target.md>` here.'.indexOf('./target.md')
+      )
+    ).toBeUndefined();
+    expect(
+      referenceAt(
+        parser,
+        'Use `<img src="./target.md">` here.',
+        'Use `<img src="./target.md">` here.'.indexOf('./target.md')
+      )
+    ).toBeUndefined();
+    // Click the code span itself, not the definition outside it.
+    const fake = 'Use `[fake][ref]` here.\n\n[ref]: ./target.md';
+    expect(referenceAt(parser, fake, fake.indexOf('[fake]') + 1)).toBeUndefined();
+    // Real links and real HTML tags keep working, including a label that looks
+    // like code inside a real link.
+    const real = 'Read [`shown`](./target.md).';
+    expect(referenceAt(parser, real, real.indexOf('./target.md'))).toMatchObject({
+      value: './target.md',
+      extractorId: 'markdown.inline'
+    });
+    const tag = '<img src="./target.md">';
+    expect(referenceAt(parser, tag, tag.indexOf('./target.md'))).toMatchObject({
+      value: './target.md',
+      extractorId: 'markdown.html-attribute'
+    });
+    const upper = '<IMG SRC="./target.md">';
+    expect(referenceAt(parser, upper, upper.indexOf('./target.md'))).toMatchObject({
+      value: './target.md',
+      extractorId: 'markdown.html-attribute'
+    });
+    // Bare prose `src=` is not an element attribute.
+    const prose = 'Assign src="./target.md" for the example.';
+    expect(referenceAt(parser, prose, prose.indexOf('./target.md'))).toBeUndefined();
+    // A tag may span lines, and an attribute value may contain look-alike text.
+    const multiline = '<img\n  title=\'example src="./fake.md"\'\n  src="./target.md"\n>';
+    expect(referenceAt(parser, multiline, multiline.indexOf('./fake.md'))).toBeUndefined();
+    expect(referenceAt(parser, multiline, multiline.indexOf('./target.md'))).toMatchObject({
+      value: './target.md',
+      extractorId: 'markdown.html-attribute'
+    });
+    // Fenced blocks are recognized relative to the submitted window, including
+    // blockquote-prefixed fences, and never contribute targets.
+    const quoted = '> ```md\n> [hidden](./hidden.md)\n> ```';
+    expect(referenceAt(parser, quoted, quoted.indexOf('./hidden.md'))).toBeUndefined();
+  });
+
+  it('selects only the destination token of an inline link', () => {
+    const parser = fileSpecifierParser('docs/current.md');
+    const source = '[ordinary label](./guide.md "ordinary title")';
+    for (const token of ['ordinary label', 'ordinary title']) {
+      expect(referenceAt(parser, source, source.indexOf(token))).toBeUndefined();
+    }
+    const target = source.indexOf('./guide.md');
+    expect(referenceAt(parser, source, target)).toMatchObject({
+      value: './guide.md',
+      from: target,
+      to: target + './guide.md'.length
+    });
+  });
+
+  it('uses only prose definitions and does not match links in multiline code spans', () => {
+    const parser = fileSpecifierParser('docs/current.md');
+    const link = '[Guide][ref]';
+    const sample = '```md\n[ref]: ./example.md\n```';
+    expect(referenceAt(parser, `${link}\n\n${sample}`, 1)).toBeUndefined();
+    expect(referenceAt(parser, `${link}\n\n[ref]: ./real.md\n\n${sample}`, 1)).toMatchObject({
+      value: './real.md'
+    });
+    const inlineCode = 'Sample `continued\n[Guide](./example.md)` here.';
+    expect(referenceAt(parser, inlineCode, inlineCode.indexOf('./example.md'))).toBeUndefined();
+    const afterQuote = '> ```md\n> [Guide](./example.md)\n\n[Guide](./real.md)';
+    expect(referenceAt(parser, afterQuote, afterQuote.indexOf('./real.md'))).toMatchObject({
+      value: './real.md'
+    });
   });
 
   it.each([
@@ -514,7 +774,7 @@ describe('shared code-navigation language registry', () => {
       'ecmascript.import-meta-url'
     ]
   ] as const)('extracts %s', (line, column, value, extractorId) => {
-    expect(fileSpecifierParser('src/main.ts')?.find(line, column)).toMatchObject({
+    expect(referenceAt(fileSpecifierParser('src/main.ts'), line, column)).toMatchObject({
       value,
       extractorId,
       kind: 'relative-file'
@@ -536,6 +796,20 @@ describe('shared code-navigation language registry', () => {
     expect(isNavigationSymbol('styles/theme.scss', '--main-color')).toBe(true);
     expect(isNavigationSymbol('src/main.ts', 'left-right')).toBe(false);
   });
+
+  it.each([
+    ['style.css', '.foo-bar {}', 2, 'foo-bar'],
+    ['style.scss', 'color: $foo;', 9, '$foo'],
+    ['code.ts', 'value = foo-bar', 9, 'foo'],
+    ['Example.java', 'value = foo-bar', 9, 'foo']
+  ])(
+    'matches the same token in %s in the editor and across the workspace',
+    (path, line, cursor, value) => {
+      const token = navigationSymbolAt(path, line, cursor);
+      expect(token?.value).toBe(value);
+      expect(navigationSymbolLineMatcher(value)(path).matchColumn(line)).toBe(token?.from);
+    }
+  );
 
   it.each([
     ['file.css', 'left-right'],

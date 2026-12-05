@@ -13,20 +13,29 @@ function accepts(value: string): boolean {
   );
 }
 
-function matches(path: string, currentPath: string, specifier: string): boolean {
-  return candidates(currentPath, specifier).some((candidate) => matchesPathSuffix(path, candidate));
+function candidateRanking(
+  currentPath: string,
+  specifier: string
+): ((path: string) => number | undefined) | undefined {
+  // Relative imports name their package context, not a workspace suffix.
+  if (specifier.startsWith('.')) return undefined;
+  const packageCandidates = candidates(currentPath, specifier);
+  if (packageCandidates.length === 0) return undefined;
+  return (path) =>
+    packageCandidates.some((candidate) => matchesPathSuffix(path, candidate))
+      ? shortestPathScore(path)
+      : undefined;
 }
 
-function directCandidates(currentPath: string, specifier: string): readonly string[] {
+function directPaths(currentPath: string, specifier: string): readonly string[] {
   return specifier.startsWith('.') ? candidates(currentPath, specifier) : [];
 }
 
 function candidates(currentPath: string, specifier: string): readonly string[] {
   const packagePath = relativePackagePath(currentPath, specifier);
   if (packagePath === undefined) return [];
-  return packagePath === '.'
-    ? ['__init__.py']
-    : [`${packagePath}.py`, `${packagePath}.pyw`, `${packagePath}/__init__.py`];
+  const init = posix.join(packagePath, '__init__.py');
+  return /^\.+$/u.test(specifier) ? [init] : [`${packagePath}.py`, `${packagePath}.pyw`, init];
 }
 
 function relativePackagePath(currentPath: string, specifier: string): string | undefined {
@@ -43,9 +52,8 @@ function relativePackagePath(currentPath: string, specifier: string): string | u
 export const pythonPathSpecifierResolver: PathSpecifierResolver = {
   id: 'python.path-specifier',
   accepts,
-  directCandidates,
-  matches,
-  score: shortestPathScore
+  directPaths,
+  candidateRanking
 };
 
 export const pythonNavigationResolutionDefinition = {

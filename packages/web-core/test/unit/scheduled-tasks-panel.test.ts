@@ -755,7 +755,7 @@ describe('Scheduled tasks workbench', () => {
     }
   });
 
-  it('rechecks a linked run in its own node and sends only the exact authorized target', async () => {
+  it('rechecks a linked run in its own node and navigates to the authorized session only', async () => {
     const run = { runId: 'run-1', sessionId: 'execution-session' };
     const record = { ...history, nodeId: 'b', run };
     let runWorkspace = 'other-workspace';
@@ -797,7 +797,11 @@ describe('Scheduled tasks workbench', () => {
         ['/api/agent-runs/run-1?nodeId=b&workspaceId=work', expect.anything()],
         ['/api/agent-runs/run-1?nodeId=b&workspaceId=work', expect.anything()]
       ]);
-      expect(onOpenTarget).toHaveBeenCalledExactlyOnceWith({ ...scope, nodeId: 'b', ...run });
+      expect(onOpenTarget).toHaveBeenCalledExactlyOnceWith({
+        ...scope,
+        nodeId: 'b',
+        sessionId: run.sessionId
+      });
     } finally {
       view.unmount();
     }

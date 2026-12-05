@@ -6,6 +6,7 @@ import { relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { logNodeCommandFailure } from '../../operational.js';
 import type { WorkspaceFileEntry } from '../../workspace/contracts.js';
+import { BUNDLED_CTAGS_VERSION } from '../../ctags-binary.js';
 import { compareTagNames } from './ctags-query.js';
 import { sourceFileFingerprint } from './navigation-target-validator.js';
 
@@ -25,6 +26,18 @@ export interface IndexManifest {
   readonly sourceFiles?: Readonly<Record<string, string>>;
   readonly truncated: boolean;
   readonly generation: string;
+}
+
+/** The declaration-index contract shared by its owner and its query caller. */
+export const INDEX_SCHEMA_VERSION = 1;
+export const INDEX_OPTIONS_VERSION = 2;
+/** True when the persisted generation matches this Node's build options. */
+export function generationCompatible(manifest: IndexManifest): boolean {
+  return (
+    manifest.schemaVersion === INDEX_SCHEMA_VERSION &&
+    manifest.optionsVersion === INDEX_OPTIONS_VERSION &&
+    manifest.ctagsVersion === BUNDLED_CTAGS_VERSION
+  );
 }
 
 export interface IndexLocation {

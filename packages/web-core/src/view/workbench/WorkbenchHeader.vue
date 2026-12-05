@@ -21,11 +21,9 @@ const props = defineProps<{
   readonly conversationTitle: string | undefined;
 }>();
 
-const workspaceTabsActive = computed(
-  () => props.view === 'nodes' && props.scheduleSection === undefined
-);
+const workspaceTabsActive = computed(() => props.view === 'nodes');
 const rootLabelKey = computed(() =>
-  props.scheduleSection !== undefined
+  props.view === 'schedules'
     ? 'generated.scheduledSession.panelTitle'
     : props.view === 'settings'
       ? 'navigation.settings'
@@ -34,9 +32,12 @@ const rootLabelKey = computed(() =>
         : 'navigation.management'
 );
 const currentLabel = computed(() => {
-  if (props.scheduleSessionScoped) return translate('generated.scheduledSession.sessionTitle');
-  if (props.scheduleSection !== undefined)
-    return translate(`generated.scheduledSession.${props.scheduleSection}`);
+  if (props.view === 'schedules')
+    return translate(
+      props.scheduleSessionScoped
+        ? 'generated.scheduledSession.sessionTitle'
+        : `generated.scheduledSession.${props.scheduleSection ?? 'mine'}`
+    );
   if (props.view === 'conversations') return props.conversationTitle;
   if (props.view === 'settings')
     return props.settingsItems.find((item) => item.id === props.settingsSection)?.label;
@@ -52,14 +53,11 @@ const emit = defineEmits<{
 
 <template>
   <header
-    v-if="!mobileViewport || view !== 'nodes' || scheduleSection !== undefined"
+    v-if="!mobileViewport || view !== 'nodes'"
     :class="['workbench-header', { 'workspace-tabs-active': workspaceTabsActive }]"
   >
     <button
-      v-if="
-        !mobileViewport &&
-        (scheduleSection !== undefined || view !== 'nodes' || !workspaceStartupBlocked)
-      "
+      v-if="!mobileViewport && (view !== 'nodes' || !workspaceStartupBlocked)"
       class="workbench-tree-toggle mar-icon-button mar-icon-action mar-icon-action--panel-toggle"
       v-tooltip="
         sidebarCollapsed ? $t('navigation.expandSidebar') : $t('navigation.collapseSidebar')
@@ -86,10 +84,8 @@ const emit = defineEmits<{
           aria-hidden="true"
         />
         <component
-          :is="scheduleSection === undefined ? 'strong' : 'h1'"
-          v-tooltip="
-            scheduleSection === undefined && view === 'conversations' ? currentLabel : undefined
-          "
+          :is="view === 'schedules' ? 'h1' : 'strong'"
+          v-tooltip="view === 'conversations' ? currentLabel : undefined"
           >{{ currentLabel }}</component
         >
       </template>

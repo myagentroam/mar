@@ -468,11 +468,19 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
       (message) => message.contextualBlock?.id === 'core:auto-permission'
     );
     expect(permissionBlocks).toHaveLength(1);
+    expect(permissionBlocks[0]!.content).toContain(
+      'A clear user instruction authorizes the stated target, scope, and effects.'
+    );
+    expect(permissionBlocks[0]!.content).toContain('unresolved authorization for destructive or');
+    expect(permissionBlocks[0]!.content).toContain(
+      'These effects are not a reason to ask again when already authorized.'
+    );
     expect(permissionBlocks[0]!.content).toContain('Permission is separate metadata');
     expect(permissionBlocks[0]!.content).toContain(
       'when the schema wraps business arguments in input'
     );
-    expect(permissionBlocks[0]!.content).toContain('without secrets or hidden reasoning');
+    expect(permissionBlocks[0]!.content).toContain('without hidden reasoning');
+    expect(permissionBlocks[0]!.content).not.toMatch(/\b(?:secrets|credentials)\b/u);
     expect(f.requests[0]!.tools.every((tool) => !tool.description.includes('Auto mode:'))).toBe(
       true
     );

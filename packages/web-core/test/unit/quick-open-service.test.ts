@@ -129,6 +129,29 @@ describe('Quick Open progressive queries', () => {
     expect(service.symbols.value.map((entry) => entry.source)).toEqual(['REFERENCE']);
   });
 
+  it.each(['READY', 'STALE'] as const)(
+    'withdraws a definition omitted by the revalidated %s reference response',
+    async (state) => {
+      const { service, request } = fixture();
+      request
+        .mockResolvedValueOnce({ definition: { ...ready, truncated: true } })
+        .mockResolvedValueOnce({
+          definition: {
+            ...ready,
+            state,
+            targets: [],
+            references: [{ path: 'src/caller.ts', line: 4, column: 2, preview: 'foo()' }]
+          }
+        });
+      service.scheduleSearch();
+      await vi.advanceTimersByTimeAsync(120);
+      expect(service.symbols.value.map(({ source, path }) => [source, path])).toEqual([
+        ['REFERENCE', 'src/caller.ts']
+      ]);
+      expect(service.symbolStatus.truncated).toBe(false);
+    }
+  );
+
   it('keeps revalidated definitions and references usable while the index is refreshing', async () => {
     const { service, request } = fixture('SYMBOL', 1_000);
     const stale = { ...ready, state: 'STALE' };
@@ -198,7 +221,9 @@ describe('Quick Open progressive queries', () => {
       await vi.advanceTimersByTimeAsync(250);
       expect(service.referenceStatus.phase).toBe(waiting);
       expect(service.referenceStatus.truncated).toBe(false);
-      expect(service.symbols.value.map((entry) => entry.source)).toEqual(['DEFINITION']);
+      expect(service.symbols.value.map((entry) => entry.source)).toEqual(
+        state === 'BUILDING' ? ['DEFINITION'] : []
+      );
     }
   );
 

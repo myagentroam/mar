@@ -4,6 +4,7 @@ import {
   workspaceSymbolIndexPreparationSchema,
   type WorkspaceSymbolDefinition
 } from '@myagentroam/protocol';
+import { navigationSourceForPath } from '@myagentroam/code-navigation';
 import type { ScopedHttpService } from './scoped-http-service.js';
 import type {
   FileNavigationRequest,
@@ -22,7 +23,7 @@ function createPageState() {
   return {
     navigationLoading: ref(false),
     navigationTargets: shallowRef<readonly WorkspaceNavigationTarget[]>([]),
-    navigationNoDefinition: ref(false),
+    navigationEmpty: ref<'SYMBOL' | 'FILE'>(),
     navigationNotice: ref<WorkspaceNavigationNotice>()
   };
 }
@@ -56,7 +57,7 @@ export function createWorkspaceCodeNavigationService(options: {
     return {
       navigationLoading: readonly(state.navigationLoading),
       navigationTargets: readonly(state.navigationTargets),
-      navigationNoDefinition: readonly(state.navigationNoDefinition),
+      navigationEmpty: readonly(state.navigationEmpty),
       navigationNotice: readonly(state.navigationNotice)
     };
   }
@@ -74,7 +75,7 @@ export function createWorkspaceCodeNavigationService(options: {
     if (state === undefined) return;
     state.navigationLoading.value = false;
     state.navigationTargets.value = [];
-    state.navigationNoDefinition.value = false;
+    state.navigationEmpty.value = undefined;
     state.navigationNotice.value = undefined;
   }
 
@@ -186,27 +187,33 @@ export function createWorkspaceCodeNavigationService(options: {
           source: 'DEFINITION' as const
         }));
         state.navigationTargets.value = definitions;
+        if (definition.truncated) state.navigationNotice.value = 'INCOMPLETE';
         state.navigationLoading.value = definitions.length === 0;
-        // References supplement the accepted declarations without blocking their presentation.
+        // A successful supplement carries its own revalidated declaration snapshot.
+        // Only a failed supplement leaves the first response in place.
         const loadReferences = async () => {
           try {
             const result = await query(() => symbolRequest(symbol, '1'), current);
             if (result === undefined || !current()) return;
-            state.navigationNotice.value = navigationNotice(result);
-            if (state.navigationNotice.value !== undefined) return;
-            const targets =
-              result.targets.length === 0
-                ? definitions
-                : result.targets.map((target) => ({
-                    ...target,
-                    source: 'DEFINITION' as const
-                  }));
+            const referenceNotice = navigationNotice(result);
+            if (referenceNotice !== undefined) {
+              state.navigationNotice.value = referenceNotice;
+              return;
+            }
+            const targets = result.targets.map((target) => ({
+              ...target,
+              source: 'DEFINITION' as const
+            }));
             const references = result.references.map((target) => ({
               ...target,
               source: 'REFERENCE' as const
             }));
             state.navigationTargets.value = [...targets, ...references];
-            state.navigationNoDefinition.value = targets.length === 0 && references.length === 0;
+            const empty = targets.length === 0 && references.length === 0;
+            const incomplete =
+              result.truncated || result.referenceTruncated || (empty && result.state === 'STALE');
+            state.navigationNotice.value = incomplete ? 'INCOMPLETE' : undefined;
+            state.navigationEmpty.value = !incomplete && empty ? 'SYMBOL' : undefined;
           } catch (error) {
             if (current()) options.onFailure(error);
           }
@@ -215,7 +222,11 @@ export function createWorkspaceCodeNavigationService(options: {
         else void loadReferences();
       } else {
         const targets = definition.paths.map((target) => ({ ...target, source: 'FILE' as const }));
-        if (targets.length === 0) state.navigationNoDefinition.value = true;
+        // An incomplete candidate set can prove neither absence nor uniqueness.
+        if (definition.truncated) {
+          state.navigationNotice.value = 'INCOMPLETE';
+          state.navigationTargets.value = targets;
+        } else if (targets.length === 0) state.navigationEmpty.value = 'FILE';
         else if (targets.length === 1) options.onFileTarget(targets[0]!, source.pageId);
         else state.navigationTargets.value = targets;
       }
@@ -227,6 +238,9 @@ export function createWorkspaceCodeNavigationService(options: {
   }
 
   async function prewarm(source: Omit<NavigationSource, 'pageId'>): Promise<void> {
+    // Prewarming only serves symbol navigation. A file with neither a parser
+    // nor a symbol source (plain text, for example) would only pay a round trip.
+    if (!navigationSourceForPath(source.path).symbol) return;
     try {
       const result = await options.http.request<{ readonly preparation?: unknown }>(
         `${endpoint(source)}/prepare?${new URLSearchParams({ nodeId: source.nodeId, path: source.path })}`

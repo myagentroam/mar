@@ -253,6 +253,12 @@ if (userMessageCopyFixture) {
 }
 if (goalReferencesFixture) {
   const goal = serializeComposerTag('mar_goal_start', { objective: 'Follow up on the review.' });
+  const peerGoal = new URL(location.href).searchParams.has('peer-goal');
+  const origin = serializeComposerTag('mar_session_origin', {
+    sessionId: peerGoal ? 'review' : turns.value[0]!.sessionId,
+    name: 'Workspace review and follow-up',
+    relation: 'other'
+  });
   const references = serializeComposerTag('mar_references', {
     references: [
       {
@@ -276,7 +282,7 @@ if (goalReferencesFixture) {
     files: [{ name: 'checklist.txt', mime: 'text/plain', path: '.mar/temp-files/checklist.txt' }]
   });
   turns.value[0]!.items = [
-    { ...items[0]!, payload: { text: `${goal}${references}${attachment}` } }
+    { ...items[0]!, payload: { text: `${goal}${origin}${references}${attachment}` } }
   ];
 }
 if (binaryAttachmentFixture) {

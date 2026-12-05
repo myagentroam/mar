@@ -5,5 +5,7 @@ export const htmlNavigationSyntaxDefinition = {
   hyphenSeparatesSymbol: false,
   id: 'html',
   parser: createMarkupFileSpecifierParser('html'),
-  suffixes: ['.html', '.htm']
+  suffixes: ['.html', '.htm'],
+  // HTML keeps its existing declaration navigation alongside static links.
+  supportsSymbolNavigation: true
 } satisfies NavigationSyntaxDefinition;

@@ -75,7 +75,11 @@ test('The Diff minimap updates when the patch changes without resizing its pane'
   await expect(viewport).toHaveCSS('height', /px$/);
   const fullHeight = await viewport.evaluate((node) => node.getBoundingClientRect().height);
   await page.getByRole('button', { name: 'Load longer Diff' }).click();
-  await expect(page.locator('#diff .unified-diff-line-content').last()).toHaveText('Line 249');
+  await expect(page.locator('#diff .unified-diff-line-content').last()).toHaveText('Line 359');
+  const mixed = page.locator('#diff .diff-minimap-row.is-mixed');
+  await expect(mixed).toHaveText('const after = 2;');
+  await expect(mixed).toHaveCSS('background-image', /^linear-gradient\(/u);
+  await expect(mixed.locator(':scope > span')).toHaveCSS('color', 'rgb(0, 128, 0)');
   await expect
     .poll(() => viewport.evaluate((node) => node.getBoundingClientRect().height))
     .toBeLessThan(fullHeight / 2);
@@ -88,18 +92,16 @@ test('The working-tree Diff shows deleted lines when the new file is empty', asy
   await expect(diff.locator('.unified-diff-line.is-deleted')).toContainText('const before = 1;');
 });
 
-test('The Diff minimap preserves embedded multiline syntax without changing the main text', async ({
+test('The Diff minimap mirrors Markdown headings and other source text without syntax markup', async ({
   page
 }) => {
-  await page.goto(`${fixture.url}${entry}?minimap=vue`);
+  await page.goto(`${fixture.url}${entry}?minimap=markdown`);
   const minimap = page.getByLabel('Diff minimap');
-  await expect(minimap.locator('.language-javascript .hljs-comment')).toHaveText([
-    '/* first',
-    'second */'
-  ]);
   const body = page.getByLabel('Full text diff');
-  await expect(body).toContainText('second */');
-  await expect(body.locator('.hljs-comment')).toHaveCount(0);
+  const lines = ['## Old heading', '## New heading', '<b>literal</b> & text'];
+  await expect(body.locator('.unified-diff-line-content')).toHaveText(lines);
+  await expect(minimap.locator('.diff-minimap-row')).toHaveText(lines);
+  await expect(minimap.locator('.diff-minimap-row > span > *')).toHaveCount(0);
 });
 
 test('The Diff minimap treats unsupported files and deleted rows as literal text', async ({
@@ -122,6 +124,19 @@ test('Changing a Markdown tooltip adapter releases the original registration', a
   await page.getByRole('button', { name: 'Switch tooltip owner' }).click();
   await expect(copy).toHaveAttribute('data-tooltip-owner', 'second');
   await expect(page.locator('#tooltip-removed')).toHaveText('first');
+});
+
+test('Markdown patch tokens do not pick up a different background from the code editor palette', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}${entry}?markdown-diff`);
+  const code = page.locator('#rich code.language-diff');
+  const addition = code.locator('.hljs-addition');
+  const deletion = code.locator('.hljs-deletion');
+  await expect(addition).toHaveText('+new');
+  await expect(deletion).toHaveText('-old');
+  await expect(addition).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(deletion).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
 });
 
 test('A rich Markdown image follows its current observer and loads normally without one', async ({

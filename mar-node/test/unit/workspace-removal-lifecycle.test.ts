@@ -47,16 +47,22 @@ async function fixture(blockBuild = false) {
   const { codeNavigation: navigation, snapshots } = workbench as unknown as {
     codeNavigation: {
       forget: WorkspaceCodeNavigationService['forget'];
-      options: { indexHome?: () => string; ctagsExecutable?: () => string };
-      locations: Map<string, indexStorage.IndexLocation>;
-      builds: Map<string, Promise<void>>;
-      preparations: Map<string, Promise<void>>;
+      options: {
+        declarations: {
+          indexHome?: () => string;
+          ctagsExecutable?: () => string;
+          locations: Map<string, indexStorage.IndexLocation>;
+          builds: Map<string, Promise<void>>;
+          preparations: Map<string, Promise<void>>;
+        };
+      };
     };
     snapshots: { signatures: Map<string, string> };
   };
   // Retain the Connector's actual services; isolate only the index root and Ctags process.
-  navigation.options.indexHome = () => join(root, 'indexes');
-  navigation.options.ctagsExecutable = () => process.execPath;
+  const declarations = navigation.options.declarations;
+  declarations.indexHome = () => join(root, 'indexes');
+  declarations.ctagsExecutable = () => process.execPath;
   vi.spyOn(internals, 'discoverWorkspaceSessions').mockResolvedValue([]);
   let releaseBuild!: () => void;
   const gate = new Promise<void>((resolve) => {
@@ -71,7 +77,7 @@ async function fixture(blockBuild = false) {
   cleanups.push(async () => {
     releaseBuild();
     try {
-      await Promise.all([...navigation.preparations.values(), ...navigation.builds.values()]);
+      await Promise.all([...declarations.preparations.values(), ...declarations.builds.values()]);
     } finally {
       await connector.stop();
       await rm(root, { recursive: true, force: true });
@@ -92,9 +98,9 @@ async function fixture(blockBuild = false) {
       operation('workspace.symbol.prepare', { workspaceId: target.id, path: 'source.ts' })
     ).resolves.toMatchObject({ preparation: { state: 'BUILDING' } });
     await vi.waitFor(() => expect(ctags).toHaveBeenCalled());
-    const location = navigation.locations.get(target.id)!;
+    const location = declarations.locations.get(target.id)!;
     if (!blockBuild) {
-      await Promise.all([...navigation.preparations.values()]);
+      await Promise.all([...declarations.preparations.values()]);
       await expect(stat(location.manifest)).resolves.toBeDefined();
     }
     return location;
@@ -111,6 +117,7 @@ async function fixture(blockBuild = false) {
   }
   return {
     root,
+    declarations,
     database,
     internals,
     workbench,
@@ -145,7 +152,7 @@ describe('Workspace removal through the Node Connector', () => {
     expect(clear).toHaveBeenCalledExactlyOnceWith(test.workspace.id);
     expect(forget).toHaveBeenCalledExactlyOnceWith(test.workspace.id);
     expect(test.database.getWorkspace(test.workspace.id)).toBeUndefined();
-    expect(test.navigation.locations.has(test.workspace.id)).toBe(false);
+    expect(test.declarations.locations.has(test.workspace.id)).toBe(false);
     expect(fileIndexes(test.internals.workspaceFileService).has(test.workspace.id)).toBe(false);
     expect(test.internals.workspaceWatchService.activeWatches(test.workspace.id).length > 0).toBe(
       false
@@ -155,7 +162,7 @@ describe('Workspace removal through the Node Connector', () => {
       await expect(stat(removed.directory)).rejects.toMatchObject({ code: 'ENOENT' });
     });
     expect(test.database.getWorkspace(other.id)).toBeDefined();
-    expect(test.navigation.locations.get(other.id)).toEqual(retained);
+    expect(test.declarations.locations.get(other.id)).toEqual(retained);
     await expect(stat(retained.manifest)).resolves.toBeDefined();
     await expect(readFile(join(test.workspace.path, 'source.ts'), 'utf8')).resolves.toBe(
       test.source
@@ -166,22 +173,22 @@ describe('Workspace removal through the Node Connector', () => {
   it('lets an in-flight build settle without publishing a late index after removal', async () => {
     const test = await fixture(true);
     const location = await test.buildIndex();
-    const build = test.navigation.builds.get(location.directory)!;
+    const build = test.declarations.builds.get(location.directory)!;
     expect(build).toBeDefined();
     await expect(stat(location.generations)).resolves.toBeDefined();
     const rename = vi.mocked(filesystem.rename);
     rename.mockClear();
 
     await test.operation('workspace.remove');
-    expect(test.navigation.locations.has(test.workspace.id)).toBe(false);
+    expect(test.declarations.locations.has(test.workspace.id)).toBe(false);
     test.releaseBuild();
     await build;
-    await Promise.all([...test.navigation.preparations.values()]);
+    await Promise.all([...test.declarations.preparations.values()]);
 
     expect(rename).not.toHaveBeenCalledWith(expect.any(String), location.manifest);
     await expect(stat(location.directory)).rejects.toMatchObject({ code: 'ENOENT' });
-    expect(test.navigation.builds.size).toBe(0);
-    expect(test.navigation.preparations.size).toBe(0);
+    expect(test.declarations.builds.size).toBe(0);
+    expect(test.declarations.preparations.size).toBe(0);
     await expect(readFile(join(test.workspace.path, 'source.ts'), 'utf8')).resolves.toBe(
       test.source
     );
@@ -203,7 +210,7 @@ describe('Workspace removal through the Node Connector', () => {
       false
     );
     expect(test.snapshots.signatures.size).toBe(0);
-    expect(test.navigation.locations.get(test.workspace.id)).toEqual(location);
+    expect(test.declarations.locations.get(test.workspace.id)).toEqual(location);
     await expect(readFile(location.manifest, 'utf8')).resolves.toBe(manifest);
     await expect(
       test.operation('workspace.symbol.definition', {
@@ -243,7 +250,7 @@ describe('Workspace removal through the Node Connector', () => {
       expect(clear).not.toHaveBeenCalled();
       expect(forget).not.toHaveBeenCalled();
       expect(test.database.getWorkspace(test.workspace.id)).toBeDefined();
-      expect(test.navigation.locations.get(test.workspace.id)).toEqual(location);
+      expect(test.declarations.locations.get(test.workspace.id)).toEqual(location);
       expect(fileIndexes(test.internals.workspaceFileService).has(test.workspace.id)).toBe(true);
       expect(test.internals.workspaceWatchService.activeWatches(test.workspace.id).length > 0).toBe(
         true

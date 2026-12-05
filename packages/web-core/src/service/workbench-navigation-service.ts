@@ -176,7 +176,6 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
   readonly admin: Readonly<Ref<AdminState>>;
   readonly defaultManagement: ManagementSection;
   readonly canOpenWorkspaceSidebar: () => boolean;
-  readonly transition: (previous: ApplicationView, next: ApplicationView) => void;
   readonly recoverNotifications: () => Promise<unknown>;
   readonly layout: Pick<
     ReturnType<typeof import('./workbench-layout-service.js').createWorkbenchLayoutService>,
@@ -219,6 +218,7 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
     }[]
   >(() => [
     { id: 'nodes', label: translate('navigation.nodes'), icon: '◫' },
+    { id: 'schedules', label: translate('generated.scheduledSession.panelTitle'), icon: '▣' },
     { id: 'conversations', label: translate('navigation.conversations'), icon: '◉' },
     { id: 'management' as const, label: translate('navigation.management'), icon: '☷' },
     { id: 'settings', label: translate('navigation.settings'), icon: '⚙' }
@@ -253,13 +253,19 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
     }))
   );
 
-  function selectNavigation(nextView: WorkbenchView, mode?: 'enter-content'): void {
+  function selectNavigation(nextView: WorkbenchView): void {
     const previousView = view.value;
-    const isContent = nextView === 'nodes' || nextView === 'conversations';
-    const reenterContent =
-      mobileViewport.value && mode === 'enter-content' && isContent && previousView === nextView;
-    const repeatsCurrentView = previousView === nextView && !reenterContent;
+    const isSessionView = nextView === 'nodes' || nextView === 'conversations';
+    const repeatsCurrentView = previousView === nextView;
     hostedConversationMobileFilesOpen.value = false;
+    if (nextView === 'schedules' && repeatsCurrentView) {
+      if (mobileViewport.value) {
+        selectMobileUtilityPanel(
+          mobileUtilityPanel.value === 'schedules' ? undefined : 'schedules'
+        );
+      } else sidebarCollapsed.value = false;
+      return;
+    }
     const collapseSidebar =
       mobileViewport.value &&
       repeatsCurrentView &&
@@ -279,16 +285,15 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
       !managementItems.value.some((item) => item.id === managementSection.value)
     )
       managementSection.value = managementItems.value[0]?.id ?? input.defaultManagement;
-    const enteringContent = isContent && !repeatsCurrentView;
+    const enteringContent = (isSessionView || nextView === 'schedules') && !repeatsCurrentView;
     const restoringWork = nextView === 'nodes' && !input.canOpenWorkspaceSidebar();
     if (mobileViewport.value && (collapseSidebar || enteringContent || restoringWork)) {
       closeMobileSidebar();
       closeMobileWorkspaceSurface();
       selectWorkbenchView(nextView, 'preserve-layout');
     } else selectWorkbenchView(nextView);
-    if (previousView !== nextView && isContent)
+    if (!repeatsCurrentView && isSessionView)
       void input.recoverNotifications().catch(() => undefined);
-    if (!reenterContent) input.transition(previousView, nextView);
   }
 
   function closeHostedConversationMobileHistory(): void {

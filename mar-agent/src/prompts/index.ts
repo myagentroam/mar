@@ -13,7 +13,7 @@ import {
 import { modePrompt } from './modes.js';
 import { reasoningPrompt } from './reasoning.js';
 
-export const MAR_AGENT_PROMPT_VERSION = '1.88';
+export const MAR_AGENT_PROMPT_VERSION = '1.89';
 
 interface SystemPromptInput {
   mode: ExecutionMode;

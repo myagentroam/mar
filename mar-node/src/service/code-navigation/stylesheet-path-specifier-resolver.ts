@@ -27,19 +27,15 @@ function createResolver(
   return {
     id: `${languageId}.path-specifier`,
     accepts,
-    directCandidates: (currentPath, specifier) =>
+    directPaths: (currentPath, specifier) =>
       specifier.startsWith('@/') ? [] : candidates(currentPath, specifier),
-    matches: (path, currentPath, specifier) =>
-      specifier.startsWith('@/')
-        ? trailingPathCandidateScore(path, aliasCandidates(specifier)) !== undefined
-        : candidates(currentPath, specifier).includes(path),
-    score: (path, currentPath, specifier) => {
-      if (specifier.startsWith('@/'))
-        return (
-          trailingPathCandidateScore(path, aliasCandidates(specifier)) ?? Number.MAX_SAFE_INTEGER
-        );
-      const index = candidates(currentPath, specifier).indexOf(path);
-      return index >= 0 ? index : Number.MAX_SAFE_INTEGER;
+    candidateRanking: (_currentPath, specifier) => {
+      // Non-alias paths were already probed directly; scanning cannot add a
+      // candidate without changing the path semantics.
+      if (!specifier.startsWith('@/')) return undefined;
+      const aliases = aliasCandidates(specifier);
+      if (aliases.length === 0) return undefined;
+      return (path) => trailingPathCandidateScore(path, aliases);
     }
   };
 }
@@ -53,7 +49,7 @@ function pathCandidates(
   const resolved = posix.normalize(posix.join(posix.dirname(currentPath), specifier));
   if (resolved === '..' || resolved.startsWith('../')) return [];
   const path = resolved.replace(/^\.\//u, '');
-  if (path.slice(path.lastIndexOf('/') + 1).includes('.')) return [path];
+  if (extensions.length === 0 || path.slice(path.lastIndexOf('/') + 1).includes('.')) return [path];
   const base = extensions.flatMap((extension) => [
     `${path}${extension}`,
     `${path}/index${extension}`
@@ -80,17 +76,6 @@ export const sassNavigationResolutionDefinition = definition(
   true
 );
 export const lessNavigationResolutionDefinition = definition('less', ['.less', '.css']);
-export const htmlNavigationResolutionDefinition = definition('html', [
-  '.html',
-  '.htm',
-  '.css',
-  '.js'
-]);
-export const vueNavigationResolutionDefinition = definition('vue', [
-  '.vue',
-  '.html',
-  '.css',
-  '.scss',
-  '.sass',
-  '.less'
-]);
+// Static markup attributes name actual files, even without a suffix.
+export const htmlNavigationResolutionDefinition = definition('html', []);
+export const vueNavigationResolutionDefinition = definition('vue', []);

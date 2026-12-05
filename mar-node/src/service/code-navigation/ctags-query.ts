@@ -137,7 +137,8 @@ export function parseTag(text: string): NavigationTagRecord | undefined {
   let kind: string | undefined;
   let scope: string | undefined;
   for (const extension of extensions) {
-    if (extension.length === 1) kind ??= extension;
+    // In u-ctags, --fields=+K emits a bare long kind, e.g. `variable`.
+    if (extension !== '' && !extension.includes(':')) kind ??= extension;
     else if (extension.startsWith('kind:')) kind ??= extension.slice('kind:'.length);
     else if (
       extension.startsWith('scope:') ||

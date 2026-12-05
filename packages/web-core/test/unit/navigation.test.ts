@@ -28,40 +28,45 @@ function setup(mobile = true) {
 
 describe('Public Navigation Layout', () => {
   it.each(['nodes', 'conversations'] as const)(
-    're-enters mobile %s content from a covering page without toggling its menu',
+    'switches from mobile schedules to %s without toggling the destination menu',
     (view) => {
       vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) });
       const navigation = createWorkbenchNavigationService<WorkbenchView, SettingsSection, 'system'>(
         {
-          initialView: view,
+          initialView: 'schedules',
           initialSettingsSection: 'account',
           initialManagementSection: 'system',
           opensMobileSidebar: (next) => next !== 'conversations'
         }
       );
-      const transition = vi.fn();
       const presentation = createWorkbenchNavigationPresentation({
         navigation,
         management: { items: () => [] },
         admin: ref({ authenticated: true, mustChangePassword: false }),
         defaultManagement: 'system',
         canOpenWorkspaceSidebar: () => true,
-        transition,
         recoverNotifications: vi.fn().mockResolvedValue(undefined),
         layout: { panelWidths: ref({}), setPanelWidth: vi.fn() }
       });
 
-      presentation.selectMobileUtilityPanel('schedules');
-      presentation.selectNavigation(view, 'enter-content');
+      presentation.selectNavigation('schedules');
+      expect(navigation.view.value).toBe('schedules');
+      expect(navigation.mobileUtilityPanel.value).toBe('schedules');
+      presentation.selectNavigation(view);
       expect(navigation.view.value).toBe(view);
       expect(navigation.mobileUtilityPanel.value).toBeUndefined();
       expect(navigation.mobileSidebarOpen.value).toBe(false);
       expect(presentation.hostedConversationMobileHistoryOpen.value).toBe(false);
-      expect(transition).not.toHaveBeenCalled();
 
       presentation.selectNavigation(view);
       expect(navigation.mobileSidebarOpen.value).toBe(view === 'nodes');
       expect(presentation.hostedConversationMobileHistoryOpen.value).toBe(view === 'conversations');
+
+      presentation.selectNavigation('schedules');
+      expect(navigation.view.value).toBe('schedules');
+      expect(navigation.mobileUtilityPanel.value).toBeUndefined();
+      expect(navigation.mobileSidebarOpen.value).toBe(false);
+      expect(presentation.hostedConversationMobileHistoryOpen.value).toBe(false);
     }
   );
 
