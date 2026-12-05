@@ -135,7 +135,10 @@ export function createConversationProjectionService(options: {
   }
 
   function limitTurns(): void {
-    installTurns(options.limitHistory(options.turns.value));
+    const current = options.turns.value;
+    const bounded = options.limitHistory(current);
+    if (bounded.length < current.length) options.nextCursor.value = null;
+    installTurns(bounded);
   }
 
   function collapseRecentWindow(): boolean {
@@ -168,11 +171,11 @@ export function createConversationProjectionService(options: {
 
   function mergeOlderPage(page: Pick<ConversationTurnPage, 'turns' | 'nextCursor'>): void {
     const known = new Set(options.turns.value.map((turn) => turn.id));
-    options.turns.value = options.limitHistory([
-      ...page.turns.filter((turn) => !known.has(turn.id)),
-      ...options.turns.value
-    ]);
-    options.nextCursor.value = page.nextCursor;
+    const merged = [...page.turns.filter((turn) => !known.has(turn.id)), ...options.turns.value];
+    const bounded = options.limitHistory(merged);
+    // The cursor cannot skip past Segments the browser could not retain.
+    options.nextCursor.value = bounded.length < merged.length ? null : page.nextCursor;
+    options.turns.value = bounded;
   }
 
   function recoverWindow(page: ConversationTurnPage): void {
@@ -185,10 +188,14 @@ export function createConversationProjectionService(options: {
       const prior = previous.get(turnKey(turn));
       return prior !== undefined && hasNewerProjection(turn, page.snapshotSequence) ? prior : turn;
     });
-    options.turns.value = options.limitHistory(
-      mergeConversationProjectionUnits(priorTurns, incoming)
-    );
-    options.nextCursor.value = page.nextCursor;
+    const merged = mergeConversationProjectionUnits(priorTurns, incoming);
+    const bounded = options.limitHistory(merged);
+    // Recovery cannot advance past its own boundary if the budget dropped that Segment.
+    options.nextCursor.value =
+      bounded.length < merged.length && !bounded.some((turn) => turn.id === incoming[0]?.id)
+        ? null
+        : page.nextCursor;
+    options.turns.value = bounded;
   }
 
   function clearCursor(): void {
@@ -600,7 +607,7 @@ export function createConversationProjectionService(options: {
       priorTurns.length !== nextTurns.length ||
       priorTurns.some((turn, index) => turn !== nextTurns[index]);
     discardRemovedTurnSequences(mergedTurns, nextTurns);
-    if (overflowed) options.nextCursor.value = null;
+    if (overflowed || nextTurns.length < mergedTurns.length) options.nextCursor.value = null;
     // A latest-window cursor cannot reopen history that an older loaded prefix exhausted.
     if (
       !overflowed &&
@@ -616,6 +623,50 @@ export function createConversationProjectionService(options: {
     return changed;
   }
 
+  /** Reconcile the usual latest page against a visible Workspace window, without a history replay. */
+  function reconcileInitial(page: ConversationTurnPage): boolean | undefined {
+    flushPendingTextDeltas();
+    if (staleSnapshot(page)) return false;
+    const prior = options.turns.value;
+    const incomingIds = new Set(
+      page.turns.filter((turn) => turn.segmentIndex !== undefined).map(turnKey)
+    );
+    const firstShared = prior.findIndex(
+      (turn) => turn.segmentIndex !== undefined && incomingIds.has(turnKey(turn))
+    );
+    if (firstShared < 0) return undefined;
+    const previous = new Map(prior.map((turn) => [turnKey(turn), turn]));
+    const incoming = page.turns.map((turn) => {
+      const normalized = limitConversationSegmentText(turn);
+      const old = previous.get(turnKey(turn));
+      if (old === undefined) return normalized;
+      const steers = old.items.filter(isOptimisticSteerItem);
+      const next =
+        steers.length === 0
+          ? normalized
+          : { ...normalized, items: restoreLocalSteers(normalized.items, old.items, steers) };
+      return sameProjectionValue(old, next) ? old : next;
+    });
+    // A shared Segment anchors the cached prefix. The new page owns the tail, including
+    // insertions in the middle and removal of cached Segments no longer in that range.
+    const merged = reconcileOptimisticConversationTurns([
+      ...prior.slice(0, firstShared),
+      ...incoming
+    ]);
+    const bounded = options.limitHistory(merged);
+    if (bounded[0]?.id !== merged[0]?.id) return undefined;
+    const keepsBoundary = bounded[0]?.id === prior[0]?.id;
+    if (!keepsBoundary && bounded[0]?.id !== page.turns[0]?.id) return undefined;
+    const cursor = keepsBoundary ? options.nextCursor.value : page.nextCursor;
+    const changed =
+      prior.length !== bounded.length || prior.some((turn, index) => turn !== bounded[index]);
+    discardRemovedTurnSequences(prior, bounded);
+    for (const turn of incoming) markLive(turn, page.snapshotSequence);
+    options.nextCursor.value = cursor;
+    if (changed) options.turns.value = bounded;
+    return changed;
+  }
+
   function replaceRecent(page: ConversationTurnPage): boolean {
     flushPendingTextDeltas();
     if (staleSnapshot(page)) return false;
@@ -628,8 +679,9 @@ export function createConversationProjectionService(options: {
     const pageTurns = page.turns.map(limitConversationSegmentText);
     const pending = [...pendingTextDeltas.values()];
     resetHistory();
-    options.turns.value = options.limitHistory(pageTurns);
-    options.nextCursor.value = page.nextCursor;
+    const bounded = options.limitHistory(pageTurns);
+    options.turns.value = bounded;
+    options.nextCursor.value = bounded.length < pageTurns.length ? null : page.nextCursor;
     latestSequence = page.snapshotSequence ?? 0;
     for (const turn of options.turns.value) {
       recordSnapshot(turn, page.snapshotSequence);
@@ -671,6 +723,7 @@ export function createConversationProjectionService(options: {
     mergeTextDelta,
     flushPendingTextDeltas,
     mergeLatest,
+    reconcileInitial,
     replaceRecent,
     replaceAuthoritative
   };

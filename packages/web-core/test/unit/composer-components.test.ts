@@ -948,11 +948,10 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
   });
 
   it.each([
-    { loading: true, cached: false, submitting: false, editable: false },
-    { loading: true, cached: true, submitting: false, editable: true },
-    { loading: true, cached: true, submitting: true, editable: false },
-    { loading: true, cached: true, submitting: false, readonly: true, editable: false },
-    { loading: false, cached: false, submitting: false, editable: true }
+    { loading: true, submitting: false, editable: false },
+    { loading: false, submitting: true, editable: false },
+    { loading: false, submitting: false, readonly: true, editable: false },
+    { loading: false, submitting: false, editable: true }
   ])('keeps draft text and tokens under the same editing gate: %j', async (state) => {
     const props = {
       input: 'Submitted message',
@@ -964,7 +963,6 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
       mobileViewport: false,
       commandStates: [],
       loading: state.loading,
-      allowEditingWhileLoading: state.cached,
       submitting: state.submitting,
       fileReferences: [{ type: 'session', sessionId: 'reference', label: 'Referenced session' }],
       skillTokens: [

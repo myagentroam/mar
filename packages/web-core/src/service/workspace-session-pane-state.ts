@@ -166,10 +166,17 @@ export function createWorkspaceSessionPaneState(options: {
   const queueProjection = createWorkspaceQueueProjection(run.runs);
   const reader = createWorkspaceSessionPaneReader();
   const conversation = createConversationStateService(options.onConversationOverflow);
-  function captureDetail(sessionId: string): CachedSessionDetail {
+  // A successful empty history can be restored; an abandoned cold read cannot.
+  let acceptedHistorySessionId: string | undefined;
+  function captureDetail(
+    sessionId: string,
+    session = resolvedSession.value
+  ): CachedSessionDetail | undefined {
+    if (acceptedHistorySessionId !== sessionId) return undefined;
     conversation.projection.flushPendingTextDeltas();
     return {
       sessionId,
+      ...(session?.id !== sessionId ? {} : { session }),
       runs: run.runs.value,
       turns: conversation.turns.value,
       nextCursor: conversation.nextCursor.value,
@@ -183,6 +190,7 @@ export function createWorkspaceSessionPaneState(options: {
   ): void {
     run.replaceRuns(detail?.runs ?? []);
     conversation.projection.restoreWindow(detail?.turns ?? [], detail?.nextCursor ?? null);
+    acceptedHistorySessionId = detail?.sessionId;
     conversation.contextUsage.value =
       detail === undefined ? emptyContext : (detail.contextUsage ?? null);
   }
@@ -210,34 +218,26 @@ export function createWorkspaceSessionPaneState(options: {
     if (target?.kind !== 'session' || session === undefined || session.id !== target.sessionId)
       return;
     draft.persist();
-    cache.captureSession(
-      target.nodeId,
-      target.workspaceId,
-      session,
-      queue,
-      captureDetail(target.sessionId),
-      maximumDetails
-    );
+    const detail = captureDetail(target.sessionId, session);
+    if (detail === undefined) return;
+    cache.captureSession(target.nodeId, target.workspaceId, session, queue, detail, maximumDetails);
   }
   function restoreCachedSession(
     target: WorkspaceTarget & { readonly sessionId: string },
     cache: Pick<ReturnType<typeof createWorkspaceViewCacheService>, 'touchDetail' | 'queueFor'>,
     restoreQueue: (queue: WorkspaceQueue) => void
   ): boolean {
-    return restoreSessionProjection(target, cache, restoreQueue, undefined, false, null).restored;
+    const restored = restoreSessionProjection(target, cache, restoreQueue, false, null);
+    if (restored.session !== undefined) acceptResolvedSession(target.nodeId, restored.session);
+    return restored.restored;
   }
   function restoreSessionProjection(
     target: (WorkspaceTarget & { readonly sessionId: string }) | undefined,
     cache: Pick<ReturnType<typeof createWorkspaceViewCacheService>, 'touchDetail' | 'queueFor'>,
     restoreQueue: (queue: WorkspaceQueue) => void,
-    configure: (() => void) | undefined,
     resetSelection: boolean,
     emptyContext: null | undefined
-  ): { restored: boolean; activeRunId: string | undefined } {
-    const cachedAside =
-      !resetSelection && target !== undefined
-        ? cache.touchDetail(target.nodeId, target.workspaceId, target.sessionId)
-        : undefined;
+  ): { restored: boolean; activeRunId: string | undefined; session: Session | undefined } {
     restoreQueue(
       target === undefined
         ? { version: 0, paused: false, items: [] }
@@ -247,10 +247,9 @@ export function createWorkspaceSessionPaneState(options: {
             items: []
           })
     );
-    configure?.();
     const detail =
-      !resetSelection || target === undefined
-        ? cachedAside
+      target === undefined
+        ? undefined
         : cache.touchDetail(target.nodeId, target.workspaceId, target.sessionId);
     if (resetSelection) run.selectedRunId.value = undefined;
     restoreDetail(detail, emptyContext);
@@ -262,15 +261,14 @@ export function createWorkspaceSessionPaneState(options: {
               candidate.sessionId === target.sessionId &&
               ['RUNNING', 'CANCELLING'].includes(candidate.status)
           );
-    return { restored: detail !== undefined, activeRunId: active?.id };
+    return { restored: detail !== undefined, activeRunId: active?.id, session: detail?.session };
   }
   function prepareSession(
     target: (WorkspaceTarget & { readonly sessionId: string }) | undefined,
     cache: Pick<ReturnType<typeof createWorkspaceViewCacheService>, 'touchDetail' | 'queueFor'>,
-    restoreQueue: (queue: WorkspaceQueue) => void,
-    configure: () => void
-  ): { restored: boolean; activeRunId: string | undefined } {
-    return restoreSessionProjection(target, cache, restoreQueue, configure, true, undefined);
+    restoreQueue: (queue: WorkspaceQueue) => void
+  ) {
+    return restoreSessionProjection(target, cache, restoreQueue, true, undefined);
   }
   // A visible session may be absent from the paginated Workspace list (for example, a child).
   // This is a target-scoped projection of the loaded session, not another durable session store.
@@ -474,6 +472,10 @@ export function createWorkspaceSessionPaneState(options: {
           if (nodeId !== undefined) acceptResolvedSession(nodeId, session);
           projection.replaceSession(previousId, session);
         },
+        saveCurrent: () => {
+          acceptedHistorySessionId = sessionId.value;
+          projection.saveCurrent();
+        },
         readSession: (nodeId, id) => reader.read(nodeId, id, request, sessionPathId),
         readInitialHistory: (nodeId, id) =>
           reader.readInitialHistory(nodeId, id, request, sessionPathId)
@@ -543,6 +545,11 @@ export function createWorkspaceSessionPaneState(options: {
         selectedSessionId: sessionId,
         followConversation: scroll.following,
         scrollAfterLayout: scroll.scrollToLatestAfterLayout,
+        applySnapshot: (id, page, mode) => {
+          const changed = watch.applySnapshot(id, page, mode);
+          if (id === sessionId.value) acceptedHistorySessionId = id;
+          return changed;
+        },
         applyRunsSnapshot: (values) => {
           const snapshots = values as AgentRun[];
           run.mergeAuthoritativeSnapshot(snapshots, [...run.runs.value]);
@@ -774,6 +781,7 @@ export function createWorkspaceSessionPaneState(options: {
     saveCachedSession,
     restoreCachedSession,
     prepareSession,
+    hasAcceptedHistory: (id: string) => acceptedHistorySessionId === id,
     hasContent: () => conversation.turns.value.some((turn) => turn.items.length > 0),
     queue,
     submission,

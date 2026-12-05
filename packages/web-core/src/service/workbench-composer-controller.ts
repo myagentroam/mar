@@ -152,7 +152,8 @@ export function createWorkbenchComposerController(options: {
     });
   }
   function applyConfiguration(session?: Session, authoritative = true): void {
-    applyConfigurationState(session);
+    // A background snapshot must not replace the selection being written by the Composer.
+    if (!authoritative || !options.loading.value) applyConfigurationState(session);
     const nodeId = options.workspaceTarget.value?.nodeId;
     if (session === undefined || nodeId === undefined || !authoritative) {
       authoritativeSession = undefined;

@@ -16,7 +16,6 @@ const props = defineProps<{
   block: ConversationProcessBlock;
   synchronized: boolean;
   retainKnownActivity?: boolean;
-  showCachedProgress?: boolean;
   performance?: RunPerformance | undefined;
 }>();
 const root = ref<HTMLElement>();
@@ -29,7 +28,7 @@ defineExpose({ isOpen: () => open.value });
 const statusLabel = computed(() =>
   conversationProcessLabel(props.block, props.synchronized, props.retainKnownActivity)
 );
-const showActiveProgress = computed(() => props.synchronized || props.showCachedProgress);
+const showActiveProgress = computed(() => props.synchronized);
 const observedPerformance = computed(() =>
   props.synchronized && props.block.runId === props.performance?.runId
     ? props.performance

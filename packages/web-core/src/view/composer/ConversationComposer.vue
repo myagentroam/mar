@@ -69,7 +69,6 @@ const props = withDefaults(
     mobileViewport: boolean;
     commandStates: readonly RunnerCommandState[];
     loading?: boolean;
-    allowEditingWhileLoading?: boolean;
     submitting?: boolean;
     skillTokens: readonly ComposerSkillToken[];
     fileReferences?: readonly ComposerReference[];
@@ -79,9 +78,7 @@ const props = withDefaults(
   { fileReferences: () => [], workingBusy: true }
 );
 const busy = computed(() => props.loading || props.submitting);
-const draftLocked = computed(
-  () => props.readonly || props.submitting || (props.loading && !props.allowEditingWhileLoading)
-);
+const draftLocked = computed(() => props.readonly || props.submitting || props.loading);
 // Select one display state without changing the underlying connection or Run state.
 const status = computed(() => {
   if (props.submitting) return { label: translate('workbench.sending'), busy: true };

@@ -48,7 +48,6 @@ export interface WorkbenchSessionSelectionOptions {
   readonly sessions: Readonly<Ref<readonly Session[]>>;
   readonly draftOpen: Readonly<Ref<boolean>>;
   readonly setDraftOpen: (open: boolean) => void;
-  readonly closeMobileSurface: () => void;
   readonly revealMobileAside: () => void;
   readonly workspaceTabId: (nodeId: string, workspaceId: string) => string;
   readonly ensureSessionVisible: (tabId: string, index: number) => void;
@@ -65,7 +64,6 @@ export interface WorkbenchSessionSelectionOptions {
       sessionId: string,
       onSessionResolved?: (session: Session) => void
     ) => Promise<void>;
-    readonly loadingContent: Readonly<Ref<boolean>>;
   };
 }
 
@@ -196,7 +194,6 @@ export function createWorkbenchSessionSelectionService(options: WorkbenchSession
     nodeId: string,
     openOptions: WorkspacePaneOpenOptions
   ): { switching: boolean; session: Session | undefined } {
-    if (!openOptions.preserveMobileWorkspaceSurface) options.closeMobileSurface();
     const switching = options.selectedSessionId.value !== sessionId;
     const session = options.sessions.value.find(
       (item) =>
@@ -244,8 +241,7 @@ export function createWorkbenchSessionSelectionService(options: WorkbenchSession
     openAsideTarget,
     closeAsideSession,
     replaceAsideSession,
-    removeMissingAside,
-    loadingInitialContent: options.pane.loadingContent
+    removeMissingAside
   };
 }
 

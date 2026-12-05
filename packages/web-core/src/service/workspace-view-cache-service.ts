@@ -22,10 +22,7 @@ import {
   type WorkspaceQueueSnapshotSource
 } from './workspace-queue-projection-service.js';
 import { sessionHasNativeIdentity } from '../util/session-presentation.js';
-import {
-  limitConversationHistory,
-  limitRecentConversationSegments
-} from '../util/conversation-history.js';
+import { limitConversationHistory } from '../util/conversation-history.js';
 
 export interface WorkspaceCacheDraft {
   readonly runner: Session['runner'];
@@ -246,14 +243,11 @@ export function createWorkspaceViewCacheService(
     protectedSessionIds: ReadonlySet<string>,
     historyAlreadyBounded = false
   ): void {
-    const historyLimited = historyAlreadyBounded
-      ? detail.turns
-      : limitConversationHistory(detail.turns);
-    const turns = limitRecentConversationSegments(historyLimited);
+    const turns = historyAlreadyBounded ? detail.turns : limitConversationHistory(detail.turns);
     cache.sessionDetails.set(detail.sessionId, {
       ...detail,
       turns,
-      nextCursor: turns.length < historyLimited.length ? null : detail.nextCursor
+      nextCursor: turns.length < detail.turns.length ? null : detail.nextCursor
     });
     while (cache.sessionDetails.size > maximum) {
       const leastRecentlyUsed = [...cache.sessionDetails.values()]
@@ -298,7 +292,16 @@ export function createWorkspaceViewCacheService(
     }
     if (input.draft === undefined) delete cache.draft;
     else cache.draft = input.draft;
-    const selected = input.sessions.find((session) => session.id === input.selectedSessionId);
+    const detailSession = input.detail?.session;
+    const selected =
+      input.sessions.find(
+        (session) =>
+          session.id === input.selectedSessionId && session.workspaceId === cache.workspaceId
+      ) ??
+      (detailSession?.id === input.selectedSessionId &&
+      detailSession?.workspaceId === cache.workspaceId
+        ? detailSession
+        : undefined);
     if (!sessionHasNativeIdentity(selected)) {
       delete cache.selectedSessionId;
       if (input.selectedSessionId !== undefined) {
@@ -435,14 +438,16 @@ export function createWorkspaceViewCacheService(
     const detail = cache.sessionDetails.get(previousId);
     if (detail !== undefined) {
       cache.sessionDetails.delete(previousId);
-      if (!destinationDetail)
+      if (!destinationDetail) {
         cache.sessionDetails.set(nextId, {
           ...detail,
           sessionId: nextId,
+          session: nextSession,
           turns: detail.turns.map((turn) =>
             turn.sessionId === previousId ? { ...turn, sessionId: nextId } : turn
           )
         });
+      }
     }
     const queue = cache.queues.get(previousId);
     if (queue !== undefined) {
@@ -480,8 +485,8 @@ export function createWorkspaceViewCacheService(
     const historyLimited = limitConversationHistory(
       mergeConversationProjectionUnits(cached.turns, [turn])
     );
-    cached.turns = limitRecentConversationSegments(historyLimited);
-    if (cached.turns.length < historyLimited.length) cached.nextCursor = null;
+    if (cached.turns[0]?.id !== historyLimited[0]?.id) cached.nextCursor = null;
+    cached.turns = historyLimited;
   }
 
   function replaceTurns(
@@ -493,8 +498,9 @@ export function createWorkspaceViewCacheService(
   ): void {
     const cached = mutableDetail(nodeId, workspaceId, sessionId);
     if (cached === undefined) return;
-    cached.turns = limitRecentConversationSegments(limitConversationHistory(turns));
-    cached.nextCursor = nextCursor;
+    const bounded = limitConversationHistory(turns);
+    cached.turns = bounded;
+    cached.nextCursor = bounded.length < turns.length ? null : nextCursor;
   }
 
   return {

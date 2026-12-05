@@ -272,6 +272,40 @@ describe('Workspace-only foreground selection', () => {
     expect(f.openSession).toHaveBeenCalledWith('saved', { skipSaveCurrent: true });
   });
 
+  it('restores a cached selected session outside the current Workspace list page', async () => {
+    const f = fixture();
+    const session: Session = {
+      id: 'child',
+      workspaceId: 'workspace-3',
+      runner: 'codex',
+      externalSessionId: 'native-child'
+    };
+    f.cache.activate('node-2', 'workspace-3');
+    f.cache.captureActive(
+      {
+        sessions: [],
+        selectedSessionId: session.id,
+        detail: {
+          sessionId: session.id,
+          session,
+          runs: [],
+          turns: [],
+          nextCursor: null,
+          contextUsage: null,
+          lastAccessedAt: 1
+        }
+      },
+      5
+    );
+    f.cache.deactivate();
+
+    await f.service.select(target('node-2', 'workspace-3'));
+
+    expect(f.openSession).toHaveBeenCalledExactlyOnceWith(session.id, { skipSaveCurrent: true });
+    expect(f.sessions.value).toEqual([]);
+    expect(f.restoreSession).not.toHaveBeenCalled();
+  });
+
   it('activates an uncached target immediately, then starts its Watch after metadata arrives', async () => {
     const f = fixture();
     const pending = deferred<{ workspaces: Workspace[] }>();

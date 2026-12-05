@@ -195,9 +195,6 @@ export function createWorkbenchPageController<
   const managementComposition = options.management;
   const workspaceStartupStatus = ref<'loading' | 'failed' | 'ready'>('loading');
 
-  function refreshRecentConversationWindow(): Promise<void> {
-    return conversationPagingService.refreshRecentConversationTurns();
-  }
   const baseState = createWorkbenchPageStateService({
     navigation: options.navigation,
     sessionPageSize: WORKSPACE_SESSION_PAGE_SIZE,
@@ -591,7 +588,8 @@ export function createWorkbenchPageController<
     drafts: drafts,
     attachments: composerAttachmentService,
     submissions: submissionOwner,
-    onConversationOverflow: () => void refreshRecentConversationWindow()
+    onConversationOverflow: () =>
+      void mainPaneController.conversationWindow.paging.refreshRecentConversationTurns()
   });
   const asidePaneOwner = createWorkspaceSessionPane({
     pane: 'aside',
@@ -599,7 +597,8 @@ export function createWorkbenchPageController<
     drafts: drafts,
     attachments: composerAttachmentService,
     submissions: submissionOwner,
-    onConversationOverflow: () => reloadAsideSession()
+    onConversationOverflow: () =>
+      void asidePaneController.conversationWindow.paging.refreshRecentConversationTurns()
   });
   const mainPane = mainPaneOwner.state;
   const asidePane = asidePaneOwner.state;
@@ -1191,8 +1190,6 @@ export function createWorkbenchPageController<
     saveAsideContext();
     saveMainWorkspaceView();
   }
-
-  const { paging: conversationPagingService } = mainPaneController.conversationWindow;
 
   let reactivateConnectedWorkspace = (_nodeId: string): boolean => false;
 
@@ -1848,7 +1845,6 @@ export function createWorkbenchPageController<
     canRevealAside: () => mobileViewport.value || asideSessionFits.value !== false,
     saveAside: () => saveAsideContext(),
     sessions,
-    closeMobileSurface: closeMobileWorkspaceSurface,
     revealMobileAside: () => {
       if (mobileViewport.value) openMobileWorkspaceSurface('inspector');
     },

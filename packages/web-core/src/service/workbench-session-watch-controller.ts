@@ -12,6 +12,7 @@ import {
 import { createSessionWatchService } from './session-watch-service.js';
 import type { WorkbenchLiveEvent } from './workbench-live-service.js';
 import type { WorkspaceQueueSnapshotSource } from './workspace-queue-projection-service.js';
+import type { ConversationSnapshotMode } from './workbench-conversation-snapshot-service.js';
 
 /** Owns one pane's Session Watch and its same-resource handoff until the replacement initial. */
 export function createWorkbenchSessionWatchController(options: {
@@ -30,8 +31,9 @@ export function createWorkbenchSessionWatchController(options: {
   readonly applySnapshot: (
     sessionId: string,
     page: ConversationTurnPage,
-    mode?: 'initial' | 'refresh' | 'reset'
+    mode?: ConversationSnapshotMode
   ) => boolean;
+  readonly rebaseConversation?: () => void;
   readonly applyEvent?: (event: WorkbenchLiveEvent, source?: WorkspaceQueueSnapshotSource) => void;
   readonly scrollAfterLayout: () => Promise<void>;
   readonly refreshSnapshot: () => void;
@@ -68,7 +70,11 @@ export function createWorkbenchSessionWatchController(options: {
         readonly resolve: () => void;
         readonly reject: (error: Error) => void;
         readonly removeAbortListener: () => void;
-        readonly events: Array<{ readonly event: WorkbenchLiveEvent; readonly generation: string }>;
+        readonly events: Array<{
+          readonly event: WorkbenchLiveEvent;
+          readonly generation: string;
+          readonly predecessor: boolean;
+        }>;
       }
     | undefined;
 
@@ -206,7 +212,12 @@ export function createWorkbenchSessionWatchController(options: {
     maxFailures: 3,
     eligible,
     renew: (sessionId, signal, mode) => requestWatch(sessionId, signal, mode),
-    onExpired: options.refreshSnapshot
+    onExpired: () => {
+      // Release the failed lease before the pane reopens, even on the same connection.
+      // Otherwise its loader can reuse the renewal instead of requesting an initial snapshot.
+      stop();
+      options.refreshSnapshot();
+    }
   });
 
   function begin(
@@ -344,11 +355,11 @@ export function createWorkbenchSessionWatchController(options: {
       (nodeGeneration !== undefined && event.nodeGeneration !== nodeGeneration)
     )
       return false;
-    if (!previous) nodeGeneration ??= event.nodeGeneration;
-    failureRetries = 0;
     const sessionId = watchedSessionId;
     if (sessionId === undefined) return false;
     if (event.type === 'watch.session.event') {
+      if (!previous) nodeGeneration ??= event.nodeGeneration;
+      failureRetries = 0;
       const realtime = event.event as Record<string, unknown> | undefined;
       if (
         realtime !== undefined &&
@@ -365,12 +376,20 @@ export function createWorkbenchSessionWatchController(options: {
           payload: realtime.payload
         };
         if (pendingInitial?.sessionId === sessionId && pendingInitial.watchId === watchId)
-          pendingInitial.events.push({ event: projected, generation: event.nodeGeneration });
+          pendingInitial.events.push({
+            event: projected,
+            generation: event.nodeGeneration,
+            predecessor: previous
+          });
         else options.applyEvent?.(projected);
       }
       return true;
     }
     if (event.payload === undefined) return false;
+    const initial =
+      pendingInitial?.sessionId === sessionId && pendingInitial.watchId === watchId
+        ? pendingInitial
+        : undefined;
     const snapshot = event.payload as Record<string, unknown>;
     const runtimeSnapshot =
       snapshot.kind === 'session-watch-snapshot' &&
@@ -380,6 +399,11 @@ export function createWorkbenchSessionWatchController(options: {
       Array.isArray(snapshot.runs)
         ? snapshot
         : undefined;
+    const payload = (runtimeSnapshot?.conversation ?? event.payload) as
+      ConversationTurnPage | ConversationSegmentPage;
+    const page = parseConversationSegmentPage(payload) ?? segmentPageAsTurnPage(payload);
+    nodeGeneration ??= event.nodeGeneration;
+    failureRetries = 0;
     if (runtimeSnapshot !== undefined) {
       options.applyEvent?.({
         nodeId: event.nodeId as string,
@@ -422,11 +446,8 @@ export function createWorkbenchSessionWatchController(options: {
           payload: { sessionId, performance: runtimeSnapshot.performance }
         });
     }
-    const payload = (runtimeSnapshot?.conversation ?? event.payload) as
-      ConversationTurnPage | ConversationSegmentPage;
-    const page = parseConversationSegmentPage(payload) ?? segmentPageAsTurnPage(payload);
-    if (pendingInitial?.sessionId === sessionId && pendingInitial.watchId === watchId) {
-      const pending = pendingInitial;
+    if (initial !== undefined) {
+      const pending = initial;
       pendingInitial = undefined;
       previousWatch = undefined;
       pending.removeAbortListener();
@@ -436,18 +457,19 @@ export function createWorkbenchSessionWatchController(options: {
         sessionId,
         generation: event.nodeGeneration
       };
-      // Conversation sequence numbers are only comparable within one Node generation.
       const generationChanged =
         initialBaseline?.nodeId === baseline.nodeId &&
         initialBaseline.workspaceId === baseline.workspaceId &&
         initialBaseline.sessionId === sessionId &&
         initialBaseline.generation !== baseline.generation;
+      // Workspace can still match persisted Segment IDs after a restart, but must never keep
+      // old realtime watermarks. Consumers without reconciliation still replace the window.
+      const reset =
+        event.historyReset === true ||
+        (generationChanged && options.rebaseConversation === undefined);
+      if (generationChanged && !reset) options.rebaseConversation?.();
       initialBaseline = baseline;
-      options.applySnapshot(
-        sessionId,
-        page,
-        event.historyReset === true || generationChanged ? 'reset' : 'initial'
-      );
+      options.applySnapshot(sessionId, page, reset ? 'reset' : 'initial');
       appliedInitialSnapshot.value = {
         watchId: pending.watchId,
         nodeId: baseline.nodeId,
@@ -460,8 +482,14 @@ export function createWorkbenchSessionWatchController(options: {
           ? runtimeSnapshot.sequence
           : page.snapshotSequence;
       const snapshotIds = new Set(page.turns.map((turn) => turn.id));
-      for (const { event: realtime, generation } of pending.events) {
+      // The retiring and new leases can overlap. Prefer the new lease's projection and
+      // apply each Node event once in sequence order after installing the authoritative page.
+      const replay = new Map<number, WorkbenchLiveEvent>();
+      for (const { event: realtime, generation, predecessor } of pending.events) {
         if (generation !== event.nodeGeneration) continue;
+        if (!predecessor || !replay.has(realtime.sequence)) replay.set(realtime.sequence, realtime);
+      }
+      for (const realtime of [...replay.values()].sort((a, b) => a.sequence - b.sequence)) {
         const coveredSequence =
           realtime.category === 'conversation'
             ? (page.snapshotSequence ?? snapshotSequence)

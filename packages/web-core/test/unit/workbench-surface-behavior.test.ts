@@ -350,7 +350,6 @@ function installMainPane(page: ReturnType<typeof pageFixture>): void {
       draftOpen: ref(false),
       nodeManifest: ref(undefined),
       status: { manifestLoading: ref(false) },
-      conversationSyncPending: ref(false),
       loading: ref(false),
       mobileViewport: ref(false),
       completion: ref(undefined),
@@ -1042,11 +1041,7 @@ describe('Workbench surface composition behavior', () => {
           connected: () => connected.value,
           initialContentLoading: () => loadingContent.value
         },
-        conversationSyncPending: ref(false),
-        openingSession: ref(false),
-        openingActivityLabel: ref(''),
         loading: ref(false),
-        allowEditingWhileLoading: ref(false),
         mobileViewport: ref(false),
         completion: ref(undefined),
         attachmentInput: {}
@@ -1082,38 +1077,20 @@ describe('Workbench surface composition behavior', () => {
           readonly: true
         });
 
-        paneController.conversationSyncPending.value = true;
-        paneController.openingSession.value = true;
         loadingContent.value = true;
         await flushComponent();
-        expect(composer()).toMatchObject({ connectionLabel: '', working: false });
+        expect(composer()).toMatchObject({ connectionLabel: '', working: false, readonly: true });
 
         loadingContent.value = false;
-        await flushComponent();
-        expect(composer()).toMatchObject({ connectionLabel: '', working: false });
-
-        paneController.openingActivityLabel.value = 'Cached activity';
         await flushComponent();
         expect(composer()).toMatchObject({
           connectionLabel: '',
           working: true,
-          workingLabel: 'Cached activity',
-          workingBusy: true,
-          elapsedLabel: '1s'
-        });
-
-        paneController.conversationSyncPending.value = false;
-        await flushComponent();
-        expect(composer()).toMatchObject({
           workingLabel: 'Current activity',
           workingBusy: true,
           elapsedLabel: '1s'
         });
 
-        paneController.openingSession.value = false;
-        paneController.conversationSyncPending.value = true;
-        await flushComponent();
-        expect(composer().connectionLabel).toBe('');
         connected.value = false;
         await flushComponent();
         expect(composer().connectionLabel).toBe(translate('conversationActivity.reconnecting'));

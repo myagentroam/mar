@@ -1,6 +1,6 @@
 ---
 title: Conversations, Tools, and Notifications
-lastUpdated: 2026-12-04
+lastUpdated: 2026-12-05
 ---
 
 # Conversations, Tools, and Notifications
@@ -55,7 +55,7 @@ Other Agents, older history, and Nodes without resource-reading support retain t
 
 For MAR Agent, Codex, Claude Code, and OpenCode, completed user and Agent messages show Rewind beside Copy when the history contains a usable boundary. After confirmation, Rewind creates a new session branch. Rewinding a user message branches before that turn and restores the original text to Composer; rewinding an Agent reply retains the complete turn and leaves Composer empty.
 
-Rewind does not modify the original session or roll back Workspace files. While Working, submitting a message, or changing a session, the UI hides Rewind and Rollback, locks model, reasoning effort, access and manual context compaction controls, and hides commands that require an idle session. Copy, queueing, stopping and state commands that support execution while working remain available. If the session starts working or the selection changes during confirmation, the operation is not submitted. Rewind is not restricted by Session capability or App Server probing. If the current Agent rejects branching (for example, because its version does not support it), or another client holds a session lock that blocks the operation, the current session and draft remain unchanged and the actual error returned by Node is shown.
+Rewind does not modify the original session or roll back Workspace files. When a regular Workspace session has cached history, you can read it and use the actions its current state allows immediately. Catching up on history in the background does not hide Rewind or Rollback. While the session is working, submitting a message, or applying a session change, the UI still hides both actions, locks model, reasoning effort, access and manual context compaction controls, and hides commands that require an idle session. Copy, queueing, stopping and state commands that support execution while working remain available. If the session starts working or the selection changes during confirmation, the operation is not submitted. Rewind is not restricted by Session capability or App Server probing. If the current Agent rejects branching (for example, because its version does not support it), or another client holds a session lock that blocks the operation, the current session and draft remain unchanged and the actual error returned by Node is shown.
 
 The Server waits up to 60 seconds. If Rewind times out, the Node may still be creating the branch. Check the session list before retrying to avoid creating a duplicate. If OpenCode rejects a stale branch boundary, refresh the session history and select the message again.
 

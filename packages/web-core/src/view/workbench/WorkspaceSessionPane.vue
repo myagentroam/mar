@@ -91,31 +91,9 @@ const performance = props.controller.performance.current;
 const olderHistoryError = props.controller.conversationWindow.paging.olderHistoryError;
 const connected = computed(() => props.controller.status.connected());
 const initialLoadFailed = state.conversation.initialLoadFailed;
-// A failed read ends waiting, but does not make the cached activity live.
-const synchronized = computed(
-  () =>
-    connected.value && !initialLoadFailed.value && !props.controller.conversationSyncPending.value
-);
 const loadingContent = computed(() => props.controller.status.initialContentLoading());
-const retainingOpeningActivity = computed(
-  () => connected.value && props.controller.openingSession.value && !synchronized.value
-);
-const retainKnownActivity = computed(() => !synchronized.value && !loadingContent.value);
-// Keep the known run's progress during cached navigation without enabling live previews or motion.
-const showCachedProgress = computed(
-  () =>
-    retainingOpeningActivity.value &&
-    !initialLoadFailed.value &&
-    !loadingContent.value &&
-    presentation.nodeReady
-);
 const connectionLabel = computed(() =>
   connected.value ? '' : translate('conversationActivity.reconnecting')
-);
-const workingLabel = computed(() =>
-  retainingOpeningActivity.value
-    ? props.controller.openingActivityLabel.value
-    : presentation.composerWorkingLabel
 );
 const sessionContextKey = computed(() =>
   JSON.stringify([
@@ -236,8 +214,8 @@ onBeforeUnmount(() => {
         :context-key="sessionContextKey"
         :has-older="state.conversation.nextCursor.value !== null"
         :loading-initial="loadingContent"
-        :initial-sync-pending="state.conversation.loadingInitial.value"
         :initial-load-failed="initialLoadFailed"
+        allow-paging-on-read-error
         :initial-error="
           initialLoadFailed ? errorMessage(state.conversation.initialFailureCause.value) : undefined
         "
@@ -327,9 +305,8 @@ onBeforeUnmount(() => {
           :user-input-submitted="controller.userInput.submitted"
           :plan-continuation="controller.activePlanContinuation.value"
           :node-ready="presentation.nodeReady"
-          :synchronized="synchronized"
-          :retain-known-activity="retainKnownActivity"
-          :show-cached-progress="showCachedProgress"
+          :synchronized="connected && presentation.nodeReady"
+          :retain-known-activity="!loadingContent && (!connected || !presentation.nodeReady)"
           :tool-change-enabled="presentation.nodeReady"
           :rewind-enabled="presentation.rewindConversationEnabled"
           :rollback-enabled="presentation.rollbackConversationEnabled"
@@ -362,18 +339,10 @@ onBeforeUnmount(() => {
                   value0: runnerLabel(configuration.activeRunner)
                 })
         "
-        :working="
-          retainingOpeningActivity
-            ? !loadingContent && Boolean(workingLabel)
-            : presentation.composerWorking
-        "
-        :working-label="workingLabel"
-        :working-busy="
-          (!retainKnownActivity || showCachedProgress) && presentation.composerWorkingBusy
-        "
-        :elapsed-label="
-          retainKnownActivity && !showCachedProgress ? '' : presentation.workingElapsedLabel
-        "
+        :working="!loadingContent && presentation.composerWorking"
+        :working-label="presentation.composerWorkingLabel"
+        :working-busy="connected && presentation.composerWorkingBusy"
+        :elapsed-label="connected ? presentation.workingElapsedLabel : ''"
         :connection-busy="Boolean(connectionLabel)"
         :connection-label="connectionLabel"
         :readonly="presentation.composerInputDisabled"
@@ -381,7 +350,6 @@ onBeforeUnmount(() => {
         :mobile-viewport="controller.mobileViewport.value"
         :command-states="runner.activeCommandStates"
         :loading="controller.loading.value"
-        :allow-editing-while-loading="controller.allowEditingWhileLoading.value"
         :submitting="submitting"
         :skill-tokens="state.draft.skillTokens.value"
         :file-references="state.draft.references.value"

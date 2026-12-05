@@ -83,6 +83,7 @@ interface LegacySelectionFixtureOptions {
   readonly replaceSession: (previousId: string, next: Session) => void;
   readonly canWatch: (session: Session) => boolean;
   readonly hasInitialSnapshot: (sessionId: string) => boolean;
+  readonly hasAcceptedHistory?: (sessionId: string) => boolean;
   readonly beginWatch: (sessionId: string) => Promise<boolean>;
   readonly applySnapshot: (sessionId: string, page: ConversationTurnPage) => boolean;
   readonly mergeTurns: (page: ConversationTurnPage) => boolean;
@@ -139,9 +140,11 @@ function createSelection(
     sessionId: options.selectedSessionId,
     currentRequest: () => options.currentRequest(),
     nextRequest: () => options.nextRequest(),
-    loading: options.loadingInitial,
     failed: options.initialLoadFailed,
     hasInitialSnapshot: (id) => options.hasInitialSnapshot(id),
+    hasAcceptedHistory: (id) => options.hasAcceptedHistory?.(id) === true,
+    currentSession: () =>
+      options.sessions.value.find((item) => item.id === options.selectedSessionId.value),
     loader,
     renderer,
     resetInteraction: () => {
@@ -164,6 +167,7 @@ function createSelection(
       );
       return { restored: detail !== undefined, activeRunId: active?.id };
     },
+    acceptPreparedSession: () => {},
     ports: {
       navigate: (id, node, open) => selection.prepareTarget(id, node, open),
       setSession: (id) => {
@@ -775,13 +779,13 @@ describe('Shared session selection', () => {
       await nextTick();
       expect(f.options.scrollLatest).toHaveBeenCalledOnce();
       await vi.waitFor(() => expect(f.options.beginWatch).toHaveBeenCalledOnce());
-      expect(f.service.loadingInitialContent.value).toBe(false);
+      expect(f.options.loadingInitial.value).toBe(false);
       expect(f.options.positioning.value).toBe(true);
       finishPositioning();
       await nextTick();
       expect(f.options.positioning.value).toBe(false);
       if (watchPending) {
-        expect(f.options.loadingInitial.value).toBe(true);
+        expect(f.options.loadingInitial.value).toBe(false);
         finishWatch(true);
       }
       await opening;
@@ -881,20 +885,41 @@ describe('Shared session selection', () => {
       );
       const opening = f.service.openNavigatedSession(f.session.id);
       await vi.waitFor(() => expect(f.options.beginWatch).toHaveBeenCalledOnce());
-      const loadingContent = f.service.loadingInitialContent.value;
-      expect(f.options.loadingInitial.value).toBe(true);
+      expect(f.options.loadingInitial.value).toBe(false);
       expect(f.turns.value).toEqual([]);
       settle();
       await opening;
-      expect(loadingContent).toBe(false);
       expect(f.options.loadingInitial.value).toBe(false);
-      expect(f.service.loadingInitialContent.value).toBe(false);
       expect(f.options.beginInitialRender).not.toHaveBeenCalled();
       expect(f.options.scrollLatest).not.toHaveBeenCalled();
       expect(f.options.initialLoadFailed.value).toBe(fails);
       expect(f.options.initialFailureCause.value).toBe(fails ? failure : undefined);
     }
   );
+
+  it('loads and renders again after a successful rollback invalidates the same session history', async () => {
+    const f = tabSessionFixture();
+    let hasHistory = false;
+    vi.spyOn(f.options, 'hasInitialSnapshot').mockImplementation(() => hasHistory);
+    Object.assign(f.options, { hasAcceptedHistory: () => hasHistory });
+    vi.mocked(f.options.beginWatch).mockImplementation(async () => {
+      hasHistory = true;
+      return true;
+    });
+    await f.service.openSession(f.session.id);
+    expect(f.options.beginInitialRender).toHaveBeenCalledOnce();
+
+    hasHistory = false;
+    f.options.clearActiveContent();
+    const reopening = f.service.openSession(f.session.id, {
+      skipSaveCurrent: true,
+      deferInitialScroll: true
+    });
+    expect(f.options.loadingInitial.value).toBe(true);
+    await reopening;
+    expect(f.options.beginInitialRender).toHaveBeenCalledTimes(2);
+    expect(f.options.loadingInitial.value).toBe(false);
+  });
 
   it('keeps restored content readable and preserves reading position across Watch synchronization', async () => {
     const f = tabSessionFixture();
@@ -935,8 +960,7 @@ describe('Shared session selection', () => {
     const opening = f.service.openNavigatedSession(f.session.id);
     await vi.waitFor(() => expect(f.options.beginWatch).toHaveBeenCalledOnce());
     expect(f.turns.value).toEqual(cachedTurns);
-    expect(f.options.loadingInitial.value).toBe(true);
-    expect(f.service.loadingInitialContent.value).toBe(false);
+    expect(f.options.loadingInitial.value).toBe(false);
     expect(f.options.beginInitialRender).not.toHaveBeenCalled();
     expect(f.options.scrollLatest).toHaveBeenCalledOnce();
     // The user can read cached history before the authoritative snapshot arrives.
@@ -971,7 +995,6 @@ describe('Shared session selection', () => {
     expect(f.turns.value).toEqual(cachedTurns);
     expect(f.options.initialLoadFailed.value).toBe(true);
     expect(f.options.loadingInitial.value).toBe(false);
-    expect(f.service.loadingInitialContent.value).toBe(false);
     expect(f.options.beginInitialRender).not.toHaveBeenCalled();
     expect(f.options.initialFailureCause.value).toEqual(new Error('HISTORY_UNAVAILABLE'));
   });

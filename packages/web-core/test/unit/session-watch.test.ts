@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createWorkbenchSessionWatchController } from '../../src/service/workbench-session-watch-controller.js';
 import { createWorkbenchWatchCoordinator } from '../../src/service/workbench-watch-coordinator.js';
 import type { Session } from '../../src/model/workbench.js';
+import { ApiError } from '../../src/util/api-error.js';
 import { ref } from 'vue';
 
 function segment(id: string, index = 0) {
@@ -458,6 +459,69 @@ describe('Web Session Watch Lifecycle', () => {
     vi.useRealTimers();
   });
 
+  it('reopens an expired lease with an initial snapshot on the same connection', async () => {
+    vi.useFakeTimers();
+    const requests: { mode: string; watchId: string }[] = [];
+    let reopen: Promise<void> | undefined;
+    const applySnapshot = vi.fn(() => true);
+    const controller = createWorkbenchSessionWatchController({
+      workspaceTarget: workspaceTargetRef(ref('node-1'), ref('workspace-1')),
+      selectedSessionId: ref('session-1'),
+      followConversation: ref(false),
+      heartbeatMs: 15_000,
+      requestTimeoutMs: 10_000,
+      confirmationTimeoutMs: 45_000,
+      request: async (_path, init) => {
+        if (init?.method !== 'POST') return undefined as never;
+        const body = JSON.parse(String(init.body));
+        requests.push(body);
+        if (body.mode === 'renew') throw new ApiError('SESSION_WATCH_NOT_FOUND', 'Lease expired.');
+        return { nodeGeneration: 'generation' } as never;
+      },
+      sessionPathId: (value) => value,
+      applySnapshot,
+      scrollAfterLayout: vi.fn(),
+      refreshSnapshot: () => {
+        setTimeout(() => (reopen = controller.beginSelectedSessionWatch('session-1')), 0);
+      },
+      openSession: vi.fn()
+    });
+    const confirm = (watchId: string) =>
+      controller.handleEvent({
+        type: 'watch.session.snapshot',
+        workbenchConnectionId: 'local-test-connection',
+        nodeGeneration: 'generation',
+        nodeId: 'node-1',
+        workspaceId: 'workspace-1',
+        sessionId: 'session-1',
+        watchId,
+        payload: { unit: 'SEGMENT', segments: [], nextCursor: null, source: 'native' }
+      });
+    try {
+      const initial = controller.beginSelectedSessionWatch('session-1');
+      const expiredId = requests[0]!.watchId;
+      expect(confirm(expiredId)).toBe(true);
+      await initial;
+      await vi.advanceTimersByTimeAsync(45_001);
+      expect(requests.map(({ mode }) => mode)).toEqual([
+        'initial',
+        'renew',
+        'renew',
+        'renew',
+        'initial'
+      ]);
+      const nextId = requests.at(-1)!.watchId;
+      expect(nextId).not.toBe(expiredId);
+      expect(confirm(expiredId)).toBe(false);
+      expect(confirm(nextId)).toBe(true);
+      await reopen;
+      expect(applySnapshot).toHaveBeenCalledTimes(2);
+    } finally {
+      controller.stopSelectedSessionWatch();
+      vi.useRealTimers();
+    }
+  });
+
   it('Continues the Session initial watch after the Workspace snapshot changes the selected session from active to idle', async () => {
     vi.stubGlobal('document', { visibilityState: 'visible' });
     const sessions = ref<Session[]>([
@@ -819,6 +883,92 @@ describe('Web Session Watch Lifecycle', () => {
     controller.stopSelectedSessionWatch();
     vi.unstubAllGlobals();
   });
+
+  it.each([
+    { label: 'Main', position: undefined, reconcile: true },
+    { label: 'Aside', position: 'secondary', reconcile: true },
+    { label: 'Share', position: undefined, reconcile: false }
+  ] as const)(
+    'uses only the new Node generation for Watch events: $label',
+    async ({ position, reconcile }) => {
+      let nodeGeneration = 'generation-old';
+      const requests: Array<Record<string, unknown>> = [];
+      const applySnapshot = vi.fn(() => true);
+      const applyEvent = vi.fn();
+      const rebaseConversation = vi.fn();
+      const controller = createWorkbenchSessionWatchController({
+        workspaceTarget: workspaceTargetRef(ref('node-1'), ref('workspace-1')),
+        selectedSessionId: ref('session-1'),
+        followConversation: ref(false),
+        heartbeatMs: 15_000,
+        requestTimeoutMs: 10_000,
+        confirmationTimeoutMs: 45_000,
+        ...(position === undefined ? {} : { position }),
+        enabled: () => true,
+        request: async (_path, init) => {
+          if (init?.method === 'POST') requests.push(JSON.parse(String(init.body)));
+          return { nodeGeneration } as never;
+        },
+        sessionPathId: (value) => value,
+        ...(reconcile ? { rebaseConversation } : {}),
+        applySnapshot,
+        applyEvent,
+        scrollAfterLayout: vi.fn(),
+        refreshSnapshot: vi.fn(),
+        openSession: vi.fn()
+      });
+      try {
+        const identity = () => ({
+          workbenchConnectionId: 'local-test-connection',
+          nodeGeneration,
+          nodeId: 'node-1',
+          workspaceId: 'workspace-1',
+          sessionId: 'session-1',
+          watchId: requests.at(-1)!.watchId
+        });
+        const snapshot = (snapshotSequence: number) => ({
+          ...identity(),
+          type: 'watch.session.snapshot',
+          payload: {
+            unit: 'SEGMENT',
+            segments: [segment('shared:segment:0')],
+            nextCursor: null,
+            snapshotSequence
+          }
+        });
+        const live = (from: ReturnType<typeof identity>, sequence: number) => ({
+          ...from,
+          type: 'watch.session.event',
+          event: { sequence, category: 'conversation', payload: { sessionId: 'session-1' } }
+        });
+        const initial = controller.initializeSelectedSessionWatch('session-1');
+        expect(controller.handleEvent(snapshot(100))).toBe(true);
+        await initial;
+        const retiringLease = identity();
+        applySnapshot.mockClear();
+        nodeGeneration = 'generation-new';
+        const reopened = controller.initializeSelectedSessionWatch('session-1');
+        expect(requests.at(-1)).toMatchObject({ mode: 'initial', unit: 'SEGMENT' });
+        expect(requests.at(-1)).not.toHaveProperty('resume');
+        expect(requests.at(-1)!.position).toBe(position);
+        expect(controller.handleEvent(live(retiringLease, 101))).toBe(true);
+        for (const sequence of [23, 21, 20, 23])
+          expect(controller.handleEvent(live(identity(), sequence))).toBe(true);
+        expect(controller.handleEvent(snapshot(20))).toBe(true);
+        await reopened;
+        expect(applySnapshot).toHaveBeenCalledExactlyOnceWith(
+          'session-1',
+          expect.objectContaining({ snapshotSequence: 20 }),
+          reconcile ? 'initial' : 'reset'
+        );
+        if (reconcile) expect(rebaseConversation).toHaveBeenCalledBefore(applySnapshot);
+        else expect(rebaseConversation).not.toHaveBeenCalled();
+        expect(applyEvent.mock.calls.map(([event]) => event.sequence)).toEqual([21, 23]);
+      } finally {
+        controller.stopSelectedSessionWatch();
+      }
+    }
+  );
 
   it('Replays Conversation events newer than the nested Conversation snapshot boundary', async () => {
     vi.stubGlobal('document', { visibilityState: 'visible' });

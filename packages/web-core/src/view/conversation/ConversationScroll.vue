@@ -19,6 +19,7 @@ const props = defineProps<{
   readonly loadingInitial: boolean;
   readonly initialSyncPending?: boolean;
   readonly initialLoadFailed: boolean;
+  readonly allowPagingOnReadError?: boolean;
   readonly initialError?: string | undefined;
   readonly loadingOlder: boolean;
   readonly olderError?: string;
@@ -75,7 +76,7 @@ function scheduleInitialHistoryCheck(): void {
       current.clientHeight === 0 ||
       props.loadingInitial ||
       props.initialSyncPending ||
-      props.initialLoadFailed ||
+      (props.initialLoadFailed && !props.allowPagingOnReadError) ||
       props.loadingOlder ||
       !props.hasTurns
     )
@@ -235,7 +236,7 @@ async function reload(): Promise<void> {
 async function loadOlder(): Promise<void> {
   if (
     props.loadingInitial ||
-    props.initialLoadFailed ||
+    (props.initialLoadFailed && !props.allowPagingOnReadError) ||
     !props.hasOlder ||
     props.loadingOlder ||
     olderAction.value !== undefined
@@ -390,7 +391,12 @@ onBeforeUnmount(() => {
           <template v-else>{{ translate('common.loadFailedRetry') }}</template>
         </MarButton>
         <div
-          v-if="!loadingInitial && !initialLoadFailed && !reloading && hasOlder && hasTurns"
+          v-if="
+            !loadingInitial &&
+            ((!initialLoadFailed && !reloading) || allowPagingOnReadError) &&
+            hasOlder &&
+            hasTurns
+          "
           ref="historyMarker"
           class="conversation-history-control"
           :aria-busy="loadingOlder || olderAction !== undefined"

@@ -32,13 +32,23 @@ export function createWorkbenchConversationComposition(
   }
 ) {
   const { projection, turns, replaceCached, ...pagingOptions } = options;
+  function rebaseConversation(): void {
+    paging.resetWindow();
+    projection.resetHistory();
+  }
   const snapshots = createWorkbenchConversationSnapshotService({
     selectedSessionId: options.selectedSessionId,
     replaceCurrent: projection.replaceAuthoritative,
     mergeCurrent: projection.mergeLatest,
+    reconcileInitial: (page) => {
+      const first = turns.value[0]?.id;
+      const changed = projection.reconcileInitial(page);
+      if (changed && turns.value[0]?.id !== first) paging.resetWindow();
+      return changed;
+    },
     resetCurrent: (mode) => {
-      paging.resetWindow();
-      if (mode === 'reset') projection.resetHistory();
+      if (mode === 'reset') rebaseConversation();
+      else paging.resetWindow();
     },
     currentWindow: () => ({ turns: turns.value, nextCursor: options.nextCursor.value }),
     replaceCached: (sessionId, page) => replaceCached(sessionId, page.turns, page.nextCursor)
@@ -50,5 +60,5 @@ export function createWorkbenchConversationComposition(
     recoverWindow: projection.recoverWindow,
     clearCursor: projection.clearCursor
   });
-  return { applySnapshot: snapshots.apply, paging };
+  return { applySnapshot: snapshots.apply, paging, rebaseConversation };
 }
