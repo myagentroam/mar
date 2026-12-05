@@ -266,7 +266,8 @@ onBeforeUnmount(() => {
     @contextmenu="onContextMenu"
     @click="onClick"
   >
-    <MarIcon v-if="submitting" name="loading-action" aria-hidden="true" />
+    <!-- Keep the busy glyph visually lighter than the paper plane without shrinking the button. -->
+    <MarIcon v-if="submitting" name="loading-action" size="0.8em" aria-hidden="true" />
     <MarIcon v-else name="send" aria-hidden="true" />
     <span v-if="holding || upward || cancelling" class="composer-steer-hint" role="status">
       {{
