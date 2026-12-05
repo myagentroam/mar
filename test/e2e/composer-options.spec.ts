@@ -188,6 +188,13 @@ for (const theme of ['daylight', 'dark']) {
       const stop = toolbar.locator('.composer-stop-button');
       const context = toolbar.getByRole('button', { name: '42% used' }).locator('i');
       await expect(send).toBeEnabled();
+      const sendIconWidth = await send
+        .locator('[data-mar-icon="send"]')
+        .evaluate((icon) => parseFloat(getComputedStyle(icon).width));
+      const sendButtonSize = await send.evaluate((button) => {
+        const { width, height } = button.getBoundingClientRect();
+        return { width, height };
+      });
       const tokens = await page.locator('html').evaluate((root) => {
         const style = getComputedStyle(root);
         return Object.fromEntries(
@@ -289,9 +296,17 @@ for (const theme of ['daylight', 'dark']) {
       await expect(send).toBeDisabled();
       await expect(send).toHaveAttribute('aria-busy', 'true');
       await expect.poll(() => color(send, 'backgroundColor')).toBe(tokens['fill-soft']);
-      await expect
-        .poll(() => color(send.locator('[data-mar-icon="loading-action"]'), 'color'))
-        .toBe(tokens['text-secondary']);
+      const spinner = send.locator('[data-mar-icon="loading-action"]');
+      await expect.poll(() => color(spinner, 'color')).toBe(tokens['text-secondary']);
+      const spinnerWidth = await spinner.evaluate((icon) =>
+        parseFloat(getComputedStyle(icon).width)
+      );
+      expect(spinnerWidth / sendIconWidth).toBeCloseTo(0.8, 1);
+      expect(await send.boundingBox()).toMatchObject(sendButtonSize);
+      await toolbar.screenshot({
+        path: info.outputPath(`composer-sending-${theme}-${width}.png`),
+        animations: 'disabled'
+      });
     }
   });
 }

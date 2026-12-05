@@ -1294,12 +1294,20 @@ test('Hosted send displays only request feedback before Watch, including after H
     await f.input.blur();
     await expect(f.send).toHaveCSS('background-color', 'rgb(36, 114, 212)');
     await expect(f.send).toHaveCSS('color', 'rgb(255, 255, 255)');
+    const sendIconWidth = await f.send
+      .locator('[data-mar-icon="send"]')
+      .evaluate((icon) => parseFloat(getComputedStyle(icon).width));
     await page.screenshot({ path: testInfo.outputPath('chat-ready-dark.png') });
     await f.send.click();
     await expect.poll(() => f.requests.length).toBe(1);
     await expect(f.sending).toBeVisible();
     await expect(f.sending).toHaveCSS('color', 'rgb(77, 163, 255)');
     await expect(f.send).toBeDisabled();
+    const spinner = f.send.locator('[data-mar-icon="loading-action"]');
+    const spinnerWidth = await spinner.evaluate((icon) => parseFloat(getComputedStyle(icon).width));
+    expect(spinnerWidth / sendIconWidth).toBeCloseTo(0.8, 1);
+    await expect(spinner).toHaveCSS('animation-name', 'none');
+    await f.composer.screenshot({ path: testInfo.outputPath('chat-sending-dark.png') });
     await expect(f.input).toHaveValue(f.prompt);
     await expect(f.message).toHaveCount(0);
     await expect(f.working.getByRole('status')).toHaveText('Sending...');
