@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { signDirectFileTicket } from '@myagentroam/protocol/direct-file-ticket';
+import type { DirectFileOpen } from '@myagentroam/protocol';
 import { encodeUploadOffset } from '@myagentroam/protocol/file-upload-stream';
 import { NODE_STREAM_CHANNEL_LABEL } from '@myagentroam/protocol/node-stream-path';
 import {
@@ -23,6 +25,10 @@ import { WorkspaceUploadService } from '../../src/workspace/workspace-upload-ser
 
 const browserFingerprint = `sha-256 ${'AA:'.repeat(31)}AA`;
 const nodeFingerprint = `sha-256 ${'BB:'.repeat(31)}BB`;
+const fileTicketKey = Buffer.alloc(32, 7).toString('base64url');
+const otherFileTicketKey = Buffer.alloc(32, 9).toString('base64url');
+const fileTicketExpiresAt = 10_000;
+const transferExpiresAt = 900;
 const createIceUdpMuxListener = (port: number) => ({
   port: () => port,
   address: () => '0.0.0.0',
@@ -44,6 +50,10 @@ class FakeDataChannel extends EventTarget {
   readonly sent: unknown[] = [];
   send(value: unknown): void {
     this.sent.push(value);
+  }
+  open(): void {
+    this.readyState = 'open';
+    this.dispatchEvent(new Event('open'));
   }
   close(): void {
     if (this.readyState === 'closed') return;
@@ -130,7 +140,7 @@ async function createFixture(overrides: Partial<DirectTransferServiceOptions> = 
   return { service, peer, events, stop, setNow: (value: number) => (now = value) };
 }
 
-async function connectTransport(f: Awaited<ReturnType<typeof createFixture>>) {
+async function prepareTransport(f: Awaited<ReturnType<typeof createFixture>>) {
   expect(
     f.service.handle({
       type: 'direct.prepare',
@@ -139,6 +149,7 @@ async function connectTransport(f: Awaited<ReturnType<typeof createFixture>>) {
       nodeGeneration: 'generation-1',
       purpose: 'TRANSPORT',
       expiresAt: 1_000,
+      fileTicketKey,
       userAuthorization: {}
     })
   ).toBe(true);
@@ -159,40 +170,42 @@ async function connectTransport(f: Awaited<ReturnType<typeof createFixture>>) {
       })
     )
   );
-  f.peer.connected();
-  await vi.waitFor(() =>
-    expect(f.events).toContainEqual({ type: 'direct.connected', directSessionId: 'transport-0001' })
-  );
 }
 
-function prepareTransfer(
-  f: Awaited<ReturnType<typeof createFixture>>,
-  transfer: Record<string, unknown>,
-  id = 'transfer-0001'
-) {
-  expect(
-    f.service.handle({
-      type: 'direct.prepare',
-      directSessionId: id,
-      transportSessionId: 'transport-0001',
-      workbenchConnectionId: 'connection-0001',
-      nodeGeneration: 'generation-1',
-      purpose: 'TRANSFER',
-      expiresAt: 900,
-      transfer,
-      userAuthorization: {}
-    })
-  ).toBe(true);
-  f.service.handle({
-    type: 'direct.grant',
+async function connectTransport(f: Awaited<ReturnType<typeof createFixture>>) {
+  await prepareTransport(f);
+  f.peer.connected();
+}
+
+/** Issues the same ticket the Server hands to the Web client; the Node never sees a prepare. */
+function issueFileTicket(
+  transfer: DirectFileOpen['transfer'],
+  id = 'transfer-0001',
+  expiresAt = transferExpiresAt,
+  kind: 'file-upload' | 'file-download' = transfer.direction === 'UPLOAD'
+    ? 'file-upload'
+    : 'file-download',
+  key = fileTicketKey,
+  ticketExpiresAt = fileTicketExpiresAt
+): string {
+  const ticket = signDirectFileTicket(key, kind, ticketExpiresAt, {
     directSessionId: id,
-    transportSessionId: 'transport-0001',
-    grant: 'g'.repeat(32),
-    browserFingerprint,
-    nodeFingerprint,
-    openExpiresAt: 500,
-    expiresAt: 900
+    transfer,
+    expiresAt
   });
+  if (ticket === undefined) throw new Error('Expected a signed direct file ticket');
+  return ticket;
+}
+
+function uploadDescriptor(path = 'x'): DirectFileOpen['transfer'] {
+  return {
+    direction: 'UPLOAD',
+    uploadId: randomUUID(),
+    sha256: '0'.repeat(64),
+    resource: { kind: 'WORKSPACE_FILE', workspaceId: 'workspace-1', path },
+    fileName: 'x',
+    size: 1
+  };
 }
 
 function openUploadCarrier(f: Awaited<ReturnType<typeof createFixture>>): FakeDataChannel {
@@ -206,8 +219,13 @@ function sendUploadFrame(channel: FakeDataChannel, frame: NodeStreamFrame): void
   channel.receive(encodeNodeStreamFrame(frame).buffer);
 }
 
-function sendUploadOpen(channel: FakeDataChannel, streamId = 1): void {
-  sendUploadFrame(channel, { type: 'OPEN', streamId, kind: 'file-upload', grant: 'g'.repeat(32) });
+function sendFileOpen(
+  channel: FakeDataChannel,
+  kind: 'file-upload' | 'file-download',
+  grant: string,
+  streamId = 1
+): void {
+  sendUploadFrame(channel, { type: 'OPEN', streamId, kind, grant });
 }
 
 function uploadOffsetFrame(offset: number, streamId = 1): NodeStreamFrame {
@@ -234,6 +252,50 @@ function uploadState(service: WorkspaceUploadService) {
 }
 
 describe('Node direct transfer service', () => {
+  it.each(['peer before channel opens', 'channel opens before peer', 'channel already open'])(
+    'announces readiness after the shared stream receiver is ready: %s',
+    async (order) => {
+      const connected = { type: 'direct.connected', directSessionId: 'transport-0001' };
+      const channel = new FakeDataChannel();
+      channel.label = NODE_STREAM_CHANNEL_LABEL;
+      const listen = vi.spyOn(channel, 'addEventListener');
+      const events: unknown[] = [];
+      const ready = vi.fn();
+      const f = await createFixture({
+        send: (_type, event) => {
+          events.push(event);
+          if (event.type === 'direct.connected')
+            ready(
+              event,
+              listen.mock.calls.some(([name]) => name === 'message')
+            );
+        }
+      });
+      try {
+        await prepareTransport({ ...f, events });
+        if (order === 'channel opens before peer') {
+          channel.readyState = 'connecting';
+          f.peer.attach(channel);
+          channel.open();
+          expect(ready).not.toHaveBeenCalled();
+          f.peer.connected();
+        } else {
+          f.peer.connected();
+          expect(ready).not.toHaveBeenCalled();
+          if (order === 'peer before channel opens') channel.readyState = 'connecting';
+          f.peer.attach(channel);
+          if (order === 'peer before channel opens') {
+            expect(ready).not.toHaveBeenCalled();
+            channel.open();
+          }
+        }
+        expect(ready.mock.calls).toEqual([[connected, true]]);
+      } finally {
+        f.service.dispose();
+      }
+    }
+  );
+
   it('rejects channels outside the common wire immediately, including late arrivals', async () => {
     const f = await createFixture();
     try {
@@ -245,6 +307,10 @@ describe('Node direct transfer service', () => {
       f.peer.attach(bootstrap);
 
       expect(closeBootstrap).toHaveBeenCalledOnce();
+      expect(f.events).not.toContainEqual({
+        type: 'direct.connected',
+        directSessionId: 'transport-0001'
+      });
       f.service.close();
       expect(closeBootstrap.mock.invocationCallOrder[0]).toBeLessThan(
         closePeer.mock.invocationCallOrder[0]!
@@ -509,7 +575,7 @@ describe('Node direct transfer service', () => {
     });
     try {
       await connectTransport(f);
-      prepareTransfer(f, {
+      const ticket = issueFileTicket({
         direction: 'UPLOAD',
         uploadId: randomUUID(),
         sha256: '0'.repeat(64),
@@ -518,7 +584,7 @@ describe('Node direct transfer service', () => {
         size: 1
       });
       const channel = openUploadCarrier(f);
-      sendUploadOpen(channel);
+      sendFileOpen(channel, 'file-upload', ticket);
       await vi.waitFor(() => expectUploadOffset(channel, 0));
       sendUploadFrame(channel, { type: 'DATA', streamId: 1, bytes: Uint8Array.of(1) });
       await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
@@ -551,7 +617,7 @@ describe('Node direct transfer service', () => {
     const f = await createFixture({ openUpload });
     try {
       await connectTransport(f);
-      prepareTransfer(f, {
+      const ticket = issueFileTicket({
         direction: 'UPLOAD',
         uploadId: randomUUID(),
         sha256: '0'.repeat(64),
@@ -560,7 +626,7 @@ describe('Node direct transfer service', () => {
         size: 1
       });
       const channel = openUploadCarrier(f);
-      sendUploadOpen(channel);
+      sendFileOpen(channel, 'file-upload', ticket);
       await vi.waitFor(() => expect(openUpload).toHaveBeenCalledOnce());
       f.service.handle({
         type: 'direct.cancel',
@@ -606,7 +672,7 @@ describe('Node direct transfer service', () => {
     });
     try {
       await connectTransport(f);
-      prepareTransfer(f, {
+      const ticket = issueFileTicket({
         direction: 'UPLOAD',
         uploadId: randomUUID(),
         sha256: '0'.repeat(64),
@@ -615,7 +681,7 @@ describe('Node direct transfer service', () => {
         size: 0
       });
       const channel = openUploadCarrier(f);
-      sendUploadOpen(channel);
+      sendFileOpen(channel, 'file-upload', ticket);
       await vi.waitFor(() => expectUploadOffset(channel, 0));
       sendUploadFrame(channel, { type: 'FIN', streamId: 1 });
       await vi.waitFor(() => expect(complete).toHaveBeenCalledOnce());
@@ -655,7 +721,7 @@ describe('Node direct transfer service', () => {
         overwrite: true,
         streamStaging: true
       });
-      const descriptor = {
+      const descriptor: Extract<DirectFileOpen['transfer'], { direction: 'UPLOAD' }> = {
         direction: 'UPLOAD',
         uploadId,
         sha256,
@@ -681,9 +747,9 @@ describe('Node direct transfer service', () => {
       try {
         await writeFile(join(root, 'file.bin'), 'old target');
         await connectTransport(f);
-        prepareTransfer(f, descriptor);
+        const firstTicket = issueFileTicket(descriptor);
         const first = openUploadCarrier(f);
-        sendUploadOpen(first);
+        sendFileOpen(first, 'file-upload', firstTicket);
         await vi.waitFor(() => expectUploadOffset(first, 0));
         sendUploadFrame(first, { type: 'DATA', streamId: 1, bytes: payload.subarray(0, 3) });
         await vi.waitFor(() => expectUploadOffset(first, 3));
@@ -694,9 +760,9 @@ describe('Node direct transfer service', () => {
 
         await connectTransport(f);
 
-        prepareTransfer(f, descriptor, 'transfer-0002');
+        const resumedTicket = issueFileTicket(descriptor, 'transfer-0002');
         const resumed = openUploadCarrier(f);
-        sendUploadOpen(resumed);
+        sendFileOpen(resumed, 'file-upload', resumedTicket);
         await vi.waitFor(() => expectUploadOffset(resumed, 3));
         sendUploadFrame(resumed, { type: 'DATA', streamId: 1, bytes: payload.subarray(3) });
         await vi.waitFor(() => expectUploadOffset(resumed, 8));
@@ -856,6 +922,7 @@ describe('Node direct transfer service', () => {
         nodeGeneration: 'generation-1',
         purpose: 'TRANSPORT',
         expiresAt: Date.now() + 60_000,
+        fileTicketKey,
         userAuthorization: {}
       });
     expect(configurations).toHaveLength(2);
@@ -881,8 +948,7 @@ describe('Node direct transfer service', () => {
     const channel = openUploadCarrier(f);
     for (const [index, id] of ['transfer-0001', 'transfer-0002'].entries()) {
       const streamId = index + 1;
-      prepareTransfer(
-        f,
+      const ticket = issueFileTicket(
         {
           direction: 'UPLOAD',
           uploadId: randomUUID(),
@@ -893,7 +959,7 @@ describe('Node direct transfer service', () => {
         },
         id
       );
-      sendUploadOpen(channel, streamId);
+      sendFileOpen(channel, 'file-upload', ticket, streamId);
       await vi.waitFor(() => expectUploadOffset(channel, 0, streamId));
       sendUploadFrame(channel, { type: 'DATA', streamId, bytes: Uint8Array.of(1) });
       await vi.waitFor(() => expectUploadOffset(channel, 1, streamId));
@@ -921,7 +987,7 @@ describe('Node direct transfer service', () => {
     }));
     const f = await createFixture({ openUpload });
     await connectTransport(f);
-    prepareTransfer(f, {
+    const ticket = issueFileTicket({
       direction: 'UPLOAD',
       uploadId: randomUUID(),
       sha256: '0'.repeat(64),
@@ -930,7 +996,7 @@ describe('Node direct transfer service', () => {
       size: 4
     });
     const channel = openUploadCarrier(f);
-    sendUploadOpen(channel);
+    sendFileOpen(channel, 'file-upload', ticket);
     await vi.waitFor(() => expectUploadOffset(channel, 2));
     channel.close();
     await vi.waitFor(() =>
@@ -950,7 +1016,7 @@ describe('Node direct transfer service', () => {
     });
     try {
       await connectTransport(f);
-      prepareTransfer(f, {
+      const ticket = issueFileTicket({
         direction: 'UPLOAD',
         uploadId: randomUUID(),
         sha256: '0'.repeat(64),
@@ -959,7 +1025,7 @@ describe('Node direct transfer service', () => {
         size: 2
       });
       const channel = openUploadCarrier(f);
-      sendUploadOpen(channel);
+      sendFileOpen(channel, 'file-upload', ticket);
       await vi.waitFor(() => expectUploadOffset(channel, 0));
       sendUploadFrame(channel, { type: 'DATA', streamId: 1, bytes: Uint8Array.of(1) });
       sendUploadFrame(channel, { type: 'FIN', streamId: 1 });
@@ -986,7 +1052,7 @@ describe('Node direct transfer service', () => {
       })
     });
     await connectTransport(f);
-    prepareTransfer(f, {
+    const rangeTicket = issueFileTicket({
       direction: 'DOWNLOAD',
       resource: { kind: 'WORKSPACE_FILE', workspaceId: 'workspace-1', path: 'file.bin' },
       fileName: 'file.bin',
@@ -997,14 +1063,7 @@ describe('Node direct transfer service', () => {
     const channel = new FakeDataChannel();
     channel.label = NODE_STREAM_CHANNEL_LABEL;
     f.peer.attach(channel);
-    channel.receive(
-      encodeNodeStreamFrame({
-        type: 'OPEN',
-        streamId: 1,
-        kind: 'file-download',
-        grant: 'g'.repeat(32)
-      }).buffer
-    );
+    sendFileOpen(channel, 'file-download', rangeTicket);
     await vi.waitFor(() =>
       expect(channel.sent.map(decodeNodeStreamFrame)).toEqual([
         { type: 'OPENED', streamId: 1 },
@@ -1013,14 +1072,7 @@ describe('Node direct transfer service', () => {
       ])
     );
     expect(f.events).not.toContainEqual(expect.objectContaining({ type: 'direct.complete' }));
-    channel.receive(
-      encodeNodeStreamFrame({
-        type: 'OPEN',
-        streamId: 2,
-        kind: 'file-download',
-        grant: 'g'.repeat(32)
-      }).buffer
-    );
+    sendFileOpen(channel, 'file-download', rangeTicket, 2);
     await vi.waitFor(() =>
       expect(channel.sent.map(decodeNodeStreamFrame)).toContainEqual({
         type: 'RESET',
@@ -1040,46 +1092,56 @@ describe('Node direct transfer service', () => {
     f.service.dispose();
   });
 
-  it('rejects a transfer grant bound to another transport fingerprint', async () => {
-    const openUpload = vi.fn();
-    const f = await createFixture({ openUpload });
-    await connectTransport(f);
-    f.service.handle({
-      type: 'direct.prepare',
-      directSessionId: 'transfer-0001',
-      transportSessionId: 'transport-0001',
-      workbenchConnectionId: 'connection-0001',
-      nodeGeneration: 'generation-1',
-      purpose: 'TRANSFER',
-      expiresAt: 900,
-      transfer: {
-        direction: 'UPLOAD',
-        uploadId: randomUUID(),
-        sha256: '0'.repeat(64),
-        resource: { kind: 'WORKSPACE_FILE', workspaceId: 'workspace-1', path: 'x' },
-        fileName: 'x',
-        size: 1
-      },
-      userAuthorization: {}
-    });
-    f.service.handle({
-      type: 'direct.grant',
-      directSessionId: 'transfer-0001',
-      transportSessionId: 'transport-0001',
-      grant: 'g'.repeat(32),
-      browserFingerprint: `sha-256 ${'CC:'.repeat(31)}CC`,
-      nodeFingerprint,
-      openExpiresAt: 500,
-      expiresAt: 900
-    });
-    await vi.waitFor(() =>
-      expect(f.events).toContainEqual(
-        expect.objectContaining({ type: 'direct.error', code: 'DIRECT_TRANSFER_GRANT_INVALID' })
-      )
-    );
-    expect(openUpload).not.toHaveBeenCalled();
-    f.service.dispose();
-  });
+  it.each([
+    [
+      'an expired ticket',
+      () =>
+        issueFileTicket(uploadDescriptor(), 'transfer-0001', 900, 'file-upload', fileTicketKey, 100)
+    ],
+    [
+      'a ticket signed by another carrier',
+      () =>
+        issueFileTicket(uploadDescriptor(), 'transfer-0001', 900, 'file-upload', otherFileTicketKey)
+    ],
+    [
+      'a ticket for another kind',
+      () => issueFileTicket(uploadDescriptor(), 'transfer-0001', 900, 'file-download')
+    ],
+    ['an unsigned ticket', () => 'g'.repeat(32)]
+  ])(
+    'rejects %s on the real carrier without reaching the file handler or disturbing the carrier',
+    async (_failure, ticket) => {
+      const openUpload = vi.fn(async () => ({
+        offset: 0,
+        write: vi.fn(async (bytes: Uint8Array) => bytes.length),
+        complete: vi.fn(async () => undefined),
+        cancel: vi.fn(async () => undefined)
+      }));
+      const f = await createFixture({ openUpload });
+      try {
+        await connectTransport(f);
+        const channel = openUploadCarrier(f);
+        sendFileOpen(channel, 'file-upload', ticket());
+        await vi.waitFor(() =>
+          expect(channel.sent.map(decodeNodeStreamFrame)).toContainEqual({
+            type: 'RESET',
+            streamId: 1,
+            code: 'RESOURCE_DENIED'
+          })
+        );
+        expect(openUpload).not.toHaveBeenCalled();
+        expect(f.events).not.toContainEqual(expect.objectContaining({ type: 'direct.opened' }));
+
+        // The carrier survives; an admitted ticket still opens its own stream.
+        sendFileOpen(channel, 'file-upload', issueFileTicket(uploadDescriptor()), 2);
+        await vi.waitFor(() => expectUploadOffset(channel, 0, 2));
+        expect(openUpload).toHaveBeenCalledOnce();
+        expect(f.peer.connectionState).toBe('connected');
+      } finally {
+        f.service.dispose();
+      }
+    }
+  );
 
   it('renews a transport lease and cascades its final cancellation to active tasks', async () => {
     const cancel = vi.fn(async () => undefined);
@@ -1092,7 +1154,7 @@ describe('Node direct transfer service', () => {
       })
     });
     await connectTransport(f);
-    prepareTransfer(f, {
+    const ticket = issueFileTicket({
       direction: 'UPLOAD',
       uploadId: randomUUID(),
       sha256: '0'.repeat(64),
@@ -1101,7 +1163,7 @@ describe('Node direct transfer service', () => {
       size: 1
     });
     const channel = openUploadCarrier(f);
-    sendUploadOpen(channel);
+    sendFileOpen(channel, 'file-upload', ticket);
     await vi.waitFor(() => expectUploadOffset(channel, 0));
     f.setNow(180);
     f.service.handle({

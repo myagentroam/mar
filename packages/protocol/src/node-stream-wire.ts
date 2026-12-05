@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ByteFrameCodec } from './byte-frame.js';
 
 export const NODE_STREAM_CHUNK_BYTES = 32 * 1024;
+export const NODE_STREAM_GRANT_MAX = 2048;
 export const NODE_STREAM_WINDOW_BYTES = 256 * 1024;
 export const NODE_STREAM_WINDOW_UNIT = 1024;
 export const MAX_NODE_STREAM_FRAME_BYTES = NODE_STREAM_CHUNK_BYTES + 4096 + 3;
@@ -45,7 +46,7 @@ const header = z.discriminatedUnion('type', [
         .string()
         .max(64)
         .regex(/^[a-z][a-z0-9.-]*$/u),
-      grant: z.string().min(1).max(2048)
+      grant: z.string().min(1).max(NODE_STREAM_GRANT_MAX)
     })
     .strict(),
   z.object({ type: z.literal('OPENED'), streamId }).strict(),

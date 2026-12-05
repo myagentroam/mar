@@ -83,7 +83,6 @@ interface TransferSession {
   readonly scope: AbortController;
   heartbeat?: ReturnType<typeof setInterval>;
   stream?: NodeStream;
-  opening: boolean;
 }
 
 export interface FileTransferInput {
@@ -453,7 +452,13 @@ export function createWorkspaceDirectTransferService(
     if (message.type === 'direct.prepared') {
       if (message.purpose === 'TRANSPORT')
         void startTransport(message.requestId, message.directSessionId);
-      else startTransfer(message.requestId, message.directSessionId, message.transportSessionId);
+      else
+        startTransfer(
+          message.requestId,
+          message.directSessionId,
+          message.transportSessionId,
+          message.grant
+        );
       return;
     }
     const transport = transportsBySession.get(message.directSessionId ?? '');
@@ -619,12 +624,14 @@ export function createWorkspaceDirectTransferService(
   function startTransfer(
     requestId: string,
     directSessionId: string,
-    transportSessionId?: string
+    transportSessionId: string | undefined,
+    grant: string | undefined
   ): void {
     const request = transferRequests.get(requestId);
     const transport = transportsBySession.get(transportSessionId ?? '');
     if (
       request === undefined ||
+      grant === undefined ||
       transport === undefined ||
       request.transportSessionId !== transport.directSessionId ||
       !transportReady(transport)
@@ -633,27 +640,23 @@ export function createWorkspaceDirectTransferService(
       if (request !== undefined) failTransferRequest(requestId, 'DIRECT_TRANSFER_UNAVAILABLE');
       return;
     }
-    transfers.set(directSessionId, {
+    const session: TransferSession = {
       request,
       directSessionId,
       path: transport.streamPath,
-      scope: new AbortController(),
-      opening: false
-    });
+      scope: new AbortController()
+    };
+    // A transfer session starts with OPEN, not while waiting for the file ticket.
+    transfers.set(directSessionId, session);
+    void openTransfer(session, grant);
   }
 
   function handleTransferMessage(session: TransferSession, message: DirectServerMessage): void {
-    if (message.type === 'direct.grant') {
-      void openTransfer(session, message.grant);
-      return;
-    }
     if (message.type === 'direct.error' || message.type === 'direct.closed')
       finishTransfer(session, message.code);
   }
 
   async function openTransfer(session: TransferSession, grant: string): Promise<void> {
-    if (session.opening) return;
-    session.opening = true;
     session.heartbeat = setInterval(
       () => options.send({ type: 'direct.heartbeat', directSessionId: session.directSessionId }),
       HEARTBEAT_MS
@@ -808,10 +811,7 @@ export function createWorkspaceDirectTransferService(
     const session = [...transfers.values()].find((item) => item.request === request);
     if (session !== undefined) {
       options.send({ type: 'direct.cancel', directSessionId: session.directSessionId });
-      finishTransfer(
-        session,
-        session.opening && code === 'DIRECT_PREPARE_TIMEOUT' ? 'DIRECT_OPEN_TIMEOUT' : code
-      );
+      finishTransfer(session, code === 'DIRECT_PREPARE_TIMEOUT' ? 'DIRECT_OPEN_TIMEOUT' : code);
       return;
     }
     transferRequests.delete(requestId);
@@ -831,7 +831,6 @@ export function createWorkspaceDirectTransferService(
     if (session.heartbeat !== undefined) clearInterval(session.heartbeat);
     if (code !== undefined) {
       if (session.stream !== undefined) session.stream.reset(code);
-      else if (!session.opening && FILE_PREPARE_UNAVAILABLE.has(code)) request.resolve(undefined);
       else request.reject(workspaceTransferError(new Error(code)));
     }
     session.scope.abort();

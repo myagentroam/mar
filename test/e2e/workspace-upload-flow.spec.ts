@@ -223,7 +223,7 @@ test('Workspace streams preserve direct upload recovery and reuse the Relay carr
         transfer: { sha256, size: bytes.length, uploadId: staged.uploadId }
       });
       expect(failed.progress[0]).toBe(0);
-      expect(failed.grants).toHaveLength(1);
+      expect(failed.ticketSessions).toHaveLength(1);
       expect(failed.channels).toEqual(['mar-node-stream']);
       expect(failed.httpUploadCalls).toBe(0);
       await page.getByRole('button', { name: 'Sessions & notifications' }).click();
@@ -254,10 +254,10 @@ test('Workspace streams preserve direct upload recovery and reuse the Relay carr
         .poll(() => page.evaluate(() => window.uploadFlow.snapshot().tasks[0]?.status))
         .toBe('COMPLETED');
       const resumed = await page.evaluate(() => window.uploadFlow.snapshot());
-      expect(resumed.grants).toHaveLength(1);
+      expect(resumed.ticketSessions).toHaveLength(1);
       expect(resumed.channels).toEqual(['mar-node-stream']);
-      expect(resumed.grants[0]).not.toBe(failed.grants[0]);
-      expect(resumed.completed).toEqual(resumed.grants);
+      expect(resumed.ticketSessions[0]).not.toBe(failed.ticketSessions[0]);
+      expect(resumed.completed).toEqual(resumed.ticketSessions);
       expect(resumed.progress[0]).toBe(resumeOffset);
       expect(resumed.httpUploadCalls).toBe(0);
       expect(resumed.tasks[0]?.cleanupUnconfirmed).toBe(false);

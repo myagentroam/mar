@@ -561,11 +561,11 @@ test('opens a direct terminal with host-only signaling, fingerprint validation, 
     1
   );
   assert.ok(fixture.peer.remoteCandidates.length === 0);
-  assert.ok(fixture.peer.channels.some((channel) => channel.label === NODE_STREAM_CHANNEL_LABEL));
-  assert.equal(
-    fixture.peer.channels.find((channel) => channel.label === 'mar-direct-transport')?.closed,
-    true
+  assert.deepEqual(
+    fixture.peer.channels.map(({ label }) => label),
+    [NODE_STREAM_CHANNEL_LABEL]
   );
+  assert.equal(fixture.peer.channels[0].closed, false);
 
   await new Promise((resolve) => setTimeout(resolve, 15));
   assert.ok(fixture.control.sent.some((message) => message.type === 'direct.heartbeat'));
@@ -613,8 +613,14 @@ test('reuses the manifest and waits at the preparation barrier before creating a
   transport.close();
 });
 
-test('announces ICE connectivity before DTLS and server confirmation without opening a writer', async () => {
+test('waits for DTLS, server confirmation and the shared channel without opening a writer', async () => {
   const fixture = createDirectFixture();
+  const createChannel = fixture.peer.createDataChannel.bind(fixture.peer);
+  fixture.peer.createDataChannel = (label) => {
+    const channel = createChannel(label);
+    channel.open = false;
+    return channel;
+  };
   let iceConnected;
   let dtlsConnected;
   const ice = new Promise((resolve) => {
@@ -646,6 +652,12 @@ test('announces ICE connectivity before DTLS and server confirmation without ope
   });
   await ice;
   assert.equal(selected, 1);
+  assert.deepEqual(
+    fixture.peer.channels.map(({ label }) => label),
+    [NODE_STREAM_CHANNEL_LABEL]
+  );
+  const channel = fixture.peer.channels[0];
+  assert.deepEqual(channel.sent, []);
   assert.equal(
     fixture.control.sent.some((message) => message.type === 'direct.connected'),
     false
@@ -669,21 +681,29 @@ test('announces ICE connectivity before DTLS and server confirmation without ope
     }),
     false
   );
-  const transport = await pending;
-  assert.equal(
-    fixture.peer.channels.some((channel) => channel.label === NODE_STREAM_CHANNEL_LABEL),
-    false
+  let handedOff = false;
+  void pending.then(
+    () => {
+      handedOff = true;
+    },
+    () => {}
   );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(handedOff, false);
+  channel.open = true;
+  channel.onOpenCallback();
+  const transport = await pending;
+  assert.deepEqual(channel.sent, []);
   transport.close();
 });
 
-test('captures an offer generated while the bootstrap channel is created', async () => {
+test('captures an offer generated while the shared stream channel is created', async () => {
   class EagerOfferPeer extends FakePeer {
     localDescriptionValue = null;
 
     createDataChannel(label) {
       const channel = super.createDataChannel(label);
-      if (label === 'mar-direct-transport') {
+      if (label === NODE_STREAM_CHANNEL_LABEL) {
         this.localDescriptionValue = { type: 'Offer', sdp: SDP() };
         this.localDescriptionCallback?.(this.localDescriptionValue.sdp, 'Offer');
       }
@@ -789,8 +809,12 @@ test('a losing direct transport never opens a terminal writer', async () => {
     (error) => error instanceof DirectFallbackError && error.code === 'DIRECT_RACE_CANCELLED'
   );
   assert.equal(
-    fixture.peer.channels.some((channel) => channel.label === NODE_STREAM_CHANNEL_LABEL),
+    fixture.control.sent.some((message) => message.type === 'terminal.direct.prepare'),
     false
+  );
+  assert.deepEqual(
+    fixture.peer.channels.map(({ sent, closed }) => ({ sent, closed })),
+    [{ sent: [], closed: true }]
   );
   assert.equal(fixture.peer.closed, true);
   assert.ok(fixture.control.sent.some((message) => message.type === 'direct.cancel'));
@@ -958,9 +982,9 @@ test('cancels a losing ICE candidate before terminal authorization or OPEN', asy
     fixture.control.sent.some((message) => message.type === 'terminal.direct.prepare'),
     false
   );
-  assert.equal(
-    fixture.peer.channels.some((channel) => channel.label === NODE_STREAM_CHANNEL_LABEL),
-    false
+  assert.deepEqual(
+    fixture.peer.channels.map(({ sent, closed }) => ({ sent, closed })),
+    [{ sent: [], closed: true }]
   );
   assert.equal(fixture.peer.closed, true);
 });

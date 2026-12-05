@@ -1,6 +1,7 @@
 import { createSocket } from 'node:dgram';
 import { isIP } from 'node:net';
 import {
+  type DirectFileOpen,
   type DirectNodeCommand,
   type DirectNodeEvent,
   type DirectTransferDescriptor,
@@ -11,6 +12,7 @@ import {
   NODE_STREAM_CHANNEL_LABEL,
   rtcNodeStreamCarrier
 } from '@myagentroam/protocol/node-stream-path';
+import { verifyDirectFileTicket } from '@myagentroam/protocol/direct-file-ticket';
 import type { NodeStreamHandler } from '@myagentroam/protocol/node-stream-mux';
 import type { NodeStream } from '@myagentroam/protocol/node-stream';
 import { sendFileDownload } from './file-download-stream.js';
@@ -72,26 +74,24 @@ type TransportCommand = Extract<
   DirectNodeCommand,
   { type: 'direct.prepare'; purpose: 'TRANSPORT' }
 >;
-type TransferCommand = Extract<DirectNodeCommand, { type: 'direct.prepare'; purpose: 'TRANSFER' }>;
-type GrantCommand = Extract<DirectNodeCommand, { type: 'direct.grant' }>;
 
 interface ActiveTransport {
   readonly command: TransportCommand;
   readonly peer: RTCPeerConnection;
   readonly sentCandidateKeys: Set<string>;
-  nodeStreamPath?: ReturnType<typeof bindNodeDirectPath>;
+  stream?: { channel: RTCDataChannel; path: ReturnType<typeof bindNodeDirectPath> };
+  ready: boolean;
   lastLeaseAliveAt: number;
   leaseExpiresAt: number;
   leaseTimer: ReturnType<typeof setInterval>;
 }
 
 interface ActiveTransfer {
-  readonly command: TransferCommand;
-  grant?: GrantCommand;
+  readonly command: DirectFileOpen;
+  readonly transportSessionId: string;
   stream?: NodeStream;
   upload?: WorkspaceUploadTarget;
   uploadCommitted: boolean;
-  opened: boolean;
   readonly controller: AbortController;
   preserveUpload?: boolean;
   cleanup?: Promise<void>;
@@ -263,30 +263,13 @@ export class DirectTransferService {
 
   private async dispatch(command: DirectNodeCommand): Promise<void> {
     if (command.type === 'direct.prepare') {
-      if (command.purpose === 'TRANSPORT') this.prepareTransport(command);
-      else this.prepareTransfer(command);
+      this.prepareTransport(command);
       return;
     }
     if (command.type === 'direct.signal') {
       const transport = this.transports.get(command.directSessionId);
       if (transport === undefined) throw new Error('DIRECT_TRANSFER_SESSION_NOT_FOUND');
       await this.signal(transport, command.signal);
-      return;
-    }
-    if (command.type === 'direct.grant') {
-      const transfer = this.transfers.get(command.directSessionId);
-      const transport = this.transports.get(command.transportSessionId);
-      if (
-        transfer === undefined ||
-        transport === undefined ||
-        transfer.command.transportSessionId !== command.transportSessionId ||
-        command.browserFingerprint !== fingerprint(transport.peer.remoteDescription?.sdp) ||
-        command.nodeFingerprint !== fingerprint(transport.peer.localDescription?.sdp) ||
-        command.openExpiresAt <= this.now() ||
-        command.expiresAt > transfer.command.expiresAt
-      )
-        throw new Error('DIRECT_TRANSFER_GRANT_INVALID');
-      transfer.grant = command;
       return;
     }
     const transport = this.transports.get(command.directSessionId);
@@ -300,7 +283,8 @@ export class DirectTransferService {
       return;
     }
     const transfer = this.transfers.get(command.directSessionId);
-    if (transfer === undefined) throw new Error('DIRECT_TRANSFER_SESSION_NOT_FOUND');
+    // Control messages may arrive before the ticket has been opened or after its stream ended.
+    if (transfer === undefined) return;
     if (command.type === 'direct.heartbeat') {
       transfer.lastLeaseAliveAt = this.now();
       transfer.leaseExpiresAt = command.expiresAt;
@@ -315,14 +299,15 @@ export class DirectTransferService {
     if (this.transports.size >= MAX_ACTIVE_TRANSPORTS)
       throw new Error('DIRECT_SESSION_LIMIT_REACHED');
     const peer = this.createPeerConnection(this.peerConfiguration);
-    const transport = {
+    const transport: ActiveTransport = {
       command,
       peer,
       sentCandidateKeys: new Set<string>(),
+      ready: false,
       lastLeaseAliveAt: this.now(),
       leaseExpiresAt: command.expiresAt,
       leaseTimer: undefined as unknown as ReturnType<typeof setInterval>
-    } satisfies ActiveTransport;
+    };
     transport.leaseTimer = this.startLeaseWatch(
       () => transport.leaseExpiresAt,
       () => transport.lastLeaseAliveAt,
@@ -380,46 +365,54 @@ export class DirectTransferService {
     };
     peer.ondatachannel = (event) => this.attachPendingChannel(transport, event.channel);
     peer.onconnectionstatechange = () => {
-      if (peer.connectionState === 'connected')
-        this.emit(command.directSessionId, {
-          type: 'direct.connected',
-          directSessionId: command.directSessionId
-        });
+      if (peer.connectionState === 'connected') this.announceTransportReady(transport);
       if (peer.connectionState === 'failed' || peer.connectionState === 'closed')
         this.removeTransport(transport, 'DIRECT_CONNECTION_FAILED');
     };
   }
 
-  private prepareTransfer(command: TransferCommand): void {
-    if (command.nodeGeneration !== this.options.nodeGeneration())
-      throw new Error('DIRECT_NODE_GENERATION_MISMATCH');
-    if (this.transfers.has(command.directSessionId) || this.transports.has(command.directSessionId))
-      throw new Error('DIRECT_TRANSFER_SESSION_CONFLICT');
-    const transport = this.transports.get(command.transportSessionId);
+  private announceTransportReady(transport: ActiveTransport): void {
+    const { directSessionId } = transport.command;
+    // The peer and the channel can become ready in either order. Do not permit an OPEN
+    // until the actual receive path is bound, even if WebRTC already reports a connection.
     if (
-      transport === undefined ||
-      transport.command.workbenchConnectionId !== command.workbenchConnectionId ||
-      transport.command.nodeGeneration !== command.nodeGeneration ||
-      transport.peer.connectionState !== 'connected'
+      transport.ready ||
+      transport.peer.connectionState !== 'connected' ||
+      transport.stream?.channel.readyState !== 'open' ||
+      this.transports.get(directSessionId) !== transport
     )
-      throw new Error('DIRECT_TRANSFER_UNAVAILABLE');
-    if (this.transfers.size >= MAX_ACTIVE_TRANSFERS)
-      throw new Error('DIRECT_SESSION_LIMIT_REACHED');
-    const transfer = {
+      return;
+    transport.ready = true;
+    this.emit(directSessionId, { type: 'direct.connected', directSessionId });
+  }
+
+  private registerTransfer(
+    command: DirectFileOpen,
+    transport: ActiveTransport
+  ): ActiveTransfer | undefined {
+    if (
+      this.transfers.has(command.directSessionId) ||
+      this.transports.has(command.directSessionId) ||
+      this.transfers.size >= MAX_ACTIVE_TRANSFERS ||
+      command.expiresAt <= this.now()
+    )
+      return undefined;
+    const transfer: ActiveTransfer = {
       command,
       uploadCommitted: false,
-      opened: false,
+      transportSessionId: transport.command.directSessionId,
       controller: new AbortController(),
       lastLeaseAliveAt: this.now(),
       leaseExpiresAt: command.expiresAt,
       leaseTimer: undefined as unknown as ReturnType<typeof setInterval>
-    } satisfies ActiveTransfer;
+    };
     transfer.leaseTimer = this.startLeaseWatch(
       () => transfer.leaseExpiresAt,
       () => transfer.lastLeaseAliveAt,
       () => void this.removeTransfer(transfer, 'DIRECT_TRANSFER_CONTROL_UNAVAILABLE')
     );
     this.transfers.set(command.directSessionId, transfer);
+    return transfer;
   }
 
   private async signal(
@@ -463,7 +456,7 @@ export class DirectTransferService {
     }
     if (channel.label === NODE_STREAM_CHANNEL_LABEL) {
       if (
-        transport.nodeStreamPath !== undefined ||
+        transport.stream !== undefined ||
         !channel.ordered ||
         channel.maxRetransmits !== null ||
         channel.maxPacketLifeTime !== null
@@ -472,14 +465,14 @@ export class DirectTransferService {
         return;
       }
       // One generic carrier per admitted ICE peer. The domain consumes only its own bound grants.
-      transport.nodeStreamPath = bindNodeDirectPath({
+      const path = bindNodeDirectPath({
         carrier: rtcNodeStreamCarrier(channel),
         maxStreams: 32,
         accept: async ({ kind, grant }, signal) =>
           kind === 'terminal'
             ? this.terminalDirect?.consume(transport.command.directSessionId, grant, signal)
             : kind === 'file-download' || kind === 'file-upload'
-              ? this.acceptFile(transport, kind, grant)
+              ? this.acceptFile(transport, kind, grant, signal)
               : kind === 'browser-rfb'
                 ? this.acceptBrowserPicture(transport, grant)
                 : kind === 'browser-file-upload' || kind === 'browser-file-download'
@@ -491,11 +484,17 @@ export class DirectTransferService {
                     )
                   : undefined
       });
+      transport.stream = { channel, path };
       channel.addEventListener(
         'close',
         () => this.removeTransport(transport, 'DIRECT_CHANNEL_CLOSED'),
         { once: true }
       );
+      if (channel.readyState === 'open') this.announceTransportReady(transport);
+      else
+        channel.addEventListener('open', () => this.announceTransportReady(transport), {
+          once: true
+        });
       return;
     }
     channel.close();
@@ -514,36 +513,38 @@ export class DirectTransferService {
   private acceptFile(
     transport: ActiveTransport,
     kind: 'file-download' | 'file-upload',
-    token: string
+    grant: string,
+    opening: AbortSignal
   ) {
     const direction = kind === 'file-download' ? 'DOWNLOAD' : 'UPLOAD';
-    const transfer = [...this.transfers.values()].find(
-      (entry) =>
-        entry.grant?.grant === token &&
-        entry.command.transportSessionId === transport.command.directSessionId &&
-        entry.command.transfer.direction === direction
-    );
-    const grant = transfer?.grant;
-    const openUpload = this.options.openUpload;
-    const openDownload = this.options.openDownload;
+    const { openUpload, openDownload } = this.options;
     if (
-      transfer === undefined ||
-      grant === undefined ||
-      transfer.opened ||
-      grant.openExpiresAt <= this.now() ||
-      grant.expiresAt <= this.now() ||
+      opening.aborted ||
+      transport.peer.connectionState !== 'connected' ||
       (direction === 'UPLOAD' ? openUpload === undefined : openDownload === undefined)
     )
       return undefined;
-    transfer.opened = true;
+    // File admission is local to this carrier. There is no per-file control message to await.
+    const command = verifyDirectFileTicket(
+      transport.command.fileTicketKey,
+      kind,
+      grant,
+      this.now()
+    );
+    if (command === undefined) return undefined;
+    const transfer = this.registerTransfer(command, transport);
+    if (!transfer) return undefined;
+    const abandon = () => void this.removeTransfer(transfer);
+    opening.addEventListener('abort', abandon, { once: true });
     return async (stream: NodeStream, streamSignal: AbortSignal) => {
+      opening.removeEventListener('abort', abandon);
       transfer.stream = stream;
       const signal = AbortSignal.any([streamSignal, transfer.controller.signal]);
       const descriptor = transfer.command.transfer;
       const size = transferredSize(descriptor);
       try {
         signal.throwIfAborted();
-        // Confirm the one-use grant was consumed; authoritative upload offsets stay in the stream.
+        // Report the active transfer; authoritative upload offsets stay in the stream.
         this.emit(transfer.command.directSessionId, {
           type: 'direct.opened',
           directSessionId: transfer.command.directSessionId,
@@ -563,6 +564,7 @@ export class DirectTransferService {
           const source = await openDownload(descriptor);
           await sendFileDownload(stream, source.chunks, size, signal);
         }
+        if (!this.current(transfer)) return;
         this.emit(transfer.command.directSessionId, {
           type: 'direct.complete',
           directSessionId: transfer.command.directSessionId,
@@ -614,9 +616,9 @@ export class DirectTransferService {
     this.terminalDirect?.removeTransport(transport.command.directSessionId);
     this.desktopDirect?.removeTransport(transport.command.directSessionId);
     for (const transfer of [...this.transfers.values()])
-      if (transfer.command.transportSessionId === transport.command.directSessionId)
+      if (transfer.transportSessionId === transport.command.directSessionId)
         void this.removeTransfer(transfer, code ?? 'DIRECT_CONNECTION_FAILED');
-    transport.nodeStreamPath?.close();
+    transport.stream?.path.close();
     transport.peer.close();
     if (code !== undefined)
       this.options.send('direct.error', {

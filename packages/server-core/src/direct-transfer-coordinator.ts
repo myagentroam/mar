@@ -1,4 +1,8 @@
 import { randomBytes } from 'node:crypto';
+import {
+  DIRECT_FILE_TICKET_TTL_MS,
+  signDirectFileTicket
+} from '@myagentroam/protocol/direct-file-ticket';
 import { emitAudit, type AuditObserver } from './audit.js';
 import {
   isOrdinaryFileStream,
@@ -16,7 +20,6 @@ import type {
 
 const TRANSPORT_LEASE_MS = 60_000;
 const TRANSFER_TTL_MS = 24 * 60 * 60 * 1000;
-const OPEN_TTL_MS = 60_000;
 const DISCONNECTED_GRACE_MS = 30_000;
 const SWEEP_MS = 5_000;
 const MAX_TRANSPORTS_PER_NODE = 128;
@@ -43,6 +46,7 @@ interface DirectSessionBase extends DirectTransferBrowserIdentity {
 
 interface DirectTransportSession extends DirectSessionBase {
   readonly purpose: 'TRANSPORT';
+  readonly fileTicketKey: string;
   browserFingerprint?: string;
   nodeFingerprint?: string;
   browserConnected?: boolean;
@@ -55,7 +59,6 @@ interface DirectFileTransferSession extends DirectSessionBase {
   readonly purpose: 'TRANSFER';
   readonly transportSessionId: string;
   readonly transfer: DirectTransferDescriptor;
-  grant?: string;
   opened?: true;
 }
 
@@ -135,10 +138,10 @@ export class DirectTransferCoordinator {
       return;
     }
     if (message.type === 'direct.heartbeat') {
-      // A carrier lease is only liveness. A finite transfer stops checking ACLs after OPEN.
+      // Ordinary files were authorized at ticket issuance; OPEN is local to the ICE carrier.
       if (
         session.purpose === 'TRANSFER' &&
-        !this.mayFinish(session) &&
+        !isOrdinaryFileStream(session.transfer) &&
         !(await this.isAuthorized(session))
       ) {
         await this.closeSession(session, 'DIRECT_TRANSFER_NOT_AUTHORIZED');
@@ -210,7 +213,7 @@ export class DirectTransferCoordinator {
     }
     if (session.purpose !== 'TRANSFER') return;
     if (event.type === 'direct.opened') {
-      if (session.grant !== undefined) session.opened = true;
+      session.opened = true;
       return;
     }
     void this.options.sendBrowser(session.workbenchConnectionId, event);
@@ -274,7 +277,7 @@ export class DirectTransferCoordinator {
             session.disconnected = true;
             continue;
           }
-          if (this.mayFinish(session)) continue;
+          if (isOrdinaryFileStream(session.transfer)) continue;
         }
         void this.closeSession(session, code);
       }
@@ -290,7 +293,7 @@ export class DirectTransferCoordinator {
       [...this.sessions.values()].map(async (session) => {
         if (
           session.purpose !== 'TRANSFER' ||
-          this.mayFinish(session) ||
+          isOrdinaryFileStream(session.transfer) ||
           !matchesNodeOperation(scope, {
             nodeId: session.nodeId,
             userId: session.userId,
@@ -409,6 +412,7 @@ export class DirectTransferCoordinator {
       nodeId: request.nodeId,
       nodeGeneration: request.nodeGeneration,
       purpose: 'TRANSPORT',
+      fileTicketKey: randomBytes(32).toString('base64url'),
       createdAt,
       expiresAt: createdAt + TRANSPORT_LEASE_MS,
       disconnected: false,
@@ -416,7 +420,7 @@ export class DirectTransferCoordinator {
       nodeCandidates: new Set()
     };
     this.sessions.set(transport.directSessionId, transport);
-    if (!this.sendPrepareNode(transport, undefined)) {
+    if (!this.sendPrepareNode(transport)) {
       this.sessions.delete(transport.directSessionId);
       await this.nodeOffline(
         identity.workbenchConnectionId,
@@ -438,6 +442,7 @@ export class DirectTransferCoordinator {
       transport.nodeId !== request.nodeId ||
       transport.nodeGeneration !== request.nodeGeneration ||
       transport.disconnected ||
+      transport.expiresAt <= this.now() ||
       !transportReady(transport)
     ) {
       await this.error(identity.workbenchConnectionId, {
@@ -473,43 +478,61 @@ export class DirectTransferCoordinator {
       expiresAt: createdAt + TRANSFER_TTL_MS,
       disconnected: false
     };
-    this.sessions.set(transfer.directSessionId, transfer);
-    if (!this.sendPrepareNode(transfer, transport)) {
-      this.sessions.delete(transfer.directSessionId);
-      await this.nodeOffline(
-        identity.workbenchConnectionId,
-        request.requestId,
-        transfer.directSessionId
-      );
+    // Sign once for the Web caller. Node can admit OPEN locally without another round trip.
+    const grant = signDirectFileTicket(
+      transport.fileTicketKey,
+      transfer.transfer.direction === 'UPLOAD' ? 'file-upload' : 'file-download',
+      createdAt + DIRECT_FILE_TICKET_TTL_MS,
+      {
+        directSessionId: transfer.directSessionId,
+        transfer: transfer.transfer,
+        expiresAt: transfer.expiresAt
+      }
+    );
+    if (grant === undefined) {
+      await this.error(identity.workbenchConnectionId, {
+        requestId: request.requestId,
+        code: 'DIRECT_TRANSFER_UNAVAILABLE',
+        message: 'The direct transport cannot admit this file operation.'
+      });
       return;
     }
-    await this.sendPrepared(identity.workbenchConnectionId, request.requestId, transfer);
-    await this.issueTransferGrant(transfer, transport);
+    this.sessions.set(transfer.directSessionId, transfer);
+    const delivery = await this.options.sendBrowser(identity.workbenchConnectionId, {
+      type: 'direct.prepared',
+      requestId: request.requestId,
+      directSessionId: transfer.directSessionId,
+      nodeId: transfer.nodeId,
+      nodeGeneration: transfer.nodeGeneration,
+      purpose: 'TRANSFER',
+      expiresAt: transfer.expiresAt,
+      transportSessionId: transfer.transportSessionId,
+      grant,
+      ...(transfer.transfer.direction === 'UPLOAD' && transfer.transfer.resumeOffset !== undefined
+        ? { resumeOffset: transfer.transfer.resumeOffset }
+        : {})
+    });
+    if (delivery !== 'delivered' && this.sessions.get(transfer.directSessionId) === transfer)
+      this.sessions.delete(transfer.directSessionId);
   }
 
-  private sendPrepareNode(
-    session: DirectSession,
-    transport: DirectTransportSession | undefined
-  ): boolean {
+  private sendPrepareNode(session: DirectTransportSession): boolean {
     return this.options.sendNode(session.nodeId, 'direct.prepare', {
       type: 'direct.prepare',
       directSessionId: session.directSessionId,
-      ...(session.purpose === 'TRANSFER'
-        ? { transportSessionId: session.transportSessionId, transfer: session.transfer }
-        : {}),
       workbenchConnectionId: session.workbenchConnectionId,
       nodeGeneration: session.nodeGeneration,
       purpose: session.purpose,
       expiresAt: session.expiresAt,
-      userAuthorization: { userId: session.userId, sessionHash: session.sessionHash },
-      ...(transport === undefined ? {} : {})
+      fileTicketKey: session.fileTicketKey,
+      userAuthorization: { userId: session.userId, sessionHash: session.sessionHash }
     });
   }
 
   private async sendPrepared(
     connectionId: string,
     requestId: string,
-    session: DirectSession
+    session: DirectTransportSession
   ): Promise<void> {
     await this.options.sendBrowser(connectionId, {
       type: 'direct.prepared',
@@ -518,16 +541,7 @@ export class DirectTransferCoordinator {
       nodeId: session.nodeId,
       nodeGeneration: session.nodeGeneration,
       purpose: session.purpose,
-      expiresAt: session.expiresAt,
-      ...(session.purpose === 'TRANSFER'
-        ? {
-            transportSessionId: session.transportSessionId,
-            ...(session.transfer.direction === 'UPLOAD' &&
-            session.transfer.resumeOffset !== undefined
-              ? { resumeOffset: session.transfer.resumeOffset }
-              : {})
-          }
-        : {})
+      expiresAt: session.expiresAt
     });
   }
 
@@ -538,42 +552,6 @@ export class DirectTransferCoordinator {
       type: 'direct.opened',
       directSessionId: transport.directSessionId,
       offset: 0
-    });
-  }
-
-  private async issueTransferGrant(
-    transfer: DirectFileTransferSession,
-    transport: DirectTransportSession
-  ): Promise<void> {
-    if (transfer.grant !== undefined || !transportReady(transport)) return;
-    if (!(await this.isAuthorized(transfer))) {
-      await this.closeSession(transfer, 'DIRECT_TRANSFER_NOT_AUTHORIZED');
-      return;
-    }
-    if (this.sessions.get(transfer.directSessionId) !== transfer) return;
-    const openExpiresAt = Math.min(this.now() + OPEN_TTL_MS, transfer.expiresAt);
-    const grant = `${this.randomId()}.${this.randomId()}`;
-    transfer.grant = grant;
-    const command = {
-      type: 'direct.grant' as const,
-      directSessionId: transfer.directSessionId,
-      transportSessionId: transport.directSessionId,
-      grant,
-      browserFingerprint: transport.browserFingerprint!,
-      nodeFingerprint: transport.nodeFingerprint!,
-      openExpiresAt,
-      expiresAt: transfer.expiresAt
-    };
-    if (!this.options.sendNode(transfer.nodeId, 'direct.grant', command)) {
-      await this.closeSession(transfer, 'DIRECT_NODE_OFFLINE');
-      return;
-    }
-    await this.options.sendBrowser(transfer.workbenchConnectionId, {
-      type: 'direct.grant',
-      directSessionId: transfer.directSessionId,
-      grant,
-      openExpiresAt,
-      expiresAt: transfer.expiresAt
     });
   }
 
@@ -620,10 +598,6 @@ export class DirectTransferCoordinator {
     return count;
   }
 
-  private mayFinish(session: DirectFileTransferSession): boolean {
-    return session.opened === true && isOrdinaryFileStream(session.transfer);
-  }
-
   private async isAuthorized(session: DirectFileTransferSession): Promise<boolean> {
     return this.options.authorize(
       session.userId,
@@ -634,14 +608,21 @@ export class DirectTransferCoordinator {
 
   private expire(): void {
     const now = this.now();
-    for (const session of [...this.sessions.values()])
-      if (session.expiresAt <= now)
+    for (const session of [...this.sessions.values()]) {
+      // Leave time for an accepted OPEN to be reported over control. This only bounds
+      // unused Server leases; the Node's ticket deadline and authorization are unchanged.
+      const unusedTicketExpired =
+        session.purpose === 'TRANSFER' &&
+        !session.opened &&
+        session.createdAt + DIRECT_FILE_TICKET_TTL_MS + DISCONNECTED_GRACE_MS <= now;
+      if (session.expiresAt <= now || unusedTicketExpired)
         void this.closeSession(session, 'DIRECT_TRANSFER_SESSION_EXPIRED');
       else if (
         session.disconnectedAt !== undefined &&
         session.disconnectedAt + DISCONNECTED_GRACE_MS <= now
       )
         void this.closeSession(session, 'DIRECT_TRANSFER_CONTROL_UNAVAILABLE');
+    }
   }
 
   private async closeSession(

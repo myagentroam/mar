@@ -41,13 +41,25 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
   );
   const workspace = { id: 'fixture-workspace', path: directory } as NodeWorkspace;
   let canRead = true;
+  const perFileControl: string[] = [];
   const coordinator = new DirectTransferCoordinator({
     ownsPage: ({ sessionHash, workbenchConnectionId }) =>
       sessionHash === identity.sessionHash &&
       workbenchConnectionId === identity.workbenchConnectionId,
     authorize: (_userId, id, workspace) =>
       canRead && id === nodeId && (workspace === undefined || workspace === 'fixture-workspace'),
-    sendNode: (_id, _type, message) => endpoint?.handle(message) ?? false,
+    sendNode: (_id, type, message) => {
+      const command = message as { purpose?: string };
+      // First OPEN must work even if the old authorization side channel never arrives.
+      if (
+        type === 'direct.grant' ||
+        (type === 'direct.prepare' && command.purpose === 'TRANSFER')
+      ) {
+        perFileControl.push(type);
+        return true;
+      }
+      return endpoint?.handle(message) ?? false;
+    },
     sendBrowser: async (_id, message) => {
       await page.evaluate((value) => {
         const receive = (window as Window & { receiveDirect?: (m: DirectServerMessage) => void })
@@ -146,28 +158,6 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
         try {
           const status = await service.ensureTransport(nodeId, generation);
           if (status !== 'DIRECT_AVAILABLE') throw new Error(`Direct connection failed: ${status}`);
-          const uploadBytes = Uint8Array.from({ length: 520 * 1024 + 7 }, (_, i) => i % 241);
-          const uploadHash = await crypto.subtle.digest('SHA-256', uploadBytes);
-          const upload = service.upload({
-            nodeId,
-            nodeGeneration: generation,
-            file: new File([uploadBytes], 'upload.bin'),
-            descriptor: {
-              direction: 'UPLOAD',
-              uploadId,
-              resource: {
-                kind: 'WORKSPACE_FILE',
-                workspaceId: 'fixture-workspace',
-                path: 'upload.bin'
-              },
-              fileName: 'upload.bin',
-              size: uploadBytes.length,
-              sha256: Array.from(new Uint8Array(uploadHash), (b) =>
-                b.toString(16).padStart(2, '0')
-              ).join('')
-            },
-            signal: AbortSignal.timeout(8_000)
-          });
           const download = async (range: (typeof ranges)[number], revokeOnFirstByte = false) => {
             const destination = new Uint8Array(range.length);
             let received = 0;
@@ -208,6 +198,30 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
               )
             };
           };
+          // The first business operation on the ready carrier is a file read, without a retry.
+          const firstRead = await download(ranges[1]!);
+          const uploadBytes = Uint8Array.from({ length: 520 * 1024 + 7 }, (_, i) => i % 241);
+          const uploadHash = await crypto.subtle.digest('SHA-256', uploadBytes);
+          const upload = service.upload({
+            nodeId,
+            nodeGeneration: generation,
+            file: new File([uploadBytes], 'upload.bin'),
+            descriptor: {
+              direction: 'UPLOAD',
+              uploadId,
+              resource: {
+                kind: 'WORKSPACE_FILE',
+                workspaceId: 'fixture-workspace',
+                path: 'upload.bin'
+              },
+              fileName: 'upload.bin',
+              size: uploadBytes.length,
+              sha256: Array.from(new Uint8Array(uploadHash), (b) =>
+                b.toString(16).padStart(2, '0')
+              ).join('')
+            },
+            signal: AbortSignal.timeout(8_000)
+          });
           const [output] = await Promise.all([
             Promise.all(ranges.map((range) => download(range))),
             upload
@@ -217,7 +231,7 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
             () => null,
             (error: Error) => error.message
           );
-          return { channels, output, afterRevocation, newOpenError };
+          return { channels, firstRead, output, afterRevocation, newOpenError };
         } finally {
           service.close();
         }
@@ -225,6 +239,8 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
       { modulePath, nodeId, generation, size: bytes.length, ranges, uploadId }
     );
     expect(actual.channels).toEqual(['mar-node-stream']);
+    expect(perFileControl).toEqual([]);
+    expect(actual.firstRead.checksum).toEqual(actual.output[1]?.checksum);
     expect(actual.afterRevocation.checksum).toEqual(actual.output[0]?.checksum);
     expect(actual.afterRevocation.writes).toBeGreaterThan(1);
     expect(actual.newOpenError).toBe('DIRECT_TRANSFER_NOT_AUTHORIZED');

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { verifyDirectFileTicket } from '@myagentroam/protocol/direct-file-ticket';
 import { DirectTransferCoordinator } from '../../src/direct-transfer-coordinator.js';
 
 const fingerprintA = `sha-256 ${'AA:'.repeat(31)}AA`;
@@ -77,6 +78,36 @@ async function connectTransport(f: ReturnType<typeof fixture>, transportSessionI
       expect.objectContaining({ type: 'direct.opened', directSessionId: transportSessionId })
     )
   );
+}
+
+function transportPrepare(f: ReturnType<typeof fixture>) {
+  const call = f.sendNode.mock.calls.find(([, type]) => type === 'direct.prepare');
+  if (call === undefined) throw new Error('TRANSPORT_PREPARE_EXPECTED');
+  return call[2] as {
+    purpose: string;
+    directSessionId: string;
+    fileTicketKey: string;
+  };
+}
+
+function preparedTransfer(f: ReturnType<typeof fixture>) {
+  const message = f.sendBrowser.mock.calls
+    .map(
+      ([, candidate]) =>
+        candidate as {
+          type?: string;
+          purpose?: string;
+          requestId?: string;
+          directSessionId?: string;
+          transportSessionId?: string;
+          grant?: string;
+          expiresAt?: number;
+        }
+    )
+    .filter((candidate) => candidate.type === 'direct.prepared' && candidate.purpose === 'TRANSFER')
+    .at(-1);
+  if (message?.directSessionId === undefined) throw new Error('TRANSFER_PREPARED_EXPECTED');
+  return { ...message, directSessionId: message.directSessionId };
 }
 
 describe('Workspace direct transfer coordinator', () => {
@@ -191,7 +222,7 @@ describe('Workspace direct transfer coordinator', () => {
     }
   });
 
-  it('keeps a confirmed ordinary download and its carrier while revoking a still-unused grant', async () => {
+  it('honors issued ordinary file tickets without waiting for an OPEN event but rechecks attachments', async () => {
     const authorizeTransport = vi.fn(async () => true);
     const f = fixture(authorizeTransport);
     try {
@@ -213,16 +244,38 @@ describe('Workspace direct transfer coordinator', () => {
             revision: 'revision'
           }
         });
-      const grant = () => f.sendNode.mock.calls.at(-1)![2] as { directSessionId: string };
+      const preparedSessionId = () => preparedTransfer(f).directSessionId;
       await prepare('active');
-      const active = grant().directSessionId;
+      const active = preparedSessionId();
       f.coordinator.handleNodeMessage('node', {
         type: 'direct.opened',
         directSessionId: active,
         offset: 0
       });
       await prepare('pending');
-      const pending = grant().directSessionId;
+      const pending = preparedSessionId();
+      await f.coordinator.handleBrowserMessage(identity, {
+        type: 'direct.prepare',
+        requestId: 'attachment',
+        nodeId: 'node',
+        nodeGeneration: 'generation',
+        purpose: 'TRANSFER',
+        transportSessionId,
+        transfer: {
+          direction: 'UPLOAD',
+          resource: { kind: 'WORKSPACE_FILE', workspaceId: 'workspace', path: 'file' },
+          fileName: 'file',
+          size: 1,
+          sha256: 'a'.repeat(64),
+          composerAttachment: { id: 'attachment-one', mime: 'application/octet-stream' }
+        }
+      });
+      const attachment = preparedSessionId();
+      f.coordinator.handleNodeMessage('node', {
+        type: 'direct.opened',
+        directSessionId: attachment,
+        offset: 0
+      });
       f.authorize.mockResolvedValue(false);
       authorizeTransport.mockResolvedValue(false);
       f.sendNode.mockClear();
@@ -233,11 +286,11 @@ describe('Workspace direct transfer coordinator', () => {
         'node',
         'direct.cancel',
         expect.objectContaining({
-          directSessionId: pending,
+          directSessionId: attachment,
           code: 'DIRECT_TRANSFER_NOT_AUTHORIZED'
         })
       );
-      for (const directSessionId of [transportSessionId, active])
+      for (const directSessionId of [transportSessionId, active, pending])
         await f.coordinator.handleBrowserMessage(identity, {
           type: 'direct.heartbeat',
           directSessionId
@@ -251,7 +304,8 @@ describe('Workspace direct transfer coordinator', () => {
           ])
       ).toEqual([
         ['direct.heartbeat', transportSessionId],
-        ['direct.heartbeat', active]
+        ['direct.heartbeat', active],
+        ['direct.heartbeat', pending]
       ]);
       await prepare('denied');
       expect(f.sendBrowser).toHaveBeenLastCalledWith(
@@ -265,6 +319,71 @@ describe('Workspace direct transfer coordinator', () => {
       f.coordinator.close();
     }
   });
+  it('expires unused ticket sessions on a live carrier without expiring active file streams', async () => {
+    const f = fixture();
+    try {
+      const transportSessionId = await prepareTransport(f);
+      await connectTransport(f, transportSessionId);
+      const prepare = async (requestId: string) => {
+        await f.coordinator.handleBrowserMessage(identity, {
+          type: 'direct.prepare',
+          requestId,
+          nodeId: 'node',
+          nodeGeneration: 'generation',
+          purpose: 'TRANSFER',
+          transportSessionId,
+          transfer: {
+            direction: 'DOWNLOAD',
+            resource: { kind: 'WORKSPACE_FILE', workspaceId: 'workspace', path: 'file' },
+            fileName: 'file',
+            revision: 'revision',
+            size: 1
+          }
+        });
+        return preparedTransfer(f).directSessionId;
+      };
+      const unused = await prepare('request-unused');
+      const active = await prepare('request-active');
+      for (let i = 0; i < 6; i++) {
+        f.advance(50_000);
+        await f.coordinator.handleBrowserMessage(identity, {
+          type: 'direct.heartbeat',
+          directSessionId: transportSessionId
+        });
+      }
+      expect(f.sendNode.mock.calls.filter(([, type]) => type === 'direct.cancel')).toEqual([]);
+      // An OPEN accepted near ticket expiry may be reported after the ticket's deadline.
+      f.coordinator.handleNodeMessage('node', {
+        type: 'direct.opened',
+        directSessionId: active,
+        offset: 0
+      });
+      f.advance(30_000);
+      await f.coordinator.handleBrowserMessage(identity, {
+        type: 'direct.heartbeat',
+        directSessionId: active
+      });
+      expect(f.sendNode.mock.calls.filter(([, type]) => type === 'direct.cancel')).toEqual([
+        [
+          'node',
+          'direct.cancel',
+          {
+            type: 'direct.cancel',
+            directSessionId: unused,
+            code: 'DIRECT_TRANSFER_SESSION_EXPIRED'
+          }
+        ]
+      ]);
+      expect(f.sendNode).toHaveBeenLastCalledWith(
+        'node',
+        'direct.heartbeat',
+        expect.objectContaining({ directSessionId: active })
+      );
+    } finally {
+      f.coordinator.close();
+    }
+  });
+
   it.each(['UPLOAD', 'DOWNLOAD'] as const)(
     'only audits completed Composer uploads, direction=%s',
     async (direction) => {
@@ -292,10 +411,7 @@ describe('Workspace direct transfer coordinator', () => {
                 })
           }
         });
-        const transfer = f.sendNode.mock.calls.find(
-          ([, type, payload]) =>
-            type === 'direct.prepare' && (payload as { purpose?: string }).purpose === 'TRANSFER'
-        )![2] as { directSessionId: string };
+        const transfer = preparedTransfer(f);
         expect(f.audit).not.toHaveBeenCalled();
         f.coordinator.handleNodeMessage('node', {
           type: 'direct.complete',
@@ -333,11 +449,19 @@ describe('Workspace direct transfer coordinator', () => {
     const f = fixture();
     const transportSessionId = await prepareTransport(f);
     expect(f.authorize).toHaveBeenCalledWith(7, 'node', undefined);
+    const nodePrepare = transportPrepare(f);
     expect(f.sendNode).toHaveBeenCalledWith(
       'node',
       'direct.prepare',
       expect.objectContaining({ purpose: 'TRANSPORT', directSessionId: transportSessionId })
     );
+    expect(nodePrepare.fileTicketKey).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+    // The carrier key is installed only on Node; the Web admission frame never carries it.
+    const webPrepared = f.sendBrowser.mock.calls
+      .map(([, message]) => message as { type?: string; fileTicketKey?: unknown })
+      .filter((message) => message.type === 'direct.prepared');
+    expect(webPrepared).not.toEqual([]);
+    for (const message of webPrepared) expect(message.fileTicketKey).toBeUndefined();
 
     await f.coordinator.handleBrowserMessage(identity, {
       type: 'direct.prepare',
@@ -347,6 +471,9 @@ describe('Workspace direct transfer coordinator', () => {
       purpose: 'TRANSPORT'
     });
     expect(f.sendNode.mock.calls.filter(([, type]) => type === 'direct.prepare')).toHaveLength(1);
+    // A reused carrier keeps the same key installed on Node and never re-sends it.
+    expect(transportPrepare(f)).toEqual(nodePrepare);
+    expect(f.sendBrowser.mock.calls.at(-1)![1]).not.toHaveProperty('fileTicketKey');
     expect(f.sendBrowser).toHaveBeenCalledWith(
       'connection',
       expect.objectContaining({
@@ -385,11 +512,13 @@ describe('Workspace direct transfer coordinator', () => {
     f.coordinator.close();
   });
 
-  it('prepares and grants each transfer against transport fingerprints without new signaling', async () => {
+  it('issues the file ticket on the carrier and delivers it only in direct.prepared', async () => {
     const f = fixture();
     const transportSessionId = await prepareTransport(f);
     await connectTransport(f, transportSessionId);
+    const nodePrepare = transportPrepare(f);
     f.sendNode.mockClear();
+    f.sendBrowser.mockClear();
 
     await f.coordinator.handleBrowserMessage(identity, {
       type: 'direct.prepare',
@@ -408,28 +537,79 @@ describe('Workspace direct transfer coordinator', () => {
       }
     });
 
-    const transferPrepare = f.sendNode.mock.calls.find(
-      ([, type]) => type === 'direct.prepare'
-    )![2] as {
-      directSessionId: string;
-    };
-    expect(f.sendNode).toHaveBeenCalledWith(
-      'node',
-      'direct.prepare',
-      expect.objectContaining({ purpose: 'TRANSFER', transportSessionId })
-    );
-    expect(f.sendNode).toHaveBeenCalledWith(
-      'node',
-      'direct.grant',
-      expect.objectContaining({
-        directSessionId: transferPrepare.directSessionId,
-        transportSessionId,
-        browserFingerprint: fingerprintA,
-        nodeFingerprint: fingerprintB
-      })
-    );
-    expect(f.sendNode.mock.calls.some(([, type]) => type === 'direct.signal')).toBe(false);
+    // No per-stream RPC reaches Node: the carrier key is installed once, at TRANSPORT prepare.
+    expect(f.sendNode).not.toHaveBeenCalled();
+    expect(nodePrepare.fileTicketKey).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+
+    const prepared = preparedTransfer(f);
+    expect(prepared).toMatchObject({
+      type: 'direct.prepared',
+      requestId: 'request-transfer',
+      purpose: 'TRANSFER',
+      transportSessionId
+    });
+    expect(prepared.grant).toEqual(expect.any(String));
+    // The ticket carries exactly one file descriptor and expires five minutes after issue.
+    const expiresAt = 1_000_000 + 5 * 60_000;
+    const verify = (now: number) =>
+      verifyDirectFileTicket(nodePrepare.fileTicketKey, 'file-download', prepared.grant!, now);
+    expect(verify(expiresAt - 1)).toMatchObject({
+      directSessionId: prepared.directSessionId,
+      expiresAt: prepared.expiresAt,
+      transfer: {
+        direction: 'DOWNLOAD',
+        resource: { kind: 'WORKSPACE_FILE', workspaceId: 'workspace', path: 'large.bin' },
+        fileName: 'large.bin',
+        revision: 'revision-1',
+        size: 12,
+        range: { offset: 4, length: 4 }
+      }
+    });
+    expect(verify(expiresAt)).toBeUndefined();
+    // The carrier secret never travels to the Web.
+    expect(prepared).not.toHaveProperty('fileTicketKey');
     f.coordinator.close();
+  });
+
+  it('refuses an oversized authorized descriptor before any stream opens', async () => {
+    const f = fixture();
+    const transportSessionId = await prepareTransport(f);
+    await connectTransport(f, transportSessionId);
+    f.sendNode.mockClear();
+    f.sendBrowser.mockClear();
+    try {
+      await f.coordinator.handleBrowserMessage(identity, {
+        type: 'direct.prepare',
+        requestId: 'request-oversized',
+        nodeId: 'node',
+        nodeGeneration: 'generation',
+        purpose: 'TRANSFER',
+        transportSessionId,
+        transfer: {
+          direction: 'DOWNLOAD',
+          resource: {
+            kind: 'WORKSPACE_FILE',
+            workspaceId: 'workspace',
+            path: `${'a'.repeat(4000)}.bin`
+          },
+          fileName: 'oversized.bin',
+          revision: 'revision-1',
+          size: 12
+        }
+      });
+      expect(f.sendBrowser).toHaveBeenLastCalledWith(
+        'connection',
+        expect.objectContaining({
+          type: 'direct.error',
+          requestId: 'request-oversized',
+          code: 'DIRECT_TRANSFER_UNAVAILABLE'
+        })
+      );
+      expect(f.sendNode).not.toHaveBeenCalled();
+      expect(f.authorize).toHaveBeenCalledWith(identity.userId, 'node', 'workspace');
+    } finally {
+      f.coordinator.close();
+    }
   });
 
   it('closes child transfers when transport is revoked but leaves transport alive after transfer completion', async () => {
@@ -452,10 +632,7 @@ describe('Workspace direct transfer coordinator', () => {
         sha256: 'a'.repeat(64)
       }
     });
-    const transfer = f.sendNode.mock.calls.find(
-      ([, type, payload]) =>
-        type === 'direct.prepare' && (payload as { purpose?: string }).purpose === 'TRANSFER'
-    )![2] as { directSessionId: string };
+    const transfer = preparedTransfer(f);
     f.coordinator.handleNodeMessage('node', {
       type: 'direct.complete',
       directSessionId: transfer.directSessionId,
