@@ -566,9 +566,15 @@ export function createConversationProjectionService(options: {
     // A targeted update does not replace the page or cover unrelated Segments in its Run.
     if (scope !== 'segment-update' && staleSnapshot(page)) return false;
     const priorTurns = options.turns.value;
-    const pageTurns = page.turns.map(limitConversationSegmentText);
-    const incoming = pageTurns;
     const previous = new Map(priorTurns.map((turn) => [turn.id, turn]));
+    // Standalone updates may reach Segments outside the latest six. Refresh only loaded
+    // Segments here: pagination owns insertion of older history and its ordering boundary.
+    const pageTurns =
+      scope === 'segment-update'
+        ? page.turns.filter((turn) => previous.get(turn.id)?.sessionId === turn.sessionId)
+        : page.turns;
+    if (scope === 'segment-update' && pageTurns.length === 0) return false;
+    const incoming = pageTurns.map(limitConversationSegmentText);
     const mergedIncoming = incoming.map((turn) => {
       const previousTurn = previous.get(turn.id);
       if (previousTurn === undefined) {

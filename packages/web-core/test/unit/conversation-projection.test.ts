@@ -1812,6 +1812,45 @@ describe('Web Conversation Projection State', () => {
     }
   );
 
+  it('updates loaded Segments without inserting an unread Segment before its history page', () => {
+    const segment = (index: number): ConversationTurn => ({
+      ...turn('SUCCEEDED'),
+      id: `turn-1:segment:${index}`,
+      turnId: 'turn-1',
+      segmentIndex: index
+    });
+    const loaded = [segment(3), segment(4)];
+    const { turns, nextCursor, controller } = state(loaded);
+    nextCursor.value = 'before-3';
+    const patch = (index: number) => ({
+      ...segment(index),
+      items: [
+        { id: `tool-${index}`, kind: 'tool_call', status: 'COMPLETED', payload: { text: 'Done' } }
+      ]
+    });
+
+    expect(
+      controller.mergeLatest(
+        { turns: [patch(0)], nextCursor: 'before-3', snapshotSequence: 20 },
+        'segment-update'
+      )
+    ).toBe(false);
+    expect(turns.value).toBe(loaded);
+    expect(nextCursor.value).toBe('before-3');
+
+    controller.mergeOlderPage({ turns: [patch(0), segment(1), segment(2)], nextCursor: null });
+    expect(turns.value.map((entry) => entry.segmentIndex)).toEqual([0, 1, 2, 3, 4]);
+    expect(nextCursor.value).toBeNull();
+    expect(
+      controller.mergeLatest(
+        { turns: [patch(1)], nextCursor: null, snapshotSequence: 21 },
+        'segment-update'
+      )
+    ).toBe(true);
+    expect(turns.value.map((entry) => entry.segmentIndex)).toEqual([0, 1, 2, 3, 4]);
+    expect(turns.value[1]?.items).toEqual(patch(1).items);
+  });
+
   it('accepts a replayed tool completion for a loaded Segment omitted from the latest-six snapshot', () => {
     const loaded = Array.from({ length: 7 }, (_, index) => ({
       ...turn('SUCCEEDED'),
