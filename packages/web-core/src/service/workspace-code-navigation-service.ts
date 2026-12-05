@@ -210,8 +210,9 @@ export function createWorkspaceCodeNavigationService(options: {
             }));
             state.navigationTargets.value = [...targets, ...references];
             const empty = targets.length === 0 && references.length === 0;
+            // A stale snapshot can verify hits without covering all definitions or references.
             const incomplete =
-              result.truncated || result.referenceTruncated || (empty && result.state === 'STALE');
+              result.state === 'STALE' || result.truncated || result.referenceTruncated;
             state.navigationNotice.value = incomplete ? 'INCOMPLETE' : undefined;
             state.navigationEmpty.value = !incomplete && empty ? 'SYMBOL' : undefined;
           } catch (error) {

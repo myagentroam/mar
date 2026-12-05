@@ -1944,7 +1944,7 @@ for (const [member, path, source, token] of [
         await page.mouse.click(linkPoint.x, linkPoint.y);
         await page.keyboard.up('Control');
         await expect(
-          frame.getByText('Search limits were reached. Navigation results may be incomplete.')
+          frame.getByText('Navigation results may be incomplete.', { exact: true })
         ).toBeVisible();
         const candidate = frame.getByRole('option', { name: /docs\/target\.txt/ });
         await expect(candidate).toBeVisible();
