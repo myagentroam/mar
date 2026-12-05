@@ -45,16 +45,19 @@ export function createConversationScrollService() {
     return changed;
   }
 
-  function captureReadingAnchor(current: HTMLElement): void {
+  function visibleReadingAnchor(current: HTMLElement) {
     const bounds = current.getBoundingClientRect();
     const candidate = current.ownerDocument.elementFromPoint(
       bounds.left + bounds.width / 2,
       bounds.top + bounds.height / 2
     );
-    readingAnchor =
-      candidate !== null && candidate !== current && current.contains(candidate)
-        ? { element: candidate, top: candidate.getBoundingClientRect().top }
-        : undefined;
+    return candidate !== null && candidate !== current && current.contains(candidate)
+      ? { element: candidate, top: candidate.getBoundingClientRect().top }
+      : undefined;
+  }
+
+  function captureReadingAnchor(current: HTMLElement): void {
+    readingAnchor = visibleReadingAnchor(current);
   }
 
   function handleScroll(onLoadOlder: () => void): void {
@@ -172,6 +175,7 @@ export function createConversationScrollService() {
     const previousHeight = target.scrollHeight;
     const previousTop = target.scrollTop;
     const wasFollowing = followBottom && following.value;
+    const pageAnchor = followBottom ? undefined : visibleReadingAnchor(target);
     return () => {
       if (
         element.value !== target ||
@@ -186,7 +190,14 @@ export function createConversationScrollService() {
         }
         return;
       }
-      target.scrollTop = previousTop + (target.scrollHeight - previousHeight);
+      // A repaired page can also insert below the reader; total growth is not its displacement.
+      const displacement =
+        pageAnchor === undefined
+          ? target.scrollHeight - previousHeight
+          : target.contains(pageAnchor.element)
+            ? pageAnchor.element.getBoundingClientRect().top - pageAnchor.top
+            : 0;
+      target.scrollTop = previousTop + displacement;
       lastScrollTop = target.scrollTop;
       updateLayout(target);
       if (!following.value) captureReadingAnchor(target);

@@ -4,7 +4,7 @@ import { nextTick, ref, watch, type Ref } from 'vue';
 import type { ConversationSegmentPage, ConversationTurnPage } from '../model/workbench.js';
 import { translate } from './locale-preference-service.js';
 import { segmentPageAsTurnPage } from '../util/conversation-segments.js';
-import { errorCode } from '../util/api-error.js';
+import { ApiError, errorCode } from '../util/api-error.js';
 
 /** Owns older-turn pagination and scroll-position preservation. */
 export function createWorkbenchConversationPagingService(options: {
@@ -17,7 +17,7 @@ export function createWorkbenchConversationPagingService(options: {
   readonly recentSegmentWindowSize: number;
   readonly replaceRecent: (page: ConversationTurnPage) => boolean | void;
   readonly mergeOlderPage: (page: ConversationTurnPage) => void;
-  readonly recoverWindow: (page: ConversationTurnPage) => void;
+  readonly recoverWindow: (page: ConversationTurnPage) => boolean;
   readonly clearCursor: () => void;
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
   readonly sessionPathId: (sessionId: string) => string;
@@ -163,7 +163,8 @@ export function createWorkbenchConversationPagingService(options: {
     // Render recovered content before removing an exhausted history boundary so that
     // its anchor compensation excludes any newly appended recent content.
     const recoveryPage = page.nextCursor === null ? { ...page, nextCursor: expiredCursor } : page;
-    options.recoverWindow(recoveryPage);
+    if (!options.recoverWindow(recoveryPage))
+      throw new ApiError('EVENT_CURSOR_INVALID', 'The recovered history window is out of date.');
     await nextTick();
     if (
       options.workspaceTarget.value?.nodeId !== nodeId ||

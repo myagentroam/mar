@@ -293,6 +293,98 @@ describe('Conversation History Pagination', () => {
     expect(scrollElement.scrollTop).toBe(150);
   });
 
+  it.each(['fresh', 'stale'] as const)(
+    'keeps pagination ordered when cursor recovery gets a disjoint %s recent window',
+    async (freshness) => {
+      const cached = {
+        ...turn('old-cache'),
+        turnId: 'old-cache',
+        segmentIndex: 0
+      };
+      const turns = ref<ConversationTurn[]>([cached]);
+      const nextCursor = ref<string | null>('expired');
+      const projection = conversationProjectionFixture(turns, nextCursor);
+      projection.replaceAuthoritative({
+        turns: [cached],
+        nextCursor: 'expired',
+        snapshotSequence: 10
+      });
+      const request = vi.fn(async (path: string) => {
+        const cursor = new URL(path, 'https://fixture.invalid').searchParams.get('cursor');
+        if (cursor === 'expired') throw new ApiError('EVENT_CURSOR_INVALID', 'Cursor expired');
+        if (cursor === null)
+          return {
+            ...segmentPage([turn('recent-1'), turn('recent-2')], 'recovered'),
+            snapshotSequence: freshness === 'fresh' ? 11 : 9
+          };
+        return segmentPage([turn('direct-predecessor')], 'before-predecessor');
+      });
+      const service = createWorkbenchConversationPagingService({
+        workspaceTarget: workspaceTargetRef({ value: 'node-1' }),
+        selectedSessionId: ref('session-1'),
+        nextCursor,
+        loadingOlder: ref(false),
+        ...projection,
+        capturePrependAnchor: pagingAnchor(),
+        pageSize: 3,
+        recentSegmentWindowSize: 6,
+        request: async (path) => (await request(path)) as never,
+        sessionPathId: (value) => value,
+        notice: vi.fn(),
+        errorMessage: String
+      });
+
+      await service.loadOlderConversationTurns();
+
+      if (freshness === 'fresh') {
+        expect(turns.value.map(({ id }) => id)).toEqual([
+          'direct-predecessor',
+          'recent-1',
+          'recent-2'
+        ]);
+        expect(nextCursor.value).toBe('before-predecessor');
+        expect(request).toHaveBeenCalledTimes(3);
+        expect(service.olderHistoryError.value).toBe('');
+      } else {
+        expect(turns.value).toEqual([cached]);
+        expect(nextCursor.value).toBe('expired');
+        expect(request).toHaveBeenCalledTimes(2);
+        expect(service.olderHistoryError.value).toContain('out of date');
+      }
+    }
+  );
+
+  it('uses the shared Segment to place recovered older history without replacing cached content', async () => {
+    const cached = turn('shared', { status: 'SUCCEEDED' });
+    const turns = ref([cached, turn('current')]);
+    const nextCursor = ref<string | null>('expired');
+    const service = createWorkbenchConversationPagingService({
+      workspaceTarget: workspaceTargetRef({ value: 'node-1' }),
+      selectedSessionId: ref('session-1'),
+      nextCursor,
+      loadingOlder: ref(false),
+      ...conversationProjectionFixture(turns, nextCursor),
+      capturePrependAnchor: pagingAnchor(),
+      pageSize: 3,
+      recentSegmentWindowSize: 6,
+      request: async (path) => {
+        const cursor = new URL(path, 'https://fixture.invalid').searchParams.get('cursor');
+        if (cursor === 'expired') throw new ApiError('EVENT_CURSOR_INVALID', 'Cursor expired');
+        if (cursor === null) return segmentPage([turn('current')], 'recovered') as never;
+        return segmentPage([turn('shared'), turn('between')], 'before-shared') as never;
+      },
+      sessionPathId: (value) => value,
+      notice: vi.fn(),
+      errorMessage: String
+    });
+
+    await service.loadOlderConversationTurns();
+
+    expect(turns.value.map(({ id }) => id)).toEqual(['shared', 'between', 'current']);
+    expect(turns.value[0]?.status).toBe('SUCCEEDED');
+    expect(nextCursor.value).toBe('before-shared');
+  });
+
   it.each([
     ['applied Watch update', 10, 'one two'],
     ['buffered Watch delta', 10, 'initial two'],
@@ -473,11 +565,12 @@ describe('Conversation History Pagination', () => {
         loadingOlder: ref(false),
         ...projection,
         recoverWindow: (page) => {
-          projection.recoverWindow(page);
+          const accepted = projection.recoverWindow(page);
           if (switchSession) {
             selectedSessionId.value = 'session-2';
             nextCursor.value = 'session-2-cursor';
           }
+          return accepted;
         },
         capturePrependAnchor: capture,
         pageSize: 3,

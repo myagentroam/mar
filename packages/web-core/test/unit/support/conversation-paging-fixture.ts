@@ -13,6 +13,13 @@ export function conversationProjectionFixture(turns: unknown, nextCursor: unknow
 
 export function pagingAnchor(element?: HTMLElement): () => () => void {
   const scroll = createConversationScrollService();
-  scroll.setElement(element);
+  scroll.setElement(
+    element === undefined
+      ? undefined
+      : Object.assign(element, {
+          ownerDocument: { elementFromPoint: () => null },
+          getBoundingClientRect: () => ({ top: 0, left: 0, width: 100, height: 100 })
+        })
+  );
   return scroll.capturePrependAnchor;
 }

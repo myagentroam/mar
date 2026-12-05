@@ -168,8 +168,23 @@ export function createConversationProjectionService(options: {
   }
 
   function mergeOlderPage(page: ConversationTurnPage): void {
-    const known = new Set(options.turns.value.map((turn) => turn.id));
-    const merged = [...page.turns.filter((turn) => !known.has(turn.id)), ...options.turns.value];
+    const current = options.turns.value;
+    const known = new Map(current.map((turn, index) => [turn.id, index]));
+    const merged: ConversationTurn[] = [];
+    let offset = 0;
+    let insert: ConversationTurn[] = [];
+    // After cursor repair an older page may overlap the loaded prefix. Use its shared
+    // Segments as ordering anchors, without replacing their already displayed bodies.
+    for (const turn of page.turns) {
+      const anchor = known.get(turn.id);
+      if (anchor === undefined) insert.push(turn);
+      else if (anchor >= offset) {
+        merged.push(...current.slice(offset, anchor), ...insert, current[anchor]!);
+        offset = anchor + 1;
+        insert = [];
+      }
+    }
+    merged.push(...insert, ...current.slice(offset));
     const bounded = options.limitHistory(merged);
     // The cursor cannot skip past Segments the browser could not retain.
     options.nextCursor.value = bounded.length < merged.length ? null : page.nextCursor;
@@ -180,11 +195,19 @@ export function createConversationProjectionService(options: {
     options.turns.value = bounded;
   }
 
-  function recoverWindow(page: ConversationTurnPage): void {
+  function recoverWindow(page: ConversationTurnPage): boolean {
     // Apply accepted text to its current Segment before merging an older snapshot.
     flushPendingTextDeltas();
     const priorTurns = options.turns.value;
     const previous = new Map(priorTurns.map((turn) => [turnKey(turn), turn]));
+    if (!page.turns.some((turn) => previous.has(turnKey(turn)))) {
+      if (staleSnapshot(page)) return false;
+      // The new cursor is relative to this window, not to an unrelated cached prefix.
+      if (page.turns.length > 0) {
+        replaceWindow(page);
+        return true;
+      }
+    }
     // Even an older snapshot can repair the cursor and fill missing history.
     const incoming = page.turns.map((turn) => {
       const prior = previous.get(turnKey(turn));
@@ -205,6 +228,7 @@ export function createConversationProjectionService(options: {
         ? null
         : page.nextCursor;
     options.turns.value = bounded;
+    return true;
   }
 
   function clearCursor(): void {
