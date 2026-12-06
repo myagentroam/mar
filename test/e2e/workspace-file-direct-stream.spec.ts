@@ -1,13 +1,13 @@
 import { createSocket } from 'node:dgram';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { createReadStream } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { DirectTransferService } from '../../mar-node/src/connection/direct-transfer-service.js';
 import type { NodeWorkspace } from '../../mar-node/src/database.js';
+import { WorkspaceFileService } from '../../mar-node/src/workspace/workspace-file-service.js';
 import { WorkspaceUploadService } from '../../mar-node/src/workspace/workspace-upload-service.js';
 import type {
   DirectBrowserMessage,
@@ -40,6 +40,7 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
     () => directory
   );
   const workspace = { id: 'fixture-workspace', path: directory } as NodeWorkspace;
+  const files = new WorkspaceFileService(() => undefined);
   let canRead = true;
   const perFileControl: string[] = [];
   const coordinator = new DirectTransferCoordinator({
@@ -71,6 +72,7 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
   });
   try {
     await writeFile(target, bytes);
+    const metadata = await files.directMetadata(workspace, { path: 'sample.bin' });
     const { uploadId } = await uploadService.create(workspace, {
       name: 'upload.bin',
       size: uploadBytes.length,
@@ -99,11 +101,14 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
       },
       openDownload: async (descriptor) => {
         if (descriptor.direction !== 'DOWNLOAD') throw new Error('DIRECT_TRANSFER_INVALID');
-        const offset = descriptor.range?.offset ?? 0;
-        const length = descriptor.range?.length ?? bytes.length;
         return {
-          offset,
-          chunks: createReadStream(target, { start: offset, end: offset + length - 1 })
+          offset: descriptor.range?.offset ?? 0,
+          chunks: files.readDirect(workspace, {
+            path: descriptor.resource.path,
+            size: descriptor.size,
+            revision: descriptor.revision,
+            ...(descriptor.range === undefined ? {} : { range: descriptor.range })
+          })
         };
       }
     });
@@ -118,9 +123,8 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
     await page.exposeFunction('sendDirect', (message: DirectBrowserMessage) =>
       coordinator.handleBrowserMessage(identity, message)
     );
-    await page.exposeFunction('revokeWorkspace', async () => {
+    await page.exposeFunction('revokeWorkspace', () => {
       canRead = false;
-      await coordinator.revalidateAuthorizations({ nodeId, workspaceId: workspace.id });
     });
     await page.goto(url);
     const ranges = [
@@ -128,7 +132,7 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
       { offset: bytes.length - 19, length: 19 }
     ];
     const actual = await page.evaluate(
-      async ({ modulePath, nodeId, generation, size, ranges, uploadId }) => {
+      async ({ modulePath, nodeId, generation, size, revision, ranges, uploadId }) => {
         const host = window as unknown as Window & {
           sendDirect(message: DirectBrowserMessage): Promise<void>;
           receiveDirect(message: DirectServerMessage): void;
@@ -173,7 +177,7 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
                   path: 'sample.bin'
                 },
                 fileName: 'sample.bin',
-                revision: 'fixture-revision',
+                revision,
                 size,
                 range
               },
@@ -236,7 +240,7 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
           service.close();
         }
       },
-      { modulePath, nodeId, generation, size: bytes.length, ranges, uploadId }
+      { modulePath, nodeId, generation, ...metadata, ranges, uploadId }
     );
     expect(actual.channels).toEqual(['mar-node-stream']);
     expect(perFileControl).toEqual([]);

@@ -14,18 +14,31 @@ const descriptor = {
 } satisfies DirectTransferDescriptor;
 
 describe('Workspace file stream tickets', () => {
-  it('restricts a share ticket to its share principal and rejects a revoked share before Node preparation', async () => {
+  it('binds share tickets to their principal and stops pending and admitted share access on revocation', async () => {
     const prepare = vi.fn(async () => ({ grant: randomUUID() }));
     const tickets = new WorkspaceFileStreamTickets({ allowed: () => true, prepare });
     const scope = new AbortController();
     const share = { sessionId: 'original-session', allowed: vi.fn(async () => true) };
     const principal = { ...user, sessionHash: 'share-fingerprint' };
     try {
+      const active = await tickets.issue({ nodeId: 'node', user: principal, descriptor, share });
+      const stream = await tickets.authorize(
+        'file-download',
+        active,
+        'node',
+        principal,
+        scope.signal
+      );
+      if (stream === undefined || !('revoked' in stream)) throw new Error('Expected a grant');
+      expect(stream.revoked.aborted).toBe(false);
+      prepare.mockClear();
       const ticket = await tickets.issue({ nodeId: 'node', user: principal, descriptor, share });
       expect(
         await tickets.authorize('file-download', ticket, 'node', user, scope.signal)
       ).toBeUndefined();
       share.allowed.mockRejectedValue(new Error('SESSION_SHARE_NOT_FOUND'));
+      await tickets.revalidateResource({ nodeId: 'node' });
+      expect(stream.revoked.aborted).toBe(true);
       expect(
         await tickets.authorize('file-download', ticket, 'node', principal, scope.signal)
       ).toEqual({ code: 'RESOURCE_DENIED' });
@@ -68,7 +81,7 @@ describe('Workspace file stream tickets', () => {
     tickets.close();
   });
 
-  it('preserves admitted ordinary downloads but denies new opens and revokes private attachments', async () => {
+  it('lets admitted Workspace files and attachments finish but denies new opens', async () => {
     const scope = new AbortController();
     let revoked: string | undefined;
     const allowed = vi.fn(
@@ -101,20 +114,23 @@ describe('Workspace file stream tickets', () => {
       const ordinary = await admit(await issue('first'));
       const privateFile = await admit(await issue('first', attachment));
       const other = await admit(await issue('second', attachment));
-      const pending = await issue('first');
+      const pending = [await issue('first'), await issue('first', attachment)];
       revoked = 'first';
       allowed.mockClear();
       await tickets.revalidateResource({ nodeId: 'node', workspaceId: 'first' });
-      expect(allowed).toHaveBeenCalledExactlyOnceWith(user.userId, 'node', 'first');
+      expect(allowed).not.toHaveBeenCalled();
       expect(ordinary.aborted).toBe(false);
-      expect(privateFile.aborted).toBe(true);
+      expect(privateFile.aborted).toBe(false);
       expect(other.aborted).toBe(false);
-      expect(await tickets.authorize('file-download', pending, 'node', user, scope.signal)).toEqual(
-        { code: 'WORKSPACE_ACCESS_DENIED' }
-      );
+      for (const ticket of pending)
+        expect(
+          await tickets.authorize('file-download', ticket, 'node', user, scope.signal)
+        ).toEqual({ code: 'WORKSPACE_ACCESS_DENIED' });
       await expect(issue('first')).rejects.toThrow('RESOURCE_DENIED');
+      await expect(issue('first', attachment)).rejects.toThrow('RESOURCE_DENIED');
       scope.abort();
       expect(ordinary.aborted).toBe(true);
+      expect(privateFile.aborted).toBe(true);
     } finally {
       scope.abort();
       tickets.close();

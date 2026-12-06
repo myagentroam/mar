@@ -4,11 +4,6 @@ import {
   signDirectFileTicket
 } from '@myagentroam/protocol/direct-file-ticket';
 import { emitAudit, type AuditObserver } from './audit.js';
-import {
-  isOrdinaryFileStream,
-  matchesNodeOperation,
-  type NodeOperationScope
-} from './node-access-contracts.js';
 import type {
   DirectBrowserMessage,
   DirectNodeEvent,
@@ -138,16 +133,7 @@ export class DirectTransferCoordinator {
       return;
     }
     if (message.type === 'direct.heartbeat') {
-      // Ordinary files were authorized at ticket issuance; OPEN is local to the ICE carrier.
-      if (
-        session.purpose === 'TRANSFER' &&
-        !isOrdinaryFileStream(session.transfer) &&
-        !(await this.isAuthorized(session))
-      ) {
-        await this.closeSession(session, 'DIRECT_TRANSFER_NOT_AUTHORIZED');
-        return;
-      }
-      if (this.sessions.get(session.directSessionId) !== session) return;
+      // All Workspace file tickets are authorized at issuance; heartbeat only renews the lease.
       if (session.purpose === 'TRANSPORT') session.expiresAt = this.now() + TRANSPORT_LEASE_MS;
       if (
         !this.options.sendNode(session.nodeId, 'direct.heartbeat', {
@@ -271,13 +257,10 @@ export class DirectTransferCoordinator {
       code === 'DIRECT_USER_SESSION_CLOSED' || code === 'DIRECT_USER_SESSIONS_CLOSED';
     for (const session of [...this.sessions.values()])
       if (session.workbenchConnectionId === connectionId) {
-        // Login invalidation retires business grants, not the shared transport lease.
+        // End page admission without recalling issued file tickets or closing the shared carrier.
         if (identityEnded) {
-          if (session.purpose === 'TRANSPORT') {
-            session.disconnected = true;
-            continue;
-          }
-          if (isOrdinaryFileStream(session.transfer)) continue;
+          if (session.purpose === 'TRANSPORT') session.disconnected = true;
+          continue;
         }
         void this.closeSession(session, code);
       }
@@ -286,25 +269,6 @@ export class DirectTransferCoordinator {
   revokeNode(nodeId: string, code: string): void {
     for (const session of [...this.sessions.values()])
       if (session.nodeId === nodeId) void this.closeSession(session, code);
-  }
-
-  async revalidateAuthorizations(scope: NodeOperationScope): Promise<void> {
-    await Promise.all(
-      [...this.sessions.values()].map(async (session) => {
-        if (
-          session.purpose !== 'TRANSFER' ||
-          isOrdinaryFileStream(session.transfer) ||
-          !matchesNodeOperation(scope, {
-            nodeId: session.nodeId,
-            userId: session.userId,
-            workspaceId: session.transfer.resource.workspaceId
-          })
-        )
-          return;
-        if (!(await this.isAuthorized(session).catch(() => false)))
-          await this.closeSession(session, 'DIRECT_TRANSFER_NOT_AUTHORIZED');
-      })
-    );
   }
 
   close(): void {
@@ -596,14 +560,6 @@ export class DirectTransferCoordinator {
     let count = 0;
     for (const session of this.sessions.values()) if (predicate(session)) count += 1;
     return count;
-  }
-
-  private async isAuthorized(session: DirectFileTransferSession): Promise<boolean> {
-    return this.options.authorize(
-      session.userId,
-      session.nodeId,
-      session.transfer.resource.workspaceId
-    );
   }
 
   private expire(): void {

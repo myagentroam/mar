@@ -1,8 +1,4 @@
-import {
-  isComposerAttachmentResourcePath,
-  type DirectTransferDescriptor,
-  type PreparedExecution
-} from '@myagentroam/protocol';
+import type { PreparedExecution } from '@myagentroam/protocol';
 
 export interface NodeResourceScope {
   readonly nodeId: string;
@@ -23,14 +19,6 @@ export function matchesNodeOperation(
     (scope.nodeId === undefined || scope.nodeId === target.nodeId) &&
     (scope.workspaceId === undefined || scope.workspaceId === target.workspaceId)
   );
-}
-
-/** Ordinary bytes are finite; staged writes still require a separately authorized commit. */
-export function isOrdinaryFileStream(descriptor: DirectTransferDescriptor): boolean {
-  return descriptor.direction === 'UPLOAD'
-    ? descriptor.uploadId !== undefined
-    : descriptor.resource.kind === 'GIT_COMMIT_BLOB' ||
-        !isComposerAttachmentResourcePath(descriptor.resource.path);
 }
 
 export interface UserNodeAuthorization {
