@@ -106,7 +106,6 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
           chunks: files.readDirect(workspace, {
             path: descriptor.resource.path,
             size: descriptor.size,
-            revision: descriptor.revision,
             ...(descriptor.range === undefined ? {} : { range: descriptor.range })
           })
         };

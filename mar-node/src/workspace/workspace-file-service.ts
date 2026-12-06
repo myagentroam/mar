@@ -231,7 +231,6 @@ export class WorkspaceFileService {
     input: {
       readonly path: string;
       readonly size: number;
-      readonly revision: string;
       readonly range?: {
         readonly offset: number;
         readonly length: number;
@@ -240,7 +239,7 @@ export class WorkspaceFileService {
     workspacePath = workspace.path
   ): AsyncIterable<Uint8Array> {
     const source = await this.resolveContentSource(workspace, input.path, workspacePath);
-    yield* streamFileContent(source.path, source.root, input);
+    yield* streamFileContent(source.path, source.root, input.size, input.range);
   }
 
   async directMetadata(
@@ -277,11 +276,9 @@ export class WorkspaceFileService {
       if (offset + length > expectedSize) throw new Error('FILE_RANGE_INVALID');
       const source = await this.resolveContentSource(workspace, input.path, workspacePath);
       const metadata = await describeFileContent(source.path, source.root);
-      if (metadata.size !== expectedSize || metadata.revision !== input.revision)
-        throw new Error('DIRECT_FILE_REVISION_CHANGED');
+      if (metadata.size !== expectedSize) throw new Error('DIRECT_FILE_REVISION_CHANGED');
       return {
-        size: expectedSize,
-        revision: input.revision,
+        ...metadata,
         range: { offset, length }
       };
     }

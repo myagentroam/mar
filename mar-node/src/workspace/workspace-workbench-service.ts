@@ -516,7 +516,6 @@ export class WorkspaceWorkbenchService {
           {
             path: descriptor.resource.path,
             size: descriptor.size,
-            revision: descriptor.revision,
             ...(descriptor.range === undefined ? {} : { range: descriptor.range })
           },
           await this.fileRepository(workspace, input)

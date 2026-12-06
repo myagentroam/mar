@@ -28,6 +28,8 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, relative, resolve, sep, win32 } from 'node:path';
 
 const FILE_READ_LIMIT = 512 * 1024;
+// The download descriptor still requires a revision; ordinary file streams do not pin one.
+const WORKSPACE_DOWNLOAD_REVISION = '0'.repeat(64);
 const DIRECTORY_PAGE_LIMIT = 200;
 const DIRECTORY_PICKER_LIMIT = 200;
 
@@ -451,29 +453,19 @@ export async function readWorkspaceFileContentRange(
   };
 }
 
-/** Opens the authorized file once; reads after admission never resolve or inspect the path again. */
+/** Opens the authorized file once and reads only the requested bytes. */
 export async function* streamFileContent(
   requestedPath: string,
   workspaceRoot: string | undefined,
-  expected: {
-    readonly size: number;
-    readonly revision: string;
-    readonly range?: { readonly offset: number; readonly length: number };
-  }
+  size: number,
+  range?: { readonly offset: number; readonly length: number }
 ): AsyncIterable<Uint8Array> {
   const { path } = await resolveFileContentSource(requestedPath, workspaceRoot);
   const handle = await open(path, 'r');
   try {
-    // Bind the ticket to the opened file before sending any bytes; do not recheck midstream.
-    const metadata = await handle.stat();
-    if (
-      !metadata.isFile() ||
-      metadata.size !== expected.size ||
-      fileSourceRevision(metadata) !== expected.revision
-    )
-      throw new Error('DIRECT_FILE_REVISION_CHANGED');
-    let offset = expected.range?.offset ?? 0;
-    let remaining = expected.range?.length ?? expected.size;
+    // Use actual byte counts, not filesystem identity, to detect length mismatches.
+    let offset = range?.offset ?? 0;
+    let remaining = range?.length ?? size;
     while (remaining > 0) {
       const bytes = Buffer.allocUnsafe(Math.min(remaining, FILE_READ_LIMIT));
       const { bytesRead } = await handle.read(bytes, 0, bytes.length, offset);
@@ -481,6 +473,11 @@ export async function* streamFileContent(
       offset += bytesRead;
       remaining -= bytesRead;
       yield bytes.subarray(0, bytesRead);
+    }
+    if (range === undefined) {
+      // A full read must end at EOF; never send bytes beyond the authorized length.
+      const { bytesRead } = await handle.read(Buffer.allocUnsafe(1), 0, 1, offset);
+      if (bytesRead !== 0) throw new Error('DIRECT_INTEGRITY_FAILED');
     }
   } finally {
     await handle.close();
@@ -493,7 +490,7 @@ export async function describeFileContent(
   workspaceRoot: string | undefined
 ) {
   const { metadata } = await resolveFileContentSource(requestedPath, workspaceRoot);
-  return { size: metadata.size, revision: fileSourceRevision(metadata) };
+  return { size: metadata.size, revision: WORKSPACE_DOWNLOAD_REVISION };
 }
 
 async function resolveFileContentSource(requestedPath: string, workspaceRoot: string | undefined) {

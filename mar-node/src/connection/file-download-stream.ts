@@ -1,8 +1,8 @@
 import type { NodeStream } from '@myagentroam/protocol/node-stream';
 
-/** Moves bytes and checks their count; the file source owns authorization and version checks. */
+/** Moves bytes and checks their count; the file source selects the authorized resource. */
 export async function sendFileDownload(
-  stream: NodeStream,
+  stream: Pick<NodeStream, 'write' | 'endWrite' | typeof Symbol.asyncIterator>,
   chunks: AsyncIterable<Uint8Array>,
   size: number,
   signal: AbortSignal
