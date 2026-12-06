@@ -47,8 +47,20 @@ async function fixture(handleError?: typeof databaseError) {
   const requestNode = vi.fn(async (...args: unknown[]): Promise<unknown> => {
     const operation = args[1];
     const data = args[2] as Record<string, unknown>;
-    if (operation === 'workspace.queue.get')
-      return { queue: { version: 4, paused: false, items: queueItems } };
+    if (operation === 'workspace.queue.get' || operation === 'workspace.queue.reorder') {
+      const items = queueItems.filter(
+        (item) => item.sessionId === data.sessionId && item.workspaceId === data.workspaceId
+      );
+      if (operation === 'workspace.queue.reorder') {
+        const ids = data.queueItemIds as string[];
+        if (
+          ids.length !== items.length ||
+          ids.some((id) => !items.some((item) => item.queueItemId === id))
+        )
+          throw new Error('QUEUE_VERSION_CONFLICT');
+      }
+      return { queue: { version: 4, paused: false, items } };
+    }
     if (operation === 'workspace.queue.message.update') {
       const item = queueItems.find((value) => value.queueItemId === data.queueItemId);
       if (item !== undefined) item.content = String(data.content);
@@ -81,14 +93,19 @@ async function fixture(handleError?: typeof databaseError) {
 
   app.register(
     async (scope) => {
+      const requests = new WeakMap<FastifyRequest, typeof resolved>();
       scope.setErrorHandler((error, _request, reply) => {
         if (handleError !== undefined) return handleError(reply, error);
         const code = error instanceof Error ? error.message : 'NODE_RESPONSE_INVALID';
         return sendError(reply, code === 'QUEUE_VERSION_CONFLICT' ? 409 : 404, code);
       });
+      scope.addHook('preHandler', async (request) => {
+        requests.set(request, await resolve(request as Parameters<typeof resolve>[0]));
+      });
       registerSessionShareResourceRoutes({
         app: scope,
         nodeControl: { requestNode } as never,
+        access: (request) => requests.get(request)!,
         resolve
       });
     },
@@ -173,7 +190,7 @@ describe('Session-share resource routes', () => {
     );
   });
 
-  it('filters Workspace queue results to the fixed Session', async () => {
+  it('reads the normal queue for the fixed Session', async () => {
     const f = await fixture();
     f.setQueueItems([
       {
@@ -197,6 +214,12 @@ describe('Session-share resource routes', () => {
     ]);
     const response = await f.app.inject({ url: '/api/session-shares/share-one/queue' });
     expect(response.statusCode).toBe(200);
+    expect(f.requestNode).toHaveBeenCalledExactlyOnceWith(
+      'node-fixed',
+      'workspace.queue.get',
+      { sessionId: 'session-current', workspaceId: 'workspace-fixed' },
+      expect.objectContaining({ workspaceId: 'workspace-fixed' })
+    );
     expect(response.json().queue.items).toEqual([
       {
         queueItemId: 'own-item',
@@ -269,7 +292,7 @@ describe('Session-share resource routes', () => {
     });
     expect(crossSession.statusCode).toBe(409);
     expect(crossSession.json().error.code).toBe('QUEUE_VERSION_CONFLICT');
-    expect(f.requestNode.mock.calls.map((call) => call[1])).toEqual(['workspace.queue.get']);
+    expect(f.requestNode.mock.calls.map((call) => call[1])).toEqual(['workspace.queue.reorder']);
 
     const reordered = await f.app.inject({
       method: 'PUT',

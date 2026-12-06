@@ -34,6 +34,7 @@ async function fixture() {
   const nodeControl = { requestNode, ownsWorkbenchConnection: vi.fn(() => true) };
   const invalidate = vi.fn();
   const shares = new SessionShares({ store, authorize: async () => true, nodeControl, invalidate });
+  const resolveShare = vi.spyOn(shares, 'resolve');
   const submitMessage = vi.fn(async () => ({ delivery: 'QUEUED' }));
   const interrupt = vi.fn(async () => ({ interrupted: true }));
   const issueFileStream = vi.fn<
@@ -79,12 +80,58 @@ async function fixture() {
     submitMessage,
     interrupt,
     requestNode,
+    resolveShare,
     invalidate,
     nodeControl
   };
 }
 
 describe('Session sharing HTTP adaptation', () => {
+  it('uses the same admitted principal for session actions and scoped resource routes', async () => {
+    const f = await fixture();
+    const paths = ['/session', '/files/direct-metadata?path=notes.txt'];
+    f.requestNode.mockClear();
+    for (const path of paths)
+      expect((await f.app.inject({ url: f.base + path, headers: f.headers })).statusCode).toBe(401);
+    expect(f.requestNode).not.toHaveBeenCalled();
+
+    const auth = await f.app.inject({
+      method: 'POST',
+      url: f.base + '/auth',
+      payload: { password: f.created.password }
+    });
+    expect(auth.statusCode).toBe(200);
+    const headers = { cookie: String(auth.headers['set-cookie']).split(';')[0]! };
+    for (const path of paths) {
+      f.resolveShare.mockClear();
+      expect((await f.app.inject({ url: f.base + path, headers })).statusCode).toBe(200);
+      expect(f.resolveShare).toHaveBeenCalledTimes(1);
+    }
+    expect(
+      f.requestNode.mock.calls.map(([node, operation, data]) => [node, operation, data])
+    ).toEqual([
+      ['node-one', 'session.get', { sessionId: 'session-one', workspaceId: 'workspace-one' }],
+      [
+        'node-one',
+        'workspace.file.direct.metadata',
+        {
+          path: 'notes.txt',
+          sessionId: 'session-one',
+          workspaceId: 'workspace-one'
+        }
+      ]
+    ]);
+    const [sessionCall, fileCall] = f.requestNode.mock.calls;
+    expect(sessionCall?.[3]).toEqual(expect.objectContaining({ userId: 7, channel: true }));
+    expect(fileCall?.[3]).toEqual(sessionCall?.[3]);
+
+    f.requestNode.mockClear();
+    f.rows.delete(f.created.share.id);
+    for (const path of paths)
+      expect((await f.app.inject({ url: f.base + path, headers })).statusCode).toBe(404);
+    expect(f.requestNode).not.toHaveBeenCalled();
+  });
+
   it('only issues file tickets through a link-scoped principal for the original file operations', async () => {
     const f = await fixture();
     const auth = await f.app.inject({

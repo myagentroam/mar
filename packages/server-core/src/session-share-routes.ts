@@ -170,26 +170,14 @@ export function registerSessionShareRoutes(input: {
   void app.register(
     async (scope) => {
       type ShareRequest = FastifyRequest<{ Params: { shareId: string } }>;
-      const resolved = new WeakMap<FastifyRequest, Awaited<ReturnType<SessionShares['resolve']>>>();
-      const authorize = async (request: ShareRequest) => {
-        resolved.set(
-          request,
-          await shares.resolve(request.params.shareId, parseCookies(request)[SESSION_SHARE_COOKIE])
-        );
-      };
+      const resolve = (request: ShareRequest) =>
+        shares.resolve(request.params.shareId, parseCookies(request)[SESSION_SHARE_COOKIE]);
       scope.addHook('onRequest', async (request, reply) => {
         reply.header('cache-control', 'private, no-store');
         if (!isAllowedOrigin(request, publicOrigin))
           return sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
       });
       scope.setErrorHandler((error, _request, reply) => databaseError(reply, error));
-      registerSessionShareResourceRoutes({
-        app: scope,
-        nodeControl,
-        issueFileStream: input.issueFileStream,
-        resolve: (request) =>
-          shares.resolve(request.params.shareId, parseCookies(request)[SESSION_SHARE_COOKIE])
-      });
       scope.post<{ Params: { shareId: string }; Body: unknown }>(
         '/auth',
         async (request, reply) => {
@@ -209,42 +197,56 @@ export function registerSessionShareRoutes(input: {
           }
         }
       );
-      scope.post<{ Params: { shareId: string }; Body: unknown }>(
-        '/messages',
-        { preHandler: authorize },
-        async (request, reply) => {
-          const parsed = messageSchema.safeParse(request.body);
-          if (!parsed.success) return sendError(reply, 400, 'MESSAGE_INVALID');
-          const session = resolved.get(request)!;
-          const { visitor, ...message } = parsed.data;
-          const result = await channels.submitMessage(session.context, {
-            origin: {
-              source: 'WEB_SHARE',
-              channelId: session.record.id,
-              senderId: visitor.visitorId,
-              name: visitor.name
-            },
-            message: {
-              clientMessageId: message.clientMessageId,
-              content: message.content,
-              ...(message.attachmentIds === undefined
-                ? {}
-                : { attachmentIds: message.attachmentIds }),
-              ...(message.deliveryIntent === undefined
-                ? {}
-                : { deliveryIntent: message.deliveryIntent }),
-              ...(message.modelId === undefined ? {} : { modelId: message.modelId }),
-              ...(message.computerUse === undefined ? {} : { computerUse: message.computerUse })
-            }
-          });
-          return reply.code(202).send(result);
-        }
-      );
-      scope.get<{ Params: { shareId: string } }>(
-        '/session',
-        { preHandler: authorize },
-        async (request, reply) => {
-          const { context } = resolved.get(request)!;
+      // Only the login route lives outside this admission boundary. Business adapters use the
+      // resolved target and principal; the existing Session and Node services execute the actions.
+      void scope.register(async (scope) => {
+        const resolved = new WeakMap<
+          FastifyRequest,
+          Awaited<ReturnType<SessionShares['resolve']>>
+        >();
+        const access = (request: FastifyRequest) => resolved.get(request)!;
+        scope.addHook('preHandler', async (request) => {
+          resolved.set(request, await resolve(request as ShareRequest));
+        });
+        registerSessionShareResourceRoutes({
+          app: scope,
+          nodeControl,
+          issueFileStream: input.issueFileStream,
+          access,
+          resolve
+        });
+        scope.post<{ Params: { shareId: string }; Body: unknown }>(
+          '/messages',
+          async (request, reply) => {
+            const parsed = messageSchema.safeParse(request.body);
+            if (!parsed.success) return sendError(reply, 400, 'MESSAGE_INVALID');
+            const session = access(request);
+            const { visitor, ...message } = parsed.data;
+            const result = await channels.submitMessage(session.context, {
+              origin: {
+                source: 'WEB_SHARE',
+                channelId: session.record.id,
+                senderId: visitor.visitorId,
+                name: visitor.name
+              },
+              message: {
+                clientMessageId: message.clientMessageId,
+                content: message.content,
+                ...(message.attachmentIds === undefined
+                  ? {}
+                  : { attachmentIds: message.attachmentIds }),
+                ...(message.deliveryIntent === undefined
+                  ? {}
+                  : { deliveryIntent: message.deliveryIntent }),
+                ...(message.modelId === undefined ? {} : { modelId: message.modelId }),
+                ...(message.computerUse === undefined ? {} : { computerUse: message.computerUse })
+              }
+            });
+            return reply.code(202).send(result);
+          }
+        );
+        scope.get<{ Params: { shareId: string } }>('/session', async (request, reply) => {
+          const { context } = access(request);
           return reply.send(
             await nodeControl.requestNode(
               context.nodeId,
@@ -253,13 +255,9 @@ export function registerSessionShareRoutes(input: {
               { ...context.user, workspaceId: context.workspaceId }
             )
           );
-        }
-      );
-      scope.get<{ Params: { shareId: string } }>(
-        '/profiles',
-        { preHandler: authorize },
-        async (request, reply) => {
-          const { context } = resolved.get(request)!;
+        });
+        scope.get<{ Params: { shareId: string } }>('/profiles', async (request, reply) => {
+          const { context } = access(request);
           if (input.profiles === undefined) throw new Error('RUNNER_PROFILES_UNAVAILABLE');
           const profileContext = await prepareRunnerProfileContext({
             userId: context.user.userId,
@@ -275,101 +273,95 @@ export function registerSessionShareRoutes(input: {
               { ...context.user, workspaceId: context.workspaceId }
             )
           );
-        }
-      );
-      scope.post<{ Params: { shareId: string } }>(
-        '/interrupt',
-        { preHandler: authorize },
-        async (request, reply) => {
-          return reply.code(202).send(await channels.interrupt(resolved.get(request)!.context));
-        }
-      );
-      scope.post<{ Params: { shareId: string }; Body: unknown }>(
-        '/commands',
-        { preHandler: authorize },
-        async (request, reply) => {
-          // Only context compaction is an input-surface action. History and permission controls stay in Console.
-          const parsed = z
-            .object({
-              commandId: z.literal('compact'),
-              input: z.string().min(2).max(20_000),
-              modelId: z.string().min(1).optional()
-            })
-            .strict()
-            .safeParse(request.body);
-          if (!parsed.success) return sendError(reply, 400, 'RUNNER_COMMAND_INVALID');
-          const { commandId, input: commandInput, modelId } = parsed.data;
-          return reply.code(202).send(
-            await channels.executeCommand(resolved.get(request)!.context, {
-              commandId,
-              input: commandInput,
-              ...(modelId === undefined ? {} : { modelId })
-            })
-          );
-        }
-      );
-      scope.route<{
-        Params: { shareId: string };
-        Body: { workbenchConnectionId?: string; watchId?: string; mode?: string; unit?: string };
-      }>({
-        method: ['POST', 'DELETE'],
-        url: '/watch',
-        preHandler: authorize,
-        handler: async (request, reply) => {
-          const { context } = resolved.get(request)!;
-          const body = request.body;
-          if (
-            typeof body?.workbenchConnectionId !== 'string' ||
-            !nodeControl.ownsWorkbenchConnection(
-              context.user.sessionHash,
-              body.workbenchConnectionId
-            ) ||
-            typeof body.watchId !== 'string' ||
-            !/^[A-Za-z0-9_-]{8,128}$/u.test(body.watchId) ||
-            (request.method === 'POST' && body.mode !== 'initial' && body.mode !== 'renew') ||
-            (body.unit !== undefined && body.unit !== 'SEGMENT')
-          )
-            return sendError(reply, 400, 'SESSION_WATCH_INVALID');
-          const result = await nodeControl.requestNode(
-            context.nodeId,
-            request.method === 'DELETE' ? 'session.unwatch' : 'session.watch',
-            {
-              sessionId: context.sessionId,
-              workspaceId: context.workspaceId,
-              workbenchConnectionId: body.workbenchConnectionId,
-              watchId: body.watchId,
-              ...(request.method === 'DELETE' ? {} : { mode: body.mode }),
-              ...(body.unit === undefined ? {} : { unit: body.unit })
-            },
-            { ...context.user, workspaceId: context.workspaceId }
-          );
-          return body.mode === 'renew' ? reply.code(204).send() : reply.send(result);
-        }
-      });
-      scope.get<{
-        Params: { shareId: string };
-        Querystring: { cursor?: string; after?: string; limit?: string; unit?: string };
-      }>('/turns', { preHandler: authorize }, async (request, reply) => {
-        const page = parseWorkbenchPage(request.query);
-        if (
-          page === undefined ||
-          (request.query.unit !== undefined && request.query.unit !== 'SEGMENT')
-        )
-          return sendError(reply, 400, 'EVENT_CURSOR_INVALID');
-        const { context } = resolved.get(request)!;
-        return reply.send(
-          await nodeControl.requestNode(
-            context.nodeId,
-            'session.turns.list',
-            {
-              ...page,
-              sessionId: context.sessionId,
-              workspaceId: context.workspaceId,
-              ...(request.query.unit === undefined ? {} : { unit: request.query.unit })
-            },
-            { ...context.user, workspaceId: context.workspaceId }
-          )
+        });
+        scope.post<{ Params: { shareId: string } }>('/interrupt', async (request, reply) => {
+          return reply.code(202).send(await channels.interrupt(access(request).context));
+        });
+        scope.post<{ Params: { shareId: string }; Body: unknown }>(
+          '/commands',
+          async (request, reply) => {
+            // Only context compaction is an input-surface action. History and permission controls stay in Console.
+            const parsed = z
+              .object({
+                commandId: z.literal('compact'),
+                input: z.string().min(2).max(20_000),
+                modelId: z.string().min(1).optional()
+              })
+              .strict()
+              .safeParse(request.body);
+            if (!parsed.success) return sendError(reply, 400, 'RUNNER_COMMAND_INVALID');
+            const { commandId, input: commandInput, modelId } = parsed.data;
+            return reply.code(202).send(
+              await channels.executeCommand(access(request).context, {
+                commandId,
+                input: commandInput,
+                ...(modelId === undefined ? {} : { modelId })
+              })
+            );
+          }
         );
+        scope.route<{
+          Params: { shareId: string };
+          Body: { workbenchConnectionId?: string; watchId?: string; mode?: string; unit?: string };
+        }>({
+          method: ['POST', 'DELETE'],
+          url: '/watch',
+          handler: async (request, reply) => {
+            const { context } = access(request);
+            const body = request.body;
+            if (
+              typeof body?.workbenchConnectionId !== 'string' ||
+              !nodeControl.ownsWorkbenchConnection(
+                context.user.sessionHash,
+                body.workbenchConnectionId
+              ) ||
+              typeof body.watchId !== 'string' ||
+              !/^[A-Za-z0-9_-]{8,128}$/u.test(body.watchId) ||
+              (request.method === 'POST' && body.mode !== 'initial' && body.mode !== 'renew') ||
+              (body.unit !== undefined && body.unit !== 'SEGMENT')
+            )
+              return sendError(reply, 400, 'SESSION_WATCH_INVALID');
+            const result = await nodeControl.requestNode(
+              context.nodeId,
+              request.method === 'DELETE' ? 'session.unwatch' : 'session.watch',
+              {
+                sessionId: context.sessionId,
+                workspaceId: context.workspaceId,
+                workbenchConnectionId: body.workbenchConnectionId,
+                watchId: body.watchId,
+                ...(request.method === 'DELETE' ? {} : { mode: body.mode }),
+                ...(body.unit === undefined ? {} : { unit: body.unit })
+              },
+              { ...context.user, workspaceId: context.workspaceId }
+            );
+            return body.mode === 'renew' ? reply.code(204).send() : reply.send(result);
+          }
+        });
+        scope.get<{
+          Params: { shareId: string };
+          Querystring: { cursor?: string; after?: string; limit?: string; unit?: string };
+        }>('/turns', async (request, reply) => {
+          const page = parseWorkbenchPage(request.query);
+          if (
+            page === undefined ||
+            (request.query.unit !== undefined && request.query.unit !== 'SEGMENT')
+          )
+            return sendError(reply, 400, 'EVENT_CURSOR_INVALID');
+          const { context } = access(request);
+          return reply.send(
+            await nodeControl.requestNode(
+              context.nodeId,
+              'session.turns.list',
+              {
+                ...page,
+                sessionId: context.sessionId,
+                workspaceId: context.workspaceId,
+                ...(request.query.unit === undefined ? {} : { unit: request.query.unit })
+              },
+              { ...context.user, workspaceId: context.workspaceId }
+            )
+          );
+        });
       });
     },
     { prefix: '/api/session-shares/:shareId' }
