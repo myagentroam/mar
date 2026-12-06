@@ -19,7 +19,6 @@ const runtimeCredentialCapability = (): NonNullable<
   contextGcControl: true,
   contextGcWithThought: true,
   unifiedCompactControl: true,
-  smartCompactControl: true,
   modelSocks5Proxy: true,
   conversationModels: true,
   resourceInput: true,

@@ -5,6 +5,7 @@ import { registerMarAgentModelRoutes } from '../../src/mar-agent-model-routes.js
 import { hashOpaque } from '../../src/session-token.js';
 import { SESSION_COOKIE_NAME } from '../../src/auth.js';
 import type { CurrentUserSession } from '../../src/session.js';
+import { databaseError } from '../../src/domain-errors.js';
 
 const apps: ReturnType<typeof Fastify>[] = [];
 afterEach(async () => {
@@ -49,10 +50,7 @@ function fixture(role: Role = 'admin') {
   registerMarAgentModelRoutes({
     app,
     authorizeNodeRequest: async () => true,
-    databaseError: (reply, error) =>
-      reply
-        .status(error instanceof Error && error.message.startsWith('MAR_AGENT_') ? 400 : 500)
-        .send({ code: error instanceof Error ? error.message : 'INTERNAL_ERROR' }),
+    databaseError,
     database: {
       findCurrentUserSession: (token: string) => sessions[token],
       raw: { execute } as unknown as Pool
@@ -89,7 +87,6 @@ describe('MAR Agent compact management routes', () => {
     expect(response.json()).toEqual({
       configuration: {
         enabled: false,
-        smartCompactEnabled: false,
         modelId: null,
         reasoningEffort: null
       }
@@ -128,7 +125,6 @@ describe('MAR Agent compact management routes', () => {
     const { app, headers, settings } = fixture('admin');
     const payload = {
       enabled: true,
-      smartCompactEnabled: true,
       modelId: 'coding-compact',
       reasoningEffort: 'high'
     };
@@ -157,7 +153,35 @@ describe('MAR Agent compact management routes', () => {
       payload: { enabled: true, modelId: 'removed-model', reasoningEffort: 'high' }
     });
     expect(response.statusCode).toBe(400);
-    expect(response.json()).toEqual({ code: 'MAR_AGENT_COMPACT_MODEL_UNAVAILABLE' });
+    expect(response.json()).toMatchObject({
+      error: { code: 'MAR_AGENT_COMPACT_MODEL_UNAVAILABLE' }
+    });
     expect(settings.size).toBe(0);
+  });
+
+  it('rejects a retired setting without rewriting it and accepts an explicit replacement', async () => {
+    const { app, headers, settings } = fixture('admin');
+    const replacement = { enabled: false, modelId: null, reasoningEffort: null };
+    const retired = { ...replacement, smartCompactEnabled: false };
+    const url = '/api/admin/mar-agent/compact';
+    settings.set('mar_agent_compact', retired);
+
+    const invalid = await app.inject({ url, headers });
+    expect(invalid.statusCode).toBe(400);
+    expect(invalid.json()).toMatchObject({
+      error: {
+        code: 'MAR_AGENT_COMPACT_STORED_CONFIG_INVALID',
+        message: 'The stored Compact configuration is invalid. Save a new Compact configuration.',
+        requestId: expect.any(String)
+      }
+    });
+    expect(settings.get('mar_agent_compact')).toEqual(retired);
+
+    const saved = await app.inject({ url, method: 'PUT', headers, payload: replacement });
+    expect(saved.statusCode).toBe(200);
+    expect(settings.get('mar_agent_compact')).toEqual(replacement);
+    const read = await app.inject({ url, headers });
+    expect(read.statusCode).toBe(200);
+    expect(read.json()).toEqual({ configuration: replacement });
   });
 });

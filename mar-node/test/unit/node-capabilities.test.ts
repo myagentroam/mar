@@ -28,7 +28,6 @@ describe('Node capability version reporting', () => {
         contextGcControl: true,
         contextGcWithThought: true,
         unifiedCompactControl: true,
-        smartCompactControl: true,
         modelSocks5Proxy: true,
         resourceInput: true,
         serviceTiers: ['auto', 'default', 'flex', 'priority', 'fast', 'ultrafast']
@@ -233,6 +232,7 @@ describe('Node capability version reporting', () => {
         expect(sent).toHaveLength(1);
         expect(sent[0]?.payload).toEqual({
           ...initial,
+          durableExecutionInput: true,
           scheduledTasks: { apiVersion: 2 },
           scheduledHourly: true,
           metadata: {

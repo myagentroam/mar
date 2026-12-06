@@ -16,8 +16,6 @@ type Locale = {
   readonly personalOrderTab: string;
   readonly systemConfiguration: string;
   readonly compactTab: string;
-  readonly compactSmartEnabled: string;
-  readonly compactSmartHint: string;
   readonly compactEnabled: string;
   readonly compactModel: string;
   readonly compactEffort: string;
@@ -36,9 +34,6 @@ function locale(english: boolean): Locale {
         personalOrderTab: 'My model order',
         systemConfiguration: 'System Configuration',
         compactTab: 'Advanced',
-        compactSmartEnabled: 'Enable Smart Compact',
-        compactSmartHint:
-          'Allows the main model to request earlier compaction at a natural transition into sustained new work. Turning this off does not affect manual Compact or the automatic 85%/90% capacity safeguards; the dedicated Compact model does not need to be enabled or selected.',
         compactEnabled: 'Enable dedicated Compact model',
         compactModel: 'Model',
         compactEffort: 'Reasoning effort',
@@ -54,9 +49,6 @@ function locale(english: boolean): Locale {
         personalOrderTab: '我的模型顺序',
         systemConfiguration: '系统配置',
         compactTab: '高级',
-        compactSmartEnabled: '启用 Smart Compact',
-        compactSmartHint:
-          '允许主模型在自然进入持续新工作阶段时提前请求整理。关闭不影响手动 Compact，也不影响 85%/90% 自动容量保护；无需启用或选择专用 Compact 模型。',
         compactEnabled: '启用专用 Compact 模型',
         compactModel: '模型',
         compactEffort: '思考强度',
@@ -186,13 +178,17 @@ type CompactMock = {
   setConfiguration: (configuration: Record<string, unknown>) => void;
 };
 
-async function mockCompactEndpoint(page: Page): Promise<CompactMock> {
+async function mockCompactEndpoint(
+  page: Page,
+  initialReadFailure?: { status: number; code: string; message: string; requestId?: string }
+): Promise<CompactMock> {
   const models = compactModels();
   await page.route(/\/api\/admin\/mar-agent\/models$/u, (route) => json(route, { models }));
   await page.route(/\/api\/admin\/mar-agent\/codex-credentials$/u, (route) =>
     json(route, { credentials: [] })
   );
   let configuration: Record<string, unknown> = { ...defaultDisabledConfiguration };
+  let readFailure = initialReadFailure;
   let reads = 0;
   let requests = 0;
   const writes: Record<string, unknown>[] = [];
@@ -200,12 +196,17 @@ async function mockCompactEndpoint(page: Page): Promise<CompactMock> {
     requests += 1;
     if (route.request().method() === 'GET') {
       reads += 1;
+      if (readFailure !== undefined) {
+        const { status, ...error } = readFailure;
+        return json(route, { error }, status);
+      }
       return json(route, { configuration });
     }
     if (route.request().method() === 'PUT') {
       const body = route.request().postDataJSON() as Record<string, unknown>;
       writes.push(body);
       configuration = body;
+      readFailure = undefined;
       return json(route, { configuration });
     }
     return json(route, {}, 405);
@@ -242,9 +243,6 @@ async function openMarAgentManagement(page: Page, strings: Locale): Promise<void
 
 function compactFormItems(panel: Locator, page: Page, strings: Locale) {
   return {
-    smartEnabled: panel.locator('.mar-ui-form-item').filter({
-      has: page.getByText(strings.compactSmartEnabled, { exact: true })
-    }),
     enabled: panel.locator('.mar-ui-form-item').filter({
       has: page.getByText(strings.compactEnabled, { exact: true })
     }),
@@ -413,32 +411,18 @@ for (const english of [false, true]) {
     const effortSelect = items.effort.getByRole('combobox');
     const saveButton = panel.getByRole('button', { name: strings.compactSave, exact: true });
 
-    // Compact owns four deployment-wide fields, with Smart Compact independent of the dedicated model.
-    await expect(panel.locator('.mar-ui-form-item')).toHaveCount(4);
-    await expect(panel.getByRole('switch')).toHaveCount(2);
+    // Only the dedicated model configuration remains, with one switch and two selections.
+    await expect(panel.locator('.mar-ui-form-item')).toHaveCount(3);
+    await expect(panel.getByRole('switch')).toHaveCount(1);
     await expect(panel.getByRole('combobox')).toHaveCount(2);
     await expect(panel.getByRole('checkbox')).toHaveCount(0);
     await expect(panel.getByRole('radio')).toHaveCount(0);
     await expect(panel.getByText(/标准|高密度|Standard|High-density/u)).toHaveCount(0);
 
     // Initial authority: disabled configuration without model or effort.
-    await expect(items.smartEnabled.getByRole('switch')).not.toBeChecked();
     await expect(items.enabled.getByRole('switch')).not.toBeChecked();
-    await expect(panel.getByText(strings.compactSmartHint, { exact: true })).toBeVisible();
-    await expect(modelSelect).not.toContainText('coding');
+    await expect(modelSelect).not.toHaveAttribute('placeholder', 'coding');
     await expect(effortSelect).toBeDisabled();
-
-    // Smart Compact is independent: it can be saved with no dedicated model selected.
-    await items.smartEnabled.getByRole('switch').click();
-    await saveButton.click();
-    await expect.poll(() => mock.writes().length).toBe(1);
-    expect(mock.writes()[0]).toEqual({
-      enabled: false,
-      smartCompactEnabled: true,
-      modelId: null,
-      reasoningEffort: null
-    });
-    await expect(items.smartEnabled.getByRole('switch')).toBeChecked();
 
     // Enabling without a model is blocked by the form rules before any request.
     await items.enabled.getByRole('switch').click();
@@ -446,7 +430,7 @@ for (const english of [false, true]) {
     await saveButton.click();
     await expect(page.getByText(strings.compactModelRequired, { exact: true })).toBeVisible();
     await expect(page.getByText(strings.compactEffortRequired, { exact: true })).toBeVisible();
-    expect(mock.writes()).toHaveLength(1);
+    expect(mock.writes()).toHaveLength(0);
 
     // Candidates come from the managed model directory; the preferred organization model is
     // offered first and disabled models cannot be picked.
@@ -457,7 +441,7 @@ for (const english of [false, true]) {
 
     // Effort follows each model's public effort list and its declared default.
     await selectModel(page, items, 'coding');
-    await expect(modelSelect).toContainText('coding');
+    await expect(modelSelect).toHaveAttribute('placeholder', 'coding');
     await expect(effortSelect).toContainText('high');
     await effortSelect.click();
     await expect(page.getByRole('option', { name: 'low', exact: true })).toBeVisible();
@@ -478,42 +462,38 @@ for (const english of [false, true]) {
     await expect(effortSelect).toContainText('high');
 
     await saveButton.click();
-    await expect.poll(() => mock.writes().length).toBe(2);
-    expect(mock.writes()[1]).toEqual({
+    await expect.poll(() => mock.writes().length).toBe(1);
+    expect(mock.writes()[0]).toEqual({
       enabled: true,
-      smartCompactEnabled: true,
       modelId: 'coding-anthropic',
       reasoningEffort: 'high'
     });
     await expect(page.getByText(strings.compactSaved, { exact: true }).last()).toBeVisible();
     await expect(items.enabled.getByRole('switch')).toBeChecked();
-    await expect(modelSelect).toContainText('coding');
+    await expect(modelSelect).toHaveAttribute('placeholder', 'coding');
     await expect(effortSelect).toContainText('high');
 
     // Reopening the tab re-reads the server state instead of keeping a local copy.
     await page.getByRole('tab', { name: strings.modelTab, exact: true }).click();
     mock.setConfiguration({
       enabled: true,
-      smartCompactEnabled: false,
       modelId: 'luna-responses',
       reasoningEffort: 'medium'
     });
     const readsAfterSave = mock.reads();
     await openCompactTab(page, strings);
     await expect.poll(() => mock.reads()).toBe(readsAfterSave + 1);
-    await expect(items.smartEnabled.getByRole('switch')).not.toBeChecked();
     await expect(items.enabled.getByRole('switch')).toBeChecked();
-    await expect(modelSelect).toContainText('luna');
+    await expect(modelSelect).toHaveAttribute('placeholder', 'luna');
     await expect(effortSelect).toContainText('medium');
 
     // Disabling keeps the selected model but turns the dedicated model off.
     await items.enabled.getByRole('switch').click();
     await expect(items.enabled.getByRole('switch')).not.toBeChecked();
     await saveButton.click();
-    await expect.poll(() => mock.writes().length).toBe(3);
-    expect(mock.writes()[2]).toEqual({
+    await expect.poll(() => mock.writes().length).toBe(2);
+    expect(mock.writes()[1]).toEqual({
       enabled: false,
-      smartCompactEnabled: false,
       modelId: 'luna-responses',
       reasoningEffort: 'medium'
     });
@@ -524,17 +504,17 @@ for (const english of [false, true]) {
     await page.getByRole('tab', { name: strings.modelTab, exact: true }).click();
     await openCompactTab(page, strings);
     await expect.poll(() => mock.reads()).toBe(readsBeforeTabSwitch + 1);
-    await expect(items.smartEnabled.getByRole('switch')).not.toBeChecked();
     await expect(items.enabled.getByRole('switch')).not.toBeChecked();
-    await expect(modelSelect).toContainText('luna');
+    await expect(modelSelect).toHaveAttribute('placeholder', 'luna');
     await expect(effortSelect).toContainText('medium');
     expect(mock.writes()).toHaveLength(writesBeforeTabSwitch);
 
-    // Navigating away cancels an unsaved Smart Compact draft and reloads server state.
-    await items.smartEnabled.getByRole('switch').click();
+    // Navigating away discards an unsaved change to the dedicated Compact switch.
+    await items.enabled.getByRole('switch').click();
+    await expect(items.enabled.getByRole('switch')).toBeChecked();
     await page.getByRole('tab', { name: strings.modelTab, exact: true }).click();
     await openCompactTab(page, strings);
-    await expect(items.smartEnabled.getByRole('switch')).not.toBeChecked();
+    await expect(items.enabled.getByRole('switch')).not.toBeChecked();
     expect(mock.writes()).toHaveLength(writesBeforeTabSwitch);
 
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
@@ -582,6 +562,68 @@ for (const role of ['ORG_ADMIN', 'MEMBER'] as const) {
   });
 }
 
+test('MAR Agent Compact settings replace an invalid stored configuration only on save', async ({
+  page
+}) => {
+  test.setTimeout(150_000);
+  const strings = locale(true);
+  await mockMarAgentConsole(page, true, {
+    role: 'ADMIN',
+    licenseState: 'ENTERPRISE_VALID',
+    managementWritable: true
+  });
+  await mockOrganizations(page);
+  const mock = await mockCompactEndpoint(page, {
+    status: 400,
+    code: 'MAR_AGENT_COMPACT_STORED_CONFIG_INVALID',
+    message: 'The stored Compact configuration is invalid.',
+    requestId: 'compact-read-1'
+  });
+
+  await openMarAgentManagement(page, strings);
+  const { panel, items } = await openCompactTab(page, strings);
+  const hint = panel.getByText(/The saved Compact configuration is invalid/u);
+  await expect(hint).toBeVisible();
+  await expect(hint).toContainText('MAR_AGENT_COMPACT_STORED_CONFIG_INVALID');
+  await expect(hint).toContainText('compact-read-1');
+  await expect(items.enabled.getByRole('switch')).not.toBeChecked();
+  expect(mock.writes()).toEqual([]);
+
+  await items.enabled.getByRole('switch').click();
+  await selectModel(page, items, 'coding');
+  await panel.getByRole('button', { name: strings.compactSave, exact: true }).click();
+  await expect(hint).toHaveCount(0);
+  expect(mock.writes()).toEqual([
+    { enabled: true, modelId: 'coding-anthropic', reasoningEffort: 'high' }
+  ]);
+});
+
+test('MAR Agent Compact settings cannot overwrite configuration on an unrelated read failure', async ({
+  page
+}) => {
+  test.setTimeout(150_000);
+  const strings = locale(true);
+  await mockMarAgentConsole(page, true, {
+    role: 'ADMIN',
+    licenseState: 'ENTERPRISE_VALID',
+    managementWritable: true
+  });
+  await mockOrganizations(page);
+  const mock = await mockCompactEndpoint(page, {
+    status: 503,
+    code: 'INTERNAL_ERROR',
+    message: 'Unable to read Compact settings.'
+  });
+
+  await openMarAgentManagement(page, strings);
+  const { panel } = await openCompactTab(page, strings, false);
+  await expect(page.getByText(/Unable to read Compact settings/u)).toBeVisible();
+  await expect(
+    panel.getByRole('button', { name: strings.compactSave, exact: true })
+  ).toBeDisabled();
+  expect(mock.writes()).toEqual([]);
+});
+
 test('MAR Agent Compact settings stay read-only under a frozen license en-US', async ({ page }) => {
   test.setTimeout(150_000);
   await mockMarAgentConsole(page, true, {
@@ -597,9 +639,8 @@ test('MAR Agent Compact settings stay read-only under a frozen license en-US', a
   const { panel, items } = await openCompactTab(page, enStrings, false);
 
   await expect.poll(() => mock.reads()).toBe(1);
-  await expect(panel.getByRole('switch')).toHaveCount(2);
-  await expect(panel.getByRole('switch').nth(0)).toBeDisabled();
-  await expect(panel.getByRole('switch').nth(1)).toBeDisabled();
+  await expect(panel.getByRole('switch')).toHaveCount(1);
+  await expect(panel.getByRole('switch')).toBeDisabled();
   await expect(items.model.getByRole('combobox')).toBeDisabled();
   await expect(items.effort.getByRole('combobox')).toBeDisabled();
   await expect(
@@ -628,7 +669,7 @@ test('MAR Agent Compact settings fit a 320px viewport without horizontal overflo
   const { items } = await openCompactTab(page, zhStrings);
   await expect.poll(() => mock.reads()).toBe(1);
   await expect(items.enabled.getByRole('switch')).toBeChecked();
-  await expect(items.model.getByRole('combobox')).toContainText('coding');
+  await expect(items.model.getByRole('combobox')).toHaveAttribute('placeholder', 'coding');
 
   const metrics = await page.evaluate(() => {
     const section = document.querySelector<HTMLElement>('.compact-settings');
@@ -659,7 +700,7 @@ test('MAR Agent Compact settings fit a 390px mobile viewport en-US', async ({ pa
   await openMarAgentManagement(page, enStrings);
   const { panel, items } = await openCompactTab(page, enStrings);
   await expect.poll(() => mock.reads()).toBe(1);
-  await expect(panel.locator('.mar-ui-form-item')).toHaveCount(4);
+  await expect(panel.locator('.mar-ui-form-item')).toHaveCount(3);
   await expect(items.effort.getByRole('combobox')).toContainText('high');
 
   const metrics = await page.evaluate(() => {

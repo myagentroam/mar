@@ -85,8 +85,7 @@ export function parseModelInputMetadata(value: unknown): ModelInputMetadata | un
     ...(typeof metadata.extensionId === 'string' && metadata.extensionId.length <= 128
       ? { extensionId: metadata.extensionId }
       : {}),
-    ...(metadata.truncated === true ? { truncated: true } : {}),
-    ...(metadata.smartCompaction === true ? { smartCompaction: true as const } : {})
+    ...(metadata.truncated === true ? { truncated: true } : {})
   };
 }
 
@@ -104,7 +103,6 @@ export function inputMetadataFromRecord(record: SessionRecord): ModelInputMetada
     ...(typeof payload.clientMessageId === 'string'
       ? { clientMessageId: payload.clientMessageId }
       : {}),
-    ...(payload.smartCompaction === true ? { smartCompaction: true as const } : {}),
     ...(typeof source?.extensionId === 'string' && source.extensionId.length <= 128
       ? { extensionId: source.extensionId }
       : {})

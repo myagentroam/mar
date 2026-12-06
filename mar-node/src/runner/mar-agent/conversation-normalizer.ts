@@ -1871,8 +1871,6 @@ function projectToolPresentation(
     });
     return parsed.success ? parsed.data : { kind: 'TOOL_SEARCH' };
   }
-  if (toolName === 'smart_compact')
-    return { kind: 'COMPACT_REQUEST', ...(data.status === 'accepted' ? { accepted: true } : {}) };
   const category =
     toolName === 'web_search'
       ? 'WEB_SEARCH'

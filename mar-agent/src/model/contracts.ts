@@ -29,7 +29,6 @@ export interface ModelInputMetadata {
   clientMessageId?: string;
   extensionId?: string;
   truncated?: true;
-  smartCompaction?: true;
 }
 
 /** SDK-owned provenance. Text labels never grant instruction authority. */

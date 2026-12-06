@@ -59,7 +59,6 @@ export interface ToolRuntimeContext {
   host: ToolHost;
   imageStore?: ToolImageStore;
   todo: TodoStore;
-  requestSmartCompact?: () => void;
   mode: ExecutionMode;
   sessionId: string;
   executionId: string;

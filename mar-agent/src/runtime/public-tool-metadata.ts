@@ -14,7 +14,6 @@ export type PublicToolMetadata = (
     }
   | { name: string; description?: string; source?: string }
   | { tools: string[] }
-  | { status: 'accepted' }
 ) & { hostedToolKind?: 'WEB_SEARCH' | 'WEB_FETCH' };
 
 /** Public metadata only; page bodies and skill instructions stay in the bounded output. */
@@ -30,7 +29,6 @@ export function publicToolMetadata(
     value.tools.every((name) => typeof name === 'string')
   )
     return { tools: value.tools.slice(0, 20).map((name: string) => name.slice(0, 512)) };
-  if (toolName === 'smart_compact' && value.status === 'accepted') return { status: 'accepted' };
   if (toolName === 'web_search') {
     const entries = Array.isArray(value.results)
       ? value.results

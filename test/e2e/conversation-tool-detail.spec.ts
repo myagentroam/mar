@@ -680,8 +680,7 @@ for (const { width, theme, locale } of [
     const sleepBounds = await sleep.locator('.mar-conversation-detail-body').boundingBox();
     for (const [name, expected] of [
       ['tool_search', 'tools <query>'],
-      ['view_image', '/fixture/example.png'],
-      ['smart_compact', locale === 'en-US' ? 'Compaction request accepted' : '已接受压缩请求']
+      ['view_image', '/fixture/example.png']
     ] as const) {
       const row = page
         .locator('details.conversation-tool-detail')
@@ -724,13 +723,6 @@ for (const { width, theme, locale } of [
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true
     );
-    const compact = page
-      .locator('details.conversation-tool-detail')
-      .filter({ hasText: 'smart_compact' })
-      .first()
-      .locator('.compact-detail');
-    await compact.scrollIntoViewIfNeeded();
-    await expectUnclippedDetail(compact);
     await page.screenshot({
       path: testInfo.outputPath(`compact-details-${width}-${theme}.png`),
       fullPage: true
@@ -1497,9 +1489,7 @@ for (const width of [1280, 390]) {
   });
 }
 
-test('renders image, search and compact details within the ordinary tool group', async ({
-  page
-}) => {
+test('renders image and search details within the ordinary tool group', async ({ page }) => {
   await page.goto(`${fixture.url}conversation-tool-detail.html?timeline&unified&specialized`);
   const process = page.locator('.process-heading').first();
   if ((await process.getAttribute('aria-expanded')) === 'false') await process.click();
@@ -1507,8 +1497,7 @@ test('renders image, search and compact details within the ordinary tool group',
   for (const group of await groups.all()) await group.locator('> summary').click();
   for (const [name, expected] of [
     ['view_image', '/fixture/image.png'],
-    ['tool_search', 'mcp__example'],
-    ['smart_compact', 'Compaction request accepted']
+    ['tool_search', 'mcp__example']
   ] as const) {
     const row = page.locator('details.conversation-tool-detail').filter({ hasText: name }).first();
     await row.locator(':scope > summary').click();
@@ -1541,7 +1530,7 @@ for (const [width, theme] of [
         .locator('details.conversation-record-group:not([data-tool-presentation])')
         .all())
         await group.locator('> summary').click();
-      for (const name of ['view_image', 'tool_search', 'smart_compact']) {
+      for (const name of ['view_image', 'tool_search']) {
         const detail = page
           .locator('details.conversation-tool-detail')
           .filter({ hasText: name })

@@ -57,59 +57,31 @@ const ticket = {
   signature: 'a'.repeat(64)
 };
 
-describe('Smart Compact control', () => {
-  it('defaults legacy deployment settings to off and keeps the switch independent of dedicated compaction', () => {
-    const legacy = { enabled: false, modelId: null, reasoningEffort: null };
-    expect(marAgentCompactConfigurationSchema.parse(legacy)).toEqual({
-      ...legacy,
-      smartCompactEnabled: false
-    });
+describe('Retired Smart Compact wire fields', () => {
+  it('keeps dedicated Compact settings strict', () => {
+    const configuration = { enabled: false, modelId: null, reasoningEffort: null };
+    expect(marAgentCompactConfigurationSchema.parse(configuration)).toEqual(configuration);
     expect(
-      marAgentCompactConfigurationSchema.parse({ ...legacy, smartCompactEnabled: true })
-    ).toEqual({ ...legacy, smartCompactEnabled: true });
-    expect(
-      marAgentCompactConfigurationSchema.safeParse({ ...legacy, smartCompactEnabled: 'true' })
+      marAgentCompactConfigurationSchema.safeParse({ ...configuration, smartCompactEnabled: true })
         .success
     ).toBe(false);
   });
 
-  it.each([undefined, false, true])(
-    'accepts the explicit Node capability %s without requiring it on legacy Nodes',
-    (smartCompactControl) => {
-      const value = {
-        apiVersion: 1,
-        websocket: true,
-        httpVersions: ['1.1'],
-        ...(smartCompactControl === undefined ? {} : { smartCompactControl })
-      };
-      expect(marAgentRuntimeCredentialCapabilitySchema.parse(value).smartCompactControl).toBe(
-        smartCompactControl
-      );
-    }
-  );
+  it('rejects retired capabilities on Node manifests', () => {
+    const current = { apiVersion: 1, websocket: true, httpVersions: ['1.1'] };
+    expect(marAgentRuntimeCredentialCapabilitySchema.parse(current)).toEqual(current);
+    expect(
+      marAgentRuntimeCredentialCapabilitySchema.safeParse({ ...current, smartCompactControl: true })
+        .success
+    ).toBe(false);
+  });
 
-  it.each([undefined, false, true])(
-    'preserves runtime-only Smart Compact %s without making it model management state',
-    (smartCompactEnabled) => {
-      const value = {
-        ...baseModel,
-        credential: { type: 'INLINE_API_KEY', value: 'fixture' },
-        ...(smartCompactEnabled === undefined ? {} : { smartCompactEnabled })
-      };
-      expect(marAgentRuntimeModelConfigurationSchema.parse(value).smartCompactEnabled).toBe(
-        smartCompactEnabled
-      );
-      expect(marAgentStoredModelConfigurationSchema.safeParse(value).success).toBe(
-        smartCompactEnabled === undefined
-      );
-      expect(
-        marAgentRuntimeModelConfigurationSchema.safeParse({
-          ...value,
-          smartCompactEnabled: 'false'
-        }).success
-      ).toBe(false);
-    }
-  );
+  it('strips the retired runtime-only model field from old snapshots', () => {
+    const current = { ...baseModel, credential: { type: 'INLINE_API_KEY', value: 'key' } };
+    expect(
+      marAgentRuntimeModelConfigurationSchema.parse({ ...current, smartCompactEnabled: true })
+    ).toEqual(marAgentRuntimeModelConfigurationSchema.parse(current));
+  });
 });
 
 describe('Static model SOCKS5 configuration', () => {

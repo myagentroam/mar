@@ -97,7 +97,6 @@ export const conversationUiEnUS = {
       unavailable: 'Output not provided',
       empty: 'No output',
       lineRange: 'Line range: {range}',
-      compactAccepted: 'Compaction request accepted',
       truncated: '[Truncated]',
       showMore: 'Show more',
       showLess: 'Show less',

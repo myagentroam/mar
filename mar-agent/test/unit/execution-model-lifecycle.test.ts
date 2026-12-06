@@ -23,8 +23,7 @@ it('binds the model request snapshot and adopts its accepted media', async () =>
     compactPending: () => false,
     startCompact: () => {},
     updateBoundary,
-    initialUsage: undefined,
-    initialSmartTokens: undefined
+    initialUsage: undefined
   } as never);
   const request = { messages: [...messages] } as never;
   await Array.fromAsync(model.start(request));

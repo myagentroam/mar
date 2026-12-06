@@ -605,8 +605,7 @@ describe('MAR tool presentation projection', () => {
       { query: 'files' },
       { tools: ['mcp__files'], schemas: [{ private: true }] },
       { kind: 'TOOL_SEARCH', query: 'files', tools: ['mcp__files'] }
-    ],
-    ['smart_compact', {}, { status: 'accepted' }, { kind: 'COMPACT_REQUEST', accepted: true }]
+    ]
   ])('projects only public %s detail facts', (name, input, data, expected) => {
     const normalizer = new MarAgentConversationNormalizer();
     normalizer.normalize(event({ type: 'tool.started', callId: name, toolName: name, input }));

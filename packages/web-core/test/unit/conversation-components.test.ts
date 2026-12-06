@@ -150,7 +150,7 @@ it('preserves generic public text, truncation, empty snapshots and legacy agent 
   expect(legacyHtml).toContain('legacy input');
 });
 
-it('retains explicit empty search, failed compact output and input truncation without duplicated input', async () => {
+it('retains explicit empty search, failed image view output and input truncation without duplicated input', async () => {
   const search = conversationItem('empty-search', 'tool_call', {
     toolName: 'tool_search',
     inputSummary: 'private query record',
@@ -162,18 +162,19 @@ it('retains explicit empty search, failed compact output and input truncation wi
   expect(searchHtml).toContain('Input:');
   expect(searchHtml).toContain('[Truncated]');
   expect(searchHtml).not.toContain('private query record');
-  const compact = {
-    ...conversationItem('failed-compact', 'tool_call', {
-      toolName: 'smart_compact',
+  const failedImage = {
+    ...conversationItem('failed-image', 'tool_call', {
+      toolName: 'view_image',
       output: { blocks: [{ channel: 'TEXT', text: 'request rejected' }], truncation: 'SOURCE' },
-      toolPresentation: { kind: 'COMPACT_REQUEST' }
+      toolPresentation: { kind: 'IMAGE_VIEW' }
     }),
     status: 'FAILED'
   };
-  const compactHtml = await render(ConversationToolDetail, { item: compact });
-  expect(compactHtml).toContain('request rejected');
-  expect(compactHtml.indexOf('request rejected')).toBeLessThan(compactHtml.indexOf('[Truncated]'));
-  expect(compactHtml).not.toContain('Compaction request accepted');
+  const failedImageHtml = await render(ConversationToolDetail, { item: failedImage });
+  expect(failedImageHtml).toContain('request rejected');
+  expect(failedImageHtml.indexOf('request rejected')).toBeLessThan(
+    failedImageHtml.indexOf('[Truncated]')
+  );
 });
 
 it.each(['en-US', 'zh-CN'] as const)(
@@ -188,11 +189,6 @@ it.each(['en-US', 'zh-CN'] as const)(
           'IMAGE_VIEW',
           { path: '/fixture/a.png', mimeType: 'image/png', width: 10, height: 20 },
           '/fixture/a.png'
-        ],
-        [
-          'COMPACT_REQUEST',
-          { accepted: true },
-          locale === 'en-US' ? 'Compaction request accepted' : '已接受压缩请求'
         ]
       ] as const) {
         const item = conversationItem(kind, 'tool_call', {

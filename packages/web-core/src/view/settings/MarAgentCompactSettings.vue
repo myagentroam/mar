@@ -7,7 +7,7 @@ import { MarButton } from '@myagentroam/mar-ui/button';
 import { showMessage } from '../../service/message-feedback-service.js';
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue';
 import {
   resolveMarAgentDefaultReasoningEffort,
   type MarAgentCompactConfiguration,
@@ -17,6 +17,7 @@ import { createMarAgentCompactService } from '../../service/mar-agent-compact-se
 import { translate } from '../../service/locale-preference-service';
 import { orderMarAgentReasoningEfforts } from '../../util/mar-agent-reasoning-effort.js';
 import { errorMessage } from '../../util/workbench-presentation';
+import type { ApiError } from '../../util/api-error.js';
 
 const props = defineProps<{
   request: <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -28,15 +29,16 @@ const lifetime = new AbortController();
 const form = ref<FormInstance>();
 const busy = ref(false);
 const ready = ref(false);
+const invalidConfiguration = shallowRef<ApiError>();
 const refreshing = ref(false);
 const saving = ref(false);
 const models = ref<MarAgentModelSummary[]>([]);
-const draft = reactive<MarAgentCompactConfiguration>({
-  smartCompactEnabled: false,
+const emptyDraft: MarAgentCompactConfiguration = {
   enabled: false,
   modelId: null,
   reasoningEffort: null
-});
+};
+const draft = reactive<MarAgentCompactConfiguration>({ ...emptyDraft });
 const candidates = computed(() =>
   [...models.value].sort((left, right) => {
     const preferred = (model: MarAgentModelSummary) =>
@@ -96,7 +98,8 @@ async function load(showRefresh = false) {
     const result = await service.load(lifetime.signal);
     if (lifetime.signal.aborted) return;
     models.value = result.models;
-    Object.assign(draft, result.configuration);
+    invalidConfiguration.value = result.invalidConfiguration;
+    Object.assign(draft, result.configuration ?? emptyDraft);
     ready.value = true;
   } catch (error) {
     if (!lifetime.signal.aborted) showMessage(errorMessage(error), 'error', error);
@@ -114,6 +117,7 @@ async function save() {
     const configuration = await service.save({ ...draft }, lifetime.signal);
     if (lifetime.signal.aborted) return;
     Object.assign(draft, configuration);
+    invalidConfiguration.value = undefined;
     showMessage(translate('marAgentModels.compactSaved'), 'success');
   } catch (error) {
     if (!lifetime.signal.aborted) showMessage(errorMessage(error), 'error', error);
@@ -130,7 +134,13 @@ onBeforeUnmount(() => lifetime.abort());
 
 <template>
   <section v-mar-loading:page="busy && !ready" class="compact-settings">
-    <p class="compact-hint">{{ translate('marAgentModels.compactHint') }}</p>
+    <p class="compact-hint">
+      {{
+        invalidConfiguration
+          ? errorMessage(invalidConfiguration, translate('marAgentModels.compactReplacementHint'))
+          : translate('marAgentModels.compactHint')
+      }}
+    </p>
     <MarForm
       ref="form"
       :model="draft"
@@ -138,15 +148,6 @@ onBeforeUnmount(() => lifetime.abort());
       label-position="top"
       :disabled="!writable || busy || !ready"
     >
-      <MarFormItem
-        :label="translate('marAgentModels.compactSmartEnabled')"
-        prop="smartCompactEnabled"
-      >
-        <div class="compact-smart-setting">
-          <MarSwitch v-model="draft.smartCompactEnabled" />
-          <p class="compact-smart-hint">{{ translate('marAgentModels.compactSmartHint') }}</p>
-        </div>
-      </MarFormItem>
       <MarFormItem :label="translate('marAgentModels.compactEnabled')" prop="enabled">
         <MarSwitch v-model="draft.enabled" />
       </MarFormItem>
@@ -205,19 +206,11 @@ onBeforeUnmount(() => lifetime.abort());
   font-size: var(--mar-font-size-body);
   line-height: 1.6;
   margin: 0 0 1rem;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 .compact-settings :deep(.mar-ui-select) {
   width: 100%;
-}
-.compact-smart-setting {
-  display: grid;
-  gap: 0.5rem;
-}
-.compact-smart-hint {
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-body);
-  line-height: 1.6;
-  margin: 0;
 }
 .compact-actions {
   display: flex;

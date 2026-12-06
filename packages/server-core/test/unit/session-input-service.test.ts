@@ -82,7 +82,7 @@ describe('SessionInputService execution entry', () => {
   );
 
   it.each(['compact', 'plan'])(
-    'keeps the %s command available on legacy Nodes while disabled Smart Compact still gates conversations',
+    'prepares the %s command and regular messages without the retired capability',
     async (commandId) => {
       const model = marAgentStoredModelConfigurationSchema.parse({
         id: 'main',
@@ -124,32 +124,27 @@ describe('SessionInputService execution entry', () => {
       expect(requestNode).toHaveBeenCalledWith(
         'legacy',
         'session.command.execute',
+        expect.objectContaining({ commandId }),
         expect.objectContaining({
-          commandId,
-          marAgentModel: expect.objectContaining({ smartCompactEnabled: false })
+          preparedExecution: expect.objectContaining({
+            model: expect.objectContaining({ selected: expect.objectContaining({ id: 'main' }) })
+          })
         }),
-        expect.any(Object),
         undefined
       );
-      expect(requestNode.mock.calls[0]?.[2]).not.toHaveProperty('purpose');
+      expect(requestNode.mock.calls[0]?.[3].preparedExecution?.model?.selected).not.toHaveProperty(
+        'smartCompactEnabled'
+      );
       requestNode.mockClear();
-      const forgedMessage = {
+      const message = {
         modelId: 'main',
         clientMessageId: 'message',
-        content: 'continue',
-        purpose: 'compact'
+        content: 'continue'
       };
-      await expect(service.submitMessage(context, forgedMessage)).rejects.toThrow(
-        'CAPABILITY_VERSION_UNSUPPORTED'
-      );
-      await expect(
-        service.executeCommand(context, {
-          commandId: 'unknown',
-          input: '/unknown',
-          modelId: 'main'
-        })
-      ).rejects.toThrow('CAPABILITY_VERSION_UNSUPPORTED');
-      expect(requestNode).not.toHaveBeenCalled();
+      await expect(service.submitMessage(context, message)).resolves.toEqual({ accepted: true });
+      const prepared = requestNode.mock.calls[0]?.[3].preparedExecution?.model;
+      expect(prepared?.selected).toMatchObject({ id: 'main' });
+      expect(prepared?.selected).not.toHaveProperty('smartCompactEnabled');
     }
   );
 
@@ -183,14 +178,22 @@ describe('SessionInputService execution entry', () => {
         parentSessionId: 'parent',
         modelId: 'selected',
         access: 'auto',
-        secretEnvironment: { TOKEN: 'private', MAR_USERNAME: 'alice' },
-        marAgentRuntimeScopeId: 'scope',
         __marctlOrigin: { sessionId: 'source', name: 'Source' },
         __suppressNotifications: true
       }),
-      { userId: 7, sessionHash: 'fingerprint', workspaceId: 'workspace' },
+      {
+        userId: 7,
+        sessionHash: 'fingerprint',
+        workspaceId: 'workspace',
+        preparedExecution: expect.objectContaining({
+          environment: { TOKEN: 'private', MAR_USERNAME: 'alice' },
+          model: expect.objectContaining({ runtimeScopeId: 'scope' })
+        })
+      },
       undefined
     );
+    expect(f.requestNode.mock.calls[0]?.[2]).not.toHaveProperty('secretEnvironment');
+    expect(f.requestNode.mock.calls[0]?.[2]).not.toHaveProperty('marAgentRuntimeScopeId');
     expect(result).not.toHaveProperty('secretEnvironment');
     await vi.waitFor(() => expect(f.recordSharedConversation).toHaveBeenCalledTimes(1));
   });
@@ -234,15 +237,14 @@ describe('SessionInputService execution entry', () => {
         }
       );
 
-      const forwarded = f.requestNode.mock.calls.at(-1)?.[2] as {
-        readonly secretEnvironment?: Readonly<Record<string, string>>;
-      };
-      expect(forwarded.secretEnvironment?.MAR_CTL_SERVER_URL).toBe(expectedServerUrl);
-      expect(f.requestNode.mock.calls.at(-1)?.[0]).toBe(nodeId);
-      expect(f.requestNode.mock.calls.at(-1)?.[3]).toMatchObject({
+      const call = f.requestNode.mock.calls.at(-1);
+      expect(call?.[0]).toBe(nodeId);
+      expect(call?.[2]).not.toHaveProperty('secretEnvironment');
+      expect(call?.[3]).toMatchObject({
         userId: 7,
         sessionHash: 'fingerprint',
-        workspaceId: 'workspace'
+        workspaceId: 'workspace',
+        preparedExecution: { environment: { MAR_CTL_SERVER_URL: expectedServerUrl } }
       });
     }
   });
@@ -275,8 +277,10 @@ describe('SessionInputService execution entry', () => {
     expect(f.requestNode.mock.calls[0]?.[2]).toEqual({
       sessionId: 'session',
       commandId: 'compact',
-      input: '/compact',
-      secretEnvironment: { TOKEN: 'private', MAR_USERNAME: 'alice' }
+      input: '/compact'
+    });
+    expect(f.requestNode.mock.calls[0]?.[3]).toMatchObject({
+      preparedExecution: { environment: { TOKEN: 'private', MAR_USERNAME: 'alice' } }
     });
     f.resolve.mockClear();
     await f.service.interrupt(target);

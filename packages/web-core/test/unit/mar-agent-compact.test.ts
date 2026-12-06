@@ -12,6 +12,7 @@ import {
   trigger
 } from './support/component-renderer.js';
 import { createMarAgentCompactService } from '../../src/service/mar-agent-compact-service.js';
+import { ApiError } from '../../src/util/api-error.js';
 import { i18n } from '../../src/service/locale-preference-service.js';
 import { commonMessages } from '../../src/i18n/messages.js';
 import type { MarAgentCompactConfiguration } from '@myagentroam/protocol';
@@ -20,7 +21,6 @@ vi.mock('../../src/service/message-feedback-service.js', () => ({ showMessage: v
 
 const configuration: MarAgentCompactConfiguration = {
   enabled: true,
-  smartCompactEnabled: true,
   modelId: 'coding-compact',
   reasoningEffort: 'high'
 };
@@ -43,17 +43,6 @@ describe('MAR Agent compact web service', () => {
     expect(calls).toHaveBeenNthCalledWith(2, '/api/admin/mar-agent/models', { signal });
   });
 
-  it('defaults Smart Compact off when an older saved configuration omits the field', async () => {
-    const legacyConfiguration = { enabled: false, modelId: null, reasoningEffort: null };
-    const request = async <T>(path: string): Promise<T> =>
-      (path.endsWith('/compact') ? { configuration: legacyConfiguration } : { models: [] }) as T;
-    const service = createMarAgentCompactService(request);
-    await expect(service.load(new AbortController().signal)).resolves.toEqual({
-      configuration: { ...legacyConfiguration, smartCompactEnabled: false },
-      models: []
-    });
-  });
-
   it('saves a schema-normalised payload and parses the server response', async () => {
     const calls = vi.fn();
     const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
@@ -63,22 +52,35 @@ describe('MAR Agent compact web service', () => {
     const signal = new AbortController().signal;
     const service = createMarAgentCompactService(request);
     await expect(
-      service.save(
-        { enabled: false, smartCompactEnabled: true, modelId: null, reasoningEffort: null },
-        signal
-      )
+      service.save({ enabled: false, modelId: null, reasoningEffort: null }, signal)
     ).resolves.toEqual(configuration);
     expect(calls).toHaveBeenCalledWith('/api/admin/mar-agent/compact', {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         enabled: false,
-        smartCompactEnabled: true,
         modelId: null,
         reasoningEffort: null
       }),
       signal
     });
+  });
+
+  it('preserves the original diagnostic when the stored configuration cannot be loaded', async () => {
+    const invalidConfiguration = new ApiError(
+      'MAR_AGENT_COMPACT_STORED_CONFIG_INVALID',
+      'The stored Compact configuration is invalid.',
+      {},
+      undefined,
+      'compact-read-1'
+    );
+    const service = createMarAgentCompactService(async <T>(path: string): Promise<T> => {
+      if (path.endsWith('/compact')) throw invalidConfiguration;
+      return { models: [] } as T;
+    });
+    const result = await service.load(new AbortController().signal);
+    expect(result).toHaveProperty('configuration', null);
+    expect(result).toHaveProperty('invalidConfiguration', invalidConfiguration);
   });
 
   it.each([
@@ -94,7 +96,7 @@ describe('MAR Agent compact web service', () => {
 });
 
 describe('MAR Agent compact settings form', () => {
-  it('keeps complete bilingual copy for both Compact controls', () => {
+  it('keeps complete bilingual copy for dedicated Compact', () => {
     expect(commonMessages['en-US'].marAgentModels.compactSave).toBe('Save');
     expect(commonMessages['zh-CN'].marAgentModels.compactSave).toBe('保存');
     for (const locale of ['zh-CN', 'en-US'] as const) {
@@ -102,8 +104,6 @@ describe('MAR Agent compact settings form', () => {
       for (const key of [
         'compactTab',
         'compactHint',
-        'compactSmartEnabled',
-        'compactSmartHint',
         'compactEnabled',
         'compactModel',
         'compactEffort',
@@ -126,8 +126,6 @@ describe('MAR Agent compact settings form', () => {
       app.use(i18n);
       const html = await renderToString(app);
       expect(html).toContain(commonMessages[locale].marAgentModels.compactHint);
-      expect(html).toContain(commonMessages[locale].marAgentModels.compactSmartEnabled);
-      expect(html).toContain(commonMessages[locale].marAgentModels.compactSmartHint);
       expect(html).toContain(commonMessages[locale].marAgentModels.compactSave);
       expect(html).toContain('mar-ui-form');
     }
@@ -163,13 +161,9 @@ describe('MAR Agent compact settings form', () => {
         expect(view.findAll('MarForm')[0]!.props.disabled).toBe(true);
         await flushComponent();
         expect(view.findAll('MarForm')[0]!.props.disabled).toBe(!writable);
-        const smartCompactSwitch = view
-          .findAll('input')
-          .filter((node) => node.props['role'] === 'switch')[0]!;
-        await trigger(smartCompactSwitch, 'onChange', { currentTarget: { checked: false } });
-        expect(
-          view.findAll('input').filter((node) => node.props['role'] === 'switch')[1]!.props.checked
-        ).toBe(true);
+        const switches = view.findAll('input').filter((node) => node.props['role'] === 'switch');
+        expect(switches).toHaveLength(1);
+        expect(switches[0]!.props.checked).toBe(true);
         const model = view.findAll('MarSelect')[0]!;
         await trigger(model, 'onUpdate:modelValue', 'other-model');
         await trigger(model, 'onChange', 'other-model');
@@ -187,7 +181,6 @@ describe('MAR Agent compact settings form', () => {
         if (writable)
           expect(JSON.parse(String(writes[0]![1]!.body))).toEqual({
             enabled: true,
-            smartCompactEnabled: false,
             modelId: 'other-model',
             reasoningEffort: 'medium'
           });
@@ -277,7 +270,7 @@ describe('MAR Agent compact settings form', () => {
     expect(request.mock.calls.every(([, init]) => init?.method !== 'PUT')).toBe(true);
   });
 
-  it('keeps a Smart Compact draft and reports a failed save', async () => {
+  it('keeps a dedicated Compact draft and reports a failed save', async () => {
     const request = vi.fn(async (path: string, init?: RequestInit) => {
       if (path.endsWith('/models'))
         return {
@@ -291,7 +284,7 @@ describe('MAR Agent compact settings form', () => {
           ]
         };
       if (init?.method === 'PUT') throw new Error('write failed');
-      return { configuration: { ...configuration, enabled: false } };
+      return { configuration };
     });
     const view = renderComponent(
       UnitCompactSettings,

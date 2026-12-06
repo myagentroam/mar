@@ -95,7 +95,6 @@ describe('Conversation Show Aggregation', () => {
   it.each([
     { kind: 'IMAGE_VIEW' },
     { kind: 'TOOL_SEARCH' },
-    { kind: 'COMPACT_REQUEST' },
     { kind: 'WEB_FETCH', detailOnly: true },
     { kind: 'WEB_SEARCH', detailOnly: true }
   ])('keeps ordinary grouping for $kind detail metadata', (presentation) => {

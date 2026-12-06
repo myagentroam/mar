@@ -239,18 +239,7 @@ export class SessionInputService {
         input: input.input,
         ...this.originPayload(origin)
       },
-      this.authorization(
-        context,
-        await this.prepareExecution(
-          context,
-          input.modelId,
-          input.commandId === 'compact'
-            ? 'compact'
-            : input.commandId === 'plan'
-              ? 'plan-toggle'
-              : undefined
-        )
-      ),
+      this.authorization(context, await this.prepareExecution(context, input.modelId)),
       undefined
     );
   }
@@ -285,8 +274,7 @@ export class SessionInputService {
 
   private async prepareExecution(
     context: Omit<SessionControlContext, 'sessionId'> & { readonly sessionId?: string },
-    modelId: string | undefined,
-    purpose?: 'compact' | 'plan-toggle'
+    modelId: string | undefined
   ): Promise<PreparedExecution> {
     const serverUrl =
       (await this.options.marctlServerUrlForNode?.(context.nodeId)) ?? this.options.publicOrigin;
@@ -307,7 +295,6 @@ export class SessionInputService {
             model: {
               ...(context.sessionId === undefined ? {} : { sessionId: context.sessionId }),
               selectedModelId: modelId,
-              ...(purpose === undefined ? {} : { purpose }),
               ...(this.options.marAgentModels === undefined
                 ? {}
                 : { marAgentModels: this.options.marAgentModels }),

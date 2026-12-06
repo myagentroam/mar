@@ -33,7 +33,6 @@ import ExecutionDetail from './ExecutionDetail.vue';
 import ToolSearchDetail from './ToolSearchDetail.vue';
 import SleepDetail from './SleepDetail.vue';
 import ImageViewDetail from './ImageViewDetail.vue';
-import CompactRequestDetail from './CompactRequestDetail.vue';
 import GenericToolDetail from './GenericToolDetail.vue';
 import WhiteboardOperationDetail from './WhiteboardOperationDetail.vue';
 const props = defineProps<{
@@ -101,11 +100,10 @@ const selection = computed(() => {
   if (web?.kind === 'WEB_FETCH') return { kind: 'fetch' as const, value: web };
   const execution = executionPresentationSchema.safeParse(p.toolPresentation);
   if (execution.success) return { kind: 'execution' as const, value: execution.data.execution };
-  const compact = p.toolPresentation as ToolPresentation | undefined;
-  if (compact?.kind === 'TOOL_SEARCH') return { kind: 'toolSearch' as const, value: compact };
-  if (compact?.kind === 'SLEEP') return { kind: 'sleep' as const, value: compact };
-  if (compact?.kind === 'IMAGE_VIEW') return { kind: 'image' as const, value: compact };
-  if (compact?.kind === 'COMPACT_REQUEST') return { kind: 'compact' as const, value: compact };
+  const detail = p.toolPresentation as ToolPresentation | undefined;
+  if (detail?.kind === 'TOOL_SEARCH') return { kind: 'toolSearch' as const, value: detail };
+  if (detail?.kind === 'SLEEP') return { kind: 'sleep' as const, value: detail };
+  if (detail?.kind === 'IMAGE_VIEW') return { kind: 'image' as const, value: detail };
   const detailOnly = detailOnlyToolText(p);
   if (
     props.item.kind === 'tool_call' &&
@@ -223,17 +221,6 @@ const detailText = computed(() => {
       />
       <ImageViewDetail
         v-else-if="selection.kind === 'image'"
-        :compact-detail="selection.value"
-        :tool-name="typeof payload.toolName === 'string' ? payload.toolName : undefined"
-        :status="item.status"
-        :generic-output="output"
-        :input-truncated="payload.inputTruncated === true"
-        :error-code="typeof payload.errorCode === 'string' ? payload.errorCode : undefined"
-        :error-message="typeof payload.errorMessage === 'string' ? payload.errorMessage : undefined"
-        :permission-reason="item.permissionStop?.reason"
-      />
-      <CompactRequestDetail
-        v-else-if="selection.kind === 'compact'"
         :compact-detail="selection.value"
         :tool-name="typeof payload.toolName === 'string' ? payload.toolName : undefined"
         :status="item.status"
