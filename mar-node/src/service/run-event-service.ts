@@ -289,6 +289,8 @@ export class RunEventService {
         /* A stale Runner callback may race process-local Run cleanup. */
       }
     }
+    // If the approval owner already settled this request, there is no new Item to publish.
+    if (eventType === 'approval.withdrawn' && recorded === undefined) return;
     if (eventType === 'run.started' || eventType === 'run.running') {
       this.options.executionStarted?.(executionId);
       if (

@@ -1132,12 +1132,13 @@ export class MarAgentManagedRunController {
       };
       const cancel = () => {
         cleanup();
-        if (
-          signal.reason instanceof Error &&
-          'code' in signal.reason &&
-          signal.reason.code === 'MAR_AGENT_APPROVAL_EXPIRED'
-        )
-          this.host.emit(runId, 'approval.expired', { approvalId: request.approvalId });
+        const reason: unknown = signal.reason;
+        if (reason instanceof Error && 'code' in reason) {
+          if (reason.code === 'MAR_AGENT_APPROVAL_EXPIRED')
+            this.host.emit(runId, 'approval.expired', { approvalId: request.approvalId });
+          if (reason.code === 'MAR_AGENT_APPROVAL_INTERRUPTED')
+            this.host.emit(runId, 'approval.withdrawn', { approvalId: request.approvalId });
+        }
         reject(signal.reason);
       };
       const input = {

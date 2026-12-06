@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Agent, AgentEvent } from '../../src/index.js';
 import {
   createSubagentExtension,
@@ -15,6 +15,59 @@ const command = (script: string) =>
 const childCommand = command(
   "process.stdin.once('data', () => { process.stdout.write('finished'); process.exit(0); }); process.stdin.resume();"
 );
+
+it('resumes the same execution without running an outer code_exec superseded by steer', async () => {
+  const started = Promise.withResolvers<AbortSignal>();
+  const decision = Promise.withResolvers<'APPROVED'>();
+  const dispatched: string[] = [];
+  const f = await fixture(
+    [],
+    (_request, index) =>
+      index === 0
+        ? call('code_exec', {
+            code: 'await tools.read({reads:[{path:"input.txt"}]});',
+            permission: { action: 'ask', reason: 'Confirm the bundled tool call.' }
+          })
+        : answer(),
+    true,
+    false,
+    {
+      approval: (_request, signal) => {
+        started.resolve(signal);
+        return decision.promise;
+      },
+      beforeToolExecute: (tool) => {
+        dispatched.push(tool.name);
+      }
+    }
+  );
+  const execution = f.session.run({ prompt: 'Initial task', permissionMode: 'auto' });
+  const result = execution.result();
+  const signal = await started.promise;
+  try {
+    expect(
+      await f.session.steer({
+        expectedExecutionId: execution.executionId,
+        prompt: 'Skip the old call and answer directly',
+        clientMessageId: 'skip-code-approval'
+      })
+    ).toMatchObject({ status: 'accepted' });
+    await vi.waitFor(() =>
+      expect(signal.reason).toMatchObject({ code: 'MAR_AGENT_APPROVAL_INTERRUPTED' })
+    );
+    decision.resolve('APPROVED');
+    expect(await result).toMatchObject({ status: 'completed', finalAnswer: 'done' });
+    expect(dispatched).not.toContain('read');
+    expect(f.adapter.requests).toHaveLength(2);
+    expect(f.adapter.requests[1]?.messages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ role: 'user', content: 'Skip the old call and answer directly' })
+      ])
+    );
+  } finally {
+    decision.resolve('APPROVED');
+  }
+});
 
 describe.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
   'steer resumes managed waits %s',

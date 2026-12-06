@@ -1,6 +1,6 @@
 ---
 title: Configure and Use MAR Agent
-lastUpdated: 2026-12-05
+lastUpdated: 2026-12-06
 ---
 
 # Configure and Use MAR Agent
@@ -120,6 +120,8 @@ The session tools `thought`, `todo`, `sleep`, `skill_load`, and `tool_search` do
 For Code Mode, the model is guided to declare ask/deny for the whole outer `code_exec` call. A nested deny skips only that tool and returns `error: MAR_AGENT_PERMISSION_DENIED` with a short `message` in the result data. It does not throw a JavaScript exception or end the cell; check the result before dependent steps. The denied tool is still recorded as failed. Other errors keep their existing behavior.
 
 Ask waits online through the tool approval card, showing the public reason, command/arguments/code, working directory and expiry. Allow executes the captured original call; concurrent requests are decided separately. After 10 minutes without a decision, the request expires without executing and is not treated as a user rejection. Rejection, expiry and model-declared deny fail only that call; the model can continue within remaining authorization or stop naturally, but must not retry or route around a user refusal. Cancelled, decided or expired cards cannot execute. Goals and schedules retain existing Node policies. Standalone SDK/CLI hosts without an online channel stop on ask; later instructions do not replay the old call.
+
+An accepted [Steer message](../workbench/composer.md) withdraws foreground calls still awaiting approval. The original card shows **Withdrawn**, the old call does not run, and the same turn continues with the new message once the tool batch settles. Queued messages do not withdraw approvals, and earlier Allow or Reject decisions are unchanged.
 
 **Auto is neither an operating-system sandbox nor an independent safety reviewer.** Full access omits Auto self-assessment. Both retain Host path/resource validation and use the Node service account's actual permissions. Use a dedicated low-privilege account and appropriate Workspace and host permissions.
 

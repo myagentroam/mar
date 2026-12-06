@@ -6,6 +6,7 @@ import {
   type ToolApprovalRequest
 } from '../../src/tools/permissions.js';
 import type { ClientToolDefinition, ToolCall } from '../../src/tools/contracts.js';
+import { createToolWaitInterrupt } from '../../src/runtime/wait.js';
 
 const tool: ClientToolDefinition = {
   name: 'exec',
@@ -120,6 +121,75 @@ describe('online tool approval', () => {
   });
 
   it.each(['APPROVED', 'REJECTED'] as const)(
+    'preserves a Host decision of %s that arrives before steer',
+    async (response) => {
+      let pending = false;
+      const interrupt = createToolWaitInterrupt(() => pending);
+      const received = deferred<AbortSignal>();
+      const decision = deferred<ToolApprovalDecision>();
+      const policy = approvalPolicy((_request, signal) => {
+        received.resolve(signal);
+        return decision.promise;
+      });
+      const authorization = policy.authorize(prepared(policy, 'call', { command: 'pwd' }), {
+        ...context,
+        waitInterrupt: interrupt
+      });
+      const signal = await received.promise;
+      decision.resolve(response);
+      pending = true;
+      interrupt.notify();
+      if (response === 'APPROVED')
+        await expect(authorization).resolves.toMatchObject({ callId: 'call' });
+      else
+        await expect(authorization).rejects.toMatchObject({ code: 'MAR_AGENT_APPROVAL_REJECTED' });
+      expect(signal.aborted).toBe(false);
+    }
+  );
+
+  it.each(['APPROVED', 'REJECTED'] as const)(
+    'preserves a Host decision of %s committed before the withdrawal but delivered in another microtask',
+    async (response) => {
+      let pending = false;
+      const interrupt = createToolWaitInterrupt(() => pending);
+      const decision = deferred<ToolApprovalDecision>();
+      const started = deferred<AbortSignal>();
+      const policy = approvalPolicy(async (_request, signal) => {
+        started.resolve(signal);
+        return await decision.promise;
+      });
+      const authorization = policy.authorize(prepared(policy, 'call', { command: 'pwd' }), {
+        ...context,
+        waitInterrupt: interrupt
+      });
+      const signal = await started.promise;
+
+      decision.resolve(response);
+      pending = true;
+      interrupt.notify();
+
+      if (response === 'APPROVED')
+        await expect(authorization).resolves.toMatchObject({ callId: 'call' });
+      else
+        await expect(authorization).rejects.toMatchObject({ code: 'MAR_AGENT_APPROVAL_REJECTED' });
+      expect(signal.aborted).toBe(false);
+    }
+  );
+
+  it('does not publish an approval if an accepted steer already awaits the model', async () => {
+    const request = vi.fn(async () => 'APPROVED' as const);
+    const policy = approvalPolicy(request);
+    await expect(
+      policy.authorize(prepared(policy, 'call', { command: 'pwd' }), {
+        ...context,
+        waitInterrupt: createToolWaitInterrupt(() => true)
+      })
+    ).rejects.toMatchObject({ code: 'MAR_AGENT_APPROVAL_INTERRUPTED' });
+    expect(request).not.toHaveBeenCalled();
+    expect(policy.stop).toBeUndefined();
+  });
+
+  it.each(['APPROVED', 'REJECTED'] as const)(
     'expires a late %s even before the timeout callback runs',
     async (response) => {
       vi.useFakeTimers({ toFake: ['Date'] });
@@ -145,6 +215,34 @@ describe('online tool approval', () => {
       expect(policy.stop).toBeUndefined();
     }
   );
+
+  it('expires a pending request when steer arrives after its deadline but before the timeout callback', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    let pending = false;
+    const interrupt = createToolWaitInterrupt(() => pending);
+    const received = deferred<{ request: ToolApprovalRequest; signal: AbortSignal }>();
+    const decision = deferred<ToolApprovalDecision>();
+    const policy = approvalPolicy((request, signal) => {
+      received.resolve({ request, signal });
+      return decision.promise;
+    });
+    const authorization = policy.authorize(prepared(policy, 'call', { command: 'pwd' }), {
+      ...context,
+      waitInterrupt: interrupt
+    });
+    const failure = expect(authorization).rejects.toMatchObject({
+      code: 'MAR_AGENT_APPROVAL_EXPIRED'
+    });
+    const { request, signal } = await received.promise;
+
+    vi.setSystemTime(request.expiresAt);
+    expect(signal.aborted).toBe(false);
+    pending = true;
+    interrupt.notify();
+
+    await failure;
+    expect(signal.reason).toMatchObject({ code: 'MAR_AGENT_APPROVAL_EXPIRED' });
+  });
 
   it('expires a pending request after ten minutes without stopping the execution', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });

@@ -1604,7 +1604,9 @@ describe('Web Conversation Projection State', () => {
 
     expect(payload.truncated).toBe(true);
     expect(payload.text?.length).toBeLessThanOrEqual(MAX_CONVERSATION_ITEM_TEXT_CHARACTERS);
-    expect(payload.text).toContain('Older message content was truncated in this browser');
+    expect(payload.text).toMatch(
+      /^This record is too long\. The browser shows only the end of its text\.\n\n/u
+    );
     expect(payload.text).toMatch(/Latest tail$/u);
   });
 

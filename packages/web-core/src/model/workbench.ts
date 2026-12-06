@@ -247,7 +247,7 @@ export interface ConversationTurnPage {
 
 export interface Approval {
   readonly id: string;
-  readonly status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'EXPIRED';
+  readonly status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'EXPIRED' | 'WITHDRAWN';
   readonly payload: unknown;
   readonly expiresAt: number;
   readonly createdAt?: number;

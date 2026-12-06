@@ -5,10 +5,10 @@ export const conversationHistoryEnUS = {
         'Unable to load earlier conversation history: {value0}'
     },
     conversationHistory: {
-      olderChatHistoryWasTruncatedInThis:
-        'Older chat history was truncated in this browser to limit memory usage.',
-      olderMessageContentWasTruncatedInThis:
-        'Older message content was truncated in this browser to keep the page responsive.'
+      segmentExceedsBrowserHistoryLimit:
+        'Some content in this segment is not shown because it exceeds the browser’s history limit.',
+      recordTextStartTruncatedInBrowser:
+        'This record is too long. The browser shows only the end of its text.'
     }
   }
 } as const;

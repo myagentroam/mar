@@ -257,12 +257,15 @@ export function conversationItemFromEvent(
             merge: true
           };
       }
-      if (event.eventType === 'approval.expired')
+      if (event.eventType === 'approval.expired' || event.eventType === 'approval.withdrawn')
         return {
           itemId: `approval:${approvalId}`,
           kind: 'approval_request',
           status: 'CANCELLED',
-          payload: { approvalId, approvalStatus: 'EXPIRED' },
+          payload: {
+            approvalId,
+            approvalStatus: event.eventType === 'approval.withdrawn' ? 'WITHDRAWN' : 'EXPIRED'
+          },
           merge: true
         };
     }

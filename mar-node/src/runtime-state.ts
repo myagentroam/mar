@@ -1148,6 +1148,13 @@ export class NodeRuntimeState {
     const priorSequence = this.runSequences.get(runId) ?? 0;
     if (input.sequence <= priorSequence) return undefined;
     if (input.sequence > priorSequence + 1) throw new Error('EVENT_SEQUENCE_GAP');
+    if (
+      input.eventType === 'approval.withdrawn' &&
+      (!isRecord(input.payload) ||
+        typeof input.payload.approvalId !== 'string' ||
+        !this.approvalState.withdrawApproval(input.runId, input.payload.approvalId))
+    )
+      return undefined;
     const value: RuntimeRunEvent = {
       runId,
       sequence: input.sequence,

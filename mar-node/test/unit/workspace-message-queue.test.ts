@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { NodeRuntimeState } from '../../src/runtime-state.js';
 import { RunWorkbenchService } from '../../src/service/run-workbench-service.js';
+import { sessionPendingApprovals } from '../../src/service/session-recent-activity.js';
 import { SessionMessageService } from '../../src/session/session-message-service.js';
 import { WorkspaceQueueWorkbenchService } from '../../src/workspace/workspace-queue-workbench-service.js';
 import { withNonImageAttachmentPrompt } from '../../src/session/attachments.js';
@@ -1009,6 +1010,60 @@ describe('Node Session message FIFO', () => {
     expect(items[0]).toMatchObject({
       status: 'COMPLETED',
       payload: { approvalId: 'approval-item-1', approvalStatus: 'APPROVED' }
+    });
+  });
+
+  it('withdraws a pending approval from attention and history without deciding the call', () => {
+    const runtime = preparedRuntime();
+    const current = session(runtime);
+    const run = runtime.createMessageRun({
+      sessionId: current.id,
+      clientMessageId: 'withdrawn-approval-run',
+      content: 'execute command'
+    }).run;
+    const execution = runtime.createExecution(run.id);
+    const request = {
+      runId: execution.id,
+      approvalId: 'withdrawn-approval',
+      payload: { toolName: 'exec', input: { command: 'pwd' } },
+      expiresAt: 2_000
+    };
+    runtime.createApproval(request);
+    runtime.appendRunEvent({
+      runId: execution.id,
+      sequence: 1,
+      eventType: 'approval.request',
+      payload: request
+    });
+    const withdraw = {
+      runId: execution.id,
+      sequence: 2,
+      eventType: 'approval.withdrawn',
+      payload: { approvalId: request.approvalId }
+    };
+    expect(runtime.appendRunEvent({ ...withdraw, runId: run.id })).toBeUndefined();
+    expect(sessionPendingApprovals(runtime, current.id).pendingApprovals).toMatchObject([
+      { approvalId: request.approvalId }
+    ]);
+    expect(runtime.appendRunEvent(withdraw)).toBeDefined();
+    expect(runtime.getApproval(request.approvalId)?.status).toBe('WITHDRAWN');
+    expect(sessionPendingApprovals(runtime, current.id).pendingApprovals).toEqual([]);
+    expect(() => runtime.decideApproval(request.approvalId, 'APPROVED')).toThrow(
+      'APPROVAL_ALREADY_DECIDED'
+    );
+    expect(runtime.appendRunEvent({ ...withdraw, sequence: 3 })).toBeUndefined();
+    const items = runtime
+      .listConversationTurns({ sessionId: current.id })
+      .turns.flatMap((turn) => turn.items)
+      .filter((item) => item.kind === 'approval_request');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      status: 'CANCELLED',
+      payload: {
+        approvalId: request.approvalId,
+        approvalStatus: 'WITHDRAWN',
+        approval: request.payload
+      }
     });
   });
 

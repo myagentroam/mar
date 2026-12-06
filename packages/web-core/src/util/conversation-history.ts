@@ -8,7 +8,6 @@ import { translate } from '../service/locale-preference-service.js';
 
 export const MAX_CONVERSATION_HISTORY_BYTES = 8 * 1024 * 1024;
 export const MAX_CONVERSATION_ITEM_TEXT_CHARACTERS = 64 * 1024;
-export const MAX_CONVERSATION_SEGMENT_ITEMS = 200;
 export const CONVERSATION_INITIAL_SEGMENT_LIMIT = 6;
 export const CONVERSATION_SEGMENT_PAGE_SIZE = 3;
 export const CONVERSATION_RECENT_SEGMENT_LIMIT = 15;
@@ -57,10 +56,6 @@ export function latestConversationItems(
   }
   return result;
 }
-const truncationMessage = () =>
-  translate('generated.conversationHistory.olderChatHistoryWasTruncatedInThis');
-const itemTruncationMessage = () =>
-  translate('generated.conversationHistory.olderMessageContentWasTruncatedInThis');
 const DISPLAY_TEXT_FIELDS = [
   'text',
   'outputPreview',
@@ -97,68 +92,63 @@ function serializedTurnBytes(turn: ConversationTurn): number {
 }
 
 export function limitConversationPayloadText(payload: unknown): unknown {
-  const itemMessage = itemTruncationMessage();
   const value = conversationPayload(payload);
   if (value === undefined) return payload;
-  const separator = '\n\n';
-  const tailLength = Math.max(
-    0,
-    MAX_CONVERSATION_ITEM_TEXT_CHARACTERS - itemMessage.length - separator.length
-  );
+  let prefix: string | undefined;
   let limited: Record<string, unknown> | undefined;
   for (const field of DISPLAY_TEXT_FIELDS) {
     const text = value[field];
     if (typeof text !== 'string' || text.length <= MAX_CONVERSATION_ITEM_TEXT_CHARACTERS) continue;
+    prefix ??= `${translate('generated.conversationHistory.recordTextStartTruncatedInBrowser')}\n\n`;
     limited ??= { ...value };
-    limited[field] = `${itemMessage}${separator}${text.slice(-tailLength)}`;
+    limited[field] =
+      `${prefix}${text.slice(prefix.length - MAX_CONVERSATION_ITEM_TEXT_CHARACTERS)}`;
   }
   if (limited === undefined) return payload;
   return { ...limited, truncated: true };
 }
 
+/** Bound text fields without removing records such as a work process's start marker. */
 export function limitConversationSegmentText(turn: ConversationTurn): ConversationTurn {
-  const itemMessage = itemTruncationMessage();
   if (normalizedTurns.has(turn)) return turn;
   let changed = false;
-  let items = turn.items.map((item) => {
+  const items = turn.items.map((item) => {
     const payload = limitConversationPayloadText(item.payload);
     if (payload === item.payload) return item;
     changed = true;
     return { ...item, payload };
   });
-  if (items.length > MAX_CONVERSATION_SEGMENT_ITEMS) {
-    const warning = {
-      id: `${turn.id}:items-truncated`,
-      kind: 'warning',
-      status: 'COMPLETED',
-      payload: { message: itemMessage }
-    };
-    const firstUser = items.find((item) => item.kind === 'user_message');
-    const tailCapacity = MAX_CONVERSATION_SEGMENT_ITEMS - (firstUser === undefined ? 1 : 2);
-    const tail = items.slice(-tailCapacity);
-    items =
-      firstUser !== undefined && !tail.includes(firstUser)
-        ? [firstUser, warning, ...tail]
-        : [warning, ...items.slice(-(MAX_CONVERSATION_SEGMENT_ITEMS - 1))];
-    changed = true;
-  }
   const normalized = changed ? { ...turn, items } : turn;
   normalizedTurns.add(normalized);
   return normalized;
 }
 
 function compactOversizedTurn(turn: ConversationTurn, maximumBytes: number): ConversationTurn {
-  const historyMessage = truncationMessage();
   const turnBytes = serializedTurnBytes(turn);
   if (turnBytes <= maximumBytes) return turn;
+  const historyMessage = translate(
+    'generated.conversationHistory.segmentExceedsBrowserHistoryLimit'
+  );
+  const warning = {
+    id: `${turn.id}:history-truncated`,
+    kind: 'warning',
+    status: 'COMPLETED',
+    payload: { message: historyMessage }
+  };
   let items = [...turn.items];
   let truncated = false;
   if (items.length > 1) {
+    // Reserve the notice and its separator if the latest record can still fit beside it.
+    const warningOverhead = serializedBytes(warning) + 1;
+    const suffixBudget =
+      serializedTurnBytes({ ...turn, items: items.slice(-1) }) + warningOverhead <= maximumBytes
+        ? maximumBytes - warningOverhead
+        : maximumBytes;
     let low = 1;
     let high = items.length - 1;
     while (low < high) {
       const middle = Math.floor((low + high) / 2);
-      if (serializedTurnBytes({ ...turn, items: items.slice(middle) }) <= maximumBytes)
+      if (serializedTurnBytes({ ...turn, items: items.slice(middle) }) <= suffixBudget)
         high = middle;
       else low = middle + 1;
     }
@@ -184,12 +174,6 @@ function compactOversizedTurn(turn: ConversationTurn, maximumBytes: number): Con
     ];
     truncated = true;
   }
-  const warning = {
-    id: `${turn.id}:history-truncated`,
-    kind: 'warning',
-    status: 'COMPLETED',
-    payload: { message: historyMessage }
-  };
   const withWarning = truncated ? [warning, ...items] : items;
   const candidates = [withWarning, items, []];
   for (const candidate of candidates) {

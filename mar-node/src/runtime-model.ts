@@ -7,7 +7,7 @@ export interface NodeMessageAttachmentInput {
 }
 
 export type RunRecoveryState = 'ACTIVE' | 'SUSPECT' | 'LOST';
-export type ApprovalStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'EXPIRED';
+export type ApprovalStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'EXPIRED' | 'WITHDRAWN';
 
 export interface NodeAgentRun {
   readonly id: string;

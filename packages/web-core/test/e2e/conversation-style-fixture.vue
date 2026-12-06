@@ -18,6 +18,7 @@ import { themePreferenceService } from '../../src/service/theme-preference-servi
 import { createWorkbenchNotificationService } from '../../src/service/workbench-notification-service.js';
 import { localePreferenceService } from '../../src/service/locale-preference-service.js';
 import { createConversationScrollService } from '../../src/service/conversation-scroll-service.js';
+import { limitConversationHistory } from '../../src/util/conversation-history.js';
 
 const captureRenderAnchor = createConversationScrollService().captureRenderAnchor;
 const following = ref(false);
@@ -520,6 +521,22 @@ if (historyActionsFixture) {
       ]
     }
   ];
+}
+if (new URL(location.href).searchParams.has('long-segment')) {
+  turns.value = limitConversationHistory([
+    {
+      ...turns.value[0]!,
+      segmentIndex: 0,
+      status: 'SUCCEEDED',
+      items: Array.from({ length: 320 }, (_, index): ConversationItem => ({
+        id: `long-command-${index}`,
+        kind: 'command_execution',
+        status: 'COMPLETED',
+        payload: { command: `echo long-record-${index}` },
+        processGroup: { id: 'long-segment', ...(index === 0 ? { isStart: true } : {}) }
+      }))
+    }
+  ]);
 }
 if (new URL(location.href).searchParams.has('disclosure-reset')) {
   turns.value[0]!.items = ['first', 'second'].flatMap((groupId) =>

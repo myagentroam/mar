@@ -27,6 +27,7 @@ type InvocationContext = {
   entry?: string;
   parentToolCallId?: string;
   signal?: AbortSignal;
+  waitInterrupt?: import('../runtime/wait.js').ToolWaitInterrupt | undefined;
 };
 const permissionContext = new AsyncLocalStorage<ExecutionToolPermissions>();
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -237,11 +238,11 @@ export class ExecutionToolPermissions {
   ): Promise<ToolCall> {
     if (call.permission?.action !== 'ask' || !this.approval) return call;
     const { permission, ...captured } = structuredClone(call);
-    const timeout = new AbortController();
+    const approvalLifetime = new AbortController();
     const signal = AbortSignal.any([
       this.approval.signal,
       ...(context.signal ? [context.signal] : []),
-      timeout.signal
+      approvalLifetime.signal
     ]);
     signal.throwIfAborted();
     const request: ToolApprovalRequest = {
@@ -259,35 +260,56 @@ export class ExecutionToolPermissions {
           : publicToolEventInput(captured.arguments, publicInputFields),
       expiresAt: Date.now() + 10 * 60_000
     };
-    const timer = setTimeout(
-      () =>
-        timeout.abort(
-          new AgentError(
-            'MAR_AGENT_APPROVAL_EXPIRED',
-            'Approval expired after 10 minutes without authorizing the tool call.'
-          )
-        ),
-      10 * 60_000
-    );
+    const expired = () =>
+      new AgentError(
+        'MAR_AGENT_APPROVAL_EXPIRED',
+        'Approval expired after 10 minutes without authorizing the tool call.'
+      );
+    const timer = setTimeout(() => approvalLifetime.abort(expired()), 10 * 60_000);
     timer.unref();
+    const interrupt = context.waitInterrupt;
+    let waiting = true;
+    let withdrawal: ReturnType<typeof setImmediate> | undefined;
+    const withdraw = () => {
+      if (!waiting || signal.aborted || !interrupt?.pending()) return;
+      // The deadline is authoritative even if the timeout callback has not run yet.
+      approvalLifetime.abort(
+        Date.now() >= request.expiresAt
+          ? expired()
+          : new AgentError(
+              'MAR_AGENT_APPROVAL_INTERRUPTED',
+              'A new steer message withdrew approval. The tool call was not executed.'
+            )
+      );
+    };
+    // Let the Host's decision propagate through its Promise chain before withdrawing.
+    // Only the approval is abortable here; dispatched tools keep their own signal.
+    const unsubscribe = interrupt?.subscribe(() => {
+      withdrawal ??= setImmediate(() => {
+        withdrawal = undefined;
+        withdraw();
+      });
+    });
     let abort: () => void = () => {};
     try {
+      withdraw();
+      signal.throwIfAborted();
       const decision = await new Promise<ToolApprovalDecision>((resolve, reject) => {
         abort = () => reject(signal.reason);
         signal.addEventListener('abort', abort, { once: true });
-        Promise.resolve()
-          .then(() => {
-            signal.throwIfAborted();
-            return this.approval!.request(request, signal);
-          })
-          .then(resolve, reject);
+        this.approval!.request(request, signal).then(
+          (value) => {
+            waiting = false;
+            resolve(value);
+          },
+          (error) => {
+            waiting = false;
+            reject(error);
+          }
+        );
       });
       signal.throwIfAborted();
-      if (Date.now() >= request.expiresAt)
-        throw new AgentError(
-          'MAR_AGENT_APPROVAL_EXPIRED',
-          'Approval expired after 10 minutes without authorizing the tool call.'
-        );
+      if (Date.now() >= request.expiresAt) throw expired();
       if (decision !== 'APPROVED')
         throw new AgentError(
           'MAR_AGENT_APPROVAL_REJECTED',
@@ -296,6 +318,9 @@ export class ExecutionToolPermissions {
       this.assertDispatch();
       return captured;
     } finally {
+      waiting = false;
+      unsubscribe?.();
+      if (withdrawal !== undefined) clearImmediate(withdrawal);
       clearTimeout(timer);
       signal.removeEventListener('abort', abort);
     }
@@ -306,7 +331,11 @@ export function isToolPermissionFailure(error: unknown): boolean {
   return (
     permissionStopFromError(error)?.action === 'deny' ||
     (error instanceof AgentError &&
-      ['MAR_AGENT_APPROVAL_REJECTED', 'MAR_AGENT_APPROVAL_EXPIRED'].includes(error.code))
+      [
+        'MAR_AGENT_APPROVAL_REJECTED',
+        'MAR_AGENT_APPROVAL_EXPIRED',
+        'MAR_AGENT_APPROVAL_INTERRUPTED'
+      ].includes(error.code))
   );
 }
 

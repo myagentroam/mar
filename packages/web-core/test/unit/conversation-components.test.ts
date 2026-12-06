@@ -2928,7 +2928,7 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
     expect(ready).toContain('mar-ui-button--primary');
     expect(ready).not.toContain('mar-ui-button--danger');
     expect(ready).toContain(i18n.global.t('generated.conversationApprovals.expires'));
-    for (const status of ['APPROVED', 'REJECTED', 'EXPIRED'] as const) {
+    for (const status of ['APPROVED', 'REJECTED', 'EXPIRED', 'WITHDRAWN'] as const) {
       const settled = await render(ConversationTimeline, {
         ...timelineProps,
         nodeReady: true,
@@ -2940,6 +2940,10 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
         ]
       });
       expect(settled).not.toContain('class="approval-actions"');
+      if (status === 'WITHDRAWN') {
+        expect(settled).toContain(i18n.global.t('presentation.approvalWithdrawn'));
+        expect(settled).toContain('git status');
+      }
     }
     const cancelled = await render(ConversationTimeline, {
       ...timelineProps,
