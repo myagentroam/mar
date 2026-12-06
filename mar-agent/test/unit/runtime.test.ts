@@ -2650,7 +2650,7 @@ describe('agent runtime', () => {
       {
         role: 'user',
         content: 'first',
-        metadata: { source: 'user', recordId: expect.any(String) }
+        metadata: { source: 'user', recordId: expect.any(String), clientMessageId: 'client-first' }
       },
       { role: 'assistant', content: 'answer-1' },
       {
@@ -2729,7 +2729,11 @@ describe('agent runtime', () => {
                 role: 'user',
                 content: 'first',
                 kind: 'user_input',
-                metadata: { source: 'user', recordId: expect.any(String) }
+                metadata: {
+                  source: 'user',
+                  recordId: expect.any(String),
+                  clientMessageId: 'client-first'
+                }
               },
               {
                 role: 'user',
@@ -2756,7 +2760,10 @@ describe('agent runtime', () => {
     expect(compactRecords.some((record) => record.type === 'message.completed')).toBe(false);
     expect(
       persisted.filter((record) => record.type === 'turn.user').map((record) => record.payload)
-    ).toEqual([{ prompt: 'first', clientMessageId: 'client-first' }, { prompt: 'second' }]);
+    ).toEqual([
+      { prompt: 'first', clientMessageId: 'client-first', initialReceipt: true },
+      { prompt: 'second', initialReceipt: true }
+    ]);
     await agent.dispose();
     agent = await create();
     await (await agent.openSession(sessionId)).run({ prompt: 'after compact' }).result();
@@ -2776,7 +2783,7 @@ describe('agent runtime', () => {
       {
         role: 'user',
         content: 'first',
-        metadata: { source: 'user', recordId: expect.any(String) }
+        metadata: { source: 'user', recordId: expect.any(String), clientMessageId: 'client-first' }
       },
       {
         role: 'user',
@@ -2794,7 +2801,7 @@ describe('agent runtime', () => {
       {
         role: 'user',
         content: 'first',
-        metadata: { source: 'user', recordId: expect.any(String) }
+        metadata: { source: 'user', recordId: expect.any(String), clientMessageId: 'client-first' }
       },
       {
         role: 'user',
@@ -4055,7 +4062,7 @@ describe('agent runtime', () => {
     await agent.dispose();
   });
 
-  it('compacts fresh high usage at each turn end without restoring stale pre-compact usage', async () => {
+  it('compacts before the next model round after fresh high usage, not at turn end', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mar-runtime-post-compact-usage-'));
     homes.push(home);
     const workspace = join(home, 'workspace');
@@ -4071,14 +4078,13 @@ describe('agent runtime', () => {
       () => adapter
     );
     const session = await agent.createSession({ workspace, title: 'Post compact usage' });
-    await session.run({ prompt: 'first' }).result();
-    await session.run({ prompt: 'second' }).result();
-    const compactCountAfterSecond = adapter.requests.filter(
-      (request) => request.toolChoice === 'none'
-    ).length;
-    expect(compactCountAfterSecond).toBe(2);
-    await session.run({ prompt: 'third' }).result();
-    expect(adapter.requests.filter((request) => request.toolChoice === 'none')).toHaveLength(3);
+    const requestOrder = () => adapter.requests.map((request) => request.toolChoice ?? 'run');
+    expect(await session.run({ prompt: 'first' }).result()).toMatchObject({ status: 'completed' });
+    expect(requestOrder()).toEqual(['run']);
+    expect(await session.run({ prompt: 'second' }).result()).toMatchObject({ status: 'completed' });
+    expect(requestOrder()).toEqual(['run', 'none', 'run']);
+    expect(await session.run({ prompt: 'third' }).result()).toMatchObject({ status: 'completed' });
+    expect(requestOrder()).toEqual(['run', 'none', 'run', 'none', 'run']);
     await agent.dispose();
   });
 

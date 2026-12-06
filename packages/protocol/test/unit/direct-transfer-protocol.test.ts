@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   directBrowserMessageSchema,
+  directFileOpenSchema,
   directNodeCommandSchema,
+  directServerMessageSchema,
   directTransferDescriptorSchema,
   nodeCapabilitiesSchema,
   nodeWorkbenchCapabilitiesSchema,
@@ -309,7 +311,7 @@ describe('workspace direct transfer protocol', () => {
     ).toThrow();
   });
 
-  it('separates transport setup from transfer authorization', () => {
+  it('binds file admission to one carrier key instead of per-stream Node RPC', () => {
     expect(
       directBrowserMessageSchema.parse({
         type: 'direct.prepare',
@@ -324,9 +326,84 @@ describe('workspace direct transfer protocol', () => {
       directSessionId: 'direct_1234',
       workbenchConnectionId: 'connection_1',
       nodeGeneration: 'generation_1',
-      purpose: 'TRANSFER',
-      transportSessionId: 'transport_1234',
+      purpose: 'TRANSPORT',
       expiresAt: Date.now() + 60_000,
+      fileTicketKey: 'a'.repeat(43),
+      userAuthorization: { userId: 1 }
+    });
+    expect(command.type).toBe('direct.prepare');
+    if (command.type !== 'direct.prepare') throw new Error('DIRECT_PREPARE_EXPECTED');
+    expect(command.purpose).toBe('TRANSPORT');
+    expect(command.fileTicketKey).toBe('a'.repeat(43));
+
+    // The carrier key is a 43-character base64url secret; other shapes are rejected.
+    expect(
+      directNodeCommandSchema.safeParse({ ...command, fileTicketKey: 'a'.repeat(42) }).success
+    ).toBe(false);
+    expect(
+      directNodeCommandSchema.safeParse({ ...command, fileTicketKey: '!'.repeat(43) }).success
+    ).toBe(false);
+
+    // TRANSFER no longer travels over the Node control channel.
+    expect(
+      directNodeCommandSchema.safeParse({
+        ...command,
+        purpose: 'TRANSFER',
+        transportSessionId: 'transport_1234',
+        transfer: {
+          direction: 'DOWNLOAD',
+          resource: { kind: 'WORKSPACE_FILE', workspaceId: 'workspace-1', path: 'large.bin' },
+          fileName: 'large.bin',
+          size: 1024,
+          revision: 'revision-1'
+        }
+      }).success
+    ).toBe(false);
+  });
+
+  it('removes per-stream file grant messages from both control directions', () => {
+    const expiresAt = Date.now() + 60_000;
+    // A legacy Node grant command is not a command; admission is verified from the ticket.
+    expect(
+      directNodeCommandSchema.safeParse({
+        type: 'direct.grant',
+        directSessionId: 'direct_1234',
+        transportSessionId: 'transport_1234',
+        grant: 'a'.repeat(32),
+        browserFingerprint: `sha-256 ${'AA:'.repeat(31)}AA`,
+        nodeFingerprint: `sha-256 ${'BB:'.repeat(31)}BB`,
+        openExpiresAt: expiresAt,
+        expiresAt
+      }).success
+    ).toBe(false);
+    // The Web receives the ticket inside direct.prepared, never as a separate grant frame.
+    expect(
+      directServerMessageSchema.safeParse({
+        type: 'direct.grant',
+        directSessionId: 'direct_1234',
+        grant: 'a'.repeat(32),
+        openExpiresAt: expiresAt,
+        expiresAt
+      }).success
+    ).toBe(false);
+    expect(
+      directServerMessageSchema.safeParse({
+        type: 'direct.prepared',
+        requestId: 'request_1234',
+        directSessionId: 'direct_1234',
+        nodeId: 'node-1',
+        nodeGeneration: 'generation_1',
+        purpose: 'TRANSFER',
+        expiresAt,
+        transportSessionId: 'transport_1234',
+        grant: 'a'.repeat(32)
+      }).success
+    ).toBe(true);
+  });
+
+  it('keeps the ticket payload strict and limited to one file descriptor', () => {
+    const open = {
+      directSessionId: 'direct_1234',
       transfer: {
         direction: 'DOWNLOAD',
         resource: { kind: 'WORKSPACE_FILE', workspaceId: 'workspace-1', path: 'large.bin' },
@@ -334,12 +411,14 @@ describe('workspace direct transfer protocol', () => {
         size: 1024,
         revision: 'revision-1'
       },
-      userAuthorization: { userId: 1 }
-    });
-    expect(command.type).toBe('direct.prepare');
-    if (command.type !== 'direct.prepare') throw new Error('DIRECT_PREPARE_EXPECTED');
-    expect(command.purpose).toBe('TRANSFER');
-    if (command.purpose !== 'TRANSFER') throw new Error('DIRECT_TRANSFER_EXPECTED');
-    expect(command.transportSessionId).toBe('transport_1234');
+      expiresAt: Date.now() + 60_000
+    };
+    expect(directFileOpenSchema.parse(open)).toEqual(open);
+    expect(directFileOpenSchema.safeParse({ ...open, fileTicketKey: 'a'.repeat(43) }).success).toBe(
+      false
+    );
+    expect(
+      directFileOpenSchema.safeParse({ ...open, transfer: { ...open.transfer, extra: 1 } }).success
+    ).toBe(false);
   });
 });

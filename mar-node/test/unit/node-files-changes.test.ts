@@ -367,7 +367,8 @@ describe('Node Files and Changes fixed operations', () => {
     try {
       const workspace = database.saveWorkspace({ path: root, kind: 'DIRECTORY', gitSummary: null });
       const service = new WorkspaceFileService(() => undefined);
-      const source = service.readDirect(workspace, { path: 'payload.bin', size: content.length });
+      const metadata = await service.directMetadata(workspace, { path: 'payload.bin' });
+      const source = service.readDirect(workspace, { path: 'payload.bin', ...metadata });
       const chunks: Uint8Array[] = [];
       for await (const chunk of source) {
         if (chunks.length === 0) {
@@ -378,6 +379,34 @@ describe('Node Files and Changes fixed operations', () => {
       }
       expect(chunks.length).toBeGreaterThan(1);
       expect(Buffer.concat(chunks)).toEqual(content);
+    } finally {
+      database.close();
+    }
+  });
+
+  it('rejects a changed Workspace file before streaming full or Range bodies', async () => {
+    const root = await temporaryDirectory();
+    const path = join(root, 'payload.bin');
+    await writeFile(path, 'old body');
+    const database = new NodeDatabase(':memory:', 'node-file-stream-stale-version');
+    try {
+      const workspace = database.saveWorkspace({ path: root, kind: 'DIRECTORY', gitSummary: null });
+      const service = new WorkspaceFileService(() => undefined);
+      const metadata = await service.directMetadata(workspace, { path: 'payload.bin' });
+      await writeFile(path, 'new body');
+      const changedTime = new Date(Date.now() + 5_000);
+      await utimes(path, changedTime, changedTime);
+
+      for (const bounds of [{}, { range: { offset: 0, length: 3 } }]) {
+        const source = service.readDirect(workspace, {
+          path: 'payload.bin',
+          ...metadata,
+          ...bounds
+        });
+        await expect(source[Symbol.asyncIterator]().next()).rejects.toThrow(
+          'DIRECT_FILE_REVISION_CHANGED'
+        );
+      }
     } finally {
       database.close();
     }

@@ -242,12 +242,13 @@ async function fixture(
 async function eventuallyReady(
   service: WorkspaceCodeNavigationService,
   root: string,
-  symbol = 'foo'
+  symbol = 'foo',
+  path = 'src/current.ts'
 ) {
   for (let attempt = 0; attempt < 100; attempt += 1) {
     await settleBackgroundOperations([service]);
     const result = await service.definition({ id: 'workspace-1', path: root } as never, {
-      path: 'src/current.ts',
+      path,
       symbol
     });
     if (result.state === 'READY') {
@@ -831,15 +832,22 @@ describe('WorkspaceCodeNavigationService', () => {
     expect(searches).toBe(1);
   });
 
-  it.each([21, 100, 101])(
-    'keeps references accurate with %i indexed definitions',
-    async (count) => {
-      const content = 'export function foo() {}';
+  it.each([
+    { count: 21, mixedTags: false },
+    { count: 100, mixedTags: false },
+    { count: 101, mixedTags: false },
+    { count: 100, mixedTags: true },
+    { count: 101, mixedTags: true }
+  ])(
+    'keeps references accurate with $count indexed definitions (mixed tags: $mixedTags)',
+    async ({ count, mixedTags }) => {
+      const symbol = mixedTags ? '$accent' : 'foo';
+      const content = `export function ${symbol}() {}`;
       const definitions = Array.from(
-        { length: count - 1 },
-        (_, index) => `src/definition-${index}.ts`
+        { length: mixedTags ? count : count - 1 },
+        (_, index) => `src/definition-${index}.${mixedTags && index === 0 ? 'scss' : 'ts'}`
       );
-      const usage = { path: 'src/use.ts', line: 1, column: 1, preview: 'foo();' };
+      const usage = { path: 'src/use.ts', line: 1, column: 1, preview: `${symbol}();` };
       const search = new WorkspaceContentSearchService(
         {
           index: () => ({ contentCandidates: async () => ({ entries, truncated: false }) })
@@ -852,7 +860,13 @@ describe('WorkspaceCodeNavigationService', () => {
       );
       for (const path of [...definitions, usage.path]) {
         const absolute = resolve(root, path);
-        await writeFile(absolute, `${path === usage.path ? usage.preview : content}\n`);
+        const line =
+          path === usage.path
+            ? usage.preview
+            : path.endsWith('.scss')
+              ? `${symbol}: red;`
+              : content;
+        await writeFile(absolute, `${line}\n`);
         const metadata = await stat(absolute);
         entries.push({
           path,
@@ -863,7 +877,7 @@ describe('WorkspaceCodeNavigationService', () => {
         });
       }
 
-      const result = await eventuallyReady(service, root);
+      const result = await eventuallyReady(service, root, symbol, mixedTags ? '.' : undefined);
       expect(result.targets).toHaveLength(20);
       expect(result.truncated).toBe(true);
       expect(result.references).toEqual(count > 100 ? [] : [usage]);
@@ -1491,6 +1505,7 @@ describe('WorkspaceCodeNavigationService', () => {
         'sample.cpp': 'void cppDefinition() {}\n',
         'Sample.cs': 'class Sample { void csharpDefinition() {} }\n',
         'style.scss': '$accent: red;\n.accent { color: $accent; }\n',
+        'palette.js': 'export function $accent() {}\nexport var accent = $accent;\n',
         'page.html': '<main id="app">Hello</main>\n',
         // Browser symbol sources without a generated Ctags map, plus the
         // Markdown product exception, must stay out of the indexed inputs.
@@ -1526,8 +1541,11 @@ describe('WorkspaceCodeNavigationService', () => {
           refreshContentCandidates: () => Promise.resolve()
         })
       } as unknown as WorkspaceFileService;
+      const search = new WorkspaceContentSearchService(files, process.platform, null);
       const service = new WorkspaceCodeNavigationService({
         files,
+        searchReferences: (workspace, symbol, filter) =>
+          search.searchReferences(workspace, symbol, filter),
         declarations: new CtagsDeclarationIndex({
           nodeId: () => 'node_test',
           indexHome: () => resolve(directory, 'home'),
@@ -1575,11 +1593,33 @@ describe('WorkspaceCodeNavigationService', () => {
         state: 'READY',
         targets: [{ path: 'style.scss', line: 1, kind: 'variable' }]
       });
+      const workspaceTargets = [
+        { path: 'palette.js', line: 1, kind: 'function' },
+        { path: 'style.scss', line: 1, kind: 'variable' }
+      ];
+      await expect(
+        service.definition(workspace, { path: '.', symbol: '$accent', includeReferences: false })
+      ).resolves.toMatchObject({ state: 'READY', targets: workspaceTargets, references: [] });
+      await expect(
+        service.definition(workspace, { path: '.', symbol: '$accent' })
+      ).resolves.toMatchObject({
+        state: 'READY',
+        targets: workspaceTargets,
+        references: [
+          { path: 'style.scss', line: 2, column: 18, preview: '.accent { color: $accent; }' },
+          { path: 'palette.js', line: 2, column: 21, preview: 'export var accent = $accent;' }
+        ],
+        referenceTruncated: false,
+        truncated: false
+      });
       await expect(
         service.definition(workspace, { path: 'style.scss', symbol: 'accent' })
       ).resolves.toMatchObject({
         state: 'READY',
-        targets: [{ path: 'style.scss', line: 2, kind: 'class' }]
+        targets: [
+          { path: 'style.scss', line: 2, kind: 'class' },
+          { path: 'palette.js', line: 2, kind: 'variable' }
+        ]
       });
       const [pathHash] = await readdir(resolve(directory, 'home', 'node_test'));
       const manifest = JSON.parse(
@@ -1625,8 +1665,10 @@ for (const file of files) {
   const content = await readFile(file, 'utf8');
   const tagPath = file.split('\\\\').join('/');
   for (const [index, line] of content.split(newline).entries()) {
+    const variable = file.endsWith('.scss') ? /^\\$([\\w-]+):/.exec(line) : null;
     const match = /function +([A-Za-z_$][A-Za-z0-9_$]*)/.exec(line);
-    if (match) tags.push(match[1] + tab + tagPath + tab + (index + 1) + ';"' + tab + 'f');
+    if (variable) tags.push(variable[1] + tab + tagPath + tab + (index + 1) + ';"' + tab + 'variable');
+    else if (match) tags.push(match[1] + tab + tagPath + tab + (index + 1) + ';"' + tab + 'f');
   }
 }
 await writeFile(output, [tags[0], ...tags.slice(1).sort()].join(newline) + newline);

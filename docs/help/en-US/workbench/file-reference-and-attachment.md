@@ -1,6 +1,6 @@
 ---
 title: References, Folders, and Attachments
-lastUpdated: 2026-11-28
+lastUpdated: 2026-12-06
 ---
 
 # References, Folders, and Attachments
@@ -36,6 +36,8 @@ Unlike `@file`, a quote saves the text you see as a snapshot. It does not requir
 - An accepted follow-up message pauses cleanup and starts a fresh interval when the Session becomes idle again. Viewing history, switching Sessions, or opening previews does not extend retention.
 - In a regular Workspace, clicking a sent attachment opens the preview before checking whether the file is available. If the check fails, the preview shows the reason and offers **Retry**. The message's file list remains after cleanup; upload the file again if needed. Normal Node shutdown also removes temporary attachments, so old preview URLs are not guaranteed across restarts. In regular Workspaces, MAR Agent [orderly shutdown handoffs](sessions.md#automatic-continuation-after-orderly-shutdown) retain unsent attachment content and prepare it again during recovery.
 - Completed uploads that have not been sent expire after one hour. Removing an attachment deletes its temporary upload early.
+
+In a signed-in regular Workspace, revoking access does not interrupt a file or attachment upload or download already running on a direct or relayed stream. A direct transfer can still start on the original connection within five minutes of authorization, only for the original file and authorized range. Relayed streams check access again before starting. Access checks for displayed images and native browser previews are unchanged.
 
 References and attachments never grant additional access. Check the selected tags before sending, verify missing paths in the Workspace file tree, and do not upload credentials or secret files. Next: [Browse, search, and manage files](files.md).
 

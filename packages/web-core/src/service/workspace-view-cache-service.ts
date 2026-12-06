@@ -22,6 +22,9 @@ import {
 import { sessionHasNativeIdentity } from '../util/session-presentation.js';
 import { limitConversationHistory } from '../util/conversation-history.js';
 
+// Main and Aside share one detail cache per Workspace.
+export const WORKSPACE_SESSION_DETAIL_CACHE_LIMIT = 16;
+
 export interface WorkspaceCacheDraft {
   readonly runner: Session['runner'];
   readonly modelId: string;

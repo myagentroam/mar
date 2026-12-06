@@ -2,25 +2,23 @@ import {
   bindNodeDirectPath,
   NODE_STREAM_CHANNEL_LABEL
 } from '@myagentroam/protocol/node-stream-path';
-import { withTimeout } from './direct-control.mjs';
 import { DirectFallbackError } from './direct-errors.mjs';
 
 /** Owns the ordered native channel; the Direct connection owns its peer. */
-export async function openDirectStreamPath(peer, timeoutMs, signal, closePeer) {
-  signal.throwIfAborted();
+export function bindDirectStreamPath(peer, closePeer) {
   const channel = peer.createDataChannel(NODE_STREAM_CHANNEL_LABEL, { unordered: false });
   const ready = Promise.withResolvers();
   let onClose;
   let closed = false;
   const disconnect = () => {
-    if (closed) return;
+    if (closed) return false;
     closed = true;
     ready.reject(new DirectFallbackError('DIRECT_STREAM_CHANNEL_CLOSED'));
     onClose?.();
+    return true;
   };
   const close = () => {
-    if (closed) return;
-    disconnect();
+    if (!disconnect()) return;
     channel.close();
     closePeer();
   };
@@ -40,18 +38,10 @@ export async function openDirectStreamPath(peer, timeoutMs, signal, closePeer) {
     }
   });
   channel.onClosed(() => {
-    disconnect();
-    closePeer();
+    if (disconnect()) closePeer();
   });
   channel.onError(close);
   channel.onOpen(ready.resolve);
   if (channel.isOpen()) ready.resolve();
-  try {
-    await withTimeout(ready.promise, timeoutMs, 'DIRECT_STREAM_CHANNEL_TIMEOUT', signal);
-    if (closed) throw new DirectFallbackError('DIRECT_STREAM_CHANNEL_CLOSED');
-    return path;
-  } catch (error) {
-    path.close();
-    throw error;
-  }
+  return { path, ready: ready.promise };
 }

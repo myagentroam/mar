@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/protocol",
-  "version": "0.16.0",
+  "version": "0.16.1",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/myagentroam/mar.git",
@@ -17,6 +17,11 @@
     "access": "public"
   },
   "exports": {
+    "./direct-file-ticket": {
+      "development": "./src/direct-file-ticket.ts",
+      "types": "./dist/direct-file-ticket.d.ts",
+      "import": "./dist/direct-file-ticket.js"
+    },
     "./tcp-forward": {
       "development": "./src/tcp-forward.ts",
       "types": "./dist/tcp-forward.d.ts",

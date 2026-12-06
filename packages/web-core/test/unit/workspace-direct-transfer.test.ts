@@ -552,16 +552,10 @@ describe('Workspace direct transfer browser service', () => {
       nodeId: 'node-1',
       nodeGeneration: 'generation-1',
       purpose: 'TRANSFER',
+      grant: 'g'.repeat(32),
       expiresAt: Date.now() + 60_000
     });
     const channel = f.peers[0]!.channels[0]!;
-    f.service.handle({
-      type: 'direct.grant',
-      directSessionId: 'upload-session',
-      grant: 'g'.repeat(32),
-      openExpiresAt: Date.now() + 30_000,
-      expiresAt: Date.now() + 60_000
-    });
     await openUploadStream(channel, 0);
 
     f.service.releaseTransport('node-1');
@@ -643,16 +637,10 @@ describe('Workspace direct transfer browser service', () => {
       nodeId: 'node-1',
       nodeGeneration: 'generation-1',
       purpose: 'TRANSFER',
+      grant: 'g'.repeat(32),
       expiresAt: Date.now() + 60_000
     });
     const channel = f.peers[0]!.channels[0]!;
-    f.service.handle({
-      type: 'direct.grant',
-      directSessionId: 'upload-session',
-      grant: 'g'.repeat(32),
-      openExpiresAt: Date.now() + 30_000,
-      expiresAt: Date.now() + 60_000
-    });
     await openUploadStream(channel, 3);
     expect(channel.sent.map(decodeNodeStreamFrame)).toContainEqual({
       type: 'DATA',
@@ -688,16 +676,10 @@ describe('Workspace direct transfer browser service', () => {
       nodeId: 'node-1',
       nodeGeneration: 'generation-1',
       purpose: 'TRANSFER',
+      grant: 'g'.repeat(32),
       expiresAt: Date.now() + 60_000
     });
     const channel = f.peers[0]!.channels[0]!;
-    f.service.handle({
-      type: 'direct.grant',
-      directSessionId: 'upload-session',
-      grant: 'g'.repeat(32),
-      openExpiresAt: Date.now() + 30_000,
-      expiresAt: Date.now() + 60_000
-    });
     await openUploadStream(channel, 0);
 
     f.service.releaseTransport('node-1');
@@ -770,16 +752,10 @@ describe('Workspace direct transfer browser service', () => {
         nodeId: 'node-1',
         nodeGeneration: 'generation-1',
         purpose: 'TRANSFER',
+        grant: 'g'.repeat(32),
         expiresAt: Date.now() + 60_000
       });
       const channel = f.peers[0]!.channels[0]!;
-      f.service.handle({
-        type: 'direct.grant',
-        directSessionId,
-        grant: 'g'.repeat(32),
-        openExpiresAt: Date.now() + 30_000,
-        expiresAt: Date.now() + 60_000
-      });
       await openUploadStream(channel, 0, index + 1);
       completeUploadStream(channel, 1, index + 1);
       f.service.handle({
@@ -829,17 +805,11 @@ describe('Workspace direct transfer browser service', () => {
         nodeId: 'node-1',
         nodeGeneration: 'generation-1',
         purpose: 'TRANSFER',
+        grant: 'g'.repeat(32),
         expiresAt: Date.now() + 60_000
       });
       const channel = f.peers[0]!.channels[0]!;
       expect(f.peers[0]!.channels).toHaveLength(1);
-      f.service.handle({
-        type: 'direct.grant',
-        directSessionId: 'download-session',
-        grant: 'g'.repeat(32),
-        openExpiresAt: Date.now() + 30_000,
-        expiresAt: Date.now() + 60_000
-      });
       const open = decodeNodeStreamFrame(channel.sent[0]);
       expect(open).toEqual({
         type: 'OPEN',
@@ -882,6 +852,63 @@ describe('Workspace direct transfer browser service', () => {
       await expect(download).resolves.toBeUndefined();
       expect(f.peers[0]!.connectionState).toBe('connected');
       f.service.close();
+    }
+  );
+
+  it.each(['prepare', 'open'] as const)(
+    'only allows switching to Relay before OPEN (failure at %s)',
+    async (stage) => {
+      const f = fixture(['transport-request', 'download-request']);
+      await connect(f);
+      try {
+        const opened = f.service.openFileStream(
+          'node-1',
+          'generation-1',
+          {
+            direction: 'DOWNLOAD',
+            resource: { kind: 'WORKSPACE_FILE', workspaceId: 'workspace-1', path: 'large.bin' },
+            fileName: 'large.bin',
+            revision: 'revision-1',
+            size: 1
+          },
+          new AbortController().signal
+        );
+        const channel = f.peers[0]!.channels[0]!;
+        if (stage === 'prepare') {
+          f.service.handle({
+            type: 'direct.error',
+            requestId: 'download-request',
+            code: 'DIRECT_TRANSFER_UNAVAILABLE',
+            message: 'The direct transport cannot admit this file operation.'
+          });
+          await expect(opened).resolves.toBeUndefined();
+          expect(channel.sent).toEqual([]);
+        } else {
+          f.service.handle({
+            type: 'direct.prepared',
+            requestId: 'download-request',
+            directSessionId: 'download-session',
+            transportSessionId: 'transport-session',
+            nodeId: 'node-1',
+            nodeGeneration: 'generation-1',
+            purpose: 'TRANSFER',
+            grant: 'g'.repeat(32),
+            expiresAt: Date.now() + 60_000
+          });
+          expect(decodeNodeStreamFrame(channel.sent[0])).toMatchObject({
+            type: 'OPEN',
+            streamId: 1,
+            kind: 'file-download'
+          });
+          channel.receive(
+            encodeNodeStreamFrame({ type: 'RESET', streamId: 1, code: 'RESOURCE_DENIED' }).buffer
+          );
+          await expect(opened).rejects.toThrow('RESOURCE_DENIED');
+        }
+        expect(channel.readyState).toBe('open');
+      } finally {
+        f.service.close();
+      }
     }
   );
 

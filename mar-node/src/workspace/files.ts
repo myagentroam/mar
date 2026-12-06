@@ -457,12 +457,21 @@ export async function* streamFileContent(
   workspaceRoot: string | undefined,
   expected: {
     readonly size: number;
+    readonly revision: string;
     readonly range?: { readonly offset: number; readonly length: number };
   }
 ): AsyncIterable<Uint8Array> {
   const { path } = await resolveFileContentSource(requestedPath, workspaceRoot);
   const handle = await open(path, 'r');
   try {
+    // Bind the ticket to the opened file before sending any bytes; do not recheck midstream.
+    const metadata = await handle.stat();
+    if (
+      !metadata.isFile() ||
+      metadata.size !== expected.size ||
+      fileSourceRevision(metadata) !== expected.revision
+    )
+      throw new Error('DIRECT_FILE_REVISION_CHANGED');
     let offset = expected.range?.offset ?? 0;
     let remaining = expected.range?.length ?? expected.size;
     while (remaining > 0) {

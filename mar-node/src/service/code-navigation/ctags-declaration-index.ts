@@ -502,49 +502,53 @@ export class CtagsDeclarationIndex {
   }> {
     const handle = await open(generation.tags, 'r');
     try {
-      // The bundled SCSS parser strips '$' from variable tags. Keep the actual
-      // token for source verification and never substitute a same-name class.
-      const scssVariable =
-        query.symbol.startsWith('$') && navigationLanguageForPath(query.currentPath)?.id === 'scss';
-      const name = scssVariable ? query.symbol.slice(1) : query.symbol;
+      // Ctags strips '$' from SCSS variable tags, but workspace-wide queries
+      // have no source language and must also keep exact names from other languages.
+      const scssName = query.symbol.startsWith('$') ? query.symbol.slice(1) : undefined;
+      const names =
+        scssName !== undefined && navigationLanguageForPath(query.currentPath)?.id === 'scss'
+          ? [scssName]
+          : [query.symbol];
+      if (query.currentPath === '.' && scssName) names.push(scssName);
       const matcherForPath = navigationSymbolLineMatcher(query.symbol);
       const size = (await handle.stat()).size;
-      const first = await firstTagOffset(handle, size, name);
       const records = [];
-      let offset = first;
       let truncated = false;
-      while (offset < size) {
-        const line = await readTagLine(handle, offset, size);
-        if (line === undefined) break;
-        offset = line.nextOffset;
-        const tag = parseTag(line.text);
-        if (tag === undefined || tag.name !== name) {
-          if (tag !== undefined && compareTagNames(tag.name, name) > 0) break;
-          continue;
+      lookup: for (const name of names) {
+        let offset = await firstTagOffset(handle, size, name);
+        while (offset < size) {
+          const line = await readTagLine(handle, offset, size);
+          if (line === undefined) break;
+          offset = line.nextOffset;
+          const tag = parseTag(line.text);
+          if (tag === undefined || tag.name !== name) {
+            if (tag !== undefined && compareTagNames(tag.name, name) > 0) break;
+            continue;
+          }
+          if (
+            name !== query.symbol &&
+            (tag.kind !== 'variable' || navigationLanguageForPath(tag.path)?.id !== 'scss')
+          )
+            continue;
+          const fingerprint = Object.hasOwn(generation.sourceFiles, tag.path)
+            ? generation.sourceFiles[tag.path]
+            : undefined;
+          if (fingerprint === undefined) continue;
+          if (query.eligiblePaths === undefined) {
+            // Without a live snapshot a persisted generation still obeys the
+            // current admission policy. Recheck only matching tags, not the
+            // entire manifest on each STALE query.
+            const entry = manifestEntry(tag.path, fingerprint);
+            if (entry === undefined || !indexableEntry(entry)) continue;
+          } else if (!query.eligiblePaths.has(tag.path)) continue;
+          // Share the budget across both names, including records that later
+          // fail source validation. A further eligible hit means truncation.
+          if (records.length === MAX_CANDIDATES) {
+            truncated = true;
+            break lookup;
+          }
+          records.push({ tag, fingerprint });
         }
-        if (
-          scssVariable &&
-          (tag.kind !== 'variable' || navigationLanguageForPath(tag.path)?.id !== 'scss')
-        )
-          continue;
-        const fingerprint = Object.hasOwn(generation.sourceFiles, tag.path)
-          ? generation.sourceFiles[tag.path]
-          : undefined;
-        if (fingerprint === undefined) continue;
-        if (query.eligiblePaths === undefined) {
-          // Without a live snapshot a persisted generation still obeys the
-          // current admission policy. Recheck only exact-name hits, not the
-          // entire manifest on each STALE query.
-          const entry = manifestEntry(tag.path, fingerprint);
-          if (entry === undefined || !indexableEntry(entry)) continue;
-        } else if (!query.eligiblePaths.has(tag.path)) continue;
-        // A later eligible hit makes the result incomplete even when none of
-        // the inspected records survive file validation.
-        if (records.length === MAX_CANDIDATES) {
-          truncated = true;
-          break;
-        }
-        records.push({ tag, fingerprint });
       }
       const valid = await Promise.all(
         records.map(async ({ tag, fingerprint }) => ({

@@ -698,7 +698,6 @@ export class NodeControl extends NodeIdentityControl {
     await Promise.all([
       this.terminalRelay.revalidateAuthorizations(scope),
       this.terminalDirect.revalidateAuthorizations(scope),
-      this.directTransfers.revalidateAuthorizations(scope),
       this.fileStreamTickets.revalidateResource(scope),
       this.browser?.revalidateAuthorizations(scope),
       ...(scope.workspaceId === undefined

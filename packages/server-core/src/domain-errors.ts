@@ -46,6 +46,7 @@ export function domainErrorStatus(code: string): number {
         code === 'SESSION_ACTIVATION_REQUIRED' ||
         code === 'WORKSPACE_BUSY' ||
         code === 'FILE_WRITE_CONFLICT' ||
+        code === 'QUEUE_VERSION_CONFLICT' ||
         code === 'RUN_VERSION_CONFLICT' ||
         code === 'RUN_STATE_INVALID' ||
         code === 'RUN_LOST' ||

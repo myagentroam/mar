@@ -1,7 +1,6 @@
 import type { DirectTransferDescriptor } from '@myagentroam/protocol';
 import { emitAudit, type AuditObserver } from '@myagentroam/server-core/audit';
 import {
-  isOrdinaryFileStream,
   matchesNodeOperation,
   type NodeOperationScope,
   type UserNodeAuthorization
@@ -29,8 +28,8 @@ export class WorkspaceFileStreamTickets extends FileStreamTickets<Ticket> {
       allowed: async ({ user, nodeId, descriptor, share }) =>
         (share === undefined || (await share.allowed())) &&
         options.allowed(user.userId, nodeId, descriptor.resource.workspaceId),
-      finishAfterResourceRevocation: ({ descriptor, share }) =>
-        share === undefined && isOrdinaryFileStream(descriptor),
+      // Signed-in Workspace file streams check access at OPEN, not while moving bytes.
+      finishAfterResourceRevocation: ({ share }) => share === undefined,
       prepare: async (ticket, signal) => {
         if (ticket.share !== undefined && !(await ticket.share.allowed().catch(() => false)))
           throw new NodeRequestAdmissionError('RESOURCE_DENIED');

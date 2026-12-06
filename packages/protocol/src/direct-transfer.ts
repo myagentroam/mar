@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { NODE_STREAM_GRANT_MAX } from './node-stream-wire.js';
 
 const identifierSchema = z
   .string()
@@ -241,19 +242,12 @@ export const directServerMessageSchema = z.discriminatedUnion('type', [
       purpose: directTransferPurposeSchema,
       expiresAt: timestampSchema,
       transportSessionId: identifierSchema.optional(),
+      grant: z.string().min(32).max(NODE_STREAM_GRANT_MAX).optional(),
       resumeOffset: safeIntegerSchema.optional()
     })
     .strict(),
   directSessionIdentitySchema
     .extend({ type: z.literal('direct.signal'), signal: directSignalSchema })
-    .strict(),
-  directSessionIdentitySchema
-    .extend({
-      type: z.literal('direct.grant'),
-      grant: z.string().min(32).max(4096),
-      openExpiresAt: timestampSchema,
-      expiresAt: timestampSchema
-    })
     .strict(),
   directSessionIdentitySchema
     .extend({
@@ -301,35 +295,12 @@ export const directNodeCommandSchema = z.union([
       nodeGeneration: identifierSchema,
       purpose: z.literal('TRANSPORT'),
       expiresAt: timestampSchema,
-      userAuthorization: z.unknown()
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('direct.prepare'),
-      directSessionId: identifierSchema,
-      transportSessionId: identifierSchema,
-      workbenchConnectionId: identifierSchema,
-      nodeGeneration: identifierSchema,
-      purpose: z.literal('TRANSFER'),
-      expiresAt: timestampSchema,
-      transfer: directTransferDescriptorSchema,
+      fileTicketKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/u),
       userAuthorization: z.unknown()
     })
     .strict(),
   directSessionIdentitySchema
     .extend({ type: z.literal('direct.signal'), signal: directSignalSchema })
-    .strict(),
-  directSessionIdentitySchema
-    .extend({
-      type: z.literal('direct.grant'),
-      transportSessionId: identifierSchema,
-      grant: z.string().min(32).max(4096),
-      browserFingerprint: fingerprintSchema,
-      nodeFingerprint: fingerprintSchema,
-      openExpiresAt: timestampSchema,
-      expiresAt: timestampSchema
-    })
     .strict(),
   directSessionIdentitySchema
     .extend({ type: z.literal('direct.heartbeat'), expiresAt: timestampSchema })
@@ -342,6 +313,14 @@ export const directNodeCommandSchema = z.union([
     .strict()
 ]);
 export type DirectNodeCommand = z.infer<typeof directNodeCommandSchema>;
+
+export const directFileOpenSchema = directSessionIdentitySchema
+  .extend({
+    transfer: directTransferDescriptorSchema,
+    expiresAt: timestampSchema
+  })
+  .strict();
+export type DirectFileOpen = z.infer<typeof directFileOpenSchema>;
 
 export const directNodeEventSchema = z.discriminatedUnion('type', [
   directSessionIdentitySchema

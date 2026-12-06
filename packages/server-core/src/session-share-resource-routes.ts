@@ -31,6 +31,7 @@ type Resolved = Awaited<ReturnType<SessionShares['resolve']>>;
 export function registerSessionShareResourceRoutes(input: {
   app: FastifyInstance;
   nodeControl: SessionRunNodeControl;
+  access: (request: FastifyRequest) => Resolved;
   resolve: (request: Request) => Promise<Resolved>;
   issueFileStream?:
     | ((
@@ -41,36 +42,20 @@ export function registerSessionShareResourceRoutes(input: {
       ) => Promise<string>)
     | undefined;
 }) {
-  const { nodeControl } = input;
+  const { access, nodeControl } = input;
   void input.app.register(async (app) => {
-    const access = new WeakMap<FastifyRequest, Resolved>();
-    app.addHook('preHandler', async (request) => {
-      access.set(request, await input.resolve(request as Request));
-    });
-    function call(request: FastifyRequest, operation: string, data: Record<string, unknown> = {}) {
-      const { context } = access.get(request)!;
+    function call(
+      request: FastifyRequest,
+      operation: string,
+      data: Record<string, unknown> = {},
+      { context } = access(request)
+    ) {
       return nodeControl.requestNode(
         context.nodeId,
         operation,
         { ...data, workspaceId: context.workspaceId, sessionId: context.sessionId },
         { ...context.user, workspaceId: context.workspaceId }
       );
-    }
-    async function sessionQueue(request: FastifyRequest) {
-      const result = (await call(request, 'workspace.queue.get')) as {
-        queue?: { items?: readonly unknown[]; [key: string]: unknown };
-        [key: string]: unknown;
-      };
-      const queue = result.queue;
-      if (queue === undefined || !Array.isArray(queue.items))
-        throw new Error('NODE_RESPONSE_INVALID');
-      const { context } = access.get(request)!;
-      const items = queue.items.filter((item): item is Record<string, unknown> => {
-        if (typeof item !== 'object' || item === null || Array.isArray(item)) return false;
-        const value = item as Record<string, unknown>;
-        return value.sessionId === context.sessionId && value.workspaceId === context.workspaceId;
-      });
-      return { result, queue, items };
     }
     app.get<{ Querystring: { path?: string } }>(
       '/files/direct-metadata',
@@ -87,7 +72,7 @@ export function registerSessionShareResourceRoutes(input: {
         .strictObject({ descriptor: directTransferDescriptorSchema })
         .safeParse(request.body);
       if (!value.success) return sendError(reply, 400, 'SESSION_SHARE_INPUT_INVALID');
-      const { context } = access.get(request)!;
+      const { context } = access(request);
       const { descriptor } = value.data;
       const { resource } = descriptor;
       if (
@@ -149,12 +134,13 @@ export function registerSessionShareResourceRoutes(input: {
         range: request.headers.range,
         path: request.query.path,
         read: async (offset, limit) => {
-          access.set(request, await input.resolve(request));
-          const result = (await call(request, 'workspace.file.content.read', {
-            path: request.query.path,
-            offset,
-            limit
-          })) as { file?: FileContentChunk };
+          const current = await input.resolve(request);
+          const result = (await call(
+            request,
+            'workspace.file.content.read',
+            { path: request.query.path, offset, limit },
+            current
+          )) as { file?: FileContentChunk };
           if (
             !Number.isSafeInteger(result.file?.size) ||
             !Number.isSafeInteger(result.file?.offset) ||
@@ -205,10 +191,9 @@ export function registerSessionShareResourceRoutes(input: {
         );
       }
     );
-    app.get('/queue', async (request, reply) => {
-      const { result, queue, items } = await sessionQueue(request);
-      return reply.send({ ...result, queue: { ...queue, items } });
-    });
+    app.get('/queue', async (request, reply) =>
+      reply.send(await call(request, 'workspace.queue.get'))
+    );
     app.put<{ Body: unknown }>('/queue', async (request, reply) => {
       const value = z
         .object({
@@ -218,17 +203,27 @@ export function registerSessionShareResourceRoutes(input: {
         .strict()
         .safeParse(request.body);
       if (!value.success) return sendError(reply, 400, 'QUEUE_INVALID');
-      const { items } = await sessionQueue(request);
-      const sessionItemIds = new Set(
-        items.flatMap((item) => (typeof item.queueItemId === 'string' ? [item.queueItemId] : []))
-      );
-      if (value.data.queueItemIds.some((id) => !sessionItemIds.has(id)))
-        return sendError(reply, 409, 'QUEUE_VERSION_CONFLICT');
       return reply.send(await call(request, 'workspace.queue.reorder', value.data));
     });
     async function requireQueueItem(request: FastifyRequest, id: string): Promise<void> {
-      const { items } = await sessionQueue(request);
-      if (!items.some((item) => item.queueItemId === id)) throw new Error('QUEUE_ITEM_INVALID');
+      // Item mutations bind an item to a workspace, not a session. Bind the item at admission.
+      const { queue } = (await call(request, 'workspace.queue.get')) as {
+        queue?: { items?: readonly unknown[] };
+      };
+      if (!Array.isArray(queue?.items)) throw new Error('NODE_RESPONSE_INVALID');
+      const { context } = access(request);
+      if (
+        !queue.items.some((item: unknown) => {
+          if (typeof item !== 'object' || item === null || Array.isArray(item)) return false;
+          const value = item as Record<string, unknown>;
+          return (
+            value.queueItemId === id &&
+            value.sessionId === context.sessionId &&
+            value.workspaceId === context.workspaceId
+          );
+        })
+      )
+        throw new Error('QUEUE_ITEM_INVALID');
     }
     app.patch<{ Params: { shareId: string; itemId: string }; Body: unknown }>(
       '/queue/:itemId',
@@ -273,7 +268,7 @@ export function registerSessionShareResourceRoutes(input: {
       const result = (await call(request, 'run.get', { runId: id })) as {
         run?: { sessionId?: string; workspaceId?: string };
       };
-      const { context } = access.get(request)!;
+      const { context } = access(request);
       if (
         result.run?.sessionId !== context.sessionId ||
         result.run.workspaceId !== context.workspaceId
@@ -327,7 +322,7 @@ export function registerSessionShareResourceRoutes(input: {
       Params: { shareId: string; runId: string; selector: string };
       Querystring: ImagePreviewQuery;
     }>('/runs/:runId/images/:selector', async (request, reply) => {
-      const { context } = access.get(request)!;
+      const { context } = access(request);
       const { runId, selector } = request.params;
       const native = runId.startsWith('native-history:');
       if (native && runId !== `native-history:${context.sessionId}`)

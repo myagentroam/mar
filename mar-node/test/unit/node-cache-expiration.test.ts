@@ -932,7 +932,7 @@ describe('Node process cache cleanup', () => {
         files.readContent(workspace, { path: resource, previewDirectory: '.' })
       ).rejects.toThrow('FILE_PATH_ESCAPE');
       const metadata = await files.directMetadata(workspace, { path: resource });
-      const stream = { path: resource, size: metadata.size };
+      const stream = { path: resource, ...metadata };
       const chunks: Uint8Array[] = [];
       for await (const chunk of files.readDirect(workspace, stream)) chunks.push(chunk);
       expect(Buffer.concat(chunks)).toEqual(Buffer.from('original image'));

@@ -380,8 +380,13 @@ export const harness = {
   snapshot: () => ({
     tasks: uploads.tasks.value.map(({ file: _file, ...task }) => task),
     prepares: sent.filter((message) => message.type === 'direct.prepare'),
-    grants: received
-      .filter((message) => message.type === 'direct.grant')
+    ticketSessions: received
+      .filter(
+        (message) =>
+          message.type === 'direct.prepared' &&
+          message.purpose === 'TRANSFER' &&
+          message.grant !== undefined
+      )
       .map((message) => message.directSessionId),
     completed: received
       .filter((message) => message.type === 'direct.complete')

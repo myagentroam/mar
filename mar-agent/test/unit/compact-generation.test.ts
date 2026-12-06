@@ -101,8 +101,47 @@ describe('compaction candidate generation', () => {
       'Keep the original objective.'
     );
     expect(fallback.retryState).toBe(first.retryState);
+    expect(d.turn.start).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ preserveToolChoiceForCache: true }),
+      expect.anything()
+    );
+    expect(d.turn.start).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ preserveToolChoiceForCache: false }),
+      expect.anything()
+    );
     expect(JSON.stringify(first.messages)).toContain('PRIVATE_RUNTIME_CONTEXT');
     expect(JSON.stringify(fallback.messages)).not.toContain('PRIVATE_RUNTIME_CONTEXT');
+  });
+
+  it.each([
+    { type: 'client_tool.call', callId: 'unexpected', name: 'read', arguments: {} },
+    {
+      type: 'hosted_tool',
+      itemId: 'unexpected',
+      kind: 'WEB_SEARCH',
+      status: 'RUNNING',
+      summary: {}
+    }
+  ] satisfies ModelEvent[])('rejects $type without generating a second candidate', async (call) => {
+    const requests: ModelRequest[] = [];
+    const d = dependencies(async function* (request) {
+      requests.push(request);
+      yield answer[0]!;
+      yield call;
+    });
+    d.transformRequest.mockImplementation(async (request) => ({
+      ...request,
+      toolChoice: 'auto'
+    }));
+    await expect(generateCompactionCandidate(snapshot(), d)).rejects.toMatchObject({
+      code: 'MAR_AGENT_MODEL_PROTOCOL_ERROR'
+    });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.toolChoice).toBe('none');
+    expect(requests[0]!.preserveToolChoiceForCache).toBe(true);
+    expect(d.transformRequest).toHaveBeenCalledOnce();
   });
 
   it('budgets the captured request projection before choosing bounded durable evidence', async () => {

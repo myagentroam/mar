@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { createWorkspaceViewCacheService } from '../../src/service/workspace-view-cache-service.js';
+import {
+  createWorkspaceViewCacheService,
+  WORKSPACE_SESSION_DETAIL_CACHE_LIMIT
+} from '../../src/service/workspace-view-cache-service.js';
 import {
   limitConversationHistory,
   MAX_CONVERSATION_HISTORY_BYTES,
@@ -7,6 +10,49 @@ import {
 } from '../../src/util/conversation-history.js';
 
 describe('Web Workspace View Cache', () => {
+  it('shares 16 detail slots between Main and Aside and evicts the oldest hidden detail', () => {
+    const cache = createWorkspaceViewCacheService((node, workspace) => `${node}:${workspace}`);
+    const sessions = Array.from({ length: 17 }, (_, index) => ({
+      id: `session-${index}`,
+      workspaceId: 'w',
+      runner: 'codex' as const,
+      externalSessionId: `native-${index}`
+    }));
+    const queue = { version: 1, paused: false, items: [] };
+    const detail = (index: number) => ({
+      sessionId: sessions[index]!.id,
+      runs: [],
+      turns: [],
+      nextCursor: null,
+      contextUsage: null,
+      lastAccessedAt: index
+    });
+    const cachedIds = () =>
+      sessions.map(({ id }) => id).filter((id) => cache.detail('n', 'w', id) !== undefined);
+    const captureAside = (index: number) =>
+      cache.captureSession(
+        'n',
+        'w',
+        sessions[index]!,
+        queue,
+        detail(index),
+        WORKSPACE_SESSION_DETAIL_CACHE_LIMIT
+      );
+
+    cache.activate('n', 'w');
+    cache.captureActive(
+      { sessions, selectedSessionId: sessions[0]!.id, detail: detail(0) },
+      WORKSPACE_SESSION_DETAIL_CACHE_LIMIT
+    );
+    for (let index = 1; index < 16; index++) captureAside(index);
+    expect(cachedIds()).toEqual(sessions.slice(0, 16).map(({ id }) => id));
+
+    cache.touchDetail('n', 'w', sessions[1]!.id, 17);
+    captureAside(16);
+    expect(cachedIds()).toEqual(sessions.filter((_, index) => index !== 2).map(({ id }) => id));
+    expect(cache.view('n', 'w').sessions).toEqual(sessions);
+  });
+
   it('bounds background queue snapshots while retaining the visible session', () => {
     const state = createWorkspaceViewCacheService((node, workspace) => `${node}:${workspace}`);
     const main = { id: 'main', workspaceId: 'w', runner: 'codex' as const, externalSessionId: 'm' };

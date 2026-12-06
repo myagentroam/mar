@@ -1,7 +1,7 @@
 import { DirectFallbackError, DirectRejectedError, directControlError } from './direct-errors.mjs';
 import { randomUUID } from 'node:crypto';
 import { LiveControl, cancelSession, withTimeout, isRecord } from './direct-control.mjs';
-import { openDirectStreamPath } from './direct-stream-path.mjs';
+import { bindDirectStreamPath } from './direct-stream-path.mjs';
 import { openDirectTerminalStream } from './direct-terminal-stream.mjs';
 
 export const DIRECT_PREPARE_TIMEOUT_MS = 5000;
@@ -9,7 +9,7 @@ export const DIRECT_SETUP_TIMEOUT_MS = 15000;
 export const DIRECT_ICE_TIMEOUT_MS = 3000;
 export const DIRECT_HEARTBEAT_MS = 10000;
 
-/** Owns one ICE peer and control socket; the caller owns the Peer lifetime. */
+/** Owns one ICE peer, control socket and stream path; the caller owns the connection lifetime. */
 export async function openDirectConnection(options) {
   const {
     client,
@@ -31,7 +31,7 @@ export async function openDirectConnection(options) {
 
   let live;
   let peer;
-  let bootstrapChannel;
+  let streamPath;
   let transportSessionId;
   let closeConnection;
   let transportControlCleanup;
@@ -132,6 +132,7 @@ export async function openDirectConnection(options) {
       let iceConnected = false;
       let connected = false;
       let serverOpened = false;
+      let channelOpened = false;
       let settled = false;
       const finish = (error) => {
         if (settled) return;
@@ -141,7 +142,7 @@ export async function openDirectConnection(options) {
         else reject(error);
       };
       const maybeReady = () => {
-        if (connected && serverOpened) finish();
+        if (connected && serverOpened && channelOpened) finish();
       };
       dispatchControl = (message) => {
         if (!transportNegotiationActive || settled) return;
@@ -239,9 +240,16 @@ export async function openDirectConnection(options) {
         }
       });
       try {
-        bootstrapChannel = peer.createDataChannel('mar-direct-transport', {
-          unordered: false
+        // Negotiate the real stream path up front: the Node confirms this channel, not just ICE.
+        const { path, ready } = bindDirectStreamPath(peer, () => {
+          if (closeConnection) closeConnection();
+          else failPreparation(new DirectFallbackError('DIRECT_STREAM_CHANNEL_CLOSED'));
         });
+        streamPath = path;
+        void ready.then(() => {
+          channelOpened = true;
+          maybeReady();
+        }, finish);
         if (peer.localDescription?.() == null) peer.setLocalDescription('Offer');
       } catch {
         finish(new DirectFallbackError('DIRECT_OFFER_FAILED'));
@@ -257,7 +265,6 @@ export async function openDirectConnection(options) {
     } finally {
       transportNegotiationActive = false;
     }
-    bootstrapChannel?.close?.();
     // Keep observing the peer and control socket until ownership passes to the caller.
     if (onTransportReady)
       await withTimeout(
@@ -279,6 +286,7 @@ export async function openDirectConnection(options) {
       disconnect();
       live.send({ type: 'direct.cancel', directSessionId: transportSessionId, reason });
       live.close();
+      streamPath.close();
       peer.close?.();
       cleanupNative?.();
     };
@@ -301,18 +309,15 @@ export async function openDirectConnection(options) {
       },
       close,
       openStreams: async (lifetime) => {
-        const path = await openDirectStreamPath(peer, timeoutMs, lifetime, close);
+        lifetime.throwIfAborted();
         return {
           get closed() {
-            return closed || path.closed;
+            return closed || streamPath.closed;
           },
-          close() {
-            path.close();
-            close();
-          },
+          close,
           openStream: (request, signal) =>
             openDirectTerminalStream({
-              path,
+              path: streamPath,
               live,
               nodeId,
               nodeGeneration: manifest.nodeGeneration,
@@ -331,7 +336,7 @@ export async function openDirectConnection(options) {
     transportControlCleanup?.();
     transportDisconnectCleanup?.();
     if (error instanceof DirectRejectedError) onRejected?.(error);
-    bootstrapChannel?.close?.();
+    streamPath?.close();
     if (transportSessionId !== undefined)
       await cancelSession(live, 'direct.cancel', transportSessionId);
     live?.close();
