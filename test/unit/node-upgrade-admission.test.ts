@@ -1,7 +1,13 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
+import { NODE_IDLE_UPGRADE_REQUESTER } from '../../packages/protocol/src/index.js';
 import { NodeIdleUpgradeScheduler } from '../../packages/server-core/src/node-idle-upgrade-scheduler.js';
+import {
+  NodeUpgradeProgress,
+  type NodeUpgradeProgressStore,
+  type StoredNodeUpgrade
+} from '../../packages/server-core/src/node-upgrade-progress.js';
 import { NodeRequestService } from '../../mar-node/src/service/node-request-service.js';
 import { ServerDatabase } from '../../ee/server/src/database.js';
 import { createTestNodeControl, testNodeConsumers } from '../support/create-test-node-control.js';
@@ -52,6 +58,118 @@ describe('upgrade-only Node connection admission', () => {
     }
   });
 
+  it.each([
+    'orphaned',
+    'waiting',
+    'accepted',
+    'dispatched',
+    'credential',
+    'startup',
+    'manual',
+    'legacy'
+  ] as const)(
+    'reconciles a persisted %s attempt before the first check after Server restart',
+    async (kind) => {
+      const database = new ServerDatabase(':memory:');
+      const token = database.createNodeRegistrationToken(database.getAdmin().id).token;
+      const identity = database.registerNode(token, { metadata: '{}' })!;
+      const nodeId = identity.nodeId;
+      let record: StoredNodeUpgrade | null = null;
+      const writeHistory = vi.fn();
+      const store: NodeUpgradeProgressStore = {
+        async updateNodeUpgrade(_id, update) {
+          const change = update(record);
+          record = change.next;
+          if (change.history !== undefined) writeHistory(change.history);
+          return change.result;
+        },
+        async listNodeUpgradeAttempts() {
+          return { attempts: [], total: 0 };
+        }
+      };
+      const manual = { userId: 1, sessionHash: 'test-session' };
+      const beforeRestart = new NodeUpgradeProgress(store);
+      const targetVersion = '0.11.40';
+      const { attemptId } = await beforeRestart.begin(
+        nodeId,
+        targetVersion,
+        kind === 'manual' ? manual : NODE_IDLE_UPGRADE_REQUESTER,
+        { origin: kind === 'manual' ? 'MANUAL' : 'AUTO' }
+      );
+      if (kind === 'credential') await beforeRestart.issueReportCredential(nodeId, attemptId);
+      if (kind === 'dispatched') await beforeRestart.markDispatched(nodeId, attemptId);
+      if (kind === 'accepted') await beforeRestart.markAccepted(nodeId, attemptId);
+      const progress = new NodeUpgradeProgress(store);
+      const control = createTestNodeControl(database, async () => false);
+      const socket = new AdmissionSocket();
+      const consumers = testNodeConsumers(control);
+      consumers.nodeUpgradeProgress = progress;
+      const consider = vi.fn(() => record);
+      consumers.nodeIdleUpgradeConsider = consider;
+      const capabilities = {
+        platform: 'linux',
+        architecture: 'x64',
+        nodeVersion: 'v24',
+        nodeAppVersion: kind === 'startup' ? targetVersion : '0.11.39',
+        codex: { available: false },
+        claudeCode: { available: false },
+        metadata: {
+          ...(kind === 'legacy' ? {} : { idleOnlyUpgrade: true }),
+          upgradeProgress: { apiVersion: 1 },
+          ...(kind === 'waiting'
+            ? { upgrade: { state: 'READY_TO_RESTART', attemptId, targetVersion, updatedAt: 10 } }
+            : {}),
+          ...(kind === 'startup' ? { upgradeAttemptId: attemptId } : {})
+        }
+      };
+      try {
+        control.attach(socket.websocket);
+        socket.receive('authenticate', { nodeId, credential: identity.credential });
+        await vi.waitFor(() => expect(control.isNodeConnected(nodeId)).toBe(true));
+        socket.receive('capabilities', capabilities);
+        await control.drainProjections();
+        if (kind === 'legacy') {
+          expect(socket.send).toHaveBeenCalledTimes(2);
+          expect(consider).not.toHaveBeenCalled();
+          expect(record).toMatchObject({ attemptId });
+          return;
+        }
+        await vi.waitFor(() => expect(consider).toHaveBeenCalledExactlyOnceWith(nodeId));
+        if (kind !== 'orphaned') {
+          expect(consider.mock.results[0]?.value).toMatchObject({ attemptId });
+          if (kind === 'credential')
+            expect(await progress.snapshot(nodeId)).toMatchObject({ attemptId });
+          return;
+        }
+        expect(consider.mock.results[0]?.value).toBeNull();
+        expect(writeHistory).not.toHaveBeenCalled();
+        await expect(progress.issueReportCredential(nodeId, attemptId)).rejects.toThrow(
+          'NODE_UPGRADE_ATTEMPT_INVALID'
+        );
+        const next = await progress.begin(nodeId, targetVersion, NODE_IDLE_UPGRADE_REQUESTER, {
+          origin: 'AUTO'
+        });
+        expect(next.existing).toBe(false);
+        expect(next.attemptId).not.toBe(attemptId);
+        socket.receive('capabilities', capabilities);
+        await control.drainProjections();
+        expect(record).toMatchObject({ attemptId: next.attemptId });
+        expect(await progress.begin(nodeId, targetVersion, manual)).toEqual({
+          existing: true,
+          attemptId: next.attemptId
+        });
+        await progress.releaseUndispatched(nodeId, next.attemptId);
+        const manualAttempt = await progress.begin(nodeId, targetVersion, manual);
+        expect(manualAttempt.existing).toBe(false);
+        expect(manualAttempt.attemptId).not.toBe(attemptId);
+      } finally {
+        control.close();
+        await control.drainProjections();
+        database.close();
+      }
+    }
+  );
+
   it.each(['success', 'failure', 'disconnect'] as const)(
     'reconciles the previous attempt before checking idle upgrade on reconnect (%s)',
     async (outcome) => {
@@ -70,7 +188,8 @@ describe('upgrade-only Node connection admission', () => {
         confirmConnection: vi.fn(),
         failBeforeHandoff,
         markAccepted: vi.fn(),
-        cancel: vi.fn()
+        cancel: vi.fn(),
+        releaseOrphanedAutoReservation: vi.fn()
       };
       consumers.nodeIdleUpgradeConsider = consider;
       try {

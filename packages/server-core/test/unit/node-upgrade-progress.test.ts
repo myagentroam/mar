@@ -301,4 +301,46 @@ describe('upgrade report authorization', () => {
     );
     expect(authorizeManual).toHaveBeenCalledExactlyOnceWith('node', 1, 'session-hash');
   });
+
+  it('does not finish issuing a credential if recovery replaces the reservation after the requester read', async () => {
+    let record: StoredNodeUpgrade | null = null;
+    const requesterRead = Promise.withResolvers<void>();
+    const continueIssuance = Promise.withResolvers<void>();
+    let pauseNextRead = false;
+    const store: NodeUpgradeProgressStore = {
+      async updateNodeUpgrade(_nodeId, update) {
+        const change = update(record);
+        record = change.next;
+        if (pauseNextRead) {
+          pauseNextRead = false;
+          requesterRead.resolve();
+          await continueIssuance.promise;
+        }
+        return change.result;
+      },
+      async listNodeUpgradeAttempts() {
+        return { attempts: [], total: 0 };
+      }
+    };
+    const progress = new NodeUpgradeProgress(store);
+    const automatic = { userId: 0, sessionHash: 'node-idle-upgrade' };
+    const options = { origin: 'AUTO' } as const;
+    const old = await progress.begin('node', '0.2.0', automatic, options);
+    pauseNextRead = true;
+    const issuance = progress.issueReportCredential('node', old.attemptId);
+
+    await requesterRead.promise;
+    let next: Awaited<ReturnType<NodeUpgradeProgress['begin']>>;
+    try {
+      await progress.releaseOrphanedAutoReservation('node');
+      next = await progress.begin('node', '0.2.0', automatic, options);
+    } finally {
+      continueIssuance.resolve();
+    }
+
+    await expect(issuance).rejects.toThrow('NODE_UPGRADE_ATTEMPT_INVALID');
+    expect(next.existing).toBe(false);
+    expect(record).toMatchObject({ attemptId: next.attemptId });
+    expect(record).not.toHaveProperty('reportCredentialHash');
+  });
 });
