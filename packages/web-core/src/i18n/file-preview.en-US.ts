@@ -100,14 +100,12 @@ export const filePreviewEnUS = {
     references: 'References',
     files: 'Files',
     navigationResults: 'Navigation results',
-    preparingNavigation: 'Preparing code navigation…',
-    refreshingNavigation: 'Updating the symbol index…',
+    searchingNavigation: 'Searching for navigation targets…',
     navigationLimited:
       'The symbol index has reached its size limit. Navigation results may be incomplete.',
     navigationUnavailable: 'Symbol indexing is unavailable on this Node.',
-    navigationIncomplete:
-      'The navigation result limit was reached. Only partial results are shown.',
-    noDefinition: 'No definitions or references found.',
+    navigationIncomplete: 'The navigation result limit was reached. Matches may have been omitted.',
+    noSymbolMatch: 'No matching symbols found.',
     noFileTarget: 'No matching file found.'
   },
   filePreviewContext: {

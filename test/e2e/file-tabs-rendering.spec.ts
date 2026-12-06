@@ -1945,7 +1945,7 @@ for (const [member, path, source, token] of [
         await page.keyboard.up('Control');
         await expect(
           frame.getByText(
-            'The navigation result limit was reached. Only partial results are shown.',
+            'The navigation result limit was reached. Matches may have been omitted.',
             { exact: true }
           )
         ).toBeVisible();
@@ -1973,10 +1973,11 @@ for (const [member, path, source, token] of [
   });
 }
 
-test('code navigation shows an updating index without a truncation warning until refreshed', async ({
+test('code navigation refreshes available candidates silently and confirms an empty result', async ({
   page
 }) => {
   const fixture = await startCustomThemeFixture('test/e2e/support/file-tabs.html');
+  const staleEmpty = Promise.withResolvers<void>();
   const refresh = Promise.withResolvers<void>();
   let requests = 0;
   try {
@@ -1994,15 +1995,15 @@ test('code navigation shows an updating index without a truncation warning until
       })
     );
     await page.route('**/api/workspaces/workspace/symbols/definition?*', async (route) => {
-      requests += 1;
-      const first = requests === 1;
-      if (!first) await refresh.promise;
+      const attempt = ++requests;
+      if (attempt === 2) await staleEmpty.promise;
+      if (attempt >= 3) await refresh.promise;
       await route.fulfill({
         json: {
           definition: {
-            state: first ? 'STALE' : 'READY',
-            targets: first ? [{ path: 'deleted.ts', line: 1, kind: 'function' }] : [],
-            truncated: false
+            state: attempt < 3 ? 'STALE' : 'READY',
+            targets: attempt === 1 ? [{ path: 'deleted.ts', line: 1, kind: 'function' }] : [],
+            truncated: attempt === 2
           }
         }
       });
@@ -2023,17 +2024,26 @@ test('code navigation shows an updating index without a truncation warning until
     const target = frame.getByRole('option', { name: /deleted\.ts/ });
     await expect(target).toBeVisible();
     await expect(target).toBeEnabled();
-    await expect(frame.getByText('Updating the symbol index…')).toBeVisible();
+    const status = frame.locator('.file-navigation-dropdown').getByRole('status');
+    await expect(status).toBeEmpty();
     await expect(
       frame.getByText('The navigation result limit was reached.', { exact: false })
     ).toHaveCount(0);
-    await expect(frame.getByText('No definitions or references found.')).toHaveCount(0);
-    refresh.resolve();
+    const empty = frame.getByText('No matching symbols found.', { exact: true });
+    const searching = frame.getByText('Searching for navigation targets…', { exact: true });
+    await expect(empty).toHaveCount(0);
+    staleEmpty.resolve();
     await expect(target).toHaveCount(0);
-    await expect(frame.getByText('No definitions or references found.')).toBeVisible();
-    await expect(frame.getByText('Updating the symbol index…')).toHaveCount(0);
-    expect(requests).toBe(2);
+    await expect(searching).toBeVisible();
+    await expect(status).toHaveText('Searching for navigation targets…');
+    await expect(empty).toHaveCount(0);
+    refresh.resolve();
+    await expect(empty).toBeVisible();
+    await expect(status).toHaveText('No matching symbols found.');
+    await expect(searching).toHaveCount(0);
+    expect(requests).toBe(3);
   } finally {
+    staleEmpty.resolve();
     refresh.resolve();
     await fixture.close();
   }

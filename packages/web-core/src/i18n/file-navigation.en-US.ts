@@ -34,11 +34,9 @@ export const fileNavigationEnUS = {
       reference: 'Reference',
       enterANameOrPath: 'Enter a name, path, or complete symbol…',
       searching: 'Searching…',
-      preparing: 'Preparing the index…',
-      refreshing: 'Updating the index…',
       failed: 'Search failed. Other available results remain usable.',
       unavailable: 'Unavailable for the current Workspace or Node.',
-      timedOut: 'Waiting timed out. Background preparation may still be running; try again.',
+      timedOut: 'Search timed out. Try again.',
       incomplete: 'Results are incomplete. Refine your query.',
       completeSymbolRequired:
         'Enter a complete symbol name, not a qualified name or partial expression.',

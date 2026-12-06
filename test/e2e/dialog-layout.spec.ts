@@ -501,10 +501,8 @@ for (const { width, theme, locale, messages } of [
       symbol: '符号',
       all: '全部',
       searching: '符号: 正在查找…',
-      preparing: '符号: 正在准备索引…',
-      refreshing: '符号: 正在更新索引…',
-      refreshingEmpty: '符号: 正在更新索引…',
-      files: '文件: 正在准备索引…',
+      empty: '未找到匹配的符号。',
+      files: '文件: 正在查找…',
       incomplete: '结果不完整，请缩小查询范围。'
     }
   },
@@ -517,10 +515,8 @@ for (const { width, theme, locale, messages } of [
       symbol: 'Symbol',
       all: 'All',
       searching: 'Symbol: Searching…',
-      preparing: 'Symbol: Preparing the index…',
-      refreshing: 'Symbol: Updating the index…',
-      refreshingEmpty: 'Symbol: Updating the index…',
-      files: 'File: Preparing the index…',
+      empty: 'No matching symbols found.',
+      files: 'File: Searching…',
       incomplete: 'Results are incomplete. Refine your query.'
     }
   }
@@ -531,8 +527,10 @@ for (const { width, theme, locale, messages } of [
     await page.setViewportSize({ width, height: 720 });
     const firstDefinition = Promise.withResolvers<void>();
     const readyQuery = Promise.withResolvers<void>();
+    const allQuery = Promise.withResolvers<void>();
     let state: 'BUILDING' | 'STALE' | 'READY' = 'BUILDING';
     let includeTargets = true;
+    let truncated = false;
     await page.route('**/api/workspaces?*', (route) => route.fulfill({ json: { workspaces: [] } }));
     await page.route('**/files/search?*', (route) =>
       route.fulfill({ json: { files: { entries: [], indexState: 'BUILDING' } } })
@@ -553,10 +551,10 @@ for (const { width, theme, locale, messages } of [
                     { path: 'src/widgets/foo.ts', line: 28, preview: 'function foo() {' }
                   ],
             references:
-              state === 'READY'
+              state === 'READY' && includeTargets
                 ? [{ path: 'src/import.py', line: 9, column: 8, preview: 'import foo' }]
                 : [],
-            truncated: false
+            truncated
           }
         }
       });
@@ -570,36 +568,52 @@ for (const { width, theme, locale, messages } of [
       const panel = dialog.locator('.quick-open-dialog');
       const input = dialog.getByRole('textbox');
       const status = dialog.getByRole('status');
+      const empty = dialog.getByText(messages.empty, { exact: true });
       await dialog.getByRole('button', { name: messages.symbol, exact: true }).click();
+      await expect(empty).toHaveCount(0);
       await input.fill('foo');
       await expect(status).toHaveCount(1);
       await expect(status).toHaveText(messages.searching);
       await panel.screenshot({ path: testInfo.outputPath('quick-open-searching.png') });
 
       firstDefinition.resolve();
-      await expect(status).toHaveText(messages.preparing);
+      await expect(status).toHaveText(messages.searching);
       await expect(dialog.getByRole('option')).toHaveCount(0);
 
       state = 'STALE';
       const result = dialog.getByRole('option').filter({ hasText: 'src/foo.ts:2' });
       await expect(result.getByRole('button')).toBeEnabled();
-      await expect(status).toHaveText(messages.refreshing);
+      await expect(status).toBeEmpty();
       await expect(status.getByText(messages.incomplete, { exact: true })).toHaveCount(0);
       await expectBounded(dialog);
       const gap = async (before: Locator, after: Locator) => {
         const [first, second] = await Promise.all([before.boundingBox(), after.boundingBox()]);
         return second!.y - (first!.y + first!.height);
       };
-      const list = dialog.getByRole('listbox');
-      await expect.poll(() => gap(list, status)).toBeGreaterThanOrEqual(6);
-      await panel.screenshot({ path: testInfo.outputPath('quick-open-refreshing.png') });
+      await panel.screenshot({ path: testInfo.outputPath('quick-open-available.png') });
+
+      truncated = true;
+      const limit = status.getByText(messages.incomplete, { exact: false });
+      await expect(limit).toBeVisible();
+      await expect(status.getByText(messages.searching, { exact: true })).toHaveCount(0);
+      await expect.poll(() => gap(dialog.getByRole('listbox'), status)).toBeGreaterThanOrEqual(6);
 
       includeTargets = false;
-      await expect(status).toHaveText(messages.refreshingEmpty);
       await expect(dialog.getByRole('option')).toHaveCount(0);
+      await expect(status).toHaveText(messages.searching);
+      await expect(empty).toHaveCount(0);
 
       state = 'READY';
+      truncated = false;
+      readyQuery.resolve();
+      await expect(empty).toBeVisible();
+      await expect(status).toHaveText(messages.empty);
+
       includeTargets = true;
+      await page.route('**/symbols/definition?*', async (route) => {
+        await allQuery.promise;
+        await route.fallback();
+      });
       await dialog.getByRole('button', { name: messages.all, exact: true }).click();
       const file = status.getByText(messages.files, { exact: true });
       const symbol = status.getByText(messages.searching, { exact: true });
@@ -608,7 +622,7 @@ for (const { width, theme, locale, messages } of [
       await expect.poll(() => gap(file, symbol)).toBeLessThanOrEqual(6);
       await panel.screenshot({ path: testInfo.outputPath('quick-open-all-sources.png') });
 
-      readyQuery.resolve();
+      allQuery.resolve();
       await expect(symbol).toHaveCount(0);
       await expect(file).toBeVisible();
       await expect(result).toBeVisible();
@@ -618,6 +632,7 @@ for (const { width, theme, locale, messages } of [
     } finally {
       firstDefinition.resolve();
       readyQuery.resolve();
+      allQuery.resolve();
     }
   });
 }

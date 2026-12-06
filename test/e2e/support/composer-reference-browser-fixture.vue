@@ -90,32 +90,42 @@ const references = createComposerReferenceService(input, {
   async request<T>(path: string): Promise<T> {
     harness.calls.push(path);
     const long = path.includes('long');
+    const limited = path.includes('limited');
+    const missing = path.includes('nonexistent');
     if (path.includes('/files/search'))
       return {
         files: {
-          entries: [
-            {
-              path: long ? `src/${'very-long-directory/'.repeat(6)}LongFile.ts` : 'src/alpha.ts',
-              name: long ? `${'LongFile'.repeat(10)}.ts` : 'alpha.ts',
-              kind: 'FILE'
-            }
-          ],
-          nextCursor: null
+          entries:
+            limited || missing
+              ? []
+              : [
+                  {
+                    path: long
+                      ? `src/${'very-long-directory/'.repeat(6)}LongFile.ts`
+                      : 'src/alpha.ts',
+                    name: long ? `${'LongFile'.repeat(10)}.ts` : 'alpha.ts',
+                    kind: 'FILE'
+                  }
+                ],
+          nextCursor: null,
+          truncated: limited
         }
       } as T;
     return {
-      sessions: path.includes('nonexistent')
+      sessions: missing
         ? []
-        : [
-            { id: 'current', runner: 'codex', customTitle: 'Current' },
-            {
-              id: 'other-123456',
-              runner: 'mar-agent',
-              customTitle: long ? 'Long session title '.repeat(10) : 'Alpha session',
-              lastActivityAt: 1700000000000
-            }
-          ],
-      nextCursor: null
+        : limited
+          ? [{ id: 'current', runner: 'codex', customTitle: 'Current' }]
+          : [
+              { id: 'current', runner: 'codex', customTitle: 'Current' },
+              {
+                id: 'other-123456',
+                runner: 'mar-agent',
+                customTitle: long ? 'Long session title '.repeat(10) : 'Alpha session',
+                lastActivityAt: 1700000000000
+              }
+            ],
+      nextCursor: limited ? 'next-page' : null
     } as T;
   }
 });

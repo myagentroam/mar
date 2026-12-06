@@ -10,7 +10,7 @@ export const composerEnUS = {
     sessionUnavailable: 'Session search is unavailable.',
     sessionError: 'Session search failed. Change the query to try again.',
     noSessions: 'No matching sessions.',
-    refine: 'More results available. Refine your search.'
+    refine: 'Results are limited. Refine your search.'
   },
   composerSend: {
     steer: 'Steer',

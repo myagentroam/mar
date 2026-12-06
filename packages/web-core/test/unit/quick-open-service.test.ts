@@ -20,6 +20,8 @@ const building = { ...ready, state: 'BUILDING', targets: [] };
 function fixture(initialTab: QuickOpenTab = 'SYMBOL', deadlineMs = 30_000) {
   let query = 'foo';
   let tab = initialTab;
+  let filesReady = true;
+  let symbolsReady = true;
   const request = vi.fn(async (_path: string, _init?: RequestInit): Promise<unknown> => ({
     definition: building
   }));
@@ -29,8 +31,8 @@ function fixture(initialTab: QuickOpenTab = 'SYMBOL', deadlineMs = 30_000) {
     tab: () => tab,
     nodeId: () => 'node',
     workspaceId: () => 'workspace',
-    filesReady: () => true,
-    symbolsReady: () => true,
+    filesReady: () => filesReady,
+    symbolsReady: () => symbolsReady,
     nodes: () => [],
     workspaceTabs: () => [],
     origin: () => 'http://localhost',
@@ -47,6 +49,11 @@ function fixture(initialTab: QuickOpenTab = 'SYMBOL', deadlineMs = 30_000) {
     },
     setTab: (value: QuickOpenTab) => {
       tab = value;
+      service.scheduleSearch();
+    },
+    setAvailability: (files: boolean, symbols: boolean) => {
+      filesReady = files;
+      symbolsReady = symbols;
       service.scheduleSearch();
     }
   };
@@ -102,7 +109,7 @@ describe('Quick Open progressive queries', () => {
     request.mockResolvedValue({ definition: { ...ready, state: 'STALE' } });
     service.scheduleSearch();
     await vi.advanceTimersByTimeAsync(120);
-    expect(service.symbolStatus.phase).toBe('REFRESHING');
+    expect(service.symbolStatus.phase).toBe('SEARCHING');
     expect(service.symbolStatus.truncated).toBe(false);
     expect(service.symbols.value).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(800);
@@ -125,16 +132,62 @@ describe('Quick Open progressive queries', () => {
       .mockResolvedValueOnce({ definition: { ...ready, targets: [] } });
     service.scheduleSearch();
     await vi.advanceTimersByTimeAsync(120);
-    expect(service.symbolStatus.phase).toBe('REFRESHING');
+    expect(service.symbolStatus.phase).toBe('SEARCHING');
     expect(service.symbolStatus.truncated).toBe(true);
     expect(service.symbols.value).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(250);
-    expect(service.symbolStatus.phase).toBe('BUILDING');
+    expect(service.symbolStatus.phase).toBe('SEARCHING');
     expect(service.symbols.value).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(500);
     expect(service.symbolStatus.phase).toBe('READY');
     expect(service.symbolStatus.truncated).toBe(false);
     expect(service.symbols.value).toEqual([]);
+  });
+
+  it('retains the displayed file limit during a retry, but not after a complete replacement', async () => {
+    const { service, request, setQuery } = fixture('FILE');
+    request
+      .mockResolvedValueOnce({
+        files: {
+          entries: [{ path: 'foo.ts', name: 'foo.ts', kind: 'FILE' }],
+          nextCursor: 'first-page',
+          truncated: true
+        }
+      })
+      .mockResolvedValueOnce({ files: { entries: [], nextCursor: null, truncated: false } });
+    service.scheduleSearch();
+    await vi.advanceTimersByTimeAsync(120);
+    setQuery('foo ');
+    setQuery('foo  ');
+    expect(service.files.value.map(({ path }) => path)).toEqual(['foo.ts']);
+    expect(service.fileStatus.truncated).toBe(true);
+    expect(service.fileCursor.value).toBe('first-page');
+    await vi.advanceTimersByTimeAsync(120);
+    expect(service.files.value).toEqual([]);
+    expect(service.fileStatus.truncated).toBe(false);
+    expect(service.fileCursor.value).toBeNull();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('withdraws only the disabled source when availability changes in the same scope', async () => {
+    const { service, request, setAvailability } = fixture('ALL');
+    request
+      .mockResolvedValueOnce({
+        files: { entries: [{ path: 'foo.ts', name: 'foo.ts', kind: 'FILE' }] }
+      })
+      .mockResolvedValueOnce({ definition: { ...ready, truncated: true } });
+    service.scheduleSearch();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(service.files.value).toHaveLength(1);
+    expect(service.symbols.value).toHaveLength(1);
+
+    setAvailability(true, false);
+    expect(service.files.value).toHaveLength(1);
+    expect(service.symbols.value).toEqual([]);
+    expect(service.symbolStatus.truncated).toBe(false);
+
+    setAvailability(false, false);
+    expect(service.files.value).toEqual([]);
   });
 
   it('cancels a poll delay before another request is sent, including on disposal', async () => {
@@ -196,7 +249,7 @@ describe('Quick Open progressive queries', () => {
     });
     service.scheduleSearch();
     await vi.advanceTimersByTimeAsync(120);
-    expect(service.fileStatus.phase).toBe('BUILDING');
+    expect(service.fileStatus.phase).toBe('SEARCHING');
     expect(request.mock.calls[0]?.[0]).toContain('waitForIndex=false');
     await vi.advanceTimersByTimeAsync(250);
     expect(service.files.value[0]?.score).toBe(999.9);

@@ -455,6 +455,11 @@ describe('public file navigation components', () => {
       });
       expect(limited).toContain('guide.md');
       expect(limited).toContain(i18n.global.t('composerReference.refine'));
+      const clippedEmpty = await render(ComposerReferencePicker, { ...props, fileMore: true });
+      expect(clippedEmpty).toContain(i18n.global.t('composerReference.refine'));
+      expect(clippedEmpty).not.toContain(
+        i18n.global.t('generated.composerFileReferencePicker.noMatchingPaths')
+      );
       for (const html of [failed, limited]) {
         expect(html).toContain(
           `aria-label="${i18n.global.t('generated.composerFileReferencePicker.referenceAFileOrFolder')}"`
@@ -462,6 +467,24 @@ describe('public file navigation components', () => {
         expect(html).not.toContain('reference-filters');
         expect(html).not.toContain(i18n.global.t('composerReference.session'));
       }
+    });
+
+    it('does not report no sessions when the session search was truncated', async () => {
+      const props = {
+        open: true,
+        candidates: [],
+        activeIndex: 0,
+        loading: false,
+        query: 'missing',
+        sessionEnabled: true,
+        sessionReady: true,
+        sessionOnly: true
+      };
+      const empty = await render(ComposerReferencePicker, props);
+      const clipped = await render(ComposerReferencePicker, { ...props, sessionMore: true });
+      expect(empty).toContain(i18n.global.t('composerReference.noSessions'));
+      expect(clipped).not.toContain(i18n.global.t('composerReference.noSessions'));
+      expect(clipped).toContain(i18n.global.t('composerReference.refine'));
     });
 
     it('keeps selected and disabled file rows within the virtual window and preserves directory/file semantics', async () => {

@@ -152,24 +152,11 @@ export function openWorkspaceTabIndex(
 
 export type QuickOpenTab = 'ALL' | 'WORKSPACE' | 'SESSION' | 'SYMBOL' | 'FILE';
 export type QuickOpenQueryPhase =
-  | 'IDLE'
-  | 'SEARCHING'
-  | 'BUILDING'
-  | 'REFRESHING'
-  | 'READY'
-  | 'FAILED'
-  | 'UNAVAILABLE'
-  | 'LIMITED'
-  | 'TIMED_OUT'
-  | 'INVALID';
+  'IDLE' | 'SEARCHING' | 'READY' | 'FAILED' | 'UNAVAILABLE' | 'LIMITED' | 'TIMED_OUT' | 'INVALID';
 export interface QuickOpenSourceStatus {
   phase: QuickOpenQueryPhase;
   error: unknown;
   truncated: boolean;
-}
-
-export function isQuickOpenSourcePending(phase: QuickOpenQueryPhase): boolean {
-  return phase === 'SEARCHING' || phase === 'BUILDING' || phase === 'REFRESHING';
 }
 
 interface QuickOpenQueryOptions {
@@ -193,7 +180,7 @@ interface QueryScope {
   readonly workspaceId: string;
   readonly query: string;
   readonly tab: QuickOpenTab;
-  readonly deadline: ReturnType<typeof setTimeout>;
+  deadline?: ReturnType<typeof setTimeout>;
   pending: number;
 }
 
@@ -220,10 +207,10 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
   let disposed = false;
   const workspaceCache = new Map<string, { at: number; entries: readonly Workspace[] }>();
 
-  function reset(source: QuickOpenSourceStatus, phase: QuickOpenQueryPhase = 'IDLE'): void {
-    source.phase = phase;
+  function reset(source: QuickOpenSourceStatus, retainSnapshot = false): void {
+    source.phase = 'IDLE';
     source.error = undefined;
-    source.truncated = false;
+    if (!retainSnapshot) source.truncated = false;
   }
 
   function current(value: QueryScope): boolean {
@@ -277,7 +264,7 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
   function timedOut(value: QueryScope): void {
     if (!current(value)) return;
     for (const source of [fileStatus, symbolStatus]) {
-      if (isQuickOpenSourcePending(source.phase)) source.phase = 'TIMED_OUT';
+      if (source.phase === 'SEARCHING') source.phase = 'TIMED_OUT';
     }
     value.controller.abort();
   }
@@ -293,44 +280,58 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
   }
 
   function scheduleSearch(): void {
+    const tab = options.tab();
+    const query = options.query().trim();
+    const nodeId = options.nodeId();
+    const workspaceId = options.workspaceId();
     const retain =
       scope !== undefined &&
-      scope.query === options.query().trim() &&
-      scope.nodeId === options.nodeId() &&
-      scope.workspaceId === options.workspaceId() &&
-      scope.tab === options.tab();
+      scope.query === query &&
+      scope.nodeId === nodeId &&
+      scope.workspaceId === workspaceId &&
+      scope.tab === tab;
     cancelQuery();
-    if (!retain) {
+    const hasTarget = nodeId !== undefined && workspaceId !== undefined;
+    const active = !disposed && options.open() && query !== '';
+    const validSymbol = /^-*[\p{L}_$][\p{L}\p{N}_$-]*$/u.test(query);
+    const searchFile =
+      active && hasTarget && (tab === 'ALL' || tab === 'FILE') && options.filesReady();
+    const searchSymbol =
+      active &&
+      hasTarget &&
+      (tab === 'ALL' || tab === 'SYMBOL') &&
+      options.symbolsReady() &&
+      validSymbol;
+    // A same-scope retry keeps the snapshot and its limits, not a disabled source.
+    if (!retain || !searchFile) {
       files.value = [];
+      fileCursor.value = null;
+    }
+    if (!retain || !searchSymbol) {
       symbols.value = [];
     }
-    fileCursor.value = null;
-    [fileStatus, symbolStatus].forEach((source) => reset(source));
-    if (disposed || !options.open() || options.query().trim() === '') return;
-    const tab = options.tab();
-    const hasTarget = options.nodeId() !== undefined && options.workspaceId() !== undefined;
-    const searchFile = (tab === 'ALL' || tab === 'FILE') && options.filesReady() && hasTarget;
-    const validSymbol = /^-*[\p{L}_$][\p{L}\p{N}_$-]*$/u.test(options.query().trim());
-    const searchSymbol =
-      (tab === 'ALL' || tab === 'SYMBOL') && options.symbolsReady() && hasTarget && validSymbol;
+    reset(fileStatus, retain && searchFile);
+    reset(symbolStatus, retain && searchSymbol);
+    if (!active) return;
     if (searchFile) fileStatus.phase = 'SEARCHING';
     else if (tab === 'FILE') fileStatus.phase = 'UNAVAILABLE';
     if (searchSymbol) symbolStatus.phase = 'SEARCHING';
     else if (tab === 'SYMBOL') symbolStatus.phase = !validSymbol ? 'INVALID' : 'UNAVAILABLE';
-    if (!searchFile && !searchSymbol) return;
+    if (!hasTarget || (!searchFile && !searchSymbol)) return;
+    // Own the replacement scope throughout debounce so another retry can retain the same snapshot.
+    const value: QueryScope = {
+      controller: new AbortController(),
+      nodeId,
+      workspaceId,
+      query,
+      tab,
+      pending: 0
+    };
+    scope = value;
     debounce = setTimeout(() => {
       debounce = undefined;
-      if (disposed || !options.open() || !hasTarget) return;
-      const value: QueryScope = {
-        controller: new AbortController(),
-        nodeId: options.nodeId()!,
-        workspaceId: options.workspaceId()!,
-        query: options.query().trim(),
-        tab: options.tab(),
-        pending: 0,
-        deadline: setTimeout(() => timedOut(value), options.deadlineMs ?? 30_000)
-      };
-      scope = value;
+      if (!current(value)) return;
+      value.deadline = setTimeout(() => timedOut(value), options.deadlineMs ?? 30_000);
       if (searchFile) void run(value, () => searchFiles(value));
       if (searchSymbol)
         void run(value, async () => {
@@ -360,7 +361,6 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
             'The Node returned an invalid file search result.'
           );
         if (result.files.indexState === 'BUILDING') {
-          fileStatus.phase = 'BUILDING';
           if (!(await pause(value, Math.min(250 * 2 ** attempt, 2_000)))) return;
           continue;
         }
@@ -484,7 +484,6 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
           symbolStatus.phase = 'READY';
           return;
         }
-        symbolStatus.phase = result.state === 'STALE' ? 'REFRESHING' : 'BUILDING';
         if (!(await pause(value, Math.min(250 * 2 ** attempt, 2_000)))) return;
       }
     } catch (error) {

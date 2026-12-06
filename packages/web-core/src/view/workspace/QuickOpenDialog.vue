@@ -13,7 +13,6 @@ import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } fr
 import type { NodeSummary, Session, WorkspaceTab } from '../../model/workbench.js';
 import {
   createQuickOpenQueryService,
-  isQuickOpenSourcePending,
   type QuickOpenTab,
   sortQuickOpenCandidates,
   type QuickOpenCandidate,
@@ -130,25 +129,44 @@ const statusNotices = computed(() => {
       label: 'generated.quickOpenDialog.symbol',
       status: symbolStatus
     });
-  return values.filter(
-    ({ status }) => status.phase !== 'IDLE' && (status.phase !== 'READY' || status.truncated)
-  );
+  return values.flatMap((notice) => {
+    const hasCandidates =
+      (notice.kind === 'SYMBOL' && symbols.value.length > 0) ||
+      (notice.kind === 'FILE' && files.value.length > 0);
+    const { status } = notice;
+    // A refresh does not replace usable candidates with a waiting state. Keep actual limits visible.
+    const phase = status.phase === 'SEARCHING' && hasCandidates ? 'READY' : status.phase;
+    return phase === 'IDLE' || (phase === 'READY' && !status.truncated)
+      ? []
+      : [{ ...notice, phase }];
+  });
+});
+const emptyMessage = computed(() => {
+  if (entries.value.length > 0 || statusNotices.value.length > 0) return undefined;
+  switch (tab.value) {
+    case 'SYMBOL':
+      return symbolStatus.phase === 'READY' ? 'fileEditor.noSymbolMatch' : undefined;
+    case 'FILE':
+      return fileStatus.phase === 'READY' ? 'generated.quickOpenDialog.noMatches' : undefined;
+    case 'ALL':
+    case 'WORKSPACE':
+      if (workspaceStatus.phase !== 'READY') return undefined;
+  }
+  return 'generated.quickOpenDialog.noMatches';
 });
 
-function statusText({ status }: (typeof statusNotices.value)[number]): string {
+function statusText({ phase }: (typeof statusNotices.value)[number]): string {
   const keys = {
     IDLE: 'generated.quickOpenDialog.searching',
     READY: 'generated.quickOpenDialog.incomplete',
     SEARCHING: 'generated.quickOpenDialog.searching',
-    BUILDING: 'generated.quickOpenDialog.preparing',
-    REFRESHING: 'generated.quickOpenDialog.refreshing',
     FAILED: 'generated.quickOpenDialog.failed',
     UNAVAILABLE: 'generated.quickOpenDialog.unavailable',
     LIMITED: 'fileEditor.navigationLimited',
     TIMED_OUT: 'generated.quickOpenDialog.timedOut',
     INVALID: 'generated.quickOpenDialog.completeSymbolRequired'
   } as const;
-  return translate(keys[status.phase]);
+  return translate(keys[phase]);
 }
 
 function retrySource(kind: string): void {
@@ -177,7 +195,7 @@ watch(
     void loadWorkspaces();
   }
 );
-watch(query, scheduleSearch);
+watch(() => query.value.trim(), scheduleSearch);
 watch(tab, () => {
   activeKey.value = entries.value[0]?.key;
   scheduleSearch();
@@ -459,27 +477,27 @@ function onKeydown(event: KeyboardEvent): void {
         </button>
       </li>
     </ul>
-    <p v-else-if="statusNotices.length === 0" class="mar-empty">
-      {{ translate('generated.quickOpenDialog.noMatches') }}
-    </p>
-    <!-- Each pending source is shown and announced here only, with or without results. -->
+    <!-- Announce both source feedback and the confirmed empty state in one region. -->
     <div
       class="quick-open-statuses"
       :class="{ 'has-status-notices': statusNotices.length > 0 }"
       role="status"
       aria-atomic="false"
     >
+      <p v-if="emptyMessage" class="mar-empty">{{ translate(emptyMessage) }}</p>
       <div
         v-for="notice in statusNotices"
         :key="notice.kind"
         class="quick-open-status"
         :data-source="notice.kind"
       >
-        <span :class="{ 'mar-inline-loading': isQuickOpenSourcePending(notice.status.phase) }">
-          <MarIcon v-if="isQuickOpenSourcePending(notice.status.phase)" name="loading-action" />
+        <span :class="{ 'mar-inline-loading': notice.phase === 'SEARCHING' }">
+          <MarIcon v-if="notice.phase === 'SEARCHING'" name="loading-action" />
           <span>{{ translate(notice.label) }}: {{ statusText(notice) }}</span>
         </span>
-        <span v-if="notice.status.truncated && notice.status.phase !== 'READY'">
+        <span
+          v-if="notice.status.truncated && notice.phase !== 'READY' && notice.phase !== 'SEARCHING'"
+        >
           {{ translate('generated.quickOpenDialog.incomplete') }}
         </span>
         <details v-if="notice.status.error !== undefined">

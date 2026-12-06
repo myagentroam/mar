@@ -10,7 +10,7 @@ export const composerZhCN = {
     sessionUnavailable: '会话搜索不可用。',
     sessionError: '会话搜索失败，请修改关键词后重试。',
     noSessions: '没有匹配的会话。',
-    refine: '还有更多结果，请细化关键词。'
+    refine: '结果范围受限，请细化关键词。'
   },
   composerSend: {
     steer: '插入消息',
