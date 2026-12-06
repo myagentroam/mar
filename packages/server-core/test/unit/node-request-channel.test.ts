@@ -57,7 +57,7 @@ describe('common authorized Node request channel', () => {
         'node-1',
         createEnvelope(
           'node.response',
-          { error: 'WORKSPACE_NOT_FOUND', message: 'Workspace was not found.' },
+          { error: 'WORKSPACE_NOT_FOUND', message: 'Workspace was not found.', futureDetail: true },
           { replyTo: frame.id }
         )
       );

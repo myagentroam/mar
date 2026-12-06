@@ -67,13 +67,57 @@ describe('Retired Smart Compact wire fields', () => {
     ).toBe(false);
   });
 
-  it('rejects retired capabilities on Node manifests', () => {
-    const current = { apiVersion: 1, websocket: true, httpVersions: ['1.1'] };
-    expect(marAgentRuntimeCredentialCapabilitySchema.parse(current)).toEqual(current);
+  it('accepts the Node 0.16.2 manifest without retaining its retired runtime credential flag', () => {
+    // From unavailableCapabilities() in common-v0.16.2, with representative host metadata.
+    const marAgentRuntimeCredentials = {
+      apiVersion: 1,
+      websocket: true,
+      serviceTiers: ['auto', 'default', 'flex', 'priority', 'fast', 'ultrafast'],
+      namespacedTools: true,
+      responsesOptionalParameters: true,
+      responsesHttpContinuation: true,
+      contextGcControl: true,
+      contextGcWithThought: true,
+      unifiedCompactControl: true,
+      modelSocks5Proxy: true,
+      conversationModels: true,
+      resourceInput: true,
+      httpVersions: ['1.1', '2']
+    };
+    const manifest = {
+      platform: 'linux',
+      architecture: 'x64',
+      nodeAppVersion: '0.16.2',
+      nodeVersion: 'v24.15.0',
+      metadata: { osRelease: '6.8.0', osVersion: 'Linux' },
+      codex: { available: false },
+      claudeCode: { available: false },
+      openCode: { available: false },
+      marAgent: { available: true, version: '0.16.2' },
+      openaiImageGeneration: true,
+      promptCompletion: { apiVersion: 1, contextVersion: 3, automaticTriggers: true },
+      chatgptLogin: { apiVersion: 1, loopback: true },
+      workspaceDirectTransfer: {
+        apiVersion: 3,
+        transport: true,
+        upload: true,
+        download: true,
+        range: true,
+        gitCommitBlob: true,
+        maxChunkBytes: 256 * 1024
+      },
+      sessionAside: { apiVersion: 1 },
+      sessionCollaboration: true,
+      sessionGroups: { apiVersion: 1 },
+      terminalDirect: { apiVersion: 1, transport: true },
+      marAgentRuntimeCredentials
+    };
     expect(
-      marAgentRuntimeCredentialCapabilitySchema.safeParse({ ...current, smartCompactControl: true })
-        .success
-    ).toBe(false);
+      nodeCapabilitiesSchema.parse({
+        ...manifest,
+        marAgentRuntimeCredentials: { ...marAgentRuntimeCredentials, smartCompactControl: true }
+      })
+    ).toEqual(manifest);
   });
 
   it('strips the retired runtime-only model field from old snapshots', () => {
@@ -449,12 +493,11 @@ describe('MAR Agent dynamic credential shared protocol', () => {
     ).toBe(false);
   });
 
-  it('rejects the retired capability flag and does not expose the retired model speed flag', () => {
+  it('strips the retired speed capability flag and does not expose the retired model speed flag', () => {
     const capability = { apiVersion: 1, websocket: true, httpVersions: ['1.1'] };
-    expect(marAgentRuntimeCredentialCapabilitySchema.safeParse(capability).success).toBe(true);
     expect(
-      marAgentRuntimeCredentialCapabilitySchema.safeParse({ ...capability, fastMode: true }).success
-    ).toBe(false);
+      marAgentRuntimeCredentialCapabilitySchema.parse({ ...capability, fastMode: true })
+    ).toEqual(capability);
     const legacy = { ...baseModel, sortOrder: 0, access: 'RESTRICTED' };
     expect(marAgentModelSummarySchema.parse(legacy)).not.toHaveProperty('fastMode');
     expect(marAgentModelSummarySchema.safeParse({ ...legacy, fastMode: true }).success).toBe(false);
@@ -799,6 +842,23 @@ describe('MAR Agent dynamic credential shared protocol', () => {
       }
     });
     expect(capabilities.marAgentRuntimeCredentials?.httpVersions).toEqual(['1.1', '2']);
+  });
+
+  it.each([
+    ['unsupported API version', { apiVersion: 2 }],
+    ['wrong type for a known capability', { unifiedCompactControl: 'true' }],
+    ['missing API version', { apiVersion: undefined }],
+    ['missing WebSocket support', { websocket: undefined }],
+    ['missing HTTP versions', { httpVersions: undefined }]
+  ])('rejects a runtime credential capability with %s', (_, invalidFields) => {
+    expect(
+      marAgentRuntimeCredentialCapabilitySchema.safeParse({
+        apiVersion: 1,
+        websocket: true,
+        httpVersions: ['1.1'],
+        ...invalidFields
+      }).success
+    ).toBe(false);
   });
 
   it('uses a closed Node operation and strict result for model transport tests', () => {

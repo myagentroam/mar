@@ -18,21 +18,19 @@ const sdpSchema = z
   .max(64 * 1024);
 const candidateSchema = z.string().min(1).max(4096);
 
-export const workspaceDirectTransferCapabilitySchema = z
-  .object({
-    apiVersion: z.union([z.literal(2), z.literal(3)]),
-    transport: z.boolean(),
-    upload: z.boolean(),
-    download: z.boolean(),
-    range: z.boolean(),
-    gitCommitBlob: z.boolean(),
-    maxChunkBytes: z
-      .number()
-      .int()
-      .min(16 * 1024)
-      .max(1024 * 1024)
-  })
-  .strict();
+export const workspaceDirectTransferCapabilitySchema = z.object({
+  apiVersion: z.union([z.literal(2), z.literal(3)]),
+  transport: z.boolean(),
+  upload: z.boolean(),
+  download: z.boolean(),
+  range: z.boolean(),
+  gitCommitBlob: z.boolean(),
+  maxChunkBytes: z
+    .number()
+    .int()
+    .min(16 * 1024)
+    .max(1024 * 1024)
+});
 export type WorkspaceDirectTransferCapability = z.infer<
   typeof workspaceDirectTransferCapabilitySchema
 >;

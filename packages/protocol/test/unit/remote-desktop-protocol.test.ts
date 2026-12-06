@@ -400,9 +400,9 @@ describe('remote desktop authorization envelope', () => {
       remoteDesktopCapabilitySchema.safeParse({ ...available, transports: ['DIRECT', 'DIRECT'] })
         .success
     ).toBe(false);
-    expect(
-      remoteDesktopCapabilitySchema.safeParse({ ...available, maxAttachments: 100 }).success
-    ).toBe(false);
+    expect(remoteDesktopCapabilitySchema.parse({ ...available, maxAttachments: 100 })).toEqual(
+      available
+    );
     expect(
       remoteDesktopDirectServerMessageSchema.safeParse({
         type: 'desktop.direct.error',

@@ -75,30 +75,29 @@ export const marAgentResponsesServiceTierSchema = z.enum([
   'ultrafast'
 ]);
 export type MarAgentResponsesServiceTier = z.infer<typeof marAgentResponsesServiceTierSchema>;
-export const marAgentRuntimeCredentialCapabilitySchema = z
-  .object({
-    apiVersion: z.literal(1),
-    websocket: z.boolean(),
-    serviceTiers: z.array(marAgentResponsesServiceTierSchema).min(1).max(6).optional(),
-    namespacedTools: z.boolean().optional(),
-    responsesOptionalParameters: z.boolean().optional(),
-    responsesHttpContinuation: z.boolean().optional(),
-    contextGcControl: z.boolean().optional(),
-    contextGcWithThought: z.boolean().optional(),
-    modelSocks5Proxy: z.boolean().optional(),
-    unifiedCompactControl: z.boolean().optional(),
-    conversationModels: z.boolean().optional(),
-    resourceInput: z.boolean().optional(),
-    httpVersions: z
-      .array(runtimeCredentialHttpVersionSchema)
-      .min(1)
-      .max(2)
-      .superRefine((versions, context) => {
-        if (new Set(versions).size !== versions.length)
-          context.addIssue({ code: 'custom', message: 'HTTP versions must be unique' });
-      })
-  })
-  .strict();
+// Strip additive or retired fields without compatibility exceptions; consumers decide feature use.
+export const marAgentRuntimeCredentialCapabilitySchema = z.object({
+  apiVersion: z.literal(1),
+  websocket: z.boolean(),
+  serviceTiers: z.array(marAgentResponsesServiceTierSchema).min(1).max(6).optional(),
+  namespacedTools: z.boolean().optional(),
+  responsesOptionalParameters: z.boolean().optional(),
+  responsesHttpContinuation: z.boolean().optional(),
+  contextGcControl: z.boolean().optional(),
+  contextGcWithThought: z.boolean().optional(),
+  modelSocks5Proxy: z.boolean().optional(),
+  unifiedCompactControl: z.boolean().optional(),
+  conversationModels: z.boolean().optional(),
+  resourceInput: z.boolean().optional(),
+  httpVersions: z
+    .array(runtimeCredentialHttpVersionSchema)
+    .min(1)
+    .max(2)
+    .superRefine((versions, context) => {
+      if (new Set(versions).size !== versions.length)
+        context.addIssue({ code: 'custom', message: 'HTTP versions must be unique' });
+    })
+});
 export type MarAgentRuntimeCredentialCapability = z.infer<
   typeof marAgentRuntimeCredentialCapabilitySchema
 >;
@@ -116,7 +115,6 @@ export const conversationHostingCapabilitySchema = z
       .regex(/^[A-Z][A-Z0-9_]{0,79}$/)
       .optional()
   })
-  .strict()
   .superRefine((capability, context) => {
     if (capability.state === 'AVAILABLE') {
       if (
@@ -176,7 +174,6 @@ export const computerUseCapabilitySchema = z
       .optional(),
     measuredAt: nonnegativeSafeIntegerSchema
   })
-  .strict()
   .superRefine((capability, context) => {
     if (capability.state === 'DISABLED') {
       if (
@@ -346,15 +343,13 @@ export const conversationHostingCleanupResultSchema = z
 export type ConversationHostingCleanupResult = z.infer<
   typeof conversationHostingCleanupResultSchema
 >;
-export const runtimeCommandSchema = z
-  .object({
-    id: z.enum(['npx', 'git', 'python', 'pip']),
-    command: z.string().trim().min(1).max(128),
-    available: z.boolean(),
-    version: z.string().trim().min(1).max(512).optional(),
-    path: z.string().trim().min(1).max(2048).optional()
-  })
-  .strict();
+export const runtimeCommandSchema = z.object({
+  id: z.enum(['npx', 'git', 'python', 'pip']),
+  command: z.string().trim().min(1).max(128),
+  available: z.boolean(),
+  version: z.string().trim().min(1).max(512).optional(),
+  path: z.string().trim().min(1).max(2048).optional()
+});
 export type RuntimeCommand = z.infer<typeof runtimeCommandSchema>;
 export const nodeUpgradeStatusSchema = z.object({
   state: z.enum(['IDLE', 'WAITING_FOR_RUNS', 'READY_TO_RESTART', 'FAILED']),
@@ -368,14 +363,12 @@ export const nodeUpgradeStatusSchema = z.object({
   updatedAt: z.number().int().nonnegative()
 });
 export type NodeUpgradeStatus = z.infer<typeof nodeUpgradeStatusSchema>;
-export const sessionAsideCapabilitySchema = z.object({ apiVersion: z.literal(1) }).strict();
-export const promptCompletionCapabilitySchema = z
-  .object({
-    apiVersion: z.literal(1),
-    contextVersion: z.union([z.literal(2), z.literal(3)]).optional(),
-    automaticTriggers: z.literal(true).optional()
-  })
-  .strict();
+export const sessionAsideCapabilitySchema = z.object({ apiVersion: z.literal(1) });
+export const promptCompletionCapabilitySchema = z.object({
+  apiVersion: z.literal(1),
+  contextVersion: z.union([z.literal(2), z.literal(3)]).optional(),
+  automaticTriggers: z.literal(true).optional()
+});
 export const nodeMetadataSchema = z
   .object({
     platform: nodePlatformSchema.optional(),
@@ -392,14 +385,14 @@ export const nodeMetadataSchema = z
     supervisedUpgrade: z.boolean().optional(),
     upgradeProgress: z
       .object({ apiVersion: z.literal(1) })
-      .strict()
+      // Progress extensions do not grant permission to start an upgrade.
       .optional(),
     upgradeAttemptId: z.string().uuid().optional(),
     upgrade: nodeUpgradeStatusSchema.optional()
   })
   .partial()
-  .strict()
   .optional();
+// Apply the same unknown-field policy to nested capabilities and metadata, not just this wrapper.
 export const nodeCapabilitiesSchema = z
   .object({
     platform: nodePlatformSchema,
@@ -427,10 +420,7 @@ export const nodeCapabilitiesSchema = z
     sessionCollaboration: z.literal(true).optional(),
     scheduledTasks: scheduledTasksCapabilitySchema.optional(),
     scheduledHourly: z.literal(true).optional(),
-    sessionGroups: z
-      .object({ apiVersion: z.literal(1) })
-      .strict()
-      .optional()
+    sessionGroups: z.object({ apiVersion: z.literal(1) }).optional()
   })
   .superRefine((capabilities, context) => {
     if (
@@ -2165,10 +2155,7 @@ export const nodeWorkbenchCapabilitiesSchema = z.object({
   sessionAside: sessionAsideCapabilitySchema.optional(),
   sessionCollaboration: z.literal(true).optional(),
   scheduledTasks: scheduledTasksCapabilitySchema.optional(),
-  sessionGroups: z
-    .object({ apiVersion: z.literal(1) })
-    .strict()
-    .optional(),
+  sessionGroups: z.object({ apiVersion: z.literal(1) }).optional(),
   git: capabilitySchemaWith({
     supportsCurrentChanges: z.boolean(),
     supportsTurnChanges: z.boolean(),
@@ -4292,14 +4279,13 @@ export const publicErrorSchema = z
   })
   .strict();
 export type PublicError = z.infer<typeof publicErrorSchema>;
-export const nodeResponseErrorPayloadSchema = z
-  .object({
-    error: z.string().regex(PUBLIC_ERROR_CODE),
-    message: publicErrorTextSchema,
-    details: publicErrorTextSchema.optional(),
-    parameters: publicErrorParametersSchema.optional()
-  })
-  .strict();
+// Preserve the peer's known error instead of turning additive wire details into MESSAGE_INVALID.
+export const nodeResponseErrorPayloadSchema = z.object({
+  error: z.string().regex(PUBLIC_ERROR_CODE),
+  message: publicErrorTextSchema,
+  details: publicErrorTextSchema.optional(),
+  parameters: publicErrorParametersSchema.optional()
+});
 export type NodeResponseErrorPayload = z.infer<typeof nodeResponseErrorPayloadSchema>;
 export const httpErrorResponseSchema = z
   .object({

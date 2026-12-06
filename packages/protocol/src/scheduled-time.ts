@@ -48,7 +48,7 @@ export const scheduleInvalidationSchema = z.discriminatedUnion('topic', [
 ]);
 
 export const scheduledTasksApiVersion = 2;
-export const scheduledTasksCapabilitySchema = z.strictObject({
+export const scheduledTasksCapabilitySchema = z.object({
   apiVersion: z.number().int().positive()
 });
 export const scheduledTaskFields = {

@@ -149,31 +149,27 @@ export const remoteDesktopDescriptionSchema = z
 export type RemoteDesktopDescription = z.infer<typeof remoteDesktopDescriptionSchema>;
 
 export const remoteDesktopCapabilitySchema = z.discriminatedUnion('available', [
-  z
-    .object({
-      apiVersion: z.literal(1),
-      available: z.literal(false),
-      nodeGeneration: id,
-      reasonCode: code
-    })
-    .strict(),
-  z
-    .object({
-      apiVersion: z.literal(1),
-      available: z.literal(true),
-      nodeGeneration: id,
-      backend: z.enum(['TIGERVNC_X0', 'ULTRAVNC', 'MACVNC']),
-      supportsView: z.literal(true),
-      supportsControl: z.boolean(),
-      supportsMultiDisplay: z.boolean(),
-      supportsUnicodePaste: z.boolean(),
-      transports: z
-        .array(z.enum(['DIRECT', 'RELAY']))
-        .min(1)
-        .max(2)
-        .refine((items) => new Set(items).size === items.length)
-    })
-    .strict()
+  z.object({
+    apiVersion: z.literal(1),
+    available: z.literal(false),
+    nodeGeneration: id,
+    reasonCode: code
+  }),
+  z.object({
+    apiVersion: z.literal(1),
+    available: z.literal(true),
+    nodeGeneration: id,
+    backend: z.enum(['TIGERVNC_X0', 'ULTRAVNC', 'MACVNC']),
+    supportsView: z.literal(true),
+    supportsControl: z.boolean(),
+    supportsMultiDisplay: z.boolean(),
+    supportsUnicodePaste: z.boolean(),
+    transports: z
+      .array(z.enum(['DIRECT', 'RELAY']))
+      .min(1)
+      .max(2)
+      .refine((items) => new Set(items).size === items.length)
+  })
 ]);
 export type RemoteDesktopCapability = z.infer<typeof remoteDesktopCapabilitySchema>;
 

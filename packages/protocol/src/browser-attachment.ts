@@ -49,7 +49,7 @@ export function isBrowserWorkspacePreview(url: string): boolean {
   return URL.parse(url)?.hostname.endsWith(BROWSER_WORKSPACE_PREVIEW_SUFFIX) ?? false;
 }
 
-export const browserCapabilitySchema = z.strictObject({
+export const browserCapabilitySchema = z.object({
   apiVersion: z.literal(1),
   nodeGeneration: opaque,
   ice: z.boolean()

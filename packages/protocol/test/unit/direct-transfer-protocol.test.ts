@@ -156,56 +156,57 @@ describe('workspace direct transfer protocol', () => {
         workspaceDirectTransfer: { ...capability, apiVersion: 2 }
       }).workspaceDirectTransfer?.apiVersion
     ).toBe(2);
-    expect(
-      nodeWorkbenchCapabilitiesSchema.parse({
-        manifestVersion: 1,
-        revision: 1,
-        observedAt: 1,
-        platform: 'linux',
-        architecture: 'x64',
-        conversation: {
-          available: false,
-          reasonCode: 'UNAVAILABLE',
-          itemVersions: [2],
-          supportsSessionCursor: false,
-          supportsHistoryPaging: false,
-          supportsItemFinalSnapshots: false,
-          maxPageSize: 1
-        },
-        runners: [],
-        files: {
-          available: true,
-          reasonCode: null,
-          supportsList: true,
-          supportsReadRange: true,
-          supportsSearch: true,
-          maxDirectoryPageSize: 1,
-          maxReadBytes: 1,
-          maxSearchResults: 1
-        },
-        directTransfer: capability,
-        git: {
-          available: false,
-          reasonCode: 'UNAVAILABLE',
-          supportsCurrentChanges: false,
-          supportsTurnChanges: false,
-          maxDiffBytes: 1
-        },
-        terminal: {
-          available: false,
-          reasonCode: 'UNAVAILABLE',
-          supportsPty: false,
-          supportsConPty: false,
-          supportsReplay: false,
-          supportsReadonlyAttach: false,
-          supportsTakeover: false,
-          maxTerminals: 0,
-          maxReplayBytes: 0,
-          reconnectWindowMs: 0,
-          profiles: []
-        }
-      }).directTransfer
-    ).toEqual(capability);
+    const { directTransfer, sessionGroups } = nodeWorkbenchCapabilitiesSchema.parse({
+      manifestVersion: 1,
+      revision: 1,
+      observedAt: 1,
+      platform: 'linux',
+      architecture: 'x64',
+      conversation: {
+        available: false,
+        reasonCode: 'UNAVAILABLE',
+        itemVersions: [2],
+        supportsSessionCursor: false,
+        supportsHistoryPaging: false,
+        supportsItemFinalSnapshots: false,
+        maxPageSize: 1
+      },
+      runners: [],
+      files: {
+        available: true,
+        reasonCode: null,
+        supportsList: true,
+        supportsReadRange: true,
+        supportsSearch: true,
+        maxDirectoryPageSize: 1,
+        maxReadBytes: 1,
+        maxSearchResults: 1
+      },
+      directTransfer: { ...capability, futureTransfer: true },
+      sessionGroups: { apiVersion: 1, futureGroups: true },
+      git: {
+        available: false,
+        reasonCode: 'UNAVAILABLE',
+        supportsCurrentChanges: false,
+        supportsTurnChanges: false,
+        maxDiffBytes: 1
+      },
+      terminal: {
+        available: false,
+        reasonCode: 'UNAVAILABLE',
+        supportsPty: false,
+        supportsConPty: false,
+        supportsReplay: false,
+        supportsReadonlyAttach: false,
+        supportsTakeover: false,
+        maxTerminals: 0,
+        maxReplayBytes: 0,
+        reconnectWindowMs: 0,
+        profiles: []
+      }
+    });
+    expect(directTransfer).toEqual(capability);
+    expect(sessionGroups).toEqual({ apiVersion: 1 });
   });
 
   it('accepts Workspace upload and bound Range download descriptors', () => {

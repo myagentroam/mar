@@ -280,7 +280,7 @@ describe('public Node identity connection lifecycle', () => {
     }
   );
 
-  it('preserves the prompt completion capability through storage and public projection', async () => {
+  it('preserves known capabilities through storage and projection without retaining extensions', async () => {
     const { control, store, attach } = fixture();
     try {
       const socket = attach();
@@ -290,13 +290,38 @@ describe('public Node identity connection lifecycle', () => {
         platform: 'linux',
         architecture: 'x64',
         nodeVersion: 'v24.15.0',
-        nodeAppVersion: '0.11.39',
+        nodeAppVersion: '0.16.2',
         codex: { available: false },
         claudeCode: { available: false },
-        promptCompletion: { apiVersion: 1 }
+        promptCompletion: { apiVersion: 1, futureFlag: true },
+        marAgentRuntimeCredentials: {
+          apiVersion: 1,
+          websocket: true,
+          httpVersions: ['1.1', '2'],
+          unifiedCompactControl: true,
+          smartCompactControl: true
+        },
+        metadata: { osRelease: '6.8.0', futureField: true }
       });
       await vi.waitFor(() => expect(store.updateNodeHeartbeat).toHaveBeenCalledTimes(2));
       const metadata = store.updateNodeHeartbeat.mock.calls[1]![1]!.metadata;
+      expect(control.sendAuthenticatedNode('node-1', 'workbench.request', {})).toBe(true);
+      expect(JSON.parse(metadata)).toEqual({
+        platform: 'linux',
+        architecture: 'x64',
+        nodeVersion: 'v24.15.0',
+        nodeAppVersion: '0.16.2',
+        codex: { available: false },
+        claudeCode: { available: false },
+        promptCompletion: { apiVersion: 1 },
+        marAgentRuntimeCredentials: {
+          apiVersion: 1,
+          websocket: true,
+          httpVersions: ['1.1', '2'],
+          unifiedCompactControl: true
+        },
+        osRelease: '6.8.0'
+      });
       const node = { ...(await store.authenticateNode()), metadata };
       expect(publicNode({ ...node, connected: true })).toMatchObject({
         capabilities: { promptCompletion: { apiVersion: 1 } }
@@ -311,6 +336,43 @@ describe('public Node identity connection lifecycle', () => {
       await vi.waitFor(() =>
         expect(control.nodeCapabilities('node-1')?.promptCompletion).toEqual({ apiVersion: 1 })
       );
+    } finally {
+      control.close();
+    }
+  });
+
+  it('projects only known runtime credential capability fields from older stored metadata', async () => {
+    const { control, store } = fixture();
+    try {
+      const node = { ...(await store.authenticateNode()), connected: false };
+      const capability = {
+        apiVersion: 1,
+        websocket: true,
+        httpVersions: ['1.1', '2'],
+        unifiedCompactControl: true
+      };
+      const metadata = {
+        nodeAppVersion: '0.16.2',
+        osRelease: '6.8.0',
+        ownerType: 'PERSONAL',
+        scheduledTasks: { apiVersion: 2 }
+      };
+      const project = (value: unknown) =>
+        publicNode({
+          ...node,
+          metadata: JSON.stringify({
+            ...metadata,
+            scheduledTasks: { ...metadata.scheduledTasks, futureField: true },
+            marAgentRuntimeCredentials: value,
+            futureField: true
+          })
+        });
+      const valid = project({ ...capability, smartCompactControl: true });
+      expect(valid.capabilities.marAgentRuntimeCredentials).toEqual(capability);
+      expect(valid.metadata).toEqual({ ...metadata, marAgentRuntimeCredentials: capability });
+      const unsupported = project({ ...capability, apiVersion: 2 });
+      expect(unsupported.capabilities).toEqual({ scheduledTasks: metadata.scheduledTasks });
+      expect(unsupported.metadata).toEqual(metadata);
     } finally {
       control.close();
     }

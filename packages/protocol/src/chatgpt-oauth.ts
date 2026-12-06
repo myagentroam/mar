@@ -53,12 +53,10 @@ export const chatgptNodeLoginStatusSchema = z.discriminatedUnion('status', [
     .object({ status: z.literal('FAILED'), code: z.string().regex(/^CHATGPT_[A-Z0-9_]{1,64}$/u) })
     .strict()
 ]);
-export const chatgptLoginCapabilitySchema = z
-  .object({
-    apiVersion: z.literal(1),
-    loopback: z.literal(true)
-  })
-  .strict();
+export const chatgptLoginCapabilitySchema = z.object({
+  apiVersion: z.literal(1),
+  loopback: z.literal(true)
+});
 
 /** Verify the identity at a trust boundary. Hosts fetch the fixed OpenAI JWKS endpoint. */
 export async function verifyChatgptIdentity(

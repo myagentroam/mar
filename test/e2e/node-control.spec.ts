@@ -279,6 +279,12 @@ test('Admin creates a one-use token and Node registers, sends heartbeats, and ca
     expect(tokenResponse.statusCode).toBe(200);
     const token = tokenResponse.json<{ token: string }>().token;
 
+    const runtimeCredentialCapability = {
+      apiVersion: 1,
+      websocket: true,
+      httpVersions: ['1.1', '2'],
+      unifiedCompactControl: true
+    };
     const socket = new WebSocket(baseUrl.replace('http', 'ws') + '/api/node/connect');
     await onceOpen(socket);
     socket.send(
@@ -289,9 +295,13 @@ test('Admin creates a one-use token and Node registers, sends heartbeats, and ca
             platform: 'linux',
             architecture: 'x64',
             nodeVersion: process.version,
-            nodeAppVersion: nodePackage.version,
+            nodeAppVersion: '0.16.2',
             codex: { available: false },
-            claudeCode: { available: false }
+            claudeCode: { available: false },
+            marAgentRuntimeCredentials: {
+              ...runtimeCredentialCapability,
+              smartCompactControl: true
+            }
           }
         })
       )
@@ -326,9 +336,21 @@ test('Admin creates a one-use token and Node registers, sends heartbeats, and ca
           url: '/api/nodes',
           headers: { cookie: adminCookie }
         });
-        return nodes.json<{ nodes: { id: string; connected: boolean }[] }>().nodes;
+        const node = nodes
+          .json<{
+            nodes: {
+              id: string;
+              connected: boolean;
+              capabilities: { marAgentRuntimeCredentials?: unknown };
+            }[];
+          }>()
+          .nodes.find((candidate) => candidate.id === nodeId);
+        return {
+          connected: node?.connected,
+          runtimeCredentialCapability: node?.capabilities.marAgentRuntimeCredentials
+        };
       })
-      .toEqual(expect.arrayContaining([expect.objectContaining({ id: nodeId, connected: true })]));
+      .toEqual({ connected: true, runtimeCredentialCapability });
 
     const secondToken = await app.inject({
       method: 'POST',

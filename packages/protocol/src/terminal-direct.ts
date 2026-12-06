@@ -10,9 +10,10 @@ const expiresAt = z.number().int().positive();
 const code = z.string().regex(/^[A-Z][A-Z0-9_]{0,127}$/u);
 const fingerprint = z.string().regex(/^sha-256(?: [A-F0-9]{2}(?::[A-F0-9]{2}){31})$/u);
 
-export const terminalDirectCapabilitySchema = z
-  .object({ apiVersion: z.literal(1), transport: z.literal(true) })
-  .strict();
+export const terminalDirectCapabilitySchema = z.object({
+  apiVersion: z.literal(1),
+  transport: z.literal(true)
+});
 
 export const terminalDirectBrowserMessageSchema = z.discriminatedUnion('type', [
   z
