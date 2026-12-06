@@ -73,13 +73,14 @@ const scheduleSearch = () => {
   if (!dismissing.value) queryService.scheduleSearch();
 };
 const loadWorkspaces = queryService.loadWorkspaces;
-const rankingQuery = computed(() => {
+const searchText = computed(() => query.value.trim());
+const fileSearchText = computed(() => {
   const location = workspaceFileTarget(
-    query.value.trim(),
+    searchText.value,
     undefined,
     typeof window === 'undefined' ? 'http://localhost' : window.location.origin
   );
-  return location?.path ?? query.value;
+  return location?.path ?? searchText.value;
 });
 const sessionEntries = computed<QuickOpenSessionCandidate[]>(() =>
   props.sessions.map((session, index) => ({
@@ -93,18 +94,23 @@ const sessionEntries = computed<QuickOpenSessionCandidate[]>(() =>
 );
 
 const entries = computed<QuickOpenCandidate[]>(() => {
-  const workspaceEntries = sortQuickOpenCandidates(workspaces.value, rankingQuery.value);
-  const fileEntries = sortQuickOpenCandidates(files.value, rankingQuery.value);
-  const symbolEntries = sortQuickOpenCandidates(symbols.value, rankingQuery.value);
-  const sessions = sortQuickOpenCandidates(sessionEntries.value, rankingQuery.value);
-  if (tab.value === 'WORKSPACE') return workspaceEntries;
-  if (tab.value === 'SESSION') return sessions;
-  if (tab.value === 'SYMBOL') return symbolEntries;
-  if (tab.value === 'FILE') return fileEntries;
-  return sortQuickOpenCandidates(
-    [...workspaceEntries, ...sessions, ...symbolEntries, ...fileEntries],
-    rankingQuery.value
-  );
+  const text = searchText.value;
+  switch (tab.value) {
+    case 'WORKSPACE':
+      return sortQuickOpenCandidates(workspaces.value, text);
+    case 'SESSION':
+      return sortQuickOpenCandidates(sessionEntries.value, text);
+    case 'SYMBOL':
+      return sortQuickOpenCandidates(symbols.value, text);
+    case 'FILE':
+      return sortQuickOpenCandidates(files.value, text, fileSearchText.value);
+    case 'ALL':
+      return sortQuickOpenCandidates(
+        [...workspaces.value, ...sessionEntries.value, ...symbols.value, ...files.value],
+        text,
+        fileSearchText.value
+      );
+  }
 });
 const activeIndex = computed(() => {
   const index = entries.value.findIndex((entry) => entry.key === activeKey.value);
@@ -196,7 +202,7 @@ watch(
     void loadWorkspaces();
   }
 );
-watch(() => query.value.trim(), scheduleSearch);
+watch(searchText, scheduleSearch);
 watch(tab, () => {
   activeKey.value = entries.value[0]?.key;
   scheduleSearch();
@@ -321,17 +327,11 @@ function overflowedEntryText(index: number): string | undefined {
 }
 
 function highlightedPath(
-  path: string
+  path: string,
+  kind: QuickOpenCandidate['kind']
 ): readonly { readonly text: string; readonly matched: boolean }[] {
-  const location = workspaceFileTarget(
-    query.value.trim(),
-    undefined,
-    typeof window === 'undefined' ? 'http://localhost' : window.location.origin
-  );
-  const terms = (location?.path ?? query.value.trim())
-    .toLocaleLowerCase()
-    .split(/\s+/u)
-    .filter(Boolean);
+  const text = kind === 'FILE' ? fileSearchText.value : searchText.value;
+  const terms = text.toLocaleLowerCase().split(/\s+/u).filter(Boolean);
   const source = path.toLocaleLowerCase();
   const matched = new Set<number>();
   for (const term of terms) {
@@ -441,7 +441,7 @@ function onKeydown(event: KeyboardEvent): void {
             <span class="entry-heading">
               <span class="entry-name">
                 <span
-                  v-for="(fragment, fragmentIndex) in highlightedPath(entryName(entry))"
+                  v-for="(fragment, fragmentIndex) in highlightedPath(entryName(entry), entry.kind)"
                   :key="fragmentIndex"
                   :class="{ 'quick-open-match': fragment.matched }"
                   >{{ fragment.text }}</span
@@ -453,7 +453,7 @@ function onKeydown(event: KeyboardEvent): void {
             </span>
             <code v-if="entry.kind !== 'SESSION'" class="entry-path"
               ><span
-                v-for="(fragment, fragmentIndex) in highlightedPath(entry.path)"
+                v-for="(fragment, fragmentIndex) in highlightedPath(entry.path, entry.kind)"
                 :key="fragmentIndex"
                 :class="{ 'quick-open-match': fragment.matched }"
                 >{{ fragment.text }}</span

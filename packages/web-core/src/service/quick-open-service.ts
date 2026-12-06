@@ -114,11 +114,13 @@ function typeRank(candidate: QuickOpenCandidate): number {
 
 export function sortQuickOpenCandidates(
   candidates: readonly QuickOpenCandidate[],
-  query: string
+  query: string,
+  fileQuery = query
 ): QuickOpenCandidate[] {
   return candidates
     .flatMap((candidate) => {
-      const score = candidateScore(candidate, query);
+      // A file location's line and column are not search syntax for other sources.
+      const score = candidateScore(candidate, candidate.kind === 'FILE' ? fileQuery : query);
       return score === undefined ? [] : [{ candidate, score }];
     })
     .sort((left, right) => {

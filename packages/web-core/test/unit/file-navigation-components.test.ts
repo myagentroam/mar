@@ -259,6 +259,12 @@ describe('Quick Open candidate ranking', () => {
       'open-workspace'
     ]);
   });
+
+  it('uses the file query only for file candidates, including files without a Node score', () => {
+    expect(
+      sortQuickOpenCandidates(candidates, 'agent:12:3', 'agent').map((entry) => entry.key)
+    ).toEqual(['file']);
+  });
 });
 
 describe('public file navigation components', () => {

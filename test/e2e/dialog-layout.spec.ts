@@ -637,6 +637,40 @@ for (const { width, theme, locale, messages } of [
   });
 }
 
+test('Quick Open keeps file line syntax out of workspace name matching', async ({ page }) => {
+  await page.route('**/api/workspaces?*', (route) =>
+    route.fulfill({
+      json: { workspaces: [{ id: 'same-name', displayName: 'foo.ts', path: '/work/same-name' }] }
+    })
+  );
+  await page.route('**/files/search?*', (route) =>
+    route.fulfill({
+      json: {
+        files: { entries: [{ path: 'src/foo.ts', name: 'foo.ts', kind: 'FILE', score: 999.99 }] }
+      }
+    })
+  );
+  await page.goto(`${fixture.url}dialog-layout.html?kind=quick&quick-search`);
+  await page.getByRole('button', { name: 'Open content' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Quick Open' });
+  const input = dialog.getByRole('textbox');
+  const workspaces = dialog.getByRole('button', { name: 'Workspace', exact: true });
+  await workspaces.click();
+  await input.fill('foo.ts');
+  await expect(dialog.getByRole('option')).toHaveText(/\/work\/same-name/);
+
+  await input.fill('foo.ts:12:3');
+  await expect(dialog.getByRole('status')).toHaveText('No matching results');
+  const fileRequest = page.waitForRequest((request) =>
+    new URL(request.url()).pathname.endsWith('/files/search')
+  );
+  await dialog.getByRole('button', { name: 'All', exact: true }).click();
+  expect(new URL((await fileRequest).url()).searchParams.get('q')).toBe('foo.ts');
+  await expect(dialog.getByRole('option')).toHaveCount(1);
+  await expect(dialog.getByRole('option')).toContainText('src/foo.ts');
+  await expect(dialog.getByRole('option')).toHaveAttribute('aria-selected', 'true');
+});
+
 test('Quick Open All reports unavailable sources instead of a false empty result', async ({
   page
 }) => {
