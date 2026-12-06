@@ -26,7 +26,7 @@ function fixture(initialTab: QuickOpenTab = 'SYMBOL', deadlineMs = 30_000) {
     definition: building
   }));
   const service = createQuickOpenQueryService({
-    open: () => true,
+    canSearch: () => true,
     query: () => query,
     tab: () => tab,
     nodeId: () => 'node',
@@ -185,9 +185,20 @@ describe('Quick Open progressive queries', () => {
     expect(service.files.value).toHaveLength(1);
     expect(service.symbols.value).toEqual([]);
     expect(service.symbolStatus.truncated).toBe(false);
+    expect(service.symbolStatus.phase).toBe('UNAVAILABLE');
 
     setAvailability(false, false);
     expect(service.files.value).toEqual([]);
+    expect(service.fileStatus.phase).toBe('UNAVAILABLE');
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not mark symbols unavailable in All for a path query', () => {
+    const { service, setAvailability, setQuery } = fixture('ALL');
+    setAvailability(false, false);
+    setQuery('src/foo.ts');
+    expect(service.fileStatus.phase).toBe('UNAVAILABLE');
+    expect(service.symbolStatus.phase).toBe('IDLE');
   });
 
   it('cancels a poll delay before another request is sent, including on disposal', async () => {
@@ -288,9 +299,12 @@ describe('Quick Open progressive queries', () => {
     expect(service.files.value.map((entry) => entry.path)).toEqual(['bar.ts']);
   });
 
-  it('explains invalid complete-symbol input instead of pretending the server found no match', async () => {
+  it.each([
+    ['a qualified name', 'foo.bar'],
+    ['an oversized identifier', 'a'.repeat(513)]
+  ])('rejects %s in Symbol without a request', async (_label, input) => {
     const { service, request, setQuery } = fixture();
-    setQuery('foo.bar');
+    setQuery(input);
     await vi.advanceTimersByTimeAsync(500);
     expect(request).not.toHaveBeenCalled();
     expect(service.symbolStatus.phase).toBe('INVALID');

@@ -55,7 +55,8 @@ const selectionCommitted = ref(false);
 const dismissing = ref(false);
 const http = inject(WORKBENCH_HTTP_KEY, undefined) ?? createScopedHttpService();
 const queryService = createQuickOpenQueryService({
-  open: () => props.open && !dismissing.value,
+  // The visibility listener cancels existing work; this gate also blocks reactive restarts.
+  canSearch: () => props.open && !dismissing.value && document.visibilityState === 'visible',
   query: () => query.value,
   tab: () => tab.value,
   nodeId: () => props.nodeId,

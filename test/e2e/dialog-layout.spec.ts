@@ -637,6 +637,58 @@ for (const { width, theme, locale, messages } of [
   });
 }
 
+test('Quick Open All reports unavailable sources instead of a false empty result', async ({
+  page
+}) => {
+  await page.route('**/api/workspaces?*', (route) => route.fulfill({ json: { workspaces: [] } }));
+  await page.goto(`${fixture.url}dialog-layout.html?kind=quick&quick-search&quick-unavailable`);
+  await page.getByRole('button', { name: 'Open content' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Quick Open' });
+  const input = dialog.getByRole('textbox');
+  const status = dialog.getByRole('status');
+
+  await input.fill('missingSymbol');
+  await expect(status.getByText('Unavailable for the current Workspace or Node.')).toHaveCount(2);
+  await expect(status).not.toContainText('No matching results');
+
+  await input.fill('src/missing.ts');
+  await expect(status.getByText('Unavailable for the current Workspace or Node.')).toHaveCount(1);
+  await dialog.getByRole('button', { name: 'Workspace', exact: true }).click();
+  await expect(status).toContainText('No matching results');
+});
+
+test('Quick Open does not start a new query until the page is visible again', async ({ page }) => {
+  await page.route('**/api/workspaces?*', (route) => route.fulfill({ json: { workspaces: [] } }));
+  await page.route('**/files/search?*', (route) =>
+    route.fulfill({ json: { files: { entries: [], nextCursor: null, truncated: false } } })
+  );
+  await page.goto(`${fixture.url}dialog-layout.html?kind=quick&quick-search`);
+  await page.getByRole('button', { name: 'Open content' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Quick Open' });
+  await dialog.getByRole('button', { name: 'File', exact: true }).click();
+  const input = dialog.getByRole('textbox');
+  const status = dialog.getByRole('status');
+  await input.fill('before-hide.ts');
+  await expect(status).toContainText('No matching results');
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await input.fill('while-hidden.ts');
+  await expect(status).toHaveText('');
+
+  const resumed = page.waitForRequest(
+    (request) => new URL(request.url()).searchParams.get('q') === 'while-hidden.ts'
+  );
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await resumed;
+  await expect(status).toContainText('No matching results');
+});
+
 test('Quick Open keeps source feedback visible until its exit animation completes', async ({
   page
 }) => {

@@ -27,6 +27,8 @@ import { MarMessageBox } from '../../src/service/message-box-service.js';
 const kind = new URLSearchParams(location.search).get('kind') ?? 'workspace';
 const quickCompact = new URLSearchParams(location.search).has('quick-compact');
 const quickSearch = new URLSearchParams(location.search).has('quick-search');
+const quickSearchReady =
+  quickSearch && !new URLSearchParams(location.search).has('quick-unavailable');
 const open = ref(false);
 const fileSurface = ref<InstanceType<typeof FilePreviewSurface>>();
 async function dismissFile(): Promise<void> {
@@ -258,8 +260,8 @@ function showMessageBox(): void {
     :open="open"
     :node-id="quickSearch ? fileTarget.nodeId : undefined"
     :workspace-id="quickSearch ? fileTarget.workspaceId : undefined"
-    :files-ready="quickSearch"
-    :symbols-ready="quickSearch"
+    :files-ready="quickSearchReady"
+    :symbols-ready="quickSearchReady"
     :nodes="
       quickCompact
         ? nodes.flatMap((node) => [

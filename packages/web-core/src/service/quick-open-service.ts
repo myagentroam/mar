@@ -1,4 +1,5 @@
 import { reactive, ref } from 'vue';
+import { isNavigationSymbol } from '@myagentroam/code-navigation';
 import {
   workspaceSymbolDefinitionSchema,
   type WorkspaceFileList,
@@ -160,7 +161,7 @@ export interface QuickOpenSourceStatus {
 }
 
 interface QuickOpenQueryOptions {
-  readonly open: () => boolean;
+  readonly canSearch: () => boolean;
   readonly query: () => string;
   readonly tab: () => QuickOpenTab;
   readonly nodeId: () => string | undefined;
@@ -218,7 +219,7 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
       !disposed &&
       scope === value &&
       !value.controller.signal.aborted &&
-      options.open() &&
+      options.canSearch() &&
       value.query === options.query().trim() &&
       value.tab === options.tab() &&
       value.nodeId === options.nodeId() &&
@@ -292,16 +293,13 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
       scope.tab === tab;
     cancelQuery();
     const hasTarget = nodeId !== undefined && workspaceId !== undefined;
-    const active = !disposed && options.open() && query !== '';
-    const validSymbol = /^-*[\p{L}_$][\p{L}\p{N}_$-]*$/u.test(query);
-    const searchFile =
-      active && hasTarget && (tab === 'ALL' || tab === 'FILE') && options.filesReady();
+    const active = !disposed && options.canSearch() && query !== '';
+    const validSymbol = isNavigationSymbol('.', query);
+    const wantsFile = tab === 'FILE' || (tab === 'ALL' && hasTarget);
+    const wantsSymbol = tab === 'SYMBOL' || (tab === 'ALL' && hasTarget && validSymbol);
+    const searchFile = active && wantsFile && hasTarget && options.filesReady();
     const searchSymbol =
-      active &&
-      hasTarget &&
-      (tab === 'ALL' || tab === 'SYMBOL') &&
-      options.symbolsReady() &&
-      validSymbol;
+      active && wantsSymbol && hasTarget && validSymbol && options.symbolsReady();
     // A same-scope retry keeps the snapshot and its limits, not a disabled source.
     if (!retain || !searchFile) {
       files.value = [];
@@ -313,10 +311,10 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
     reset(fileStatus, retain && searchFile);
     reset(symbolStatus, retain && searchSymbol);
     if (!active) return;
-    if (searchFile) fileStatus.phase = 'SEARCHING';
-    else if (tab === 'FILE') fileStatus.phase = 'UNAVAILABLE';
-    if (searchSymbol) symbolStatus.phase = 'SEARCHING';
-    else if (tab === 'SYMBOL') symbolStatus.phase = !validSymbol ? 'INVALID' : 'UNAVAILABLE';
+    // In All, only an applicable source can block a confirmed empty result.
+    if (wantsFile) fileStatus.phase = searchFile ? 'SEARCHING' : 'UNAVAILABLE';
+    if (wantsSymbol)
+      symbolStatus.phase = searchSymbol ? 'SEARCHING' : validSymbol ? 'UNAVAILABLE' : 'INVALID';
     if (!hasTarget || (!searchFile && !searchSymbol)) return;
     // Own the replacement scope throughout debounce so another retry can retain the same snapshot.
     const value: QueryScope = {
@@ -516,7 +514,7 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
   async function loadWorkspaces(): Promise<void> {
     workspaceController?.abort();
     if (workspaceDeadline !== undefined) clearTimeout(workspaceDeadline);
-    if (disposed || !options.open()) return;
+    if (disposed || !options.canSearch()) return;
     reset(workspaceStatus);
     const nodes = options.nodes().filter((node) => node.connected && !node.disabled);
     const nodesById = new Map(nodes.map((node) => [node.id, node]));
@@ -567,7 +565,7 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
       !disposed &&
       workspaceController === controller &&
       !controller.signal.aborted &&
-      options.open();
+      options.canSearch();
     workspaceStatus.phase = 'SEARCHING';
     workspaceDeadline = setTimeout(() => {
       if (!live()) return;
