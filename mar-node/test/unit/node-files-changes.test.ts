@@ -8,6 +8,7 @@ import {
   mkdir,
   readFile,
   rm,
+  stat,
   symlink,
   truncate,
   utimes,
@@ -576,7 +577,9 @@ describe('Node Files and Changes fixed operations', () => {
   it('saves text using the read revision to prevent overwrites while preserving file permissions', async () => {
     const root = await temporaryDirectory();
     const target = join(root, 'editable.ts');
-    await writeFile(target, 'const value = 1;\n', { mode: 0o640 });
+    await writeFile(target, 'const value = 1;\n');
+    if (process.platform !== 'win32') await chmod(target, 0o666);
+    const originalMode = (await stat(target)).mode & 0o777;
     const database = new NodeDatabase(':memory:', 'node-file-write');
     const workspace = database.saveWorkspace({ path: root, kind: 'DIRECTORY', gitSummary: null });
     const connector = connectorFor(database);
@@ -593,9 +596,7 @@ describe('Node Files and Changes fixed operations', () => {
     });
     expect(saved).toMatchObject({ file: { path: 'editable.ts', revision: expect.any(String) } });
     await expect(readFile(target, 'utf8')).resolves.toBe('const value = 2;\n');
-    await expect(
-      (await import('node:fs/promises')).stat(target).then((value) => value.mode & 0o777)
-    ).resolves.toBe(0o640);
+    expect((await stat(target)).mode & 0o777).toBe(originalMode);
 
     const savedRevision = (saved as { file: { revision: string } }).file.revision;
     const concurrent = await Promise.allSettled([
