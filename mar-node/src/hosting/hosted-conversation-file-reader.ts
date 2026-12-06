@@ -2,12 +2,13 @@ import type { Stats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import type { ConversationFileProjection } from '@myagentroam/protocol';
 import { NODE_STREAM_CHUNK_BYTES } from '@myagentroam/protocol/node-stream-wire';
-import { openRegularFile, regularFileMetadata } from './hosted-conversation-file-identity.js';
+import { readImagePreviewBytes } from '../service/image-preview-file.js';
+import { openRegularFile } from './hosted-conversation-file-identity.js';
 
-interface HostedFileSnapshot {
+interface HostedFileSource {
   readonly file: ConversationFileProjection;
   read(offset: number, length: number): Promise<Buffer>;
-  assertUnchanged(): Promise<void>;
+  readImage(maxBytes: number): Promise<Buffer>;
 }
 
 /** Reads the authorized logical range without revalidating filesystem identity at stream FIN. */
@@ -29,23 +30,18 @@ export async function* readHostedFileRange(
   }
 }
 
-/** Owns the existing HTTP preview's source checks; NodeConnection does not use this path. */
-export async function withHostedFileSnapshot<T>(
+/** Reads the HTTP preview from the same regular-file handle that supplies its metadata. */
+export async function withHostedFileSource<T>(
   path: string,
   file: ConversationFileProjection,
-  use: (source: HostedFileSnapshot) => Promise<T>
+  use: (source: HostedFileSource) => Promise<T>
 ): Promise<T> {
-  const { handle, metadata: before } = await openRegularFile(path);
+  const { handle, metadata } = await openRegularFile(path);
   try {
-    async function assertUnchanged(): Promise<void> {
-      // The current path stat detects both replacement and mutation of the open source.
-      if (!sameSnapshot(before, await regularFileMetadata(path)))
-        throw new Error('HOSTED_CONVERSATION_FILE_INVALID');
-    }
     return await use({
-      file: projectFile(file, before),
+      file: projectFile(file, metadata),
       read: (offset, length) => readExactly(handle, offset, length),
-      assertUnchanged
+      readImage: (maxBytes) => readImagePreviewBytes(handle, metadata.size, maxBytes)
     });
   } finally {
     await handle.close();
@@ -69,16 +65,6 @@ function projectFile(file: ConversationFileProjection, stat: Stats): Conversatio
     size: stat.size,
     updatedAt: Math.max(file.createdAt, fileTimestamp(stat.mtimeMs), fileTimestamp(stat.ctimeMs))
   };
-}
-
-function sameSnapshot(left: Stats, right: Stats): boolean {
-  return (
-    left.dev === right.dev &&
-    left.ino === right.ino &&
-    left.size === right.size &&
-    left.mtimeMs === right.mtimeMs &&
-    left.ctimeMs === right.ctimeMs
-  );
 }
 
 function fileTimestamp(value: number): number {

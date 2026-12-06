@@ -12,6 +12,7 @@ import { compareStableVersions, MIN_NODE_BUSINESS_VERSION } from './node-version
 const NODE_HEARTBEAT_TIMEOUT_MS = 45_000;
 const NODE_HEARTBEAT_SWEEP_MS = 15_000;
 
+/** Owns control connection identity, capability admission, and ordered per-Node writes. */
 export class NodeIdentityControl {
   protected readonly sockets = new Map<string, WebSocket>();
   protected readonly capabilities = new Map<string, NodeCapabilities>();
@@ -24,6 +25,7 @@ export class NodeIdentityControl {
   private readonly handshakes = new WeakSet<WebSocket>();
   private readonly businessAdmission = new WeakSet<WebSocket>();
   private readonly freshCapabilities = new WeakSet<WebSocket>();
+  private readonly reconciledCapabilities = new WeakSet<WebSocket>();
   private readonly revokedBusinessAdmission = new WeakSet<WebSocket>();
   private readonly heartbeatSweep: NodeJS.Timeout;
   constructor(
@@ -55,6 +57,11 @@ export class NodeIdentityControl {
   }
   protected onBusinessAdmissionRevoked(nodeId: string): void {
     void nodeId;
+  }
+  /** Synchronous notification after the current connection's first capabilities are reconciled. */
+  protected onFirstReconciledCapabilities(nodeId: string, capabilities: NodeCapabilities): void {
+    void nodeId;
+    void capabilities;
   }
   protected sendStaleConnectionError(socket: WebSocket, envelope: NodeEnvelope): void {
     this.sendError(socket, 'NODE_UNAUTHENTICATED', envelope.id);
@@ -190,6 +197,13 @@ export class NodeIdentityControl {
       : undefined;
   }
 
+  protected reconciledUpgradeCapabilities(nodeId: string): NodeCapabilities | undefined {
+    const socket = this.sockets.get(nodeId);
+    return socket !== undefined && this.reconciledCapabilities.has(socket)
+      ? this.capabilities.get(nodeId)
+      : undefined;
+  }
+
   protected allowsNodeBusiness(socket: WebSocket): boolean {
     return this.businessAdmission.has(socket);
   }
@@ -280,15 +294,19 @@ export class NodeIdentityControl {
             }
             this.capabilities.set(currentNodeId, capabilities);
             this.freshCapabilities.add(socket);
+            const firstReconciled = !this.reconciledCapabilities.has(socket);
             await this.identityStore.updateNodeHeartbeat(
               currentNodeId,
               toStoredCapabilities(capabilities)
             );
-            if (this.sockets.get(currentNodeId) === socket) {
-              await this.onNodeCapabilities(currentNodeId, capabilities);
-              if (this.sockets.get(currentNodeId) === socket)
-                this.send(socket, 'ack', this.capabilityAckPayload(socket), envelope.id);
-            }
+            if (this.sockets.get(currentNodeId) !== socket) return;
+            await this.onNodeCapabilities(currentNodeId, capabilities);
+            if (this.sockets.get(currentNodeId) !== socket) return;
+            // Both periodic and connection-entry checks must see the reconciled attempt.
+            // The hook only queues work: never await a Node round-trip under the identity lock.
+            if (firstReconciled) this.reconciledCapabilities.add(socket);
+            this.send(socket, 'ack', this.capabilityAckPayload(socket), envelope.id);
+            if (firstReconciled) this.onFirstReconciledCapabilities(currentNodeId, capabilities);
           }
         });
         return;
@@ -344,6 +362,8 @@ export class NodeIdentityControl {
     if (this.closed || socket.readyState !== socket.OPEN) return undefined;
     this.sockets.set(result.nodeId, socket);
     this.capabilities.set(result.nodeId, capabilities);
+    // Registration can negotiate existing features, but cannot trigger idle upgrade.
+    // Only the capabilities frame follows the Node's initialization.
     this.freshCapabilities.add(socket);
     this.lastHeartbeatAt.set(result.nodeId, Date.now());
 

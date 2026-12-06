@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   confirmUpgradeConnection,
   mergeUpgradeReport,
   NodeUpgradeProgress,
   type NodeUpgradeProgressStore,
+  type NodeUpgradeAttemptRecord,
   type StoredNodeUpgrade,
   type NodeUpgradeSnapshot
 } from '../../src/node-upgrade-progress.js';
@@ -89,6 +90,48 @@ describe('node upgrade progress facts', () => {
 });
 
 describe('upgrade report authorization', () => {
+  it('does not rewrite a completed attempt on a late acceptance or waiting-count update', async () => {
+    let record: StoredNodeUpgrade | null = null;
+    const history: NodeUpgradeAttemptRecord[] = [];
+    let now = 10;
+    const store: NodeUpgradeProgressStore = {
+      async updateNodeUpgrade<T>(
+        _nodeId: string,
+        update: (current: StoredNodeUpgrade | null) => {
+          next: StoredNodeUpgrade | null;
+          result: T;
+          history?: NodeUpgradeAttemptRecord;
+        }
+      ): Promise<T> {
+        const change = update(record);
+        record = change.next;
+        if (change.history !== undefined) history.push(change.history);
+        return change.result;
+      },
+      async listNodeUpgradeAttempts() {
+        return { attempts: history, total: history.length };
+      }
+    };
+    const onChange = vi.fn();
+    const progress = new NodeUpgradeProgress(
+      store,
+      () => now,
+      async () => true,
+      onChange
+    );
+    const requester = { userId: 0, sessionHash: 'node-idle-upgrade' };
+    const { attemptId } = await progress.begin('node', '0.2.0', requester, { origin: 'AUTO' });
+    now = 20;
+    await progress.failBeforeHandoff('node', attemptId, 'NODE_UPGRADE_HANDOFF_UNAVAILABLE');
+    const failed = await progress.snapshot('node');
+    now = 30;
+    await progress.markAccepted('node', attemptId);
+    await progress.markAccepted('node', attemptId, 0);
+    expect(await progress.snapshot('node')).toEqual(failed);
+    expect(history).toMatchObject([{ attemptId, state: 'FAILED', completedAt: 20 }]);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('node', failed);
+  });
+
   it('binds short-lived credentials to the current attempt and never projects their digest', async () => {
     let record: StoredNodeUpgrade | null = null;
     let now = 10;
@@ -100,6 +143,9 @@ describe('upgrade report authorization', () => {
         const change = update(record);
         record = change.next;
         return change.result;
+      },
+      async listNodeUpgradeAttempts() {
+        return { attempts: [], total: 0 };
       }
     };
     const progress = new NodeUpgradeProgress(
@@ -143,6 +189,9 @@ describe('upgrade report authorization', () => {
         const change = update(record);
         record = change.next;
         return change.result;
+      },
+      async listNodeUpgradeAttempts() {
+        return { attempts: [], total: 0 };
       }
     };
     const progress = new NodeUpgradeProgress(
@@ -173,5 +222,83 @@ describe('upgrade report authorization', () => {
     await expect(progress.report('node', token, report)).rejects.toThrow(
       'NODE_UPGRADE_REPORT_UNAUTHORIZED'
     );
+  });
+
+  it('pauses automatic retries after a real handoff failure but leaves manual upgrade available', async () => {
+    let record: StoredNodeUpgrade | null = null;
+    const store: NodeUpgradeProgressStore = {
+      async updateNodeUpgrade<T>(
+        _nodeId: string,
+        update: (current: StoredNodeUpgrade | null) => { next: StoredNodeUpgrade | null; result: T }
+      ): Promise<T> {
+        const change = update(record);
+        record = change.next;
+        return change.result;
+      },
+      async listNodeUpgradeAttempts() {
+        return { attempts: [], total: 0 };
+      }
+    };
+    const automatic = { userId: 0, sessionHash: 'node-idle-upgrade' };
+    const progress = new NodeUpgradeProgress(
+      store,
+      () => 10,
+      async () => true
+    );
+    const attempt = await progress.begin('node', '0.2.0', automatic, { origin: 'AUTO' });
+    await progress.failBeforeHandoff('node', attempt.attemptId, 'NODE_UPGRADE_HANDOFF_UNAVAILABLE');
+    // A definite outcome is visible even if the Node rejected before accepting.
+    expect(await progress.snapshot('node')).toMatchObject({
+      attemptId: attempt.attemptId,
+      state: 'FAILED',
+      failure: { code: 'NODE_UPGRADE_HANDOFF_UNAVAILABLE' }
+    });
+    await expect(progress.begin('node', '0.2.0', automatic, { origin: 'AUTO' })).rejects.toThrow(
+      'NODE_UPGRADE_AUTO_PAUSED'
+    );
+    // Manual stays available for the same target after an automatic pause.
+    const manual = await progress.begin('node', '0.2.0', {
+      userId: 1,
+      sessionHash: 'session-hash'
+    });
+    expect(manual.existing).toBe(false);
+  });
+
+  it('issues auto credentials once without manual authorization and keeps manual authorization', async () => {
+    let record: StoredNodeUpgrade | null = null;
+    const store: NodeUpgradeProgressStore = {
+      async updateNodeUpgrade(_nodeId, update) {
+        const change = update(record);
+        record = change.next;
+        return change.result;
+      },
+      async listNodeUpgradeAttempts() {
+        return { attempts: [], total: 0 };
+      }
+    };
+    const authorizeManual = vi.fn(async () => false);
+    const progress = new NodeUpgradeProgress(store, () => 10, authorizeManual);
+    const automatic = { userId: 0, sessionHash: 'node-idle-upgrade' };
+    const { attemptId } = await progress.begin('node', '0.2.0', automatic, { origin: 'AUTO' });
+    await expect(progress.issueReportCredential('node', 'other-attempt')).rejects.toThrow(
+      'NODE_UPGRADE_ATTEMPT_INVALID'
+    );
+    await expect(progress.issueReportCredential('node', attemptId)).resolves.toMatch(
+      /^[A-Za-z0-9_-]{43}$/u
+    );
+    await expect(progress.issueReportCredential('node', attemptId)).rejects.toThrow(
+      'NODE_UPGRADE_CREDENTIAL_ALREADY_ISSUED'
+    );
+    expect(authorizeManual).not.toHaveBeenCalled();
+
+    await progress.cancel('node', attemptId);
+    const manual = await progress.begin('node', '0.2.0', {
+      userId: 1,
+      sessionHash: 'session-hash'
+    });
+    await expect(progress.issueReportCredential('node', manual.attemptId)).rejects.toThrow(
+      'NODE_UPGRADE_AUTHORIZATION_EXPIRED'
+    );
+    expect(authorizeManual).toHaveBeenCalledExactlyOnceWith('node', 1, 'session-hash');
   });
 });

@@ -40,6 +40,7 @@ const emit = defineEmits<{
   enableHosting: [];
   disableHosting: [];
   computerUseChanged: [capability: ComputerUseCapability];
+  idleUpgradeChanged: [change: { readonly nodeId: string; readonly enabled: boolean }];
 }>();
 
 const ownershipTypeLabel = computed(() =>
@@ -70,6 +71,8 @@ const coreProps = computed(() => ({
   ...(props.ownerLabel === undefined ? {} : { ownerLabel: props.ownerLabel }),
   ...(props.secretWritable === undefined ? {} : { secretWritable: props.secretWritable }),
   ...(props.upgrade === undefined ? {} : { upgrade: props.upgrade }),
+  ...(props.idleUpgradeAdmin === undefined ? {} : { idleUpgradeAdmin: props.idleUpgradeAdmin }),
+  ...(props.idleUpgradeFrozen === undefined ? {} : { idleUpgradeFrozen: props.idleUpgradeFrozen }),
   request: props.request,
   ...(props.ownership === undefined
     ? {}
@@ -88,5 +91,6 @@ const coreProps = computed(() => ({
     @enable-hosting="emit('enableHosting')"
     @disable-hosting="emit('disableHosting')"
     @computer-use-changed="emit('computerUseChanged', $event)"
+    @idle-upgrade-changed="emit('idleUpgradeChanged', $event)"
   />
 </template>

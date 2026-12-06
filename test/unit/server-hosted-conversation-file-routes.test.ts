@@ -123,7 +123,7 @@ describe('Server hosted conversation routes', () => {
     }
   });
 
-  it('streams native Hosted previews with range, inline disposition, and SVG safety semantics', async () => {
+  it('streams native Hosted previews with Range and SVG safety without pinning timestamps', async () => {
     const fixture = routeFixture();
     const imageContent = Buffer.alloc(1_980_000, 0xab);
     const svgContent = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>');
@@ -182,7 +182,7 @@ describe('Server hosted conversation routes', () => {
         const chunk = content.subarray(input.offset, input.offset + input.limit);
         const nextOffset = input.offset + chunk.length;
         return {
-          file,
+          file: { ...file, updatedAt: file.updatedAt + input.offset },
           bytes: chunk,
           offset: input.offset,
           nextOffset: nextOffset === content.length ? null : nextOffset,
@@ -326,7 +326,7 @@ describe('Server hosted conversation routes', () => {
     await app.close();
   });
 
-  it('rejects a content stream when the logical file projection changes after metadata lookup', async () => {
+  it('rejects a content stream if its advertised metadata no longer matches', async () => {
     const fixture = routeFixture();
     const content = Buffer.from('stable');
     const file = {
@@ -355,7 +355,7 @@ describe('Server hosted conversation routes', () => {
               ? file
               : {
                   ...file,
-                  updatedAt: 2_000
+                  mimeType: 'text/plain'
                 },
           bytes: chunk,
           offset: input.offset,

@@ -49,7 +49,16 @@ function appendFilename(directory, filename) {
   return `${directory}${separator}${filename}`;
 }
 
-async function destinationPath(target, sourceBasename) {
+async function optionalDestinationMetadata(target) {
+  try {
+    return await lstat(target);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return undefined;
+  }
+}
+
+async function resolveDestination(target, sourceBasename) {
   const targetPath = process.platform === 'win32' ? path.win32 : path.posix;
   const directoryIntent = (
     process.platform === 'win32' ? /(?:^|[\\/])\.{0,2}$/u : /(?:^|\/)\.{0,2}$/u
@@ -62,15 +71,8 @@ async function destinationPath(target, sourceBasename) {
     if (trimmed === inspected || trimmed.length < targetPath.parse(inspected).root.length) break;
     inspected = trimmed;
   }
-  let previous;
-  try {
-    previous = await lstat(inspected);
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-    if (directoryIntent) throw new Error('SCP_TARGET_INVALID');
-    return target;
-  }
-  if (previous.isDirectory() && !previous.isSymbolicLink()) {
+  const previous = await optionalDestinationMetadata(inspected);
+  if (previous?.isDirectory() && !previous.isSymbolicLink()) {
     if (
       !sourceBasename ||
       sourceBasename === '.' ||
@@ -84,25 +86,24 @@ async function destinationPath(target, sourceBasename) {
           /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/iu.test(sourceBasename)))
     )
       throw new Error('SCP_SOURCE_FILENAME_INVALID');
-    return appendFilename(target, sourceBasename);
+    const finalPath = appendFilename(target, sourceBasename);
+    return { path: finalPath, previous: await optionalDestinationMetadata(finalPath) };
   }
   if (directoryIntent) throw new Error('SCP_TARGET_INVALID');
-  return target;
+  // Keep the first observation of a direct target for write admission and publication.
+  return { path: target, previous };
 }
 
 async function source(target) {
-  const before = await lstat(target);
-  if (!before.isFile() || before.isSymbolicLink() || !Number.isSafeInteger(before.size))
+  if (process.platform === 'win32' && !(await lstat(target)).isFile())
     throw new Error('SCP_SOURCE_INVALID');
-  const handle = await open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  // POSIX can reject links at open and check the file type on the opened descriptor.
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  const handle = await open(target, flags);
   try {
     const current = await handle.stat();
-    if (
-      (before.dev !== current.dev && !(process.platform === 'win32' && before.dev === 0)) ||
-      before.ino !== current.ino ||
-      before.size !== current.size
-    )
-      throw new Error('SCP_SOURCE_CHANGED');
+    if (!current.isFile() || !Number.isSafeInteger(current.size))
+      throw new Error('SCP_SOURCE_INVALID');
     const size = Buffer.alloc(8);
     size.writeBigUInt64BE(BigInt(current.size));
     await send(size);
@@ -132,13 +133,7 @@ async function source(target) {
       if (pendingAcks.length >= WINDOW) await pendingAcks.shift();
     }
     await acknowledged;
-    const after = await handle.stat();
-    if (
-      after.size !== current.size ||
-      after.mtimeMs !== current.mtimeMs ||
-      after.ctimeMs !== current.ctimeMs ||
-      after.ino !== current.ino
-    )
+    if ((await handle.read(buffer, 0, 1, offset)).bytesRead !== 0)
       throw new Error('SCP_SOURCE_CHANGED');
     await send(Buffer.concat([frameLength(0), hash.digest()]));
   } finally {
@@ -164,7 +159,9 @@ async function destination({
     !Number.isFinite(mtimeMs)
   )
     throw new Error('SCP_METADATA_INVALID');
-  const destinationTarget = await destinationPath(target, sourceBasename);
+  const { path: destinationTarget, previous } = await resolveDestination(target, sourceBasename);
+  if (previous !== undefined && (!previous.isFile() || previous.isSymbolicLink()))
+    throw new Error('SCP_TARGET_INVALID');
   const filename = path.basename(destinationTarget);
   const temporary = appendFilename(
     path.dirname(destinationTarget),
@@ -173,27 +170,20 @@ async function destination({
   const handle = await open(temporary, 'wx', 0o600);
   let published = false;
   try {
-    let previous;
-    try {
-      previous = await lstat(destinationTarget);
-      if (!previous.isFile() || previous.isSymbolicLink()) throw new Error('SCP_TARGET_INVALID');
+    if (previous !== undefined) {
       const existing = await open(
         destinationTarget,
-        constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0)
-      );
+        constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+      ).catch((error) => {
+        // Only an absent initial lookup can take the new-file path.
+        if (error.code === 'ENOENT') throw new Error('SCP_TARGET_CHANGED');
+        throw error;
+      });
       try {
-        const accessible = await existing.stat();
-        if (
-          (!(process.platform === 'win32' && previous.dev === 0) &&
-            previous.dev !== accessible.dev) ||
-          previous.ino !== accessible.ino
-        )
-          throw new Error('SCP_TARGET_CHANGED');
+        if (!(await existing.stat()).isFile()) throw new Error('SCP_TARGET_INVALID');
       } finally {
         await existing.close();
       }
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
     }
     await send(Buffer.from([1]));
     const hash = createHash('sha256');
@@ -237,8 +227,7 @@ async function destination({
       if (
         !current.isFile() ||
         current.isSymbolicLink() ||
-        previous.dev !== current.dev ||
-        previous.ino !== current.ino ||
+        previous.mode !== current.mode ||
         previous.size !== current.size ||
         previous.mtimeMs !== current.mtimeMs ||
         previous.ctimeMs !== current.ctimeMs

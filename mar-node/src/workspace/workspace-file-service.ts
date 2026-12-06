@@ -9,6 +9,7 @@ import {
   mutateWorkspaceFile,
   normalizeFilePreviewPath,
   readAbsoluteFileContentRange,
+  readFileForImagePreview,
   readWorkspaceFileContentRange,
   readAbsoluteTextFile,
   readWorkspaceTextFile,
@@ -111,8 +112,7 @@ export class WorkspaceFileService {
   async readContent(
     workspace: NodeWorkspace,
     input: Record<string, unknown>,
-    workspacePath = workspace.path,
-    maxFileBytes?: number
+    workspacePath = workspace.path
   ): Promise<unknown> {
     if (
       typeof input.path !== 'string' ||
@@ -134,14 +134,8 @@ export class WorkspaceFileService {
     const limit = typeof input.limit === 'number' ? input.limit : 512 * 1024;
     const result =
       source.root === undefined
-        ? await readAbsoluteFileContentRange(source.path, offset, limit, maxFileBytes)
-        : await readWorkspaceFileContentRange(
-            source.root,
-            source.path,
-            offset,
-            limit,
-            maxFileBytes
-          );
+        ? await readAbsoluteFileContentRange(source.path, offset, limit)
+        : await readWorkspaceFileContentRange(source.root, source.path, offset, limit);
     return source.attachment ? { ...result, path: input.path } : result;
   }
 
@@ -185,30 +179,19 @@ export class WorkspaceFileService {
     workspacePath = workspace.path
   ): Promise<ImagePreview> {
     const preview = imagePreviewOptionsSchema.parse(input.preview);
-    const maxFileBytes = imagePreviewSourceLimit(preview);
-    const chunks: Uint8Array[] = [];
-    let offset = 0;
-    let revision: string | undefined;
-    for (;;) {
-      const chunk = (await this.readContent(
-        workspace,
-        { ...input, offset, limit: 512 * 1024 },
-        workspacePath,
-        maxFileBytes
-      )) as {
-        readonly sourceRevision: string;
-        readonly bytes: Uint8Array;
-        readonly nextOffset: number | null;
-      };
-      if (revision !== undefined && revision !== chunk.sourceRevision)
-        throw new Error('FILE_CHANGED');
-      revision = chunk.sourceRevision;
-      chunks.push(chunk.bytes);
-      if (chunk.nextOffset === null) break;
-      if (chunk.nextOffset <= offset) throw new Error('FILE_RANGE_INVALID');
-      offset = chunk.nextOffset;
-    }
-    return imagePreviews.create(Buffer.concat(chunks), preview);
+    if (typeof input.path !== 'string') throw new Error('FILE_RANGE_INVALID');
+    const source = await this.resolveContentSource(
+      workspace,
+      input.path,
+      workspacePath,
+      input.previewDirectory
+    );
+    const bytes = await readFileForImagePreview(
+      source.path,
+      source.root,
+      imagePreviewSourceLimit(preview)
+    );
+    return imagePreviews.create(bytes, preview);
   }
 
   private async resolveAttachmentResource(workspaceId: string, path: string): Promise<string> {
@@ -231,7 +214,6 @@ export class WorkspaceFileService {
     input: {
       readonly path: string;
       readonly size: number;
-      readonly revision: string;
       readonly range?: {
         readonly offset: number;
         readonly length: number;
@@ -240,7 +222,7 @@ export class WorkspaceFileService {
     workspacePath = workspace.path
   ): AsyncIterable<Uint8Array> {
     const source = await this.resolveContentSource(workspace, input.path, workspacePath);
-    yield* streamFileContent(source.path, source.root, input);
+    yield* streamFileContent(source.path, source.root, input.size, input.range);
   }
 
   async directMetadata(
@@ -277,11 +259,9 @@ export class WorkspaceFileService {
       if (offset + length > expectedSize) throw new Error('FILE_RANGE_INVALID');
       const source = await this.resolveContentSource(workspace, input.path, workspacePath);
       const metadata = await describeFileContent(source.path, source.root);
-      if (metadata.size !== expectedSize || metadata.revision !== input.revision)
-        throw new Error('DIRECT_FILE_REVISION_CHANGED');
+      if (metadata.size !== expectedSize) throw new Error('DIRECT_FILE_REVISION_CHANGED');
       return {
-        size: expectedSize,
-        revision: input.revision,
+        ...metadata,
         range: { offset, length }
       };
     }

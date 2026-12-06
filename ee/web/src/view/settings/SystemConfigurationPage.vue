@@ -17,6 +17,15 @@ const settings: readonly SystemSettingDefinition[] = [
     min: 1,
     max: 3650,
     placeholderKey: 'generated.systemConfigurationPage.enterRetentionDays'
+  },
+  {
+    key: 'node-idle-upgrade',
+    field: 'nodeIdleUpgradeEnabled',
+    payloadField: 'enabled',
+    initialValue: false,
+    nameKey: 'generated.systemConfigurationPage.nodeIdleUpgrade',
+    descriptionKey: 'generated.systemConfigurationPage.nodeIdleUpgradeDescription',
+    type: 'boolean'
   }
 ];
 </script>

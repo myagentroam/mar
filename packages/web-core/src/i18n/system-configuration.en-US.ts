@@ -20,6 +20,8 @@ export const systemConfigurationEnUS = {
       htmlPreviewOriginInvalid:
         'Enter an HTTP or HTTPS origin without a path, or leave this empty.',
       htmlPreviewCurrentOrigin: 'Current Console origin',
+      nodeIdleUpgrade: 'Idle auto-upgrade',
+      nodeIdleUpgradeDescription: 'When enabled, nodes restart and upgrade when idle.',
       smtp: 'Email SMTP configuration',
       smtpDescription: 'Configure the deployment-wide SMTP sending service.',
       smtpPlaceholder: 'SMTP connection configuration',

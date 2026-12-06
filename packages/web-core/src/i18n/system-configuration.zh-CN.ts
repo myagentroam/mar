@@ -19,6 +19,8 @@ export const systemConfigurationZhCN = {
       htmlPreviewOriginPlaceholder: 'https://preview.example.com（留空使用当前域名）',
       htmlPreviewOriginInvalid: '请输入不含路径的 HTTP 或 HTTPS Origin，或留空使用当前 Origin。',
       htmlPreviewCurrentOrigin: '当前控制台域名',
+      nodeIdleUpgrade: '空闲自动升级',
+      nodeIdleUpgradeDescription: '开启后，节点会在空闲时重启并升级。',
       smtp: '邮件SMTP配置',
       smtpDescription: '配置部署级 SMTP 发信服务。',
       smtpPlaceholder: 'SMTP 连接配置',

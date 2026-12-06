@@ -57,7 +57,7 @@ describe('common authorized Node request channel', () => {
         'node-1',
         createEnvelope(
           'node.response',
-          { error: 'WORKSPACE_NOT_FOUND', message: 'Workspace was not found.' },
+          { error: 'WORKSPACE_NOT_FOUND', message: 'Workspace was not found.', futureDetail: true },
           { replyTo: frame.id }
         )
       );
@@ -248,27 +248,30 @@ describe('common authorized Node request channel', () => {
     }
   });
 
-  it.each([null, [], { error: 42 }, { error: 'FILE_NOT_FOUND' }])(
-    'rejects malformed response %j instead of resolving success',
-    async (payload) => {
-      const { channel, request } = fixture();
-      try {
-        const result = channel.request('node-1', 'node.metrics', {}, user);
-        const assertion = expect(result).rejects.toMatchObject({
-          message: 'MESSAGE_INVALID',
-          source: 'transport',
-          upstreamRequestId: request().id
-        });
-        channel.resolve(
-          'node-1',
-          createEnvelope('node.response', payload, { replyTo: request().id })
-        );
-        await assertion;
-      } finally {
-        channel.close();
-      }
+  it.each([
+    null,
+    [],
+    { error: 42 },
+    { error: 'FILE_NOT_FOUND' },
+    { error: 'FILE_NOT_FOUND', message: 'The file was not found.', result: null }
+  ])('rejects malformed response %j instead of resolving success', async (payload) => {
+    const { channel, request } = fixture();
+    try {
+      const result = channel.request('node-1', 'node.metrics', {}, user);
+      const assertion = expect(result).rejects.toMatchObject({
+        message: 'MESSAGE_INVALID',
+        source: 'transport',
+        upstreamRequestId: request().id
+      });
+      channel.resolve(
+        'node-1',
+        createEnvelope('node.response', payload, { replyTo: request().id })
+      );
+      await assertion;
+    } finally {
+      channel.close();
     }
-  );
+  });
 
   it('preserves legacy empty success payloads for operations returning void', async () => {
     const { channel, request } = fixture();

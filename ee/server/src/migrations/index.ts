@@ -16,6 +16,7 @@ import { up as v015 } from './v015.js';
 import { up as v016 } from './v016.js';
 import { up as v017 } from './v017.js';
 import { up as v018 } from './v018.js';
+import { up as v019 } from './v019.js';
 
 export const SERVER_MIGRATIONS = [
   { version: 1, up: v001 },
@@ -35,5 +36,6 @@ export const SERVER_MIGRATIONS = [
   { version: 15, up: v015 },
   { version: 16, up: v016 },
   { version: 17, up: v017 },
-  { version: 18, up: v018 }
+  { version: 18, up: v018 },
+  { version: 19, up: v019 }
 ] as const;

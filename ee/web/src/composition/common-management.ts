@@ -52,7 +52,9 @@ export function createCommonManagementPages(
         writable: admin.managementWritable === true,
         openRegistrationOnEntry: openNodeRegistrationOnEntry === true,
         edition: admin.edition ?? 'COMMUNITY',
-        role: admin.role ?? null
+        role: admin.role ?? null,
+        licenseFrozen: admin.licenseState === 'ENTERPRISE_FROZEN',
+        idleUpgradeAdmin: admin.isAdmin === true
       })
     },
     'resource-workspaces': {

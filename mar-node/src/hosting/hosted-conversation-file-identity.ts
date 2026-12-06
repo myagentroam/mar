@@ -7,7 +7,10 @@ export async function assertRegularFile(path: string, expectedSize: number): Pro
 }
 
 export async function openRegularFile(path: string) {
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => {
+  // Windows cannot reject a final symlink at open through Node's O_NOFOLLOW.
+  if (process.platform === 'win32') await regularFileMetadata(path);
+  const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+  const handle = await open(path, flags).catch(() => {
     throw new Error('HOSTED_CONVERSATION_FILE_INVALID');
   });
   try {

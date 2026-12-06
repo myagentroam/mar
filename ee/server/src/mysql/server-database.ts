@@ -9,7 +9,11 @@ import {
 import { scopedAuditEvent } from '../audit/audit-policy.js';
 import { MysqlNodeIdentityStorage } from '@myagentroam/server-core/mysql-node-identity';
 import { removeScheduledTaskIndex } from '@myagentroam/server-core/scheduled-task-index';
-import type { StoredNodeUpgrade } from '@myagentroam/server-core/node-upgrade-progress';
+import type {
+  NodeUpgradeAttemptRecord,
+  NodeUpgradeHistoryPage,
+  StoredNodeUpgrade
+} from '@myagentroam/server-core/node-upgrade-progress';
 import { MysqlAuthenticationStorage } from '@myagentroam/server-core/mysql-authentication';
 import {
   lockMysqlUsers,
@@ -568,12 +572,26 @@ export class MysqlServerDatabase {
   }
   updateNodeUpgrade<T>(
     nodeId: string,
-    update: (current: StoredNodeUpgrade | null) => {
+    update: (
+      current: StoredNodeUpgrade | null,
+      latestTargetAttempt?: NodeUpgradeAttemptRecord
+    ) => {
       readonly next: StoredNodeUpgrade | null;
       readonly result: T;
-    }
+      readonly history?: NodeUpgradeAttemptRecord;
+    },
+    options?: { readonly autoPauseTarget?: string }
   ): Promise<T> {
-    return this.nodeIdentities.updateNodeUpgrade(nodeId, update);
+    return this.nodeIdentities.updateNodeUpgrade(nodeId, update, options);
+  }
+  listNodeUpgradeAttempts(nodeId: string, page: NodeUpgradeHistoryPage) {
+    return this.nodeIdentities.listNodeUpgradeAttempts(nodeId, page);
+  }
+  getNode(nodeId: string) {
+    return this.nodeIdentities.getNode(nodeId);
+  }
+  updateNodeIdleUpgradeEnabled(nodeId: string, enabled: boolean, actorUserId: number) {
+    return this.nodeIdentities.updateNodeIdleUpgradeEnabled(nodeId, enabled, actorUserId);
   }
   listNodes() {
     return this.nodeIdentities.listNodes();

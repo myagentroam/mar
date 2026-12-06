@@ -104,6 +104,14 @@ export class GoalContinuationCoordinator {
       this.options.goals.get(sessionId)?.status === 'active'
     );
   }
+  /** Retry timers and in-flight continuation submissions are pending work, not an idle Node. */
+  hasPendingContinuations(): boolean {
+    return (
+      this.goalRetryTimers.size > 0 ||
+      this.goalContinuationPending.size > 0 ||
+      [...this.goalSubmissionAttempts.values()].some((attempts) => attempts.size > 0)
+    );
+  }
   changed(sessionId: string): void {
     const goal = this.options.goals.get(sessionId);
     const session = this.options.runtime.getAgentSession(sessionId);

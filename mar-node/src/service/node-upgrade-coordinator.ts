@@ -4,6 +4,7 @@ import type { NodeCapabilities, NodeUpgradeStatus } from '@myagentroam/protocol'
 
 const STABLE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
 
+/** Owns upgrade admission, status and the handoff to the existing Supervisor. */
 export class NodeUpgradeCoordinator {
   private status: NodeUpgradeStatus = { state: 'IDLE', updatedAt: Date.now() };
   private timer: NodeJS.Timeout | undefined;
@@ -15,7 +16,9 @@ export class NodeUpgradeCoordinator {
     private readonly onStatus: (status: NodeUpgradeStatus) => void,
     private readonly onReady: () => void,
     private readonly now: () => number = Date.now,
-    private readonly prepareHandoff?: (attemptId: string, targetVersion: string) => Promise<void>
+    private readonly prepareHandoff?: (attemptId: string, targetVersion: string) => Promise<void>,
+    /** Other native work owners, independent of the active Run count above. */
+    private readonly otherWorkIdle?: () => boolean
   ) {}
 
   snapshot(): NodeUpgradeStatus {
@@ -46,6 +49,7 @@ export class NodeUpgradeCoordinator {
     const targetVersion = input.targetVersion;
     if (typeof targetVersion !== 'string' || !STABLE_VERSION.test(targetVersion))
       throw new Error('NODE_UPGRADE_VERSION_INVALID');
+    const idleOnly = input.idleOnly === true;
     const attemptId = input.attemptId;
     if (
       attemptId !== undefined &&
@@ -56,21 +60,29 @@ export class NodeUpgradeCoordinator {
         this.prepareHandoff === undefined)
     )
       throw new Error('NODE_UPGRADE_REQUEST_INVALID');
+    // An idle-only request needs the supervised handoff and an authoritative idle owner.
+    if (idleOnly && (attemptId === undefined || this.otherWorkIdle === undefined))
+      throw new Error('NODE_UPGRADE_REQUEST_INVALID');
     if (this.status.state !== 'IDLE' && this.status.state !== 'FAILED') {
       if (this.status.targetVersion !== targetVersion || this.attemptId !== attemptId)
         throw new Error('NODE_UPGRADE_ALREADY_PENDING');
       return { status: 'ALREADY_PENDING', targetVersion, activeRunCount: this.activeRunCount() };
     }
+    // Busy rejects synchronously before any state change: no maintenance lock, no drain.
+    // Acceptance flips the admission gate in this same tick, closing the TOCTOU window.
+    const activeRunCount = this.activeRunCount();
+    if (idleOnly && (activeRunCount > 0 || !this.otherWorkIdle!()))
+      throw new Error('NODE_UPGRADE_BUSY');
     this.attemptId = attemptId as string | undefined;
     this.update({
       state: 'WAITING_FOR_RUNS',
       targetVersion,
-      activeRunCount: this.activeRunCount(),
+      activeRunCount,
       updatedAt: this.now()
     });
     this.timer = setInterval(() => void this.checkReadySafely(), 250);
     void this.checkReadySafely();
-    return { status: 'ACCEPTED', targetVersion, activeRunCount: this.activeRunCount() };
+    return { status: 'ACCEPTED', targetVersion, activeRunCount };
   }
 
   cancel(): { cancelled: true } {
@@ -87,14 +99,22 @@ export class NodeUpgradeCoordinator {
   }
 
   blocks(operation: string): boolean {
+    return this.pending() && this.guardsWork(operation);
+  }
+
+  /** Work entries an accepted upgrade blocks; membership does not depend on pending state. */
+  guardsWork(operation: string): boolean {
     return (
-      this.pending() &&
-      (operation === 'session.start' ||
-        operation === 'session.message' ||
-        operation === 'session.command.execute' ||
-        operation === 'runner.command.execute' ||
-        operation === 'workspace.queue.message.execute' ||
-        operation === 'terminal.open')
+      operation === 'session.start' ||
+      operation === 'session.message' ||
+      operation === 'session.command.execute' ||
+      operation === 'runner.command.execute' ||
+      operation === 'workspace.queue.message.execute' ||
+      operation === 'terminal.open' ||
+      operation === 'terminal.command.open' ||
+      operation === 'terminal.copy.open' ||
+      operation === 'computer.use.open' ||
+      operation === 'conversation.hosted.message'
     );
   }
 
@@ -207,15 +227,21 @@ function record(value: unknown): Record<string, unknown> {
 export function upgradeMetadata(
   metadata: NodeCapabilities['metadata'],
   status: ReturnType<NodeUpgradeCoordinator['snapshot']>,
-  progressAvailable: boolean
+  supervisedHandoffAvailable: boolean
 ): NonNullable<NodeCapabilities['metadata']> {
   const next = { ...(metadata ?? {}) };
   if (process.env['MAR_NODE_SUPERVISED'] === '1') next.supervisedUpgrade = true;
   else delete next.supervisedUpgrade;
-  if (progressAvailable) next.upgradeProgress = { apiVersion: 1 };
-  else delete next.upgradeProgress;
+  // Both capabilities are provided together by this Node's supervised handoff.
+  if (supervisedHandoffAvailable) {
+    next.upgradeProgress = { apiVersion: 1 };
+    next.idleOnlyUpgrade = true;
+  } else {
+    delete next.upgradeProgress;
+    delete next.idleOnlyUpgrade;
+  }
   const attemptId = process.env['MAR_NODE_UPGRADE_ATTEMPT_ID'];
-  if (progressAvailable && attemptId && /^[0-9a-f-]{36}$/iu.test(attemptId))
+  if (supervisedHandoffAvailable && attemptId && /^[0-9a-f-]{36}$/iu.test(attemptId))
     next.upgradeAttemptId = attemptId;
   else delete next.upgradeAttemptId;
   if (status.state === 'IDLE' && status.attemptId === undefined) delete next.upgrade;

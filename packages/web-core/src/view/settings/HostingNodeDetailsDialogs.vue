@@ -35,6 +35,7 @@ const emit = defineEmits<{
   enableHosting: [];
   disableHosting: [];
   computerUseChanged: [capability: ComputerUseCapability];
+  idleUpgradeChanged: [change: { readonly nodeId: string; readonly enabled: boolean }];
 }>();
 
 const coreProps = computed(() => props);
@@ -50,6 +51,7 @@ const coreProps = computed(() => props);
     @cancel-upgrade="emit('cancelUpgrade')"
     @refresh-node="emit('refreshNode')"
     @computer-use-changed="emit('computerUseChanged', $event)"
+    @idle-upgrade-changed="emit('idleUpgradeChanged', $event)"
   >
     <template #node-properties>
       <MarDescriptionsItem

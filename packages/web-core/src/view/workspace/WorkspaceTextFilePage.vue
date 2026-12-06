@@ -133,7 +133,6 @@ const props = withDefaults(
     readonly codeNavigationEnabled?: boolean;
     readonly active?: boolean;
     readonly navigationLoading?: boolean;
-    readonly navigationRefreshing?: boolean;
     readonly navigationTargets?: readonly NavigationTarget[];
     readonly navigationEmpty?: 'SYMBOL' | 'FILE' | undefined;
     readonly navigationNotice?: WorkspaceNavigationNotice | undefined;
@@ -1459,7 +1458,6 @@ defineExpose({
     <div
       v-if="
         navigationLoading ||
-        navigationRefreshing ||
         navigationNotice ||
         navigationEmpty !== undefined ||
         (navigationTargets?.length ?? 0) > 0
@@ -1468,22 +1466,9 @@ defineExpose({
       class="file-symbol-dropdown file-navigation-dropdown"
       @pointerdown.stop
     >
-      <p
-        v-if="navigationLoading || navigationRefreshing"
-        class="file-navigation-loading"
-        role="status"
-      >
-        <MarIcon name="loading-action" />
-        {{
-          translate(
-            navigationRefreshing
-              ? 'fileEditor.refreshingNavigation'
-              : 'fileEditor.preparingNavigation'
-          )
-        }}
-      </p>
-      <template v-if="!navigationLoading">
-        <p v-if="navigationNotice" class="file-navigation-loading" role="status">
+      <!-- Keep one live region mounted as a query moves from waiting to a result. -->
+      <div role="status">
+        <p v-if="navigationNotice" class="file-navigation-loading">
           {{
             translate(
               navigationNotice === 'LIMITED'
@@ -1494,85 +1479,89 @@ defineExpose({
             )
           }}
         </p>
+        <p v-else-if="navigationLoading" class="file-navigation-loading">
+          <MarIcon name="loading-action" />
+          {{ translate('fileEditor.searchingNavigation') }}
+        </p>
         <p v-else-if="navigationEmpty !== undefined" class="file-navigation-loading">
           {{
             translate(
-              navigationEmpty === 'FILE' ? 'fileEditor.noFileTarget' : 'fileEditor.noDefinition'
+              navigationEmpty === 'FILE' ? 'fileEditor.noFileTarget' : 'fileEditor.noSymbolMatch'
             )
           }}
         </p>
-        <template v-if="(navigationTargets?.length ?? 0) > 0">
-          <p class="file-navigation-title">{{ translate('fileEditor.navigationResults') }}</p>
-          <section v-if="definitionTargets.length > 0" class="file-navigation-group is-definition">
-            <p class="file-navigation-group-title">{{ translate('fileEditor.definitions') }}</p>
-            <div class="file-symbol-list" role="listbox">
-              <button
-                v-for="target in definitionTargets"
-                :key="`${target.source}:${target.path}:${target.line}:${target.kind ?? ''}:${target.scope ?? ''}`"
-                class="file-navigation-option"
-                type="button"
-                role="option"
-                @click="emit('open-navigation-target', target)"
+      </div>
+      <template v-if="(navigationTargets?.length ?? 0) > 0">
+        <p class="file-navigation-title">{{ translate('fileEditor.navigationResults') }}</p>
+        <section v-if="definitionTargets.length > 0" class="file-navigation-group is-definition">
+          <p class="file-navigation-group-title">{{ translate('fileEditor.definitions') }}</p>
+          <div class="file-symbol-list" role="listbox">
+            <button
+              v-for="target in definitionTargets"
+              :key="`${target.source}:${target.path}:${target.line}:${target.kind ?? ''}:${target.scope ?? ''}`"
+              class="file-navigation-option"
+              type="button"
+              role="option"
+              @click="emit('open-navigation-target', target)"
+            >
+              <span class="file-navigation-path">{{ target.path }}</span
+              ><small
+                >{{ target.line }}<template v-if="target.kind"> · {{ target.kind }}</template
+                ><template v-if="target.scope"> · {{ target.scope }}</template></small
               >
-                <span class="file-navigation-path">{{ target.path }}</span
-                ><small
-                  >{{ target.line }}<template v-if="target.kind"> · {{ target.kind }}</template
-                  ><template v-if="target.scope"> · {{ target.scope }}</template></small
-                >
-                <code
-                  v-if="navigationPreviewHtml(target)"
-                  class="file-navigation-preview mar-code-syntax hljs"
-                  v-html="navigationPreviewHtml(target)"
-                />
-              </button>
-            </div>
-          </section>
-          <section v-if="referenceTargets.length > 0" class="file-navigation-group is-reference">
-            <p class="file-navigation-group-title">{{ translate('fileEditor.references') }}</p>
-            <div class="file-symbol-list" role="listbox">
-              <button
-                v-for="target in referenceTargets"
-                :key="`${target.source}:${target.path}:${target.line}:${target.column ?? 0}`"
-                class="file-navigation-option"
-                type="button"
-                role="option"
-                @click="emit('open-navigation-target', target)"
+              <code
+                v-if="navigationPreviewHtml(target)"
+                class="file-navigation-preview mar-code-syntax hljs"
+                v-html="navigationPreviewHtml(target)"
+              />
+            </button>
+          </div>
+        </section>
+        <section v-if="referenceTargets.length > 0" class="file-navigation-group is-reference">
+          <p class="file-navigation-group-title">{{ translate('fileEditor.references') }}</p>
+          <div class="file-symbol-list" role="listbox">
+            <button
+              v-for="target in referenceTargets"
+              :key="`${target.source}:${target.path}:${target.line}:${target.column ?? 0}`"
+              class="file-navigation-option"
+              type="button"
+              role="option"
+              @click="emit('open-navigation-target', target)"
+            >
+              <span class="file-navigation-path">{{ target.path }}</span
+              ><small>{{ target.line }} · {{ target.column }}</small>
+              <code
+                v-if="navigationPreviewHtml(target)"
+                class="file-navigation-preview mar-code-syntax hljs"
+                v-html="navigationPreviewHtml(target)"
+              />
+            </button>
+          </div>
+        </section>
+        <section v-if="fileTargets.length > 0" class="file-navigation-group is-file">
+          <p class="file-navigation-group-title">{{ translate('fileEditor.files') }}</p>
+          <div class="file-symbol-list" role="listbox">
+            <button
+              v-for="target in fileTargets"
+              :key="`${target.source}:${target.path}`"
+              class="file-navigation-option"
+              type="button"
+              role="option"
+              @click="emit('open-navigation-target', target)"
+            >
+              <span class="file-navigation-path">{{ target.path }}</span
+              ><small
+                >{{ target.line }}<template v-if="target.kind"> · {{ target.kind }}</template
+                ><template v-if="target.scope"> · {{ target.scope }}</template></small
               >
-                <span class="file-navigation-path">{{ target.path }}</span
-                ><small>{{ target.line }} · {{ target.column }}</small>
-                <code
-                  v-if="navigationPreviewHtml(target)"
-                  class="file-navigation-preview mar-code-syntax hljs"
-                  v-html="navigationPreviewHtml(target)"
-                />
-              </button>
-            </div>
-          </section>
-          <section v-if="fileTargets.length > 0" class="file-navigation-group is-file">
-            <p class="file-navigation-group-title">{{ translate('fileEditor.files') }}</p>
-            <div class="file-symbol-list" role="listbox">
-              <button
-                v-for="target in fileTargets"
-                :key="`${target.source}:${target.path}`"
-                class="file-navigation-option"
-                type="button"
-                role="option"
-                @click="emit('open-navigation-target', target)"
-              >
-                <span class="file-navigation-path">{{ target.path }}</span
-                ><small
-                  >{{ target.line }}<template v-if="target.kind"> · {{ target.kind }}</template
-                  ><template v-if="target.scope"> · {{ target.scope }}</template></small
-                >
-                <code
-                  v-if="navigationPreviewHtml(target)"
-                  class="file-navigation-preview mar-code-syntax hljs"
-                  v-html="navigationPreviewHtml(target)"
-                />
-              </button>
-            </div>
-          </section>
-        </template>
+              <code
+                v-if="navigationPreviewHtml(target)"
+                class="file-navigation-preview mar-code-syntax hljs"
+                v-html="navigationPreviewHtml(target)"
+              />
+            </button>
+          </div>
+        </section>
       </template>
     </div>
     <InlineFindBar

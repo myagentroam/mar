@@ -42,7 +42,7 @@ describe('Computer Use protocol', () => {
     expect(workbenchNodeOperationSchema.parse('computer.use.disable')).toBe('computer.use.disable');
   });
 
-  it('rejects inconsistent or path-bearing capability data', () => {
+  it('rejects inconsistent capability data', () => {
     expect(
       computerUseCapabilitySchema.safeParse({ ...base, enabled: true, state: 'DISABLED' }).success
     ).toBe(false);
@@ -64,12 +64,6 @@ describe('Computer Use protocol', () => {
         state: 'UNAVAILABLE'
       }).success
     ).toBe(false);
-    expect(
-      computerUseCapabilitySchema.safeParse({
-        ...base,
-        runtimeExecutable: 'C:\\private\\python.exe'
-      }).success
-    ).toBe(false);
   });
 
   it('projects Computer Use through Node capabilities', () => {
@@ -79,8 +73,8 @@ describe('Computer Use protocol', () => {
       nodeVersion: 'v22.13.0',
       codex: { available: false },
       claudeCode: { available: false },
-      computerUse: base
+      computerUse: { ...base, runtimeExecutable: 'C:\\private\\python.exe' }
     });
-    expect(result.computerUse?.state).toBe('DISABLED');
+    expect(result.computerUse).toEqual(base);
   });
 });

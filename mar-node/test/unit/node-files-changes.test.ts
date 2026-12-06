@@ -8,6 +8,7 @@ import {
   mkdir,
   readFile,
   rm,
+  stat,
   symlink,
   truncate,
   utimes,
@@ -279,7 +280,7 @@ describe('Node Files and Changes fixed operations', () => {
     }
   });
 
-  it('binds a requested direct Range to file size and revision without scanning the full file', async () => {
+  it('bounds a direct Range by file size without scanning the full file', async () => {
     const root = await temporaryDirectory();
     const content = Buffer.from('0123456789abcdef', 'utf8');
     await writeFile(join(root, 'payload.bin'), content);
@@ -299,7 +300,7 @@ describe('Node Files and Changes fixed operations', () => {
       offset: 4,
       length: 6,
       size: metadata.file.size,
-      revision: metadata.file.revision
+      revision: '1'.repeat(64)
     })) as {
       readonly file: {
         readonly size: number;
@@ -326,7 +327,7 @@ describe('Node Files and Changes fixed operations', () => {
     database.close();
   });
 
-  it('rejects a direct Range when an equal-size Workspace file changed after metadata was read', async () => {
+  it('rejects a direct Range when its declared size no longer matches the file', async () => {
     const root = await temporaryDirectory();
     const target = join(root, 'payload.bin');
     await writeFile(target, 'first-value');
@@ -340,9 +341,7 @@ describe('Node Files and Changes fixed operations', () => {
       readonly file: { readonly size: number; readonly revision: string };
     };
 
-    await writeFile(target, 'other-value');
-    const changedTime = new Date(Date.now() + 5_000);
-    await utimes(target, changedTime, changedTime);
+    await writeFile(target, 'a different length');
 
     await expect(
       operation(connector, 'workspace.file.direct.metadata', {
@@ -368,7 +367,7 @@ describe('Node Files and Changes fixed operations', () => {
       const workspace = database.saveWorkspace({ path: root, kind: 'DIRECTORY', gitSummary: null });
       const service = new WorkspaceFileService(() => undefined);
       const metadata = await service.directMetadata(workspace, { path: 'payload.bin' });
-      const source = service.readDirect(workspace, { path: 'payload.bin', ...metadata });
+      const source = service.readDirect(workspace, { path: 'payload.bin', size: metadata.size });
       const chunks: Uint8Array[] = [];
       for await (const chunk of source) {
         if (chunks.length === 0) {
@@ -384,7 +383,7 @@ describe('Node Files and Changes fixed operations', () => {
     }
   });
 
-  it('rejects a changed Workspace file before streaming full or Range bodies', async () => {
+  it('streams the current Workspace file after an equal-size edit, for full and Range reads', async () => {
     const root = await temporaryDirectory();
     const path = join(root, 'payload.bin');
     await writeFile(path, 'old body');
@@ -397,15 +396,19 @@ describe('Node Files and Changes fixed operations', () => {
       const changedTime = new Date(Date.now() + 5_000);
       await utimes(path, changedTime, changedTime);
 
-      for (const bounds of [{}, { range: { offset: 0, length: 3 } }]) {
-        const source = service.readDirect(workspace, {
+      expect(await service.directMetadata(workspace, { path: 'payload.bin' })).toEqual(metadata);
+      for (const [bounds, content] of [
+        [{}, 'new body'],
+        [{ range: { offset: 0, length: 3 } }, 'new']
+      ] as const) {
+        const chunks: Uint8Array[] = [];
+        for await (const chunk of service.readDirect(workspace, {
           path: 'payload.bin',
-          ...metadata,
+          size: metadata.size,
           ...bounds
-        });
-        await expect(source[Symbol.asyncIterator]().next()).rejects.toThrow(
-          'DIRECT_FILE_REVISION_CHANGED'
-        );
+        }))
+          chunks.push(chunk);
+        expect(Buffer.concat(chunks)).toEqual(Buffer.from(content));
       }
     } finally {
       database.close();
@@ -574,7 +577,9 @@ describe('Node Files and Changes fixed operations', () => {
   it('saves text using the read revision to prevent overwrites while preserving file permissions', async () => {
     const root = await temporaryDirectory();
     const target = join(root, 'editable.ts');
-    await writeFile(target, 'const value = 1;\n', { mode: 0o640 });
+    await writeFile(target, 'const value = 1;\n');
+    if (process.platform !== 'win32') await chmod(target, 0o666);
+    const originalMode = (await stat(target)).mode & 0o777;
     const database = new NodeDatabase(':memory:', 'node-file-write');
     const workspace = database.saveWorkspace({ path: root, kind: 'DIRECTORY', gitSummary: null });
     const connector = connectorFor(database);
@@ -591,9 +596,7 @@ describe('Node Files and Changes fixed operations', () => {
     });
     expect(saved).toMatchObject({ file: { path: 'editable.ts', revision: expect.any(String) } });
     await expect(readFile(target, 'utf8')).resolves.toBe('const value = 2;\n');
-    await expect(
-      (await import('node:fs/promises')).stat(target).then((value) => value.mode & 0o777)
-    ).resolves.toBe(0o640);
+    expect((await stat(target)).mode & 0o777).toBe(originalMode);
 
     const savedRevision = (saved as { file: { revision: string } }).file.revision;
     const concurrent = await Promise.allSettled([

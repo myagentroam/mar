@@ -946,9 +946,7 @@ for (const [notice, message, width] of [
     await expect(editor).toHaveAttribute('contenteditable', 'false');
     const dropdown = page.locator('.file-navigation-dropdown');
     await expect(dropdown.getByRole('status')).toHaveText(message);
-    await expect(
-      page.getByText('No definitions or references found.', { exact: true })
-    ).toHaveCount(0);
+    await expect(page.getByText('No matching symbols found.', { exact: true })).toHaveCount(0);
     await expect(page.locator('.mar-message--error')).toHaveCount(0);
     const bounds = (await dropdown.boundingBox())!;
     expect(bounds.x).toBeGreaterThanOrEqual(0);

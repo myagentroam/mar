@@ -25,10 +25,35 @@ export function registerSystemSettingsRoutes(input: {
   readonly publicOrigin: string | undefined;
   readonly extensions?: readonly SystemSettingExtension[];
   readonly resourceInput?: Pick<MarAgentResourceInputService, 'read' | 'write'>;
+  readonly nodeIdleUpgrade?: {
+    read(): Promise<{ readonly enabled: boolean }>;
+    write(enabled: boolean): Promise<void>;
+  };
 }): void {
   const { app, database, publicOrigin } = input;
   const settings: readonly SystemSettingExtension[] = [
     ...(input.extensions ?? []),
+    ...(input.nodeIdleUpgrade === undefined
+      ? []
+      : [
+          {
+            key: 'node-idle-upgrade',
+            field: 'nodeIdleUpgradeEnabled',
+            read: async () => (await input.nodeIdleUpgrade!.read()).enabled,
+            write: async (_userId: number, raw: unknown) => {
+              if (
+                raw === null ||
+                typeof raw !== 'object' ||
+                Array.isArray(raw) ||
+                Object.keys(raw).length !== 1 ||
+                !('enabled' in raw) ||
+                typeof raw.enabled !== 'boolean'
+              )
+                throw new Error('SYSTEM_SETTING_INPUT_INVALID');
+              await input.nodeIdleUpgrade!.write(raw.enabled);
+            }
+          }
+        ]),
     ...(input.resourceInput === undefined
       ? []
       : [

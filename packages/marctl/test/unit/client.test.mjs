@@ -3,12 +3,9 @@ import test from 'node:test';
 import { MarctlClient } from '../../src/client.mjs';
 
 function response(payload, { ok = true } = {}) {
-  return {
-    ok,
-    async json() {
-      return payload;
-    }
-  };
+  return payload === undefined
+    ? new Response(null, { status: 204 })
+    : Response.json(payload, { status: ok ? 200 : 403 });
 }
 
 test('calls the marctl HTTP API with bearer authentication and bounded request bodies', async () => {
@@ -128,6 +125,41 @@ test('submits a structured copy without falling back to a shell on rejection', a
     code: 'OPERATION_UNSUPPORTED'
   });
   assert.deepEqual(requests, [['/api/marctl/terminals/copy', { nodeId: 'node-1', copy }]]);
+});
+
+test('stops reading an oversized terminal rejection and reports only the generic error', async () => {
+  const payload = JSON.stringify({
+    error: { code: 'RESOURCE_ACCESS_DENIED', message: 'Access denied.', requestId: 'request-1' }
+  });
+  const chunks = [Buffer.from(payload.padEnd(150 * 1024)), Buffer.alloc(150 * 1024, 32)];
+  let reads = 0;
+  let cancelled = false;
+  const body = new ReadableStream(
+    {
+      pull(controller) {
+        const chunk = chunks[reads++];
+        if (chunk === undefined) controller.close();
+        else controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelled = true;
+      }
+    },
+    { highWaterMark: 0 }
+  );
+  const client = new MarctlClient({
+    serverUrl: 'https://server.test',
+    key: 'test-key',
+    fetchImpl: async () => new Response(body, { status: 403 })
+  });
+
+  await assert.rejects(client.createTerminal({ nodeId: 'node-1', rows: 24, cols: 80 }), {
+    code: 'MARCTL_SERVER_REJECTED',
+    statusCode: 403,
+    requestId: undefined
+  });
+  assert.equal(reads, 2);
+  assert.equal(cancelled, true);
 });
 
 test('does not expose response bodies or credentials in request failures', async () => {

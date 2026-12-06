@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { publicErrorMessage } from '@myagentroam/protocol';
+import { NODE_IDLE_UPGRADE_REQUESTER, publicErrorMessage } from '@myagentroam/protocol';
 
 export type NodeUpgradeStep = 'CLOSING_NODE' | 'INSTALLING' | 'WAITING_FOR_ONLINE';
 export type NodeUpgradeFailure = {
@@ -25,6 +25,11 @@ export interface NodeUpgradeSnapshot {
   readonly lastReportReceivedAt?: number;
   readonly failure?: NodeUpgradeFailure;
   readonly operationEnded?: boolean;
+  /** Absent on attempts persisted before idle auto-upgrade; those are manual. */
+  readonly origin?: NodeUpgradeOrigin;
+  readonly sourceVersion?: string;
+  /** Records an automatic send with unknown delivery or acceptance. */
+  readonly dispatchedAt?: number;
 }
 
 /** Internal storage only; never include the credential digest in public projections. */
@@ -33,6 +38,38 @@ export interface StoredNodeUpgrade extends NodeUpgradeSnapshot {
   readonly reportCredentialExpiresAt?: number;
   readonly requesterUserId: number;
   readonly requesterSessionHash: string;
+}
+
+export type NodeUpgradeOrigin = 'MANUAL' | 'AUTO';
+
+function isNodeIdleUpgradeRequester(requester: {
+  readonly userId: number;
+  readonly sessionHash: string;
+}): boolean {
+  return (
+    requester.userId === NODE_IDLE_UPGRADE_REQUESTER.userId &&
+    requester.sessionHash === NODE_IDLE_UPGRADE_REQUESTER.sessionHash
+  );
+}
+
+/** Persisted public upgrade history; credentials and requester sessions are never projected. */
+export interface NodeUpgradeAttemptRecord {
+  readonly attemptId: string;
+  readonly nodeId: string;
+  readonly origin: NodeUpgradeOrigin;
+  readonly sourceVersion: string;
+  readonly targetVersion: string;
+  readonly state: 'WAITING_FOR_RUNS' | 'UPGRADING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED';
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly completedAt?: number;
+  readonly failure?: NodeUpgradeFailure;
+}
+
+export interface NodeUpgradeHistoryPage {
+  readonly offset: number;
+  readonly limit: number;
+  readonly targetVersion?: string;
 }
 
 export interface NodeUpgradeReport {
@@ -46,11 +83,22 @@ export interface NodeUpgradeReport {
 export interface NodeUpgradeProgressStore {
   updateNodeUpgrade<T>(
     nodeId: string,
-    update: (current: StoredNodeUpgrade | null) => {
+    update: (
+      current: StoredNodeUpgrade | null,
+      /** Latest persisted attempt for autoPauseTarget, read under the nodes-row lock. */
+      latestTargetAttempt?: NodeUpgradeAttemptRecord
+    ) => {
       readonly next: StoredNodeUpgrade | null;
       readonly result: T;
-    }
+      /** Upserted in the same transaction as the snapshot write. */
+      readonly history?: NodeUpgradeAttemptRecord;
+    },
+    options?: { readonly autoPauseTarget?: string }
   ): Promise<T>;
+  listNodeUpgradeAttempts(
+    nodeId: string,
+    page: NodeUpgradeHistoryPage
+  ): Promise<{ readonly attempts: readonly NodeUpgradeAttemptRecord[]; readonly total: number }>;
 }
 
 /** The sole owner of upgrade facts and the narrow, per-attempt report credential. */
@@ -60,7 +108,7 @@ export class NodeUpgradeProgress {
   constructor(
     private readonly store: NodeUpgradeProgressStore,
     private readonly now = Date.now,
-    private readonly authorize: (
+    private readonly authorizeManual: (
       nodeId: string,
       userId: number,
       sessionHash: string
@@ -74,21 +122,31 @@ export class NodeUpgradeProgress {
   async begin(
     nodeId: string,
     targetVersion: string,
-    requester: { readonly userId: number; readonly sessionHash: string }
+    requester: { readonly userId: number; readonly sessionHash: string },
+    options?: { readonly origin?: NodeUpgradeOrigin; readonly sourceVersion?: string }
   ): Promise<{ attemptId: string; existing: boolean }> {
+    const origin = options?.origin ?? 'MANUAL';
     const result = await this.store.updateNodeUpgrade<{ attemptId: string; existing: boolean }>(
       nodeId,
-      (current) => {
+      (current, latestTargetAttempt) => {
         if (
           current !== null &&
           (current.state === 'WAITING_FOR_RUNS' || current.state === 'UPGRADING')
         ) {
           if (current.targetVersion !== targetVersion)
             throw new Error('NODE_UPGRADE_ALREADY_IN_PROGRESS');
+          // An unaccepted automatic attempt may already be in flight; the mutex reports
+          // the existing operation instead of re-authorizing or re-dispatching it.
           return { next: current, result: { attemptId: current.attemptId, existing: true } };
         }
-        if (current?.state === 'FAILED' && current.operationEnded !== true)
-          throw new Error('NODE_UPGRADE_ALREADY_IN_PROGRESS');
+        if (current?.state === 'FAILED') {
+          if (current.operationEnded !== true) throw new Error('NODE_UPGRADE_ALREADY_IN_PROGRESS');
+          // Same-target pause converges with the reservation in this node transaction.
+          if (origin === 'AUTO' && current.targetVersion === targetVersion)
+            throw new Error('NODE_UPGRADE_AUTO_PAUSED');
+        }
+        if (latestTargetAttempt?.state === 'CANCELLED' || latestTargetAttempt?.state === 'FAILED')
+          throw new Error('NODE_UPGRADE_AUTO_PAUSED');
         const timestamp = this.now();
         const next: StoredNodeUpgrade = {
           attemptId: randomUUID(),
@@ -98,15 +156,24 @@ export class NodeUpgradeProgress {
           targetOnline: false,
           requesterUserId: requester.userId,
           requesterSessionHash: requester.sessionHash,
+          origin,
+          ...(options?.sourceVersion === undefined ? {} : { sourceVersion: options.sourceVersion }),
           createdAt: timestamp,
           updatedAt: timestamp
         };
-        return { next, result: { attemptId: next.attemptId, existing: false } };
-      }
+        return {
+          next,
+          result: { attemptId: next.attemptId, existing: false },
+          // An automatic reservation stays internal until dispatched or accepted: no history row.
+          ...(origin === 'AUTO' ? {} : { history: attemptRecord(nodeId, next) })
+        };
+      },
+      origin === 'AUTO' ? { autoPauseTarget: targetVersion } : undefined
     );
     if (!result.existing) {
       this.lastReport.delete(nodeId);
-      this.onChange(nodeId, await this.snapshot(nodeId));
+      // An automatic reservation is internal until dispatched or accepted: no waiting flash.
+      if (origin === 'MANUAL') this.onChange(nodeId, await this.snapshot(nodeId));
     }
     return result;
   }
@@ -119,9 +186,12 @@ export class NodeUpgradeProgress {
           ? { userId: current.requesterUserId, sessionHash: current.requesterSessionHash }
           : undefined
     }));
+    if (requester === undefined) throw new Error('NODE_UPGRADE_ATTEMPT_INVALID');
+    // The scheduler owns auto policy at dispatch. Only human requests need a fresh
+    // authorization check here, outside the transaction because it may use the same pool.
     if (
-      requester === undefined ||
-      !(await this.authorize(nodeId, requester.userId, requester.sessionHash))
+      !isNodeIdleUpgradeRequester(requester) &&
+      !(await this.authorizeManual(nodeId, requester.userId, requester.sessionHash))
     )
       throw new Error('NODE_UPGRADE_AUTHORIZATION_EXPIRED');
     const token = randomBytes(32).toString('base64url');
@@ -167,7 +237,11 @@ export class NodeUpgradeProgress {
         merged === current && current.requestAccepted === true
           ? current
           : { ...current, ...merged, requestAccepted: true };
-      return { next, result: publicUpgradeSnapshot(next) };
+      return {
+        next,
+        result: publicUpgradeSnapshot(next),
+        ...(next === current ? {} : { history: attemptRecord(nodeId, next) })
+      };
     });
     this.lastReport.set(nodeId, { attemptId: report.attemptId, receivedAt: this.now() });
     this.onChange(nodeId, { ...result, lastReportReceivedAt: this.now() });
@@ -178,31 +252,78 @@ export class NodeUpgradeProgress {
     await this.store.updateNodeUpgrade(nodeId, (current) => {
       if (current === null) return { next: null, result: undefined };
       const merged = confirmUpgradeConnection(current, attemptId, version, this.now());
-      return { next: merged === current ? current : { ...current, ...merged }, result: undefined };
+      const next = merged === current ? current : { ...current, ...merged };
+      return {
+        next,
+        result: undefined,
+        ...(next === current ? {} : { history: attemptRecord(nodeId, next) })
+      };
     });
     this.onChange(nodeId, await this.snapshot(nodeId));
   }
 
   async markAccepted(nodeId: string, attemptId: string, activeRunCount?: number): Promise<void> {
+    const changed = await this.store.updateNodeUpgrade(nodeId, (current) => {
+      // A late control receipt only updates the waiting phase. Reports already prove
+      // acceptance, and terminal facts (including completedAt) must not be rewritten.
+      if (
+        current === null ||
+        current.attemptId !== attemptId ||
+        current.state !== 'WAITING_FOR_RUNS' ||
+        (current.requestAccepted === true &&
+          (activeRunCount === undefined || current.activeRunCount === activeRunCount))
+      )
+        return { next: current, result: false };
+      const next: StoredNodeUpgrade = {
+        ...current,
+        requestAccepted: true,
+        updatedAt: this.now(),
+        ...(activeRunCount === undefined ? {} : { activeRunCount })
+      };
+      return { next, result: true, history: attemptRecord(nodeId, next) };
+    });
+    if (changed) this.onChange(nodeId, await this.snapshot(nodeId));
+  }
+
+  /**
+   * Records that an automatic request may have left the Server without a usable receipt.
+   * Called only after dispatch failed ambiguously; the attempt then stays publicly
+   * pending and keeps the mutex instead of disappearing or being retried.
+   */
+  async markDispatched(nodeId: string, attemptId: string): Promise<void> {
     await this.store.updateNodeUpgrade(nodeId, (current) => {
       if (
         current === null ||
         current.attemptId !== attemptId ||
-        (current.requestAccepted === true &&
-          (activeRunCount === undefined || current.activeRunCount === activeRunCount))
+        current.state !== 'WAITING_FOR_RUNS' ||
+        current.dispatchedAt !== undefined
       )
         return { next: current, result: undefined };
-      return {
-        next: {
-          ...current,
-          requestAccepted: true,
-          updatedAt: this.now(),
-          ...(activeRunCount === undefined ? {} : { activeRunCount })
-        },
-        result: undefined
-      };
+      const next: StoredNodeUpgrade = { ...current, dispatchedAt: this.now() };
+      // Projected as pending confirmation, but no history row exists until a real fact.
+      return { next, result: undefined };
     });
     this.onChange(nodeId, await this.snapshot(nodeId));
+  }
+
+  /**
+   * Releases an automatic attempt after a local admission rejection. If the request
+   * had already been marked dispatched, an unknown receipt keeps the pending attempt;
+   * only a provably undelivered reservation is dropped. No history rewrite, no pause.
+   */
+  async releaseUndispatched(nodeId: string, attemptId: string): Promise<void> {
+    await this.store.updateNodeUpgrade(nodeId, (current) => {
+      if (
+        current === null ||
+        current.attemptId !== attemptId ||
+        current.state !== 'WAITING_FOR_RUNS' ||
+        current.requestAccepted === true ||
+        current.dispatchedAt !== undefined ||
+        (current.origin ?? 'MANUAL') !== 'AUTO'
+      )
+        return { next: current, result: undefined };
+      return { next: null, result: undefined };
+    });
   }
 
   async failBeforeHandoff(nodeId: string, attemptId: string, code: string): Promise<void> {
@@ -213,25 +334,23 @@ export class NodeUpgradeProgress {
         current.state !== 'WAITING_FOR_RUNS'
       )
         return { next: current, result: undefined };
-      return {
-        next: {
-          ...current,
-          state: 'FAILED',
-          operationEnded: true,
-          updatedAt: this.now(),
-          failure: {
-            code,
-            message: code.startsWith('NODE_UPGRADE_CREDENTIAL_')
-              ? 'The Node could not obtain upgrade reporting authorization.'
-              : code.startsWith('NODE_UPGRADE_HANDOFF_')
-                ? 'The Node could not hand off the upgrade to its Supervisor.'
-                : publicErrorMessage(code),
-            step: 'CLOSING_NODE',
-            kind: 'INSTALL'
-          }
-        },
-        result: undefined
+      const next: StoredNodeUpgrade = {
+        ...current,
+        state: 'FAILED',
+        operationEnded: true,
+        updatedAt: this.now(),
+        failure: {
+          code,
+          message: code.startsWith('NODE_UPGRADE_CREDENTIAL_')
+            ? 'The Node could not obtain upgrade reporting authorization.'
+            : code.startsWith('NODE_UPGRADE_HANDOFF_')
+              ? 'The Node could not hand off the upgrade to its Supervisor.'
+              : publicErrorMessage(code),
+          step: 'CLOSING_NODE',
+          kind: 'INSTALL'
+        }
       };
+      return { next, result: undefined, history: attemptRecord(nodeId, next) };
     });
     this.onChange(nodeId, await this.snapshot(nodeId));
   }
@@ -240,16 +359,51 @@ export class NodeUpgradeProgress {
     await this.store.updateNodeUpgrade(nodeId, (current) => {
       if (current?.state !== 'WAITING_FOR_RUNS' || current.attemptId !== attemptId)
         return { next: current, result: undefined };
-      return { next: null, result: undefined };
+      const timestamp = this.now();
+      // A cancelled manual or accepted automatic attempt is real history; an unaccepted
+      // automatic reservation never became public and leaves no record.
+      if (!isVisibleAttempt(current)) return { next: null, result: undefined };
+      return {
+        next: null,
+        result: undefined,
+        history: {
+          ...attemptRecord(nodeId, current),
+          state: 'CANCELLED',
+          updatedAt: timestamp,
+          completedAt: timestamp
+        }
+      };
     });
     this.onChange(nodeId, await this.snapshot(nodeId));
+  }
+
+  /** A busy Node never accepted the automatic attempt: drop it without progress or history. */
+  async discardBusy(nodeId: string, attemptId: string): Promise<void> {
+    await this.store.updateNodeUpgrade(nodeId, (current) => {
+      if (
+        current === null ||
+        current.attemptId !== attemptId ||
+        current.state !== 'WAITING_FOR_RUNS' ||
+        current.requestAccepted === true ||
+        (current.origin ?? 'MANUAL') !== 'AUTO'
+      )
+        return { next: current, result: undefined };
+      return { next: null, result: undefined };
+    });
+  }
+
+  async history(
+    nodeId: string,
+    page: NodeUpgradeHistoryPage
+  ): Promise<{ readonly attempts: readonly NodeUpgradeAttemptRecord[]; readonly total: number }> {
+    return this.store.listNodeUpgradeAttempts(nodeId, page);
   }
 
   async snapshot(nodeId: string): Promise<NodeUpgradeSnapshot | null> {
     return this.store.updateNodeUpgrade(nodeId, (current) => ({
       next: current,
       result:
-        current === null
+        current === null || !isVisibleAttempt(current)
           ? null
           : {
               ...publicUpgradeSnapshot(current),
@@ -264,6 +418,33 @@ export class NodeUpgradeProgress {
     const last = this.lastReport.get(nodeId);
     return last?.attemptId === attemptId ? last.receivedAt : undefined;
   }
+}
+
+function isVisibleAttempt(snapshot: StoredNodeUpgrade): boolean {
+  // Hide only the internal reservation. Dispatch, acceptance and definite failure are
+  // distinct evidence; a definite rejection can precede an acceptance or dispatch marker.
+  return (
+    (snapshot.origin ?? 'MANUAL') === 'MANUAL' ||
+    snapshot.requestAccepted === true ||
+    snapshot.state === 'FAILED' ||
+    snapshot.dispatchedAt !== undefined
+  );
+}
+
+function attemptRecord(nodeId: string, snapshot: StoredNodeUpgrade): NodeUpgradeAttemptRecord {
+  const terminal = snapshot.state === 'SUCCEEDED' || snapshot.state === 'FAILED';
+  return {
+    attemptId: snapshot.attemptId,
+    nodeId,
+    origin: snapshot.origin ?? 'MANUAL',
+    sourceVersion: snapshot.sourceVersion ?? 'unknown',
+    targetVersion: snapshot.targetVersion,
+    state: snapshot.state,
+    createdAt: snapshot.createdAt,
+    updatedAt: snapshot.updatedAt,
+    ...(terminal ? { completedAt: snapshot.updatedAt } : {}),
+    ...(snapshot.failure === undefined ? {} : { failure: snapshot.failure })
+  };
 }
 
 function tokenDigest(token: string): string {
@@ -282,6 +463,8 @@ function publicUpgradeSnapshot(record: StoredNodeUpgrade): NodeUpgradeSnapshot {
     reportCredentialExpiresAt: _expires,
     requesterUserId: _userId,
     requesterSessionHash: _sessionHash,
+    origin: _origin,
+    sourceVersion: _sourceVersion,
     ...snapshot
   } = record;
   return snapshot;

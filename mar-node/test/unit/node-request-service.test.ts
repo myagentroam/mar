@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createEnvelope } from '@myagentroam/protocol';
+import { createEnvelope, NODE_IDLE_UPGRADE_REQUESTER } from '@myagentroam/protocol';
 import { NodeRequestService } from '../../src/service/node-request-service.js';
 
 const ISSUED_AT = 1_800_000_000_000;
@@ -306,6 +306,41 @@ describe('Node request user authorization', () => {
       expect.objectContaining({ error: 'USER_AUTHORIZATION_REQUIRED' }),
       REQUEST_ID
     );
+  });
+
+  it('rejects idle upgrade system identity outside its bound idle-only operation', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(ISSUED_AT);
+    const operation = 'node.upgrade.request';
+    const f = fixture({ ...NODE_IDLE_UPGRADE_REQUESTER, operation });
+    const { userAuthorization } = f.request.payload as {
+      userAuthorization: Record<string, unknown>;
+    };
+    for (const [requestOperation, data, authorization] of [
+      [operation, {}, {}],
+      [operation, { idleOnly: false }, {}],
+      [operation, { idleOnly: true }, { requestId: 'wrong-request' }],
+      [operation, { idleOnly: true }, { nodeId: 'wrong-node' }],
+      [operation, { idleOnly: true }, { expiresAt: EXPIRES_AT + 1 }],
+      [operation, { idleOnly: true }, { marctlCaller: {} }],
+      [operation, { idleOnly: true }, { preparedExecution: {} }],
+      ['node.upgrade.cancel', { idleOnly: true }, {}],
+      [OPERATION, { idleOnly: true }, {}]
+    ] as const) {
+      await f.service.handle({
+        ...f.request,
+        payload: {
+          operation: requestOperation,
+          data,
+          userAuthorization: { ...userAuthorization, operation: requestOperation, ...authorization }
+        }
+      });
+      expect(f.send).toHaveBeenLastCalledWith(
+        'node.response',
+        expect.objectContaining({ error: 'USER_AUTHORIZATION_REQUIRED' }),
+        REQUEST_ID
+      );
+    }
+    expect(f.execute).not.toHaveBeenCalled();
   });
 
   it('admits a schedule index read only for the system identity on its exact Node request', async () => {

@@ -144,6 +144,7 @@ watch(
               query &&
               !loading &&
               !fileError &&
+              !fileMore &&
               !candidates.some((c) => c.type === 'file')
             "
           >
@@ -155,6 +156,7 @@ watch(
               sessionReady &&
               !sessionLoading &&
               !sessionError &&
+              !sessionMore &&
               !candidates.some((c) => c.type === 'session')
             "
           >

@@ -278,6 +278,28 @@ test('session-only queries need no tabs and desktop empty picker does not send',
   ).toBe(0);
 });
 
+test('Composer reference limits do not claim there are no matching files or sessions', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}/composer-reference-browser.html`);
+  const editor = page.locator('textarea.composer-input');
+  const picker = page.locator('.file-reference-picker');
+  const limit = picker.getByText('Results are limited. Refine your search.', { exact: true });
+  const noFiles = picker.getByText('No matching paths', { exact: true });
+  const noSessions = picker.getByText('No matching sessions.', { exact: true });
+
+  await editor.fill('@limited');
+  await expect(limit).toHaveCount(2);
+  await expect(picker.getByRole('option')).toHaveCount(0);
+  await expect(noFiles).toHaveCount(0);
+  await expect(noSessions).toHaveCount(0);
+
+  await editor.fill('@nonexistent');
+  await expect(noFiles).toBeVisible();
+  await expect(noSessions).toBeVisible();
+  await expect(limit).toHaveCount(0);
+});
+
 test('mobile Enter remains a newline while the picker is open', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${fixture.url}/composer-reference-browser.html?mobile=1`);

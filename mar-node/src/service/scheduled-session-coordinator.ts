@@ -65,9 +65,15 @@ export class ScheduledSessionCoordinator {
   #wake = false;
   readonly #identityBindings = new Set<Promise<void>>();
   readonly #recovered: { task: ScheduledSessionTask; occurrenceId: string }[] = [];
+  #admitting = 0;
 
   constructor(private readonly options: ScheduledSessionCoordinatorOptions) {
     this.#now = options.now ?? Date.now;
+  }
+
+  /** Claimed occurrences between admission checks and Run receipt are pending work. */
+  hasPendingAdmissions(): boolean {
+    return this.#admitting > 0;
   }
 
   executionTerminated(
@@ -324,6 +330,23 @@ export class ScheduledSessionCoordinator {
   }
 
   async #admit(
+    task: ScheduledSessionTask,
+    occurrenceId: string,
+    occurrence: {
+      due_at: number;
+      expires_at: number | null;
+      revision: number | null;
+    }
+  ): Promise<void> {
+    this.#admitting += 1;
+    try {
+      await this.#admitOccurrence(task, occurrenceId, occurrence);
+    } finally {
+      this.#admitting -= 1;
+    }
+  }
+
+  async #admitOccurrence(
     task: ScheduledSessionTask,
     occurrenceId: string,
     occurrence: {

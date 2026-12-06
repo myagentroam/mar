@@ -11,6 +11,8 @@ defineProps<{
     Readonly<Record<string, NonNullable<NodeSummary['upgradeProgress']> | null>> | undefined;
   readonly edition: 'COMMUNITY' | 'ENTERPRISE';
   readonly role: 'ADMIN' | 'ORG_ADMIN' | 'MEMBER' | null;
+  readonly licenseFrozen?: boolean;
+  readonly idleUpgradeAdmin?: boolean;
 }>();
 
 const emit = defineEmits<{ changed: [] }>();
@@ -25,6 +27,8 @@ const emit = defineEmits<{ changed: [] }>();
     :node-upgrade-progress="nodeUpgradeProgress"
     :edition="edition"
     :role="role"
+    :license-frozen="licenseFrozen"
+    :idle-upgrade-admin="idleUpgradeAdmin === true"
     resource-type="NODE"
     @changed="emit('changed')"
   />

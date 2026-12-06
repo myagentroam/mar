@@ -597,7 +597,7 @@ test('copies an empty file and never follows or replaces an existing destination
   }
 });
 
-test('reads a Windows file when path stat omits its device ID', async () => {
+test('reads a Windows file without accessing device or inode metadata', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'marctl-scp-windows-stat-'));
   try {
     const source = path.join(dir, 'empty');
@@ -607,8 +607,18 @@ test('reads a Windows file when path stat omits its device ID', async () => {
       Object.defineProperty(process, 'platform', { value: 'win32' });
       const files = require('node:fs/promises');
       const actualLstat = files.lstat;
-      files.lstat = async (...args) =>
-        Object.assign(Object.create(await actualLstat(...args)), { dev: 0 });
+      const actualOpen = files.open;
+      const forbidIdentity = (stat) => Object.defineProperties(stat, {
+        dev: { get() { throw new Error('Unexpected device lookup'); } },
+        ino: { get() { throw new Error('Unexpected inode lookup'); } }
+      });
+      files.lstat = async (...args) => forbidIdentity(await actualLstat(...args));
+      files.open = async (...args) => {
+        const handle = await actualOpen(...args);
+        const stat = handle.stat.bind(handle);
+        handle.stat = async (...options) => forbidIdentity(await stat(...options));
+        return handle;
+      };
       eval(${JSON.stringify(worker)});
     `;
     const child = spawn(
@@ -631,6 +641,59 @@ test('reads a Windows file when path stat omits its device ID', async () => {
     assert.equal(bytes.length, 64);
     assert.equal(bytes.readBigUInt64BE(0), 0n);
     assert.equal(bytes.readUInt32BE(28), 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('rejects an existing destination that disappears after the first lookup', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'marctl-scp-target-open-'));
+  try {
+    const destination = path.join(dir, 'destination');
+    await writeFile(destination, 'original');
+    const worker = readFileSync(workerPath, 'utf8');
+    const script = `
+      const files = require('node:fs/promises');
+      const actualLstat = files.lstat;
+      const actualOpen = files.open;
+      let destinationLookups = 0;
+      files.lstat = async (path, ...args) => {
+        if (path === ${JSON.stringify(destination)} && ++destinationLookups > 1)
+          throw Object.assign(new Error('Destination disappeared'), { code: 'ENOENT' });
+        return actualLstat(path, ...args);
+      };
+      files.open = async (path, ...args) => {
+        if (path === ${JSON.stringify(destination)})
+          throw Object.assign(new Error('Destination temporarily unavailable'), { code: 'ENOENT' });
+        return actualOpen(path, ...args);
+      };
+      eval(${JSON.stringify(worker)});
+    `;
+    const child = spawn(process.execPath, [
+      '-e',
+      script,
+      workerPath,
+      JSON.stringify({
+        mode: 'write',
+        path: destination,
+        size: 0,
+        sourceMode: 0o600,
+        atimeMs: 0,
+        mtimeMs: 0
+      })
+    ]);
+    const output = [];
+    const errors = [];
+    child.stdout.on('data', (bytes) => output.push(bytes));
+    child.stderr.on('data', (bytes) => errors.push(bytes));
+    child.stdin.end();
+    const [code] = await once(child, 'close');
+
+    assert.equal(code, 1);
+    assert.deepEqual(Buffer.concat(output), Buffer.alloc(0));
+    assert.match(Buffer.concat(errors).toString(), /SCP_TARGET_CHANGED/u);
+    assert.equal(await readFile(destination, 'utf8'), 'original');
+    assert.deepEqual(await readdir(dir), ['destination']);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

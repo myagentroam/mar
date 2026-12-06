@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import type { Stats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
-import { lstat, open } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import {
@@ -35,14 +35,9 @@ const authFileSchema = z
   })
   .strict();
 
-interface CachedCredential {
-  readonly fingerprint: string;
-  readonly credential: ModelCredential;
-}
-
 export class CodexAuthFileCredentialProvider implements ModelCredentialProvider {
   readonly #path: string;
-  #cached: CachedCredential | undefined;
+  #cached: ModelCredential | undefined;
   #invalidatedRevision: number | undefined;
   #closed = false;
 
@@ -56,20 +51,27 @@ export class CodexAuthFileCredentialProvider implements ModelCredentialProvider 
   }
 
   async acquire(reason: ModelCredentialAcquireReason): Promise<ModelCredential> {
-    if (this.#closed)
-      throw new AgentError(
-        'MAR_AGENT_CREDENTIAL_FILE_INVALID',
-        'Codex auth file provider is closed.'
-      );
-    const file = await readSecureAuthFile(this.#path);
+    this.#assertOpen();
+    const content = await readSecureAuthFile(this.#path);
+    // A read that outlives close must not repopulate the credential cache.
+    this.#assertOpen();
+    const parsed = parseAuthFile(content);
+    const cached = this.#cached;
     const force =
       reason === 'UNAUTHORIZED' ||
-      (this.#cached !== undefined &&
-        this.#invalidatedRevision === this.#cached.credential.revision);
-    if (!force && this.#cached?.fingerprint === file.fingerprint) return this.#cached.credential;
+      (cached !== undefined && this.#invalidatedRevision === cached.revision);
+    const cachedAccount = cached?.headers['ChatGPT-Account-ID'];
+    if (
+      !force &&
+      cached !== undefined &&
+      cachedAccount instanceof SecretValue &&
+      cachedAccount.reveal() === parsed.accountId &&
+      cached.bearer.reveal() === parsed.accessToken &&
+      cached.expiresAt === parsed.expiresAt
+    )
+      return cached;
 
-    const parsed = parseAuthFile(file.content);
-    const revision = (this.#cached?.credential.revision ?? 0) + 1;
+    const revision = (cached?.revision ?? 0) + 1;
     const credential: ModelCredential = {
       revision,
       expiresAt: parsed.expiresAt,
@@ -80,13 +82,21 @@ export class CodexAuthFileCredentialProvider implements ModelCredentialProvider 
         'user-agent': productUserAgent()
       }
     };
-    this.#cached = { fingerprint: file.fingerprint, credential };
+    this.#cached = credential;
     this.#invalidatedRevision = undefined;
     return credential;
   }
 
+  #assertOpen(): void {
+    if (this.#closed)
+      throw new AgentError(
+        'MAR_AGENT_CREDENTIAL_FILE_INVALID',
+        'Codex auth file provider is closed.'
+      );
+  }
+
   invalidate(revision: number): void {
-    if (this.#cached?.credential.revision === revision) this.#invalidatedRevision = revision;
+    if (this.#cached?.revision === revision) this.#invalidatedRevision = revision;
   }
 
   async close(): Promise<void> {
@@ -96,44 +106,19 @@ export class CodexAuthFileCredentialProvider implements ModelCredentialProvider 
   }
 }
 
-async function readSecureAuthFile(
-  path: string
-): Promise<{ readonly fingerprint: string; readonly content: Uint8Array }> {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const before = await safeLstat(path);
-    assertSafeMetadata(before);
-    if (process.platform === 'win32') await assertSafeWindowsAcl(path);
-    const flags =
-      process.platform === 'win32' ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW;
-    let handle;
-    try {
-      handle = await open(path, flags);
-    } catch (cause) {
-      throw unsafeFile(cause);
-    }
-    try {
-      const opened = await handle.stat();
-      assertSafeMetadata(opened);
-      if (opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size)
-        continue;
-      const content = await readBoundedFile(handle);
-      const after = await safeLstat(path);
-      if (
-        after.dev !== opened.dev ||
-        after.ino !== opened.ino ||
-        after.size !== opened.size ||
-        after.mtimeMs !== opened.mtimeMs
-      )
-        continue;
-      return {
-        fingerprint: `${opened.dev}:${opened.ino}:${opened.size}:${opened.mtimeMs}`,
-        content
-      };
-    } finally {
-      await handle.close();
-    }
+async function readSecureAuthFile(path: string): Promise<Uint8Array> {
+  if (process.platform === 'win32') return readWindowsAuthFile(path);
+  // Inspect the same descriptor that will be read; nonblocking open rejects pipes safely.
+  const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+  const handle = await open(path, flags).catch((cause) => {
+    throw unsafeFile(cause);
+  });
+  try {
+    assertSafeMetadata(await handle.stat());
+    return await readBoundedFile(handle);
+  } finally {
+    await handle.close();
   }
-  throw unsafeFile();
 }
 
 async function readBoundedFile(handle: FileHandle): Promise<Uint8Array> {
@@ -150,46 +135,56 @@ async function readBoundedFile(handle: FileHandle): Promise<Uint8Array> {
   return Buffer.concat(chunks, total);
 }
 
-async function safeLstat(path: string) {
-  try {
-    return await lstat(path);
-  } catch (cause) {
-    throw unsafeFile(cause);
-  }
-}
-
 function assertSafeMetadata(metadata: Stats): void {
-  if (!metadata.isFile() || metadata.size <= 0 || metadata.size > MAX_AUTH_FILE_BYTES)
+  const currentUid = process.getuid?.();
+  const mode = metadata.mode & 0o777;
+  if (
+    !metadata.isFile() ||
+    metadata.size <= 0 ||
+    metadata.size > MAX_AUTH_FILE_BYTES ||
+    currentUid === undefined ||
+    metadata.uid !== currentUid ||
+    (mode !== 0o400 && mode !== 0o600)
+  )
     throw unsafeFile();
-  if (process.platform !== 'win32') {
-    const currentUid = process.getuid?.();
-    const mode = metadata.mode & 0o777;
-    if (
-      currentUid === undefined ||
-      metadata.uid !== currentUid ||
-      (mode !== 0o400 && mode !== 0o600)
-    )
-      throw unsafeFile();
-  }
 }
 
-async function assertSafeWindowsAcl(path: string): Promise<void> {
-  const script = String.raw`
+async function readWindowsAuthFile(path: string): Promise<Uint8Array> {
+  // Read the ACL of the file handle supplying the bytes; path metadata cannot bind the two.
+  const script = `
 $ErrorActionPreference = 'Stop'
 $path = $env:MAR_AGENT_CODEX_AUTH_FILE_PATH
 if ([string]::IsNullOrWhiteSpace($path)) { throw 'Missing auth file path.' }
-$current = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$acl = Get-Acl -LiteralPath $path
-$owner = ([System.Security.Principal.NTAccount]$acl.Owner).Translate([System.Security.Principal.SecurityIdentifier]).Value
-$allowed = @($current, 'S-1-5-18', 'S-1-5-32-544')
-$bad = @()
-foreach ($rule in $acl.Access) {
-  if ($rule.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow) {
-    $sid = $rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
-    if ($allowed -notcontains $sid) { $bad += $sid }
-  }
+$path = [IO.Path]::GetFullPath($path)
+$attributes = [IO.File]::GetAttributes($path)
+if ($attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint)) {
+  throw 'Unsafe auth file type.'
 }
-[pscustomobject]@{ current = $current; owner = $owner; bad = $bad } | ConvertTo-Json -Compress
+$file = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+try {
+  $current = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  $sidType = [System.Security.Principal.SecurityIdentifier]
+  $acl = $file.GetAccessControl()
+  $allowed = @($current, 'S-1-5-18', 'S-1-5-32-544')
+  if ($allowed -notcontains $acl.GetOwner($sidType).Value) { throw 'Unsafe auth file owner.' }
+  foreach ($rule in $acl.GetAccessRules($true, $true, $sidType)) {
+    if ($rule.AccessControlType -eq 'Allow' -and $allowed -notcontains $rule.IdentityReference.Value) {
+      throw 'Unsafe auth file access rule.'
+    }
+  }
+  $length = $file.Length
+  if ($length -lt 1 -or $length -gt ${MAX_AUTH_FILE_BYTES}) { throw 'Invalid auth file size.' }
+  $bytes = [byte[]]::new([int] $length)
+  $offset = 0
+  while ($offset -lt $bytes.Length) {
+    $read = $file.Read($bytes, $offset, $bytes.Length - $offset)
+    if ($read -eq 0) { throw 'Incomplete auth file.' }
+    $offset += $read
+  }
+  [Console]::Write([Convert]::ToBase64String($bytes))
+} finally {
+  $file.Dispose()
+}
 `;
   try {
     const { stdout } = await executeFile(
@@ -197,35 +192,19 @@ foreach ($rule in $acl.Access) {
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
       {
         windowsHide: true,
-        maxBuffer: 64 * 1024,
+        maxBuffer: Math.ceil(MAX_AUTH_FILE_BYTES / 3) * 4,
         env: {
           ...process.env,
           MAR_AGENT_CODEX_AUTH_FILE_PATH: path
         }
       }
     );
-    const result = JSON.parse(stdout) as {
-      current?: unknown;
-      owner?: unknown;
-      bad?: unknown;
-    };
-    const bad = Array.isArray(result.bad)
-      ? result.bad
-      : typeof result.bad === 'string'
-        ? [result.bad]
-        : [];
-    if (
-      typeof result.current !== 'string' ||
-      typeof result.owner !== 'string' ||
-      (result.owner !== result.current &&
-        result.owner !== 'S-1-5-18' &&
-        result.owner !== 'S-1-5-32-544') ||
-      bad.length > 0
-    )
-      throw unsafeFile();
-  } catch (cause) {
-    if (cause instanceof AgentError) throw cause;
-    throw unsafeFile(cause);
+    const content = Buffer.from(stdout, 'base64');
+    if (content.length === 0 || content.length > MAX_AUTH_FILE_BYTES) throw unsafeFile();
+    return content;
+  } catch {
+    // An exec error can contain stdout; never attach credential bytes to it.
+    throw unsafeFile();
   }
 }
 
@@ -238,8 +217,9 @@ function parseAuthFile(content: Uint8Array): {
   try {
     const text = new TextDecoder('utf-8', { fatal: true }).decode(content);
     raw = JSON.parse(text);
-  } catch (cause) {
-    throw invalidFile(cause);
+  } catch {
+    // A parser error can quote credential bytes in its message.
+    throw invalidFile();
   }
   const result = authFileSchema.safeParse(raw);
   if (!result.success) throw invalidFile();
@@ -275,14 +255,13 @@ function parseAuthFile(content: Uint8Array): {
 function jwtClaims(token: string): Record<string, unknown> {
   const parts = token.split('.');
   if (parts.length !== 3 || parts.some((part) => part.length === 0)) throw invalidFile();
+  const decoded = Buffer.from(parts[1]!, 'base64url');
+  if (decoded.byteLength === 0 || decoded.byteLength > TOKEN_MAX_BYTES) throw invalidFile();
   try {
-    const decoded = Buffer.from(parts[1]!, 'base64url');
-    if (decoded.byteLength === 0 || decoded.byteLength > TOKEN_MAX_BYTES) throw invalidFile();
     const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(decoded));
     return record(value);
-  } catch (cause) {
-    if (cause instanceof AgentError) throw cause;
-    throw invalidFile(cause);
+  } catch {
+    throw invalidFile();
   }
 }
 
@@ -317,10 +296,6 @@ function unsafeFile(cause?: unknown): AgentError {
   );
 }
 
-function invalidFile(cause?: unknown): AgentError {
-  return new AgentError(
-    'MAR_AGENT_CREDENTIAL_FILE_INVALID',
-    'Codex auth file is invalid.',
-    cause === undefined ? {} : { cause }
-  );
+function invalidFile(): AgentError {
+  return new AgentError('MAR_AGENT_CREDENTIAL_FILE_INVALID', 'Codex auth file is invalid.');
 }

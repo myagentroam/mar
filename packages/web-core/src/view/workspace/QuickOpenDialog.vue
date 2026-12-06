@@ -13,7 +13,6 @@ import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } fr
 import type { NodeSummary, Session, WorkspaceTab } from '../../model/workbench.js';
 import {
   createQuickOpenQueryService,
-  isQuickOpenSourcePending,
   type QuickOpenTab,
   sortQuickOpenCandidates,
   type QuickOpenCandidate,
@@ -56,7 +55,8 @@ const selectionCommitted = ref(false);
 const dismissing = ref(false);
 const http = inject(WORKBENCH_HTTP_KEY, undefined) ?? createScopedHttpService();
 const queryService = createQuickOpenQueryService({
-  open: () => props.open && !dismissing.value,
+  // The visibility listener cancels existing work; this gate also blocks reactive restarts.
+  canSearch: () => props.open && !dismissing.value && document.visibilityState === 'visible',
   query: () => query.value,
   tab: () => tab.value,
   nodeId: () => props.nodeId,
@@ -73,13 +73,14 @@ const scheduleSearch = () => {
   if (!dismissing.value) queryService.scheduleSearch();
 };
 const loadWorkspaces = queryService.loadWorkspaces;
-const rankingQuery = computed(() => {
+const searchText = computed(() => query.value.trim());
+const fileSearchText = computed(() => {
   const location = workspaceFileTarget(
-    query.value.trim(),
+    searchText.value,
     undefined,
     typeof window === 'undefined' ? 'http://localhost' : window.location.origin
   );
-  return location?.path ?? query.value;
+  return location?.path ?? searchText.value;
 });
 const sessionEntries = computed<QuickOpenSessionCandidate[]>(() =>
   props.sessions.map((session, index) => ({
@@ -93,18 +94,23 @@ const sessionEntries = computed<QuickOpenSessionCandidate[]>(() =>
 );
 
 const entries = computed<QuickOpenCandidate[]>(() => {
-  const workspaceEntries = sortQuickOpenCandidates(workspaces.value, rankingQuery.value);
-  const fileEntries = sortQuickOpenCandidates(files.value, rankingQuery.value);
-  const symbolEntries = sortQuickOpenCandidates(symbols.value, rankingQuery.value);
-  const sessions = sortQuickOpenCandidates(sessionEntries.value, rankingQuery.value);
-  if (tab.value === 'WORKSPACE') return workspaceEntries;
-  if (tab.value === 'SESSION') return sessions;
-  if (tab.value === 'SYMBOL') return symbolEntries;
-  if (tab.value === 'FILE') return fileEntries;
-  return sortQuickOpenCandidates(
-    [...workspaceEntries, ...sessions, ...symbolEntries, ...fileEntries],
-    rankingQuery.value
-  );
+  const text = searchText.value;
+  switch (tab.value) {
+    case 'WORKSPACE':
+      return sortQuickOpenCandidates(workspaces.value, text);
+    case 'SESSION':
+      return sortQuickOpenCandidates(sessionEntries.value, text);
+    case 'SYMBOL':
+      return sortQuickOpenCandidates(symbols.value, text);
+    case 'FILE':
+      return sortQuickOpenCandidates(files.value, text, fileSearchText.value);
+    case 'ALL':
+      return sortQuickOpenCandidates(
+        [...workspaces.value, ...sessionEntries.value, ...symbols.value, ...files.value],
+        text,
+        fileSearchText.value
+      );
+  }
 });
 const activeIndex = computed(() => {
   const index = entries.value.findIndex((entry) => entry.key === activeKey.value);
@@ -130,25 +136,44 @@ const statusNotices = computed(() => {
       label: 'generated.quickOpenDialog.symbol',
       status: symbolStatus
     });
-  return values.filter(
-    ({ status }) => status.phase !== 'IDLE' && (status.phase !== 'READY' || status.truncated)
-  );
+  return values.flatMap((notice) => {
+    const hasCandidates =
+      (notice.kind === 'SYMBOL' && symbols.value.length > 0) ||
+      (notice.kind === 'FILE' && files.value.length > 0);
+    const { status } = notice;
+    // A refresh does not replace usable candidates with a waiting state. Keep actual limits visible.
+    const phase = status.phase === 'SEARCHING' && hasCandidates ? 'READY' : status.phase;
+    return phase === 'IDLE' || (phase === 'READY' && !status.truncated)
+      ? []
+      : [{ ...notice, phase }];
+  });
+});
+const emptyMessage = computed(() => {
+  if (entries.value.length > 0 || statusNotices.value.length > 0) return undefined;
+  switch (tab.value) {
+    case 'SYMBOL':
+      return symbolStatus.phase === 'READY' ? 'fileEditor.noSymbolMatch' : undefined;
+    case 'FILE':
+      return fileStatus.phase === 'READY' ? 'generated.quickOpenDialog.noMatches' : undefined;
+    case 'ALL':
+    case 'WORKSPACE':
+      if (workspaceStatus.phase !== 'READY') return undefined;
+  }
+  return 'generated.quickOpenDialog.noMatches';
 });
 
-function statusText({ status }: (typeof statusNotices.value)[number]): string {
+function statusText({ phase }: (typeof statusNotices.value)[number]): string {
   const keys = {
     IDLE: 'generated.quickOpenDialog.searching',
     READY: 'generated.quickOpenDialog.incomplete',
     SEARCHING: 'generated.quickOpenDialog.searching',
-    BUILDING: 'generated.quickOpenDialog.preparing',
-    REFRESHING: 'generated.quickOpenDialog.refreshing',
     FAILED: 'generated.quickOpenDialog.failed',
     UNAVAILABLE: 'generated.quickOpenDialog.unavailable',
     LIMITED: 'fileEditor.navigationLimited',
     TIMED_OUT: 'generated.quickOpenDialog.timedOut',
     INVALID: 'generated.quickOpenDialog.completeSymbolRequired'
   } as const;
-  return translate(keys[status.phase]);
+  return translate(keys[phase]);
 }
 
 function retrySource(kind: string): void {
@@ -177,7 +202,7 @@ watch(
     void loadWorkspaces();
   }
 );
-watch(query, scheduleSearch);
+watch(searchText, scheduleSearch);
 watch(tab, () => {
   activeKey.value = entries.value[0]?.key;
   scheduleSearch();
@@ -302,17 +327,11 @@ function overflowedEntryText(index: number): string | undefined {
 }
 
 function highlightedPath(
-  path: string
+  path: string,
+  kind: QuickOpenCandidate['kind']
 ): readonly { readonly text: string; readonly matched: boolean }[] {
-  const location = workspaceFileTarget(
-    query.value.trim(),
-    undefined,
-    typeof window === 'undefined' ? 'http://localhost' : window.location.origin
-  );
-  const terms = (location?.path ?? query.value.trim())
-    .toLocaleLowerCase()
-    .split(/\s+/u)
-    .filter(Boolean);
+  const text = kind === 'FILE' ? fileSearchText.value : searchText.value;
+  const terms = text.toLocaleLowerCase().split(/\s+/u).filter(Boolean);
   const source = path.toLocaleLowerCase();
   const matched = new Set<number>();
   for (const term of terms) {
@@ -422,7 +441,7 @@ function onKeydown(event: KeyboardEvent): void {
             <span class="entry-heading">
               <span class="entry-name">
                 <span
-                  v-for="(fragment, fragmentIndex) in highlightedPath(entryName(entry))"
+                  v-for="(fragment, fragmentIndex) in highlightedPath(entryName(entry), entry.kind)"
                   :key="fragmentIndex"
                   :class="{ 'quick-open-match': fragment.matched }"
                   >{{ fragment.text }}</span
@@ -434,7 +453,7 @@ function onKeydown(event: KeyboardEvent): void {
             </span>
             <code v-if="entry.kind !== 'SESSION'" class="entry-path"
               ><span
-                v-for="(fragment, fragmentIndex) in highlightedPath(entry.path)"
+                v-for="(fragment, fragmentIndex) in highlightedPath(entry.path, entry.kind)"
                 :key="fragmentIndex"
                 :class="{ 'quick-open-match': fragment.matched }"
                 >{{ fragment.text }}</span
@@ -459,27 +478,27 @@ function onKeydown(event: KeyboardEvent): void {
         </button>
       </li>
     </ul>
-    <p v-else-if="statusNotices.length === 0" class="mar-empty">
-      {{ translate('generated.quickOpenDialog.noMatches') }}
-    </p>
-    <!-- Each pending source is shown and announced here only, with or without results. -->
+    <!-- Announce both source feedback and the confirmed empty state in one region. -->
     <div
       class="quick-open-statuses"
       :class="{ 'has-status-notices': statusNotices.length > 0 }"
       role="status"
       aria-atomic="false"
     >
+      <p v-if="emptyMessage" class="mar-empty">{{ translate(emptyMessage) }}</p>
       <div
         v-for="notice in statusNotices"
         :key="notice.kind"
         class="quick-open-status"
         :data-source="notice.kind"
       >
-        <span :class="{ 'mar-inline-loading': isQuickOpenSourcePending(notice.status.phase) }">
-          <MarIcon v-if="isQuickOpenSourcePending(notice.status.phase)" name="loading-action" />
+        <span :class="{ 'mar-inline-loading': notice.phase === 'SEARCHING' }">
+          <MarIcon v-if="notice.phase === 'SEARCHING'" name="loading-action" />
           <span>{{ translate(notice.label) }}: {{ statusText(notice) }}</span>
         </span>
-        <span v-if="notice.status.truncated && notice.status.phase !== 'READY'">
+        <span
+          v-if="notice.status.truncated && notice.phase !== 'READY' && notice.phase !== 'SEARCHING'"
+        >
           {{ translate('generated.quickOpenDialog.incomplete') }}
         </span>
         <details v-if="notice.status.error !== undefined">

@@ -48,12 +48,21 @@ describe('cancelled upgrade reconciliation', () => {
         onNodeCapabilities(this: unknown, nodeId: string, capabilities: unknown): Promise<void>;
       }
     ).onNodeCapabilities;
-    await handler.call({ consumers: { nodeUpgradeProgress: progress } }, 'node', {
+    // Minimal controlled `this`: the production method reads these connection/job owners.
+    const context = {
+      consumers: { nodeUpgradeProgress: progress },
+      isNodeUpgradeOnly: () => false,
+      nodeCapabilities: () => undefined,
+      dataRelay: { disconnectNode: () => {} },
+      desktopDirect: { retireOtherGenerations: () => {} },
+      desktopRelay: { retireOtherGenerations: () => {} }
+    };
+    await handler.call(context, 'node', {
       metadata: upgradeMetadata({}, coordinator.snapshot(), true)
     });
     expect(await progress.snapshot('node')).toBeNull();
     const next = await progress.begin('node', '1.2.3', { userId: 1, sessionHash: 'session' });
-    await handler.call({ consumers: { nodeUpgradeProgress: progress } }, 'node', {
+    await handler.call(context, 'node', {
       metadata: upgradeMetadata({}, coordinator.snapshot(), true)
     });
     expect((await progress.snapshot('node'))?.attemptId).toBe(next.attemptId);

@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/server-core",
-  "version": "0.16.3",
+  "version": "0.16.4",
   "private": true,
   "type": "module",
   "files": [
@@ -419,6 +419,16 @@
       "development": "./src/node-upgrade-progress.ts",
       "types": "./dist/node-upgrade-progress.d.ts",
       "import": "./dist/node-upgrade-progress.js"
+    },
+    "./node-idle-upgrade-configuration": {
+      "development": "./src/node-idle-upgrade-configuration.ts",
+      "types": "./dist/node-idle-upgrade-configuration.d.ts",
+      "import": "./dist/node-idle-upgrade-configuration.js"
+    },
+    "./node-idle-upgrade-scheduler": {
+      "development": "./src/node-idle-upgrade-scheduler.ts",
+      "types": "./dist/node-idle-upgrade-scheduler.d.ts",
+      "import": "./dist/node-idle-upgrade-scheduler.js"
     },
     "./node-request-error": {
       "development": "./src/node-request-error.ts",

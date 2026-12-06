@@ -22,7 +22,6 @@ export interface NavigationSource {
 function createPageState() {
   return {
     navigationLoading: ref(false),
-    navigationRefreshing: ref(false),
     navigationTargets: shallowRef<readonly WorkspaceNavigationTarget[]>([]),
     navigationEmpty: ref<'SYMBOL' | 'FILE'>(),
     navigationNotice: ref<WorkspaceNavigationNotice>()
@@ -57,7 +56,6 @@ export function createWorkspaceCodeNavigationService(options: {
     }
     return {
       navigationLoading: readonly(state.navigationLoading),
-      navigationRefreshing: readonly(state.navigationRefreshing),
       navigationTargets: readonly(state.navigationTargets),
       navigationEmpty: readonly(state.navigationEmpty),
       navigationNotice: readonly(state.navigationNotice)
@@ -68,10 +66,7 @@ export function createWorkspaceCodeNavigationService(options: {
     generation += 1;
     finishWait?.();
     const state = activePageId === undefined ? undefined : pages.get(activePageId);
-    if (state !== undefined) {
-      state.navigationLoading.value = false;
-      state.navigationRefreshing.value = false;
-    }
+    if (state !== undefined) state.navigationLoading.value = false;
     activePageId = undefined;
   }
 
@@ -79,7 +74,6 @@ export function createWorkspaceCodeNavigationService(options: {
     const state = pages.get(pageId);
     if (state === undefined) return;
     state.navigationLoading.value = false;
-    state.navigationRefreshing.value = false;
     state.navigationTargets.value = [];
     state.navigationEmpty.value = undefined;
     state.navigationNotice.value = undefined;
@@ -181,11 +175,13 @@ export function createWorkspaceCodeNavigationService(options: {
             ...definition.references.map((target) => ({ ...target, source: 'REFERENCE' as const }))
           ];
           state.navigationTargets.value = targets;
-          state.navigationLoading.value = false;
           const truncated = definition.truncated || definition.referenceTruncated;
-          state.navigationNotice.value = truncated ? 'INCOMPLETE' : undefined;
-          state.navigationRefreshing.value = definition.state === 'STALE';
-          if (definition.state === 'STALE') {
+          const stale = definition.state === 'STALE';
+          state.navigationNotice.value =
+            truncated && (!stale || targets.length > 0) ? 'INCOMPLETE' : undefined;
+          if (stale) {
+            // Verified candidates stay usable while the foreground query waits silently.
+            state.navigationLoading.value = targets.length === 0;
             await wait();
             continue;
           }
@@ -209,10 +205,7 @@ export function createWorkspaceCodeNavigationService(options: {
     } catch (error) {
       if (current()) options.onFailure(error);
     } finally {
-      if (current()) {
-        state.navigationLoading.value = false;
-        state.navigationRefreshing.value = false;
-      }
+      if (current()) state.navigationLoading.value = false;
     }
   }
 

@@ -59,6 +59,7 @@ export async function listenTerminalBroker(server, address) {
     });
     if (!refused) throw error;
     const current = socketFile(address);
+    // eslint-disable-next-line no-restricted-syntax -- Unix-only unlink guard: never remove a different socket after the asynchronous probe.
     if (current?.isSocket() && current.dev === candidate.dev && current.ino === candidate.ino)
       unlinkSync(address);
     await listen();

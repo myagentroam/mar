@@ -1,4 +1,6 @@
 import { isUtf8ContinuationByte, isValidUtf8 } from './utf8.js';
+import { readImagePreviewBytes } from '../service/image-preview-file.js';
+import { readBoundedFileBytes } from '../util/bounded-file-read.js';
 import { WORKSPACE_SINGLE_CHILD_PAGE_LIMIT } from '@myagentroam/protocol';
 import type { WorkspaceFileEntry, WorkspaceFilePage } from './contracts.js';
 import {
@@ -17,7 +19,6 @@ import {
   mkdir,
   open,
   readdir,
-  readFile,
   realpath,
   rename,
   rm,
@@ -28,6 +29,9 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, relative, resolve, sep, win32 } from 'node:path';
 
 const FILE_READ_LIMIT = 512 * 1024;
+const TEXT_FILE_LIMIT = 8 * 1024 * 1024;
+// The download descriptor still requires a revision; ordinary file streams do not pin one.
+const WORKSPACE_DOWNLOAD_REVISION = '0'.repeat(64);
 const DIRECTORY_PAGE_LIMIT = 200;
 const DIRECTORY_PICKER_LIMIT = 200;
 
@@ -346,11 +350,9 @@ export async function readWorkspaceTextFile(
   )
     throw new Error('FILE_RANGE_INVALID');
   const root = await resolveRegisteredWorkspaceRoot(workspaceRoot);
-  const file = await resolveWorkspaceEntry(root, requestedPath, false);
-  const metadata = await lstat(file);
+  const { path: file, metadata } = await resolveWorkspaceEntryMetadata(root, requestedPath);
   if (!metadata.isFile()) throw new Error('FILE_NOT_REGULAR');
-  if (metadata.size > FILE_READ_LIMIT * 16) throw new Error('FILE_TOO_LARGE');
-  const source = await readFile(file);
+  const source = await readTextFileBytes(file, metadata.size, 'FILE_TOO_LARGE');
   const revision = createHash('sha256').update(source).digest('hex');
   const binary = source.includes(0) || !isValidUtf8(source);
   if (binary) {
@@ -398,24 +400,32 @@ export async function writeWorkspaceTextFile(
 ): Promise<{ readonly path: string; readonly revision: string; readonly size: number }> {
   if (!/^[0-9a-f]{64}$/u.test(expectedRevision)) throw new Error('FILE_REVISION_INVALID');
   const source = Buffer.from(content, 'utf8');
-  if (source.length > FILE_READ_LIMIT * 16) throw new Error('FILE_TOO_LARGE');
+  if (source.length > TEXT_FILE_LIMIT) throw new Error('FILE_TOO_LARGE');
   if (source.includes(0)) throw new Error('FILE_NOT_TEXT');
   const root = await resolveRegisteredWorkspaceRoot(workspaceRoot);
   await assertWorkspaceMutationPathHasNoSymlinks(root, requestedPath);
-  const file = await resolveWorkspaceEntry(root, requestedPath, false);
-  const metadata = await lstat(file);
+  const { path: file, metadata } = await resolveWorkspaceEntryMetadata(root, requestedPath);
   if (!metadata.isFile()) throw new Error('FILE_NOT_REGULAR');
-  const current = await readFile(file);
+  const current = await readTextFileBytes(file, metadata.size, 'FILE_WRITE_CONFLICT');
   if (current.includes(0) || !isValidUtf8(current)) throw new Error('FILE_NOT_TEXT');
   const currentRevision = createHash('sha256').update(current).digest('hex');
   if (currentRevision !== expectedRevision) throw new Error('FILE_WRITE_CONFLICT');
   const revision = createHash('sha256').update(source).digest('hex');
   const staging = resolve(dirname(file), `.mar-edit-${randomUUID()}.part`);
+  const mode = metadata.mode & 0o777;
+  const staged = await open(staging, 'wx', process.platform === 'win32' ? mode : 0o600);
   try {
-    await writeFile(staging, source, { flag: 'wx', mode: metadata.mode });
+    try {
+      await staged.writeFile(source);
+      // Creation applies umask; restore the original POSIX permissions before publishing.
+      if (process.platform !== 'win32') await staged.chmod(mode);
+    } finally {
+      await staged.close();
+    }
     await rename(staging, file);
-  } finally {
+  } catch (error) {
     await rm(staging, { force: true }).catch(() => undefined);
+    throw error;
   }
   return { path: workspaceRelativePath(root, file), revision, size: source.length };
 }
@@ -424,8 +434,7 @@ export async function readWorkspaceFileContentRange(
   workspaceRoot: string,
   requestedPath: string,
   offset = 0,
-  limit = FILE_READ_LIMIT,
-  maxFileBytes?: number
+  limit = FILE_READ_LIMIT
 ): Promise<{
   readonly path: string;
   readonly size: number;
@@ -447,33 +456,23 @@ export async function readWorkspaceFileContentRange(
   if (!metadata.isFile()) throw new Error('FILE_NOT_REGULAR');
   return {
     path: relative(root, file).split(sep).join('/'),
-    ...(await readOpenedFileRange(file, offset, limit, maxFileBytes))
+    ...(await readOpenedFileRange(file, offset, limit))
   };
 }
 
-/** Opens the authorized file once; reads after admission never resolve or inspect the path again. */
+/** Opens the authorized file once and reads only the requested bytes. */
 export async function* streamFileContent(
   requestedPath: string,
   workspaceRoot: string | undefined,
-  expected: {
-    readonly size: number;
-    readonly revision: string;
-    readonly range?: { readonly offset: number; readonly length: number };
-  }
+  size: number,
+  range?: { readonly offset: number; readonly length: number }
 ): AsyncIterable<Uint8Array> {
   const { path } = await resolveFileContentSource(requestedPath, workspaceRoot);
   const handle = await open(path, 'r');
   try {
-    // Bind the ticket to the opened file before sending any bytes; do not recheck midstream.
-    const metadata = await handle.stat();
-    if (
-      !metadata.isFile() ||
-      metadata.size !== expected.size ||
-      fileSourceRevision(metadata) !== expected.revision
-    )
-      throw new Error('DIRECT_FILE_REVISION_CHANGED');
-    let offset = expected.range?.offset ?? 0;
-    let remaining = expected.range?.length ?? expected.size;
+    // Use actual byte counts, not filesystem identity, to detect length mismatches.
+    let offset = range?.offset ?? 0;
+    let remaining = range?.length ?? size;
     while (remaining > 0) {
       const bytes = Buffer.allocUnsafe(Math.min(remaining, FILE_READ_LIMIT));
       const { bytesRead } = await handle.read(bytes, 0, bytes.length, offset);
@@ -481,6 +480,11 @@ export async function* streamFileContent(
       offset += bytesRead;
       remaining -= bytesRead;
       yield bytes.subarray(0, bytesRead);
+    }
+    if (range === undefined) {
+      // A full read must end at EOF; never send bytes beyond the authorized length.
+      const { bytesRead } = await handle.read(Buffer.allocUnsafe(1), 0, 1, offset);
+      if (bytesRead !== 0) throw new Error('DIRECT_INTEGRITY_FAILED');
     }
   } finally {
     await handle.close();
@@ -493,7 +497,23 @@ export async function describeFileContent(
   workspaceRoot: string | undefined
 ) {
   const { metadata } = await resolveFileContentSource(requestedPath, workspaceRoot);
-  return { size: metadata.size, revision: fileSourceRevision(metadata) };
+  return { size: metadata.size, revision: WORKSPACE_DOWNLOAD_REVISION };
+}
+
+export async function readFileForImagePreview(
+  requestedPath: string,
+  workspaceRoot: string | undefined,
+  maxFileBytes: number
+): Promise<Buffer> {
+  const { path } = await resolveFileContentSource(requestedPath, workspaceRoot);
+  const handle = await open(path, 'r');
+  try {
+    const metadata = await handle.stat();
+    if (!metadata.isFile()) throw new Error('FILE_NOT_REGULAR');
+    return await readImagePreviewBytes(handle, metadata.size, maxFileBytes);
+  } finally {
+    await handle.close();
+  }
 }
 
 async function resolveFileContentSource(requestedPath: string, workspaceRoot: string | undefined) {
@@ -511,8 +531,7 @@ async function resolveFileContentSource(requestedPath: string, workspaceRoot: st
 export async function readAbsoluteFileContentRange(
   requestedPath: string,
   offset = 0,
-  limit = FILE_READ_LIMIT,
-  maxFileBytes?: number
+  limit = FILE_READ_LIMIT
 ): Promise<{
   readonly path: string;
   readonly size: number;
@@ -530,30 +549,29 @@ export async function readAbsoluteFileContentRange(
   )
     throw new Error('FILE_RANGE_INVALID');
   const { file } = await resolveAbsoluteFile(requestedPath);
-  return { path: file, ...(await readOpenedFileRange(file, offset, limit, maxFileBytes)) };
+  return { path: file, ...(await readOpenedFileRange(file, offset, limit)) };
 }
 
-async function readOpenedFileRange(
-  file: string,
-  offset: number,
-  limit: number,
-  maxFileBytes: number | undefined
-) {
+async function readOpenedFileRange(file: string, offset: number, limit: number) {
   const handle = await open(file, 'r');
   try {
     // Response metadata must describe the handle supplying the bytes, not an earlier path lookup.
     const metadata = await handle.stat();
     if (!metadata.isFile()) throw new Error('FILE_NOT_REGULAR');
-    if (maxFileBytes !== undefined && metadata.size > maxFileBytes)
-      throw new Error('IMAGE_PREVIEW_TOO_LARGE');
     if (offset > metadata.size) throw new Error('FILE_RANGE_INVALID');
     const length = Math.min(limit, metadata.size - offset);
     const source = Buffer.allocUnsafe(length);
-    const { bytesRead } = await handle.read(source, 0, length, offset);
+    let bytesRead = 0;
+    while (bytesRead < length) {
+      const next = await handle.read(source, bytesRead, length - bytesRead, offset + bytesRead);
+      if (next.bytesRead === 0) throw new Error('DIRECT_INTEGRITY_FAILED');
+      bytesRead += next.bytesRead;
+    }
     const end = offset + bytesRead;
     return {
       size: metadata.size,
-      sourceRevision: fileSourceRevision(metadata),
+      // Older Servers require this field when reading the native HTTP response.
+      sourceRevision: WORKSPACE_DOWNLOAD_REVISION,
       offset,
       bytes: source.subarray(0, bytesRead),
       nextOffset: end < metadata.size ? end : null
@@ -561,14 +579,6 @@ async function readOpenedFileRange(
   } finally {
     await handle.close();
   }
-}
-
-function fileSourceRevision(metadata: Stats): string {
-  return createHash('sha256')
-    .update(
-      [metadata.dev, metadata.ino, metadata.size, metadata.mtimeMs, metadata.ctimeMs].join(':')
-    )
-    .digest('hex');
 }
 
 /** Reads one regular absolute file using the Node account's filesystem permissions. */
@@ -585,7 +595,6 @@ export async function readAbsoluteTextFile(
   readonly nextOffset: number | null;
 }> {
   const { file, metadata } = await resolveAbsoluteFile(requestedPath);
-  if (metadata.size > FILE_READ_LIMIT * 16) throw new Error('FILE_TOO_LARGE');
   if (
     !Number.isSafeInteger(offset) ||
     offset < 0 ||
@@ -594,7 +603,7 @@ export async function readAbsoluteTextFile(
     limit > FILE_READ_LIMIT
   )
     throw new Error('FILE_RANGE_INVALID');
-  const source = await readFile(file);
+  const source = await readTextFileBytes(file, metadata.size, 'FILE_TOO_LARGE');
   const binary = source.includes(0) || !isValidUtf8(source);
   const end = Math.min(source.length, offset + limit);
   if (binary) {
@@ -628,6 +637,21 @@ export async function readAbsoluteTextFile(
     truncated: nextOffset !== null,
     nextOffset
   };
+}
+
+async function readTextFileBytes(
+  path: string,
+  initialSize: number,
+  oversizedCode: 'FILE_TOO_LARGE' | 'FILE_WRITE_CONFLICT'
+): Promise<Buffer> {
+  // Enforce the limit on the bytes read; the resolved size is only an early rejection.
+  if (initialSize > TEXT_FILE_LIMIT) throw new Error(oversizedCode);
+  const handle = await open(path, 'r');
+  try {
+    return await readBoundedFileBytes(handle, TEXT_FILE_LIMIT, oversizedCode);
+  } finally {
+    await handle.close();
+  }
 }
 
 export function normalizeFilePreviewPath(requestedPath: string): string {

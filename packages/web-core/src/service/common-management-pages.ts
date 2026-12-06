@@ -42,6 +42,7 @@ export function createCommonManagementPages(): readonly ManagementPageDefinition
         nodes,
         ...(nodeUpgradeProgress === undefined ? {} : { nodeUpgradeProgress }),
         writable: admin.managementWritable === true,
+        idleUpgradeAdmin: admin.isAdmin === true,
         openRegistrationOnEntry: openNodeRegistrationOnEntry === true
       })
     },

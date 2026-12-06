@@ -256,6 +256,23 @@ const IMAGE_MODEL_PROVIDER_V43_SCHEMA = {
 const NOTIFICATION_PREFERENCES_COLUMN =
   'ALTER TABLE users ADD COLUMN notification_preferences json DEFAULT NULL';
 const WORKBENCH_NOTES_COLUMN = 'ALTER TABLE users ADD COLUMN workbench_notes json DEFAULT NULL';
+const NODE_IDLE_UPGRADE_COLUMN_SQL =
+  "ALTER TABLE nodes ADD COLUMN idle_upgrade_enabled tinyint(1) NOT NULL DEFAULT '1'";
+const NODE_UPGRADE_ATTEMPTS_SQL = `CREATE TABLE \`node_upgrade_attempts\` (
+  \`attempt_id\` varchar(64) NOT NULL,
+  \`node_id\` varchar(128) NOT NULL,
+  \`origin\` enum('MANUAL','AUTO') NOT NULL,
+  \`source_version\` varchar(128) NOT NULL,
+  \`target_version\` varchar(128) NOT NULL,
+  \`state\` enum('WAITING_FOR_RUNS','UPGRADING','SUCCEEDED','FAILED','CANCELLED') NOT NULL,
+  \`created_at\` bigint NOT NULL,
+  \`updated_at\` bigint NOT NULL,
+  \`completed_at\` bigint DEFAULT NULL,
+  \`failure\` json DEFAULT NULL,
+  PRIMARY KEY (\`attempt_id\`),
+  KEY \`node_upgrade_attempts_node_time\` (\`node_id\`,\`created_at\`,\`attempt_id\`),
+  KEY \`node_upgrade_attempts_node_target\` (\`node_id\`,\`target_version\`,\`created_at\`,\`attempt_id\`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`;
 const USERS_SCHEMA_V44 = CORE_MYSQL_SCHEMA_V19['users']!.replace(
   '  PRIMARY KEY',
   "  `browser_use_enabled` tinyint(1) NOT NULL DEFAULT '1',\n  `browser_settings` json DEFAULT NULL,\n  `notification_preferences` json DEFAULT NULL,\n  PRIMARY KEY"
@@ -269,8 +286,9 @@ export const CORE_MYSQL_SCHEMA: MysqlSchema = mysqlSchemaWithoutForeignKeys({
   ...CORE_MYSQL_SCHEMA_V19,
   nodes: CORE_MYSQL_SCHEMA_V19['nodes']!.replace(
     '  `metadata` json NOT NULL,',
-    '  `metadata` json NOT NULL,\n  `upgrade_snapshot` json DEFAULT NULL,'
+    "  `metadata` json NOT NULL,\n  `upgrade_snapshot` json DEFAULT NULL,\n  `idle_upgrade_enabled` tinyint(1) NOT NULL DEFAULT '1',"
   ),
+  node_upgrade_attempts: NODE_UPGRADE_ATTEMPTS_SQL,
   system_settings: CORE_MYSQL_SCHEMA_V19['system_settings']!.replace(
     '`setting_key` varchar(128)',
     '`setting_key` varchar(191)'
@@ -902,6 +920,32 @@ export const CORE_MYSQL_MIGRATIONS = [
       )) as [readonly Record<string, unknown>[], unknown];
       if (rows.length === 0) await connection.execute(WORKBENCH_NOTES_COLUMN);
       await validateMysqlSchema(connection, { users: USERS_SCHEMA_V46 });
+    }
+  },
+  {
+    version: 47,
+    name: 'node_idle_upgrade',
+    checksum: createHash('sha256')
+      .update(JSON.stringify([NODE_IDLE_UPGRADE_COLUMN_SQL, NODE_UPGRADE_ATTEMPTS_SQL]))
+      .digest('hex'),
+    up: async (connection: MysqlMigrationConnection) => {
+      const [rows] = (await connection.execute(
+        "SELECT COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='nodes' AND COLUMN_NAME='idle_upgrade_enabled'"
+      )) as [readonly Record<string, unknown>[], unknown];
+      if (rows.length === 0) await connection.execute(NODE_IDLE_UPGRADE_COLUMN_SQL);
+      else if (
+        rows.length !== 1 ||
+        rows[0]?.COLUMN_TYPE !== 'tinyint(1)' ||
+        rows[0]?.IS_NULLABLE !== 'NO' ||
+        String(rows[0]?.COLUMN_DEFAULT) !== '1'
+      )
+        throw new Error('SERVER_DATABASE_SCHEMA_INVALID');
+      await connection.execute(
+        NODE_UPGRADE_ATTEMPTS_SQL.replace('CREATE TABLE', 'CREATE TABLE IF NOT EXISTS')
+      );
+      await validateMysqlSchema(connection, {
+        node_upgrade_attempts: NODE_UPGRADE_ATTEMPTS_SQL
+      });
     }
   }
 ] as const;

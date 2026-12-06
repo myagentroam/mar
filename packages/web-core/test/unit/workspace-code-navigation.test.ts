@@ -75,14 +75,13 @@ describe('Workspace code navigation', () => {
         .mockResolvedValueOnce(response());
       const query = f.service.navigate(source, { symbol: 'thing' });
       await vi.advanceTimersByTimeAsync(0);
-      expect(f.page.navigationRefreshing.value).toBe(true);
       expect(f.page.navigationLoading.value).toBe(false);
       expect(f.page.navigationTargets.value).toEqual([{ ...target, source: 'DEFINITION' }]);
       expect(f.page.navigationNotice.value).toBe(truncated ? 'INCOMPLETE' : undefined);
       expect(f.page.navigationEmpty.value).toBeUndefined();
       await vi.advanceTimersByTimeAsync(1000);
       await query;
-      expect(f.page.navigationRefreshing.value).toBe(false);
+      expect(f.page.navigationLoading.value).toBe(false);
       expect(f.page.navigationNotice.value).toBeUndefined();
       expect(f.page.navigationTargets.value).toEqual([]);
       expect(f.page.navigationEmpty.value).toBe('SYMBOL');
@@ -95,12 +94,12 @@ describe('Workspace code navigation', () => {
     f.request.mockResolvedValueOnce(response({ state: 'STALE' }));
     const query = f.service.navigate(source, { symbol: 'thing' });
     await vi.advanceTimersByTimeAsync(0);
-    expect(f.page.navigationRefreshing.value).toBe(true);
+    expect(f.page.navigationLoading.value).toBe(true);
     expect(f.page.navigationEmpty.value).toBeUndefined();
     expect(f.page.navigationNotice.value).toBeUndefined();
     f.service.clear(1);
     await query;
-    expect(f.page.navigationRefreshing.value).toBe(false);
+    expect(f.page.navigationLoading.value).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
     expect(f.request).toHaveBeenCalledOnce();
   });
@@ -271,7 +270,7 @@ describe('Workspace code navigation', () => {
       expect(f.page.navigationNotice.value).toBe(failure === 'limit' ? 'LIMITED' : undefined);
       expect(f.page.navigationTargets.value).toEqual([{ ...target, source: 'DEFINITION' }]);
       expect(f.page.navigationEmpty.value).toBeUndefined();
-      expect(f.page.navigationRefreshing.value).toBe(false);
+      expect(f.page.navigationLoading.value).toBe(false);
     }
   );
 

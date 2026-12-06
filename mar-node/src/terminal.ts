@@ -93,6 +93,8 @@ export interface TerminalManagerOptions {
   readonly ptyFactory?: TerminalPtyFactory;
   readonly pipeFactory?: TerminalPipeFactory;
   readonly terminate?: (process: ManagedProcess, platform: TerminalPlatform) => Promise<void>;
+  /** Admission gate shared by every terminal entry (shell/command/copy/computer) at spawn time. */
+  readonly assertCanOpen?: () => void;
 }
 
 export interface TerminalSummary {
@@ -199,6 +201,7 @@ export class TerminalManager {
   private readonly frameListeners = new Set<(frame: TerminalDataFrame) => void>();
   private readonly summaryListeners = new Set<TerminalSummaryListener>();
   private idleTimer: NodeJS.Timeout | undefined;
+  private readonly assertCanOpen: () => void;
 
   constructor(options: TerminalManagerOptions = {}) {
     this.platform =
@@ -230,6 +233,7 @@ export class TerminalManager {
       throw new Error('TERMINAL_CONFIG_INVALID');
     }
     this.now = options.now ?? Date.now;
+    this.assertCanOpen = options.assertCanOpen ?? (() => {});
     this.pooledPty = options.ptyFactory === undefined;
     this.ptyFactory =
       options.ptyFactory ??
@@ -257,6 +261,14 @@ export class TerminalManager {
 
   availableProfiles(): readonly Pick<TerminalProfile, 'id' | 'label' | 'isDefault'>[] {
     return this.profiles.map(({ id, label, isDefault }) => ({ id, label, isDefault }));
+  }
+
+  /** A closed summary can precede release of the native terminal host. */
+  hasActiveTerminals(): boolean {
+    return (
+      this.closing.size > 0 ||
+      [...this.terminals.values()].some((terminal) => terminal.state === 'RUNNING')
+    );
   }
 
   limits(): {
@@ -348,6 +360,8 @@ export class TerminalManager {
         },
     openComputer?: (id: string) => TerminalPipe
   ): TerminalSummary {
+    // Every terminal entry spawns here; gate at the spawn boundary, not per operation alias.
+    this.assertCanOpen();
     const profileId = input.profileId ?? this.profiles.find((profile) => profile.isDefault)?.id;
     if (typeof profileId !== 'string') throw new Error('TERMINAL_PROFILE_INVALID');
     const profile = this.profiles.find((candidate) => candidate.id === profileId);

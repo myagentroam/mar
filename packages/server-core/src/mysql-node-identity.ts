@@ -9,7 +9,11 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Pool, PoolConnection, RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import type { ResourceOwnership } from '@myagentroam/protocol';
 import type { StoredNode } from './node-identity.js';
-import type { StoredNodeUpgrade } from './node-upgrade-progress.js';
+import type {
+  NodeUpgradeAttemptRecord,
+  NodeUpgradeHistoryPage,
+  StoredNodeUpgrade
+} from './node-upgrade-progress.js';
 import { lockMysqlUsers } from './mysql-reference-store.js';
 import { removeScheduledTaskIndex } from './scheduled-task-index.js';
 export interface NodeIdentityAuditEvent extends AuditEvent {
@@ -19,7 +23,8 @@ export interface NodeIdentityAuditEvent extends AuditEvent {
     | 'node_display_name_updated'
     | 'node_display_name_cleared'
     | 'node_revoked'
-    | 'node_deleted';
+    | 'node_deleted'
+    | 'node_idle_upgrade_updated';
   readonly actorUserId?: number;
   readonly nodeId?: string;
 }
@@ -249,10 +254,15 @@ export class MysqlNodeIdentityStorage {
 
   async updateNodeUpgrade<T>(
     nodeId: string,
-    update: (current: StoredNodeUpgrade | null) => {
+    update: (
+      current: StoredNodeUpgrade | null,
+      latestTargetAttempt?: NodeUpgradeAttemptRecord
+    ) => {
       readonly next: StoredNodeUpgrade | null;
       readonly result: T;
-    }
+      readonly history?: NodeUpgradeAttemptRecord;
+    },
+    options?: { readonly autoPauseTarget?: string }
   ): Promise<T> {
     const connection = await this.raw.getConnection();
     try {
@@ -270,16 +280,118 @@ export class MysqlNodeIdentityStorage {
           : ((typeof rawSnapshot === 'string'
               ? JSON.parse(rawSnapshot)
               : rawSnapshot) as StoredNodeUpgrade);
-      const { next, result } = update(current);
+      // History writes share this nodes-row lock, so reading the latest attempt of the
+      // pause target inside the transaction is linearizable with the reservation.
+      let latestTargetAttempt: NodeUpgradeAttemptRecord | undefined;
+      if (options?.autoPauseTarget !== undefined) {
+        const [attemptRows] = await connection.execute<RowDataPacket[]>(
+          `SELECT * FROM node_upgrade_attempts WHERE node_id=? AND target_version=?
+           ORDER BY created_at DESC,attempt_id DESC LIMIT 1`,
+          [nodeId, options.autoPauseTarget]
+        );
+        if (attemptRows[0]) latestTargetAttempt = mysqlUpgradeAttempt(attemptRows[0]);
+      }
+      const { next, result, history } = update(current, latestTargetAttempt);
       if (next !== current) {
         await connection.execute('UPDATE nodes SET upgrade_snapshot=? WHERE id=?', [
           next === null ? null : JSON.stringify(next),
           nodeId
         ]);
       }
+      if (history !== undefined) {
+        await connection.execute(
+          `INSERT INTO node_upgrade_attempts
+             (attempt_id,node_id,origin,source_version,target_version,state,created_at,updated_at,completed_at,failure)
+             VALUES (?,?,?,?,?,?,?,?,?,?)
+             ON DUPLICATE KEY UPDATE state=VALUES(state),updated_at=VALUES(updated_at),
+               completed_at=VALUES(completed_at),failure=VALUES(failure)`,
+          [
+            history.attemptId,
+            history.nodeId,
+            history.origin,
+            history.sourceVersion,
+            history.targetVersion,
+            history.state,
+            history.createdAt,
+            history.updatedAt,
+            history.completedAt ?? null,
+            history.failure === undefined ? null : JSON.stringify(history.failure)
+          ]
+        );
+      }
       await connection.commit();
       return result;
     } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
+  async listNodeUpgradeAttempts(
+    nodeId: string,
+    page: NodeUpgradeHistoryPage
+  ): Promise<{ attempts: readonly NodeUpgradeAttemptRecord[]; total: number }> {
+    const predicate =
+      page.targetVersion === undefined ? 'node_id=?' : 'node_id=? AND target_version=?';
+    const params = page.targetVersion === undefined ? [nodeId] : [nodeId, page.targetVersion];
+    const [counts] = await this.raw.execute<RowDataPacket[]>(
+      `SELECT COUNT(*) AS total FROM node_upgrade_attempts WHERE ${predicate}`,
+      params
+    );
+    const [rows] = await this.raw.execute<RowDataPacket[]>(
+      `SELECT * FROM node_upgrade_attempts WHERE ${predicate}
+       ORDER BY created_at DESC,attempt_id DESC LIMIT ? OFFSET ?`,
+      [...params, String(page.limit), String(page.offset)]
+    );
+    return {
+      total: Number(counts[0]?.['total'] ?? 0),
+      attempts: rows.map(mysqlUpgradeAttempt)
+    };
+  }
+
+  async updateNodeIdleUpgradeEnabled(
+    nodeId: string,
+    enabled: boolean,
+    actorUserId: number
+  ): Promise<boolean> {
+    const connection = await this.raw.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [rows] = await connection.execute<RowDataPacket[]>(
+        'SELECT id,display_name,owner_type,owner_organization_id,idle_upgrade_enabled FROM nodes WHERE id=? FOR UPDATE',
+        [nodeId]
+      );
+      const before = rows[0];
+      if (!before) {
+        await connection.rollback();
+        return false;
+      }
+      await connection.execute('UPDATE nodes SET idle_upgrade_enabled=?,updated_at=? WHERE id=?', [
+        enabled ? 1 : 0,
+        this.now(),
+        nodeId
+      ]);
+      this.recordAudit(connection, {
+        eventType: 'node_idle_upgrade_updated',
+        actorUserId,
+        nodeId,
+        targetName: String(before['display_name'] ?? nodeId),
+        ...(before['owner_organization_id'] == null
+          ? {}
+          : { organizationId: Number(before['owner_organization_id']) }),
+        metadata: JSON.stringify({
+          ownerType: before['owner_type'],
+          enabled,
+          previousEnabled: Boolean(before['idle_upgrade_enabled'])
+        })
+      });
+      await connection.commit();
+      commitMysqlAudits(connection);
+      return true;
+    } catch (error) {
+      discardMysqlAudits(connection);
       await connection.rollback();
       throw error;
     } finally {
@@ -303,6 +415,14 @@ export class MysqlNodeIdentityStorage {
       'SELECT * FROM nodes ORDER BY created_at,id'
     );
     return rows.map(mysqlStoredNode);
+  }
+
+  /** Narrow per-ID registry read for policy evaluation; no lock, no list scan. */
+  async getNode(nodeId: string): Promise<StoredNode | undefined> {
+    const [rows] = await this.raw.execute<RowDataPacket[]>('SELECT * FROM nodes WHERE id=?', [
+      nodeId
+    ]);
+    return rows[0] === undefined ? undefined : mysqlStoredNode(rows[0]);
   }
 
   async listNodesForUser(userId: number): Promise<readonly StoredNode[]> {
@@ -500,6 +620,7 @@ export class MysqlNodeIdentityStorage {
     );
     await connection.execute('DELETE FROM session_shares WHERE node_id=?', [nodeId]);
     await removeScheduledTaskIndex(connection, { nodeId });
+    await connection.execute('DELETE FROM node_upgrade_attempts WHERE node_id=?', [nodeId]);
     await connection.execute('DELETE FROM workspaces WHERE node_id=?', [nodeId]);
     await connection.execute('DELETE FROM node_credentials WHERE node_id=?', [nodeId]);
     const [result] = await connection.execute<ResultSetHeader>('DELETE FROM nodes WHERE id=?', [
@@ -510,6 +631,27 @@ export class MysqlNodeIdentityStorage {
 }
 function randomToken(): string {
   return randomBytes(32).toString('base64url');
+}
+function mysqlUpgradeAttempt(row: RowDataPacket): NodeUpgradeAttemptRecord {
+  const rawFailure: unknown = row['failure'];
+  const failure =
+    rawFailure == null
+      ? undefined
+      : ((typeof rawFailure === 'string'
+          ? JSON.parse(rawFailure)
+          : rawFailure) as NodeUpgradeAttemptRecord['failure']);
+  return {
+    attemptId: String(row['attempt_id']),
+    nodeId: String(row['node_id']),
+    origin: row['origin'] === 'AUTO' ? 'AUTO' : 'MANUAL',
+    sourceVersion: String(row['source_version']),
+    targetVersion: String(row['target_version']),
+    state: String(row['state']) as NodeUpgradeAttemptRecord['state'],
+    createdAt: Number(row['created_at']),
+    updatedAt: Number(row['updated_at']),
+    ...(row['completed_at'] == null ? {} : { completedAt: Number(row['completed_at']) }),
+    ...(failure === undefined ? {} : { failure })
+  };
 }
 function sha256(value: string): string {
   return createHash('sha256').update(value).digest('base64url');
@@ -523,6 +665,8 @@ function mysqlStoredNode(row: RowDataPacket): StoredNode {
     metadata:
       typeof row['metadata'] === 'string' ? row['metadata'] : JSON.stringify(row['metadata']),
     disabled: Boolean(row['disabled']),
-    lastHeartbeatAt: row['last_heartbeat_at'] === null ? null : Number(row['last_heartbeat_at'])
+    lastHeartbeatAt: row['last_heartbeat_at'] === null ? null : Number(row['last_heartbeat_at']),
+    idleUpgradeEnabled:
+      row['idle_upgrade_enabled'] === undefined ? true : Boolean(row['idle_upgrade_enabled'])
   };
 }

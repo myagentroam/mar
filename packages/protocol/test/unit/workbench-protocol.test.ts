@@ -1003,7 +1003,10 @@ describe('Workbench protocol contracts', () => {
       NODE_PROTOCOL_VERSION,
       NODE_PROTOCOL_VERSION + 1
     ])
-      expect(nodeEnvelopeSchema.parse({ ...envelope, version }).version).toBe(version);
+      expect(nodeEnvelopeSchema.parse({ ...envelope, version, futureField: true })).toEqual({
+        ...envelope,
+        version
+      });
     for (const version of [0, -1, 3.5, '3', undefined, Number.MAX_SAFE_INTEGER + 1])
       expect(nodeEnvelopeSchema.safeParse({ ...envelope, version }).success).toBe(false);
   });
@@ -1013,18 +1016,6 @@ describe('Workbench protocol contracts', () => {
       capabilityAvailabilitySchema.safeParse({ available: true, reasonCode: null }).success
     ).toBe(true);
     expect(
-      nodeCapabilitiesSchema.safeParse({
-        platform: 'linux',
-        architecture: 'x64',
-        nodeVersion: 'v24.0.0',
-        metadata: Object.fromEntries(
-          Array.from({ length: 17 }, (_, index) => [`key${index}`, 'x'])
-        ),
-        codex: { available: false },
-        claudeCode: { available: false }
-      }).success
-    ).toBe(false);
-    expect(
       capabilityAvailabilitySchema.safeParse({ available: false, reasonCode: 'PTY_UNAVAILABLE' })
         .success
     ).toBe(true);
@@ -1033,6 +1024,83 @@ describe('Workbench protocol contracts', () => {
     ).toBe(false);
     expect(
       capabilityAvailabilitySchema.safeParse({ available: false, reasonCode: null }).success
+    ).toBe(false);
+  });
+
+  it('drops additive fields at each level of a Node capability report', () => {
+    const report = {
+      platform: 'linux',
+      architecture: 'x64',
+      nodeVersion: 'v24.0.0',
+      metadata: {
+        osRelease: '6.8.0',
+        runtimeCommands: [{ id: 'git', command: 'git', available: true }],
+        upgradeProgress: { apiVersion: 1 }
+      },
+      codex: { available: false },
+      claudeCode: { available: false },
+      conversationHosting: {
+        state: 'DISABLED',
+        apiVersion: 1,
+        acceptsNewConversations: false,
+        supportsExistingConversations: false,
+        capacity: 'AVAILABLE'
+      },
+      promptCompletion: { apiVersion: 1 },
+      chatgptLogin: { apiVersion: 1, loopback: true },
+      workspaceDirectTransfer: {
+        apiVersion: 3,
+        transport: true,
+        upload: true,
+        download: true,
+        range: true,
+        gitCommitBlob: true,
+        maxChunkBytes: 256 * 1024
+      },
+      terminalDirect: { apiVersion: 1, transport: true },
+      browser: { apiVersion: 1, nodeGeneration: 'generation-1', ice: false },
+      remoteDesktop: {
+        apiVersion: 1,
+        available: false,
+        nodeGeneration: 'generation-1',
+        reasonCode: 'DESKTOP_UNAVAILABLE'
+      },
+      sessionAside: { apiVersion: 1 },
+      scheduledTasks: { apiVersion: 2 },
+      sessionGroups: { apiVersion: 1 }
+    };
+    const extra = { futureField: true };
+    expect(
+      nodeCapabilitiesSchema.parse({
+        ...Object.fromEntries(
+          Object.entries(report).map(([key, value]) => [
+            key,
+            typeof value === 'object' ? { ...value, ...extra } : value
+          ])
+        ),
+        ...extra,
+        metadata: {
+          ...report.metadata,
+          ...extra,
+          runtimeCommands: report.metadata.runtimeCommands.map((command) => ({
+            ...command,
+            ...extra
+          })),
+          upgradeProgress: { ...report.metadata.upgradeProgress, ...extra }
+        }
+      })
+    ).toEqual(report);
+    expect(
+      nodeCapabilitiesSchema.safeParse({
+        ...report,
+        metadata: { ...report.metadata, upgradeProgress: { apiVersion: 2, ...extra } }
+      }).success
+    ).toBe(false);
+    expect(
+      nodeCapabilitiesSchema.safeParse({
+        ...report,
+        metadata: { runtimeCommands: Array(17).fill(report.metadata.runtimeCommands[0]) }
+      }).success
     ).toBe(false);
   });
 

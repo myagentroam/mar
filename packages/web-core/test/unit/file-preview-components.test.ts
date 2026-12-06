@@ -688,18 +688,19 @@ describe.each(['zh-CN', 'en-US'] as const)('public file preview components (%s)'
       targetLine: undefined
     };
 
-    const preparing = await render(WorkspaceFilePage, { ...base, navigationLoading: true });
-    expect(preparing).toContain(i18n.global.t('fileEditor.preparingNavigation'));
+    const searching = await render(WorkspaceFilePage, { ...base, navigationLoading: true });
+    expect(searching).toContain(i18n.global.t('fileEditor.searchingNavigation'));
 
     const noDefinition = await render(WorkspaceFilePage, {
       ...base,
       navigationEmpty: 'SYMBOL'
     });
-    expect(noDefinition).toContain(i18n.global.t('fileEditor.noDefinition'));
+    expect(noDefinition).toContain(i18n.global.t('fileEditor.noSymbolMatch'));
+    expect(noDefinition).toContain('role="status"');
 
     const noFileTarget = await render(WorkspaceFilePage, { ...base, navigationEmpty: 'FILE' });
     expect(noFileTarget).toContain(i18n.global.t('fileEditor.noFileTarget'));
-    expect(noFileTarget).not.toContain(i18n.global.t('fileEditor.noDefinition'));
+    expect(noFileTarget).not.toContain(i18n.global.t('fileEditor.noSymbolMatch'));
 
     for (const notice of ['LIMITED', 'UNAVAILABLE'] as const) {
       const html = await render(WorkspaceFilePage, { ...base, navigationNotice: notice });
@@ -710,7 +711,7 @@ describe.each(['zh-CN', 'en-US'] as const)('public file preview components (%s)'
       );
       expect(html).toContain('role="status"');
       expect(html).not.toContain('role="alert"');
-      expect(html).not.toContain(i18n.global.t('fileEditor.noDefinition'));
+      expect(html).not.toContain(i18n.global.t('fileEditor.noSymbolMatch'));
       expect(html).not.toContain('SYMBOL_INDEX_');
     }
 

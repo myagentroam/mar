@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import type { Stats } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, realpath, rm, writeFile } from 'node:fs/promises';
 import { imageRefSchema } from '@myagentroam/protocol';
 import type { CodexComposerInput } from '../runner/codex/codex-app-server.js';
 import type { NodeAgentSession } from '../session/contracts.js';
@@ -13,6 +13,7 @@ import {
   type SessionAttachmentRetention
 } from './attachment-domain-state.js';
 import { MAX_GIF_PREVIEW_SOURCE_BYTES } from './image-preview-service.js';
+import { readImagePreviewBytes } from './image-preview-file.js';
 
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 const IMAGE_CACHE_TTL_MS = 60 * 60_000;
@@ -556,14 +557,13 @@ export class RunAttachmentService {
       const relation = relative(actualRoot, actualPath);
       if (relation.length === 0 || relation.startsWith('..') || isAbsolute(relation))
         return undefined;
-      const info = await lstat(actualPath);
-      if (!info.isFile() || info.size <= 0) return undefined;
-      if (gifPreview) assertGifPreviewSize(info.size);
-      if (info.size > MAX_ATTACHMENT_BYTES) return undefined;
-      const bytes = gifPreview
-        ? await readNativeGifPreview(actualPath, info)
-        : await readFile(actualPath);
-      if (bytes === undefined) return undefined;
+      const bytes = await readNativeImageFile(
+        actualPath,
+        gifPreview
+          ? Math.min(MAX_GIF_PREVIEW_SOURCE_BYTES, MAX_ATTACHMENT_BYTES)
+          : MAX_ATTACHMENT_BYTES
+      );
+      if (bytes === undefined || bytes.length === 0) return undefined;
       return {
         name: source.name,
         mime: source.mime,
@@ -620,24 +620,17 @@ function assertGifPreviewSize(size: number): void {
 }
 
 /** Bind the byte budget to the opened file, not to a path that can change before reading. */
-async function readNativeGifPreview(path: string, expected: Stats): Promise<Buffer | undefined> {
-  const file = await open(path, 'r');
+async function readNativeImageFile(path: string, maxBytes: number): Promise<Buffer | undefined> {
+  // Reject special files on the opened handle without blocking on a POSIX FIFO.
+  const flags =
+    process.platform === 'win32'
+      ? constants.O_RDONLY
+      : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+  const file = await open(path, flags);
   try {
-    const before = await file.stat();
-    if (!before.isFile() || before.dev !== expected.dev || before.ino !== expected.ino)
-      return undefined;
-    assertGifPreviewSize(before.size);
-    if (before.size <= 0 || before.size > MAX_ATTACHMENT_BYTES) return undefined;
-    const bytes = Buffer.allocUnsafe(before.size);
-    let offset = 0;
-    while (offset < bytes.length) {
-      const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
-      if (bytesRead === 0) return undefined;
-      offset += bytesRead;
-    }
-    const after = await file.stat();
-    assertGifPreviewSize(after.size);
-    return after.size === before.size ? bytes : undefined;
+    const metadata = await file.stat();
+    if (!metadata.isFile()) return undefined;
+    return await readImagePreviewBytes(file, metadata.size, maxBytes);
   } finally {
     await file.close();
   }

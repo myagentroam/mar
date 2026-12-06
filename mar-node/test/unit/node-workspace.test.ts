@@ -381,7 +381,7 @@ describe('Node path and reconnection safety', () => {
   });
 
   it.each(['workspace-relative', 'absolute'] as const)(
-    'reports the opened %s file revision after a same-size replacement',
+    'reads the opened %s file after a same-size replacement without generating a revision',
     async (kind) => {
       const root = await temporaryDirectory();
       const path = join(root, 'content.bin');
@@ -403,8 +403,7 @@ describe('Node path and reconnection safety', () => {
         const current = await read();
         expect(current.size).toBe(first.size);
         expect(current.bytes).toEqual(Buffer.of(3));
-        expect(current.sourceRevision).not.toBe(first.sourceRevision);
-        expect(current.sourceRevision).toBe((await read()).sourceRevision);
+        expect(current.sourceRevision).toBe(first.sourceRevision);
       } finally {
         openFile.mockReset();
       }

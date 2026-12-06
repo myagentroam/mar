@@ -69,6 +69,10 @@ export function createTestNodeControl(
       recentRuns: (...args) => consumers.recentRuns(...args),
       recentRunDisconnected: (...args) => consumers.recentRunDisconnected(...args),
       sessionGroupChanged: (...args) => consumers.sessionGroupChanged(...args),
+      get nodeUpgradeProgress() {
+        return consumers.nodeUpgradeProgress;
+      },
+      nodeIdleUpgradeConsider: (nodeId) => consumers.nodeIdleUpgradeConsider?.(nodeId),
       modelUsage: { consume: (...args) => consumers.modelUsage.consume(...args) },
       notificationChannels: { send: (...args) => consumers.notificationChannels.send(...args) },
       scheduleAuthorizer: (...args) => consumers.scheduleAuthorizer(...args),

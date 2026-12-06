@@ -39,6 +39,8 @@ export interface NodeDetailsData {
     | undefined;
   readonly connected?: boolean | undefined;
   readonly disabled?: boolean | undefined;
+  /** Registry-authoritative preference; absent means older Server, no switch shown. */
+  readonly idleUpgradeEnabled?: boolean | undefined;
   readonly manageable?: boolean | undefined;
   readonly secretManageable?: boolean | undefined;
   readonly capabilities?:
@@ -90,5 +92,8 @@ export interface NodeDetailsProps {
   nodeRefreshable?: boolean;
   nodeRefreshing?: boolean;
   upgrade?: NodeDetailsUpgradeState | undefined;
+  /** Node management context only; the ordinary workbench never shows admin history. */
+  idleUpgradeAdmin?: boolean | undefined;
+  idleUpgradeFrozen?: boolean | undefined;
   request: <T>(path: string, init?: RequestInit) => Promise<T>;
 }

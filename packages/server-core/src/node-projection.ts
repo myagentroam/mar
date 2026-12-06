@@ -1,7 +1,43 @@
-import {
-  remoteDesktopCapabilitySchema,
-  scheduledTasksCapabilitySchema
-} from '@myagentroam/protocol';
+import { nodeCapabilitiesSchema, nodeMetadataSchema } from '@myagentroam/protocol';
+import { z } from 'zod';
+
+const publicCapabilityFields = nodeCapabilitiesSchema.innerType().pick({
+  codex: true,
+  claudeCode: true,
+  openCode: true,
+  marAgent: true,
+  marAgentRuntimeCredentials: true,
+  chatgptLogin: true,
+  promptCompletion: true,
+  conversationHosting: true,
+  computerUse: true,
+  remoteDesktop: true,
+  scheduledTasks: true
+}).shape;
+const publicMetadataFields = nodeMetadataSchema
+  .unwrap()
+  .omit({
+    codex: true,
+    claudeCode: true,
+    openCode: true,
+    marAgent: true
+  })
+  .extend({ ownerType: z.enum(['PERSONAL', 'ORGANIZATION']) }).shape;
+
+// Stored snapshots are display data, not a fresh report. An invalid or absent field must not hide
+// other valid facts, and only parsed fields may be published.
+function projectStoredFields<Shape extends z.ZodRawShape>(
+  fields: Shape,
+  stored: Record<string, unknown>
+): Partial<z.output<z.ZodObject<Shape>>> {
+  return Object.fromEntries(
+    Object.entries(fields).flatMap(([key, schema]) => {
+      if (!Object.hasOwn(stored, key)) return [];
+      const parsed = schema.safeParse(stored[key]);
+      return parsed.success ? [[key, parsed.data]] : [];
+    })
+  ) as Partial<z.output<z.ZodObject<Shape>>>;
+}
 
 export function publicNode<
   T extends {
@@ -12,7 +48,7 @@ export function publicNode<
     readonly lastHeartbeatAt: number | null;
   }
 >(node: T) {
-  let metadata: unknown = {};
+  let stored: Record<string, unknown> = {};
   try {
     const parsedMetadata: unknown = JSON.parse(node.metadata);
     if (
@@ -20,51 +56,19 @@ export function publicNode<
       parsedMetadata !== null &&
       !Array.isArray(parsedMetadata)
     )
-      metadata = parsedMetadata;
+      stored = parsedMetadata as Record<string, unknown>;
   } catch {
     // Corrupt persisted metadata does not leak an internal database error.
   }
-  const info = metadata as Record<string, unknown>;
-  const desktop = remoteDesktopCapabilitySchema.safeParse(info['remoteDesktop']);
-  const scheduledTasks = scheduledTasksCapabilitySchema.safeParse(info['scheduledTasks']);
+  const info = projectStoredFields(publicMetadataFields, stored);
+  const capabilities = projectStoredFields(publicCapabilityFields, stored);
   return {
     ...node,
-    platform: typeof info['platform'] === 'string' ? info['platform'] : 'unknown',
-    architecture: typeof info['architecture'] === 'string' ? info['architecture'] : 'unknown',
-    nodeAppVersion: typeof info['nodeAppVersion'] === 'string' ? info['nodeAppVersion'] : 'unknown',
-    nodeVersion: typeof info['nodeVersion'] === 'string' ? info['nodeVersion'] : 'unknown',
-    capabilities: {
-      ...(typeof info['codex'] === 'object' && info['codex'] !== null
-        ? { codex: info['codex'] }
-        : {}),
-      ...(typeof info['claudeCode'] === 'object' && info['claudeCode'] !== null
-        ? { claudeCode: info['claudeCode'] }
-        : {}),
-      ...(typeof info['openCode'] === 'object' && info['openCode'] !== null
-        ? { openCode: info['openCode'] }
-        : {}),
-      ...(typeof info['marAgent'] === 'object' && info['marAgent'] !== null
-        ? { marAgent: info['marAgent'] }
-        : {}),
-      ...(typeof info['marAgentRuntimeCredentials'] === 'object' &&
-      info['marAgentRuntimeCredentials'] !== null
-        ? { marAgentRuntimeCredentials: info['marAgentRuntimeCredentials'] }
-        : {}),
-      ...(typeof info['chatgptLogin'] === 'object' && info['chatgptLogin'] !== null
-        ? { chatgptLogin: info['chatgptLogin'] }
-        : {}),
-      ...(typeof info['promptCompletion'] === 'object' && info['promptCompletion'] !== null
-        ? { promptCompletion: info['promptCompletion'] }
-        : {}),
-      ...(typeof info['conversationHosting'] === 'object' && info['conversationHosting'] !== null
-        ? { conversationHosting: info['conversationHosting'] }
-        : {}),
-      ...(typeof info['computerUse'] === 'object' && info['computerUse'] !== null
-        ? { computerUse: info['computerUse'] }
-        : {}),
-      ...(desktop.success ? { remoteDesktop: desktop.data } : {}),
-      ...(scheduledTasks.success ? { scheduledTasks: scheduledTasks.data } : {})
-    },
-    metadata: info
+    platform: info.platform ?? 'unknown',
+    architecture: info.architecture ?? 'unknown',
+    nodeAppVersion: info.nodeAppVersion ?? 'unknown',
+    nodeVersion: info.nodeVersion ?? 'unknown',
+    capabilities,
+    metadata: { ...info, ...capabilities }
   };
 }

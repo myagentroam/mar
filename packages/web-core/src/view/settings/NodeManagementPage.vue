@@ -9,6 +9,8 @@ defineProps<{
   readonly openRegistrationOnEntry?: boolean;
   readonly nodes?: readonly NodeSummary[];
   readonly nodeUpgradeProgress?: Readonly<Record<string, NodeUpgradeProgress | null>> | undefined;
+  /** ADMIN-only administrative idle-upgrade context (Server enforces the same). */
+  readonly idleUpgradeAdmin?: boolean | undefined;
 }>();
 
 const emit = defineEmits<{ changed: [] }>();
@@ -21,6 +23,7 @@ const emit = defineEmits<{ changed: [] }>();
     :open-registration-on-entry="openRegistrationOnEntry"
     :nodes="nodes"
     :node-upgrade-progress="nodeUpgradeProgress"
+    :idle-upgrade-admin="idleUpgradeAdmin === true"
     resource-type="NODE"
     @changed="emit('changed')"
   />

@@ -1,9 +1,14 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { isAllowedOrigin } from './auth.js';
-import { protectedAdmin, validCsrf, type SessionLookup } from './session.js';
+import {
+  protectedAdmin,
+  protectedManagementAdmin,
+  validCsrf,
+  type SessionLookup
+} from './session.js';
 import { sendError } from './http-errors.js';
 import { publicNode } from './node-projection.js';
-import { requestUserNode } from './workspace-http-support.js';
+import { parseBoundedInteger, requestUserNode } from './workspace-http-support.js';
 import type { SessionRunNodeControl } from './session-run-contracts.js';
 import type { NodeUpgradeService } from './node-upgrade-service.js';
 import type { NodeUpgradeProgress } from './node-upgrade-progress.js';
@@ -157,10 +162,15 @@ export function registerNodeUpgradeRoutes(input: {
           const supportsProgress =
             nodeControl.upgradeCapabilities?.(node.id)?.metadata?.upgradeProgress?.apiVersion === 1;
           const attempt = supportsProgress
-            ? await input.progress?.begin(node.id, availability.targetVersion, {
-                userId: admin.userId,
-                sessionHash: admin.sessionHash
-              })
+            ? await input.progress?.begin(
+                node.id,
+                availability.targetVersion,
+                {
+                  userId: admin.userId,
+                  sessionHash: admin.sessionHash
+                },
+                { origin: 'MANUAL', sourceVersion: projection.nodeAppVersion }
+              )
             : undefined;
           if (attempt?.existing)
             return reply.code(202).send({
@@ -178,8 +188,11 @@ export function registerNodeUpgradeRoutes(input: {
             });
           } catch (error) {
             const code = definiteNodeRejection(error);
-            if (attempt !== undefined && code !== undefined)
-              await input.progress!.failBeforeHandoff(node.id, attempt.attemptId, code);
+            if (attempt !== undefined && code !== undefined) {
+              if (code === 'NODE_UPGRADE_BUSY')
+                await input.progress!.discardBusy(node.id, attempt.attemptId);
+              else await input.progress!.failBeforeHandoff(node.id, attempt.attemptId, code);
+            }
             throw error;
           }
           if (attempt !== undefined) await input.progress!.markAccepted(node.id, attempt.attemptId);
@@ -189,5 +202,27 @@ export function registerNodeUpgradeRoutes(input: {
         }
       }
     );
+  }
+  if (input.progress !== undefined) {
+    const progress = input.progress;
+    app.get<{
+      Params: { nodeId: string };
+      Querystring: { offset?: string; limit?: string };
+    }>('/api/nodes/:nodeId/upgrade-history', async (request, reply) => {
+      // History is an administrative projection; target management alone is not sufficient.
+      const admin = protectedManagementAdmin(database, request, reply);
+      if (admin === undefined) return;
+      try {
+        await authorize(admin.userId, request.params.nodeId);
+        const offset = parseBoundedInteger(request.query.offset ?? '0', 0, 1_000_000);
+        const limit = parseBoundedInteger(request.query.limit ?? '20', 1, 100);
+        if (offset === undefined || limit === undefined)
+          return sendError(reply, 400, 'NODE_UPGRADE_HISTORY_QUERY_INVALID');
+        // Offline Nodes keep readable history; authorization is per target Node.
+        return reply.send(await progress.history(request.params.nodeId, { offset, limit }));
+      } catch (error) {
+        return databaseError(reply, error);
+      }
+    });
   }
 }
