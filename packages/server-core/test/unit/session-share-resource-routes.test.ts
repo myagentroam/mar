@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { serializeComposerTag } from '@myagentroam/protocol';
 import { registerSessionShareResourceRoutes } from '../../src/session-share-resource-routes.js';
 import type { SessionShares } from '../../src/session-shares.js';
-import { sendError } from '../../src/http-errors.js';
 import { databaseError } from '../../src/domain-errors.js';
+import { NodeRequestError } from '../../src/node-request-error.js';
 
 interface QueueItem {
   queueItemId: string;
@@ -19,7 +19,7 @@ afterEach(async () => {
   await Promise.all(apps.splice(0).map((app) => app.close()));
 });
 
-async function fixture(handleError?: typeof databaseError) {
+async function fixture() {
   const app = Fastify();
   apps.push(app);
   let active = true;
@@ -57,7 +57,11 @@ async function fixture(handleError?: typeof databaseError) {
           ids.length !== items.length ||
           ids.some((id) => !items.some((item) => item.queueItemId === id))
         )
-          throw new Error('QUEUE_VERSION_CONFLICT');
+          throw new NodeRequestError(
+            { error: 'QUEUE_VERSION_CONFLICT', message: 'The queue order changed.' },
+            'node-reorder',
+            'node'
+          );
       }
       return { queue: { version: 4, paused: false, items } };
     }
@@ -94,11 +98,7 @@ async function fixture(handleError?: typeof databaseError) {
   app.register(
     async (scope) => {
       const requests = new WeakMap<FastifyRequest, typeof resolved>();
-      scope.setErrorHandler((error, _request, reply) => {
-        if (handleError !== undefined) return handleError(reply, error);
-        const code = error instanceof Error ? error.message : 'NODE_RESPONSE_INVALID';
-        return sendError(reply, code === 'QUEUE_VERSION_CONFLICT' ? 409 : 404, code);
-      });
+      scope.setErrorHandler((error, _request, reply) => databaseError(reply, error));
       scope.addHook('preHandler', async (request) => {
         requests.set(request, await resolve(request as Parameters<typeof resolve>[0]));
       });
@@ -251,7 +251,7 @@ describe('Session-share resource routes', () => {
     ] as const;
     for (const attempt of attempts) {
       const response = await f.app.inject(attempt);
-      expect(response.statusCode).toBe(404);
+      expect(response.statusCode).toBe(400);
       expect(response.json().error.code).toBe('QUEUE_ITEM_INVALID');
     }
     expect(f.requestNode.mock.calls.map((call) => call[1])).toEqual([
@@ -285,14 +285,21 @@ describe('Session-share resource routes', () => {
       }
     ]);
 
-    const crossSession = await f.app.inject({
-      method: 'PUT',
-      url: '/api/session-shares/share-one/queue',
-      payload: { expectedVersion: 4, queueItemIds: ['own-item', 'other-item'] }
-    });
-    expect(crossSession.statusCode).toBe(409);
-    expect(crossSession.json().error.code).toBe('QUEUE_VERSION_CONFLICT');
-    expect(f.requestNode.mock.calls.map((call) => call[1])).toEqual(['workspace.queue.reorder']);
+    for (const queueItemIds of [['own-item', 'other-item'], ['other-item']]) {
+      f.requestNode.mockClear();
+      const conflict = await f.app.inject({
+        method: 'PUT',
+        url: '/api/session-shares/share-one/queue',
+        payload: { expectedVersion: 4, queueItemIds }
+      });
+      expect(conflict.statusCode).toBe(409);
+      expect(conflict.json().error).toMatchObject({
+        code: 'QUEUE_VERSION_CONFLICT',
+        message: 'The queue order changed.',
+        upstreamRequestId: 'node-reorder'
+      });
+      expect(f.requestNode.mock.calls.map((call) => call[1])).toEqual(['workspace.queue.reorder']);
+    }
 
     const reordered = await f.app.inject({
       method: 'PUT',
@@ -373,7 +380,7 @@ describe('Session-share resource routes', () => {
   });
 
   it('preserves file relay errors before starting a native shared preview', async () => {
-    const f = await fixture(databaseError);
+    const f = await fixture();
     f.requestNode
       .mockResolvedValueOnce({
         file: { size: 4, offset: 0, sourceRevision: 'a'.repeat(64), bytes: Buffer.of(1) }
@@ -628,7 +635,7 @@ describe('Session-share resource routes', () => {
       operation: 'run.image.read'
     }
   ])('keeps the GIF preview limit on shared $resource', async ({ resource, operation }) => {
-    const f = await fixture(databaseError);
+    const f = await fixture();
     const url = `/api/session-shares/share-one/${resource}`;
     const bytes = Buffer.from('GIF89a');
     f.requestNode
