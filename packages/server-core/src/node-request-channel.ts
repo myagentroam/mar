@@ -224,11 +224,12 @@ export class NodeRequestChannel {
     if (file && pending.fileOperation)
       restoreFileRelayBody(envelope, pending.fileOperation, file.bytes, file.declaredLength);
     const payload = envelope.payload;
+    // A success result is not an error extension: mixed replies do not prove Node rejected the operation.
     if (
       typeof payload !== 'object' ||
       payload === null ||
       Array.isArray(payload) ||
-      ('error' in payload && typeof payload.error !== 'string')
+      ('error' in payload && ('result' in payload || typeof payload.error !== 'string'))
     ) {
       this.fail(
         id,
