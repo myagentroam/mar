@@ -3,7 +3,7 @@ export const iconShapes = {
   subtract: '<path d="M5 12h14" />',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M3 10h18M8 3v4m8-4v4" />',
   'calendar-check':
-    '<rect x="3.5" y="4.75" width="17" height="16" rx="3"/><path d="M8 3v4m8-4v4m-7.5 7.5 2.25 2.25 4.75-5.5"/>',
+    '<path d="M10.7 19.7H6.1a3 3 0 0 1-3-3V7.8a3 3 0 0 1 3-3h10.6a3 3 0 0 1 3 3v2M7.5 3.2v3.2m7.8-3.2v3.2M3.3 9.25h8.15"/><circle cx="16.6" cy="16.4" r="4.45"/><path d="M16.6 14.35v2.2l1.4.85" stroke-width="1.45"/>',
   'chevrons-left': '<path d="m11 6-6 6 6 6m8-12-6 6 6 6" />',
   'chevrons-right': '<path d="m5 6 6 6-6 6m8-12 6 6-6 6" />',
   workspace:
