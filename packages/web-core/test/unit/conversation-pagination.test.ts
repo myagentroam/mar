@@ -7,15 +7,21 @@ import { workspaceTargetRef } from './support/workspace-fixture.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   MAX_CONVERSATION_ITEM_TEXT_CHARACTERS,
-  MAX_CONVERSATION_SEGMENT_ITEMS,
+  initialConversationRenderItemCount,
+  latestConversationItems,
   reconcileOptimisticConversationTurns,
   limitConversationHistory
 } from '../../src/util/conversation-history.js';
+import { conversationWorkProcessProjection } from '../../src/util/conversation-work-process.js';
 import { createWorkbenchConversationPagingService } from '../../src/service/workbench-conversation-paging-service.js';
 import { createWorkbenchConversationComposition } from '../../src/service/workbench-conversation-composition.js';
 import { createConversationProjectionState } from '../../src/service/conversation-projection-service.js';
 import { ApiError } from '../../src/util/api-error.js';
-import type { ConversationTurn, ConversationTurnPage } from '../../src/model/workbench.js';
+import type {
+  ConversationItem,
+  ConversationTurn,
+  ConversationTurnPage
+} from '../../src/model/workbench.js';
 
 function turn(id: string, overrides: Record<string, unknown> = {}) {
   return {
@@ -1182,6 +1188,42 @@ describe('Conversation History Pagination', () => {
     expect(JSON.stringify(payloads)).not.toContain('additional data');
   });
 
+  it.each([
+    { tailCount: 2, noticeFits: true },
+    { tailCount: 1, noticeFits: false }
+  ])(
+    'preserves the newest record with a history notice when it fits: $noticeFits',
+    ({ tailCount, noticeFits }) => {
+      const items = ['first', 'middle', 'last'].map((id) => ({
+        id,
+        kind: 'assistant_message',
+        status: 'COMPLETED',
+        payload: { text: `${id}: ${'早'.repeat(500)}` }
+      }));
+      const oversized = turn('newest', { items });
+      const budget = new TextEncoder().encode(
+        JSON.stringify([{ ...oversized, items: items.slice(-tailCount) }])
+      ).byteLength;
+
+      const limited = limitConversationHistory([oversized], budget);
+
+      expect(limited[0]?.items).toEqual(
+        noticeFits
+          ? [
+              expect.objectContaining({
+                kind: 'warning',
+                payload: { message: expect.stringContaining('this segment') }
+              }),
+              items[2]
+            ]
+          : [items[2]]
+      );
+      expect(new TextEncoder().encode(JSON.stringify(limited)).byteLength).toBeLessThanOrEqual(
+        budget
+      );
+    }
+  );
+
   it('Even within the total window limit, bounds a single message body to prevent terminal history from expanding the page again', () => {
     const limited = limitConversationHistory([
       turn('long-message', {
@@ -1238,26 +1280,34 @@ describe('Conversation History Pagination', () => {
     expect(payload.outputSummary).toMatch(/latest summary$/u);
   });
 
-  it('limits the Item count of each Turn in a long Run while retaining the user input and newest result', () => {
-    const limited = limitConversationHistory([
-      turn('long-run', {
-        items: [
-          { id: 'user', kind: 'user_message', status: 'COMPLETED', payload: { text: 'Task' } },
-          ...Array.from({ length: 250 }, (_, index) => ({
-            id: `tool-${index}`,
-            kind: 'tool_call',
-            status: 'COMPLETED',
-            payload: { text: `Tool call ${index}` }
-          }))
-        ]
-      })
-    ]);
-    const items = limited[0]?.items ?? [];
+  it('keeps every record in a long Segment and reports a complete process before its start mounts', () => {
+    const { turns, projection } = createConversationProjectionState({
+      limitHistory: limitConversationHistory,
+      onRecentWindowOverflow: vi.fn()
+    });
+    const items: ConversationItem[] = [
+      { id: 'user', kind: 'user_message', status: 'COMPLETED', payload: { text: 'Task' } },
+      ...Array.from({ length: 319 }, (_, index): ConversationItem => ({
+        id: `tool-${index}`,
+        kind: 'command_execution',
+        status: 'COMPLETED',
+        payload: { text: `Tool call ${index}` },
+        processGroup: { id: 'long-process', ...(index === 0 ? { isStart: true } : {}) }
+      }))
+    ];
+    projection.applySnapshot(
+      { turns: [{ ...turn('long-run'), segmentIndex: 0, items }], nextCursor: null },
+      'initial'
+    );
 
-    expect(items).toHaveLength(MAX_CONVERSATION_SEGMENT_ITEMS);
-    expect(items[0]?.id).toBe('user');
-    expect(items.some((item) => item.kind === 'warning')).toBe(true);
-    expect(items.at(-1)?.id).toBe('tool-249');
+    expect(turns.value[0]?.items).toEqual(items);
+    const rendered = latestConversationItems(
+      turns.value,
+      initialConversationRenderItemCount(turns.value)
+    );
+    expect(rendered[0]?.items.some((item) => item.processGroup?.isStart)).toBe(false);
+    const { blocks } = conversationWorkProcessProjection(turns.value, rendered);
+    expect(blocks.find((block) => block.groupId === 'long-process')?.partial).toBe(false);
   });
 
   it('Reuses Turn-body normalization and byte estimation when limiting an unchanged long Run', () => {

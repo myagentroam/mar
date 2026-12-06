@@ -1,6 +1,6 @@
 ---
 title: Conversations, Tools, and Notifications
-lastUpdated: 2026-12-05
+lastUpdated: 2026-12-06
 ---
 
 # Conversations, Tools, and Notifications
@@ -10,6 +10,8 @@ In regular Workspace sessions, website links and authorized HTML/HTM file links 
 **Recent Sessions** shows main sessions only. Open child sessions from the workspace session list or their notifications.
 
 Conversation groups your messages, Agent replies, reasoning summaries, plans, commands, tools, file changes, approvals, and questions in execution order. Expand supporting cards when details are needed; Agent Markdown is sanitized before display.
+
+Long conversations render in batches. Scroll up to load earlier history. The browser does not omit records just because a segment contains many of them, but browser history and individual text fields still have size limits. If a record's text is too long, its notice indicates that only the end of that text is shown.
 
 When the Composer can accept a quote, select visible text in an Agent reply and use the **Quote** action beside the selection to add it as a snapshot. Supported browsers also offer **Copy** and **Quote** in the body context menu for mouse input. A selection in a user message offers Copy only and is never added as a quote. Touch long-press and native targets such as links or images keep the browser's own context/edit menu and normal copy/paste behavior; when the browser or Clipboard API cannot support the app menu, the native menu remains available. If app Copy is denied, try the browser's native copy shortcut (Ctrl+C or Command+C on Mac), or check clipboard permissions.
 

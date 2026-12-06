@@ -4,8 +4,8 @@ export const conversationHistoryZhCN = {
       unableToLoadEarlierConversationHistory: '无法加载更早会话记录：{value0}'
     },
     conversationHistory: {
-      olderChatHistoryWasTruncatedInThis: '较早的聊天记录已在此浏览器中截断，以控制内存占用。',
-      olderMessageContentWasTruncatedInThis: '较早的消息内容已在此浏览器中截断，以保持页面流畅。'
+      segmentExceedsBrowserHistoryLimit: '此段记录超出浏览器的历史内存上限，部分内容未显示。',
+      recordTextStartTruncatedInBrowser: '此条记录的文本过长，浏览器仅显示末尾部分。'
     }
   }
 } as const;

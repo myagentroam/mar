@@ -75,6 +75,21 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+test('long segments show early work records without a truncation or partial-record notice', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}conversation-style.html?long-segment`);
+  const process = page.locator('[data-process-id="long-segment"]');
+  const heading = process.locator('.process-heading');
+  await expect(heading).toBeVisible();
+  await expect(heading).not.toContainText('Partial history');
+  await expect(page.getByText(/Older message content was truncated/u)).toHaveCount(0);
+  await heading.click();
+  const commands = process.locator('.command_execution .conversation-record-group');
+  await commands.locator(':scope > summary').click();
+  await expect(commands.getByText('echo long-record-0', { exact: true })).toBeVisible();
+});
+
 for (const [width, theme] of [
   [1280, 'daylight'],
   [390, 'dark']
