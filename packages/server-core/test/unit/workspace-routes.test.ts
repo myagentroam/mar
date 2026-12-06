@@ -334,26 +334,25 @@ describe('Shared Workspace HTTP routes', () => {
     ]);
   });
 
-  it('rejects a same-size Workspace revision change before sending native preview headers', async () => {
+  it('reads native Workspace preview ranges without a filesystem revision', async () => {
     const { app, requestNode, headers } = fixture(undefined, databaseError);
     requestNode
       .mockResolvedValueOnce({
-        file: { size: 4, offset: 0, sourceRevision: 'a'.repeat(64), bytes: Buffer.of(1) }
+        file: { size: 4, offset: 0, bytes: Buffer.of(1) }
       })
       .mockResolvedValueOnce({
-        file: { size: 4, offset: 1, sourceRevision: 'b'.repeat(64), bytes: Buffer.of(2, 3) }
+        file: { size: 4, offset: 1, bytes: Buffer.of(2, 3) }
       });
     const response = await app.inject({
       url: '/api/workspaces/workspace-1/files/content?nodeId=node-1&path=changed.mp4',
       headers: { ...headers, range: 'bytes=1-2' }
     });
-    expect(response.statusCode).toBe(502);
-    expect(response.json()).toMatchObject({ error: { code: 'NODE_RESPONSE_INVALID' } });
-    expect(response.headers['content-range']).toBeUndefined();
-    expect(response.headers['content-disposition']).toBeUndefined();
+    expect(response.statusCode).toBe(206);
+    expect(response.rawPayload).toEqual(Buffer.of(2, 3));
+    expect(response.headers['content-range']).toBe('bytes 1-2/4');
   });
 
-  it('aborts a started Workspace media preview without emitting bytes from a new revision', async () => {
+  it('aborts a started Workspace media preview if the reported file size changes', async () => {
     const { app, requestNode, headers } = fixture(undefined, databaseError);
     const nextChunk = Promise.withResolvers<void>();
     requestNode
@@ -366,7 +365,7 @@ describe('Shared Workspace HTTP routes', () => {
       .mockImplementationOnce(async () => {
         await nextChunk.promise;
         return {
-          file: { size: 4, offset: 2, sourceRevision: 'b'.repeat(64), bytes: Buffer.of(3, 4) }
+          file: { size: 5, offset: 2, bytes: Buffer.of(3, 4) }
         };
       });
     const origin = await app.listen({ host: '127.0.0.1', port: 0 });

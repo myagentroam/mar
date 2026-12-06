@@ -8,7 +8,7 @@ import {
   openFileContentStream,
   fileContentType,
   parseHttpByteRange,
-  readWorkspaceFileSnapshot,
+  readWorkspaceFileResponse,
   sendFileContentHead,
   type FileContentChunk
 } from './file-content-stream.js';
@@ -232,7 +232,7 @@ export function registerHtmlPreviewRoutes(input: {
           return sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
         const path = htmlPreviewResourcePath(grant.directory, request.params['*']);
         if (path === undefined) return sendError(reply, 400, 'FILE_RANGE_INVALID');
-        const { size, read } = await readWorkspaceFileSnapshot(async (offset, limit) => {
+        const { size, read } = await readWorkspaceFileResponse(async (offset, limit) => {
           const current = await grantActor(grant);
           const response = (await nodeControl.requestNode(
             grant.nodeId,

@@ -7,28 +7,20 @@ export interface FileContentChunk {
   readonly size: number;
   readonly offset: number;
   readonly bytes: Uint8Array;
-  readonly sourceRevision?: string;
 }
 
 type FileContentReader = (offset: number, limit: number) => Promise<FileContentChunk>;
 
-/** Pin one Workspace response to the size and revision already provided by the Node. */
-export async function readWorkspaceFileSnapshot(read: FileContentReader) {
-  const { size, offset, bytes, sourceRevision } = await read(0, 1);
-  if (
-    size < 0 ||
-    offset !== 0 ||
-    bytes.byteLength !== Math.min(1, size) ||
-    typeof sourceRevision !== 'string' ||
-    !/^[a-f0-9]{64}$/u.test(sourceRevision)
-  )
+/** Keep all chunks of an HTTP response within its advertised size, not a filesystem revision. */
+export async function readWorkspaceFileResponse(read: FileContentReader) {
+  const { size, offset, bytes } = await read(0, 1);
+  if (size < 0 || offset !== 0 || bytes.byteLength !== Math.min(1, size))
     throw new Error('NODE_RESPONSE_INVALID');
   return {
     size,
     read: async (offset: number, limit: number) => {
       const chunk = await read(offset, limit);
-      if (chunk.size !== size || chunk.sourceRevision !== sourceRevision)
-        throw new Error('NODE_RESPONSE_INVALID');
+      if (chunk.size !== size) throw new Error('NODE_RESPONSE_INVALID');
       return chunk;
     }
   };
@@ -52,7 +44,7 @@ export async function sendWorkspaceFileContent(input: {
   read: FileContentReader;
 }): Promise<FastifyReply> {
   const { reply } = input;
-  const { size, read } = await readWorkspaceFileSnapshot(input.read);
+  const { size, read } = await readWorkspaceFileResponse(input.read);
   const range = parseHttpByteRange(input.range, size);
   if (range === null) return sendError(reply, 416, 'FILE_RANGE_INVALID');
   const start = range?.start ?? 0;

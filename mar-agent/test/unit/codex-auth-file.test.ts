@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CodexAuthFileCredentialProvider } from '../../src/cli/codex-auth-file.js';
+import { describeAgentError } from '../../src/error.js';
 
 const roots: string[] = [];
 const executeFile = promisify(execFile);
@@ -90,6 +91,18 @@ describe('Codex auth file credential provider', () => {
     await provider.close();
   });
 
+  it('does not return credentials from a read that completes after close', async () => {
+    const { path } = await createAuthFile(authDocument({}));
+    const provider = new CodexAuthFileCredentialProvider(path);
+
+    const pending = provider.acquire('REQUEST');
+    await provider.close();
+    await expect(pending).rejects.toMatchObject({
+      code: 'MAR_AGENT_CREDENTIAL_FILE_INVALID',
+      publicMessage: 'Codex auth file provider is closed.'
+    });
+  });
+
   it('reloads an atomically replaced file and force-reads once after invalidation', async () => {
     const { root, path } = await createAuthFile(
       authDocument({ accessToken: jwt({ exp: 2_000_000_000 }) })
@@ -114,6 +127,24 @@ describe('Codex auth file credential provider', () => {
     const forced = await provider.acquire('UNAUTHORIZED');
     expect(forced.revision).toBe(3);
     expect(forced.bearer.reveal()).toBe(nextToken);
+    await provider.close();
+  });
+
+  it('reuses the credential after a timestamp change and notices a same-size edit', async () => {
+    const initial = authDocument({ accountId: 'account-one', claimAccountId: 'account-one' });
+    const next = JSON.stringify(
+      authDocument({ accountId: 'account-two', claimAccountId: 'account-two' })
+    );
+    const { path } = await createAuthFile(initial);
+    const provider = new CodexAuthFileCredentialProvider(path);
+    const first = await provider.acquire('REQUEST');
+    const stamp = new Date('2020-01-01T00:00:00Z');
+    await utimes(path, stamp, stamp);
+    expect(await provider.acquire('REQUEST')).toBe(first);
+    expect((await stat(path)).size).toBe(Buffer.byteLength(next));
+    await writeFile(path, next);
+    await utimes(path, stamp, stamp);
+    expect(await provider.acquire('REQUEST')).toMatchObject({ revision: 2 });
     await provider.close();
   });
 
@@ -145,20 +176,21 @@ describe('Codex auth file credential provider', () => {
     ).rejects.toMatchObject({ code: 'MAR_AGENT_CREDENTIAL_FILE_INVALID' });
   });
 
-  it('accepts a restricted Windows ACL and rejects an additional allowed principal', async () => {
-    if (process.platform !== 'win32') return;
-    const { path } = await createAuthFile(authDocument({}));
-    await setWindowsAcl(path, false);
+  it.skipIf(process.platform !== 'win32')(
+    'accepts a restricted Windows ACL and rejects an additional allowed principal',
+    async () => {
+      const { path } = await createAuthFile(authDocument({}));
 
-    await expect(
-      new CodexAuthFileCredentialProvider(path).acquire('REQUEST')
-    ).resolves.toMatchObject({ revision: 1 });
+      await expect(
+        new CodexAuthFileCredentialProvider(path).acquire('REQUEST')
+      ).resolves.toMatchObject({ revision: 1 });
 
-    await setWindowsAcl(path, true);
-    await expect(
-      new CodexAuthFileCredentialProvider(path).acquire('REQUEST')
-    ).rejects.toMatchObject({ code: 'MAR_AGENT_CREDENTIAL_FILE_UNSAFE' });
-  });
+      await setWindowsAcl(path, true);
+      await expect(
+        new CodexAuthFileCredentialProvider(path).acquire('REQUEST')
+      ).rejects.toMatchObject({ code: 'MAR_AGENT_CREDENTIAL_FILE_UNSAFE' });
+    }
+  );
 
   it('rejects expired access credentials without using the refresh token', async () => {
     const { path } = await createAuthFile(
@@ -185,6 +217,28 @@ describe('Codex auth file credential provider', () => {
       new CodexAuthFileCredentialProvider(path).acquire('REQUEST')
     ).rejects.toMatchObject({ code: 'MAR_AGENT_CREDENTIAL_FILE_INVALID' });
   });
+
+  it.each(['auth document', 'JWT claims'] as const)(
+    'does not attach parser errors containing bytes from malformed %s',
+    async (source) => {
+      const invalidJson = 'synthetic-invalid-credential-json';
+      const { path } = await createAuthFile(
+        authDocument({
+          accessToken: `header.${Buffer.from(invalidJson).toString('base64url')}.sig`
+        })
+      );
+      if (source === 'auth document') await writeFile(path, invalidJson);
+
+      const result = new CodexAuthFileCredentialProvider(path).acquire('REQUEST');
+      await expect(result).rejects.toMatchObject({ code: 'MAR_AGENT_CREDENTIAL_FILE_INVALID' });
+      expect(
+        describeAgentError(await result.catch((error: unknown) => error), 'UNEXPECTED')
+      ).toEqual({
+        code: 'MAR_AGENT_CREDENTIAL_FILE_INVALID',
+        message: 'Codex auth file is invalid.'
+      });
+    }
+  );
 });
 
 async function setWindowsAcl(path: string, includeEveryone: boolean): Promise<void> {

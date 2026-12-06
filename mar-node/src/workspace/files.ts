@@ -1,4 +1,5 @@
 import { isUtf8ContinuationByte, isValidUtf8 } from './utf8.js';
+import { readImagePreviewBytes } from '../service/image-preview-file.js';
 import { WORKSPACE_SINGLE_CHILD_PAGE_LIMIT } from '@myagentroam/protocol';
 import type { WorkspaceFileEntry, WorkspaceFilePage } from './contracts.js';
 import {
@@ -348,8 +349,7 @@ export async function readWorkspaceTextFile(
   )
     throw new Error('FILE_RANGE_INVALID');
   const root = await resolveRegisteredWorkspaceRoot(workspaceRoot);
-  const file = await resolveWorkspaceEntry(root, requestedPath, false);
-  const metadata = await lstat(file);
+  const { path: file, metadata } = await resolveWorkspaceEntryMetadata(root, requestedPath);
   if (!metadata.isFile()) throw new Error('FILE_NOT_REGULAR');
   if (metadata.size > FILE_READ_LIMIT * 16) throw new Error('FILE_TOO_LARGE');
   const source = await readFile(file);
@@ -404,8 +404,7 @@ export async function writeWorkspaceTextFile(
   if (source.includes(0)) throw new Error('FILE_NOT_TEXT');
   const root = await resolveRegisteredWorkspaceRoot(workspaceRoot);
   await assertWorkspaceMutationPathHasNoSymlinks(root, requestedPath);
-  const file = await resolveWorkspaceEntry(root, requestedPath, false);
-  const metadata = await lstat(file);
+  const { path: file, metadata } = await resolveWorkspaceEntryMetadata(root, requestedPath);
   if (!metadata.isFile()) throw new Error('FILE_NOT_REGULAR');
   const current = await readFile(file);
   if (current.includes(0) || !isValidUtf8(current)) throw new Error('FILE_NOT_TEXT');
@@ -426,8 +425,7 @@ export async function readWorkspaceFileContentRange(
   workspaceRoot: string,
   requestedPath: string,
   offset = 0,
-  limit = FILE_READ_LIMIT,
-  maxFileBytes?: number
+  limit = FILE_READ_LIMIT
 ): Promise<{
   readonly path: string;
   readonly size: number;
@@ -449,7 +447,7 @@ export async function readWorkspaceFileContentRange(
   if (!metadata.isFile()) throw new Error('FILE_NOT_REGULAR');
   return {
     path: relative(root, file).split(sep).join('/'),
-    ...(await readOpenedFileRange(file, offset, limit, maxFileBytes))
+    ...(await readOpenedFileRange(file, offset, limit))
   };
 }
 
@@ -493,6 +491,22 @@ export async function describeFileContent(
   return { size: metadata.size, revision: WORKSPACE_DOWNLOAD_REVISION };
 }
 
+export async function readFileForImagePreview(
+  requestedPath: string,
+  workspaceRoot: string | undefined,
+  maxFileBytes: number
+): Promise<Buffer> {
+  const { path } = await resolveFileContentSource(requestedPath, workspaceRoot);
+  const handle = await open(path, 'r');
+  try {
+    const metadata = await handle.stat();
+    if (!metadata.isFile()) throw new Error('FILE_NOT_REGULAR');
+    return await readImagePreviewBytes(handle, metadata.size, maxFileBytes);
+  } finally {
+    await handle.close();
+  }
+}
+
 async function resolveFileContentSource(requestedPath: string, workspaceRoot: string | undefined) {
   if (workspaceRoot === undefined) {
     const { file, metadata } = await resolveAbsoluteFile(requestedPath);
@@ -508,8 +522,7 @@ async function resolveFileContentSource(requestedPath: string, workspaceRoot: st
 export async function readAbsoluteFileContentRange(
   requestedPath: string,
   offset = 0,
-  limit = FILE_READ_LIMIT,
-  maxFileBytes?: number
+  limit = FILE_READ_LIMIT
 ): Promise<{
   readonly path: string;
   readonly size: number;
@@ -527,30 +540,29 @@ export async function readAbsoluteFileContentRange(
   )
     throw new Error('FILE_RANGE_INVALID');
   const { file } = await resolveAbsoluteFile(requestedPath);
-  return { path: file, ...(await readOpenedFileRange(file, offset, limit, maxFileBytes)) };
+  return { path: file, ...(await readOpenedFileRange(file, offset, limit)) };
 }
 
-async function readOpenedFileRange(
-  file: string,
-  offset: number,
-  limit: number,
-  maxFileBytes: number | undefined
-) {
+async function readOpenedFileRange(file: string, offset: number, limit: number) {
   const handle = await open(file, 'r');
   try {
     // Response metadata must describe the handle supplying the bytes, not an earlier path lookup.
     const metadata = await handle.stat();
     if (!metadata.isFile()) throw new Error('FILE_NOT_REGULAR');
-    if (maxFileBytes !== undefined && metadata.size > maxFileBytes)
-      throw new Error('IMAGE_PREVIEW_TOO_LARGE');
     if (offset > metadata.size) throw new Error('FILE_RANGE_INVALID');
     const length = Math.min(limit, metadata.size - offset);
     const source = Buffer.allocUnsafe(length);
-    const { bytesRead } = await handle.read(source, 0, length, offset);
+    let bytesRead = 0;
+    while (bytesRead < length) {
+      const next = await handle.read(source, bytesRead, length - bytesRead, offset + bytesRead);
+      if (next.bytesRead === 0) throw new Error('DIRECT_INTEGRITY_FAILED');
+      bytesRead += next.bytesRead;
+    }
     const end = offset + bytesRead;
     return {
       size: metadata.size,
-      sourceRevision: fileSourceRevision(metadata),
+      // Older Servers require this field when reading the native HTTP response.
+      sourceRevision: WORKSPACE_DOWNLOAD_REVISION,
       offset,
       bytes: source.subarray(0, bytesRead),
       nextOffset: end < metadata.size ? end : null
@@ -558,14 +570,6 @@ async function readOpenedFileRange(
   } finally {
     await handle.close();
   }
-}
-
-function fileSourceRevision(metadata: Stats): string {
-  return createHash('sha256')
-    .update(
-      [metadata.dev, metadata.ino, metadata.size, metadata.mtimeMs, metadata.ctimeMs].join(':')
-    )
-    .digest('hex');
 }
 
 /** Reads one regular absolute file using the Node account's filesystem permissions. */

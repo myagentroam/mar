@@ -1,3 +1,4 @@
+import * as filesApi from 'node:fs/promises';
 import { mkdtemp, readFile, rm, truncate, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +13,10 @@ import { WorkspaceFileService } from '../../src/workspace/workspace-file-service
 
 const directories: string[] = [];
 
+vi.mock('node:fs/promises', async (importOriginal) => ({
+  ...(await importOriginal<typeof filesApi>())
+}));
+
 afterEach(async () => {
   await Promise.all(
     directories.splice(0).map((path) => rm(path, { recursive: true, force: true }))
@@ -19,6 +24,32 @@ afterEach(async () => {
 });
 
 describe('image previews', () => {
+  it('rejects a Workspace image that grows past the preview limit during the read', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mar-gif-growth-'));
+    directories.push(directory);
+    const path = join(directory, 'animation.gif');
+    await writeFile(path, 'GIF89a');
+    const actual = await vi.importActual<typeof filesApi>('node:fs/promises');
+    const open = vi.spyOn(filesApi, 'open').mockImplementationOnce(async (...args) => {
+      const handle = await actual.open(...args);
+      const read = handle.read.bind(handle);
+      vi.spyOn(handle, 'read').mockImplementationOnce(async (...readArgs) => {
+        await truncate(path, 5 * 1024 * 1024 + 1);
+        return read(...readArgs);
+      });
+      return handle;
+    });
+    try {
+      const files = new WorkspaceFileService(() => undefined);
+      const workspace = { id: 'workspace-1', path: directory } as NodeWorkspace;
+      await expect(
+        files.previewImage(workspace, { path: 'animation.gif', preview: { originalGif: true } })
+      ).rejects.toThrow('IMAGE_PREVIEW_TOO_LARGE');
+    } finally {
+      open.mockRestore();
+    }
+  });
+
   it('returns GIF bytes unchanged at 5 MiB and rejects oversized GIF previews without blocking the file endpoint', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'mar-gif-preview-'));
     directories.push(directory);

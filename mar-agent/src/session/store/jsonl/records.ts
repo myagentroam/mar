@@ -331,7 +331,7 @@ export async function* readRecordsFromTail(
     let position = size;
     let cached: HistoryPagePositions | undefined;
     if (page !== undefined) {
-      const signature = `${metadata.dev}:${metadata.ino}:${metadata.size}:${metadata.mtimeNs}:${metadata.ctimeNs}`;
+      const signature = `${metadata.size}:${metadata.mtimeNs}:${metadata.ctimeNs}`;
       const previous = page.positions.get(path);
       cached = previous?.signature === signature ? previous : { signature, offsets: new Map() };
       page.positions.delete(path);

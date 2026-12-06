@@ -719,7 +719,7 @@ export function registerHostedConversationRoutes(input: HostedRouteDependencies)
             offset: start,
             limit: Math.min(FILE_CONTENT_CHUNK_BYTES, length)
           });
-          if (!sameHostedFileProjection(first.file, firstContent.file))
+          if (!sameHostedFileResponse(first.file, firstContent.file))
             throw new Error('NODE_RESPONSE_INVALID');
         }
         reply
@@ -753,7 +753,7 @@ export function registerHostedConversationRoutes(input: HostedRouteDependencies)
                   offset,
                   limit
                 });
-                if (!sameHostedFileProjection(first.file, content.file))
+                if (!sameHostedFileResponse(first.file, content.file))
                   throw new Error('NODE_RESPONSE_INVALID');
                 return content;
               },
@@ -1095,7 +1095,8 @@ async function readHostedFileContentChunk(input: {
   };
 }
 
-function sameHostedFileProjection(
+/** Keep HTTP body chunks bound to the response's resource and headers, not a file timestamp. */
+function sameHostedFileResponse(
   left: ConversationFileProjection,
   right: ConversationFileProjection
 ): boolean {
@@ -1106,12 +1107,7 @@ function sameHostedFileProjection(
     left.relativePath === right.relativePath &&
     left.displayName === right.displayName &&
     left.mimeType === right.mimeType &&
-    left.size === right.size &&
-    left.source === right.source &&
-    left.turnId === right.turnId &&
-    left.itemId === right.itemId &&
-    left.createdAt === right.createdAt &&
-    left.updatedAt === right.updatedAt
+    left.size === right.size
   );
 }
 

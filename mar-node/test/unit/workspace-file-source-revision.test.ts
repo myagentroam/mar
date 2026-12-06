@@ -3,9 +3,14 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { sendFileDownload } from '../../src/connection/file-download-stream.js';
-import { describeFileContent, streamFileContent } from '../../src/workspace/files.js';
+import {
+  describeFileContent,
+  readWorkspaceTextFile,
+  streamFileContent
+} from '../../src/workspace/files.js';
 
 const filename = 'no-filesystem-revision.txt';
+const { inspectPath } = vi.hoisted(() => ({ inspectPath: vi.fn() }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
@@ -15,6 +20,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       const metadata = await fs.lstat(...args);
       const [path] = args;
       if (typeof path === 'string' && basename(path) === filename) {
+        inspectPath();
         for (const key of ['dev', 'ino', 'mtimeMs', 'ctimeMs']) {
           Object.defineProperty(metadata, key, {
             get: () => {
@@ -53,6 +59,23 @@ it('streams Workspace bytes without using filesystem version metadata', async ()
         chunks.push(chunk);
       expect(Buffer.concat(chunks).toString('utf8')).toBe(expected);
     }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('reuses the regular-file check for opening Workspace text in the editor', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mar-file-revision-'));
+  try {
+    const content = 'workspace text';
+    await writeFile(join(root, filename), content);
+    inspectPath.mockClear();
+    await expect(readWorkspaceTextFile(root, filename)).resolves.toMatchObject({
+      content,
+      size: Buffer.byteLength(content),
+      revision: expect.stringMatching(/^[a-f0-9]{64}$/u)
+    });
+    expect(inspectPath).toHaveBeenCalledTimes(1);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

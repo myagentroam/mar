@@ -10,7 +10,7 @@ import {
   type HostedConversationProcessExecutorInput
 } from './hosted-conversation-templates.js';
 export type { HostedConversationProcessExecutorInput } from './hosted-conversation-templates.js';
-import { readHostedFileRange, withHostedFileSnapshot } from './hosted-conversation-file-reader.js';
+import { readHostedFileRange, withHostedFileSource } from './hosted-conversation-file-reader.js';
 import { HostedConversationUploads } from './hosted-conversation-uploads.js';
 import { HostedConversationRuns } from './hosted-conversation-runs.js';
 import { HostedConversationFileOperations } from './hosted-conversation-file-operations.js';
@@ -1149,20 +1149,16 @@ export class HostedConversationNodeService {
     const input = hostedConversationFileReadInputSchema.parse(payload.data);
     const file = this.options.store.requireFile(payload.userId, input.conversationId, input.fileId);
     const path = this.options.store.filePath(payload.userId, file);
-    const offset = input.preview === undefined ? (input.offset ?? 0) : 0;
+    const offset = input.offset ?? 0;
     const limit = Math.min(input.limit ?? MAX_FILE_READ_BYTES, MAX_FILE_READ_BYTES);
-    return withHostedFileSnapshot(path, file, async (source) => {
+    return withHostedFileSource(path, file, async (source) => {
       const { size } = source.file;
-      if (offset > size) throw new Error('HOSTED_CONVERSATION_FILE_RANGE_INVALID');
-      if (input.preview !== undefined && size > imagePreviewSourceLimit(input.preview))
-        throw new Error('IMAGE_PREVIEW_TOO_LARGE');
-      const bytes = await source.read(
-        offset,
-        input.preview === undefined ? Math.min(limit, size - offset) : size
-      );
-      await source.assertUnchanged();
-      if (input.preview !== undefined)
+      if (input.preview !== undefined) {
+        const bytes = await source.readImage(imagePreviewSourceLimit(input.preview));
         return { image: await imagePreviews.create(bytes, input.preview) };
+      }
+      if (offset > size) throw new Error('HOSTED_CONVERSATION_FILE_RANGE_INVALID');
+      const bytes = await source.read(offset, Math.min(limit, size - offset));
       const next = offset + bytes.byteLength;
       const eof = next >= size;
       return hostedConversationFileReadResultSchema.parse({

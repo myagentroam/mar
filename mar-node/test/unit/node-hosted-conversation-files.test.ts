@@ -1338,7 +1338,8 @@ describe('Node hosted conversation files', () => {
     const read = fixture.service.operations()['conversation.hosted.file.read']!;
     const input = { conversationId, fileId: projected!.id, __requestUserId: 7 };
     const preview = { originalGif: true };
-    await expect(read({ ...input, preview })).resolves.toEqual({
+    // Image previews read the complete image regardless of the optional Range fields.
+    await expect(read({ ...input, preview, offset: bytes.length + 1, limit: 1 })).resolves.toEqual({
       image: { mime: 'image/gif', dataBase64: bytes.toString('base64'), resized: false }
     });
     await truncate(target, 5 * 1024 * 1024 + 1);

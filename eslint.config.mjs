@@ -30,6 +30,25 @@ export default tseslint.config(
     }
   },
   {
+    files: ['**/src/**/*.{ts,tsx,js,mjs,cjs,mts,cts}', '**/bin/**/*.{ts,js,mjs,cjs}'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: [
+            'MemberExpression[computed=false][property.name=/^(dev|ino)$/]',
+            'MemberExpression[computed=true][property.value=/^(dev|ino)$/]',
+            'MemberExpression[computed=true][property.type="TemplateLiteral"][property.expressions.length=0][property.quasis.0.value.cooked=/^(dev|ino)$/]',
+            'ObjectPattern > Property[computed=false][key.name=/^(dev|ino)$/]',
+            'ObjectPattern > Property[key.value=/^(dev|ino)$/]',
+            'ObjectPattern > Property[computed=true][key.type="TemplateLiteral"][key.expressions.length=0][key.quasis.0.value.cooked=/^(dev|ino)$/]'
+          ].join(', '),
+          message: 'Do not use filesystem device or inode numbers as portable file identities.'
+        }
+      ]
+    }
+  },
+  {
     files: ['**/*.cjs'],
     rules: { '@typescript-eslint/no-require-imports': 'off' }
   }
