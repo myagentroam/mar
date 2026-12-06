@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { executableArgs, main, parseArgs, resolveNodeId } from '../../src/cli.mjs';
 
 const context = {
@@ -591,6 +594,67 @@ test('rejects ambiguous node names before creating a terminal connection', async
   assert.equal(result, 1);
   assert.match(errors, /Multiple accessible nodes share that name/);
   assert.equal(created, false);
+});
+
+test('reports terminal creation rejections on stderr without attaching or retrying', async (t) => {
+  const calls = [];
+  let structured = true;
+  const server = createServer((request, response) => {
+    calls.push(`${request.method} ${request.url}`);
+    if (request.method === 'GET' && request.url === '/api/marctl/nodes') {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ nodes: [{ id: 'node-1', connected: true }] }));
+    } else if (request.method === 'POST' && request.url === '/api/marctl/terminals' && structured) {
+      response.writeHead(403, { 'Content-Type': 'application/json' });
+      response.end(
+        JSON.stringify({
+          error: {
+            message: 'Terminal creation is not authorized.',
+            code: 'RESOURCE_ACCESS_DENIED',
+            requestId: 'server-request',
+            upstreamRequestId: 'node-request'
+          }
+        })
+      );
+    } else if (request.method === 'POST' && request.url === '/api/marctl/terminals') {
+      response.writeHead(403, { 'Content-Type': 'text/html' });
+      response.end('<html>Private proxy response.</html>');
+    } else {
+      response.writeHead(500).end();
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  await once(server, 'listening');
+  const env = {
+    ...process.env,
+    ...context,
+    LC_ALL: 'en_US.UTF-8',
+    MAR_CTL_SERVER_URL: `http://127.0.0.1:${server.address().port}`
+  };
+  const exec = promisify(execFile);
+  const invoke = (program, args) => {
+    const entry = fileURLToPath(new URL(`../../bin/${program}.mjs`, import.meta.url));
+    return exec(process.execPath, [entry, ...args], { env, timeout: 5000 });
+  };
+  for (const [program, args] of [
+    ['marctl', ['ssh', 'node-1', 'hostname']],
+    ['marssh', ['--no-reuse', 'node-1']]
+  ]) {
+    await assert.rejects(invoke(program, args), {
+      code: 1,
+      stdout: '',
+      stderr: `${program}: Terminal creation is not authorized. [RESOURCE_ACCESS_DENIED, requestId=server-request, upstreamRequestId=node-request]\n`
+    });
+    assert.deepEqual(calls.splice(0), ['GET /api/marctl/nodes', 'POST /api/marctl/terminals']);
+  }
+  structured = false;
+  await assert.rejects(invoke('marssh', ['node-1', 'hostname']), {
+    code: 1,
+    stdout: '',
+    stderr: 'marssh: The marctl server rejected the request. [MARCTL_SERVER_REJECTED]\n'
+  });
+  assert.deepEqual(calls, ['GET /api/marctl/nodes', 'POST /api/marctl/terminals']);
 });
 
 test('localizes help and node status from LC_ALL', async () => {

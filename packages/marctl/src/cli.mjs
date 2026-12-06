@@ -202,6 +202,19 @@ export async function main(
       writeLine(stderr, `${program}: ${error.message} [${error.code}]`);
       return 1;
     }
+    // Render HTTP rejection diagnostics even when no terminal was created. Transport
+    // failures already supply their own terminal diagnostics.
+    if (args?.command === 'ssh' && error instanceof MarctlError && error.statusCode !== undefined) {
+      const diagnostics = [
+        error.code,
+        error.requestId && `requestId=${error.requestId}`,
+        error.upstreamRequestId && `upstreamRequestId=${error.upstreamRequestId}`
+      ]
+        .filter(Boolean)
+        .join(', ');
+      writeLine(stderr, `${program}: ${error.message}${diagnostics ? ` [${diagnostics}]` : ''}`);
+      return 1;
+    }
     writeLine(
       stderr,
       `${program}: ${error instanceof MarctlError ? error.message : translate('errors.commandFailed')}`

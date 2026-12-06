@@ -1653,18 +1653,18 @@ test('keeps structured authorization failures and reports unknown mutation outco
   const client = new MarctlClient({
     serverUrl: 'https://server.test',
     key: 'private-fixture-token',
-    fetchImpl: async () => ({
-      ok: false,
-      status: 403,
-      json: async () => ({
-        error: {
-          code: 'RESOURCE_ACCESS_DENIED',
-          message: 'Access denied.',
-          requestId: 'request-1',
-          upstreamRequestId: 'node-request-1'
-        }
-      })
-    })
+    fetchImpl: async () =>
+      Response.json(
+        {
+          error: {
+            code: 'RESOURCE_ACCESS_DENIED',
+            message: 'Access denied.',
+            requestId: 'request-1',
+            upstreamRequestId: 'node-request-1'
+          }
+        },
+        { status: 403 }
+      )
   });
   await assert.rejects(
     client.sessionCommand({ action: 'list' }),

@@ -4,6 +4,8 @@ import { openPrivateTerminalBroker, TerminalBrokerClient } from './terminal-brok
 import { connectCliNodeRelay } from './node-relay.mjs';
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 15000;
+// Fits a full public error envelope, including JSON escapes for the 32 bounded parameters.
+const MAX_ERROR_RESPONSE_BYTES = 256 * 1024;
 
 export class MarctlClient {
   #serverUrl;
@@ -78,7 +80,8 @@ export class MarctlClient {
       copy === undefined ? '/api/marctl/terminals' : '/api/marctl/terminals/copy',
       {
         method: 'POST',
-        preserveError: copy !== undefined,
+        // Both endpoints return public diagnostics, before any transport is selected.
+        preserveError: true,
         body:
           copy === undefined
             ? { nodeId, rows, cols, ...(command === undefined ? {} : { command }) }
@@ -204,7 +207,7 @@ export class MarctlClient {
       const response = await this.#fetch(new URL(pathname, `${this.#serverUrl}/`), request);
       if (!response?.ok) {
         if (preserveError) {
-          const payload = await response?.json().catch(() => undefined);
+          const payload = await readErrorResponse(response?.body).catch(() => undefined);
           const failure = payload?.error;
           if (
             isRecord(failure) &&
@@ -258,6 +261,28 @@ export class MarctlClient {
       clearTimeout(timer);
     }
   }
+}
+
+async function readErrorResponse(body) {
+  if (!body) return undefined;
+  const reader = body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_ERROR_RESPONSE_BYTES) {
+        void reader.cancel().catch(() => {});
+        return undefined;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return JSON.parse(new TextDecoder().decode(Buffer.concat(chunks, size)));
 }
 
 function validateNodeId(nodeId, translate) {
