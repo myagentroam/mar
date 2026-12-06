@@ -78,12 +78,15 @@ export async function readTagLine(
     total += part.length;
     if (total > MAX_TAG_LINE_BYTES) return undefined;
     bytes.push(part);
-    if (newline >= 0)
+    if (newline >= 0) {
+      // Windows Ctags writes CRLF; the CR is not part of the last tag field.
+      const text = Buffer.concat(bytes, total).toString('utf8');
       return {
         start,
         nextOffset: cursor + newline + 1,
-        text: Buffer.concat(bytes, total).toString('utf8')
+        text: text.endsWith('\r') ? text.slice(0, -1) : text
       };
+    }
     cursor += bytesRead;
   }
   return undefined;
@@ -136,10 +139,13 @@ export function parseTag(text: string): NavigationTagRecord | undefined {
   if (!Number.isSafeInteger(line) || line < 1) return undefined;
   let kind: string | undefined;
   let scope: string | undefined;
+  let reference = false;
   for (const extension of extensions) {
     // In u-ctags, --fields=+K emits a bare long kind, e.g. `variable`.
     if (extension !== '' && !extension.includes(':')) kind ??= extension;
     else if (extension.startsWith('kind:')) kind ??= extension.slice('kind:'.length);
+    else if (extension.startsWith('extras:'))
+      reference = extension.slice('extras:'.length).split(',').includes('reference');
     else if (
       extension.startsWith('scope:') ||
       extension.startsWith('class:') ||
@@ -147,7 +153,7 @@ export function parseTag(text: string): NavigationTagRecord | undefined {
     )
       scope ??= extension.slice(extension.indexOf(':') + 1);
   }
-  return { name, path, line, kind, scope };
+  return { name, path, line, kind, scope, reference };
 }
 
 export function compareTagNames(left: string, right: string): number {

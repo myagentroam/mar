@@ -89,9 +89,7 @@ export class WorkspaceWorkbenchService {
           refreshContentCandidates: (workspace, requireFresh) =>
             options.files.index(workspace).refreshContentCandidates(requireFresh)
         }
-      }),
-      searchReferences: (workspace, symbol, filter) =>
-        this.contentSearch.searchReferences(workspace, symbol, filter)
+      })
     });
     this.snapshots = new WorkspaceWatchSnapshotService(options);
     this.watchController = new WorkspaceWatchController({

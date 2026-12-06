@@ -68,8 +68,7 @@ const queryService = createQuickOpenQueryService({
   origin: () => (typeof window === 'undefined' ? 'http://localhost' : window.location.origin),
   http
 });
-const { workspaces, files, symbols, workspaceStatus, fileStatus, symbolStatus, referenceStatus } =
-  queryService;
+const { workspaces, files, symbols, workspaceStatus, fileStatus, symbolStatus } = queryService;
 const scheduleSearch = () => {
   if (!dismissing.value) queryService.scheduleSearch();
 };
@@ -113,7 +112,7 @@ const activeIndex = computed(() => {
 });
 const statusNotices = computed(() => {
   const values: Array<{
-    readonly kind: 'WORKSPACE' | 'FILE' | 'SYMBOL' | 'REFERENCE';
+    readonly kind: 'WORKSPACE' | 'FILE' | 'SYMBOL';
     readonly label: string;
     readonly status: QuickOpenSourceStatus;
   }> = [];
@@ -126,21 +125,17 @@ const statusNotices = computed(() => {
   if (tab.value === 'ALL' || tab.value === 'FILE')
     values.push({ kind: 'FILE', label: 'generated.quickOpenDialog.file', status: fileStatus });
   if (tab.value === 'ALL' || tab.value === 'SYMBOL')
-    values.push(
-      { kind: 'SYMBOL', label: 'generated.quickOpenDialog.definition', status: symbolStatus },
-      { kind: 'REFERENCE', label: 'generated.quickOpenDialog.reference', status: referenceStatus }
-    );
+    values.push({
+      kind: 'SYMBOL',
+      label: 'generated.quickOpenDialog.symbol',
+      status: symbolStatus
+    });
   return values.filter(
     ({ status }) => status.phase !== 'IDLE' && (status.phase !== 'READY' || status.truncated)
   );
 });
 
-function statusText({ kind, status }: (typeof statusNotices.value)[number]): string {
-  if (status.phase === 'REFRESHING') {
-    const source = kind === 'SYMBOL' ? 'DEFINITION' : 'REFERENCE';
-    if (symbols.value.some((entry) => entry.source === source))
-      return translate('generated.quickOpenDialog.refreshingPartialResults');
-  }
+function statusText({ status }: (typeof statusNotices.value)[number]): string {
   const keys = {
     IDLE: 'generated.quickOpenDialog.searching',
     READY: 'generated.quickOpenDialog.incomplete',
@@ -483,6 +478,9 @@ function onKeydown(event: KeyboardEvent): void {
         <span :class="{ 'mar-inline-loading': isQuickOpenSourcePending(notice.status.phase) }">
           <MarIcon v-if="isQuickOpenSourcePending(notice.status.phase)" name="loading-action" />
           <span>{{ translate(notice.label) }}: {{ statusText(notice) }}</span>
+        </span>
+        <span v-if="notice.status.truncated && notice.status.phase !== 'READY'">
+          {{ translate('generated.quickOpenDialog.incomplete') }}
         </span>
         <details v-if="notice.status.error !== undefined">
           <summary class="mar-disclosure-summary">

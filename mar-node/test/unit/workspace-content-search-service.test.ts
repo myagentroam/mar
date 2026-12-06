@@ -1,7 +1,6 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { navigationSymbolLineMatcher } from '@myagentroam/code-navigation';
 import { afterEach, describe, expect, it } from 'vitest';
 import { bundledRipgrepPath } from '../../src/ripgrep-binary.js';
 import type { NodeWorkspace } from '../../src/workspace/contracts.js';
@@ -65,38 +64,6 @@ describe.each(['NODE', 'RIPGREP'] as const)('Workspace content search (%s)', (en
     });
   });
 
-  it('uses the candidate file’s identifier boundaries before applying the native or fallback cap', async () => {
-    const { service, workspace } = await fixture(engine, {
-      'style.css': '.foo-bar {}\n'.repeat(30) + '.foo {}',
-      'code.ts': '$foo();\nconst value = foo-bar;',
-      'Example.java': 'int value = foo-bar;',
-      'style.scss': '$foo-bar: 1;\n$foo: 2;'
-    });
-    const result = await service.searchReferences(workspace, 'foo', {
-      matcherForPath: navigationSymbolLineMatcher('foo'),
-      excludedLines: new Map()
-    });
-    expect(result).toMatchObject({ engine, truncated: false });
-    expect(result.matches.map(({ path, line, column }) => [path, line, column]).sort()).toEqual([
-      ['Example.java', 1, 13],
-      ['code.ts', 2, 15],
-      ['style.css', 31, 2]
-    ]);
-    await expect(
-      service.searchReferences(workspace, '$foo', {
-        matcherForPath: navigationSymbolLineMatcher('$foo'),
-        excludedLines: new Map()
-      })
-    ).resolves.toMatchObject({
-      engine,
-      truncated: false,
-      matches: expect.arrayContaining([
-        { path: 'code.ts', line: 1, column: 1, preview: '$foo();' },
-        { path: 'style.scss', line: 2, column: 1, preview: '$foo: 2;' }
-      ])
-    });
-  });
-
   it('searches later usable entries even when the underlying candidate snapshot is partial', async () => {
     const sources = Object.fromEntries(
       Array.from({ length: 40 }, (_, index) => [
@@ -152,36 +119,14 @@ describe.each(['NODE', 'RIPGREP'] as const)('Workspace content search (%s)', (en
     }
   );
 
-  it('excludes definition lines and substring hits before limiting references, and keeps the source column', async () => {
-    const definitions = 'function foo() {}\r\n'.repeat(22);
-    const unrelated = 'foobar(); Foo(); $foobar(); 变量foo();\r\n'.repeat(200);
-    const prefix = '😀'.repeat(4200) + ' foobar(); ';
-    const { service, workspace } = await fixture(engine, {
-      'main.ts': `${definitions}${unrelated}${prefix}foo();\r\n`,
-      'style.scss': '.foo {}'
-    });
-    const [literal, references] = await Promise.all([
-      service.search(workspace, { query: 'foo' }),
-      service.searchReferences(workspace, 'foo', {
-        matcherForPath: navigationSymbolLineMatcher('foo'),
-        excludedLines: new Map([
-          ['main.ts', new Set(Array.from({ length: 22 }, (_, index) => index + 1))]
-        ])
-      })
-    ]);
-    expect(literal).toMatchObject({ engine, truncated: true });
-    expect(references).toMatchObject({ engine, truncated: false, skippedFiles: 0 });
-    expect(references.matches).toHaveLength(2);
-    const match = references.matches.find(({ path }) => path === 'main.ts');
-    expect(match).toMatchObject({ line: 223, column: prefix.length + 1 });
-    expect(match?.preview).toContain('foobar(); foo();');
-    expect(match?.preview.startsWith('😀')).toBe(true);
-    expect(match!.preview.length).toBeLessThanOrEqual(8192);
-    expect(references.matches).toContainEqual({
-      path: 'style.scss',
-      line: 1,
-      column: 2,
-      preview: '.foo {}'
+  it('preserves the original source column with a bounded UTF-16 preview', async () => {
+    const prefix = '😀'.repeat(4200) + ' ';
+    const { service, workspace } = await fixture(engine, { 'main.ts': `${prefix}foo();\r\n` });
+    const result = await service.search(workspace, { query: 'foo' });
+    expect(result).toMatchObject({
+      engine,
+      truncated: false,
+      matches: [{ path: 'main.ts', line: 1, column: prefix.length + 1, preview: '😀'.repeat(4096) }]
     });
   });
 });

@@ -1,13 +1,8 @@
 import { realpath } from 'node:fs/promises';
-import {
-  isNavigationSymbol,
-  navigationSourceForPath,
-  navigationSymbolLineMatcher
-} from '@myagentroam/code-navigation';
-import { workspaceFileReferenceSchema, type WorkspaceContentSearch } from '@myagentroam/protocol';
+import { isNavigationSymbol, navigationSourceForPath } from '@myagentroam/code-navigation';
+import { workspaceFileReferenceSchema, type WorkspaceSymbolReference } from '@myagentroam/protocol';
 import type { NodeWorkspace } from './contracts.js';
 import type { WorkspaceFileService } from './workspace-file-service.js';
-import type { ReferenceSearchFilter } from './workspace-content-search-service.js';
 import { reparseFileReference } from '../service/code-navigation/file-reference-parser.js';
 import {
   resolveFileReference,
@@ -21,21 +16,13 @@ import {
 } from '../service/code-navigation/ctags-declaration-index.js';
 
 const MAX_DEFINITIONS = 20;
-const MAX_REFERENCES = 100;
 
 export type { WorkspaceSymbolIndexState };
 
-export interface WorkspaceSymbolDefinitionTarget extends DeclarationTarget {}
-
 export interface WorkspaceSymbolDefinition {
   readonly state: WorkspaceSymbolIndexState;
-  readonly targets: readonly WorkspaceSymbolDefinitionTarget[];
-  readonly references: readonly {
-    readonly path: string;
-    readonly line: number;
-    readonly column: number;
-    readonly preview: string;
-  }[];
+  readonly targets: readonly DeclarationTarget[];
+  readonly references: readonly WorkspaceSymbolReference[];
   readonly referenceTruncated: boolean;
   readonly paths: readonly FileNavigationTarget[];
   readonly truncated: boolean;
@@ -50,11 +37,6 @@ export interface WorkspaceSymbolIndexPreparation {
 export interface WorkspaceCodeNavigationServiceOptions {
   readonly files: WorkspaceFileService;
   readonly declarations: CtagsDeclarationIndex;
-  readonly searchReferences?: (
-    workspace: NodeWorkspace,
-    symbol: string,
-    filter: ReferenceSearchFilter
-  ) => Promise<WorkspaceContentSearch>;
 }
 
 /**
@@ -115,25 +97,22 @@ export class WorkspaceCodeNavigationService {
       if (parsedReference === undefined) return emptyDefinition('READY');
       return this.resolvePath(workspace, path, parsedReference);
     }
-    const declared = await this.options.declarations.query(workspace, path, symbol as string);
-    if (declared.state === 'UNAVAILABLE' || declared.state === 'BUILDING')
-      return emptyDefinition(declared.state, declared.failure, declared.truncated);
-    if (declared.state === 'FAILED')
-      return emptyDefinition('FAILED', declared.failure, declared.truncated);
-    const include = includeReferences !== false;
-    // Filter against every verified definition, not just the visible page.
-    // If lookup hit its own cap, do not present unverified definitions as uses.
-    const references =
-      include && declared.referenceLookup === 'READY'
-        ? await this.findReferences(workspace, symbol as string, declared.verifiedTargets)
-        : { matches: [], truncated: include && declared.referenceLookup === 'TRUNCATED' };
+    // Indexed mode overrides the declarations-only fallback sent for older Nodes.
+    const withReferences = input.indexedReferences === true || includeReferences !== false;
+    const tags = await this.options.declarations.query(
+      workspace,
+      path,
+      symbol as string,
+      withReferences
+    );
     return {
-      state: declared.state,
-      targets: declared.verifiedTargets.slice(0, MAX_DEFINITIONS),
-      references: references.matches,
-      referenceTruncated: references.truncated,
+      state: tags.state,
+      targets: tags.verifiedTargets.slice(0, MAX_DEFINITIONS),
+      references: tags.references,
+      referenceTruncated: withReferences && tags.truncated,
       paths: [],
-      truncated: declared.truncated || declared.verifiedTargets.length > MAX_DEFINITIONS
+      truncated: tags.truncated || tags.verifiedTargets.length > MAX_DEFINITIONS,
+      ...(tags.failure === undefined ? {} : { failureCode: tags.failure })
     };
   }
 
@@ -164,36 +143,6 @@ export class WorkspaceCodeNavigationService {
       paths: resolved.targets,
       truncated: resolved.truncated
     };
-  }
-
-  /** Text references remain a bounded supplement; they never gate the jump. */
-  private async findReferences(
-    workspace: NodeWorkspace,
-    symbol: string,
-    definitions: readonly WorkspaceSymbolDefinitionTarget[]
-  ): Promise<{
-    readonly matches: WorkspaceSymbolDefinition['references'];
-    readonly truncated: boolean;
-  }> {
-    if (this.options.searchReferences === undefined) return { matches: [], truncated: false };
-    try {
-      const excludedLines = new Map<string, Set<number>>();
-      for (const { path, line } of definitions) {
-        let lines = excludedLines.get(path);
-        if (lines === undefined) excludedLines.set(path, (lines = new Set()));
-        lines.add(line);
-      }
-      const search = await this.options.searchReferences(workspace, symbol, {
-        excludedLines,
-        matcherForPath: navigationSymbolLineMatcher(symbol)
-      });
-      return {
-        matches: search.matches.slice(0, MAX_REFERENCES),
-        truncated: search.truncated || search.matches.length > MAX_REFERENCES
-      };
-    } catch {
-      return { matches: [], truncated: true };
-    }
   }
 }
 

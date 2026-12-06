@@ -1067,29 +1067,13 @@ test('Quick Open and Agent output locations share file, line, and column navigat
       }
     });
   });
-  await page.route(/\/api\/workspaces\/workspace-1\/files\/read(?:\?.*)?$/, (route) => {
-    const path = new URL(route.request().url()).searchParams.get('path');
-    return json(route, {
-      file:
-        path === 'src/a.ts'
-          ? {
-              path,
-              encoding: 'utf-8',
-              size: 42,
-              content: 'export const alpha = 1;\nalpha();',
-              truncated: false,
-              nextOffset: null
-            }
-          : {
-              path: 'src/main.ts',
-              encoding: 'utf-8',
-              size: 25,
-              content: 'export const answer = 42;',
-              truncated: false,
-              nextOffset: null
-            }
-    });
+  await mockWorkspaceFileRelay(page, 'node-1', 'workspace-1', (path) => {
+    expect(path).toBe('src/a.ts');
+    return Buffer.from('export const alpha = 1;\nalpha();');
   });
+  await page.route('**/api/workspaces/workspace-1/symbols/prepare?**', (route) =>
+    json(route, { preparation: { state: 'READY' } })
+  );
   await page.route(/\/api\/workspaces\/workspace-1\/symbols\/definition(?:\?.*)?$/, (route) =>
     json(route, {
       definition: {
@@ -1161,10 +1145,14 @@ test('Quick Open and Agent output locations share file, line, and column navigat
   await expect(symbolResults.nth(1)).toContainText('引用');
   await symbolResults.nth(1).click();
   await expect(quickOpen).toBeHidden();
-  const preview = page.getByRole('dialog', { name: 'src/a.ts 文件预览' });
+  const preview = page.getByRole('region', { name: 'src/a.ts 文件预览', exact: true });
+  const closePreview = () =>
+    page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
   await expect(preview.locator('.cm-activeLine')).toContainText('alpha();');
-  await page.keyboard.press('Escape');
+  await closePreview();
+  await expect(preview).toBeHidden();
 
+  await page.getByRole('tab', { name: 'project' }).focus();
   await page.keyboard.press('Control+Shift+O');
   await quickOpenInput.fill('src/a.ts:2:3');
   await expect.poll(() => searchQueries).toEqual(['src/a.ts']);
@@ -1172,7 +1160,7 @@ test('Quick Open and Agent output locations share file, line, and column navigat
   await expect(quickOpen).toBeHidden();
 
   await expect(preview.locator('.cm-activeLine')).toContainText('alpha();');
-  await page.keyboard.press('Escape');
+  await closePreview();
   await expect(preview).toBeHidden();
 
   await page.locator('.session-list button').first().click();
@@ -1198,7 +1186,7 @@ test('Quick Open and Agent output locations share file, line, and column navigat
   await expect(agentLocation).toHaveText('src/a.ts:2:3');
   await agentLocation.click();
   await expect(preview.locator('.cm-activeLine')).toContainText('alpha();');
-  await page.keyboard.press('Escape');
+  await closePreview();
   await expect(preview).toBeHidden();
   const anchoredLocation = page.locator(
     '.agent-markdown a[data-workspace-file="src/a.ts"][data-workspace-line="2"]:not([data-workspace-column])'
@@ -1279,38 +1267,19 @@ test('Code-navigation Nodes show only the Ctrl-hovered symbol with candidate cod
       }
     });
   });
-  await page.route(/\/api\/workspaces\/workspace-1\/files\/read(?:\?.*)?$/, (route) => {
-    const path = new URL(route.request().url()).searchParams.get('path');
-    return json(route, {
-      file:
-        path === 'src/definition.ts'
-          ? {
-              path,
-              encoding: 'utf-8',
-              size: 38,
-              content: 'export function target() { return 7; }',
-              truncated: false,
-              nextOffset: null
-            }
-          : path === 'packages/web-core/src/management.ts'
-            ? {
-                path,
-                encoding: 'utf-8',
-                size: 40,
-                content: 'export const management = true;',
-                truncated: false,
-                nextOffset: null
-              }
-            : {
-                path: 'src/main.ts',
-                encoding: 'utf-8',
-                size: sourceContent.length,
-                content: sourceContent,
-                truncated: false,
-                nextOffset: null
-              }
-    });
+  const files = new Map([
+    ['src/main.ts', sourceContent],
+    ['src/definition.ts', 'export function target() { return 7; }'],
+    ['packages/web-core/src/management.ts', 'export const management = true;']
+  ]);
+  await mockWorkspaceFileRelay(page, 'node-1', 'workspace-1', (path) => {
+    const content = files.get(path);
+    if (content === undefined) throw new Error(`Unexpected fixture file: ${path}`);
+    return Buffer.from(content);
   });
+  await page.route('**/api/workspaces/workspace-1/symbols/prepare?**', (route) =>
+    json(route, { preparation: { state: 'READY' } })
+  );
 
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
@@ -1337,16 +1306,9 @@ test('Code-navigation Nodes show only the Ctrl-hovered symbol with candidate cod
   await page.keyboard.up('Control');
   await expect(sourcePreview.locator('.cm-code-navigation-target')).toHaveCount(0);
   await callSite.click({ position: { x: 16, y: 10 }, modifiers: ['Control'] });
-  const firstDefinitionRequests = () =>
-    definitionRequests.filter((request) => request.searchParams.get('references') === '0');
-  await expect.poll(firstDefinitionRequests).toHaveLength(1);
-  await expect
-    .poll(() =>
-      definitionRequests.filter((request) => request.searchParams.get('references') === '1')
-    )
-    .toHaveLength(1);
-  expect(firstDefinitionRequests()[0]?.searchParams.get('path')).toBe('src/main.ts');
-  expect(firstDefinitionRequests()[0]?.searchParams.get('symbol')).toBe('target');
+  await expect.poll(() => definitionRequests).toHaveLength(1);
+  expect(definitionRequests[0]?.searchParams.get('path')).toBe('src/main.ts');
+  expect(definitionRequests[0]?.searchParams.get('symbol')).toBe('target');
 
   const navigation = sourcePreview.locator('.file-navigation-dropdown');
   await expect(navigation).toBeVisible();

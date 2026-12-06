@@ -48,99 +48,80 @@ function fixture() {
 afterEach(() => vi.useRealTimers());
 
 describe('Workspace code navigation', () => {
-  it('shows declarations before references without reopening foreground loading', async () => {
+  it('shows definitions and native references from a single ready lookup', async () => {
     const f = fixture();
-    const references = deferred();
-    f.request
-      .mockResolvedValueOnce(response({ targets: [target] }))
-      .mockReturnValueOnce(references.promise);
+    const reference = { path: 'src/use.py', line: 2, column: 3, preview: 'import thing' };
+    f.request.mockResolvedValueOnce(response({ targets: [target], references: [reference] }));
     await f.service.navigate(source, { symbol: 'thing' });
+    expect(f.request).toHaveBeenCalledOnce();
+    const url = new URL(f.request.mock.calls[0]![0], 'http://test.local');
+    expect(url.searchParams.get('path')).toBe('src/main.ts');
+    expect(url.searchParams.get('symbol')).toBe('thing');
+    expect(url.searchParams.get('references')).toBe('indexed');
     expect(f.page.navigationLoading.value).toBe(false);
-    expect(f.page.navigationTargets.value).toEqual([{ ...target, source: 'DEFINITION' }]);
-    const urls = f.request.mock.calls.map(([url]) => new URL(url, 'http://test.local'));
-    expect(urls.map((url) => url.searchParams.get('references'))).toEqual(['0', '1']);
-    expect(urls[0]?.searchParams.get('path')).toBe('src/main.ts');
-    expect(urls[0]?.searchParams.get('symbol')).toBe('thing');
-    references.resolve(
-      response({
-        state: 'STALE',
-        targets: [target],
-        references: [{ ...target, column: 2, path: 'src/use.ts' }]
-      })
-    );
-    await vi.waitFor(() =>
-      expect(f.page.navigationTargets.value.map((entry) => entry.source)).toEqual([
-        'DEFINITION',
-        'REFERENCE'
-      ])
-    );
+    expect(f.page.navigationTargets.value).toEqual([
+      { ...target, source: 'DEFINITION' },
+      { ...reference, source: 'REFERENCE' }
+    ]);
   });
 
-  it.each(['STALE', 'READY'] as const)(
-    'reports completeness for a %s supplement with a definition but no references',
-    async (state) => {
+  it.each([false, true])(
+    'separates stale refresh from actual truncation (%s)',
+    async (truncated) => {
       vi.useFakeTimers();
       const f = fixture();
-      const verifiedTarget = { ...target, line: 5 };
       f.request
-        .mockResolvedValueOnce(response({ targets: [target] }))
-        .mockResolvedValueOnce(
-          response({ state, targets: [verifiedTarget], referenceTruncated: false })
-        );
-
-      await f.service.navigate(source, { symbol: 'thing' });
-      await vi.advanceTimersByTimeAsync(2_000);
-
-      expect(f.page.navigationTargets.value).toEqual([{ ...verifiedTarget, source: 'DEFINITION' }]);
-      expect(f.page.navigationNotice.value).toBe(state === 'STALE' ? 'INCOMPLETE' : undefined);
-      expect(f.page.navigationEmpty.value).toBeUndefined();
+        .mockResolvedValueOnce(response({ state: 'STALE', targets: [target], truncated }))
+        .mockResolvedValueOnce(response());
+      const query = f.service.navigate(source, { symbol: 'thing' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.page.navigationRefreshing.value).toBe(true);
       expect(f.page.navigationLoading.value).toBe(false);
-      expect(f.request).toHaveBeenCalledTimes(2);
+      expect(f.page.navigationTargets.value).toEqual([{ ...target, source: 'DEFINITION' }]);
+      expect(f.page.navigationNotice.value).toBe(truncated ? 'INCOMPLETE' : undefined);
+      expect(f.page.navigationEmpty.value).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1000);
+      await query;
+      expect(f.page.navigationRefreshing.value).toBe(false);
+      expect(f.page.navigationNotice.value).toBeUndefined();
+      expect(f.page.navigationTargets.value).toEqual([]);
+      expect(f.page.navigationEmpty.value).toBe('SYMBOL');
     }
   );
 
-  it.each(['READY', 'STALE'] as const)(
-    'withdraws a definition omitted by a successful %s supplement',
-    async (state) => {
-      const f = fixture();
-      const supplement = deferred();
-      f.request
-        .mockResolvedValueOnce(response({ targets: [target], truncated: true }))
-        .mockReturnValueOnce(supplement.promise);
-      await f.service.navigate(source, { symbol: 'thing' });
-      expect(f.page.navigationTargets.value).toHaveLength(1);
-      supplement.resolve(response({ state }));
-      await vi.waitFor(() => expect(f.page.navigationTargets.value).toEqual([]));
-      expect(f.page.navigationEmpty.value).toBe(state === 'READY' ? 'SYMBOL' : undefined);
-      expect(f.page.navigationNotice.value).toBe(state === 'STALE' ? 'INCOMPLETE' : undefined);
-    }
-  );
-
-  it('keeps newer navigation when old declarations, references or errors arrive', async () => {
+  it('does not report a miss from an empty stale index and cancels its retry', async () => {
+    vi.useFakeTimers();
     const f = fixture();
-    const old = deferred();
-    f.request
-      .mockReturnValueOnce(old.promise)
-      .mockResolvedValueOnce(response({ targets: [target] }))
-      .mockResolvedValueOnce(response({ targets: [target] }));
-    const navigating = f.service.navigate(source, { symbol: 'old' });
-    await f.service.navigate(source, { symbol: 'new' });
-    old.reject(new Error('old failure'));
-    await navigating;
-    expect(f.onFailure).not.toHaveBeenCalled();
-    expect(f.page.navigationTargets.value).toEqual([{ ...target, source: 'DEFINITION' }]);
-    const references = deferred();
-    f.request.mockResolvedValueOnce(response()).mockReturnValueOnce(references.promise);
-    const pendingReferences = f.service.navigate(source, { symbol: 'old references' });
-    await vi.waitFor(() =>
-      expect(f.request).toHaveBeenLastCalledWith(expect.stringContaining('references=1'))
-    );
-    f.service.clear(1);
-    references.resolve(response({ references: [{ ...target, column: 2 }] }));
-    await pendingReferences;
-    expect(f.page.navigationTargets.value).toEqual([]);
+    f.request.mockResolvedValueOnce(response({ state: 'STALE' }));
+    const query = f.service.navigate(source, { symbol: 'thing' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.page.navigationRefreshing.value).toBe(true);
     expect(f.page.navigationEmpty.value).toBeUndefined();
+    expect(f.page.navigationNotice.value).toBeUndefined();
+    f.service.clear(1);
+    await query;
+    expect(f.page.navigationRefreshing.value).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(f.request).toHaveBeenCalledOnce();
   });
+
+  it.each(['response', 'error'] as const)(
+    'ignores an old %s after a newer lookup',
+    async (late) => {
+      const f = fixture();
+      const old = deferred();
+      f.request
+        .mockReturnValueOnce(old.promise)
+        .mockResolvedValueOnce(response({ targets: [target] }));
+      const navigating = f.service.navigate(source, { symbol: 'old' });
+      await f.service.navigate(source, { symbol: 'new' });
+      if (late === 'error') old.reject(new Error('old failure'));
+      else old.resolve(response({ references: [{ ...target, column: 2 }] }));
+      await navigating;
+      expect(f.onFailure).not.toHaveBeenCalled();
+      expect(f.page.navigationTargets.value).toEqual([{ ...target, source: 'DEFINITION' }]);
+    }
+  );
 
   it('bounds BUILDING retries and immediately releases the timer on cancellation or unmount', async () => {
     vi.useFakeTimers();
@@ -236,9 +217,7 @@ describe('Workspace code navigation', () => {
 
   it('does not report no symbols when either lookup was truncated', async () => {
     const f = fixture();
-    f.request
-      .mockResolvedValueOnce(response())
-      .mockResolvedValueOnce(response({ referenceTruncated: true }));
+    f.request.mockResolvedValueOnce(response({ referenceTruncated: true }));
     await f.service.navigate(source, { symbol: 'thing' });
     expect(f.page.navigationNotice.value).toBe('INCOMPLETE');
     expect(f.page.navigationEmpty.value).toBeUndefined();
@@ -269,99 +248,32 @@ describe('Workspace code navigation', () => {
     }
   );
 
-  it.each([false, true])(
-    'preserves accepted declarations when references hit the limit (definitions=%s)',
-    async (hasDefinitions) => {
+  it.each(['limit', 'build failure', 'invalid response', 'request failure'] as const)(
+    'preserves verified stale candidates when refreshing reports %s',
+    async (failure) => {
+      vi.useFakeTimers();
       const f = fixture();
-      f.request
-        .mockResolvedValueOnce(response({ targets: hasDefinitions ? [target] : [] }))
-        .mockResolvedValueOnce(
-          response({ state: 'FAILED', failureCode: 'SYMBOL_INDEX_LIMIT_EXCEEDED' })
-        );
-      await f.service.navigate(source, { symbol: 'thing' });
-      await Promise.resolve();
-      expect(f.page.navigationTargets.value).toEqual(
-        hasDefinitions ? [{ ...target, source: 'DEFINITION' }] : []
-      );
-      expect(f.page.navigationNotice.value).toBe('LIMITED');
-      expect(f.page.navigationEmpty.value).toBeUndefined();
-      expect(f.page.navigationLoading.value).toBe(false);
-      expect(f.onFailure).not.toHaveBeenCalled();
-    }
-  );
-
-  it.each([
-    ['build failure', false],
-    ['build failure', true],
-    ['invalid response', false],
-    ['request failure', true]
-  ] as const)(
-    'reports a reference %s without pretending it is empty (definitions=%s)',
-    async (failure, hasDefinitions) => {
-      const f = fixture();
-      f.request.mockResolvedValueOnce(response({ targets: hasDefinitions ? [target] : [] }));
+      f.request.mockResolvedValueOnce(response({ state: 'STALE', targets: [target] }));
       if (failure === 'request failure') f.request.mockRejectedValueOnce(new Error('offline'));
       else
         f.request.mockResolvedValueOnce(
-          failure === 'invalid response' ? {} : response({ state: 'FAILED' })
+          failure === 'invalid response'
+            ? {}
+            : response({
+                state: 'FAILED',
+                failureCode: failure === 'limit' ? 'SYMBOL_INDEX_LIMIT_EXCEEDED' : undefined
+              })
         );
-      await f.service.navigate(source, { symbol: 'thing' });
-      await vi.waitFor(() => expect(f.onFailure).toHaveBeenCalledOnce());
-      expect(f.page.navigationTargets.value).toEqual(
-        hasDefinitions ? [{ ...target, source: 'DEFINITION' }] : []
-      );
-      expect(f.page.navigationEmpty.value).toBeUndefined();
-      expect(f.page.navigationLoading.value).toBe(false);
-    }
-  );
-
-  it.each([false, true])(
-    'keeps reference polling separate and cancellable (cancel=%s)',
-    async (cancel) => {
-      vi.useFakeTimers();
-      const f = fixture();
-      f.request
-        .mockResolvedValueOnce(response({ targets: [target] }))
-        .mockResolvedValueOnce(response({ state: 'BUILDING' }))
-        .mockResolvedValueOnce(
-          response({ targets: [target], references: [{ ...target, column: 2 }] })
-        );
-      await f.service.navigate(source, { symbol: 'thing' });
-      expect(f.page.navigationLoading.value).toBe(false);
+      const query = f.service.navigate(source, { symbol: 'thing' });
+      await vi.advanceTimersByTimeAsync(1000);
+      await query;
+      expect(f.onFailure).toHaveBeenCalledTimes(failure === 'limit' ? 0 : 1);
+      expect(f.page.navigationNotice.value).toBe(failure === 'limit' ? 'LIMITED' : undefined);
       expect(f.page.navigationTargets.value).toEqual([{ ...target, source: 'DEFINITION' }]);
-      if (cancel) f.service.clear(1);
-      await vi.advanceTimersByTimeAsync(1_000);
-      expect(f.request).toHaveBeenCalledTimes(cancel ? 2 : 3);
-      expect(f.page.navigationTargets.value.map((entry) => entry.source)).toEqual(
-        cancel ? [] : ['DEFINITION', 'REFERENCE']
-      );
-      expect(f.onFailure).not.toHaveBeenCalled();
-      expect(vi.getTimerCount()).toBe(0);
+      expect(f.page.navigationEmpty.value).toBeUndefined();
+      expect(f.page.navigationRefreshing.value).toBe(false);
     }
   );
-
-  it('keeps loading visible until references arrive when there are no declarations', async () => {
-    const f = fixture();
-    const references = deferred();
-    f.request
-      .mockResolvedValueOnce(response({ targets: [] }))
-      .mockReturnValueOnce(references.promise);
-    const navigating = f.service.navigate(source, { symbol: 'thing' });
-    await vi.waitFor(() => expect(f.request).toHaveBeenCalledTimes(2));
-    expect(f.page.navigationLoading.value).toBe(true);
-    references.resolve(response({ references: [{ ...target, column: 2 }] }));
-    await navigating;
-    expect(f.page.navigationLoading.value).toBe(false);
-    expect(f.page.navigationTargets.value).toEqual([
-      {
-        path: target.path,
-        line: target.line,
-        preview: target.preview,
-        column: 2,
-        source: 'REFERENCE'
-      }
-    ]);
-  });
 
   it('clears local notices and ignores a late limit response after cancellation', async () => {
     const f = fixture();
@@ -413,7 +325,7 @@ describe('Workspace code navigation', () => {
     const f = fixture();
     f.request.mockResolvedValue(response());
     await f.service.navigate(source, { symbol: 'missing' });
-    await Promise.resolve();
+    expect(f.request).toHaveBeenCalledOnce();
     expect(f.page.navigationEmpty.value).toBe('SYMBOL');
     await f.service.prewarm(source);
     expect(f.request.mock.calls.at(-1)![0]).toBe(

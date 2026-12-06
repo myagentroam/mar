@@ -35,8 +35,6 @@ import {
   isNonEmptyString,
   isPlainObject,
   isSafeResourceText,
-  isUuid,
-  parseBoundedInteger,
   parseFileRange,
   parseResourcePage,
   requestUserNode
@@ -885,14 +883,16 @@ export function registerWorkspaceRoutes(input: {
     const admin = protectedAdmin(database, request, reply);
     if (admin === undefined) return;
     if (!isNonEmptyString(request.query.nodeId)) return sendError(reply, 400, 'NODE_ID_REQUIRED');
+    const references = request.query.references;
     if (
       !isSafeResourceText(request.query.path) ||
       !isSafeResourceText(request.query.symbol) ||
       request.query.symbol.length > 512 ||
       !/^-*[\p{L}_$][\p{L}\p{N}_$-]*$/u.test(request.query.symbol) ||
-      (request.query.references !== undefined &&
-        request.query.references !== '0' &&
-        request.query.references !== '1')
+      (references !== undefined &&
+        references !== '0' &&
+        references !== '1' &&
+        references !== 'indexed')
     )
       return sendError(reply, 400, 'SYMBOL_DEFINITION_INVALID');
     try {
@@ -905,9 +905,9 @@ export function registerWorkspaceRoutes(input: {
           workspaceId: request.params.workspaceId,
           path: request.query.path,
           symbol: request.query.symbol,
-          ...(request.query.references === undefined
-            ? {}
-            : { includeReferences: request.query.references === '1' })
+          ...(references === undefined ? {} : { includeReferences: references === '1' }),
+          // Older Nodes ignore the new flag and use includeReferences=false, never text search.
+          ...(references === 'indexed' ? { indexedReferences: true } : {})
         },
         undefined,
         15_000

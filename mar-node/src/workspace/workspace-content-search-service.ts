@@ -24,18 +24,6 @@ const CANDIDATE_VALIDATION_CONCURRENCY = 32;
 interface SearchInput {
   readonly query: string;
   readonly regex: boolean;
-  readonly references?: ReferenceSearchFilter;
-}
-
-/** A navigation query chooses its source matches before results or previews are limited. */
-export interface ReferenceSearchFilter {
-  readonly excludedLines: ReadonlyMap<string, ReadonlySet<number>>;
-  readonly matcherForPath: (path: string) => ReferenceLineMatcher;
-}
-
-interface ReferenceLineMatcher {
-  readonly pattern: string;
-  readonly matchColumn: (line: string) => number;
 }
 
 interface SearchMatches {
@@ -81,7 +69,7 @@ async function acquireSearch(deadline: number): Promise<() => void> {
   };
 }
 
-/** Owns bounded source scanning and result projection for Files and navigation. */
+/** Owns bounded source scanning and result projection for explicit Files content searches. */
 export class WorkspaceContentSearchService {
   private readonly pending = new Map<string, Promise<WorkspaceContentSearch>>();
 
@@ -106,16 +94,6 @@ export class WorkspaceContentSearchService {
     const task = this.perform(workspace, search).finally(() => this.pending.delete(key));
     this.pending.set(key, task);
     return task;
-  }
-
-  searchReferences(
-    workspace: NodeWorkspace,
-    query: string,
-    references: ReferenceSearchFilter
-  ): Promise<WorkspaceContentSearch> {
-    // The excluded lines belong to this declaration lookup, not the shared
-    // in-flight key used by unfiltered content searches.
-    return this.perform(workspace, { query, regex: false, references });
   }
 
   private async perform(
@@ -236,64 +214,46 @@ export class WorkspaceContentSearchService {
   ): Promise<SearchMatches> {
     const matches: WorkspaceContentMatch[] = [];
     let truncated = false;
-    // The native symbol pattern rejects substring hits; known definition lines
-    // are the only matches that must not count toward the per-file probe.
-    let perFileProbe = PER_FILE_LIMIT + 1;
-    for (const lines of search.references?.excludedLines.values() ?? [])
-      perFileProbe = Math.max(perFileProbe, PER_FILE_LIMIT + 1 + lines.size);
     const argumentBatchBytes =
       this.platform === 'win32' ? WINDOWS_ARGUMENT_BATCH_BYTES : POSIX_ARGUMENT_BATCH_BYTES;
-    const references = search.references;
-    const groups =
-      references === undefined
-        ? ([[undefined, files]] as const)
-        : Map.groupBy(files, ({ path }) => references.matcherForPath(path));
-    for (const [matcher, group] of groups) {
-      // Files sharing an identifier rule share a process. ripgrep must apply
-      // that rule before its per-file probe, not after it returns raw hits.
-      for (const batch of batches(group, argumentBatchBytes)) {
-        if (Date.now() >= deadline) return { matches, truncated: true };
-        const command = commandFor(batch, search, this.ripgrep!, perFileProbe, matcher?.pattern);
-        const paths = new Map(
-          batch.flatMap((file) => [
-            [normalizeResultPath(file.path, this.platform), file.path] as const,
-            [normalizeResultPath(file.absolutePath, this.platform), file.path] as const
-          ])
+    for (const batch of batches(files, argumentBatchBytes)) {
+      if (Date.now() >= deadline) return { matches, truncated: true };
+      const command = commandFor(batch, search, this.ripgrep!);
+      const paths = new Map(
+        batch.flatMap((file) => [
+          [normalizeResultPath(file.path, this.platform), file.path] as const,
+          [normalizeResultPath(file.absolutePath, this.platform), file.path] as const
+        ])
+      );
+      const counts = new Map<string, number>();
+      const result = await runCommand(command.file, command.args, root, deadline, (record) => {
+        const hit = parseRipgrep(record);
+        if (hit === undefined) return false;
+        const path = paths.get(normalizeResultPath(hit.path, this.platform));
+        if (path === undefined) throw new Error('CONTENT_SEARCH_OUTPUT_INVALID');
+        const match = contentMatch(path, hit.line, hit.text, (source) =>
+          ripgrepColumn(source, hit.submatches)
         );
-        const counts = new Map<string, number>();
-        const result = await runCommand(command.file, command.args, root, deadline, (record) => {
-          const hit = parseRipgrep(record);
-          if (hit === undefined) return false;
-          const path = paths.get(normalizeResultPath(hit.path, this.platform));
-          if (path === undefined) throw new Error('CONTENT_SEARCH_OUTPUT_INVALID');
-          const match = contentMatch(
-            path,
-            hit.line,
-            hit.text,
-            search,
-            matcher?.matchColumn ?? ((source) => ripgrepColumn(source, hit.submatches))
-          );
-          if (match === undefined) return false;
-          const count = counts.get(path) ?? 0;
-          if (count === PER_FILE_LIMIT) {
-            truncated = true;
-            return false;
-          }
-          if (matches.length === RESULT_LIMIT) return true;
-          matches.push(match);
-          counts.set(path, count + 1);
+        if (match === undefined) return false;
+        const count = counts.get(path) ?? 0;
+        if (count === PER_FILE_LIMIT) {
+          truncated = true;
           return false;
-        });
-        if (!command.validCodes.includes(result.code)) {
-          if (search.regex && result.code === 2) {
-            logNodeCommandFailure('rg', { exitCode: result.code, reason: 'INVALID_QUERY' });
-            throw new Error('FILE_CONTENT_SEARCH_INVALID');
-          }
-          logNodeCommandFailure('rg', { exitCode: result.code, stderr: result.stderr });
-          throw new Error('CONTENT_SEARCH_COMMAND_FAILED');
         }
-        if (result.truncated) return { matches, truncated: true };
+        if (matches.length === RESULT_LIMIT) return true;
+        matches.push(match);
+        counts.set(path, count + 1);
+        return false;
+      });
+      if (!command.validCodes.includes(result.code)) {
+        if (search.regex && result.code === 2) {
+          logNodeCommandFailure('rg', { exitCode: result.code, reason: 'INVALID_QUERY' });
+          throw new Error('FILE_CONTENT_SEARCH_INVALID');
+        }
+        logNodeCommandFailure('rg', { exitCode: result.code, stderr: result.stderr });
+        throw new Error('CONTENT_SEARCH_COMMAND_FAILED');
       }
+      if (result.truncated) return { matches, truncated: true };
     }
     return { matches, truncated };
   }
@@ -358,24 +318,18 @@ function batches(files: readonly Candidate[], maximumBytes: number): Candidate[]
   return result;
 }
 
-function commandFor(
-  files: readonly Candidate[],
-  search: SearchInput,
-  ripgrep: string,
-  perFileProbe = PER_FILE_LIMIT + 1,
-  referencePattern?: string
-) {
+function commandFor(files: readonly Candidate[], search: SearchInput, ripgrep: string) {
   return {
     file: ripgrep,
     args: [
       '--json',
       '--no-config',
-      search.references === undefined ? '--ignore-case' : '--case-sensitive',
+      '--ignore-case',
       '--max-count',
-      String(perFileProbe),
-      ...(search.regex || search.references !== undefined ? [] : ['--fixed-strings']),
+      String(PER_FILE_LIMIT + 1),
+      ...(search.regex ? [] : ['--fixed-strings']),
       '--',
-      referencePattern ?? search.query,
+      search.query,
       // A bare '-' selects stdin even after the end-of-options marker.
       ...files.map(({ path }) => (path === '-' ? './-' : path))
     ],
@@ -525,22 +479,15 @@ function contentMatch(
   path: string,
   line: number,
   text: string,
-  search: SearchInput,
   matchColumn: (source: string) => number
 ): WorkspaceContentMatch | undefined {
-  const references = search.references;
   const source = text.endsWith('\r') ? text.slice(0, -1) : text;
-  if (references?.excludedLines.get(path)?.has(line)) return undefined;
   const column = matchColumn(source);
   if (column < 0) return undefined;
-  // The column is always relative to the actual source, not the preview window.
-  let start =
-    references !== undefined && column + search.query.length + 1 > PREVIEW_LIMIT
-      ? Math.max(0, column - 256)
-      : 0;
-  if (start > 0 && startsWithLowSurrogate(source, start)) start -= 1;
-  const end = start + PREVIEW_LIMIT;
-  const preview = source.slice(start, startsWithLowSurrogate(source, end) ? end - 1 : end);
+  const preview = source.slice(
+    0,
+    startsWithLowSurrogate(source, PREVIEW_LIMIT) ? PREVIEW_LIMIT - 1 : PREVIEW_LIMIT
+  );
   return { path, line, column: column + 1, preview };
 }
 
@@ -564,7 +511,6 @@ async function nodeSearch(
   for (const file of files) {
     if (Date.now() >= deadline) return { matches, skippedFiles, truncated: true };
     const fileResults: WorkspaceContentMatch[] = [];
-    const matchColumn = search.references?.matcherForPath(file.path).matchColumn ?? literalColumn;
     const stream = createReadStream(file.absolutePath);
     const decoder = new TextDecoder('utf-8', { fatal: true });
     let pending = '';
@@ -572,7 +518,7 @@ async function nodeSearch(
     let fileTruncated = false;
     let resultTruncated = false;
     const addLine = (value: string): boolean => {
-      const match = contentMatch(file.path, ++line, value, search, matchColumn);
+      const match = contentMatch(file.path, ++line, value, literalColumn);
       if (match !== undefined) {
         if (fileResults.length === PER_FILE_LIMIT) fileTruncated = true;
         else if (matches.length + fileResults.length === RESULT_LIMIT) resultTruncated = true;

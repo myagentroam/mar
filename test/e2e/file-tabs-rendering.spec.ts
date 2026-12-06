@@ -1944,7 +1944,10 @@ for (const [member, path, source, token] of [
         await page.mouse.click(linkPoint.x, linkPoint.y);
         await page.keyboard.up('Control');
         await expect(
-          frame.getByText('Navigation results may be incomplete.', { exact: true })
+          frame.getByText(
+            'The navigation result limit was reached. Only partial results are shown.',
+            { exact: true }
+          )
         ).toBeVisible();
         const candidate = frame.getByRole('option', { name: /docs\/target\.txt/ });
         await expect(candidate).toBeVisible();
@@ -1970,11 +1973,12 @@ for (const [member, path, source, token] of [
   });
 }
 
-test('code navigation removes a deleted declaration when the reference response arrives', async ({
+test('code navigation shows an updating index without a truncation warning until refreshed', async ({
   page
 }) => {
   const fixture = await startCustomThemeFixture('test/e2e/support/file-tabs.html');
-  const supplement = Promise.withResolvers<void>();
+  const refresh = Promise.withResolvers<void>();
+  let requests = 0;
   try {
     await page.route('**/api/workspaces/workspace/files/read?*', (route) =>
       route.fulfill({
@@ -1990,14 +1994,14 @@ test('code navigation removes a deleted declaration when the reference response 
       })
     );
     await page.route('**/api/workspaces/workspace/symbols/definition?*', async (route) => {
-      const includeReferences =
-        new URL(route.request().url()).searchParams.get('references') === '1';
-      if (includeReferences) await supplement.promise;
+      requests += 1;
+      const first = requests === 1;
+      if (!first) await refresh.promise;
       await route.fulfill({
         json: {
           definition: {
-            state: 'READY',
-            targets: includeReferences ? [] : [{ path: 'deleted.ts', line: 1, kind: 'function' }],
+            state: first ? 'STALE' : 'READY',
+            targets: first ? [{ path: 'deleted.ts', line: 1, kind: 'function' }] : [],
             truncated: false
           }
         }
@@ -2018,11 +2022,19 @@ test('code navigation removes a deleted declaration when the reference response 
     await page.keyboard.up('Control');
     const target = frame.getByRole('option', { name: /deleted\.ts/ });
     await expect(target).toBeVisible();
-    supplement.resolve();
+    await expect(target).toBeEnabled();
+    await expect(frame.getByText('Updating the symbol index…')).toBeVisible();
+    await expect(
+      frame.getByText('The navigation result limit was reached.', { exact: false })
+    ).toHaveCount(0);
+    await expect(frame.getByText('No definitions or references found.')).toHaveCount(0);
+    refresh.resolve();
     await expect(target).toHaveCount(0);
     await expect(frame.getByText('No definitions or references found.')).toBeVisible();
+    await expect(frame.getByText('Updating the symbol index…')).toHaveCount(0);
+    expect(requests).toBe(2);
   } finally {
-    supplement.resolve();
+    refresh.resolve();
     await fixture.close();
   }
 });

@@ -12,6 +12,7 @@ export interface NavigationTagRecord {
   readonly line: number;
   readonly kind: string | undefined;
   readonly scope: string | undefined;
+  readonly reference: boolean;
 }
 
 export function sourceFileFingerprint(size: number, modifiedAt: number | null): string {
@@ -23,11 +24,13 @@ export async function validateSymbolTarget(
   target: NavigationTagRecord,
   matchColumn: (line: string) => number,
   expectedFingerprint: string
-): Promise<string | undefined> {
+): Promise<{ readonly column: number; readonly preview: string } | undefined> {
   const actual = await validatedFile(root, target.path, expectedFingerprint);
   if (actual === undefined) return undefined;
   const line = await lineAt(actual, target.line);
-  return line !== undefined && matchColumn(line) >= 0 ? targetPreview(line) : undefined;
+  if (line === undefined) return undefined;
+  const column = matchColumn(line);
+  return column < 0 ? undefined : { column: column + 1, preview: targetPreview(line) };
 }
 
 export async function validatePathTarget(

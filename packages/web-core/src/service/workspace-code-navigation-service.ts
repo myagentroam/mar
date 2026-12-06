@@ -22,6 +22,7 @@ export interface NavigationSource {
 function createPageState() {
   return {
     navigationLoading: ref(false),
+    navigationRefreshing: ref(false),
     navigationTargets: shallowRef<readonly WorkspaceNavigationTarget[]>([]),
     navigationEmpty: ref<'SYMBOL' | 'FILE'>(),
     navigationNotice: ref<WorkspaceNavigationNotice>()
@@ -56,6 +57,7 @@ export function createWorkspaceCodeNavigationService(options: {
     }
     return {
       navigationLoading: readonly(state.navigationLoading),
+      navigationRefreshing: readonly(state.navigationRefreshing),
       navigationTargets: readonly(state.navigationTargets),
       navigationEmpty: readonly(state.navigationEmpty),
       navigationNotice: readonly(state.navigationNotice)
@@ -66,7 +68,10 @@ export function createWorkspaceCodeNavigationService(options: {
     generation += 1;
     finishWait?.();
     const state = activePageId === undefined ? undefined : pages.get(activePageId);
-    if (state !== undefined) state.navigationLoading.value = false;
+    if (state !== undefined) {
+      state.navigationLoading.value = false;
+      state.navigationRefreshing.value = false;
+    }
     activePageId = undefined;
   }
 
@@ -74,6 +79,7 @@ export function createWorkspaceCodeNavigationService(options: {
     const state = pages.get(pageId);
     if (state === undefined) return;
     state.navigationLoading.value = false;
+    state.navigationRefreshing.value = false;
     state.navigationTargets.value = [];
     state.navigationEmpty.value = undefined;
     state.navigationNotice.value = undefined;
@@ -111,29 +117,6 @@ export function createWorkspaceCodeNavigationService(options: {
     return `/api/workspaces/${encodeURIComponent(source.workspaceId)}/symbols`;
   }
 
-  async function query(
-    request: () => Promise<unknown>,
-    current: () => boolean
-  ): Promise<WorkspaceSymbolDefinition | undefined> {
-    for (let attempt = 0; attempt < 120 && current(); attempt += 1) {
-      const result = await request();
-      if (!current()) return;
-      const parsed = workspaceSymbolDefinitionSchema.safeParse(
-        (result as { readonly definition?: unknown } | null)?.definition
-      );
-      if (!parsed.success) throw new Error('NODE_RESPONSE_INVALID');
-      if (parsed.data.state === 'BUILDING') {
-        await wait();
-        continue;
-      }
-      if (parsed.data.state === 'FAILED' && navigationNotice(parsed.data) === undefined)
-        throw new Error(parsed.data.failureCode ?? 'SYMBOL_INDEX_BUILD_FAILED');
-      return parsed.data;
-    }
-    if (current()) throw new Error('SYMBOL_INDEX_BUILD_FAILED');
-    return;
-  }
-
   async function navigate(
     sourceInput: NavigationSource,
     input: { readonly symbol: string } | FileNavigationRequest
@@ -155,86 +138,81 @@ export function createWorkspaceCodeNavigationService(options: {
     const requestGeneration = generation;
     const current = () => requestGeneration === generation;
     state.navigationLoading.value = true;
-    const symbolRequest = (symbol: string, references: '0' | '1') =>
-      options.http.request(
-        `${endpoint(source)}/definition?${new URLSearchParams({
-          nodeId: source.nodeId,
-          path: source.path,
-          symbol,
-          references
-        })}`
-      );
+    const request =
+      symbol !== undefined
+        ? () =>
+            options.http.request(
+              `${endpoint(source)}/definition?${new URLSearchParams({
+                nodeId: source.nodeId,
+                path: source.path,
+                symbol,
+                references: 'indexed'
+              })}`
+            )
+        : () =>
+            options.http.request(`${endpoint(source)}/definition`, {
+              method: 'POST',
+              body: fileBody
+            });
     try {
-      const definition = await query(
-        symbol !== undefined
-          ? () => symbolRequest(symbol, '0')
-          : () =>
-              options.http.request(`${endpoint(source)}/definition`, {
-                method: 'POST',
-                body: fileBody
-              }),
-        current
-      );
-      if (definition === undefined || !current()) return;
-      const notice = navigationNotice(definition);
-      if (notice !== undefined) {
-        state.navigationNotice.value = notice;
+      // One Ctags response per attempt. Only an actual build/refresh needs a retry.
+      for (let attempt = 0; attempt < 120 && current(); attempt += 1) {
+        const result = await request();
+        if (!current()) return;
+        const parsed = workspaceSymbolDefinitionSchema.safeParse(
+          (result as { readonly definition?: unknown } | null)?.definition
+        );
+        if (!parsed.success) throw new Error('NODE_RESPONSE_INVALID');
+        const definition = parsed.data;
+        const notice = navigationNotice(definition);
+        if (notice !== undefined) {
+          state.navigationNotice.value = notice;
+          return;
+        }
+        if (definition.state === 'FAILED')
+          throw new Error(definition.failureCode ?? 'SYMBOL_INDEX_BUILD_FAILED');
+        if (definition.state === 'BUILDING') {
+          await wait();
+          continue;
+        }
+        if (symbol !== undefined) {
+          const targets = [
+            ...definition.targets.map((target) => ({ ...target, source: 'DEFINITION' as const })),
+            ...definition.references.map((target) => ({ ...target, source: 'REFERENCE' as const }))
+          ];
+          state.navigationTargets.value = targets;
+          state.navigationLoading.value = false;
+          const truncated = definition.truncated || definition.referenceTruncated;
+          state.navigationNotice.value = truncated ? 'INCOMPLETE' : undefined;
+          state.navigationRefreshing.value = definition.state === 'STALE';
+          if (definition.state === 'STALE') {
+            await wait();
+            continue;
+          }
+          if (targets.length === 0 && !truncated) state.navigationEmpty.value = 'SYMBOL';
+        } else {
+          const targets = definition.paths.map((target) => ({
+            ...target,
+            source: 'FILE' as const
+          }));
+          // An incomplete candidate set can prove neither absence nor uniqueness.
+          if (definition.truncated) {
+            state.navigationNotice.value = 'INCOMPLETE';
+            state.navigationTargets.value = targets;
+          } else if (targets.length === 0) state.navigationEmpty.value = 'FILE';
+          else if (targets.length === 1) options.onFileTarget(targets[0]!, source.pageId);
+          else state.navigationTargets.value = targets;
+        }
         return;
       }
-      if (symbol !== undefined) {
-        const definitions = definition.targets.map((target) => ({
-          ...target,
-          source: 'DEFINITION' as const
-        }));
-        state.navigationTargets.value = definitions;
-        if (definition.truncated) state.navigationNotice.value = 'INCOMPLETE';
-        state.navigationLoading.value = definitions.length === 0;
-        // A successful supplement carries its own revalidated declaration snapshot.
-        // Only a failed supplement leaves the first response in place.
-        const loadReferences = async () => {
-          try {
-            const result = await query(() => symbolRequest(symbol, '1'), current);
-            if (result === undefined || !current()) return;
-            const referenceNotice = navigationNotice(result);
-            if (referenceNotice !== undefined) {
-              state.navigationNotice.value = referenceNotice;
-              return;
-            }
-            const targets = result.targets.map((target) => ({
-              ...target,
-              source: 'DEFINITION' as const
-            }));
-            const references = result.references.map((target) => ({
-              ...target,
-              source: 'REFERENCE' as const
-            }));
-            state.navigationTargets.value = [...targets, ...references];
-            const empty = targets.length === 0 && references.length === 0;
-            // A stale snapshot can verify hits without covering all definitions or references.
-            const incomplete =
-              result.state === 'STALE' || result.truncated || result.referenceTruncated;
-            state.navigationNotice.value = incomplete ? 'INCOMPLETE' : undefined;
-            state.navigationEmpty.value = !incomplete && empty ? 'SYMBOL' : undefined;
-          } catch (error) {
-            if (current()) options.onFailure(error);
-          }
-        };
-        if (definitions.length === 0) await loadReferences();
-        else void loadReferences();
-      } else {
-        const targets = definition.paths.map((target) => ({ ...target, source: 'FILE' as const }));
-        // An incomplete candidate set can prove neither absence nor uniqueness.
-        if (definition.truncated) {
-          state.navigationNotice.value = 'INCOMPLETE';
-          state.navigationTargets.value = targets;
-        } else if (targets.length === 0) state.navigationEmpty.value = 'FILE';
-        else if (targets.length === 1) options.onFileTarget(targets[0]!, source.pageId);
-        else state.navigationTargets.value = targets;
-      }
+      if (current()) throw new Error('SYMBOL_INDEX_BUILD_FAILED');
     } catch (error) {
       if (current()) options.onFailure(error);
     } finally {
-      if (current()) state.navigationLoading.value = false;
+      if (current()) {
+        state.navigationLoading.value = false;
+        state.navigationRefreshing.value = false;
+      }
     }
   }
 
