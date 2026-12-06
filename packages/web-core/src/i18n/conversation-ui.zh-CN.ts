@@ -350,6 +350,7 @@ export const conversationUiZhCN = {
     approvalApproved: '已允许',
     approvalRejected: '已拒绝',
     approvalExpired: '已过期',
+    approvalWithdrawn: '已撤回',
     toolCall: '工具调用',
     command: '命令',
     parameters: '参数',

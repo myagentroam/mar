@@ -497,8 +497,8 @@ describe('native steer acceptance boundaries', () => {
     }
   );
 
-  it('waits for every tool in a response batch, including an approval-gated call, before applying steer', async () => {
-    const approvalStarted = Promise.withResolvers<void>();
+  it('withdraws the pending approval, then applies steer after the tool batch settles', async () => {
+    const approvalStarted = Promise.withResolvers<AbortSignal>();
     const releaseApproval = Promise.withResolvers<void>();
     let approvalCount = 0;
     const firstToolCompleted = Promise.withResolvers<void>();
@@ -509,7 +509,7 @@ describe('native steer acceptance boundaries', () => {
           workspace,
           approval: async (_request, signal) => {
             approvalCount++;
-            approvalStarted.resolve();
+            approvalStarted.resolve(signal);
             await waitForRelease(releaseApproval.promise, signal);
             return 'APPROVED';
           }
@@ -551,8 +551,13 @@ describe('native steer acceptance boundaries', () => {
         firstToolCompleted.resolve();
     });
     await waitForGate(handle, f.started, 'initial model request');
-    await waitForGate(handle, approvalStarted.promise, 'tool approval');
+    await waitForGate(
+      handle,
+      approvalStarted.promise.then(() => {}),
+      'tool approval'
+    );
     await waitForGate(handle, firstToolCompleted.promise, 'first tool completion');
+    const approvalSignal = await approvalStarted.promise;
     const receipt = await f.session.steer({
       expectedExecutionId: handle.executionId,
       prompt: 'guidance after tools',
@@ -561,13 +566,27 @@ describe('native steer acceptance boundaries', () => {
     });
     expect(receipt.status).toBe('accepted');
     expect(approvalCount).toBe(1);
-    expect(f.requests).toHaveLength(1);
-    releaseApproval.resolve();
-    expect(await handle.result()).toMatchObject({ status: 'completed', finalAnswer: 'done' });
+    try {
+      await vi.waitFor(() =>
+        expect(approvalSignal.reason).toMatchObject({
+          code: 'MAR_AGENT_APPROVAL_INTERRUPTED'
+        })
+      );
+      expect(await handle.result()).toMatchObject({ status: 'completed', finalAnswer: 'done' });
+    } finally {
+      releaseApproval.resolve();
+    }
     const events = await eventsPromise;
     expect(
       events.filter((event) => event.type === 'tool.completed').map((event) => event.callId)
-    ).toEqual(['read-first', 'read-gated']);
+    ).toEqual(['read-first']);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'tool.failed',
+        callId: 'read-gated',
+        code: 'MAR_AGENT_APPROVAL_INTERRUPTED'
+      })
+    );
     expect(f.requests).toHaveLength(2);
     expect(userContents(f.requests[1]!)).toContain('model guidance after tools');
 

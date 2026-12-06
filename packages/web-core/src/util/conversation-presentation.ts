@@ -927,7 +927,8 @@ export function approvalStatusLabel(status: Approval['status']): string {
     PENDING: translate('presentation.approvalPending'),
     APPROVED: translate('presentation.approvalApproved'),
     REJECTED: translate('presentation.approvalRejected'),
-    EXPIRED: translate('presentation.approvalExpired')
+    EXPIRED: translate('presentation.approvalExpired'),
+    WITHDRAWN: translate('presentation.approvalWithdrawn')
   }[status];
 }
 
@@ -1018,7 +1019,7 @@ export function conversationApproval(item: ConversationItem): Approval | undefin
   const expiresAt = payload.expiresAt;
   if (
     typeof approvalId !== 'string' ||
-    !['PENDING', 'APPROVED', 'REJECTED', 'EXPIRED'].includes(String(approvalStatus))
+    !['PENDING', 'APPROVED', 'REJECTED', 'EXPIRED', 'WITHDRAWN'].includes(String(approvalStatus))
   )
     return undefined;
   return {

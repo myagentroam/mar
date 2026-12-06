@@ -97,26 +97,31 @@ describe('MAR online approval adapter', () => {
     await f.controller.dispose();
   });
 
-  it.each(['MAR_AGENT_APPROVAL_EXPIRED', 'MAR_AGENT_EXECUTION_CANCELLED'])(
-    'removes the callback on %s and ignores a late allow',
-    async (code) => {
-      const f = fixture();
-      const cancellation = new AbortController();
-      const waiting = f.internal.requestApproval('run', f.request, cancellation.signal);
-      const checked = expect(waiting).rejects.toMatchObject({ code });
-      cancellation.abort(new AgentError(code, 'Approval is no longer available.'));
-      await checked;
-      expect(f.host.emit).toHaveBeenCalledTimes(code === 'MAR_AGENT_APPROVAL_EXPIRED' ? 1 : 0);
-      expect(
-        f.controller.decideApproval({
-          runId: 'run',
-          approvalId: f.request.approvalId,
-          decision: 'APPROVED'
-        })
-      ).toBe(false);
-      await f.controller.dispose();
-    }
-  );
+  it.each([
+    ['MAR_AGENT_APPROVAL_EXPIRED', 'approval.expired'],
+    ['MAR_AGENT_APPROVAL_INTERRUPTED', 'approval.withdrawn'],
+    ['MAR_AGENT_EXECUTION_CANCELLED', null]
+  ] as const)('removes the callback on %s and ignores a late allow', async (code, event) => {
+    const f = fixture();
+    const cancellation = new AbortController();
+    const waiting = f.internal.requestApproval('run', f.request, cancellation.signal);
+    const checked = expect(waiting).rejects.toMatchObject({ code });
+    cancellation.abort(new AgentError(code, 'Approval is no longer available.'));
+    await checked;
+    if (event === null) expect(f.host.emit).not.toHaveBeenCalled();
+    else
+      expect(f.host.emit).toHaveBeenCalledExactlyOnceWith('run', event, {
+        approvalId: f.request.approvalId
+      });
+    expect(
+      f.controller.decideApproval({
+        runId: 'run',
+        approvalId: f.request.approvalId,
+        decision: 'APPROVED'
+      })
+    ).toBe(false);
+    await f.controller.dispose();
+  });
 
   it('supports existing Node policies that decide while publishing', async () => {
     const f = fixture();

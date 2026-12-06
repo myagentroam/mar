@@ -67,6 +67,13 @@ export class RuntimeApprovals {
     this.onChanged(next.runId);
     return next;
   }
+  withdrawApproval(runId: string, id: string): boolean {
+    const value = this.approvals.get(id);
+    if (value?.status !== 'PENDING' || value.runId !== runId) return false;
+    this.approvals.set(id, { ...value, status: 'WITHDRAWN', decidedAt: this.now() });
+    this.onChanged(runId);
+    return true;
+  }
   decideApproval(id: string, decision: 'APPROVED' | 'REJECTED'): NodeApproval {
     const value = this.getApproval(id);
     if (value === undefined) throw new Error('APPROVAL_NOT_FOUND');

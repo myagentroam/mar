@@ -360,6 +360,7 @@ export const conversationUiEnUS = {
     approvalApproved: 'Allowed',
     approvalRejected: 'Rejected',
     approvalExpired: 'Expired',
+    approvalWithdrawn: 'Withdrawn',
     toolCall: 'Tool call',
     command: 'Command',
     parameters: 'Parameters',
