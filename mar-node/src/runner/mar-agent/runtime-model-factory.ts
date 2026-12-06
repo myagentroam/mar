@@ -138,7 +138,6 @@ export class MarAgentRuntimeModelFactory {
           titleGeneration: configuration.titleGeneration,
           codeMode: configuration.codeMode,
           contextGcMode: configuration.contextGcMode ?? 'off',
-          smartCompactEnabled: configuration.smartCompactEnabled ?? false,
           ...(configuration.serviceTier === undefined
             ? {}
             : { serviceTier: configuration.serviceTier }),

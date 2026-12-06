@@ -87,7 +87,6 @@ export const marAgentRuntimeCredentialCapabilitySchema = z
     contextGcWithThought: z.boolean().optional(),
     modelSocks5Proxy: z.boolean().optional(),
     unifiedCompactControl: z.boolean().optional(),
-    smartCompactControl: z.boolean().optional(),
     conversationModels: z.boolean().optional(),
     resourceInput: z.boolean().optional(),
     httpVersions: z
@@ -1062,7 +1061,6 @@ export const marAgentRuntimeModelConfigurationSchema = refineMarAgentModel(
       ...marAgentModelShape,
       baseUrl: z.string().url().max(2048),
       useResourceUrl: z.boolean().default(false),
-      smartCompactEnabled: z.boolean().optional(),
       credential: marAgentRuntimeCredentialSchema,
       socks5Url: modelSocks5UrlSchema.optional(),
       responsesToolNamespace: z
@@ -1127,7 +1125,6 @@ export type MarAgentRuntimeModelConfiguration = z.infer<
 export const marAgentCompactConfigurationSchema = z
   .object({
     enabled: z.boolean(),
-    smartCompactEnabled: z.boolean().default(false),
     modelId: boundedIdentifierSchema.nullable(),
     reasoningEffort: marAgentReasoningEffortSchema.nullable()
   })
@@ -2596,7 +2593,6 @@ const toolCallPresentationSchema = z.discriminatedUnion('kind', [
     query: z.string().max(500).optional(),
     tools: z.array(z.string().max(512)).max(20).optional()
   }),
-  z.object({ kind: z.literal('COMPACT_REQUEST'), accepted: z.literal(true).optional() }),
   z.object({
     kind: z.literal('SLEEP'),
     durationMs: z.number().int().min(1).max(1800000).optional(),

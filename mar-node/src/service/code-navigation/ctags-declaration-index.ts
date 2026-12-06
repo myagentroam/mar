@@ -9,6 +9,7 @@ import {
   navigationSymbolLineMatcher
 } from '@myagentroam/code-navigation';
 import { contributesDeclarations } from '@myagentroam/code-navigation/symbol-navigation';
+import type { WorkspaceSymbolReference } from '@myagentroam/protocol';
 import type { WorkspaceFileEntry } from '../../workspace/contracts.js';
 import type { NodeWorkspace } from '../../workspace/contracts.js';
 import { normalizeWorkspacePath } from '../../workspace/path-access.js';
@@ -40,13 +41,15 @@ import { compareTagNames, firstTagOffset, parseTag, readTagLine } from './ctags-
 import {
   compareTargets,
   sourceFileFingerprint,
-  validateSymbolTarget
+  validateSymbolTarget,
+  type NavigationTagRecord
 } from './navigation-target-validator.js';
 
 const MAX_SOURCE_BYTES = 4 * 1024 * 1024;
 const MAX_INDEX_BYTES = 8 * 1024 * 1024 * 1024;
 const MAX_TAGS_BYTES = 512 * 1024 * 1024;
 const MAX_CANDIDATES = 100;
+const MAX_MATCHING_TAGS = 2048;
 
 export type SymbolIndexFailure = 'SYMBOL_INDEX_BUILD_FAILED' | 'SYMBOL_INDEX_LIMIT_EXCEEDED';
 
@@ -71,6 +74,7 @@ interface DeclarationQuery {
   readonly currentPath: string;
   readonly root: string;
   readonly eligiblePaths?: ReadonlySet<string>;
+  readonly includeReferences: boolean;
 }
 
 export interface DeclarationTarget {
@@ -80,6 +84,18 @@ export interface DeclarationTarget {
   readonly scope: string | undefined;
   readonly preview: string;
 }
+
+interface VerifiedSymbolTargets {
+  readonly verifiedTargets: readonly DeclarationTarget[];
+  readonly references: readonly WorkspaceSymbolReference[];
+  readonly truncated: boolean;
+}
+
+const EMPTY_SYMBOL_TARGETS: VerifiedSymbolTargets = {
+  verifiedTargets: [],
+  references: [],
+  truncated: false
+};
 
 export type WorkspaceSymbolIndexState = 'UNAVAILABLE' | 'BUILDING' | 'READY' | 'STALE' | 'FAILED';
 /** A generation the caller may query, with whether it still matches disk. */
@@ -281,6 +297,7 @@ export class CtagsDeclarationIndex {
     location: IndexLocation,
     previous?: IndexManifest
   ): void {
+    if (this.builds.has(location.directory)) return;
     void this.ensureBuild(input, location, previous).catch((error: unknown) =>
       this.recordBuildFailure(location, error, input)
     );
@@ -359,136 +376,78 @@ export class CtagsDeclarationIndex {
     return { state: 'BUILDING' };
   }
 
-  /**
-   * Answers a symbol declaration query. `UNAVAILABLE` and `BUILDING` are the
-   * only states without targets; a stale generation still answers after
-   * per-target revalidation and triggers one background refresh.
-   */
+  /** Looks up both tag kinds in one generation, including revalidated stale hits. */
   async query(
     workspace: NodeWorkspace,
     currentPath: string,
-    symbol: string
-  ): Promise<{
-    readonly state: WorkspaceSymbolIndexState;
-    /** All verified hits within the lookup budget, before the response limit. */
-    readonly verifiedTargets: readonly DeclarationTarget[];
-    readonly truncated: boolean;
-    /** Reference search needs a live snapshot and non-clipped declaration lookup. */
-    readonly referenceLookup: 'READY' | 'PERSISTED' | 'TRUNCATED';
-    readonly failure?: SymbolIndexFailure;
-  }> {
-    if (!(await this.available()))
-      return {
-        state: 'UNAVAILABLE',
-        verifiedTargets: [],
-        truncated: false,
-        referenceLookup: 'READY'
-      };
+    symbol: string,
+    includeReferences: boolean
+  ): Promise<
+    VerifiedSymbolTargets & {
+      readonly state: WorkspaceSymbolIndexState;
+      readonly failure?: SymbolIndexFailure;
+    }
+  > {
+    if (!(await this.available())) return { ...EMPTY_SYMBOL_TARGETS, state: 'UNAVAILABLE' };
     const location = await this.location(workspace.path, workspace.id);
     const cachedCandidates = this.options.files.peekContentCandidates(workspace);
     const forceRefreshGeneration = this.forceFreshCandidates.get(workspace.id);
     const generation = await this.readGeneration(location);
-    if (
-      generation === undefined ||
-      !generation.current ||
-      cachedCandidates === undefined ||
-      forceRefreshGeneration !== undefined
-    ) {
-      if (generation === undefined && cachedCandidates === undefined) {
-        const failure = this.takeFailure(location);
-        if (failure !== undefined)
-          return {
-            state: 'FAILED',
-            verifiedTargets: [],
-            truncated: false,
-            referenceLookup: 'READY',
-            failure
-          };
-        this.startPreparation(workspace, location);
-        return {
-          state: 'BUILDING',
-          verifiedTargets: [],
-          truncated: false,
-          referenceLookup: 'READY'
-        };
-      }
-      if (generation !== undefined) {
-        const { verifiedTargets, truncated } = await this.findTargets(generation, {
-          symbol,
-          currentPath,
-          root: await realpath(workspace.path)
-        });
-        this.refreshInBackground(workspace, location, {
-          requireFresh: forceRefreshGeneration !== undefined,
-          mustBuild: !generation.current,
-          forceRefreshGeneration
-        });
-        return {
-          state: 'STALE',
-          verifiedTargets,
-          truncated: truncated || generation.manifest.truncated,
-          referenceLookup: 'PERSISTED'
-        };
-      }
-    }
-    const current =
-      generation !== undefined && generation.current && cachedCandidates !== undefined;
-    const prepared = await this.declarationInput(workspace, !current);
-    if (!current) {
+    if (generation === undefined && cachedCandidates === undefined) {
       const failure = this.takeFailure(location);
-      if (failure !== undefined)
-        return {
-          state: 'FAILED',
-          verifiedTargets: [],
-          truncated: prepared.truncated,
-          referenceLookup: 'READY',
-          failure
-        };
-      this.startBuild(prepared, location);
+      if (failure !== undefined) return { ...EMPTY_SYMBOL_TARGETS, state: 'FAILED', failure };
+      this.startPreparation(workspace, location);
+      return { ...EMPTY_SYMBOL_TARGETS, state: 'BUILDING' };
+    }
+    if (
+      generation !== undefined &&
+      (!generation.current ||
+        cachedCandidates === undefined ||
+        forceRefreshGeneration !== undefined)
+    ) {
+      const failure = this.takeFailure(location);
+      if (failure !== undefined) return { ...EMPTY_SYMBOL_TARGETS, state: 'FAILED', failure };
+      const result = await this.findTargets(generation, {
+        symbol,
+        currentPath,
+        includeReferences,
+        root: await realpath(workspace.path)
+      });
+      this.refreshInBackground(workspace, location, {
+        requireFresh: forceRefreshGeneration !== undefined,
+        mustBuild: !generation.current,
+        forceRefreshGeneration
+      });
       return {
-        state: 'BUILDING',
-        verifiedTargets: [],
-        truncated: prepared.truncated,
-        referenceLookup: 'READY'
+        ...result,
+        state: 'STALE',
+        truncated: result.truncated || generation.manifest.truncated
       };
     }
+    const prepared = await this.declarationInput(workspace, generation === undefined);
+    if (generation === undefined) {
+      const failure = this.takeFailure(location);
+      if (failure !== undefined) return { ...EMPTY_SYMBOL_TARGETS, state: 'FAILED', failure };
+      this.startBuild(prepared, location);
+      return { ...EMPTY_SYMBOL_TARGETS, state: 'BUILDING', truncated: prepared.truncated };
+    }
     const fresh = generation.manifest.sourceFingerprint === prepared.sourceFingerprint;
-    const { verifiedTargets, truncated } = await this.findTargets(generation, {
+    if (!fresh) {
+      const failure = this.takeFailure(location);
+      if (failure !== undefined) return { ...EMPTY_SYMBOL_TARGETS, state: 'FAILED', failure };
+    }
+    const result = await this.findTargets(generation, {
       symbol,
       currentPath,
+      includeReferences,
       root: prepared.root,
       eligiblePaths: prepared.eligiblePaths
     });
-    if (!fresh) {
-      if (verifiedTargets.length === 0) {
-        const failure = this.takeFailure(location);
-        if (failure !== undefined)
-          return {
-            state: 'FAILED',
-            verifiedTargets: [],
-            truncated: false,
-            referenceLookup: 'READY',
-            failure
-          };
-        this.startBuild(prepared, location, generation.manifest);
-        return {
-          state: 'BUILDING',
-          verifiedTargets: [],
-          truncated: prepared.truncated,
-          referenceLookup: 'READY'
-        };
-      }
-      this.startBuild(prepared, location, generation.manifest);
-    }
+    if (!fresh) this.startBuild(prepared, location, generation.manifest);
     return {
+      ...result,
       state: fresh ? 'READY' : 'STALE',
-      verifiedTargets,
-      // READY is derived from the current snapshot, so its truncation flag must
-      // follow that snapshot. A stale generation keeps its own manifest flag.
-      truncated: truncated || prepared.truncated || (!fresh && generation.manifest.truncated),
-      // A name was skipped before validation; treating that line as a use
-      // would turn another declaration into a reference.
-      referenceLookup: truncated ? 'TRUNCATED' : 'READY'
+      truncated: result.truncated || prepared.truncated || (!fresh && generation.manifest.truncated)
     };
   }
 
@@ -496,10 +455,7 @@ export class CtagsDeclarationIndex {
   private async findTargets(
     generation: DeclarationGeneration,
     query: DeclarationQuery
-  ): Promise<{
-    readonly verifiedTargets: readonly DeclarationTarget[];
-    readonly truncated: boolean;
-  }> {
+  ): Promise<VerifiedSymbolTargets> {
     const handle = await open(generation.tags, 'r');
     try {
       // Ctags strips '$' from SCSS variable tags, but workspace-wide queries
@@ -512,7 +468,11 @@ export class CtagsDeclarationIndex {
       if (query.currentPath === '.' && scssName) names.push(scssName);
       const matcherForPath = navigationSymbolLineMatcher(query.symbol);
       const size = (await handle.stat()).size;
-      const records = [];
+      const definitions: { tag: NavigationTagRecord; fingerprint: string }[] = [];
+      // u-ctags locates references by line. Different roles at the same
+      // location lead to the same jump and count as one source read.
+      const referenceRecords = new Map<string, (typeof definitions)[number]>();
+      let matchingTags = 0;
       let truncated = false;
       lookup: for (const name of names) {
         let offset = await firstTagOffset(handle, size, name);
@@ -525,11 +485,18 @@ export class CtagsDeclarationIndex {
             if (tag !== undefined && compareTagNames(tag.name, name) > 0) break;
             continue;
           }
+          if (++matchingTags > MAX_MATCHING_TAGS) {
+            truncated = true;
+            break lookup;
+          }
           if (
             name !== query.symbol &&
             (tag.kind !== 'variable' || navigationLanguageForPath(tag.path)?.id !== 'scss')
           )
             continue;
+          // Only Ctags can classify an indexed hit as a reference. Source reads
+          // validate that location and supply its preview; they never add hits.
+          if (tag.reference && !query.includeReferences) continue;
           const fingerprint = Object.hasOwn(generation.sourceFiles, tag.path)
             ? generation.sourceFiles[tag.path]
             : undefined;
@@ -541,33 +508,48 @@ export class CtagsDeclarationIndex {
             const entry = manifestEntry(tag.path, fingerprint);
             if (entry === undefined || !indexableEntry(entry)) continue;
           } else if (!query.eligiblePaths.has(tag.path)) continue;
-          // Share the budget across both names, including records that later
-          // fail source validation. A further eligible hit means truncation.
-          if (records.length === MAX_CANDIDATES) {
-            truncated = true;
-            break lookup;
+          // References must not consume the source validation budget before
+          // declarations that sort later in the same-name run.
+          if (tag.reference) {
+            const key = `${tag.path}\0${tag.line}`;
+            if (referenceRecords.has(key)) continue;
+            if (referenceRecords.size < MAX_CANDIDATES)
+              referenceRecords.set(key, { tag, fingerprint });
+            else truncated = true;
+          } else {
+            if (definitions.length === MAX_CANDIDATES) {
+              truncated = true;
+              break lookup;
+            }
+            definitions.push({ tag, fingerprint });
           }
-          records.push({ tag, fingerprint });
         }
       }
-      const valid = await Promise.all(
-        records.map(async ({ tag, fingerprint }) => ({
-          record: tag,
-          // A live snapshot may be behind an external write, or newer than the
-          // tags. The per-file fingerprint must belong to the queried generation.
-          preview: await validateSymbolTarget(
-            query.root,
-            tag,
-            matcherForPath(tag.path).matchColumn,
-            fingerprint
-          )
-        }))
-      );
-      const verifiedTargets = valid
-        .flatMap(({ record, preview }) => (preview === undefined ? [] : [{ ...record, preview }]))
-        .sort((left, right) => compareTargets(left, right, query.currentPath))
-        .map(({ path, line, kind, scope, preview }) => ({ path, line, kind, scope, preview }));
-      return { verifiedTargets, truncated };
+      const referenceBudget = MAX_CANDIDATES - definitions.length;
+      if (referenceRecords.size > referenceBudget) truncated = true;
+      const records = [...definitions, ...[...referenceRecords.values()].slice(0, referenceBudget)];
+      const valid = (
+        await Promise.all(
+          records.map(async ({ tag, fingerprint }) => {
+            const location = await validateSymbolTarget(
+              query.root,
+              tag,
+              matcherForPath(tag.path).matchColumn,
+              fingerprint
+            );
+            return location === undefined ? [] : [{ ...tag, ...location }];
+          })
+        )
+      )
+        .flat()
+        .sort((left, right) => compareTargets(left, right, query.currentPath));
+      const verifiedTargets: DeclarationTarget[] = [];
+      const references: WorkspaceSymbolReference[] = [];
+      for (const { path, line, kind, scope, preview, column, reference } of valid) {
+        if (reference) references.push({ path, line, column, preview });
+        else verifiedTargets.push({ path, line, kind, scope, preview });
+      }
+      return { verifiedTargets, references, truncated };
     } finally {
       await handle.close();
     }

@@ -243,7 +243,7 @@ for (const english of [false, true]) {
             connected: true,
             disabled: false,
             capabilities: {
-              marAgentRuntimeCredentials: { apiVersion: 1, smartCompactControl: true }
+              marAgentRuntimeCredentials: { apiVersion: 1 }
             }
           }
         ]

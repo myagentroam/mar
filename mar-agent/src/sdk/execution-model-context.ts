@@ -47,7 +47,6 @@ interface ExecutionModelContextPorts {
   resetGc(): void;
   restoreMcp(): void;
   resetContinuation(): void;
-  resetSmartContext(): void;
   replaceResources(messages: ModelMessage[]): void;
   adoptGcResources(state: Parameters<ResourceInputProjection['adoptGc']>[0]): void;
   clearAppendedMessages(): void;
@@ -263,7 +262,6 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
       await resetCompactWorldState(recordId, { resources });
     },
     async adoptGcCheckpoint(committed: ContextGcCommitResult, appendBoundary: number) {
-      ports.resetSmartContext();
       ports.resetContinuation();
       const refreshed = await restoreMessages(store, sessionId, committed.records, {
         includeImages: true,

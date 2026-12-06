@@ -176,7 +176,7 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
   );
 
   for (const protocol of ['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const) {
-    it.each(['manual', 'automatic', 'smart'] as const)(
+    it.each(['manual', 'automatic'] as const)(
       `does not pull native items back across the %s Compact boundary (${protocol})`,
       async (trigger) => {
         const home = await mkdtemp(join(tmpdir(), 'mar-thinking-retention-'));
@@ -199,7 +199,6 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
           defaultReasoningEffort: 'medium',
           titleGeneration: false,
           hostedWebSearch: false,
-          smartCompactEnabled: trigger === 'smart',
           codeMode: false
         };
         const requests: ModelRequest[] = [];
@@ -235,29 +234,13 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
                       ? { contextKind: 'private' as const }
                       : {})
                   };
-                } else if (trigger === 'smart' && index === 5) {
-                  yield {
-                    type: 'client_tool.call',
-                    callId: 'smart',
-                    name: 'smart_compact',
-                    arguments: {}
-                  };
-                  yield { type: 'completed', reason: 'tool_use' };
-                  return;
                 }
                 yield {
                   type: 'text.completed',
                   itemId: `answer-${index}`,
                   text: `answer-${index}`
                 };
-                const tokens =
-                  index === 4
-                    ? trigger === 'automatic'
-                      ? 9500
-                      : trigger === 'smart'
-                        ? 6000
-                        : 100
-                    : 100;
+                const tokens = index === 4 && trigger === 'automatic' ? 9500 : 100;
                 yield {
                   type: 'usage',
                   usage: { inputTokens: tokens, contextInputTokens: tokens, outputTokens: 10 }

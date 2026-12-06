@@ -54,29 +54,10 @@ describe('MAR Agent compact configuration service', () => {
     const { service } = fixture(managed);
     await expect(service.read()).resolves.toEqual({
       enabled: false,
-      smartCompactEnabled: false,
       modelId: null,
       reasoningEffort: null
     });
   });
-
-  it.each([true, false])(
-    'persists Smart Compact %s independently of a dedicated model',
-    async (smartCompactEnabled) => {
-      const { service, settings, listManagedForUser } = fixture([]);
-      const configuration = {
-        enabled: false,
-        smartCompactEnabled,
-        modelId: null,
-        reasoningEffort: null
-      };
-      await expect(service.write(7, configuration)).resolves.toEqual(configuration);
-      expect(settings.get('mar_agent_compact')).toEqual(configuration);
-      await expect(service.read()).resolves.toEqual(configuration);
-      expect(listManagedForUser).not.toHaveBeenCalled();
-      await expect(service.runtime([])).resolves.toBeUndefined();
-    }
-  );
 
   it.each(['object', 'text', 'buffer'] as const)(
     'parses a stored strict configuration from %s',
@@ -91,10 +72,7 @@ describe('MAR Agent compact configuration service', () => {
             ? Buffer.from(JSON.stringify(configuration))
             : JSON.stringify(configuration)
       );
-      await expect(service.read()).resolves.toEqual({
-        ...configuration,
-        smartCompactEnabled: false
-      });
+      await expect(service.read()).resolves.toEqual(configuration);
     }
   );
 
@@ -109,6 +87,10 @@ describe('MAR Agent compact configuration service', () => {
       JSON.stringify({ enabled: false, modelId: null, reasoningEffort: null, extra: 1 })
     ],
     ['decoded invalid configuration', { enabled: true, modelId: null, reasoningEffort: 'high' }],
+    [
+      'retired Smart Compact field',
+      { enabled: false, modelId: null, reasoningEffort: null, smartCompactEnabled: true }
+    ],
     ['decoded extra fields', { enabled: false, modelId: null, reasoningEffort: null, extra: 1 }],
     ['null', null],
     ['array', []],
@@ -117,7 +99,7 @@ describe('MAR Agent compact configuration service', () => {
   ])('rejects a stored %s with one stable code', async (_name, stored) => {
     const { service, settings } = fixture(managed);
     settings.set('mar_agent_compact', stored);
-    await expect(service.read()).rejects.toThrow('MAR_AGENT_COMPACT_CONFIG_INVALID');
+    await expect(service.read()).rejects.toThrow('MAR_AGENT_COMPACT_STORED_CONFIG_INVALID');
   });
 
   it.each([
@@ -154,39 +136,27 @@ describe('MAR Agent compact configuration service', () => {
   it('persists an enabled write for a managed enabled model and effort', async () => {
     const { service, execute, listManagedForUser, settings } = fixture(managed);
     const configuration = { enabled: true, modelId: 'coding-compact', reasoningEffort: 'high' };
-    await expect(service.write(7, configuration)).resolves.toEqual({
-      ...configuration,
-      smartCompactEnabled: false
-    });
+    await expect(service.write(7, configuration)).resolves.toEqual(configuration);
     expect(listManagedForUser).toHaveBeenCalledWith(7);
-    expect(settings.get('mar_agent_compact')).toEqual({
-      ...configuration,
-      smartCompactEnabled: false
-    });
+    expect(settings.get('mar_agent_compact')).toEqual(configuration);
     expect(execute.mock.calls.at(-1)![0]).toContain('ON DUPLICATE KEY UPDATE');
-    await expect(service.read()).resolves.toEqual({ ...configuration, smartCompactEnabled: false });
+    await expect(service.read()).resolves.toEqual(configuration);
   });
 
   it('keeps a disabled write without validating retained model identity', async () => {
     const { service, listManagedForUser, settings } = fixture([]);
     const configuration = { enabled: false, modelId: 'deleted-model', reasoningEffort: 'high' };
-    await expect(service.write(7, configuration)).resolves.toEqual({
-      ...configuration,
-      smartCompactEnabled: false
-    });
+    await expect(service.write(7, configuration)).resolves.toEqual(configuration);
     expect(listManagedForUser).not.toHaveBeenCalled();
-    expect(settings.get('mar_agent_compact')).toEqual({
-      ...configuration,
-      smartCompactEnabled: false
-    });
-    await expect(service.read()).resolves.toEqual({ ...configuration, smartCompactEnabled: false });
+    expect(settings.get('mar_agent_compact')).toEqual(configuration);
+    await expect(service.read()).resolves.toEqual(configuration);
   });
 
   it.each([
     ['unknown schema', { enabled: 'yes', modelId: null, reasoningEffort: null }],
     [
-      'invalid Smart Compact',
-      { enabled: false, smartCompactEnabled: 'true', modelId: null, reasoningEffort: null }
+      'retired Smart Compact field',
+      { enabled: false, smartCompactEnabled: true, modelId: null, reasoningEffort: null }
     ],
     ['enabled without model', { enabled: true, modelId: null, reasoningEffort: 'high' }],
     ['enabled without effort', { enabled: true, modelId: 'coding-compact', reasoningEffort: null }]
@@ -228,6 +198,23 @@ describe('MAR Agent compact configuration service', () => {
 
   it.each([
     ['stored invalid', 'not-json', undefined],
+    [
+      'stored in the retired format',
+      {
+        enabled: true,
+        modelId: 'coding-compact',
+        reasoningEffort: 'high',
+        smartCompactEnabled: false
+      },
+      [
+        {
+          id: 'coding-compact',
+          enabled: true,
+          reasoningEfforts: ['high'],
+          defaultReasoningEffort: 'high'
+        }
+      ]
+    ],
     [
       'stored disabled',
       JSON.stringify({ enabled: false, modelId: 'coding-compact', reasoningEffort: 'high' }),

@@ -133,6 +133,7 @@ const props = withDefaults(
     readonly codeNavigationEnabled?: boolean;
     readonly active?: boolean;
     readonly navigationLoading?: boolean;
+    readonly navigationRefreshing?: boolean;
     readonly navigationTargets?: readonly NavigationTarget[];
     readonly navigationEmpty?: 'SYMBOL' | 'FILE' | undefined;
     readonly navigationNotice?: WorkspaceNavigationNotice | undefined;
@@ -1458,6 +1459,7 @@ defineExpose({
     <div
       v-if="
         navigationLoading ||
+        navigationRefreshing ||
         navigationNotice ||
         navigationEmpty !== undefined ||
         (navigationTargets?.length ?? 0) > 0
@@ -1466,11 +1468,21 @@ defineExpose({
       class="file-symbol-dropdown file-navigation-dropdown"
       @pointerdown.stop
     >
-      <p v-if="navigationLoading" class="file-navigation-loading" role="status">
+      <p
+        v-if="navigationLoading || navigationRefreshing"
+        class="file-navigation-loading"
+        role="status"
+      >
         <MarIcon name="loading-action" />
-        {{ translate('fileEditor.preparingNavigation') }}
+        {{
+          translate(
+            navigationRefreshing
+              ? 'fileEditor.refreshingNavigation'
+              : 'fileEditor.preparingNavigation'
+          )
+        }}
       </p>
-      <template v-else>
+      <template v-if="!navigationLoading">
         <p v-if="navigationNotice" class="file-navigation-loading" role="status">
           {{
             translate(

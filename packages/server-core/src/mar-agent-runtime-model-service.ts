@@ -19,7 +19,7 @@ export { MarAgentCompactService } from './mar-agent-compact-service.js';
 import type { MarAgentRuntimeCompactConfiguration } from '@myagentroam/protocol';
 
 interface MarAgentRuntimeModelServiceOptions {
-  readonly compact?: Pick<MarAgentCompactService, 'runtime' | 'read'>;
+  readonly compact?: Pick<MarAgentCompactService, 'runtime'>;
   readonly models: Pick<MarAgentModelService, 'storedConfigurationsForUser'> &
     Partial<Pick<MarAgentModelService, 'stored' | 'resourceInputEnabled'>>;
   readonly imageGeneration?: Pick<ImageGenerationConfigurationService, 'forUser'>;
@@ -35,8 +35,6 @@ interface RuntimeModelContext {
   readonly workspaceId: string;
   readonly sessionId?: string;
   readonly selectedModelId?: string;
-  /** Non-conversational commands cannot request Smart Compact. Never read from a client payload. */
-  readonly purpose?: 'compact' | 'plan-toggle';
 }
 
 interface ModelTransportTestContext {
@@ -90,19 +88,6 @@ export class MarAgentRuntimeModelService {
       throw new Error('MAR_AGENT_MODEL_DISABLED');
     const runtimeScopeId = this.#id();
     const capability = this.#capability(context.nodeId);
-    // Unavailable optional Compact settings cannot block a supported main model.
-    const compactSettings = await this.compact?.read().catch(() => undefined);
-    const smartCompactEnabled = compactSettings?.smartCompactEnabled ?? false;
-    if (
-      context.purpose !== 'compact' &&
-      context.purpose !== 'plan-toggle' &&
-      !smartCompactEnabled &&
-      capability?.smartCompactControl !== true
-    )
-      throw Object.assign(new Error('CAPABILITY_VERSION_UNSUPPORTED'), {
-        publicMessage:
-          'Upgrade this Node to apply the Smart Compact setting to MAR Agent executions.'
-      });
     for (const model of stored) assertContextGcCapability(model, capability);
     if (
       stored.some((model) => model.conversationModel === false) &&
@@ -139,14 +124,11 @@ export class MarAgentRuntimeModelService {
           : undefined,
         imageGeneration,
         capability,
-        resourceUrlsEnabled,
-        smartCompactEnabled
+        resourceUrlsEnabled
       )
     );
     const compact =
-      capability?.unifiedCompactControl === true && compactSettings !== undefined
-        ? await this.compact?.runtime(models, compactSettings)
-        : undefined;
+      capability?.unifiedCompactControl === true ? await this.compact?.runtime(models) : undefined;
     return {
       runtimeScopeId,
       ...(compact === undefined ? {} : { compact }),
@@ -350,8 +332,7 @@ function runtimeModel(
   ticket: RuntimeCredentialTicket | undefined,
   imageGeneration: MarAgentRuntimeModelConfiguration['imageGeneration'],
   capability: MarAgentRuntimeCredentialCapability | undefined,
-  resourceUrlsEnabled: boolean = true,
-  smartCompactEnabled: boolean = false
+  resourceUrlsEnabled: boolean = true
 ): MarAgentRuntimeModelConfiguration {
   if (model.socks5Url !== undefined && capability?.modelSocks5Proxy !== true)
     throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
@@ -411,7 +392,6 @@ function runtimeModel(
     titleGeneration: model.titleGeneration,
     codeMode: model.codeMode,
     contextGcMode: model.contextGcMode ?? 'off',
-    smartCompactEnabled,
     unifiedCompact: model.unifiedCompact ?? false,
     ...(supportsTier ? { serviceTier } : {}),
     hostedWebSearch: model.hostedWebSearch,

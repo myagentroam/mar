@@ -55,7 +55,6 @@ describe('Server MAR Agent runtime model service', () => {
       tickets: { issue: vi.fn() },
       capability: () => ({
         apiVersion: 1,
-        smartCompactControl: true,
         websocket: true,
         httpVersions: ['1.1'],
         resourceInput: true
@@ -79,7 +78,6 @@ describe('Server MAR Agent runtime model service', () => {
       tickets: { issue: vi.fn() },
       capability: () => ({
         apiVersion: 1,
-        smartCompactControl: true,
         websocket: true,
         httpVersions: ['1.1']
       })
@@ -113,20 +111,11 @@ describe('Server MAR Agent runtime model service', () => {
       tickets: { issue },
       capability: () => ({
         apiVersion: 1,
-        smartCompactControl: true,
         websocket: true,
         httpVersions: ['1.1', '2']
       }),
       imageGeneration: { forUser: image },
-      compact: {
-        runtime: compact,
-        read: vi.fn(async () => ({
-          enabled: false,
-          smartCompactEnabled: false,
-          modelId: null,
-          reasoningEffort: null
-        }))
-      },
+      compact: { runtime: compact },
       id: () => 'completion-scope'
     });
     const result = await service.preparePromptCompletion({
@@ -180,7 +169,7 @@ describe('Server MAR Agent runtime model service', () => {
         }))
       },
       tickets: { issue: vi.fn() },
-      capability: () => ({ apiVersion: 1, smartCompactControl: true }),
+      capability: () => ({ apiVersion: 1 }),
       id: () => 'scope-1'
     });
     const result = await service.prepare({
@@ -241,7 +230,6 @@ describe('Server MAR Agent runtime model service', () => {
       tickets: { issue },
       capability: () => ({
         apiVersion: 1,
-        smartCompactControl: true,
         websocket: true,
         httpVersions: ['1.1', '2'],
         resourceInput: true
@@ -311,7 +299,7 @@ describe('Server MAR Agent runtime model service', () => {
     const service = new MarAgentRuntimeModelService({
       models: { storedConfigurationsForUser: vi.fn(async () => [configured]) },
       tickets: { issue: vi.fn() },
-      capability: () => ({ apiVersion: 1, smartCompactControl: true }),
+      capability: () => ({ apiVersion: 1 }),
       id: () => 'scope-1'
     });
 
@@ -337,7 +325,6 @@ describe('Server MAR Agent runtime model service', () => {
     const createService = (
       capability: () => {
         apiVersion: 1;
-        smartCompactControl: true;
         websocket: boolean;
         httpVersions: ('1.1' | '2')[];
       }
@@ -360,7 +347,6 @@ describe('Server MAR Agent runtime model service', () => {
       });
     const supported = createService(() => ({
       apiVersion: 1,
-      smartCompactControl: true,
       websocket: true,
       httpVersions: ['1.1', '2']
     }));
@@ -381,7 +367,6 @@ describe('Server MAR Agent runtime model service', () => {
     await expect(
       createService(() => ({
         apiVersion: 1,
-        smartCompactControl: true,
         websocket: false,
         httpVersions: ['1.1', '2']
       })).prepare({
@@ -401,7 +386,7 @@ describe('Server MAR Agent runtime model service', () => {
         ])
       },
       tickets: { issue: vi.fn() },
-      capability: () => ({ apiVersion: 1, smartCompactControl: true })
+      capability: () => ({ apiVersion: 1 })
     });
 
     await expect(
@@ -435,7 +420,6 @@ describe('Server MAR Agent runtime model service', () => {
       tickets: { issue },
       capability: () => ({
         apiVersion: 1,
-        smartCompactControl: true,
         websocket: true,
         httpVersions: ['1.1', '2']
       }),
@@ -484,7 +468,6 @@ describe('Server MAR Agent runtime model service', () => {
       tickets: { issue },
       capability: () => ({
         apiVersion: 1,
-        smartCompactControl: true,
         websocket: false,
         httpVersions: ['1.1']
       }),

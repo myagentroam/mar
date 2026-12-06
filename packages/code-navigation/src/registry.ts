@@ -104,16 +104,14 @@ function symbolBody(hyphenSeparates: boolean): string {
   return hyphenSeparates ? SYMBOL_BODY : `${SYMBOL_BODY}-`;
 }
 
-/** Compiles the registry's identifier rule for line search in Node and ripgrep. */
+/** Applies the registry's identifier boundary when validating an indexed source line. */
 export function navigationSymbolLineMatcher(symbol: string) {
   const escaped = symbol.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
   const matchers = [false, true].map((hyphenSeparates) => {
-    // Consume boundaries so ripgrep's default engine does not need lookaround.
     const boundary = `[^${symbolBody(hyphenSeparates)}]`;
     const pattern = `(^|${boundary})${escaped}(?:$|${boundary})`;
     const expression = new RegExp(pattern, 'u');
     return {
-      pattern,
       matchColumn(line: string): number {
         const match = expression.exec(line);
         return match === null ? -1 : match.index + match[1]!.length;

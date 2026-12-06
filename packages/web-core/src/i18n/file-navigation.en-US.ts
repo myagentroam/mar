@@ -36,7 +36,6 @@ export const fileNavigationEnUS = {
       searching: 'Searching…',
       preparing: 'Preparing the index…',
       refreshing: 'Updating the index…',
-      refreshingPartialResults: 'Showing partial results while the index updates…',
       failed: 'Search failed. Other available results remain usable.',
       unavailable: 'Unavailable for the current Workspace or Node.',
       timedOut: 'Waiting timed out. Background preparation may still be running; try again.',

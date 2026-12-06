@@ -4,7 +4,6 @@ export const AGENT_EXECUTION_POLICY = Object.freeze({
   modelToolOutputTokens: 10_000,
   automaticCompactionPercent: 90,
   backgroundCompactionPercent: 85,
-  smartCompactionPercent: 60,
   subagentVerificationCharacters: 500,
   estimatedTokensPerImage: 1_000
 });

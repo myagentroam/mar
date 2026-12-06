@@ -30,7 +30,7 @@ export interface IndexManifest {
 
 /** The declaration-index contract shared by its owner and its query caller. */
 export const INDEX_SCHEMA_VERSION = 1;
-export const INDEX_OPTIONS_VERSION = 2;
+export const INDEX_OPTIONS_VERSION = 3;
 /** True when the persisted generation matches this Node's build options. */
 export function generationCompatible(manifest: IndexManifest): boolean {
   return (
@@ -145,7 +145,8 @@ async function mergeTags(
     while (!old.done && tagPath(old.value) !== undefined && replacedPaths.has(tagPath(old.value)!))
       old = await oldLines.next();
     if (old.done) {
-      await write(nextChanged!);
+      if (nextChanged === undefined) break;
+      await write(nextChanged);
       nextChanged = await nextDataTag(changedLines);
       continue;
     }
@@ -235,8 +236,8 @@ export async function runCtags(
         '--sort=yes',
         '--tag-relative=no',
         '--pseudo-tags=-TAG_PROC_CWD',
-        '--fields=+nKS',
-        '--extras=+q',
+        '--fields=+nKSE',
+        '--extras=+qr',
         '-L',
         fileList,
         '-f',

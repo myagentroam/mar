@@ -133,8 +133,7 @@ describe('independent tool presentation', () => {
     { kind: 'WEB_SEARCH', detailOnly: true, query: 'documentation' },
     { kind: 'WEB_FETCH', detailOnly: true, requestUrl: 'https://example.test' },
     { kind: 'IMAGE_VIEW', path: 'photo.png' },
-    { kind: 'TOOL_SEARCH', query: 'files', tools: ['mcp__files'] },
-    { kind: 'COMPACT_REQUEST', accepted: true }
+    { kind: 'TOOL_SEARCH', query: 'files', tools: ['mcp__files'] }
   ])('retains the public input and its clipping notice for $kind details', (facts) => {
     localePreferenceService().setLocale('en-US');
     const value = {
@@ -246,9 +245,6 @@ describe('independent tool presentation', () => {
     expect(
       detailOnlyToolText(payload({ kind: 'TOOL_SEARCH', query: 'none', tools: [] }))
     ).toContain('No results');
-    expect(detailOnlyToolText(payload({ kind: 'COMPACT_REQUEST', accepted: true }))).toContain(
-      'accepted'
-    );
     const image = payload({
       kind: 'IMAGE_VIEW',
       path: 'photo.png',

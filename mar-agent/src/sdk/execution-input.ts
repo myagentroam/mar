@@ -14,10 +14,8 @@ import type { ExtensionPromptInput, ExtensionPromptResult } from '../extensions/
 import type { ExtensionOperationContext } from '../extensions/operation.js';
 import type { ExtensionSessionContextProvider } from '../extensions/session-context.js';
 import type { ResolvedModelConfiguration } from './model-runtime.js';
-import type { SmartCompactionInput } from '../runtime/compaction/smart.js';
 import type { CompactFlight } from '../runtime/compaction/coordinator.js';
 import { inputMetadataFromRecord } from '../session/record-projection.js';
-import { AGENT_EXECUTION_POLICY } from '../runtime/execution-policy.js';
 import { publishModelResources, type ResourcePublisher } from '../runtime/resource-publication.js';
 import { extensionInputSource } from './extension-session-launch.js';
 import type { createExecutionModelContext } from './execution-model-context.js';
@@ -78,7 +76,6 @@ export function createExecutionInput(input: {
   sessionId: string;
   executionId: string;
   turnId: string;
-  mode: 'run' | 'plan' | 'compact';
   controller: AbortController;
   inputs: Pick<SessionInputCoordinator, 'drain' | 'boundarySize'>;
   messages: ModelMessage[];
@@ -88,12 +85,7 @@ export function createExecutionInput(input: {
     ReturnType<typeof createExecutionModelContext>,
     'recordEnvironment' | 'rememberInput'
   >;
-  model(): Pick<
-    ResolvedModelConfiguration,
-    'inputCapabilities' | 'contextWindowTokens' | 'smartCompactEnabled'
-  >;
-  tokens(): number | undefined;
-  setSmartInput(value: SmartCompactionInput): void;
+  model(): Pick<ResolvedModelConfiguration, 'inputCapabilities'>;
   withRecordProjection<T>(action: () => Promise<T>): Promise<T>;
   appendExtensionMessage(
     entry: SessionInputEntry,
@@ -109,7 +101,6 @@ export function createExecutionInput(input: {
     sessionId,
     executionId,
     turnId,
-    mode,
     controller,
     inputs,
     messages,
@@ -117,8 +108,6 @@ export function createExecutionInput(input: {
     messageSources,
     modelContext,
     model,
-    tokens,
-    setSmartInput,
     withRecordProjection,
     appendExtensionMessage,
     startCompact,
@@ -151,16 +140,6 @@ export function createExecutionInput(input: {
       );
     await withRecordProjection(async () => {
       call.signal.throwIfAborted();
-      const smartPercent =
-        tokens() === undefined ? undefined : (tokens()! * 100) / model().contextWindowTokens;
-      const smartCompaction =
-        model().smartCompactEnabled === true &&
-        mode !== 'compact' &&
-        type === 'turn.user' &&
-        metadata.inputSource === undefined &&
-        smartPercent !== undefined &&
-        smartPercent >= AGENT_EXECUTION_POLICY.smartCompactionPercent &&
-        smartPercent < AGENT_EXECUTION_POLICY.automaticCompactionPercent;
       const modelImages = await publishModelResources(
         host,
         content.images,
@@ -183,7 +162,6 @@ export function createExecutionInput(input: {
       const payload = {
         ...metadata,
         prompt: content.text,
-        ...(smartCompaction ? { smartCompaction: true } : {}),
         ...(content.modelText === undefined ? {} : { modelText: content.modelText }),
         ...(content.context === undefined ? {} : { context: content.context }),
         ...(content.modelContext === undefined ? {} : { modelContext: content.modelContext }),
@@ -222,11 +200,6 @@ export function createExecutionInput(input: {
       const inputMetadata = inputMetadataFromRecord(
         received === undefined ? record : { ...received, payload }
       );
-      setSmartInput({
-        recordId: inputRef,
-        eligible: smartCompaction,
-        requested: false
-      });
       modelContext.rememberInput({
         content: content.modelText ?? content.text,
         metadata: inputMetadata
@@ -273,18 +246,7 @@ export function createExecutionInput(input: {
                 'MAR_AGENT_INPUT_CAPABILITY_UNSUPPORTED',
                 'Selected model does not support image input.'
               );
-            const percent =
-              tokens() === undefined ? undefined : (tokens()! * 100) / model().contextWindowTokens;
-            const eligible =
-              model().smartCompactEnabled === true &&
-              percent !== undefined &&
-              percent >= AGENT_EXECUTION_POLICY.smartCompactionPercent &&
-              percent < AGENT_EXECUTION_POLICY.automaticCompactionPercent;
-            const actual: Record<string, unknown> = {
-              ...payload,
-              ...(eligible ? { smartCompaction: true } : {})
-            };
-            const content = (actual.modelText ?? actual.prompt) as string;
+            const content = (payload.modelText ?? payload.prompt) as string;
             const applied = await store.append(
               sessionId,
               {
@@ -293,7 +255,7 @@ export function createExecutionInput(input: {
                   role: 'user',
                   content,
                   inputRef: received.recordId,
-                  input: actual
+                  input: payload
                 },
                 executionId,
                 turnId
@@ -308,7 +270,7 @@ export function createExecutionInput(input: {
             };
             recordSessionInputCommit(entry, outcome);
             pendingInputs.delete(received.recordId);
-            const metadata = inputMetadataFromRecord({ ...received, payload: actual });
+            const metadata = inputMetadataFromRecord(received);
             const message: ModelMessage = {
               role: 'user',
               content,
@@ -318,7 +280,6 @@ export function createExecutionInput(input: {
             messages.push(message);
             messageSources.set(message, applied);
             modelContext.rememberInput({ content, metadata });
-            setSmartInput({ recordId: received.recordId, eligible, requested: false });
             for (const text of (payload.modelContext ?? payload.context ?? []) as string[])
               messages.push({ role: 'user', content: text, contextKind: 'contextual' });
             return outcome;

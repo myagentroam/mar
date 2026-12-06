@@ -332,8 +332,7 @@ describe('tool call scheduler', () => {
       'question',
       'sleep',
       'tool_search',
-      'code_exec',
-      'smart_compact'
+      'code_exec'
     ])
       expect(safety.get(name), name).toBe('safe');
   });

@@ -3,7 +3,6 @@ import {
   currentExecutionImages,
   publicExtensionToolEventData
 } from '../tools/output-projection.js';
-import { requestSmartCompaction, type SmartCompactionInput } from '../runtime/compaction/smart.js';
 import { withToolPermissions } from '../tools/permissions.js';
 import type { SessionStore } from '../session/store/contracts.js';
 import type { ClientToolDefinition } from '../tools/contracts.js';
@@ -20,7 +19,6 @@ import type { ExtensionPromptComposition } from '../extensions/prompt-compositio
 import type { DeferredMcpRegistry } from '../tools/mcp/tool-search.js';
 import type { ResolvedModelConfiguration } from './model-runtime.js';
 import type { ExecutionMode } from './types.js';
-import type { CompactFlight } from '../runtime/compaction/coordinator.js';
 import type { ExecutionEventPayload } from './session-execution.js';
 
 /** Capture immutable round tool identities, parent scope and resource capabilities. */
@@ -76,9 +74,7 @@ export function createExecutionToolScope(input: {
     tools: readonly ClientToolDefinition[],
     mode: ExecutionMode
   ): ExtensionPromptComposition & { sections: ExtensionPromptComposition['sections'] };
-  smartInput(): SmartCompactionInput | undefined;
   modelInputImages(): readonly ModelImage[] | undefined;
-  startCompact(input: { async: true }): CompactFlight;
   preparedPrompt(): Awaited<ReturnType<ExtensionSession['composeModelSystem']>> | undefined;
   clearPreparedPrompt(): void;
   operation<T>(run: (call: ExtensionOperationContext) => T): T;
@@ -109,9 +105,7 @@ export function createExecutionToolScope(input: {
     snapshotTools,
     captureTools,
     promptComposition,
-    smartInput,
     modelInputImages,
-    startCompact,
     preparedPrompt,
     clearPreparedPrompt,
     operation,
@@ -134,7 +128,6 @@ export function createExecutionToolScope(input: {
         .filter((tool) => roundBindings.get(tool.name)?.mcp !== undefined)
         .map((tool) => [tool.name, mcpRegistry.expectedTool(tool.name)])
     );
-    const roundSmartInput = smartInput();
     const modelMessages =
       mode === 'compact'
         ? undefined
@@ -142,29 +135,6 @@ export function createExecutionToolScope(input: {
     const toolContext: ToolRuntimeContext = {
       imageStore: store,
       host: host,
-      requestSmartCompact: () => {
-        controller.signal.throwIfAborted();
-        requestSmartCompaction(
-          selectedModel.smartCompactEnabled === true && roundSmartInput === smartInput()
-            ? roundSmartInput
-            : undefined,
-          () => {
-            // The Session owns this background operation, not the short-lived tool callback.
-            operations.enter(
-              {
-                sessionId,
-                sessionEpoch: coreExtensions.epoch,
-                executionId,
-                turnId,
-                actor: 'sdk',
-                entry: 'native-api',
-                signal: controller.signal
-              },
-              () => startCompact({ async: true })
-            );
-          }
-        );
-      },
       permissionPolicy,
       writeToolResultResource: (text) => store.writeToolResultResource(sessionId, text),
       todo,

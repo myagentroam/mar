@@ -8,11 +8,10 @@ import {
 } from '../../src/index.js';
 
 describe('tool presentation protocol', () => {
-  it('accepts bounded image, search and compaction detail facts', () => {
+  it('accepts bounded image and search detail facts', () => {
     for (const value of [
       { kind: 'IMAGE_VIEW', path: 'image.png', width: 20, height: 30, mimeType: 'image/png' },
-      { kind: 'TOOL_SEARCH', query: 'files', tools: [] },
-      { kind: 'COMPACT_REQUEST', accepted: true }
+      { kind: 'TOOL_SEARCH', query: 'files', tools: [] }
     ])
       expect(toolPresentationSchema.parse(value)).toEqual(value);
   });

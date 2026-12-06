@@ -133,13 +133,11 @@ describe('local workspace tools', () => {
       'question',
       'todo',
       'thought',
-      'smart_compact',
       'sleep'
     ]);
     expect([...AGENT_TOOL_HANDLERS.keys()]).toEqual([
       'skill_load',
       'sleep',
-      'smart_compact',
       'tool_search',
       'todo',
       'thought',

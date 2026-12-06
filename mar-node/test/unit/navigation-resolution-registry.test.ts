@@ -75,7 +75,8 @@ describe('Node navigation resolution registry', () => {
       path: 'src/model/workbench.ts',
       line: 12,
       kind: 'v',
-      scope: 'Model'
+      scope: 'Model',
+      reference: false
     });
     expect(parseTag('workbench\t../outside.ts\t12;"\tkind:v')).toBeUndefined();
     expect(parseTag(`workbench\tsrc/model.ts\t${'1'.repeat(17 * 1024)}`)).toBeUndefined();

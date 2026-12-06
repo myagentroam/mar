@@ -1,5 +1,9 @@
 import { reactive, ref } from 'vue';
-import type { WorkspaceFileList, WorkspaceSymbolDefinition } from '@myagentroam/protocol';
+import {
+  workspaceSymbolDefinitionSchema,
+  type WorkspaceFileList,
+  type WorkspaceSymbolDefinition
+} from '@myagentroam/protocol';
 import type { NodeSummary, Workspace, WorkspaceTab } from '../model/workbench.js';
 import type { ScopedHttpService } from './scoped-http-service.js';
 import { ApiError, apiErrorFromResponse } from '../util/api-error.js';
@@ -209,7 +213,6 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
   const workspaceStatus = status();
   const fileStatus = status();
   const symbolStatus = status();
-  const referenceStatus = status();
   let debounce: ReturnType<typeof setTimeout> | undefined;
   let scope: QueryScope | undefined;
   let workspaceController: AbortController | undefined;
@@ -268,12 +271,12 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
     if (workspaceDeadline !== undefined) clearTimeout(workspaceDeadline);
     workspaceDeadline = undefined;
     if (preserveStatus) return;
-    [workspaceStatus, fileStatus, symbolStatus, referenceStatus].forEach((source) => reset(source));
+    [workspaceStatus, fileStatus, symbolStatus].forEach((source) => reset(source));
   }
 
   function timedOut(value: QueryScope): void {
     if (!current(value)) return;
-    for (const source of [fileStatus, symbolStatus, referenceStatus]) {
+    for (const source of [fileStatus, symbolStatus]) {
       if (isQuickOpenSourcePending(source.phase)) source.phase = 'TIMED_OUT';
     }
     value.controller.abort();
@@ -302,7 +305,7 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
       symbols.value = [];
     }
     fileCursor.value = null;
-    [fileStatus, symbolStatus, referenceStatus].forEach((source) => reset(source));
+    [fileStatus, symbolStatus].forEach((source) => reset(source));
     if (disposed || !options.open() || options.query().trim() === '') return;
     const tab = options.tab();
     const hasTarget = options.nodeId() !== undefined && options.workspaceId() !== undefined;
@@ -410,13 +413,9 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
     }));
   }
 
-  function applyReferences(value: QueryScope, result: WorkspaceSymbolDefinition): void {
-    // READY and STALE both carry revalidated declarations. BUILDING does not.
-    const revalidated = result.state === 'READY' || result.state === 'STALE';
-    const definitions = revalidated
-      ? definitionCandidates(value, result)
-      : symbols.value.filter((entry) => entry.source === 'DEFINITION');
-    if (revalidated) symbolStatus.truncated = result.truncated === true;
+  function applySymbols(value: QueryScope, result: WorkspaceSymbolDefinition): void {
+    const definitions = definitionCandidates(value, result);
+    symbolStatus.truncated = result.truncated || result.referenceTruncated;
     symbols.value = [
       ...definitions,
       ...result.references.map((reference, index): QuickOpenSymbolCandidate => ({
@@ -433,7 +432,6 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
         stableIndex: definitions.length + index
       }))
     ];
-    referenceStatus.truncated = result.referenceTruncated === true;
   }
 
   function definitionFailure(
@@ -457,45 +455,35 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
     return true;
   }
 
-  async function requestDefinition(
-    value: QueryScope,
-    references: boolean
-  ): Promise<WorkspaceSymbolDefinition> {
+  async function requestDefinition(value: QueryScope): Promise<WorkspaceSymbolDefinition> {
     const parameters = new URLSearchParams({
       nodeId: value.nodeId,
       path: '.',
       symbol: value.query,
-      references: references ? '1' : '0'
+      references: 'indexed'
     });
-    const result = await options.http.request<{ definition: WorkspaceSymbolDefinition }>(
+    const result = await options.http.request<{ definition: unknown }>(
       `/api/workspaces/${encodeURIComponent(value.workspaceId)}/symbols/definition?${parameters}`,
       { signal: value.controller.signal }
     );
-    if (
-      !result.definition ||
-      !Array.isArray(result.definition.targets) ||
-      !Array.isArray(result.definition.references)
-    )
+    const parsed = workspaceSymbolDefinitionSchema.safeParse(result?.definition);
+    if (!parsed.success)
       throw new ApiError('NODE_RESPONSE_INVALID', 'The Node returned an invalid symbol result.');
-    return result.definition;
+    return parsed.data;
   }
 
   async function searchSymbols(value: QueryScope): Promise<void> {
     try {
       for (let attempt = 0; current(value); attempt += 1) {
-        const result = await requestDefinition(value, false);
+        const result = await requestDefinition(value);
         if (!current(value)) return;
         if (definitionFailure(symbolStatus, result)) return;
-        // The latest verified snapshot can withdraw hits, even before the index is ready.
-        symbols.value = definitionCandidates(value, result);
-        symbolStatus.truncated = result.truncated === true;
+        // One snapshot supplies both kinds; only a verified snapshot can withdraw hits.
+        if (result.state !== 'BUILDING') applySymbols(value, result);
         if (result.state === 'READY') {
           symbolStatus.phase = 'READY';
-          referenceStatus.phase = 'SEARCHING';
-          await searchReferences(value);
           return;
         }
-        // A stale index can serve revalidated hits while the Node refreshes it.
         symbolStatus.phase = result.state === 'STALE' ? 'REFRESHING' : 'BUILDING';
         if (!(await pause(value, Math.min(250 * 2 ** attempt, 2_000)))) return;
       }
@@ -503,28 +491,6 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
       if (current(value)) {
         symbolStatus.phase = 'FAILED';
         symbolStatus.error = error;
-      }
-    }
-  }
-
-  async function searchReferences(value: QueryScope): Promise<void> {
-    try {
-      for (let attempt = 0; current(value); attempt += 1) {
-        const result = await requestDefinition(value, true);
-        if (!current(value)) return;
-        if (definitionFailure(referenceStatus, result)) return;
-        applyReferences(value, result);
-        if (result.state === 'READY') {
-          referenceStatus.phase = 'READY';
-          return;
-        }
-        referenceStatus.phase = result.state === 'STALE' ? 'REFRESHING' : 'BUILDING';
-        if (!(await pause(value, Math.min(250 * 2 ** attempt, 2_000)))) return;
-      }
-    } catch (error) {
-      if (current(value)) {
-        referenceStatus.phase = 'FAILED';
-        referenceStatus.error = error;
       }
     }
   }
@@ -656,7 +622,6 @@ export function createQuickOpenQueryService(options: QuickOpenQueryOptions) {
     workspaceStatus,
     fileStatus,
     symbolStatus,
-    referenceStatus,
     scheduleSearch,
     loadWorkspaces,
     cancel,

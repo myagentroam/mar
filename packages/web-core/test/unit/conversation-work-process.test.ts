@@ -418,7 +418,6 @@ describe('Latest work process labels', () => {
   it.each([
     { kind: 'IMAGE_VIEW' },
     { kind: 'TOOL_SEARCH' },
-    { kind: 'COMPACT_REQUEST' },
     { kind: 'WEB_FETCH', detailOnly: true },
     { kind: 'WEB_SEARCH', detailOnly: true }
   ])('keeps the ordinary activity label for $kind details', (presentation) => {

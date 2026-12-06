@@ -89,11 +89,11 @@ In the product, MAR Agent uses native **`agent_*` collaboration tools** to creat
 
 ## MAR Agent, inside the workbench or on its own
 
-**Context GC · Smart Compaction · Steer · Code Mode · Subagents · Auto · Skills / MCP**
+**Context GC · Steer · Code Mode · Subagents · Auto · Skills / MCP**
 
 MAR Agent provides incremental Context GC, session continuation, planning, Skills, MCP, and tool orchestration. Use Agent Network in the workbench, or use the SDK and CLI independently with an optional subagent extension.
 
-The SDK, CLI, and workbench share the same MAR Agent core. Smart Compaction is a **Community capability**, not an Enterprise-only feature. Fixed capacity protection remains independent of model-requested compaction. [Configure MAR Agent](docs/help/en-US/runners/mar-agent.md).
+The SDK, CLI, and workbench share the same MAR Agent core. [Configure MAR Agent](docs/help/en-US/runners/mar-agent.md).
 
 **Auto mode** uses the main model's self-classification of tool actions to reduce unintended actions with minimal execution overhead. It is not a sandbox or an independent security boundary; existing Host and operating-system restrictions still apply.
 
@@ -102,7 +102,6 @@ The SDK, CLI, and workbench share the same MAR Agent core. Smart Compaction is a
 ### Context GC and context management
 
 - **Context GC:** reclaim eligible historical context incrementally so long-running work does not carry every old detail into every model request.
-- **Smart Compaction:** let MAR Agent request background compaction at a suitable work-phase transition; fixed capacity protection remains independent.
 - **Visible context:** inspect reported context usage, GC counts and reclaimed-token statistics, compaction status, and plans, with a manual Compact entry when needed. Work can continue during background compaction; these mechanisms do not promise unlimited, lossless memory or fixed cost savings.
 
 ### Keep momentum. Keep the work reviewable.

@@ -76,10 +76,6 @@ import {
 } from '../prompts/resources.js';
 import type { CompactFlight } from '../runtime/compaction/coordinator.js';
 import { CompactionOperation } from '../runtime/compaction/operation.js';
-import {
-  latestSmartContextTokens,
-  type SmartCompactionInput
-} from '../runtime/compaction/smart.js';
 import { currentLocalTimeContext } from '../runtime/context/environment.js';
 import { ContextGcRuntime } from '../runtime/context/gc-runtime.js';
 import { loadAgentInstructions, renderAgentInstructions } from '../runtime/context/instructions.js';
@@ -447,9 +443,6 @@ export function createSessionExecutionFactory(ports: {
           resetGc: () => contextGc.reset(),
           restoreMcp: () => restoreMcpDiscovery(),
           resetContinuation: () => selected.resetContinuation?.(),
-          resetSmartContext: () => {
-            modelLifecycle.resetSmart();
-          },
           replaceResources: (items) => resourceInput.replace(items),
           adoptGcResources: (state) => resourceInput.adoptGc(state),
           clearAppendedMessages: () => executionOwner.clearAppendedMessages(),
@@ -461,7 +454,6 @@ export function createSessionExecutionFactory(ports: {
         liveModelMessages = messages;
         const restoredRecordIds = new Set(contextRecords.map((record) => record.recordId));
         executionOwner.connectMessageProjection(messages, restoredRecordIds);
-        let smartInput: SmartCompactionInput | undefined;
         let compactContext!: (input?: {
           readonly focus?: string;
           readonly async?: boolean;
@@ -477,7 +469,6 @@ export function createSessionExecutionFactory(ports: {
             sessionId,
             executionId,
             turnId,
-            mode,
             controller,
             inputs,
             messages,
@@ -485,10 +476,6 @@ export function createSessionExecutionFactory(ports: {
             messageSources,
             modelContext,
             model: () => selectedModel,
-            tokens: () => modelLifecycle.smartContextTokens,
-            setSmartInput: (value) => {
-              smartInput = value;
-            },
             withRecordProjection,
             appendExtensionMessage,
             startCompact: () => startCompact,
@@ -555,11 +542,6 @@ export function createSessionExecutionFactory(ports: {
               }
         );
         const initialUsage = latestModelUsage(contextRecords, selectedModel.id);
-        const initialSmartTokens = latestSmartContextTokens(
-          contextRecords,
-          selectedModel.id,
-          selectedModel.contextWindowTokens
-        );
         const compactUserTokenLimit = Math.min(
           20_000,
           Math.floor(selectedModel.contextWindowTokens / 8)
@@ -675,8 +657,7 @@ export function createSessionExecutionFactory(ports: {
             startCompact({ async: true });
           },
           updateBoundary: (value) => applyCompactBoundary(value),
-          initialUsage,
-          initialSmartTokens
+          initialUsage
         });
         const transformModelRequest = createExecutionModelRequest({
           sessionId,
@@ -842,9 +823,7 @@ export function createSessionExecutionFactory(ports: {
           snapshotTools: () => projectTools(toolCatalog.tools),
           captureTools,
           promptComposition,
-          smartInput: () => smartInput,
           modelInputImages: () => modelInputImages,
-          startCompact: (input) => startCompact(input),
           preparedPrompt: () => preparedCompactPrompt,
           clearPreparedPrompt: () => {
             preparedCompactPrompt = undefined;
@@ -1116,9 +1095,6 @@ export function createSessionExecutionFactory(ports: {
             executionSignal: controller.signal,
             compactSignal,
             currentManual: () => Boolean(inputs.currentCompact()),
-            markSmartRequested: () => {
-              if (smartInput) smartInput.requested = true;
-            },
             compact: compactLeaf,
             perform: performCompact,
             emit

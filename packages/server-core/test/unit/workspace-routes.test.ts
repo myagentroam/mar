@@ -1236,6 +1236,29 @@ describe('Shared Workspace HTTP routes', () => {
 
     requestNode.mockClear();
     requestNode.mockResolvedValueOnce({
+      definition: { state: 'READY', targets: [], truncated: false }
+    });
+    const indexed = await app.inject({
+      url: '/api/workspaces/workspace-1/symbols/definition?nodeId=node-1&path=.&symbol=example&references=indexed',
+      headers
+    });
+    expect(indexed.statusCode).toBe(200);
+    expect(requestNode).toHaveBeenCalledExactlyOnceWith(
+      'node-1',
+      'workspace.symbol.definition',
+      {
+        workspaceId: 'workspace-1',
+        path: '.',
+        symbol: 'example',
+        includeReferences: false,
+        indexedReferences: true
+      },
+      { userId: 1, sessionHash: 'session-hash', workspaceId: 'workspace-1' },
+      15_000
+    );
+
+    requestNode.mockClear();
+    requestNode.mockResolvedValueOnce({
       definition: {
         state: 'READY',
         targets: [],

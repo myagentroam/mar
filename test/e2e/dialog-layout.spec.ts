@@ -500,12 +500,12 @@ for (const { width, theme, locale, messages } of [
       title: '快速打开',
       symbol: '符号',
       all: '全部',
-      searching: '定义: 正在查找…',
-      preparing: '定义: 正在准备索引…',
-      refreshing: '定义: 已显示部分结果，正在更新索引…',
-      refreshingEmpty: '定义: 正在更新索引…',
+      searching: '符号: 正在查找…',
+      preparing: '符号: 正在准备索引…',
+      refreshing: '符号: 正在更新索引…',
+      refreshingEmpty: '符号: 正在更新索引…',
       files: '文件: 正在准备索引…',
-      references: '引用: 正在查找…'
+      incomplete: '结果不完整，请缩小查询范围。'
     }
   },
   {
@@ -516,12 +516,12 @@ for (const { width, theme, locale, messages } of [
       title: 'Quick Open',
       symbol: 'Symbol',
       all: 'All',
-      searching: 'Definition: Searching…',
-      preparing: 'Definition: Preparing the index…',
-      refreshing: 'Definition: Showing partial results while the index updates…',
-      refreshingEmpty: 'Definition: Updating the index…',
+      searching: 'Symbol: Searching…',
+      preparing: 'Symbol: Preparing the index…',
+      refreshing: 'Symbol: Updating the index…',
+      refreshingEmpty: 'Symbol: Updating the index…',
       files: 'File: Preparing the index…',
-      references: 'Reference: Searching…'
+      incomplete: 'Results are incomplete. Refine your query.'
     }
   }
 ]) {
@@ -530,7 +530,7 @@ for (const { width, theme, locale, messages } of [
   }, testInfo) => {
     await page.setViewportSize({ width, height: 720 });
     const firstDefinition = Promise.withResolvers<void>();
-    const referenceQuery = Promise.withResolvers<void>();
+    const readyQuery = Promise.withResolvers<void>();
     let state: 'BUILDING' | 'STALE' | 'READY' = 'BUILDING';
     let includeTargets = true;
     await page.route('**/api/workspaces?*', (route) => route.fulfill({ json: { workspaces: [] } }));
@@ -538,8 +538,8 @@ for (const { width, theme, locale, messages } of [
       route.fulfill({ json: { files: { entries: [], indexState: 'BUILDING' } } })
     );
     await page.route('**/symbols/definition?*', async (route) => {
-      const references = new URL(route.request().url()).searchParams.get('references') === '1';
-      await (references ? referenceQuery.promise : firstDefinition.promise);
+      await firstDefinition.promise;
+      if (state === 'READY') await readyQuery.promise;
       await route.fulfill({
         json: {
           definition: {
@@ -551,8 +551,12 @@ for (const { width, theme, locale, messages } of [
                     { path: 'src/foo.ts', line: 2, preview: 'export function foo() {' },
                     { path: 'src/tools/foo.ts', line: 14, preview: 'export const foo = () => {' },
                     { path: 'src/widgets/foo.ts', line: 28, preview: 'function foo() {' }
-                  ].filter((target) => !references || target.path !== 'src/foo.ts'),
-            references: []
+                  ],
+            references:
+              state === 'READY'
+                ? [{ path: 'src/import.py', line: 9, column: 8, preview: 'import foo' }]
+                : [],
+            truncated: false
           }
         }
       });
@@ -580,6 +584,7 @@ for (const { width, theme, locale, messages } of [
       const result = dialog.getByRole('option').filter({ hasText: 'src/foo.ts:2' });
       await expect(result.getByRole('button')).toBeEnabled();
       await expect(status).toHaveText(messages.refreshing);
+      await expect(status.getByText(messages.incomplete, { exact: true })).toHaveCount(0);
       await expectBounded(dialog);
       const gap = async (before: Locator, after: Locator) => {
         const [first, second] = await Promise.all([before.boundingBox(), after.boundingBox()]);
@@ -593,27 +598,26 @@ for (const { width, theme, locale, messages } of [
       await expect(status).toHaveText(messages.refreshingEmpty);
       await expect(dialog.getByRole('option')).toHaveCount(0);
 
-      await dialog.getByRole('button', { name: messages.all, exact: true }).click();
       state = 'READY';
       includeTargets = true;
-      await expect(result).toBeVisible();
+      await dialog.getByRole('button', { name: messages.all, exact: true }).click();
       const file = status.getByText(messages.files, { exact: true });
-      const reference = status.getByText(messages.references, { exact: true });
+      const symbol = status.getByText(messages.searching, { exact: true });
       await expect(file).toBeVisible();
-      await expect(reference).toBeVisible();
-      await expect(status.getByText(messages.refreshing, { exact: true })).toHaveCount(0);
-      await expect.poll(() => gap(file, reference)).toBeLessThanOrEqual(6);
+      await expect(symbol).toBeVisible();
+      await expect.poll(() => gap(file, symbol)).toBeLessThanOrEqual(6);
       await panel.screenshot({ path: testInfo.outputPath('quick-open-all-sources.png') });
 
-      referenceQuery.resolve();
-      await expect(reference).toHaveCount(0);
-      await expect(result).toHaveCount(0);
+      readyQuery.resolve();
+      await expect(symbol).toHaveCount(0);
+      await expect(file).toBeVisible();
+      await expect(result).toBeVisible();
       await expect(
-        dialog.getByRole('option').filter({ hasText: 'src/tools/foo.ts:14' })
+        dialog.getByRole('option').filter({ hasText: 'src/import.py:9:8' })
       ).toBeVisible();
     } finally {
       firstDefinition.resolve();
-      referenceQuery.resolve();
+      readyQuery.resolve();
     }
   });
 }

@@ -5,12 +5,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fileSpecifierParser } from '@myagentroam/code-navigation';
 import * as operational from '../../src/operational.js';
 import type { WorkspaceFileEntry } from '../../src/workspace/contracts.js';
+import { WorkspaceCodeNavigationService } from '../../src/workspace/workspace-code-navigation-service.js';
 import {
-  WorkspaceCodeNavigationService,
-  type WorkspaceCodeNavigationServiceOptions
-} from '../../src/workspace/workspace-code-navigation-service.js';
-import { WorkspaceContentSearchService } from '../../src/workspace/workspace-content-search-service.js';
-import { runCtags } from '../../src/service/code-navigation/ctags-index-storage.js';
+  buildIncrementalTags,
+  runCtags
+} from '../../src/service/code-navigation/ctags-index-storage.js';
 import { CtagsDeclarationIndex } from '../../src/service/code-navigation/ctags-declaration-index.js';
 import type { WorkspaceFileService } from '../../src/workspace/workspace-file-service.js';
 
@@ -65,6 +64,26 @@ it('records ctags failure diagnostics without logging tags output', async () => 
   }
 });
 
+it('merges a deletion-only delta without writing a record for an exhausted iterator', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'mar-ctags-merge-'));
+  temporaryDirectories.push(directory);
+  const oldTags = join(directory, 'old.tags');
+  const newTags = join(directory, 'tags');
+  const retained = 'alpha\tsrc/kept.c\t1;"\tmacro\n';
+  await writeFile(oldTags, `${retained}omega\tsrc/deleted.c\t1;"\tmacro\textras:reference\n`);
+
+  await buildIncrementalTags(
+    process.execPath,
+    directory,
+    oldTags,
+    { changed: [], removed: ['src/deleted.c'] },
+    directory,
+    newTags
+  );
+
+  await expect(readFile(newTags, 'utf8')).resolves.toBe(retained);
+});
+
 afterEach(async () => {
   try {
     for (const cleanup of fixtureCleanups.splice(0)) await cleanup();
@@ -95,15 +114,20 @@ interface Fixture {
 }
 
 async function fixture(
-  searchReferences?: WorkspaceCodeNavigationServiceOptions['searchReferences'],
-  initialOptions: { readonly waitForRefresh?: boolean; readonly waitForCandidates?: boolean } = {}
+  initialOptions: {
+    readonly waitForRefresh?: boolean;
+    readonly waitForCandidates?: boolean;
+    readonly tagLineEnding?: '\n' | '\r\n';
+  } = {}
 ): Promise<Fixture> {
   const directory = await mkdtemp(join(tmpdir(), 'mar-code-navigation-'));
   temporaryDirectories.push(directory);
   const root = resolve(directory, 'workspace');
   const home = resolve(directory, 'home');
   const executable = resolve(directory, 'fake-ctags.mjs');
-  await writeFile(resolve(executable), fakeCtagsSource, { mode: 0o700 });
+  await writeFile(resolve(executable), fakeCtagsSource(initialOptions.tagLineEnding), {
+    mode: 0o700
+  });
   await chmod(executable, 0o700);
   await writeFile(resolve(root, 'src/foo.ts'), 'export function foo() { return 1; }\\n', {
     encoding: 'utf8',
@@ -216,8 +240,7 @@ async function fixture(
           refreshContentCandidates: (workspace, requireFresh) =>
             files.index(workspace).refreshContentCandidates(requireFresh)
         }
-      }),
-      ...(searchReferences === undefined ? {} : { searchReferences })
+      })
     });
     services.push(service);
     return service;
@@ -335,7 +358,7 @@ describe('WorkspaceCodeNavigationService', () => {
   });
 
   it('returns BUILDING before a cold candidate scan finishes and joins one preparation', async () => {
-    const { service, root, releaseCandidates, candidateRequests } = await fixture(undefined, {
+    const { service, root, releaseCandidates, candidateRequests } = await fixture({
       waitForCandidates: true
     });
     const workspace = { id: 'workspace-1', path: root } as never;
@@ -546,6 +569,98 @@ describe('WorkspaceCodeNavigationService', () => {
     ).resolves.toMatchObject({ state: 'READY', targets: [], truncated: true });
   });
 
+  it('keeps a later definition when native references exceed the verification budget', async () => {
+    const { service, root, entries } = await fixture();
+    const path = 'src/a-macros.c';
+    await writeFile(resolve(root, path), '#undef foo\n'.repeat(100));
+    const metadata = await stat(resolve(root, path));
+    entries.push({
+      path,
+      name: 'a-macros.c',
+      kind: 'FILE',
+      size: metadata.size,
+      modifiedAt: metadata.mtimeMs
+    });
+
+    const result = await eventuallyReady(service, root);
+    expect(result.targets).toEqual([expect.objectContaining({ path: 'src/foo.ts', line: 1 })]);
+    expect(result.references).toHaveLength(99);
+    expect(result.references.every((reference) => reference.path === path)).toBe(true);
+    expect(result.referenceTruncated).toBe(true);
+    await expect(
+      service.definition({ id: 'workspace-1', path: root } as never, {
+        path: 'src/current.ts',
+        symbol: 'foo',
+        includeReferences: false
+      })
+    ).resolves.toMatchObject({
+      state: 'READY',
+      targets: result.targets,
+      references: [],
+      truncated: false
+    });
+  });
+
+  it('bounds tag scanning even when the caller does not request references', async () => {
+    const { service, root, entries } = await fixture();
+    const path = 'src/a-macros.c';
+    await writeFile(resolve(root, path), '#undef foo\n'.repeat(2048));
+    const metadata = await stat(resolve(root, path));
+    entries.push({
+      path,
+      name: 'a-macros.c',
+      kind: 'FILE',
+      size: metadata.size,
+      modifiedAt: metadata.mtimeMs
+    });
+    await eventuallyReady(service, root);
+
+    await expect(
+      service.definition({ id: 'workspace-1', path: root } as never, {
+        path: 'src/current.ts',
+        symbol: 'foo',
+        includeReferences: false
+      })
+    ).resolves.toMatchObject({
+      state: 'READY',
+      targets: [],
+      references: [],
+      referenceTruncated: false,
+      truncated: true
+    });
+  });
+
+  it.each(['\n', '\r\n'] as const)(
+    'deduplicates indexed references in %j tags',
+    async (tagLineEnding) => {
+      const { service, root, entries } = await fixture({ tagLineEnding });
+      const path = 'src/a-imports.py';
+      await writeFile(resolve(root, path), 'from foo import foo\n'.repeat(99));
+      const metadata = await stat(resolve(root, path));
+      entries.push({
+        path,
+        name: 'a-imports.py',
+        kind: 'FILE',
+        size: metadata.size,
+        modifiedAt: metadata.mtimeMs
+      });
+
+      await eventuallyReady(service, root);
+      const result = await service.definition({ id: 'workspace-1', path: root } as never, {
+        path: '.',
+        symbol: 'foo',
+        includeReferences: false,
+        indexedReferences: true
+      });
+      expect(result.targets).toHaveLength(1);
+      expect(result.references.map(({ line }) => line)).toEqual(
+        Array.from({ length: 99 }, (_, index) => index + 1)
+      );
+      expect(result.truncated).toBe(false);
+      expect(result.referenceTruncated).toBe(false);
+    }
+  );
+
   it('does not force a fresh workspace scan when a complete tags generation already exists', async () => {
     const { service, root, candidateRequests } = await fixture();
     await eventuallyReady(service, root);
@@ -606,10 +721,9 @@ describe('WorkspaceCodeNavigationService', () => {
   });
 
   it('returns verified stale candidates and refreshes in the background after a Node-originated invalidation', async () => {
-    const { service, root, candidateRequests, refreshRequests, releaseRefresh } = await fixture(
-      undefined,
-      { waitForRefresh: true }
-    );
+    const { service, root, candidateRequests, refreshRequests, releaseRefresh } = await fixture({
+      waitForRefresh: true
+    });
     await eventuallyReady(service, root);
     candidateRequests.splice(0);
     refreshRequests.splice(0);
@@ -631,69 +745,10 @@ describe('WorkspaceCodeNavigationService', () => {
     await expect(eventuallyReady(service, root)).resolves.toMatchObject({ state: 'READY' });
   });
 
-  it('does not supplement persisted fallback candidates when warm shared candidates exist', async () => {
-    let searches = 0;
-    const { service, root, entries, releaseRefresh } = await fixture(
-      async () => {
-        searches += 1;
-        return {
-          matches: [{ path: 'src/use.ts', line: 2, column: 1, preview: 'foo();' }],
-          engine: 'NODE',
-          truncated: false,
-          skippedFiles: 0
-        };
-      },
-      { waitForRefresh: true }
-    );
-    await eventuallyReady(service, root);
-
-    // @/Quick Open warms the same shared snapshot the declaration owner reads.
-    await expect(
-      service.definition({ id: 'workspace-1', path: root } as never, {
-        path: 'src/current.ts',
-        symbol: 'foo'
-      })
-    ).resolves.toMatchObject({
-      state: 'READY',
-      references: [expect.objectContaining({ path: 'src/use.ts' })],
-      referenceTruncated: false
-    });
-    searches = 0;
-
-    // A known write keeps the warm snapshot but marks the generation stale.
-    await writeFile(resolve(root, 'src/other.ts'), 'export function foo() { return 3; }\n');
-    const metadata = await stat(resolve(root, 'src/other.ts'));
-    entries.push({
-      path: 'src/other.ts',
-      name: 'other.ts',
-      kind: 'FILE',
-      size: metadata.size,
-      modifiedAt: metadata.mtimeMs
-    });
-    service.invalidate('workspace-1');
-
-    await expect(
-      service.definition({ id: 'workspace-1', path: root } as never, {
-        path: 'src/current.ts',
-        symbol: 'foo'
-      })
-    ).resolves.toMatchObject({
-      state: 'STALE',
-      targets: [expect.objectContaining({ path: 'src/foo.ts', line: 1 })],
-      references: [],
-      referenceTruncated: false
-    });
-    // The persisted fallback revalidates old fingerprint entries and must never
-    // synthesize textual references from the warmed snapshot.
-    expect(searches).toBe(0);
-    releaseRefresh();
-  });
-
   it('uses an incompatible persisted generation immediately then rebuilds it in the background', async () => {
-    const { service, root, candidateRequests, refreshRequests, releaseRefresh } = await fixture(
-      undefined,
-      { waitForRefresh: true }
-    );
+    const { service, root, candidateRequests, refreshRequests, releaseRefresh } = await fixture({
+      waitForRefresh: true
+    });
     await eventuallyReady(service, root);
     const [pathHash] = await readdir(resolve(root, '..', 'home', 'node_test'));
     const manifestPath = resolve(root, '..', 'home', 'node_test', pathHash!, 'manifest.json');
@@ -795,43 +850,6 @@ describe('WorkspaceCodeNavigationService', () => {
     await expectOnlyChangedFileReindexed();
   });
 
-  it('returns textual references after indexed declarations while excluding definition lines', async () => {
-    let searches = 0;
-    const { service, root } = await fixture(async (_workspace, symbol, filter) => {
-      searches += 1;
-      expect(symbol).toBe('foo');
-      expect(filter.excludedLines).toEqual(new Map([['src/foo.ts', new Set([1])]]));
-      return {
-        matches: [{ path: 'src/use.ts', line: 4, column: 1, preview: 'foo();' }],
-        engine: 'NODE',
-        truncated: true,
-        skippedFiles: 0
-      };
-    });
-
-    await expect(eventuallyReady(service, root)).resolves.toMatchObject({
-      state: 'READY',
-      targets: [expect.objectContaining({ path: 'src/foo.ts', line: 1 })],
-      references: [{ path: 'src/use.ts', line: 4, column: 1, preview: 'foo();' }],
-      referenceTruncated: true
-    });
-    expect(searches).toBe(1);
-
-    await expect(
-      service.definition({ id: 'workspace-1', path: root } as never, {
-        path: 'src/current.ts',
-        symbol: 'foo',
-        includeReferences: false
-      })
-    ).resolves.toMatchObject({
-      state: 'READY',
-      targets: [expect.objectContaining({ path: 'src/foo.ts', line: 1 })],
-      references: [],
-      referenceTruncated: false
-    });
-    expect(searches).toBe(1);
-  });
-
   it.each([
     { count: 21, mixedTags: false },
     { count: 100, mixedTags: false },
@@ -839,7 +857,7 @@ describe('WorkspaceCodeNavigationService', () => {
     { count: 100, mixedTags: true },
     { count: 101, mixedTags: true }
   ])(
-    'keeps references accurate with $count indexed definitions (mixed tags: $mixedTags)',
+    'applies the lookup cap to $count definitions (mixed tags: $mixedTags) without reporting text matches',
     async ({ count, mixedTags }) => {
       const symbol = mixedTags ? '$accent' : 'foo';
       const content = `export function ${symbol}() {}`;
@@ -848,16 +866,7 @@ describe('WorkspaceCodeNavigationService', () => {
         (_, index) => `src/definition-${index}.${mixedTags && index === 0 ? 'scss' : 'ts'}`
       );
       const usage = { path: 'src/use.ts', line: 1, column: 1, preview: `${symbol}();` };
-      const search = new WorkspaceContentSearchService(
-        {
-          index: () => ({ contentCandidates: async () => ({ entries, truncated: false }) })
-        } as unknown as WorkspaceFileService,
-        process.platform,
-        null
-      );
-      const { service, root, entries } = await fixture((workspace, symbol, filter) =>
-        search.searchReferences(workspace, symbol, filter)
-      );
+      const { service, root, entries } = await fixture();
       for (const path of [...definitions, usage.path]) {
         const absolute = resolve(root, path);
         const line =
@@ -880,22 +889,10 @@ describe('WorkspaceCodeNavigationService', () => {
       const result = await eventuallyReady(service, root, symbol, mixedTags ? '.' : undefined);
       expect(result.targets).toHaveLength(20);
       expect(result.truncated).toBe(true);
-      expect(result.references).toEqual(count > 100 ? [] : [usage]);
+      expect(result.references).toEqual([]);
       expect(result.referenceTruncated).toBe(count > 100);
     }
   );
-
-  it('keeps verified declarations but marks references incomplete when the shared search fails', async () => {
-    const { service, root } = await fixture(async () => {
-      throw new Error('FILE_CONTENT_SEARCH_BUSY');
-    });
-    await expect(eventuallyReady(service, root)).resolves.toMatchObject({
-      state: 'READY',
-      targets: [expect.objectContaining({ path: 'src/foo.ts', line: 1 })],
-      references: [],
-      referenceTruncated: true
-    });
-  });
 
   it.each(['Button.jsx', 'Button/index.jsx'])(
     'resolves an extensionless JSX import to %s without scanning the workspace',
@@ -1217,7 +1214,6 @@ describe('WorkspaceCodeNavigationService', () => {
     });
     const boundedVueScss =
       '.root { color: red; }\n@use "../styles/palette";\n.tail { color: blue; }';
-    const boundedVueScssFrom = boundedVueScss.indexOf('../styles/palette');
     await expect(
       service.definition(workspace, {
         path: 'components/App.vue',
@@ -1494,9 +1490,10 @@ describe('WorkspaceCodeNavigationService', () => {
       const directory = await mkdtemp(join(tmpdir(), 'mar-code-navigation-real-'));
       temporaryDirectories.push(directory);
       const source = {
-        'sample.ts': 'export function typeScriptDefinition() {}\n',
+        'sample.ts': 'export function typeScriptDefinition() {}\ntypeScriptDefinition();\n',
         'sample.js': 'export function javaScriptDefinition() {}\n',
-        'sample.py': 'def pythonDefinition():\n    pass\n',
+        'sample.py':
+          'from collections import Counter\nCounter()\ndef pythonDefinition():\n    pass\n',
         'Sample.java': 'class Sample { void javaDefinition() {} }\n',
         'Sample.kt': 'class Sample { fun kotlinDefinition() {} }\n',
         'sample.go': 'package sample\nfunc goDefinition() {}\n',
@@ -1541,11 +1538,8 @@ describe('WorkspaceCodeNavigationService', () => {
           refreshContentCandidates: () => Promise.resolve()
         })
       } as unknown as WorkspaceFileService;
-      const search = new WorkspaceContentSearchService(files, process.platform, null);
       const service = new WorkspaceCodeNavigationService({
         files,
-        searchReferences: (workspace, symbol, filter) =>
-          search.searchReferences(workspace, symbol, filter),
         declarations: new CtagsDeclarationIndex({
           nodeId: () => 'node_test',
           indexHome: () => resolve(directory, 'home'),
@@ -1586,6 +1580,25 @@ describe('WorkspaceCodeNavigationService', () => {
           expect.arrayContaining([expect.objectContaining({ path, line: expect.any(Number) })])
         );
       }
+      await expect(
+        service.definition(workspace, { path: '.', symbol: 'Counter' })
+      ).resolves.toMatchObject({
+        state: 'READY',
+        targets: [],
+        references: [
+          { path: 'sample.py', line: 1, column: 25, preview: 'from collections import Counter' }
+        ],
+        referenceTruncated: false
+      });
+      await expect(
+        service.definition(workspace, { path: '.', symbol: 'Counter', includeReferences: false })
+      ).resolves.toMatchObject({ state: 'READY', targets: [], references: [], truncated: false });
+      await expect(
+        service.definition(workspace, { path: '.', symbol: 'typeScriptDefinition' })
+      ).resolves.toMatchObject({ state: 'READY', references: [], truncated: false });
+      await expect(
+        service.definition(workspace, { path: '.', symbol: 'DefinitelyAbsent' })
+      ).resolves.toMatchObject({ state: 'READY', targets: [], references: [], truncated: false });
       // The editor sends the complete SCSS token; the bundled parser omits `$` in tags.
       await expect(
         service.definition(workspace, { path: 'style.scss', symbol: '$accent' })
@@ -1605,10 +1618,7 @@ describe('WorkspaceCodeNavigationService', () => {
       ).resolves.toMatchObject({
         state: 'READY',
         targets: workspaceTargets,
-        references: [
-          { path: 'style.scss', line: 2, column: 18, preview: '.accent { color: $accent; }' },
-          { path: 'palette.js', line: 2, column: 21, preview: 'export var accent = $accent;' }
-        ],
+        references: [],
         referenceTruncated: false,
         truncated: false
       });
@@ -1650,7 +1660,7 @@ describe('WorkspaceCodeNavigationService', () => {
   );
 });
 
-const fakeCtagsSource = `#!/usr/bin/env node
+const fakeCtagsSource = (lineEnding = '\n') => `#!/usr/bin/env node
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
 const args = process.argv.slice(2);
@@ -1667,9 +1677,17 @@ for (const file of files) {
   for (const [index, line] of content.split(newline).entries()) {
     const variable = file.endsWith('.scss') ? /^\\$([\\w-]+):/.exec(line) : null;
     const match = /function +([A-Za-z_$][A-Za-z0-9_$]*)/.exec(line);
+    const undef = file.endsWith('.c') ? /^#undef ([A-Za-z_][A-Za-z0-9_]*)/.exec(line) : null;
+    const doubleImport = file.endsWith('.py') ? /^from ([A-Za-z_]\\w*) import \\1$/.exec(line) : null;
     if (variable) tags.push(variable[1] + tab + tagPath + tab + (index + 1) + ';"' + tab + 'variable');
     else if (match) tags.push(match[1] + tab + tagPath + tab + (index + 1) + ';"' + tab + 'f');
+    else if (undef) tags.push(undef[1] + tab + tagPath + tab + (index + 1) + ';"' + tab + 'macro' + tab + 'extras:fileScope,reference');
+    else if (doubleImport) {
+      const row = doubleImport[1] + tab + tagPath + tab + (index + 1) + ';"' + tab;
+      tags.push(row + 'module' + tab + 'extras:reference', row + 'unknown' + tab + 'extras:reference');
+    }
   }
 }
-await writeFile(output, [tags[0], ...tags.slice(1).sort()].join(newline) + newline);
+const outputNewline = ${JSON.stringify(lineEnding)};
+await writeFile(output, [tags[0], ...tags.slice(1).sort()].join(outputNewline) + outputNewline);
 `;

@@ -76,7 +76,7 @@ import { publicHostedToolEvents } from '../../src/runtime/event-projection.js';
 import { TOOL_EXECUTION_LIMITS } from '../../src/tools/execution-limits.js';
 
 describe('public tool metadata', () => {
-  it('exposes only the tool-search names and compact acceptance receipt', () => {
+  it('exposes only the tool-search names', () => {
     expect(
       structuredToolEventData('tool_search', {
         tools: ['mcp__one', 'mcp__two'],
@@ -84,9 +84,6 @@ describe('public tool metadata', () => {
       })
     ).toEqual({ tools: ['mcp__one', 'mcp__two'] });
     expect(structuredToolEventData('tool_search', { tools: [] })).toEqual({ tools: [] });
-    expect(structuredToolEventData('smart_compact', { status: 'accepted', private: true })).toEqual(
-      { status: 'accepted' }
-    );
   });
   it('retains the search producer’s sources-only fact without inferring it', () => {
     expect(structuredToolEventData('web_search', { results: [], sourcesOnly: true })).toMatchObject(

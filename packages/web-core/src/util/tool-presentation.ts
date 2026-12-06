@@ -313,7 +313,6 @@ export function detailOnlyToolText(payload: Record<string, unknown>): string | u
     !value ||
     (value.kind !== 'IMAGE_VIEW' &&
       value.kind !== 'TOOL_SEARCH' &&
-      value.kind !== 'COMPACT_REQUEST' &&
       !((value.kind === 'WEB_SEARCH' || value.kind === 'WEB_FETCH') && value.detailOnly === true))
   )
     return undefined;
@@ -360,9 +359,7 @@ export function detailOnlyToolText(payload: Record<string, unknown>): string | u
         value.tools.length ? value.tools.join('\n') : translate('toolPresentation.noResults')
       );
     else lines.push(toolOutputDetail(payload));
-  } else if (value.kind === 'COMPACT_REQUEST' && value.accepted === true)
-    lines.push(translate('toolPresentation.detail.compactAccepted'));
-  else lines.push(toolOutputDetail(payload));
+  }
   field(labels.detail.error, payload.errorCode);
   if (typeof payload.errorMessage === 'string') lines.push(payload.errorMessage);
   return lines.filter(Boolean).join('\n');

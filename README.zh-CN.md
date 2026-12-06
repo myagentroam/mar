@@ -89,11 +89,11 @@ _角色由用户组织，围绕工作区协作；Agent Network 不是另一套�
 
 ## MAR Agent：既能用于工作台，也能独立使用
 
-**Context GC · Smart Compaction · Steer · Code Mode · 子 Agent · Auto · Skill / MCP**
+**Context GC · Steer · Code Mode · 子 Agent · Auto · Skill / MCP**
 
 MAR Agent 提供增量 Context GC、会话续接、规划、Skill、MCP 与工具编排。在工作台中使用 Agent Network 协作，也可独立使用 SDK 与 CLI，并按需启用子 Agent 扩展。
 
-SDK、CLI 与工作台使用同一个 MAR Agent 内核。Smart Compaction 是**社区能力**，不是企业专属功能；固定容量保护独立于模型请求的整理机制。[配置 MAR Agent](docs/help/runners/mar-agent.md)。
+SDK、CLI 与工作台使用同一个 MAR Agent 内核。[配置 MAR Agent](docs/help/runners/mar-agent.md)。
 
 **Auto 模式**由主模型自行判断工具操作，以尽量低的执行开销减少非预期操作。它不是沙箱，也不是独立安全边界；既有 Host 和操作系统限制仍然适用。
 
@@ -102,7 +102,6 @@ SDK、CLI 与工作台使用同一个 MAR Agent 内核。Smart Compaction 是**�
 ### Context GC 与上下文管理
 
 - **Context GC：** 增量回收符合条件的历史上下文，减少长任务每次请求重复携带旧细节。
-- **Smart Compaction：** 让 MAR Agent 在合适的工作阶段切换时请求后台整理；固定容量保护仍独立生效。
 - **上下文可见：** 查看已报告的上下文用量、GC 次数与回收统计、整理状态及计划，需要时手动 Compact。后台整理期间任务可继续；这些机制不承诺无限、无损的记忆或固定成本节省。
 
 ### 持续推进，也让过程可审阅

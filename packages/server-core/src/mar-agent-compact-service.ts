@@ -10,7 +10,6 @@ import type { MarAgentModelService } from './mar-agent-model-service.js';
 const settingKey = 'mar_agent_compact';
 const defaults: MarAgentCompactConfiguration = {
   enabled: false,
-  smartCompactEnabled: false,
   modelId: null,
   reasoningEffort: null
 };
@@ -38,7 +37,12 @@ export class MarAgentCompactService {
             : raw;
       return marAgentCompactConfigurationSchema.parse(value);
     } catch {
-      throw new Error('MAR_AGENT_COMPACT_CONFIG_INVALID');
+      // Report an invalid stored value separately from invalid write input so the form can
+      // offer explicit replacement without reading or migrating the rejected value.
+      throw Object.assign(new Error('MAR_AGENT_COMPACT_STORED_CONFIG_INVALID'), {
+        publicMessage:
+          'The stored Compact configuration is invalid. Save a new Compact configuration.'
+      });
     }
   }
 
@@ -68,11 +72,10 @@ export class MarAgentCompactService {
   }
 
   async runtime(
-    models: readonly MarAgentRuntimeModelConfiguration[],
-    snapshot?: MarAgentCompactConfiguration
+    models: readonly MarAgentRuntimeModelConfiguration[]
   ): Promise<MarAgentRuntimeCompactConfiguration | undefined> {
     try {
-      const configuration = snapshot ?? (await this.read());
+      const configuration = await this.read();
       if (
         !configuration.enabled ||
         configuration.modelId === null ||

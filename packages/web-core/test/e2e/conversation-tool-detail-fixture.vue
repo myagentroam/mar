@@ -538,15 +538,6 @@ if (new URL(location.href).searchParams.has('specialized')) {
         toolName: 'tool_search',
         toolPresentation: { kind: 'TOOL_SEARCH', query: 'find tool', tools: ['mcp__example'] }
       }
-    },
-    {
-      id: 'compact-request',
-      kind: 'tool_call',
-      status: 'COMPLETED',
-      payload: {
-        toolName: 'smart_compact',
-        toolPresentation: { kind: 'COMPACT_REQUEST', accepted: true }
-      }
     }
   );
 }
@@ -754,8 +745,7 @@ if (new URL(location.href).searchParams.has('compact-tools')) {
         sourceWidth: 1600,
         sourceHeight: 1200
       }
-    ],
-    ['compact-compact', 'smart_compact', { kind: 'COMPACT_REQUEST', accepted: true }]
+    ]
   ] as const) {
     detailSamples.push({
       id,

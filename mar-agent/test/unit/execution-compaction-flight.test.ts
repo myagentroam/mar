@@ -18,7 +18,6 @@ describe('execution compaction flights', () => {
         executionSignal: new AbortController().signal,
         compactSignal: new AbortController().signal,
         currentManual: () => mode === 'compact',
-        markSmartRequested: () => {},
         compact: async () => {
           throw primary;
         },
@@ -46,7 +45,6 @@ describe('execution compaction flights', () => {
       executionSignal: new AbortController().signal,
       compactSignal: new AbortController().signal,
       currentManual: () => false,
-      markSmartRequested: () => {},
       compact: async () => true,
       perform: (input, run) => run(input, { signal: new AbortController().signal }),
       emit: async () => {
@@ -77,7 +75,6 @@ describe('execution compaction flights', () => {
       executionSignal: new AbortController().signal,
       compactSignal: new AbortController().signal,
       currentManual: () => false,
-      markSmartRequested: () => {},
       perform: (input, run) => run(input, { signal: new AbortController().signal }),
       compact: async (_input, _signal, prepare) => {
         calls++;

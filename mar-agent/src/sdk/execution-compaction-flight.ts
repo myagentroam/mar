@@ -14,7 +14,6 @@ export function createExecutionCompactionFlight(ports: {
   readonly executionSignal: AbortSignal;
   readonly compactSignal: AbortSignal;
   currentManual(): boolean;
-  markSmartRequested(): void;
   compact(
     input: CompactInput,
     signal: AbortSignal,
@@ -64,7 +63,6 @@ export function createExecutionCompactionFlight(ports: {
         throw error;
       }
     });
-    ports.markSmartRequested();
     return flight;
   };
   const wait = async (input: CompactInput = {}) => {

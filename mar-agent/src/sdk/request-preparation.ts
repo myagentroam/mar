@@ -4,7 +4,6 @@ import type { SessionModelRequest as ModelRequest } from '../session/model-reque
 import type { AgentModelConfiguration } from '../model/configuration.js';
 
 import { projectModelRequestTools } from '../model/tool-declarations.js';
-import { projectSmartCompactionMessage } from '../runtime/compaction/smart.js';
 import { normalizeMessagesForModel } from '../runtime/context/normalize.js';
 import {
   insertContextualWorldState,
@@ -108,7 +107,7 @@ export function projectSessionRequestMessages(
       projectCodeModeSearchResult(
         autoPermission && message.toolSearchTools
           ? { ...message, toolSearchTools: message.toolSearchTools.map(projectPermissionTool) }
-          : projectSmartCompactionMessage(message),
+          : message,
         codeMode
       )
     );

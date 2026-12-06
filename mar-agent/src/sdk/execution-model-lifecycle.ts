@@ -11,7 +11,6 @@ export class ExecutionModelLifecycle {
   private dispatchedLocal = 0;
   private readonly completedMedia = new WeakSet<readonly SessionModelMessage[]>();
   private contextTokens: number | undefined;
-  private smartTokens: number | undefined;
   private lastUsage: AuthoritativeModelUsage | undefined;
 
   constructor(
@@ -31,29 +30,20 @@ export class ExecutionModelLifecycle {
       startCompact(): void;
       updateBoundary(value: number): void;
       initialUsage: AuthoritativeModelUsage | undefined;
-      initialSmartTokens: number | undefined;
     }
   ) {
     this.lastUsage = ports.initialUsage;
     this.contextTokens = ports.initialUsage?.contextInputTokens;
-    this.smartTokens = ports.initialSmartTokens;
   }
 
   get tokens(): number | undefined {
     return this.contextTokens;
   }
-  get smartContextTokens(): number | undefined {
-    return this.smartTokens;
-  }
   get usage(): AuthoritativeModelUsage | undefined {
     return this.lastUsage;
   }
-  resetSmart(): void {
-    this.smartTokens = undefined;
-  }
   invalidate(): void {
     this.contextTokens = undefined;
-    this.smartTokens = undefined;
     this.lastUsage = undefined;
   }
 
@@ -105,12 +95,10 @@ export class ExecutionModelLifecycle {
 
   observeTokens(tokens: number): void {
     this.contextTokens = tokens;
-    this.smartTokens = tokens;
   }
   observeUsage(usage: Omit<AuthoritativeModelUsage, 'historyMessages'> | undefined): void {
     if (usage !== undefined) {
       this.contextTokens = usage.contextInputTokens;
-      this.smartTokens = usage.contextInputTokens;
       this.lastUsage = { ...usage, historyMessages: [...this.ports.messages] };
     }
   }
