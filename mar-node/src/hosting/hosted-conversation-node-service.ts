@@ -116,6 +116,8 @@ interface HostedConversationNodeServiceOptions {
   readonly now?: () => number;
   readonly id?: () => string;
   readonly assertCanCreate?: () => Promise<void>;
+  /** Node-owned admission gate checked synchronously before a Hosted Run is accepted. */
+  readonly assertCanStartWork?: () => void;
   readonly readImage: (
     runId: string,
     selector: string,
@@ -777,11 +779,19 @@ export class HostedConversationNodeService {
       payload.userId,
       input.conversationId,
       input.clientMessageId,
-      () =>
-        input.deliveryIntent === 'REPLACE_CURRENT'
+      () => {
+        // Runs.admitMessage registers this promise in the same tick; rejecting here leaves no work.
+        this.options.assertCanStartWork?.();
+        return input.deliveryIntent === 'REPLACE_CURRENT'
           ? this.replaceCurrentMessage(payload, input)
-          : this.startMessage(payload, input)
+          : this.startMessage(payload, input);
+      }
     );
+  }
+
+  /** Authoritative Hosted idle truth: pending admissions, active Runs and unsettled outcomes. */
+  get active(): boolean {
+    return this.runs.active;
   }
 
   private async replaceCurrentMessage(

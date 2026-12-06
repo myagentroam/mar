@@ -389,6 +389,30 @@ export class NodeRequestBroker {
     );
   }
 
+  /**
+   * Fixed system dispatch for the idle auto-upgrade policy owner. Like the scheduled
+   * task index, this is a dedicated method with its own admission, not a generic
+   * user-authorization bypass; the caller must already hold the per-node attempt.
+   */
+  requestNodeIdleUpgrade(
+    nodeId: string,
+    data: { readonly targetVersion: string; readonly attemptId: string },
+    expectedSocket: WebSocket
+  ): Promise<unknown> {
+    const operation = 'node.upgrade.request';
+    const context = auditContext(nodeId, data, undefined);
+    const metadata = safeAuditMetadata(
+      JSON.stringify({ action: operation, targetVersion: data.targetVersion })
+    );
+    return this.channel.requestNodeIdleUpgrade(
+      nodeId,
+      data,
+      expectedSocket,
+      (phase, id, errorCode) =>
+        this.auditRelay(operation, phase, id, undefined, context, errorCode, metadata)
+    );
+  }
+
   private async dispatch(
     nodeId: string,
     operation: string,
@@ -557,7 +581,7 @@ export class NodeRequestBroker {
     operation: string,
     phase: 'requested' | 'completed' | 'failed',
     operationId: string,
-    actorUserId: number,
+    actorUserId: number | undefined,
     context: RelayAuditContext,
     errorCode?: string,
     metadata?: string
@@ -565,7 +589,7 @@ export class NodeRequestBroker {
     if (!auditedRelayOperation(operation) || phase === 'requested') return;
     emitAudit(this.audits, {
       eventType: operation,
-      actorUserId,
+      ...(actorUserId === undefined ? {} : { actorUserId }),
       result:
         phase !== 'failed'
           ? 'SUCCESS'

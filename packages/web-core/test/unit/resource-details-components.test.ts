@@ -198,6 +198,48 @@ describe('Public resource details', () => {
       view.unmount();
     }
   });
+
+  it('disables the idle-upgrade preference while the enterprise license is frozen', async () => {
+    vi.stubGlobal('HTMLElement', class {});
+    vi.stubGlobal('window', {
+      location: { search: '', href: 'http://fixture/console' },
+      history: { replaceState() {} },
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      addEventListener() {},
+      removeEventListener() {}
+    });
+    i18n.global.locale.value = 'en-US';
+    const request = vi.fn(
+      async <T>() => ({ secrets: [], page: 1, pageSize: 20, total: 0, hasMore: false }) as T
+    );
+    const view = renderComponent(UnitDetails, {
+      request,
+      nodeOpen: true,
+      workspaceOpen: false,
+      usageOpen: false,
+      idleUpgradeAdmin: true,
+      idleUpgradeFrozen: true,
+      node: {
+        id: 'node-1',
+        label: 'Fixture Node',
+        connected: true,
+        manageable: true,
+        idleUpgradeEnabled: true
+      },
+      usageDisabledReason: () => ''
+    });
+    try {
+      await flushComponent();
+      const preference = view
+        .findAll('input')
+        .filter((input) => input.props['role'] === 'switch')
+        .at(-1)!;
+      // A frozen license keeps the preference visible but forbids the write.
+      expect(preference.props['disabled']).toBe(true);
+    } finally {
+      view.unmount();
+    }
+  });
   it('renders capability refresh independently of reported command rows', async () => {
     i18n.global.locale.value = 'en-US';
     const refresh = vi.fn();

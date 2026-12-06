@@ -1,9 +1,271 @@
 import { EventEmitter } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
+import { NodeIdleUpgradeScheduler } from '../../packages/server-core/src/node-idle-upgrade-scheduler.js';
+import { NodeRequestService } from '../../mar-node/src/service/node-request-service.js';
 import { ServerDatabase } from '../../ee/server/src/database.js';
-import { createTestNodeControl } from '../support/create-test-node-control.js';
+import { createTestNodeControl, testNodeConsumers } from '../support/create-test-node-control.js';
 
 describe('upgrade-only Node connection admission', () => {
+  it('does not trigger idle upgrade until a newly registered Node reports capabilities after initialization', async () => {
+    const database = new ServerDatabase(':memory:');
+    const token = database.createNodeRegistrationToken(database.getAdmin().id).token;
+    const control = createTestNodeControl(database, async () => false);
+    const socket = new AdmissionSocket();
+    const consider = vi.fn();
+    testNodeConsumers(control).nodeIdleUpgradeConsider = consider;
+    const capabilities = {
+      platform: 'linux',
+      architecture: 'x64',
+      nodeVersion: 'v24',
+      nodeAppVersion: '0.11.39',
+      codex: { available: false },
+      claudeCode: { available: false },
+      metadata: {
+        idleOnlyUpgrade: true,
+        supervisedUpgrade: true,
+        upgradeProgress: { apiVersion: 1 }
+      }
+    };
+    try {
+      control.attach(socket.websocket);
+      socket.receive('register', { registrationToken: token, capabilities });
+      const reply = () => JSON.parse(String(socket.send.mock.calls[0]?.[0] ?? 'null'));
+      await vi.waitFor(() => expect(reply()?.type).toBe('registered'));
+      const { nodeId } = reply().payload;
+      expect(consider).not.toHaveBeenCalled();
+      expect(control.upgradeCapabilities(nodeId)?.metadata?.upgradeProgress).toEqual({
+        apiVersion: 1
+      });
+      expect(await control.idleUpgradeCandidate(nodeId)).toMatchObject({
+        idleOnlySupported: false
+      });
+
+      socket.receive('capabilities', capabilities);
+      await vi.waitFor(() => expect(consider).toHaveBeenCalledExactlyOnceWith(nodeId));
+      socket.receive('capabilities', capabilities);
+      await vi.waitFor(() => expect(socket.send).toHaveBeenCalledTimes(3));
+      expect(consider).toHaveBeenCalledTimes(1);
+    } finally {
+      control.close();
+      database.close();
+    }
+  });
+
+  it.each(['success', 'failure', 'disconnect'] as const)(
+    'reconciles the previous attempt before checking idle upgrade on reconnect (%s)',
+    async (outcome) => {
+      const database = new ServerDatabase(':memory:');
+      const token = database.createNodeRegistrationToken(database.getAdmin().id).token;
+      const identity = database.registerNode(token, { metadata: '{}' })!;
+      const control = createTestNodeControl(database, async () => false);
+      const socket = new AdmissionSocket();
+      const reconcile = Promise.withResolvers<void>();
+      const attemptId = randomUUID();
+      const failBeforeHandoff = vi.fn(() => reconcile.promise);
+      const consider = vi.fn();
+      const consumers = testNodeConsumers(control);
+      consumers.nodeUpgradeProgress = {
+        issueReportCredential: vi.fn(),
+        confirmConnection: vi.fn(),
+        failBeforeHandoff,
+        markAccepted: vi.fn(),
+        cancel: vi.fn()
+      };
+      consumers.nodeIdleUpgradeConsider = consider;
+      try {
+        control.attach(socket.websocket);
+        socket.receive('authenticate', {
+          nodeId: identity.nodeId,
+          credential: identity.credential
+        });
+        await vi.waitFor(() => expect(control.isNodeConnected(identity.nodeId)).toBe(true));
+        socket.receive('capabilities', {
+          platform: 'linux',
+          architecture: 'x64',
+          nodeVersion: 'v24',
+          nodeAppVersion: '0.11.37',
+          codex: { available: false },
+          claudeCode: { available: false },
+          metadata: {
+            idleOnlyUpgrade: true,
+            supervisedUpgrade: true,
+            upgradeProgress: { apiVersion: 1 },
+            upgrade: {
+              state: 'FAILED',
+              attemptId,
+              targetVersion: '0.11.39',
+              errorCode: 'NODE_UPGRADE_HANDOFF_UNAVAILABLE',
+              updatedAt: 10
+            }
+          }
+        });
+        await vi.waitFor(() =>
+          expect(failBeforeHandoff).toHaveBeenCalledExactlyOnceWith(
+            identity.nodeId,
+            attemptId,
+            'NODE_UPGRADE_HANDOFF_UNAVAILABLE'
+          )
+        );
+        expect(consider).not.toHaveBeenCalled();
+        expect(await control.idleUpgradeCandidate(identity.nodeId)).toMatchObject({
+          idleOnlySupported: false
+        });
+        // Reconciliation gates auto-upgrade only, not the existing manual capability path.
+        expect(control.upgradeCapabilities(identity.nodeId)?.metadata?.upgradeProgress).toEqual({
+          apiVersion: 1
+        });
+        if (outcome === 'failure') {
+          reconcile.reject(new Error('RECONCILIATION_FAILED'));
+          await control.drainProjections();
+          expect(consider).not.toHaveBeenCalled();
+          expect(await control.idleUpgradeCandidate(identity.nodeId)).toMatchObject({
+            idleOnlySupported: false
+          });
+          return;
+        }
+        if (outcome === 'disconnect') {
+          control.closeNode(identity.nodeId, 4000, 'NODE_CONNECTION_REPLACED');
+          reconcile.resolve();
+          await control.drainProjections();
+          expect(consider).not.toHaveBeenCalled();
+          return;
+        }
+        reconcile.resolve();
+        await vi.waitFor(() => expect(consider).toHaveBeenCalledExactlyOnceWith(identity.nodeId));
+        expect(await control.idleUpgradeCandidate(identity.nodeId)).toMatchObject({
+          idleOnlySupported: true
+        });
+      } finally {
+        reconcile.resolve();
+        control.close();
+        await control.drainProjections();
+        database.close();
+      }
+    }
+  );
+
+  it.each([false, true])(
+    'sends a scheduled idle upgrade only on the current negotiated connection (replaced: %s)',
+    async (replace) => {
+      const database = new ServerDatabase(':memory:');
+      const token = database.createNodeRegistrationToken(database.getAdmin().id).token;
+      const identity = database.registerNode(token, {
+        metadata: JSON.stringify({ idleOnlyUpgrade: true })
+      })!;
+      const control = createTestNodeControl(database, async () => false);
+      const socket = new AdmissionSocket();
+      const current = replace ? new AdmissionSocket() : socket;
+      const retiredAttemptId = randomUUID();
+      const attemptId = randomUUID();
+      const targetVersion = '0.11.39';
+      const begin = vi.fn(async () => ({ attemptId, existing: false }));
+      if (replace) begin.mockResolvedValueOnce({ attemptId: retiredAttemptId, existing: false });
+      const releaseUndispatched = vi.fn();
+      const markAccepted = vi.fn(async () => {});
+      const availabilityGate = Promise.withResolvers<void>();
+      const availability = vi.fn(async (_version: string) => {
+        await availabilityGate.promise;
+        return { state: 'AVAILABLE' as const, targetVersion };
+      });
+      const scheduler = new NodeIdleUpgradeScheduler({
+        sleep: async () => {},
+        policyEnabled: async () => true,
+        connectedNodeIds: () => control.connectedNodeIds(),
+        lookupNode: (nodeId) => control.idleUpgradeCandidate(nodeId),
+        dispatch: (nodeId, data, connection) =>
+          control.requestNodeIdleUpgrade(nodeId, data, connection),
+        upgrades: { availability },
+        progress: {
+          begin,
+          markAccepted,
+          markDispatched: vi.fn(),
+          releaseUndispatched,
+          discardBusy: vi.fn(),
+          failBeforeHandoff: vi.fn()
+        }
+      });
+      const consider = vi.fn((nodeId: string) => scheduler.consider(nodeId));
+      testNodeConsumers(control).nodeIdleUpgradeConsider = consider;
+      try {
+        control.attach(socket.websocket);
+        socket.receive('authenticate', {
+          nodeId: identity.nodeId,
+          credential: identity.credential
+        });
+        await vi.waitFor(() => expect(control.isNodeConnected(identity.nodeId)).toBe(true));
+        scheduler.consider(identity.nodeId);
+        await scheduler.drain();
+        expect(begin).not.toHaveBeenCalled(); // Persisted support is not negotiation.
+
+        const capabilities = {
+          platform: 'linux',
+          architecture: 'x64',
+          nodeVersion: 'v24',
+          nodeAppVersion: '0.11.37',
+          codex: { available: false },
+          claudeCode: { available: false },
+          metadata: {
+            idleOnlyUpgrade: true,
+            supervisedUpgrade: true,
+            upgradeProgress: { apiVersion: 1 }
+          }
+        };
+        socket.receive('capabilities', capabilities);
+        if (replace) {
+          await vi.waitFor(() => expect(availability).toHaveBeenCalledWith('0.11.37', true));
+          control.attach(current.websocket);
+          current.receive('authenticate', {
+            nodeId: identity.nodeId,
+            credential: identity.credential
+          });
+          await vi.waitFor(() => expect(current.send).toHaveBeenCalled());
+          current.receive('capabilities', { ...capabilities, nodeAppVersion: '0.11.38' });
+          await vi.waitFor(() => expect(consider).toHaveBeenCalledTimes(2));
+        }
+        availabilityGate.resolve();
+        const findUpgrade = (connection: AdmissionSocket) =>
+          connection.send.mock.calls
+            .map(([text]) => JSON.parse(text as string))
+            .find(
+              (frame) =>
+                frame.type === 'node.request' && frame.payload.operation === 'node.upgrade.request'
+            );
+        await vi.waitFor(() => expect(findUpgrade(current)).toBeDefined());
+        if (replace) {
+          expect(findUpgrade(socket)).toBeUndefined();
+          expect(availability).toHaveBeenNthCalledWith(2, '0.11.38', true);
+          expect(releaseUndispatched).toHaveBeenCalledExactlyOnceWith(
+            identity.nodeId,
+            retiredAttemptId
+          );
+        } else expect(releaseUndispatched).not.toHaveBeenCalled();
+        const request = findUpgrade(current);
+        expect(request.payload.data).toMatchObject({ attemptId, targetVersion, idleOnly: true });
+        const execute = vi.fn(async () => ({ status: 'ACCEPTED' }));
+        const node = new NodeRequestService({
+          nodeId: () => identity.nodeId,
+          databaseAvailable: () => true,
+          execute,
+          send: (type, payload, replyTo) => current.receive(type, payload, replyTo)
+        });
+        await node.handle(request);
+        expect(execute).toHaveBeenCalledExactlyOnceWith(
+          'node.upgrade.request',
+          expect.objectContaining({ attemptId, targetVersion, idleOnly: true })
+        );
+        await scheduler.drain();
+        expect(markAccepted).toHaveBeenCalledExactlyOnceWith(identity.nodeId, attemptId);
+      } finally {
+        scheduler.stop();
+        availabilityGate.resolve();
+        control.close();
+        await scheduler.drain();
+        database.close();
+      }
+    }
+  );
+
   it('stops waiting for Relay as soon as the current control connection reports an old version', async () => {
     const database = new ServerDatabase(':memory:');
     const user = { userId: database.getAdmin().id, sessionHash: 'test-session' };
@@ -190,8 +452,11 @@ class AdmissionSocket extends EventEmitter {
     return this as unknown as Parameters<ReturnType<typeof createTestNodeControl>['attach']>[0];
   }
 
-  receive(type: string, payload: unknown): void {
-    this.emit('message', Buffer.from(JSON.stringify({ version: 3, id: type, type, payload })));
+  receive(type: string, payload: unknown, replyTo?: string): void {
+    this.emit(
+      'message',
+      Buffer.from(JSON.stringify({ version: 3, id: type, type, payload, replyTo }))
+    );
   }
 
   terminate(): void {

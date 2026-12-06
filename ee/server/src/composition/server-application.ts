@@ -10,6 +10,7 @@ import { registerModelUsageRoutes } from '@myagentroam/server-core/model-usage-r
 import serverPackage from '../../package.json' with { type: 'json' };
 import { resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
+import type { WebSocket } from 'ws';
 import { serverWorkbenchCapabilities } from '@myagentroam/server-core/runner-capabilities';
 import { createNodeControl } from './node-control-factory.js';
 import type { NodeControl } from '../node-control.js';
@@ -96,6 +97,9 @@ import {
 } from '../route/hosted-conversation-routes.js';
 import { HostedConversationActivityService } from '../service/hosted-conversation-activity-service.js';
 import { NodeUpgradeProgress } from '@myagentroam/server-core/node-upgrade-progress';
+import { NodeIdleUpgradeConfiguration } from '@myagentroam/server-core/node-idle-upgrade-configuration';
+import { NodeIdleUpgradeScheduler } from '@myagentroam/server-core/node-idle-upgrade-scheduler';
+import { safeErrorCode } from '@myagentroam/server-core/http-errors';
 const serverVersion = typeof serverPackage.version === 'string' ? serverPackage.version : 'unknown';
 const SERVER_WORKBENCH_CAPABILITIES = serverWorkbenchCapabilities(serverVersion);
 // HTTP paths are request diagnostics, never business audit actions.
@@ -179,6 +183,7 @@ export async function composeServerApplication(
   let constructedRecentRuns: RecentRunService | undefined;
   let constructedMaintenance: ServerMaintenance | undefined;
   let constructedNotifications: ReturnType<typeof composeServerNotifications> | undefined;
+  let constructedIdleUpgradeScheduler: NodeIdleUpgradeScheduler<WebSocket> | undefined;
   try {
     const nodeUpgrades = options.nodeUpgrades ?? new NodeUpgradeService(serverVersion);
     const {
@@ -229,6 +234,7 @@ export async function composeServerApplication(
       }
     );
     constructedScheduleProjection = scheduleProjection;
+    const nodeIdleUpgradeConfiguration = new NodeIdleUpgradeConfiguration(database, now);
     const nodeUpgradeProgress = new NodeUpgradeProgress(
       database,
       now,
@@ -243,6 +249,23 @@ export async function composeServerApplication(
       },
       (nodeId, snapshot) => nodeControl.broadcastUpgrade(nodeId, snapshot)
     );
+    const nodeIdleUpgradeScheduler = new NodeIdleUpgradeScheduler<WebSocket>({
+      progress: nodeUpgradeProgress,
+      upgrades: nodeUpgrades,
+      policyEnabled: async () =>
+        (await nodeIdleUpgradeConfiguration.read()).enabled &&
+        (await licenses.status()).state !== 'ENTERPRISE_FROZEN',
+      connectedNodeIds: () => nodeControl.connectedNodeIds(),
+      lookupNode: (nodeId) => nodeControl.idleUpgradeCandidate(nodeId),
+      dispatch: (nodeId, data, connection) =>
+        nodeControl.requestNodeIdleUpgrade(nodeId, data, connection),
+      onError: (nodeId, error) =>
+        app.log.warn(
+          { nodeId, code: safeErrorCode(error, 'NODE_IDLE_UPGRADE_FAILED') },
+          'Idle upgrade evaluation failed'
+        )
+    });
+    constructedIdleUpgradeScheduler = nodeIdleUpgradeScheduler;
     const authorizeNodeRequest: NodeRequestAuthorization = resources.canRelay.bind(resources);
     const personalGit = new PersonalGitService(database);
     const modelUsage = new ModelUsageStore(
@@ -256,6 +279,7 @@ export async function composeServerApplication(
       authorizeNodeRequest,
       {
         nodeUpgradeProgress,
+        nodeIdleUpgradeConsider: (nodeId) => nodeIdleUpgradeScheduler.consider(nodeId),
         authorizeHostedConversation: (userId, nodeId, templateId) =>
           authorizeHostedConversation(userId, nodeId, templateId),
         modelUsage,
@@ -442,6 +466,8 @@ export async function composeServerApplication(
       app.addHook('onReady', async () => {
         await prepareMysqlDatabase(mysqlPool);
         await database.initialize();
+        // Scheduler lifecycle follows the Server: start after migrations, stop on close.
+        nodeIdleUpgradeScheduler.start();
       });
     }
     maintenance.registerModelUsage();
@@ -805,6 +831,7 @@ export async function composeServerApplication(
         smtp,
         webPush: webPushConfiguration,
         htmlPreviewOrigin,
+        nodeIdleUpgrade: nodeIdleUpgradeConfiguration,
         publicOrigin
       });
       registerMailRoutes({
@@ -929,6 +956,7 @@ export async function composeServerApplication(
       releaseScheduleEvents();
       scheduleProjection.stop();
       for (const stop of [
+        () => nodeIdleUpgradeScheduler.stop(),
         () => maintenance.stop(),
         () => notificationDelivery.stop(),
         () => webPushDispatcher.close()
@@ -954,6 +982,9 @@ export async function composeServerApplication(
         }
       };
       await attempt(() => maintenance.stop());
+      // stop() ends the triggers; the drain joins an in-flight attempt write before the
+      // database closes. Shutdown never waits for a Node restart.
+      await attempt(() => nodeIdleUpgradeScheduler.drain());
       await Promise.all([
         attempt(() => notificationDelivery.close()),
         attempt(() => webPushDispatcher.close())
@@ -994,6 +1025,8 @@ export async function composeServerApplication(
   } catch (error) {
     const errors: unknown[] = [error];
     for (const cleanup of [
+      () => constructedIdleUpgradeScheduler?.stop(),
+      () => constructedIdleUpgradeScheduler?.drain(),
       () => constructedMaintenance?.stop(),
       () => constructedNotifications?.delivery.close(),
       () => constructedNotifications?.dispatcher.close(),

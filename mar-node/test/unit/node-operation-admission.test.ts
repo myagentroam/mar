@@ -11,7 +11,7 @@ describe('Node operation admission', () => {
       () => true,
       () => 'node',
       restart as never,
-      { blocks: () => false } as never,
+      { guardsWork: () => false, pending: () => false } as never,
       git as never,
       {} as never
     );
@@ -36,7 +36,7 @@ describe('Node operation admission', () => {
       () => true,
       () => undefined,
       restart as never,
-      { blocks: () => false } as never,
+      { guardsWork: () => false, pending: () => false } as never,
       git as never,
       {} as never
     );

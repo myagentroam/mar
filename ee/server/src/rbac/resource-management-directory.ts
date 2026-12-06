@@ -197,6 +197,10 @@ export class ResourceManagementDirectory {
               disabled: Boolean(row['disabled']),
               lastHeartbeatAt:
                 row['last_heartbeat_at'] == null ? null : Number(row['last_heartbeat_at']),
+              idleUpgradeEnabled:
+                row['idle_upgrade_enabled'] === undefined
+                  ? true
+                  : Boolean(row['idle_upgrade_enabled']),
               connected: onlineIds.includes(String(row['id']))
             }),
             ownership: ownership(row),

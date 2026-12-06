@@ -586,7 +586,10 @@ export class NodeConnector {
           this.workbenchEventService.next('hosted-conversation', payload),
         emitWorkbenchEvent: (event) => this.workbenchEventService.publish(event),
         readImage: (runId, imageRef, gifPreview) =>
-          this.runAttachmentService.readNative(runId, imageRef, gifPreview)
+          this.runAttachmentService.readNative(runId, imageRef, gifPreview),
+        assertCanStartWork: () => {
+          if (this.upgradeCoordinator.pending()) throw new Error('NODE_UPGRADE_PENDING');
+        }
       }
     });
     this.upgradeCoordinator = new NodeUpgradeCoordinator(
@@ -620,7 +623,19 @@ export class NodeConnector {
               targetVersion,
               credential
             });
-          }
+          },
+      // Compose work owners other than active Runs, which the coordinator checks itself.
+      // Each admission owner checks pending() before accepting work.
+      () =>
+        !this.operationAdmission.hasInFlightUpgradeGuardedWork() &&
+        this.runtime.activeWorkspaceLeaseCount() === 0 &&
+        this.runtime.pendingQueueItemCount() === 0 &&
+        !this.runtime.hasSessionHistoryMutations() &&
+        !this.goalCoordinator.hasPendingContinuations() &&
+        !this.continuousRunCoordinator.hasPendingDispatches() &&
+        !this.scheduledSessions.hasPendingAdmissions() &&
+        !this.terminalManager.hasActiveTerminals() &&
+        !this.conversationHosting.hasActiveRuns()
     );
     this.capabilities = {
       ...this.capabilities,
@@ -1684,7 +1699,11 @@ export class NodeConnector {
             ? 'win32'
             : this.capabilities.platform === 'macos'
               ? 'darwin'
-              : 'linux'
+              : 'linux',
+        // Default terminal manager owns the gate for direct spawns as well as routed requests.
+        assertCanOpen: () => {
+          if (this.upgradeCoordinator.pending()) throw new Error('NODE_UPGRADE_PENDING');
+        }
       });
     this.terminalManager.onSummary((summary, kind) => {
       if (kind === 'terminal') this.workspaceCoordinator.persistTerminal(summary);
@@ -1995,6 +2014,7 @@ export class NodeConnector {
       available: () => this.controlChannel.connected(),
       busy: (task) =>
         this.stopped ||
+        this.upgradeCoordinator.pending() ||
         (task.sessionId !== null &&
           (this.restartHandoff.blocks(task.sessionId) ||
             this.runtime.activeSessionRun(task.sessionId) !== undefined ||

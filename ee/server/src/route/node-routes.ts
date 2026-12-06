@@ -26,6 +26,7 @@ import { registerRemoteDesktopDiscoveryRoute } from './remote-desktop-discovery-
 import {
   databaseError,
   protectedAdmin,
+  protectedManagementAdmin,
   publicNode,
   requestUserNode,
   sendError,
@@ -118,6 +119,35 @@ export function registerNodeRoutes(input: {
       await resources.assertCanManageNode(userId, nodeId);
     }
   });
+
+  // Node-level idle auto-upgrade preference: writable while offline or disabled;
+  // the deploy switch and license gate decide effectiveness, not this write path.
+  app.patch<{ Params: { nodeId: string }; Body: { enabled?: unknown } }>(
+    '/api/nodes/:nodeId/idle-upgrade',
+    async (request, reply) => {
+      if (!isAllowedOrigin(request, publicOrigin))
+        return sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
+      // Deployment policy keeps the first version's ADMIN + target check: management
+      // authority alone must not let a member change their own Node preference.
+      const admin = protectedManagementAdmin(database, request, reply);
+      if (admin === undefined) return;
+      if (!validCsrf(request, admin)) return sendError(reply, 403, 'CSRF_INVALID');
+      if (typeof request.body?.enabled !== 'boolean')
+        return sendError(reply, 400, 'NODE_IDLE_UPGRADE_INPUT_INVALID');
+      try {
+        await resources.assertCanManageNode(admin.userId, request.params.nodeId);
+        const updated = await database.updateNodeIdleUpgradeEnabled(
+          request.params.nodeId,
+          request.body.enabled,
+          admin.userId
+        );
+        if (!updated) return sendError(reply, 404, 'NODE_NOT_FOUND');
+        return reply.send({ enabled: request.body.enabled });
+      } catch (error) {
+        return databaseError(reply, error);
+      }
+    }
+  );
 
   app.patch<{
     Params: { nodeId: string };

@@ -55,6 +55,10 @@ const props = defineProps<{
   readonly openRegistrationOnEntry?: boolean;
   readonly nodes?: readonly NodeSummary[] | undefined;
   readonly nodeUpgradeProgress?: Readonly<Record<string, NodeUpgradeProgress | null>> | undefined;
+  /** Node management inside an enterprise deployment may be frozen for writes. */
+  readonly licenseFrozen?: boolean | undefined;
+  /** ADMIN-only administrative idle-upgrade context; ordinary workbench passes false. */
+  readonly idleUpgradeAdmin?: boolean | undefined;
   readonly resourceType: 'NODE' | 'WORKSPACE';
   readonly resourcePath?: string;
   readonly nodePath?: string;
@@ -129,6 +133,7 @@ const detailsNode = computed<NodeDetailsData | undefined>(() => {
     metadata: row.metadata,
     connected: row.connected,
     disabled: row.disabled,
+    idleUpgradeEnabled: row.idleUpgradeEnabled,
     manageable: props.writable && row.manageable !== false,
     secretManageable: true,
     capabilities: row.capabilities
@@ -269,6 +274,21 @@ const detailsExtensionProps = computed(() => {
     onDisableHosting: () => hosting.disable(row, update)
   };
 });
+function updateIdleUpgrade(change: { readonly nodeId: string; readonly enabled: boolean }): void {
+  // Apply the Server's confirmed value without reloading the page or closing the dialog.
+  const key = `NODE:${change.nodeId}`;
+  resources.value = resources.value.map((row) =>
+    row.key === key ? { ...row, idleUpgradeEnabled: change.enabled } : row
+  );
+  const row = details.value;
+  if (row?.key === key) {
+    // Supersede a detail refresh started before the write completed.
+    detailsRefreshRequest++;
+    detailsRefreshing.value = false;
+    details.value = { ...row, idleUpgradeEnabled: change.enabled };
+  }
+  emit('changed');
+}
 function updateComputerUse(capability: ComputerUseCapability): void {
   const row = details.value;
   if (row?.resourceType !== 'NODE') return;
@@ -1016,6 +1036,8 @@ onUnmounted(() => {
       :workspace-open="details?.resourceType === 'WORKSPACE'"
       v-model:usage-open="usageOpen"
       :node="detailsNode"
+      :idle-upgrade-admin="idleUpgradeAdmin === true && details?.resourceType === 'NODE'"
+      :idle-upgrade-frozen="licenseFrozen === true"
       :workspace="detailsWorkspace"
       :workspace-node-id="details?.resourceType === 'WORKSPACE' ? details.nodeId : undefined"
       :workspace-node-label="details?.nodeLabel"
@@ -1036,6 +1058,7 @@ onUnmounted(() => {
       @update:node-open="closeDetails"
       @update:workspace-open="closeDetails"
       @computer-use-changed="updateComputerUse"
+      @idle-upgrade-changed="updateIdleUpgrade"
       @refresh-node="refreshNodeDetails()"
       @usage="showUsage"
       @upgrade="details && pushUpgrade(details)"

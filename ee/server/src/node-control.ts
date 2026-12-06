@@ -32,6 +32,7 @@ import {
   type PublicError
 } from '@myagentroam/protocol';
 import type { NodeIdentityStore, StoredNode } from '@myagentroam/server-core/node-identity';
+import type { NodeIdleUpgradePolicyNode } from '@myagentroam/server-core/node-idle-upgrade-scheduler';
 import type { AuditObserver } from '@myagentroam/server-core/audit';
 import type { ShareWorkbenchAccess } from '@myagentroam/server-core/workbench-relay-service';
 import type {
@@ -73,6 +74,7 @@ import {
 export interface NodeControlStore extends NodeIdentityStore, AuditObserver {
   listNodes(): readonly StoredNode[] | Promise<readonly StoredNode[]>;
   listNodesForUser(userId: number): readonly StoredNode[] | Promise<readonly StoredNode[]>;
+  getNode(nodeId: string): StoredNode | undefined | Promise<StoredNode | undefined>;
   revokeNode(nodeId: string, actorUserId: number): boolean | Promise<boolean>;
   deleteNode(nodeId: string, actorUserId: number): boolean | Promise<boolean>;
 }
@@ -115,6 +117,8 @@ export interface NodeControlConsumers extends NodeMessageConsumers {
     markAccepted(nodeId: string, attemptId: string, activeRunCount?: number): Promise<void>;
     cancel(nodeId: string, attemptId: string): Promise<void>;
   };
+  /** Idle auto-upgrade policy trigger; sync fan-out only, no Node round-trip here. */
+  readonly nodeIdleUpgradeConsider?: (nodeId: string) => void;
   readonly authorizeHostedConversation: (
     userId: number,
     nodeId: string,
@@ -358,6 +362,50 @@ export class NodeControl extends NodeIdentityControl {
       connected: true,
       ...(replaced ? { reason: 'CONNECTION_REPLACED' as const } : {})
     });
+  }
+
+  protected override onFirstReconciledCapabilities(
+    nodeId: string,
+    capabilities: NodeCapabilities
+  ): void {
+    // Negotiation is reported in this connection's metadata, never a stored row.
+    if (capabilities.metadata?.idleOnlyUpgrade === true)
+      this.consumers.nodeIdleUpgradeConsider?.(nodeId);
+  }
+
+  /**
+   * Fixed dispatch for the scheduler's negotiated connection. The request channel
+   * owns the final socket check so the request cannot reach a replacement connection.
+   */
+  requestNodeIdleUpgrade(
+    nodeId: string,
+    data: { readonly targetVersion: string; readonly attemptId: string },
+    expectedSocket: WebSocket
+  ): Promise<unknown> {
+    return this.requestBroker.requestNodeIdleUpgrade(nodeId, data, expectedSocket);
+  }
+
+  /** Narrow per-ID policy lookup: registry facts plus this connection's fresh capability. */
+  async idleUpgradeCandidate(
+    nodeId: string
+  ): Promise<NodeIdleUpgradePolicyNode<WebSocket> | undefined> {
+    const node = await this.database.getNode(nodeId);
+    if (node === undefined) return undefined;
+    const socket = this.sockets.get(nodeId);
+    const fresh = this.reconciledUpgradeCapabilities(nodeId);
+    return {
+      id: node.id,
+      connected: socket !== undefined && socket.readyState === socket.OPEN,
+      disabled: node.disabled,
+      idleUpgradeEnabled: node.idleUpgradeEnabled !== false,
+      // The target must come from this connection's fresh capability, never the
+      // registry row read earlier: a replaced socket may already run a newer version.
+      nodeAppVersion: fresh?.nodeAppVersion ?? '',
+      supervisedUpgrade: fresh?.metadata?.supervisedUpgrade === true,
+      idleOnlySupported: fresh?.metadata?.idleOnlyUpgrade === true,
+      progressSupported: fresh?.metadata?.upgradeProgress?.apiVersion === 1,
+      connection: socket
+    };
   }
   broadcastUpgrade(
     nodeId: string,

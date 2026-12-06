@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest';
+import { nodeCapabilitiesSchema } from '../../src/index.js';
+
+const capabilities = {
+  platform: 'linux',
+  architecture: 'x64',
+  nodeVersion: '0.11.39',
+  nodeAppVersion: '0.10.1',
+  metadata: {
+    supervisedUpgrade: true,
+    upgradeProgress: { apiVersion: 1 }
+  },
+  codex: { available: false },
+  claudeCode: { available: false }
+};
+
+describe('idle-only upgrade negotiation', () => {
+  it('accepts the explicit metadata capability on the same connection', () => {
+    const parsed = nodeCapabilitiesSchema.parse({
+      ...capabilities,
+      metadata: { ...capabilities.metadata, idleOnlyUpgrade: true }
+    });
+    expect(parsed.metadata?.idleOnlyUpgrade).toBe(true);
+  });
+
+  it('keeps the capability optional so manual-upgrade Nodes stay compatible', () => {
+    const parsed = nodeCapabilitiesSchema.parse(capabilities);
+    expect(parsed.metadata?.idleOnlyUpgrade).toBeUndefined();
+  });
+
+  it('rejects a non-boolean or structured value instead of silently enabling idle-only', () => {
+    for (const invalid of [{ apiVersion: 1 }, 'true', 1])
+      expect(
+        nodeCapabilitiesSchema.safeParse({
+          ...capabilities,
+          metadata: { ...capabilities.metadata, idleOnlyUpgrade: invalid }
+        }).success
+      ).toBe(false);
+  });
+});

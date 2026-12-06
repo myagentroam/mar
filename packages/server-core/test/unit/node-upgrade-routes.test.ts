@@ -25,6 +25,9 @@ describe('Node upgrade reporting endpoint', () => {
           const change = update(record);
           record = change.next;
           return change.result;
+        },
+        async listNodeUpgradeAttempts() {
+          return { attempts: [], total: 0 };
         }
       };
       const progress = new NodeUpgradeProgress(
@@ -96,6 +99,58 @@ describe('Node upgrade reporting endpoint', () => {
       }
     }
   );
+  it('requires an admin and target management authority to read offline upgrade history', async () => {
+    let isAdmin = false;
+    const history = vi.fn(async () => ({ attempts: [], total: 0 }));
+    const authorize = vi.fn(async () => {});
+    const app = Fastify();
+    registerNodeUpgradeRoutes({
+      app,
+      progress: new NodeUpgradeProgress(
+        {
+          updateNodeUpgrade: async () => {
+            throw new Error('Unexpected write');
+          },
+          listNodeUpgradeAttempts: history
+        },
+        () => 100,
+        async () => true
+      ),
+      database: {
+        findCurrentUserSession: () => ({
+          userId: 1,
+          username: 'user',
+          isAdmin,
+          sessionHash: 'hash',
+          mustChangePassword: false,
+          csrfTokenHash: hashOpaque('csrf')
+        })
+      },
+      nodeControl: {} as never,
+      nodeUpgrades: {} as never,
+      publicOrigin: undefined,
+      authorize,
+      databaseError: (reply) => reply.code(403).send()
+    });
+    try {
+      const query = {
+        url: '/api/nodes/offline-node/upgrade-history?offset=20&limit=10',
+        headers: { cookie: 'mar_user_session=session' }
+      };
+      expect((await app.inject(query)).statusCode).toBe(403);
+      expect(authorize).not.toHaveBeenCalled();
+      expect(history).not.toHaveBeenCalled();
+      isAdmin = true;
+      authorize.mockRejectedValueOnce(new Error('NODE_FORBIDDEN'));
+      expect((await app.inject(query)).statusCode).toBe(403);
+      expect(history).not.toHaveBeenCalled();
+      expect((await app.inject(query)).json()).toEqual({ attempts: [], total: 0 });
+      expect(authorize).toHaveBeenCalledWith(1, 'offline-node');
+      expect(history).toHaveBeenCalledWith('offline-node', { offset: 20, limit: 10 });
+    } finally {
+      await app.close();
+    }
+  });
   it('accepts only the current scoped credential and validated, bounded reports', async () => {
     let record: StoredNodeUpgrade | null = null;
     const store: NodeUpgradeProgressStore = {
@@ -106,6 +161,9 @@ describe('Node upgrade reporting endpoint', () => {
         const change = update(record);
         record = change.next;
         return change.result;
+      },
+      async listNodeUpgradeAttempts() {
+        return { attempts: [], total: 0 };
       }
     };
     const progress = new NodeUpgradeProgress(

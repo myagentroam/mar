@@ -56,6 +56,28 @@ function fixture(platform: TerminalPlatform = 'win32', exitOnSubscribe = false) 
 }
 
 describe('terminal resource lifecycle', () => {
+  it('keeps the Node busy until a closing terminal releases its native host', async () => {
+    const host = Promise.withResolvers<void>();
+    const pty = Object.assign(new RetainedPty(), { closed: host.promise });
+    const manager = new TerminalManager({
+      profiles: [{ id: 'default', label: 'Fixture', shell: 'fixture', args: [], isDefault: true }],
+      ptyFactory: () => pty
+    });
+    try {
+      const terminal = manager.open();
+      expect(manager.hasActiveTerminals()).toBe(true);
+      const close = manager.close(terminal.id);
+      expect(manager.get(terminal.id).state).toBe('CLOSED');
+      expect(manager.hasActiveTerminals()).toBe(true);
+      host.resolve();
+      await close;
+      expect(manager.hasActiveTerminals()).toBe(false);
+    } finally {
+      host.resolve();
+      await manager.shutdown();
+    }
+  });
+
   it.each([
     ['idle', false],
     ['idle', true],

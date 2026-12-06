@@ -26,6 +26,8 @@ const props = defineProps<{
   resourceType: 'NODE' | 'WORKSPACE';
   edition: 'COMMUNITY' | 'ENTERPRISE';
   role: 'ADMIN' | 'ORG_ADMIN' | 'MEMBER' | null;
+  licenseFrozen?: boolean;
+  idleUpgradeAdmin?: boolean;
 }>();
 const emit = defineEmits<{ changed: [] }>();
 const ownership = createResourceOwnershipService(props.request, () => props);
@@ -64,6 +66,8 @@ function detailsExtension(
     :open-registration-on-entry="openRegistrationOnEntry"
     :nodes="nodes"
     :node-upgrade-progress="nodeUpgradeProgress"
+    :license-frozen="licenseFrozen"
+    :idle-upgrade-admin="idleUpgradeAdmin === true"
     :resource-type="resourceType"
     :resource-path="enterpriseAdmin ? '/api/resources?management=all' : '/api/resources'"
     :node-path="enterpriseAdmin ? '/api/management/nodes' : '/api/nodes'"

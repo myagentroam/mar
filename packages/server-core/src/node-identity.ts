@@ -7,6 +7,8 @@ export interface StoredNode {
   readonly metadata: string;
   readonly disabled: boolean;
   readonly lastHeartbeatAt: number | null;
+  /** Registry-authoritative idle auto-upgrade preference; heartbeats never overwrite it. */
+  readonly idleUpgradeEnabled?: boolean;
 }
 
 export interface NodeIdentityStore {

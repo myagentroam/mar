@@ -22,7 +22,7 @@ import { auditsPersonalServerEvent } from './audit/audit-policy.js';
 const ADMIN_USERNAME = 'admin';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_ACTIVE_USER_SESSIONS = 5;
-const SERVER_SCHEMA_VERSION = 18;
+const SERVER_SCHEMA_VERSION = 19;
 
 type SqlRow = Record<string, string | number | bigint | Uint8Array | null>;
 
@@ -522,7 +522,8 @@ export class ServerDatabase {
   authenticateNode(nodeId: string, credential: string): StoredNode | undefined {
     const row = this.raw
       .prepare(
-        `SELECT n.id, n.owner_user_id, n.display_name, n.registered_address, n.metadata, n.disabled, n.last_heartbeat_at
+        `SELECT n.id, n.owner_user_id, n.display_name, n.registered_address, n.metadata, n.disabled,
+                n.last_heartbeat_at, n.idle_upgrade_enabled
          FROM nodes n JOIN node_credentials c ON c.node_id = n.id
          WHERE n.id = ? AND c.credential_hash = ? AND c.revoked_at IS NULL`
       )
@@ -597,7 +598,8 @@ export class ServerDatabase {
   listNodes(): readonly StoredNode[] {
     return this.raw
       .prepare(
-        `SELECT id, owner_user_id, display_name, registered_address, metadata, disabled, last_heartbeat_at
+        `SELECT id, owner_user_id, display_name, registered_address, metadata, disabled, last_heartbeat_at,
+                idle_upgrade_enabled
        FROM nodes ORDER BY created_at ASC`
       )
       .all()
@@ -606,6 +608,25 @@ export class ServerDatabase {
 
   listNodesForUser(userId: number): readonly StoredNode[] {
     return this.listNodes().filter((node) => node.ownerUserId === userId);
+  }
+
+  getNode(nodeId: string): StoredNode | undefined {
+    const row = this.raw
+      .prepare(
+        `SELECT id, owner_user_id, display_name, registered_address, metadata, disabled,
+                last_heartbeat_at, idle_upgrade_enabled
+         FROM nodes WHERE id = ?`
+      )
+      .get(nodeId) as SqlRow | undefined;
+    return row === undefined ? undefined : storedNode(row);
+  }
+
+  /** Registry-authoritative preference; heartbeats and metadata never touch this column. */
+  updateNodeIdleUpgradeEnabled(nodeId: string, enabled: boolean): boolean {
+    const result = this.raw
+      .prepare('UPDATE nodes SET idle_upgrade_enabled = ?, updated_at = ? WHERE id = ?')
+      .run(enabled ? 1 : 0, this.now(), nodeId);
+    return Number(result.changes) > 0;
   }
 
   userOwnsNode(userId: number, nodeId: string): boolean {
@@ -749,7 +770,8 @@ function storedNode(row: SqlRow): StoredNode {
     metadata: JSON.stringify(metadata),
     disabled: numberValue(row, 'disabled') === 1,
     lastHeartbeatAt:
-      row['last_heartbeat_at'] === null ? null : numberValue(row, 'last_heartbeat_at')
+      row['last_heartbeat_at'] === null ? null : numberValue(row, 'last_heartbeat_at'),
+    idleUpgradeEnabled: numberValue(row, 'idle_upgrade_enabled') === 1
   };
 }
 

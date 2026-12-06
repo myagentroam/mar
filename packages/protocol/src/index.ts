@@ -363,6 +363,12 @@ export const nodeUpgradeStatusSchema = z.object({
   updatedAt: z.number().int().nonnegative()
 });
 export type NodeUpgradeStatus = z.infer<typeof nodeUpgradeStatusSchema>;
+
+/** Shared wire identity for the restricted idle-only upgrade request. */
+export const NODE_IDLE_UPGRADE_REQUESTER = {
+  userId: 0,
+  sessionHash: 'node-idle-upgrade'
+} as const;
 export const sessionAsideCapabilitySchema = z.object({ apiVersion: z.literal(1) });
 export const promptCompletionCapabilitySchema = z.object({
   apiVersion: z.literal(1),
@@ -387,6 +393,8 @@ export const nodeMetadataSchema = z
       .object({ apiVersion: z.literal(1) })
       // Progress extensions do not grant permission to start an upgrade.
       .optional(),
+    /** Explicit idle-only auto-upgrade negotiation; requires Supervisor handoff. */
+    idleOnlyUpgrade: z.literal(true).optional(),
     upgradeAttemptId: z.string().uuid().optional(),
     upgrade: nodeUpgradeStatusSchema.optional()
   })

@@ -6,6 +6,7 @@ import {
   FILE_RELAY_MAX_FRAME_BYTES,
   FILE_RELAY_MAX_PENDING,
   isFileRelayOperation,
+  NODE_IDLE_UPGRADE_REQUESTER,
   restoreFileRelayBody,
   nodeResponseErrorPayloadSchema,
   publicErrorMessage,
@@ -98,6 +99,29 @@ export class NodeRequestChannel {
     );
   }
 
+  /**
+   * Server-authored idle upgrade dispatch. The policy owner holds the attempt and the
+   * caller verified this connection's fresh idle-only capability; no user may supply it.
+   */
+  requestNodeIdleUpgrade(
+    nodeId: string,
+    data: { readonly targetVersion: string; readonly attemptId: string },
+    /** Connection verified by the policy owner; a swap before send aborts locally. */
+    expectedSocket: WebSocket,
+    observe?: RequestObserver
+  ): Promise<unknown> {
+    return this.sendRequest(
+      nodeId,
+      'node.upgrade.request',
+      { ...data, idleOnly: true },
+      NODE_IDLE_UPGRADE_REQUESTER,
+      15_000,
+      observe,
+      undefined,
+      expectedSocket
+    );
+  }
+
   private sendRequest(
     nodeId: string,
     operation: string,
@@ -105,7 +129,8 @@ export class NodeRequestChannel {
     user: UserNodeAuthorization,
     timeoutMs: number,
     observe?: RequestObserver,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    expectedSocket?: WebSocket
   ): Promise<unknown> {
     if (this.closed) return Promise.reject(new NodeRequestAdmissionError('NODE_CONTROL_CLOSED'));
     const fileOperation = fileOperationFor(operation, data);
@@ -115,6 +140,10 @@ export class NodeRequestChannel {
       return Promise.reject(
         new NodeRequestAdmissionError(fileOperation ? 'FILE_RELAY_UNAVAILABLE' : 'NODE_OFFLINE')
       );
+    // The target was computed for a specific authenticated connection; never send it
+    // to a replacement socket that may run a different version.
+    if (expectedSocket !== undefined && socket !== expectedSocket)
+      return Promise.reject(new NodeRequestAdmissionError('NODE_CONNECTION_CHANGED'));
     if (
       fileOperation &&
       ([...this.pending.values()].filter((entry) => entry.fileSocket === socket).length >=

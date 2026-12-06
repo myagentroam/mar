@@ -149,6 +149,16 @@ export class NodeRuntimeState {
     return this.leases.size;
   }
 
+  /** Accepted-but-unstarted work counts as busy: queued FIFO items and in-flight receives. */
+  pendingQueueItemCount(): number {
+    return this.queueItems.size + this.receivingQueueItems.size;
+  }
+
+  /** Destructive native-history replacement blocks new Runs; it is not idle work either. */
+  hasSessionHistoryMutations(): boolean {
+    return this.sessionHistoryMutations.size > 0;
+  }
+
   activeSessionRun(sessionId: string): NodeAgentRun | undefined {
     const runId = this.leases.get(sessionId);
     return runId === undefined ? undefined : this.runs.get(runId);

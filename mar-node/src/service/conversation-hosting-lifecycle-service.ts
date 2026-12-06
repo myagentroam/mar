@@ -32,6 +32,7 @@ interface Options {
     | 'nextWorkbenchEvent'
     | 'emitWorkbenchEvent'
     | 'readImage'
+    | 'assertCanStartWork'
   >;
 }
 interface Resources {
@@ -61,6 +62,10 @@ export class ConversationHostingLifecycleService {
   }
   prepareForDisable(): (() => void) | undefined {
     return this.resources?.service.prepareForDisable() ?? (this.resources ? undefined : () => {});
+  }
+  /** Uninitialized hosting owns no Runs; an initializing owner has not accepted work yet. */
+  hasActiveRuns(): boolean {
+    return this.resources?.service.active === true;
   }
   initialize(): Promise<void> {
     if (this.closed) return Promise.resolve();

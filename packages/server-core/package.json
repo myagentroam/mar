@@ -420,6 +420,16 @@
       "types": "./dist/node-upgrade-progress.d.ts",
       "import": "./dist/node-upgrade-progress.js"
     },
+    "./node-idle-upgrade-configuration": {
+      "development": "./src/node-idle-upgrade-configuration.ts",
+      "types": "./dist/node-idle-upgrade-configuration.d.ts",
+      "import": "./dist/node-idle-upgrade-configuration.js"
+    },
+    "./node-idle-upgrade-scheduler": {
+      "development": "./src/node-idle-upgrade-scheduler.ts",
+      "types": "./dist/node-idle-upgrade-scheduler.d.ts",
+      "import": "./dist/node-idle-upgrade-scheduler.js"
+    },
     "./node-request-error": {
       "development": "./src/node-request-error.ts",
       "types": "./dist/node-request-error.d.ts",

@@ -21,6 +21,7 @@ export interface NodeSummary {
   readonly usable?: boolean;
   readonly workspaceCreatable?: boolean;
   readonly secretManageable?: boolean;
+  readonly idleUpgradeEnabled?: boolean;
   readonly ownership?:
     | { readonly ownerType: 'PERSONAL'; readonly ownerUserId: number }
     | { readonly ownerType: 'ORGANIZATION'; readonly ownerOrganizationId: number };

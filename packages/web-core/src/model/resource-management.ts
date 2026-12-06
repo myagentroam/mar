@@ -24,6 +24,8 @@ export interface ResourceRow<Owner = unknown> {
   architecture?: string;
   nodeAppVersion?: string;
   nodeVersion?: string;
+  /** Registry-authoritative Node preference. */
+  idleUpgradeEnabled?: boolean;
   metadata?: {
     upgrade?: {
       state?: 'WAITING_FOR_RUNS' | 'READY_TO_RESTART' | 'FAILED';

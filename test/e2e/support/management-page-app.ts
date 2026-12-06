@@ -1,4 +1,5 @@
-import { defineAsyncComponent, h, nextTick, shallowRef } from 'vue';
+import '../../../ee/web/src/service/locale-preference-service.js';
+import { defineAsyncComponent, defineComponent, h, nextTick, ref, shallowRef } from 'vue';
 import { marUiLocaleKey } from '../../../packages/mar-ui/locale/index.js';
 import en from '../../../packages/mar-ui/locale/en.js';
 import zhCn from '../../../packages/mar-ui/locale/zh-cn.js';
@@ -27,18 +28,24 @@ const SecretManagementPage = defineAsyncComponent(
 const NodeDetailsDialogs = defineAsyncComponent(
   () => import('../../../packages/web-core/src/view/settings/NodeDetailsDialogs.vue')
 );
+const SystemConfigurationPage = defineAsyncComponent(
+  () => import('../../../ee/web/src/view/settings/SystemConfigurationPage.vue')
+);
 const UsageStatisticsSettings = defineAsyncComponent(
   () => import('../../../packages/web-core/src/view/settings/UsageStatisticsSettings.vue')
 );
 
 const area = new URLSearchParams(location.search).get('area');
+const idle = area === 'idle-upgrade' || area === 'idle-node' || area === 'idle-management';
 const audit = area === 'audit';
 const usage = area === 'usage';
 const secrets = area === 'secrets' || area === 'node-secrets';
+const chinese = secrets || new URLSearchParams(location.search).get('locale') === 'zh-CN';
 const tall = new URLSearchParams(location.search).has('tall');
 const many = new URLSearchParams(location.search).has('many');
 const pending: {
   path: string;
+  body?: string;
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
 }[] = [];
@@ -47,20 +54,35 @@ const nodes = Array.from({ length: many ? 85 : 45 }, (_, index) => ({
   displayName: `Node ${index}`,
   connected: true,
   disabled: false,
-  ownership: { ownerType: 'PERSONAL', ownerUserId: 1 }
+  ownership: { ownerType: 'PERSONAL', ownerUserId: 1 },
+  idleUpgradeEnabled: true,
+  ...(idle
+    ? {
+        nodeAppVersion: '0.10.0',
+        upgradeAvailability: { state: 'AVAILABLE', targetVersion: '0.10.1' }
+      }
+    : {})
 }));
+const idleUpgradeEnabled = ref(true);
+const deploymentIdleEnabled = ref(false);
 
 declare global {
   interface Window {
     managementPageFixture: {
       calls(): string[];
       settle(index: number, success: boolean): Promise<void>;
+      settlePath(path: string, success: boolean): Promise<void>;
     };
   }
 }
 
 window.managementPageFixture = {
   calls: () => pending.map((entry) => entry.path),
+  async settlePath(path, success) {
+    const index = pending.findIndex((entry) => entry.path === path);
+    if (index < 0) throw new Error(`No pending request ${path}`);
+    await window.managementPageFixture.settle(index, success);
+  },
   async settle(index, success) {
     const entry = pending[index];
     if (!entry) throw new Error(`No request ${index}`);
@@ -68,7 +90,55 @@ window.managementPageFixture = {
     else {
       const url = new URL(entry.path, location.origin);
       const page = Number(url.searchParams.get('page') ?? '1');
-      if (secrets) {
+      if (idle) {
+        const pathname = url.pathname;
+        if (pathname === '/api/resources') {
+          const keyword = url.searchParams.get('keyword') ?? '';
+          const filtered = nodes.filter((node) => node.displayName.includes(keyword));
+          entry.resolve({
+            nodes: filtered.slice((page - 1) * 20, page * 20),
+            workspaces: [],
+            page,
+            pageSize: 20,
+            total: filtered.length,
+            hasMore: page * 20 < filtered.length
+          });
+        } else if (pathname.endsWith('/idle-upgrade')) {
+          const body = JSON.parse(entry.body ?? '{"enabled":false}') as { enabled?: boolean };
+          idleUpgradeEnabled.value = body.enabled === true;
+          entry.resolve({ enabled: idleUpgradeEnabled.value });
+        } else if (pathname === '/api/system-settings/node-idle-upgrade') {
+          const body = JSON.parse(entry.body ?? '{"enabled":false}') as { enabled?: boolean };
+          deploymentIdleEnabled.value = body.enabled === true;
+          entry.resolve({ nodeIdleUpgradeEnabled: deploymentIdleEnabled.value });
+        } else if (pathname.endsWith('/upgrade-history')) {
+          entry.resolve({
+            attempts: [
+              {
+                attemptId: '00000000-0000-4000-8000-000000000001',
+                nodeId: 'node-0',
+                origin: 'AUTO',
+                sourceVersion: '0.10.0',
+                targetVersion: '0.10.1',
+                state: 'FAILED',
+                createdAt: Date.UTC(2026, 11, 6, 10),
+                updatedAt: Date.UTC(2026, 11, 6, 10, 1),
+                completedAt: Date.UTC(2026, 11, 6, 10, 1),
+                failure: {
+                  code: 'NODE_UPGRADE_HANDOFF_UNAVAILABLE',
+                  message: 'The Node could not hand off the upgrade to its Supervisor.',
+                  details: 'handoff channel unavailable',
+                  step: 'CLOSING_NODE',
+                  kind: 'INSTALL'
+                }
+              }
+            ],
+            total: 1
+          });
+        } else {
+          entry.resolve({ nodeIdleUpgradeEnabled: deploymentIdleEnabled.value });
+        }
+      } else if (secrets) {
         if (url.pathname.endsWith('/fixture-secret/value')) {
           entry.resolve({ value: 'demo-token-not-a-real-secret' });
         } else {
@@ -201,9 +271,42 @@ window.managementPageFixture = {
   }
 };
 
-async function request<T>(path: string): Promise<T> {
+// Props stay reactive so a settled write (or fixture-driven change) is reflected in the dialog.
+const IdleNodeFixture = defineComponent({
+  setup() {
+    return () =>
+      h(NodeDetailsDialogs, {
+        request,
+        nodeOpen: true,
+        workspaceOpen: false,
+        usageOpen: false,
+        node: {
+          id: 'node-0',
+          label: 'Node 0',
+          platform: 'linux',
+          architecture: 'x64',
+          nodeAppVersion: '0.10.0',
+          nodeVersion: '24',
+          connected: true,
+          idleUpgradeEnabled: idleUpgradeEnabled.value,
+          manageable: true,
+          secretManageable: false
+        },
+        idleUpgradeAdmin: true,
+        usageDisabledReason: () => '',
+        secretWritable: true,
+        onIdleUpgradeChanged: (change: { nodeId: string; enabled: boolean }) => {
+          idleUpgradeEnabled.value = change.enabled;
+        }
+      });
+  }
+});
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const body = typeof init?.body === 'string' ? init.body : undefined;
   if (
     path.startsWith('/api/resources?') ||
+    path === '/api/system-settings/node-idle-upgrade' ||
     path.startsWith('/api/environment-secrets') ||
     path.startsWith('/api/audit-events?') ||
     path.startsWith('/api/me/usage/') ||
@@ -211,13 +314,35 @@ async function request<T>(path: string): Promise<T> {
     path === '/api/organizations'
   )
     return new Promise<T>((resolve, reject) =>
-      pending.push({ path, resolve: (value) => resolve(value as T), reject })
+      pending.push({
+        path,
+        ...(body === undefined ? {} : { body }),
+        resolve: (value) => resolve(value as T),
+        reject
+      })
     );
   if (path === '/api/nodes') return { nodes } as T;
+  if (path === '/api/system-settings' && idle)
+    return new Promise<T>((resolve, reject) =>
+      pending.push({ path, resolve: (value) => resolve(value as T), reject })
+    );
+  if (
+    (path.startsWith('/api/nodes/node-0/idle-upgrade') ||
+      path.startsWith('/api/nodes/node-0/upgrade-history')) &&
+    idle
+  )
+    return new Promise<T>((resolve, reject) =>
+      pending.push({
+        path,
+        ...(body === undefined ? {} : { body }),
+        resolve: (value) => resolve(value as T),
+        reject
+      })
+    );
   throw new Error(`Unexpected fixture request: ${path}`);
 }
 
-localePreferenceService().setLocale(secrets ? 'zh-CN' : 'en-US');
+localePreferenceService().setLocale(chinese ? 'zh-CN' : 'en-US');
 createTooltipApp({
   render: () =>
     h(
@@ -230,7 +355,7 @@ createTooltipApp({
     )
 })
   .use(i18n)
-  .provide(marUiLocaleKey, shallowRef(secrets ? zhCn : en))
+  .provide(marUiLocaleKey, shallowRef(chinese ? zhCn : en))
   .mount('#app');
 
 function renderPage() {
@@ -245,6 +370,17 @@ function renderPage() {
       return h(OrganizationManagementPage, { request, writable: false });
     case 'secrets':
       return h(SecretManagementPage, { request, writable: true });
+    case 'idle-upgrade':
+      return h(SystemConfigurationPage, { request, writable: true });
+    case 'idle-node':
+      return h(IdleNodeFixture);
+    case 'idle-management':
+      return h(ResourceManagementPanel, {
+        request,
+        resourceType: 'NODE',
+        writable: true,
+        idleUpgradeAdmin: true
+      });
     case 'node-secrets':
       return h(NodeDetailsDialogs, {
         request,

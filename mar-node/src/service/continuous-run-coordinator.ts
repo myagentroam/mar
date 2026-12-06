@@ -418,6 +418,12 @@ export class ContinuousRunCoordinator<TAttachment> {
     return this.preparedInputs.get(submissionId);
   }
 
+  /** Dispatches awaiting Runner start (entry present, handoff not completed) are pending work. */
+  hasPendingDispatches(): boolean {
+    for (const dispatch of this.executionDispatches.values()) if (dispatch !== null) return true;
+    return this.initialInputReceipts.size > 0 || this.queueExecutionAdmissions.size > 0;
+  }
+
   failPreparation(submissionId: string, code: string): void {
     this.remove(submissionId);
     if (this.initialInputReceipts.has(submissionId)) this.settleInitialInput(submissionId, code);
