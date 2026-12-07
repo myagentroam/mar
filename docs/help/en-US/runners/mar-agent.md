@@ -1,6 +1,6 @@
 ---
 title: Configure and Use MAR Agent
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-07
 ---
 
 # Configure and Use MAR Agent
@@ -183,9 +183,11 @@ agent_wait({
 
 Native collaboration tools use the same compact result for direct calls and Code Mode `data`: target identity, actual operation status, new messages or terminal conclusions obtained by waiting, and partial failures, unknown outcomes, and error codes remain available. Internal audit receipts, queue item IDs, and internal execution identifiers are omitted. The optional `goal` in `agent_start` and `agent_send` is a persistent objective across executions, separate from the current message. Omit it or pass `null` to leave it unchanged, use `objective` to set or replace it, or use `clear` to remove it without stopping the current execution.
 
-### Collaboration Whiteboard
+<a id="collaboration-whiteboard"></a>
 
-Every Agent keeps its own collaboration whiteboard and can explicitly follow one other board. Starting an Agent, setting a Goal, or sending a message does not create a new follow or switch an existing one.
+### Whiteboard
+
+Every Agent keeps its own whiteboard and can explicitly follow one other board. Starting an Agent, setting a Goal, or sending a message does not create a new follow or switch an existing one.
 
 The board identifier, `boardAgentId`, is the owning Agent's ID. Read a board in the same workspace by that ID, even when its owner is idle. Omit the ID to read your own board. Reads return the contents and up to ten recent change summaries without changing your follow or write access. Use `join` with an active board's `boardAgentId` to start or replace your follow. Use `whiteboard({ action: 'leave' })` to stop following without deleting content or affecting your own board. Use `update` with the ID of your own board or a board you actively follow.
 

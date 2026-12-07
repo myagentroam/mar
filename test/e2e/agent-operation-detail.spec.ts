@@ -30,12 +30,12 @@ test('shows historical whiteboard receipts and errors inside Agent collaboration
   await expect(group.getByText('start Native review')).toBeVisible();
   const rows = group.locator('.conversation-tool-detail');
   const update = rows.filter({
-    has: page.getByText('Update collaboration whiteboard', { exact: true })
+    has: page.getByText('Update whiteboard', { exact: true })
   });
   await expect(update.locator(':scope > summary')).not.toContainText('board-owner');
   await update.locator(':scope > summary').press('Enter');
   const facts = update.locator('.whiteboard-detail');
-  await expect(facts).toHaveText('Collaboration whiteboard owner: board-owner');
+  await expect(facts).toHaveText('Whiteboard owner: board-owner');
   await expect(update.locator('.tool-detail')).not.toContainText(
     /Board revision|Requested operations|Input:|Output:|"changed"/
   );
@@ -65,25 +65,21 @@ test('shows historical whiteboard receipts and errors inside Agent collaboration
     toolPresentation: { kind: 'EXTENSION', name: 'whiteboard', data: { boardRevision: 0 } }
   });
   const join = rows.filter({
-    has: page.getByText('Join collaboration whiteboard', { exact: true })
+    has: page.getByText('Join whiteboard', { exact: true })
   });
   await expect(join.locator(':scope > summary')).toContainText('Failed');
   await join.locator(':scope > summary').click();
-  await expect(join.locator('.whiteboard-detail')).toHaveText(
-    'Collaboration whiteboard owner: unknown-owner'
-  );
+  await expect(join.locator('.whiteboard-detail')).toHaveText('Whiteboard owner: unknown-owner');
   await expect(join.getByText('Board is not active.')).toBeVisible();
   const read = rows.filter({
-    has: page.getByText('Read collaboration whiteboard', { exact: true })
+    has: page.getByText('Read whiteboard', { exact: true })
   });
   await expect(read.locator(':scope > summary')).toContainText('Running');
   await read.locator(':scope > summary').click();
-  await expect(read.locator('.whiteboard-detail')).toHaveText(
-    'Collaboration whiteboard owner: board-owner'
-  );
+  await expect(read.locator('.whiteboard-detail')).toHaveText('Whiteboard owner: board-owner');
   await expect(read.locator('.tool-detail')).not.toContainText('Running');
   const leave = rows.filter({
-    has: page.getByText('Leave collaboration whiteboard', { exact: true })
+    has: page.getByText('Leave whiteboard', { exact: true })
   });
   await expect(leave.locator(':scope > summary')).toContainText('Cancelled');
   await group.locator(':scope > summary').click();

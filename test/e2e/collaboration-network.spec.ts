@@ -1047,10 +1047,24 @@ test('keeps the three zoom controls together and fits the network at 320px in En
   const mode = dialog.getByRole('radiogroup', { name: 'Collaboration network view' });
   await expect(mode.getByRole('radio', { name: 'Running only' })).toBeChecked();
   await mode.getByRole('radio', { name: 'View all' }).check();
-  await dialog.getByRole('radio', { name: 'Collaboration whiteboard' }).check();
+  const details = dialog.getByRole('radiogroup', { name: 'Collaboration details view' });
+  for (const name of ['Latest message', 'Whiteboard']) {
+    const text = details.getByText(name, { exact: true });
+    await expect(text).toBeVisible();
+    expect(
+      await text.evaluate((element) => {
+        const textBox = element.getBoundingClientRect();
+        const optionBox = element.closest('label')!.getBoundingClientRect();
+        return textBox.left >= optionBox.left && textBox.right <= optionBox.right;
+      })
+    ).toBe(true);
+  }
+  await details.getByRole('radio', { name: 'Whiteboard', exact: true }).check();
+  await expect(dialog.getByRole('region', { name: 'Whiteboard', exact: true })).toBeVisible();
   await expect(dialog.getByRole('heading', { name: '安全审查' })).toBeVisible();
   await expect(dialog.getByText('Followed', { exact: true })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'View own whiteboard' })).toBeVisible();
+  await expect(dialog.getByText('Shared whiteboard', { exact: true })).toBeVisible();
   const legendLineCounts = await dialog.locator('.network-legend > span').evaluateAll((items) =>
     items.map((item) => {
       const label = document.createRange();

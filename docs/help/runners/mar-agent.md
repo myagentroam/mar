@@ -1,6 +1,6 @@
 ---
 title: 配置和使用 MAR Agent
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-07
 ---
 
 # 配置和使用 MAR Agent
