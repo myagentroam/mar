@@ -43,7 +43,8 @@ jobs:
             --mount "type=bind,src=$PWD,dst=/repo,readonly" \
             --mount "type=bind,src=$PWD/test/runs/computer-runtime,dst=/out" \
             --mount "type=bind,src=$node_bin,dst=/opt/node,readonly" \
-            --env TARGET --env CARGO_BUILD_JOBS debian:11 bash -eu -c '
+            --env TARGET --env CARGO_BUILD_JOBS \
+            --env "RUNNER_UID=$(id -u)" --env "RUNNER_GID=$(id -g)" debian:11 bash -eu -c '
               printf "%s\n" \
                 "deb [check-valid-until=no] http://archive.debian.org/debian bullseye main" \
                 "deb [check-valid-until=no] http://archive.debian.org/debian-security bullseye-security main" \
@@ -56,6 +57,9 @@ jobs:
               sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain none
               export PATH="/opt/node:$HOME/.cargo/bin:$PATH"
               node /repo/scripts/prepare-computer-use-runtime.mjs --target "$TARGET" --output-root /out
+              # The staging directory keeps its private mode after rename. Give
+              # the host runner ownership so it can verify and archive the result.
+              chown -R "$RUNNER_UID:$RUNNER_GID" "/out/$TARGET"
             '
 
       - name: Prepare on Windows or macOS

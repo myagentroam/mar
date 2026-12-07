@@ -41,7 +41,9 @@ export async function buildCuaScriptExtension({ directory, lock, target, staging
   for await (const chunk of createReadStream(archive)) digest.update(chunk);
   if (digest.digest('hex') !== source.archiveSha256)
     throw new Error('COMPUTER_RUNTIME_SOURCE_INTEGRITY_FAILED');
-  await exec('tar', ['-xzf', archive, '-C', checkout, '--strip-components=1'], {
+  // Use a relative archive path so tar cannot mistake a Windows drive for a host.
+  await exec('tar', ['-xzf', 'cua.tar.gz', '-C', 'source', '--strip-components=1'], {
+    cwd: buildDirectory,
     timeout: 120_000
   });
   await applyNativeScriptPatch(checkout, patch);
