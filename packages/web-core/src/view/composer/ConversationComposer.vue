@@ -422,6 +422,8 @@ const emit = defineEmits<{
 
 .composer-shell {
   display: grid;
+  /* Long draft content must not widen the shared column and clip the toolbar actions. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
   overflow: hidden;
   border: 1px solid var(--composer-active-boundary, var(--mar-border-medium));
