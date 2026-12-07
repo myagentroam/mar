@@ -1,6 +1,10 @@
 name: Build Computer Use Runtime candidates
 
 on:
+  # The candidate workflow is not registered on the default branch yet.
+  # This temporary verification ref runs only the macOS jobs on push.
+  push:
+    branches: [verify/cua-macos-20261207]
   workflow_dispatch:
     inputs:
       macos_only:
@@ -20,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ inputs.macos_only && fromJSON('["darwin-x64", "darwin-arm64"]') || fromJSON('["linux-x64", "linux-arm64", "win32-x64", "win32-arm64", "darwin-x64", "darwin-arm64"]') }}
+        target: ${{ (github.event_name == 'push' || inputs.macos_only) && fromJSON('["darwin-x64", "darwin-arm64"]') || fromJSON('["linux-x64", "linux-arm64", "win32-x64", "win32-arm64", "darwin-x64", "darwin-arm64"]') }}
     env:
       TARGET: ${{ matrix.target }}
       CARGO_BUILD_JOBS: 3
