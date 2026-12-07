@@ -96,7 +96,8 @@ export class ExecutionLoop<TScope = unknown> {
     const input = this.input;
     const { mode, messages } = input;
     let recoveringFromContextOverflow = false;
-    const modelRetryState: ModelRetryState = { attempts: 0 };
+    // One identity per logical model step, shared by the adapter and SDK watchdog.
+    let modelRetryState: ModelRetryState = { attempts: 0 };
     let retryTpsStartedAt: number | undefined;
     while (true) {
       let stop: string | undefined;
@@ -475,10 +476,7 @@ export class ExecutionLoop<TScope = unknown> {
       if (discardedToolResults) await persistToolCalls(toolResults.map(({ call }) => call));
       await persistToolResults(toolResults);
       setDrain();
-      if (sawTool) {
-        modelRetryState.attempts = 0;
-        if (input.sourceType === 'subagent') this.finalAnswer = '';
-      }
+      if (sawTool && input.sourceType === 'subagent') this.finalAnswer = '';
       const thoughtCallIds: string[] = [];
       for (const result of toolResults) {
         if (result.call.name !== THOUGHT_TOOL_NAME || result.failed) continue;
@@ -507,7 +505,7 @@ export class ExecutionLoop<TScope = unknown> {
       }
       if (input.mailbox.hasPending() && (await input.mailbox.append())) {
         this.finalAnswer = '';
-        modelRetryState.attempts = 0;
+        modelRetryState = { attempts: 0 };
         continue;
       }
       if (stop === 'completed' && !sawTool) {
@@ -543,7 +541,10 @@ export class ExecutionLoop<TScope = unknown> {
           'MAR_AGENT_MODEL_OUTPUT_INCOMPLETE',
           'Model did not complete or request a tool.'
         );
-      modelRetryState.attempts = 0;
+      if (toolResults.length) modelRetryState = { attempts: 0 };
+      // Provider pauses may continue without a client tool result. Reset the
+      // attempt count, not the watchdog identity for the ongoing model step.
+      else modelRetryState.attempts = 0;
     }
   }
 

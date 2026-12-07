@@ -1106,6 +1106,76 @@ describe('Responses retry boundaries', () => {
     }
   );
 
+  it('closes a reused WebSocket at ten minutes of private generation and allows a new run', async () => {
+    const deltas = Array.from({ length: 9 }, () => ({
+      type: 'response.reasoning_text.delta',
+      item_id: 'private',
+      delta: 'x'
+    }));
+    const server = await startResponsesWebSocketServer([], {
+      responsesByRequest: [completed('seed', 'Seed'), deltas, completed()],
+      responseFrameDelaysByRequest: [[], deltas.map((_, index) => (index + 1) * 60_000)]
+    });
+    servers.push(server.server);
+    const { home, directory } = await workspace();
+    const host = new LocalAgentHost({ homeDirectory: home, workspace: directory });
+    const agent = await createMarAgent({
+      mode: 'normal',
+      host,
+      models: [configuration(server.baseUrl)]
+    });
+    try {
+      const session = await agent.createSession({
+        workspace: directory,
+        title: 'Visible progress timeout'
+      });
+      const run = session.openRun();
+      expect(await run.run({ prompt: 'Seed.' }).result()).toMatchObject({ status: 'completed' });
+      vi.useFakeTimers({ toFake: ['Date', 'performance', 'clearTimeout', 'setTimeout'] });
+      const stalled = run.run({ prompt: 'Continue.' }).result();
+      await vi.waitFor(() => expect(server.requests).toHaveLength(2));
+      expect(server.connections()).toBe(1);
+      expect(server.requests[1]).toHaveProperty('previous_response_id', 'seed');
+      for (let minute = 0; minute < 10; minute++) {
+        await vi.advanceTimersByTimeAsync(60_000);
+        for (let turn = 0; turn < 2; turn++)
+          await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      expect(await stalled).toMatchObject({
+        status: 'failed',
+        errorCode: 'MAR_AGENT_MODEL_TIMEOUT',
+        errorMessage: 'Model request produced no visible progress for 10 minutes.'
+      });
+      await vi.waitFor(() => expect(server.closedConnections()).toBe(1));
+      expect(server.requests).toHaveLength(2);
+      expect(waitForModelRetry).not.toHaveBeenCalled();
+      vi.useRealTimers();
+      const store = await JsonlSessionStore.open(home);
+      try {
+        const failure = (await store.read(session.id)).find(
+          (record) => record.type === 'model.attempt' && record.payload.state === 'FAILED'
+        );
+        expect(failure?.payload).toMatchObject({
+          errorCode: 'MAR_AGENT_MODEL_TIMEOUT',
+          reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT',
+          willRetry: false,
+          connectionReused: true
+        });
+      } finally {
+        await store.close();
+      }
+      expect(await session.run({ prompt: 'Try again.' }).result()).toMatchObject({
+        status: 'completed',
+        finalAnswer: 'Recovered'
+      });
+      expect(server.connections()).toBe(2);
+      expect(server.requests[2]).not.toHaveProperty('previous_response_id');
+    } finally {
+      vi.useRealTimers();
+      await agent.dispose();
+    }
+  });
+
   it('recovers SDK generation silence on a fresh Provider Turn despite empty text traffic', async () => {
     const server = await startResponsesWebSocketServer([], {
       closeWhenEmpty: false,

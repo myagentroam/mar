@@ -11,6 +11,7 @@ import type { ClientToolDefinition } from '../../src/tools/contracts.js';
 import type { EventPayload } from '../../src/runtime/events.js';
 import type { ToolRuntimeContext } from '../../src/tools/runtime-context.js';
 import { ExecutionLoop, type ExecutionLoopInput } from '../../src/runtime/execution.js';
+import { observeModelProgress } from '../../src/runtime/model-progress.js';
 import { TodoStore } from '../../src/tools/agent/todo.js';
 import { sleepToolDefinition } from '../../src/tools/agent/sleep.js';
 import {
@@ -398,6 +399,53 @@ describe('Execution loop boundaries', () => {
     expect(state.closeMailbox).not.toHaveBeenCalled();
   });
 
+  it('continues provider pauses without giving a silent model step a new watchdog budget', async () => {
+    let requests = 0;
+    const state = await fixture((request) =>
+      observeModelProgress(
+        async function* (signal) {
+          expect(request.retryState?.attempts).toBe(0);
+          request.retryState!.attempts++;
+          const requestNumber = ++requests;
+          if (requestNumber > 5) {
+            yield { type: 'text.completed', itemId: 'unexpected', text: 'Unexpected retry.' };
+            yield { type: 'completed', reason: 'completed' };
+            return;
+          }
+          await new Promise<void>((resolve, reject) => {
+            const abort = () => {
+              clearTimeout(timer);
+              reject(signal.reason);
+            };
+            const timer = setTimeout(() => {
+              signal.removeEventListener('abort', abort);
+              resolve();
+            }, 130_000);
+            signal.addEventListener('abort', abort, { once: true });
+          });
+          yield { type: 'completed', reason: 'pause' };
+        },
+        state.controller.signal,
+        request.retryState
+      )
+    );
+    vi.useFakeTimers();
+    try {
+      const outcome = new ExecutionLoop(state.input).run().then(
+        (result) => result,
+        (error: unknown) => error
+      );
+      await vi.advanceTimersByTimeAsync(650_000);
+      expect(await outcome).toMatchObject({
+        code: 'MAR_AGENT_MODEL_TIMEOUT',
+        details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' }
+      });
+      expect(requests).toBe(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('settles an empty response and accepts pending input before retry exhaustion', async () => {
     let pending = true;
     const usage = { contextInputTokens: 1200, outputTokens: 20 };
@@ -461,13 +509,17 @@ describe('Execution loop boundaries', () => {
 
   it('recovers completed empty final answers without replaying completed tools', async () => {
     const seenAttempts: number[] = [];
-    let sharedRetryState: object | undefined;
+    let toolStepRetryState: object | undefined;
+    let answerStepRetryState: object | undefined;
     const state = await fixture(
       async function* (request) {
         const retryState = request.retryState;
         if (!retryState) throw new Error('Expected the shared model retry state.');
-        if (sharedRetryState) expect(retryState).toBe(sharedRetryState);
-        else sharedRetryState = retryState;
+        if (seenAttempts.length === 0) toolStepRetryState = retryState;
+        else if (seenAttempts.length === 1) {
+          expect(retryState).not.toBe(toolStepRetryState);
+          answerStepRetryState = retryState;
+        } else expect(retryState).toBe(answerStepRetryState);
         seenAttempts.push(retryState.attempts);
         retryState.attempts += 1;
         if (seenAttempts.length === 1) {

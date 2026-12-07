@@ -70,7 +70,8 @@ export function createModelTurnSession(
       try {
         yield* observeModelProgress(
           (requestSignal) => turn.start(projectModelRequest(request), requestSignal),
-          signal
+          signal,
+          request.retryState
         );
       } finally {
         // Custom adapters may not participate in the shared attempt accounting.
