@@ -92,6 +92,28 @@ try {
       };
     })
   };
+  const zoomed = await binding.call(
+    {
+      name: 'mcp__mar_computer__exec',
+      arguments: {
+        code: `const app = await cua.getApp({title: 'mar-cua-linux-fixture'});
+          await app.getState({include_screenshot: true});
+          return await app.zoom([10, 10, 80, 80]);`
+      }
+    },
+    signal
+  );
+  assert.equal(zoomed.data.script?.ok, true, zoomed.content);
+  const zoom = zoomed.data.script.value;
+  assert.deepEqual(
+    zoomed.images.map(({ mimeType }) => mimeType),
+    ['image/png', 'image/jpeg']
+  );
+  const image = zoomed.images[1];
+  const jpeg = Buffer.from(image.dataBase64, 'base64');
+  assert.equal(jpeg.readUInt16BE(0), 0xffd8);
+  assert.ok(image.width > 0 && image.height > 0);
+  assert.deepEqual([image.width, image.height], [zoom.width, zoom.height]);
   const timedOut = await binding.call(
     {
       name: 'mcp__mar_computer__exec',

@@ -9,15 +9,48 @@ export const computerUseHostSkill: HostSkill = {
 };
 
 export function computerUseSkill(): string {
+  // Keep this optional reference on the managed Driver's native script surface, not SDK wrappers.
   return `## Advanced desktop operations
 
-### Additional Cua APIs
-- The app also exposes \`doubleClick\`, \`rightClick\`, \`scroll\`, \`setValue\`, \`drag\`, \`query\`, \`verify\`, \`zoom\`, \`window\`, \`where\` and \`waitFor\`. \`await cua.listApps()\` lists apps, \`await cua.launch(...)\` launches one, and \`await cua.sleep(ms)\` waits inside the script.
-- Use \`await cua.call(name, args)\` for Driver tools such as \`get_cursor_position\`, \`get_screen_size\` and \`move_cursor\`. Use \`scope: 'desktop'\` with \`move_cursor\` to move the physical pointer.
+Signatures show the resolved value after \`await\` (\`app.where()\` is synchronous). A failed Driver call throws \`CuaError\` with \`code\`. An **action receipt** is native JSON with fields such as \`effect\`, \`route\`, \`delivery\` and \`summary\`, not a boolean. Fields and supported options vary by platform.
 
-### Window state
-- The Driver requires a capture of the target window before accepting a window-coordinate click in that session. A Submit, Save or Close may replace the window; the window list can show that transition without reading a window that no longer exists.
-- For accessibility state without an image, use \`await app.getState({include_screenshot: false})\`. A control's \`element_token\` can be passed to \`app.click(token, {delivery_mode: 'background'})\` where supported. Some background routes require accessibility. A newer snapshot of that window invalidates the old token.
+### App and window discovery
+- \`cua.listApps()\` → app rows such as \`{name, pid?, running, bundle_id?, launch_path?}\`.
+- \`cua.listWindows({pid?, on_screen_only?} = {})\` → window rows \`{pid, window_id, title, app_name, bounds: {x, y, width, height}, ...}\`; \`pid\` may be null.
+- \`cua.getApp(nameOrBundleId | {pid?, windowId?, app?, title?})\` → native App with \`pid\`, \`windowId\`, \`name\` and \`title\`; use \`{pid, windowId}\` to target one window reliably. Without a window ID or title, window reads resolve the app's frontmost window and selector searches can look across its windows.
+- \`cua.launch(nameOrBundleId | {name?, bundle_id?, launch_path?, path?, aumid?}, {urls?, additional_arguments?} = {})\` → App if the launch returns a PID and its window resolves, or raw launch metadata if no PID is returned. A reported PID with no resolvable window throws. \`path\` and \`aumid\` are Windows-only; use platform-supported identifiers.
+- \`cua.sleep(ms)\` → \`null\` after the given nonnegative milliseconds, within the script deadline.
+- \`app.window()\` → \`{pid, window_id, app, title}\` for the window the App currently resolves to.
+- \`app.where()\` → \`{pid, window_id?}\`; includes \`window_id\` only for a pinned App.
+
+### Window state and selectors
+- \`app.getState({include_screenshot?, include_accessibility_tree?, tree_format?, since?, full_output?} = {})\` → \`{pid, window_id, snapshot_id?, tree_markdown?, elements?, tree_diff?, screenshot_width?, screenshot_height?}\`; any captured image is an attachment, not a JS image value. Set \`include_screenshot: false\` for a tree-only read; \`tree_format\` is \`'markdown'\`, \`'elements'\` or \`'both'\`; \`since\` takes a snapshot ID or \`'latest'\`.
+- \`app.query({role?, name?, text?} = {})\` → up to 50 matching rows with \`window: {window_id, title}\` and fields such as \`role\`, \`label\` and \`value\`; \`text\` searches display-only rows, not actionable elements. Only rows with \`element_token\` are actionable by token.
+- \`app.waitFor({role?, name?, text?, nth?}, {gone?, value?, value_contains?, enabled?, selected?, timeout_ms?} = {})\` → \`{ok: true, observed, waited_ms}\` when the condition holds; throws otherwise. \`observed\` is a string or null. Supply at least one of \`role\`, \`name\` or \`text\`; \`nth\` selects a zero-based match for value, enabled or selected checks, which cannot be combined with \`gone: true\`.
+- \`app.verify(predicate | predicates, {timeout_ms?, stable_samples?, include_screenshot?} = {})\` → \`{status, stable, elapsed_ms, samples, predicates}\`; \`status\` is \`'satisfied'\`, \`'unsatisfied'\` or \`'unknown'\`. Example predicate: \`{element: {selector: {role: 'button', label_contains: 'Save'}, exists: true}}\`.
+- \`app.zoom([x1, y1, x2, y2] | {x1, y1, x2, y2})\` → \`{width, height, format, mime_type}\` plus a JPEG attachment; corners are in the window's screenshot pixels, and the returned dimensions describe the output image, not the input rectangle.
+
+### Window input
+\`on\` is a point \`[x, y]\` or \`{x, y}\` in the window screenshot, an \`element_token\` string, a row number from this App's last snapshot, or a selector \`{role?, name?, nth?}\`. Supported targets and delivery options depend on the action and OS. Pass \`undefined\` for an omitted target when passing a third argument.
+- \`app.click(on, {button?, count?, modifier?, delivery_mode?, from_zoom?} = {})\` → action receipt; \`button\` is \`'left'\`, \`'right'\` or \`'middle'\`; \`count\` is the number of clicks.
+- \`app.doubleClick(on, {delivery_mode?} = {})\` → action receipt for a double click.
+- \`app.rightClick(on, {delivery_mode?} = {})\` → action receipt for a right click.
+- \`app.typeText(text, on?, {delivery_mode?} = {})\` → action receipt; \`text\` is a string and \`on\` may be omitted for the focused target.
+- \`app.pressKey(key, on?, {modifiers?, delivery_mode?} = {})\` → action receipt; \`key\` is a name such as \`'return'\` and \`modifiers\` is a string array.
+- \`app.hotkey(keys, on?, {delivery_mode?} = {})\` → action receipt; \`keys\` is a string array or a \`'ctrl+s'\`-style chord.
+- \`app.scroll(on, direction = 'down', amount?, {by?, delivery_mode?} = {})\` → action receipt; direction is \`'up'\`, \`'down'\`, \`'left'\` or \`'right'\`; \`amount\` is the number of steps, and \`by\` is \`'line'\` or \`'page'\` where supported.
+- \`app.setValue(on, value, {delivery_mode?} = {})\` → action receipt; sets a supported control's value from a string.
+- \`app.drag([fromX, fromY], [toX, toY], {duration_ms?, steps?, button?, delivery_mode?} = {})\` → action receipt; both points use the window screenshot coordinates.
+
+\`delivery_mode\` is \`'background'\` or \`'foreground'\` where supported. Some background routes require accessibility. A newer snapshot of the same window invalidates the old element token. The Driver requires a capture of the target window before accepting a window-coordinate click; without a current frame, capture the window again. For coordinates from a zoomed image, pass \`from_zoom: true\` to the click. If an action replaces or closes a window, the window list can show that transition without reading the old window.
+
+### Driver tools without a dedicated script method
+- \`cua.call(name, args = {})\` → the named, script-allowed Driver tool's native result; \`args\` is a JSON object.
+- \`cua.call('get_cursor_position')\` → desktop pointer \`{x, y, source?}\`.
+- \`cua.call('get_screen_size')\` → desktop size \`{width, height, scale_factor?}\`.
+- \`cua.call('move_cursor', {scope: 'desktop', x, y})\` → action receipt for moving the physical pointer to primary-display screenshot coordinates.
+
+\`cua.computer.target\` is the platform string, not a function.
 
 ### Desktop lease
 - The desktop lease coordinates MAR callers, not human input. Other input may interfere with a task on the same desktop, including one that is still stopping.

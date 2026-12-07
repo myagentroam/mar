@@ -1,4 +1,5 @@
 import { decodeByteFrame } from '@myagentroam/protocol';
+import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
 import { RemoteComputerPipe } from '../../src/computer-use/remote-pipe.js';
 import type { ComputerUseBinding } from '../../src/computer-use/provider.js';
@@ -65,6 +66,36 @@ describe('remote Computer Use pipe', () => {
     ]);
     for (const frame of f.output.filter(({ metadata }) => metadata.type === 'png'))
       expect(Buffer.from(frame.payload)).toEqual(png);
+  });
+
+  it('normalizes a native zoom JPEG for the PNG-only CLI without changing capture order', async () => {
+    const jpeg = await sharp({ create: { width: 3, height: 2, channels: 3, background: 'red' } })
+      .jpeg()
+      .toBuffer();
+    const call = vi.fn<ComputerUseBinding['call']>().mockResolvedValue({
+      status: 'COMPLETED',
+      taskId: 'task',
+      outcome: 'SUCCEEDED',
+      runtimeGeneration: 1,
+      images: [
+        { mimeType: 'image/png', dataBase64: png.toString('base64'), width: 1, height: 1 },
+        { mimeType: 'image/jpeg', dataBase64: jpeg.toString('base64'), width: 3, height: 2 }
+      ]
+    });
+    const f = fixture(call);
+    f.pipe.write(Buffer.from('{"code":"capture"}\n'));
+    f.pipe.end();
+    await expect(f.exit).resolves.toBe(0);
+    const payloads = f.output
+      .filter(({ metadata }) => metadata.type === 'png')
+      .map(({ payload }) => Buffer.from(payload));
+    expect(payloads).toHaveLength(2);
+    expect(payloads[0]).toEqual(png);
+    await expect(sharp(payloads[1]).metadata()).resolves.toMatchObject({
+      format: 'png',
+      width: 3,
+      height: 2
+    });
   });
 
   it('cancels pending work, discards queued requests and releases the binding after disconnect', async () => {

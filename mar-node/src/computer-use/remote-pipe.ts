@@ -1,4 +1,5 @@
 import { encodeByteFrame } from '@myagentroam/protocol';
+import sharp from 'sharp';
 import type { TerminalPipe } from '../terminal.js';
 import type { ComputerUseBinding } from './provider.js';
 import { ComputerUseError, type ComputerUseInput } from './contracts.js';
@@ -131,7 +132,13 @@ export class RemoteComputerPipe implements TerminalPipe {
       const result = await binding.call(input, this.#stop.signal);
       if (result.status !== 'COMPLETED') throw new Error('COMPUTER_RESULT_INVALID');
       const { images = [], outcome, ...detail } = result;
-      const pngs = images.map((image) => Buffer.from(image.dataBase64, 'base64'));
+      // The CLI wire uses PNG frames; keep native JPEGs on the MCP path only.
+      const pngs = await Promise.all(
+        images.map((image) => {
+          const bytes = Buffer.from(image.dataBase64, 'base64');
+          return image.mimeType === 'image/jpeg' ? sharp(bytes).png().toBuffer() : bytes;
+        })
+      );
       // Split once: the control header carries only routing fields, the report
       // carries only the payload. Repeating a field in both would let the report
       // silently overwrite what the header validated.

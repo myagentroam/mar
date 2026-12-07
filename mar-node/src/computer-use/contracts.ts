@@ -119,7 +119,7 @@ export interface ComputerUseResult {
    */
   readonly completed?: boolean;
   readonly stopReason?: 'CANCELLED';
-  /** Native PNG attachments the Driver produced for the script, in capture order. */
+  /** Native image attachments the Driver produced for the script, in capture order. */
   readonly images?: readonly ComputerScreenshot[];
   readonly message?: string;
   readonly cleanupFailed?: boolean;

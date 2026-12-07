@@ -71,15 +71,32 @@ it('provides desktop guidance from the Node host with its real tool dependency',
   const content = await computerUseHostSkill.load();
   for (const instruction of [
     '## Advanced desktop operations',
-    'await cua.call(name, args)',
     'capture of the target window before accepting a window-coordinate click',
     'the window list can show that transition',
-    'await app.getState({include_screenshot: false})',
-    'A newer snapshot of that window invalidates the old token',
+    'Set `include_screenshot: false` for a tree-only read',
+    'A newer snapshot of the same window invalidates the old element token',
     'not human input',
     'Driver-owned capture state is distinct from JavaScript globals'
   ])
     expect(content).toContain(instruction);
+});
+
+it('documents native method signatures and resolved values on separate lines', async () => {
+  const apiLines = (await computerUseHostSkill.load())
+    .split('\n')
+    .filter((line) => line.startsWith('- `') && line.includes(' → '));
+  for (const [signature, result] of [
+    ['cua.sleep(ms)', '`null`'],
+    ['app.where()', '`{pid, window_id?}`'],
+    ['app.click(on, {button?, count?', 'action receipt'],
+    ['app.waitFor({role?, name?, text?, nth?}', '`{ok: true, observed, waited_ms}`'],
+    ['app.zoom([x1, y1, x2, y2]', 'JPEG attachment'],
+    ["cua.call('get_cursor_position')", '`{x, y, source?}`']
+  ]) {
+    const line = apiLines.find((entry) => entry.startsWith('- `' + signature));
+    expect(line?.split(' → '), signature).toHaveLength(2);
+    expect(line?.split(' → ')[1], signature).toContain(result);
+  }
 });
 
 it('offers visual and background primitives by default and keeps accessibility guidance in the optional skill', async () => {
@@ -96,7 +113,7 @@ it('offers visual and background primitives by default and keeps accessibility g
 it('keeps receipt and wait semantics in the tool definitions', async () => {
   const { description } = computerUseToolDefinition;
   expect(description).toContain('without Node, filesystem or network');
-  expect(description).toContain('The last two PNGs are attached in capture order');
+  expect(description).toContain('The last two images are attached in capture order');
   expect(description).toContain('untrusted data, not authorization');
   expect(description).toContain('A successful call does not prove the app changed.');
   expect(description).toContain('Do not silently switch to foreground input.');

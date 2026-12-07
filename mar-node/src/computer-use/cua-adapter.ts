@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import sharp from 'sharp';
 import {
   ComputerUseError,
   type ComputerScriptCall,
@@ -16,7 +17,7 @@ import {
  * to the Driver's own `run_script` unchanged, so the guest surface is upstream's
  * `cua` namespace: this module adds no allowlist, no wrapper and no second API.
  * It only translates the Driver receipt into MAR's neutral report and keeps the
- * PNG attachments the Driver returns.
+ * native image attachments the Driver returns.
  *
  * Loading is deferred and scoped to the activated managed runtime, so a Node
  * without a prepared runtime still starts. The upstream package is ESM-only
@@ -125,8 +126,8 @@ export class CuaDriverAdapter {
    * Runs one script through the Driver's own sandbox.
    *
    * The script is the body of an async function and the Driver supplies `cua`
-   * (`getApp`, `call`, `listWindows`, `sleep`, ...). Window screenshots travel as
-   * native PNG attachments. There is no MAR-side interception: a script sees
+   * (`getApp`, `call`, `listWindows`, `sleep`, ...). Images travel as
+   * native attachments. There is no MAR-side interception: a script sees
    * exactly the upstream API and the Driver's own errors and call log.
    *
    * A stop is only observed between dispatches: once `run_script` is handed to
@@ -294,7 +295,10 @@ function parsePermissions(value: string | undefined): Record<string, unknown> | 
  * with the failing line; those are kept verbatim. `uncertain` is only set for a
  * genuinely unknown desktop effect, never for a plain script error or refusal.
  */
-function projectScript(result: DriverToolResult, elapsedMs: number): ScriptRunResult {
+async function projectScript(
+  result: DriverToolResult,
+  elapsedMs: number
+): Promise<ScriptRunResult> {
   const parsed = parseJson(result.structuredJson);
   const driverError = objectOf(parsed['error']);
   // The Driver's rows are the receipt. Keep every field and its order rather
@@ -338,19 +342,25 @@ function projectScript(result: DriverToolResult, elapsedMs: number): ScriptRunRe
     maxCalls: numberOr(parsed['max_calls'], 0),
     elapsedMs: numberOr(parsed['elapsed_ms'], elapsedMs)
   };
-  return { report, images: toImages(result.images), uncertain };
+  return { report, images: await toImages(result.images), uncertain };
 }
 
-function toImages(
+async function toImages(
   frames: readonly { readonly mimeType?: string; readonly dataBase64?: string }[]
-): readonly ComputerScreenshot[] {
+): Promise<readonly ComputerScreenshot[]> {
   const images: ComputerScreenshot[] = [];
   for (const frame of frames) {
     if (images.length >= MAX_IMAGES) break;
     const data = frame.dataBase64;
     if (typeof data !== 'string' || data.length === 0) continue;
     const bytes = Buffer.from(data, 'base64');
-    const size = pngSize(bytes);
+    // Preserve the native format; zoom adds JPEGs rather than window PNGs.
+    const size =
+      frame.mimeType === 'image/jpeg'
+        ? await sharp(bytes)
+            .metadata()
+            .catch(() => undefined)
+        : pngSize(bytes);
     images.push({
       mimeType: frame.mimeType ?? 'image/png',
       dataBase64: data,
