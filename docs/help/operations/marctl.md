@@ -224,7 +224,7 @@ printf '%s\n' '{"code":"return await mar.screenshot();"}' | marctl computer linu
 
 每行提供 `code` 和可选的 `timeoutMs`。CLI 会等待该脚本的最终回执；`yieldMs` 仅用于 MCP，CLI 请求中包含它会在执行前被拒绝。
 
-每行 JSON 的 `code` 是一段 JavaScript。目标 Node 以 QuickJS async 函数体执行，可使用 `await` 和 `return` 返回 JSON。`mar.screenshot()` 截主屏，`cua.getApp({pid, windowId})` 返回窗口对象，再用 `app.getState({include_screenshot:true})` 截窗；`cua.call(name, args)` 调用受支持的 Cua 桌面函数，`cua.sleep(ms)` 等待。脚本没有 Node.js 模块、文件和网络 API。保持 stdin 打开即可逐行读取回执、发送后续脚本；PNG 保存到本地输出目录，路径列在 `images`。关闭 stdin 或断线后，在途操作收尾才释放租约。若操作结果未知，CLI 先输出已收到的报告，再以 `OUTCOME_UNKNOWN`（退出码 6）结束。请重连后重新观察，不自动重放。
+每行 JSON 的 `code` 是一段 JavaScript。目标 Node 以 QuickJS async 函数体执行，可使用 `await` 和 `return` 返回 JSON。`mar.screenshot()` 截主屏，`cua.getApp({pid, windowId})` 返回窗口对象，再用 `app.getState({include_screenshot:true})` 截窗；`cua.call(name, args)` 调用受支持的 Cua 桌面函数，`cua.sleep(ms)` 等待。脚本没有 Node.js 模块、文件和网络 API。保持 stdin 打开即可逐行读取回执、发送后续脚本；PNG 保存到本地输出目录，路径列在 `images`。只在单次任务准备及执行期间占用桌面；保持 stdin 打开等待下一条请求不会占用。`DESKTOP_BUSY` 表示另一个 Computer Use 任务尚未收尾。若操作结果未知，CLI 先输出已收到的报告，再以 `OUTCOME_UNKNOWN`（退出码 6）结束。请重连后重新观察，不自动重放。
 每段脚本只返回最后两张 PNG，按捕获顺序排列。
 
 `COMPUTER_CLEANUP_FAILED` 表示脚本已执行，但桌面清理失败。不要重跑该脚本。

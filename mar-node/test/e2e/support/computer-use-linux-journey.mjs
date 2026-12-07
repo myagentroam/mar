@@ -128,6 +128,18 @@ try {
   assert.equal(timedOut.data.script?.error?.kind, 'timeout', timedOut.content);
   assert.equal(timedOut.data.script.calls[0]?.op, 'get_cursor_position', timedOut.content);
   report.timeout = timedOut.data;
+
+  // An idle MCP Run does not block the binding used by the CLI, even after a timeout.
+  const remote = await provider.bindRemote('remote:linux-e2e', signal);
+  assert(remote, 'no remote Computer Use binding');
+  const next = await remote.call(
+    { code: 'return await mar.screenshot();', timeoutMs: 20_000 },
+    signal
+  );
+  assert.equal(next.status, 'COMPLETED');
+  assert.equal(next.script?.ok, true, next.message);
+  assert.equal(next.images?.[0]?.mimeType, 'image/png');
+  report.remoteScreenshot = true;
 } finally {
   await binding.close();
   await provider.dispose();

@@ -43,33 +43,20 @@ interface ComputerUseTask {
   settled?: TaskCompletion;
 }
 
+/** Serializes Computer Use tasks on this Node, not Runs or CLI attachments. */
 export class ComputerUseDesktopLeaseService {
-  #holder:
-    | {
-        readonly runId: string;
-        readonly leaseId: string;
-        readonly acquiredAt: number;
-      }
-    | undefined;
+  #acquiredAt: number | undefined;
 
-  acquire(runId: string) {
-    if (this.#holder?.runId === runId) return this.#holder;
-    if (this.#holder !== undefined)
+  acquire(): () => void {
+    if (this.#acquiredAt !== undefined)
       throw new ComputerUseError(
         'DESKTOP_BUSY',
-        `The desktop is in use by another Run since ${new Date(this.#holder.acquiredAt).toISOString()}.`
+        `Another Computer Use task has held the desktop since ${new Date(this.#acquiredAt).toISOString()}.`
       );
-    this.#holder = { runId, leaseId: randomUUID(), acquiredAt: Date.now() };
-    return this.#holder;
-  }
-
-  release(runId: string): void {
-    if (this.#holder?.runId === runId) this.#holder = undefined;
-  }
-
-  holder():
-    { readonly runId: string; readonly leaseId: string; readonly acquiredAt: number } | undefined {
-    return this.#holder;
+    this.#acquiredAt = Date.now();
+    return () => {
+      this.#acquiredAt = undefined;
+    };
   }
 }
 
@@ -122,7 +109,6 @@ export class ComputerUseSessionResources {
     if (this.#cleanupError !== undefined) throw this.#cleanupError;
     if (this.#closed) return;
     this.#task = undefined;
-    this.lease.release(runId);
     this.#runId = undefined;
     this.#bindingClose = undefined;
   }
@@ -138,7 +124,7 @@ export class ComputerUseSessionResources {
     if (this.#cleanupError !== undefined) throw this.#cleanupError;
     if (this.#task !== undefined && this.#task.settled === undefined)
       throw new ComputerUseError('COMPUTER_SESSION_BUSY', 'Computer Use is already executing.');
-    this.lease.acquire(runId);
+    const releaseDesktop = this.lease.acquire();
     const stop = new AbortController();
     const abort = () => stop.abort();
     signal.addEventListener('abort', abort, { once: true });
@@ -148,6 +134,8 @@ export class ComputerUseSessionResources {
       // Admission is synchronous; preparation and every failure belong to this slot.
       completion: Promise.resolve()
         .then(() => this.#execute(input, stop.signal, runId))
+        // Only task completion releases the desktop, never yield, poll or cancel.
+        .finally(releaseDesktop)
         .then(
           (result) => (task.settled = { result }),
           (error: unknown) => (task.settled = { error })
@@ -326,7 +314,6 @@ export class ComputerUseSessionResources {
         failure ??= error;
       }
       if (failure !== undefined) throw failure;
-      if (this.#runId !== undefined) this.lease.release(this.#runId);
       this.#runId = undefined;
       this.#bindingClose = undefined;
       this.#task = undefined;

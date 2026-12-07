@@ -2,10 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ComputerScriptResult } from '../../src/computer-use/contracts.js';
 import { ComputerUseError } from '../../src/computer-use/contracts.js';
 import { ComputerUseProvider } from '../../src/computer-use/provider.js';
-import {
-  ComputerUseDesktopLeaseService,
-  type ComputerAdapter
-} from '../../src/computer-use/session.js';
+import type { ComputerAdapter } from '../../src/computer-use/session.js';
 import type { ScriptRunResult } from '../../src/computer-use/contracts.js';
 import { MarComputerUseProvider } from '../../src/runner/mar-agent/computer-use.js';
 
@@ -68,10 +65,8 @@ afterEach(async () => {
 
 function setup(options: { probeAvailable?: boolean; adapter?: GatedAdapter } = {}) {
   const adapter = options.adapter ?? new GatedAdapter();
-  const lease = new ComputerUseDesktopLeaseService();
   const available = options.probeAvailable ?? true;
   const provider = new ComputerUseProvider(configuration as never, {
-    lease,
     probe: async () => ({
       available,
       reasonCode: available ? null : 'COMPUTER_RUNTIME_UNAVAILABLE',
@@ -86,7 +81,7 @@ function setup(options: { probeAvailable?: boolean; adapter?: GatedAdapter } = {
   });
   providers.push(provider);
   const execution = new AbortController();
-  return { adapter, lease, provider, execution };
+  return { adapter, provider, execution };
 }
 
 async function bind(
@@ -168,27 +163,37 @@ describe('Computer Use managed asynchronous tasks', () => {
     }
   });
 
-  it('yields without releasing the lease, rejects a second task and returns one terminal result', async () => {
-    const { adapter, lease, provider, execution } = setup();
+  it('holds the lease while running and stopping, then releases it without waiting for Run close', async () => {
+    const { adapter, provider, execution } = setup();
     const held = gate();
     adapter.gate = held.promise;
     const binding = await bind(provider, execution);
     const running = await binding.call(codeInput, signal());
     expect(running.status).toBe('RUNNING');
     if (running.status !== 'RUNNING') throw new Error('unreachable');
-    expect(lease.holder()?.runId).toBe('run-session-1');
-    await expect(binding.call(codeInput, signal())).rejects.toMatchObject({
-      code: 'COMPUTER_SESSION_BUSY'
-    });
-    held.release();
+    const other = await bind(provider, execution, 'session-2');
+    try {
+      await expect(binding.call(codeInput, signal())).rejects.toMatchObject({
+        code: 'COMPUTER_SESSION_BUSY'
+      });
+      await expect(other.call(codeInput, signal())).rejects.toMatchObject({ code: 'DESKTOP_BUSY' });
+      await expect(
+        binding.wait({ taskId: running.taskId, action: 'cancel', yieldMs: 0 }, signal())
+      ).resolves.toMatchObject({ status: 'STOPPING' });
+      await expect(other.call(codeInput, signal())).rejects.toMatchObject({ code: 'DESKTOP_BUSY' });
+    } finally {
+      held.release();
+    }
     const settled = await binding.wait(
       { taskId: running.taskId, action: 'poll', yieldMs: 5_000 },
       signal()
     );
     expect(settled.status).toBe('COMPLETED');
-    expect(lease.holder()?.runId).toBe('run-session-1');
-    await binding.close();
-    expect(lease.holder()).toBeUndefined();
+    await expect(
+      other.call({ code: 'return 1;', timeoutMs: 100 }, signal())
+    ).resolves.toMatchObject({
+      status: 'COMPLETED'
+    });
   });
 
   it('cancels a dispatched task, awaits the native receipt, and allows a new task', async () => {
@@ -236,24 +241,29 @@ describe('Computer Use managed asynchronous tasks', () => {
     ).rejects.toMatchObject({ code: 'COMPUTER_UNAVAILABLE' });
   });
 
-  it('counts preparation in the yield window and keeps the lease until late resources close', async () => {
+  it('yields during desktop validation but holds the lease until the task settles', async () => {
     const { adapter, provider, execution } = setup();
-    const held = gate();
-    adapter.gate = held.promise;
+    const validating = gate();
+    adapter.validateDesktop = () => validating.promise;
     const binding = await bind(provider, execution);
-    const running = await binding.call(codeInput, signal());
-    expect(running.status).toBe('RUNNING');
-    if (running.status !== 'RUNNING') throw new Error('unreachable');
-    held.release();
-    const settled = await binding.wait(
-      { taskId: running.taskId, action: 'poll', yieldMs: 5_000 },
-      signal()
-    );
-    expect(settled.status).toBe('COMPLETED');
-    expect(adapter.closed).toBe(0);
+    const other = await bind(provider, execution, 'session-2');
+    try {
+      const running = await binding.call(codeInput, signal());
+      expect(running.status).toBe('RUNNING');
+      if (running.status !== 'RUNNING') throw new Error('unreachable');
+      expect(adapter.scripts).toBe(0);
+      await expect(other.call(codeInput, signal())).rejects.toMatchObject({ code: 'DESKTOP_BUSY' });
+      validating.release();
+      await expect(
+        binding.wait({ taskId: running.taskId, action: 'poll', yieldMs: 5_000 }, signal())
+      ).resolves.toMatchObject({ status: 'COMPLETED' });
+      expect(adapter.closed).toBe(0);
+    } finally {
+      validating.release();
+    }
   });
 
-  it('retains a preparation error after yielding instead of an unhandled rejection', async () => {
+  it('returns a failure after yielding and lets another Run use the desktop', async () => {
     const { adapter, provider, execution } = setup();
     const held = gate();
     adapter.gate = held.promise;
@@ -265,6 +275,13 @@ describe('Computer Use managed asynchronous tasks', () => {
     await expect(
       binding.wait({ taskId: running.taskId, action: 'poll', yieldMs: 5_000 }, signal())
     ).rejects.toMatchObject({ code: 'COMPUTER_RUNTIME_UNAVAILABLE' });
+    adapter.failRun = undefined;
+    const other = await bind(provider, execution, 'session-2');
+    await expect(
+      other.call({ code: 'return 1;', timeoutMs: 100 }, signal())
+    ).resolves.toMatchObject({
+      status: 'COMPLETED'
+    });
   });
 
   it('forwards the task timeout to the Driver once, independent of the poll wait', async () => {

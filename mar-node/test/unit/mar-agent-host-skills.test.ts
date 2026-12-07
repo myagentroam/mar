@@ -75,7 +75,8 @@ it('provides desktop guidance from the Node host with its real tool dependency',
     'the window list can show that transition',
     'Set `include_screenshot: false` for a tree-only read',
     'A newer snapshot of the same window invalidates the old element token',
-    'not human input',
+    'Other MAR Computer Use tasks can run between scripts',
+    'human input is not covered by the lease',
     'Driver-owned capture state is distinct from JavaScript globals'
   ])
     expect(content).toContain(instruction);

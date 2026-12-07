@@ -53,6 +53,6 @@ Signatures show the resolved value after \`await\` (\`app.where()\` is synchrono
 \`cua.computer.target\` is the platform string, not a function.
 
 ### Desktop lease
-- The desktop lease coordinates MAR callers, not human input. Other input may interfere with a task on the same desktop, including one that is still stopping.
+- The desktop lease lasts for one Computer Use task, including while it is stopping. Other MAR Computer Use tasks can run between scripts; human input is not covered by the lease.
 - A Driver session can stay warm across Runs in the same MAR Session. Driver-owned capture state is distinct from JavaScript globals.`;
 }
