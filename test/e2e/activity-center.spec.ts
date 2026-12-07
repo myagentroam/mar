@@ -697,19 +697,21 @@ for (const width of [1280, 390]) {
       await page.goto(`${fixture.url}workbench-mobile-drawer.html?locale=zh-CN&theme=${theme}`);
       const trigger = page.locator('.activity-center-trigger');
       const panel = page.locator('.workbench-activity-panel:visible');
-      const icon = trigger.locator('[data-mar-icon="recent-sessions"]');
+      const icon = trigger.locator('[data-mar-icon="activity-inbox"]');
       await expect(icon).toBeVisible();
       await expect(icon).toHaveAttribute('aria-hidden', 'true');
       await expect(icon).toHaveCSS('animation-name', 'none');
-      const content = await icon
+      await expect(icon.locator('path')).toHaveCount(2);
+      const tray = await icon
         .locator('path')
         .last()
         .evaluate((element: SVGPathElement) => {
           const { width, height } = element.getBBox();
-          return { width, height, length: element.getTotalLength() };
+          return { width, height };
         });
-      expect(content).toEqual({ width: 6, height: 4, length: 10 });
-      await trigger.screenshot({ path: testInfo.outputPath('activity-entry-stacked-cards.png') });
+      expect(tray.width).toBeCloseTo(17.6);
+      expect(tray.height).toBeCloseTo(9.4);
+      await trigger.screenshot({ path: testInfo.outputPath('activity-entry-inbox.png') });
       await expect(trigger.locator('.activity-entry-count')).toHaveText('30');
       await expect(trigger.locator('.activity-entry-running')).toHaveCount(1);
       const colors = await trigger.evaluate((element) => {
