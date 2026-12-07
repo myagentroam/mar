@@ -42,10 +42,20 @@ export async function buildCuaScriptExtension({ directory, lock, target, staging
   if (digest.digest('hex') !== source.archiveSha256)
     throw new Error('COMPUTER_RUNTIME_SOURCE_INTEGRITY_FAILED');
   // Use a relative archive path so tar cannot mistake a Windows drive for a host.
-  await exec('tar', ['-xzf', 'cua.tar.gz', '-C', 'source', '--strip-components=1'], {
-    cwd: buildDirectory,
-    timeout: 120_000
-  });
+  await exec(
+    'tar',
+    [
+      '-xzf',
+      'cua.tar.gz',
+      '-C',
+      'source',
+      '--strip-components=1',
+      // This Linux image-test symlink is not used by the SDK build and cannot
+      // be extracted by the Windows runner's tar.
+      '--exclude=*/libs/images/linux/fixtures/tone'
+    ],
+    { cwd: buildDirectory, timeout: 120_000 }
+  );
   await applyNativeScriptPatch(checkout, patch);
 
   const [suffix, filename] = platforms[target.platform];
