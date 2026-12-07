@@ -1,1 +1,1 @@
-export const computerUseRuntimeVersion = '0.16.1';
+export const computerUseRuntimeVersion = '0.16.2';
