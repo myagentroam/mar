@@ -22,7 +22,7 @@ export const iconShapes = {
   palette:
     '<path d="M12 3.5a8.5 8.5 0 1 0 0 17h1a1.9 1.9 0 0 0 1.4-3.2 1.65 1.65 0 0 1 1.2-2.75h1.65a3.25 3.25 0 0 0 3.2-3.8A8.5 8.5 0 0 0 12 3.5Z"/><path d="M7.55 12h.05M9.35 8.3h.05m4.15-.55h.05m3.15 2.5h.05" stroke-width="2.35"/>',
   'recent-sessions':
-    '<path d="M18.5 7.5V7A2.5 2.5 0 0 0 16 4.5H5A2.5 2.5 0 0 0 2.5 7v7A2.5 2.5 0 0 0 5 16.5h.5"/><rect x="5.5" y="7.5" width="16" height="12" rx="2.5"/><path d="M10.5 11.5h6m-6 4h4"/>',
+    '<path d="M18.5 8.75v-3A2.5 2.5 0 0 0 16 3.25H5a2.5 2.5 0 0 0-2.5 2.5v7a2.5 2.5 0 0 0 2.5 2.5h.5"/><path d="M6.75 6h5.5" stroke-width="1.4"/><rect x="5.5" y="8.75" width="16" height="12" rx="2.5"/><path d="M10.5 12.75h6m-6 4h4"/>',
   'session-list':
     '<path d="M4.25 5h1.75M4.25 12h1.75M4.25 19h1.75M10 5h10.25M10 12h10.25M10 19h10.25" stroke-width="2.15"/>',
   notification:

@@ -27,7 +27,12 @@ import ComposerToolbar from '../../src/view/composer/ComposerToolbar.vue';
 import ComposerAttachments from '../../src/view/composer/ComposerAttachments.vue';
 import { createWorkbenchNotificationService } from '../../src/service/workbench-notification-service.js';
 import { createWebPerformanceDiagnostics } from '../../src/service/web-performance-diagnostic-service.js';
-import type { PersonalUsageOverview, ServerNotification, UsageTotals } from '@myagentroam/protocol';
+import type {
+  PersonalUsageOverview,
+  RecentRun,
+  ServerNotification,
+  UsageTotals
+} from '@myagentroam/protocol';
 import type { Session } from '../../src/model/workbench.js';
 import AgentMarkdown from '../../src/view/conversation/AgentMarkdown.vue';
 import { i18n, localePreferenceService } from '../../src/service/locale-preference-service.js';
@@ -466,13 +471,13 @@ const app = createApp({
                     }) satisfies ServerNotification
                 )
               : [],
-            recentRuns: Array.from({ length: count }, (_, i) => ({
+            recentRuns: Array.from({ length: count }, (_, i): RecentRun => ({
               nodeId: 'host',
               runId: `run-${i}`,
               workspaceId: 'project',
               sessionId: `session-${i}`,
               sessionTitle: `Session ${i}`,
-              runner: 'MAR_AGENT',
+              runner: 'mar-agent',
               status: 'RUNNING',
               createdAt: now,
               startedAt: now,

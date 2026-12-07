@@ -88,10 +88,9 @@ describe('shared MAR icons', () => {
     expect(iconShapes['session-tree']).not.toEqual(iconShapes.copy);
   });
 
-  it('renders a separate back card behind the recent-session content strokes', async () => {
+  it('renders overlapping recent-session cards with content on both layers', async () => {
     const html = await renderToString(createSSRApp(MarIcon, { name: 'recent-sessions', size: 24 }));
-    expect(html.match(/<rect\b/g)).toHaveLength(1);
-    expect(html.match(/<path\b/g)).toHaveLength(2);
+    expect(html.match(/<(?:path|rect)\b/g)).toEqual(['<path', '<path', '<rect', '<path']);
     expect(html).not.toContain('mar-icon--spinning');
   });
 
