@@ -105,10 +105,14 @@ it('offers visual and background primitives by default and keeps accessibility g
   const { description } = computerUseToolDefinition;
   expect(description).toContain('mar.screenshot()');
   expect(description).toContain('app.getState({include_screenshot: true})');
-  expect(description).toContain('delivery_mode: "background"');
-  expect(description).not.toMatch(/app\.query|element_token|include_screenshot: false/);
+  expect(description).toContain('Supports window-targeted background interaction where available.');
+  expect(description).toContain('app.click({x, y})');
+  expect(description).not.toMatch(
+    /delivery_mode|app\.query|element_token|include_screenshot: false/
+  );
   const skill = await computerUseHostSkill.load();
   expect(skill).toContain('element_token');
+  expect(skill.match(/\bdelivery_mode\b/gu)).toHaveLength(1);
   expect(skill).not.toMatch(/mar\.screenshot|mcp__mar_computer__wait|OUTCOME_UNKNOWN/);
 });
 
