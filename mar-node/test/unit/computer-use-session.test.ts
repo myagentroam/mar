@@ -37,6 +37,7 @@ class FakeAdapter implements ComputerAdapter {
   readonly scripts: { code: string; timeoutMs: number }[] = [];
   run: ScriptRunResult | Error = { report: report(), images: [], uncertain: false };
   gate: (() => Promise<void>) | undefined;
+  validateDesktop = () => Promise.resolve();
   readonly started = deferred();
   closed = false;
 
@@ -69,7 +70,6 @@ function session(adapter: FakeAdapter): ComputerUseSessionResources {
   return new ComputerUseSessionResources(
     runtimeDirectory,
     new ComputerUseDesktopLeaseService(),
-    () => Promise.resolve(),
     () => adapter
   );
 }
@@ -216,12 +216,7 @@ describe('Computer Use Session task flow', () => {
       uncertain: false
     };
     const lease = new ComputerUseDesktopLeaseService();
-    const current = new ComputerUseSessionResources(
-      runtimeDirectory,
-      lease,
-      () => Promise.resolve(),
-      () => adapter
-    );
+    const current = new ComputerUseSessionResources(runtimeDirectory, lease, () => adapter);
     current.attach('run-1');
     const running = await current.call(
       {
@@ -257,15 +252,11 @@ describe('Computer Use Session task flow', () => {
     const adapter = new FakeAdapter();
     const validating = deferred();
     const checked = deferred();
-    const current = new ComputerUseSessionResources(
-      runtimeDirectory,
-      new ComputerUseDesktopLeaseService(),
-      () => {
-        validating.resolve();
-        return checked.promise;
-      },
-      () => adapter
-    );
+    adapter.validateDesktop = () => {
+      validating.resolve();
+      return checked.promise;
+    };
+    const current = session(adapter);
     current.attach('run-1');
     const running = await current.call(
       { code: 'await cua.sleep(1);', timeoutMs: 1_000, yieldMs: 0 },

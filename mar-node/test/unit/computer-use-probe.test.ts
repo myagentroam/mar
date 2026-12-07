@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { captureAvailable, inputAvailable } from '../../src/computer-use/cua-adapter.js';
+import {
+  captureAvailable,
+  CuaDriverAdapter,
+  inputAvailable
+} from '../../src/computer-use/cua-adapter.js';
+import { createTransientDriverFixture } from './support/computer-use-driver-fixture.js';
 
 /**
- * The support probe is the only place a desktop becomes bindable, so each
- * platform's mapping is pinned to the Driver's real `check_permissions`
- * payload. A successful call alone never proves capture or input.
+ * Admission and dispatch checks use the same platform mapping for the Driver's
+ * `check_permissions` payload. A successful call alone proves neither capture nor input.
  */
 
 describe('Computer Use support mapping', () => {
@@ -41,5 +45,27 @@ describe('Computer Use support mapping', () => {
     expect(inputAvailable('macos', { accessibility: false, screen_recording: true })).toBe(false);
     expect(captureAvailable('macos', { accessibility: true, screen_recording: false })).toBe(false);
     expect(inputAvailable('macos', { accessibility: true, screen_recording: false })).toBe(true);
+  });
+});
+
+describe('Computer Use Session Driver validation', () => {
+  it('can validate again after a transient Driver creation failure', async () => {
+    const fixture = await createTransientDriverFixture();
+    const adapter = new CuaDriverAdapter({ runtimeDirectory: fixture.directory });
+    try {
+      await expect(adapter.validateDesktop()).rejects.toMatchObject({
+        code: 'COMPUTER_RUNTIME_UNAVAILABLE'
+      });
+      expect(fixture.attempts()).toBe(1);
+      await expect(adapter.validateDesktop()).resolves.toBeUndefined();
+      await expect(adapter.validateDesktop()).resolves.toBeUndefined();
+      expect(fixture.attempts()).toBe(2);
+    } finally {
+      try {
+        await adapter.close();
+      } finally {
+        await fixture.remove();
+      }
+    }
   });
 });

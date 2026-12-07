@@ -3,9 +3,8 @@ import { ComputerUseError, type ComputerUseInput } from './contracts.js';
 /**
  * The single request gate shared by the MCP tool and the remote CLI pipe.
  *
- * Both entries validate the same closed shape here, so neither can drift into a
- * second policy. The transport and CLI framing never parse this, and no other
- * module accepts a partially-validated request.
+ * Both entries share script validation. The remote pipe rejects `yieldMs`
+ * before parsing because it has no task polling protocol.
  */
 
 export const DEFAULT_TIMEOUT_MS = 30_000;

@@ -220,6 +220,8 @@ mkdir -p captures
 printf '%s\n' '{"code":"return await mar.screenshot();"}' | marctl computer linux ./captures
 ```
 
+Each line accepts `code` and an optional `timeoutMs`. The CLI waits for the final script result. `yieldMs` is MCP-only; a CLI request that includes it is rejected before execution.
+
 Each JSON line contains JavaScript in `code`. The target Node runs it as a QuickJS async function body: use `await` and `return` JSON. `mar.screenshot()` captures the primary desktop; get a window with `cua.getApp({pid, windowId})`, then capture it with `app.getState({include_screenshot:true})`. `cua.call(name, args)` calls a supported Cua desktop function, and `cua.sleep(ms)` waits. The script has no Node.js module, filesystem, or network API. Keep stdin open to read a result and send another script. PNGs are saved in the local output directory; their paths are listed in `images`. Closing stdin or disconnecting releases the lease after in-flight work finishes. If an action’s outcome is unknown, the CLI prints any report it received, then stops with `OUTCOME_UNKNOWN` (exit code 6). Reconnect and observe again; do not replay automatically.
 Each script returns only its last two PNGs, in capture order.
 

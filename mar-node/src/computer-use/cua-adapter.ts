@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 import {
+  canUseDesktop,
   ComputerUseError,
   type ComputerScriptCall,
   type ComputerScriptResult,
@@ -54,7 +55,11 @@ interface DriverLike {
     readonly contractVersion?: string;
     readonly metadata?: { readonly driverVersion?: string };
   }>;
-  callTool(name: string, argumentsJson: string): Promise<DriverToolResult>;
+  callTool(
+    name: string,
+    argumentsJson: string,
+    options?: { signal: AbortSignal }
+  ): Promise<DriverToolResult>;
   shutdown(): Promise<void>;
   uniffiDestroy(): void;
 }
@@ -81,7 +86,35 @@ export class CuaDriverAdapter {
     const driver = await withTimeout(this.#load(), PROBE_TIMEOUT_MS);
     const metadata = await withTimeout(driver.metadata(), PROBE_TIMEOUT_MS);
     const driverVersion = metadata.driverVersion ?? metadata.metadata?.driverVersion ?? 'unknown';
-    const result = await withTimeout(driver.callTool('check_permissions', '{}'), PROBE_TIMEOUT_MS);
+    return { ...(await this.#checkDesktop(driver)), backend: 'CUA', runtimeVersion: driverVersion };
+  }
+
+  async validateDesktop(): Promise<void> {
+    const driver = await withTimeout(this.#load(), PROBE_TIMEOUT_MS);
+    const support = await this.#checkDesktop(driver);
+    if (!canUseDesktop(support))
+      throw new ComputerUseError(
+        support.reasonCode ?? 'COMPUTER_UNAVAILABLE',
+        'The interactive desktop is no longer available.'
+      );
+  }
+
+  async #checkDesktop(
+    driver: DriverLike
+  ): Promise<Omit<ComputerSupport, 'backend' | 'runtimeVersion'>> {
+    // Time out the read-only native call, not just its JS waiter: this Driver
+    // can serve another task once the current task settles.
+    const signal = AbortSignal.timeout(PROBE_TIMEOUT_MS);
+    let result: DriverToolResult;
+    try {
+      result = await driver.callTool('check_permissions', '{}', { signal });
+    } catch (error) {
+      if (signal.aborted)
+        throw new ComputerUseError('COMPUTER_TIMEOUT', 'The desktop probe timed out.', {
+          cause: error
+        });
+      throw error;
+    }
     const report = parsePermissions(result.structuredJson);
     const platform = platformName();
     // `check_permissions` succeeding means the Driver answered, not that this
@@ -97,8 +130,6 @@ export class CuaDriverAdapter {
             ? 'COMPUTER_PERMISSIONS_UNAVAILABLE'
             : 'COMPUTER_INPUT_UNAVAILABLE',
       platform,
-      backend: 'CUA',
-      runtimeVersion: driverVersion,
       supportsScreenshot: capture,
       supportsInput,
       supportsPrimaryDisplay: capture
@@ -108,9 +139,8 @@ export class CuaDriverAdapter {
   /**
    * Probes this desktop with a throwaway Driver and always releases it.
    *
-   * Support checks happen while no script is running (enablement refresh and
-   * provider validation), so they must not keep an embedded Driver and its FFI
-   * handle alive: an adapter owned by a Session keeps that handle for scripts.
+   * Node-level support checks own no Session and keep no FFI handle. Checks
+   * before script dispatch instead run on the Session's existing adapter.
    */
   static async probeSupport(runtimeDirectory: string): Promise<ComputerSupport> {
     const adapter = new CuaDriverAdapter({ runtimeDirectory });
@@ -217,7 +247,10 @@ export class CuaDriverAdapter {
           { cause: error }
         );
       }
-    })();
+    })().finally(() => {
+      // Share only in-flight loading. A failed create must not poison a warm Session.
+      this.#loading = undefined;
+    });
     return this.#loading;
   }
 }

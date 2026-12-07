@@ -10,7 +10,7 @@ import test from 'node:test';
 // Required:
 //   MAR_TEST_WINDOWS_DESKTOP_EXCLUSIVE=1
 //   MAR_TEST_COMPUTER_USE_RUNTIME=<extracted managed runtime dir with manifest.json>
-// Optional: MAR_TEST_COMPUTER_USE_RUNTIME_VERSION (defaults to the staged 0.10.2)
+// Optional: MAR_TEST_COMPUTER_USE_RUNTIME_VERSION (defaults to the staged 0.16.0)
 const enabled =
   process.platform === 'win32' && process.env.MAR_TEST_WINDOWS_DESKTOP_EXCLUSIVE === '1';
 
@@ -136,7 +136,7 @@ test(
           output,
           nodeDist,
           runtime,
-          runtimeVersion: process.env.MAR_TEST_COMPUTER_USE_RUNTIME_VERSION ?? '0.10.2',
+          runtimeVersion: process.env.MAR_TEST_COMPUTER_USE_RUNTIME_VERSION ?? '0.16.0',
           code,
           cancelCode,
           fixtureDir

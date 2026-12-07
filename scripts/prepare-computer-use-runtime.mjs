@@ -61,13 +61,17 @@ export async function prepareComputerUseRuntime(input, directory = root) {
       const tarball = await download(runtimePackage, staging);
       const unpacked = resolve(staging, `.unpack-${runtimePackage.name.replaceAll('/', '-')}`);
       await mkdir(unpacked, { recursive: true });
-      // Windows bsdtar reads `C:\...` as `host:path`. Extract relative to the
+      // Some tar implementations read `C:\...` as `host:path`. Extract relative to the
       // staging directory so the same invocation works on every platform.
-      await execFileAsync('tar', ['-xzf', relative(staging, tarball), '-C', relative(staging, unpacked)], {
-        cwd: staging,
-        maxBuffer: 1024 * 1024,
-        timeout: 120_000
-      });
+      await execFileAsync(
+        'tar',
+        ['-xzf', relative(staging, tarball), '-C', relative(staging, unpacked)],
+        {
+          cwd: staging,
+          maxBuffer: 1024 * 1024,
+          timeout: 120_000
+        }
+      );
       const destination = resolve(staging, 'node_modules', ...runtimePackage.name.split('/'));
       await mkdir(dirname(destination), { recursive: true });
       await rm(destination, { recursive: true, force: true });
@@ -107,10 +111,10 @@ export async function prepareComputerUseRuntime(input, directory = root) {
         2
       )}\n`
     );
+    await verifyPreparedComputerUseRuntime(staging, lock, targetId);
     await rm(output, { recursive: true, force: true });
     await mkdir(dirname(output), { recursive: true });
     await rename(staging, output);
-    await verifyPreparedComputerUseRuntime(output, lock, targetId);
     return output;
   } catch (error) {
     await rm(staging, { recursive: true, force: true });

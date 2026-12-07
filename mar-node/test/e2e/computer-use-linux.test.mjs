@@ -11,7 +11,7 @@ import test from 'node:test';
 // pointer, and shows one xmessage window. Nothing touches the caller's desktop.
 //
 // Required: MAR_TEST_COMPUTER_USE_RUNTIME=<extracted managed runtime dir with manifest.json>
-// Optional: MAR_TEST_COMPUTER_USE_RUNTIME_VERSION (default 0.10.2)
+// Optional: MAR_TEST_COMPUTER_USE_RUNTIME_VERSION (default 0.16.0)
 const runtime = process.env.MAR_TEST_COMPUTER_USE_RUNTIME;
 const enabled = process.platform === 'linux' && Boolean(runtime);
 
@@ -97,7 +97,7 @@ test(
             process.env.MAR_TEST_NODE_DIST ?? join(import.meta.dirname, '../../dist')
           ),
           runtime,
-          runtimeVersion: process.env.MAR_TEST_COMPUTER_USE_RUNTIME_VERSION ?? '0.10.2'
+          runtimeVersion: process.env.MAR_TEST_COMPUTER_USE_RUNTIME_VERSION ?? '0.16.0'
         }),
         { flag: 'wx' }
       );

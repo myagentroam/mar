@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import type { ComputerScriptResult } from '../../src/computer-use/contracts.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ComputerUseError, type ComputerScriptResult } from '../../src/computer-use/contracts.js';
 import { ComputerUseProvider } from '../../src/computer-use/provider.js';
 import {
   ComputerUseDesktopLeaseService,
@@ -33,6 +33,7 @@ class FakeAdapter implements ComputerAdapter {
   closed = 0;
   run: ScriptRunResult | Error = { report: report(), images: [], uncertain: false };
   gate: Promise<void> | undefined;
+  validateDesktop = vi.fn(async () => {});
 
   async runScript(input: {
     readonly code: string;
@@ -59,8 +60,8 @@ afterEach(async () => {
   await Promise.all(providers.splice(0).map((provider) => provider.dispose()));
 });
 
-function providerFor(adapter: FakeAdapter, overrides: Record<string, unknown> = {}) {
-  const provider = new ComputerUseProvider({ ...configuration, ...overrides } as never, {
+function providerFor(adapter: FakeAdapter, createAdapter = () => adapter) {
+  const provider = new ComputerUseProvider(configuration, {
     probe: async () => ({
       available: true,
       reasonCode: null,
@@ -71,16 +72,20 @@ function providerFor(adapter: FakeAdapter, overrides: Record<string, unknown> = 
       supportsInput: true,
       supportsPrimaryDisplay: true
     }),
-    createAdapter: () => adapter
+    createAdapter
   });
   providers.push(provider);
   return provider;
 }
 
-async function bind(provider: ComputerUseProvider, runId = 'run-1') {
+async function bind(
+  provider: ComputerUseProvider,
+  runId = 'run-1',
+  sessionId = `session-${runId}`
+) {
   const binding = await provider.bind({
     runId,
-    sessionId: `session-${runId}`,
+    sessionId,
     mode: 'run',
     enabled: true,
     modelSupportsImages: true
@@ -142,29 +147,43 @@ describe('Computer Use core', () => {
     expect(adapter.closed).toBe(0);
   });
 
-  it('blocks a dispatch after the desktop loses part of its required surface', async () => {
+  it('rechecks on one Session adapter before each dispatch, without a new support probe', async () => {
     const adapter = new FakeAdapter();
-    let supportsInput = true;
+    const probe = vi.fn(async () => ({
+      available: true,
+      reasonCode: null,
+      platform: 'windows' as const,
+      backend: 'CUA' as const,
+      runtimeVersion: configuration.runtimeVersion,
+      supportsScreenshot: true,
+      supportsInput: true,
+      supportsPrimaryDisplay: true
+    }));
+    const createAdapter = vi.fn(() => adapter);
     const provider = new ComputerUseProvider(configuration, {
-      probe: async () => ({
-        available: true,
-        reasonCode: null,
-        platform: 'windows',
-        backend: 'CUA',
-        runtimeVersion: configuration.runtimeVersion,
-        supportsScreenshot: true,
-        supportsInput,
-        supportsPrimaryDisplay: true
-      }),
-      createAdapter: () => adapter
+      probe,
+      createAdapter
     });
     providers.push(provider);
     const binding = await bind(provider);
-    supportsInput = false;
-    await expect(binding.call({ code: '', timeoutMs: 100 }, signal())).rejects.toMatchObject({
+    expect(createAdapter).not.toHaveBeenCalled();
+    await binding.call({ code: 'return 1;', timeoutMs: 100 }, signal());
+    adapter.validateDesktop.mockRejectedValueOnce(
+      new ComputerUseError(
+        'COMPUTER_UNAVAILABLE',
+        'The interactive desktop is no longer available.'
+      )
+    );
+    await expect(
+      binding.call({ code: 'return 2;', timeoutMs: 100 }, signal())
+    ).rejects.toMatchObject({
       code: 'COMPUTER_UNAVAILABLE'
     });
-    expect(adapter.scripts).toEqual([]);
+    await binding.call({ code: 'return 3;', timeoutMs: 100 }, signal());
+    expect(probe).toHaveBeenCalledOnce();
+    expect(createAdapter).toHaveBeenCalledOnce();
+    expect(adapter.validateDesktop).toHaveBeenCalledTimes(3);
+    expect(adapter.scripts.map(({ code }) => code)).toEqual(['return 1;', 'return 3;']);
   });
 
   it('runs one code request and returns the native report plus images', async () => {
@@ -231,14 +250,17 @@ describe('Computer Use core', () => {
 
   it('keeps the warm Session across Runs and closes it on release', async () => {
     const adapter = new FakeAdapter();
-    const provider = providerFor(adapter);
-    const first = await bind(provider, 'run-1');
+    const createAdapter = vi.fn(() => adapter);
+    const provider = providerFor(adapter, createAdapter);
+    const sessionId = 'session-1';
+    const first = await bind(provider, 'run-1', sessionId);
     await first.call({ code: 'return 1;', timeoutMs: 5_000 }, signal());
     await first.close();
-    const second = await bind(provider, 'run-2');
+    const second = await bind(provider, 'run-2', sessionId);
     await second.call({ code: 'return 2;', timeoutMs: 5_000 }, signal());
+    expect(createAdapter).toHaveBeenCalledOnce();
     expect(adapter.closed).toBe(0);
-    await provider.releaseSession('session-run-1');
+    await provider.releaseSession(sessionId);
     expect(adapter.closed).toBe(1);
   });
 

@@ -198,8 +198,15 @@ export class RemoteComputerPipe implements TerminalPipe {
 function parseRequest(bytes: Buffer): ComputerUseInput {
   try {
     const input = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown;
+    // Reject even null before the common parser can normalize it as absent.
+    if (input !== null && typeof input === 'object' && Object.hasOwn(input, 'yieldMs'))
+      throw new ComputerUseError(
+        'COMPUTER_REQUEST_INVALID',
+        '`yieldMs` is not supported by marctl computer; it waits for the script result.'
+      );
     return parseComputerUseInput(input);
-  } catch {
+  } catch (error) {
+    if (error instanceof ComputerUseError && error.code === 'COMPUTER_REQUEST_INVALID') throw error;
     throw new ComputerUseError('COMPUTER_REQUEST_INVALID', 'Invalid Computer Use request.');
   }
 }
