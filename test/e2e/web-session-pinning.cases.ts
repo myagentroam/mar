@@ -151,7 +151,7 @@ function session(id: string, runnerTitle: string, pinOrder: number | null) {
   };
 }
 
-test('Scheduled tasks show scope-specific page titles and summaries', async ({ page }, info) => {
+test('Scheduled tasks use one page for both ownership filters', async ({ page }, info) => {
   await mockConsoleApi(page, 'MANAGED', ['session.schedule'], []);
   await page.route(/\/api\/scheduled-tasks(?:\?.*)?$/, (route) =>
     json(route, {
@@ -175,16 +175,16 @@ test('Scheduled tasks show scope-specific page titles and summaries', async ({ p
   await expect(mine.getByRole('heading', { name: '我的定时', level: 2 })).toBeVisible();
   await expect(mineSummary).toBeVisible();
 
-  await menu.getByRole('button', { name: '全部定时', exact: true }).click();
-  await expect(mine).toHaveCount(0);
-  const all = page.getByRole('region', { name: '全部定时', exact: true });
-  const title = all.getByRole('heading', { name: '全部定时', level: 2 });
-  const summary = all.getByText('查看你有权访问的所有定时任务。', { exact: true });
+  await expect(menu.getByRole('button')).toHaveText(['我的定时', '执行记录']);
+  await mine.getByRole('radio', { name: '仅我的', exact: true }).press('ArrowRight');
+  await expect(mine.getByRole('radio', { name: '全部可见', exact: true })).toBeChecked();
+  const title = mine.getByRole('heading', { name: '我的定时', level: 2 });
+  const summary = mine.getByText('查看你有权访问的所有定时任务。', { exact: true });
   await expect(title).toBeVisible();
   await expect(summary).toBeVisible();
-  const workspaceLabel = all.getByText('工作区', { exact: true });
-  const workspaceFilter = all.getByRole('combobox', { name: '工作区', exact: true });
-  const refresh = all.getByRole('button', { name: '刷新', exact: true });
+  const workspaceLabel = mine.getByText('工作区', { exact: true });
+  const workspaceFilter = mine.getByRole('combobox', { name: '工作区', exact: true });
+  const refresh = mine.getByRole('button', { name: '刷新', exact: true });
   await expect(workspaceFilter).toBeVisible();
   await expect(refresh).toBeVisible();
   // Measure in one frame while the Workbench sidebar can still be animating.
@@ -208,6 +208,7 @@ test('Scheduled tasks show scope-specific page titles and summaries', async ({ p
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(summary).toBeInViewport();
+  await expect(mine.getByRole('radiogroup', { name: '任务范围' })).toBeInViewport();
   await clock.click();
   await menu.getByRole('button', { name: '我的定时', exact: true }).click();
   await expect(menu).toBeHidden();
@@ -501,7 +502,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '定时任务', exact: true }).click();
-  const panel = page.getByRole('region', { name: /^(我的定时|全部定时)$/ });
+  const panel = page.getByRole('region', { name: '我的定时', exact: true });
   const scheduleMenu = page.getByRole('navigation', { name: '定时任务', exact: true });
   const header = page.locator('.workbench-header');
   const toggle = header.locator('.workbench-tree-toggle');
@@ -510,6 +511,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
     await page.getByRole('option', { name: option, exact: true }).click();
   };
   const clearWorkspace = async (surface: Locator) => {
+    await surface.getByRole('combobox', { name: '工作区', exact: true }).hover();
     await surface.getByRole('button', { name: '清空', exact: true }).click();
     await expect(surface.getByRole('combobox', { name: '工作区', exact: true })).toHaveAttribute(
       'placeholder',
@@ -561,8 +563,8 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   await expect(resizeSidebar).toBeHidden();
   await expect(header.getByRole('heading', { name: '我的定时' })).toBeVisible();
   await toggle.click();
-  await scheduleMenu.getByRole('button', { name: '全部定时', exact: true }).click();
-  await expect(header.getByRole('heading', { name: '全部定时' })).toBeVisible();
+  await panel.getByRole('radio', { name: '全部可见', exact: true }).check();
+  await expect(header.getByRole('heading', { name: '我的定时' })).toBeVisible();
   await expect(panel.getByRole('tablist')).toHaveCount(0);
   await expect(panel.locator('.card')).toHaveCount(3);
   expect(listRequests.at(-1)?.searchParams.get('mine')).toBe('false');
@@ -575,6 +577,12 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
     ['mine', 'false'],
     ['page', '1']
   ]);
+  await panel.getByRole('radio', { name: '仅我的', exact: true }).check();
+  await expect(panel.getByText('暂无可显示的定时任务。')).toBeVisible();
+  expect(listRequests.at(-1)?.searchParams.get('mine')).toBe('true');
+  expect(listRequests.at(-1)?.searchParams.get('nodeId')).toBe('node-1');
+  await panel.getByRole('radio', { name: '全部可见', exact: true }).check();
+  await expect(panel.locator('.card')).toHaveCount(1);
   await clearWorkspace(panel);
   await expect(panel.locator('.card')).toHaveCount(3);
   await page.locator('html').evaluate((element) => element.setAttribute('data-theme', 'daylight'));
@@ -898,7 +906,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   await recordsButton.click();
   const historyTable = editor.getByRole('table', { name: '执行记录列表', exact: true });
   await expect(historyTable.getByRole('row')).toHaveCount(2);
-  await expect(header.getByRole('heading', { name: '全部定时' })).toBeVisible();
+  await expect(header.getByRole('heading', { name: '我的定时' })).toBeVisible();
   expect(historyQueries.at(-1)?.searchParams.get('taskId')).toBe('task');
   await page.screenshot({
     path: info.outputPath('scheduled-task-history-desktop.png'),
@@ -943,6 +951,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   await expect(globalPager).toBeInViewport();
   await page.screenshot({ path: info.outputPath('scheduled-global-history-desktop.png') });
   await expect(globalHistory.getByRole('combobox')).toHaveCount(1);
+  await expect(globalHistory.getByRole('radiogroup', { name: '任务范围' })).toHaveCount(0);
   await filterWorkspace(globalHistory, 'project · Node A');
   await expect(globalTable.getByRole('button', { name: '检查构建' })).toHaveCount(0);
   await expect(globalTable.getByRole('button', { name: '另一个任务的记录' })).toBeVisible();
@@ -1017,7 +1026,7 @@ test('Scheduled tasks select a node, save multiple run times, and open execution
   const openAllSchedules = async () => {
     await clock.click();
     if (!(await scheduleMenu.isVisible())) await toggle.click();
-    await scheduleMenu.getByRole('button', { name: '全部定时', exact: true }).click();
+    await panel.getByRole('radio', { name: '全部可见', exact: true }).check();
   };
   const navigationCard = panel.locator('.card').filter({ hasText: '另一节点的相同任务 ID' });
   await openAllSchedules();

@@ -173,7 +173,7 @@ test('Session schedules identify an empty scope, lock creation, and exit for act
     animations: 'disabled'
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(scoped.getByRole('button', { name: '返回全部定时' })).toBeInViewport();
+  await expect(scoped.getByRole('button', { name: '返回我的定时' })).toBeInViewport();
   await expect(scoped.getByText(`当前会话：${title}`, { exact: true })).toBeInViewport();
   await page.screenshot({
     path: info.outputPath('session-schedules-empty-mobile.png'),
@@ -208,26 +208,27 @@ test('Session schedules identify an empty scope, lock creation, and exit for act
     target: { kind: 'existing', sessionId: session.externalSessionId }
   });
 
-  await scoped.getByRole('button', { name: '返回全部定时' }).click();
-  const all = page.getByRole('region', { name: '全部定时', exact: true });
-  await expect(all.getByRole('combobox', { name: '工作区' })).toBeVisible();
+  await scoped.getByRole('button', { name: '返回我的定时' }).click();
+  const mine = page.getByRole('region', { name: '我的定时', exact: true });
+  await expect(mine.getByRole('radio', { name: '全部可见', exact: true })).toBeChecked();
+  await expect(mine.getByRole('combobox', { name: '工作区' })).toBeVisible();
   await expect.poll(() => reads.at(-1)).toEqual({ mine: 'false', page: '1' });
 
   await page.getByRole('button', { name: '会话与通知', exact: true }).click();
   const activity = page.locator('.workbench-activity-panel:visible');
   await activity.getByRole('tab', { name: '通知', exact: true }).click();
   await activity.getByRole('button', { name: /^巡检已完成/ }).click();
-  await expect(all).toHaveCount(0);
+  await expect(mine).toHaveCount(0);
   await expect(conversation).toBeVisible();
 
   await openFromSession();
   await page.getByRole('button', { name: '定时任务', exact: true }).click();
   await page
     .getByRole('navigation', { name: '定时任务', exact: true })
-    .getByRole('button', { name: '全部定时', exact: true })
+    .getByRole('button', { name: '我的定时', exact: true })
     .click();
-  await expect(all).toBeVisible();
-  await expect.poll(() => reads.at(-1)).toEqual({ mine: 'false', page: '1' });
+  await expect(mine.getByRole('radio', { name: '仅我的', exact: true })).toBeChecked();
+  await expect.poll(() => reads.at(-1)).toEqual({ mine: 'true', page: '1' });
 
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
@@ -241,7 +242,7 @@ test('Session schedules identify an empty scope, lock creation, and exit for act
       'page'
     );
     await expect(page).not.toHaveURL(/\bview=schedules\b/);
-    await expect(all.or(scoped)).toHaveCount(0);
+    await expect(mine.or(scoped)).toHaveCount(0);
     await expect(activity).toBeHidden();
     await expect(conversation).toBeVisible();
   }

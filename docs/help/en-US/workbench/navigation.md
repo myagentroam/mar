@@ -1,6 +1,6 @@
 ---
 title: Work Mode, Nodes, and Workspaces
-lastUpdated: 2026-12-05
+lastUpdated: 2026-12-07
 ---
 
 # Work Mode, Nodes, and Workspaces
@@ -9,7 +9,7 @@ With focus in the Aside tab strip, content, or Composer, use `Ctrl+W` / `Alt+W` 
 
 Console provides two parallel modes: **Work** and **Conversation**. Work is the new name for the former **Nodes** top-level entry and opens the same Node → Workspace resource tree. Node management, Workspace tabs, Agent sessions, files, Git, and terminals work exactly as before. Conversation mode starts and continues conversations from published templates.
 
-Open the calendar icon beside **Work** to view [Scheduled tasks](sessions.md#scheduled-tasks). Use the secondary menu to switch among **My schedules**, **All schedules**, and **Execution records**. On mobile, tap the icon to enter **My schedules**, then tap it again to open the menu. Switching between Work, Chat, and Scheduled tasks does not open a drawer. When creating a schedule, choose its run target explicitly; the active Workspace is not assumed.
+Open the calendar icon beside **Work** to view [Scheduled tasks](sessions.md#scheduled-tasks). Use the secondary menu to switch between **My schedules** and **Execution records**. Use **Task scope** in **My schedules** to show only your own schedules or all schedules you can access. On mobile, tap the icon to enter **My schedules**, then tap it again to open the menu. Switching between Work, Chat, and Scheduled tasks does not open a drawer. When creating a schedule, choose its run target explicitly; the active Workspace is not assumed.
 
 Refreshing the Scheduled tasks page returns to **My schedules**. Selecting a session from **Sessions and Notifications** switches to Work or Conversation; a notification linked to a scheduled execution still opens that record. On mobile, going back closes an open secondary menu without leaving the Scheduled tasks page.
 

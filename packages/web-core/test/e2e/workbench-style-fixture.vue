@@ -52,7 +52,11 @@ import TerminalDock from '../../src/view/terminal/TerminalDock.vue';
 const gestureFixture = new URL(location.href).searchParams.has('send-gesture');
 const schedule = new URL(location.href).searchParams.get('schedule');
 const fixtureSchedule =
-  schedule === 'mine' || schedule === 'all' || schedule === 'history' ? schedule : undefined;
+  schedule === 'all'
+    ? 'mine'
+    : schedule === 'mine' || schedule === 'history'
+      ? schedule
+      : undefined;
 const scheduleRequest = async <T,>(): Promise<T> =>
   ({
     items: [],
@@ -620,6 +624,7 @@ if (composerFixture) {
   <ScheduledTasksPanel
     v-if="fixtureSchedule"
     :section="fixtureSchedule"
+    :ownership="schedule === 'all' ? 'all' : undefined"
     :mobile="mobile"
     :request="scheduleRequest"
   />

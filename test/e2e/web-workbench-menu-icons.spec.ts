@@ -53,7 +53,6 @@ const menus = [
     current: '我的定时',
     items: [
       ['我的定时', 'calendar-check'],
-      ['全部定时', 'calendar'],
       ['执行记录', 'clock']
     ]
   }

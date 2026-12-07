@@ -271,7 +271,8 @@ export interface WorkbenchApplicationView<ManagementSection extends string> {
     session: import('../view/schedule/scheduled-task-navigation.js').ScheduleSessionContext
   ) => void;
   selectScheduleSection: (
-    section: import('../view/schedule/scheduled-task-navigation.js').ScheduleSection
+    section: import('../view/schedule/scheduled-task-navigation.js').ScheduleSection,
+    ownership?: import('../view/schedule/scheduled-task-navigation.js').ScheduleOwnership
   ) => void;
   networkUnavailable: boolean;
   codeNavigationReady: boolean;

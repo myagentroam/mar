@@ -1,6 +1,6 @@
 ---
 title: Create and Manage Sessions
-lastUpdated: 2026-12-05
+lastUpdated: 2026-12-07
 ---
 
 # Create and Manage Sessions
@@ -97,9 +97,9 @@ Clicking the selected Workspace tree entry or jumping to an already open session
 
 ## Scheduled tasks
 
-Open the calendar-with-check icon beside **Work** to see **Scheduled tasks**, or open it from an existing session's menu to filter the same page to that session. **My schedules** shows tasks you currently own and can still access. **All schedules** includes other tasks you can see. Both pages can be filtered by Workspace; the node name distinguishes Workspaces with the same name. Task cards load 20 at a time. Select a page on desktop, or scroll to the bottom on mobile to load more automatically. Each task card shows its next run. Offline nodes may show only their last synced task summaries; editing and viewing execution records require an online node.
+Open the calendar-with-check icon beside **Work** to see **Scheduled tasks**, or open it from an existing session's menu to filter the same page to that session. **My schedules** defaults to **Only mine**, showing tasks you currently own and can still access. Set **Task scope** to **All visible** to include other tasks you have access to. You can filter either scope by Workspace; the node name distinguishes Workspaces with the same name. Task cards load 20 at a time. Select a page on desktop, or scroll to the bottom on mobile to load more automatically. Each task card shows its next run. Offline nodes may show only their last synced task summaries; editing and viewing execution records require an online node.
 
-**Session schedules** shows the current session name even if it has no tasks. Select **Back to all schedules** to return to the global list. New schedules created here are locked to this node, Workspace, and session. Opening a conversation notification leaves the schedules page and shows the target conversation.
+**Session schedules** shows the current session name even if it has no tasks. Select **Back to My schedules** to return to the global list with **All visible** selected. New schedules created here are locked to this node, Workspace, and session. Opening a conversation notification leaves the schedules page and shows the target conversation.
 
 1. Select **New schedule**, then choose an online node, a Workspace, and a run target. Reuse an existing session or choose **Create a session each time** and select an Agent and a fixed model. Selecting a model sets its default reasoning effort, which you can change if the model supports it. Existing sessions use their settings at trigger time. Hosted conversations do not support scheduling.
 2. Enter a name and a task prompt. In **Run times**, add one row for each clock time. Set it to **Once**, **Daily**, **Weekly**, or **Monthly**. For **Once**, the node suggests the next date for that time; you can change it. Weekly and monthly schedules can select multiple weekdays or days of the month. If a month has no day 31, that date is skipped. Overlapping times within one task trigger only once. Create separate tasks if different times need different prompts.
