@@ -20,135 +20,6 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
-test('Git Changes defaults to tree and confirms only the directory’s unstaged files', async ({
-  page
-}, testInfo) => {
-  const changes = [
-    { path: 'docs/design/SCHEDULED_SESSIONS.md', state: 'UNSTAGED', change: 'MODIFIED' },
-    { path: 'docs/design/SCHEDULED_SESSIONS.md', state: 'STAGED', change: 'MODIFIED' },
-    { path: 'docs/design/WEB_WORKBENCH.md', state: 'UNSTAGED', change: 'MODIFIED' },
-    { path: 'docs/design/notes.md', state: 'UNTRACKED', change: 'ADDED' },
-    { path: 'src/workspace/git.ts', state: 'UNSTAGED', change: 'MODIFIED' }
-  ].map((entry) => ({ ...entry, diffAvailable: true }));
-  const restoreRequests: unknown[] = [];
-  let remaining = changes;
-  let truncated = false;
-  let batchRestore = true;
-  await page.route('**/api/workspaces/workspace/**', (route) => {
-    const pathname = new URL(route.request().url()).pathname;
-    if (pathname.endsWith('/git/fetch'))
-      return route.fulfill({ json: { fetchFailed: false, updated: false } });
-    if (pathname.endsWith('/changes/restore')) {
-      const body = route.request().postDataJSON();
-      restoreRequests.push(body);
-      remaining = remaining.filter(
-        (entry) => entry.state !== 'UNSTAGED' || !body.paths.includes(entry.path)
-      );
-      return route.fulfill({ json: { restored: true } });
-    }
-    return route.fulfill({
-      json: pathname.endsWith('/changes')
-        ? {
-            batchRestore,
-            changes: remaining,
-            repositories: [
-              {
-                repositoryPath: '',
-                repositoryName: 'my-agent-roam',
-                physicalPath: '/home/example/my-agent-roam',
-                source: 'ROOT',
-                current: true,
-                branch: 'develop',
-                status: 'DIRTY',
-                changes: remaining,
-                changesTruncated: truncated,
-                tracking: { upstream: 'origin/develop', ahead: 1, behind: 0 }
-              },
-              {
-                repositoryPath: '.agents/skills/mar-forge',
-                repositoryName: 'mar-forge',
-                source: 'SUBMODULE',
-                branch: 'develop',
-                status: 'CLEAN',
-                changes: []
-              }
-            ]
-          }
-        : { files: { entries: [], nextCursor: null } }
-    });
-  });
-  await page.setViewportSize({ width: 1280, height: 1080 });
-  const open = async () => {
-    await page.goto(`${fixture.url}workbench-style.html?theme=dark&git-previews=1&locale=zh-CN`);
-    const inspector = page.getByRole('region', { name: 'Inspector fixture' });
-    await inspector.evaluate((element) => {
-      (element as HTMLElement).style.width = '520px';
-    });
-    await inspector.getByRole('tab', { name: 'Git 变更', exact: true }).click();
-    return inspector;
-  };
-  let inspector = await open();
-  const directory = () => inspector.getByRole('button', { name: 'docs/design', exact: true });
-  const action = () => inspector.getByRole('button', { name: '还原 docs/design 中未暂存的改动' });
-  await expect(directory()).toHaveAttribute('aria-expanded', 'true');
-  await expect(
-    inspector
-      .locator('.change-tree-folder')
-      .filter({ has: page.getByRole('button', { name: 'docs/design', exact: true }) })
-      .locator('.change-tree-count')
-  ).toHaveText('3');
-  await expect(inspector.locator('.change-directory')).toHaveCount(0);
-  await directory().click();
-  await expect(directory()).toHaveAttribute('aria-expanded', 'false');
-  await expect(inspector.getByText('WEB_WORKBENCH.md')).toHaveCount(0);
-  await directory().click();
-  await directory().hover();
-  await expect(action()).toHaveCSS('opacity', '1');
-  const screenshot = async (name: string) => {
-    const box = (await inspector.boundingBox())!;
-    const last = (await inspector.locator('.change-repository-empty').last().boundingBox())!;
-    await page.screenshot({
-      path: testInfo.outputPath(name),
-      animations: 'disabled',
-      scale: 'device',
-      clip: { x: box.x, y: box.y, width: box.width, height: last.y + last.height - box.y + 12 }
-    });
-  };
-  await screenshot('git-changes-tree.png');
-  await inspector.getByRole('button', { name: '以平铺列表查看变更' }).click();
-  await expect(inspector.locator('.change-directory').first()).toHaveText('docs/design');
-  await expect(directory()).toHaveCount(0);
-  await page.mouse.move(0, 0);
-  await screenshot('git-changes-flat.png');
-  inspector = await open();
-  await expect(inspector.getByRole('button', { name: '以树形视图查看变更' })).toBeVisible();
-  await inspector.getByRole('button', { name: '以树形视图查看变更' }).click();
-  await action().click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('2 个文件的未暂存改动');
-  await expect(dialog).toContainText('已暂存的改动和未跟踪文件将保留');
-  await dialog.getByRole('button', { name: '取消', exact: true }).click();
-  expect(restoreRequests).toEqual([]);
-  await action().click();
-  await dialog.getByRole('button', { name: '还原', exact: true }).click();
-  await expect(inspector.getByText('WEB_WORKBENCH.md')).toHaveCount(0);
-  await expect(inspector.getByText('SCHEDULED_SESSIONS.md')).toHaveCount(1);
-  await expect(inspector.getByText('notes.md')).toHaveCount(1);
-  expect(restoreRequests).toEqual([
-    { nodeId: 'node', paths: ['docs/design/SCHEDULED_SESSIONS.md', 'docs/design/WEB_WORKBENCH.md'] }
-  ]);
-  remaining = changes;
-  truncated = true;
-  inspector = await open();
-  await expect(directory()).toBeVisible();
-  await expect(action()).toHaveCount(0);
-  truncated = false;
-  batchRestore = false;
-  inspector = await open();
-  await expect(directory()).toBeVisible();
-  await expect(action()).toHaveCount(0);
-});
-
 test('Busy session list blocks its context menu through every trigger', async ({ page }) => {
   await page.goto(
     `${fixture.url}workbench-style.html?session-markers&list-state=busy&locale=en-US`
@@ -1841,20 +1712,19 @@ for (const theme of ['daylight', 'dark']) {
         expect((await row.boundingBox())!.height).toBeCloseTo(compactSize, 1);
       }
       const refresh = root.getByRole('button', { name: 'Refresh Git changes', exact: true });
-      const toggle = root.getByRole('button', { name: 'View changes as list', exact: true });
       await expect(root.locator('.repository-title-row .changes-refresh-button')).toHaveCount(1);
       const refreshBounds = (await refresh.boundingBox())!;
-      const toggleBounds = (await toggle.boundingBox())!;
       const titleBounds = (await root.locator('.repository-title-row').boundingBox())!;
       expect(refreshBounds.y + refreshBounds.height / 2).toBeCloseTo(
         titleBounds.y + titleBounds.height / 2,
         1
       );
-      expect(refreshBounds.x + refreshBounds.width).toBeLessThan(toggleBounds.x);
-      expect(toggleBounds.x + toggleBounds.width).toBeCloseTo(titleBounds.x + titleBounds.width, 1);
+      expect(refreshBounds.x + refreshBounds.width).toBeCloseTo(
+        titleBounds.x + titleBounds.width,
+        1
+      );
       expect(refreshBounds.height).toBeCloseTo(compactSize, 1);
       expect(refreshBounds.width).toBeCloseTo(compactSize, 1);
-      expect(toggleBounds.width).toBeCloseTo(compactSize, 1);
       await expect(root.locator('.repository-title-row strong')).toHaveCSS('font-weight', '500');
       await expect(root.locator('.repository-title-row strong')).toHaveCSS(
         'font-size',
@@ -1962,10 +1832,10 @@ for (const theme of ['daylight', 'dark']) {
       const { rowGap, pathToFileGap } = await root.evaluate((heading) => {
         const path = heading.querySelector('.repository-physical-path')!.getBoundingClientRect();
         const row = heading.nextElementSibling!;
-        const firstLabel = row.querySelector('.change-tree-name')!.getBoundingClientRect();
+        const file = row.querySelector('.change-file-name')!.getBoundingClientRect();
         return {
           rowGap: row.getBoundingClientRect().top - path.bottom,
-          pathToFileGap: firstLabel.top - path.bottom
+          pathToFileGap: file.top - path.bottom
         };
       });
       expect(rowGap).toBeCloseTo(0, 1);
