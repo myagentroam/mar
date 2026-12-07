@@ -31,6 +31,13 @@ const windows = list.windows ? list.windows : list;
 const target = windows.find((w) => String(w.title ?? '').includes('mar-cua-linux-fixture'));
 if (!target) throw new Error('fixture window not found: ' + windows.map((w) => w.title).join(','));
 const app = await cua.getApp({ pid: target.pid, windowId: target.window_id });
+let lateWindow;
+for (let i = 0; !lateWindow && i < 30; i++) {
+  const list = await cua.listWindows({});
+  lateWindow = (list.windows ?? list).find((w) => w.title === 'mar-cua-late-window');
+  if (!lateWindow) await cua.sleep(100);
+}
+if (!lateWindow) throw new Error('Late window did not map while AI CONTROL was active');
 // More than four captures are saved; display chooses only the requested pair.
 await mar.screenshot();
 await mar.screenshot();
@@ -43,8 +50,8 @@ await mar.display(window);
 await mar.display(desktop);
 const screen = await cua.call('get_screen_size', {});
 const before = await cua.call('get_cursor_position', {});
-// Physically click through the visible indicator's orange badge onto the X11 root.
-await cua.call('click', {scope:'desktop', x:11, y:11});
+// Physically click through the visible indicator's bottom edge onto the X11 root.
+await cua.call('click', {scope:'desktop', x:11, y:desktop.screenshot_height - 2});
 const goal = { x: 700, y: 240 };
 await cua.call('move_cursor', { ...goal, scope: 'desktop' });
 await cua.sleep(250);
@@ -110,7 +117,7 @@ try {
   const screenshot = join(docs, 'desktop.png');
   await copyFile(data.script.value.desktopFile, screenshot);
   await writeFile(join(docs, 'readme.md'), '![Desktop capture](desktop.png)\n');
-  // Check an edge pixel and the label plate: both are normally black on this fixture.
+  // Both the top edge and the badge must remain visible over the late window.
   const { data: rgb, info } = await sharp(await readFile(screenshot))
     .removeAlpha()
     .raw()

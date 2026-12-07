@@ -79,9 +79,8 @@ export class CuaDriverAdapter {
   /**
    * Reports whether this desktop can run Cua Driver input.
    *
-   * The Driver `metadata()` call carries no availability flag, so the probe asks
-   * for permissions instead and reports their own booleans. It never synthesises
-   * input, reads the clipboard or exposes the DBus address in the report.
+   * Use the Driver's platform permissions and, on Windows, confirm primary
+   * capture separately. Neither check sends input or publishes screenshot data.
    */
   async probe(): Promise<ComputerSupport> {
     const driver = await withTimeout(this.#load(), PROBE_TIMEOUT_MS);
@@ -106,9 +105,10 @@ export class CuaDriverAdapter {
     // Time out the read-only native call, not just its JS waiter: this Driver
     // can serve another task once the current task settles.
     const signal = AbortSignal.timeout(PROBE_TIMEOUT_MS);
-    let result: DriverToolResult;
+    const platform = platformName();
+    let permissions: DriverToolResult;
     try {
-      result = await driver.callTool('check_permissions', '{}', { signal });
+      permissions = await driver.callTool('check_permissions', '{}', { signal });
     } catch (error) {
       if (signal.aborted)
         throw new ComputerUseError('COMPUTER_TIMEOUT', 'The desktop probe timed out.', {
@@ -116,20 +116,27 @@ export class CuaDriverAdapter {
         });
       throw error;
     }
-    const report = parsePermissions(result.structuredJson);
-    const platform = platformName();
-    // `check_permissions` succeeding means the Driver answered, not that this
-    // desktop can be captured or driven. Each platform reports its own keys.
-    const capture = result.isError ? false : captureAvailable(platform, report);
-    const supportsInput = !result.isError && inputAvailable(platform, report);
+    const report = parsePermissions(permissions.structuredJson);
+    const supportsInput = !permissions.isError && inputAvailable(platform, report);
+    let captureError: string | undefined;
+    let capture = !permissions.isError && captureAvailable(platform, report);
+    if (platform === 'windows' && !permissions.isError) {
+      try {
+        capture = await probeWindowsPrimaryDisplay(driver, signal);
+      } catch {
+        // A capture failure does not invalidate the permission evidence already returned.
+        captureError = signal.aborted ? 'COMPUTER_TIMEOUT' : 'COMPUTER_PROBE_FAILED';
+      }
+    }
     return {
       available: capture || supportsInput,
-      reasonCode:
-        capture || supportsInput
-          ? null
-          : result.isError
-            ? 'COMPUTER_PERMISSIONS_UNAVAILABLE'
-            : 'COMPUTER_INPUT_UNAVAILABLE',
+      reasonCode: permissions.isError
+        ? 'COMPUTER_PERMISSIONS_UNAVAILABLE'
+        : !supportsInput
+          ? 'COMPUTER_INPUT_UNAVAILABLE'
+          : !capture
+            ? (captureError ?? 'COMPUTER_UNAVAILABLE')
+            : null,
       platform,
       supportsScreenshot: capture,
       supportsInput,
@@ -311,8 +318,8 @@ function linuxDisplayAvailable(report: Record<string, unknown>): boolean {
  * A successful call proves only that the Driver runs. On Linux `wayland` only
  * reports that a Wayland display exists; the native backend still refuses input
  * unless `wayland_enabled` says the user opted in, so availability requires it.
- * Windows reports no capture key and needs none, but a missing report still means
- * "not confirmed". macOS splits accessibility from screen recording.
+ * Windows reports no capture key; the adapter verifies capture with the Driver.
+ * macOS splits accessibility from screen recording.
  */
 export function captureAvailable(
   platform: ComputerSupport['platform'],
@@ -321,7 +328,24 @@ export function captureAvailable(
   if (report === undefined) return false;
   if (platform === 'linux') return linuxDisplayAvailable(report);
   if (platform === 'macos') return report['screen_recording'] === true;
-  return platform === 'windows';
+  return false;
+}
+
+async function probeWindowsPrimaryDisplay(
+  driver: DriverLike,
+  signal: AbortSignal
+): Promise<boolean> {
+  // Keep the capture out of the script's coordinate context. A capped image
+  // also leaves a scale entry until end_session; the probe needs native size only.
+  const result = await driver.callTool('get_desktop_state', '{"session":"mar-desktop-probe"}', {
+    signal
+  });
+  return (
+    !result.isError &&
+    result.images.some(
+      ({ mimeType, dataBase64, data }) => mimeType === 'image/png' && Boolean(dataBase64 ?? data)
+    )
+  );
 }
 
 /**

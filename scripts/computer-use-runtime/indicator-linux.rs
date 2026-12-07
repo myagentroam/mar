@@ -1,11 +1,13 @@
 //! A shaped, input-transparent X11 overlay. The owner pipe defines its lifetime.
 use std::{
     error::Error,
-    io::{self, Write},
+    io::{self, Read, Write},
+    os::fd::AsRawFd,
 };
 use x11rb::{
     connection::Connection,
-    protocol::{randr, shape, xproto::*},
+    protocol::{randr, shape, xproto::*, Event},
+    rust_connection::RustConnection,
     COPY_DEPTH_FROM_PARENT,
 };
 
@@ -47,7 +49,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         &CreateWindowAux::new()
             .background_pixel(orange)
             .override_redirect(1)
-            .save_under(1),
+            .save_under(1)
+            .event_mask(EventMask::VISIBILITY_CHANGE),
     )?
     .check()?;
     conn.change_property(
@@ -104,7 +107,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         &[],
     )?
     .check()?;
-    // Use a server-owned background pixmap so the label survives exposures without an event loop.
+    // The server repaints the label from its background pixmap after exposure.
     let badge = conn.generate_id()?;
     conn.create_pixmap(screen.root_depth, badge, window, 104, 26)?
         .check()?;
@@ -135,7 +138,52 @@ fn main() -> Result<(), Box<dyn Error>> {
     conn.map_window(window)?.check()?;
     println!("MAR_INDICATOR_READY");
     io::stdout().flush()?;
-    io::copy(&mut io::stdin().lock(), &mut io::sink())?;
+    keep_visible(&conn, window)?;
     conn.destroy_window(window)?.check()?;
     Ok(())
+}
+
+fn keep_visible(conn: &RustConnection, window: Window) -> Result<(), Box<dyn Error>> {
+    let mut owner = io::stdin().lock();
+    let mut fds = [
+        libc::pollfd {
+            fd: owner.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+        libc::pollfd {
+            fd: conn.stream().as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+    ];
+    loop {
+        // Drain before polling: x11rb can already have read events while waiting
+        // for a checked request. Restacking does not activate the window.
+        let mut obscured = false;
+        while let Some(event) = conn.poll_for_event()? {
+            if let Event::VisibilityNotify(event) = event {
+                obscured = event.state != Visibility::UNOBSCURED;
+            }
+        }
+        if obscured {
+            conn.configure_window(
+                window,
+                &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
+            )?
+            .check()?;
+            continue;
+        }
+        // SAFETY: poll borrows the live array of descriptors for this call only.
+        if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) } < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error.into());
+        }
+        if fds[0].revents != 0 && owner.read(&mut [0; 256])? == 0 {
+            return Ok(());
+        }
+    }
 }

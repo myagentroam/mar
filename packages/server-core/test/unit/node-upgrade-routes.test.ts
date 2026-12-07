@@ -5,29 +5,33 @@ import { hashOpaque } from '../../src/session-token.js';
 import { registerNodeUpgradeRoutes } from '../../src/node-upgrade-routes.js';
 import {
   NodeUpgradeProgress,
+  type NodeUpgradeAttemptRecord,
   type NodeUpgradeProgressStore,
   type StoredNodeUpgrade
 } from '../../src/node-upgrade-progress.js';
 
 describe('Node upgrade reporting endpoint', () => {
-  it.each(['rejected', 'timeout'] as const)(
-    'records a definite %s without treating an uncertain request as rejected',
+  it.each(['rejected', 'timeout', 'busy'] as const)(
+    'projects and records a manual upgrade with a %s receipt accurately',
     async (outcome) => {
       let record: StoredNodeUpgrade | null = null;
+      const history = new Map<string, NodeUpgradeAttemptRecord>();
       const store: NodeUpgradeProgressStore = {
         async updateNodeUpgrade<T>(
           _id: string,
           update: (current: StoredNodeUpgrade | null) => {
             next: StoredNodeUpgrade | null;
             result: T;
+            history?: NodeUpgradeAttemptRecord;
           }
         ) {
           const change = update(record);
           record = change.next;
+          if (change.history) history.set(change.history.attemptId, change.history);
           return change.result;
         },
         async listNodeUpgradeAttempts() {
-          return { attempts: [], total: 0 };
+          return { attempts: [...history.values()], total: history.size };
         }
       };
       const progress = new NodeUpgradeProgress(
@@ -36,9 +40,12 @@ describe('Node upgrade reporting endpoint', () => {
         async () => true
       );
       const failure =
-        outcome === 'rejected'
+        outcome !== 'timeout'
           ? new NodeRequestError(
-              { error: 'NODE_UPGRADE_REQUEST_INVALID', message: 'Rejected.' },
+              {
+                error: outcome === 'busy' ? 'NODE_UPGRADE_BUSY' : 'NODE_UPGRADE_REQUEST_INVALID',
+                message: 'Rejected.'
+              },
               'request',
               'node'
             )
@@ -90,10 +97,28 @@ describe('Node upgrade reporting endpoint', () => {
         };
         expect((await app.inject(input)).statusCode).toBe(409);
         const snapshot = await progress.snapshot('node');
-        expect(snapshot?.state).toBe(outcome === 'rejected' ? 'FAILED' : 'WAITING_FOR_RUNS');
+        expect(snapshot?.state).toBe(
+          outcome === 'rejected' ? 'FAILED' : outcome === 'timeout' ? 'WAITING_FOR_RUNS' : undefined
+        );
         expect(snapshot?.operationEnded).toBe(outcome === 'rejected' ? true : undefined);
-        await app.inject(input);
-        expect(requestNode).toHaveBeenCalledTimes(outcome === 'rejected' ? 2 : 1);
+        expect([...history.values()].map(({ state }) => state)).toEqual(
+          outcome === 'rejected' ? ['FAILED'] : []
+        );
+        const retry = await app.inject(input);
+        expect(requestNode).toHaveBeenCalledTimes(outcome === 'timeout' ? 1 : 2);
+        if (outcome === 'timeout') {
+          expect(retry.statusCode).toBe(202);
+          expect(retry.json()).toMatchObject({
+            status: 'PENDING_CONFIRMATION',
+            attemptId: snapshot!.attemptId
+          });
+          await progress.confirmConnection('node', snapshot!.attemptId, '1.2.3');
+          expect(history.size).toBe(0);
+          await progress.markAccepted('node', snapshot!.attemptId, 2);
+          expect([...history.values()]).toMatchObject([
+            { attemptId: snapshot!.attemptId, origin: 'MANUAL', state: 'WAITING_FOR_RUNS' }
+          ]);
+        }
       } finally {
         await app.close();
       }

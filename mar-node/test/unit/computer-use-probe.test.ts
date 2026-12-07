@@ -12,7 +12,7 @@ import { createTransientDriverFixture } from './support/computer-use-driver-fixt
  */
 
 describe('Computer Use support mapping', () => {
-  it('maps the exact Windows 0.73.3 payload to input and capture', () => {
+  it('maps Windows permissions to input, not capture', () => {
     const report = {
       elevated: false,
       integrity_level: 'medium',
@@ -21,7 +21,7 @@ describe('Computer Use support mapping', () => {
       post_message: true
     };
     expect(inputAvailable('windows', report)).toBe(true);
-    expect(captureAvailable('windows', report)).toBe(true);
+    expect(captureAvailable('windows', report)).toBe(false);
     // Without post_message the desktop answers but cannot receive input.
     expect(inputAvailable('windows', { ...report, post_message: false })).toBe(false);
     expect(inputAvailable('windows', undefined)).toBe(false);
@@ -49,6 +49,66 @@ describe('Computer Use support mapping', () => {
 });
 
 describe('Computer Use Session Driver validation', () => {
+  it.each([
+    {
+      name: 'PNG',
+      desktopResult: { isError: false, images: [{ mimeType: 'image/png', dataBase64: 'fixture' }] },
+      reasonCode: null
+    },
+    {
+      name: 'native capture failure',
+      desktopResult: { isError: true, images: [] },
+      reasonCode: 'COMPUTER_UNAVAILABLE'
+    },
+    {
+      name: 'reply without an image',
+      desktopResult: { isError: false, images: [] },
+      reasonCode: 'COMPUTER_UNAVAILABLE'
+    },
+    {
+      name: 'native capture exception',
+      desktopResult: 'throw' as const,
+      reasonCode: 'COMPUTER_PROBE_FAILED'
+    }
+  ])(
+    'checks Windows primary display with a $name response',
+    async ({ desktopResult, reasonCode }) => {
+      const capture = reasonCode === null;
+      const fixture = await createTransientDriverFixture({
+        failFirst: false,
+        desktopResult
+      });
+      const adapter = new CuaDriverAdapter({ runtimeDirectory: fixture.directory });
+      const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+      try {
+        Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+        await expect(adapter.probe()).resolves.toMatchObject({
+          supportsInput: true,
+          supportsScreenshot: capture,
+          supportsPrimaryDisplay: capture,
+          reasonCode
+        });
+        const validation = adapter.validateDesktop();
+        if (capture) await expect(validation).resolves.toBeUndefined();
+        else await expect(validation).rejects.toMatchObject({ code: reasonCode });
+        expect(fixture.calls).toEqual([
+          ['check_permissions', {}],
+          ['get_desktop_state', { session: 'mar-desktop-probe' }],
+          ['check_permissions', {}],
+          ['get_desktop_state', { session: 'mar-desktop-probe' }]
+        ]);
+        expect(fixture.attempts()).toBe(1);
+      } finally {
+        Object.defineProperty(process, 'platform', platform);
+        try {
+          await adapter.close();
+        } finally {
+          await fixture.remove();
+        }
+      }
+    }
+  );
+
   it('can validate again after a transient Driver creation failure', async () => {
     const fixture = await createTransientDriverFixture();
     const adapter = new CuaDriverAdapter({ runtimeDirectory: fixture.directory });

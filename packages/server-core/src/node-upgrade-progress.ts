@@ -161,12 +161,9 @@ export class NodeUpgradeProgress {
           createdAt: timestamp,
           updatedAt: timestamp
         };
-        return {
-          next,
-          result: { attemptId: next.attemptId, existing: false },
-          // An automatic reservation stays internal until dispatched or accepted: no history row.
-          ...(origin === 'AUTO' ? {} : { history: attemptRecord(nodeId, next) })
-        };
+        // Reserve the attempt for deduplication, but do not write history until
+        // the Node acknowledges it or we have a definite terminal outcome.
+        return { next, result: { attemptId: next.attemptId, existing: false } };
       },
       origin === 'AUTO' ? { autoPauseTarget: targetVersion } : undefined
     );
@@ -256,7 +253,9 @@ export class NodeUpgradeProgress {
       return {
         next,
         result: undefined,
-        ...(next === current ? {} : { history: attemptRecord(nodeId, next) })
+        ...(next === current || (next.state === 'WAITING_FOR_RUNS' && !next.requestAccepted)
+          ? {}
+          : { history: attemptRecord(nodeId, next) })
       };
     });
     this.onChange(nodeId, await this.snapshot(nodeId));
@@ -365,8 +364,8 @@ export class NodeUpgradeProgress {
       if (current?.state !== 'WAITING_FOR_RUNS' || current.attemptId !== attemptId)
         return { next: current, result: undefined };
       const timestamp = this.now();
-      // A cancelled manual or accepted automatic attempt is real history; an unaccepted
-      // automatic reservation never became public and leaves no record.
+      // Callers reconcile a confirmed cancellation; visibility of a pending
+      // reservation is not itself an acceptance receipt.
       if (!isVisibleAttempt(current)) return { next: null, result: undefined };
       return {
         next: null,
@@ -382,19 +381,19 @@ export class NodeUpgradeProgress {
     this.onChange(nodeId, await this.snapshot(nodeId));
   }
 
-  /** A busy Node never accepted the automatic attempt: drop it without progress or history. */
+  /** A busy Node never accepted the attempt: release its reservation without writing history. */
   async discardBusy(nodeId: string, attemptId: string): Promise<void> {
-    await this.store.updateNodeUpgrade(nodeId, (current) => {
+    const clearedVisible = await this.store.updateNodeUpgrade(nodeId, (current) => {
       if (
         current === null ||
         current.attemptId !== attemptId ||
         current.state !== 'WAITING_FOR_RUNS' ||
-        current.requestAccepted === true ||
-        (current.origin ?? 'MANUAL') !== 'AUTO'
+        current.requestAccepted === true
       )
-        return { next: current, result: undefined };
-      return { next: null, result: undefined };
+        return { next: current, result: false };
+      return { next: null, result: isVisibleAttempt(current) };
     });
+    if (clearedVisible) this.onChange(nodeId, await this.snapshot(nodeId));
   }
 
   async history(
