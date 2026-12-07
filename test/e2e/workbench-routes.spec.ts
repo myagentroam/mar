@@ -1371,7 +1371,34 @@ test('Fixed Workbench routes require Admin authorization and Files and Changes n
     });
     respond(socket, batchCommand, { restored: true });
     expect((await batchRestore).json()).toEqual({ restored: true });
+    const batchDelete = app.inject({
+      method: 'POST',
+      url: '/api/workspaces/workspace-1/changes/restore',
+      headers,
+      payload: {
+        nodeId,
+        worktreePath: linkedWorktreePath,
+        deleteUntracked: { paths: ['src/a.ts', 'src/b.ts'] }
+      }
+    });
+    const deleteCommand = await message(socket);
+    expect(deleteCommand.payload).toMatchObject({
+      operation: 'workspace.change.restore',
+      data: {
+        workspaceId: 'workspace-1',
+        worktreePath: linkedWorktreePath,
+        deleteUntracked: { paths: ['src/a.ts', 'src/b.ts'] }
+      }
+    });
+    respond(socket, deleteCommand, { restored: true });
+    expect((await batchDelete).json()).toEqual({ restored: true });
     for (const selection of [
+      { deleteUntracked: { paths: ['src/a.ts', 'src/a.ts'] } },
+      { deleteUntracked: { paths: ['src/a.ts'] }, path: 'src/a.ts', state: 'UNTRACKED' },
+      {
+        deleteUntracked: { paths: ['src/a.ts'] },
+        restoreToHead: { paths: ['src/a.ts'], removeAdded: [] }
+      },
       { restoreToHead: { paths: ['src/../other.ts'], removeAdded: [] } },
       { restoreToHead: { paths: ['src/linked.ts'], removeAdded: ['outside.ts'] } },
       {

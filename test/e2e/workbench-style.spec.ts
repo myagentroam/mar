@@ -30,12 +30,16 @@ test('Git Changes combines file states and confirms restore to HEAD', async ({
     { path: 'docs/design/new-staged.md', state: 'STAGED', change: 'ADDED' },
     { path: 'docs/design/notes.md', state: 'UNTRACKED', change: 'ADDED' },
     { path: 'src/workspace/git.ts', state: 'UNSTAGED', change: 'MODIFIED' },
+    { path: 'properties/local.md', state: 'UNTRACKED', change: 'ADDED' },
+    { path: 'properties/other.md', state: 'UNTRACKED', change: 'ADDED' },
     { path: 'draft.md', state: 'UNSTAGED', change: 'ADDED' }
   ].map((entry) => ({ ...entry, diffAvailable: true }));
   const restoreRequests: unknown[] = [];
-  let remaining = changes;
+  let remaining: ((typeof changes)[number] & { deleteUntrackedUnavailable?: true })[] = changes;
   let truncated = false;
   let restoreToHead = true;
+  let deleteUntrackedBatch = true;
+  let branch = 'develop';
   await page.route('**/api/workspaces/workspace/**', (route) => {
     const pathname = new URL(route.request().url()).pathname;
     if (pathname.endsWith('/git/fetch'))
@@ -49,13 +53,19 @@ test('Git Changes combines file states and confirms restore to HEAD', async ({
               (entry) =>
                 entry.state === 'UNTRACKED' || !body.restoreToHead.paths.includes(entry.path)
             )
-          : remaining.filter((entry) => entry.path !== body.path);
+          : body.deleteUntracked !== undefined
+            ? remaining.filter(
+                (entry) =>
+                  entry.state !== 'UNTRACKED' || !body.deleteUntracked.paths.includes(entry.path)
+              )
+            : remaining.filter((entry) => entry.path !== body.path);
       return route.fulfill({ json: { restored: true } });
     }
     return route.fulfill({
       json: pathname.endsWith('/changes')
         ? {
             restoreToHead,
+            deleteUntrackedBatch,
             changes: remaining,
             repositories: [
               {
@@ -64,7 +74,7 @@ test('Git Changes combines file states and confirms restore to HEAD', async ({
                 physicalPath: '/home/example/my-agent-roam',
                 source: 'ROOT',
                 current: true,
-                branch: 'develop',
+                branch,
                 status: 'DIRTY',
                 changes: remaining,
                 changesTruncated: truncated,
@@ -96,7 +106,18 @@ test('Git Changes combines file states and confirms restore to HEAD', async ({
   let inspector = await open();
   const directory = () => inspector.getByRole('button', { name: 'docs/design', exact: true });
   const action = () => inspector.getByRole('button', { name: '将 docs/design 还原到 HEAD' });
+  const view = () => inspector.getByRole('button', { name: '显示方式', exact: true });
+  const treeOption = page.getByRole('menuitemradio', { name: '目录树', exact: true });
+  const flatOption = page.getByRole('menuitemradio', { name: '平铺列表', exact: true });
   await expect(directory()).toHaveAttribute('aria-expanded', 'true');
+  const deleteFolder = (path: string) =>
+    inspector.getByRole('button', { name: `批量删除 ${path} 下的未跟踪文件`, exact: true });
+  await expect(deleteFolder('properties')).toBeVisible();
+  await expect(deleteFolder('docs/design')).toBeVisible();
+  await expect(inspector.getByRole('button', { name: '将 properties 还原到 HEAD' })).toHaveCount(0);
+  await expect(
+    inspector.getByRole('button', { name: '删除未跟踪文件 properties/local.md' })
+  ).toBeVisible();
   await expect(
     inspector
       .locator('.change-tree-folder')
@@ -139,8 +160,9 @@ test('Git Changes combines file states and confirms restore to HEAD', async ({
   await expect(directory()).toHaveAttribute('aria-expanded', 'false');
   await expect(inspector.getByText('WEB_WORKBENCH.md')).toHaveCount(0);
   await directory().click();
-  await directory().hover();
+  await page.mouse.move(0, 0);
   await expect(action()).toHaveCSS('opacity', '1');
+  await expect(deleteFolder('properties')).toHaveCSS('opacity', '1');
   const screenshot = async (name: string) => {
     const box = (await inspector.boundingBox())!;
     const last = (await inspector.locator('.change-repository-empty').last().boundingBox())!;
@@ -152,14 +174,26 @@ test('Git Changes combines file states and confirms restore to HEAD', async ({
     });
   };
   await screenshot('git-changes-tree.png');
-  await inspector.getByRole('button', { name: '以平铺列表查看变更' }).click();
+  await view().click();
+  await expect(treeOption).toBeChecked();
+  await expect(flatOption).not.toBeChecked();
+  await screenshot('git-changes-view-menu.png');
+  await flatOption.click();
+  await expect(view()).toHaveAttribute('aria-expanded', 'false');
   await expect(inspector.locator('.change-directory').first()).toHaveText('docs/design');
   await expect(directory()).toHaveCount(0);
   await page.mouse.move(0, 0);
   await screenshot('git-changes-flat.png');
   inspector = await open();
-  await expect(inspector.getByRole('button', { name: '以树形视图查看变更' })).toBeVisible();
-  await inspector.getByRole('button', { name: '以树形视图查看变更' }).click();
+  await view().press('ArrowDown');
+  await expect(flatOption).toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(view()).toBeFocused();
+  await expect(view()).toHaveAttribute('aria-expanded', 'false');
+  await view().press('ArrowDown');
+  await expect(treeOption).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(directory()).toBeVisible();
   await action().click();
   const dialog = page.getByRole('dialog');
   const screenshotDialog = (name: string) =>
@@ -217,6 +251,18 @@ test('Git Changes combines file states and confirms restore to HEAD', async ({
   await cancel.click();
   expect(restoreRequests).toHaveLength(2);
   await inspector.getByRole('button', { name: '删除未跟踪文件 docs/design/notes.md' }).click();
+  branch = 'review-branch';
+  const refresh = inspector.getByRole('button', { name: '刷新 Git 变更', exact: true });
+  await refresh.dispatchEvent('click');
+  await expect(inspector.getByText('review-branch', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: '删除', exact: true }).click();
+  await expect(page.getByText('待删除范围已更新，未执行删除。请检查后重新确认。')).toBeVisible();
+  await expect(inspector.getByText('notes.md', { exact: true })).toBeVisible();
+  expect(restoreRequests).toHaveLength(2);
+  branch = 'develop';
+  await refresh.click();
+  await expect(inspector.getByText('review-branch', { exact: true })).toHaveCount(0);
+  await inspector.getByRole('button', { name: '删除未跟踪文件 docs/design/notes.md' }).click();
   await dialog.getByRole('button', { name: '删除', exact: true }).click();
   await expect(inspector.getByText('notes.md', { exact: true })).toHaveCount(0);
   expect(restoreRequests[2]).toEqual({
@@ -232,16 +278,76 @@ test('Git Changes combines file states and confirms restore to HEAD', async ({
     nodeId: 'node',
     restoreToHead: { paths: ['draft.md'], removeAdded: ['draft.md'] }
   });
+  await deleteFolder('properties').click();
+  await expect(dialog).toContainText('2 个未跟踪文件');
+  await expect(dialog.getByRole('listitem')).toHaveText(['local.md', 'other.md']);
+  await expect(cancel).toBeFocused();
+  await screenshotDialog('git-confirm-folder-delete.png');
+  await cancel.click();
+  expect(restoreRequests).toHaveLength(4);
+  await deleteFolder('properties').click();
+  const previous = remaining;
+  remaining = [
+    ...previous,
+    { path: 'properties/late.md', state: 'UNTRACKED', change: 'ADDED', diffAvailable: true }
+  ];
+  // Refresh the underlying snapshot while the modal is open, as a Watch update would.
+  await refresh.dispatchEvent('click');
+  await expect(inspector.getByText('late.md', { exact: true })).toBeVisible();
+  await expect(dialog.getByRole('listitem')).toHaveText(['local.md', 'other.md']);
+  await dialog.getByRole('button', { name: '删除', exact: true }).click();
+  await expect(page.getByText('待删除范围已更新，未执行删除。请检查后重新确认。')).toBeVisible();
+  expect(restoreRequests).toHaveLength(4);
+  remaining = previous;
+  await refresh.click();
+  await expect(inspector.getByText('late.md', { exact: true })).toHaveCount(0);
+  await deleteFolder('properties').click();
+  await dialog.getByRole('button', { name: '删除', exact: true }).click();
+  await expect(deleteFolder('properties')).toHaveCount(0);
+  expect(restoreRequests[4]).toEqual({
+    nodeId: 'node',
+    deleteUntracked: { paths: ['properties/local.md', 'properties/other.md'] }
+  });
+  remaining = [
+    ...changes,
+    {
+      path: 'properties/link.md',
+      state: 'UNTRACKED',
+      change: 'ADDED',
+      diffAvailable: true,
+      deleteUntrackedUnavailable: true
+    }
+  ];
+  await refresh.click();
+  await expect(inspector.getByText('link.md', { exact: true })).toBeVisible();
+  const deleteLink = inspector.getByRole('button', { name: '删除未跟踪文件 properties/link.md' });
+  await expect(deleteLink).toHaveCount(0);
+  await deleteFolder('properties').click();
+  await expect(dialog.getByRole('listitem')).toHaveText(['local.md', 'other.md']);
+  await dialog.getByRole('button', { name: '删除', exact: true }).click();
+  await expect(deleteFolder('properties')).toHaveCount(0);
+  await expect(inspector.getByText('link.md', { exact: true })).toBeVisible();
+  expect(restoreRequests[5]).toEqual(restoreRequests[4]);
   remaining = changes;
   truncated = true;
   inspector = await open();
   await expect(directory()).toBeVisible();
   await expect(action()).toHaveCount(0);
+  await expect(deleteFolder('docs/design')).toHaveCount(0);
+  await expect(inspector.getByText('部分变更未显示，暂不能还原或批量删除。')).toHaveCount(1);
+  await expect(inspector.locator('.change-restore-blocked')).toHaveCount(0);
   truncated = false;
   restoreToHead = false;
   inspector = await open();
   await expect(directory()).toBeVisible();
   await expect(action()).toHaveCount(0);
+  await expect(directory()).toHaveAccessibleDescription('当前 Node 不支持还原到 HEAD。');
+  deleteUntrackedBatch = false;
+  inspector = await open();
+  await expect(deleteFolder('properties')).toHaveCount(0);
+  await expect(
+    inspector.getByRole('button', { name: '删除未跟踪文件 properties/local.md' })
+  ).toBeVisible();
 });
 
 test('Busy session list blocks its context menu through every trigger', async ({ page }) => {
@@ -1936,7 +2042,7 @@ for (const theme of ['daylight', 'dark']) {
         expect((await row.boundingBox())!.height).toBeCloseTo(compactSize, 1);
       }
       const refresh = root.getByRole('button', { name: 'Refresh Git changes', exact: true });
-      const toggle = root.getByRole('button', { name: 'View changes as list', exact: true });
+      const toggle = root.getByRole('button', { name: 'Changes view', exact: true });
       await expect(root.locator('.repository-title-row .changes-refresh-button')).toHaveCount(1);
       const refreshBounds = (await refresh.boundingBox())!;
       const toggleBounds = (await toggle.boundingBox())!;

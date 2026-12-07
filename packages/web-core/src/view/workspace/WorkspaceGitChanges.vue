@@ -8,7 +8,8 @@ import '@myagentroam/mar-ui/region-status.css';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { MarAlert } from '@myagentroam/mar-ui/alert';
 import { MarButton } from '@myagentroam/mar-ui/button';
-import { computed, ref, watch, watchEffect } from 'vue';
+import { MarDropdown, MarDropdownMenu, MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
+import { computed, h, ref, watch, watchEffect } from 'vue';
 import type { MessageType } from '../../model/message-feedback.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
@@ -19,7 +20,10 @@ import { translate } from '../../service/locale-preference-service.js';
 import type { WorkspaceGitService } from '../../service/workspace-git-service.js';
 import type { WorkspaceWatchTopicStatus } from '../../service/workspace-watch-service.js';
 import { changeKey, directoryRestoreKey } from '../../service/workspace-git-service.js';
-import { gitChangesViewPreferenceService } from '../../service/git-changes-view-preference-service.js';
+import {
+  gitChangesViewPreferenceService,
+  type GitChangesViewMode
+} from '../../service/git-changes-view-preference-service.js';
 import type { WorkspaceFileOperationTarget } from '../../service/workspace-file-operation-service.js';
 import type {
   ChangeEntry,
@@ -35,6 +39,8 @@ import {
 } from '../../util/workspace-git.js';
 import {
   buildGitChangeTree,
+  canDeleteUntrackedChange,
+  untrackedDeletePaths,
   groupGitChangeItems,
   headRestoreSelection,
   type GitChangeItem,
@@ -64,6 +70,7 @@ const {
   discoveryErrors: changeDiscoveryErrors,
   changesRefreshing,
   headRestoreSupported,
+  untrackedBatchDeleteSupported,
   restoringPath,
   loadChanges
 } = props.service;
@@ -108,7 +115,13 @@ const CHANGE_RENDER_BATCH = 200;
 const changeRenderLimit = ref(CHANGE_RENDER_BATCH);
 const changesContainer = ref<HTMLElement>();
 const loadMoreElements = ref<HTMLElement[]>([]);
-const { flat, toggle } = gitChangesViewPreferenceService();
+const { mode: viewMode, setMode: setViewMode } = gitChangesViewPreferenceService();
+const flat = computed(() => viewMode.value === 'flat');
+const viewModes = ['tree', 'flat'] as const satisfies readonly GitChangesViewMode[];
+const viewModeLabels = {
+  tree: 'fileTreeView.tree',
+  flat: 'generated.workspaceInspector.changesViewFlat'
+} as const;
 const collapsedDirectories = ref(new Map<string, Set<string>>());
 const repositoryItems = computed(() =>
   visibleChangeRepositories.value.map((repository) => ({
@@ -212,10 +225,22 @@ function repositoryKey(repository: ChangeRepository): string {
   return `${repository.source}:${repository.worktreePath ?? repository.repositoryPath}`;
 }
 
+// An unchanged relative path is not enough to reuse a destructive confirmation after a refresh.
+function confirmedRepository(repository: ChangeRepository) {
+  return repositoryItems.value.find(
+    ({ repository: candidate }) =>
+      repositoryKey(candidate) === repositoryKey(repository) &&
+      candidate.physicalPath === repository.physicalPath &&
+      candidate.branch === repository.branch &&
+      candidate.head === repository.head
+  );
+}
+
 function restoreUnavailable(
   repository: ChangeRepository,
   entry?: GitChangeItem
 ): string | undefined {
+  if (repository.changesTruncated) return translate('gitWorktrees.changesTruncated');
   if (entry && !entry.directory && entry.restoreUnavailable) {
     return translate(
       {
@@ -229,13 +254,101 @@ function restoreUnavailable(
   }
   if (headRestoreSupported?.value !== true)
     return translate('generated.workspaceInspector.restoreUnsupported');
-  if (repository.changesTruncated)
-    return translate('generated.workspaceInspector.restoreTruncated');
   return undefined;
 }
 
 function sameTarget(target: WorkspaceFileOperationTarget): boolean {
   return props.target?.nodeId === target.nodeId && props.target.workspaceId === target.workspaceId;
+}
+
+function folderRestoreUnavailable(
+  repository: ChangeRepository,
+  row: Extract<GitChangeTreeRow, { kind: 'folder' }>
+): string | undefined {
+  // The repository already explains an incomplete list; there is nothing to explain on an untracked-only row.
+  if (repository.changesTruncated || !row.hasTrackedChanges) return undefined;
+  return (
+    restoreUnavailable(repository) ??
+    (row.selection ? undefined : translate('generated.workspaceInspector.restoreFolderBlocked'))
+  );
+}
+
+function canDeleteUntrackedBatch(repository: ChangeRepository): boolean {
+  return !repository.changesTruncated && untrackedBatchDeleteSupported.value;
+}
+
+function folderDeleteKey(repository: ChangeRepository, path: string): string {
+  return `delete:${directoryRestoreKey(repository, path)}`;
+}
+
+async function deleteFolderUntracked(
+  repository: ChangeRepository,
+  path: string,
+  paths: readonly string[]
+): Promise<void> {
+  const target = props.target;
+  if (
+    !target ||
+    restoringPath.value !== undefined ||
+    !paths.length ||
+    !canDeleteUntrackedBatch(repository)
+  )
+    return;
+  const action = translate('generated.workspaceInspector.deleteUntrackedBatch');
+  try {
+    await MarMessageBox.confirm(
+      h('div', [
+        translate('generated.workspaceInspector.confirmFolderDeleteUntracked', {
+          repository: repository.repositoryName,
+          path,
+          count: paths.length
+        }),
+        h(
+          'ul',
+          { class: 'git-changes-confirm-files', tabindex: 0, 'aria-label': action },
+          paths.map((file) => h('li', { key: file }, file.slice(path.length + 1)))
+        )
+      ]),
+      action,
+      {
+        confirmButtonText: translate('generated.workspaceInspector.delete2'),
+        confirmButtonType: 'danger',
+        cancelButtonText: translate('generated.workspaceInspector.cancel3'),
+        type: 'warning'
+      }
+    );
+  } catch {
+    return;
+  }
+  if (!sameTarget(target)) return;
+  const current = confirmedRepository(repository);
+  if (
+    !current ||
+    !canDeleteUntrackedBatch(current.repository) ||
+    JSON.stringify(
+      untrackedDeletePaths(current.entries.filter((entry) => entry.path.startsWith(`${path}/`)))
+    ) !== JSON.stringify(paths)
+  ) {
+    notifyDeleteSelectionChanged();
+    return;
+  }
+  if (
+    (await props.service.deleteUntrackedBatch(
+      repository,
+      folderDeleteKey(repository, path),
+      paths,
+      target
+    )) &&
+    sameTarget(target)
+  )
+    emit(
+      'notice',
+      translate('generated.workspaceInspector.deletedUntrackedBatch', {
+        count: paths.length,
+        path
+      }),
+      'success'
+    );
 }
 
 async function restoreToHead(
@@ -279,9 +392,7 @@ async function restoreToHead(
     return;
   }
   if (!sameTarget(target)) return;
-  const current = repositoryItems.value.find(
-    ({ repository: candidate }) => repositoryKey(candidate) === repositoryKey(repository)
-  );
+  const current = confirmedRepository(repository);
   const currentSelection =
     current &&
     headRestoreSelection(
@@ -292,9 +403,6 @@ async function restoreToHead(
   // A background update must never expand or change what this confirmation authorized.
   if (
     !current ||
-    current.repository.branch !== repository.branch ||
-    current.repository.head !== repository.head ||
-    current.repository.physicalPath !== repository.physicalPath ||
     restoreUnavailable(current.repository) ||
     !currentSelection ||
     JSON.stringify(currentSelection) !== JSON.stringify(selection)
@@ -330,7 +438,15 @@ function gitGroupErrorMessage(error: PublicError): string {
   return errorMessage(new ApiError(error.code, error.message, error.parameters, error.details));
 }
 
-async function deleteUntracked(entry: ChangeEntry): Promise<void> {
+function notifyDeleteSelectionChanged(): void {
+  emit(
+    'notice',
+    translate('generated.workspaceInspector.deleteUntrackedSelectionChanged'),
+    'warning'
+  );
+}
+
+async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry): Promise<void> {
   const target = props.target;
   if (!target || restoringPath.value !== undefined) return;
   const path = workspaceChangePath(entry);
@@ -348,11 +464,16 @@ async function deleteUntracked(entry: ChangeEntry): Promise<void> {
   } catch {
     return;
   }
-  if (
-    sameTarget(target) &&
-    (await props.service.deleteUntrackedChange(entry, target)) &&
-    sameTarget(target)
-  ) {
+  if (!sameTarget(target)) return;
+  const current = confirmedRepository(repository)?.entries.find(
+    (candidate) =>
+      !candidate.directory && candidate.path === entry.path && canDeleteUntrackedChange(candidate)
+  );
+  if (!current || current.directory) {
+    notifyDeleteSelectionChanged();
+    return;
+  }
+  if ((await props.service.deleteUntrackedChange(current, target)) && sameTarget(target)) {
     emit('notice', translate('generated.workspaceInspector.deleted', { value0: path }), 'success');
   }
 }
@@ -494,28 +615,34 @@ async function deleteUntracked(entry: ChangeEntry): Promise<void> {
               >
                 <MarIcon :name="refreshBusy ? 'loading-action' : 'refresh'" />
               </button>
-              <button
+              <!-- @vue-generic {GitChangesViewMode} -->
+              <MarDropdown
                 v-if="repository.source === 'ROOT'"
-                v-tooltip="
-                  translate(
-                    flat
-                      ? 'generated.workspaceInspector.viewChangesAsTree'
-                      : 'generated.workspaceInspector.viewChangesAsList'
-                  )
-                "
-                class="changes-view-button file-explorer-utility-button mar-icon-button mar-icon-action"
-                :aria-label="
-                  translate(
-                    flat
-                      ? 'generated.workspaceInspector.viewChangesAsTree'
-                      : 'generated.workspaceInspector.viewChangesAsList'
-                  )
-                "
-                type="button"
-                @click="toggle"
+                placement="bottom-end"
+                :persistent="false"
+                @command="setViewMode"
               >
-                <MarIcon :name="flat ? 'session-tree' : 'session-list'" />
-              </button>
+                <button
+                  v-tooltip="translate('generated.workspaceInspector.changesViewLabel')"
+                  class="changes-view-button file-explorer-utility-button mar-icon-button mar-icon-action"
+                  :aria-label="translate('generated.workspaceInspector.changesViewLabel')"
+                  type="button"
+                >
+                  <MarIcon name="adjustments" />
+                </button>
+                <template #dropdown>
+                  <MarDropdownMenu>
+                    <MarDropdownItem
+                      v-for="mode in viewModes"
+                      :key="mode"
+                      :command="mode"
+                      :checked="viewMode === mode"
+                    >
+                      {{ translate(viewModeLabels[mode]) }}
+                    </MarDropdownItem>
+                  </MarDropdownMenu>
+                </template>
+              </MarDropdown>
             </div>
             <div class="repository-tags-row">
               <MarTag class="repository-kind" type="info" effect="plain">
@@ -610,6 +737,7 @@ async function deleteUntracked(entry: ChangeEntry): Promise<void> {
               class="change-path change-tree-path mar-inspector-row-action"
               :style="{ '--change-indent': row.depth }"
               :aria-expanded="row.expanded"
+              :aria-description="folderRestoreUnavailable(repository, row)"
               type="button"
               @click="toggleDirectory(repository, row.path)"
             >
@@ -624,29 +752,54 @@ async function deleteUntracked(entry: ChangeEntry): Promise<void> {
               "
               >{{ row.fileCount }}</small
             >
-            <MarButton
-              v-if="row.selection && !restoreUnavailable(repository)"
-              v-tooltip="translate('generated.workspaceInspector.restoreToHead')"
-              class="change-restore change-tree-restore mar-icon-action mar-icon-action--inline"
-              text
-              :icon="marIcon('undo')"
-              :loading="restoringPath === directoryRestoreKey(repository, row.path)"
-              :disabled="restoringPath !== undefined"
-              :aria-label="
-                translate('generated.workspaceInspector.restorePathToHead', {
-                  path: row.path
-                })
-              "
-              @click="
-                restoreToHead(
-                  repository,
-                  row.path,
-                  row.selection,
-                  'folder',
-                  directoryRestoreKey(repository, row.path)
-                )
-              "
-            />
+            <div class="change-folder-actions">
+              <MarButton
+                v-if="row.selection && !restoreUnavailable(repository)"
+                v-tooltip="translate('generated.workspaceInspector.restoreToHead')"
+                class="change-restore mar-icon-action mar-icon-action--inline"
+                text
+                :icon="marIcon('undo')"
+                :loading="restoringPath === directoryRestoreKey(repository, row.path)"
+                :disabled="restoringPath !== undefined"
+                :aria-label="
+                  translate('generated.workspaceInspector.restorePathToHead', {
+                    path: row.path
+                  })
+                "
+                @click="
+                  restoreToHead(
+                    repository,
+                    row.path,
+                    row.selection,
+                    'folder',
+                    directoryRestoreKey(repository, row.path)
+                  )
+                "
+              />
+              <MarButton
+                v-if="row.untrackedPaths.length && canDeleteUntrackedBatch(repository)"
+                v-tooltip="translate('generated.workspaceInspector.deleteUntrackedBatch')"
+                class="change-restore mar-icon-action mar-icon-action--inline"
+                text
+                :icon="marIcon('delete')"
+                :loading="restoringPath === folderDeleteKey(repository, row.path)"
+                :disabled="restoringPath !== undefined"
+                :aria-label="
+                  translate('generated.workspaceInspector.deleteFolderUntracked', {
+                    path: row.path
+                  })
+                "
+                @click="deleteFolderUntracked(repository, row.path, row.untrackedPaths)"
+              />
+              <span
+                v-if="folderRestoreUnavailable(repository, row)"
+                v-tooltip="folderRestoreUnavailable(repository, row)"
+                class="change-restore-blocked"
+                aria-hidden="true"
+              >
+                <MarIcon name="warning" />
+              </span>
+            </div>
           </li>
           <li
             v-else
@@ -718,7 +871,11 @@ async function deleteUntracked(entry: ChangeEntry): Promise<void> {
                 >
               </span>
               <MarButton
-                v-if="entry.state === 'UNTRACKED' || !restoreUnavailable(repository, entry)"
+                v-if="
+                  entry.state === 'UNTRACKED'
+                    ? canDeleteUntrackedChange(entry)
+                    : !restoreUnavailable(repository, entry)
+                "
                 v-tooltip="
                   translate(
                     entry.state === 'UNTRACKED'
@@ -741,7 +898,7 @@ async function deleteUntracked(entry: ChangeEntry): Promise<void> {
                 "
                 @click="
                   entry.state === 'UNTRACKED'
-                    ? deleteUntracked(entry)
+                    ? deleteUntracked(repository, entry)
                     : restoreToHead(
                         repository,
                         entry.path,
@@ -752,7 +909,7 @@ async function deleteUntracked(entry: ChangeEntry): Promise<void> {
                 "
               />
               <span
-                v-else
+                v-else-if="entry.state !== 'UNTRACKED' && !repository.changesTruncated"
                 class="change-restore-blocked"
                 v-tooltip="restoreUnavailable(repository, entry)"
                 :aria-label="restoreUnavailable(repository, entry)"
@@ -774,6 +931,14 @@ async function deleteUntracked(entry: ChangeEntry): Promise<void> {
 </template>
 
 <style scoped>
+:global(.git-changes-confirm-files) {
+  max-block-size: 10rem;
+  margin-block: 0.5rem 0;
+  padding-inline-start: 1.25em;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
 .git-fetch-notice {
   margin-block-end: 4px;
   inline-size: auto;
@@ -1129,7 +1294,7 @@ async function deleteUntracked(entry: ChangeEntry): Promise<void> {
 }
 
 .change-list .change-tree-path {
-  padding-inline-start: calc(2px + min(var(--change-indent) * 14px, 35%));
+  padding-inline-start: calc(2px + min(var(--change-indent) * 8px, 25%));
   gap: 0.35rem;
 }
 
@@ -1145,18 +1310,18 @@ async function deleteUntracked(entry: ChangeEntry): Promise<void> {
 }
 
 .change-list .change-tree-folder {
-  grid-template-columns: minmax(0, 1fr) auto 20px;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   min-height: 20px;
+}
+
+.change-folder-actions {
+  display: flex;
+  align-items: center;
+  min-inline-size: 20px;
 }
 
 .change-tree-count {
   font-variant-numeric: tabular-nums;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .change-tree-folder:not(:hover, :focus-within) .change-tree-restore:not([aria-busy='true']) {
-    opacity: 0;
-  }
 }
 
 .change-path-content {

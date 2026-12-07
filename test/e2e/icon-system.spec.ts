@@ -1088,7 +1088,7 @@ for (const mobile of [false, true]) {
         `${fixture.url}icon-system.html?navigation=1&count=${count}${mobile ? '&mobile=1' : ''}`
       );
       const trigger = page.locator('.activity-center-trigger');
-      const icon = trigger.locator('[data-mar-icon="recent-sessions"]');
+      const icon = trigger.locator('[data-mar-icon="activity-inbox"]');
       await expect(icon).toBeVisible();
       const bounds = await trigger.boundingBox();
       const entry = await page.locator('.activity-reference').boundingBox();
@@ -1196,7 +1196,7 @@ for (const { theme, locale } of [
       expect(bounds.x).toBeGreaterThanOrEqual(navigation.x);
       expect(bounds.x + bounds.width).toBeLessThanOrEqual(navigation.x + navigation.width);
       const otherIcons = await buttons
-        .locator('.mar-icon:not([data-mar-icon="recent-sessions"])')
+        .locator('.mar-icon:not([data-mar-icon="activity-inbox"])')
         .evaluateAll((elements) =>
           elements.map((element) => element.getBoundingClientRect().toJSON())
         );
@@ -1245,7 +1245,7 @@ for (const { theme, locale } of [
     const badge = trigger.locator('.activity-entry-count');
     await expect(badge).toHaveText('1');
     await expect(trigger.locator('.activity-entry-running')).toHaveCount(0);
-    const icon = (await trigger.locator('[data-mar-icon="recent-sessions"]').boundingBox())!;
+    const icon = (await trigger.locator('[data-mar-icon="activity-inbox"]').boundingBox())!;
     const marker = (await badge.boundingBox())!;
     expect(marker.x).toBeLessThan(icon.x + icon.width);
     expect(marker.x + marker.width).toBeGreaterThan(icon.x + icon.width);
@@ -1292,7 +1292,7 @@ for (const theme of ['dark', 'light']) {
       expect(geometry.right).toBeLessThanOrEqual(geometry.navRight);
       const rail = (await page.locator('.activity-rail').boundingBox())!;
       for (const icon of [
-        trigger.locator('[data-mar-icon="recent-sessions"]'),
+        trigger.locator('[data-mar-icon="activity-inbox"]'),
         page.locator('.nav-menu-button [data-mar-icon="workspace"]')
       ]) {
         const bounds = (await icon.boundingBox())!;

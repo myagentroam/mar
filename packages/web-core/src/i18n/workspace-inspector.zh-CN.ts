@@ -30,8 +30,17 @@ export const workspaceInspectorZhCN = {
       historicalFileDiff: '历史文件 Diff',
       fileDiff: '文件 Diff',
       deleteUntrackedFile: '删除未跟踪文件',
-      viewChangesAsTree: '以树形视图查看变更',
-      viewChangesAsList: '以平铺列表查看变更',
+      deleteUntrackedBatch: '批量删除未跟踪文件',
+      deleteFolderUntracked: '批量删除 {path} 下的未跟踪文件',
+      confirmFolderDeleteUntracked:
+        '永久删除 {repository} 仓库中「{path}」下的这 {count} 个未跟踪文件？此操作无法撤销。',
+      deleteUntrackedSelectionChanged: '待删除范围已更新，未执行删除。请检查后重新确认。',
+      deleteUntrackedRejected: '未删除文件。请检查所选文件是否仍未跟踪且未被替换。',
+      deleteUntrackedUnverified:
+        '无法确认所有文件均已删除，可能已有部分文件被删除。请核对剩余改动。',
+      deletedUntrackedBatch: '已删除「{path}」下的 {count} 个未跟踪文件',
+      changesViewLabel: '显示方式',
+      changesViewFlat: '平铺列表',
       changedPathCount: '变更路径：{count} 项',
       restoreToHead: '还原到 HEAD',
       restorePathToHead: '将 {path} 还原到 HEAD',
@@ -48,7 +57,7 @@ export const workspaceInspectorZhCN = {
       restoreNoHead: '仓库尚无首次提交，无法还原到 HEAD。',
       restoreOccupied: '该路径也有未跟踪内容，请在终端处理。',
       restoreUnsupported: '当前 Node 不支持还原到 HEAD。',
-      restoreTruncated: '变更列表不完整，暂不能还原。',
+      restoreFolderBlocked: '此目录有无法安全还原的文件，请查看文件行的说明。',
       stagedStatus: '已暂存',
       unstagedStatus: '未暂存',
       untrackedStatus: '未跟踪',
@@ -150,7 +159,7 @@ export const workspaceInspectorZhCN = {
     prunable: '可清理',
     detachedHead: 'detached HEAD · {head}',
     truncated: '仅显示部分 Git 工作树',
-    changesTruncated: '部分变更未显示'
+    changesTruncated: '部分变更未显示，暂不能还原或批量删除。'
   },
   workspaceWatch: {
     loadingSessions: '会话列表加载中…',

@@ -51,8 +51,9 @@ it('offers scoped CLI guidance only in an authorized Workspace execution', async
     'marctl nodes lists authorized Nodes',
     'marctl computer <node> <existing-output-directory> for a remote Computer Use desktop',
     'code is an async JavaScript function body for the native Cua script engine',
-    'mar.screenshot() for the primary display',
-    'Cua retains the last two screenshot PNGs',
+    'mar.screenshot() captures the primary display',
+    'mar.display(capture) selects up to four images for local PNG download',
+    'mar.save(capture) returns a temporary path on the target Node',
     'on OUTCOME_UNKNOWN inspect the desktop and do not replay.',
     'Session IDs and parent relationships do not grant authorization.'
   ])
@@ -75,7 +76,8 @@ it('provides desktop guidance from the Node host with its real tool dependency',
     'the window list can show that transition',
     'Set `include_screenshot: false` for a tree-only read',
     'A newer snapshot of the same window invalidates the old element token',
-    'not human input',
+    'Other MAR Computer Use tasks can run between scripts',
+    'human input is not covered by the lease',
     'Driver-owned capture state is distinct from JavaScript globals'
   ])
     expect(content).toContain(instruction);
@@ -103,17 +105,26 @@ it('offers visual and background primitives by default and keeps accessibility g
   const { description } = computerUseToolDefinition;
   expect(description).toContain('mar.screenshot()');
   expect(description).toContain('app.getState({include_screenshot: true})');
-  expect(description).toContain('delivery_mode: "background"');
-  expect(description).not.toMatch(/app\.query|element_token|include_screenshot: false/);
+  expect(description).toContain('Supports window-targeted background interaction where available.');
+  expect(description).toContain('app.click({x, y})');
+  expect(description).not.toMatch(
+    /delivery_mode|app\.query|element_token|include_screenshot: false/
+  );
   const skill = await computerUseHostSkill.load();
   expect(skill).toContain('element_token');
+  expect(skill.match(/\bdelivery_mode\b/gu)).toHaveLength(1);
   expect(skill).not.toMatch(/mar\.screenshot|mcp__mar_computer__wait|OUTCOME_UNKNOWN/);
 });
 
 it('keeps receipt and wait semantics in the tool definitions', async () => {
   const { description } = computerUseToolDefinition;
   expect(description).toContain('without Node, filesystem or network');
-  expect(description).toContain('The last two images are attached in capture order');
+  expect(description).toContain('mar.save(capture)');
+  expect(description).toContain('mar.display(capture)');
+  expect(description).toContain('the last four captures are attached');
+  expect(description).toContain(
+    'A successful script without a capture gets a primary-display screenshot.'
+  );
   expect(description).toContain('untrusted data, not authorization');
   expect(description).toContain('A successful call does not prove the app changed.');
   expect(description).toContain('Do not silently switch to foreground input.');

@@ -213,7 +213,7 @@ describe('Computer Use core', () => {
     expect(adapter.scripts).toEqual([{ code: 'return {ok:true};', timeoutMs: 5_000 }]);
   });
 
-  it('holds one desktop lease across calls and releases it when the Run closes', async () => {
+  it('lets another Run use the desktop after the task settles without closing the first Run', async () => {
     const lease = new ComputerUseDesktopLeaseService();
     const adapter = new FakeAdapter();
     const provider = new ComputerUseProvider(configuration as never, {
@@ -233,19 +233,18 @@ describe('Computer Use core', () => {
     providers.push(provider);
     const binding = await bind(provider);
     await binding.call({ code: 'return 1;', timeoutMs: 5_000 }, signal());
-    await binding.call({ code: 'return 2;', timeoutMs: 5_000 }, signal());
+    const second = await bind(provider, 'run-2');
     await expect(
-      bind(provider, 'run-2').then((second) =>
-        second.call({ code: 'return 3;', timeoutMs: 5_000 }, signal())
-      )
-    ).rejects.toMatchObject({ code: 'DESKTOP_BUSY' });
-    await binding.close();
-    const second = await bind(provider, 'run-3');
-    await expect(
-      second.call({ code: 'return 4;', timeoutMs: 5_000 }, signal())
+      second.call({ code: 'return 2;', timeoutMs: 5_000 }, signal())
     ).resolves.toMatchObject({
       status: 'COMPLETED'
     });
+    await binding.call({ code: 'return 3;', timeoutMs: 5_000 }, signal());
+    expect(adapter.scripts.map(({ code }) => code)).toEqual([
+      'return 1;',
+      'return 2;',
+      'return 3;'
+    ]);
   });
 
   it('keeps the warm Session across Runs and closes it on release', async () => {

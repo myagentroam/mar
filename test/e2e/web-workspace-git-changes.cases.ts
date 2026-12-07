@@ -1372,7 +1372,8 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   await expect(page.locator('.change-repository-empty')).toContainText(
     'GIT_SUBMODULE_MAPPING_MISSING'
   );
-  await page.getByRole('button', { name: '以平铺列表查看变更' }).click();
+  await page.getByRole('button', { name: '显示方式', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: '平铺列表', exact: true }).click();
   const rootChangeList = page.locator('.change-list > li.change-entry');
   await expect(rootChangeList.first()).toContainText('main.ts');
   await expect(
@@ -1410,11 +1411,11 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   await expect(deepFileHeading).toHaveCSS('flex-shrink', '0');
   await expect(deepDirectory).toHaveCSS('overflow', 'hidden');
   expect((await deepFileName.boundingBox())?.width ?? 0).toBeGreaterThan(24);
-  const modifiedStatus = rootChangeList.first().locator(':scope > span');
+  const modifiedStatus = rootChangeList.first().locator('.mar-file-change-status');
   await expect(modifiedStatus).toHaveText('M');
   await modifiedStatus.hover();
   await expect(page.getByRole('tooltip').filter({ hasText: 'MODIFIED' })).toHaveText('MODIFIED');
-  const stagedStatus = page.locator('.change-entry > small').filter({ hasText: /^S$/ });
+  const stagedStatus = page.locator('.change-layer-status').filter({ hasText: /^S$/ });
   await expect(stagedStatus).toHaveText('S');
   await stagedStatus.hover();
   await expect(page.getByRole('tooltip').filter({ hasText: '已暂存' })).toHaveText('已暂存');

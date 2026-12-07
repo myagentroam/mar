@@ -144,6 +144,9 @@ export function parseChangeEntries(
                 : 'UNTRACKED',
             change: typeof entry.change === 'string' ? entry.change : 'MODIFIED',
             diffAvailable: entry.diffAvailable === true,
+            ...(entry.deleteUntrackedUnavailable === true
+              ? { deleteUntrackedUnavailable: true as const }
+              : {}),
             ...(entry.restoreUnavailable === 'CONFLICT' ||
             entry.restoreUnavailable === 'RENAME' ||
             entry.restoreUnavailable === 'SUBMODULE' ||

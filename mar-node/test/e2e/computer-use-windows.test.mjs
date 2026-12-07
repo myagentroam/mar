@@ -10,7 +10,7 @@ import test from 'node:test';
 // Required:
 //   MAR_TEST_WINDOWS_DESKTOP_EXCLUSIVE=1
 //   MAR_TEST_COMPUTER_USE_RUNTIME=<extracted managed runtime dir with manifest.json>
-// Optional: MAR_TEST_COMPUTER_USE_RUNTIME_VERSION (defaults to the staged 0.16.0)
+// Optional: MAR_TEST_COMPUTER_USE_RUNTIME_VERSION (defaults to the supplied manifest)
 const enabled =
   process.platform === 'win32' && process.env.MAR_TEST_WINDOWS_DESKTOP_EXCLUSIVE === '1';
 
@@ -86,11 +86,13 @@ test(
       "await cua.call('type_text', { ...target, text: 'MAR 中文 café 😀' });",
       'await cua.sleep(300);',
       'const typed = (await read()).find((e) => e.role === "Edit");',
-      // Cua retains its two most recent attachments. Finish all target reads
-      // before putting the sentinel in front so screenshot acquisition cannot
+      // Finish all target screenshots before putting the sentinel in front so acquisition cannot
       // move the foreground during the background-click measurement.
       'const windowShot = await app.getState({ include_screenshot: true, full_output: true });',
       'const desktopShot = await mar.screenshot();',
+      'const savedDesktop = await mar.save(desktopShot);',
+      'await mar.display(windowShot);',
+      'await mar.display(desktopShot);',
       'const button = (await read()).find((e) => e.role === "Button" && e.label === "Increment");',
       // The fixture raises the sentinel in its handler. Cua foreground input
       // restores the previous foreground asynchronously and races the test.
@@ -108,7 +110,7 @@ test(
       '  route: background.route ?? null, effect: background.effect ?? null,',
       '  cursor: [before.x, before.y, after.x, after.y],',
       '  window: { w: windowShot.screenshot_width, h: windowShot.screenshot_height },',
-      '  desktop: { w: desktopShot.screenshot_width, h: desktopShot.screenshot_height }',
+      '  desktop: { w: desktopShot.screenshot_width, h: desktopShot.screenshot_height }, savedDesktop',
       '};'
     ].join('\n');
 
@@ -136,7 +138,9 @@ test(
           output,
           nodeDist,
           runtime,
-          runtimeVersion: process.env.MAR_TEST_COMPUTER_USE_RUNTIME_VERSION ?? '0.16.0',
+          runtimeVersion:
+            process.env.MAR_TEST_COMPUTER_USE_RUNTIME_VERSION ??
+            JSON.parse(await readFile(join(runtime, 'manifest.json'), 'utf8')).runtimeVersion,
           code,
           cancelCode,
           fixtureDir

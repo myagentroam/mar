@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import {
   access,
+  chmod,
   copyFile,
   mkdtemp,
   readFile,
@@ -509,8 +510,10 @@ test('Computer Use release accepts only a prepared runtime matching the source l
     const lock = await readComputerUseRuntimeLock();
     const source = join(directory, 'linux-x64');
     const entry = join(source, lock.entry);
+    const indicator = join(source, 'mar-computer-use-indicator');
     await mkdir(dirname(entry), { recursive: true });
     await writeFile(entry, 'runtime');
+    await writeFile(indicator, 'indicator', { mode: 0o755 });
     const identity = await expectedComputerUseRuntimeSource(
       lock,
       'linux-x64',
@@ -521,6 +524,14 @@ test('Computer Use release accepts only a prepared runtime matching the source l
       `${JSON.stringify(identity, null, 2)}\n`
     );
     await assert.doesNotReject(verifyPreparedComputerUseRuntime(source, lock, 'linux-x64'));
+    if (process.platform !== 'win32') {
+      await chmod(indicator, 0o644);
+      await assert.rejects(
+        verifyPreparedComputerUseRuntime(source, lock, 'linux-x64'),
+        /COMPUTER_RUNTIME_INDICATOR_INVALID/u
+      );
+      await chmod(indicator, 0o755);
+    }
     await writeFile(entry, 'tampered');
     await assert.rejects(
       verifyPreparedComputerUseRuntime(source, lock, 'linux-x64'),
@@ -534,6 +545,17 @@ test('Computer Use release accepts only a prepared runtime matching the source l
     await assert.rejects(
       verifyPreparedComputerUseRuntime(source, lock, 'linux-x64'),
       /COMPUTER_RUNTIME_SOURCE_IDENTITY_INVALID/u
+    );
+    await rm(indicator);
+    const incompleteIdentity = await expectedComputerUseRuntimeSource(
+      lock,
+      'linux-x64',
+      await computerUseRuntimeTreeSha256(source)
+    );
+    await writeFile(join(source, '.mar-runtime-source.json'), JSON.stringify(incompleteIdentity));
+    await assert.rejects(
+      verifyPreparedComputerUseRuntime(source, lock, 'linux-x64'),
+      /COMPUTER_RUNTIME_INDICATOR_INVALID/u
     );
   } finally {
     await rm(directory, { recursive: true, force: true });

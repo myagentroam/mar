@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 
 // Opt-in real-desktop E2E on Linux. It starts its own Xvfb display, keeps an
 // `xev -root -event mouse` client alive so the X server cannot reset the
-// pointer, and shows one xmessage window. Nothing touches the caller's desktop.
+// pointer, and uses xmessage windows as fixtures. Nothing touches the caller's desktop.
 //
 // Required: MAR_TEST_COMPUTER_USE_RUNTIME=<extracted managed runtime dir with manifest.json>
-// Optional: MAR_TEST_COMPUTER_USE_RUNTIME_VERSION (default 0.16.0)
+// Optional: MAR_TEST_COMPUTER_USE_RUNTIME_VERSION (defaults to the supplied manifest)
 const runtime = process.env.MAR_TEST_COMPUTER_USE_RUNTIME;
 const enabled = process.platform === 'linux' && Boolean(runtime);
 
@@ -32,14 +32,14 @@ const commandOk = (command, args, env) =>
   });
 
 test(
-  'managed Computer Use: window and primary-display PNGs plus real physical pointer movement',
+  'managed Computer Use: PNGs, an unobscured control indicator, and physical pointer movement',
   {
     skip: enabled ? false : 'Needs MAR_TEST_COMPUTER_USE_RUNTIME and a Linux X11 display.',
     timeout: 240_000
   },
   async () => {
     assert(runtime);
-    for (const tool of ['Xvfb', 'xev', 'xmessage', 'xwininfo'])
+    for (const tool of ['Xvfb', 'stdbuf', 'xev', 'xmessage', 'xwininfo'])
       assert(await commandOk('which', [tool]), `${tool} is required for this E2E`);
 
     const artifacts = process.env.MAR_TEST_ARTIFACT_DIR ?? tmpdir();
@@ -75,7 +75,18 @@ test(
       env.DISPLAY = `:${String(display).trim()}`;
       // A real X11 client on the root window keeps pointer state across queries;
       // without one, Xvfb resets the pointer and readback looks frozen.
-      start('xev', ['-root', '-event', 'mouse']);
+      const mouseLog = join(output, 'xev.log');
+      const eventOutput = await open(mouseLog, 'wx');
+      try {
+        children.push(
+          spawn('stdbuf', ['-oL', 'xev', '-root', '-event', 'mouse'], {
+            env,
+            stdio: ['ignore', eventOutput.fd, 'inherit']
+          })
+        );
+      } finally {
+        await eventOutput.close();
+      }
       start('xmessage', [
         '-title',
         'mar-cua-linux-fixture',
@@ -97,7 +108,9 @@ test(
             process.env.MAR_TEST_NODE_DIST ?? join(import.meta.dirname, '../../dist')
           ),
           runtime,
-          runtimeVersion: process.env.MAR_TEST_COMPUTER_USE_RUNTIME_VERSION ?? '0.16.0'
+          runtimeVersion:
+            process.env.MAR_TEST_COMPUTER_USE_RUNTIME_VERSION ??
+            JSON.parse(await readFile(join(runtime, 'manifest.json'), 'utf8')).runtimeVersion
         }),
         { flag: 'wx' }
       );
@@ -106,12 +119,32 @@ test(
         [join(import.meta.dirname, 'support/computer-use-linux-journey.mjs'), config],
         { env, stdio: ['ignore', 'pipe', 'pipe'] }
       );
+      children.push(journey);
       let log = '';
       for (const stream of [journey.stdout, journey.stderr])
         stream.on('data', (bytes) => {
           log = (log + bytes).slice(-32000);
         });
-      const status = await new Promise((done) => journey.on('close', done));
+      const journeyStatus = new Promise((done) => journey.on('close', done));
+      await waitFor(
+        () => commandOk('xwininfo', ['-name', 'AI CONTROL'], env),
+        'Control indicator did not appear',
+        5_000
+      );
+      // This ordinary window is mapped after the indicator and covers the badge
+      // and top edge. Keep it mapped until the journey has verified both pixels.
+      start('xmessage', [
+        '-title',
+        'mar-cua-late-window',
+        '-geometry',
+        '320x44+0+0',
+        '-borderwidth',
+        '0',
+        '-background',
+        'white',
+        'Late window'
+      ]);
+      const status = await journeyStatus;
       await writeFile(join(output, 'journey.log'), log);
       assert.equal(status, 0, log);
 
@@ -119,6 +152,11 @@ test(
       assert.equal(report.outcome, 'SUCCEEDED', JSON.stringify(report.error));
       assert.equal(report.completed, true);
       assert.equal(report.error, null, JSON.stringify(report.error));
+      assert.equal(report.savedCount, 6);
+      assert.equal(report.indicatorVisible, true);
+      const pointerEvents = await readFile(mouseLog, 'utf8');
+      assert.match(pointerEvents, /ButtonPress event,[^\n]*synthetic NO/u);
+      assert.equal(await commandOk('xwininfo', ['-name', 'AI CONTROL'], env), false);
 
       // Two independent PNGs: the fixture window and the primary display.
       assert.equal(report.images.length, 2, JSON.stringify(report.images));

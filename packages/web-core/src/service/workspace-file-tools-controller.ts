@@ -140,6 +140,22 @@ export function createWorkspaceFileToolsController(input: {
     onWorkspace: (workspace) => input.updateWorkspace(input.target.value?.nodeId ?? '', workspace),
     onBranch: input.updateBranch,
     onFailure: (error, operation) => {
+      if (operation === 'DELETE_UNTRACKED') {
+        if (error instanceof ApiError && error.code === 'GIT_CHANGE_RESTORE_UNVERIFIED')
+          input.notice(
+            translate('generated.workspaceInspector.deleteUntrackedUnverified'),
+            'error',
+            error
+          );
+        else if (error instanceof ApiError && error.code === 'GIT_CHANGE_RESTORE_UNAVAILABLE')
+          input.notice(
+            translate('generated.workspaceInspector.deleteUntrackedRejected'),
+            'warning',
+            error
+          );
+        else reportFailure(error, translate('generated.workspaceInspector.deleteUntrackedFile'));
+        return;
+      }
       if (operation !== 'RESTORE') return;
       if (error instanceof ApiError && error.code === 'GIT_CHANGE_RESTORE_UNVERIFIED')
         input.notice(translate('generated.workspaceInspector.restoreUnverified'), 'error', error);

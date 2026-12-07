@@ -24,7 +24,7 @@ Signatures show the resolved value after \`await\` (\`app.where()\` is synchrono
 - \`app.where()\` → \`{pid, window_id?}\`; includes \`window_id\` only for a pinned App.
 
 ### Window state and selectors
-- \`app.getState({include_screenshot?, include_accessibility_tree?, tree_format?, since?, full_output?} = {})\` → \`{pid, window_id, snapshot_id?, tree_markdown?, elements?, tree_diff?, screenshot_width?, screenshot_height?}\`; any captured image is an attachment, not a JS image value. Set \`include_screenshot: false\` for a tree-only read; \`tree_format\` is \`'markdown'\`, \`'elements'\` or \`'both'\`; \`since\` takes a snapshot ID or \`'latest'\`.
+- \`app.getState({include_screenshot?, include_accessibility_tree?, tree_format?, since?, full_output?} = {})\` → \`{pid, window_id, snapshot_id?, tree_markdown?, elements?, tree_diff?, screenshot_width?, screenshot_height?}\`; image bytes are not a JS value. Set \`include_screenshot: false\` for a tree-only read; \`tree_format\` is \`'markdown'\`, \`'elements'\` or \`'both'\`; \`since\` takes a snapshot ID or \`'latest'\`.
 - \`app.query({role?, name?, text?} = {})\` → up to 50 matching rows with \`window: {window_id, title}\` and fields such as \`role\`, \`label\` and \`value\`; \`text\` searches display-only rows, not actionable elements. Only rows with \`element_token\` are actionable by token.
 - \`app.waitFor({role?, name?, text?, nth?}, {gone?, value?, value_contains?, enabled?, selected?, timeout_ms?} = {})\` → \`{ok: true, observed, waited_ms}\` when the condition holds; throws otherwise. \`observed\` is a string or null. Supply at least one of \`role\`, \`name\` or \`text\`; \`nth\` selects a zero-based match for value, enabled or selected checks, which cannot be combined with \`gone: true\`.
 - \`app.verify(predicate | predicates, {timeout_ms?, stable_samples?, include_screenshot?} = {})\` → \`{status, stable, elapsed_ms, samples, predicates}\`; \`status\` is \`'satisfied'\`, \`'unsatisfied'\` or \`'unknown'\`. Example predicate: \`{element: {selector: {role: 'button', label_contains: 'Save'}, exists: true}}\`.
@@ -32,17 +32,19 @@ Signatures show the resolved value after \`await\` (\`app.where()\` is synchrono
 
 ### Window input
 \`on\` is a point \`[x, y]\` or \`{x, y}\` in the window screenshot, an \`element_token\` string, a row number from this App's last snapshot, or a selector \`{role?, name?, nth?}\`. Supported targets and delivery options depend on the action and OS. Pass \`undefined\` for an omitted target when passing a third argument.
-- \`app.click(on, {button?, count?, modifier?, delivery_mode?, from_zoom?} = {})\` → action receipt; \`button\` is \`'left'\`, \`'right'\` or \`'middle'\`; \`count\` is the number of clicks.
-- \`app.doubleClick(on, {delivery_mode?} = {})\` → action receipt for a double click.
-- \`app.rightClick(on, {delivery_mode?} = {})\` → action receipt for a right click.
-- \`app.typeText(text, on?, {delivery_mode?} = {})\` → action receipt; \`text\` is a string and \`on\` may be omitted for the focused target.
-- \`app.pressKey(key, on?, {modifiers?, delivery_mode?} = {})\` → action receipt; \`key\` is a name such as \`'return'\` and \`modifiers\` is a string array.
-- \`app.hotkey(keys, on?, {delivery_mode?} = {})\` → action receipt; \`keys\` is a string array or a \`'ctrl+s'\`-style chord.
-- \`app.scroll(on, direction = 'down', amount?, {by?, delivery_mode?} = {})\` → action receipt; direction is \`'up'\`, \`'down'\`, \`'left'\` or \`'right'\`; \`amount\` is the number of steps, and \`by\` is \`'line'\` or \`'page'\` where supported.
-- \`app.setValue(on, value, {delivery_mode?} = {})\` → action receipt; sets a supported control's value from a string.
-- \`app.drag([fromX, fromY], [toX, toY], {duration_ms?, steps?, button?, delivery_mode?} = {})\` → action receipt; both points use the window screenshot coordinates.
+- \`app.click(on, {button?, count?, modifier?, from_zoom?} = {})\` → action receipt; \`button\` is \`'left'\`, \`'right'\` or \`'middle'\`; \`count\` is the number of clicks.
+- \`app.doubleClick(on, options = {})\` → action receipt for a double click.
+- \`app.rightClick(on, options = {})\` → action receipt for a right click.
+- \`app.typeText(text, on?, options = {})\` → action receipt; \`text\` is a string and \`on\` may be omitted for the focused target.
+- \`app.pressKey(key, on?, {modifiers?} = {})\` → action receipt; \`key\` is a name such as \`'return'\` and \`modifiers\` is a string array.
+- \`app.hotkey(keys, on?, options = {})\` → action receipt; \`keys\` is a string array or a \`'ctrl+s'\`-style chord.
+- \`app.scroll(on, direction = 'down', amount?, {by?} = {})\` → action receipt; direction is \`'up'\`, \`'down'\`, \`'left'\` or \`'right'\`; \`amount\` is the number of steps, and \`by\` is \`'line'\` or \`'page'\` where supported.
+- \`app.setValue(on, value, options = {})\` → action receipt; sets a supported control's value from a string.
+- \`app.drag([fromX, fromY], [toX, toY], {duration_ms?, steps?, button?} = {})\` → action receipt; both points use the window screenshot coordinates.
 
-\`delivery_mode\` is \`'background'\` or \`'foreground'\` where supported. Some background routes require accessibility. A newer snapshot of the same window invalidates the old element token. The Driver requires a capture of the target window before accepting a window-coordinate click; without a current frame, capture the window again. For coordinates from a zoomed image, pass \`from_zoom: true\` to the click. If an action replaces or closes a window, the window list can show that transition without reading the old window.
+Where supported, input options accept \`delivery_mode\`: omit it for Cua's background-preferred default; \`'background'\` rules out escalation even if the operator enabled it, and \`'foreground'\` explicitly uses foreground input.
+
+Some background routes require accessibility. A newer snapshot of the same window invalidates the old element token. The Driver requires a capture of the target window before accepting a window-coordinate click; without a current frame, capture the window again. For coordinates from a zoomed image, pass \`from_zoom: true\` to the click. If an action replaces or closes a window, the window list can show that transition without reading the old window.
 
 ### Driver tools without a dedicated script method
 - \`cua.call(name, args = {})\` → the named, script-allowed Driver tool's native result; \`args\` is a JSON object.
@@ -53,6 +55,6 @@ Signatures show the resolved value after \`await\` (\`app.where()\` is synchrono
 \`cua.computer.target\` is the platform string, not a function.
 
 ### Desktop lease
-- The desktop lease coordinates MAR callers, not human input. Other input may interfere with a task on the same desktop, including one that is still stopping.
+- The desktop lease lasts for one Computer Use task, including while it is stopping. Other MAR Computer Use tasks can run between scripts; human input is not covered by the lease.
 - A Driver session can stay warm across Runs in the same MAR Session. Driver-owned capture state is distinct from JavaScript globals.`;
 }

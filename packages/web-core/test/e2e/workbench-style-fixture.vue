@@ -903,6 +903,7 @@ if (composerFixture) {
             :service="toolGit"
             :target="toolTarget"
             @open="openFixtureChange"
+            @notice="(message, type) => (fileFeedback = { message, type })"
           />
           <WorkspaceGitHistory
             v-else-if="inspectorFixture && tool === 'history' && visible"

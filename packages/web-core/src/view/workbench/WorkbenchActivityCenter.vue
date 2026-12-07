@@ -188,7 +188,7 @@ onBeforeUnmount(() => {
         :aria-expanded="open"
         @click.stop="toggle"
       >
-        <MarIcon name="recent-sessions" aria-hidden="true" />
+        <MarIcon name="activity-inbox" aria-hidden="true" />
         <span
           v-if="service.unreadCount.value > 0"
           class="activity-entry-count mar-activity-count-badge"

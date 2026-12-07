@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -8,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 const config = JSON.parse(await readFile(process.argv[2], 'utf8'));
 const load = (file) => import(pathToFileURL(join(config.nodeDist, file)).href);
 const { MarComputerUseProvider } = await load('runner/mar-agent/computer-use.js');
+const sharp = createRequire(join(config.nodeDist, 'computer-use/cua-adapter.js'))('sharp');
 
 const provider = new MarComputerUseProvider({
   enabled: true,
@@ -29,18 +31,34 @@ const windows = list.windows ? list.windows : list;
 const target = windows.find((w) => String(w.title ?? '').includes('mar-cua-linux-fixture'));
 if (!target) throw new Error('fixture window not found: ' + windows.map((w) => w.title).join(','));
 const app = await cua.getApp({ pid: target.pid, windowId: target.window_id });
-// This first PNG must be dropped; the two subsequent PNGs stay in capture order.
+let lateWindow;
+for (let i = 0; !lateWindow && i < 30; i++) {
+  const list = await cua.listWindows({});
+  lateWindow = (list.windows ?? list).find((w) => w.title === 'mar-cua-late-window');
+  if (!lateWindow) await cua.sleep(100);
+}
+if (!lateWindow) throw new Error('Late window did not map while AI CONTROL was active');
+// More than four captures are saved; display chooses only the requested pair.
+await mar.screenshot();
+await mar.screenshot();
+await mar.screenshot();
 await mar.screenshot();
 const window = await app.getState({ include_screenshot: true, full_output: true });
 const desktop = await mar.screenshot();
+const desktopFile = await mar.save(desktop);
+await mar.display(window);
+await mar.display(desktop);
 const screen = await cua.call('get_screen_size', {});
 const before = await cua.call('get_cursor_position', {});
+// Physically click through the visible indicator's bottom edge onto the X11 root.
+await cua.call('click', {scope:'desktop', x:11, y:desktop.screenshot_height - 2});
 const goal = { x: 700, y: 240 };
 await cua.call('move_cursor', { ...goal, scope: 'desktop' });
 await cua.sleep(250);
 const after = await cua.call('get_cursor_position', {});
 console.log('cursor', before.x, before.y, '->', after.x, after.y);
 return {
+  desktopFile,
   window: {
     title: target.title,
     width: window.screenshot_width ?? window.window_bounds?.width ?? 0,
@@ -55,6 +73,7 @@ return {
 `;
 
 let report;
+let capturePaths = [];
 try {
   const signal = new AbortController().signal;
   const started = await binding.call(
@@ -73,6 +92,77 @@ try {
     signal
   );
   const data = result.data;
+  assert.equal(data.script?.ok, true, result.content);
+  assert.equal(data.script.indicatorWarning, undefined, result.content);
+  assert.equal(data.script.captureWarning, undefined, result.content);
+  const saved = data.script.savedImages;
+  assert.equal(saved.length, 6);
+  assert.match(result.content, /savedImages=/u);
+  capturePaths = saved.map(({ path }) => path);
+  assert.equal(data.script.value.desktopFile, saved[5].path);
+  for (const [index, { path, id, mimeType }] of saved.entries()) {
+    assert.equal(id, index + 1);
+    assert.equal(mimeType, 'image/png');
+    assert.equal((await readFile(path)).subarray(1, 4).toString('ascii'), 'PNG');
+  }
+  for (const [index, image] of result.images.entries())
+    assert.deepEqual(
+      Buffer.from(image.dataBase64, 'base64'),
+      await readFile(saved[4 + index].path)
+    );
+
+  // Copy the Node-local file to the fixture workspace and embed it in a document.
+  const docs = join(config.output, 'docs');
+  await mkdir(docs);
+  const screenshot = join(docs, 'desktop.png');
+  await copyFile(data.script.value.desktopFile, screenshot);
+  await writeFile(join(docs, 'readme.md'), '![Desktop capture](desktop.png)\n');
+  // Both the top edge and the badge must remain visible over the late window.
+  const { data: rgb, info } = await sharp(await readFile(screenshot))
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  for (const [x, y] of [
+    [1, 1],
+    [11, 11]
+  ]) {
+    const offset = (y * info.width + x) * info.channels;
+    assert.deepEqual(
+      [...rgb.subarray(offset, offset + 3)],
+      [255, 128, 0],
+      'AI CONTROL was not visible'
+    );
+  }
+
+  async function exec(code) {
+    return binding.call({ name: 'mcp__mar_computer__exec', arguments: { code } }, signal);
+  }
+  const automatic = await exec('return 42;');
+  assert.equal(automatic.data.script?.ok, true, automatic.content);
+  assert.equal(automatic.data.script.value, 42);
+  assert.equal(automatic.data.script.savedImages.length, 1);
+  assert.equal(automatic.images?.length, 1);
+  assert.deepEqual([automatic.images[0].width, automatic.images[0].height], [1024, 768]);
+  capturePaths.push(automatic.data.script.savedImages[0].path);
+  const defaultImages = await exec('for (let i = 0; i < 5; i++) await mar.screenshot();');
+  assert.equal(defaultImages.data.script?.ok, true, defaultImages.content);
+  assert.equal(defaultImages.data.script.savedImages.length, 5);
+  assert.equal(defaultImages.images?.length, 4);
+  capturePaths.push(...defaultImages.data.script.savedImages.map(({ path }) => path));
+  const failure = await exec('throw new Error("fixture failure");');
+  assert.equal(failure.data.script?.ok, false, failure.content);
+  assert.equal(failure.images, undefined);
+  assert.equal(failure.data.script.savedImages, undefined);
+  const partial = await exec('await mar.screenshot(); throw new Error("fixture failure");');
+  assert.equal(partial.data.script?.ok, false, partial.content);
+  assert.equal(partial.images?.length, 1);
+  assert.equal(partial.data.script.savedImages.length, 1);
+  capturePaths.push(partial.data.script.savedImages[0].path);
+  const refused = await exec(`const shot = await mar.screenshot();
+    await cua.call('get_window_state', {screenshot_out_file: await mar.save(shot)});`);
+  assert.equal(refused.data.script?.ok, false, refused.content);
+  assert.equal(refused.data.script.error.code, 'invalid_args');
+  capturePaths.push(refused.data.script.savedImages[0].path);
   report = {
     status: data.status,
     outcome: data.outcome,
@@ -81,6 +171,8 @@ try {
     error: data.script?.error ?? null,
     calls: (data.script?.calls ?? []).map((row) => `${row.call}:${row.op}:${row.ok}`),
     console: data.script?.console ?? [],
+    savedCount: saved.length,
+    indicatorVisible: true,
     images: (result.images ?? []).map((image) => {
       const bytes = Buffer.from(image.dataBase64, 'base64');
       return {
@@ -127,9 +219,24 @@ try {
   assert.equal(timedOut.data.outcome, 'OUTCOME_UNKNOWN', timedOut.content);
   assert.equal(timedOut.data.script?.error?.kind, 'timeout', timedOut.content);
   assert.equal(timedOut.data.script.calls[0]?.op, 'get_cursor_position', timedOut.content);
+  assert.equal(timedOut.images, undefined);
   report.timeout = timedOut.data;
+
+  // An idle MCP Run does not block the binding used by the CLI, even after a timeout.
+  const remote = await provider.bindRemote('remote:linux-e2e', signal);
+  assert(remote, 'no remote Computer Use binding');
+  const next = await remote.call(
+    { code: 'return await mar.screenshot();', timeoutMs: 20_000 },
+    signal
+  );
+  assert.equal(next.status, 'COMPLETED');
+  assert.equal(next.script?.ok, true, next.message);
+  assert.equal(next.images?.[0]?.mimeType, 'image/png');
+  report.remoteScreenshot = true;
 } finally {
   await binding.close();
+  // Check after detach, before disposing the still-warm Driver.
+  for (const path of capturePaths) await assert.rejects(readFile(path), { code: 'ENOENT' });
   await provider.dispose();
 }
 await writeFile(join(config.output, 'report.json'), JSON.stringify(report, null, 2), {

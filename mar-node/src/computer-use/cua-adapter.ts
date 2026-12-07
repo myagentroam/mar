@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
+import { startComputerUseIndicator } from './indicator.js';
 import {
   canUseDesktop,
   ComputerUseError,
@@ -29,7 +30,7 @@ import {
 
 export const CUA_DRIVER_ENTRY = 'node_modules/@trycua/cua-driver/dist/index.js';
 const PROBE_TIMEOUT_MS = 15_000;
-// Transport limit; the pinned Driver itself keeps only the last two images.
+// The managed Driver selects up to four attachments, independently of saved files.
 const MAX_IMAGES = 4;
 
 export interface CuaAdapterOptions {
@@ -78,9 +79,8 @@ export class CuaDriverAdapter {
   /**
    * Reports whether this desktop can run Cua Driver input.
    *
-   * The Driver `metadata()` call carries no availability flag, so the probe asks
-   * for permissions instead and reports their own booleans. It never synthesises
-   * input, reads the clipboard or exposes the DBus address in the report.
+   * Use the Driver's platform permissions and, on Windows, confirm primary
+   * capture separately. Neither check sends input or publishes screenshot data.
    */
   async probe(): Promise<ComputerSupport> {
     const driver = await withTimeout(this.#load(), PROBE_TIMEOUT_MS);
@@ -105,9 +105,10 @@ export class CuaDriverAdapter {
     // Time out the read-only native call, not just its JS waiter: this Driver
     // can serve another task once the current task settles.
     const signal = AbortSignal.timeout(PROBE_TIMEOUT_MS);
-    let result: DriverToolResult;
+    const platform = platformName();
+    let permissions: DriverToolResult;
     try {
-      result = await driver.callTool('check_permissions', '{}', { signal });
+      permissions = await driver.callTool('check_permissions', '{}', { signal });
     } catch (error) {
       if (signal.aborted)
         throw new ComputerUseError('COMPUTER_TIMEOUT', 'The desktop probe timed out.', {
@@ -115,20 +116,27 @@ export class CuaDriverAdapter {
         });
       throw error;
     }
-    const report = parsePermissions(result.structuredJson);
-    const platform = platformName();
-    // `check_permissions` succeeding means the Driver answered, not that this
-    // desktop can be captured or driven. Each platform reports its own keys.
-    const capture = result.isError ? false : captureAvailable(platform, report);
-    const supportsInput = !result.isError && inputAvailable(platform, report);
+    const report = parsePermissions(permissions.structuredJson);
+    const supportsInput = !permissions.isError && inputAvailable(platform, report);
+    let captureError: string | undefined;
+    let capture = !permissions.isError && captureAvailable(platform, report);
+    if (platform === 'windows' && !permissions.isError) {
+      try {
+        capture = await probeWindowsPrimaryDisplay(driver, signal);
+      } catch {
+        // A capture failure does not invalidate the permission evidence already returned.
+        captureError = signal.aborted ? 'COMPUTER_TIMEOUT' : 'COMPUTER_PROBE_FAILED';
+      }
+    }
     return {
       available: capture || supportsInput,
-      reasonCode:
-        capture || supportsInput
-          ? null
-          : result.isError
-            ? 'COMPUTER_PERMISSIONS_UNAVAILABLE'
-            : 'COMPUTER_INPUT_UNAVAILABLE',
+      reasonCode: permissions.isError
+        ? 'COMPUTER_PERMISSIONS_UNAVAILABLE'
+        : !supportsInput
+          ? 'COMPUTER_INPUT_UNAVAILABLE'
+          : !capture
+            ? (captureError ?? 'COMPUTER_UNAVAILABLE')
+            : null,
       platform,
       supportsScreenshot: capture,
       supportsInput,
@@ -168,33 +176,59 @@ export class CuaDriverAdapter {
     readonly code: string;
     readonly timeoutMs: number;
     readonly signal: AbortSignal;
+    readonly createCaptureDirectory: () => Promise<string>;
   }): Promise<ScriptRunResult> {
     const driver = await this.#load();
-    // A stop while the Driver was still loading is provably pre-dispatch, so it
-    // is reported as such instead of as an unknown desktop effect.
-    if (input.signal.aborted)
-      throw new ComputerUseError(
-        'COMPUTER_STOPPED_BEFORE_DISPATCH',
-        'The task stopped before the script was dispatched.'
-      );
-    const started = Date.now();
-    let result: DriverToolResult;
+    assertBeforeDispatch(input.signal);
+    const captureDirectory = await input.createCaptureDirectory();
+    assertBeforeDispatch(input.signal);
+    let indicator;
     try {
-      result = await driver.callTool(
-        'run_script',
-        JSON.stringify({
-          script: input.code,
-          timeout_ms: input.timeoutMs
-        })
-      );
-    } catch (error) {
+      indicator = await startComputerUseIndicator(this.options.runtimeDirectory);
+    } catch (cause) {
+      assertBeforeDispatch(input.signal);
       throw new ComputerUseError(
-        'COMPUTER_ACTION_UNKNOWN',
-        'The Cua Driver did not return a script receipt; desktop effects are unknown.',
-        { cause: error }
+        'COMPUTER_INDICATOR_UNAVAILABLE',
+        'Could not show the AI CONTROL indicator.',
+        { cause }
       );
     }
-    return projectScript(result, Date.now() - started);
+    let indicatorWarning =
+      indicator === undefined ? 'AI CONTROL indicator is unavailable on this desktop.' : undefined;
+    let projected: ScriptRunResult;
+    try {
+      // Closing the indicator and releasing the lease cannot race a native call.
+      assertBeforeDispatch(input.signal);
+      const started = Date.now();
+      const result = await driver
+        .callTool(
+          'run_script',
+          JSON.stringify({
+            script: input.code,
+            timeout_ms: input.timeoutMs,
+            mar_capture_directory: captureDirectory
+          })
+        )
+        .catch((cause: unknown) => {
+          throw new ComputerUseError(
+            'COMPUTER_ACTION_UNKNOWN',
+            'The Cua Driver did not return a script receipt; desktop effects are unknown.',
+            { cause }
+          );
+        });
+      projected = await projectScript(result, Date.now() - started);
+    } finally {
+      const exit = await indicator?.close();
+      if (exit === 'lost')
+        indicatorWarning = 'AI CONTROL indicator disappeared before task cleanup.';
+      else if (exit === 'cleanup-failed') indicatorWarning = 'AI CONTROL indicator cleanup failed.';
+    }
+    return indicatorWarning === undefined
+      ? projected
+      : {
+          ...projected,
+          report: { ...projected.report, indicatorWarning }
+        };
   }
 
   async close(): Promise<void> {
@@ -203,12 +237,11 @@ export class CuaDriverAdapter {
     const driver = this.#driver;
     this.#driver = undefined;
     this.#loading = undefined;
-    if (driver === undefined) return;
     // Official order: finish the native session, then release the FFI handle.
     try {
-      await driver.shutdown();
+      await driver?.shutdown();
     } finally {
-      driver.uniffiDestroy();
+      driver?.uniffiDestroy();
     }
   }
 
@@ -255,6 +288,14 @@ export class CuaDriverAdapter {
   }
 }
 
+function assertBeforeDispatch(signal: AbortSignal): void {
+  if (signal.aborted)
+    throw new ComputerUseError(
+      'COMPUTER_STOPPED_BEFORE_DISPATCH',
+      'The task stopped before the script was dispatched.'
+    );
+}
+
 export function platformName(): ComputerSupport['platform'] {
   if (process.platform === 'win32') return 'windows';
   if (process.platform === 'darwin') return 'macos';
@@ -277,8 +318,8 @@ function linuxDisplayAvailable(report: Record<string, unknown>): boolean {
  * A successful call proves only that the Driver runs. On Linux `wayland` only
  * reports that a Wayland display exists; the native backend still refuses input
  * unless `wayland_enabled` says the user opted in, so availability requires it.
- * Windows reports no capture key and needs none, but a missing report still means
- * "not confirmed". macOS splits accessibility from screen recording.
+ * Windows reports no capture key; the adapter verifies capture with the Driver.
+ * macOS splits accessibility from screen recording.
  */
 export function captureAvailable(
   platform: ComputerSupport['platform'],
@@ -287,7 +328,24 @@ export function captureAvailable(
   if (report === undefined) return false;
   if (platform === 'linux') return linuxDisplayAvailable(report);
   if (platform === 'macos') return report['screen_recording'] === true;
-  return platform === 'windows';
+  return false;
+}
+
+async function probeWindowsPrimaryDisplay(
+  driver: DriverLike,
+  signal: AbortSignal
+): Promise<boolean> {
+  // Keep the capture out of the script's coordinate context. A capped image
+  // also leaves a scale entry until end_session; the probe needs native size only.
+  const result = await driver.callTool('get_desktop_state', '{"session":"mar-desktop-probe"}', {
+    signal
+  });
+  return (
+    !result.isError &&
+    result.images.some(
+      ({ mimeType, dataBase64, data }) => mimeType === 'image/png' && Boolean(dataBase64 ?? data)
+    )
+  );
 }
 
 /**
@@ -349,6 +407,16 @@ async function projectScript(
   const uncertain =
     result.errorCode === 'COMPUTER_ACTION_UNKNOWN' || kind === 'timeout' || kind === 'interrupted';
   const failed = result.isError || parsed['ok'] === false;
+  const savedImages = Array.isArray(parsed['saved_images'])
+    ? parsed['saved_images'].flatMap((value: unknown) => {
+        const row = objectOf(value);
+        const { id, path, mimeType } = row;
+        return typeof id === 'number' && typeof path === 'string' && typeof mimeType === 'string'
+          ? [{ id, path, mimeType }]
+          : [];
+      })
+    : [];
+  const captureWarning = nullableString(parsed['capture_warning']);
   const report: ComputerScriptResult = {
     ok: !failed,
     ...(failed ? {} : { value: parsed['value'] }),
@@ -371,6 +439,8 @@ async function projectScript(
     calls,
     console: consoleEntries.slice(0, 200),
     consoleTruncated: parsed['console_truncated'] === true || consoleEntries.length > 200,
+    ...(savedImages.length === 0 ? {} : { savedImages }),
+    ...(captureWarning === null ? {} : { captureWarning }),
     driverCalls: numberOr(parsed['driver_calls'] ?? calls.length, calls.length),
     maxCalls: numberOr(parsed['max_calls'], 0),
     elapsedMs: numberOr(parsed['elapsed_ms'], elapsedMs)

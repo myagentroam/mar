@@ -16,7 +16,10 @@ import { dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { computerRuntimeTargets } from './computer-runtime-packages.mjs';
-import { buildCuaScriptExtension } from './computer-use-runtime/build-native.mjs';
+import {
+  buildCuaScriptExtension,
+  computerUseIndicatorExecutable
+} from './computer-use-runtime/build-native.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const lockPath = resolve(root, 'scripts/computer-use-runtime.lock.json');
@@ -247,6 +250,14 @@ export async function verifyPreparedComputerUseRuntime(source, lock, targetId) {
       .filter((key) => JSON.stringify(actual[key]) !== JSON.stringify(expected[key]))
       .map((key) => `${key}=${JSON.stringify(actual[key])}!=${JSON.stringify(expected[key])}`);
     throw new Error(`COMPUTER_RUNTIME_SOURCE_IDENTITY_INVALID: ${diff.join(' ')}`);
+  }
+  if (targetId.startsWith('linux-') || targetId.startsWith('darwin-')) {
+    // The tree digest covers bytes, not mode. Reject a candidate that would fail before dispatch.
+    const indicator = await stat(resolve(source, computerUseIndicatorExecutable)).catch(
+      () => undefined
+    );
+    if (!indicator?.isFile() || (process.platform !== 'win32' && (indicator.mode & 0o100) === 0))
+      throw new Error('COMPUTER_RUNTIME_INDICATOR_INVALID');
   }
   return actual;
 }

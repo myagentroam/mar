@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { copyFile, readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -21,6 +21,7 @@ const { MarAgentRunner } = await load('runner/mar-agent-runner.js');
 const { MarComputerUseProvider } = await load('runner/mar-agent/computer-use.js');
 const { ComputerUseDesktopLeaseService } = await load('computer-use/session.js');
 const lease = new ComputerUseDesktopLeaseService();
+const assertDesktopReleased = () => lease.acquire()();
 // `runtime` is the activated managed runtime directory (manifest.json inside).
 const provider = new MarComputerUseProvider(
   { enabled: true, runtimeDirectory: runtime, runtimeVersion: config.runtimeVersion },
@@ -183,6 +184,17 @@ provider.bind = async (input) => {
         pictures.push(bytes);
         await writeFile(join(output, `runner-image-${pictures.length}.png`), bytes, { flag: 'wx' });
       }
+      const script = result.data.script;
+      if (!cancelling && script?.ok) {
+        assert.equal(script.indicatorWarning, undefined, result.content);
+        assert.equal(script.savedImages.length, 2);
+        assert.equal(script.value.savedDesktop, script.savedImages[1].path);
+        for (const [index, capture] of script.savedImages.entries()) {
+          const saved = await readFile(capture.path);
+          assert.deepEqual(saved, pictures[index]);
+        }
+        await copyFile(script.value.savedDesktop, join(output, 'saved-desktop.png'));
+      }
       return result;
     }
   };
@@ -271,16 +283,19 @@ try {
   // The script asked for the primary display and one window picture; both PNG
   // attachments must reach the model through the real MCP result.
   assert.equal(pictures.length, 2);
+  const normalPictures = pictures.slice();
   for (const picture of pictures) assert.equal(picture.subarray(1, 4).toString('ascii'), 'PNG');
   const exec = finished.find((r) => r.data.script?.ok === true);
   assert(exec, 'the desktop script did not report success');
+  for (const capture of exec.data.script.savedImages)
+    await assert.rejects(readFile(capture.path), { code: 'ENOENT' });
   const ops = exec.data.script.calls.map((row) => row.op);
   assert(ops.includes('mar.screenshot'), `missing mar.screenshot row: ${ops.join(',')}`);
   assert(ops.includes('get_window_state'), `missing get_window_state row: ${ops.join(',')}`);
   // Every row is the Driver receipt, so a refusal keeps its own detail.
   for (const row of exec.data.script.calls)
     assert.equal(typeof row.call, 'number', 'Driver call sequence number was dropped');
-  assert.equal(lease.holder(), undefined);
+  assertDesktopReleased();
   cancelling = true;
   explicitCancel = true;
   stage = 0;
@@ -293,10 +308,11 @@ try {
       (r) =>
         r.runId === runId &&
         r.data?.stopReason === 'CANCELLED' &&
-        r.data.script?.value === 'finished'
+        r.data.script?.value === 'finished' &&
+        r.data.script.savedImages?.length === 1
     )
   );
-  assert.equal(lease.holder(), undefined);
+  assertDesktopReleased();
   explicitCancel = false;
   stage = 0;
   runId = 'async-cancel';
@@ -307,7 +323,7 @@ try {
   assert(results.some((r) => r.runId === runId && r.code === 'COMPUTER_WAIT_CANCELLED'));
   // A stopped Run cannot read its terminal receipt; the explicit cancel above
   // proves the receipt remains available while the binding is open.
-  assert.equal(lease.holder(), undefined);
+  assertDesktopReleased();
   await controller.dispose();
   // The fixture process owns the desktop side of the evidence, so its log is
   // folded into the same report the test asserts over.
@@ -327,7 +343,7 @@ try {
         results,
         events,
         fixtureLog,
-        images: pictures.map((bytes) => ({
+        images: normalPictures.map((bytes) => ({
           bytes: bytes.length,
           magic: bytes.subarray(1, 4).toString('ascii'),
           width: bytes.readUInt32BE(16),

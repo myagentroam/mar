@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
+  workspaceChangeDeleteUntrackedSchema,
   workspaceChangeHeadRestoreSchema,
   workspaceGitSettingsSchema,
   workspaceFileReferenceSchema,
@@ -1458,6 +1459,7 @@ export function registerWorkspaceRoutes(input: {
       state?: unknown;
       paths?: unknown;
       restoreToHead?: unknown;
+      deleteUntracked?: unknown;
       repositoryPath?: unknown;
       worktreePath?: unknown;
     };
@@ -1479,6 +1481,10 @@ export function registerWorkspaceRoutes(input: {
       const headSelection = workspaceChangeHeadRestoreSchema.safeParse(request.body);
       if (!headSelection.success) return sendError(reply, 400, 'GIT_CHANGE_RESTORE_UNAVAILABLE');
       selection = { restoreToHead: headSelection.data.restoreToHead };
+    } else if ('deleteUntracked' in request.body) {
+      const parsed = workspaceChangeDeleteUntrackedSchema.safeParse(request.body);
+      if (!parsed.success) return sendError(reply, 400, 'GIT_CHANGE_RESTORE_UNAVAILABLE');
+      selection = { deleteUntracked: parsed.data.deleteUntracked };
     } else {
       const { path, state } = request.body;
       if (

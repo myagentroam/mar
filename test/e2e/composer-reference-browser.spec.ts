@@ -186,15 +186,16 @@ test('mixed results render once and session selection removes the trigger in one
   await expect(options).toHaveCount(2);
   await expect(options.nth(0)).toContainText('Alpha session');
   await expect(options.nth(0)).toHaveAttribute('aria-selected', 'true');
+  await expect(options.nth(0).locator('[data-mar-icon="recent-sessions"]')).toBeVisible();
   await expect(options.nth(1)).toContainText('alpha.ts');
   const before = await page.evaluate(
     () => (window as unknown as ReferenceHarnessWindow).__referenceHarness.updates
   );
   await options.nth(0).click();
   await expect(editor).toHaveValue('before  after');
-  await expect(
-    page.getByRole('button', { name: 'Remove Session reference Alpha session' })
-  ).toBeVisible();
+  const sessionTag = page.getByRole('button', { name: 'Remove Session reference Alpha session' });
+  await expect(sessionTag).toBeVisible();
+  await expect(sessionTag.locator('[data-mar-icon="recent-sessions"]')).toBeVisible();
   expect(
     await page.evaluate(
       () => (window as unknown as ReferenceHarnessWindow).__referenceHarness.updates

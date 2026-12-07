@@ -1861,6 +1861,93 @@ describe('Node Files and Changes fixed operations', () => {
     }
   });
 
+  it('deletes only explicitly selected untracked files after preflighting the entire batch', async () => {
+    const repository = await temporaryDirectory();
+    await git(repository, ['init', '-b', 'main']);
+    await mkdir(join(repository, 'docs'));
+    await mkdir(join(repository, 'docs/nested'));
+    await git(join(repository, 'docs/nested'), ['init']);
+    await writeFile(join(repository, '.gitignore'), 'ignored.md\n');
+    await git(repository, ['add', '.gitignore']);
+    for (const path of ['keep.md', 'first.md', '[draft].md', 'ignored.md', 'nested/local.md']) {
+      await writeFile(join(repository, 'docs', path), path);
+    }
+    if (process.platform !== 'win32') await symlink('keep.md', join(repository, 'docs/link.md'));
+    const database = new NodeDatabase(':memory:', 'node-git-delete-untracked');
+    try {
+      const workspace = database.saveWorkspace({
+        path: repository,
+        kind: 'GIT_WORKSPACE',
+        gitSummary: null
+      });
+      const connector = connectorFor(database);
+      const remove = (paths: string[]) =>
+        operation(connector, 'workspace.change.restore', {
+          workspaceId: workspace.id,
+          deleteUntracked: { paths }
+        });
+      await expect(
+        operation(connector, 'workspace.changes.current', { workspaceId: workspace.id })
+      ).resolves.toMatchObject({
+        deleteUntrackedBatch: true,
+        changes: expect.arrayContaining([
+          expect.objectContaining({ path: 'docs/first.md', state: 'UNTRACKED' }),
+          ...(process.platform === 'win32'
+            ? []
+            : [
+                expect.objectContaining({
+                  path: 'docs/link.md',
+                  state: 'UNTRACKED',
+                  deleteUntrackedUnavailable: true
+                })
+              ])
+        ])
+      });
+      await git(repository, ['add', 'docs/keep.md']);
+      await git(repository, [
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.invalid',
+        'commit',
+        '-m',
+        'base'
+      ]);
+      await git(repository, ['rm', '--cached', 'docs/keep.md']);
+      await git(repository, ['add', '--', 'docs/[draft].md']);
+      for (const blocked of [
+        'docs/[draft].md',
+        'docs/keep.md',
+        'docs/ignored.md',
+        'docs/nested',
+        'docs/nested/local.md',
+        'docs/missing.md',
+        ...(process.platform === 'win32' ? [] : ['docs/link.md'])
+      ]) {
+        await expect(remove(['docs/first.md', blocked])).rejects.toThrow(
+          'GIT_CHANGE_RESTORE_UNAVAILABLE'
+        );
+        await expect(readFile(join(repository, 'docs/first.md'), 'utf8')).resolves.toBe('first.md');
+      }
+      await git(repository, ['rm', '--cached', '--', 'docs/[draft].md']);
+      await expect(remove(['docs/first.md', 'docs/[draft].md'])).resolves.toEqual({
+        restored: true
+      });
+      for (const path of ['first.md', '[draft].md']) {
+        await expect(readFile(join(repository, 'docs', path), 'utf8')).rejects.toMatchObject({
+          code: 'ENOENT'
+        });
+      }
+      for (const path of ['keep.md', 'ignored.md', 'nested/local.md']) {
+        await expect(readFile(join(repository, 'docs', path), 'utf8')).resolves.toBe(path);
+      }
+      if (process.platform !== 'win32')
+        await expect(readFile(join(repository, 'docs/link.md'), 'utf8')).resolves.toBe('keep.md');
+    } finally {
+      database.close();
+    }
+  }, 15000);
+
   it('keeps Git Changes readable when a file replaces a directory containing tracked files', async () => {
     const repository = await temporaryDirectory();
     await git(repository, ['init', '-b', 'main']);
