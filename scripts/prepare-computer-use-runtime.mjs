@@ -61,7 +61,10 @@ export async function prepareComputerUseRuntime(input, directory = root) {
       const tarball = await download(runtimePackage, staging);
       const unpacked = resolve(staging, `.unpack-${runtimePackage.name.replaceAll('/', '-')}`);
       await mkdir(unpacked, { recursive: true });
-      await execFileAsync('tar', ['-xzf', tarball, '-C', unpacked], {
+      // Windows bsdtar reads `C:\...` as `host:path`. Extract relative to the
+      // staging directory so the same invocation works on every platform.
+      await execFileAsync('tar', ['-xzf', relative(staging, tarball), '-C', relative(staging, unpacked)], {
+        cwd: staging,
         maxBuffer: 1024 * 1024,
         timeout: 120_000
       });
@@ -107,6 +110,7 @@ export async function prepareComputerUseRuntime(input, directory = root) {
     await rm(output, { recursive: true, force: true });
     await mkdir(dirname(output), { recursive: true });
     await rename(staging, output);
+    await verifyPreparedComputerUseRuntime(output, lock, targetId);
     return output;
   } catch (error) {
     await rm(staging, { recursive: true, force: true });
@@ -231,7 +235,14 @@ export async function verifyPreparedComputerUseRuntime(source, lock, targetId) {
     targetId,
     await computerUseRuntimeTreeSha256(source)
   );
-  if (JSON.stringify(actual) !== JSON.stringify(expected))
-    throw new Error('COMPUTER_RUNTIME_SOURCE_IDENTITY_INVALID');
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    // Report the differing identity fields: the digest alone cannot say whether
+    // the tree or the recorded lock inputs changed.
+    const keys = [...new Set([...Object.keys(actual), ...Object.keys(expected)])];
+    const diff = keys
+      .filter((key) => JSON.stringify(actual[key]) !== JSON.stringify(expected[key]))
+      .map((key) => `${key}=${JSON.stringify(actual[key])}!=${JSON.stringify(expected[key])}`);
+    throw new Error(`COMPUTER_RUNTIME_SOURCE_IDENTITY_INVALID: ${diff.join(' ')}`);
+  }
   return actual;
 }
