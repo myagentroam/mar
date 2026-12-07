@@ -96,6 +96,7 @@ const value = computed(() =>
         readonly summary?: unknown;
         readonly afterText?: unknown;
         readonly afterTruncated?: unknown;
+        readonly stagedOutsideDiff?: unknown;
       })
     : undefined
 );
@@ -886,6 +887,13 @@ defineExpose({
       @next="moveFind(1)"
       @close="closeFind"
     />
+    <p
+      v-if="!loading && !loadFailed && value?.stagedOutsideDiff === true"
+      class="diff-fallback-message"
+      role="status"
+    >
+      {{ translate('generated.gitDiffViewer.stagedOutsideDiff') }}
+    </p>
     <CodeDiffView
       ref="diffView"
       class="mar-file-preview-content"

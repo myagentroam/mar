@@ -1,9 +1,13 @@
 ---
 title: Git Changes and Diff
-lastUpdated: 2026-12-04
+lastUpdated: 2026-12-07
 ---
 
 # Git Changes and Diff
+
+Changes are shown as a tree by default. Use the button to the right of Refresh in the root repository header to switch all repository groups to a flat list or back to a tree. The tree only includes paths with changes. Select a folder row to collapse or expand it.
+
+Each changed path appears once, even when it has both staged (`S`) and unstaged (`W`) changes. Use **Restore to HEAD** on a file or on a folder in tree view. Folder restore leaves untracked files alone. If the list is incomplete, the Node does not support the action, or a selected change cannot safely be restored, the action is unavailable.
 
 When the Git root matches the current Workspace, Ctrl/Cmd+E in a submodule Diff opens the source through the same ordinary file flow as Files, with the same tools and editing capabilities. It reuses an existing file tab and preserves unsaved content. Format previews and separate windows also use the corresponding Workspace-relative path; editing still requires file-write permission. Source files remain read-only until the Git root is confirmed. Historical commit versions always remain read-only.
 
@@ -15,13 +19,13 @@ Git Changes shows the current root repository, initialized submodules, and every
 
 Git may leave a submodule directory on disk after switching to a branch that does not register it. Git Changes lists it under its containing repository as an **Untracked directory** without expanding its files or offering preview, Diff, revert, or delete. To inspect local changes inside it, use the nested repository itself.
 
-Each read returns at most 1,000 changes across all groups. Affected repositories show a notice if that limit or the Git output limit is reached. Scroll to the bottom to progressively display the returned changes, without a manual load-more control; this does not retrieve changes beyond the limit.
+Each read returns at most 1,000 changes across all groups. Affected repositories show a notice if a limit is reached or tracked changes cannot be shown safely. Scroll to the bottom to progressively display the returned changes, without a manual load-more control; this does not retrieve missing changes.
 
 On mobile, drag anywhere on the minimap to move through the file. The bottom-right action group uses two rows: file and change navigation above, then find, download, and close below.
 
 Select a text file to open its working-tree Diff in the unified file-tab strip. Ctrl-click (Command-click on macOS) the file to open the same content in a separate window through the standard file preview/editor flow, then use the previous/next controls and minimap to navigate changes. In supported browsers, use a mouse right-click on the Diff body for Copy, Select all, Quote, and Reload. Touch long-press keeps native text selection; selecting text also shows a floating **Quote** button. The Diff toolbar also offers Reload. Diff is read-only, so Paste is unavailable. Ctrl/Cmd-click a recognized code symbol or import path in a Working Tree Diff to request controlled navigation; deleted lines are not navigable. Ctrl/Cmd+E opens the corresponding working-tree text tab for editing, while a History Diff opens only that commit's read-only text tab. Diff, fallback preview, and restore actions in a linked worktree operate on that physical worktree rather than a same-named path in the current Workspace. Supported images, PDF, Office, and media formats open directly in file preview without an extra **Open file preview** step. Git Changes reads the corresponding worktree version; Git History reads the selected commit, never the current worktree. Unknown binary files and unsupported formats retain file information and fallback actions.
 
-You may revert tracked changes or delete untracked files after confirmation. These actions affect the real Workspace and cannot be undone by MyAgentRoam. Stage, commit, branch, and remote operations remain available through your normal Git tools or terminal.
+**Restore to HEAD** discards both staged and unstaged changes to the selected paths, without moving the branch. The confirmation warns if it will remove added files that are not in HEAD, including files marked intent-to-add. The app reports success only after checking the selected paths. Delete an untracked file (`?`) separately. These actions cannot be undone in MyAgentRoam. Use the repository terminal for renames, conflicts, staging, commits, or other Git operations.
 
 If a branch or status is stale, use Refresh or press `Ctrl+Shift+K` (`Command+Shift+K` on macOS) to reread every group and attempt a background fetch under the limits above. The shortcut opens Git Changes and also refreshes it when already visible. The Files tab continues to browse only the current Workspace; linked worktrees are exposed through Git Changes rather than added to that file tree. Git features are unavailable for ordinary directories.
 

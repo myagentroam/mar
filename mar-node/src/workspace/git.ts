@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { lstat, readFile, realpath, stat, unlink } from 'node:fs/promises';
-import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { spawn } from 'node:child_process';
 import type { GitSummary, WorkspaceGitTracking, WorkspaceKind } from '@myagentroam/protocol';
 import { logNodeCommandFailure } from '../operational.js';
@@ -9,8 +9,7 @@ import { gitOperationEnvironment } from '../service/git-operation-service.js';
 import {
   isWithinAllowedRoot,
   normalizeWorkspacePath,
-  resolveRegisteredWorkspaceRoot,
-  resolveWorkspaceEntry
+  resolveRegisteredWorkspaceRoot
 } from './path-access.js';
 import { isUtf8ContinuationByte, isValidUtf8 } from './utf8.js';
 
@@ -153,6 +152,7 @@ export type CurrentChange = {
   readonly state: 'STAGED' | 'UNSTAGED' | 'UNTRACKED';
   readonly change: 'ADDED' | 'MODIFIED' | 'DELETED' | 'RENAMED' | 'COPIED' | 'TYPE_CHANGED';
   readonly untrackedDirectory?: true;
+  readonly restoreUnavailable?: 'CONFLICT' | 'RENAME' | 'SUBMODULE' | 'NO_HEAD' | 'OCCUPIED';
 };
 
 export interface CurrentChangesRepository {
@@ -352,6 +352,7 @@ export async function readCurrentChangesSummary(
     '-z',
     '--branch',
     '--ahead-behind',
+    '--renames',
     '--untracked-files=all'
   ];
   const options = { timeoutMs: GIT_STATUS_TIMEOUT_MS, outputLimit: GIT_LARGE_OUTPUT_LIMIT };
@@ -361,13 +362,27 @@ export async function readCurrentChangesSummary(
     // A second failure remains a repository failure, never an empty success.
     return runReadOnlyGit(workspacePath, [...args, '--ignore-submodules=dirty'], options);
   });
-  const records = result.text.split('\0');
+  const validUtf8 = isValidUtf8(result.output);
+  // An undecodable Git path must not be shown as a different, writable path.
+  const records = validUtf8
+    ? result.text.split('\0')
+    : result.output
+        .toString('latin1')
+        .split('\0')
+        .map((record) => {
+          const bytes = Buffer.from(record, 'latin1');
+          return isValidUtf8(bytes) ? bytes.toString('utf8') : record.slice(0, 3);
+        });
   if (result.truncated) records.pop();
   const header = records.shift() ?? '';
+  const noHead = /^## (?:No commits yet on|Initial commit on) /u.test(header);
   const output: CurrentChange[] = [];
   for (let index = 0; index < records.length; index += 1) {
     const record = records[index] as string;
-    if (record.length < 4) continue;
+    if (record.length < 4) {
+      if (/[RC]/u.test(record.slice(0, 2))) index += 1;
+      continue;
+    }
     const indexState = record[0] as string;
     const worktreeState = record[1] as string;
     const path = record.slice(3);
@@ -386,17 +401,30 @@ export async function readCurrentChangesSummary(
       );
       continue;
     }
+    const rename = /[RC]/u.test(indexState + worktreeState);
+    const restoreUnavailable = /^(?:DD|AU|UD|UA|DU|AA|UU)$/u.test(record.slice(0, 2))
+      ? 'CONFLICT'
+      : rename
+        ? 'RENAME'
+        : noHead
+          ? 'NO_HEAD'
+          : undefined;
+    const restriction = restoreUnavailable === undefined ? {} : ({ restoreUnavailable } as const);
     if (indexState !== ' ') {
-      output.push({ path, state: 'STAGED', change: gitChange(indexState) });
+      output.push({ path, state: 'STAGED', change: gitChange(indexState), ...restriction });
     }
     if (worktreeState !== ' ') {
-      output.push({ path, state: 'UNSTAGED', change: gitChange(worktreeState) });
+      output.push({
+        path,
+        state: 'UNSTAGED',
+        change: gitChange(worktreeState),
+        ...restriction
+      });
     }
     // Porcelain v1 -z emits a second NUL-delimited source path for rename
     // and copy records. It is metadata for the same entry, never another
     // status record.
-    if (indexState === 'R' || indexState === 'C' || worktreeState === 'R' || worktreeState === 'C')
-      index += 1;
+    if (rename) index += 1;
   }
   const tracking = trackingFromStatusHeader(header);
   const branch = header.startsWith('## ') ? currentBranchFromStatusHeader(header) : null;
@@ -408,7 +436,7 @@ export async function readCurrentChangesSummary(
     branch,
     ...(head === undefined ? {} : { head }),
     ...(tracking === undefined ? {} : { tracking }),
-    ...(result.truncated ? { changesTruncated: true } : {}),
+    ...(result.truncated || !validUtf8 ? { changesTruncated: true } : {}),
     changes: output
   };
 }
@@ -959,11 +987,27 @@ export async function readCurrentChangeDiff(
   readonly truncated: boolean;
   readonly afterText?: string;
   readonly afterTruncated?: boolean;
+  readonly stagedOutsideDiff?: true;
 }> {
-  const path = safeGitWorkspacePath(requestedPath);
-  await assertCurrentChangePathAccessible(workspacePath, path);
+  const path = literalGitChangePath(requestedPath);
+  const file = await currentChangeEntry(workspacePath, path);
   const result = await readCurrentChangeGitDiff(workspacePath, path);
-  const after = await readWorkingTreeText(workspacePath, path);
+  const after = file?.metadata.isFile() ? await readWorkingTreeText(file.path) : undefined;
+  // A working-tree edit can cancel the staged diff against HEAD without clearing the index.
+  const stagedOutsideDiff =
+    result.output.length === 0 &&
+    (
+      await runReadOnlyGit(workspacePath, [
+        'diff',
+        '--cached',
+        '--name-only',
+        '-z',
+        '--',
+        `:(literal)${path}`
+      ])
+    ).text
+      .split('\0')
+      .includes(path);
   const binary = isBinaryGitPatch(result.text);
   if (binary) {
     return {
@@ -975,6 +1019,7 @@ export async function readCurrentChangeDiff(
   return {
     binary: false,
     text: result.text,
+    ...(stagedOutsideDiff ? { stagedOutsideDiff: true } : {}),
     truncated: result.truncated || after?.truncated === true,
     // A non-UTF-8 worktree must not override Git's text patch or supply lossy context.
     ...(after?.binary === true ? {} : { afterText: after?.text ?? '' }),
@@ -1023,8 +1068,7 @@ export async function isWorkspaceChangeVisible(
 ): Promise<boolean> {
   try {
     if (untrackedDirectory) await assertUntrackedDirectoryAccessible(workspacePath, requestedPath);
-    else
-      await assertCurrentChangePathAccessible(workspacePath, safeGitWorkspacePath(requestedPath));
+    else await currentChangeEntry(workspacePath, literalGitChangePath(requestedPath));
     return true;
   } catch (error) {
     if (
@@ -1045,12 +1089,7 @@ async function assertUntrackedDirectoryAccessible(
 ): Promise<void> {
   // Git emits slash-delimited paths, not user-entered paths. Backslashes on POSIX
   // and names beginning with two dots are literal unless a whole segment is '..'.
-  if (
-    path.includes('\0') ||
-    (process.platform === 'win32' && /[\\:]/u.test(path)) ||
-    path.split('/').some((part) => part === '' || part === '.' || part === '..' || part === '.git')
-  )
-    throw new Error('FILE_PATH_ESCAPE');
+  literalGitChangePath(path);
   const root = await resolveRegisteredWorkspaceRoot(workspacePath);
   try {
     const candidate = await realpath(resolve(root, path));
@@ -1070,18 +1109,22 @@ async function assertUntrackedDirectoryAccessible(
   }
 }
 
-async function assertCurrentChangePathAccessible(
-  workspacePath: string,
-  path: string
-): Promise<void> {
+async function currentChangeEntry(workspacePath: string, path: string) {
   const root = await realpath(workspacePath);
-  const candidate = resolve(root, path);
-  const metadata = await lstat(candidate).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return undefined;
+  const requested = resolve(root, path);
+  if (!(await lstatIfMissing(requested))) return undefined;
+  const candidate = await realpath(requested).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR' || error.code === 'ELOOP')
+      throw new Error('FILE_NOT_FOUND', { cause: error });
     throw error;
   });
-  if (metadata === undefined) return;
-  await resolveWorkspaceEntry(root, path, false);
+  const fromRoot = relative(root, candidate);
+  if (isAbsolute(fromRoot) || fromRoot === '..' || fromRoot.startsWith(`..${sep}`))
+    throw new Error('FILE_PATH_ESCAPE');
+  const metadata = await lstatIfMissing(candidate);
+  if (!metadata) return undefined;
+  if (!metadata.isFile() && !metadata.isDirectory()) throw new Error('FILE_NOT_REGULAR');
+  return { path: candidate, metadata };
 }
 
 function isBinaryGitPatch(text: string): boolean {
@@ -1095,20 +1138,7 @@ interface DiffText {
   readonly truncated: boolean;
 }
 
-async function readWorkingTreeText(
-  workspacePath: string,
-  path: string
-): Promise<DiffText | undefined> {
-  const root = await realpath(workspacePath);
-  let file: string;
-  try {
-    file = await resolveWorkspaceEntry(root, path, false);
-  } catch (error) {
-    if (error instanceof Error && error.message === 'FILE_NOT_FOUND') return undefined;
-    throw error;
-  }
-  const metadata = await lstat(file);
-  if (!metadata.isFile()) return undefined;
+async function readWorkingTreeText(file: string): Promise<DiffText> {
   const source = await readFile(file);
   return diffTextFromBuffer(source, source.length > GIT_OUTPUT_LIMIT);
 }
@@ -1125,31 +1155,34 @@ export async function restoreCurrentChange(
   requestedPath: string,
   state: 'STAGED' | 'UNSTAGED' | 'UNTRACKED'
 ): Promise<void> {
-  const path = safeGitWorkspacePath(requestedPath);
-  const pathspec = `:(literal)${path}`;
   if (state === 'UNTRACKED') {
-    const status = await runReadOnlyGit(workspacePath, [
+    const path = exactChangePath(requestedPath);
+    const root = await realpath(workspacePath);
+    const file = await checkedRestorePath(root, path);
+    const status = await runReadOnlyGit(root, [
       'status',
       '--porcelain=v1',
       '-z',
+      '--no-renames',
       '--untracked-files=all',
       '--',
-      pathspec
+      `:(literal)${path}`
     ]);
     if (
+      status.truncated ||
+      !isValidUtf8(status.output) ||
       !status.text
         .split('\0')
         .some((record) => record.startsWith('?? ') && record.slice(3) === path)
     )
       throw new Error('GIT_CHANGE_RESTORE_UNAVAILABLE');
-    const root = await realpath(workspacePath);
-    const file = resolve(root, path);
     const metadata = await lstat(file);
     if (!metadata.isFile() || metadata.isSymbolicLink())
       throw new Error('GIT_CHANGE_RESTORE_UNAVAILABLE');
     await unlink(file);
     return;
   }
+  const pathspec = `:(literal)${safeGitWorkspacePath(requestedPath)}`;
   if (state === 'UNSTAGED') {
     await runGit(workspacePath, ['restore', '--worktree', '--', pathspec]);
     return;
@@ -1162,6 +1195,160 @@ export async function restoreCurrentChange(
     '--',
     pathspec
   ]);
+}
+
+/** One owner for file and directory restore: validate the confirmed scope, write, then verify. */
+export async function restoreChangesToHead(
+  workspacePath: string,
+  selection: { readonly paths: readonly string[]; readonly removeAdded: readonly string[] }
+): Promise<void> {
+  const root = await realpath(workspacePath);
+  const paths = selection.paths.map(exactChangePath);
+  const confirmedRemovals = new Set(selection.removeAdded);
+  const before = await readRestoreStatus(root);
+  if (!before.head) throw new Error('GIT_CHANGE_RESTORE_UNAVAILABLE');
+  for (const path of paths) {
+    const entry = before.tracked.get(path);
+    if (!entry || entry.blocked || before.untracked.has(path))
+      throw new Error('GIT_CHANGE_RESTORE_UNAVAILABLE');
+    // A literal pathspec still matches descendants. A file/directory replacement is
+    // not an independently restorable file, even if the obstructing entry is missing on disk.
+    if (
+      before.parents.has(path) ||
+      pathAncestors(path).some((parent) => before.tracked.has(parent))
+    )
+      throw new Error('GIT_CHANGE_RESTORE_UNAVAILABLE');
+    const candidate = await checkedRestorePath(root, path);
+    const existing = await lstatIfMissing(candidate);
+    if (
+      (existing && !existing.isFile() && !existing.isSymbolicLink()) ||
+      (existing && !entry.inIndex) ||
+      (!entry.inHead && (!entry.inIndex || !confirmedRemovals.has(path))) ||
+      (entry.inHead && confirmedRemovals.has(path))
+    )
+      throw new Error('GIT_CHANGE_RESTORE_UNAVAILABLE');
+  }
+  await runGit(
+    root,
+    [
+      'restore',
+      `--source=${before.head}`,
+      '--staged',
+      '--worktree',
+      '--no-recurse-submodules',
+      '--pathspec-from-file=-',
+      '--pathspec-file-nul'
+    ],
+    {
+      stdin: `${paths.map((path) => `:(literal)${path}`).join('\0')}\0`,
+      timeoutMs: GIT_STATUS_TIMEOUT_MS
+    }
+  );
+  const after = await readRestoreStatus(root).catch((cause: unknown) => {
+    throw new Error('GIT_CHANGE_RESTORE_UNVERIFIED', { cause });
+  });
+  if (
+    after.head !== before.head ||
+    paths.some((path) => after.tracked.has(path) || after.untracked.has(path))
+  )
+    throw new Error('GIT_CHANGE_RESTORE_UNVERIFIED');
+  // A removed addition must really be absent, even if Git would now ignore its name.
+  for (const path of confirmedRemovals) {
+    if (await lstatIfMissing(resolve(root, path))) throw new Error('GIT_CHANGE_RESTORE_UNVERIFIED');
+  }
+}
+
+async function readRestoreStatus(root: string) {
+  const status = await runReadOnlyGit(
+    root,
+    [
+      'status',
+      '--porcelain=v2',
+      '-z',
+      '--branch',
+      '--no-ahead-behind',
+      '--renames',
+      '--ignore-submodules=none',
+      '--untracked-files=all'
+    ],
+    { timeoutMs: GIT_STATUS_TIMEOUT_MS, outputLimit: GIT_LARGE_OUTPUT_LIMIT }
+  );
+  if (status.truncated || !isValidUtf8(status.output))
+    throw new Error('GIT_CHANGE_RESTORE_UNAVAILABLE');
+  type RestoreEntry = { blocked: boolean; inHead: boolean; inIndex: boolean };
+  const tracked = new Map<string, RestoreEntry>();
+  const renameSources = new Map<string, RestoreEntry>();
+  const untracked = new Set<string>();
+  const records = status.text.split('\0');
+  let head: string | undefined;
+  for (let i = 0; i < records.length; i += 1) {
+    const record = records[i]!;
+    if (record.startsWith('# branch.oid '))
+      head = /^# branch\.oid ([a-f0-9]{40,64})$/u.exec(record)?.[1];
+    if (record.startsWith('? ')) untracked.add(record.slice(2));
+    else if (record.startsWith('u ')) {
+      const path = record.split(' ').slice(10).join(' ');
+      tracked.set(path, { blocked: true, inHead: false, inIndex: false });
+    } else if (record.startsWith('1 ') || record.startsWith('2 ')) {
+      const [kind, state, , headMode, indexMode, worktreeMode, , , ...rest] = record.split(' ');
+      const rename = kind === '2';
+      const path = (rename ? rest.slice(1) : rest).join(' ');
+      const entry = {
+        blocked: rename || [headMode, indexMode, worktreeMode].includes('160000'),
+        inHead: headMode !== '000000',
+        // Porcelain hides the intent-to-add index mode, but restore removes that file too.
+        inIndex: indexMode !== '000000' || state?.[1] === 'A'
+      };
+      tracked.set(path, entry);
+      if (rename) renameSources.set(records[++i]!, entry);
+    }
+  }
+  // A path can also appear as an ordinary record; rename participation still blocks it.
+  for (const [path, entry] of renameSources) tracked.set(path, entry);
+  const parents = new Set([...tracked.keys()].flatMap(pathAncestors));
+  return { head, tracked, untracked, parents };
+}
+
+function pathAncestors(path: string): string[] {
+  const ancestors: string[] = [];
+  for (let i = path.indexOf('/'); i !== -1; i = path.indexOf('/', i + 1))
+    ancestors.push(path.slice(0, i));
+  return ancestors;
+}
+
+function exactChangePath(path: string): string {
+  return literalGitChangePath(path, 'GIT_CHANGE_RESTORE_UNAVAILABLE');
+}
+
+function literalGitChangePath(path: string, error = 'FILE_PATH_ESCAPE'): string {
+  if (
+    path.includes('\0') ||
+    (process.platform === 'win32' && /[\\:]/u.test(path)) ||
+    path.split('/').some((part) => part === '' || part === '.' || part === '..' || part === '.git')
+  )
+    throw new Error(error);
+  return path;
+}
+
+async function checkedRestorePath(root: string, path: string): Promise<string> {
+  const candidate = resolve(root, path);
+  // Git can replace leading symlinks while restoring deleted files. Check the
+  // nearest existing parent without following a link outside the verified root.
+  for (let parent = dirname(candidate); parent !== root; parent = dirname(parent)) {
+    const existing = await lstatIfMissing(parent);
+    if (!existing) continue;
+    if (!existing.isDirectory() || relative(parent, await realpath(parent)) !== '')
+      throw new Error('GIT_CHANGE_RESTORE_UNAVAILABLE');
+    break;
+  }
+  return candidate;
+}
+
+async function lstatIfMissing(path: string) {
+  return lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return undefined;
+    throw error;
+  });
 }
 
 function safeGitWorkspacePath(requestedPath: string): string {
@@ -1201,6 +1388,7 @@ interface GitResult {
 }
 
 interface GitCommandOptions {
+  readonly stdin?: string;
   readonly outputLimit?: number;
   readonly timeoutMs?: number;
   readonly readOnly?: boolean;
@@ -1286,7 +1474,7 @@ async function runGitAllowFailure(
       shell: false,
       windowsHide: true,
       detached: options.processGroup === true && process.platform !== 'win32',
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [options.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       env: {
         ...process.env,
         ...gitOperationEnvironment.getStore(),
@@ -1344,7 +1532,7 @@ async function runGitAllowFailure(
       }
       child.kill('SIGKILL');
     }, options.timeoutMs ?? GIT_TIMEOUT_MS);
-    child.stdout.on('data', (chunk: Buffer) => {
+    child.stdout!.on('data', (chunk: Buffer) => {
       const remaining = Math.max(0, outputLimit - size);
       if (remaining > 0) {
         const retained = chunk.subarray(0, remaining);
@@ -1353,7 +1541,7 @@ async function runGitAllowFailure(
       }
       truncated ||= chunk.length > remaining;
     });
-    child.stderr.on('data', (chunk: Buffer) => {
+    child.stderr!.on('data', (chunk: Buffer) => {
       const remaining = Math.max(0, 4096 - errorSize);
       if (remaining === 0) return;
       const retained = chunk.subarray(0, remaining);
@@ -1368,6 +1556,13 @@ async function runGitAllowFailure(
       });
       reject(error);
     });
+    if (options.stdin !== undefined && child.stdin !== null) {
+      child.stdin.on('error', () => {
+        // If Git exits early, its exit status and stderr carry the actionable error.
+        child.kill();
+      });
+      child.stdin.end(options.stdin);
+    }
     child.once('close', (code) => {
       clearTimeout(timer);
       clearTimeout(forcedTerminationTimer);

@@ -18,7 +18,8 @@ import type { PublicError } from '@myagentroam/protocol';
 import { translate } from '../../service/locale-preference-service.js';
 import type { WorkspaceGitService } from '../../service/workspace-git-service.js';
 import type { WorkspaceWatchTopicStatus } from '../../service/workspace-watch-service.js';
-import { changeKey } from '../../service/workspace-git-service.js';
+import { changeKey, directoryRestoreKey } from '../../service/workspace-git-service.js';
+import { gitChangesViewPreferenceService } from '../../service/git-changes-view-preference-service.js';
 import type { WorkspaceFileOperationTarget } from '../../service/workspace-file-operation-service.js';
 import type {
   ChangeEntry,
@@ -32,6 +33,15 @@ import {
   changeDirectory,
   limitChangeRepositories
 } from '../../util/workspace-git.js';
+import {
+  buildGitChangeTree,
+  groupGitChangeItems,
+  headRestoreSelection,
+  type GitChangeItem,
+  type HeadRestoreSelection,
+  visibleGitChangeRows,
+  type GitChangeTreeRow
+} from '../../util/git-change-tree.js';
 import { errorMessage } from '../../util/error-presentation.js';
 import { ApiError } from '../../util/api-error.js';
 import FileTypeIcon from './FileTypeIcon.vue';
@@ -53,6 +63,7 @@ const {
   worktreesTruncated: gitWorktreesTruncated,
   discoveryErrors: changeDiscoveryErrors,
   changesRefreshing,
+  headRestoreSupported,
   restoringPath,
   loadChanges
 } = props.service;
@@ -97,30 +108,59 @@ const CHANGE_RENDER_BATCH = 200;
 const changeRenderLimit = ref(CHANGE_RENDER_BATCH);
 const changesContainer = ref<HTMLElement>();
 const loadMoreElements = ref<HTMLElement[]>([]);
-const renderedChangeRepositories = computed(() =>
-  limitChangeRepositories(visibleChangeRepositories.value, changeRenderLimit.value)
+const { flat, toggle } = gitChangesViewPreferenceService();
+const collapsedDirectories = ref(new Map<string, Set<string>>());
+const repositoryItems = computed(() =>
+  visibleChangeRepositories.value.map((repository) => ({
+    repository,
+    entries: groupGitChangeItems(repository.changes)
+  }))
 );
-const renderedChangeCount = computed(() =>
-  renderedChangeRepositories.value.reduce(
-    (count, repository) => count + repository.changes.length,
-    0
-  )
+const treeRows = computed(
+  () =>
+    new Map(
+      repositoryItems.value.map(({ repository, entries }) => [
+        repositoryKey(repository),
+        buildGitChangeTree(entries)
+      ])
+    )
 );
-const totalChangeCount = computed(() =>
-  visibleChangeRepositories.value.reduce(
-    (count, repository) => count + repository.changes.length,
-    0
-  )
+const visibleRepositories = computed(() =>
+  repositoryItems.value.map(({ repository, entries }) => ({
+    repository,
+    changes: flat.value
+      ? entries.map((entry): GitChangeTreeRow => ({ kind: 'entry', entry, depth: 0 }))
+      : visibleGitChangeRows(
+          treeRows.value.get(repositoryKey(repository)) ?? [],
+          collapsedDirectories.value.get(repositoryKey(repository))
+        )
+  }))
 );
-const hasMoreChanges = computed(() => renderedChangeCount.value < totalChangeCount.value);
-const changeBatchBoundary = computed(() =>
-  hasMoreChanges.value
-    ? renderedChangeRepositories.value.filter((repository) => repository.changes.length > 0).at(-1)
-    : undefined
-);
-watch(visibleChangeRepositories, () => {
+const renderWindow = computed(() => {
+  const groups = limitChangeRepositories(visibleRepositories.value, changeRenderLimit.value);
+  const count = visibleRepositories.value.reduce((total, group) => total + group.changes.length, 0);
+  const boundary =
+    count > changeRenderLimit.value
+      ? groups.findLast((group) => group.changes.length > 0)?.repository
+      : undefined;
+  return { groups, boundary };
+});
+watch([visibleChangeRepositories, flat], () => {
   changeRenderLimit.value = CHANGE_RENDER_BATCH;
 });
+watch([() => props.target?.nodeId, () => props.target?.workspaceId], () => {
+  collapsedDirectories.value.clear();
+});
+
+function toggleDirectory(repository: ChangeRepository, path: string): void {
+  const key = repositoryKey(repository);
+  let collapsed = collapsedDirectories.value.get(key);
+  if (collapsed === undefined) {
+    collapsedDirectories.value.set(key, new Set([path]));
+  } else if (!collapsed.delete(path)) {
+    collapsed.add(path);
+  }
+}
 watchEffect(
   (onCleanup) => {
     const element = loadMoreElements.value[0];
@@ -172,6 +212,104 @@ function repositoryKey(repository: ChangeRepository): string {
   return `${repository.source}:${repository.worktreePath ?? repository.repositoryPath}`;
 }
 
+function restoreUnavailable(
+  repository: ChangeRepository,
+  entry?: GitChangeItem
+): string | undefined {
+  if (entry && !entry.directory && entry.restoreUnavailable) {
+    return translate(
+      {
+        CONFLICT: 'generated.workspaceInspector.restoreConflict',
+        RENAME: 'generated.workspaceInspector.restoreRename',
+        SUBMODULE: 'generated.workspaceInspector.restoreSubmodule',
+        NO_HEAD: 'generated.workspaceInspector.restoreNoHead',
+        OCCUPIED: 'generated.workspaceInspector.restoreOccupied'
+      }[entry.restoreUnavailable]
+    );
+  }
+  if (headRestoreSupported?.value !== true)
+    return translate('generated.workspaceInspector.restoreUnsupported');
+  if (repository.changesTruncated)
+    return translate('generated.workspaceInspector.restoreTruncated');
+  return undefined;
+}
+
+function sameTarget(target: WorkspaceFileOperationTarget): boolean {
+  return props.target?.nodeId === target.nodeId && props.target.workspaceId === target.workspaceId;
+}
+
+async function restoreToHead(
+  repository: ChangeRepository,
+  path: string,
+  selection: HeadRestoreSelection | undefined,
+  scope: 'file' | 'folder',
+  key: string
+): Promise<void> {
+  const target = props.target;
+  if (!target || restoringPath.value !== undefined || !selection || restoreUnavailable(repository))
+    return;
+  const action = translate('generated.workspaceInspector.restoreToHead');
+  try {
+    await MarMessageBox.confirm(
+      translate(
+        scope === 'folder'
+          ? 'generated.workspaceInspector.confirmFolderRestoreToHead'
+          : 'generated.workspaceInspector.confirmFileRestoreToHead',
+        {
+          path,
+          repository: repository.repositoryName,
+          count: selection.paths.length
+        }
+      ) +
+        (selection.removeAdded.length
+          ? ' ' +
+            translate('generated.workspaceInspector.restoreRemovesAdded', {
+              count: selection.removeAdded.length
+            })
+          : ''),
+      action,
+      {
+        confirmButtonText: action,
+        confirmButtonType: 'danger',
+        cancelButtonText: translate('generated.workspaceInspector.cancel3'),
+        type: 'warning'
+      }
+    );
+  } catch {
+    return;
+  }
+  if (!sameTarget(target)) return;
+  const current = repositoryItems.value.find(
+    ({ repository: candidate }) => repositoryKey(candidate) === repositoryKey(repository)
+  );
+  const currentSelection =
+    current &&
+    headRestoreSelection(
+      current.entries.filter((entry) =>
+        scope === 'folder' ? entry.path.startsWith(`${path}/`) : entry.path === path
+      )
+    );
+  // A background update must never expand or change what this confirmation authorized.
+  if (
+    !current ||
+    current.repository.branch !== repository.branch ||
+    current.repository.head !== repository.head ||
+    current.repository.physicalPath !== repository.physicalPath ||
+    restoreUnavailable(current.repository) ||
+    !currentSelection ||
+    JSON.stringify(currentSelection) !== JSON.stringify(selection)
+  ) {
+    emit('notice', translate('generated.workspaceInspector.restoreSelectionChanged'), 'warning');
+    return;
+  }
+  if (
+    (await props.service.restoreToHead(repository, key, selection, target)) &&
+    sameTarget(target)
+  ) {
+    emit('notice', translate('generated.workspaceInspector.restoredToHead', { path }), 'success');
+  }
+}
+
 function repositoryKindLabel(source: ChangeRepository['source']): string {
   if (source === 'ROOT') return translate('gitWorktrees.rootRepository');
   if (source === 'SUBMODULE') return translate('gitWorktrees.submodule');
@@ -192,26 +330,17 @@ function gitGroupErrorMessage(error: PublicError): string {
   return errorMessage(new ApiError(error.code, error.message, error.parameters, error.details));
 }
 
-async function restoreChange(entry: ChangeEntry): Promise<void> {
+async function deleteUntracked(entry: ChangeEntry): Promise<void> {
   const target = props.target;
-  if (target === undefined || restoringPath.value !== undefined) return;
-  const workspacePath = workspaceChangePath(entry);
-  const action =
-    entry.state === 'UNTRACKED'
-      ? translate('generated.workspaceInspector.deleteUntrackedFile')
-      : translate('generated.workspaceInspector.revertChanges');
+  if (!target || restoringPath.value !== undefined) return;
+  const path = workspaceChangePath(entry);
   try {
     await MarMessageBox.confirm(
-      translate('generated.workspaceInspector.thisActionCannotBeUndone', {
-        value0: action,
-        value1: workspacePath
-      }),
-      action,
+      translate('generated.workspaceInspector.confirmDeleteUntrackedFile', { path }),
+      translate('generated.workspaceInspector.deleteUntrackedFile'),
       {
-        confirmButtonText:
-          entry.state === 'UNTRACKED'
-            ? translate('generated.workspaceInspector.delete2')
-            : translate('generated.workspaceInspector.revert'),
+        confirmButtonText: translate('generated.workspaceInspector.delete2'),
+        confirmButtonType: 'danger',
         cancelButtonText: translate('generated.workspaceInspector.cancel3'),
         type: 'warning'
       }
@@ -219,20 +348,13 @@ async function restoreChange(entry: ChangeEntry): Promise<void> {
   } catch {
     return;
   }
-  const restored = await props.service.restoreChange(entry, target);
   if (
-    !restored ||
-    props.target?.nodeId !== target.nodeId ||
-    props.target.workspaceId !== target.workspaceId
-  )
-    return;
-  emit(
-    'notice',
-    entry.state === 'UNTRACKED'
-      ? translate('generated.workspaceInspector.deleted', { value0: workspacePath })
-      : translate('generated.workspaceInspector.reverted', { value0: workspacePath }),
-    'success'
-  );
+    sameTarget(target) &&
+    (await props.service.deleteUntrackedChange(entry, target)) &&
+    sameTarget(target)
+  ) {
+    emit('notice', translate('generated.workspaceInspector.deleted', { value0: path }), 'success');
+  }
 }
 </script>
 
@@ -340,7 +462,10 @@ async function restoreChange(entry: ChangeEntry): Promise<void> {
       {{ translate('generated.workspaceInspector.theWorkspaceHasNoRepositoriesToDisplay') }}
     </MarRegionStatus>
     <ul v-else-if="visibleChangeRepositories.length > 0" class="change-list">
-      <template v-for="repository in renderedChangeRepositories" :key="repositoryKey(repository)">
+      <template
+        v-for="{ repository, changes: rows } in renderWindow.groups"
+        :key="repositoryKey(repository)"
+      >
         <li class="change-repository-heading" :data-repository-path="repository.repositoryPath">
           <div class="repository-heading-content">
             <div class="repository-title-row">
@@ -368,6 +493,28 @@ async function restoreChange(entry: ChangeEntry): Promise<void> {
                 @click="refreshChanges"
               >
                 <MarIcon :name="refreshBusy ? 'loading-action' : 'refresh'" />
+              </button>
+              <button
+                v-if="repository.source === 'ROOT'"
+                v-tooltip="
+                  translate(
+                    flat
+                      ? 'generated.workspaceInspector.viewChangesAsTree'
+                      : 'generated.workspaceInspector.viewChangesAsList'
+                  )
+                "
+                class="changes-view-button file-explorer-utility-button mar-icon-button mar-icon-action"
+                :aria-label="
+                  translate(
+                    flat
+                      ? 'generated.workspaceInspector.viewChangesAsTree'
+                      : 'generated.workspaceInspector.viewChangesAsList'
+                  )
+                "
+                type="button"
+                @click="toggle"
+              >
+                <MarIcon :name="flat ? 'session-tree' : 'session-list'" />
               </button>
             </div>
             <div class="repository-tags-row">
@@ -444,82 +591,179 @@ async function restoreChange(entry: ChangeEntry): Promise<void> {
         <li v-if="repository.changesTruncated" class="change-repository-empty" role="status">
           {{ translate('gitWorktrees.changesTruncated') }}
         </li>
-        <li
-          v-for="entry in repository.changes"
-          :key="entry.directory ? `directory:${entry.path}` : changeKey(entry)"
-          class="change-entry"
-          :class="entry.directory ? 'change-entry-directory' : 'mar-inspector-row'"
+        <template
+          v-for="row in rows"
+          :key="
+            row.kind === 'folder'
+              ? `folder:${row.path}`
+              : row.entry.directory
+                ? `directory:${row.entry.path}`
+                : changeKey(row.entry)
+          "
         >
-          <template v-if="entry.directory">
-            <strong class="change-directory-path">{{ entry.path }}/</strong>
-            <span>{{ translate('generated.workspaceInspector.untrackedDirectory') }}</span>
-            <span class="change-directory-explanation">
-              {{ translate('generated.workspaceInspector.untrackedDirectoryNoDiff') }}
-            </span>
-          </template>
-          <template v-else>
+          <li
+            v-if="row.kind === 'folder'"
+            class="change-entry change-tree-folder mar-inspector-row"
+          >
             <button
-              v-tooltip="workspaceChangePath(entry)"
-              class="change-path mar-inspector-row-action"
+              v-tooltip="row.path"
+              class="change-path change-tree-path mar-inspector-row-action"
+              :style="{ '--change-indent': row.depth }"
+              :aria-expanded="row.expanded"
               type="button"
-              :aria-label="
-                entry.diffAvailable && !usesRawFilePreview(entry.path)
-                  ? translate('generated.workspaceInspector.viewDiffFor', {
-                      value0: workspaceChangePath(entry)
-                    })
-                  : translate('generated.workspaceInspector.preview', {
-                      value0: workspaceChangePath(entry)
-                    })
-              "
-              @click="emit('open', entry, $event.ctrlKey || $event.metaKey)"
+              @click="toggleDirectory(repository, row.path)"
             >
-              <span class="change-path-content">
-                <span class="change-file-heading"
-                  ><FileTypeIcon :name="changeFileName(entry.path)" /><strong
-                    class="change-file-name"
-                    >{{ changeFileName(entry.path) }}</strong
-                  ></span
-                >
-                <small v-if="changeDirectory(entry.path)" class="change-directory">
-                  {{ changeDirectory(entry.path) }}
-                </small>
-              </span>
+              <MarIcon :name="row.expanded ? 'chevron-down' : 'chevron-right'" />
+              <MarIcon :name="row.expanded ? 'folder-open' : 'folder'" />
+              <span class="change-tree-name">{{ row.name }}</span>
             </button>
-            <span
-              v-tooltip="entry.change"
-              class="change-status mar-file-change-status"
-              :data-file-change="entry.change"
-              >{{ shortChange(entry.change) }}</span
-            >
-            <small v-tooltip="entry.state" class="change-status">{{
-              shortState(entry.state)
-            }}</small>
-            <MarButton
-              v-tooltip="
-                entry.state === 'UNTRACKED'
-                  ? translate('generated.workspaceInspector.deleteUntrackedFile2')
-                  : translate('generated.workspaceInspector.revertChanges2')
+            <small
+              class="change-tree-count"
+              :aria-label="
+                translate('generated.workspaceInspector.changedPathCount', { count: row.fileCount })
               "
-              class="change-restore mar-icon-action mar-icon-action--inline"
+              >{{ row.fileCount }}</small
+            >
+            <MarButton
+              v-if="row.selection && !restoreUnavailable(repository)"
+              v-tooltip="translate('generated.workspaceInspector.restoreToHead')"
+              class="change-restore change-tree-restore mar-icon-action mar-icon-action--inline"
               text
               :icon="marIcon('undo')"
-              :loading="restoringPath === changeKey(entry)"
+              :loading="restoringPath === directoryRestoreKey(repository, row.path)"
               :disabled="restoringPath !== undefined"
               :aria-label="
-                entry.state === 'UNTRACKED'
-                  ? translate('generated.workspaceInspector.deleteChangesTo', {
-                      value0: workspaceChangePath(entry)
-                    })
-                  : translate('generated.workspaceInspector.revertChangesTo', {
-                      value0: workspaceChangePath(entry)
-                    })
+                translate('generated.workspaceInspector.restorePathToHead', {
+                  path: row.path
+                })
               "
-              @click="restoreChange(entry)"
+              @click="
+                restoreToHead(
+                  repository,
+                  row.path,
+                  row.selection,
+                  'folder',
+                  directoryRestoreKey(repository, row.path)
+                )
+              "
             />
-          </template>
-        </li>
+          </li>
+          <li
+            v-else
+            v-for="entry in [row.entry]"
+            :key="entry.directory ? `directory:${entry.path}` : changeKey(entry)"
+            class="change-entry"
+            :class="entry.directory ? 'change-entry-directory' : 'mar-inspector-row'"
+            :style="flat ? undefined : { '--change-indent': row.depth + 1 }"
+          >
+            <template v-if="entry.directory">
+              <strong class="change-directory-path">{{ entry.path }}/</strong>
+              <span>{{ translate('generated.workspaceInspector.untrackedDirectory') }}</span>
+              <span class="change-directory-explanation">
+                {{ translate('generated.workspaceInspector.untrackedDirectoryNoDiff') }}
+              </span>
+            </template>
+            <template v-else>
+              <button
+                v-tooltip="workspaceChangePath(entry)"
+                class="change-path mar-inspector-row-action"
+                :class="{ 'change-tree-path': !flat }"
+                type="button"
+                :aria-label="
+                  entry.diffAvailable && !usesRawFilePreview(entry.path)
+                    ? translate('generated.workspaceInspector.viewDiffFor', {
+                        value0: workspaceChangePath(entry)
+                      })
+                    : translate('generated.workspaceInspector.preview', {
+                        value0: workspaceChangePath(entry)
+                      })
+                "
+                @click="emit('open', entry, $event.ctrlKey || $event.metaKey)"
+              >
+                <span class="change-path-content">
+                  <span class="change-file-heading"
+                    ><FileTypeIcon :name="changeFileName(entry.path)" /><strong
+                      class="change-file-name"
+                      >{{ changeFileName(entry.path) }}</strong
+                    ></span
+                  >
+                  <small v-if="flat && changeDirectory(entry.path)" class="change-directory">
+                    {{ changeDirectory(entry.path) }}
+                  </small>
+                </span>
+              </button>
+              <span class="change-status-group">
+                <span
+                  v-tooltip="entry.change"
+                  class="mar-file-change-status"
+                  :data-file-change="entry.change"
+                  >{{ shortChange(entry.change) }}</span
+                >
+                <small
+                  v-tooltip="
+                    entry.states
+                      .map((state) =>
+                        translate(
+                          {
+                            STAGED: 'generated.workspaceInspector.stagedStatus',
+                            UNSTAGED: 'generated.workspaceInspector.unstagedStatus',
+                            UNTRACKED: 'generated.workspaceInspector.untrackedStatus'
+                          }[state]
+                        )
+                      )
+                      .join(' / ')
+                  "
+                  class="change-layer-status"
+                  >{{ entry.states.map(shortState).join(' ') }}</small
+                >
+              </span>
+              <MarButton
+                v-if="entry.state === 'UNTRACKED' || !restoreUnavailable(repository, entry)"
+                v-tooltip="
+                  translate(
+                    entry.state === 'UNTRACKED'
+                      ? 'generated.workspaceInspector.deleteUntrackedFile'
+                      : 'generated.workspaceInspector.restoreToHead'
+                  )
+                "
+                class="change-restore mar-icon-action mar-icon-action--inline"
+                text
+                :icon="marIcon(entry.state === 'UNTRACKED' ? 'delete' : 'undo')"
+                :loading="restoringPath === changeKey(entry)"
+                :disabled="restoringPath !== undefined"
+                :aria-label="
+                  translate(
+                    entry.state === 'UNTRACKED'
+                      ? 'generated.workspaceInspector.deleteChangesTo'
+                      : 'generated.workspaceInspector.restorePathToHead',
+                    { path: workspaceChangePath(entry) }
+                  )
+                "
+                @click="
+                  entry.state === 'UNTRACKED'
+                    ? deleteUntracked(entry)
+                    : restoreToHead(
+                        repository,
+                        entry.path,
+                        headRestoreSelection([entry]),
+                        'file',
+                        changeKey(entry)
+                      )
+                "
+              />
+              <span
+                v-else
+                class="change-restore-blocked"
+                v-tooltip="restoreUnavailable(repository, entry)"
+                :aria-label="restoreUnavailable(repository, entry)"
+              >
+                <MarIcon name="warning" />
+              </span>
+            </template>
+          </li>
+        </template>
         <li
-          v-if="repository === changeBatchBoundary"
+          v-if="repository === renderWindow.boundary"
           ref="loadMoreElements"
           class="change-append-state"
           aria-hidden="true"
@@ -649,7 +893,7 @@ async function restoreChange(entry: ChangeEntry): Promise<void> {
 
 .change-list li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-columns: minmax(0, 1fr) auto 20px;
   gap: 7px;
   align-items: center;
   border-top: 1px solid var(--mar-border-subtle);
@@ -716,11 +960,14 @@ async function restoreChange(entry: ChangeEntry): Promise<void> {
   line-height: 1.2;
 }
 
-.repository-title-row .changes-refresh-button {
+.repository-title-row :is(.changes-refresh-button, .changes-view-button) {
   --mar-ui-action-icon-size: 14px;
   flex: 0 0 auto;
-  margin-left: auto;
   font-size: var(--mar-ui-action-icon-size);
+}
+
+.repository-title-row .changes-refresh-button {
+  margin-inline-start: auto;
 }
 
 .repository-tags-row {
@@ -796,11 +1043,6 @@ async function restoreChange(entry: ChangeEntry): Promise<void> {
 .change-list .change-entry,
 .change-list .change-path {
   border-radius: var(--mar-radius-selection);
-}
-
-.change-list .change-restore {
-  min-width: 1.4rem;
-  padding: 0.15rem;
 }
 
 .change-list > li > span {
@@ -886,6 +1128,37 @@ async function restoreChange(entry: ChangeEntry): Promise<void> {
   opacity: 0.6;
 }
 
+.change-list .change-tree-path {
+  padding-inline-start: calc(2px + min(var(--change-indent) * 14px, 35%));
+  gap: 0.35rem;
+}
+
+.change-tree-path > .mar-icon {
+  flex-shrink: 0;
+  color: var(--mar-text-secondary);
+}
+
+.change-tree-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.change-list .change-tree-folder {
+  grid-template-columns: minmax(0, 1fr) auto 20px;
+  min-height: 20px;
+}
+
+.change-tree-count {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .change-tree-folder:not(:hover, :focus-within) .change-tree-restore:not([aria-busy='true']) {
+    opacity: 0;
+  }
+}
+
 .change-path-content {
   display: flex;
   width: 100%;
@@ -937,25 +1210,50 @@ async function restoreChange(entry: ChangeEntry): Promise<void> {
   line-height: 1;
 }
 
-.change-list .change-entry > .change-status {
-  inline-size: 1ch;
-  color: var(--mar-file-change-fg, var(--mar-text-secondary));
+.change-status-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  color: var(--mar-text-secondary);
   font-family: var(--mar-font-mono);
   font-size: var(--mar-font-size-meta);
-  font-weight: 400;
   line-height: 1;
-  text-align: center;
+  white-space: nowrap;
+}
+
+.change-status-group > .mar-file-change-status {
+  color: var(--mar-file-change-fg, var(--mar-text-secondary));
+}
+
+.change-status-group > * {
+  text-box: trim-both cap alphabetic;
+}
+
+.change-layer-status {
+  font-size: inherit;
 }
 
 .change-list .change-restore {
-  --mar-ui-action-icon-size: 14px;
-  min-width: 20px;
-  min-height: 18px;
-  padding: 0.1rem;
+  --mar-ui-action-icon-size: 12px;
+  display: inline-flex;
+  inline-size: 20px;
+  min-inline-size: 20px;
+  block-size: 20px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   font-size: var(--mar-ui-action-icon-size);
 }
 
 :deep(.change-list .change-restore.mar-ui-button) {
-  min-height: 18px;
+  min-height: 20px;
+}
+.change-restore-blocked {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  width: 20px;
+  font-size: 12px;
+  color: var(--mar-text-secondary);
 }
 </style>

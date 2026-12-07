@@ -3982,7 +3982,8 @@ export const workspaceChangeSchema = z.object({
   additions: z.number().int().nonnegative().nullable(),
   deletions: z.number().int().nonnegative().nullable(),
   binary: z.boolean(),
-  diffAvailable: z.boolean()
+  diffAvailable: z.boolean(),
+  restoreUnavailable: z.enum(['CONFLICT', 'RENAME', 'SUBMODULE', 'NO_HEAD', 'OCCUPIED']).optional()
 });
 export type WorkspaceFileEntry = z.infer<typeof workspaceFileEntrySchema>;
 export type WorkspaceFileList = z.infer<typeof workspaceFileListSchema>;
@@ -3990,6 +3991,42 @@ export type WorkspaceFileRead = z.infer<typeof workspaceFileReadSchema>;
 export type WorkspaceUploadPreflight = z.infer<typeof workspaceUploadPreflightSchema>;
 export type WorkspaceUpload = z.infer<typeof workspaceUploadSchema>;
 export type WorkspaceChange = z.infer<typeof workspaceChangeSchema>;
+
+const workspaceRestorePathsSchema = z
+  .array(
+    z
+      .string()
+      .min(1)
+      .max(4096)
+      .refine(
+        (path) =>
+          !path.includes('\0') &&
+          path
+            .split('/')
+            .every(
+              (segment) =>
+                segment !== '' && segment !== '.' && segment !== '..' && segment !== '.git'
+            ),
+        'Expected a repository-relative file path'
+      )
+  )
+  .max(1000)
+  .refine((paths) => new Set(paths).size === paths.length, 'Expected distinct paths');
+
+export const workspaceChangeHeadRestoreSchema = z.object({
+  restoreToHead: z
+    .object({
+      paths: workspaceRestorePathsSchema.refine((paths) => paths.length > 0),
+      removeAdded: workspaceRestorePathsSchema
+    })
+    .refine(({ paths, removeAdded }) => {
+      const selected = new Set(paths);
+      return removeAdded.every((path) => selected.has(path));
+    }, 'Expected removals to be a subset of the selected paths'),
+  paths: z.never().optional(),
+  path: z.never().optional(),
+  state: z.never().optional()
+});
 export const workspaceGitWorktreeSummarySchema = z
   .object({
     directoryName: z.string().trim().min(1).max(512),
@@ -4077,6 +4114,7 @@ export const workspaceChangesRepositorySchema = z
 export type WorkspaceChangesRepository = z.infer<typeof workspaceChangesRepositorySchema>;
 export const workspaceChangesSummarySchema = z.object({
   branch: z.string().max(512).nullable(),
+  restoreToHead: z.boolean().optional(),
   changes: z.array(workspaceChangeSchema),
   repositories: z.array(workspaceChangesRepositorySchema),
   worktrees: z.array(workspaceGitWorktreeSummarySchema).max(128).optional(),
@@ -4551,6 +4589,7 @@ export const nodeErrorSchema = z.object({
     'DIRECTORY_CURSOR_INVALID',
     'FILE_SEARCH_LIMIT_EXCEEDED',
     'GIT_CHANGE_RESTORE_UNAVAILABLE',
+    'GIT_CHANGE_RESTORE_UNVERIFIED',
     'TERMINAL_UNAVAILABLE',
     'TERMINAL_LIMIT_REACHED',
     'TERMINAL_NOT_FOUND',

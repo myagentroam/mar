@@ -8,6 +8,7 @@ import type {
 } from '../../src/model/workspace-git.js';
 import type { ScopedHttpService } from '../../src/service/scoped-http-service.js';
 import { changeKey, createWorkspaceGitService } from '../../src/service/workspace-git-service.js';
+import { groupGitChangeItems, headRestoreSelection } from '../../src/util/git-change-tree.js';
 import type { WorkspaceFileOperationTarget } from '../../src/service/workspace-file-operation-service.js';
 import type { WorkspaceFileTab } from '../../src/util/workspace-file-tab.js';
 import {
@@ -198,6 +199,56 @@ function createGitHarness(
 function requestUrl(path: string): URL {
   return new URL(path, 'http://workspace.test');
 }
+
+describe('Git Changes restore selection', () => {
+  const file: ChangeEntry = {
+    repositoryPath: '',
+    repositoryName: 'root',
+    source: 'ROOT',
+    path: 'docs/replaced',
+    state: 'STAGED',
+    change: 'DELETED',
+    diffAvailable: true
+  };
+  const directory = { directory: true, path: file.path } as const;
+
+  it.each([
+    [file, directory],
+    [directory, file]
+  ] as const)(
+    'preserves both rows and blocks parent restore for a same-path file and untracked repository (%j)',
+    (first, second) => {
+      const rows = groupGitChangeItems([first, second, { ...file, path: 'docs/other' }]);
+      expect(rows).toContainEqual(directory);
+      expect(rows).toContainEqual(
+        expect.objectContaining({ ...file, restoreUnavailable: 'OCCUPIED' })
+      );
+      expect(headRestoreSelection(rows)).toBeUndefined();
+    }
+  );
+
+  it.each(['docs', 'docs/replaced/child.txt'])(
+    'blocks restore when an untracked file occupies an ancestor or descendant (%s)',
+    (path) => {
+      const obstruction = { ...file, path, state: 'UNTRACKED', change: 'ADDED' } as const;
+      const [blocked] = groupGitChangeItems([file, obstruction]);
+      expect(blocked).toMatchObject({ ...file, restoreUnavailable: 'OCCUPIED' });
+      expect(headRestoreSelection([blocked!])).toBeUndefined();
+    }
+  );
+
+  it('does not treat a staged deletion recreated with intent-to-add as removal from disk', () => {
+    const unstaged = { ...file, state: 'UNSTAGED', change: 'ADDED' } as const;
+    expect(headRestoreSelection(groupGitChangeItems([unstaged, file]))).toEqual({
+      paths: [file.path],
+      removeAdded: []
+    });
+    expect(headRestoreSelection(groupGitChangeItems([file, unstaged]))).toEqual({
+      paths: [file.path],
+      removeAdded: []
+    });
+  });
+});
 
 describe('Workspace Git service', () => {
   afterEach(() => vi.restoreAllMocks());
@@ -1179,20 +1230,24 @@ describe('Workspace Git service', () => {
   it('serializes restore operations and clears status while reporting POST errors', async () => {
     const post = deferred<unknown>();
     const restoreError = new Error('RESTORE_FAILED');
-    const { service, request, onFailure } = createGitHarness(async () => post.promise);
+    const { service, request, onFailure } = createGitHarness(async (_path, init) =>
+      init?.method === 'POST' ? post.promise : { changes: [] }
+    );
     const entry: ChangeEntry = {
       repositoryPath: 'repo/root',
       repositoryName: 'root',
       source: 'ROOT',
       path: 'src/main.ts',
-      state: 'UNSTAGED',
+      state: 'UNTRACKED',
       change: 'MODIFIED',
       diffAvailable: true
     };
 
-    const restoring = service.restoreChange(entry);
+    const restoring = service.deleteUntrackedChange(entry);
     expect(service.restoringPath.value).toBe(changeKey(entry));
-    await expect(service.restoreChange({ ...entry, path: 'other.ts' })).resolves.toBe(false);
+    await expect(service.deleteUntrackedChange({ ...entry, path: 'other.ts' })).resolves.toBe(
+      false
+    );
     expect(request).toHaveBeenCalledTimes(1);
     expect(request.mock.calls[0]?.[1]?.method).toBe('POST');
     post.reject(restoreError);
@@ -1202,10 +1257,33 @@ describe('Workspace Git service', () => {
     expect(onFailure).toHaveBeenCalledExactlyOnceWith(restoreError, 'RESTORE');
   });
 
+  it('does not report restore success without a positive Node receipt', async () => {
+    const { service, request, onFailure } = createGitHarness(async (_path, init) =>
+      init?.method === 'POST' ? { restored: false } : { changes: [] }
+    );
+    const entry: ChangeEntry = {
+      repositoryPath: '',
+      repositoryName: 'root',
+      source: 'ROOT',
+      path: 'draft.txt',
+      state: 'UNTRACKED',
+      change: 'ADDED',
+      diffAvailable: false
+    };
+
+    await expect(service.deleteUntrackedChange(entry)).resolves.toBe(false);
+    expect(onFailure).toHaveBeenCalledExactlyOnceWith(
+      new Error('NODE_RESPONSE_INVALID'),
+      'RESTORE'
+    );
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(service.restoringPath.value).toBeUndefined();
+  });
+
   it('keeps a successful restore successful when the follow-up changes refresh fails', async () => {
     const refreshError = new Error('CHANGES_REFRESH_FAILED');
     const { service, request, onFailure } = createGitHarness(async (_path, init) => {
-      if (init?.method === 'POST') return {};
+      if (init?.method === 'POST') return { restored: true };
       throw refreshError;
     });
     const entry: ChangeEntry = {
@@ -1213,12 +1291,12 @@ describe('Workspace Git service', () => {
       repositoryName: 'root',
       source: 'ROOT',
       path: 'src/main.ts',
-      state: 'UNSTAGED',
+      state: 'UNTRACKED',
       change: 'MODIFIED',
       diffAvailable: true
     };
 
-    await expect(service.restoreChange(entry)).resolves.toBe(true);
+    await expect(service.deleteUntrackedChange(entry)).resolves.toBe(true);
 
     expect(request).toHaveBeenCalledTimes(2);
     expect(request.mock.calls[0]?.[1]?.method).toBe('POST');
@@ -1244,11 +1322,11 @@ describe('Workspace Git service', () => {
         source: 'SUBMODULE',
         worktreePath: '/temporary/a',
         path: 'same.txt',
-        state: 'UNSTAGED',
+        state: 'UNTRACKED',
         change: 'MODIFIED',
         diffAvailable: true
       };
-      const oldRestore = service.restoreChange(entry);
+      const oldRestore = service.deleteUntrackedChange(entry);
       const [oldPath, oldInit] = request.mock.calls[0]!;
       expect(requestUrl(oldPath).searchParams.get('nodeId')).toBe('node-1');
       expect(JSON.parse(oldInit!.body as string)).toMatchObject({
@@ -1261,13 +1339,12 @@ describe('Workspace Git service', () => {
       setTarget(b);
       service.restore({ changes: { changes: [] } });
       const bEntry = { ...entry, repositoryPath: '', worktreePath: '/temporary/b' };
-      const newRestore = service.restoreChange(bEntry);
+      const newRestore = service.deleteUntrackedChange(bEntry);
       const oldError = new Error('OLD_RESTORE_FAILED');
       if (outcome === 'success') old.resolve({ restored: true });
       else old.reject(oldError);
       await expect(oldRestore).resolves.toBe(outcome === 'success');
-      if (outcome === 'success') expect(onFailure).not.toHaveBeenCalled();
-      else expect(onFailure).toHaveBeenCalledExactlyOnceWith(oldError, 'RESTORE');
+      expect(onFailure).not.toHaveBeenCalled();
       expect(service.restoringPath.value).toBe(changeKey(bEntry));
       expect(request).toHaveBeenCalledTimes(2);
       const [path, init] = request.mock.calls[1]!;
@@ -1276,13 +1353,13 @@ describe('Workspace Git service', () => {
       expect(JSON.parse(init!.body as string)).toEqual({
         nodeId: 'node-2',
         path: 'same.txt',
-        state: 'UNSTAGED',
+        state: 'UNTRACKED',
         worktreePath: '/temporary/b'
       });
       next.resolve({ restored: true });
       await expect(newRestore).resolves.toBe(true);
       expect(service.restoringPath.value).toBeUndefined();
-      expect(onFailure).toHaveBeenCalledTimes(outcome === 'failure' ? 1 : 0);
+      expect(onFailure).not.toHaveBeenCalled();
     }
   );
 

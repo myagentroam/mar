@@ -116,6 +116,65 @@ describe('Git Changes partial success', () => {
     expect((await current(path)).repositories[0]?.untrackedDirectories).toEqual(names);
   });
 
+  it.skipIf(process.platform === 'win32')(
+    'keeps backslashes literal in change paths, diffs and HEAD restore',
+    async () => {
+      const path = await repository();
+      const literal = 'docs\\note.txt';
+      const nested = 'docs/note.txt';
+      await mkdir(join(path, 'docs'));
+      await writeFile(join(path, literal), 'literal base\n');
+      await writeFile(join(path, nested), 'nested base\n');
+      await git(path, 'add', '--', literal, nested);
+      await git(path, 'commit', '-m', 'Add distinct paths');
+      await writeFile(join(path, literal), 'literal edit\n');
+      await writeFile(join(path, nested), 'nested edit\n');
+
+      expect((await current(path)).changes.map((change) => change.path)).toEqual(
+        expect.arrayContaining([literal, nested])
+      );
+      const diff = await workspaceGit.readCurrentChangeDiff(path, literal);
+      expect(diff.text).toContain('+literal edit');
+      expect(diff.afterText).toBe('literal edit\n');
+      await workspaceGit.restoreChangesToHead(path, { paths: [literal], removeAdded: [] });
+      await expect(readFile(join(path, literal), 'utf8')).resolves.toBe('literal base\n');
+      await expect(readFile(join(path, nested), 'utf8')).resolves.toBe('nested edit\n');
+    }
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'marks the list incomplete when a tracked change is hidden for path safety',
+    async () => {
+      const path = await repository();
+      const outside = await directory();
+      await mkdir(join(path, 'docs'));
+      await writeFile(join(outside, 'secret.txt'), 'outside\n');
+      await symlink(join(outside, 'secret.txt'), join(path, 'docs', 'hidden.txt'));
+      await git(path, 'add', '--', 'docs/hidden.txt');
+      await writeFile(join(path, 'docs', 'visible.txt'), 'visible\n');
+      await git(path, 'add', '--', 'docs/visible.txt');
+
+      const result = await current(path);
+      expect(result.partial).toBe(true);
+      expect(result.repositories[0]?.changesTruncated).toBe(true);
+      expect(result.changes.map((change) => change.path)).toEqual(['docs/visible.txt', 'root.txt']);
+    }
+  );
+
+  it.skipIf(process.platform !== 'linux')(
+    'omits non-UTF-8 filenames rather than exposing a writable lookalike',
+    async () => {
+      const path = await repository();
+      const bytes = Buffer.concat([Buffer.from(`${path}/`), Buffer.from([0xff])]);
+      await writeFile(bytes, 'non-UTF-8 filename\n');
+
+      const result = await current(path);
+      expect(result.partial).toBe(true);
+      expect(result.repositories[0]?.changesTruncated).toBe(true);
+      expect(result.changes.map((change) => change.path)).toEqual(['root.txt']);
+    }
+  );
+
   it('bounds the returned changes and marks a truncated repository', async () => {
     const path = await repository();
     const source = await repository();

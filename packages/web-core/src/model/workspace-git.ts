@@ -1,4 +1,4 @@
-import type { PublicError, WorkspaceGitTracking } from '@myagentroam/protocol';
+import type { PublicError, WorkspaceChange, WorkspaceGitTracking } from '@myagentroam/protocol';
 
 export interface HistoryRef {
   readonly name: string;
@@ -34,6 +34,7 @@ export interface ChangeEntry {
   readonly state: 'STAGED' | 'UNSTAGED' | 'UNTRACKED';
   readonly change: string;
   readonly diffAvailable: boolean;
+  readonly restoreUnavailable?: WorkspaceChange['restoreUnavailable'];
 }
 
 export type ChangeListEntry = ChangeEntry | { readonly directory: true; readonly path: string };

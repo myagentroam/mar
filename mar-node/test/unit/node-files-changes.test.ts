@@ -1387,6 +1387,18 @@ describe('Node Files and Changes fixed operations', () => {
       })
     ).resolves.toEqual({ restored: true });
     await expect(readFile(join(repository, 'tracked.txt'), 'utf8')).resolves.toBe('base');
+    await writeFile(join(repository, 'tracked.txt'), 'staged edit');
+    await git(repository, ['add', 'tracked.txt']);
+    await writeFile(join(repository, 'tracked.txt'), 'additional unstaged edit');
+    await expect(
+      operation(connector, 'workspace.change.restore', {
+        workspaceId: workspace.id,
+        path: 'tracked.txt',
+        state: 'STAGED'
+      })
+    ).resolves.toEqual({ restored: true });
+    await expect(readFile(join(repository, 'tracked.txt'), 'utf8')).resolves.toBe('base');
+    expect(await git(repository, ['show', ':tracked.txt'])).toBe('base');
     await expect(
       operation(connector, 'workspace.files.search', {
         workspaceId: workspace.id,
@@ -1598,7 +1610,7 @@ describe('Node Files and Changes fixed operations', () => {
         commands.filter(
           (command) =>
             command.arguments ===
-            'status --porcelain=v1 -z --branch --ahead-behind --untracked-files=all'
+            'status --porcelain=v1 -z --branch --ahead-behind --renames --untracked-files=all'
         )
       ).toHaveLength(4);
       expect(commands.every((command) => command.optionalLocks === '0')).toBe(true);
@@ -1742,6 +1754,206 @@ describe('Node Files and Changes fixed operations', () => {
     }
   });
 
+  it('restores only the confirmed paths to HEAD and verifies both Git layers', async () => {
+    const repository = await temporaryDirectory();
+    await git(repository, ['init', '-b', 'main']);
+    await mkdir(join(repository, 'docs'));
+    const first = 'docs/ [draft] file.md';
+    const deleted = 'docs/deleted.md';
+    const other = 'docs/other.md';
+    const added = 'docs/staged-new.md';
+    const intentToAdd = 'docs/intent-to-add.md';
+    const untracked = 'docs/untracked.md';
+    await Promise.all(
+      [first, deleted, other].map((path) => writeFile(join(repository, path), 'head'))
+    );
+    await git(repository, ['add', 'docs']);
+    const database = new NodeDatabase(':memory:', 'node-git-head-restore');
+    try {
+      const workspace = database.saveWorkspace({
+        path: repository,
+        kind: 'GIT_WORKSPACE',
+        gitSummary: null
+      });
+      const connector = connectorFor(database);
+      const restore = (paths: readonly string[], removeAdded: readonly string[] = []) =>
+        operation(connector, 'workspace.change.restore', {
+          workspaceId: workspace.id,
+          restoreToHead: { paths, removeAdded }
+        });
+      await expect(restore([first], [first])).rejects.toThrow('GIT_CHANGE_RESTORE_UNAVAILABLE');
+      await git(repository, [
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.invalid',
+        'commit',
+        '-m',
+        'base'
+      ]);
+      await writeFile(join(repository, first), 'index');
+      await writeFile(join(repository, added), 'added');
+      await git(repository, ['add', '--', first, added]);
+      await writeFile(join(repository, intentToAdd), 'intent to add');
+      await git(repository, ['add', '-N', '--', intentToAdd]);
+      // HEAD and the working file are equal even though the index still differs.
+      await writeFile(join(repository, first), 'head');
+      await expect(
+        operation(connector, 'workspace.change.diff', { workspaceId: workspace.id, path: first })
+      ).resolves.toMatchObject({ diff: { text: '', stagedOutsideDiff: true } });
+      await writeFile(join(repository, first), 'working');
+      await writeFile(join(repository, other), 'not selected');
+      await writeFile(join(repository, untracked), 'keep');
+      await rm(join(repository, deleted));
+      await expect(
+        operation(connector, 'workspace.changes.current', { workspaceId: workspace.id })
+      ).resolves.toMatchObject({ restoreToHead: true });
+      for (const stale of [
+        untracked,
+        'docs',
+        '../outside',
+        'docs/missing.md',
+        added,
+        intentToAdd
+      ]) {
+        await expect(restore([first, stale])).rejects.toThrow('GIT_CHANGE_RESTORE_UNAVAILABLE');
+        await expect(readFile(join(repository, first), 'utf8')).resolves.toBe('working');
+      }
+      await mkdir(join(repository, deleted));
+      const obstructing = join(repository, deleted, 'keep.txt');
+      await writeFile(obstructing, 'untracked inside obstruction');
+      await expect(restore([first, deleted])).rejects.toThrow('GIT_CHANGE_RESTORE_UNAVAILABLE');
+      await expect(readFile(obstructing, 'utf8')).resolves.toBe('untracked inside obstruction');
+      await rm(join(repository, deleted), { recursive: true });
+      await git(repository, ['add', '-u', '--', deleted]);
+      await writeFile(join(repository, deleted), 'recreated untracked file');
+      await expect(restore([first, deleted])).rejects.toThrow('GIT_CHANGE_RESTORE_UNAVAILABLE');
+      await expect(readFile(join(repository, deleted), 'utf8')).resolves.toBe(
+        'recreated untracked file'
+      );
+      await git(repository, ['add', '-N', '--', deleted]);
+      expect(await git(repository, ['status', '--short', '--', deleted])).toContain('DA ');
+      await expect(restore([deleted], [deleted])).rejects.toThrow('GIT_CHANGE_RESTORE_UNAVAILABLE');
+      const head = await git(repository, ['rev-parse', 'HEAD']);
+      await expect(
+        restore([first, deleted, added, intentToAdd], [added, intentToAdd])
+      ).resolves.toEqual({
+        restored: true
+      });
+      expect(await git(repository, ['rev-parse', 'HEAD'])).toBe(head);
+      expect(await git(repository, ['diff', '--cached', '--name-only'])).toBe('');
+      await expect(readFile(join(repository, first), 'utf8')).resolves.toBe('head');
+      await expect(readFile(join(repository, deleted), 'utf8')).resolves.toBe('head');
+      await expect(readFile(join(repository, added), 'utf8')).rejects.toMatchObject({
+        code: 'ENOENT'
+      });
+      await expect(readFile(join(repository, intentToAdd), 'utf8')).rejects.toMatchObject({
+        code: 'ENOENT'
+      });
+      await expect(readFile(join(repository, other), 'utf8')).resolves.toBe('not selected');
+      await expect(readFile(join(repository, untracked), 'utf8')).resolves.toBe('keep');
+      await git(repository, ['mv', deleted, 'docs/renamed.md']);
+      for (const paths of [[deleted], ['docs/renamed.md'], [deleted, 'docs/renamed.md']])
+        await expect(restore(paths)).rejects.toThrow('GIT_CHANGE_RESTORE_UNAVAILABLE');
+      expect(await git(repository, ['diff', '--cached', '--name-status', '-M'])).toContain('R100');
+    } finally {
+      database.close();
+    }
+  });
+
+  it('keeps Git Changes readable when a file replaces a directory containing tracked files', async () => {
+    const repository = await temporaryDirectory();
+    await git(repository, ['init', '-b', 'main']);
+    await mkdir(join(repository, 'docs'));
+    await writeFile(join(repository, 'docs/note.md'), 'head');
+    await git(repository, ['add', 'docs']);
+    await git(repository, [
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.invalid',
+      'commit',
+      '-m',
+      'base'
+    ]);
+    await rm(join(repository, 'docs'), { recursive: true });
+    await writeFile(join(repository, 'docs'), 'untracked replacement');
+    const database = new NodeDatabase(':memory:', 'node-git-ancestor-file');
+    try {
+      const workspace = database.saveWorkspace({
+        path: repository,
+        kind: 'GIT_WORKSPACE',
+        gitSummary: null
+      });
+      const connector = connectorFor(database);
+      await expect(
+        operation(connector, 'workspace.changes.current', { workspaceId: workspace.id })
+      ).resolves.toMatchObject({
+        changes: expect.arrayContaining([
+          expect.objectContaining({ path: 'docs', state: 'UNTRACKED' }),
+          expect.objectContaining({ path: 'docs/note.md', change: 'DELETED' })
+        ])
+      });
+      await expect(
+        operation(connector, 'workspace.change.diff', {
+          workspaceId: workspace.id,
+          path: 'docs/note.md'
+        })
+      ).resolves.toMatchObject({ diff: { text: expect.stringContaining('deleted file mode') } });
+      await expect(
+        operation(connector, 'workspace.change.restore', {
+          workspaceId: workspace.id,
+          restoreToHead: { paths: ['docs/note.md'], removeAdded: [] }
+        })
+      ).rejects.toThrow('GIT_CHANGE_RESTORE_UNAVAILABLE');
+      await expect(readFile(join(repository, 'docs'), 'utf8')).resolves.toBe(
+        'untracked replacement'
+      );
+    } finally {
+      database.close();
+    }
+  });
+
+  it('does not report a successful HEAD restore if Git leaves a selected file modified', async () => {
+    const repository = await temporaryDirectory();
+    await git(repository, ['init', '-b', 'main']);
+    const path = 'changed.txt';
+    await writeFile(join(repository, path), 'head');
+    await git(repository, ['add', '--', path]);
+    await git(repository, [
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.invalid',
+      'commit',
+      '-m',
+      'base'
+    ]);
+    await writeFile(join(repository, path), 'before restore');
+    const hooks = await temporaryDirectory();
+    await git(repository, ['config', 'core.hooksPath', hooks]);
+    const hook = join(hooks, 'post-index-change');
+    await writeFile(hook, `#!/bin/sh\nprintf 'hook changed the file' > ${path}\n`);
+    await chmod(hook, 0o755);
+    const database = new NodeDatabase(':memory:', 'node-git-head-restore-verification');
+    try {
+      const workspace = database.saveWorkspace({
+        path: repository,
+        kind: 'GIT_WORKSPACE',
+        gitSummary: null
+      });
+      await expect(
+        operation(connectorFor(database), 'workspace.change.restore', {
+          workspaceId: workspace.id,
+          restoreToHead: { paths: [path], removeAdded: [] }
+        })
+      ).rejects.toThrow('GIT_CHANGE_RESTORE_UNVERIFIED');
+      await expect(readFile(join(repository, path), 'utf8')).resolves.toBe('hook changed the file');
+    } finally {
+      database.close();
+    }
+  });
+
   it('discovers recursive submodules once and does not repeat status for child-repository Changes and History', async () => {
     const commit = (cwd: string, ...args: string[]) =>
       git(cwd, [
@@ -1831,7 +2043,7 @@ describe('Node Files and Changes fixed operations', () => {
         changeCommands.filter(
           (command) =>
             command.arguments ===
-            'status --porcelain=v1 -z --branch --ahead-behind --untracked-files=all'
+            'status --porcelain=v1 -z --branch --ahead-behind --renames --untracked-files=all'
         )
       ).toHaveLength(3);
       expect(changeCommands.every((command) => command.optionalLocks === '0')).toBe(true);

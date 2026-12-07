@@ -47,8 +47,11 @@ for (const language of [
         {
           repositoryPath: '',
           repositoryName: 'a-long-project-directory',
+          physicalPath: '/tmp/project',
           source: 'ROOT',
           current: true,
+          locked: false,
+          prunable: false,
           branch: 'feature/long-branch-name',
           status: repositoryStatus,
           tracking,
@@ -69,6 +72,10 @@ for (const language of [
           source: 'WORKTREE',
           worktreePath: '/tmp/linked',
           physicalPath: '/tmp/linked',
+          current: false,
+          locked: false,
+          prunable: false,
+          head: 'a'.repeat(40),
           branch: 'review',
           status: 'CLEAN',
           tracking: { upstream: 'origin/review', ahead: 0, behind: 5 },
@@ -81,7 +88,7 @@ for (const language of [
       changesReads += 1;
       return json(route, summary());
     });
-    await page.route(/\/api\/workspaces\/workspace-1\/git\/fetch$/, (route) =>
+    await page.route(/\/api\/workspaces\/workspace-1\/git\/fetch(?:\?.*)?$/, (route) =>
       json(route, { fetchFailed: false, updated: false })
     );
     await page.route(/\/api\/workspaces\/workspace-1\/watch$/, (route) =>
@@ -394,10 +401,13 @@ test('Git Changes progressively renders large result sets without losing reposit
     repositoryPath,
     repositoryName: repositoryPath || 'project',
     source,
+    ...(source === 'ROOT'
+      ? { physicalPath: '/tmp/project', current: true, locked: false, prunable: false }
+      : {}),
     branch: 'main',
     status: count === 0 ? 'CLEAN' : 'DIRTY',
     changes: Array.from({ length: count }, (_, index) => ({
-      path: `${repositoryPath}/file-${index}.txt`,
+      path: `src/file-${index}.txt`,
       state: 'UNTRACKED',
       change: 'ADDED',
       diffAvailable: true
@@ -415,6 +425,9 @@ test('Git Changes progressively renders large result sets without losing reposit
   await page.unroute(/\/api\/workspaces\/workspace-1\/changes(?:\?.*)?$/);
   await page.route(/\/api\/workspaces\/workspace-1\/changes(?:\?.*)?$/, (route) =>
     json(route, summary)
+  );
+  await page.route(/\/api\/workspaces\/workspace-1\/git\/fetch(?:\?.*)?$/, (route) =>
+    json(route, { fetchFailed: false, updated: false })
   );
   await page.route(/\/api\/workspaces\/workspace-1\/watch$/, (route) =>
     fulfillMockWorkspaceWatch(
@@ -436,19 +449,19 @@ test('Git Changes progressively renders large result sets without losing reposit
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
   await page.getByRole('tab', { name: 'Git Changes', exact: true }).click();
 
-  const entries = page.locator('.change-entry');
+  const entries = page.locator('.change-entry:not(.change-tree-folder)');
   const loadMore = page.locator('.change-list > .change-append-state');
-  await expect(entries).toHaveCount(200);
+  await expect(entries).toHaveCount(199); // The root's src folder occupies one rendered row.
   await expect(page.locator('[data-repository-path="empty"]')).toHaveCount(1);
   await expect(loadMore).not.toBeInViewport();
   await loadMore.scrollIntoViewIfNeeded();
-  await expect(entries).toHaveCount(400);
+  await expect(entries).toHaveCount(398); // Each of the two rendered repos has one folder row.
   await loadMore.scrollIntoViewIfNeeded();
   await expect(entries).toHaveCount(450);
   await expect(loadMore).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Refresh Git changes', exact: true }).click();
-  await expect(entries).toHaveCount(200);
+  await expect(entries).toHaveCount(199);
   await expect(loadMore).toHaveCount(1);
   await expect(loadMore).not.toBeInViewport();
 });
@@ -921,6 +934,7 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
     if (failChangesRefresh) return json(route, { error: { code: 'CHANGES_REFRESH_FAILED' } }, 503);
     return json(route, {
       branch: 'feature/inspector',
+      restoreToHead: true,
       changes: [
         {
           path: 'src/main.ts',
@@ -1358,6 +1372,7 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   await expect(page.locator('.change-repository-empty')).toContainText(
     'GIT_SUBMODULE_MAPPING_MISSING'
   );
+  await page.getByRole('button', { name: '以平铺列表查看变更' }).click();
   const rootChangeList = page.locator('.change-list > li.change-entry');
   await expect(rootChangeList.first()).toContainText('main.ts');
   await expect(
@@ -1402,7 +1417,7 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   const stagedStatus = page.locator('.change-entry > small').filter({ hasText: /^S$/ });
   await expect(stagedStatus).toHaveText('S');
   await stagedStatus.hover();
-  await expect(page.getByRole('tooltip').filter({ hasText: 'STAGED' })).toHaveText('STAGED');
+  await expect(page.getByRole('tooltip').filter({ hasText: '已暂存' })).toHaveText('已暂存');
   await page.getByRole('button', { name: '预览 scratch.txt' }).click();
   const preview = page.getByRole('dialog', { name: 'scratch.txt 文件预览' });
   await expect(preview.getByLabel('代码编辑器预览')).toContainText('未跟踪文件内容');
@@ -1414,7 +1429,7 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   await page.keyboard.press('Escape');
   await expect(previewFind).toBeHidden();
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
-  await expect(page.getByRole('button', { name: '删除 scratch.txt 的修改' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '删除未跟踪文件 scratch.txt' })).toBeVisible();
   await page.getByRole('button', { name: '查看 src/main.ts 的 Diff' }).click();
   const diff = page.getByRole('dialog');
   await expect(diff).toHaveAccessibleName('src/main.ts Git 差异');
@@ -1500,14 +1515,14 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
   await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
 
-  await page.getByRole('button', { name: '还原 src/main.ts 的修改' }).click();
-  await page.getByRole('button', { name: '还原', exact: true }).click();
+  await page.getByRole('button', { name: '将 src/main.ts 还原到 HEAD' }).click();
+  await page.getByRole('button', { name: '还原到 HEAD', exact: true }).click();
   await expect
     .poll(() => writes.filter((entry) => entry.url.includes('/changes/restore')).length)
     .toBe(1);
   expect(writes.find((entry) => entry.url.includes('/changes/restore'))).toMatchObject({
     csrf: 'csrf-1',
-    body: expect.stringContaining('"state":"UNSTAGED"')
+    body: expect.stringContaining('"restoreToHead":{"paths":["src/main.ts"],"removeAdded":[]}')
   });
   await page.getByRole('button', { name: '查看 packages/child/src/child.ts 的 Diff' }).click();
   const childDiff = page.getByRole('dialog', {
@@ -1568,10 +1583,10 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
 
   await page
     .getByRole('button', {
-      name: '还原 /srv/worktrees/linked-review/src/linked.ts 的修改'
+      name: '将 /srv/worktrees/linked-review/src/linked.ts 还原到 HEAD'
     })
     .click();
-  await page.getByRole('button', { name: '还原', exact: true }).click();
+  await page.getByRole('button', { name: '还原到 HEAD', exact: true }).click();
   await expect
     .poll(
       () =>

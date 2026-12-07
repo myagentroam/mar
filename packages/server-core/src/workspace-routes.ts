@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
+  workspaceChangeHeadRestoreSchema,
   workspaceGitSettingsSchema,
   workspaceFileReferenceSchema,
   workspaceSymbolDefinitionSchema,
@@ -1455,6 +1456,8 @@ export function registerWorkspaceRoutes(input: {
       nodeId?: unknown;
       path?: unknown;
       state?: unknown;
+      paths?: unknown;
+      restoreToHead?: unknown;
       repositoryPath?: unknown;
       worktreePath?: unknown;
     };
@@ -1463,9 +1466,7 @@ export function registerWorkspaceRoutes(input: {
     const admin = protectedAdmin(database, request, reply);
     if (admin === undefined) return;
     if (!validCsrf(request, admin)) return sendError(reply, 403, 'CSRF_INVALID');
-    if (!isNonEmptyString(request.body.nodeId)) return sendError(reply, 400, 'NODE_ID_REQUIRED');
-    if (!isSafeResourceText(request.body.path))
-      return sendError(reply, 400, 'GIT_CHANGE_RESTORE_UNAVAILABLE');
+    if (!isNonEmptyString(request.body?.nodeId)) return sendError(reply, 400, 'NODE_ID_REQUIRED');
     if (
       request.body.repositoryPath !== undefined &&
       !isSafeResourceText(request.body.repositoryPath)
@@ -1473,18 +1474,26 @@ export function registerWorkspaceRoutes(input: {
       return sendError(reply, 400, 'GIT_REPOSITORY_INVALID');
     if (request.body.worktreePath !== undefined && !isSafeResourceText(request.body.worktreePath))
       return sendError(reply, 400, 'GIT_REPOSITORY_INVALID');
-    if (
-      request.body.state !== 'STAGED' &&
-      request.body.state !== 'UNSTAGED' &&
-      request.body.state !== 'UNTRACKED'
-    )
-      return sendError(reply, 400, 'GIT_CHANGE_RESTORE_UNAVAILABLE');
+    let selection;
+    if ('restoreToHead' in request.body) {
+      const headSelection = workspaceChangeHeadRestoreSchema.safeParse(request.body);
+      if (!headSelection.success) return sendError(reply, 400, 'GIT_CHANGE_RESTORE_UNAVAILABLE');
+      selection = { restoreToHead: headSelection.data.restoreToHead };
+    } else {
+      const { path, state } = request.body;
+      if (
+        'paths' in request.body ||
+        !isSafeResourceText(path) ||
+        (state !== 'STAGED' && state !== 'UNSTAGED' && state !== 'UNTRACKED')
+      )
+        return sendError(reply, 400, 'GIT_CHANGE_RESTORE_UNAVAILABLE');
+      selection = { path, state };
+    }
     try {
       return reply.send(
         await requestUserNode(nodeControl, admin, request.body.nodeId, 'workspace.change.restore', {
           workspaceId: request.params.workspaceId,
-          path: request.body.path,
-          state: request.body.state,
+          ...selection,
           ...(request.body.repositoryPath === undefined
             ? {}
             : { repositoryPath: request.body.repositoryPath }),
