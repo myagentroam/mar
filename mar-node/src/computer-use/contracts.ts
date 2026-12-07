@@ -17,7 +17,12 @@ export interface ComputerSupport {
 }
 
 /** Both capability publication and binding promise the full desktop surface. */
-export function canUseDesktop(support: ComputerSupport): boolean {
+export function canUseDesktop(
+  support: Pick<
+    ComputerSupport,
+    'available' | 'supportsScreenshot' | 'supportsInput' | 'supportsPrimaryDisplay'
+  >
+): boolean {
   return (
     support.available &&
     support.supportsScreenshot &&

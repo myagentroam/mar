@@ -120,15 +120,7 @@ export class ComputerUseProvider {
         session: new ComputerUseSessionResources(
           configuration.runtimeDirectory,
           this.#lease,
-          async () => {
-            const current = await this.#probe(configuration);
-            if (!canUseDesktop(current))
-              throw new ComputerUseError(
-                current.reasonCode ?? 'COMPUTER_UNAVAILABLE',
-                'The interactive desktop is no longer available.'
-              );
-          },
-          (runtimeDirectory) => this.#createAdapter(runtimeDirectory)
+          this.#createAdapter
         )
       };
       if (retained === undefined) this.#sessions.set(input.sessionId, entry);

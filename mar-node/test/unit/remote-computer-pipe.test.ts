@@ -23,6 +23,26 @@ function fixture(call: ComputerUseBinding['call']) {
 }
 
 describe('remote Computer Use pipe', () => {
+  it.each([1_000, 0, null])(
+    'rejects CLI yieldMs=%s before binding or dispatching',
+    async (yieldMs) => {
+      const call = vi.fn<ComputerUseBinding['call']>();
+      const f = fixture(call);
+      f.pipe.write(Buffer.from(`${JSON.stringify({ code: 'return 1;', yieldMs })}\n`));
+      f.pipe.end();
+      await f.exit;
+      expect(f.output.map(({ metadata }) => metadata)).toEqual([
+        expect.objectContaining({
+          type: 'error',
+          code: 'COMPUTER_REQUEST_INVALID',
+          message: expect.stringContaining('`yieldMs`')
+        })
+      ]);
+      expect(f.bind).not.toHaveBeenCalled();
+      expect(call).not.toHaveBeenCalled();
+    }
+  );
+
   it('serializes coalesced and split JSONL and returns PNGs as opaque bytes before EOF', async () => {
     const call = vi.fn<ComputerUseBinding['call']>().mockImplementation(async ({ code }) => ({
       status: 'COMPLETED',

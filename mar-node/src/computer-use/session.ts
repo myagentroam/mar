@@ -24,6 +24,8 @@ import {
 
 /** Narrow adapter surface the Session needs; the Cua adapter implements it. */
 export interface ComputerAdapter {
+  /** Rechecks desktop eligibility on the Driver that will run the script. */
+  validateDesktop(): Promise<void>;
   /** Runs one script body against the same Driver handle as every other task. */
   runScript(input: {
     readonly code: string;
@@ -86,7 +88,6 @@ export class ComputerUseSessionResources {
   constructor(
     private readonly runtimeDirectory: string,
     private readonly lease: ComputerUseDesktopLeaseService,
-    private readonly validateDesktop: () => Promise<void>,
     private readonly createAdapter: (runtimeDirectory: string) => ComputerAdapter
   ) {}
 
@@ -230,14 +231,14 @@ export class ComputerUseSessionResources {
     // stop during admission, during desktop validation and during adapter
     // preparation, so callers never have to tell those apart.
     if (this.#stopped(signal, runId)) return this.#stoppedBeforeDispatch();
+    const adapter = this.#ensureAdapter();
     try {
-      await this.validateDesktop();
+      await adapter.validateDesktop();
     } catch (error) {
       if (this.#stopped(signal, runId)) return this.#stoppedBeforeDispatch();
       throw error;
     }
     if (this.#stopped(signal, runId)) return this.#stoppedBeforeDispatch();
-    const adapter = this.#ensureAdapter();
     let run: ScriptRunResult | undefined;
     try {
       run = await adapter.runScript({

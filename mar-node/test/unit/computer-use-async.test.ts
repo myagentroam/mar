@@ -37,6 +37,7 @@ class GatedAdapter implements ComputerAdapter {
   failClose: Error | undefined;
   gate: Promise<void> | undefined;
   run: ScriptRunResult = { report: report(), images: [], uncertain: false };
+  validateDesktop = () => Promise.resolve();
 
   async runScript(input: { readonly timeoutMs: number }): Promise<ScriptRunResult> {
     this.scripts += 1;
@@ -115,21 +116,18 @@ describe('Computer Use managed asynchronous tasks', () => {
   it('reports an explicit pre-dispatch cancellation to the model without a script receipt', async () => {
     const validating = gate();
     const adapter = new GatedAdapter();
-    let probes = 0;
+    adapter.validateDesktop = () => validating.promise;
     const provider = new MarComputerUseProvider(configuration, {
-      probe: async () => {
-        if (++probes > 1) await validating.promise;
-        return {
-          available: true,
-          reasonCode: null,
-          platform: 'linux',
-          backend: 'CUA',
-          runtimeVersion: configuration.runtimeVersion,
-          supportsScreenshot: true,
-          supportsInput: true,
-          supportsPrimaryDisplay: true
-        };
-      },
+      probe: async () => ({
+        available: true,
+        reasonCode: null,
+        platform: 'linux',
+        backend: 'CUA',
+        runtimeVersion: configuration.runtimeVersion,
+        supportsScreenshot: true,
+        supportsInput: true,
+        supportsPrimaryDisplay: true
+      }),
       createAdapter: () => adapter
     });
     try {
