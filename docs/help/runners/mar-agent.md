@@ -235,6 +235,8 @@ Code Mode 默认关闭。只有在模型配置中开启 **Code Mode** 且 Host �
 
 启动后台进程后，使用返回的 `processId` 调用 `exec_wait`，默认等待，也支持 `action: "write"` 与 `action: "cancel"`。cell 内等待仍遵守工具自身超时及 Host 策略。`exec` 不接受旧的 `action` 参数。首次等待默认 30 秒，`exec_wait` 的等待默认 60 秒；两者最多等待 300 秒。显式传入低于 10000 ms 的 `yieldMs`（包括 0）按 10 秒等待窗口处理，进程提前结束则提前返回。取消等待不会终止进程，等待窗口也不会延长执行总超时。
 
+进程退出并完成输出收尾后，不再占用 Local Host 的进程启动槽位。未领取的终态结果单独有界保留；需要输出时请及时用 `exec_wait` 领取，较早的结果可能被淘汰。
+
 后台 cell 属于 Session 温资源。`code_exec` 首次默认等待 30 秒，`code_exec_wait` 也默认等待 30 秒；显式等待值不改变内部工具的等待窗口。`cell.yield_control()` 只结束当前等待并返回已有输出，JS 继续后台执行；也可通过首行 `// @options: {"yieldMs":30000}` 设置首次等待窗口；输出预算由 Runtime 固定控制。返回 `cellId` 后直接调用 `code_exec_wait` 获取增量或终态，`action` 默认 `poll` 等待，传 `action: "cancel"` 才显式终止。当前 Execution 结束或取消不会终止已登记的 cell；后续 Execution 可从保留资源提示接管。Session 资源回收、超时或 Host 退出会终止 cell，进程重启不恢复 JS 执行状态。终态结果仅有界缓存，重复领取带 `cached: true`。
 
 后续 Execution 可以等待后台 cell 并收取结果，但不会把自己的协作身份授予该 cell。原 Execution 结束或取消后，旧 cell 发起的新 `agent_*`、`whiteboard` 调用和新的工具审批请求会被拒绝。

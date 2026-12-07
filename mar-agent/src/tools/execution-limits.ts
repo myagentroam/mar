@@ -21,6 +21,7 @@ export const TOOL_EXECUTION_LIMITS = Object.freeze({
   execProgressMaxOutputBytes: 8_192,
   execProgressIntervalMs: 100,
   maxProcesses: 64,
+  execMaxUncollectedResults: 64,
   execMaxCompletedResults: 16,
   execCompletedRetentionMs: 300_000,
   codeMaxInputBytes: HISTORY_INPUT_LIMITS.codeMaxInputBytes,

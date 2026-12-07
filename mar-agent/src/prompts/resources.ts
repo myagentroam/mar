@@ -31,7 +31,7 @@ export function retainedSessionResourcesSnapshot(
       : []),
     processes.length === 0
       ? ''
-      : 'Use exec_wait with processId to wait, write stdin or cancel. Cancelling a wait leaves the process running; explicit cancel releases the process resource.',
+      : 'Use exec_wait with processId to wait, write stdin or cancel. Cancelling a wait does not stop the process. Finished processes free their live slots; poll for needed output before older unclaimed results are evicted.',
     input.idleTtlMs === undefined
       ? ''
       : `When the Session becomes idle again, unclaimed resources are retained for up to ${input.idleTtlMs} ms.`,

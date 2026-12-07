@@ -80,6 +80,8 @@ describe('system prompt', () => {
       expect(snapshot).not.toContain('survived the previous Execution');
       expect(snapshot).toContain('Terminal entries need no cleanup');
       expect(snapshot).toContain('unless you need missing output');
+      expect(snapshot).toContain('Finished processes free their live slots');
+      expect(snapshot).toContain('poll for needed output');
       expect(snapshot).not.toContain('executionId:');
     }
   );

@@ -55,6 +55,8 @@ interface ManagedProcess {
   resolveSettled: () => void;
   exitObserved: boolean;
   finalized: boolean;
+  cancellationRequested: boolean;
+  resultWaiters: number;
   terminalResultReturned: boolean;
   discardReplay: boolean;
   terminate?: Promise<void>;
@@ -89,12 +91,15 @@ function processSource(process: Pick<ManagedProcess, 'command' | 'cwd'>): Execut
   };
 }
 
+/** Owns Local Host process admission, output collection and Session-scoped handles. */
 export class ExecTool {
   readonly #processes = new Map<string, ManagedProcess>();
+  // Finished shell processes no longer hold live slots, even before the first terminal read.
+  readonly #uncollected = new Map<string, ManagedProcess>();
   readonly #completed = new Map<string, CompletedProcess>();
   readonly #handles = new RuntimeResourceHandles(
     'process',
-    (id) => this.#processes.has(id) || this.#completed.has(id)
+    (id) => this.#processes.has(id) || this.#uncollected.has(id) || this.#completed.has(id)
   );
   readonly #startingProcesses = new Set<StartingProcess>();
   constructor(
@@ -117,7 +122,7 @@ export class ExecTool {
     const input = parseExecInput(arguments_);
     if ('processId' in input) {
       this.#handles.assertType(input.processId);
-      let process = this.#processes.get(input.processId);
+      let process = this.#findProcess(input.processId);
       let completed = this.#completed.get(input.processId);
       const source = completed ?? process;
       if (
@@ -130,12 +135,11 @@ export class ExecTool {
         await onExecutionSource(processSource(source));
         if (signal?.aborted) throw executionAbortReason(signal);
         // Source publication can overlap terminal collection or eviction of this handle.
-        process = this.#processes.get(input.processId);
+        process = this.#findProcess(input.processId);
         completed = this.#completed.get(input.processId);
       }
-      let outcome: ProcessWaitOutcome | undefined;
-      if (process && input.action === 'poll') {
-        outcome = await waitForProcessCompletion(
+      if (process && input.action === 'poll')
+        return this.#waitForResult(
           'poll',
           input.processId,
           process,
@@ -144,15 +148,6 @@ export class ExecTool {
           waitInterrupt,
           onOutput
         );
-        // A skipped or displaced poll must not drain the active poll's output.
-        if (outcome === 'superseded' || (outcome === 'interrupted' && process.supersedePoll))
-          return {
-            ...this.#result(input.processId, process, false),
-            waitOutcome: 'interrupted',
-            reason: outcome === 'superseded' ? 'superseded' : 'steer'
-          };
-        completed = this.#completed.get(input.processId);
-      }
       if (completed) {
         if (input.action === 'write')
           throw new AgentError(
@@ -169,7 +164,7 @@ export class ExecTool {
       if (!process)
         throw new AgentError('MAR_AGENT_PROCESS_NOT_FOUND', 'Managed process was not found.');
       if (input.action === 'write') {
-        if (process.status !== 'running')
+        if (process.finalized || process.cancellationRequested)
           throw new AgentError(
             'MAR_AGENT_TOOL_INPUT_INVALID',
             'Completed process cannot accept input.'
@@ -182,19 +177,8 @@ export class ExecTool {
         await this.#terminate(process, true);
       }
       const result = this.#result(input.processId, process);
-      if (process.status !== 'running') this.#releaseCollectedProcess(input.processId, process);
-      return {
-        ...result,
-        ...(input.action === 'poll'
-          ? waitMetadata(
-              result.status !== 'running'
-                ? 'completion'
-                : outcome === 'interrupted'
-                  ? 'interrupted'
-                  : 'timeout'
-            )
-          : {})
-      };
+      if (process.status !== 'running') this.#settleShellProcess(input.processId, process);
+      return result;
     }
     const { id, managed } = await this.#startManaged(
       async () => {
@@ -214,18 +198,16 @@ export class ExecTool {
       owner?.sessionId,
       false
     );
-    if (input.timeoutMs !== undefined) {
+    if (input.timeoutMs !== undefined && !managed.finalized) {
       managed.timer = setTimeout(
         () => {
-          void this.#terminate(managed, true).then(() =>
-            this.#releaseCollectedProcess(id, managed)
-          );
+          void this.#terminate(managed, true).then(() => this.#settleShellProcess(id, managed));
         },
         Math.min(input.timeoutMs, TOOL_EXECUTION_LIMITS.execMaxTimeoutMs)
       );
       managed.timer.unref();
     }
-    const outcome = await waitForProcessCompletion(
+    return this.#waitForResult(
       'initial',
       id,
       managed,
@@ -234,18 +216,58 @@ export class ExecTool {
       waitInterrupt,
       onOutput
     );
-    const result = this.#result(id, managed);
-    if (managed.status !== 'running') this.#releaseCollectedProcess(id, managed);
-    return {
-      ...result,
-      ...waitMetadata(
-        result.status !== 'running'
-          ? 'completion'
-          : outcome === 'interrupted'
-            ? 'interrupted'
-            : 'timeout'
-      )
-    };
+  }
+  async #waitForResult(
+    kind: 'initial' | 'poll',
+    id: string,
+    managed: ManagedProcess,
+    yieldMs: number,
+    signal?: AbortSignal,
+    waitInterrupt?: ToolWaitInterrupt,
+    onOutput?: (output: ExecOutputSnapshot) => Promise<void>
+  ): Promise<ExecResult> {
+    // Initial exec reserves its result waiter before spawn can report completion.
+    if (kind === 'poll') managed.resultWaiters++;
+    try {
+      const outcome = await waitForProcessCompletion(
+        kind,
+        id,
+        managed,
+        yieldMs,
+        signal,
+        waitInterrupt,
+        onOutput
+      );
+      if (kind === 'poll') {
+        // A skipped or displaced poll must not drain the active poll's output.
+        if (outcome === 'superseded' || (outcome === 'interrupted' && managed.supersedePoll))
+          return {
+            ...this.#result(id, managed, false),
+            waitOutcome: 'interrupted',
+            reason: outcome === 'superseded' ? 'superseded' : 'steer'
+          };
+        const completed = this.#completed.get(id);
+        if (completed) return { ...completed.result, cached: true, ...waitMetadata('completion') };
+        // A concurrent collection can already have consumed and evicted this result.
+        // Cancellation, in contrast, still resolves an already-attached poll without replay.
+        if (!managed.discardReplay && this.#findProcess(id) !== managed)
+          throw new AgentError('MAR_AGENT_PROCESS_NOT_FOUND', 'Managed process was not found.');
+      }
+      const result = this.#result(id, managed);
+      return {
+        ...result,
+        ...waitMetadata(
+          result.status !== 'running'
+            ? 'completion'
+            : outcome === 'interrupted'
+              ? 'interrupted'
+              : 'timeout'
+        )
+      };
+    } finally {
+      managed.resultWaiters--;
+      this.#settleShellProcess(id, managed);
+    }
   }
   async #startManaged(
     request: () => Promise<LocalProcessSpawnRequest & { displayCwd?: string }>,
@@ -305,6 +327,8 @@ export class ExecTool {
         ...(child.exitCode === null ? {} : { exitCode: child.exitCode }),
         ...(child.signalCode == null ? {} : { exitSignal: child.signalCode }),
         finalized: false,
+        cancellationRequested: false,
+        resultWaiters: native ? 0 : 1,
         terminalResultReturned: false,
         discardReplay: false,
         waiters: new Set()
@@ -341,15 +365,17 @@ export class ExecTool {
         listen('stdout');
         listen('stderr');
       }
+      const waitForOutputGrace = () => {
+        void finalizeAfterOutputGrace(managed, this.maxOutputBytes).then(() =>
+          this.#settleShellProcess(id, managed)
+        );
+      };
       child.once('exit', (code, signal) => {
         managed.exitObserved = true;
         managed.exitCode = code;
         managed.exitSignal = signal;
         managed.resolveExited();
-        if (!native)
-          void finalizeAfterOutputGrace(managed, this.maxOutputBytes).then(() =>
-            this.#releaseCollectedProcess(id, managed)
-          );
+        if (!native) waitForOutputGrace();
       });
       child.once('close', (code, signal) => {
         managed.exitObserved = true;
@@ -357,7 +383,7 @@ export class ExecTool {
         managed.resolveExited();
         finalizeManagedProcess(managed, this.maxOutputBytes, code);
         if (native) this.#processes.delete(id);
-        else this.#releaseCollectedProcess(id, managed);
+        else this.#settleShellProcess(id, managed);
       });
       child.once('error', (error) => {
         if (managed.finalized) return;
@@ -385,8 +411,8 @@ export class ExecTool {
         if (child.stdout.closed && child.stderr.closed) {
           finalizeManagedProcess(managed, this.maxOutputBytes, child.exitCode);
           if (native) this.#processes.delete(id);
-          else this.#releaseCollectedProcess(id, managed);
-        }
+          else this.#settleShellProcess(id, managed);
+        } else if (!native) waitForOutputGrace();
       }
       return { id, managed };
     } finally {
@@ -514,7 +540,7 @@ export class ExecTool {
   }
   listSessionResources(sessionId: string) {
     return [
-      ...[...this.#processes.entries()].flatMap(([processId, process]) =>
+      ...[...this.#processes, ...this.#uncollected].flatMap(([processId, process]) =>
         !process.native && process.ownerSessionId === sessionId
           ? [{ processId, status: process.status, command: process.command, cwd: process.cwd }]
           : []
@@ -542,14 +568,20 @@ export class ExecTool {
     const owned = [...this.#processes.entries()].filter(
       ([, process]) => process.ownerSessionId === sessionId
     );
+    for (const [, process] of owned) process.discardReplay = true;
     await Promise.all(
       owned.map(([, process]) =>
         process.status === 'running' ? this.#terminate(process, false) : process.settled
       )
     );
     for (const [processId] of owned) this.#processes.delete(processId);
+    for (const [processId, process] of this.#uncollected)
+      if (process.ownerSessionId === sessionId) this.#uncollected.delete(processId);
     for (const [processId, process] of this.#completed)
       if (process.ownerSessionId === sessionId) this.#removeCompleted(processId);
+  }
+  #findProcess(id: string) {
+    return this.#processes.get(id) ?? this.#uncollected.get(id);
   }
   #removeCompleted(id: string) {
     const completed = this.#completed.get(id);
@@ -557,16 +589,22 @@ export class ExecTool {
     clearTimeout(completed.timer);
     this.#completed.delete(id);
   }
-  #releaseCollectedProcess(id: string, process: ManagedProcess) {
-    if (
-      process.native ||
-      process.status === 'running' ||
-      !process.finalized ||
-      !process.terminalResultReturned ||
-      this.#processes.get(id) !== process
-    )
+  #settleShellProcess(id: string, process: ManagedProcess) {
+    if (process.native || !process.finalized) return;
+    const wasLive = this.#processes.get(id) === process;
+    // Close, output grace and result delivery may converge; never revive an evicted handle.
+    if (!wasLive && this.#uncollected.get(id) !== process) return;
+    if (wasLive) this.#processes.delete(id);
+    if (!process.terminalResultReturned) {
+      if (process.discardReplay) {
+        this.#uncollected.delete(id);
+        return;
+      }
+      if (wasLive) this.#uncollected.set(id, process);
+      if (process.resultWaiters === 0) this.#trimUncollected();
       return;
-    this.#processes.delete(id);
+    }
+    this.#uncollected.delete(id);
     if (process.discardReplay) return;
     const stdout = consumeOutput(process.stdoutHistory);
     const stderr = consumeOutput(process.stderrHistory);
@@ -598,6 +636,20 @@ export class ExecTool {
     while (this.#completed.size > TOOL_EXECUTION_LIMITS.execMaxCompletedResults)
       this.#removeCompleted(this.#completed.keys().next().value!);
   }
+  #trimUncollected() {
+    if (this.#uncollected.size <= TOOL_EXECUTION_LIMITS.execMaxUncollectedResults) return;
+    // A waiter about to return its result must not evict another unclaimed result.
+    let count = 0;
+    let oldest: string | undefined;
+    for (const [id, process] of this.#uncollected) {
+      if (process.resultWaiters > 0) continue;
+      oldest ??= id;
+      if (++count > TOOL_EXECUTION_LIMITS.execMaxUncollectedResults) {
+        this.#uncollected.delete(oldest);
+        break;
+      }
+    }
+  }
   async #terminate(managed: ManagedProcess, waitForOutputClose: boolean) {
     if (managed.terminate) return managed.terminate;
     managed.terminate = (async () => {
@@ -615,7 +667,8 @@ export class ExecTool {
         destroyManagedStreams(managed);
         return;
       }
-      managed.status = 'cancelled';
+      // Requesting termination must not publish a terminal result before output is finalized.
+      managed.cancellationRequested = true;
       if (managed.timer) clearTimeout(managed.timer);
       await signalProcessTree(managed.child, 'SIGTERM');
       const exited = await waitForExit(
@@ -641,8 +694,8 @@ export class ExecTool {
     return managed.terminate;
   }
   #result(id: string, process: ManagedProcess, consumeIncrement = true): ExecResult {
-    // Uncollected terminal output is a live resource, not an expiring replay.
-    if (consumeIncrement && process.status !== 'running') process.terminalResultReturned = true;
+    // The first terminal read consumes pending output and enables replay.
+    if (consumeIncrement && process.finalized) process.terminalResultReturned = true;
     const empty = { value: '', droppedBytes: 0 };
     const stdout = consumeIncrement ? consumeOutput(process.stdout) : empty;
     const stderr = consumeIncrement ? consumeOutput(process.stderr) : empty;
@@ -663,12 +716,14 @@ export class ExecTool {
   }
   async dispose() {
     await Promise.all([...this.#startingProcesses].map((process) => process.settled));
+    for (const process of this.#processes.values()) process.discardReplay = true;
     await Promise.all(
       [...this.#processes.values()].map((process) =>
         process.status === 'running' ? this.#terminate(process, false) : process.settled
       )
     );
     this.#processes.clear();
+    this.#uncollected.clear();
     for (const id of this.#completed.keys()) this.#removeCompleted(id);
   }
 }
@@ -723,7 +778,7 @@ function finalizeManagedProcess(
   appendOutput(managed.stderr, stderrEnd, maximumOutputBytes);
   appendOutput(managed.stdoutHistory, stdoutEnd, maximumOutputBytes);
   appendOutput(managed.stderrHistory, stderrEnd, maximumOutputBytes);
-  managed.status = managed.status === 'cancelled' ? 'cancelled' : 'completed';
+  managed.status = managed.cancellationRequested ? 'cancelled' : 'completed';
   if (exitCode !== undefined) managed.exitCode = exitCode;
   if (managed.timer) clearTimeout(managed.timer);
   notifyProcessChange(managed);
