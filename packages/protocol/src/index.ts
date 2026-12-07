@@ -4005,6 +4005,7 @@ export const workspaceChangeSchema = z.object({
   deletions: z.number().int().nonnegative().nullable(),
   binary: z.boolean(),
   diffAvailable: z.boolean(),
+  deleteUntrackedUnavailable: z.literal(true).optional(),
   restoreUnavailable: z.enum(['CONFLICT', 'RENAME', 'SUBMODULE', 'NO_HEAD', 'OCCUPIED']).optional()
 });
 export type WorkspaceFileEntry = z.infer<typeof workspaceFileEntrySchema>;
@@ -4045,6 +4046,16 @@ export const workspaceChangeHeadRestoreSchema = z.object({
       const selected = new Set(paths);
       return removeAdded.every((path) => selected.has(path));
     }, 'Expected removals to be a subset of the selected paths'),
+  paths: z.never().optional(),
+  path: z.never().optional(),
+  state: z.never().optional(),
+  deleteUntracked: z.never().optional()
+});
+export const workspaceChangeDeleteUntrackedSchema = z.object({
+  deleteUntracked: z.object({
+    paths: workspaceRestorePathsSchema.refine((paths) => paths.length > 0)
+  }),
+  restoreToHead: z.never().optional(),
   paths: z.never().optional(),
   path: z.never().optional(),
   state: z.never().optional()
@@ -4137,6 +4148,7 @@ export type WorkspaceChangesRepository = z.infer<typeof workspaceChangesReposito
 export const workspaceChangesSummarySchema = z.object({
   branch: z.string().max(512).nullable(),
   restoreToHead: z.boolean().optional(),
+  deleteUntrackedBatch: z.boolean().optional(),
   changes: z.array(workspaceChangeSchema),
   repositories: z.array(workspaceChangesRepositorySchema),
   worktrees: z.array(workspaceGitWorktreeSummarySchema).max(128).optional(),

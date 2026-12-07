@@ -80,9 +80,7 @@ export function groupGitChangeItems(entries: readonly ChangeListEntry[]): readon
 export function headRestoreSelection(
   entries: readonly GitChangeItem[]
 ): HeadRestoreSelection | undefined {
-  const tracked = entries.filter(
-    (entry): entry is FileRow => !entry.directory && entry.state !== 'UNTRACKED'
-  );
+  const tracked = entries.filter(isTrackedChange);
   if (!tracked.length || tracked.some((entry) => entry.restoreUnavailable)) return undefined;
   return {
     paths: tracked.map((entry) => entry.path).sort(),
@@ -91,6 +89,21 @@ export function headRestoreSelection(
       .map((entry) => entry.path)
       .sort()
   };
+}
+
+function isTrackedChange(entry: GitChangeItem): entry is FileRow {
+  return !entry.directory && entry.state !== 'UNTRACKED';
+}
+
+export function canDeleteUntrackedChange(entry: ChangeEntry): boolean {
+  return entry.state === 'UNTRACKED' && !entry.deleteUntrackedUnavailable;
+}
+
+export function untrackedDeletePaths(entries: readonly GitChangeItem[]): readonly string[] {
+  return entries
+    .filter((entry) => !entry.directory && canDeleteUntrackedChange(entry))
+    .map((entry) => entry.path)
+    .sort();
 }
 
 interface Directory {
@@ -109,7 +122,9 @@ export type GitChangeTreeRow =
       readonly name: string;
       readonly expanded: boolean;
       readonly fileCount: number;
+      readonly hasTrackedChanges: boolean;
       readonly selection: HeadRestoreSelection | undefined;
+      readonly untrackedPaths: readonly string[];
     };
 
 function directory(name: string, path: string): Directory {
@@ -149,7 +164,9 @@ export function buildGitChangeTree(entries: readonly GitChangeItem[]): readonly 
         depth,
         expanded: true,
         fileCount: nested.length,
-        selection: headRestoreSelection(nested)
+        hasTrackedChanges: nested.some(isTrackedChange),
+        selection: headRestoreSelection(nested),
+        untrackedPaths: untrackedDeletePaths(nested)
       });
       entries.push(...nested);
     }

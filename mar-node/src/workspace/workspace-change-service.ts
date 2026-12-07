@@ -7,7 +7,7 @@ import {
   GitCommandError,
   fetchGitRepository,
   readGitRefsSnapshot,
-  isWorkspaceChangeVisible,
+  visibleWorkspaceChange,
   listGitWorktrees,
   listGitSubmodules,
   readCurrentChangesSummary,
@@ -167,14 +167,10 @@ export class WorkspaceChangeService {
             CHANGE_VISIBILITY_CONCURRENCY,
             async (change) => ({
               change,
-              visible: await isWorkspaceChangeVisible(
-                repository,
-                change.path,
-                change.untrackedDirectory
-              )
+              visible: await visibleWorkspaceChange(repository, change)
             })
           );
-          const changes = visibility.flatMap(({ change, visible }) => (visible ? [change] : []));
+          const changes = visibility.flatMap(({ visible }) => (visible ? [visible] : []));
           // A hidden tracked path must not turn directory restore into a partial success.
           const incomplete =
             summary.changesTruncated ||
@@ -389,6 +385,7 @@ export class WorkspaceChangeService {
         const value = {
           repositoryRoot,
           restoreToHead: true,
+          deleteUntrackedBatch: true,
           workspace: {
             id: workspace.id,
             path: workspace.path,

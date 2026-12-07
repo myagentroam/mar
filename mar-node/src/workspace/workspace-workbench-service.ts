@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { isAbsolute, win32 } from 'node:path';
 import {
   directTransferDescriptorSchema,
+  workspaceChangeDeleteUntrackedSchema,
   workspaceChangeHeadRestoreSchema,
   type DirectTransferDescriptor
 } from '@myagentroam/protocol';
@@ -15,6 +16,7 @@ import {
   readGitHistoryFileDiff,
   readGitHistoryFileContentRange,
   readGitHistoryFiles,
+  deleteUntrackedChanges,
   readCurrentChangeDiff,
   readRestrictedDiff,
   resolveGitRepository,
@@ -300,6 +302,10 @@ export class WorkspaceWorkbenchService {
     const { path, state } = input;
     const headSelection =
       'restoreToHead' in input ? workspaceChangeHeadRestoreSchema.safeParse(input) : undefined;
+    const deleteSelection =
+      'deleteUntracked' in input
+        ? workspaceChangeDeleteUntrackedSchema.safeParse(input)
+        : undefined;
     if (
       typeof input.workspaceId !== 'string' ||
       (input.repositoryPath !== undefined && typeof input.repositoryPath !== 'string') ||
@@ -310,8 +316,12 @@ export class WorkspaceWorkbenchService {
     let restore: (repository: string) => Promise<void>;
     if (headSelection?.success)
       restore = (repository) => restoreChangesToHead(repository, headSelection.data.restoreToHead);
+    else if (deleteSelection?.success)
+      restore = (repository) =>
+        deleteUntrackedChanges(repository, deleteSelection.data.deleteUntracked.paths);
     else if (
       headSelection === undefined &&
+      deleteSelection === undefined &&
       !('paths' in input) &&
       typeof path === 'string' &&
       (state === 'STAGED' || state === 'UNSTAGED' || state === 'UNTRACKED')
@@ -323,8 +333,8 @@ export class WorkspaceWorkbenchService {
       input.repositoryPath ?? '',
       input.worktreePath
     );
-    if (headSelection?.success) {
-      // A batch can fail after Git updates some files; drop the snapshot even on failure.
+    if (headSelection?.success || deleteSelection?.success || state === 'UNTRACKED') {
+      // A write can fail after changing some files; drop the snapshot even on failure.
       try {
         await restore(repository);
       } finally {

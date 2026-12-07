@@ -1,20 +1,22 @@
 import { readonly, shallowRef } from 'vue';
 
+export type GitChangesViewMode = 'tree' | 'flat';
 const STORAGE_KEY = 'mar.workspace-git-changes.view-mode';
 
 function createGitChangesViewPreferenceService() {
-  const flat = shallowRef(false);
+  const mode = shallowRef<GitChangesViewMode>('tree');
   try {
-    flat.value = localStorage.getItem(STORAGE_KEY) === 'flat';
+    if (localStorage.getItem(STORAGE_KEY) === 'flat') mode.value = 'flat';
   } catch {
     // Storage may be unavailable; keep the preference for the current page.
   }
   return {
-    flat: readonly(flat),
-    toggle() {
-      flat.value = !flat.value;
+    mode: readonly(mode),
+    setMode(value: GitChangesViewMode) {
+      if (mode.value === value) return;
+      mode.value = value;
       try {
-        localStorage.setItem(STORAGE_KEY, flat.value ? 'flat' : 'tree');
+        localStorage.setItem(STORAGE_KEY, value);
       } catch {
         // Switching the view does not depend on persistence.
       }

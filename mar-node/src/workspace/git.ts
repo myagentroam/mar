@@ -152,6 +152,7 @@ export type CurrentChange = {
   readonly state: 'STAGED' | 'UNSTAGED' | 'UNTRACKED';
   readonly change: 'ADDED' | 'MODIFIED' | 'DELETED' | 'RENAMED' | 'COPIED' | 'TYPE_CHANGED';
   readonly untrackedDirectory?: true;
+  readonly deleteUntrackedUnavailable?: true;
   readonly restoreUnavailable?: 'CONFLICT' | 'RENAME' | 'SUBMODULE' | 'NO_HEAD' | 'OCCUPIED';
 };
 
@@ -1060,16 +1061,20 @@ async function readCurrentChangeGitDiff(workspacePath: string, path: string): Pr
   ]);
 }
 
-/** Current Changes must not expose an external link. */
-export async function isWorkspaceChangeVisible(
+/** Project visible Changes without making links look like deletable regular files. */
+export async function visibleWorkspaceChange(
   workspacePath: string,
-  requestedPath: string,
-  untrackedDirectory = false
-): Promise<boolean> {
+  change: CurrentChange
+): Promise<CurrentChange | undefined> {
   try {
-    if (untrackedDirectory) await assertUntrackedDirectoryAccessible(workspacePath, requestedPath);
-    else await currentChangeEntry(workspacePath, literalGitChangePath(requestedPath));
-    return true;
+    if (change.untrackedDirectory) {
+      await assertUntrackedDirectoryAccessible(workspacePath, change.path);
+      return change;
+    }
+    const entry = await currentChangeEntry(workspacePath, literalGitChangePath(change.path));
+    return change.state === 'UNTRACKED' && !entry?.isRegularPath
+      ? { ...change, deleteUntrackedUnavailable: true }
+      : change;
   } catch (error) {
     if (
       error instanceof Error &&
@@ -1078,7 +1083,7 @@ export async function isWorkspaceChangeVisible(
         error.message === 'FILE_NOT_DIRECTORY' ||
         error.message === 'FILE_NOT_REGULAR')
     )
-      return false;
+      return undefined;
     throw error;
   }
 }
@@ -1112,7 +1117,8 @@ async function assertUntrackedDirectoryAccessible(
 async function currentChangeEntry(workspacePath: string, path: string) {
   const root = await realpath(workspacePath);
   const requested = resolve(root, path);
-  if (!(await lstatIfMissing(requested))) return undefined;
+  const original = await lstatIfMissing(requested);
+  if (!original) return undefined;
   const candidate = await realpath(requested).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT' || error.code === 'ENOTDIR' || error.code === 'ELOOP')
       throw new Error('FILE_NOT_FOUND', { cause: error });
@@ -1124,7 +1130,7 @@ async function currentChangeEntry(workspacePath: string, path: string) {
   const metadata = await lstatIfMissing(candidate);
   if (!metadata) return undefined;
   if (!metadata.isFile() && !metadata.isDirectory()) throw new Error('FILE_NOT_REGULAR');
-  return { path: candidate, metadata };
+  return { path: candidate, metadata, isRegularPath: original.isFile() };
 }
 
 function isBinaryGitPatch(text: string): boolean {
@@ -1156,30 +1162,7 @@ export async function restoreCurrentChange(
   state: 'STAGED' | 'UNSTAGED' | 'UNTRACKED'
 ): Promise<void> {
   if (state === 'UNTRACKED') {
-    const path = exactChangePath(requestedPath);
-    const root = await realpath(workspacePath);
-    const file = await checkedRestorePath(root, path);
-    const status = await runReadOnlyGit(root, [
-      'status',
-      '--porcelain=v1',
-      '-z',
-      '--no-renames',
-      '--untracked-files=all',
-      '--',
-      `:(literal)${path}`
-    ]);
-    if (
-      status.truncated ||
-      !isValidUtf8(status.output) ||
-      !status.text
-        .split('\0')
-        .some((record) => record.startsWith('?? ') && record.slice(3) === path)
-    )
-      throw new Error('GIT_CHANGE_RESTORE_UNAVAILABLE');
-    const metadata = await lstat(file);
-    if (!metadata.isFile() || metadata.isSymbolicLink())
-      throw new Error('GIT_CHANGE_RESTORE_UNAVAILABLE');
-    await unlink(file);
+    await deleteUntrackedChanges(workspacePath, [requestedPath]);
     return;
   }
   const pathspec = `:(literal)${safeGitWorkspacePath(requestedPath)}`;
@@ -1195,6 +1178,59 @@ export async function restoreCurrentChange(
     '--',
     pathspec
   ]);
+}
+
+/** Preflight the whole explicit file set before unlinking any files. Never delete directories. */
+export async function deleteUntrackedChanges(
+  workspacePath: string,
+  requestedPaths: readonly string[]
+): Promise<void> {
+  const root = await realpath(workspacePath);
+  const paths = requestedPaths.map(exactChangePath);
+  const status = await runReadOnlyGit(
+    root,
+    [
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--no-renames',
+      '--untracked-files=all',
+      ...(paths.length === 1 ? ['--', `:(literal)${paths[0]}`] : [])
+    ],
+    { timeoutMs: GIT_STATUS_TIMEOUT_MS, outputLimit: GIT_LARGE_OUTPUT_LIMIT }
+  );
+  if (status.truncated || !isValidUtf8(status.output))
+    throw new Error('GIT_CHANGE_RESTORE_UNAVAILABLE');
+  const untracked = new Set<string>();
+  const tracked = new Set<string>();
+  for (const record of status.text.split('\0')) {
+    if (record.startsWith('?? ')) untracked.add(record.slice(3));
+    else if (record) tracked.add(record.slice(3));
+  }
+  const files = [];
+  for (const path of paths) {
+    // A staged deletion can also have an untracked replacement at the same path.
+    if (!untracked.has(path) || tracked.has(path))
+      throw new Error('GIT_CHANGE_RESTORE_UNAVAILABLE');
+    const file = await checkedRestorePath(root, path);
+    const metadata = await lstatIfMissing(file);
+    if (!metadata?.isFile()) throw new Error('GIT_CHANGE_RESTORE_UNAVAILABLE');
+    files.push({ path, file, metadata });
+  }
+  try {
+    for (const { path, file, metadata } of files) {
+      await checkedRestorePath(root, path);
+      const current = await lstatIfMissing(file);
+      if (!current?.isFile() || current.dev !== metadata.dev || current.ino !== metadata.ino)
+        throw new Error('GIT_CHANGE_RESTORE_UNVERIFIED');
+      await unlink(file);
+    }
+    for (const { file } of files) {
+      if (await lstatIfMissing(file)) throw new Error('GIT_CHANGE_RESTORE_UNVERIFIED');
+    }
+  } catch (cause) {
+    throw new Error('GIT_CHANGE_RESTORE_UNVERIFIED', { cause });
+  }
 }
 
 /** One owner for file and directory restore: validate the confirmed scope, write, then verify. */

@@ -34,6 +34,7 @@ export interface ChangeEntry {
   readonly state: 'STAGED' | 'UNSTAGED' | 'UNTRACKED';
   readonly change: string;
   readonly diffAvailable: boolean;
+  readonly deleteUntrackedUnavailable?: true;
   readonly restoreUnavailable?: WorkspaceChange['restoreUnavailable'];
 }
 

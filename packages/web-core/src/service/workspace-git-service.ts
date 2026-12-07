@@ -44,7 +44,8 @@ export interface WorkspaceGitSnapshot {
   readonly historySource?: WorkspaceGitHistorySelection;
   readonly historyLoaded?: boolean;
 }
-export type WorkspaceGitOperation = 'CHANGES' | 'HISTORY' | 'FILES' | 'RESTORE';
+export type WorkspaceGitOperation =
+  'CHANGES' | 'HISTORY' | 'FILES' | 'RESTORE' | 'DELETE_UNTRACKED';
 
 const CHANGES_FETCH_INTERVAL_MS = 30_000;
 
@@ -114,6 +115,11 @@ export function createWorkspaceGitService(input: {
   const headRestoreSupported = computed(
     () =>
       (changes.value as { readonly restoreToHead?: unknown } | undefined)?.restoreToHead === true
+  );
+  const untrackedBatchDeleteSupported = computed(
+    () =>
+      (changes.value as { readonly deleteUntrackedBatch?: unknown } | undefined)
+        ?.deleteUntrackedBatch === true
   );
   const worktrees = computed(() =>
     hasExplicitChangeRepositoryGroups(changes.value) ? [] : changeWorktrees(changes.value)
@@ -526,10 +532,22 @@ export function createWorkspaceGitService(input: {
     if (!headRestoreSupported.value) return false;
     return restoreSelection(repository, key, { restoreToHead: selection }, target);
   }
+  async function deleteUntrackedBatch(
+    repository: ChangeRepository,
+    key: string,
+    paths: readonly string[],
+    target = input.target()
+  ): Promise<boolean> {
+    if (!untrackedBatchDeleteSupported.value) return false;
+    return restoreSelection(repository, key, { deleteUntracked: { paths } }, target);
+  }
   async function restoreSelection(
     repository: Pick<ChangeRepository, 'repositoryPath' | 'worktreePath'>,
     key: string,
-    selection: { path: string; state: 'UNTRACKED' } | { restoreToHead: HeadRestoreSelection },
+    selection:
+      | { path: string; state: 'UNTRACKED' }
+      | { restoreToHead: HeadRestoreSelection }
+      | { deleteUntracked: { readonly paths: readonly string[] } },
     target: WorkspaceFileOperationTarget | undefined
   ): Promise<boolean> {
     const generation = epoch;
@@ -564,7 +582,7 @@ export function createWorkspaceGitService(input: {
       return true;
     } catch (error) {
       if (current(target, generation)) {
-        input.onFailure(error, 'RESTORE');
+        input.onFailure(error, 'restoreToHead' in selection ? 'RESTORE' : 'DELETE_UNTRACKED');
         await loadChanges();
       }
       return false;
@@ -734,6 +752,8 @@ export function createWorkspaceGitService(input: {
     loadHistoryFiles,
     loadDiff,
     deleteUntrackedChange,
+    deleteUntrackedBatch,
+    untrackedBatchDeleteSupported,
     restoreToHead,
     headRestoreSupported,
     snapshot,

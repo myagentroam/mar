@@ -34,8 +34,19 @@ export const workspaceInspectorEnUS = {
       historicalFileDiff: 'historical file Diff',
       fileDiff: 'file Diff',
       deleteUntrackedFile: 'Delete untracked file',
-      viewChangesAsTree: 'View changes as tree',
-      viewChangesAsList: 'View changes as list',
+      deleteUntrackedBatch: 'Delete untracked files',
+      deleteFolderUntracked: 'Delete untracked files under {path}',
+      confirmFolderDeleteUntracked:
+        'Permanently delete these {count} untracked file(s) under “{path}” in {repository}? This cannot be undone.',
+      deleteUntrackedSelectionChanged:
+        'The selection changed. Nothing was deleted. Review the changes and try again.',
+      deleteUntrackedRejected:
+        'Nothing was deleted. Check that the selected files are still untracked and have not been replaced.',
+      deleteUntrackedUnverified:
+        'Could not verify that every file was deleted. Some files may have been deleted. Review the remaining changes.',
+      deletedUntrackedBatch: 'Deleted {count} untracked file(s) under “{path}”',
+      changesViewLabel: 'Changes view',
+      changesViewFlat: 'Flat list',
       changedPathCount: 'Changed paths: {count}',
       restoreToHead: 'Restore to HEAD',
       restorePathToHead: 'Restore {path} to HEAD',
@@ -53,7 +64,8 @@ export const workspaceInspectorEnUS = {
       restoreNoHead: 'There is no first commit to restore to.',
       restoreOccupied: 'This path also contains an untracked change. Use the terminal.',
       restoreUnsupported: 'This Node does not support restoring to HEAD.',
-      restoreTruncated: 'The change list is incomplete. Restore is unavailable.',
+      restoreFolderBlocked:
+        'Some files in this folder cannot be safely restored. Check their file rows for details.',
       stagedStatus: 'Staged',
       unstagedStatus: 'Unstaged',
       untrackedStatus: 'Untracked',
@@ -159,7 +171,7 @@ export const workspaceInspectorEnUS = {
     prunable: 'Prunable',
     detachedHead: 'detached HEAD · {head}',
     truncated: 'Only some Git worktrees are shown',
-    changesTruncated: 'Some changes are not shown'
+    changesTruncated: 'Some changes are not shown. Restore and batch deletion are unavailable.'
   },
   workspaceWatch: {
     loadingSessions: 'Loading sessions…',

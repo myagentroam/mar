@@ -5,9 +5,9 @@ lastUpdated: 2026-12-07
 
 # Git Changes and Diff
 
-Changes are shown as a tree by default. Use the button to the right of Refresh in the root repository header to switch all repository groups to a flat list or back to a tree. The tree only includes paths with changes. Select a folder row to collapse or expand it.
+Changes are shown as a tree by default. Open **Changes view** to the right of Refresh in the root repository header, then choose **Directory tree** or **Flat list**. The menu marks the current choice, and the choice applies to all repository groups. The tree only includes paths with changes. Select a folder row to collapse or expand it.
 
-Each changed path appears once, even when it has both staged (`S`) and unstaged (`W`) changes. Use **Restore to HEAD** on a file or on a folder in tree view. Folder restore leaves untracked files alone. If the list is incomplete, the Node does not support the action, or a selected change cannot safely be restored, the action is unavailable.
+Each changed path appears once, even when it has both staged (`S`) and unstaged (`W`) changes. Tree view offers two separate folder actions: **Restore to HEAD** handles tracked changes, and **Delete untracked files** removes only the regular files listed in the confirmation dialog, leaving symbolic links, ignored files, and nested repositories alone. Mixed folders offer both actions; folders with only untracked files do not offer restore. Batch actions are unavailable when the change list is incomplete. You can still delete regular untracked files individually.
 
 When the Git root matches the current Workspace, Ctrl/Cmd+E in a submodule Diff opens the source through the same ordinary file flow as Files, with the same tools and editing capabilities. It reuses an existing file tab and preserves unsaved content. Format previews and separate windows also use the corresponding Workspace-relative path; editing still requires file-write permission. Source files remain read-only until the Git root is confirmed. Historical commit versions always remain read-only.
 

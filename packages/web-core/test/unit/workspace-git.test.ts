@@ -1254,7 +1254,7 @@ describe('Workspace Git service', () => {
 
     await expect(restoring).resolves.toBe(false);
     expect(service.restoringPath.value).toBeUndefined();
-    expect(onFailure).toHaveBeenCalledExactlyOnceWith(restoreError, 'RESTORE');
+    expect(onFailure).toHaveBeenCalledExactlyOnceWith(restoreError, 'DELETE_UNTRACKED');
   });
 
   it('does not report restore success without a positive Node receipt', async () => {
@@ -1274,7 +1274,7 @@ describe('Workspace Git service', () => {
     await expect(service.deleteUntrackedChange(entry)).resolves.toBe(false);
     expect(onFailure).toHaveBeenCalledExactlyOnceWith(
       new Error('NODE_RESPONSE_INVALID'),
-      'RESTORE'
+      'DELETE_UNTRACKED'
     );
     expect(request).toHaveBeenCalledTimes(2);
     expect(service.restoringPath.value).toBeUndefined();
