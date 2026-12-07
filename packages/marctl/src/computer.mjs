@@ -111,8 +111,7 @@ export async function runComputer({ client, nodeId, directory, stdin, stdout, si
       });
       if (reply.error !== undefined)
         throw new MarctlError(reply.error.message, { code: reply.error.code });
-      if (reply.outcome === 'OUTCOME_UNKNOWN') throw unknown();
-      if (reply.cleanupFailed === true)
+      if (reply.outcome !== 'OUTCOME_UNKNOWN' && reply.cleanupFailed === true)
         throw new MarctlError(translate('errors.computerCleanupFailed'), {
           code: 'COMPUTER_CLEANUP_FAILED'
         });
@@ -136,6 +135,9 @@ export async function runComputer({ client, nodeId, directory, stdin, stdout, si
           error ? reject(error) : resolve()
         )
       );
+      // An unknown effect may still have a useful partial Driver receipt.
+      // Print it before stopping the stream, but never send the next request.
+      if (reply.outcome === 'OUTCOME_UNKNOWN') throw unknown();
     }
     if (failure) throw failure;
     if (exited !== undefined) return exited;
@@ -198,7 +200,6 @@ function resultReader(invalid) {
       !result &&
       !payload.length &&
       ['SUCCEEDED', 'OUTCOME_UNKNOWN'].includes(metadata.outcome) &&
-      typeof metadata.observationId === 'string' &&
       Number.isSafeInteger(metadata.reportBytes) &&
       metadata.reportBytes > 0 &&
       metadata.reportBytes <= 8 * 1024 * 1024 &&
@@ -258,10 +259,42 @@ function resultReader(invalid) {
     ) {
       const { type: _, reportBytes: _bytes, imageCount: _count, ...rest } = result;
       const detail = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(report));
-      if (!Array.isArray(detail?.logs) || detail.logs.some((log) => typeof log !== 'string'))
+      if (detail === null || typeof detail !== 'object' || Array.isArray(detail)) throw invalid();
+      if (
+        !validScript(detail.script) ||
+        (detail.completed !== undefined && typeof detail.completed !== 'boolean')
+      )
         throw invalid();
-      return { ...rest, logs: detail.logs, message: detail.message, images };
+      return { ...rest, ...detail, images };
     }
     throw invalid();
   };
+}
+
+/**
+ * A script report is the Driver's own evidence, so the CLI only checks the
+ * envelope it relies on and prints the rest unchanged. It never re-validates
+ * the Driver's operation schema.
+ */
+function validScript(script) {
+  if (script === undefined) return true;
+  return (
+    isRecord(script) &&
+    typeof script.ok === 'boolean' &&
+    Array.isArray(script.calls) &&
+    script.calls.every((call) => isRecord(call) && typeof call.ok === 'boolean') &&
+    Array.isArray(script.console) &&
+    typeof script.consoleTruncated === 'boolean' &&
+    Number.isSafeInteger(script.elapsedMs) &&
+    Number.isSafeInteger(script.driverCalls) &&
+    Number.isSafeInteger(script.maxCalls) &&
+    (script.error === undefined ||
+      (isRecord(script.error) &&
+        typeof script.error.kind === 'string' &&
+        typeof script.error.message === 'string'))
+  );
+}
+
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }

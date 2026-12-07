@@ -114,38 +114,59 @@ export function registerMarctlRoutes(
     }
   );
 
-  app.post<{ Body: { nodeId?: unknown } }>('/api/marctl/computer', async (request, reply) => {
-    reply.header('cache-control', 'private, no-store');
-    let terminalId: string | undefined;
-    let user: UserNodeAuthorization | undefined;
-    const nodeId = request.body?.nodeId;
-    try {
-      user = await authenticated(request, reply);
-      if (user === undefined) return;
-      if (typeof nodeId !== 'string' || nodeId.length === 0 || nodeId.length > 128)
-        return sendError(reply, 400, 'NODE_ID_REQUIRED');
-      if (!(await authorizedNode(user, nodeId)))
-        return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
-      const opened = await nodeControl.requestNode(nodeId, 'computer.use.open', {}, user);
-      const terminal = (opened as { terminal?: { id?: unknown } } | null)?.terminal;
-      if (typeof terminal?.id !== 'string') throw new Error('TERMINAL_OPEN_RESPONSE_INVALID');
-      terminalId = terminal.id;
-      const { ticket } = nodeControl.createTerminalTicket({
-        nodeId,
-        terminalId,
-        user,
-        computer: true,
-        cli: true
-      });
-      return reply.code(201).send({ terminalId, ticket });
-    } catch (error) {
-      if (terminalId !== undefined && user !== undefined && typeof nodeId === 'string')
-        await nodeControl
-          .requestNode(nodeId, 'terminal.close', { terminalId }, user)
-          .catch(() => undefined);
-      return onError(reply, error);
+  app.post<{ Body: { nodeId?: unknown; apiVersion?: unknown } }>(
+    '/api/marctl/computer',
+    async (request, reply) => {
+      reply.header('cache-control', 'private, no-store');
+      let terminalId: string | undefined;
+      let user: UserNodeAuthorization | undefined;
+      const nodeId = request.body?.nodeId;
+      const apiVersion = request.body?.apiVersion;
+      try {
+        user = await authenticated(request, reply);
+        if (user === undefined) return;
+        if (typeof nodeId !== 'string' || nodeId.length === 0 || nodeId.length > 128)
+          return sendError(reply, 400, 'NODE_ID_REQUIRED');
+        if (apiVersion !== undefined && apiVersion !== 2)
+          return sendError(reply, 400, 'COMPUTER_USE_API_VERSION_UNSUPPORTED');
+        if (!(await authorizedNode(user, nodeId)))
+          return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
+        const opened = await nodeControl.requestNode(
+          nodeId,
+          'computer.use.open',
+          apiVersion === undefined ? {} : { apiVersion },
+          user
+        );
+        const terminal = (opened as { terminal?: { id?: unknown } } | null)?.terminal;
+        if (typeof terminal?.id !== 'string') throw new Error('TERMINAL_OPEN_RESPONSE_INVALID');
+        // v2 clients must not send v2 actions to a v1 (PyAutoGUI) Node. Their
+        // frames cannot be polyfilled, so refuse before a ticket is issued.
+        const openedVersion = (opened as { apiVersion?: unknown } | null)?.apiVersion;
+        if (apiVersion === 2 && openedVersion !== 2) {
+          await nodeControl
+            .requestNode(nodeId, 'terminal.close', { terminalId: terminal.id }, user)
+            .catch(() => undefined);
+          terminalId = undefined;
+          return sendError(reply, 409, 'COMPUTER_USE_NODE_VERSION_UNSUPPORTED');
+        }
+        terminalId = terminal.id;
+        const { ticket } = nodeControl.createTerminalTicket({
+          nodeId,
+          terminalId,
+          user,
+          computer: true,
+          cli: true
+        });
+        return reply.code(201).send({ terminalId, ticket });
+      } catch (error) {
+        if (terminalId !== undefined && user !== undefined && typeof nodeId === 'string')
+          await nodeControl
+            .requestNode(nodeId, 'terminal.close', { terminalId }, user)
+            .catch(() => undefined);
+        return onError(reply, error);
+      }
     }
-  });
+  );
 
   registerMarctlSessionRoutes({
     ...input,

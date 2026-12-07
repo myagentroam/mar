@@ -180,6 +180,7 @@ export const resourceDetailsZhCN = {
       computerUseAvailable: '可用',
       computerUseUnavailable: 'GUI 不可用（{reason}）',
       gui: 'GUI',
+      cuaDriver: 'Cua Driver',
       pyAutoGui: 'PyAutoGUI',
       theNodeHasNotReportedItsEnvironment: '节点尚未上报，请刷新或升级节点'
     }

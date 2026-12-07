@@ -5,9 +5,13 @@ import {
   type ComputerUseCapability,
   type ComputerUseEnableResult
 } from '@myagentroam/protocol';
-import { computerUseRuntimeExecutable, saveNodeConfig, type NodeConfig } from '../config.js';
+import { computerUseRuntimeDirectory, saveNodeConfig, type NodeConfig } from '../config.js';
 import { ComputerUseRuntimeError } from '../computer-use-runtime.js';
-import { ComputerUseError, type ComputerUseSupport } from '../computer-use/contracts.js';
+import {
+  canUseDesktop,
+  ComputerUseError,
+  type ComputerSupport
+} from '../computer-use/contracts.js';
 import type { ComputerUseProvider } from '../computer-use/provider.js';
 import type { NodeOperationHandler } from '../application/node-operation-contracts.js';
 import { nodeOperationData } from '../connection/node-operation-data.js';
@@ -110,20 +114,24 @@ export class ComputerUseEnablementService {
       this.#set(this.#disabled());
       return;
     }
-    const runtimeExecutable = computerUseRuntimeExecutable(config, this.options.configPath);
-    if (runtimeExecutable === undefined) {
+    if (config.computerUse?.runtimeExecutable !== undefined) {
+      // An old custom Python override is not silently reinterpreted as Cua.
+      this.#set(this.#unavailable('COMPUTER_RUNTIME_LEGACY_OVERRIDE'));
+      return;
+    }
+    const runtimeDirectory = computerUseRuntimeDirectory(config, this.options.configPath);
+    if (runtimeDirectory === undefined) {
       this.#set(this.#unavailable('COMPUTER_RUNTIME_MISSING'));
       return;
     }
     const generation = ++this.#probeGeneration;
     this.#set({
-      apiVersion: 1,
+      apiVersion: 2,
       enabled: true,
       state: 'INITIALIZING',
-      backend: 'PYAUTOGUI',
+      backend: 'CUA',
       supportsScreenshot: false,
       supportsInput: false,
-      supportsUnicodePaste: false,
       supportsPrimaryDisplay: false,
       measuredAt: this.#now()
     });
@@ -149,31 +157,30 @@ export class ComputerUseEnablementService {
       });
   }
 
-  #fromSupport(support: ComputerUseSupport): ComputerUseCapability {
-    if (!support.available)
+  #fromSupport(support: ComputerSupport): ComputerUseCapability {
+    if (!canUseDesktop(support))
       return this.#unavailable(support.reasonCode ?? 'COMPUTER_UNAVAILABLE', support);
     return {
-      apiVersion: 1,
+      apiVersion: 2,
       enabled: true,
       state: 'AVAILABLE',
-      backend: 'PYAUTOGUI',
+      backend: 'CUA',
       supportsScreenshot: support.supportsScreenshot,
       supportsInput: support.supportsInput,
-      supportsUnicodePaste: support.supportsUnicodePaste,
       supportsPrimaryDisplay: support.supportsPrimaryDisplay,
+      runtimeVersion: support.runtimeVersion,
       measuredAt: this.#now()
     };
   }
 
   #disabled(): ComputerUseCapability {
     return {
-      apiVersion: 1,
+      apiVersion: 2,
       enabled: false,
       state: 'DISABLED',
-      backend: 'PYAUTOGUI',
+      backend: 'CUA',
       supportsScreenshot: false,
       supportsInput: false,
-      supportsUnicodePaste: false,
       supportsPrimaryDisplay: false,
       measuredAt: this.#now()
     };
@@ -182,18 +189,17 @@ export class ComputerUseEnablementService {
   #unavailable(
     reasonCode: string,
     support?: Pick<
-      ComputerUseSupport,
-      'supportsScreenshot' | 'supportsInput' | 'supportsUnicodePaste' | 'supportsPrimaryDisplay'
+      ComputerSupport,
+      'supportsScreenshot' | 'supportsInput' | 'supportsPrimaryDisplay'
     >
   ): ComputerUseCapability {
     return {
-      apiVersion: 1,
+      apiVersion: 2,
       enabled: true,
       state: 'UNAVAILABLE',
-      backend: 'PYAUTOGUI',
+      backend: 'CUA',
       supportsScreenshot: support?.supportsScreenshot ?? false,
       supportsInput: support?.supportsInput ?? false,
-      supportsUnicodePaste: support?.supportsUnicodePaste ?? false,
       supportsPrimaryDisplay: support?.supportsPrimaryDisplay ?? false,
       reasonCode,
       measuredAt: this.#now()

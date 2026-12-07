@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { access, copyFile, mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
 import { readReleaseVersions, validateVersionGroups } from '../../scripts/product-versions.mjs';
@@ -18,7 +19,6 @@ import {
   stageComputerUseRuntime
 } from '../../scripts/stage-computer-use-runtime.mjs';
 import {
-  computerRuntimePipTarget,
   computerUseRuntimeSourceRoot,
   computerUseRuntimeTreeSha256,
   currentComputerRuntimeId,
@@ -354,21 +354,34 @@ test('Computer Use release staging copies a locked runtime and writes a hash man
   const directory = await mkdtemp(join(tmpdir(), 'mar-computer-runtime-stage-'));
   try {
     const source = join(directory, 'source');
-    await mkdir(join(source, 'bin'), { recursive: true });
-    await writeFile(join(source, 'bin/python3'), 'runtime', { mode: 0o755 });
+    const { entry } = computerRuntimeTargets.find(({ id }) => id === 'linux-x64');
+    await mkdir(dirname(join(source, entry)), { recursive: true });
+    await mkdir(join(directory, 'scripts'));
+    await writeFile(join(directory, 'scripts/computer-use-runtime-NOTICES.md'), 'Cua notices');
+    await writeFile(join(source, entry), 'runtime');
+    await writeFile(join(source, `${entry}.map`), 'not distributed');
+    await writeFile(join(source, '.mar-runtime-source.json'), '{}');
     const manifest = await stageComputerUseRuntime(
       {
         source,
         platform: 'linux',
         architecture: 'x64',
-        runtimeVersion: '3.13.7+pyautogui-0.9.54',
-        executable: 'bin/python3'
+        runtimeVersion: '0.10.1',
+        entry
       },
       directory
     );
-    assert.equal(manifest.files.length, 1);
-    assert.equal(manifest.files[0].path, 'bin/python3');
-    assert.match(manifest.files[0].sha256, /^[a-f0-9]{64}$/u);
+    assert.equal(manifest.formatVersion, 2);
+    assert.equal(manifest.entry, entry);
+    assert.deepEqual(
+      new Set(manifest.files.map(({ path }) => path)),
+      new Set([entry, 'THIRD_PARTY_NOTICES.md'])
+    );
+    assert.ok(manifest.files.every(({ sha256 }) => /^[a-f0-9]{64}$/u.test(sha256)));
+    const staged = join(directory, 'packages/computer-runtime-linux-x64/runtime');
+    await assert.rejects(access(join(staged, `${entry}.map`)), { code: 'ENOENT' });
+    await assert.rejects(access(join(staged, '.mar-runtime-source.json')), { code: 'ENOENT' });
+    assert.equal(await readFile(join(staged, 'THIRD_PARTY_NOTICES.md'), 'utf8'), 'Cua notices');
     const persisted = JSON.parse(
       await readFile(
         join(directory, 'packages/computer-runtime-linux-x64/runtime/manifest.json'),
@@ -385,17 +398,15 @@ test('Computer Use release staging populates every platform package from one sou
   const directory = await mkdtemp(join(tmpdir(), 'mar-computer-runtime-stage-all-'));
   try {
     const sourceRoot = join(directory, 'sources');
+    await mkdir(join(directory, 'scripts'));
+    await writeFile(join(directory, 'scripts/computer-use-runtime-NOTICES.md'), 'Cua notices');
     for (const target of computerRuntimeTargets) {
-      const source = join(sourceRoot, `${target.platform}-${target.architecture}`);
-      await mkdir(join(source, 'bin'), { recursive: true });
-      const executable =
-        target.platform === 'win32' ? join(source, 'python.exe') : join(source, 'bin/python3');
-      await writeFile(executable, `${target.platform}-${target.architecture}`, {
-        mode: target.platform === 'win32' ? 0o644 : 0o755
-      });
+      const entry = join(sourceRoot, target.id, target.entry);
+      await mkdir(dirname(entry), { recursive: true });
+      await writeFile(entry, target.id);
     }
     const manifests = await stageAllComputerUseRuntimes(
-      { sourceRoot, runtimeVersion: '3.13.7+pyautogui-0.9.54' },
+      { sourceRoot, runtimeVersion: '0.10.1' },
       directory
     );
     assert.equal(manifests.length, computerRuntimeTargets.length);
@@ -411,7 +422,7 @@ test('Computer Use release staging populates every platform package from one sou
       );
       assert.equal(manifest.platform, target.platform);
       assert.equal(manifest.architecture, target.architecture);
-      assert.equal(manifest.executable, target.executable);
+      assert.equal(manifest.entry, target.entry);
     }
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -421,7 +432,9 @@ test('Computer Use release staging populates every platform package from one sou
 test('Computer Use runtime lock covers every native package and has a deterministic default root', async () => {
   const lock = await readComputerUseRuntimeLock();
   assert.deepEqual(
-    Object.keys(lock.targets).sort(),
+    Object.keys(lock.packages)
+      .filter((id) => id !== 'common')
+      .sort(),
     computerRuntimeTargets.map(({ id }) => id).sort()
   );
   const directory = join(tmpdir(), 'mar-runtime-default');
@@ -438,39 +451,42 @@ test('Computer Use runtime lock covers every native package and has a determinis
     resolve('./prepared-runtimes')
   );
   assert.equal(currentComputerRuntimeId('linux', 'x64'), 'linux-x64');
-  assert.equal(lock.packageIndex, 'https://pypi.org/simple');
-  assert.deepEqual(lock.binaryOnlyPackages, [
-    'Pillow',
-    'pyobjc-core',
-    'pyobjc-framework-Cocoa',
-    'pyobjc-framework-Quartz'
-  ]);
+  assert.equal(lock.formatVersion, 2);
+  const nativePatch = await readFile(
+    join(ossRoot, 'scripts/computer-use-runtime/mar-native-script.patch')
+  );
+  assert.match(lock.nativeSource.commit, /^[0-9a-f]{40}$/u);
+  assert.match(lock.nativeSource.archiveSha256, /^[0-9a-f]{64}$/u);
+  assert.equal(
+    lock.nativeSource.patchSha256,
+    createHash('sha256').update(nativePatch).digest('hex')
+  );
+  assert.ok(computerRuntimeTargets.every(({ entry }) => lock.entry === entry));
+  assert.ok(
+    lock.packages.common.some(
+      ({ name, version }) => name === '@trycua/cua-driver' && version === lock.driverVersion
+    )
+  );
+  assert.ok(
+    Object.values(lock.packages)
+      .flat()
+      .every(({ integrity }) => /^sha512-[\w+/]+={0,2}$/u.test(integrity))
+  );
   assert.throws(
     () => currentComputerRuntimeId('freebsd', 'x64'),
     /COMPUTER_RUNTIME_HOST_UNSUPPORTED/u
   );
-  assert.deepEqual(computerRuntimePipTarget('win32-arm64', lock.pythonVersion), {
-    platform: 'win_arm64',
-    sitePackages: 'Lib/site-packages',
-    abi: 'cp313',
-    pythonVersion: '3.13'
-  });
-  assert.deepEqual(computerRuntimePipTarget('linux-arm64', lock.pythonVersion), {
-    platform: 'manylinux_2_28_aarch64',
-    sitePackages: 'lib/python3.13/site-packages',
-    abi: 'cp313',
-    pythonVersion: '3.13'
-  });
-  assert.deepEqual(computerRuntimePipTarget('darwin-x64', lock.pythonVersion), {
-    platform: 'macosx_10_13_x86_64',
-    sitePackages: 'lib/python3.13/site-packages',
-    abi: 'cp313',
-    pythonVersion: '3.13'
-  });
-  assert.throws(
-    () => computerRuntimePipTarget('freebsd-x64', lock.pythonVersion),
-    /COMPUTER_RUNTIME_TARGET_INVALID/u
-  );
+  for (const [target, suffix] of Object.entries({
+    'win32-arm64': '-msvc',
+    'linux-arm64': '-gnu',
+    'darwin-x64': ''
+  }))
+    assert.ok(
+      lock.packages[target].some(
+        ({ name, version }) =>
+          name === `@trycua/cua-driver-${target}${suffix}` && version === lock.driverVersion
+      )
+    );
 });
 
 test('Computer Use release accepts only a prepared runtime matching the source lock', async () => {
@@ -478,8 +494,9 @@ test('Computer Use release accepts only a prepared runtime matching the source l
   try {
     const lock = await readComputerUseRuntimeLock();
     const source = join(directory, 'linux-x64');
-    await mkdir(source, { recursive: true });
-    await writeFile(join(source, 'python'), 'runtime');
+    const entry = join(source, lock.entry);
+    await mkdir(dirname(entry), { recursive: true });
+    await writeFile(entry, 'runtime');
     const identity = await expectedComputerUseRuntimeSource(
       lock,
       'linux-x64',
@@ -490,6 +507,12 @@ test('Computer Use release accepts only a prepared runtime matching the source l
       `${JSON.stringify(identity, null, 2)}\n`
     );
     await assert.doesNotReject(verifyPreparedComputerUseRuntime(source, lock, 'linux-x64'));
+    await writeFile(entry, 'tampered');
+    await assert.rejects(
+      verifyPreparedComputerUseRuntime(source, lock, 'linux-x64'),
+      /COMPUTER_RUNTIME_SOURCE_IDENTITY_INVALID/u
+    );
+    await writeFile(entry, 'runtime');
     await writeFile(
       join(source, '.mar-runtime-source.json'),
       JSON.stringify({ ...identity, runtimeId: 'untrusted-runtime' })

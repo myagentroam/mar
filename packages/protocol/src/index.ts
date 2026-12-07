@@ -159,13 +159,15 @@ export const conversationHostingCapabilitySchema = z
 export type ConversationHostingCapability = z.infer<typeof conversationHostingCapabilitySchema>;
 export const computerUseCapabilitySchema = z
   .object({
-    apiVersion: z.literal(1),
+    /** v1 is the legacy PyAutoGUI Node; v2 is the Cua-only Node. */
+    apiVersion: z.union([z.literal(1), z.literal(2)]),
     enabled: z.boolean(),
     state: z.enum(['DISABLED', 'INITIALIZING', 'AVAILABLE', 'UNAVAILABLE']),
-    backend: z.literal('PYAUTOGUI'),
+    backend: z.enum(['PYAUTOGUI', 'CUA']),
     supportsScreenshot: z.boolean(),
     supportsInput: z.boolean(),
-    supportsUnicodePaste: z.boolean(),
+    /** v1 only; Cua delivers text directly and has no clipboard prerequisite. */
+    supportsUnicodePaste: z.boolean().optional(),
     supportsPrimaryDisplay: z.boolean(),
     runtimeVersion: z.string().trim().min(1).max(128).optional(),
     reasonCode: z
@@ -175,14 +177,34 @@ export const computerUseCapabilitySchema = z
     measuredAt: nonnegativeSafeIntegerSchema
   })
   .superRefine((capability, context) => {
+    const legacy = capability.apiVersion === 1;
+    if (legacy !== (capability.backend === 'PYAUTOGUI'))
+      context.addIssue({
+        code: 'custom',
+        path: ['backend'],
+        message: 'apiVersion 1 reports PyAutoGUI; apiVersion 2 reports Cua'
+      });
+    if (legacy && typeof capability.supportsUnicodePaste !== 'boolean')
+      context.addIssue({
+        code: 'custom',
+        path: ['supportsUnicodePaste'],
+        message: 'v1 capabilities report Unicode clipboard support'
+      });
+    if (!legacy && capability.supportsUnicodePaste !== undefined)
+      context.addIssue({
+        code: 'custom',
+        path: ['supportsUnicodePaste'],
+        message: 'v2 delivers text directly and does not report clipboard support'
+      });
     if (capability.state === 'DISABLED') {
       if (
         capability.enabled ||
         capability.reasonCode !== undefined ||
         capability.supportsScreenshot ||
         capability.supportsInput ||
-        capability.supportsUnicodePaste ||
-        capability.supportsPrimaryDisplay
+        capability.supportsPrimaryDisplay ||
+        // v1 made Unicode paste part of the probe; v2 has no such capability.
+        (legacy && capability.supportsUnicodePaste === true)
       )
         context.addIssue({
           code: 'custom',
@@ -201,8 +223,8 @@ export const computerUseCapabilitySchema = z
         capability.reasonCode !== undefined ||
         !capability.supportsScreenshot ||
         !capability.supportsInput ||
-        !capability.supportsUnicodePaste ||
-        !capability.supportsPrimaryDisplay
+        !capability.supportsPrimaryDisplay ||
+        (legacy && capability.supportsUnicodePaste !== true)
       )
         context.addIssue({
           code: 'custom',
@@ -215,8 +237,8 @@ export const computerUseCapabilitySchema = z
         capability.reasonCode !== undefined ||
         capability.supportsScreenshot ||
         capability.supportsInput ||
-        capability.supportsUnicodePaste ||
-        capability.supportsPrimaryDisplay
+        capability.supportsPrimaryDisplay ||
+        (legacy && capability.supportsUnicodePaste === true)
       )
         context.addIssue({
           code: 'custom',

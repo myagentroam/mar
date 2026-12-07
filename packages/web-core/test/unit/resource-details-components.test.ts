@@ -273,6 +273,29 @@ describe('Public resource details', () => {
       'Available'
     );
   });
+  it.each(['en-US', 'zh-CN'] as const)('identifies the Cua runtime in %s', async (locale) => {
+    i18n.global.locale.value = locale;
+    const view = renderComponent(UnitRuntimeEnvironment, {
+      computerUse: {
+        apiVersion: 2,
+        backend: 'CUA',
+        enabled: true,
+        state: 'AVAILABLE',
+        supportsScreenshot: true,
+        supportsInput: true,
+        supportsPrimaryDisplay: true,
+        runtimeVersion: '0.73.3',
+        measuredAt: 1
+      }
+    });
+    try {
+      await flushComponent();
+      expect(textContent(view.root)).toContain('Cua Driver');
+      expect(textContent(view.root)).not.toContain('PyAutoGUI');
+    } finally {
+      view.unmount();
+    }
+  });
   it('explains the npm upgrade target and Server version ceiling in both locales', () => {
     const zh =
       commonMessages['zh-CN'].generated.resourceSharingPage.upgradeToLimitedByTheLatestStable;

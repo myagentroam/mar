@@ -24,7 +24,11 @@ export interface DirectTransferUdpPortRange {
 export interface ComputerUseConfig {
   readonly enabled: boolean;
   readonly remoteEnabled?: boolean;
-  /** Development/validation override; production distributions use the managed runtime path. */
+  /**
+   * A legacy Python runtime override, kept under its original persisted key so
+   * existing configs stay valid. It only produces a migration diagnostic; it
+   * never selects an executor.
+   */
   readonly runtimeExecutable?: string;
 }
 
@@ -114,24 +118,24 @@ export function nodeDataDirectory(config: NodeConfig, configPath = nodeConfigPat
   return resolve(dirname(configPath));
 }
 
-export function computerUseRuntimeExecutable(
+/**
+ * Resolves the activated managed Cua runtime directory. The returned directory
+ * contains `package.json` and a `node_modules` tree holding the official SDK
+ * and its platform package, so the Driver can load its native library.
+ */
+export function computerUseRuntimeDirectory(
   config: NodeConfig,
   configPath = nodeConfigPath(),
   platform: NodeJS.Platform = process.platform,
   architecture: string = process.arch
 ): string | undefined {
   if (config.computerUse?.enabled !== true) return undefined;
-  if (config.computerUse.runtimeExecutable !== undefined)
-    return resolve(dirname(configPath), config.computerUse.runtimeExecutable);
-  const runtimeRoot = resolve(
+  return resolve(
     nodeDataDirectory(config, configPath),
     'computer-use',
     'runtime',
     `${computerUseRuntimeVersion}-${platform}-${architecture}`
   );
-  return platform === 'win32'
-    ? resolve(runtimeRoot, 'python.exe')
-    : resolve(runtimeRoot, 'bin', 'python3');
 }
 
 export function hostedConversationStorePath(

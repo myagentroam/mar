@@ -211,16 +211,17 @@ Press Ctrl+C to stop foreground forwarding. Use `-fN` to run in the background, 
 
 ## Use a remote desktop
 
-Use `marctl computer <node> <output-directory>` to operate a remote desktop with Python/PyAutoGUI. It accepts the same credentials and Node access as `marctl ssh`; an Agent Run or Node management permission is not required, and Workspace access alone is not enough. The Node must have Computer Use enabled and explicitly set `computerUse.remoteEnabled: true` in its local configuration. Do not operate the same desktop while automation is active.
+Use `marctl computer <node> <output-directory>` to operate a remote desktop with Cua Driver. It accepts the same credentials and Node access as `marctl ssh`; an Agent Run or Node management permission is not required, and Workspace access alone is not enough. The Node must have Computer Use enabled and explicitly set `computerUse.remoteEnabled: true` in its local configuration. Do not operate the same desktop while automation is active.
 
 The remote desktop operation belongs to the account that started it, not to the login credential used at the time.
 
 ```bash
 mkdir -p captures
-printf '%s\n' '{"code":""}' | marctl computer linux ./captures
+printf '%s\n' '{"code":"return await mar.screenshot();"}' | marctl computer linux ./captures
 ```
 
-An empty script observes the primary desktop. To operate it, keep stdin open, read the JSON result and PNG, then send the next JSON line with a Python script. When using screenshot coordinates, pass the previous result's `observationId` as `basedOnObservationId`. Python runs in the target Computer Use Runtime (not a sandbox); PNG files are saved locally with new names. Closing stdin or disconnecting releases the desktop. If an action's outcome is unknown, the CLI stops with `OUTCOME_UNKNOWN` (exit code 6) without sending any further scripts. Reconnect and observe again; do not replay the action automatically.
+Each JSON line contains JavaScript in `code`. The target Node runs it as a QuickJS async function body: use `await` and `return` JSON. `mar.screenshot()` captures the primary desktop; get a window with `cua.getApp({pid, windowId})`, then capture it with `app.getState({include_screenshot:true})`. `cua.call(name, args)` calls a supported Cua desktop function, and `cua.sleep(ms)` waits. The script has no Node.js module, filesystem, or network API. Keep stdin open to read a result and send another script. PNGs are saved in the local output directory; their paths are listed in `images`. Closing stdin or disconnecting releases the lease after in-flight work finishes. If an action’s outcome is unknown, the CLI prints any report it received, then stops with `OUTCOME_UNKNOWN` (exit code 6). Reconnect and observe again; do not replay automatically.
+Each script returns only its last two PNGs, in capture order.
 
 `COMPUTER_CLEANUP_FAILED` means the script ran, but desktop cleanup failed. Do not run it again.
 

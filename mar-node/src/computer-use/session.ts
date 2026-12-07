@@ -4,13 +4,32 @@ import {
   type ComputerUseInput,
   type ComputerUseResult,
   type ComputerUseTaskResult,
-  type ComputerUseWaitInput
+  type ComputerUseWaitInput,
+  type ScriptRunResult
 } from './contracts.js';
-import { PythonWorker } from './worker.js';
 
-export interface ControlIndicator {
-  readonly lost?: Promise<Error>;
-  assertActive?(): void;
+/**
+ * Session-owned desktop state.
+ *
+ * Ownership: exactly one task slot per binding, its deadline and stop signal,
+ * the published result, and the adapter handle that runs desktop calls. It never
+ * loads a Driver, never keeps a desktop frame between calls, and never decides
+ * how a request should be solved: the whole plan is the caller's `code`.
+ *
+ * Stop contract: a stop only prevents the next dispatch. A call already handed
+ * to the Driver is awaited to its own receipt, because the desktop is not
+ * transactional and a discarded receipt would hide real input. There is no
+ * adapter-side timer or abort racing a native call.
+ */
+
+/** Narrow adapter surface the Session needs; the Cua adapter implements it. */
+export interface ComputerAdapter {
+  /** Runs one script body against the same Driver handle as every other task. */
+  runScript(input: {
+    readonly code: string;
+    readonly timeoutMs: number;
+    readonly signal: AbortSignal;
+  }): Promise<ScriptRunResult>;
   close(): Promise<void>;
 }
 
@@ -53,8 +72,6 @@ export class ComputerUseDesktopLeaseService {
 }
 
 export class ComputerUseSessionResources {
-  #worker: PythonWorker | undefined;
-  #observationId: string | undefined;
   #runtimeGeneration = 1;
   #runId: string | undefined;
   #closed = false;
@@ -64,12 +81,13 @@ export class ComputerUseSessionResources {
   #task: ComputerUseTask | undefined;
   #bindingStop = new AbortController();
   #unsubscribeExecution: (() => void) | undefined;
+  #adapter: ComputerAdapter | undefined;
 
   constructor(
-    private readonly runtimeExecutable: string,
+    private readonly runtimeDirectory: string,
     private readonly lease: ComputerUseDesktopLeaseService,
-    private readonly showControlIndicator: (runtimeExecutable: string) => Promise<ControlIndicator>,
-    private readonly validateDesktop: () => Promise<void>
+    private readonly validateDesktop: () => Promise<void>,
+    private readonly createAdapter: (runtimeDirectory: string) => ComputerAdapter
   ) {}
 
   attach(runId: string, signal?: AbortSignal): void {
@@ -82,12 +100,11 @@ export class ComputerUseSessionResources {
         'Computer Use Session resources are already attached to another Run.'
       );
     this.#runId = runId;
-    this.#observationId = undefined;
     this.#task = undefined;
     this.#bindingStop = new AbortController();
     const abort = () => {
       this.#bindingStop.abort();
-      if (this.#task?.settled === undefined) this.#task?.stop.abort();
+      if (this.#task !== undefined && this.#task.settled === undefined) this.#task.stop.abort();
     };
     signal?.addEventListener('abort', abort, { once: true });
     this.#unsubscribeExecution = () => signal?.removeEventListener('abort', abort);
@@ -99,11 +116,10 @@ export class ComputerUseSessionResources {
     this.#bindingStop.abort();
     this.#unsubscribeExecution?.();
     this.#unsubscribeExecution = undefined;
-    if (this.#task?.settled === undefined) this.#task?.stop.abort();
+    if (this.#task !== undefined && this.#task.settled === undefined) this.#task.stop.abort();
     await this.#task?.completion;
     if (this.#cleanupError !== undefined) throw this.#cleanupError;
     if (this.#closed) return;
-    this.#observationId = undefined;
     this.#task = undefined;
     this.lease.release(runId);
     this.#runId = undefined;
@@ -121,16 +137,7 @@ export class ComputerUseSessionResources {
     if (this.#cleanupError !== undefined) throw this.#cleanupError;
     if (this.#task !== undefined && this.#task.settled === undefined)
       throw new ComputerUseError('COMPUTER_SESSION_BUSY', 'Computer Use is already executing.');
-    if (
-      input.basedOnObservationId !== undefined &&
-      input.basedOnObservationId !== this.#observationId
-    )
-      throw new ComputerUseError(
-        'COMPUTER_OBSERVATION_STALE',
-        'The desktop observation is stale; observe again before acting.'
-      );
     this.lease.acquire(runId);
-    this.#observationId = undefined;
     const stop = new AbortController();
     const abort = () => stop.abort();
     signal.addEventListener('abort', abort, { once: true });
@@ -218,99 +225,93 @@ export class ComputerUseSessionResources {
     signal: AbortSignal,
     runId: string
   ): Promise<ComputerUseResult> {
-    this.#assertActive(signal, runId);
-    await this.validateDesktop();
-    this.#assertActive(signal, runId);
-    let indicator: ControlIndicator;
+    // A stop before dispatch is a normal termination, not an error: nothing ran
+    // and nothing could have changed on the desktop. The same answer covers a
+    // stop during admission, during desktop validation and during adapter
+    // preparation, so callers never have to tell those apart.
+    if (this.#stopped(signal, runId)) return this.#stoppedBeforeDispatch();
     try {
-      indicator = await this.showControlIndicator(this.runtimeExecutable);
+      await this.validateDesktop();
     } catch (error) {
-      if (error instanceof ComputerUseError && error.code === 'COMPUTER_CLEANUP_FAILED') {
-        this.#cleanupError = error;
-        throw error;
-      }
-      throw new ComputerUseError(
-        'COMPUTER_CONTROL_INDICATOR_UNAVAILABLE',
-        'The desktop control indicator could not be displayed.',
-        { cause: error }
-      );
+      if (this.#stopped(signal, runId)) return this.#stoppedBeforeDispatch();
+      throw error;
     }
-    let result: ComputerUseResult | undefined;
-    let primaryError: unknown;
-    let failed = false;
+    if (this.#stopped(signal, runId)) return this.#stoppedBeforeDispatch();
+    const adapter = this.#ensureAdapter();
+    let run: ScriptRunResult | undefined;
     try {
-      this.#assertActive(signal, runId);
-      const worker = await this.#ensureWorker();
-      this.#assertActive(signal, runId);
-      let executionStarted = false;
-      try {
-        indicator.assertActive?.();
-        executionStarted = true;
-        const execution = worker.execute(input.code, input.timeoutMs, signal);
-        const executionResult = await (indicator.lost === undefined
-          ? execution
-          : Promise.race([
-              execution,
-              indicator.lost.then((error) => {
-                throw error;
-              })
-            ]));
-        result = {
-          outcome: 'SUCCEEDED',
-          observationId: randomUUID(),
-          runtimeGeneration: this.#runtimeGeneration,
-          logs: executionResult.logs,
-          images: executionResult.images
-        };
-      } catch (error) {
-        if (executionStarted && worker.startedRequest) {
-          try {
-            await this.#resetWorker();
-          } catch {
-            // The worker owner records cleanup failure; the sent request remains uncertain.
-          }
-          this.#observationId = undefined;
-          const message =
-            error instanceof Error ? error.message : 'Computer Use execution ended unexpectedly.';
-          result = {
-            message,
+      run = await adapter.runScript({
+        code: input.code,
+        timeoutMs: input.timeoutMs,
+        signal
+      });
+    } catch (error) {
+      if (error instanceof ComputerUseError) {
+        const stopped = this.#stopped(signal, runId);
+        if (stopped && error.code === 'COMPUTER_STOPPED_BEFORE_DISPATCH')
+          return this.#stoppedBeforeDispatch();
+        // A lost receipt is a terminal task outcome, not a rejected request:
+        // both entry points must warn that input may already have occurred.
+        if (error.code === 'COMPUTER_ACTION_UNKNOWN')
+          return {
             outcome: 'OUTCOME_UNKNOWN',
-            observationId: '',
             runtimeGeneration: this.#runtimeGeneration,
-            logs: []
+            message: error.message,
+            ...(stopped ? { completed: false, stopReason: 'CANCELLED' } : {})
           };
-        } else throw error;
       }
-    } catch (error) {
-      failed = true;
-      primaryError = error;
+      if (this.#cleanupError !== undefined) throw withCleanupFailure(error, this.#cleanupError);
+      throw error;
     }
-    try {
-      await indicator.close();
-    } catch (error) {
-      this.#observationId = undefined;
-      this.#cleanupError ??= new ComputerUseError(
-        'COMPUTER_CLEANUP_FAILED',
-        'Computer Use indicator cleanup failed.',
-        { cause: error }
-      );
+    if (this.#cleanupError !== undefined) {
+      const result = this.#project(run, signal, runId);
+      const { script: _script, ...rest } = result;
+      return { ...rest, cleanupFailed: true };
     }
-    if (failed) {
-      if (this.#cleanupError !== undefined)
-        throw withCleanupFailure(primaryError, this.#cleanupError);
-      throw primaryError;
-    }
-    if (result === undefined) throw new Error('Computer Use execution returned no result.');
-    if (this.#cleanupError !== undefined)
-      return { ...result, observationId: '', cleanupFailed: true };
-    this.#observationId = result.observationId || undefined;
-    return result;
+    return this.#project(run, signal, runId);
+  }
+
+  /**
+   * Projects the host report into the published result.
+   *
+   * `completed` answers one question only: did MAR dispatch this task through
+   * without stopping it? A plain script error is `completed: true` because the
+   * script ran to its own end and its receipt explains the failure; a stop is
+   * `completed: false` plus `stopReason: CANCELLED`, even though the dispatched
+   * script's receipt is preserved. `outcome` stays orthogonal: only an
+   * unverifiable desktop effect is OUTCOME_UNKNOWN.
+   */
+  #project(run: ScriptRunResult, signal: AbortSignal, runId: string): ComputerUseResult {
+    const { report, images, uncertain } = run;
+    const cancelled = this.#stopped(signal, runId);
+    return {
+      // Only a genuinely unverifiable desktop effect is OUTCOME_UNKNOWN. A
+      // script error, a Driver refusal or a limit is a known failure and keeps
+      // its own message, so callers can distinguish "did not run" from "may
+      // have run".
+      outcome: uncertain ? 'OUTCOME_UNKNOWN' : 'SUCCEEDED',
+      runtimeGeneration: this.#runtimeGeneration,
+      script: report,
+      completed: !cancelled,
+      ...(cancelled ? { stopReason: 'CANCELLED' as const } : {}),
+      ...(images.length === 0 ? {} : { images }),
+      ...(report.error === undefined ? {} : { message: report.error.message })
+    };
+  }
+
+  /** Terminal result for a task that was stopped before any dispatch. */
+  #stoppedBeforeDispatch(): ComputerUseResult {
+    return {
+      outcome: 'SUCCEEDED',
+      runtimeGeneration: this.#runtimeGeneration,
+      completed: false,
+      stopReason: 'CANCELLED'
+    };
   }
 
   close(): Promise<void> {
     if (this.#closePromise !== undefined) return this.#closePromise;
     this.#closed = true;
-    this.#observationId = undefined;
     this.#closePromise = (async () => {
       let failure: unknown;
       try {
@@ -319,7 +320,7 @@ export class ComputerUseSessionResources {
         failure = error;
       }
       try {
-        await this.#resetWorker();
+        await this.#resetAdapter();
       } catch (error) {
         failure ??= error;
       }
@@ -332,45 +333,39 @@ export class ComputerUseSessionResources {
     return this.#closePromise;
   }
 
-  #assertActive(signal: AbortSignal, runId: string): void {
-    if (signal.aborted || this.#closed || this.#runId !== runId)
-      throw new ComputerUseError('COMPUTER_UNAVAILABLE', 'Computer Use binding is closed.');
+  #stopped(signal: AbortSignal, runId: string): boolean {
+    return signal.aborted || this.#closed || this.#runId !== runId;
   }
 
-  async #ensureWorker(): Promise<PythonWorker> {
-    if (this.#worker !== undefined) return this.#worker;
+  #ensureAdapter(): ComputerAdapter {
+    if (this.#adapter !== undefined) return this.#adapter;
     try {
-      return await PythonWorker.start(this.runtimeExecutable, (worker) => {
-        this.#worker = worker;
-      });
+      return (this.#adapter = this.createAdapter(this.runtimeDirectory));
     } catch (error) {
-      if (error instanceof ComputerUseError && error.code === 'COMPUTER_CLEANUP_FAILED')
-        this.#cleanupError = error;
-      try {
-        await this.#resetWorker();
-      } catch (cleanupError) {
-        throw withCleanupFailure(error, cleanupError);
-      }
-      throw error;
+      throw new ComputerUseError(
+        'COMPUTER_RUNTIME_UNAVAILABLE',
+        'The managed Cua Driver runtime could not be created.',
+        { cause: error }
+      );
     }
   }
 
-  async #resetWorker(): Promise<void> {
-    const worker = this.#worker;
-    if (worker !== undefined) {
-      try {
-        await worker.close();
-      } catch (error) {
-        this.#cleanupError = new ComputerUseError(
-          'COMPUTER_CLEANUP_FAILED',
-          'Computer Use worker cleanup failed.',
-          { cause: error }
-        );
-        throw this.#cleanupError;
-      }
-      this.#worker = undefined;
-      this.#runtimeGeneration++;
+  async #resetAdapter(): Promise<void> {
+    const adapter = this.#adapter;
+    if (adapter === undefined) return;
+    try {
+      await adapter.close();
+    } catch (error) {
+      this.#cleanupError =
+        error instanceof ComputerUseError && error.code === 'COMPUTER_CLEANUP_FAILED'
+          ? error
+          : new ComputerUseError('COMPUTER_CLEANUP_FAILED', 'Cua Driver cleanup failed.', {
+              cause: error
+            });
+      throw this.#cleanupError;
     }
+    this.#adapter = undefined;
+    this.#runtimeGeneration++;
   }
 }
 

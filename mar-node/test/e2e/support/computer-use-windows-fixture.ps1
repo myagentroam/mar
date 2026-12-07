@@ -1,0 +1,96 @@
+# Fixture for the Computer Use desktop E2E.
+#
+# Two top-level windows: `mar-cua-fixture` (text box, counter button) and
+# `mar-cua-sentinel` (a separate window used to hold the foreground). The log
+# records activation changes and, inside the button handler, the real
+# GetForegroundWindow HWND at the instant the click is delivered. That is the
+# only reliable proof that a background click neither needed nor took focus.
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class Fg {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
+}
+'@
+$base = if ($env:MAR_CU_FIXTURE_DIR) { $env:MAR_CU_FIXTURE_DIR } else { $env:TEMP }
+$log = Join-Path $base 'fixture-events.log'
+$eventStream = [IO.File]::Open($log, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+$eventWriter = [IO.StreamWriter]::new($eventStream)
+$eventWriter.AutoFlush = $true
+function Note($m) { $eventWriter.WriteLine(("{0} {1}" -f (Get-Date -Format o), $m)) }
+
+$sentinel = New-Object System.Windows.Forms.Form
+$sentinel.Text = 'mar-cua-sentinel'
+$sentinel.Width = 320; $sentinel.Height = 160
+$sentinel.StartPosition = 'Manual'
+$sentinel.Left = 700; $sentinel.Top = 430
+$sentinelBackdrop = New-Object System.Windows.Forms.Label
+$sentinelBackdrop.Text = 'FOREGROUND SENTINEL'; $sentinelBackdrop.Left = 20; $sentinelBackdrop.Top = 20
+$sentinel.Controls.Add($sentinelBackdrop)
+$sentinelButton = New-Object System.Windows.Forms.Button
+$sentinelButton.Text = 'Hold foreground'
+$sentinelButton.Left = 20; $sentinelButton.Top = 58; $sentinelButton.Width = 160
+$sentinelButton.Add_Click({
+  # Set up the experiment from within the owning process, not with a Cua
+  # foreground click (which can asynchronously restore the previous window).
+  [void][Fg]::SetForegroundWindow($sentinel.Handle)
+  Note ('SENTINEL_ARMED ' + [Fg]::GetForegroundWindow().ToInt64())
+})
+$sentinel.Controls.Add($sentinelButton)
+
+$form = New-Object System.Windows.Forms.Form
+$form.Text = 'mar-cua-fixture'
+$form.Width = 520; $form.Height = 360
+$form.StartPosition = 'Manual'
+$form.Left = 120; $form.Top = 120
+
+$label = New-Object System.Windows.Forms.Label
+$label.Text = 'CUA Windows fixture'; $label.Left = 20; $label.Top = 10; $label.Width = 300; $label.Name = 'caption'
+$box = New-Object System.Windows.Forms.TextBox
+$box.Name = 'entry'; $box.Left = 20; $box.Top = 40; $box.Width = 460
+$count = New-Object System.Windows.Forms.Label
+$count.Name = 'countLabel'; $count.Text = '0'; $count.Left = 20; $count.Top = 80; $count.Width = 120; $count.Height = 24
+$button = New-Object System.Windows.Forms.Button
+$button.Name = 'increment'; $button.Text = 'Increment'; $button.Left = 20; $button.Top = 112; $button.Width = 120
+$n = 0
+$button.Add_Click({
+  $script:n++
+  $count.Text = [string]$script:n
+  # Authoritative: who is foreground at the instant the click is delivered?
+  $h = [Fg]::GetForegroundWindow()
+  $tag = 'other'
+  if ($h -eq $sentinel.Handle) { $tag = 'SENTINEL' }
+  elseif ($h -eq $form.Handle) { $tag = 'TARGET' }
+  Note ("CLICK count=" + $script:n + " fg=" + $tag + " " + $h.ToInt64())
+})
+$form.Controls.Add($label); $form.Controls.Add($box); $form.Controls.Add($count); $form.Controls.Add($button)
+# Independent foreground evidence: sample the real GetForegroundWindow HWND.
+$sampler = New-Object System.Windows.Forms.Timer
+$sampler.Interval = 100
+$sampler.Add_Tick({
+  if (-not $script:ready) { $script:ready = $true; Note 'FORM_READY' }
+  $h = [Fg]::GetForegroundWindow()
+  $tag = 'other'
+  if ($h -eq $sentinel.Handle) { $tag = 'SENTINEL' }
+  elseif ($h -eq $form.Handle) { $tag = 'TARGET' }
+  $line = ("FG {0} {1}" -f $tag, $h.ToInt64())
+  if ($script:lastFg -ne $line) { $script:lastFg = $line; Note $line }
+})
+$sampler.Start()
+
+$form.Add_Activated({ Note 'TARGET_ACTIVATED' })
+$form.Add_Deactivate({ Note 'TARGET_DEACTIVATED' })
+
+# Show the sentinel, then raise the target so the target is the active window
+# while the sentinel stays a distinct top-level window.
+$sentinel.Show()
+$form.Show()
+$form.Activate()
+Note ("SENTINEL_HWND " + $sentinel.Handle.ToInt64())
+Note ("TARGET_HWND " + $form.Handle.ToInt64())
+try { [System.Windows.Forms.Application]::Run($form) }
+finally { $eventWriter.Dispose() }

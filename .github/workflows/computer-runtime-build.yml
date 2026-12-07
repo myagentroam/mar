@@ -1,0 +1,110 @@
+name: Build Computer Use Runtime candidates
+
+on:
+  workflow_dispatch:
+    inputs:
+      macos_only:
+        description: Prepare and smoke-test only the two macOS candidates
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Prepare ${{ matrix.target }}
+    # Match upstream Cua's macOS 26 SDK (required by the Swift Metal bridge).
+    runs-on: ${{ fromJSON('{"linux-x64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","win32-x64":"windows-2025","win32-arm64":"windows-11-arm","darwin-x64":"macos-26-intel","darwin-arm64":"macos-26"}')[matrix.target] }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ inputs.macos_only && fromJSON('["darwin-x64", "darwin-arm64"]') || fromJSON('["linux-x64", "linux-arm64", "win32-x64", "win32-arm64", "darwin-x64", "darwin-arm64"]') }}
+    env:
+      TARGET: ${{ matrix.target }}
+      CARGO_BUILD_JOBS: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+
+      - name: Prepare with the upstream Linux ABI baseline
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          node_bin="$(dirname "$(readlink -f "$(command -v node)")")"
+          mkdir -p test/runs/computer-runtime
+          docker run --rm \
+            --mount "type=bind,src=$PWD,dst=/repo,readonly" \
+            --mount "type=bind,src=$PWD/test/runs/computer-runtime,dst=/out" \
+            --mount "type=bind,src=$node_bin,dst=/opt/node,readonly" \
+            --env TARGET --env CARGO_BUILD_JOBS debian:11 bash -eu -c '
+              printf "%s\n" \
+                "deb [check-valid-until=no] http://archive.debian.org/debian bullseye main" \
+                "deb [check-valid-until=no] http://archive.debian.org/debian-security bullseye-security main" \
+                > /etc/apt/sources.list
+              apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=3 update
+              apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+                build-essential ca-certificates curl git pkg-config \
+                libx11-dev libxi-dev libxtst-dev libxext-dev libwayland-dev libxkbcommon-dev
+              curl --fail --silent --show-error --location https://sh.rustup.rs -o /tmp/rustup-init.sh
+              sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain none
+              export PATH="/opt/node:$HOME/.cargo/bin:$PATH"
+              node /repo/scripts/prepare-computer-use-runtime.mjs --target "$TARGET" --output-root /out
+            '
+
+      - name: Prepare on Windows or macOS
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          rustup set profile minimal
+          node scripts/prepare-computer-use-runtime.mjs --target "$TARGET" --output-root test/runs/computer-runtime
+
+      - name: Verify the prepared runtime and load its native script engine
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { resolve } from 'node:path';
+          import { pathToFileURL } from 'node:url';
+          import { readComputerUseRuntimeLock, verifyPreparedComputerUseRuntime } from './scripts/prepare-computer-use-runtime.mjs';
+          const lock = await readComputerUseRuntimeLock();
+          const target = process.env.TARGET;
+          const root = resolve('test/runs/computer-runtime', target);
+          assert.equal(target, `${process.platform}-${process.arch}`);
+          await verifyPreparedComputerUseRuntime(root, lock, target);
+          const { CuaDriver } = await import(pathToFileURL(resolve(root, lock.entry)).href);
+          const driver = CuaDriver.create({ embedded: true });
+          try {
+            const result = await driver.callTool('run_script', JSON.stringify({
+              script: 'return [cua.computer.target, typeof cua.getApp, typeof mar.screenshot];'
+            }));
+            assert.equal(result.isError, false, result.text);
+            const platform = { darwin: 'mac', win32: 'windows', linux: 'linux' }[process.platform];
+            assert.deepEqual(JSON.parse(result.structuredJson).value, [platform, 'function', 'function']);
+            assert.equal(result.images.length, 0);
+            if (process.platform === 'darwin') {
+              const permissions = await driver.callTool('check_permissions', '{"prompt":false}');
+              assert.equal(permissions.isError, false, permissions.text);
+              const { accessibility, screen_recording } = JSON.parse(permissions.structuredJson);
+              assert.equal(typeof accessibility, 'boolean');
+              assert.equal(typeof screen_recording, 'boolean');
+              console.log(JSON.stringify({ target, accessibility, screen_recording }));
+            }
+          } finally {
+            try { await driver.shutdown(); } finally { driver.uniffiDestroy(); }
+          }
+          JS
+          tar -czf "$TARGET.tgz" -C test/runs/computer-runtime "$TARGET"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: computer-runtime-${{ matrix.target }}
+          path: ${{ matrix.target }}.tgz
+          if-no-files-found: error
+          compression-level: 0

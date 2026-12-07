@@ -4,6 +4,8 @@ import { openPrivateTerminalBroker, TerminalBrokerClient } from './terminal-brok
 import { connectCliNodeRelay } from './node-relay.mjs';
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 15000;
+/** Wire contract for Cua action frames; v1 Nodes cannot interpret them. */
+const COMPUTER_USE_API_VERSION = 2;
 // Fits a full public error envelope, including JSON escapes for the 32 bounded parameters.
 const MAX_ERROR_RESPONSE_BYTES = 256 * 1024;
 
@@ -97,12 +99,19 @@ export class MarctlClient {
     validateNodeId(nodeId, this.#translate);
     const result = await this.#requestJson('/api/marctl/computer', {
       method: 'POST',
-      body: { nodeId },
+      body: { nodeId, apiVersion: COMPUTER_USE_API_VERSION },
       preserveError: true,
       signal
     });
     if (!isNonEmptyString(result?.terminalId) || !isNonEmptyString(result.ticket))
       throw new MarctlError(this.#translate('errors.terminalFrameInvalid'));
+    // The Server echoes the negotiated version. A Server that predates v2 omits
+    // it; accepting that undefined would let this CLI speak v2 framing to a v1
+    // Node and misread the stream, so a missing version is a v1 Server.
+    if (result.apiVersion !== COMPUTER_USE_API_VERSION)
+      throw new MarctlError(this.#translate('errors.computerServerVersionUnsupported'), {
+        code: 'COMPUTER_USE_SERVER_VERSION_UNSUPPORTED'
+      });
     return result;
   }
 

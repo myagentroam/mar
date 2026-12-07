@@ -1,77 +1,164 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  access,
-  chmod,
-  cp,
+  copyFile,
   mkdir,
   mkdtemp,
   readFile,
   readdir,
   rename,
   rm,
+  stat,
   writeFile
 } from 'node:fs/promises';
-import { basename, dirname, relative, resolve, sep } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { computerRuntimeTargets } from './computer-runtime-packages.mjs';
+import { buildCuaScriptExtension } from './computer-use-runtime/build-native.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const lockPath = resolve(root, 'scripts/computer-use-runtime.lock.json');
-const digestPattern = /^[a-f0-9]{64}$/u;
+const execFileAsync = promisify(execFile);
+const REGISTRY = 'https://registry.npmjs.org';
 
-export async function readComputerUseRuntimeLock(path = lockPath) {
-  const lock = JSON.parse(await readFile(path, 'utf8'));
-  if (
-    lock?.formatVersion !== 1 ||
-    typeof lock.runtimeId !== 'string' ||
-    lock.runtimeId.length === 0 ||
-    typeof lock.pythonVersion !== 'string' ||
-    lock.packageIndex !== 'https://pypi.org/simple' ||
-    !Array.isArray(lock.binaryOnlyPackages) ||
-    lock.binaryOnlyPackages.length === 0 ||
-    lock.binaryOnlyPackages.some(
-      (name) => typeof name !== 'string' || !/^[A-Za-z0-9_.-]+$/u.test(name)
-    ) ||
-    !Array.isArray(lock.packages?.common) ||
-    typeof lock.requirements?.common !== 'string'
-  )
-    throw new Error('COMPUTER_RUNTIME_LOCK_INVALID');
-  const expected = new Set(computerRuntimeTargets.map(({ id }) => id));
-  const actual = new Set(Object.keys(lock.targets ?? {}));
-  if (
-    expected.size !== actual.size ||
-    [...expected].some((id) => !actual.has(id)) ||
-    computerRuntimeTargets.some(({ id, platform }) => {
-      const target = lock.targets[id];
-      return (
-        typeof target?.url !== 'string' ||
-        !target.url.startsWith('https://') ||
-        !digestPattern.test(target.sha256) ||
-        !Array.isArray(lock.packages[platform]) ||
-        typeof lock.requirements[platform] !== 'string'
-      );
-    })
-  )
-    throw new Error('COMPUTER_RUNTIME_LOCK_INVALID');
-  const requirementsRoot = dirname(path);
-  for (const group of ['common', 'win32', 'darwin', 'linux']) {
-    const requirementPath = lockedRelative(requirementsRoot, lock.requirements[group]);
-    const content = await readFile(requirementPath, 'utf8');
-    const specifications = content
-      .split(/\r?\n/u)
-      .map((line) => /^([A-Za-z0-9_.-]+==[^ \\]+)(?:\s|$)/u.exec(line)?.[1])
-      .filter((value) => value !== undefined);
-    if (
-      specifications.length !== lock.packages[group].length ||
-      specifications.some((value, index) => value !== lock.packages[group][index]) ||
-      (specifications.length > 0 && !content.includes('--hash=sha256:'))
-    )
-      throw new Error('COMPUTER_RUNTIME_REQUIREMENTS_INVALID');
+/**
+ * Builds a managed Cua runtime tree from the locked npm tarballs and native scripts patch.
+ *
+ * The tree keeps the exact `node_modules/<scope>/<name>/...` layout the Cua SDK
+ * resolves its platform `.node` and native library from, so activation only has
+ * to verify and copy files. Lifecycle scripts are never executed: the tarballs
+ * are unpacked with the system `tar`, not installed by a package manager.
+ */
+export async function prepareComputerUseRuntime(input, directory = root) {
+  const lock =
+    input.lock ??
+    (await readComputerUseRuntimeLock(
+      resolve(directory, 'scripts/computer-use-runtime.lock.json')
+    ));
+  const targetId = input.targetId;
+  const target = computerRuntimeTargets.find(({ id }) => id === targetId);
+  if (target === undefined) throw new Error('COMPUTER_RUNTIME_TARGET_INVALID');
+  const packages = [...lock.packages.common, ...(lock.packages[targetId] ?? [])];
+  if (packages.length === 0) throw new Error('COMPUTER_RUNTIME_TARGET_INVALID');
+  // One layout only: the same helper the release sealer uses for its default.
+  const outputRoot = resolve(
+    input.sourceRoot ?? computerUseRuntimeSourceRoot(lock, input.environment, directory)
+  );
+  const output = resolve(outputRoot, target.id);
+  if (!input.force && (await stat(output).catch(() => undefined)) !== undefined) {
+    // Reuse only a tree that already carries the release proof; a half-written
+    // or foreign directory must not be accepted as "prepared".
+    await verifyPreparedComputerUseRuntime(output, lock, target.id);
+    return output;
   }
-  return { ...lock, requirementsRoot };
+  // A named output root may not exist yet; mkdtemp requires its parent.
+  await mkdir(outputRoot, { recursive: true });
+  const staging = await mkdtemp(resolve(outputRoot, `.staging-${target.id}-`));
+  try {
+    for (const runtimePackage of packages) {
+      const tarball = await download(runtimePackage, staging);
+      const unpacked = resolve(staging, `.unpack-${runtimePackage.name.replaceAll('/', '-')}`);
+      await mkdir(unpacked, { recursive: true });
+      await execFileAsync('tar', ['-xzf', tarball, '-C', unpacked], {
+        maxBuffer: 1024 * 1024,
+        timeout: 120_000
+      });
+      const destination = resolve(staging, 'node_modules', ...runtimePackage.name.split('/'));
+      await mkdir(dirname(destination), { recursive: true });
+      await rm(destination, { recursive: true, force: true });
+      await rename(resolve(unpacked, 'package'), destination);
+      await rm(unpacked, { recursive: true, force: true });
+      await rm(tarball, { force: true });
+    }
+    const native = await buildCuaScriptExtension({ directory, lock, target, staging });
+    const platformPackage = packages.find(({ name }) => name.startsWith('@trycua/cua-driver-'));
+    if (platformPackage === undefined) throw new Error('COMPUTER_RUNTIME_TARGET_INVALID');
+    await copyFile(
+      native.path,
+      resolve(staging, 'node_modules', platformPackage.name, native.filename)
+    );
+    await rm(native.buildDirectory, { recursive: true, force: true });
+    const entry = resolve(staging, lock.entry);
+    if (!(await stat(entry)).isFile()) throw new Error('COMPUTER_RUNTIME_ENTRY_MISSING');
+    const manifest = {
+      formatVersion: 2,
+      runtimeId: lock.runtimeId,
+      driverVersion: lock.driverVersion,
+      contractVersion: lock.contractVersion,
+      target: targetId,
+      entry: lock.entry
+    };
+    await writeFile(resolve(staging, 'runtime.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+    // Release sealer proof: the staged tree is bound to the locked packages.
+    await writeFile(
+      resolve(staging, '.mar-runtime-source.json'),
+      `${JSON.stringify(
+        await expectedComputerUseRuntimeSource(
+          lock,
+          targetId,
+          await computerUseRuntimeTreeSha256(staging)
+        ),
+        null,
+        2
+      )}\n`
+    );
+    await rm(output, { recursive: true, force: true });
+    await mkdir(dirname(output), { recursive: true });
+    await rename(staging, output);
+    return output;
+  } catch (error) {
+    await rm(staging, { recursive: true, force: true });
+    throw error;
+  }
 }
 
+async function download(runtimePackage, directory) {
+  const url = `${REGISTRY}/${runtimePackage.name.replace('/', '%2f')}/-/${runtimePackage.name.split('/')[1]}-${runtimePackage.version}.tgz`;
+  const response = await fetch(url);
+  if (!response.ok) throw new Error('COMPUTER_RUNTIME_DOWNLOAD_FAILED');
+  const bytes = Buffer.from(await response.arrayBuffer());
+  const actual = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+  if (actual !== runtimePackage.integrity) throw new Error('COMPUTER_RUNTIME_INTEGRITY_FAILED');
+  const path = resolve(directory, `${runtimePackage.name.replaceAll('/', '-')}.tgz`);
+  await writeFile(path, bytes);
+  return path;
+}
+
+export async function readComputerUseRuntimeLock(path = lockPath) {
+  // Release callers pass the lock file itself; the CLI passes a repository or
+  // output directory. Both resolve to the same single lock, never a second one.
+  const file = path.endsWith('.json')
+    ? resolve(path)
+    : resolve(path, 'scripts/computer-use-runtime.lock.json');
+  return JSON.parse(await readFile(file, 'utf8'));
+}
+
+function argument(name) {
+  const index = process.argv.indexOf(`--${name}`);
+  return index < 0 ? undefined : process.argv[index + 1];
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const output = await prepareComputerUseRuntime({
+    targetId: argument('target'),
+    sourceRoot: argument('output-root'),
+    force: process.argv.includes('--force')
+  });
+  console.log(output);
+}
+
+/**
+ * Source-identity chain kept from the previous release line.
+ *
+ * The release sealer stages a prepared tree only after proving that the tree
+ * still matches the locked inputs. The proof is a content digest of the whole
+ * tree plus the locked package identities, written into the tree as
+ * `.mar-runtime-source.json` by `prepareComputerUseRuntime` and re-derived by
+ * `verifyPreparedComputerUseRuntime`. Names and argument order are part of the
+ * release contract, so they stay as they were.
+ */
 export function defaultComputerUseRuntimeSourceRoot(lock, directory = root) {
   return resolve(directory, 'test/runs/computer-use-runtimes', lock.runtimeId);
 }
@@ -89,56 +176,46 @@ export function currentComputerRuntimeId(platform = process.platform, architectu
   return target.id;
 }
 
-export function computerRuntimePipTarget(targetId, pythonVersion) {
-  const [major, minor] = pythonVersion.split('.');
-  const abi = `cp${major}${minor}`;
-  const targets = {
-    'win32-x64': { platform: 'win_amd64', sitePackages: 'Lib/site-packages' },
-    'win32-arm64': { platform: 'win_arm64', sitePackages: 'Lib/site-packages' },
-    'darwin-x64': {
-      platform: 'macosx_10_13_x86_64',
-      sitePackages: `lib/python${major}.${minor}/site-packages`
-    },
-    'darwin-arm64': {
-      platform: 'macosx_11_0_arm64',
-      sitePackages: `lib/python${major}.${minor}/site-packages`
-    },
-    'linux-x64': {
-      platform: 'manylinux_2_28_x86_64',
-      sitePackages: `lib/python${major}.${minor}/site-packages`
-    },
-    'linux-arm64': {
-      platform: 'manylinux_2_28_aarch64',
-      sitePackages: `lib/python${major}.${minor}/site-packages`
+export async function computerUseRuntimeTreeSha256(directory) {
+  const hash = createHash('sha256');
+  const files = [];
+  const walk = async (current) => {
+    for (const child of (await readdir(current, { withFileTypes: true })).sort((left, right) =>
+      left.name.localeCompare(right.name, 'en')
+    )) {
+      const path = resolve(current, child.name);
+      if (child.isDirectory()) await walk(path);
+      else if (!child.isFile()) throw new Error('COMPUTER_RUNTIME_FILE_TYPE_INVALID');
+      // The identity file describes this tree; hashing it into the tree would
+      // make the digest impossible to reproduce after it is written.
+      else if (child.name !== '.mar-runtime-source.json') files.push(path);
     }
   };
-  const target = targets[targetId];
-  if (target === undefined || !/^\d+$/u.test(major) || !/^\d+$/u.test(minor))
-    throw new Error('COMPUTER_RUNTIME_TARGET_INVALID');
-  return { ...target, abi, pythonVersion: `${major}.${minor}` };
+  await walk(directory);
+  for (const path of files) {
+    hash.update(relative(directory, path).split(sep).join('/'));
+    hash.update('\0');
+    hash.update(await readFile(path));
+    hash.update('\0');
+  }
+  return hash.digest('hex');
 }
 
 export async function expectedComputerUseRuntimeSource(lock, targetId, runtimeTreeSha256) {
   const target = computerRuntimeTargets.find(({ id }) => id === targetId);
-  const source = lock.targets[targetId];
-  if (target === undefined || source === undefined)
-    throw new Error('COMPUTER_RUNTIME_TARGET_INVALID');
+  if (target === undefined) throw new Error('COMPUTER_RUNTIME_TARGET_INVALID');
+  const packages = [...lock.packages.common, ...(lock.packages[targetId] ?? [])];
+  if (packages.length === 0) throw new Error('COMPUTER_RUNTIME_TARGET_INVALID');
   return {
-    formatVersion: 1,
+    formatVersion: 2,
     runtimeId: lock.runtimeId,
-    pythonVersion: lock.pythonVersion,
+    driverVersion: lock.driverVersion,
+    contractVersion: lock.contractVersion,
     target: targetId,
+    entry: lock.entry,
     runtimeTreeSha256,
-    pythonArchive: { url: source.url, sha256: source.sha256 },
-    packageIndex: lock.packageIndex,
-    binaryOnlyPackages: lock.binaryOnlyPackages,
-    packages: [...lock.packages.common, ...lock.packages[target.platform]],
-    requirements: await Promise.all(
-      ['common', target.platform].map(async (group) => {
-        const path = resolve(lock.requirementsRoot, lock.requirements[group]);
-        return { path: lock.requirements[group], sha256: await sha256(path) };
-      })
-    )
+    nativeSource: lock.nativeSource,
+    packages: packages.map(({ name, version, integrity }) => ({ name, version, integrity }))
   };
 }
 
@@ -157,178 +234,4 @@ export async function verifyPreparedComputerUseRuntime(source, lock, targetId) {
   if (JSON.stringify(actual) !== JSON.stringify(expected))
     throw new Error('COMPUTER_RUNTIME_SOURCE_IDENTITY_INVALID');
   return actual;
-}
-
-export async function prepareComputerUseRuntime(input = {}) {
-  const lock = input.lock ?? (await readComputerUseRuntimeLock());
-  const targetId = input.targetId ?? currentComputerRuntimeId();
-  const target = computerRuntimeTargets.find(({ id }) => id === targetId);
-  const source = lock.targets[targetId];
-  if (target === undefined || source === undefined)
-    throw new Error('COMPUTER_RUNTIME_TARGET_INVALID');
-  const sourceRoot =
-    input.sourceRoot ?? computerUseRuntimeSourceRoot(lock, input.environment, input.directory);
-  const output = resolve(sourceRoot, targetId);
-  if (!input.force && (await exists(output))) throw new Error('COMPUTER_RUNTIME_OUTPUT_EXISTS');
-  await mkdir(sourceRoot, { recursive: true });
-  const cache = resolve(sourceRoot, '.cache');
-  await mkdir(cache, { recursive: true });
-  const archive = resolve(cache, `${targetId}-${basename(new URL(source.url).pathname)}`);
-  await downloadLocked(source.url, source.sha256, archive);
-  const work = await mkdtemp(resolve(sourceRoot, `.prepare-${targetId}-`));
-  try {
-    const extracted = resolve(work, 'extracted');
-    await mkdir(extracted);
-    execFileSync('tar', ['-xzf', archive, '-C', extracted], { stdio: 'inherit' });
-    const staged = resolve(work, targetId);
-    await cp(resolve(extracted, 'python'), staged, { recursive: true, dereference: true });
-    const executable = resolve(staged, target.executable);
-    await access(executable);
-    if (target.platform !== 'win32') await chmod(executable, 0o755);
-    const pipTarget = computerRuntimePipTarget(targetId, lock.pythonVersion);
-    const sitePackages = resolve(staged, pipTarget.sitePackages);
-    await mkdir(sitePackages, { recursive: true });
-    runPython(input.preparationPython ?? 'python3', [
-      '-m',
-      'pip',
-      'install',
-      '--isolated',
-      '--disable-pip-version-check',
-      '--no-input',
-      '--no-cache-dir',
-      '--no-deps',
-      '--require-hashes',
-      '--index-url',
-      lock.packageIndex,
-      '--only-binary',
-      lock.binaryOnlyPackages.join(','),
-      '--platform',
-      pipTarget.platform,
-      '--implementation',
-      'cp',
-      '--python-version',
-      pipTarget.pythonVersion,
-      '--abi',
-      pipTarget.abi,
-      '--target',
-      sitePackages,
-      '--requirement',
-      resolve(lock.requirementsRoot, lock.requirements.common),
-      '--requirement',
-      resolve(lock.requirementsRoot, lock.requirements[target.platform])
-    ]);
-    await verifyInstalledModules(sitePackages, target.platform);
-    await writeFile(
-      resolve(staged, '.mar-runtime-source.json'),
-      `${JSON.stringify(
-        await expectedComputerUseRuntimeSource(
-          lock,
-          targetId,
-          await computerUseRuntimeTreeSha256(staged)
-        ),
-        null,
-        2
-      )}\n`
-    );
-    if (input.force) await rm(output, { recursive: true, force: true });
-    await rename(staged, output);
-    return output;
-  } finally {
-    await rm(work, { recursive: true, force: true });
-  }
-}
-
-async function verifyInstalledModules(sitePackages, platform) {
-  const required = ['PIL', 'pyautogui', 'pyscreeze', 'pyperclip'];
-  if (platform === 'darwin') required.push('objc', 'AppKit');
-  if (platform === 'linux') required.push('Xlib');
-  try {
-    await Promise.all(required.map((name) => access(resolve(sitePackages, name))));
-  } catch {
-    throw new Error('COMPUTER_RUNTIME_REQUIRED_MODULE_MISSING');
-  }
-}
-
-function lockedRelative(base, value) {
-  const path = resolve(base, value);
-  const child = relative(base, path);
-  if (child === '' || child === '..' || child.startsWith(`..${sep}`))
-    throw new Error('COMPUTER_RUNTIME_REQUIREMENTS_INVALID');
-  return path;
-}
-
-async function downloadLocked(url, expectedSha256, output) {
-  if ((await exists(output)) && (await sha256(output)) === expectedSha256) return;
-  await rm(output, { force: true });
-  const temporary = `${output}.download-${process.pid}`;
-  await rm(temporary, { force: true });
-  const response = await fetch(url, { redirect: 'follow' });
-  if (!response.ok) throw new Error(`COMPUTER_RUNTIME_DOWNLOAD_FAILED:${response.status}`);
-  const bytes = Buffer.from(await response.arrayBuffer());
-  await writeFile(temporary, bytes, { flag: 'wx' });
-  if ((await sha256(temporary)) !== expectedSha256) {
-    await rm(temporary, { force: true });
-    throw new Error('COMPUTER_RUNTIME_SOURCE_HASH_MISMATCH');
-  }
-  await rename(temporary, output);
-}
-
-async function sha256(path) {
-  return createHash('sha256')
-    .update(await readFile(path))
-    .digest('hex');
-}
-
-export async function computerUseRuntimeTreeSha256(directory) {
-  const files = await runtimeFiles(directory);
-  const hash = createHash('sha256');
-  for (const path of files) {
-    const name = relative(directory, path).split(sep).join('/');
-    if (name === '.mar-runtime-source.json') continue;
-    hash.update(name);
-    hash.update('\0');
-    hash.update(await sha256(path));
-    hash.update('\0');
-  }
-  return hash.digest('hex');
-}
-
-async function runtimeFiles(directory) {
-  const files = [];
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const path = resolve(directory, entry.name);
-    if (entry.isDirectory()) files.push(...(await runtimeFiles(path)));
-    else if (entry.isFile()) files.push(path);
-    else throw new Error('COMPUTER_RUNTIME_FILE_TYPE_INVALID');
-  }
-  return files.sort((left, right) => left.localeCompare(right, 'en'));
-}
-
-async function exists(path) {
-  try {
-    await access(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function runPython(executable, args) {
-  execFileSync(executable, args, { stdio: 'inherit', timeout: 600_000 });
-}
-
-function argument(name) {
-  const index = process.argv.indexOf(`--${name}`);
-  return index < 0 ? undefined : process.argv[index + 1];
-}
-
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const lock = await readComputerUseRuntimeLock();
-  const output = await prepareComputerUseRuntime({
-    lock,
-    targetId: argument('target'),
-    sourceRoot: argument('output-root'),
-    force: process.argv.includes('--force')
-  });
-  console.log(output);
 }

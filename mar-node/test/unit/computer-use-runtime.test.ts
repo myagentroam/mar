@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,22 +21,34 @@ async function fixture() {
   roots.push(root);
   const packageRoot = join(root, 'package');
   const source = join(packageRoot, 'runtime');
-  const executable = Buffer.from('#!/usr/bin/env python3\n');
-  await mkdir(join(source, 'bin'), { recursive: true });
-  await writeFile(join(source, 'bin/python3'), executable, { mode: 0o700 });
+  const entry = Buffer.from(
+    'export const CuaDriver = { create() { throw new Error("test fixture"); } };\n'
+  );
+  const nativeLibrary = Buffer.from('fixture native library');
+  const entryPath = 'node_modules/@trycua/cua-driver/dist/index.js';
+  const nativePath = 'node_modules/@trycua/cua-driver-linux-x64-gnu/index.node';
+  await mkdir(join(source, 'node_modules/@trycua/cua-driver/dist'), { recursive: true });
+  await mkdir(join(source, 'node_modules/@trycua/cua-driver-linux-x64-gnu'), { recursive: true });
+  await writeFile(join(source, entryPath), entry);
+  await writeFile(join(source, nativePath), nativeLibrary);
   await writeFile(
     join(source, 'manifest.json'),
     JSON.stringify({
-      formatVersion: 1,
+      formatVersion: 2,
       runtimeVersion: computerUseRuntimeVersion,
       platform: 'linux',
       architecture: 'x64',
-      executable: 'bin/python3',
+      entry: entryPath,
       files: [
         {
-          path: 'bin/python3',
-          size: executable.byteLength,
-          sha256: createHash('sha256').update(executable).digest('hex')
+          path: entryPath,
+          size: entry.byteLength,
+          sha256: createHash('sha256').update(entry).digest('hex')
+        },
+        {
+          path: nativePath,
+          size: nativeLibrary.byteLength,
+          sha256: createHash('sha256').update(nativeLibrary).digest('hex')
         }
       ]
     })
@@ -75,6 +87,7 @@ async function fixture() {
     root,
     source,
     packageRoot,
+    entryPath,
     runtime: createRuntime(),
     createRuntime,
     installCount: () => installCount
@@ -84,18 +97,23 @@ async function fixture() {
 describe('ManagedComputerUseRuntime', () => {
   it('verifies and atomically installs the bundled runtime into Node private data', async () => {
     const { runtime } = await fixture();
-    const [executable, concurrentExecutable] = await Promise.all([
+    const [runtimeDirectory, concurrentDirectory] = await Promise.all([
       runtime.ensure(),
       runtime.ensure()
     ]);
-    expect(concurrentExecutable).toBe(executable);
+    // The activated artifact is a directory; the adapter resolves the pinned
+    // SDK entry inside it, so a file path here would break loading.
+    expect(concurrentDirectory).toBe(runtimeDirectory);
     expect(
-      executable.endsWith(
-        join('computer-use', 'runtime', `${computerUseRuntimeVersion}-linux-x64`, 'bin', 'python3')
+      runtimeDirectory.endsWith(
+        join('computer-use', 'runtime', `${computerUseRuntimeVersion}-linux-x64`)
       )
     ).toBe(true);
-    await expect(readFile(executable, 'utf8')).resolves.toContain('python3');
-    await expect(runtime.ensure()).resolves.toBe(executable);
+    // The activated package layout carries the manifest verified at installation.
+    await expect(readFile(join(runtimeDirectory, 'manifest.json'), 'utf8')).resolves.toContain(
+      computerUseRuntimeVersion
+    );
+    await expect(runtime.ensure()).resolves.toBe(runtimeDirectory);
   });
 
   it('serializes installation across runtime instances and reuses the installed version', async () => {
@@ -110,35 +128,52 @@ describe('ManagedComputerUseRuntime', () => {
 
   it('replaces a damaged installed version from the verified package', async () => {
     const fixtureValue = await fixture();
-    const executable = await fixtureValue.runtime.ensure();
-    await writeFile(executable, 'damaged');
-    await expect(fixtureValue.createRuntime().ensure()).resolves.toBe(executable);
-    await expect(readFile(executable, 'utf8')).resolves.toContain('python3');
+    const runtimeDirectory = await fixtureValue.runtime.ensure();
+    const entry = join(runtimeDirectory, fixtureValue.entryPath);
+    await writeFile(entry, 'damaged');
+    await expect(fixtureValue.createRuntime().ensure()).resolves.toBe(runtimeDirectory);
+    await expect(readFile(entry, 'utf8')).resolves.toContain('CuaDriver');
     expect(fixtureValue.installCount()).toBe(2);
   });
 
-  it('rejects a damaged platform runtime without using another Python', async () => {
-    const { runtime, source } = await fixture();
-    await writeFile(join(source, 'bin/python3'), 'damaged');
+  it('rejects a damaged platform runtime instead of falling back to a host package', async () => {
+    const { runtime, source, entryPath } = await fixture();
+    await writeFile(join(source, entryPath), 'damaged');
     await expect(runtime.ensure()).rejects.toMatchObject({
       code: 'COMPUTER_RUNTIME_INTEGRITY_FAILED'
     } satisfies Partial<ComputerUseRuntimeError>);
   });
 
-  it('rejects a Unix runtime whose executable permission was damaged', async () => {
+  it('rejects a runtime whose native library was modified', async () => {
     const { runtime, source } = await fixture();
-    await chmod(join(source, 'bin/python3'), 0o600);
+    await writeFile(
+      join(source, 'node_modules/@trycua/cua-driver-linux-x64-gnu/index.node'),
+      'tampered'
+    );
     await expect(runtime.ensure()).rejects.toMatchObject({
       code: 'COMPUTER_RUNTIME_INTEGRITY_FAILED'
+    } satisfies Partial<ComputerUseRuntimeError>);
+  });
+
+  it('rejects a manifest that names a different bundled entry than the Cua loader uses', async () => {
+    const { runtime, source, entryPath } = await fixture();
+    const otherEntry = 'node_modules/@trycua/cua-driver/dist/other.js';
+    const manifestPath = join(source, 'manifest.json');
+    const manifest = await readFile(manifestPath, 'utf8');
+    await rename(join(source, entryPath), join(source, otherEntry));
+    await writeFile(manifestPath, manifest.replaceAll(entryPath, otherEntry));
+
+    await expect(runtime.ensure()).rejects.toMatchObject({
+      code: 'COMPUTER_RUNTIME_MANIFEST_INVALID'
     } satisfies Partial<ComputerUseRuntimeError>);
   });
 
   it('rejects symbolic links in a downloaded runtime', async () => {
-    const { runtime, source, root } = await fixture();
-    const outside = join(root, 'outside-python');
-    await writeFile(outside, '#!/usr/bin/env python3\n', { mode: 0o700 });
-    await rm(join(source, 'bin/python3'));
-    await symlink(outside, join(source, 'bin/python3'));
+    const { runtime, source, root, entryPath } = await fixture();
+    const outside = join(root, 'outside-sdk.js');
+    await writeFile(outside, 'export const CuaDriver = {};\n');
+    await rm(join(source, entryPath));
+    await symlink(outside, join(source, entryPath));
     await expect(runtime.ensure()).rejects.toMatchObject({
       code: 'COMPUTER_RUNTIME_MANIFEST_INVALID'
     } satisfies Partial<ComputerUseRuntimeError>);
