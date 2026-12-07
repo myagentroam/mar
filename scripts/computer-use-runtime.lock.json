@@ -1,64 +1,73 @@
 {
-  "formatVersion": 1,
-  "runtimeId": "python-3.13.15-pyautogui-0.9.54-r2",
-  "pythonVersion": "3.13.15",
-  "packageIndex": "https://pypi.org/simple",
-  "binaryOnlyPackages": [
-    "Pillow",
-    "pyobjc-core",
-    "pyobjc-framework-Cocoa",
-    "pyobjc-framework-Quartz"
-  ],
-  "requirements": {
-    "common": "computer-use-requirements/common.txt",
-    "linux": "computer-use-requirements/linux.txt",
-    "darwin": "computer-use-requirements/darwin.txt",
-    "win32": "computer-use-requirements/win32.txt"
+  "formatVersion": 2,
+  "runtimeId": "cua-driver-0.73.3-mar-script-r1",
+  "driverVersion": "0.73.3",
+  "contractVersion": "0.9.0",
+  "entry": "node_modules/@trycua/cua-driver/dist/index.js",
+  "nativeSource": {
+    "commit": "f59b340e09a48a9bad90ef96ee5fdbe17c4c8c9a",
+    "archiveSha256": "d2ea2c8e49af531d82bc51d1ea79234314c304d1632e3caec20104dde48cc2cb",
+    "patchSha256": "3def98869824ef8502c7431103ce9633b6f3846c6776b337d36e68a76d60e47c"
   },
   "packages": {
     "common": [
-      "PyAutoGUI==0.9.54",
-      "Pillow==12.3.0",
-      "pyperclip==1.11.0",
-      "PyScreeze==1.0.1",
-      "PyMsgBox==2.0.1",
-      "PyTweening==1.2.0",
-      "MouseInfo==0.1.3",
-      "PyGetWindow==0.0.9",
-      "PyRect==0.2.0"
+      {
+        "name": "@ubjs/core",
+        "version": "0.31.0-3",
+        "integrity": "sha512-39XrJgUZ2VVb561sSnkXPhczNoeBsNiSRArecsV0JE7CJq69ajFkcn9/tBAUS2NpgHkLIDU+z6Ks2+1wXnboxg=="
+      },
+      {
+        "name": "@ubjs/node",
+        "version": "0.31.0-3",
+        "integrity": "sha512-qNMpi2LICNwxGXZyRF8fSDBSpbezyZbEsydrbiMPJOmtOWr4tmZIEl7jkWGHVGShoBvHfFo4eHp5B4UVP928Cg=="
+      },
+      {
+        "name": "@trycua/cua-driver",
+        "version": "0.73.3",
+        "integrity": "sha512-TL8DbWIrk/BXv8wT+zqzS8FJB/5ycYJq+12o5AJBUnqF7s4BRIXG+AwCH/KknkO/kgxG/3/iY95EvPCGlRv2Lw=="
+      }
     ],
-    "linux": ["python3-Xlib==0.15"],
-    "darwin": [
-      "pyobjc-core==12.2.2",
-      "pyobjc-framework-Cocoa==12.2.2",
-      "pyobjc-framework-Quartz==12.2.2"
+    "win32-x64": [
+      {
+        "name": "@trycua/cua-driver-win32-x64-msvc",
+        "version": "0.73.3",
+        "integrity": "sha512-nSsd/wmT2rPisVqbRVe+25/CQZeq8GV2O4G7ZLx1Q8er4bakinLJYacg3vQAX0bYn/tvwWz0OuNmNhU7c8ONoQ=="
+      }
     ],
-    "win32": []
-  },
-  "targets": {
-    "win32-x64": {
-      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260901/cpython-3.13.15%2B20260901-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
-      "sha256": "63d263ab0162f34a241a56dc5b283c22d6e131f5516117e6a921350c69ba7d4f"
-    },
-    "win32-arm64": {
-      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260901/cpython-3.13.15%2B20260901-aarch64-pc-windows-msvc-install_only_stripped.tar.gz",
-      "sha256": "8b31e1ddae9ebd339eae0549049546aa54484dbf92c81694b1e7510fee869413"
-    },
-    "darwin-x64": {
-      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260901/cpython-3.13.15%2B20260901-x86_64-apple-darwin-install_only_stripped.tar.gz",
-      "sha256": "f712a9143c8a5d248438ec7921a0b48d548bca4f1337d33c690d28c2d0504137"
-    },
-    "darwin-arm64": {
-      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260901/cpython-3.13.15%2B20260901-aarch64-apple-darwin-install_only_stripped.tar.gz",
-      "sha256": "d3904bd6a072246e07aa0bdadee9a14e80521e42a943c0848059feb16a2816dc"
-    },
-    "linux-x64": {
-      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260901/cpython-3.13.15%2B20260901-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
-      "sha256": "8a689a077337bea6d1c4bc0b7df1d52fcaa28f5f67e50df8bf417c1e3f9d8874"
-    },
-    "linux-arm64": {
-      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260901/cpython-3.13.15%2B20260901-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz",
-      "sha256": "01ce0ce9189feaead3298abf10d4efe998c55a489b3d5d38ca4f83dda7e7977e"
-    }
+    "win32-arm64": [
+      {
+        "name": "@trycua/cua-driver-win32-arm64-msvc",
+        "version": "0.73.3",
+        "integrity": "sha512-ybrDIqRXbD+XvwRv5bL/DY0axg8+ei5GzV1m+w3v5PkaoN/gHXLXIaWeUhevyxUuw1Ljgc0jnMwd47psYK2hkw=="
+      }
+    ],
+    "darwin-x64": [
+      {
+        "name": "@trycua/cua-driver-darwin-x64",
+        "version": "0.73.3",
+        "integrity": "sha512-ivW0SFpqT8XGp6d0+yQVIvrZsUgwMr+wWekmPBVzKmvr0gXivHvtEW4RYHMjAMTV9BJsIYy6D8URpzu3UlpYZg=="
+      }
+    ],
+    "darwin-arm64": [
+      {
+        "name": "@trycua/cua-driver-darwin-arm64",
+        "version": "0.73.3",
+        "integrity": "sha512-hsnfepjESrCJ5sgsnc2yooqbeb7h3GgoYOXkFAzqX68iMLkk77bm/0c65V+HJ9gO5G1HWEzsTl/FMw0VWiIv3Q=="
+      }
+    ],
+    "linux-x64": [
+      {
+        "name": "@trycua/cua-driver-linux-x64-gnu",
+        "version": "0.73.3",
+        "integrity": "sha512-q+engsTafLriIds8IXAEphGigovGF2wexavKZJfaIywgK+xU9PWV5DNoktZksT3rGDVDKd1M3SAkFPSc4O9qSQ=="
+      }
+    ],
+    "linux-arm64": [
+      {
+        "name": "@trycua/cua-driver-linux-arm64-gnu",
+        "version": "0.73.3",
+        "integrity": "sha512-I0KiJPr0hmzApA0U0hs0k5dRvXGZxf1zEAsygEYAlDIHqsY8ResH/W0j+UM71tDhIs+sABWAguRzfrcxmqqcRg=="
+      }
+    ]
   }
 }

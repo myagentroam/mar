@@ -182,7 +182,7 @@ export const personalSettingsEnUS = {
       },
       computerUse: {
         title: 'Computer Use (optional, platform-dependent)',
-        components: 'Python · PyAutoGUI · Pillow · PyObjC'
+        components: 'Cua Driver · QuickJS'
       }
     },
     thirdPartyDistributionNotices:

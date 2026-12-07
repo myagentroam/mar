@@ -179,7 +179,7 @@ export const personalSettingsZhCN = {
       },
       computerUse: {
         title: 'Computer Use（可选，依平台提供）',
-        components: 'Python · PyAutoGUI · Pillow · PyObjC'
+        components: 'Cua Driver · QuickJS'
       }
     },
     thirdPartyDistributionNotices:

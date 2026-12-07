@@ -1,17 +1,17 @@
 import {
+  canUseDesktop,
   ComputerUseError,
+  type ComputerSupport,
   type ComputerUseConfiguration,
   type ComputerUseInput,
   type ComputerUseTaskResult,
-  type ComputerUseWaitInput,
-  type ComputerUseSupport
+  type ComputerUseWaitInput
 } from './contracts.js';
-import { ComputerUseControlIndicator } from './indicator.js';
-import { probeComputerUse } from './probe.js';
+import { CuaDriverAdapter, platformName } from './cua-adapter.js';
 import {
   ComputerUseDesktopLeaseService,
   ComputerUseSessionResources,
-  type ControlIndicator
+  type ComputerAdapter
 } from './session.js';
 
 export interface ComputerUseBinding {
@@ -20,20 +20,31 @@ export interface ComputerUseBinding {
   close(): Promise<void>;
 }
 
+export interface ComputerUseProviderOptions {
+  readonly lease?: ComputerUseDesktopLeaseService;
+  readonly probe?: (configuration: ComputerUseConfiguration) => Promise<ComputerSupport>;
+  readonly createAdapter?: (runtimeDirectory: string) => ComputerAdapter;
+}
+
+/**
+ * Owns binding admission, the shared desktop lease and Session resource
+ * lifetimes for one Node. Both MCP and CLI bind here; the adapter owns probes
+ * and native handles, and the Session owns tasks.
+ */
 export class ComputerUseProvider {
   readonly #lease: ComputerUseDesktopLeaseService;
-  readonly #probe: (configuration: ComputerUseConfiguration) => Promise<ComputerUseSupport>;
-  readonly #showControlIndicator: (runtimeExecutable: string) => Promise<ControlIndicator>;
+  readonly #probe: (configuration: ComputerUseConfiguration) => Promise<ComputerSupport>;
+  readonly #createAdapter: (runtimeDirectory: string) => ComputerAdapter;
   readonly #sessions = new Map<
     string,
     {
-      readonly runtimeExecutable: string;
+      readonly runtimeDirectory: string;
       readonly session: ComputerUseSessionResources;
     }
   >();
   readonly #pendingBinds = new Map<string, Set<{ released: boolean }>>();
   #supportKey: string | undefined;
-  #supportPromise: Promise<ComputerUseSupport> | undefined;
+  #supportPromise: Promise<ComputerSupport> | undefined;
   #disposed = false;
   #resetPromise: Promise<void> | undefined;
   #resetFailure: Error | undefined;
@@ -41,22 +52,35 @@ export class ComputerUseProvider {
   constructor(
     private readonly configuration:
       ComputerUseConfiguration | (() => ComputerUseConfiguration | undefined),
-    options: {
-      readonly lease?: ComputerUseDesktopLeaseService;
-      readonly probe?: (configuration: ComputerUseConfiguration) => Promise<ComputerUseSupport>;
-      readonly showControlIndicator?: (runtimeExecutable: string) => Promise<ControlIndicator>;
-    } = {}
+    options: ComputerUseProviderOptions = {}
   ) {
     this.#lease = options.lease ?? new ComputerUseDesktopLeaseService();
-    this.#probe = options.probe ?? probeComputerUse;
-    this.#showControlIndicator = options.showControlIndicator ?? ComputerUseControlIndicator.show;
+    this.#probe =
+      options.probe ??
+      ((configuration) =>
+        // A support check is not a Session: it must release the embedded Driver it
+        // starts instead of leaving an FFI handle per probe.
+        CuaDriverAdapter.probeSupport(configuration.runtimeDirectory));
+    this.#createAdapter =
+      options.createAdapter ?? ((runtimeDirectory) => new CuaDriverAdapter({ runtimeDirectory }));
   }
 
-  support(): Promise<ComputerUseSupport> {
+  support(): Promise<ComputerSupport> {
     const configuration = this.#configuration();
-    return configuration === undefined
-      ? probeComputerUse({ enabled: false, runtimeExecutable: '' })
-      : this.#support(configuration);
+    // Disabled means "no Computer Use", not "probe an empty path": that would
+    // import the Driver from the working directory just to say no.
+    if (configuration === undefined || !configuration.enabled)
+      return Promise.resolve({
+        available: false,
+        reasonCode: 'COMPUTER_USE_DISABLED',
+        platform: platformName(),
+        backend: 'CUA',
+        runtimeVersion: configuration?.runtimeVersion ?? '',
+        supportsScreenshot: false,
+        supportsInput: false,
+        supportsPrimaryDisplay: false
+      });
+    return this.#support(configuration);
   }
 
   async bind(input: {
@@ -83,31 +107,28 @@ export class ComputerUseProvider {
       )
         return undefined;
       const support = await this.#support(configuration);
-      if (!support.available) return undefined;
+      if (!canUseDesktop(support)) return undefined;
       this.#assertBindingAvailable(token);
       let retained = this.#sessions.get(input.sessionId);
-      if (
-        retained !== undefined &&
-        retained.runtimeExecutable !== configuration.runtimeExecutable
-      ) {
+      if (retained !== undefined && retained.runtimeDirectory !== configuration.runtimeDirectory) {
         await this.#destroySession(input.sessionId, retained);
         this.#assertBindingAvailable(token);
         retained = undefined;
       }
       const entry = retained ?? {
-        runtimeExecutable: configuration.runtimeExecutable,
+        runtimeDirectory: configuration.runtimeDirectory,
         session: new ComputerUseSessionResources(
-          configuration.runtimeExecutable,
+          configuration.runtimeDirectory,
           this.#lease,
-          this.#showControlIndicator,
           async () => {
             const current = await this.#probe(configuration);
-            if (!current.available)
+            if (!canUseDesktop(current))
               throw new ComputerUseError(
                 current.reasonCode ?? 'COMPUTER_UNAVAILABLE',
                 'The interactive desktop is no longer available.'
               );
-          }
+          },
+          (runtimeDirectory) => this.#createAdapter(runtimeDirectory)
         )
       };
       if (retained === undefined) this.#sessions.set(input.sessionId, entry);
@@ -204,8 +225,8 @@ export class ComputerUseProvider {
     );
   }
 
-  #support(configuration: ComputerUseConfiguration): Promise<ComputerUseSupport> {
-    const key = `${configuration.enabled}:${configuration.runtimeExecutable}`;
+  #support(configuration: ComputerUseConfiguration): Promise<ComputerSupport> {
+    const key = `${configuration.enabled}:${configuration.runtimeDirectory}:${configuration.runtimeVersion}`;
     if (this.#supportKey !== key) {
       this.#supportKey = key;
       this.#supportPromise = this.#probe(configuration);

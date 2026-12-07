@@ -2187,6 +2187,8 @@ const generatedZhCNFlat: Readonly<Record<string, string>> = {
   'nodeRuntimeEnvironment.computerUseUnavailable':
     resourceDetailsZhCN.generated.nodeRuntimeEnvironment.computerUseUnavailable,
   'nodeRuntimeEnvironment.gui': resourceDetailsZhCN.generated.nodeRuntimeEnvironment.gui,
+  'nodeRuntimeEnvironment.cuaDriver':
+    resourceDetailsZhCN.generated.nodeRuntimeEnvironment.cuaDriver,
   'nodeRuntimeEnvironment.pyAutoGui':
     resourceDetailsZhCN.generated.nodeRuntimeEnvironment.pyAutoGui,
   'nodeRuntimeEnvironment.notFound': resourceDetailsZhCN.generated.nodeRuntimeEnvironment.notFound,

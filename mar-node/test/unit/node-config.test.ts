@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  computerUseRuntimeExecutable,
+  computerUseRuntimeDirectory,
   defaultAllowedRoots,
   directTransferUdpPortRange,
   hostedConversationStorePath,
@@ -87,7 +87,7 @@ describe('Node direct-transfer UDP configuration', () => {
 });
 
 describe('Node data-directory configuration', () => {
-  it('resolves the managed Computer Use runtime and an explicit validation override', async () => {
+  it('resolves the managed Computer Use runtime directory', async () => {
     const directory = await temporaryDirectory();
     const configPath = join(directory, 'mar-node.json');
     await writeFile(
@@ -100,35 +100,45 @@ describe('Node data-directory configuration', () => {
     );
 
     const managed = await loadNodeConfig(configPath);
-    expect(computerUseRuntimeExecutable(managed, configPath, 'win32', 'x64')).toBe(
+    expect(computerUseRuntimeDirectory(managed, configPath, 'win32', 'x64')).toBe(
       join(
         directory,
         'runtime-data',
         'computer-use',
         'runtime',
-        `${computerUseRuntimeVersion}-win32-x64`,
-        'python.exe'
+        `${computerUseRuntimeVersion}-win32-x64`
       )
     );
+  });
 
+  it('keeps a legacy runtime override readable without selecting it', async () => {
+    const directory = await temporaryDirectory();
+    const configPath = join(directory, 'legacy-computer.json');
     await writeFile(
       configPath,
       JSON.stringify({
         serverUrl: 'https://server.example',
-        computerUse: { enabled: true, runtimeExecutable: 'validation/python.exe' }
+        dataDirectory: 'runtime-data',
+        computerUse: { enabled: true, runtimeExecutable: 'old-python' }
       })
     );
-    const overridden = await loadNodeConfig(configPath);
-    expect(computerUseRuntimeExecutable(overridden, configPath, 'win32')).toBe(
-      join(directory, 'validation', 'python.exe')
+    const config = await loadNodeConfig(configPath);
+    expect(config.computerUse).toEqual({ enabled: true, runtimeExecutable: 'old-python' });
+    expect(computerUseRuntimeDirectory(config, configPath, 'linux', 'x64')).toBe(
+      join(
+        directory,
+        'runtime-data',
+        'computer-use',
+        'runtime',
+        `${computerUseRuntimeVersion}-linux-x64`
+      )
     );
   });
 
   it.each([
     {},
     { enabled: 'yes' },
-    { enabled: true, runtimeExecutable: '' },
-    { enabled: true, runtimeExecutable: ' python' },
+    { enabled: true, runtimeDirectory: 'validation/runtime' },
     { enabled: false, extra: true }
   ])('rejects invalid Computer Use configuration %#', async (computerUse) => {
     const directory = await temporaryDirectory();

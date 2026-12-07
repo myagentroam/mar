@@ -27,9 +27,11 @@ describe('marctl execution-context authorization', () => {
     const scope = { nodeId: 'source-node', workspaceId: 'source-workspace' };
     const execution = credentials.issue(actor, scope, source);
     const app = Fastify();
-    const requestNode = vi.fn(async (_nodeId: string, operation: string) =>
-      operation === 'computer.use.open' ? { terminal: { id: 'computer-terminal' } } : {}
-    );
+    let nodeApiVersion: 2 | undefined = 2;
+    const requestNode = vi.fn(async (_nodeId: string, operation: string) => {
+      if (operation !== 'computer.use.open') return {};
+      return { terminal: { id: 'computer-terminal' }, apiVersion: nodeApiVersion };
+    });
     const canUseNode = vi.fn(async () => false);
     const createTerminalTicket = vi.fn(() => ({ ticket: 'computer-ticket' }));
     registerMarctlRoutes({
@@ -48,12 +50,12 @@ describe('marctl execution-context authorization', () => {
         closeTerminal: vi.fn()
       }
     });
-    const open = (key: string) =>
+    const open = (key: string, version: number | null = 2) =>
       app.inject({
         method: 'POST',
         url: '/api/marctl/computer',
         headers: { authorization: `Bearer ${key}` },
-        payload: { nodeId: 'desktop' }
+        payload: { nodeId: 'desktop', ...(version === null ? {} : { apiVersion: version }) }
       });
     try {
       expect((await open('invalid')).statusCode).toBe(401);
@@ -73,7 +75,12 @@ describe('marctl execution-context authorization', () => {
           terminalId: 'computer-terminal',
           ticket: 'computer-ticket'
         });
-        expect(requestNode).toHaveBeenLastCalledWith('desktop', 'computer.use.open', {}, user);
+        expect(requestNode).toHaveBeenLastCalledWith(
+          'desktop',
+          'computer.use.open',
+          { apiVersion: 2 },
+          user
+        );
         expect(createTerminalTicket).toHaveBeenLastCalledWith({
           nodeId: 'desktop',
           terminalId: 'computer-terminal',
@@ -83,6 +90,32 @@ describe('marctl execution-context authorization', () => {
         });
       }
       expect(requestNode).toHaveBeenCalledTimes(keys.length);
+
+      const user = await credentials.authenticate(`Bearer ${token}`);
+      requestNode.mockClear();
+      createTerminalTicket.mockClear();
+      expect((await open(token, 99)).statusCode).toBe(400);
+      expect(requestNode).not.toHaveBeenCalled();
+
+      nodeApiVersion = undefined;
+      expect((await open(token)).statusCode).toBe(409);
+      expect(requestNode).toHaveBeenNthCalledWith(
+        1,
+        'desktop',
+        'computer.use.open',
+        { apiVersion: 2 },
+        user
+      );
+      expect(requestNode).toHaveBeenLastCalledWith(
+        'desktop',
+        'terminal.close',
+        { terminalId: 'computer-terminal' },
+        user
+      );
+      expect(createTerminalTicket).not.toHaveBeenCalled();
+
+      expect((await open(token, null)).statusCode).toBe(201);
+      expect(requestNode).toHaveBeenLastCalledWith('desktop', 'computer.use.open', {}, user);
     } finally {
       await app.close();
     }

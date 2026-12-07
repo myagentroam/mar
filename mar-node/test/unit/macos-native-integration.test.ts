@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { NodeConfig } from '../../src/config.js';
 import { ManagedComputerUseRuntime } from '../../src/computer-use-runtime.js';
 import { bundledCtagsPath, repairBundledCtagsExecutable } from '../../src/ctags-binary.js';
-import { probeComputerUse } from '../../src/computer-use/probe.js';
+import { CuaDriverAdapter } from '../../src/computer-use/cua-adapter.js';
 import { runCtags } from '../../src/service/code-navigation/ctags-index-storage.js';
 import { revealWorkspaceFileInFileManager } from '../../src/workspace/workspace-file-manager-service.js';
 import { removeServiceDefinition, writeServiceDefinition } from '../../src/service.js';
@@ -188,7 +188,7 @@ describe.runIf(process.platform === 'darwin' && process.env['MAR_MACOS_NATIVE_TE
       }
     }, 45_000);
 
-    it('loads the managed native Python runtime and checks desktop permissions without injecting input', async () => {
+    it('loads the managed Cua runtime and checks desktop permissions without injecting input', async () => {
       const root = await directory();
       const config: NodeConfig = {
         serverUrl: 'https://server.example.invalid',
@@ -197,38 +197,31 @@ describe.runIf(process.platform === 'darwin' && process.env['MAR_MACOS_NATIVE_TE
         computerUse: { enabled: true }
       };
       const runtime = new ManagedComputerUseRuntime(() => config, join(root, 'node.json'));
-      const executable = await runtime.ensure();
-      expect(await runtime.ensure()).toBe(executable);
-      const { stdout } = await command(executable, [
-        '-I',
-        '-c',
-        [
-          'import ctypes, json, platform, sys, AppKit, Quartz, PIL, pyautogui, pyperclip',
-          'services = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")',
-          'graphics = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")',
-          'services.AXIsProcessTrusted.restype = ctypes.c_bool',
-          'graphics.CGPreflightPostEventAccess.restype = ctypes.c_bool',
-          'print(json.dumps(dict(platform=sys.platform, architecture=platform.machine(), input=bool(services.AXIsProcessTrusted() and graphics.CGPreflightPostEventAccess()))))'
-        ].join('\n')
-      ]);
-      const native = JSON.parse(stdout) as {
-        platform: string;
-        architecture: string;
-        input: boolean;
-      };
-      expect(native.platform).toBe('darwin');
-      expect(native.architecture).toBe(process.arch === 'arm64' ? 'arm64' : 'x86_64');
-      const support = await probeComputerUse({ enabled: true, runtimeExecutable: executable });
-      expect(support).toMatchObject({ platform: 'macos', backend: 'PYAUTOGUI' });
-      expect(support.supportsInput).toBe(support.supportsScreenshot && native.input);
-      expect(support.available).toBe(
-        support.supportsScreenshot && support.supportsInput && support.supportsUnicodePaste
-      );
-      const { runtimeExecutable: _executable, ...evidence } = support;
-      console.info(
-        'MACOS_DESKTOP_EVIDENCE',
-        JSON.stringify({ architecture: process.arch, ...evidence })
-      );
+      const runtimeDirectory = await runtime.ensure();
+      expect(await runtime.ensure()).toBe(runtimeDirectory);
+      const adapter = new CuaDriverAdapter({ runtimeDirectory });
+      try {
+        const support = await adapter.probe();
+        expect(support).toMatchObject({ platform: 'macos', backend: 'CUA' });
+        expect(support.runtimeVersion).toMatch(/^\d+\.\d+\.\d+$/u);
+        expect(support.supportsPrimaryDisplay).toBe(support.supportsScreenshot);
+        const report = await adapter.runScript({
+          code: 'return { platform: cua.computer.target, screenshot: typeof mar.screenshot };',
+          timeoutMs: 5_000,
+          signal: new AbortController().signal
+        });
+        expect(report.report).toMatchObject({
+          ok: true,
+          value: { platform: 'mac', screenshot: 'function' }
+        });
+        expect(report.images).toEqual([]);
+        console.info(
+          'MACOS_DESKTOP_EVIDENCE',
+          JSON.stringify({ architecture: process.arch, ...support })
+        );
+      } finally {
+        await adapter.close();
+      }
     }, 660_000);
   }
 );

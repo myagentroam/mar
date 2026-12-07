@@ -158,7 +158,19 @@ describe('Terminal ownership', () => {
     try {
       expect(() => service.openComputer({}, open)).toThrow('USER_AUTHORIZATION_REQUIRED');
       expect(manager.openComputer).not.toHaveBeenCalled();
-      expect(service.openComputer(creator, open)).toEqual({ terminal });
+      // A v2 Node cannot serve a client that does not declare v2; a legacy
+      // client would otherwise attach and misread the new frame contract.
+      expect(() => service.openComputer(creator, open)).toThrow(
+        'COMPUTER_USE_API_VERSION_UNSUPPORTED'
+      );
+      expect(() => service.openComputer({ ...creator, apiVersion: 1 }, open)).toThrow(
+        'COMPUTER_USE_API_VERSION_UNSUPPORTED'
+      );
+      expect(manager.openComputer).not.toHaveBeenCalled();
+      expect(service.openComputer({ ...creator, apiVersion: 2 }, open)).toEqual({
+        terminal,
+        apiVersion: 2
+      });
       expect(operations['terminal.list']!(creator)).toEqual({ terminals: [] });
       const other = { ...request, __requestUserId: 8 };
       expect(() => operations['computer.use.attach']!(other)).toThrow('TERMINAL_OWNER_REQUIRED');

@@ -6,94 +6,140 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 
 // Opt-in physical-desktop E2E. Never run alongside human desktop input.
+//
+// Required:
+//   MAR_TEST_WINDOWS_DESKTOP_EXCLUSIVE=1
+//   MAR_TEST_COMPUTER_USE_RUNTIME=<extracted managed runtime dir with manifest.json>
+// Optional: MAR_TEST_COMPUTER_USE_RUNTIME_VERSION (defaults to the staged 0.10.2)
 const enabled =
   process.platform === 'win32' && process.env.MAR_TEST_WINDOWS_DESKTOP_EXCLUSIVE === '1';
+
 test(
-  'managed Computer Use types in Notepad, yields, waits and drains cancellation',
+  'managed Computer Use: both PNGs, Unicode typing, background click without focus, cancellation',
   {
     skip: enabled ? false : 'Requires an exclusively allocated interactive Windows desktop.',
-    timeout: 120_000
+    timeout: 300_000
   },
   async () => {
     const runtime = process.env.MAR_TEST_COMPUTER_USE_RUNTIME;
-    assert(runtime, 'Set MAR_TEST_COMPUTER_USE_RUNTIME to the managed python.exe.');
-    const artifacts = resolve(process.env.MAR_TEST_ARTIFACT_DIR ?? 'test/runs');
+    assert(
+      runtime,
+      'Set MAR_TEST_COMPUTER_USE_RUNTIME to the extracted managed runtime directory containing manifest.json.'
+    );
+    const nodeDist = resolve(
+      process.env.MAR_TEST_NODE_DIST ?? join(import.meta.dirname, '../../dist')
+    );
+    const artifacts = process.env.MAR_TEST_ARTIFACT_DIR ?? process.env.TEMP ?? '/tmp';
     await mkdir(artifacts, { recursive: true });
-    const output = await mkdtemp(join(artifacts, 'computer-use-windows-'));
-    console.log(`Computer Use artifacts: ${output}`);
-    const textFile = join(output, 'notepad.txt');
-    await writeFile(textFile, '', { flag: 'wx' });
-    const notepad = spawn('notepad.exe', [textFile], { stdio: 'ignore' });
-    const notepadClosed = once(notepad, 'close');
-    void notepadClosed.catch(() => {});
+    const output = await mkdtemp(join(artifacts, 'mar-cua-e2e-'));
+    console.log(`Computer Use evidence: ${output}`);
+    await mkdir(join(output, 'images'));
+    const fixtureDir = join(output, 'fixture');
+    await mkdir(fixtureDir);
+
+    const fixture = spawn(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-STA',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        join(import.meta.dirname, 'support/computer-use-windows-fixture.ps1')
+      ],
+      {
+        stdio: ['ignore', 'ignore', 'inherit'],
+        env: { ...process.env, MAR_CU_FIXTURE_DIR: fixtureDir }
+      }
+    );
+    const fixtureClosed = once(fixture, 'close');
+    void fixtureClosed.catch(() => {});
+    const fixtureLog = join(fixtureDir, 'fixture-events.log');
+    const waitForLog = async (pattern) => {
+      const deadline = Date.now() + 30_000;
+      while (Date.now() < deadline) {
+        try {
+          const text = await readFile(fixtureLog, 'utf8');
+          if (pattern.test(text)) return text;
+        } catch {}
+        await new Promise((done) => setTimeout(done, 100));
+      }
+      throw new Error(`fixture log never matched ${pattern}`);
+    };
+
+    // Element tokens belong to the snapshot that produced them and a window must
+    // have been read in this Driver session before coordinates inside it can be
+    // clicked, so each action is preceded by a fresh read of the same window.
+    const code = [
+      'const list = await cua.listWindows();',
+      'const rows = list.windows ? list.windows : list;',
+      "const row = rows.find((w) => w.title === 'mar-cua-fixture');",
+      "const sentinel = rows.find((w) => w.title === 'mar-cua-sentinel');",
+      "if (!row || !sentinel) throw new Error('fixture windows missing: ' + rows.map((w) => w.title).join(', '));",
+      'const app = await cua.getApp({ pid: row.pid, windowId: row.window_id });',
+      'const target = { pid: row.pid, window_id: row.window_id };',
+      'const read = async () => {',
+      "  const tree = await app.getState({ include_screenshot: false, tree_format: 'elements', full_output: true });",
+      '  return (tree.elements || []).map((e) => ({ role: e.role, label: e.label, token: e.element_token, value: e.value }));',
+      '};',
+      'await read();',
+      "await cua.call('type_text', { ...target, text: 'MAR 中文 café 😀' });",
+      'await cua.sleep(300);',
+      'const typed = (await read()).find((e) => e.role === "Edit");',
+      // Cua retains its two most recent attachments. Finish all target reads
+      // before putting the sentinel in front so screenshot acquisition cannot
+      // move the foreground during the background-click measurement.
+      'const windowShot = await app.getState({ include_screenshot: true, full_output: true });',
+      'const desktopShot = await mar.screenshot();',
+      'const button = (await read()).find((e) => e.role === "Button" && e.label === "Increment");',
+      // The fixture raises the sentinel in its handler. Cua foreground input
+      // restores the previous foreground asynchronously and races the test.
+      'const sentinelApp = await cua.getApp({ pid: sentinel.pid, windowId: sentinel.window_id });',
+      "const sentinelTree = await sentinelApp.getState({ include_screenshot: false, tree_format: 'elements', full_output: true });",
+      "const arm = sentinelTree.elements.find((e) => e.role === 'Button' && e.label === 'Hold foreground');",
+      "await cua.call('click', { pid: sentinel.pid, window_id: sentinel.window_id, element_token: arm.element_token, delivery_mode: 'background' });",
+      'await cua.sleep(150);',
+      "const before = await cua.call('get_cursor_position', {});",
+      "const background = await cua.call('click', { ...target, element_token: button.token, count: 1, delivery_mode: 'background' });",
+      'await cua.sleep(500);',
+      "const after = await cua.call('get_cursor_position', {});",
+      'return {',
+      '  typed: typed.value,',
+      '  route: background.route ?? null, effect: background.effect ?? null,',
+      '  cursor: [before.x, before.y, after.x, after.y],',
+      '  window: { w: windowShot.screenshot_width, h: windowShot.screenshot_height },',
+      '  desktop: { w: desktopShot.screenshot_width, h: desktopShot.screenshot_height }',
+      '};'
+    ].join('\n');
+
+    // The fixture observes the first native effect of the script. Cancel while
+    // it sleeps and verify that the same script still returns its own receipt.
+    const cancelCode = [
+      'const list = await cua.listWindows();',
+      'const row = (list.windows ?? list).find((w) => w.title === "mar-cua-fixture");',
+      'const app = await cua.getApp({pid: row.pid, windowId: row.window_id});',
+      'const state = await app.getState({include_screenshot:false, tree_format:"elements", full_output:true});',
+      'const button = state.elements.find((e) => e.role === "Button" && e.label === "Increment");',
+      'await cua.call("click", {pid: row.pid, window_id: row.window_id, element_token: button.element_token, delivery_mode:"background"});',
+      'await cua.sleep(3000);',
+      'return "finished";'
+    ].join('\n');
+
     let journey, journeyClosed;
     try {
-      await once(notepad, 'spawn');
-      await writeFile(join(output, 'notepad-pid.txt'), String(notepad.pid));
-      // Select only this test's window. Reacquire focus after independent CLI work.
-      const focus = [
-        'import ctypes,time',
-        'from ctypes import wintypes',
-        'assert pyautogui.FAILSAFE is True and pyautogui.PAUSE == 0.1',
-        'user32 = ctypes.windll.user32',
-        'user32.GetForegroundWindow.restype = wintypes.HWND',
-        'user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]',
-        'user32.IsWindowVisible.argtypes = [wintypes.HWND]',
-        'user32.SetForegroundWindow.argtypes = [wintypes.HWND]',
-        'user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]',
-        'windows = []',
-        '@ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)',
-        'def find_window(hwnd, unused):',
-        '    pid = wintypes.DWORD()',
-        '    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))',
-        `    if pid.value == ${notepad.pid} and user32.IsWindowVisible(hwnd): windows.append(hwnd)`,
-        '    return True',
-        'user32.EnumWindows(find_window, 0)',
-        'assert len(windows) == 1, "owned Notepad window unavailable"',
-        'target = windows[0]',
-        'if user32.GetForegroundWindow() != target:',
-        '    pyautogui.press("alt")',
-        '    user32.ShowWindow(target, 9)',
-        '    user32.SetForegroundWindow(target)',
-        '    time.sleep(0.1)',
-        'assert user32.GetForegroundWindow() == target, "owned Notepad lost focus"'
-      ].join('\n');
-      const marker = (name, content) =>
-        `pathlib.Path(${JSON.stringify(join(output, name))}).write_text(${content})`;
-      const code = [
-        focus,
-        'pyautogui.write("MAR async ready")',
-        'import pathlib',
-        marker('started', '"started"'),
-        '# Synchronization proves independent work overlaps the live task; not a speed benchmark.',
-        `while not pathlib.Path(${JSON.stringify(join(output, 'work-done'))}).exists(): time.sleep(0.01)`,
-        focus,
-        'pyautogui.write(" complete")',
-        'pyautogui.hotkey("ctrl", "s")'
-      ].join('\n');
-      const cancelCode = [
-        'import pathlib,os,time',
-        marker('cancel-started', 'str(os.getpid())'),
-        'while True: time.sleep(0.01)'
-      ].join('\n');
-      const work = join(output, 'work.mjs');
-      await writeFile(
-        work,
-        `import assert from 'node:assert/strict'; import {writeFile} from 'node:fs/promises'; const sum=Array.from({length:100},(_,i)=>i).reduce((a,b)=>a+b,0); assert.equal(sum,4950); await writeFile(${JSON.stringify(join(output, 'work-done'))},String(sum),{flag:'wx'});`,
-        { flag: 'wx' }
-      );
-      const config = join(output, 'config.json');
+      await once(fixture, 'spawn');
+      await waitForLog(/FORM_READY/);
+      const config = join(output, 'journey-config.json');
       await writeFile(
         config,
         JSON.stringify({
           output,
-          nodeDist: resolve(
-            process.env.MAR_TEST_NODE_DIST ?? join(import.meta.dirname, '../../dist')
-          ),
+          nodeDist,
           runtime,
+          runtimeVersion: process.env.MAR_TEST_COMPUTER_USE_RUNTIME_VERSION ?? '0.10.2',
           code,
           cancelCode,
-          work
+          fixtureDir
         }),
         { flag: 'wx' }
       );
@@ -104,21 +150,115 @@ test(
       );
       let log = '';
       for (const stream of [journey.stdout, journey.stderr])
-        stream.on('data', (b) => {
-          log = (log + b).slice(-32000);
+        stream.on('data', (bytes) => {
+          log = (log + bytes).slice(-32000);
         });
       journeyClosed = once(journey, 'close');
       const [status] = await journeyClosed;
       await writeFile(join(output, 'journey.log'), log);
       assert.equal(status, 0, log);
-      assert.equal(
-        (await readFile(textFile, 'utf8')).replace(/^\uFEFF/, ''),
-        'MAR async ready complete'
-      );
-      assert.equal(await readFile(join(output, 'work-done'), 'utf8'), '4950');
+
       const report = JSON.parse(await readFile(join(output, 'runner-report.json'), 'utf8'));
       assert.equal(report.leaseReleased, true);
       assert.equal(report.executionCancellation, true);
+
+      // The script's own receipt proves what it observed and did.
+      const exec = report.results.find(
+        (result) =>
+          result.runId === 'async-normal' &&
+          result.tool.endsWith('__wait') &&
+          result.data?.script?.ok === true
+      );
+      assert(exec, 'the desktop script did not report success');
+      // `exec` returned a taskId immediately (yieldMs: 0); the receipt, images and
+      // value all arrive with the wait that observed the terminal state. There is
+      // exactly one desktop dispatch for this run.
+      assert.equal(
+        report.results.filter(
+          (result) =>
+            result.runId === 'async-normal' &&
+            result.tool.endsWith('__exec') &&
+            result.data?.status === 'RUNNING'
+        ).length,
+        1,
+        'the journey dispatched more than one desktop script'
+      );
+      assert(
+        report.results.some(
+          (result) => result.runId === 'async-normal' && result.code === 'COMPUTER_INPUT_INVALID'
+        )
+      );
+      const value = exec.data.script.value;
+      assert.equal(value.typed, 'MAR 中文 café 😀', 'Unicode text did not land exactly');
+      assert.equal(value.route, 'accessibility', 'background click did not use the UIA route');
+      assert.deepEqual(
+        [value.cursor[0], value.cursor[1]],
+        [value.cursor[2], value.cursor[3]],
+        'a background click moved the physical pointer'
+      );
+      assert(value.window.w > 0 && value.window.h > 0);
+      assert(value.desktop.w > 0 && value.desktop.h > 0);
+
+      // Two independent PNG attachments reached the model: the window and the
+      // primary display.
+      assert.equal(report.images.length, 2, 'expected a window and a primary-display PNG');
+      for (const image of report.images) assert.equal(image.magic, 'PNG');
+      assert.deepEqual(
+        report.images.map(({ width, height }) => [width, height]),
+        [
+          [value.window.w, value.window.h],
+          [value.desktop.w, value.desktop.h]
+        ]
+      );
+
+      // Foreground evidence comes from the fixture process itself, which reads
+      // the real GetForegroundWindow HWND on every transition and again inside
+      // the button handler at the instant the click is delivered. Verify the
+      // target was not foreground; other applications may independently take focus.
+      const events = report.fixtureLog;
+      const fixtureEvents = events.join('\n');
+      const targetHwnd = Number(/TARGET_HWND (\d+)/.exec(fixtureEvents)?.[1]);
+      const sentinelHwnd = Number(/SENTINEL_HWND (\d+)/.exec(fixtureEvents)?.[1]);
+      assert(Number.isInteger(targetHwnd) && targetHwnd > 0, fixtureEvents);
+      assert(Number.isInteger(sentinelHwnd) && sentinelHwnd > 0, fixtureEvents);
+      assert.notEqual(sentinelHwnd, targetHwnd, fixtureEvents);
+      const clickIndex = events.findIndex((line) => /CLICK count=1/.test(line));
+      assert(clickIndex > 0, 'the background click was never delivered');
+      const armIndex = events.findIndex((line) => /SENTINEL_ARMED /.test(line));
+      assert(armIndex >= 0 && armIndex < clickIndex, fixtureEvents);
+      assert.equal(Number(/SENTINEL_ARMED (\d+)/.exec(events[armIndex])?.[1]), sentinelHwnd);
+      const clickHwnd = Number(/fg=\w+ (\d+)/.exec(events[clickIndex])?.[1]);
+      assert(Number.isInteger(clickHwnd) && clickHwnd > 0, events[clickIndex]);
+      assert(
+        events.slice(0, clickIndex).some((line) => /FG SENTINEL /.test(line)),
+        fixtureEvents
+      );
+      // The click did not need the target to be foreground: at delivery time
+      // some other window owned the foreground.
+      assert.notEqual(clickHwnd, targetHwnd, 'the target was foreground when the click landed');
+      // ...and the click did not make it foreground either: the fixture tags the
+      // foreground HWND, so any TARGET sample means the target was raised.
+      const afterClick = events.slice(clickIndex + 1);
+      assert(
+        !afterClick.some((line) => /FG TARGET /.test(line)),
+        'the background click raised the target to the foreground'
+      );
+      assert(
+        !afterClick.some((line) => /TARGET_ACTIVATED/.test(line)),
+        'the target was activated after the background click'
+      );
+
+      // Cancellation: the dispatched script still finished and its receipt was
+      // preserved; the lease is released normally.
+      assert(
+        report.results.some(
+          (result) =>
+            result.runId === 'explicit-cancel' &&
+            result.data?.stopReason === 'CANCELLED' &&
+            result.data.script?.value === 'finished'
+        ),
+        'the dispatched script receipt was dropped on cancellation'
+      );
     } finally {
       try {
         if (journey && journey.exitCode === null) {
@@ -126,9 +266,8 @@ test(
           await journeyClosed;
         }
       } finally {
-        // This child owns only the disposable test document; never close other Notepad windows.
-        if (notepad.exitCode === null) notepad.kill();
-        await notepadClosed;
+        if (fixture.exitCode === null) fixture.kill();
+        await fixtureClosed;
       }
     }
   }

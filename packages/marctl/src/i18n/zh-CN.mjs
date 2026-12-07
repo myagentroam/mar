@@ -13,7 +13,7 @@ export default Object.freeze({
   agents   查看和协调当前工作区中的会话。
   nodes    列出有权限的节点及连接状态。
   ssh      打开节点终端或执行远程命令。
-  computer 在已授权的 Node 桌面执行 Python 并保存 PNG。
+  computer 在已授权的 Node 桌面运行 JavaScript 桌面脚本并保存 PNG。
   scp      在当前机器与节点之间、节点之间复制普通文件。
   version  显示已安装的 CLI 包版本。
   help     显示工具或指定子命令的帮助。
@@ -42,16 +42,20 @@ ${configurationHelp}
   快捷命令仅显示对应操作的帮助。用 marctl help <子命令> 查看详细说明。
   远程访问使用授权的 Node Terminal 传输，不是系统 SSH 或 SCP 协议。`,
   commandHelp: Object.freeze({
-    computer: `{program} — 使用 Python/PyAutoGUI 操作已授权的 Node 桌面
+    computer: `{program} — 在已授权的 Node 桌面运行 Cua JavaScript 脚本
 
 {program} [--no-reuse] <node> <output-directory>
   --no-reuse       仅本次调用绕过连接池。
   所需 Node 使用权与 SSH 相同，且目标 Node 须开启远程 Computer Use。
   输出目录须已存在。从 stdin 每次发送一行 JSON。
-  先发 {"code":""}，再从 stdout 读取 observationId 和本地 PNG 路径（images）。
-  保持 stdin 打开。按截图坐标操作时，在 code 中传 Python，并将最新 observationId
-  填入 basedOnObservationId。可选 timeoutMs 默认为 30000。
-  关闭 stdin 即释放桌面。遇到 OUTCOME_UNKNOWN 时重新连接并观察，不要重放。
+  code 是原生 Cua 脚本引擎中的一个 async 函数体：可使用上游 cua 命名空间
+  （cua.call、cua.getApp、cua.listApps、cua.listWindows、cua.sleep、cua.launch）
+  以及 mar.screenshot() 截取主屏；窗口图片用 app.getState({include_screenshot:true})。
+  脚本返回 JSON，Cua 保留每次脚本最后两张 PNG，Node 在
+  stdout 给出本地路径。脚本因 Driver 报告的错误失败时仍会输出报告（ok:false）及其
+  已执行的调用。保持 stdin 打开。可选 timeoutMs 为 100..120000，默认 30000。
+  关闭 stdin 或断线后，已派发的脚本收尾才释放桌面。
+  遇到 OUTCOME_UNKNOWN 时重新连接并观察，不要重放。
 `,
     agents: `{program} — 协调当前 MAR 工作区中的 Agent
 
@@ -293,6 +297,8 @@ ${configurationHelp}`,
     computerInput: 'Computer Use 输入超过体积上限。',
     computerCleanupFailed: '脚本已执行，但桌面清理失败。不要重放脚本。',
     computerUnknown: '桌面操作结果未知。请重新连接并观察，不要重放脚本。',
+    computerServerVersionUnsupported:
+      '当前 Server 的 Computer Use 版本与 marctl 不一致，请升级 Server。',
     terminalBinaryFrame: '终端要求使用二进制帧。',
     terminalConnectionFailed: '终端连接失败。',
     terminalConnectionLost: '终端连接断开。',

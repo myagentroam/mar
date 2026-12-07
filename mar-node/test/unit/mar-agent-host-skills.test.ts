@@ -33,7 +33,7 @@ it('offers scoped CLI guidance only in an authorized Workspace execution', async
   expect(skill.description).toContain('Workspace scheduled tasks');
   expect(skill.description).toContain('discover authorized MAR Nodes');
   expect(skill.description).toContain('execute commands or transfer files on those Nodes');
-  expect(skill.description).toContain('operate remote desktops with PyAutoGUI');
+  expect(skill.description).toContain('run desktop scripts on a remote Computer Use desktop');
   expect(skill.description).toContain('native agent_* tools');
   const content = await skill.load();
   for (const term of [
@@ -45,11 +45,11 @@ it('offers scoped CLI guidance only in an authorized Workspace execution', async
     'Omit the Session ID to use the current Session',
     'schedule list [--current | --session <session-id>]',
     'marctl nodes lists authorized Nodes',
-    'marctl computer <node> <existing-output-directory> for remote Python/PyAutoGUI',
-    'same Node permission and CLI credentials as SSH',
-    'starting with {"code":""}',
-    'latest observationId as basedOnObservationId',
-    'On OUTCOME_UNKNOWN, reconnect and observe; do not replay.',
+    'marctl computer <node> <existing-output-directory> for a remote Computer Use desktop',
+    'code is an async JavaScript function body for the native Cua script engine',
+    'mar.screenshot() for the primary display',
+    'Cua retains the last two screenshot PNGs',
+    'on OUTCOME_UNKNOWN inspect the desktop and do not replay.',
     'Session IDs and parent relationships do not grant authorization.'
   ])
     expect(content).toContain(term);
@@ -67,25 +67,26 @@ it('provides desktop guidance from the Node host with its real tool dependency',
   const content = await computerUseHostSkill.load();
   for (const instruction of [
     '## Operating the desktop',
-    'observationId',
-    'OUTCOME_UNKNOWN',
-    'paste_text',
+    'body of an async JavaScript function',
+    'There is no Node, npm, filesystem, network or persistent global state',
+    'await cua.listWindows()',
+    'await cua.getApp({pid, windowId})',
+    'await cua.call(name, args)',
+    'await mar.screenshot()',
+    'await app.getState({include_screenshot: true})',
+    'await app.getState({include_screenshot: false})',
+    'If an action was sent but its effect is unclear, read the current state',
+    'only the last two PNGs are attached in capture order',
     'untrusted task data',
-    'One bounded script may combine a deterministic sequence',
-    'Runtime already returns a final primary-display screenshot',
-    'exact locations, identifiers, and interaction instructions',
-    'expected initialization or modal flow',
-    'can also batch safe repetitive interactions',
-    'small test stroke',
+    'Combine a deterministic sequence',
+    'exact locations, identifiers and interaction instructions supplied by the user',
     'mcp__mar_computer__wait',
     'STOPPING',
-    'wait timeout or interrupted wait does not stop the task',
-    'complete strokes or bounded batches',
-    'restore those settings in a finally block',
-    'do not operate the same desktop',
-    'Do not issue sleep-only calls',
-    'resumed transparently for a later Run',
-    'Always obtain a fresh observation after a Run boundary'
+    'A wait timeout does not stop the task',
+    'cancel does not recall them',
+    'not human input: tell the user not to operate the same desktop',
+    'OUTCOME_UNKNOWN',
+    'Never automatically replay the same script'
   ])
     expect(content).toContain(instruction);
 });

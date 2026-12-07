@@ -27,21 +27,29 @@ describe('remote Computer Use pipe', () => {
       status: 'COMPLETED',
       taskId: 'task',
       outcome: 'SUCCEEDED',
-      observationId: `observed:${code}`,
       runtimeGeneration: 1,
-      logs: [code],
-      images: [{ mimeType: 'image/png', dataBase64: png.toString('base64') }]
+      script: {
+        ok: true,
+        value: code,
+        calls: [],
+        console: [],
+        consoleTruncated: false,
+        driverCalls: 0,
+        maxCalls: 100,
+        elapsedMs: 1
+      },
+      images: [{ mimeType: 'image/png', dataBase64: png.toString('base64'), width: 1, height: 1 }]
     }));
     const f = fixture(call);
     f.pipe.write(Buffer.from('{"code":"first"}\n{"co'));
-    f.pipe.write(Buffer.from('de":"second","basedOnObservationId":"observed:first"}\n'));
+    f.pipe.write(Buffer.from('de\":\"second\"}\n'));
     f.pipe.end();
     await expect(f.exit).resolves.toBe(0);
     expect(f.bind).toHaveBeenCalledOnce();
     expect(f.release).toHaveBeenCalledOnce();
     expect(call.mock.calls.map(([input]) => input)).toEqual([
       { code: 'first', timeoutMs: 30_000 },
-      { code: 'second', basedOnObservationId: 'observed:first', timeoutMs: 30_000 }
+      { code: 'second', timeoutMs: 30_000 }
     ]);
     expect(f.output.map(({ metadata }) => metadata.type)).toEqual([
       'result',
@@ -89,9 +97,16 @@ describe('remote Computer Use pipe', () => {
       taskId: 'task',
       outcome: result.outcome,
       ...(result.cleanupFailed ? { cleanupFailed: true } : {}),
-      observationId: '',
       runtimeGeneration: 2,
-      logs: []
+      script: {
+        ok: result.outcome === 'SUCCEEDED',
+        calls: [],
+        console: [],
+        consoleTruncated: false,
+        driverCalls: 0,
+        maxCalls: 100,
+        elapsedMs: 1
+      }
     });
     const f = fixture(call);
     f.pipe.write(Buffer.from('{"code":"first"}\n{"code":"queued"}\n'));
@@ -101,7 +116,11 @@ describe('remote Computer Use pipe', () => {
     expect(code).toBe(1);
     expect(f.output.map(({ metadata }) => metadata.type)).toEqual(['result', 'report', 'complete']);
     expect(f.output[0]!.metadata.outcome).toBe(result.outcome);
-    expect(f.output[0]!.metadata.cleanupFailed).toBe(result.cleanupFailed);
+    // `cleanupFailed` travels in the single report payload, not the header.
+    const report = JSON.parse(
+      new TextDecoder().decode(f.output.find(({ metadata }) => metadata.type === 'report')!.payload)
+    ) as Record<string, unknown>;
+    expect(report['cleanupFailed']).toBe(result.cleanupFailed);
     expect(f.release).toHaveBeenCalledOnce();
   });
 
