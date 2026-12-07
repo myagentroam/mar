@@ -56,7 +56,6 @@ const settingsIcons = {
 
 const scheduleIcons = {
   mine: 'calendar-check',
-  all: 'calendar',
   history: 'clock'
 } as const satisfies Record<ScheduleSection, MarIconName>;
 

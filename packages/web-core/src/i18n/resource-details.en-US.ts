@@ -183,6 +183,7 @@ export const resourceDetailsEnUS = {
       computerUseAvailable: 'Available',
       computerUseUnavailable: 'GUI unavailable ({reason})',
       gui: 'GUI',
+      cuaDriver: 'Cua Driver',
       pyAutoGui: 'PyAutoGUI',
       theNodeHasNotReportedItsEnvironment:
         'The node has not reported its environment. Refresh or upgrade the node.'

@@ -6,8 +6,10 @@ import {
   type WorkspaceFileOperationTarget
 } from './workspace-file-operation-service.js';
 import type { WorkspaceFileTreeWorkspace } from './workspace-file-tree-service.js';
+import type { HeadRestoreSelection } from '../util/git-change-tree.js';
 import type {
   ChangeEntry,
+  ChangeRepository,
   HistoryCommit,
   HistoryFile,
   HistoryRef
@@ -107,8 +109,12 @@ export function createWorkspaceGitService(input: {
   let appliedWatchRevision = -1;
   let changesTarget: WorkspaceFileOperationTarget | undefined;
   const fileRequests = new Map<string, { promise?: Promise<boolean> }>();
-  const visibleChanges = computed(() => changeEntries(changes.value));
   const repositories = computed(() => changeRepositories(changes.value));
+  const visibleChanges = computed(() => changeEntries(changes.value));
+  const headRestoreSupported = computed(
+    () =>
+      (changes.value as { readonly restoreToHead?: unknown } | undefined)?.restoreToHead === true
+  );
   const worktrees = computed(() =>
     hasExplicitChangeRepositoryGroups(changes.value) ? [] : changeWorktrees(changes.value)
   );
@@ -499,7 +505,33 @@ export function createWorkspaceGitService(input: {
       throw new Error('NODE_RESPONSE_INVALID');
     return result.diff;
   }
-  async function restoreChange(entry: ChangeEntry, target = input.target()): Promise<boolean> {
+  async function deleteUntrackedChange(
+    entry: ChangeEntry,
+    target = input.target()
+  ): Promise<boolean> {
+    if (entry.state !== 'UNTRACKED') return false;
+    return restoreSelection(
+      entry,
+      changeKey(entry),
+      { path: entry.path, state: 'UNTRACKED' },
+      target
+    );
+  }
+  async function restoreToHead(
+    repository: ChangeRepository,
+    key: string,
+    selection: HeadRestoreSelection,
+    target = input.target()
+  ): Promise<boolean> {
+    if (!headRestoreSupported.value) return false;
+    return restoreSelection(repository, key, { restoreToHead: selection }, target);
+  }
+  async function restoreSelection(
+    repository: Pick<ChangeRepository, 'repositoryPath' | 'worktreePath'>,
+    key: string,
+    selection: { path: string; state: 'UNTRACKED' } | { restoreToHead: HeadRestoreSelection },
+    target: WorkspaceFileOperationTarget | undefined
+  ): Promise<boolean> {
     const generation = epoch;
     if (
       target === undefined ||
@@ -508,23 +540,33 @@ export function createWorkspaceGitService(input: {
       restoringPath.value !== undefined
     )
       return false;
-    restoringPath.value = changeKey(entry);
+    restoringPath.value = key;
     try {
-      await input.http.request(url(target, '/changes/restore'), {
-        method: 'POST',
-        body: JSON.stringify({
-          nodeId: target.nodeId,
-          path: entry.path,
-          state: entry.state,
-          ...(entry.repositoryPath === '' ? {} : { repositoryPath: entry.repositoryPath }),
-          ...(entry.worktreePath === undefined ? {} : { worktreePath: entry.worktreePath })
-        })
-      });
+      const result = await input.http.request<{ readonly restored?: unknown }>(
+        url(target, '/changes/restore'),
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            nodeId: target.nodeId,
+            ...selection,
+            ...(repository.repositoryPath === ''
+              ? {}
+              : { repositoryPath: repository.repositoryPath }),
+            ...(repository.worktreePath === undefined
+              ? {}
+              : { worktreePath: repository.worktreePath })
+          })
+        }
+      );
+      if (result?.restored !== true) throw new Error('NODE_RESPONSE_INVALID');
       if (!current(target, generation)) return true;
       await loadChanges();
       return true;
     } catch (error) {
-      input.onFailure(error, 'RESTORE');
+      if (current(target, generation)) {
+        input.onFailure(error, 'RESTORE');
+        await loadChanges();
+      }
       return false;
     } finally {
       if (current(target, generation)) restoringPath.value = undefined;
@@ -691,7 +733,9 @@ export function createWorkspaceGitService(input: {
     cancelHistoryPending,
     loadHistoryFiles,
     loadDiff,
-    restoreChange,
+    deleteUntrackedChange,
+    restoreToHead,
+    headRestoreSupported,
     snapshot,
     restore,
     reset,
@@ -704,8 +748,18 @@ export function createWorkspaceGitService(input: {
 
 export type WorkspaceGitService = ReturnType<typeof createWorkspaceGitService>;
 
+export function directoryRestoreKey(repository: ChangeRepository, directory: string): string {
+  return JSON.stringify([
+    'directory',
+    repository.source,
+    repository.repositoryPath,
+    repository.worktreePath,
+    directory
+  ]);
+}
+
 export function changeKey(entry: ChangeEntry): string {
-  return `${entry.repositoryPath}:${entry.worktreePath ?? ''}:${entry.state}:${entry.path}`;
+  return JSON.stringify(['file', entry.repositoryPath, entry.worktreePath, entry.path]);
 }
 function isHistoryRef(value: unknown): value is HistoryRef {
   if (typeof value !== 'object' || value === null) return false;

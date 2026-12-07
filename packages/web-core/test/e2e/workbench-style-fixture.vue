@@ -2,6 +2,7 @@
 import { createFileAccessFixture } from '../support/file-access-fixture.js';
 
 import { computed, onBeforeUnmount, ref, shallowReactive, shallowRef, watch } from 'vue';
+import type { ComposerReference } from '@myagentroam/protocol';
 import HostedComposerGestureFixture from './hosted-composer-gesture-fixture.vue';
 import type {
   AgentRun,
@@ -52,7 +53,11 @@ import TerminalDock from '../../src/view/terminal/TerminalDock.vue';
 const gestureFixture = new URL(location.href).searchParams.has('send-gesture');
 const schedule = new URL(location.href).searchParams.get('schedule');
 const fixtureSchedule =
-  schedule === 'mine' || schedule === 'all' || schedule === 'history' ? schedule : undefined;
+  schedule === 'all'
+    ? 'mine'
+    : schedule === 'mine' || schedule === 'history'
+      ? schedule
+      : undefined;
 const scheduleRequest = async <T,>(): Promise<T> =>
   ({
     items: [],
@@ -74,6 +79,21 @@ const networkOfflineFixture = new URL(location.href).searchParams.has('network-o
 const restrictionFixture = new URL(location.href).searchParams.has('restriction');
 const idleComposer = new URL(location.href).searchParams.has('idle-composer');
 const queuedComposer = new URL(location.href).searchParams.has('queued-composer');
+const gestureReferences: ComposerReference[] = new URL(location.href).searchParams.has(
+  'quoted-composer'
+)
+  ? [
+      {
+        type: 'quote',
+        id: 'quote-1',
+        source: 'assistant',
+        messageId: 'message-1',
+        label: 'Reply excerpt',
+        // Use wide Latin glyphs so the overflow reproduces without installed CJK fonts.
+        text: 'W'.repeat(80)
+      }
+    ]
+  : [];
 const gestureQueuedItems: WorkspaceQueueItem[] = [
   {
     queueItemId: 'queued-1',
@@ -620,6 +640,7 @@ if (composerFixture) {
   <ScheduledTasksPanel
     v-if="fixtureSchedule"
     :section="fixtureSchedule"
+    :ownership="schedule === 'all' ? 'all' : undefined"
     :mobile="mobile"
     :request="scheduleRequest"
   />
@@ -638,6 +659,7 @@ if (composerFixture) {
       :command-states="[]"
       :loading="false"
       :skill-tokens="[]"
+      :file-references="gestureReferences"
       :completion="gestureCompletion"
       @submit="submitGestureIntent()"
     >

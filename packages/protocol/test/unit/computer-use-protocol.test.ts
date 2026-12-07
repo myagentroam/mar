@@ -77,4 +77,62 @@ describe('Computer Use protocol', () => {
     });
     expect(result.computerUse).toEqual(base);
   });
+
+  it('accepts a Cua v2 capability without Unicode-paste facts', () => {
+    const cua = {
+      apiVersion: 2 as const,
+      enabled: true,
+      state: 'AVAILABLE' as const,
+      backend: 'CUA' as const,
+      supportsScreenshot: true,
+      supportsInput: true,
+      supportsPrimaryDisplay: true,
+      runtimeVersion: '0.73.3',
+      measuredAt: 2
+    };
+    expect(computerUseCapabilitySchema.parse(cua)).toEqual(cua);
+    expect(
+      computerUseCapabilitySchema.safeParse({ ...cua, supportsUnicodePaste: true }).success
+    ).toBe(false);
+    expect(
+      computerUseCapabilitySchema.safeParse({ ...cua, apiVersion: 2, backend: 'PYAUTOGUI' }).success
+    ).toBe(false);
+  });
+
+  it('keeps the v1 Unicode-paste lifecycle constraints while v2 is exempt', () => {
+    // v1 DISABLED and INITIALIZING must not claim paste support.
+    expect(
+      computerUseCapabilitySchema.safeParse({
+        ...base,
+        enabled: true,
+        state: 'INITIALIZING',
+        supportsUnicodePaste: true
+      }).success
+    ).toBe(false);
+    // v1 AVAILABLE must keep the historical assertion that paste works.
+    expect(
+      computerUseCapabilitySchema.safeParse({
+        ...base,
+        enabled: true,
+        state: 'AVAILABLE',
+        supportsScreenshot: true,
+        supportsInput: true,
+        supportsUnicodePaste: false,
+        supportsPrimaryDisplay: true
+      }).success
+    ).toBe(false);
+    // The same lifecycle shape is legal for v2 because it has no paste fact.
+    expect(
+      computerUseCapabilitySchema.safeParse({
+        apiVersion: 2,
+        enabled: true,
+        state: 'INITIALIZING',
+        backend: 'CUA',
+        supportsScreenshot: false,
+        supportsInput: false,
+        supportsPrimaryDisplay: false,
+        measuredAt: 3
+      }).success
+    ).toBe(true);
+  });
 });

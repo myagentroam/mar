@@ -24,6 +24,7 @@ import type {
   WorkspaceFileTreeWorkspace
 } from './workspace-file-tree-service.js';
 import type { ChangeEntry, HistoryCommit, HistoryFile } from '../model/workspace-git.js';
+import { ApiError } from '../util/api-error.js';
 export interface WorkspaceSearchPanelHandle {
   focus(): Promise<void>;
   snapshot(): { readonly contentQuery: string; readonly contentUseRegex: boolean };
@@ -139,8 +140,12 @@ export function createWorkspaceFileToolsController(input: {
     onWorkspace: (workspace) => input.updateWorkspace(input.target.value?.nodeId ?? '', workspace),
     onBranch: input.updateBranch,
     onFailure: (error, operation) => {
-      if (operation === 'RESTORE')
-        reportFailure(error, translate('generated.workspaceInspector.revertingChanges'));
+      if (operation !== 'RESTORE') return;
+      if (error instanceof ApiError && error.code === 'GIT_CHANGE_RESTORE_UNVERIFIED')
+        input.notice(translate('generated.workspaceInspector.restoreUnverified'), 'error', error);
+      else if (error instanceof ApiError && error.code === 'GIT_CHANGE_RESTORE_UNAVAILABLE')
+        input.notice(translate('generated.workspaceInspector.restoreRejected'), 'warning', error);
+      else reportFailure(error, translate('generated.workspaceInspector.revertingChanges'));
     }
   });
   const files = createWorkspaceFilesController({

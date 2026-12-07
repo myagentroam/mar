@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { readFile, writeFile, mkdir, access, rm } from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 
-// Isolated acceptance only: real Node Runner, SDK and Worker; scripted HTTP model.
+// Isolated acceptance only: real Node Runner, SDK and MCP entry over the Cua
+// Driver; the HTTP model is scripted so the desktop journey is deterministic.
 const config = JSON.parse(await readFile(process.argv[2], 'utf8'));
-const { output, nodeDist, runtime, code, cancelCode, work } = config;
+const { output, nodeDist, runtime, code, cancelCode } = config;
 const home = join(output, 'isolated-home');
 await mkdir(home);
 process.env.HOME = home;
@@ -17,25 +18,19 @@ const { MarAgentManagedRunController, resolveRunModels } = await load(
   'runner/mar-agent/managed-run-controller.js'
 );
 const { MarAgentRunner } = await load('runner/mar-agent-runner.js');
-const { PyAutoGuiComputerUseProvider } = await load('runner/mar-agent/computer-use.js');
+const { MarComputerUseProvider } = await load('runner/mar-agent/computer-use.js');
 const { ComputerUseDesktopLeaseService } = await load('computer-use/session.js');
 const lease = new ComputerUseDesktopLeaseService();
-const provider = new PyAutoGuiComputerUseProvider(
-  { enabled: true, runtimeExecutable: runtime },
-  {
-    lease,
-    ...(config.fakeIndicator
-      ? { showControlIndicator: async () => ({ close: async () => {} }) }
-      : {})
-  }
+// `runtime` is the activated managed runtime directory (manifest.json inside).
+const provider = new MarComputerUseProvider(
+  { enabled: true, runtimeDirectory: runtime, runtimeVersion: config.runtimeVersion },
+  { lease }
 );
 const events = [],
   results = [],
   pictures = [];
-let diagnosticBinding;
 let stage = 0,
   taskId,
-  observationId,
   controller,
   cancelling = false,
   explicitCancel = false,
@@ -44,30 +39,15 @@ let runId = 'async-normal',
   nativeSessionId,
   modelRequests = 0,
   terminalStatus;
-const waitForFile = async (path) => {
-  const deadline = Date.now() + 10000;
-  while (true) {
-    try {
-      await access(path);
-      return;
-    } catch {}
-    if (Date.now() >= deadline) {
-      if (diagnosticBinding && taskId) {
-        try {
-          const state = await diagnosticBinding.call(
-            { name: 'mcp__mar_computer__wait', arguments: { taskId, yieldMs: 0 } },
-            new AbortController().signal
-          );
-          events.push({ phase: 'milestone-task-state', data: state.data, content: state.content });
-        } catch (error) {
-          events.push({ phase: 'milestone-task-error', code: error.code, message: error.message });
-        }
-      }
-      throw new Error('fixture milestone was not reached');
-    }
-    await delay(10);
+async function waitForCancelWitness() {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const log = await readFile(join(config.fixtureDir, 'fixture-events.log'), 'utf8');
+    if (/CLICK count=2\b/u.test(log)) return;
+    await delay(50);
   }
-};
+  throw new Error('The fixture did not observe the dispatched cancel-test script');
+}
 function reply(response, tool, args) {
   response.writeHead(200, { 'Content-Type': 'text/event-stream' });
   const send = (type, data) =>
@@ -127,7 +107,10 @@ const server = createServer(async (request, response) => {
         return reply(response, 'mcp__mar_computer__exec', { code: '' });
       if (explicitCancel && step === 3) return reply(response);
       assert.equal(step, 1);
-      await waitForFile(join(output, 'cancel-started'));
+      // RUNNING may still be preparing the Driver. On Windows, cancel only
+      // after the fixture observed a native action from this same script.
+      if (explicitCancel && config.fixtureDir) await waitForCancelWitness();
+      else await delay(500);
       return reply(response, 'mcp__mar_computer__wait', {
         taskId,
         yieldMs: 10000,
@@ -135,23 +118,24 @@ const server = createServer(async (request, response) => {
       });
     }
     if (step === 0) return reply(response, 'mcp__mar_computer__exec', { code: '' });
+    // One script body: the whole desktop journey lives inside `code`.
     if (step === 1)
-      return reply(response, 'mcp__mar_computer__exec', {
-        code,
-        yieldMs: 0,
-        basedOnObservationId: observationId
-      });
+      return reply(response, 'mcp__mar_computer__exec', { code, yieldMs: 0, timeoutMs: 60000 });
+    // Independent work while the desktop script is still running: the model
+    // calls a non-desktop tool, so MAR must interleave it with the live task.
+    // The script keeps running; the assertion below checks that overlap.
     if (step === 2) {
-      await waitForFile(join(output, 'started'));
-      const command = `node "${work}"`;
-      if (body.tools.some((tool) => tool.name === 'exec'))
-        return reply(response, 'exec', { command });
-      return reply(response, 'code_exec', {
-        code: `observe.result(await tools.exec({command:${JSON.stringify(command)}}));`
-      });
+      assert(
+        body.tools?.some((tool) => tool.name === 'exec'),
+        `missing exec: ${JSON.stringify(body.tools?.map((tool) => tool.name))}`
+      );
+      return reply(response, 'exec', { command: 'echo 33896' });
     }
     if (step === 3) {
-      await waitForFile(join(output, 'work-done'));
+      assert(
+        JSON.stringify(body.messages.at(-1)).includes('33896'),
+        'the independent tool did not return successfully to the model'
+      );
       return reply(response, 'mcp__mar_computer__wait', { taskId, yieldMs: 10000 });
     }
     assert.equal(step, 4);
@@ -170,7 +154,6 @@ provider.bind = async (input) => {
   assert(input.signal instanceof AbortSignal, 'Runner must supply the Execution signal');
   const binding = await bind(input);
   assert(binding);
-  diagnosticBinding = binding;
   return {
     ...binding,
     call: async (call, signal) => {
@@ -194,7 +177,7 @@ provider.bind = async (input) => {
         content: result.content
       });
       if (result.data.taskId) taskId = result.data.taskId;
-      if (result.data.observationId) observationId = result.data.observationId;
+
       for (const image of result.images ?? []) {
         const bytes = Buffer.from(image.dataBase64, 'base64');
         pictures.push(bytes);
@@ -250,7 +233,7 @@ const configuration = {
   name: 'Fixture',
   protocol: 'ANTHROPIC_MESSAGES',
   baseUrl,
-  apiKey: 'fixture-not-a-credential',
+  credential: { type: 'INLINE_API_KEY', value: 'fixture-not-a-credential' },
   modelId: 'fixture',
   contextWindowTokens: 200000,
   maxOutputTokens: 4096,
@@ -280,10 +263,24 @@ try {
   await controller.run({ ...input, runId });
   assert.equal(terminalStatus, 'SUCCEEDED', JSON.stringify(events));
   assert.equal(stage, 5);
-  assert(results.some((r) => r.data.status === 'RUNNING'));
-  assert(results.some((r) => r.tool.endsWith('__wait') && r.data.outcome === 'SUCCEEDED'));
-  assert.equal(lease.holder(), undefined);
+  assert(results.some((r) => r.data?.status === 'RUNNING'));
+  const finished = results.filter(
+    (r) => r.tool.endsWith('__wait') && r.data.outcome === 'SUCCEEDED'
+  );
+  assert(finished.length > 0);
+  // The script asked for the primary display and one window picture; both PNG
+  // attachments must reach the model through the real MCP result.
   assert.equal(pictures.length, 2);
+  for (const picture of pictures) assert.equal(picture.subarray(1, 4).toString('ascii'), 'PNG');
+  const exec = finished.find((r) => r.data.script?.ok === true);
+  assert(exec, 'the desktop script did not report success');
+  const ops = exec.data.script.calls.map((row) => row.op);
+  assert(ops.includes('mar.screenshot'), `missing mar.screenshot row: ${ops.join(',')}`);
+  assert(ops.includes('get_window_state'), `missing get_window_state row: ${ops.join(',')}`);
+  // Every row is the Driver receipt, so a refusal keeps its own detail.
+  for (const row of exec.data.script.calls)
+    assert.equal(typeof row.call, 'number', 'Driver call sequence number was dropped');
+  assert.equal(lease.holder(), undefined);
   cancelling = true;
   explicitCancel = true;
   stage = 0;
@@ -291,10 +288,15 @@ try {
   terminalStatus = undefined;
   await controller.run({ ...input, runId, externalSessionId: nativeSessionId });
   assert.equal(terminalStatus, 'SUCCEEDED', JSON.stringify(events));
-  assert(results.some((r) => r.runId === runId && r.data?.outcome === 'OUTCOME_UNKNOWN'));
-  assert(results.some((r) => r.runId === runId && r.data?.outcome === 'SUCCEEDED'));
+  assert(
+    results.some(
+      (r) =>
+        r.runId === runId &&
+        r.data?.stopReason === 'CANCELLED' &&
+        r.data.script?.value === 'finished'
+    )
+  );
   assert.equal(lease.holder(), undefined);
-  await rm(join(output, 'cancel-started'));
   explicitCancel = false;
   stage = 0;
   runId = 'async-cancel';
@@ -303,20 +305,34 @@ try {
   assert(cancelled, 'Run cancellation was not accepted');
   assert.equal(terminalStatus, 'CANCELLED', JSON.stringify(events));
   assert(results.some((r) => r.runId === runId && r.code === 'COMPUTER_WAIT_CANCELLED'));
-  const workerPid = Number(await readFile(join(output, 'cancel-started'), 'utf8'));
-  assert(Number.isInteger(workerPid) && workerPid > 0);
-  assert.throws(() => process.kill(workerPid, 0), 'cancelled Worker is still alive');
+  // A stopped Run cannot read its terminal receipt; the explicit cancel above
+  // proves the receipt remains available while the binding is open.
   assert.equal(lease.holder(), undefined);
   await controller.dispose();
+  // The fixture process owns the desktop side of the evidence, so its log is
+  // folded into the same report the test asserts over.
+  let fixtureLog = [];
+  try {
+    fixtureLog = (await readFile(join(config.fixtureDir, 'fixture-events.log'), 'utf8'))
+      .split(/\r?\n/u)
+      .filter(Boolean);
+  } catch {}
   await writeFile(
     join(output, 'runner-report.json'),
     JSON.stringify(
       {
         scope:
-          'real ManagedRunController + SDK + HTTP scripted model + MCP + Python Worker; desktop determined by supplied runtime',
+          'real ManagedRunController + SDK + HTTP scripted model + MCP Computer Use entry over the Cua Driver; desktop determined by the supplied managed runtime',
         modelRequests,
         results,
         events,
+        fixtureLog,
+        images: pictures.map((bytes) => ({
+          bytes: bytes.length,
+          magic: bytes.subarray(1, 4).toString('ascii'),
+          width: bytes.readUInt32BE(16),
+          height: bytes.readUInt32BE(20)
+        })),
         leaseReleased: true,
         executionCancellation: true
       },

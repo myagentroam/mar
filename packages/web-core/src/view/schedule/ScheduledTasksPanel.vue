@@ -13,6 +13,7 @@ import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDescriptions, MarDescriptionsItem } from '@myagentroam/mar-ui/descriptions';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { marIcon } from '@myagentroam/mar-ui/icons';
+import { MarSegmented } from '@myagentroam/mar-ui/segmented';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MANAGEMENT_DEFAULT_LIMIT } from '@myagentroam/protocol';
@@ -46,12 +47,17 @@ import ScheduledTaskEditor from './ScheduledTaskEditor.vue';
 import ScheduledExecutionHistory from './ScheduledExecutionHistory.vue';
 import ScheduledWorkspaceFilter from './ScheduledWorkspaceFilter.vue';
 import ManagementPagination from '../settings/ManagementPagination.vue';
-import type { ScheduleSection, ScheduleSessionContext } from './scheduled-task-navigation.js';
+import type {
+  ScheduleOwnership,
+  ScheduleSection,
+  ScheduleSessionContext
+} from './scheduled-task-navigation.js';
 
 // Owns task cards and modal selection. History owns its paged reads; the editor owns its draft.
 const props = defineProps<{
   request: ScheduleRequest;
   section: ScheduleSection;
+  ownership?: ScheduleOwnership | undefined;
   mobile?: boolean;
   session?: ScheduleSessionContext | undefined;
   linkedTask?: ScheduleTaskLink | undefined;
@@ -59,7 +65,8 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   openTarget: [target: ScheduleSessionScope];
-  backToAll: [];
+  backToSchedules: [];
+  'update:ownership': [ownership: ScheduleOwnership];
 }>();
 const client = scheduledTaskClient(props.request);
 const panelTitleId = useId();
@@ -67,11 +74,19 @@ const msg = (key: string, args?: Record<string, number | string>) =>
   translate(`generated.scheduledSession.${key}`, args);
 const sessionContext = computed(() => (props.section === 'history' ? undefined : props.session));
 const sessionScope = computed(() => sessionContext.value?.scope);
+// A fixed session includes all its authorized tasks regardless of the global ownership filter.
+const mineOnly = computed(() => !sessionScope.value && props.ownership !== 'all');
 const title = computed(() => msg(sessionContext.value ? 'sessionTitle' : props.section));
 const summary = computed(() =>
   sessionContext.value
     ? msg('currentSession', { name: sessionContext.value.title })
-    : msg(`${props.section}Summary`)
+    : msg(
+        props.section === 'history'
+          ? 'historySummary'
+          : mineOnly.value
+            ? 'mineSummary'
+            : 'allSummary'
+      )
 );
 const tasks = ref<ScheduleCard[]>([]);
 const globalNodes = shallowRef<ScheduleNode[]>();
@@ -120,7 +135,12 @@ let refresh: ReturnType<typeof setTimeout> | undefined;
 const identity = ({ nodeId, workspaceId, id }: ScheduleTaskKey) =>
   JSON.stringify([nodeId, workspaceId, id]);
 const context = computed(() =>
-  JSON.stringify([props.section, sessionScope.value ?? workspace.value, props.mobile === true])
+  JSON.stringify([
+    props.section,
+    mineOnly.value,
+    sessionScope.value ?? workspace.value,
+    props.mobile === true
+  ])
 );
 const date = (time: number | null) =>
   time === null ? msg('notRecorded') : managementDateTime(time);
@@ -142,7 +162,7 @@ async function load(next: number, reset = false, incremental = props.mobile === 
   }
   const fixedSession = sessionScope.value;
   const target = fixedSession ?? workspace.value;
-  const filters = { mine: props.section === 'mine', ...(target ? { target } : {}) };
+  const filters = { mine: mineOnly.value, ...(target ? { target } : {}) };
   const readContext = context.value;
   const current = () => !read.signal.aborted && readContext === context.value;
   let requestPage = next;
@@ -197,7 +217,7 @@ function closeDetail() {
   historyRow = undefined;
 }
 watch(
-  [() => props.section, sessionScope, workspace],
+  [() => props.section, mineOnly, sessionScope, workspace],
   () => {
     closeDetail();
     cancelRefresh();
@@ -384,17 +404,29 @@ watch(
       @open="openOccurrence"
     />
     <template v-else>
-      <ScheduledWorkspaceFilter
+      <div
         v-if="!sessionContext"
-        v-model="workspace"
-        :workspaces="workspaces"
-      />
+        class="schedule-filters"
+        role="search"
+        :aria-label="msg('filters')"
+      >
+        <ScheduledWorkspaceFilter v-model="workspace" :workspaces="workspaces" />
+        <MarSegmented
+          :label="msg('taskScope')"
+          :model-value="props.ownership ?? 'owned'"
+          :options="[
+            { value: 'owned', label: msg('onlyMine') },
+            { value: 'all', label: msg('allVisible') }
+          ]"
+          @update:model-value="emit('update:ownership', $event)"
+        />
+      </div>
       <div class="mar-table-actions schedule-toolbar">
         <MarButton
           v-if="sessionContext"
           :icon="marIcon('chevron-left')"
-          @click="emit('backToAll')"
-          >{{ msg('backToAll') }}</MarButton
+          @click="emit('backToSchedules')"
+          >{{ msg('backToSchedules') }}</MarButton
         >
         <MarButton :icon="marIcon('refresh')" :disabled="loading" @click="reload()">{{
           msg('refresh')
@@ -555,7 +587,7 @@ watch(
 .schedule-panel--tasks
   > :is(
     header,
-    .mar-filter-row,
+    .schedule-filters,
     .schedule-toolbar,
     .cards,
     .notice,
@@ -564,6 +596,12 @@ watch(
     .mar-page-loading-state
   ) {
   max-inline-size: 1560px;
+}
+.schedule-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
 }
 .schedule-create--pending {
   visibility: hidden;

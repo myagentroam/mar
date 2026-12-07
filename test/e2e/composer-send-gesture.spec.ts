@@ -4,7 +4,7 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
 test.beforeAll(async () => {
-  fixture = await startCustomThemeFixture();
+  fixture = await startCustomThemeFixture('test/e2e/support/workbench-style.html');
 });
 test.afterAll(async () => {
   await fixture?.close();
@@ -70,6 +70,23 @@ test('A native touch tap retains ordinary mobile sending and does not steer', as
   await expect(ui.submitted).toHaveText('SEND');
   await expect(ui.draft).toHaveValue('');
 });
+
+for (const width of [320, 390]) {
+  test(`A long quote keeps both mobile Composer actions fully reachable at ${width}px`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const ui = await openWorkspace(page, '&quoted-composer=1&queued-composer=1');
+    const stop = page.locator('.composer-stop-button');
+    await expect(page.locator('.composer-quote-tag')).toBeVisible();
+    await expect(stop).toBeInViewport({ ratio: 1 });
+    await expect(ui.button).toBeInViewport({ ratio: 1 });
+    await stop.tap();
+    await expect(ui.submitted).toHaveText('STOP');
+    await ui.button.tap();
+    await expect(ui.submitted).toHaveText('STOP,SEND');
+  });
+}
 
 test('Holding without sliding up keeps ordinary sending', async ({ page }) => {
   const ui = await openWorkspace(page);
@@ -471,7 +488,7 @@ test('Desktop mouse clicks retain ordinary sending without arming a touch gestur
   await page.getByRole('button', { name: 'Stop run', exact: true }).hover();
   await expect(tooltip).toHaveText('Stop run');
   await ui.button.hover();
-  await expect(tooltip).toHaveText('Queue message (Enter)');
+  await expect(tooltip).toHaveText('Send (Enter)');
   const bounds = (await ui.button.boundingBox())!;
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
   await page.mouse.down();

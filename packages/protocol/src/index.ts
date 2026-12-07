@@ -159,13 +159,15 @@ export const conversationHostingCapabilitySchema = z
 export type ConversationHostingCapability = z.infer<typeof conversationHostingCapabilitySchema>;
 export const computerUseCapabilitySchema = z
   .object({
-    apiVersion: z.literal(1),
+    /** v1 is the legacy PyAutoGUI Node; v2 is the Cua-only Node. */
+    apiVersion: z.union([z.literal(1), z.literal(2)]),
     enabled: z.boolean(),
     state: z.enum(['DISABLED', 'INITIALIZING', 'AVAILABLE', 'UNAVAILABLE']),
-    backend: z.literal('PYAUTOGUI'),
+    backend: z.enum(['PYAUTOGUI', 'CUA']),
     supportsScreenshot: z.boolean(),
     supportsInput: z.boolean(),
-    supportsUnicodePaste: z.boolean(),
+    /** v1 only; Cua delivers text directly and has no clipboard prerequisite. */
+    supportsUnicodePaste: z.boolean().optional(),
     supportsPrimaryDisplay: z.boolean(),
     runtimeVersion: z.string().trim().min(1).max(128).optional(),
     reasonCode: z
@@ -175,14 +177,34 @@ export const computerUseCapabilitySchema = z
     measuredAt: nonnegativeSafeIntegerSchema
   })
   .superRefine((capability, context) => {
+    const legacy = capability.apiVersion === 1;
+    if (legacy !== (capability.backend === 'PYAUTOGUI'))
+      context.addIssue({
+        code: 'custom',
+        path: ['backend'],
+        message: 'apiVersion 1 reports PyAutoGUI; apiVersion 2 reports Cua'
+      });
+    if (legacy && typeof capability.supportsUnicodePaste !== 'boolean')
+      context.addIssue({
+        code: 'custom',
+        path: ['supportsUnicodePaste'],
+        message: 'v1 capabilities report Unicode clipboard support'
+      });
+    if (!legacy && capability.supportsUnicodePaste !== undefined)
+      context.addIssue({
+        code: 'custom',
+        path: ['supportsUnicodePaste'],
+        message: 'v2 delivers text directly and does not report clipboard support'
+      });
     if (capability.state === 'DISABLED') {
       if (
         capability.enabled ||
         capability.reasonCode !== undefined ||
         capability.supportsScreenshot ||
         capability.supportsInput ||
-        capability.supportsUnicodePaste ||
-        capability.supportsPrimaryDisplay
+        capability.supportsPrimaryDisplay ||
+        // v1 made Unicode paste part of the probe; v2 has no such capability.
+        (legacy && capability.supportsUnicodePaste === true)
       )
         context.addIssue({
           code: 'custom',
@@ -201,8 +223,8 @@ export const computerUseCapabilitySchema = z
         capability.reasonCode !== undefined ||
         !capability.supportsScreenshot ||
         !capability.supportsInput ||
-        !capability.supportsUnicodePaste ||
-        !capability.supportsPrimaryDisplay
+        !capability.supportsPrimaryDisplay ||
+        (legacy && capability.supportsUnicodePaste !== true)
       )
         context.addIssue({
           code: 'custom',
@@ -215,8 +237,8 @@ export const computerUseCapabilitySchema = z
         capability.reasonCode !== undefined ||
         capability.supportsScreenshot ||
         capability.supportsInput ||
-        capability.supportsUnicodePaste ||
-        capability.supportsPrimaryDisplay
+        capability.supportsPrimaryDisplay ||
+        (legacy && capability.supportsUnicodePaste === true)
       )
         context.addIssue({
           code: 'custom',
@@ -3982,7 +4004,8 @@ export const workspaceChangeSchema = z.object({
   additions: z.number().int().nonnegative().nullable(),
   deletions: z.number().int().nonnegative().nullable(),
   binary: z.boolean(),
-  diffAvailable: z.boolean()
+  diffAvailable: z.boolean(),
+  restoreUnavailable: z.enum(['CONFLICT', 'RENAME', 'SUBMODULE', 'NO_HEAD', 'OCCUPIED']).optional()
 });
 export type WorkspaceFileEntry = z.infer<typeof workspaceFileEntrySchema>;
 export type WorkspaceFileList = z.infer<typeof workspaceFileListSchema>;
@@ -3990,6 +4013,42 @@ export type WorkspaceFileRead = z.infer<typeof workspaceFileReadSchema>;
 export type WorkspaceUploadPreflight = z.infer<typeof workspaceUploadPreflightSchema>;
 export type WorkspaceUpload = z.infer<typeof workspaceUploadSchema>;
 export type WorkspaceChange = z.infer<typeof workspaceChangeSchema>;
+
+const workspaceRestorePathsSchema = z
+  .array(
+    z
+      .string()
+      .min(1)
+      .max(4096)
+      .refine(
+        (path) =>
+          !path.includes('\0') &&
+          path
+            .split('/')
+            .every(
+              (segment) =>
+                segment !== '' && segment !== '.' && segment !== '..' && segment !== '.git'
+            ),
+        'Expected a repository-relative file path'
+      )
+  )
+  .max(1000)
+  .refine((paths) => new Set(paths).size === paths.length, 'Expected distinct paths');
+
+export const workspaceChangeHeadRestoreSchema = z.object({
+  restoreToHead: z
+    .object({
+      paths: workspaceRestorePathsSchema.refine((paths) => paths.length > 0),
+      removeAdded: workspaceRestorePathsSchema
+    })
+    .refine(({ paths, removeAdded }) => {
+      const selected = new Set(paths);
+      return removeAdded.every((path) => selected.has(path));
+    }, 'Expected removals to be a subset of the selected paths'),
+  paths: z.never().optional(),
+  path: z.never().optional(),
+  state: z.never().optional()
+});
 export const workspaceGitWorktreeSummarySchema = z
   .object({
     directoryName: z.string().trim().min(1).max(512),
@@ -4077,6 +4136,7 @@ export const workspaceChangesRepositorySchema = z
 export type WorkspaceChangesRepository = z.infer<typeof workspaceChangesRepositorySchema>;
 export const workspaceChangesSummarySchema = z.object({
   branch: z.string().max(512).nullable(),
+  restoreToHead: z.boolean().optional(),
   changes: z.array(workspaceChangeSchema),
   repositories: z.array(workspaceChangesRepositorySchema),
   worktrees: z.array(workspaceGitWorktreeSummarySchema).max(128).optional(),
@@ -4551,6 +4611,7 @@ export const nodeErrorSchema = z.object({
     'DIRECTORY_CURSOR_INVALID',
     'FILE_SEARCH_LIMIT_EXCEEDED',
     'GIT_CHANGE_RESTORE_UNAVAILABLE',
+    'GIT_CHANGE_RESTORE_UNVERIFIED',
     'TERMINAL_UNAVAILABLE',
     'TERMINAL_LIMIT_REACHED',
     'TERMINAL_NOT_FOUND',

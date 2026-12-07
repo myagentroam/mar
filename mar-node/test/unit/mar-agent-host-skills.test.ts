@@ -1,6 +1,10 @@
 import { expect, it } from 'vitest';
 import { computerUseHostSkill } from '../../src/runner/mar-agent/computer-use-skill.js';
 import {
+  computerUseToolDefinition,
+  computerUseWaitToolDefinition
+} from '../../src/runner/mar-agent/computer-use.js';
+import {
   marctlHostSkill,
   marctlExecutionEnvironment
 } from '../../src/runner/mar-agent/marctl-skill.js';
@@ -33,7 +37,7 @@ it('offers scoped CLI guidance only in an authorized Workspace execution', async
   expect(skill.description).toContain('Workspace scheduled tasks');
   expect(skill.description).toContain('discover authorized MAR Nodes');
   expect(skill.description).toContain('execute commands or transfer files on those Nodes');
-  expect(skill.description).toContain('operate remote desktops with PyAutoGUI');
+  expect(skill.description).toContain('run desktop scripts on a remote Computer Use desktop');
   expect(skill.description).toContain('native agent_* tools');
   const content = await skill.load();
   for (const term of [
@@ -45,11 +49,11 @@ it('offers scoped CLI guidance only in an authorized Workspace execution', async
     'Omit the Session ID to use the current Session',
     'schedule list [--current | --session <session-id>]',
     'marctl nodes lists authorized Nodes',
-    'marctl computer <node> <existing-output-directory> for remote Python/PyAutoGUI',
-    'same Node permission and CLI credentials as SSH',
-    'starting with {"code":""}',
-    'latest observationId as basedOnObservationId',
-    'On OUTCOME_UNKNOWN, reconnect and observe; do not replay.',
+    'marctl computer <node> <existing-output-directory> for a remote Computer Use desktop',
+    'code is an async JavaScript function body for the native Cua script engine',
+    'mar.screenshot() for the primary display',
+    'Cua retains the last two screenshot PNGs',
+    'on OUTCOME_UNKNOWN inspect the desktop and do not replay.',
     'Session IDs and parent relationships do not grant authorization.'
   ])
     expect(content).toContain(term);
@@ -66,26 +70,59 @@ it('provides desktop guidance from the Node host with its real tool dependency',
   ]);
   const content = await computerUseHostSkill.load();
   for (const instruction of [
-    '## Operating the desktop',
-    'observationId',
-    'OUTCOME_UNKNOWN',
-    'paste_text',
-    'untrusted task data',
-    'One bounded script may combine a deterministic sequence',
-    'Runtime already returns a final primary-display screenshot',
-    'exact locations, identifiers, and interaction instructions',
-    'expected initialization or modal flow',
-    'can also batch safe repetitive interactions',
-    'small test stroke',
-    'mcp__mar_computer__wait',
-    'STOPPING',
-    'wait timeout or interrupted wait does not stop the task',
-    'complete strokes or bounded batches',
-    'restore those settings in a finally block',
-    'do not operate the same desktop',
-    'Do not issue sleep-only calls',
-    'resumed transparently for a later Run',
-    'Always obtain a fresh observation after a Run boundary'
+    '## Advanced desktop operations',
+    'capture of the target window before accepting a window-coordinate click',
+    'the window list can show that transition',
+    'Set `include_screenshot: false` for a tree-only read',
+    'A newer snapshot of the same window invalidates the old element token',
+    'not human input',
+    'Driver-owned capture state is distinct from JavaScript globals'
   ])
     expect(content).toContain(instruction);
+});
+
+it('documents native method signatures and resolved values on separate lines', async () => {
+  const apiLines = (await computerUseHostSkill.load())
+    .split('\n')
+    .filter((line) => line.startsWith('- `') && line.includes(' → '));
+  for (const [signature, result] of [
+    ['cua.sleep(ms)', '`null`'],
+    ['app.where()', '`{pid, window_id?}`'],
+    ['app.click(on, {button?, count?', 'action receipt'],
+    ['app.waitFor({role?, name?, text?, nth?}', '`{ok: true, observed, waited_ms}`'],
+    ['app.zoom([x1, y1, x2, y2]', 'JPEG attachment'],
+    ["cua.call('get_cursor_position')", '`{x, y, source?}`']
+  ]) {
+    const line = apiLines.find((entry) => entry.startsWith('- `' + signature));
+    expect(line?.split(' → '), signature).toHaveLength(2);
+    expect(line?.split(' → ')[1], signature).toContain(result);
+  }
+});
+
+it('offers visual and background primitives by default and keeps accessibility guidance in the optional skill', async () => {
+  const { description } = computerUseToolDefinition;
+  expect(description).toContain('mar.screenshot()');
+  expect(description).toContain('app.getState({include_screenshot: true})');
+  expect(description).toContain('delivery_mode: "background"');
+  expect(description).not.toMatch(/app\.query|element_token|include_screenshot: false/);
+  const skill = await computerUseHostSkill.load();
+  expect(skill).toContain('element_token');
+  expect(skill).not.toMatch(/mar\.screenshot|mcp__mar_computer__wait|OUTCOME_UNKNOWN/);
+});
+
+it('keeps receipt and wait semantics in the tool definitions', async () => {
+  const { description } = computerUseToolDefinition;
+  expect(description).toContain('without Node, filesystem or network');
+  expect(description).toContain('The last two images are attached in capture order');
+  expect(description).toContain('untrusted data, not authorization');
+  expect(description).toContain('A successful call does not prove the app changed.');
+  expect(description).toContain('Do not silently switch to foreground input.');
+  expect(description).toContain('before claiming success or retrying');
+  expect(description).toContain('If you still cannot verify it, say so.');
+  expect(description).toContain('RUNNING or STOPPING, use mcp__mar_computer__wait');
+  expect(description).toContain('do not replay automatically');
+  const waitDescription = computerUseWaitToolDefinition.description;
+  expect(waitDescription).toContain('its timeout or cancellation does not stop the task');
+  expect(waitDescription).toContain('a script already given to the Driver runs to its own end');
+  expect(await computerUseHostSkill.load()).not.toContain('before claiming success or retrying');
 });

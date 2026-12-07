@@ -17,6 +17,7 @@ export const filePreviewZhCN = {
       retry: '重试'
     },
     gitDiffViewer: {
+      stagedOutsideDiff: '工作区文件与 HEAD 一致，但暂存区仍有改动。',
       gitDiffHasNoDisplayableTextContent: 'Git Diff 没有可显示的文本内容。',
       gitDiffLoadFailed: 'Git Diff 加载失败。',
       retry: '重试',

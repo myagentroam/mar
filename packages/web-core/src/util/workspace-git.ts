@@ -6,6 +6,7 @@ import type {
   HistoryCommit,
   HistoryFile
 } from '../model/workspace-git.js';
+import { groupGitChangeItems } from './git-change-tree.js';
 import type { WorkspaceFileOpenIntent, WorkspaceFileTab } from './workspace-file-tab.js';
 
 export function gitFileRepositoryPath(
@@ -142,7 +143,14 @@ export function parseChangeEntries(
                 ? entry.state
                 : 'UNTRACKED',
             change: typeof entry.change === 'string' ? entry.change : 'MODIFIED',
-            diffAvailable: entry.diffAvailable === true
+            diffAvailable: entry.diffAvailable === true,
+            ...(entry.restoreUnavailable === 'CONFLICT' ||
+            entry.restoreUnavailable === 'RENAME' ||
+            entry.restoreUnavailable === 'SUBMODULE' ||
+            entry.restoreUnavailable === 'NO_HEAD' ||
+            entry.restoreUnavailable === 'OCCUPIED'
+              ? { restoreUnavailable: entry.restoreUnavailable }
+              : {})
           }
         ]
       : [];
@@ -229,14 +237,14 @@ export function changeRepositories(value: unknown): readonly ChangeRepository[] 
 
 export function changeEntries(value: unknown): readonly ChangeEntry[] {
   return changeRepositories(value).flatMap((repository) =>
-    repository.changes.filter((entry): entry is ChangeEntry => !entry.directory)
+    groupGitChangeItems(repository.changes).filter((entry) => !entry.directory)
   );
 }
 
-export function limitChangeRepositories(
-  repositories: readonly ChangeRepository[],
+export function limitChangeRepositories<T extends { readonly changes: readonly unknown[] }>(
+  repositories: readonly T[],
   limit: number
-): readonly ChangeRepository[] {
+): readonly T[] {
   let remaining = limit;
   return repositories.flatMap((repository) => {
     if (repository.changes.length === 0) return [repository];

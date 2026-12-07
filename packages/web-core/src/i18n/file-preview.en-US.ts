@@ -17,6 +17,8 @@ export const filePreviewEnUS = {
       retry: 'Retry'
     },
     gitDiffViewer: {
+      stagedOutsideDiff:
+        'The working file matches HEAD, but the index still contains staged changes.',
       gitDiffHasNoDisplayableTextContent: 'Git Diff has no displayable text content.',
       gitDiffLoadFailed: 'Git Diff failed to load.',
       retry: 'Retry',

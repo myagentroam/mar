@@ -20,6 +20,230 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+test('Git Changes combines file states and confirms restore to HEAD', async ({
+  page
+}, testInfo) => {
+  const changes = [
+    { path: 'docs/design/SCHEDULED_SESSIONS.md', state: 'UNSTAGED', change: 'MODIFIED' },
+    { path: 'docs/design/SCHEDULED_SESSIONS.md', state: 'STAGED', change: 'MODIFIED' },
+    { path: 'docs/design/WEB_WORKBENCH.md', state: 'UNSTAGED', change: 'MODIFIED' },
+    { path: 'docs/design/new-staged.md', state: 'STAGED', change: 'ADDED' },
+    { path: 'docs/design/notes.md', state: 'UNTRACKED', change: 'ADDED' },
+    { path: 'src/workspace/git.ts', state: 'UNSTAGED', change: 'MODIFIED' },
+    { path: 'draft.md', state: 'UNSTAGED', change: 'ADDED' }
+  ].map((entry) => ({ ...entry, diffAvailable: true }));
+  const restoreRequests: unknown[] = [];
+  let remaining = changes;
+  let truncated = false;
+  let restoreToHead = true;
+  await page.route('**/api/workspaces/workspace/**', (route) => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname.endsWith('/git/fetch'))
+      return route.fulfill({ json: { fetchFailed: false, updated: false } });
+    if (pathname.endsWith('/changes/restore')) {
+      const body = route.request().postDataJSON();
+      restoreRequests.push(body);
+      remaining =
+        body.restoreToHead !== undefined
+          ? remaining.filter(
+              (entry) =>
+                entry.state === 'UNTRACKED' || !body.restoreToHead.paths.includes(entry.path)
+            )
+          : remaining.filter((entry) => entry.path !== body.path);
+      return route.fulfill({ json: { restored: true } });
+    }
+    return route.fulfill({
+      json: pathname.endsWith('/changes')
+        ? {
+            restoreToHead,
+            changes: remaining,
+            repositories: [
+              {
+                repositoryPath: '',
+                repositoryName: 'my-agent-roam',
+                physicalPath: '/home/example/my-agent-roam',
+                source: 'ROOT',
+                current: true,
+                branch: 'develop',
+                status: 'DIRTY',
+                changes: remaining,
+                changesTruncated: truncated,
+                tracking: { upstream: 'origin/develop', ahead: 1, behind: 0 }
+              },
+              {
+                repositoryPath: '.agents/skills/mar-forge',
+                repositoryName: 'mar-forge',
+                source: 'SUBMODULE',
+                branch: 'develop',
+                status: 'CLEAN',
+                changes: []
+              }
+            ]
+          }
+        : { files: { entries: [], nextCursor: null } }
+    });
+  });
+  await page.setViewportSize({ width: 1280, height: 1080 });
+  const open = async () => {
+    await page.goto(`${fixture.url}workbench-style.html?theme=dark&git-previews=1&locale=zh-CN`);
+    const inspector = page.getByRole('region', { name: 'Inspector fixture' });
+    await inspector.evaluate((element) => {
+      (element as HTMLElement).style.width = '520px';
+    });
+    await inspector.getByRole('tab', { name: 'Git 变更', exact: true }).click();
+    return inspector;
+  };
+  let inspector = await open();
+  const directory = () => inspector.getByRole('button', { name: 'docs/design', exact: true });
+  const action = () => inspector.getByRole('button', { name: '将 docs/design 还原到 HEAD' });
+  await expect(directory()).toHaveAttribute('aria-expanded', 'true');
+  await expect(
+    inspector
+      .locator('.change-tree-folder')
+      .filter({ has: page.getByRole('button', { name: 'docs/design', exact: true }) })
+      .locator('.change-tree-count')
+  ).toHaveText('4');
+  await expect(inspector.getByText('SCHEDULED_SESSIONS.md', { exact: true })).toHaveCount(1);
+  await expect(
+    inspector.getByRole('button', { name: '将 docs/design/SCHEDULED_SESSIONS.md 还原到 HEAD' })
+  ).toHaveCount(1);
+  const dualState = inspector.locator('.change-entry').filter({ hasText: 'SCHEDULED_SESSIONS.md' });
+  const singleState = inspector.locator('.change-entry').filter({ hasText: 'WEB_WORKBENCH.md' });
+  await expect(dualState.locator('.change-layer-status')).toHaveText('S W');
+  await expect(singleState.locator('.change-layer-status')).toHaveText('W');
+  const statusLayout = (row: typeof singleState) =>
+    row.evaluate((element) => {
+      const rect = (selector: string) => element.querySelector(selector)!.getBoundingClientRect();
+      const center = (box: DOMRect) => box.top + box.height / 2;
+      const kind = rect('.mar-file-change-status');
+      const layer = rect('.change-layer-status');
+      const icon = rect('.change-restore svg');
+      return {
+        gap: layer.left - kind.right,
+        kindOffset: Math.abs(center(kind) - center(icon)),
+        layerOffset: Math.abs(center(layer) - center(icon)),
+        iconX: icon.left
+      };
+    });
+  const single = await statusLayout(singleState);
+  const dual = await statusLayout(dualState);
+  expect(single.gap).toBeLessThan(6);
+  expect(single.gap).toBeCloseTo(dual.gap, 1);
+  expect(single.iconX).toBeCloseTo(dual.iconX, 1);
+  for (const layout of [single, dual]) {
+    expect(layout.kindOffset).toBeLessThanOrEqual(1);
+    expect(layout.layerOffset).toBeLessThanOrEqual(1);
+  }
+  await expect(inspector.locator('.change-directory')).toHaveCount(0);
+  await directory().click();
+  await expect(directory()).toHaveAttribute('aria-expanded', 'false');
+  await expect(inspector.getByText('WEB_WORKBENCH.md')).toHaveCount(0);
+  await directory().click();
+  await directory().hover();
+  await expect(action()).toHaveCSS('opacity', '1');
+  const screenshot = async (name: string) => {
+    const box = (await inspector.boundingBox())!;
+    const last = (await inspector.locator('.change-repository-empty').last().boundingBox())!;
+    await page.screenshot({
+      path: testInfo.outputPath(name),
+      animations: 'disabled',
+      scale: 'device',
+      clip: { x: box.x, y: box.y, width: box.width, height: last.y + last.height - box.y + 12 }
+    });
+  };
+  await screenshot('git-changes-tree.png');
+  await inspector.getByRole('button', { name: '以平铺列表查看变更' }).click();
+  await expect(inspector.locator('.change-directory').first()).toHaveText('docs/design');
+  await expect(directory()).toHaveCount(0);
+  await page.mouse.move(0, 0);
+  await screenshot('git-changes-flat.png');
+  inspector = await open();
+  await expect(inspector.getByRole('button', { name: '以树形视图查看变更' })).toBeVisible();
+  await inspector.getByRole('button', { name: '以树形视图查看变更' }).click();
+  await action().click();
+  const dialog = page.getByRole('dialog');
+  const screenshotDialog = (name: string) =>
+    dialog.locator('.mar-ui-dialog').screenshot({
+      path: testInfo.outputPath(name),
+      animations: 'disabled'
+    });
+  const cancel = dialog.getByRole('button', { name: '取消', exact: true });
+  const confirm = dialog.getByRole('button', { name: '还原到 HEAD', exact: true });
+  await expect(dialog).toContainText('3 个文件还原到 HEAD');
+  await expect(dialog).toContainText('暂存和未暂存的改动都会丢弃，未跟踪文件将保留');
+  await expect(dialog).toContainText('移除 1 个不在 HEAD 中的新增文件');
+  await expect(cancel).toBeFocused();
+  await screenshotDialog('git-confirm-folder.png');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  expect(restoreRequests).toEqual([]);
+  const restoreFile = inspector.getByRole('button', {
+    name: '将 docs/design/SCHEDULED_SESSIONS.md 还原到 HEAD'
+  });
+  await restoreFile.click();
+  await expect(dialog).toContainText('暂存和未暂存的改动都会丢弃');
+  await screenshotDialog('git-confirm-file.png');
+  await cancel.click();
+  await action().click();
+  await confirm.click();
+  await expect(inspector.getByText('WEB_WORKBENCH.md')).toHaveCount(0);
+  await expect(inspector.getByText('SCHEDULED_SESSIONS.md')).toHaveCount(0);
+  await expect(inspector.getByText('new-staged.md')).toHaveCount(0);
+  await expect(inspector.getByText('notes.md')).toHaveCount(1);
+  await screenshot('git-changes-after.png');
+  expect(restoreRequests).toEqual([
+    {
+      nodeId: 'node',
+      restoreToHead: {
+        paths: [
+          'docs/design/SCHEDULED_SESSIONS.md',
+          'docs/design/WEB_WORKBENCH.md',
+          'docs/design/new-staged.md'
+        ],
+        removeAdded: ['docs/design/new-staged.md']
+      }
+    }
+  ]);
+  await inspector.getByRole('button', { name: '将 src/workspace/git.ts 还原到 HEAD' }).click();
+  await confirm.click();
+  await expect(inspector.getByText('git.ts', { exact: true })).toHaveCount(0);
+  expect(restoreRequests[1]).toEqual({
+    nodeId: 'node',
+    restoreToHead: { paths: ['src/workspace/git.ts'], removeAdded: [] }
+  });
+  await inspector.getByRole('button', { name: '删除未跟踪文件 docs/design/notes.md' }).click();
+  await expect(dialog).toContainText('永久删除未跟踪文件「docs/design/notes.md」');
+  await screenshotDialog('git-confirm-untracked.png');
+  await cancel.click();
+  expect(restoreRequests).toHaveLength(2);
+  await inspector.getByRole('button', { name: '删除未跟踪文件 docs/design/notes.md' }).click();
+  await dialog.getByRole('button', { name: '删除', exact: true }).click();
+  await expect(inspector.getByText('notes.md', { exact: true })).toHaveCount(0);
+  expect(restoreRequests[2]).toEqual({
+    nodeId: 'node',
+    path: 'docs/design/notes.md',
+    state: 'UNTRACKED'
+  });
+  await inspector.getByRole('button', { name: '将 draft.md 还原到 HEAD' }).click();
+  await expect(dialog).toContainText('移除 1 个不在 HEAD 中的新增文件');
+  await confirm.click();
+  await expect(inspector.getByText('draft.md', { exact: true })).toHaveCount(0);
+  expect(restoreRequests[3]).toEqual({
+    nodeId: 'node',
+    restoreToHead: { paths: ['draft.md'], removeAdded: ['draft.md'] }
+  });
+  remaining = changes;
+  truncated = true;
+  inspector = await open();
+  await expect(directory()).toBeVisible();
+  await expect(action()).toHaveCount(0);
+  truncated = false;
+  restoreToHead = false;
+  inspector = await open();
+  await expect(directory()).toBeVisible();
+  await expect(action()).toHaveCount(0);
+});
+
 test('Busy session list blocks its context menu through every trigger', async ({ page }) => {
   await page.goto(
     `${fixture.url}workbench-style.html?session-markers&list-state=busy&locale=en-US`
@@ -147,12 +371,12 @@ test('Plain clipboard text uses native paste in workspace and hosted Composer', 
 });
 
 for (const [theme, locale, width, titles] of [
-  ['dark', 'zh-CN', 1280, { history: '执行记录', mine: '我的定时', all: '全部定时' }],
+  ['dark', 'zh-CN', 1280, { history: '执行记录', mine: '我的定时', all: '我的定时' }],
   [
     'daylight',
     'en-US',
     390,
-    { history: 'Execution records', mine: 'My schedules', all: 'All schedules' }
+    { history: 'Execution records', mine: 'My schedules', all: 'My schedules' }
   ]
 ] as const) {
   test(`Schedule sections use the same title and summary layout at ${width}px`, async ({
@@ -183,6 +407,15 @@ for (const [theme, locale, width, titles] of [
       expect(summaryBox.x).toBeCloseTo(titleBox.x, 1);
       summarySpacing ??= gap;
       expect(gap).toBeCloseTo(summarySpacing, 1);
+      if (scope !== 'history') {
+        const ownership = section.getByRole('radiogroup', {
+          name: locale === 'zh-CN' ? '任务范围' : 'Task scope'
+        });
+        await expect(ownership).toBeInViewport();
+        const options = ownership.getByRole('radio');
+        await expect(options).toHaveCount(2);
+        await expect(options.nth(scope === 'mine' ? 0 : 1)).toBeChecked();
+      }
       await header.screenshot({ path: testInfo.outputPath(`schedule-header-${scope}.png`) });
     }
   });
@@ -1703,19 +1936,20 @@ for (const theme of ['daylight', 'dark']) {
         expect((await row.boundingBox())!.height).toBeCloseTo(compactSize, 1);
       }
       const refresh = root.getByRole('button', { name: 'Refresh Git changes', exact: true });
+      const toggle = root.getByRole('button', { name: 'View changes as list', exact: true });
       await expect(root.locator('.repository-title-row .changes-refresh-button')).toHaveCount(1);
       const refreshBounds = (await refresh.boundingBox())!;
+      const toggleBounds = (await toggle.boundingBox())!;
       const titleBounds = (await root.locator('.repository-title-row').boundingBox())!;
       expect(refreshBounds.y + refreshBounds.height / 2).toBeCloseTo(
         titleBounds.y + titleBounds.height / 2,
         1
       );
-      expect(refreshBounds.x + refreshBounds.width).toBeCloseTo(
-        titleBounds.x + titleBounds.width,
-        1
-      );
+      expect(refreshBounds.x + refreshBounds.width).toBeLessThan(toggleBounds.x);
+      expect(toggleBounds.x + toggleBounds.width).toBeCloseTo(titleBounds.x + titleBounds.width, 1);
       expect(refreshBounds.height).toBeCloseTo(compactSize, 1);
       expect(refreshBounds.width).toBeCloseTo(compactSize, 1);
+      expect(toggleBounds.width).toBeCloseTo(compactSize, 1);
       await expect(root.locator('.repository-title-row strong')).toHaveCSS('font-weight', '500');
       await expect(root.locator('.repository-title-row strong')).toHaveCSS(
         'font-size',
@@ -1794,11 +2028,13 @@ for (const theme of ['daylight', 'dark']) {
       );
       const changeEntry = inspector.locator('.change-entry').filter({ hasText: 'main.ts' });
       const changePath = changeEntry.locator('.change-path');
-      await expect(changeEntry.locator('.change-status[data-file-change="MODIFIED"]')).toHaveCSS(
+      await expect(
+        changeEntry.locator('.mar-file-change-status[data-file-change="MODIFIED"]')
+      ).toHaveCSS('color', theme === 'daylight' ? 'rgb(133, 74, 0)' : 'rgb(248, 203, 114)');
+      await expect(changeEntry.locator('.change-layer-status')).toHaveCSS(
         'color',
-        theme === 'daylight' ? 'rgb(133, 74, 0)' : 'rgb(248, 203, 114)'
+        colors.secondary
       );
-      await expect(changeEntry.locator('small.change-status')).toHaveCSS('color', colors.secondary);
       if (width >= 768) {
         const rowHover = await changeEntry.evaluate((row) => {
           const probe = document.createElement('span');
@@ -1823,10 +2059,10 @@ for (const theme of ['daylight', 'dark']) {
       const { rowGap, pathToFileGap } = await root.evaluate((heading) => {
         const path = heading.querySelector('.repository-physical-path')!.getBoundingClientRect();
         const row = heading.nextElementSibling!;
-        const file = row.querySelector('.change-file-name')!.getBoundingClientRect();
+        const firstLabel = row.querySelector('.change-tree-name')!.getBoundingClientRect();
         return {
           rowGap: row.getBoundingClientRect().top - path.bottom,
-          pathToFileGap: file.top - path.bottom
+          pathToFileGap: firstLabel.top - path.bottom
         };
       });
       expect(rowGap).toBeCloseTo(0, 1);

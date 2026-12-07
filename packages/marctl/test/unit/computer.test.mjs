@@ -195,7 +195,6 @@ async function assertPngResult(t, { relay, code }) {
         type: 'result',
         status: 'COMPLETED',
         outcome: 'SUCCEEDED',
-        observationId: 'observed',
         reportBytes: report.length,
         imageCount: 1
       });
@@ -208,7 +207,6 @@ async function assertPngResult(t, { relay, code }) {
   );
   assert.equal(await f.run, 0);
   const result = JSON.parse(f.output());
-  assert.equal(result.observationId, 'observed');
   assert.deepEqual(result.logs, ['ready']);
   assert.equal(result.images.length, 1);
   assert.deepEqual(await readFile(result.images[0]), png);
@@ -234,15 +232,24 @@ test('computer never replays a request after a disconnect after dispatch', async
 });
 
 test('computer exits with an unknown outcome when the runtime reports uncertainty', async (t) => {
+  const script = {
+    ok: false,
+    error: { kind: 'timeout', message: 'The runtime lost the result.' },
+    calls: [{ call: 1, op: 'click', ok: true }],
+    console: [],
+    consoleTruncated: false,
+    elapsedMs: 100,
+    driverCalls: 1,
+    maxCalls: 100
+  };
   const f = await fixture(
     t,
     (reply) => {
-      const report = Buffer.from('{"logs":[],"message":"The runtime lost the result."}');
+      const report = Buffer.from(JSON.stringify({ completed: true, script }));
       reply({
         type: 'result',
         status: 'COMPLETED',
         outcome: 'OUTCOME_UNKNOWN',
-        observationId: '',
         reportBytes: report.length,
         imageCount: 0
       });
@@ -253,7 +260,13 @@ test('computer exits with an unknown outcome when the runtime reports uncertaint
   );
   assert.equal(await f.run, 6);
   assert.deepEqual(f.requests, [{ code: 'first' }]);
-  assert.equal(f.output(), '');
+  assert.deepEqual(JSON.parse(f.output()), {
+    status: 'COMPLETED',
+    outcome: 'OUTCOME_UNKNOWN',
+    completed: true,
+    script,
+    images: []
+  });
   assert.match(f.errorOutput(), /\[OUTCOME_UNKNOWN\]/u);
   assert.deepEqual(f.deletions, [{ nodeId: 'linux', terminalId }]);
 });
@@ -268,7 +281,6 @@ test('computer reports failed cleanup without treating the completed script as u
         status: 'COMPLETED',
         outcome: 'SUCCEEDED',
         cleanupFailed: true,
-        observationId: '',
         reportBytes: report.length,
         imageCount: 0
       });

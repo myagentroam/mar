@@ -2255,7 +2255,7 @@ describe('local workspace tools', () => {
     await recovering.dispose();
   });
 
-  it('shares the 64-process default across sessions, including starts, and frees completed slots', async () => {
+  it('shares 64 live slots across sessions and frees a slot before the terminal result is collected', async () => {
     const { root } = await fixture();
     const children = Array.from({ length: 65 }, () => fakeChild());
     const releases = Array.from({ length: 64 }, () => deferred<ChildProcessWithoutNullStreams>());
@@ -2303,10 +2303,6 @@ describe('local workspace tools', () => {
       expect(running.every((result) => result.status === 'running')).toBe(true);
       children[0]!.state.exitCode = 0;
       children[0]!.state.emit('close', 0, null);
-      await tool.execute({ action: 'poll', processId: running[0]!.processId }, undefined, {
-        sessionId: 'child-0',
-        executionId: 'execution'
-      });
       await expect(
         tool.execute(
           { command: 'replacement' },
@@ -2318,6 +2314,12 @@ describe('local workspace tools', () => {
           stopWaiting
         )
       ).resolves.toMatchObject({ status: 'running' });
+      await expect(
+        tool.execute({ action: 'poll', processId: running[0]!.processId }, undefined, {
+          sessionId: 'child-0',
+          executionId: 'execution'
+        })
+      ).resolves.toMatchObject({ status: 'completed', exitCode: 0 });
       await expect(tool.execute({ command: 'blocked', yieldMs: 0 })).rejects.toMatchObject({
         code: 'MAR_AGENT_PROCESS_LIMIT'
       });

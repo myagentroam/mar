@@ -249,10 +249,10 @@ describe('Node capability version reporting', () => {
             reasonCode: 'DESKTOP_UNAVAILABLE'
           },
           computerUse: expect.objectContaining({
-            apiVersion: 1,
+            apiVersion: 2,
             enabled: false,
             state: 'DISABLED',
-            backend: 'PYAUTOGUI'
+            backend: 'CUA'
           })
         });
         await connector.stop();

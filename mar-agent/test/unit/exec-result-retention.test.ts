@@ -25,6 +25,7 @@ afterEach(async () => {
 async function fixture(maxProcesses = 2) {
   const root = await mkdtemp(join(tmpdir(), 'mar-exec-retention-'));
   const children: Array<ReturnType<typeof child>> = [];
+  let onSpawn: ((child: ReturnType<typeof child>) => void) | undefined;
   function child() {
     const state = Object.assign(new EventEmitter(), {
       stdin: new PassThrough(),
@@ -32,16 +33,26 @@ async function fixture(maxProcesses = 2) {
       stderr: new PassThrough(),
       exitCode: null as number | null
     });
+    const exit = (code = 0) => {
+      state.exitCode = code;
+      state.emit('exit', code, null);
+    };
+    let closed = false;
     const close = (code = 0) => {
+      if (closed) return;
+      closed = true;
       state.exitCode = code;
       state.emit('close', code, null);
     };
-    return { state, close };
+    return { state, exit, close };
   }
   const tool = new ExecTool(new WorkspacePathResolver(root), 16, maxProcesses, {}, undefined, {
     async spawn() {
       const next = child();
       children.push(next);
+      const notify = onSpawn;
+      onSpawn = undefined;
+      notify?.(next);
       return next.state as unknown as ChildProcessWithoutNullStreams;
     }
   });
@@ -50,7 +61,7 @@ async function fixture(maxProcesses = 2) {
     root,
     close: () => {
       for (const current of children) {
-        if (current.state.exitCode === null) current.close();
+        current.close(current.state.exitCode ?? 0);
         current.state.stdin.destroy();
         current.state.stdout.destroy();
         current.state.stderr.destroy();
@@ -58,9 +69,9 @@ async function fixture(maxProcesses = 2) {
     }
   });
   const owner = { sessionId: 'parent', executionId: 'first' };
-  const start = async (sessionId = owner.sessionId) => {
+  const start = async (sessionId = owner.sessionId, timeoutMs?: number) => {
     const result = await tool.execute(
-      { command: 'fixture' },
+      { command: 'fixture', ...(timeoutMs === undefined ? {} : { timeoutMs }) },
       undefined,
       {
         ...owner,
@@ -70,7 +81,14 @@ async function fixture(maxProcesses = 2) {
     );
     return { result, ...children.at(-1)! };
   };
-  return { tool, owner, start };
+  return {
+    tool,
+    owner,
+    start,
+    onNextSpawn: (notify: NonNullable<typeof onSpawn>) => {
+      onSpawn = notify;
+    }
+  };
 }
 
 describe('uncollected exec terminal results', () => {
@@ -137,12 +155,163 @@ describe('uncollected exec terminal results', () => {
     ).toMatchObject({ status: 'completed', stdout: 'must survive', exitCode: 0 });
   });
 
-  it('bounds running and uncollected results together and releases them on collection or cleanup', async () => {
+  it('releases the live slot after output closes without waiting for terminal collection', async () => {
     const { tool, owner, start } = await fixture(1);
     const pending = await start();
-    pending.close();
+    expect(pending.result).toMatchObject({ status: 'running', reason: 'steer' });
+    pending.exit(3);
+    await expect(start('child')).rejects.toMatchObject({ code: 'MAR_AGENT_PROCESS_LIMIT' });
+    pending.state.stdout.write('after exit');
+    pending.close(3);
+
+    const next = await start('child');
+    expect(next.result.status).toBe('running');
     await expect(start()).rejects.toMatchObject({ code: 'MAR_AGENT_PROCESS_LIMIT' });
-    await tool.execute({ action: 'poll', processId: pending.result.processId }, undefined, owner);
+    const handle = { action: 'poll', processId: pending.result.processId };
+    await expect(
+      tool.execute(handle, undefined, { ...owner, sessionId: 'child' })
+    ).rejects.toMatchObject({
+      code: 'MAR_AGENT_PROCESS_NOT_FOUND'
+    });
+    await expect(tool.execute(handle, undefined, owner)).resolves.toMatchObject({
+      status: 'completed',
+      stdout: 'after exit',
+      exitCode: 3
+    });
+    await expect(tool.execute(handle, undefined, owner)).resolves.toMatchObject({ cached: true });
+  });
+
+  it('releases the live slot after the bounded output grace when no close arrives', async () => {
+    const { tool, owner, start } = await fixture(1);
+    const pending = await start();
+    vi.useFakeTimers();
+    pending.exit();
+    pending.state.stderr.write('tail');
+    await vi.advanceTimersByTimeAsync(TOOL_EXECUTION_LIMITS.execTerminationGraceMs);
+    expect((await start()).result.status).toBe('running');
+    await expect(
+      tool.execute({ action: 'poll', processId: pending.result.processId }, undefined, owner)
+    ).resolves.toMatchObject({ status: 'completed', stderr: 'tail', exitCode: 0 });
+  });
+
+  it('does not report a terminal result during timeout teardown', async () => {
+    const { tool, owner, start } = await fixture(1);
+    vi.useFakeTimers();
+    const pending = await start(owner.sessionId, 1);
+    pending.state.stdout.write('early');
+    await vi.advanceTimersByTimeAsync(1);
+    const handle = { action: 'poll', processId: pending.result.processId };
+    await expect(tool.execute(handle, undefined, owner, stopWaiting)).resolves.toMatchObject({
+      status: 'running',
+      waitOutcome: 'interrupted',
+      reason: 'steer',
+      stdout: 'early'
+    });
+    expect(tool.listSessionResources(owner.sessionId)).toMatchObject([{ status: 'running' }]);
+    await expect(start()).rejects.toMatchObject({ code: 'MAR_AGENT_PROCESS_LIMIT' });
+    pending.state.stdout.write('late');
+    pending.close(3);
+
+    expect((await start()).result.status).toBe('running');
+    const terminal = await tool.execute(handle, undefined, owner);
+    expect(terminal).toMatchObject({ status: 'cancelled', stdout: 'late', exitCode: 3 });
+    expect(terminal.cached).toBeUndefined();
+  });
+
+  it('starts the output grace for a shell that exited before the executor returned it', async () => {
+    const { tool, owner, start, onNextSpawn } = await fixture(1);
+    vi.useFakeTimers();
+    onNextSpawn((process) => process.exit(7));
+    const pending = await start();
+    await expect(start()).rejects.toMatchObject({ code: 'MAR_AGENT_PROCESS_LIMIT' });
+    await vi.advanceTimersByTimeAsync(TOOL_EXECUTION_LIMITS.execTerminationGraceMs);
+    expect((await start()).result.status).toBe('running');
+    await expect(
+      tool.execute({ action: 'poll', processId: pending.result.processId }, undefined, owner)
+    ).resolves.toMatchObject({ status: 'completed', exitCode: 7 });
+  });
+
+  it('evicts the oldest uncollected terminal independently of live slots and collected replays', async () => {
+    const { tool, owner, start, onNextSpawn } = await fixture(1);
+    const poll = (processId: string) =>
+      tool.execute({ action: 'poll', processId }, undefined, owner);
+    const replay = await start();
+    replay.close();
+    await poll(replay.result.processId);
+
+    const oldest = await start();
+    oldest.close();
+    const retained = await start();
+    retained.state.stdout.write('keep');
+    retained.close();
+    for (let i = 1; i < TOOL_EXECUTION_LIMITS.execMaxUncollectedResults; i++) {
+      const process = await start('child');
+      process.close();
+    }
+    // A short foreground command returns its terminal output directly without evicting another result.
+    onNextSpawn((process) => setImmediate(() => process.close()));
+    await expect(tool.execute({ command: 'foreground' }, undefined, owner)).resolves.toMatchObject({
+      status: 'completed',
+      exitCode: 0
+    });
+    const active = await start();
+    expect(active.result.status).toBe('running');
+    const cancel = tool.execute(
+      { action: 'cancel', processId: active.result.processId },
+      undefined,
+      owner
+    );
+    active.close();
+    await expect(cancel).resolves.toMatchObject({ status: 'cancelled' });
+    expect(tool.listSessionResources('child')).toHaveLength(
+      TOOL_EXECUTION_LIMITS.execMaxUncollectedResults - 1
+    );
+    await expect(poll(oldest.result.processId)).rejects.toMatchObject({
+      code: 'MAR_AGENT_PROCESS_NOT_FOUND'
+    });
+    await expect(poll(retained.result.processId)).resolves.toMatchObject({
+      stdout: 'keep',
+      exitCode: 0
+    });
+    await expect(poll(replay.result.processId)).resolves.toMatchObject({ cached: true });
+  });
+
+  it.each(['collects', 'aborts'] as const)(
+    'enforces uncollected capacity after an active poll %s',
+    async (outcome) => {
+      const { tool, owner, start } = await fixture(1);
+      const poll = (processId: string, signal?: AbortSignal) =>
+        tool.execute({ action: 'poll', processId }, signal, owner);
+      const oldest = await start();
+      oldest.state.stdout.write('oldest');
+      oldest.close();
+      for (let i = 1; i < TOOL_EXECUTION_LIMITS.execMaxUncollectedResults; i++) {
+        const process = await start();
+        process.close();
+      }
+
+      const foreground = await start();
+      const { processId } = foreground.result;
+      foreground.state.stdout.write('newest');
+      const controller = new AbortController();
+      const collecting = poll(processId, controller.signal);
+      if (outcome === 'aborts') controller.abort(new Error('stop polling'));
+      foreground.close();
+      if (outcome === 'collects') {
+        await expect(collecting).resolves.toMatchObject({ stdout: 'newest', exitCode: 0 });
+        await expect(poll(oldest.result.processId)).resolves.toMatchObject({ stdout: 'oldest' });
+      } else {
+        await expect(collecting).rejects.toThrow('stop polling');
+        await expect(poll(oldest.result.processId)).rejects.toMatchObject({
+          code: 'MAR_AGENT_PROCESS_NOT_FOUND'
+        });
+        await expect(poll(processId)).resolves.toMatchObject({ stdout: 'newest', exitCode: 0 });
+      }
+    }
+  );
+
+  it('drops uncollected handles on explicit cancel and Session cleanup', async () => {
+    const { tool, owner, start } = await fixture(1);
     const cancelled = await start();
     cancelled.close();
     await tool.execute(
@@ -164,6 +333,34 @@ describe('uncollected exec terminal results', () => {
 });
 
 describe('exec terminal replay capacity', () => {
+  it('does not return an empty terminal when replay fills between two polls', async () => {
+    const { tool, owner, start } = await fixture(1);
+    const terminal = async (stdout: string) => {
+      const process = await start();
+      process.state.stdout.write(stdout);
+      process.close();
+      return process.result.processId;
+    };
+    const poll = (processId: string) =>
+      tool.execute({ action: 'poll', processId }, undefined, owner);
+    const target = await terminal('target');
+    const others = [];
+    for (let i = 0; i < TOOL_EXECUTION_LIMITS.execMaxCompletedResults; i++) {
+      others.push(await terminal(`other ${i}`));
+    }
+
+    // These polls all obtain a terminal reference before any of them consumes a result.
+    const first = poll(target);
+    const fillReplay = others.map(poll);
+    const later = poll(target);
+    const unavailable = expect(later).rejects.toMatchObject({
+      code: 'MAR_AGENT_PROCESS_NOT_FOUND'
+    });
+    await expect(first).resolves.toMatchObject({ stdout: 'target', status: 'completed' });
+    await Promise.all(fillReplay);
+    await unavailable;
+  });
+
   it.each(['running', 'completed', 'running with a pending poll'] as const)(
     'discards only the target replay on explicit cancel when the process is %s',
     async (state) => {
@@ -202,7 +399,7 @@ describe('exec terminal replay capacity', () => {
         expect(await poll(replay)).toMatchObject({ cached: true, stdout: `kept ${i}` });
       }
 
-      // A genuine collection releases the live slot and evicts exactly the oldest replay.
+      // A genuine collection evicts exactly the oldest replay.
       const newest = await collect('new replay');
       await expect(poll(replays[0]!)).rejects.toMatchObject({
         code: 'MAR_AGENT_PROCESS_NOT_FOUND'

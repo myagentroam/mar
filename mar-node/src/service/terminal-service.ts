@@ -48,11 +48,23 @@ export class TerminalService {
     });
   }
 
+  /**
+   * Opens the desktop pipe for one account.
+   *
+   * A v2 Node only speaks v2 framing, so the version is required rather than
+   * defaulted: a legacy client that omits it would otherwise attach and then
+   * misread frames. The Server forwards genuine legacy requests to legacy
+   * Nodes; there is no translation layer here.
+   */
   openComputer(data: unknown, open: Parameters<TerminalManager['openComputer']>[0]): unknown {
     const userId = requireUserId(data);
+    const requested = (data as { readonly apiVersion?: unknown } | null | undefined)?.apiVersion;
+    if (requested !== 2) throw new Error('COMPUTER_USE_API_VERSION_UNSUPPORTED');
     const terminal = this.terminalManager.openComputer(open);
     this.terminalOwners.set(terminal.id, { userId, computer: true });
-    return { terminal };
+    // The CLI protocol version is part of the open receipt so the Server can
+    // refuse a v2 client against a legacy Node before any desktop frame flows.
+    return { terminal, apiVersion: 2 };
   }
 
   operations(): Readonly<Record<string, NodeOperationHandler>> {

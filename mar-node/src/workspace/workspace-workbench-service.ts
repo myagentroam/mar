@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { isAbsolute, win32 } from 'node:path';
 import {
   directTransferDescriptorSchema,
+  workspaceChangeHeadRestoreSchema,
   type DirectTransferDescriptor
 } from '@myagentroam/protocol';
 import type { NodeWorkspace } from './contracts.js';
@@ -19,7 +20,8 @@ import {
   resolveGitRepository,
   resolveGitRepositoryTarget,
   resolveWorkspaceGitRoot,
-  restoreCurrentChange
+  restoreCurrentChange,
+  restoreChangesToHead
 } from './git.js';
 import { normalizeFilePreviewPath } from './files.js';
 import { WorkspaceChangeService } from './workspace-change-service.js';
@@ -295,22 +297,43 @@ export class WorkspaceWorkbenchService {
   }
 
   private async restoreChange(input: Record<string, unknown>): Promise<unknown> {
+    const { path, state } = input;
+    const headSelection =
+      'restoreToHead' in input ? workspaceChangeHeadRestoreSchema.safeParse(input) : undefined;
     if (
       typeof input.workspaceId !== 'string' ||
-      typeof input.path !== 'string' ||
       (input.repositoryPath !== undefined && typeof input.repositoryPath !== 'string') ||
-      (input.worktreePath !== undefined && typeof input.worktreePath !== 'string') ||
-      (input.state !== 'STAGED' && input.state !== 'UNSTAGED' && input.state !== 'UNTRACKED')
+      (input.worktreePath !== undefined && typeof input.worktreePath !== 'string')
     )
       throw new Error('GIT_CHANGE_RESTORE_UNAVAILABLE');
     const workspace = this.gitWorkspace(input.workspaceId);
+    let restore: (repository: string) => Promise<void>;
+    if (headSelection?.success)
+      restore = (repository) => restoreChangesToHead(repository, headSelection.data.restoreToHead);
+    else if (
+      headSelection === undefined &&
+      !('paths' in input) &&
+      typeof path === 'string' &&
+      (state === 'STAGED' || state === 'UNSTAGED' || state === 'UNTRACKED')
+    )
+      restore = (repository) => restoreCurrentChange(repository, path, state);
+    else throw new Error('GIT_CHANGE_RESTORE_UNAVAILABLE');
     const repository = await resolveGitRepositoryTarget(
       await resolveWorkspaceGitRoot(workspace.path, workspace.includeParentRepository ?? true),
       input.repositoryPath ?? '',
       input.worktreePath
     );
-    await restoreCurrentChange(repository, input.path, input.state);
-    this.options.invalidate(workspace.id);
+    if (headSelection?.success) {
+      // A batch can fail after Git updates some files; drop the snapshot even on failure.
+      try {
+        await restore(repository);
+      } finally {
+        this.options.invalidate(workspace.id);
+      }
+    } else {
+      await restore(repository);
+      this.options.invalidate(workspace.id);
+    }
     return { restored: true };
   }
 

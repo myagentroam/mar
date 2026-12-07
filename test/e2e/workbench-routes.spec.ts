@@ -1350,6 +1350,46 @@ test('Fixed Workbench routes require Admin authorization and Files and Changes n
     respond(socket, worktreeRestoreCommand, { restored: true });
     expect((await worktreeRestoreRequest).json()).toEqual({ restored: true });
 
+    const batchRestore = app.inject({
+      method: 'POST',
+      url: '/api/workspaces/workspace-1/changes/restore',
+      headers,
+      payload: {
+        nodeId,
+        worktreePath: linkedWorktreePath,
+        restoreToHead: { paths: ['src/linked.ts', 'src/[draft].ts'], removeAdded: [] }
+      }
+    });
+    const batchCommand = await message(socket);
+    expect(batchCommand.payload).toMatchObject({
+      operation: 'workspace.change.restore',
+      data: {
+        workspaceId: 'workspace-1',
+        worktreePath: linkedWorktreePath,
+        restoreToHead: { paths: ['src/linked.ts', 'src/[draft].ts'], removeAdded: [] }
+      }
+    });
+    respond(socket, batchCommand, { restored: true });
+    expect((await batchRestore).json()).toEqual({ restored: true });
+    for (const selection of [
+      { restoreToHead: { paths: ['src/../other.ts'], removeAdded: [] } },
+      { restoreToHead: { paths: ['src/linked.ts'], removeAdded: ['outside.ts'] } },
+      {
+        restoreToHead: { paths: ['src/linked.ts'], removeAdded: [] },
+        path: 'src/linked.ts',
+        state: 'STAGED'
+      }
+    ]) {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/workspaces/workspace-1/changes/restore',
+        headers,
+        payload: { nodeId, ...selection }
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({ error: { code: 'GIT_CHANGE_RESTORE_UNAVAILABLE' } });
+    }
+
     expect(
       (
         await app.inject({

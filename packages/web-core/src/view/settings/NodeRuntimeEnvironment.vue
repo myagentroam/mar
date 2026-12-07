@@ -79,7 +79,9 @@ function computerUseStatus(capability: ComputerUseCapability): string {
           {{ computerUseStatus(computerUse) }}
         </MarTag>
         <span class="runtime-command-version">{{
-          translate('generated.nodeRuntimeEnvironment.pyAutoGui')
+          computerUse.backend === 'CUA'
+            ? translate('generated.nodeRuntimeEnvironment.cuaDriver')
+            : translate('generated.nodeRuntimeEnvironment.pyAutoGui')
         }}</span>
       </div>
       <div v-for="row in rows" :key="row.id" class="runtime-command-row">

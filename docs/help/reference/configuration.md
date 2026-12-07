@@ -1,6 +1,6 @@
 ---
 title: 配置项参考
-lastUpdated: 2026-11-12
+lastUpdated: 2026-12-07
 ---
 
 # 配置项参考
@@ -25,7 +25,7 @@ lastUpdated: 2026-11-12
 | `conversationHosting.enabled`                        | Node 私有 JSON | 是否在 Linux Node 启用 Bubblewrap 托管对话；支持的 Node 可由管理页写入                  | 安全敏感；管理页热启停 |
 | `conversationHosting.storeDirectory`                 | Node 私有 JSON | `dataDirectory` 内的托管对话相对目录；启用时必填                                        | 路径敏感；重启 Node    |
 | `conversationHosting.inactiveRetentionDays`          | Node 私有 JSON | 自动永久清理非活跃对话的阈值，默认 60，范围 1–365 天                                    | 数据保留；重启 Node    |
-| `computerUse.enabled`                                | Node 私有 JSON | 是否授权 Node 使用受管 Python/PyAutoGUI 控制交互桌面，默认关闭                          | 安全敏感；管理页热启停 |
+| `computerUse.enabled`                                | Node 私有 JSON | 是否授权 Node 使用受管 Cua Driver 控制交互桌面，默认关闭                                | 安全敏感；管理页热启停 |
 | `MAR_CLAUDE_CONTEXT_WINDOW_TOKENS`                   | Node 服务环境  | Claude Code 上下文窗口显示上限                                                          | 否；重启 Node          |
 | `MAR_AGENT_WEB_FETCH_ALLOW_UNTRUSTED_TLS`            | Node 服务环境  | 默认 `1`；设为 `0` 时要求 MAR Agent Web Fetch 校验 HTTPS 证书                           | 安全敏感；重启 Node    |
 
@@ -39,7 +39,7 @@ Node 配置还会在首次注册后写入 Node ID 与凭据，应按敏感文件
 
 托管目录必须是 `dataDirectory` 内的非空相对路径，不能使用绝对路径、`.`、`..` 或越界片段。支持的在线 Linux Node 可由系统管理员在节点详情启用或禁用；启用会保留既有目录和保留天数配置，缺失时使用 `hosted-conversations` 与 60 天默认值，并立即热初始化。禁用保留现有目录、SQLite 索引和会话历史；但只要有活动或启动中的托管 Run，Node 就会拒绝禁用，不会取消用户对话。变更目录或保留天数前应停止 Node、完成备份并确认不会留下另一份无人管理的数据。自动非活跃清理按阈值永久删除候选会话；用户确认删除对话后也会立即永久删除，不保留恢复期。
 
-`computerUse.enabled` 缺失时按 `false` 处理，应通过节点详情开关管理而不是手工编辑。开启后 Node 异步下载或复用固定版本的 npm 受管 Runtime，校验后安装到私有目录并探测当前交互桌面；不会调用 pip 或回退到系统/Workspace Python。包未发布、下载失败或损坏时能力保持不可用并报告稳定原因。`computerUse.runtimeExecutable` 只保留给开发和验证覆盖，不应用于生产配置。
+`computerUse.enabled` 缺失时按 `false` 处理，应通过节点详情开关管理而不是手工编辑。开启后 Node 异步下载或复用固定版本的 npm 受管 Runtime，校验后安装到私有目录并探测当前交互桌面；不会调用 pip 或回退到系统/Workspace Python。包未发布、下载失败或损坏时能力保持不可用并报告稳定原因。从旧版本迁移时，删除 `computerUse.runtimeExecutable`，再启用 Computer Use；旧路径不会作为 Cua Runtime 使用。
 
 使用 `git@host:owner/repo.git` 技能源时，Server 以自身运行用户执行非交互 Git 读取。Compose 将 `MAR_SERVER_SSH_DIR` 指向的部署账号完整 `.ssh` 目录只读挂载到 `/home/node/.ssh`；目录必须使用绝对路径，部署账号 UID 应与容器 `node` 用户默认 UID `1000` 一致，`IdentityFile` 应使用 `~/.ssh/` 下的容器可见路径。Server 镜像内置 Git 与 OpenSSH 客户端，但不会保存、修改或分发这些 SSH 文件。技能源请求固定跳过 SSH 主机指纹校验，不依赖 `known_hosts`。
 

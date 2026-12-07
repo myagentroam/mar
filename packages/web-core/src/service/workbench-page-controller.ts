@@ -741,12 +741,16 @@ export function createWorkbenchPageController<
   function openSchedules(
     session: import('../view/schedule/scheduled-task-navigation.js').ScheduleSessionContext
   ): void {
-    setScheduleLocation({ section: 'all', session });
+    setScheduleLocation({ section: 'mine', session });
     if (view.value !== 'schedules') selectNavigation('schedules');
   }
 
-  function selectScheduleSection(section: typeof scheduleLocation.value.section): void {
-    if (view.value === 'schedules') setScheduleLocation({ section });
+  function selectScheduleSection(
+    section: typeof scheduleLocation.value.section,
+    ownership?: typeof scheduleLocation.value.ownership
+  ): void {
+    if (view.value === 'schedules')
+      setScheduleLocation({ section, ...(ownership && { ownership }) });
   }
 
   watch(view, (next, previous) => {

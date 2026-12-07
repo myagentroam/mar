@@ -11,7 +11,7 @@ export function hasMarctlContext(environment: Readonly<Record<string, string>>):
 }
 
 export const marctlManagementDescription =
-  'Use marctl to manage MAR Agent session settings (model, effort, title, and persistent prompts) and Workspace scheduled tasks, read paginated public history, discover authorized MAR Nodes, execute commands or transfer files on those Nodes, or operate remote desktops with PyAutoGUI. Use native agent_* tools for other Agent lifecycle and collaboration operations.';
+  'Use marctl to manage MAR Agent session settings (model, effort, title, and persistent prompts) and Workspace scheduled tasks, read paginated public history, discover authorized MAR Nodes, execute commands or transfer files on those Nodes, or run desktop scripts on a remote Computer Use desktop. Use native agent_* tools for other Agent lifecycle and collaboration operations.';
 
 const marctlHistory =
   'Use marctl agents history <id> [--cursor <cursor>] [--limit <1..100>] --json to read public history on demand; agents view returns state, Goal and recent activity only.';
@@ -31,7 +31,7 @@ const marctlSchedule = [
 ].join('\n\n');
 
 const marctlComputer =
-  'Use marctl computer <node> <existing-output-directory> for remote Python/PyAutoGUI on a Node with remote Computer Use enabled. It uses the same Node permission and CLI credentials as SSH. Keep stdin open and send one JSON line at a time, starting with {"code":""}. Read observationId and local PNG paths (images) from stdout; for coordinate-based scripts, send Python in code and pass the latest observationId as basedOnObservationId. Close stdin when done. On OUTCOME_UNKNOWN, reconnect and observe; do not replay.';
+  'Use marctl computer <node> <existing-output-directory> for a remote Computer Use desktop on a Node with Computer Use enabled. Each request is one JSON line, for example {\"code\":\"return await cua.listWindows()\"}. code is an async JavaScript function body for the native Cua script engine: it sees the upstream cua namespace (cua.call, cua.getApp, cua.listApps, cua.listWindows, cua.sleep, cua.launch) plus mar.screenshot() for the primary display. Return JSON; Cua retains the last two screenshot PNGs and the CLI prints their local paths. Keep stdin open, read the report from stdout, and close stdin when done. Closing stdin stops further dispatch, but a script already sent runs until it finishes on its own; on OUTCOME_UNKNOWN inspect the desktop and do not replay.';
 
 export const marctlManagementInstructions = [
   '## MAR Workspace management',
@@ -40,8 +40,9 @@ export const marctlManagementInstructions = [
   marctlHistory,
   marctlSessionSettings,
   marctlSchedule,
-  'marctl nodes lists authorized Nodes; marctl ssh executes remote commands and marctl scp transfers files. Use marctl help agents, nodes, ssh, scp or computer for options.',
+
   marctlComputer,
+  'marctl nodes lists authorized Nodes; marctl ssh executes remote commands and marctl scp transfers files. Use marctl help agents, nodes, ssh, scp or computer for options.',
   marctlSafety
 ].join('\n\n');
 
@@ -63,6 +64,5 @@ export const marctlInstructions = [
   marctlSessionSettings,
   marctlSchedule,
   'marctl nodes, ssh and scp use authorized Nodes.',
-  marctlComputer,
   marctlSafety
 ].join('\n\n');

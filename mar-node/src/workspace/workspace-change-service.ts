@@ -162,22 +162,23 @@ export class WorkspaceChangeService {
               throw new Error('GIT_REPOSITORY_UNREADABLE');
           }
           const summary = await readCurrentChangesSummary(repository, true);
-          const changes = (
-            await mapWithConcurrency(
-              summary.changes,
-              CHANGE_VISIBILITY_CONCURRENCY,
-              async (change) => ({
-                change,
-                visible: await isWorkspaceChangeVisible(
-                  repository,
-                  change.path,
-                  change.untrackedDirectory
-                )
-              })
-            )
-          )
-            .filter(({ visible }) => visible)
-            .map(({ change }) => change);
+          const visibility = await mapWithConcurrency(
+            summary.changes,
+            CHANGE_VISIBILITY_CONCURRENCY,
+            async (change) => ({
+              change,
+              visible: await isWorkspaceChangeVisible(
+                repository,
+                change.path,
+                change.untrackedDirectory
+              )
+            })
+          );
+          const changes = visibility.flatMap(({ change, visible }) => (visible ? [change] : []));
+          // A hidden tracked path must not turn directory restore into a partial success.
+          const incomplete =
+            summary.changesTruncated ||
+            visibility.some(({ change, visible }) => !visible && change.state !== 'UNTRACKED');
           return {
             repositoryPath,
             repositoryName:
@@ -187,7 +188,7 @@ export class WorkspaceChangeService {
             ...(summary.tracking === undefined ? {} : { tracking: summary.tracking }),
             dirty: summary.changes.length > 0,
             status: summary.changes.length > 0 ? 'DIRTY' : 'CLEAN',
-            ...(summary.changesTruncated ? { changesTruncated: true } : {}),
+            ...(incomplete ? { changesTruncated: true } : {}),
             changes
           };
         };
@@ -334,13 +335,7 @@ export class WorkspaceChangeService {
             prunable: worktree.prunable
           };
         });
-        const decorate = (change: (typeof root.changes)[number]) => ({
-          ...change,
-          additions: null,
-          deletions: null,
-          binary: false,
-          diffAvailable: true
-        });
+        const gitlinks = new Set(children.map(({ repositoryPath }) => repositoryPath));
         let remainingChanges = CHANGE_RESULT_LIMIT;
         const repositories = [
           {
@@ -364,7 +359,22 @@ export class WorkspaceChangeService {
           // Keep directory records out of file changes so older clients cannot offer file actions.
           for (const { untrackedDirectory, ...change } of entries) {
             if (untrackedDirectory) untrackedDirectories.push(change.path);
-            else changes.push(decorate(change));
+            else
+              changes.push({
+                ...change,
+                ...(repository.source !== 'WORKTREE' &&
+                gitlinks.has(
+                  repository.repositoryPath === ''
+                    ? change.path
+                    : `${repository.repositoryPath}/${change.path}`
+                )
+                  ? { restoreUnavailable: 'SUBMODULE' as const }
+                  : {}),
+                additions: null,
+                deletions: null,
+                binary: false,
+                diffAvailable: true
+              });
           }
           return {
             ...repository,
@@ -378,6 +388,7 @@ export class WorkspaceChangeService {
         });
         const value = {
           repositoryRoot,
+          restoreToHead: true,
           workspace: {
             id: workspace.id,
             path: workspace.path,

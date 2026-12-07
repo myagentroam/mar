@@ -1,8 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
 import {
-  access,
   cp,
   lstat,
   mkdir,
@@ -18,16 +16,18 @@ import { createRequire } from 'node:module';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { computerUseRuntimeExecutable, nodeDataDirectory, type NodeConfig } from './config.js';
+import { nodeDataDirectory, type NodeConfig } from './config.js';
 import { computerUseRuntimeVersion } from './computer-use-runtime-version.js';
+import { CUA_DRIVER_ENTRY } from './computer-use/cua-adapter.js';
 
 const manifestSchema = z
   .object({
-    formatVersion: z.literal(1),
+    formatVersion: z.literal(2),
     runtimeVersion: z.string().trim().min(1).max(128),
     platform: z.enum(['win32', 'darwin', 'linux']),
     architecture: z.enum(['x64', 'arm64']),
-    executable: z.string().trim().min(1).max(512),
+    // The managed manifest must describe the same entry the adapter will import.
+    entry: z.literal(CUA_DRIVER_ENTRY),
     files: z
       .array(
         z
@@ -113,17 +113,14 @@ export class ManagedComputerUseRuntime {
     return this.#ensurePromise;
   }
 
+  /**
+   * Returns the activated runtime directory, not an executable. The Cua SDK is
+   * loaded from that directory's own `node_modules` so the managed artifact
+   * owns its native library layout; nothing resolves from the host `PATH`.
+   */
   async #ensure(): Promise<string> {
     const config = this.config();
     if (config === undefined) throw new ComputerUseRuntimeError('NODE_CONFIG_UNAVAILABLE');
-    if (config.computerUse?.runtimeExecutable !== undefined) {
-      const executable = computerUseRuntimeExecutable(config, this.configPath, this.platform);
-      if (executable === undefined) throw new ComputerUseRuntimeError('COMPUTER_RUNTIME_MISSING');
-      await access(executable).catch((cause) => {
-        throw new ComputerUseRuntimeError('COMPUTER_RUNTIME_MISSING', { cause });
-      });
-      return executable;
-    }
     const runtimePackage =
       runtimePackages[`${this.platform}-${this.architecture}` as keyof typeof runtimePackages];
     if (runtimePackage === undefined)
@@ -139,11 +136,11 @@ export class ManagedComputerUseRuntime {
       runtimeRoot,
       `${runtimePackage.version}-${this.platform}-${this.architecture}`
     );
-    const currentExecutable = await this.#currentExecutable(current, runtimePackage.version);
-    if (currentExecutable !== undefined) return currentExecutable;
+    const currentDirectory = await this.#currentDirectory(current, runtimePackage.version);
+    if (currentDirectory !== undefined) return currentDirectory;
 
     return this.#withInstallLock(runtimeRoot, async () => {
-      const lockedCurrent = await this.#currentExecutable(current, runtimePackage.version);
+      const lockedCurrent = await this.#currentDirectory(current, runtimePackage.version);
       if (lockedCurrent !== undefined) return lockedCurrent;
       const packageStaging = resolve(runtimeRoot, `.package-${randomUUID()}`);
       const staging = resolve(runtimeRoot, `.staging-${randomUUID()}`);
@@ -165,9 +162,9 @@ export class ManagedComputerUseRuntime {
         try {
           await rename(staging, current);
         } catch (error) {
-          if (!(await this.#currentExecutable(current, runtimePackage.version))) throw error;
+          if (!(await this.#currentDirectory(current, runtimePackage.version))) throw error;
         }
-        return resolve(current, manifest.executable);
+        return current;
       } catch (cause) {
         await rm(staging, { recursive: true, force: true });
         if (cause instanceof ComputerUseRuntimeError) throw cause;
@@ -178,7 +175,7 @@ export class ManagedComputerUseRuntime {
     });
   }
 
-  async #currentExecutable(directory: string, runtimeVersion: string): Promise<string | undefined> {
+  async #currentDirectory(directory: string, runtimeVersion: string): Promise<string | undefined> {
     try {
       const manifest = await this.#readManifest(directory);
       if (
@@ -188,7 +185,7 @@ export class ManagedComputerUseRuntime {
       )
         return undefined;
       await this.#verify(directory, manifest);
-      return resolve(directory, manifest.executable);
+      return directory;
     } catch {
       return undefined;
     }
@@ -236,13 +233,9 @@ export class ManagedComputerUseRuntime {
     );
     if (actualPaths.size !== paths.size || [...actualPaths].some((path) => !paths.has(path)))
       throw new ComputerUseRuntimeError('COMPUTER_RUNTIME_MANIFEST_INVALID');
-    const executable = safeRuntimePath(directory, manifest.executable);
-    if (!paths.has(executable) || !(await stat(executable)).isFile())
+    const entry = safeRuntimePath(directory, manifest.entry);
+    if (!paths.has(entry) || !(await stat(entry)).isFile())
       throw new ComputerUseRuntimeError('COMPUTER_RUNTIME_MANIFEST_INVALID');
-    if (this.platform !== 'win32')
-      await access(executable, constants.X_OK).catch((cause) => {
-        throw new ComputerUseRuntimeError('COMPUTER_RUNTIME_INTEGRITY_FAILED', { cause });
-      });
   }
 
   async #verifyPackageMetadata(packageRoot: string, runtimePackage: RuntimePackage): Promise<void> {

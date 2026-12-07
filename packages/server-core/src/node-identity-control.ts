@@ -50,10 +50,12 @@ export class NodeIdentityControl {
   }
   protected async onNodeCapabilities(
     nodeId: string,
-    capabilities: NodeCapabilities
+    capabilities: NodeCapabilities,
+    firstReconciliation: boolean
   ): Promise<void> {
     void nodeId;
     void capabilities;
+    void firstReconciliation;
   }
   protected onBusinessAdmissionRevoked(nodeId: string): void {
     void nodeId;
@@ -300,7 +302,7 @@ export class NodeIdentityControl {
               toStoredCapabilities(capabilities)
             );
             if (this.sockets.get(currentNodeId) !== socket) return;
-            await this.onNodeCapabilities(currentNodeId, capabilities);
+            await this.onNodeCapabilities(currentNodeId, capabilities, firstReconciled);
             if (this.sockets.get(currentNodeId) !== socket) return;
             // Both periodic and connection-entry checks must see the reconciled attempt.
             // The hook only queues work: never await a Node round-trip under the identity lock.

@@ -158,7 +158,6 @@ it('does not let empty content, lifecycle, heartbeat or usage events keep a requ
 
 it.each<ModelEvent>([
   { type: 'text.delta', itemId: 'text', phase: 'commentary', delta: 'Working.' },
-  { type: 'output.delta' },
   { type: 'reasoning.completed', representation: 'summary', itemId: 'thinking', text: 'Summary.' },
   { type: 'text.completed', itemId: 'text', text: 'Working.' },
   { type: 'client_tool.call', callId: 'call', name: 'read', arguments: {} }
@@ -168,7 +167,12 @@ it.each<ModelEvent>([
     const f = fixture(async function* (signal) {
       for (let i = 0; i < 3; i++) {
         await pause(150_000, signal);
-        yield progress;
+        // Distinct summary items and call IDs are fresh progress; replays are not.
+        yield progress.type === 'client_tool.call'
+          ? { ...progress, callId: `call-${i}` }
+          : 'itemId' in progress && progress.type !== 'text.delta'
+            ? { ...progress, itemId: `${progress.itemId}-${i}` }
+            : progress;
       }
       await pause(900_000, signal);
     });
@@ -183,6 +187,20 @@ it.each<ModelEvent>([
     expect(run.failure()).toMatchObject({ details: { reason: 'MODEL_PROGRESS_TIMEOUT' } });
   }
 );
+
+it('counts a private delta as generation progress before the ten-minute fallback', async () => {
+  const f = fixture(async function* (signal) {
+    await pause(150_000, signal);
+    yield { type: 'output.delta' };
+    await pause(900_000, signal);
+  });
+  const run = collect(f.turn.start(f.request, f.parent.signal));
+  await vi.advanceTimersByTimeAsync(329_999);
+  expect(f.signal().aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  await run.done;
+  expect(run.failure()).toMatchObject({ details: { reason: 'MODEL_PROGRESS_TIMEOUT' } });
+});
 
 it('does not refresh progress for duplicate hosted-tool states', async () => {
   const f = fixture(async function* (signal) {
@@ -204,6 +222,180 @@ it('does not refresh progress for duplicate hosted-tool states', async () => {
   expect(f.signal().aborted).toBe(true);
   await run.done;
   expect(run.failure()).toMatchObject({ details: { reason: 'MODEL_PROGRESS_TIMEOUT' } });
+});
+
+it('aborts at ten minutes when only private deltas and blank text keep streaming', async () => {
+  const f = fixture(async function* (signal) {
+    for (let i = 0; ; i++) {
+      await pause(50_000, signal);
+      if (i % 2 === 0) yield { type: 'output.delta' };
+      else yield { type: 'text.delta', itemId: 'blank', phase: 'commentary', delta: ' \n' };
+    }
+  });
+  const run = collect(f.turn.start(f.request, f.parent.signal));
+  await vi.advanceTimersByTimeAsync(599_999);
+  expect(f.signal().aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(f.signal().aborted).toBe(true);
+  await run.done;
+  expect(run.failure()).toMatchObject({
+    code: 'MAR_AGENT_MODEL_TIMEOUT',
+    details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' },
+    retryable: false
+  });
+  expect(f.parent.signal.aborted).toBe(false);
+  expect(f.closed()).toBe(true);
+  await expect(
+    recoverModelStream(run.failure(), f.request.retryState!, f.parent.signal)
+  ).resolves.toBe(false);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('does not let a replayed summary postpone the ten-minute limit', async () => {
+  const summary: ModelEvent = {
+    type: 'reasoning.completed',
+    representation: 'summary',
+    itemId: 'same-summary',
+    text: 'Summary.'
+  };
+  const f = fixture(async function* (signal) {
+    for (;;) {
+      await pause(60_000, signal);
+      yield summary;
+    }
+  });
+  const run = collect(f.turn.start(f.request, f.parent.signal));
+  await vi.advanceTimersByTimeAsync(659_999);
+  expect(f.signal().aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  await run.done;
+  expect(run.failure()).toMatchObject({ details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' } });
+});
+
+it('shares the visible-progress budget across retries but starts fresh for the next step', async () => {
+  let requests = 0;
+  const f = fixture(async function* (signal) {
+    const retry = ++requests;
+    for (let i = 0; ; i++) {
+      await pause(100_000, signal);
+      if (retry === 1 && i === 3) throw new Error('First stream disconnected.');
+      yield { type: 'output.delta' };
+    }
+  });
+  const first = collect(f.turn.start(f.request, f.parent.signal));
+  await vi.advanceTimersByTimeAsync(400_000);
+  await first.done;
+  expect(first.failure()).toMatchObject({ message: 'First stream disconnected.' });
+  const retry = collect(f.turn.start(f.request, f.parent.signal));
+  await vi.advanceTimersByTimeAsync(199_999);
+  expect(f.signal().aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(f.signal().aborted).toBe(true);
+  await retry.done;
+  expect(retry.failure()).toMatchObject({ details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' } });
+  const next = collect(
+    f.turn.start({ ...f.request, retryState: { attempts: 0 } }, f.parent.signal)
+  );
+  await vi.advanceTimersByTimeAsync(200_000);
+  expect(f.signal().aborted).toBe(false);
+  f.parent.abort();
+  await next.done;
+});
+
+it('gives the exhausted visible deadline priority over a retryable pull failure', async () => {
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const parent = new AbortController();
+  const retryState = { attempts: 1 };
+  let requestSignal: AbortSignal | undefined;
+  const start = vi.fn(async function* (signal: AbortSignal): AsyncIterable<ModelEvent> {
+    requestSignal = signal;
+    // Settle via microtasks while the watchdog's timer callback cannot run.
+    for (let i = 0; i < 5; i++) {
+      now += 100_000;
+      yield { type: 'output.delta' };
+    }
+    now += 100_000;
+    throw new AgentError('MAR_AGENT_MODEL_TIMEOUT', 'Transport failure.', {
+      details: { reason: 'MODEL_STREAM_IDLE_TIMEOUT' },
+      retryable: true
+    });
+  });
+  try {
+    const run = collect(observeModelProgress(start, parent.signal, retryState));
+    await run.done;
+    expect(run.failure()).toMatchObject({
+      details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' },
+      retryable: false
+    });
+    expect(requestSignal?.reason).toBe(run.failure());
+    const retry = collect(observeModelProgress(start, parent.signal, retryState));
+    await retry.done;
+    expect(retry.failure()).toMatchObject({
+      details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' }
+    });
+    expect(start).toHaveBeenCalledOnce();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('enforces the three-minute generation deadline even when ready pulls starve its timer', async () => {
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const parent = new AbortController();
+  try {
+    const run = collect(
+      observeModelProgress(async function* () {
+        now += 100_000;
+        yield { type: 'unknown', nativeType: 'metadata' };
+        now += 80_000;
+        yield { type: 'text.completed', itemId: 'late', text: 'Late answer.' };
+      }, parent.signal)
+    );
+    await run.done;
+    expect(run.events).toEqual([{ type: 'unknown', nativeType: 'metadata' }]);
+    expect(run.failure()).toMatchObject({
+      details: { reason: 'MODEL_PROGRESS_TIMEOUT' },
+      retryable: true
+    });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('counts distinct citation URLs sharing a provider ID but not replayed citations', async () => {
+  const f = fixture(async function* (signal) {
+    for (let i = 1; ; i++) {
+      await pause(100_000, signal);
+      // Messages can reuse the text block's citation ID for several sources.
+      yield {
+        type: 'citation',
+        citation: { id: 'text-block-citation', url: `https://example.test/${Math.min(i, 2)}` }
+      };
+    }
+  });
+  const run = collect(f.turn.start(f.request, f.parent.signal));
+  await vi.advanceTimersByTimeAsync(799_999);
+  expect(f.signal().aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  await run.done;
+  expect(run.failure()).toMatchObject({ details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' } });
+});
+
+it('allows generation past ten minutes when nonblank text continues to arrive', async () => {
+  const f = fixture(async function* (signal) {
+    for (let i = 0; i < 7; i++) {
+      await pause(100_000, signal);
+      yield { type: 'text.delta', itemId: 'answer', phase: 'final_answer', delta: 'Word. ' };
+    }
+    yield { type: 'completed', reason: 'completed' };
+  });
+  const run = collect(f.turn.start(f.request, f.parent.signal));
+  await vi.advanceTimersByTimeAsync(700_000);
+  await run.done;
+  expect(run.failure()).toBeUndefined();
+  expect(run.events.at(-1)).toEqual({ type: 'completed', reason: 'completed' });
 });
 
 it('preserves caller cancellation rather than classifying it as a retryable timeout', async () => {

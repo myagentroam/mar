@@ -40,6 +40,7 @@ export function domainErrorStatus(code: string): number {
         code === 'CAPABILITY_STALE' ||
         code === 'EVENT_CURSOR_GAP' ||
         code === 'GIT_CHANGE_RESTORE_UNAVAILABLE' ||
+        code === 'GIT_CHANGE_RESTORE_UNVERIFIED' ||
         code === 'RUNNER_UNAVAILABLE' ||
         code === 'RUNNER_RESUME_FAILED' ||
         code === 'EXTERNAL_SESSION_ACTIVE' ||

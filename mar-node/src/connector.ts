@@ -1,4 +1,5 @@
 import { composeWorkspaceApplication } from './application/workspace-application.js';
+import { computerUseRuntimeVersion } from './computer-use-runtime-version.js';
 import { BrowserUseControl } from './browser/browser-use-control.js';
 import { composeSessionProjection } from './application/session-projection-composition.js';
 import { composeWorkspaceResources } from './application/workspace-composition.js';
@@ -30,7 +31,7 @@ import {
 } from '@myagentroam/protocol';
 import {
   loadNodeConfig,
-  computerUseRuntimeExecutable,
+  computerUseRuntimeDirectory,
   directTransferUdpPortRange,
   nodeDataDirectory,
   nodeDatabasePath,
@@ -74,7 +75,7 @@ import { RunnerRegistry } from './runner/runner-registry.js';
 import { OpenCodeRunner } from './runner/opencode-runner.js';
 import { MarAgentRunner } from './runner/mar-agent-runner.js';
 import { MarAgentManagedRunController } from './runner/mar-agent/managed-run-controller.js';
-import { PyAutoGuiComputerUseProvider } from './runner/mar-agent/computer-use.js';
+import { MarComputerUseProvider } from './runner/mar-agent/computer-use.js';
 import { ManagedComputerUseRuntime } from './computer-use-runtime.js';
 import { OpenCodeManagedRunController } from './runner/opencode/managed-run-controller.js';
 import { NodeOperationRouter } from './connection/node-operation-router.js';
@@ -358,7 +359,7 @@ export class NodeConnector {
   private readonly openCodeClient: OpenCodeRunner;
   private readonly marAgentClient: MarAgentRunner;
   private readonly marAgentRunController: MarAgentManagedRunController;
-  private readonly computerUseProvider: PyAutoGuiComputerUseProvider;
+  private readonly computerUseProvider: MarComputerUseProvider;
   private readonly desktopAttachmentRegistry = new DesktopAttachmentRegistry();
   private readonly computerUseEnablement: ComputerUseEnablementService;
   private readonly configMutations = new NodeConfigMutations();
@@ -741,10 +742,17 @@ export class NodeConnector {
     this.marAgentClient.setGeneratedImageRegistrar((session, images) =>
       this.runAttachmentService.registerNative(session, images)
     );
-    this.computerUseProvider = new PyAutoGuiComputerUseProvider(() => {
+    this.computerUseProvider = new MarComputerUseProvider(() => {
       if (this.config?.computerUse?.enabled !== true) return undefined;
-      const runtimeExecutable = computerUseRuntimeExecutable(this.config, this.configPath);
-      return runtimeExecutable === undefined ? undefined : { enabled: true, runtimeExecutable };
+      if (this.config.computerUse.runtimeExecutable !== undefined) return undefined;
+      const runtimeDirectory = computerUseRuntimeDirectory(this.config, this.configPath);
+      return runtimeDirectory === undefined
+        ? undefined
+        : {
+            enabled: true,
+            runtimeDirectory,
+            runtimeVersion: computerUseRuntimeVersion
+          };
     });
     this.managedComputerUseRuntime = new ManagedComputerUseRuntime(
       () => this.config,

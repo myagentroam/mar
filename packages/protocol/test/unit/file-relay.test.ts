@@ -20,8 +20,7 @@ describe('binary file relay', () => {
     const { metadata, payload } = decodeFileRelayFrame(wire);
     expect(metadata.type).toBe('file.response');
     expect(metadata.byteLength).toBe(bytes.length);
-    expect(metadata.envelope).toMatchObject({ payload: { result: { file: { offset: 0 } } } });
-    expect(JSON.stringify(metadata)).not.toContain('255');
+    expect(metadata.envelope.payload).toEqual({ result: { file: { offset: 0 } } });
     expect(Buffer.compare(payload, bytes)).toBe(0);
     expect(() => decodeByteFrame(wire)).toThrow('BYTE_FRAME_LIMIT');
     expect(() => encodeFileRelayFrame({}, new Uint8Array(bytes.length + 1))).toThrow(

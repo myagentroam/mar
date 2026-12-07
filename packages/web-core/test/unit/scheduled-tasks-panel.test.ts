@@ -147,20 +147,27 @@ describe('Scheduled tasks workbench', () => {
   });
 
   it.each([
-    ['mine', false, 'My schedules', 'View and manage your scheduled tasks.'],
-    ['all', false, 'All schedules', 'View all scheduled tasks you have access to.'],
-    ['all', true, 'Session schedules', 'Current session: Build checks'],
-    ['history', true, 'Execution records', 'See when scheduled tasks ran and how they ended.']
+    ['mine', 'owned', false, 'My schedules', 'View and manage your scheduled tasks.'],
+    ['mine', 'all', false, 'My schedules', 'View all scheduled tasks you have access to.'],
+    ['mine', 'owned', true, 'Session schedules', 'Current session: Build checks'],
+    [
+      'history',
+      'all',
+      true,
+      'Execution records',
+      'See when scheduled tasks ran and how they ended.'
+    ]
   ] as const)(
-    'identifies the %s section with a title and summary (session context: %s)',
-    async (section, sessionScoped, title, summary) => {
+    'identifies the %s section and %s ownership with a title and summary (session context: %s)',
+    async (section, ownership, sessionScoped, title, summary) => {
       const request = vi.fn().mockResolvedValue(taskPage([]));
-      const onBackToAll = vi.fn();
+      const onBackToSchedules = vi.fn();
       const view = renderComponent(ScheduledTasksPanel, {
         request,
         section,
+        ownership,
         session: sessionScoped ? sessionContext : undefined,
-        onBackToAll
+        onBackToSchedules
       });
       try {
         await flushComponent();
@@ -171,13 +178,21 @@ describe('Scheduled tasks workbench', () => {
         expect(description?.type).toBe('p');
         expect(textContent(description!)).toBe(summary);
         expect(header!.parent?.props['aria-labelledby']).toBe(heading?.props.id);
-        if (section === 'all' && sessionScoped) {
+        const globalFilters = view.findAll('div').filter((node) => node.props.role === 'search');
+        expect(globalFilters).toHaveLength(section === 'mine' && !sessionScoped ? 1 : 0);
+        if (section === 'mine') {
+          const expectedQuery = sessionScoped
+            ? 'nodeId=a&workspaceId=work&sessionId=session&mine=false&page=1'
+            : `mine=${ownership === 'owned'}&page=1`;
+          expect(request.mock.calls[0]?.[0]).toBe(`/api/scheduled-tasks?${expectedQuery}`);
+        }
+        if (section === 'mine' && sessionScoped) {
           const back = view
             .findAll('button')
-            .find((node) => textContent(node) === 'Back to all schedules');
+            .find((node) => textContent(node) === 'Back to My schedules');
           expect(back).toBeDefined();
           await trigger(back!, 'onClick');
-          expect(onBackToAll).toHaveBeenCalledOnce();
+          expect(onBackToSchedules).toHaveBeenCalledOnce();
           expect(textContent(view.root)).toContain('No scheduled tasks for this session.');
         }
       } finally {
@@ -323,9 +338,14 @@ describe('Scheduled tasks workbench', () => {
       .mockResolvedValueOnce(taskPage([second], 2, 2, 1))
       .mockReturnValueOnce(stale.promise)
       .mockResolvedValueOnce(taskPage([task]));
-    const props = reactive<{ request: typeof request; section: 'mine' | 'all' }>({
+    const props = reactive<{
+      request: typeof request;
+      section: 'mine';
+      ownership: 'owned' | 'all';
+    }>({
       request,
-      section: 'mine'
+      section: 'mine',
+      ownership: 'owned'
     });
     const view = renderComponent(ScheduledTasksPanel, props);
     try {
@@ -337,7 +357,7 @@ describe('Scheduled tasks workbench', () => {
       expect(cards()).toEqual([second.name]);
       expect(pager().props.currentPage).toBe(2);
       await trigger(pager(), 'onCurrentChange', 1);
-      props.section = 'all';
+      props.ownership = 'all';
       await flushComponent();
       stale.resolve(taskPage([{ ...task, name: 'Stale' }]));
       await flushComponent();
@@ -597,7 +617,12 @@ describe('Scheduled tasks workbench', () => {
           ])
     );
     const onOpenTarget = vi.fn();
-    const view = renderComponent(ScheduledTasksPanel, { request, onOpenTarget, section: 'all' });
+    const view = renderComponent(ScheduledTasksPanel, {
+      request,
+      onOpenTarget,
+      section: 'mine',
+      ownership: 'all'
+    });
     try {
       await flushComponent();
       const controls = (label: string) =>
@@ -636,7 +661,7 @@ describe('Scheduled tasks workbench', () => {
           return { task: { ...task, sessionId, triggers: [] }, mine: true, proposals: [] };
         return taskPage([{ ...task, sessionTitle: 'Build checks' }]);
       });
-      const view = renderComponent(ScheduledTasksPanel, { request, section: 'all' });
+      const view = renderComponent(ScheduledTasksPanel, { request, section: 'mine' });
       try {
         await flushComponent();
         await trigger(button(view, 'Task A'), 'onClick');
@@ -694,7 +719,7 @@ describe('Scheduled tasks workbench', () => {
     );
     const props = reactive({
       request,
-      section: 'all' as const,
+      section: 'mine' as const,
       session: sessionContext,
       invalidation: undefined as ScheduleInvalidation | undefined
     });

@@ -1,7 +1,9 @@
 import { encodeByteFrame } from '@myagentroam/protocol';
+import sharp from 'sharp';
 import type { TerminalPipe } from '../terminal.js';
 import type { ComputerUseBinding } from './provider.js';
 import { ComputerUseError, type ComputerUseInput } from './contracts.js';
+import { parseComputerUseInput } from './request.js';
 
 const MAX_REQUEST_BYTES = 1024 * 1024;
 const CHUNK_BYTES = 32 * 1024;
@@ -129,17 +131,26 @@ export class RemoteComputerPipe implements TerminalPipe {
         throw new ComputerUseError('COMPUTER_UNAVAILABLE', 'The target desktop is unavailable.');
       const result = await binding.call(input, this.#stop.signal);
       if (result.status !== 'COMPLETED') throw new Error('COMPUTER_RESULT_INVALID');
-      const { images = [], logs, message, ...metadata } = result;
-      const pngs = images.map((image) => Buffer.from(image.dataBase64, 'base64'));
-      const report = Buffer.from(JSON.stringify({ logs, message }));
+      const { images = [], outcome, ...detail } = result;
+      // The CLI wire uses PNG frames; keep native JPEGs on the MCP path only.
+      const pngs = await Promise.all(
+        images.map((image) => {
+          const bytes = Buffer.from(image.dataBase64, 'base64');
+          return image.mimeType === 'image/jpeg' ? sharp(bytes).png().toBuffer() : bytes;
+        })
+      );
+      // Split once: the control header carries only routing fields, the report
+      // carries only the payload. Repeating a field in both would let the report
+      // silently overwrite what the header validated.
+      const report = Buffer.from(JSON.stringify(detail));
       if (report.length > 8 * 1024 * 1024)
         throw new ComputerUseError(
           'COMPUTER_RESULT_TOO_LARGE',
-          'Computer Use logs exceed the result limit.'
+          'The Computer Use result exceeds the report limit.'
         );
       await this.send({
         type: 'result',
-        ...metadata,
+        outcome,
         reportBytes: report.length,
         imageCount: images.length
       });
@@ -149,7 +160,7 @@ export class RemoteComputerPipe implements TerminalPipe {
         await this.sendChunks('png', png);
       }
       await this.send({ type: 'complete' });
-      return result.outcome === 'OUTCOME_UNKNOWN' || result.cleanupFailed === true;
+      return outcome === 'OUTCOME_UNKNOWN' || result.cleanupFailed === true;
     } catch (error) {
       await this.send({
         type: 'error',
@@ -186,29 +197,8 @@ export class RemoteComputerPipe implements TerminalPipe {
 
 function parseRequest(bytes: Buffer): ComputerUseInput {
   try {
-    const input = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-    if (
-      input === null ||
-      typeof input !== 'object' ||
-      Array.isArray(input) ||
-      Object.keys(input).some(
-        (key) => !['code', 'basedOnObservationId', 'timeoutMs'].includes(key)
-      ) ||
-      typeof input.code !== 'string' ||
-      (input.basedOnObservationId !== undefined &&
-        (typeof input.basedOnObservationId !== 'string' ||
-          input.basedOnObservationId.length > 128)) ||
-      (input.timeoutMs !== undefined &&
-        (!Number.isInteger(input.timeoutMs) || input.timeoutMs < 1 || input.timeoutMs > 120_000))
-    )
-      throw new Error();
-    return {
-      code: input.code,
-      ...(input.basedOnObservationId === undefined
-        ? {}
-        : { basedOnObservationId: input.basedOnObservationId }),
-      timeoutMs: input.timeoutMs ?? 30_000
-    };
+    const input = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown;
+    return parseComputerUseInput(input);
   } catch {
     throw new ComputerUseError('COMPUTER_REQUEST_INVALID', 'Invalid Computer Use request.');
   }

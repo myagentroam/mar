@@ -116,6 +116,7 @@ export interface NodeControlConsumers extends NodeMessageConsumers {
     failBeforeHandoff(nodeId: string, attemptId: string, code: string): Promise<void>;
     markAccepted(nodeId: string, attemptId: string, activeRunCount?: number): Promise<void>;
     cancel(nodeId: string, attemptId: string): Promise<void>;
+    releaseOrphanedAutoReservation(nodeId: string, startupAttemptId?: string): Promise<void>;
   };
   /** Idle auto-upgrade policy trigger; sync fan-out only, no Node round-trip here. */
   readonly nodeIdleUpgradeConsider?: (nodeId: string) => void;
@@ -415,7 +416,8 @@ export class NodeControl extends NodeIdentityControl {
   }
   protected override async onNodeCapabilities(
     nodeId: string,
-    capabilities: NodeCapabilities
+    capabilities: NodeCapabilities,
+    firstReconciliation: boolean
   ): Promise<void> {
     // Pending Relay handshakes may predate the first capability report.
     if (this.isNodeUpgradeOnly(nodeId)) this.dataRelay.disconnectNode(nodeId);
@@ -457,6 +459,15 @@ export class NodeControl extends NodeIdentityControl {
         metadata.upgrade.attemptId,
         metadata.upgrade.errorCode
       );
+    // Reconcile abandoned reservations on connection entry, never on a routine capability
+    // update that may have been queued before a request on the same connection.
+    if (
+      firstReconciliation &&
+      metadata.idleOnlyUpgrade === true &&
+      metadata.upgrade?.state !== 'WAITING_FOR_RUNS' &&
+      metadata.upgrade?.state !== 'READY_TO_RESTART'
+    )
+      await progress.releaseOrphanedAutoReservation(nodeId, metadata.upgradeAttemptId);
   }
   protected override onNodeDisconnected(nodeId: string): void {
     this.dataRelay.disconnectNode(nodeId);

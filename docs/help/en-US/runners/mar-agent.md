@@ -1,6 +1,6 @@
 ---
 title: Configure and Use MAR Agent
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-07
 ---
 
 # Configure and Use MAR Agent
@@ -25,7 +25,7 @@ Responses models, including inline API keys, can select WebSocket, HTTP/2, or HT
 
 New model creation and OAuth catalog import both offer **Personal / Organization** ownership to enterprise administrators. Ownership is independent of credential scope: choosing an enterprise credential does not automatically share the model. Create an organization-owned model and then use its authorization action to share it with users, organizations, or the enterprise. Personal models have no authorization action. Editing an existing model shows its ownership without changing it; recreate or import it with organization ownership when sharing is needed. The model list shows the complete manageable set without pagination. Editing, testing, refreshing, and deleting reload the complete current result.
 
-MAR Agent performs bounded retries for eligible transient connection, service-overload, or model-stream failures. The initial request and retries share a maximum of 5 attempts (the initial request plus up to 4 retries). Recovery after output preserves completed context without resetting that count. After 3 minutes without generation progress, the current model request is cancelled and enters the same recovery flow; heartbeats and metadata do not extend this deadline. The timer excludes client-tool execution and human waits. Requests that keep making generation progress have no overall hard time limit.
+MAR Agent performs bounded retries for eligible transient connection, service-overload, or model-stream failures. The initial request and retries share a maximum of 5 attempts. Recovery after output preserves completed context without resetting that count. After 3 minutes without generation progress, the current model request is cancelled and enters the same recovery flow. Even if internal deltas keep arriving, a model step ends without another automatic retry after 10 minutes spent waiting without visible progress. Heartbeats, blank output, and reconnects do not reset that limit; client-tool execution and human waits do not count. Requests that continue making visible progress have no overall hard time limit. You can retry manually in the same session.
 
 Responses retries start a fresh model-service request using the current full context, without the old routing or server-side continuation state. WebSocket retries open a new connection but do not create a new user session or run. Normal tool follow-ups keep their current routing and continuation state. If a model request exhausts its retry budget, the conversation error shows the total attempts and retries while preserving the final cause. A tool follow-up round or later user-initiated run starts again at attempt 1; failure recovery itself does not reset the count.
 
@@ -183,9 +183,11 @@ agent_wait({
 
 Native collaboration tools use the same compact result for direct calls and Code Mode `data`: target identity, actual operation status, new messages or terminal conclusions obtained by waiting, and partial failures, unknown outcomes, and error codes remain available. Internal audit receipts, queue item IDs, and internal execution identifiers are omitted. The optional `goal` in `agent_start` and `agent_send` is a persistent objective across executions, separate from the current message. Omit it or pass `null` to leave it unchanged, use `objective` to set or replace it, or use `clear` to remove it without stopping the current execution.
 
-### Collaboration Whiteboard
+<a id="collaboration-whiteboard"></a>
 
-Every Agent keeps its own collaboration whiteboard and can explicitly follow one other board. Starting an Agent, setting a Goal, or sending a message does not create a new follow or switch an existing one.
+### Whiteboard
+
+Every Agent keeps its own whiteboard and can explicitly follow one other board. Starting an Agent, setting a Goal, or sending a message does not create a new follow or switch an existing one.
 
 The board identifier, `boardAgentId`, is the owning Agent's ID. Read a board in the same workspace by that ID, even when its owner is idle. Omit the ID to read your own board. Reads return the contents and up to ten recent change summaries without changing your follow or write access. Use `join` with an active board's `boardAgentId` to start or replace your follow. Use `whiteboard({ action: 'leave' })` to stop following without deleting content or affecting your own board. Use `update` with the ID of your own board or a board you actively follow.
 
@@ -234,6 +236,8 @@ Each cell uses a fresh QuickJS WASM runtime in a Host-managed worker process. To
 `code_exec`, `code_exec_wait`, `question`, and direct-only tools cannot run inside a cell. Ordinary external MCP tools have programmatic permission by default; explicitly direct-only tools remain direct. In Code Mode, use `tools.tool_search` to find deferred tools. The SDK supplies matching definitions separately without requiring an observation or changing the current cell. Discovered tools are available from the next model request. When Code Mode is off, use `tool_search` directly. Await every tool call. Language isolation does not replace Host file permissions, process controls, or OS sandbox policy, and does not make writable tools read-only. Input and text output are each limited to 1 MiB, with up to 128 tool calls per cell. Synchronous JavaScript execution has a 120-second budget; asynchronous tool waits do not consume it, and cells have no fixed wall-clock deadline. Cancellation, timeout, or output limits may follow completed operations; failure does not roll back changes.
 
 After starting a background process, pass the returned `processId` to `exec_wait`. It defaults to waiting and also supports `action: "write"` and `action: "cancel"`. Waits inside a cell still follow individual tool timeouts and Host policy. `exec` no longer accepts the old `action` parameter. The initial wait defaults to 30 seconds and polling with `exec_wait` defaults to 60 seconds; both are capped at 300 seconds. Explicit `yieldMs` values below 10000 ms, including 0, use a 10-second window. The wait returns sooner if the process finishes. Cancelling a wait does not terminate the process, and wait windows do not extend the process timeout.
+
+After a process exits and its output is finalized, it no longer occupies a Local Host process slot. Uncollected results have a separate retention limit. If you need the output, retrieve it promptly with `exec_wait`: older results may be evicted.
 
 Background cells are Session warm resources. Both the initial `code_exec` wait and the follow-up `code_exec_wait` default to 30 seconds. Explicit wait values do not change nested tools' wait windows. `cell.yield_control()` ends only the current wait and flushes available output; JavaScript continues in the background. An optional first line `// @options: {"yieldMs":30000}` sets the initial wait window; the Runtime fixes the output budget. Use direct `code_exec_wait` with the returned `cellId` for incremental output or completion; `action` defaults to `poll`; `action: "cancel"` explicitly stops the cell. Ending or cancelling a model Execution does not stop a registered cell. A later Execution can take it over using retained-resource hints. Session resource cleanup, timeouts, and Host disposal stop cells; JavaScript execution is not restored after a process restart. Terminal results have a bounded cache, with repeat reads marked `cached: true`.
 

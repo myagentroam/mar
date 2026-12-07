@@ -312,18 +312,23 @@ export class NodeUpgradeProgress {
    * only a provably undelivered reservation is dropped. No history rewrite, no pause.
    */
   async releaseUndispatched(nodeId: string, attemptId: string): Promise<void> {
-    await this.store.updateNodeUpgrade(nodeId, (current) => {
-      if (
-        current === null ||
-        current.attemptId !== attemptId ||
-        current.state !== 'WAITING_FOR_RUNS' ||
-        current.requestAccepted === true ||
-        current.dispatchedAt !== undefined ||
-        (current.origin ?? 'MANUAL') !== 'AUTO'
-      )
-        return { next: current, result: undefined };
-      return { next: null, result: undefined };
-    });
+    await this.store.updateNodeUpgrade(nodeId, (current) => ({
+      next: isInternalAutoReservation(current) && current.attemptId === attemptId ? null : current,
+      result: undefined
+    }));
+  }
+
+  /** Called after the new connection reports no pending upgrade. */
+  async releaseOrphanedAutoReservation(nodeId: string, startupAttemptId?: string): Promise<void> {
+    await this.store.updateNodeUpgrade(nodeId, (current) => ({
+      // A crash can lose the dispatch marker. Only clear before credential issuance:
+      // under the same row lock, this fences a late credential request for the old attempt.
+      next:
+        isInternalAutoReservation(current) && current.attemptId !== startupAttemptId
+          ? null
+          : current,
+      result: undefined
+    }));
   }
 
   async failBeforeHandoff(nodeId: string, attemptId: string, code: string): Promise<void> {
@@ -421,13 +426,24 @@ export class NodeUpgradeProgress {
 }
 
 function isVisibleAttempt(snapshot: StoredNodeUpgrade): boolean {
-  // Hide only the internal reservation. Dispatch, acceptance and definite failure are
-  // distinct evidence; a definite rejection can precede an acceptance or dispatch marker.
+  // Dispatch, acceptance, credential issuance and definite failure independently make an
+  // automatic attempt visible. None requires a successful request receipt.
   return (
     (snapshot.origin ?? 'MANUAL') === 'MANUAL' ||
     snapshot.requestAccepted === true ||
     snapshot.state === 'FAILED' ||
+    snapshot.reportCredentialHash !== undefined ||
     snapshot.dispatchedAt !== undefined
+  );
+}
+
+function isInternalAutoReservation(
+  snapshot: StoredNodeUpgrade | null
+): snapshot is StoredNodeUpgrade {
+  return (
+    snapshot?.origin === 'AUTO' &&
+    snapshot.state === 'WAITING_FOR_RUNS' &&
+    !isVisibleAttempt(snapshot)
   );
 }
 

@@ -4,9 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NodeConfig } from '../../src/config.js';
 import { ComputerUseRuntimeError } from '../../src/computer-use-runtime.js';
-import { ComputerUseError, type ComputerUseSupport } from '../../src/computer-use/contracts.js';
-import { probeComputerUse } from '../../src/computer-use/probe.js';
-import { createFakeComputerRuntime } from './support/computer-use-runtime.js';
+import { ComputerUseError, type ComputerSupport } from '../../src/computer-use/contracts.js';
 import { ComputerUseEnablementService } from '../../src/service/computer-use-enablement-service.js';
 import { ConversationHostingEnablementService } from '../../src/service/conversation-hosting-enablement-service.js';
 import { NodeConfigMutations } from '../../src/service/node-config-mutations.js';
@@ -23,20 +21,19 @@ async function fixture(enabled = false) {
   let config: NodeConfig = {
     serverUrl: 'https://server.example',
     allowedRoots: [root],
-    computerUse: { enabled, runtimeExecutable: 'runtime/python' }
+    computerUse: { enabled }
   };
   await writeFile(path, JSON.stringify(config));
   const publish = vi.fn();
   const provider = {
-    support: vi.fn<() => Promise<ComputerUseSupport>>(async () => ({
+    support: vi.fn<() => Promise<ComputerSupport>>(async () => ({
       available: true,
       reasonCode: null,
-      platform: 'windows' as const,
-      backend: 'PYAUTOGUI' as const,
-      runtimeExecutable: join(root, 'runtime/python'),
+      platform: 'linux' as const,
+      backend: 'CUA' as const,
+      runtimeVersion: '0.73.3',
       supportsScreenshot: true,
       supportsInput: true,
-      supportsUnicodePaste: true,
       supportsPrimaryDisplay: true
     })),
     bind: vi.fn(),
@@ -48,7 +45,7 @@ async function fixture(enabled = false) {
   const setConfig = (next: NodeConfig) => {
     config = next;
   };
-  const prepareRuntime = vi.fn(async () => join(root, 'runtime/python'));
+  const prepareRuntime = vi.fn(async () => join(root, 'runtime'));
   const service = new ComputerUseEnablementService({
     mutations,
     config: () => config,
@@ -167,45 +164,67 @@ describe('ComputerUseEnablementService', () => {
     }
   );
 
-  it('projects measured partial and complete desktop support without upgrading missing evidence', async () => {
-    const previousDisplay = process.env['DISPLAY'];
-    const previousWayland = process.env['WAYLAND_DISPLAY'];
-    try {
-      process.env['DISPLAY'] = ':99';
-      delete process.env['WAYLAND_DISPLAY'];
-      for (const options of [
-        {},
-        { input: false },
-        { clipboard: false },
-        { clipboardDenied: true }
-      ]) {
-        const root = await mkdtemp(join(tmpdir(), 'mar-computer-projection-'));
-        roots.push(root);
-        const runtimeExecutable = await createFakeComputerRuntime(root, options);
-        const measured = await probeComputerUse({ enabled: true, runtimeExecutable });
-        const { provider, publish, service } = await fixture(true);
-        provider.support.mockResolvedValueOnce(measured);
-        service.initialize();
-        await vi.waitFor(() => expect(service.capability().state).not.toBe('INITIALIZING'));
-        expect(service.capability()).toEqual({
-          apiVersion: 1,
-          enabled: true,
-          backend: measured.backend,
-          state: measured.available ? 'AVAILABLE' : 'UNAVAILABLE',
-          supportsScreenshot: measured.supportsScreenshot,
-          supportsInput: measured.supportsInput,
-          supportsUnicodePaste: measured.supportsUnicodePaste,
-          supportsPrimaryDisplay: measured.supportsPrimaryDisplay,
-          ...(measured.reasonCode === null ? {} : { reasonCode: measured.reasonCode }),
-          measuredAt: 42
-        });
-        expect(publish).toHaveBeenLastCalledWith(service.capability());
+  it('projects partial and complete Cua desktop support without inventing clipboard data', async () => {
+    for (const support of [
+      {
+        available: true,
+        reasonCode: null,
+        supportsScreenshot: true,
+        supportsInput: true,
+        supportsPrimaryDisplay: true
+      },
+      {
+        available: true,
+        reasonCode: null,
+        supportsScreenshot: true,
+        supportsInput: false,
+        supportsPrimaryDisplay: true
+      },
+      {
+        available: true,
+        reasonCode: null,
+        supportsScreenshot: true,
+        supportsInput: true,
+        supportsPrimaryDisplay: true
+      },
+      {
+        available: false,
+        reasonCode: 'COMPUTER_INPUT_PERMISSION_DENIED',
+        supportsScreenshot: true,
+        supportsInput: false,
+        supportsPrimaryDisplay: true
       }
-    } finally {
-      if (previousDisplay === undefined) delete process.env['DISPLAY'];
-      else process.env['DISPLAY'] = previousDisplay;
-      if (previousWayland === undefined) delete process.env['WAYLAND_DISPLAY'];
-      else process.env['WAYLAND_DISPLAY'] = previousWayland;
+    ] as const) {
+      const { provider, publish, service } = await fixture(true);
+      provider.support.mockResolvedValueOnce({
+        ...support,
+        platform: 'linux' as const,
+        backend: 'CUA' as const,
+        runtimeVersion: '0.73.3'
+      });
+      service.initialize();
+      await vi.waitFor(() => expect(service.capability().state).not.toBe('INITIALIZING'));
+      const capability = service.capability();
+      const complete =
+        support.available &&
+        support.supportsScreenshot &&
+        support.supportsInput &&
+        support.supportsPrimaryDisplay;
+      expect(capability).toMatchObject({
+        apiVersion: 2,
+        enabled: true,
+        backend: 'CUA',
+        // A partial probe is reported as unavailable, never as AVAILABLE with
+        // missing surface; the protocol rejects the latter.
+        state: complete ? 'AVAILABLE' : 'UNAVAILABLE',
+        supportsScreenshot: support.supportsScreenshot,
+        supportsInput: support.supportsInput,
+        supportsPrimaryDisplay: support.supportsPrimaryDisplay,
+        measuredAt: 42
+      });
+      // v2 has no clipboard prerequisite; the projection must not carry one.
+      expect('supportsUnicodePaste' in capability).toBe(false);
+      expect(publish).toHaveBeenLastCalledWith(service.capability());
     }
   });
 

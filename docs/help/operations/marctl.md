@@ -213,16 +213,17 @@ marctl ssh -N -R 19080:127.0.0.1:8080 <node-id>
 
 ## 操作远程桌面
 
-`marctl computer <节点> <输出目录>` 用 Python/PyAutoGUI 操作远程桌面，使用与 `marctl ssh` 相同的凭据和 Node 使用权。无需管理权，也不限于 Agent 发起；只有工作区使用权不够。目标还须开启 Computer Use 并在本机配置中显式设置 `computerUse.remoteEnabled: true`。自动化期间不要同时操作同一桌面。
+`marctl computer <节点> <输出目录>` 用 Cua Driver 操作远程桌面，使用与 `marctl ssh` 相同的凭据和 Node 使用权。无需管理权，也不限于 Agent 发起；只有工作区使用权不够。目标还须开启 Computer Use 并在本机配置中显式设置 `computerUse.remoteEnabled: true`。自动化期间不要同时操作同一桌面。
 
 远程桌面操作只归创建账号，不绑定创建时的登录凭据。
 
 ```bash
 mkdir -p captures
-printf '%s\n' '{"code":""}' | marctl computer linux ./captures
+printf '%s\n' '{"code":"return await mar.screenshot();"}' | marctl computer linux ./captures
 ```
 
-空脚本观察主桌面。要继续操作，保持 stdin 打开，读取返回的 JSON 和 PNG 后，再发一行 Python 请求；依赖截图坐标时，将上一结果的观察 ID 填入 `basedOnObservationId`。Python 在目标 Computer Use Runtime 执行（不是沙箱），PNG 以新文件名保存在本地。关闭 stdin 或断开连接即释放桌面；结果未知时 CLI 以 `OUTCOME_UNKNOWN`（退出码 6）结束，不再发送后续脚本。请重新连接并观察，不自动重放。
+每行 JSON 的 `code` 是一段 JavaScript。目标 Node 以 QuickJS async 函数体执行，可使用 `await` 和 `return` 返回 JSON。`mar.screenshot()` 截主屏，`cua.getApp({pid, windowId})` 返回窗口对象，再用 `app.getState({include_screenshot:true})` 截窗；`cua.call(name, args)` 调用受支持的 Cua 桌面函数，`cua.sleep(ms)` 等待。脚本没有 Node.js 模块、文件和网络 API。保持 stdin 打开即可逐行读取回执、发送后续脚本；PNG 保存到本地输出目录，路径列在 `images`。关闭 stdin 或断线后，在途操作收尾才释放租约。若操作结果未知，CLI 先输出已收到的报告，再以 `OUTCOME_UNKNOWN`（退出码 6）结束。请重连后重新观察，不自动重放。
+每段脚本只返回最后两张 PNG，按捕获顺序排列。
 
 `COMPUTER_CLEANUP_FAILED` 表示脚本已执行，但桌面清理失败。不要重跑该脚本。
 

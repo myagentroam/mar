@@ -702,13 +702,15 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       v-if="schedules !== undefined"
       :key="JSON.stringify([page.identity.admin.userId, schedules.session?.scope])"
       :section="schedules.section"
+      :ownership="schedules.ownership"
       :mobile="page.layout.mobileViewport"
       :session="schedules.session"
       :linked-task="schedules.link"
       :request="page.identity.request"
       :invalidation="page.application.scheduleInvalidation"
       @open-target="openScheduledTarget"
-      @back-to-all="page.application.selectScheduleSection('all')"
+      @update:ownership="page.application.selectScheduleSection('mine', $event)"
+      @back-to-schedules="page.application.selectScheduleSection('mine', 'all')"
     />
     <section
       v-show="page.application.view === 'nodes'"

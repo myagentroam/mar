@@ -2210,6 +2210,8 @@ const generatedEnUSFlat: Readonly<Record<string, string>> = {
   'nodeRuntimeEnvironment.computerUseUnavailable':
     resourceDetailsEnUS.generated.nodeRuntimeEnvironment.computerUseUnavailable,
   'nodeRuntimeEnvironment.gui': resourceDetailsEnUS.generated.nodeRuntimeEnvironment.gui,
+  'nodeRuntimeEnvironment.cuaDriver':
+    resourceDetailsEnUS.generated.nodeRuntimeEnvironment.cuaDriver,
   'nodeRuntimeEnvironment.pyAutoGui':
     resourceDetailsEnUS.generated.nodeRuntimeEnvironment.pyAutoGui,
   'nodeRuntimeEnvironment.notFound': resourceDetailsEnUS.generated.nodeRuntimeEnvironment.notFound,

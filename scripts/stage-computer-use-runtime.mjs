@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { computerRuntimeTarget, computerRuntimeTargets } from './computer-runtime-packages.mjs';
@@ -11,10 +11,17 @@ export async function stageComputerUseRuntime(input, directory = root) {
   const architecture = closed(input.architecture, ['x64', 'arm64'], 'ARCHITECTURE_INVALID');
   const target = computerRuntimeTarget(platform, architecture);
   if (target === undefined) throw new Error('COMPUTER_RUNTIME_TARGET_INVALID');
+  const runtimeVersion = bounded(input.runtimeVersion, 'RUNTIME_VERSION_INVALID');
   const source = resolve(input.source);
   const sourceStat = await stat(source);
   if (!sourceStat.isDirectory()) throw new Error('COMPUTER_RUNTIME_SOURCE_INVALID');
-  const executable = safeRelative(input.executable ?? target.executable);
+  // The Node adapter imports the fixed SDK entry; staging cannot override it.
+  const { entry } = target;
+  const entryStat = await stat(resolve(source, entry)).catch((error) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return undefined;
+    throw error;
+  });
+  if (!entryStat?.isFile()) throw new Error('COMPUTER_RUNTIME_ENTRY_MISSING');
   const output = resolve(directory, target.path, 'runtime');
   await rm(output, { recursive: true, force: true });
   await mkdir(dirname(output), { recursive: true });
@@ -25,6 +32,18 @@ export async function stageComputerUseRuntime(input, directory = root) {
     errorOnExist: true
   });
   await rm(resolve(output, 'manifest.json'), { force: true });
+  await rm(resolve(output, 'runtime.json'), { force: true });
+  // The release proof file belongs to the prepared source tree only; it must
+  // not travel inside the published runtime package.
+  await rm(resolve(output, '.mar-runtime-source.json'), { force: true });
+  // Published runtime packages must not ship source maps: the release gate
+  // rejects them. They are removed from the copied tree itself, not just from
+  // the manifest, so the bytes that get packed stay clean.
+  await removeSourceMaps(output);
+  await copyFile(
+    resolve(directory, 'scripts/computer-use-runtime-NOTICES.md'),
+    resolve(output, 'THIRD_PARTY_NOTICES.md')
+  );
   const files = [];
   for (const path of await regularFiles(output)) {
     const bytes = await readFile(path);
@@ -35,16 +54,12 @@ export async function stageComputerUseRuntime(input, directory = root) {
     });
   }
   files.sort((left, right) => left.path.localeCompare(right.path, 'en'));
-  if (!files.some((file) => file.path === executable))
-    throw new Error('COMPUTER_RUNTIME_EXECUTABLE_MISSING');
-  if (platform !== 'win32' && ((await stat(resolve(output, executable))).mode & 0o111) === 0)
-    throw new Error('COMPUTER_RUNTIME_EXECUTABLE_INVALID');
   const manifest = {
-    formatVersion: 1,
-    runtimeVersion: bounded(input.runtimeVersion, 'RUNTIME_VERSION_INVALID'),
+    formatVersion: 2,
+    runtimeVersion,
     platform,
     architecture,
-    executable,
+    entry,
     files
   };
   await writeFile(resolve(output, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
@@ -62,8 +77,7 @@ export async function stageAllComputerUseRuntimes(input, directory = root) {
           source: resolve(sourceRoot, target.id),
           platform: target.platform,
           architecture: target.architecture,
-          runtimeVersion,
-          executable: target.executable
+          runtimeVersion
         },
         directory
       )
@@ -71,26 +85,23 @@ export async function stageAllComputerUseRuntimes(input, directory = root) {
   return manifests;
 }
 
+async function removeSourceMaps(directory) {
+  for (const child of await readdir(directory, { withFileTypes: true })) {
+    const path = resolve(directory, child.name);
+    if (child.isDirectory()) await removeSourceMaps(path);
+    else if (child.isFile() && child.name.endsWith('.map')) await rm(path, { force: true });
+  }
+}
+
 async function regularFiles(directory) {
   const output = [];
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const path = resolve(directory, entry.name);
-    if (entry.isDirectory()) output.push(...(await regularFiles(path)));
-    else if (entry.isFile()) output.push(path);
+  for (const child of await readdir(directory, { withFileTypes: true })) {
+    const path = resolve(directory, child.name);
+    if (child.isDirectory()) output.push(...(await regularFiles(path)));
+    else if (child.isFile()) output.push(path);
     else throw new Error('COMPUTER_RUNTIME_FILE_TYPE_INVALID');
   }
   return output;
-}
-
-function safeRelative(value) {
-  const normalized = String(value).replaceAll('\\', '/');
-  if (
-    normalized.length === 0 ||
-    normalized.startsWith('/') ||
-    normalized.split('/').some((part) => part === '' || part === '.' || part === '..')
-  )
-    throw new Error('COMPUTER_RUNTIME_PATH_INVALID');
-  return normalized;
 }
 
 function closed(value, options, code) {
@@ -121,7 +132,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       source: argument('source'),
       platform: argument('platform'),
       architecture: argument('architecture'),
-      runtimeVersion: argument('runtime-version'),
-      executable: argument('executable')
+      runtimeVersion: argument('runtime-version')
     });
 }
