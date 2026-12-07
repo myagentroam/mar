@@ -1,12 +1,13 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, readFile, realpath, stat } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
+export const computerUseIndicatorExecutable = 'mar-computer-use-indicator';
 
 const platforms = {
   linux: ['unknown-linux-gnu', 'libcua_driver_sdk.so'],
@@ -77,18 +78,54 @@ export async function buildCuaScriptExtension({ directory, lock, target, staging
     target.platform === 'darwin'
       ? { ...process.env, MACOSX_DEPLOYMENT_TARGET: '13.0' }
       : process.env;
-  await new Promise((resolveBuild, reject) => {
-    const child = spawn('cargo', args, {
-      cwd: resolve(checkout, 'libs/cua-driver/rust'),
-      env,
-      stdio: 'inherit'
+  const cargo = (arguments_) =>
+    new Promise((resolveBuild, reject) => {
+      const child = spawn('cargo', arguments_, {
+        cwd: resolve(checkout, 'libs/cua-driver/rust'),
+        env,
+        stdio: 'inherit'
+      });
+      child.once('error', reject);
+      child.once('exit', (code) => {
+        if (code === 0) resolveBuild();
+        else reject(new Error('COMPUTER_RUNTIME_NATIVE_BUILD_FAILED'));
+      });
     });
-    child.once('error', reject);
-    child.once('exit', (code) => {
-      if (code === 0) resolveBuild();
-      else reject(new Error('COMPUTER_RUNTIME_NATIVE_BUILD_FAILED'));
-    });
-  });
+  await cargo(args);
+  const indicator = computerUseIndicatorExecutable;
+  if (target.platform === 'linux') {
+    const bin = resolve(checkout, 'libs/cua-driver/rust/crates/platform-linux/src/bin');
+    await mkdir(bin, { recursive: true });
+    await copyFile(
+      resolve(directory, 'scripts/computer-use-runtime/indicator-linux.rs'),
+      resolve(bin, `${indicator}.rs`)
+    );
+    await cargo([
+      'build',
+      '--locked',
+      '--release',
+      '-p',
+      'platform-linux',
+      '--bin',
+      indicator,
+      '--target',
+      triple,
+      '--target-dir',
+      cargoTarget
+    ]);
+    await copyFile(resolve(cargoTarget, triple, 'release', indicator), resolve(staging, indicator));
+  } else if (target.platform === 'darwin') {
+    const arch = target.architecture === 'arm64' ? 'arm64' : 'x86_64';
+    await exec('xcrun', [
+      'swiftc',
+      '-O',
+      '-target',
+      `${arch}-apple-macos13.0`,
+      resolve(directory, 'scripts/computer-use-runtime/indicator-macos.swift'),
+      '-o',
+      resolve(staging, indicator)
+    ]);
+  }
   const path = resolve(cargoTarget, triple, 'release', filename);
   if (!(await stat(path)).isFile()) throw new Error('COMPUTER_RUNTIME_NATIVE_BUILD_FAILED');
   return { path, filename, buildDirectory };

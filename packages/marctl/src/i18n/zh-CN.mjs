@@ -51,9 +51,10 @@ ${configurationHelp}
   code 是原生 Cua 脚本引擎中的一个 async 函数体：可使用上游 cua 命名空间
   （cua.call、cua.getApp、cua.listApps、cua.listWindows、cua.sleep、cua.launch）
   以及 mar.screenshot() 截取主屏；窗口图片用 app.getState({include_screenshot:true})。
-  脚本返回 JSON，Cua 保留每次脚本最后两张 PNG，Node 在
-  stdout 给出本地路径。脚本因 Driver 报告的错误失败时仍会输出报告（ok:false）及其
-  已执行的调用。保持 stdin 打开。可选 timeoutMs 为 100..120000，默认 30000。
+  用 mar.display(capture) 选择最多四张附件，否则返回最近四张；脚本成功且未截图时
+  自动补主屏截图。stdout 给出本地 PNG 路径；mar.save(capture) 返回的是目标 Node 的临时路径。
+  Driver 报告的脚本错误仍会输出报告（ok:false）和已执行的调用。保持 stdin 打开。
+  可选 timeoutMs 为 100..120000，默认 30000。
   关闭 stdin 或断线后，已派发的脚本收尾才释放桌面。
   遇到 OUTCOME_UNKNOWN 时重新连接并观察，不要重放。
 `,

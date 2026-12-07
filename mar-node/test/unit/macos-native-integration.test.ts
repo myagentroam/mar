@@ -199,6 +199,7 @@ describe.runIf(process.platform === 'darwin' && process.env['MAR_MACOS_NATIVE_TE
       const runtime = new ManagedComputerUseRuntime(() => config, join(root, 'node.json'));
       const runtimeDirectory = await runtime.ensure();
       expect(await runtime.ensure()).toBe(runtimeDirectory);
+      const captures = await directory();
       const adapter = new CuaDriverAdapter({ runtimeDirectory });
       try {
         const support = await adapter.probe();
@@ -206,15 +207,23 @@ describe.runIf(process.platform === 'darwin' && process.env['MAR_MACOS_NATIVE_TE
         expect(support.runtimeVersion).toMatch(/^\d+\.\d+\.\d+$/u);
         expect(support.supportsPrimaryDisplay).toBe(support.supportsScreenshot);
         const report = await adapter.runScript({
-          code: 'return { platform: cua.computer.target, screenshot: typeof mar.screenshot };',
+          code: 'return { platform: cua.computer.target, screenshot: typeof mar.screenshot, save: typeof mar.save, display: typeof mar.display };',
           timeoutMs: 5_000,
-          signal: new AbortController().signal
+          signal: new AbortController().signal,
+          createCaptureDirectory: () => Promise.resolve(captures)
         });
         expect(report.report).toMatchObject({
           ok: true,
-          value: { platform: 'mac', screenshot: 'function' }
+          value: { platform: 'mac', screenshot: 'function', save: 'function', display: 'function' }
         });
-        expect(report.images).toEqual([]);
+        if (support.supportsScreenshot) {
+          expect(report.images).toHaveLength(1);
+          expect(report.report.savedImages).toHaveLength(1);
+          expect(report.report.captureWarning).toBeUndefined();
+        } else {
+          expect(report.images).toEqual([]);
+          expect(report.report.captureWarning).toBeTruthy();
+        }
         console.info(
           'MACOS_DESKTOP_EVIDENCE',
           JSON.stringify({ architecture: process.arch, ...support })

@@ -86,11 +86,11 @@ jobs:
           const driver = CuaDriver.create({ embedded: true });
           try {
             const result = await driver.callTool('run_script', JSON.stringify({
-              script: 'return [cua.computer.target, typeof cua.getApp, typeof mar.screenshot];'
+              script: 'return [cua.computer.target, typeof cua.getApp, typeof mar.screenshot, typeof mar.save, typeof mar.display];'
             }));
             assert.equal(result.isError, false, result.text);
             const platform = { darwin: 'mac', win32: 'windows', linux: 'linux' }[process.platform];
-            assert.deepEqual(JSON.parse(result.structuredJson).value, [platform, 'function', 'function']);
+            assert.deepEqual(JSON.parse(result.structuredJson).value, [platform, 'function', 'function', 'function', 'function']);
             assert.equal(result.images.length, 0);
             if (process.platform === 'darwin') {
               const permissions = await driver.callTool('check_permissions', '{"prompt":false}');

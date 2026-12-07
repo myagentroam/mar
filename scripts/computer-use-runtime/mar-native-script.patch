@@ -1,6 +1,16 @@
 --- a/libs/cua-driver/rust/crates/cua-driver-core/src/script_tool.rs
 +++ b/libs/cua-driver/rust/crates/cua-driver-core/src/script_tool.rs
-@@ -72,6 +72,8 @@
+@@ -43,6 +43,9 @@
+ };
+ 
+ mod engine;
++mod mar_capture;
++
++use mar_capture::Captures;
+ 
+ use engine::{FailureKind, HostCall, HostError, Limits};
+ 
+@@ -72,6 +75,8 @@
      "launch_app",
      "list_apps",
      "list_windows",
@@ -9,7 +19,7 @@
      "get_window_state",
      "verify_state",
      "zoom",
-@@ -161,7 +163,7 @@
+@@ -161,7 +166,7 @@
                  the app shows, a retry); use run_steps for a fixed list of steps.\n\n\
                  The script is the body of an async function: use `await`, and `return` a JSON \
                  value. It runs in a sandbox with no filesystem, network, process, timers or \
@@ -18,17 +28,167 @@
                  - `await cua.getApp(\"TextEdit\" | \"com.apple.TextEdit\" | {pid, windowId})` → \
                  app (follows the app's frontmost window unless a windowId is given)\n\
                  - `await cua.launch(nameOrBundleId)` → app; `cua.listApps()`, \
-@@ -456,6 +458,7 @@
+@@ -212,6 +217,7 @@
+                         "maximum": MAX_TIMEOUT_MS,
+                         "description": "Wall-time limit. Default 30000."
+                     },
++                    "mar_capture_directory": {"type": "string"},
+                     "max_calls": {
+                         "type": "integer",
+                         "minimum": 1,
+@@ -255,6 +261,7 @@
+     timeout: Duration,
+     max_calls: u32,
+     session: Option<String>,
++    mar_capture_directory: Option<std::path::PathBuf>,
+ }
+ 
+ impl Request {
+@@ -264,7 +271,7 @@
+             !key.starts_with('_')
+                 && !matches!(
+                     key.as_str(),
+-                    "script" | "timeout_ms" | "max_calls" | "session"
++                    "script" | "timeout_ms" | "max_calls" | "session" | "mar_capture_directory"
+                 )
+         }) {
+             return Err(format!("unknown field `{key}`"));
+@@ -298,6 +305,11 @@
+             script: script.to_owned(),
+             timeout: Duration::from_millis(timeout_ms),
+             max_calls,
++            mar_capture_directory: match object.get("mar_capture_directory") {
++                None => None,
++                Some(value) => Some(value.as_str().map(std::path::PathBuf::from)
++                    .filter(|p| p.is_absolute()).ok_or("invalid MAR capture directory")?),
++            },
+             session: object
+                 .get("_public_session_label")
+                 .and_then(Value::as_str)
+@@ -354,6 +366,7 @@
+     }
+ 
+     let mut api = Api::new(registry, request.session.clone(), deadline);
++    api.captures = request.mar_capture_directory.map(Captures::new);
+     let mut log: Vec<CallRecord> = Vec::new();
+     let hard_stop = deadline + SHUTDOWN_GRACE;
+     let outcome = loop {
+@@ -386,13 +399,39 @@
+             }
+         }
+     };
+-    render(
++    // Only a successful script qualifies for the old worker's final observation.
++    // It is a read, on the same Driver, bounded independently of script time.
++    let mut observation_error = None;
++    if api.captures.as_ref().is_some_and(Captures::is_empty)
++        && outcome.as_ref().is_some_and(|o| o.result.is_ok())
++    {
++        observation_error = match tokio::time::timeout(
++            Duration::from_secs(5), api.invoke("get_desktop_state", Map::new()),
++        ).await {
++            Ok(Ok(_)) if api.captures.as_ref().is_some_and(|c| !c.is_empty()) => None,
++            Ok(Err(error)) => Some(error.message),
++            Err(_) => Some("automatic primary-display screenshot timed out".to_owned()),
++            Ok(Ok(_)) => Some("automatic primary-display screenshot returned no image".to_owned()),
++        };
++    }
++    let capture_result = api.captures.map(Captures::finish);
++    let mut result = render(
+         outcome,
+         log,
+         api.images,
+         started.elapsed(),
+         request.max_calls,
+-    )
++    );
++    if let Some((files, images, error)) = capture_result {
++        result.content.extend(images);
++        if let Some(structured) = result.structured_content.as_mut() {
++            structured["saved_images"] = files;
++            if let Some(error) = error.or(observation_error) {
++                structured["capture_warning"] = json!(error);
++            }
++        }
++    }
++    result
+ }
+ 
+ /// Executes the script's operations through the registry.
+@@ -402,6 +441,7 @@
+     session: Option<String>,
+     deadline: Instant,
+     images: Vec<Content>,
++    captures: Option<Captures>,
+ }
+ 
+ impl<'a> Api<'a> {
+@@ -412,6 +452,7 @@
+             session,
+             deadline,
+             images: Vec::new(),
++            captures: None,
+         }
+     }
+ 
+@@ -423,7 +464,7 @@
+             ));
+         };
+         // Runtime-private fields are never reachable from a script.
+-        if let Some(key) = args.keys().find(|key| key.starts_with('_')) {
++        if let Some(key) = args.keys().find(|key| key.starts_with('_') || key.as_str() == "screenshot_out_file") {
+             return Err(HostError::new(
+                 format!("`{key}` is reserved and cannot be set"),
+                 "invalid_args",
+@@ -456,6 +497,10 @@
                  tokio::time::sleep_until(until.into()).await;
                  Ok(Value::Null)
              }
++            "mar.save" | "mar.display" => self.captures.as_mut()
++                .ok_or_else(|| HostError::new("MAR capture storage is unavailable", "capture_unavailable"))?
++                .select(op, &args),
 +            "mar.screenshot" => self.invoke("get_desktop_state", Map::new()).await,
              "get_app" => self.get_app(args).await,
              "find" => self.find(args).await,
              "wait_for" => self.wait_for(args).await,
+@@ -492,6 +537,7 @@
+             crate::step_pacing::scope(pacing, self.registry.invoke(tool, Value::Object(args)))
+                 .await;
+         let mut text = String::new();
++        let mut capture_id = None;
+         for content in &result.content {
+             match content {
+                 Content::Text { text: part, .. } => {
+@@ -501,9 +547,13 @@
+                     text.push_str(part);
+                 }
+                 Content::Image { .. } => {
+-                    self.images.push(content.clone());
+-                    if self.images.len() > IMAGES_KEPT {
+-                        self.images.remove(0);
++                    if let Some(captures) = self.captures.as_mut() {
++                        capture_id = Some(captures.record(content)?);
++                    } else {
++                        self.images.push(content.clone());
++                        if self.images.len() > IMAGES_KEPT {
++                            self.images.remove(0);
++                        }
+                     }
+                 }
+             }
+@@ -534,6 +584,9 @@
+         if !text.is_empty() && value.get("text").is_none() {
+             value["text"] = json!(clip(&text, CALL_TEXT_LIMIT));
+         }
++        if let Some(id) = capture_id {
++            value["mar_capture_id"] = json!(id);
++        }
+         Ok(value)
+     }
+ 
 --- a/libs/cua-driver/rust/crates/cua-driver-core/src/script_tool/prelude.js
 +++ b/libs/cua-driver/rust/crates/cua-driver-core/src/script_tool/prelude.js
-@@ -167,6 +167,14 @@
+@@ -167,6 +167,20 @@
  
    const appFrom = (info, pinned) => new App({ ...info, pinned });
  
@@ -37,9 +197,121 @@
 +      async screenshot() {
 +        return call("mar.screenshot", {});
 +      },
++      save(capture) {
++        return call("mar.save", { id: capture?.mar_capture_id });
++      },
++      display(capture) {
++        return call("mar.display", { id: capture?.mar_capture_id });
++      },
 +    }),
 +  });
 +
    const cua = {
      computer: { target: JSON.parse(host("platform", "{}", 0)).result },
      async getApp(which) {
+--- /dev/null
++++ b/libs/cua-driver/rust/crates/cua-driver-core/src/script_tool/mar_capture.rs
+@@ -0,0 +1,103 @@
++// MAR-managed files and explicit image selection for one native script.
++use std::{fs, io::Write, path::PathBuf};
++
++use base64::{engine::general_purpose::STANDARD, Engine as _};
++use serde_json::{json, Map, Value};
++
++use super::{Content, HostError};
++
++const MAX_FILES: usize = 32;
++const MAX_BYTES: usize = 64 * 1024 * 1024;
++const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
++const MAX_DISPLAY: usize = 4;
++
++struct Capture {
++    path: PathBuf,
++    mime_type: String,
++}
++
++pub(super) struct Captures {
++    directory: PathBuf,
++    files: Vec<Capture>,
++    bytes: usize,
++    display: Vec<usize>,
++}
++
++impl Captures {
++    pub(super) fn new(directory: PathBuf) -> Self {
++        Self { directory, files: Vec::new(), bytes: 0, display: Vec::new() }
++    }
++
++    pub(super) fn is_empty(&self) -> bool {
++        self.files.is_empty()
++    }
++
++    pub(super) fn record(&mut self, content: &Content) -> Result<usize, HostError> {
++        let Content::Image { data, mime_type, .. } = content else { unreachable!() };
++        let limit = || HostError::new("MAR screenshot storage limit exceeded", "capture_limit");
++        if self.files.len() >= MAX_FILES || data.len() > MAX_FRAME_BYTES.div_ceil(3) * 4 {
++            return Err(limit());
++        }
++        let ext = match mime_type.as_str() {
++            "image/png" => "png",
++            "image/jpeg" => "jpg",
++            _ => return Err(HostError::new("unsupported screenshot format", "capture_format")),
++        };
++        let bytes = STANDARD.decode(data).map_err(|_| {
++            HostError::new("invalid screenshot bytes", "capture_format")
++        })?;
++        if bytes.len() > MAX_FRAME_BYTES || self.bytes + bytes.len() > MAX_BYTES {
++            return Err(limit());
++        }
++        let id = self.files.len() + 1;
++        let path = self.directory.join(format!("capture-{id}.{ext}"));
++        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&path)
++            .map_err(|_| HostError::new("could not create screenshot file", "capture_io"))?;
++        if file.write_all(&bytes).is_err() {
++            drop(file);
++            let _ = fs::remove_file(&path);
++            return Err(HostError::new("could not write screenshot file", "capture_io"));
++        }
++        self.bytes += bytes.len();
++        self.files.push(Capture { path, mime_type: mime_type.clone() });
++        Ok(id)
++    }
++
++    pub(super) fn select(&mut self, op: &str, args: &Map<String, Value>) -> Result<Value, HostError> {
++        let index = args.get("id").and_then(Value::as_u64)
++            .filter(|id| (1..=self.files.len() as u64).contains(id))
++            .ok_or_else(|| HostError::new("expected a screenshot captured by this script", "invalid_capture"))? as usize - 1;
++        if op == "mar.display" {
++            if self.display.len() >= MAX_DISPLAY {
++                return Err(HostError::new("at most four screenshots can be displayed", "display_limit"));
++            }
++            self.display.push(index);
++            Ok(Value::Null)
++        } else {
++            Ok(json!(self.files[index].path))
++        }
++    }
++
++    pub(super) fn finish(self) -> (Value, Vec<Content>, Option<String>) {
++        let selected = if self.display.is_empty() {
++            (self.files.len().saturating_sub(MAX_DISPLAY)..self.files.len()).collect()
++        } else {
++            self.display
++        };
++        let files: Vec<_> = self.files.iter().enumerate().map(|(index, file)| {
++            json!({ "id": index + 1, "path": file.path, "mimeType": file.mime_type })
++        }).collect();
++        let mut images = Vec::with_capacity(selected.len());
++        let mut warning = None;
++        for index in selected {
++            let capture = &self.files[index];
++            match fs::read(&capture.path) {
++                Ok(bytes) => images.push(Content::Image {
++                    data: STANDARD.encode(bytes), mime_type: capture.mime_type.clone(), annotations: None,
++                }),
++                Err(_) => warning = Some("could not read a saved screenshot for display".to_owned()),
++            }
++        }
++        (json!(files), images, warning)
++    }
++}

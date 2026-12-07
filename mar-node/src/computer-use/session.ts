@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { ComputerUseCaptureFiles } from './capture-files.js';
 import {
   ComputerUseError,
   type ComputerUseInput,
@@ -12,7 +13,7 @@ import {
  * Session-owned desktop state.
  *
  * Ownership: exactly one task slot per binding, its deadline and stop signal,
- * the published result, and the adapter handle that runs desktop calls. It never
+ * the published result, binding-scoped capture files and the warm adapter. It never
  * loads a Driver, never keeps a desktop frame between calls, and never decides
  * how a request should be solved: the whole plan is the caller's `code`.
  *
@@ -31,6 +32,7 @@ export interface ComputerAdapter {
     readonly code: string;
     readonly timeoutMs: number;
     readonly signal: AbortSignal;
+    readonly createCaptureDirectory: () => Promise<string>;
   }): Promise<ScriptRunResult>;
   close(): Promise<void>;
 }
@@ -61,6 +63,7 @@ export class ComputerUseDesktopLeaseService {
 }
 
 export class ComputerUseSessionResources {
+  readonly #captureFiles = new ComputerUseCaptureFiles();
   #runtimeGeneration = 1;
   #runId: string | undefined;
   #closed = false;
@@ -106,6 +109,16 @@ export class ComputerUseSessionResources {
     this.#unsubscribeExecution = undefined;
     if (this.#task !== undefined && this.#task.settled === undefined) this.#task.stop.abort();
     await this.#task?.completion;
+    // A Run can reuse files across calls. A warm Driver must not keep them after detach.
+    try {
+      await this.#captureFiles.close();
+    } catch (cause) {
+      this.#cleanupError ??= new ComputerUseError(
+        'COMPUTER_CLEANUP_FAILED',
+        'Temporary Computer Use screenshot cleanup failed.',
+        { cause }
+      );
+    }
     if (this.#cleanupError !== undefined) throw this.#cleanupError;
     if (this.#closed) return;
     this.#task = undefined;
@@ -232,7 +245,8 @@ export class ComputerUseSessionResources {
       run = await adapter.runScript({
         code: input.code,
         timeoutMs: input.timeoutMs,
-        signal
+        signal,
+        createCaptureDirectory: () => this.#captureFiles.createScriptDirectory()
       });
     } catch (error) {
       if (error instanceof ComputerUseError) {
@@ -304,7 +318,8 @@ export class ComputerUseSessionResources {
     this.#closePromise = (async () => {
       let failure: unknown;
       try {
-        await this.#bindingClose?.();
+        if (this.#bindingClose !== undefined) await this.#bindingClose();
+        else if (this.#runId !== undefined) await this.detach(this.#runId);
       } catch (error) {
         failure = error;
       }

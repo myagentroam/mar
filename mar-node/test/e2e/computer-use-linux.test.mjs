@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -11,7 +11,7 @@ import test from 'node:test';
 // pointer, and shows one xmessage window. Nothing touches the caller's desktop.
 //
 // Required: MAR_TEST_COMPUTER_USE_RUNTIME=<extracted managed runtime dir with manifest.json>
-// Optional: MAR_TEST_COMPUTER_USE_RUNTIME_VERSION (default 0.16.0)
+// Optional: MAR_TEST_COMPUTER_USE_RUNTIME_VERSION (defaults to the supplied manifest)
 const runtime = process.env.MAR_TEST_COMPUTER_USE_RUNTIME;
 const enabled = process.platform === 'linux' && Boolean(runtime);
 
@@ -39,7 +39,7 @@ test(
   },
   async () => {
     assert(runtime);
-    for (const tool of ['Xvfb', 'xev', 'xmessage', 'xwininfo'])
+    for (const tool of ['Xvfb', 'stdbuf', 'xev', 'xmessage', 'xwininfo'])
       assert(await commandOk('which', [tool]), `${tool} is required for this E2E`);
 
     const artifacts = process.env.MAR_TEST_ARTIFACT_DIR ?? tmpdir();
@@ -75,7 +75,18 @@ test(
       env.DISPLAY = `:${String(display).trim()}`;
       // A real X11 client on the root window keeps pointer state across queries;
       // without one, Xvfb resets the pointer and readback looks frozen.
-      start('xev', ['-root', '-event', 'mouse']);
+      const mouseLog = join(output, 'xev.log');
+      const eventOutput = await open(mouseLog, 'wx');
+      try {
+        children.push(
+          spawn('stdbuf', ['-oL', 'xev', '-root', '-event', 'mouse'], {
+            env,
+            stdio: ['ignore', eventOutput.fd, 'inherit']
+          })
+        );
+      } finally {
+        await eventOutput.close();
+      }
       start('xmessage', [
         '-title',
         'mar-cua-linux-fixture',
@@ -97,7 +108,9 @@ test(
             process.env.MAR_TEST_NODE_DIST ?? join(import.meta.dirname, '../../dist')
           ),
           runtime,
-          runtimeVersion: process.env.MAR_TEST_COMPUTER_USE_RUNTIME_VERSION ?? '0.16.0'
+          runtimeVersion:
+            process.env.MAR_TEST_COMPUTER_USE_RUNTIME_VERSION ??
+            JSON.parse(await readFile(join(runtime, 'manifest.json'), 'utf8')).runtimeVersion
         }),
         { flag: 'wx' }
       );
@@ -119,6 +132,11 @@ test(
       assert.equal(report.outcome, 'SUCCEEDED', JSON.stringify(report.error));
       assert.equal(report.completed, true);
       assert.equal(report.error, null, JSON.stringify(report.error));
+      assert.equal(report.savedCount, 6);
+      assert.equal(report.indicatorVisible, true);
+      const pointerEvents = await readFile(mouseLog, 'utf8');
+      assert.match(pointerEvents, /ButtonPress event,[^\n]*synthetic NO/u);
+      assert.equal(await commandOk('xwininfo', ['-name', 'AI CONTROL'], env), false);
 
       // Two independent PNGs: the fixture window and the primary display.
       assert.equal(report.images.length, 2, JSON.stringify(report.images));

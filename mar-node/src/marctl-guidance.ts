@@ -31,7 +31,7 @@ const marctlSchedule = [
 ].join('\n\n');
 
 const marctlComputer =
-  'Use marctl computer <node> <existing-output-directory> for a remote Computer Use desktop on a Node with Computer Use enabled. Each request is one JSON line, for example {\"code\":\"return await cua.listWindows()\"}. code is an async JavaScript function body for the native Cua script engine: it sees the upstream cua namespace (cua.call, cua.getApp, cua.listApps, cua.listWindows, cua.sleep, cua.launch) plus mar.screenshot() for the primary display. Return JSON; Cua retains the last two screenshot PNGs and the CLI prints their local paths. Keep stdin open, read the report from stdout, and close stdin when done. Closing stdin stops further dispatch, but a script already sent runs until it finishes on its own; on OUTCOME_UNKNOWN inspect the desktop and do not replay.';
+  'Use marctl computer <node> <existing-output-directory> for a remote Computer Use desktop on a Node with Computer Use enabled. Each request is one JSON line, for example {\"code\":\"return await mar.screenshot()\"}. code is an async JavaScript function body for the native Cua script engine. Use cua for native desktop actions; mar.screenshot() captures the primary display. mar.display(capture) selects up to four images for local PNG download; otherwise the last four captures are downloaded. mar.save(capture) returns a temporary path on the target Node, not a local file. Keep stdin open, read the report from stdout, and close stdin when done. Closing stdin stops further dispatch, but a script already sent runs until it finishes on its own; on OUTCOME_UNKNOWN inspect the desktop and do not replay.';
 
 export const marctlManagementInstructions = [
   '## MAR Workspace management',

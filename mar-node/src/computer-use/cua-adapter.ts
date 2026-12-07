@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
+import { startComputerUseIndicator } from './indicator.js';
 import {
   canUseDesktop,
   ComputerUseError,
@@ -29,7 +30,7 @@ import {
 
 export const CUA_DRIVER_ENTRY = 'node_modules/@trycua/cua-driver/dist/index.js';
 const PROBE_TIMEOUT_MS = 15_000;
-// Transport limit; the pinned Driver itself keeps only the last two images.
+// The managed Driver selects up to four attachments, independently of saved files.
 const MAX_IMAGES = 4;
 
 export interface CuaAdapterOptions {
@@ -168,33 +169,59 @@ export class CuaDriverAdapter {
     readonly code: string;
     readonly timeoutMs: number;
     readonly signal: AbortSignal;
+    readonly createCaptureDirectory: () => Promise<string>;
   }): Promise<ScriptRunResult> {
     const driver = await this.#load();
-    // A stop while the Driver was still loading is provably pre-dispatch, so it
-    // is reported as such instead of as an unknown desktop effect.
-    if (input.signal.aborted)
-      throw new ComputerUseError(
-        'COMPUTER_STOPPED_BEFORE_DISPATCH',
-        'The task stopped before the script was dispatched.'
-      );
-    const started = Date.now();
-    let result: DriverToolResult;
+    assertBeforeDispatch(input.signal);
+    const captureDirectory = await input.createCaptureDirectory();
+    assertBeforeDispatch(input.signal);
+    let indicator;
     try {
-      result = await driver.callTool(
-        'run_script',
-        JSON.stringify({
-          script: input.code,
-          timeout_ms: input.timeoutMs
-        })
-      );
-    } catch (error) {
+      indicator = await startComputerUseIndicator(this.options.runtimeDirectory);
+    } catch (cause) {
+      assertBeforeDispatch(input.signal);
       throw new ComputerUseError(
-        'COMPUTER_ACTION_UNKNOWN',
-        'The Cua Driver did not return a script receipt; desktop effects are unknown.',
-        { cause: error }
+        'COMPUTER_INDICATOR_UNAVAILABLE',
+        'Could not show the AI CONTROL indicator.',
+        { cause }
       );
     }
-    return projectScript(result, Date.now() - started);
+    let indicatorWarning =
+      indicator === undefined ? 'AI CONTROL indicator is unavailable on this desktop.' : undefined;
+    let projected: ScriptRunResult;
+    try {
+      // Closing the indicator and releasing the lease cannot race a native call.
+      assertBeforeDispatch(input.signal);
+      const started = Date.now();
+      const result = await driver
+        .callTool(
+          'run_script',
+          JSON.stringify({
+            script: input.code,
+            timeout_ms: input.timeoutMs,
+            mar_capture_directory: captureDirectory
+          })
+        )
+        .catch((cause: unknown) => {
+          throw new ComputerUseError(
+            'COMPUTER_ACTION_UNKNOWN',
+            'The Cua Driver did not return a script receipt; desktop effects are unknown.',
+            { cause }
+          );
+        });
+      projected = await projectScript(result, Date.now() - started);
+    } finally {
+      const exit = await indicator?.close();
+      if (exit === 'lost')
+        indicatorWarning = 'AI CONTROL indicator disappeared before task cleanup.';
+      else if (exit === 'cleanup-failed') indicatorWarning = 'AI CONTROL indicator cleanup failed.';
+    }
+    return indicatorWarning === undefined
+      ? projected
+      : {
+          ...projected,
+          report: { ...projected.report, indicatorWarning }
+        };
   }
 
   async close(): Promise<void> {
@@ -203,12 +230,11 @@ export class CuaDriverAdapter {
     const driver = this.#driver;
     this.#driver = undefined;
     this.#loading = undefined;
-    if (driver === undefined) return;
     // Official order: finish the native session, then release the FFI handle.
     try {
-      await driver.shutdown();
+      await driver?.shutdown();
     } finally {
-      driver.uniffiDestroy();
+      driver?.uniffiDestroy();
     }
   }
 
@@ -253,6 +279,14 @@ export class CuaDriverAdapter {
     });
     return this.#loading;
   }
+}
+
+function assertBeforeDispatch(signal: AbortSignal): void {
+  if (signal.aborted)
+    throw new ComputerUseError(
+      'COMPUTER_STOPPED_BEFORE_DISPATCH',
+      'The task stopped before the script was dispatched.'
+    );
 }
 
 export function platformName(): ComputerSupport['platform'] {
@@ -349,6 +383,16 @@ async function projectScript(
   const uncertain =
     result.errorCode === 'COMPUTER_ACTION_UNKNOWN' || kind === 'timeout' || kind === 'interrupted';
   const failed = result.isError || parsed['ok'] === false;
+  const savedImages = Array.isArray(parsed['saved_images'])
+    ? parsed['saved_images'].flatMap((value: unknown) => {
+        const row = objectOf(value);
+        const { id, path, mimeType } = row;
+        return typeof id === 'number' && typeof path === 'string' && typeof mimeType === 'string'
+          ? [{ id, path, mimeType }]
+          : [];
+      })
+    : [];
+  const captureWarning = nullableString(parsed['capture_warning']);
   const report: ComputerScriptResult = {
     ok: !failed,
     ...(failed ? {} : { value: parsed['value'] }),
@@ -371,6 +415,8 @@ async function projectScript(
     calls,
     console: consoleEntries.slice(0, 200),
     consoleTruncated: parsed['console_truncated'] === true || consoleEntries.length > 200,
+    ...(savedImages.length === 0 ? {} : { savedImages }),
+    ...(captureWarning === null ? {} : { captureWarning }),
     driverCalls: numberOr(parsed['driver_calls'] ?? calls.length, calls.length),
     maxCalls: numberOr(parsed['max_calls'], 0),
     elapsedMs: numberOr(parsed['elapsed_ms'], elapsedMs)

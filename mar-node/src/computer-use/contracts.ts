@@ -97,6 +97,14 @@ export interface ComputerScriptResult {
   /** Driver console entries passed through unchanged (strings or structured). */
   readonly console: readonly unknown[];
   readonly consoleTruncated: boolean;
+  /** Temporary Node-local files, valid through the binding and independent of displayed attachments. */
+  readonly savedImages?: readonly {
+    readonly id: number;
+    readonly path: string;
+    readonly mimeType: string;
+  }[];
+  readonly captureWarning?: string;
+  readonly indicatorWarning?: string;
   readonly driverCalls: number;
   readonly maxCalls: number;
   readonly elapsedMs: number;

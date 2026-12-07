@@ -52,8 +52,10 @@ Notes:
   code is the body of an async function in the native Cua script engine: the upstream
   cua namespace (cua.call, cua.getApp, cua.listApps, cua.listWindows, cua.sleep,
   cua.launch) plus mar.screenshot() for the primary display; window pictures come from
-  app.getState({include_screenshot:true}). Return JSON; the Node attaches the captured
-  PNGs (Cua retains the last two per script) and prints their local paths on stdout.
+  app.getState({include_screenshot:true}). Select up to four attachments with
+  mar.display(capture); otherwise the last four captures are returned. A successful
+  script without captures gets a primary-display screenshot. stdout lists local PNG paths;
+  mar.save(capture) returns a temporary path on the target Node instead.
   A script that fails with a Driver-reported error still prints its report, with ok:false
   and the calls it made. Keep stdin open. Optional timeoutMs is 100..120000 and defaults
   to 30000. On EOF or disconnect, an already dispatched script finishes before
