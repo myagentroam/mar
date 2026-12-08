@@ -1,5 +1,5 @@
 import { composeWorkspaceApplication } from './application/workspace-application.js';
-import { computerUseRuntimeVersion } from './computer-use-runtime-version.js';
+import { CuaDriverAdapter } from './computer-use/cua-adapter.js';
 import { BrowserUseControl } from './browser/browser-use-control.js';
 import { composeSessionProjection } from './application/session-projection-composition.js';
 import { composeWorkspaceResources } from './application/workspace-composition.js';
@@ -747,24 +747,21 @@ export class NodeConnector {
       this.runAttachmentService.registerNative(session, images)
     );
     const managedComputerUseRuntime = new ManagedComputerUseRuntime();
-    this.computerUseProvider = new MarComputerUseProvider(() => {
-      if (this.config?.computerUse?.enabled !== true) return undefined;
-      const runtimeDirectory = this.computerUseEnablement.runtimeDirectory();
-      return runtimeDirectory === undefined
-        ? undefined
-        : {
-            enabled: true,
-            runtimeDirectory,
-            runtimeVersion: computerUseRuntimeVersion
-          };
-    });
+    this.computerUseProvider = new MarComputerUseProvider(
+      () => this.config?.computerUse?.enabled === true,
+      {
+        createAdapter: async () =>
+          new CuaDriverAdapter({
+            runtimeDirectory: await managedComputerUseRuntime.directoryForExecution()
+          })
+      }
+    );
     this.computerUseEnablement = new ComputerUseEnablementService({
       mutations: this.configMutations,
       config: () => this.config,
       setConfig: (config) => (this.config = config),
       configPath: this.configPath,
       provider: this.computerUseProvider,
-      verifyRuntime: () => managedComputerUseRuntime.verifyInstalled(),
       publish: (capability) => {
         this.capabilities = { ...this.capabilities, computerUse: capability };
         this.send('capabilities', this.capabilities);
@@ -1983,7 +1980,6 @@ export class NodeConnector {
       onRegistered: async () => {
         await this.conversationHosting.initialize();
         this.capabilities = await this.conversationHosting.project(this.capabilities);
-        this.computerUseEnablement.initialize();
         if (!this.stopped) this.initializeDesktopRelay();
         this.capabilities = this.projectRemoteDesktopCapability(this.capabilities);
       },
@@ -2412,7 +2408,6 @@ export class NodeConnector {
     this.scheduledSessions.start();
     await this.conversationHosting.initialize();
     this.capabilities = await this.conversationHosting.project(this.capabilities);
-    this.computerUseEnablement.initialize();
     await this.initializeDesktopRuntime();
     this.directTransferService ??= await this.createDirectTransferService();
     await this.initializeBrowser();

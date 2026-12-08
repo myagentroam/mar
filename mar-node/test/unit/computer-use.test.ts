@@ -7,12 +7,7 @@ import {
 } from '../../src/computer-use/session.js';
 import type { ScriptRunResult } from '../../src/computer-use/contracts.js';
 
-const runtimeDirectory = '/managed/runtime';
-const configuration = {
-  enabled: true,
-  runtimeDirectory,
-  runtimeVersion: '0.73.3'
-};
+const enabled = () => true;
 
 function report(overrides: Partial<ComputerScriptResult> = {}): ComputerScriptResult {
   return {
@@ -60,17 +55,7 @@ afterEach(async () => {
 });
 
 function providerFor(adapter: FakeAdapter, createAdapter = () => adapter) {
-  const provider = new ComputerUseProvider(configuration, {
-    probe: async () => ({
-      available: true,
-      reasonCode: null,
-      platform: 'linux',
-      backend: 'CUA',
-      runtimeVersion: '0.73.3',
-      supportsScreenshot: true,
-      supportsInput: true,
-      supportsPrimaryDisplay: true
-    }),
+  const provider = new ComputerUseProvider(enabled, {
     createAdapter
   });
   providers.push(provider);
@@ -118,71 +103,25 @@ describe('Computer Use core', () => {
     expect(adapter.scripts).toHaveLength(0);
   });
 
-  it('does not bind when the probe reports unavailable', async () => {
+  it('binds without preparing the runtime and returns preparation failures on execution', async () => {
     const adapter = new FakeAdapter();
-    const provider = new ComputerUseProvider(configuration as never, {
-      probe: async () => ({
-        available: false,
-        reasonCode: 'X11_UNAVAILABLE',
-        platform: 'linux',
-        backend: 'CUA',
-        runtimeVersion: '0.73.3',
-        supportsScreenshot: false,
-        supportsInput: false,
-        supportsPrimaryDisplay: false
-      }),
-      createAdapter: () => adapter
-    });
-    providers.push(provider);
-    await expect(
-      provider.bind({
-        runId: 'run-1',
-        sessionId: 'session-1',
-        mode: 'run',
-        enabled: true,
-        modelSupportsImages: true
-      })
-    ).resolves.toBeUndefined();
-    expect(adapter.closed).toBe(0);
-  });
-
-  it('reuses one Session adapter and the support probe after a dispatch preparation failure', async () => {
-    const adapter = new FakeAdapter();
-    const probe = vi.fn(async () => ({
-      available: true,
-      reasonCode: null,
-      platform: 'windows' as const,
-      backend: 'CUA' as const,
-      runtimeVersion: configuration.runtimeVersion,
-      supportsScreenshot: true,
-      supportsInput: true,
-      supportsPrimaryDisplay: true
-    }));
-    const createAdapter = vi.fn(() => adapter);
-    const provider = new ComputerUseProvider(configuration, {
-      probe,
-      createAdapter
-    });
+    const createAdapter = vi
+      .fn<() => Promise<ComputerAdapter>>()
+      .mockRejectedValueOnce(new ComputerUseError('COMPUTER_RUNTIME_MISSING', 'Runtime missing.'))
+      .mockResolvedValue(adapter);
+    const provider = new ComputerUseProvider(enabled, { createAdapter });
     providers.push(provider);
     const binding = await bind(provider);
     expect(createAdapter).not.toHaveBeenCalled();
-    await binding.call({ code: 'return 1;', timeoutMs: 100 }, signal());
-    const result = adapter.run;
-    adapter.run = new ComputerUseError('COMPUTER_RUNTIME_UNAVAILABLE', 'Driver could not load.');
-    await expect(
-      binding.call({ code: 'return 2;', timeoutMs: 100 }, signal())
-    ).rejects.toMatchObject({
-      code: 'COMPUTER_RUNTIME_UNAVAILABLE'
+    const input = { code: 'return 1;', timeoutMs: 100 };
+    await expect(binding.call(input, signal())).rejects.toMatchObject({
+      code: 'COMPUTER_RUNTIME_MISSING'
     });
-    adapter.run = result;
-    await binding.call({ code: 'return 3;', timeoutMs: 100 }, signal());
-    expect(probe).toHaveBeenCalledOnce();
-    expect(createAdapter).toHaveBeenCalledOnce();
-    expect(adapter.scripts.map(({ code }) => code)).toEqual([
-      'return 1;',
-      'return 2;',
-      'return 3;'
-    ]);
+    expect(adapter.scripts).toHaveLength(0);
+    await expect(binding.call(input, signal())).resolves.toMatchObject({ status: 'COMPLETED' });
+    await expect(binding.call(input, signal())).resolves.toMatchObject({ status: 'COMPLETED' });
+    expect(createAdapter).toHaveBeenCalledTimes(2);
+    expect(adapter.scripts).toEqual([input, input]);
   });
 
   it('runs one code request and returns the native report plus images', async () => {
@@ -215,18 +154,8 @@ describe('Computer Use core', () => {
   it('lets another Run use the desktop after the task settles without closing the first Run', async () => {
     const lease = new ComputerUseDesktopLeaseService();
     const adapter = new FakeAdapter();
-    const provider = new ComputerUseProvider(configuration as never, {
+    const provider = new ComputerUseProvider(enabled, {
       lease,
-      probe: async () => ({
-        available: true,
-        reasonCode: null,
-        platform: 'linux',
-        backend: 'CUA',
-        runtimeVersion: '0.73.3',
-        supportsScreenshot: true,
-        supportsInput: true,
-        supportsPrimaryDisplay: true
-      }),
       createAdapter: () => adapter
     });
     providers.push(provider);
@@ -262,39 +191,57 @@ describe('Computer Use core', () => {
     expect(adapter.closed).toBe(1);
   });
 
-  it('does not recreate a released Session after an asynchronous support probe', async () => {
+  it('waits for adapter preparation on disable but does not dispatch the script', async () => {
     const adapter = new FakeAdapter();
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const provider = new ComputerUseProvider(configuration as never, {
-      probe: async () => {
-        await gate;
-        return {
-          available: true,
-          reasonCode: null,
-          platform: 'linux',
-          backend: 'CUA',
-          runtimeVersion: '0.73.3',
-          supportsScreenshot: true,
-          supportsInput: true,
-          supportsPrimaryDisplay: true
-        };
-      },
-      createAdapter: () => adapter
-    });
+    const preparing = Promise.withResolvers<ComputerAdapter>();
+    const createAdapter = vi.fn(() => preparing.promise);
+    let nodeEnabled = true;
+    const provider = new ComputerUseProvider(() => nodeEnabled, { createAdapter });
     providers.push(provider);
-    const pending = provider.bind({
+    const binding = await bind(provider);
+    const run = binding.call({ code: 'return 1;', timeoutMs: 100 }, signal());
+    await vi.waitFor(() => expect(createAdapter).toHaveBeenCalledOnce());
+    nodeEnabled = false;
+    const reset = provider.reset();
+    await expect(
+      provider.bind({
+        runId: 'run-2',
+        sessionId: 'session-2',
+        mode: 'run',
+        enabled: true,
+        modelSupportsImages: true
+      })
+    ).resolves.toBeUndefined();
+    preparing.resolve(adapter);
+    await expect(run).resolves.toMatchObject({ status: 'COMPLETED', stopReason: 'CANCELLED' });
+    await reset;
+    expect(adapter.scripts).toHaveLength(0);
+    expect(adapter.closed).toBe(1);
+  });
+
+  it('invalidates bindings on disable and admits only fresh bindings after re-enable', async () => {
+    const adapter = new FakeAdapter();
+    let nodeEnabled = false;
+    const provider = new ComputerUseProvider(() => nodeEnabled, { createAdapter: () => adapter });
+    providers.push(provider);
+    const input = {
       runId: 'run-1',
       sessionId: 'session-1',
       mode: 'run',
       enabled: true,
       modelSupportsImages: true
+    } as const;
+    await expect(provider.bind(input)).resolves.toBeUndefined();
+    nodeEnabled = true;
+    const binding = await bind(provider, input.runId, input.sessionId);
+    nodeEnabled = false;
+    await provider.reset();
+    nodeEnabled = true;
+    const fresh = await bind(provider, 'run-2', input.sessionId);
+    const call = { code: 'return 1;', timeoutMs: 100 };
+    await expect(binding.call(call, signal())).rejects.toMatchObject({
+      code: 'COMPUTER_UNAVAILABLE'
     });
-    await provider.releaseSession('session-1');
-    release();
-    await expect(pending).rejects.toMatchObject({ code: 'COMPUTER_UNAVAILABLE' });
-    expect(adapter.closed).toBe(0);
+    await expect(fresh.call(call, signal())).resolves.toMatchObject({ status: 'COMPLETED' });
   });
 });

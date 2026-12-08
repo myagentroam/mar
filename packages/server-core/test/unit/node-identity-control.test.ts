@@ -522,7 +522,21 @@ describe('public Node identity connection lifecycle', () => {
     }
   });
 
-  it('persists Computer Use capability updates in Node metadata', async () => {
+  it.each([
+    {
+      apiVersion: 1,
+      enabled: true,
+      state: 'AVAILABLE',
+      backend: 'PYAUTOGUI',
+      supportsScreenshot: true,
+      supportsInput: true,
+      supportsUnicodePaste: true,
+      supportsPrimaryDisplay: true,
+      measuredAt: 1
+    },
+    { apiVersion: 3, enabled: true },
+    { apiVersion: 3, enabled: false }
+  ])('persists Computer Use capability updates in Node metadata (%j)', async (computerUse) => {
     const { control, store, attach } = fixture();
     try {
       const socket = attach();
@@ -535,33 +549,13 @@ describe('public Node identity connection lifecycle', () => {
         nodeVersion: 'v24.15.0',
         codex: { available: false },
         claudeCode: { available: false },
-        computerUse: {
-          apiVersion: 1,
-          enabled: true,
-          state: 'AVAILABLE',
-          backend: 'PYAUTOGUI',
-          supportsScreenshot: true,
-          supportsInput: true,
-          supportsUnicodePaste: true,
-          supportsPrimaryDisplay: true,
-          measuredAt: 1
-        }
+        computerUse
       });
       await vi.waitFor(() => expect(store.updateNodeHeartbeat).toHaveBeenCalledTimes(2));
       const capabilityCall = store.updateNodeHeartbeat.mock.calls[1];
       expect(capabilityCall).toBeDefined();
       const persisted = JSON.parse(capabilityCall![1]!.metadata);
-      expect(persisted.computerUse).toEqual({
-        apiVersion: 1,
-        enabled: true,
-        state: 'AVAILABLE',
-        backend: 'PYAUTOGUI',
-        supportsScreenshot: true,
-        supportsInput: true,
-        supportsUnicodePaste: true,
-        supportsPrimaryDisplay: true,
-        measuredAt: 1
-      });
+      expect(persisted.computerUse).toEqual(computerUse);
     } finally {
       control.close();
     }

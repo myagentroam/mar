@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ComputerUseRuntimeError,
   ManagedComputerUseRuntime
@@ -67,6 +67,29 @@ async function fixture() {
 }
 
 describe('ManagedComputerUseRuntime', () => {
+  it('reuses a successfully verified execution directory without repeating the package lookup', async () => {
+    const { runtime, source } = await fixture();
+    const verify = vi.spyOn(runtime, 'verifyInstalled');
+    expect(verify).not.toHaveBeenCalled();
+    await expect(runtime.directoryForExecution()).resolves.toBe(source);
+    await expect(runtime.directoryForExecution()).resolves.toBe(source);
+    expect(verify).toHaveBeenCalledOnce();
+  });
+
+  it('reports a missing package to the tool without exposing its lookup diagnostics', async () => {
+    const lookupFailure = new Error('Could not resolve package from a private installation path');
+    const runtime = new ManagedComputerUseRuntime('linux', 'x64', () => {
+      throw lookupFailure;
+    });
+    await expect(runtime.verifyInstalled()).rejects.toMatchObject({ cause: lookupFailure });
+    const execution = runtime.directoryForExecution();
+    await expect(execution).rejects.toMatchObject({
+      code: 'COMPUTER_RUNTIME_MISSING',
+      message: expect.stringContaining('Reinstall Node')
+    });
+    await expect(execution).rejects.not.toHaveProperty('cause');
+  });
+
   it('uses the original installed runtime directory without copying or writing it', async () => {
     const { runtime, source, entryPath } = await fixture();
     await expect(runtime.verifyInstalled()).resolves.toBe(source);

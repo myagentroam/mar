@@ -7,7 +7,6 @@ import {
   type ComputerScriptCall,
   type ComputerScriptResult,
   type ComputerScreenshot,
-  type ComputerSupport,
   type ScriptRunResult
 } from './contracts.js';
 
@@ -28,7 +27,7 @@ import {
  */
 
 export const CUA_DRIVER_ENTRY = 'node_modules/@trycua/cua-driver/dist/index.js';
-const PROBE_TIMEOUT_MS = 15_000;
+const DRIVER_LOAD_TIMEOUT_MS = 15_000;
 // The managed Driver selects up to four attachments, independently of saved files.
 const MAX_IMAGES = 4;
 
@@ -50,16 +49,7 @@ interface DriverToolResult {
 }
 
 interface DriverLike {
-  metadata(): Promise<{
-    readonly driverVersion?: string;
-    readonly contractVersion?: string;
-    readonly metadata?: { readonly driverVersion?: string };
-  }>;
-  callTool(
-    name: string,
-    argumentsJson: string,
-    options?: { signal: AbortSignal }
-  ): Promise<DriverToolResult>;
+  callTool(name: string, argumentsJson: string): Promise<DriverToolResult>;
   shutdown(): Promise<void>;
   uniffiDestroy(): void;
 }
@@ -74,78 +64,6 @@ export class CuaDriverAdapter {
   #closed = false;
 
   constructor(private readonly options: CuaAdapterOptions) {}
-
-  /**
-   * Reports whether this desktop can run Cua Driver input.
-   *
-   * Use the Driver's platform permissions and, on Windows, confirm primary
-   * capture separately. Neither check sends input or publishes screenshot data.
-   */
-  async probe(): Promise<ComputerSupport> {
-    const driver = await this.#load();
-    const metadata = await withTimeout(driver.metadata(), PROBE_TIMEOUT_MS);
-    const driverVersion = metadata.driverVersion ?? metadata.metadata?.driverVersion ?? 'unknown';
-    return { ...(await this.#checkDesktop(driver)), backend: 'CUA', runtimeVersion: driverVersion };
-  }
-
-  async #checkDesktop(
-    driver: DriverLike
-  ): Promise<Omit<ComputerSupport, 'backend' | 'runtimeVersion'>> {
-    // Bound the native diagnostics themselves, not just the JS waiter.
-    const signal = AbortSignal.timeout(PROBE_TIMEOUT_MS);
-    const platform = platformName();
-    let permissions: DriverToolResult;
-    try {
-      permissions = await driver.callTool('check_permissions', '{}', { signal });
-    } catch (error) {
-      if (signal.aborted)
-        throw new ComputerUseError('COMPUTER_TIMEOUT', 'The desktop probe timed out.', {
-          cause: error
-        });
-      throw error;
-    }
-    const report = parsePermissions(permissions.structuredJson);
-    const supportsInput = !permissions.isError && inputAvailable(platform, report);
-    let captureError: string | undefined;
-    let capture = !permissions.isError && captureAvailable(platform, report);
-    if (platform === 'windows' && !permissions.isError) {
-      try {
-        capture = await probeWindowsPrimaryDisplay(driver, signal);
-      } catch {
-        // A capture failure does not invalidate the permission evidence already returned.
-        captureError = signal.aborted ? 'COMPUTER_TIMEOUT' : 'COMPUTER_PROBE_FAILED';
-      }
-    }
-    return {
-      available: capture || supportsInput,
-      reasonCode: permissions.isError
-        ? 'COMPUTER_PERMISSIONS_UNAVAILABLE'
-        : !supportsInput
-          ? 'COMPUTER_INPUT_UNAVAILABLE'
-          : !capture
-            ? (captureError ?? 'COMPUTER_UNAVAILABLE')
-            : null,
-      platform,
-      supportsScreenshot: capture,
-      supportsInput,
-      supportsPrimaryDisplay: capture
-    };
-  }
-
-  /**
-   * Probes this desktop with a throwaway Driver and always releases it.
-   *
-   * Node-level support checks own no Session and keep no FFI handle.
-   */
-  static async probeSupport(runtimeDirectory: string): Promise<ComputerSupport> {
-    const adapter = new CuaDriverAdapter({ runtimeDirectory });
-    const support = await adapter.probe().catch(async (error: unknown) => {
-      await adapter.close().catch(() => undefined);
-      throw error;
-    });
-    await adapter.close();
-    return support;
-  }
 
   /**
    * Runs one script through the Driver's own sandbox.
@@ -165,8 +83,6 @@ export class CuaDriverAdapter {
     readonly signal: AbortSignal;
     readonly createCaptureDirectory: () => Promise<string>;
   }): Promise<ScriptRunResult> {
-    // Capability probes belong to admission. A Session only prepares its
-    // Driver and lets actual operations report failures, on every platform.
     let driver: DriverLike;
     let captureDirectory: string;
     try {
@@ -259,7 +175,7 @@ export class CuaDriverAdapter {
           { cause: error }
         );
       }
-      // A timed-out probe can close its adapter while the ESM import is pending.
+      // A timed-out task can close its adapter while the ESM import is pending.
       if (this.#closed)
         throw new ComputerUseError(
           'COMPUTER_RUNTIME_UNAVAILABLE',
@@ -280,7 +196,7 @@ export class CuaDriverAdapter {
       // Share only in-flight loading. A failed create must not poison a warm Session.
       this.#loading = undefined;
     });
-    return withTimeout(this.#loading, PROBE_TIMEOUT_MS);
+    return withTimeout(this.#loading, DRIVER_LOAD_TIMEOUT_MS);
   }
 }
 
@@ -290,89 +206,6 @@ function assertBeforeDispatch(signal: AbortSignal): void {
       'COMPUTER_STOPPED_BEFORE_DISPATCH',
       'The task stopped before the script was dispatched.'
     );
-}
-
-export function platformName(): ComputerSupport['platform'] {
-  if (process.platform === 'win32') return 'windows';
-  if (process.platform === 'darwin') return 'macos';
-  return 'linux';
-}
-
-/**
- * Linux input needs a backend that is both present and permitted: X11 as
- * reported, or Wayland only when the Driver's opt-in flag is on.
- */
-function linuxDisplayAvailable(report: Record<string, unknown>): boolean {
-  return (
-    report['x11'] === true || (report['wayland'] === true && report['wayland_enabled'] === true)
-  );
-}
-
-/**
- * Whether this desktop can be captured, from the Driver's own permission report.
- *
- * A successful call proves only that the Driver runs. On Linux `wayland` only
- * reports that a Wayland display exists; the native backend still refuses input
- * unless `wayland_enabled` says the user opted in, so availability requires it.
- * Windows reports no capture key; the adapter verifies capture with the Driver.
- * macOS splits accessibility from screen recording.
- */
-export function captureAvailable(
-  platform: ComputerSupport['platform'],
-  report: Record<string, unknown> | undefined
-): boolean {
-  if (report === undefined) return false;
-  if (platform === 'linux') return linuxDisplayAvailable(report);
-  if (platform === 'macos') return report['screen_recording'] === true;
-  return false;
-}
-
-async function probeWindowsPrimaryDisplay(
-  driver: DriverLike,
-  signal: AbortSignal
-): Promise<boolean> {
-  // Keep the capture out of the script's coordinate context. A capped image
-  // also leaves a scale entry until end_session; the probe needs native size only.
-  const result = await driver.callTool('get_desktop_state', '{"session":"mar-desktop-probe"}', {
-    signal
-  });
-  return (
-    !result.isError &&
-    result.images.some(
-      ({ mimeType, dataBase64, data }) => mimeType === 'image/png' && Boolean(dataBase64 ?? data)
-    )
-  );
-}
-
-/**
- * Whether this desktop can receive input.
- *
- * Windows drives UI Automation (`post_message`), Linux needs X11 or Wayland,
- * and macOS needs Accessibility permission; screen recording alone does not
- * authorize input.
- */
-export function inputAvailable(
-  platform: ComputerSupport['platform'],
-  report: Record<string, unknown> | undefined
-): boolean {
-  if (report === undefined) return false;
-  if (platform === 'windows') return report['post_message'] === true;
-  if (platform === 'linux') return linuxDisplayAvailable(report);
-  if (platform === 'macos') return report['accessibility'] === true;
-  return false;
-}
-
-function parsePermissions(value: string | undefined): Record<string, unknown> | undefined {
-  try {
-    const parsed = JSON.parse(value ?? '') as unknown;
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
-    const record = parsed as Record<string, unknown>;
-    // The DBus address is host-local diagnostic data; it is not part of support.
-    delete record['dbus_session_bus_address'];
-    return record;
-  } catch {
-    return undefined;
-  }
 }
 
 /**

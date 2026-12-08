@@ -141,7 +141,7 @@ function usagePercentageLabel(value: number): string {
         :ownership-type-tag="ownershipTypeTag"
         :owner-label="ownerLabel"
         :upgrade="upgrade"
-        :computer-use-capability="computerUseCapability"
+        :computer-use-enabled="computerUseCapability?.enabled"
         :computer-use-changing="computerUseChanging"
         :idle-upgrade-admin="idleUpgradeAdmin"
         :idle-upgrade-changing="idleUpgradeChanging"

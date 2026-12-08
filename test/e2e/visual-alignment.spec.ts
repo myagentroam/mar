@@ -349,56 +349,19 @@ for (const theme of ['daylight', 'dark']) {
           'pip'
         ]);
         await expect(runtime).not.toContainText(/GUI|Computer Use/);
-        const setting = page.locator('.node-feature-setting');
-        const control = setting.locator('.node-feature-control');
-        const hint = setting.locator('.node-feature-hint');
-        const toggle = setting.getByRole('switch', { name: 'Computer Use', exact: true });
+        const toggle = dialog.getByRole('switch', { name: 'Computer Use', exact: true });
         await expect(toggle).toBeChecked();
-        await expect(control).toHaveText(
-          locale === 'en-US' ? 'Enabled · Unavailable' : '已开启 · 不可用'
-        );
-        await expect(hint).toHaveText(
-          locale === 'en-US'
-            ? 'Cua Runtime is missing. Reinstall Node with platform dependencies.'
-            : '缺少 Cua Runtime，请重新安装 Node 并保留平台依赖。'
-        );
-        await hint.scrollIntoViewIfNeeded();
-        const layout = await setting.evaluate((element) => {
-          const row = element.querySelector('.node-feature-control')!;
-          const hint = element.querySelector('.node-feature-hint')!;
-          const rowBounds = row.getBoundingClientRect();
-          const hintBounds = hint.getBoundingClientRect();
-          const cell = element.closest('dd')!;
-          const style = getComputedStyle(hint);
-          const probe = document.createElement('span');
-          probe.style.color = 'var(--mar-text-secondary)';
-          probe.style.fontSize = 'var(--mar-font-size-meta)';
-          element.append(probe);
-          const tokens = getComputedStyle(probe);
-          const result = {
-            gap: hintBounds.top - rowBounds.bottom,
-            alignment: Math.abs(hintBounds.left - rowBounds.left),
-            contained: hintBounds.right <= cell.getBoundingClientRect().right,
-            overflow: cell.scrollWidth - cell.clientWidth,
-            fontSize: Number.parseFloat(style.fontSize),
-            controlFontSize: Number.parseFloat(getComputedStyle(row).fontSize),
-            usesMeta: style.fontSize === tokens.fontSize,
-            usesSecondary: style.color === tokens.color
-          };
-          probe.remove();
-          return result;
-        });
-        expect(layout.gap).toBeGreaterThan(0);
-        expect(layout.alignment).toBeLessThan(1);
-        expect(layout.contained).toBe(true);
-        expect(layout.overflow).toBeLessThanOrEqual(1);
-        expect(layout.fontSize).toBeLessThan(layout.controlFontSize);
-        expect(layout.usesMeta && layout.usesSecondary).toBe(true);
+        // The switch has no visible status, even when an older Node reports a failure.
+        const setting = toggle.locator('xpath=ancestor::dd');
+        await expect(setting).toHaveText('');
+        const overflow = await setting.evaluate((cell) => cell.scrollWidth - cell.clientWidth);
+        expect(overflow).toBeLessThanOrEqual(1);
         if (width === 1280 && locale === 'zh-CN') {
           await page.goto(
             `${fixture.url}visual-alignment.html?resource-details=1&theme=${theme}&locale=${locale}`
           );
-          await expect(control).toHaveText('已开启 · 可用');
+          await expect(toggle).toBeChecked();
+          await expect(setting).toHaveText('');
           await dialog.screenshot({
             path: test.info().outputPath(`node-details-${theme}-zh-CN.png`),
             animations: 'disabled'
@@ -406,14 +369,16 @@ for (const theme of ['daylight', 'dark']) {
         }
         await toggle.click();
         await expect(toggle).not.toBeChecked();
-        await expect(control).toHaveText(locale === 'en-US' ? 'Disabled' : '已关闭');
-        await expect(hint).toHaveCount(0);
+        await expect(setting).toHaveText('');
+        await toggle.click();
+        await expect(toggle).toBeChecked();
       }
     }
     await page.goto(
       `${fixture.url}visual-alignment.html?resource-details=1&theme=${theme}&locale=zh-CN&node-offline=1`
     );
     await expect(page.locator('.runtime-desktop-session')).toHaveText('桌面会话未确认');
+    await expect(page.getByRole('switch', { name: 'Computer Use', exact: true })).toBeDisabled();
   });
 }
 

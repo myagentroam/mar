@@ -1120,27 +1120,7 @@ test('ADMIN enables hosting only on organization Nodes and can disable existing 
     supportsExistingConversations: false,
     capacity: 'AVAILABLE'
   };
-  let computerUseCapability: {
-    apiVersion: 1;
-    enabled: boolean;
-    state: 'DISABLED' | 'INITIALIZING';
-    backend: 'PYAUTOGUI';
-    supportsScreenshot: boolean;
-    supportsInput: boolean;
-    supportsUnicodePaste: boolean;
-    supportsPrimaryDisplay: boolean;
-    measuredAt: number;
-  } = {
-    apiVersion: 1,
-    enabled: false,
-    state: 'DISABLED',
-    backend: 'PYAUTOGUI',
-    supportsScreenshot: false,
-    supportsInput: false,
-    supportsUnicodePaste: false,
-    supportsPrimaryDisplay: false,
-    measuredAt: 1_788_304_800_000
-  };
+  let computerUseCapability = { apiVersion: 3, enabled: false };
   let nodeDirectoryRequests = 0;
   await page.route('**/api/nodes', (route) => {
     nodeDirectoryRequests += 1;
@@ -1212,12 +1192,7 @@ test('ADMIN enables hosting only on organization Nodes and can disable existing 
       csrf: route.request().headers()['x-csrf-token'],
       body: route.request().postData() ?? ''
     });
-    computerUseCapability = {
-      ...computerUseCapability,
-      enabled: true,
-      state: 'INITIALIZING',
-      measuredAt: 1_788_304_801_000
-    };
+    computerUseCapability = { ...computerUseCapability, enabled: true };
     return json(route, { capability: computerUseCapability });
   });
   await page.route('**/api/management/nodes/node-1/conversation-hosting/storage', (route) =>
@@ -1258,14 +1233,15 @@ test('ADMIN enables hosting only on organization Nodes and can disable existing 
     details.locator('.mar-detail-descriptions').getByRole('button', { name: '启用托管对话' })
   ).toHaveCount(1);
   const computerUseSwitch = details.getByRole('switch', { name: 'Computer Use', exact: true });
-  await expect(computerUseSwitch).toHaveCount(1);
-  await expect(details.getByText('GUI 支持未启用', { exact: true })).toBeVisible();
+  await expect(computerUseSwitch).not.toBeChecked();
+  await expect(computerUseSwitch.locator('xpath=ancestor::dd')).toHaveText('');
   await computerUseSwitch.click();
   await expect.poll(() => computerUseEnableRequests.length).toBe(1);
   expect(computerUseEnableRequests).toEqual([
     { csrf: 'csrf-1', body: JSON.stringify({ enabled: true }) }
   ]);
-  await expect(details.getByText('正在初始化和探测', { exact: true })).toBeVisible();
+  await expect(computerUseSwitch).toBeChecked();
+  await expect(computerUseSwitch.locator('xpath=ancestor::dd')).toHaveText('');
   await expect(details.locator('.hosting-maintenance-card')).toHaveCount(0);
 
   await enable.click();

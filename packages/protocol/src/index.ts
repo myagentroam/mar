@@ -157,7 +157,7 @@ export const conversationHostingCapabilitySchema = z
       });
   });
 export type ConversationHostingCapability = z.infer<typeof conversationHostingCapabilitySchema>;
-export const computerUseCapabilitySchema = z
+const legacyComputerUseProbeSchema = z
   .object({
     /** v1 is the legacy PyAutoGUI Node; v2 is the Cua-only Node. */
     apiVersion: z.union([z.literal(1), z.literal(2)]),
@@ -253,6 +253,12 @@ export const computerUseCapabilitySchema = z
         message: 'unavailable Computer Use requires a reason code'
       });
   });
+// The switch report has its own version so extensions can be stripped without
+// treating malformed legacy probes as valid switch reports. CLI execution stays v2.
+export const computerUseCapabilitySchema = z.union([
+  z.object({ apiVersion: z.literal(3), enabled: z.boolean() }),
+  legacyComputerUseProbeSchema
+]);
 export type ComputerUseCapability = z.infer<typeof computerUseCapabilitySchema>;
 export const computerUseEnableInputSchema = z.object({ enabled: z.literal(true) }).strict();
 export type ComputerUseEnableInput = z.infer<typeof computerUseEnableInputSchema>;

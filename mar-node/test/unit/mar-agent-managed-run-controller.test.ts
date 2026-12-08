@@ -892,8 +892,6 @@ describe('MAR Agent managed run projection', () => {
     const disposeComputerUse = vi.fn(async () => undefined);
     const calls: string[] = [];
     const computerUse = {
-      support: vi.fn(),
-      reset: vi.fn(async () => undefined),
       bind: vi.fn(async () => ({
         tools: [
           {

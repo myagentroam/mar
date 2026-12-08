@@ -23,10 +23,11 @@ const { ComputerUseDesktopLeaseService } = await load('computer-use/session.js')
 const lease = new ComputerUseDesktopLeaseService();
 const assertDesktopReleased = () => lease.acquire()();
 // `runtime` is the activated managed runtime directory (manifest.json inside).
-const provider = new MarComputerUseProvider(
-  { enabled: true, runtimeDirectory: runtime, runtimeVersion: config.runtimeVersion },
-  { lease }
-);
+const { CuaDriverAdapter } = await load('computer-use/cua-adapter.js');
+const provider = new MarComputerUseProvider(() => true, {
+  lease,
+  createAdapter: () => new CuaDriverAdapter({ runtimeDirectory: runtime })
+});
 const events = [],
   results = [],
   pictures = [];

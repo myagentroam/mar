@@ -11,10 +11,9 @@ const load = (file) => import(pathToFileURL(join(config.nodeDist, file)).href);
 const { MarComputerUseProvider } = await load('runner/mar-agent/computer-use.js');
 const sharp = createRequire(join(config.nodeDist, 'computer-use/cua-adapter.js'))('sharp');
 
-const provider = new MarComputerUseProvider({
-  enabled: true,
-  runtimeDirectory: config.runtime,
-  runtimeVersion: config.runtimeVersion
+const { CuaDriverAdapter } = await load('computer-use/cua-adapter.js');
+const provider = new MarComputerUseProvider(() => true, {
+  createAdapter: () => new CuaDriverAdapter({ runtimeDirectory: config.runtime })
 });
 const binding = await provider.bind({
   runId: 'linux-e2e',

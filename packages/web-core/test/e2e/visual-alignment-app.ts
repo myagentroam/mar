@@ -448,18 +448,19 @@ const resourceDetailsFixture = {
     const waiting = ref(false);
     const refreshed = ref(0);
     const params = new URLSearchParams(location.search);
-    const unavailable = params.has('computer-unavailable');
-    const computerUse = {
-      apiVersion: 2 as const,
-      enabled: true,
-      state: unavailable ? ('UNAVAILABLE' as const) : ('AVAILABLE' as const),
-      ...(unavailable ? { reasonCode: 'COMPUTER_RUNTIME_MISSING' } : {}),
-      backend: 'CUA' as const,
-      supportsScreenshot: !unavailable,
-      supportsInput: !unavailable,
-      supportsPrimaryDisplay: !unavailable,
-      measuredAt: 1
-    };
+    const computerUse = params.has('computer-unavailable')
+      ? {
+          apiVersion: 2 as const,
+          enabled: true,
+          state: 'UNAVAILABLE' as const,
+          reasonCode: 'COMPUTER_RUNTIME_MISSING',
+          backend: 'CUA' as const,
+          supportsScreenshot: false,
+          supportsInput: false,
+          supportsPrimaryDisplay: false,
+          measuredAt: 1
+        }
+      : { apiVersion: 3 as const, enabled: true };
     return () =>
       h('main', [
         h('output', { 'data-testid': 'capability-refresh-count' }, String(refreshed.value)),
@@ -497,18 +498,7 @@ const resourceDetailsFixture = {
           request: async <T>(path: string) => {
             if (!path.includes('/computer-use/')) return { secrets: [] } as T;
             const enabled = path.endsWith('/enable');
-            return {
-              capability: {
-                apiVersion: 2,
-                backend: 'CUA',
-                measuredAt: 1,
-                enabled,
-                state: enabled ? 'AVAILABLE' : 'DISABLED',
-                supportsScreenshot: enabled,
-                supportsInput: enabled,
-                supportsPrimaryDisplay: enabled
-              }
-            } as T;
+            return { capability: { apiVersion: 3, enabled } } as T;
           },
           upgrade: {
             label: 'Upgrade',

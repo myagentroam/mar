@@ -39,7 +39,7 @@ Node 配置还会在首次注册后写入 Node ID 与凭据，应按敏感文件
 
 托管目录必须是 `dataDirectory` 内的非空相对路径，不能使用绝对路径、`.`、`..` 或越界片段。支持的在线 Linux Node 可由系统管理员在节点详情启用或禁用；启用会保留既有目录和保留天数配置，缺失时使用 `hosted-conversations` 与 60 天默认值，并立即热初始化。禁用保留现有目录、SQLite 索引和会话历史；但只要有活动或启动中的托管 Run，Node 就会拒绝禁用，不会取消用户对话。变更目录或保留天数前应停止 Node、完成备份并确认不会留下另一份无人管理的数据。自动非活跃清理按阈值永久删除候选会话；用户确认删除对话后也会立即永久删除，不保留恢复期。
 
-`computerUse.enabled` 缺失时按 `false` 处理，应通过节点详情开关管理。固定版本的 Cua Runtime 随 Node 安装或升级，由包管理器选择对应平台的可选依赖。开启只校验本地依赖并探测交互桌面，不会下载或安装软件，也不会回退到系统或 Workspace Python。若提示缺少 Runtime，请重新安装 Node 并保留平台可选依赖。从旧版本迁移时，先删除 `computerUse.runtimeExecutable`；Cua 不使用该路径。
+`computerUse.enabled` 缺失时按 `false` 处理，应通过节点详情开关管理。固定版本的 Cua Runtime 随 Node 安装或升级，由包管理器选择对应平台的可选依赖。开关只控制功能启停；不会下载或安装软件，也不执行 Runtime 或桌面权限检测。若实际工具调用报告缺少 Runtime，请重新安装 Node 并保留平台可选依赖。Cua 不使用旧版 `computerUse.runtimeExecutable`，也不会回退到 Python。
 
 使用 `git@host:owner/repo.git` 技能源时，Server 以自身运行用户执行非交互 Git 读取。Compose 将 `MAR_SERVER_SSH_DIR` 指向的部署账号完整 `.ssh` 目录只读挂载到 `/home/node/.ssh`；目录必须使用绝对路径，部署账号 UID 应与容器 `node` 用户默认 UID `1000` 一致，`IdentityFile` 应使用 `~/.ssh/` 下的容器可见路径。Server 镜像内置 Git 与 OpenSSH 客户端，但不会保存、修改或分发这些 SSH 文件。技能源请求固定跳过 SSH 主机指纹校验，不依赖 `known_hosts`。
 

@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { computed, useId } from 'vue';
-import type { ComputerUseCapability } from '@myagentroam/protocol';
+import { useId } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDescriptions, MarDescriptionsItem } from '@myagentroam/mar-ui/descriptions';
 import { MarSwitch } from '@myagentroam/mar-ui/switch';
@@ -23,7 +22,7 @@ const props = defineProps<{
   ownershipTypeTag?: 'info' | 'primary' | undefined;
   ownerLabel?: string | undefined;
   upgrade?: NodeDetailsUpgradeState | undefined;
-  computerUseCapability?: ComputerUseCapability | undefined;
+  computerUseEnabled?: boolean | undefined;
   computerUseChanging: boolean;
   idleUpgradeAdmin: boolean;
   idleUpgradeChanging: boolean;
@@ -41,17 +40,6 @@ const emit = defineEmits<{
 }>();
 
 const idleUpgradeControlId = useId();
-const computerUseStatusId = useId();
-const computerUseStatus = computed(() => {
-  const capability = props.computerUseCapability;
-  if (capability === undefined || !capability.enabled)
-    return translate('generated.nodeDetailsDialogs.computerUseDisabled');
-  if (capability.state === 'AVAILABLE')
-    return translate('generated.nodeDetailsDialogs.computerUseAvailable');
-  if (capability.state === 'INITIALIZING')
-    return translate('generated.nodeDetailsDialogs.computerUseInitializing');
-  return translate('generated.nodeDetailsDialogs.computerUseUnavailable');
-});
 
 function osVersionLabel(): string | undefined {
   const metadata = props.node.metadata as
@@ -132,34 +120,16 @@ function nodeStatus(): { label: string; type: 'success' | 'danger' | 'info' } {
     >
     <slot name="node-properties" :node="node" />
     <MarDescriptionsItem
-      v-if="computerUseCapability !== undefined"
+      v-if="computerUseEnabled !== undefined"
       :label="translate('generated.nodeDetailsDialogs.computerUse')"
     >
-      <div class="node-feature-setting">
-        <div class="node-feature-control">
-          <MarSwitch
-            :model-value="computerUseCapability.enabled"
-            :loading="computerUseChanging"
-            :aria-label="translate('generated.nodeDetailsDialogs.computerUse')"
-            :aria-describedby="computerUseCapability.enabled ? computerUseStatusId : undefined"
-            :disabled="
-              node.manageable !== true || node.connected !== true || node.disabled === true
-            "
-            @change="emit('computerUseChange', $event)"
-          />
-          <span :id="computerUseStatusId">{{ computerUseStatus }}</span>
-        </div>
-        <p
-          v-if="computerUseCapability.state === 'UNAVAILABLE' && computerUseCapability.reasonCode"
-          class="node-feature-hint"
-        >
-          {{
-            computerUseCapability.reasonCode === 'COMPUTER_RUNTIME_MISSING'
-              ? translate('generated.nodeDetailsDialogs.computerUseRuntimeMissing')
-              : computerUseCapability.reasonCode
-          }}
-        </p>
-      </div>
+      <MarSwitch
+        :model-value="computerUseEnabled"
+        :loading="computerUseChanging"
+        :aria-label="translate('generated.nodeDetailsDialogs.computerUse')"
+        :disabled="node.manageable !== true || node.connected !== true || node.disabled === true"
+        @change="emit('computerUseChange', $event)"
+      />
     </MarDescriptionsItem>
     <MarDescriptionsItem
       v-if="upgrade !== undefined"
@@ -228,31 +198,6 @@ function nodeStatus(): { label: string; type: 'success' | 'danger' | 'info' } {
 </template>
 
 <style scoped>
-.node-feature-setting {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.25rem;
-}
-
-.node-feature-control {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.node-feature-control > span {
-  min-width: 0;
-}
-
-.node-feature-hint {
-  margin: 0;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  line-height: 1.5;
-}
-
 .supported-agent-list > div {
   display: flex;
   min-width: 0;
