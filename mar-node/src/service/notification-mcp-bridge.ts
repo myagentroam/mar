@@ -48,7 +48,9 @@ export class NotificationMcpBridge {
         NODE_MCP.notification.tools.send,
         {
           description:
-            'Submit a workbench notification to the initiating account. On Servers that support labels, optionally label it review_requested or urgent. The Server applies that account’s offline notification preferences. The response only confirms in-app submission, not external delivery. Do not include secrets or retry after an uncertain submission.',
+            'Submit a workbench notification to the initiating account. ' +
+            'Send a notification only when the user explicitly requests one or when their timely attention or action is needed. ' +
+            'On Servers that support labels, optionally label it review_requested or urgent. The Server applies that account’s offline notification preferences. The response only confirms in-app submission, not external delivery. Do not include secrets or retry after an uncertain submission.',
           inputSchema: notificationToolInput
         },
         (args) => this.send(context().claims, args)
