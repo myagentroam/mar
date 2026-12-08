@@ -31,7 +31,6 @@ import {
 } from '@myagentroam/protocol';
 import {
   loadNodeConfig,
-  computerUseRuntimeDirectory,
   directTransferUdpPortRange,
   nodeDataDirectory,
   nodeDatabasePath,
@@ -363,7 +362,6 @@ export class NodeConnector {
   private readonly desktopAttachmentRegistry = new DesktopAttachmentRegistry();
   private readonly computerUseEnablement: ComputerUseEnablementService;
   private readonly configMutations = new NodeConfigMutations();
-  private readonly managedComputerUseRuntime: ManagedComputerUseRuntime;
   private readonly openCodeRunController: OpenCodeManagedRunController;
   private readonly claudeRunController: ClaudeManagedRunController<RunnerImageAttachment>;
   private readonly runners: RunnerRegistry;
@@ -748,10 +746,10 @@ export class NodeConnector {
     this.marAgentClient.setGeneratedImageRegistrar((session, images) =>
       this.runAttachmentService.registerNative(session, images)
     );
+    const managedComputerUseRuntime = new ManagedComputerUseRuntime();
     this.computerUseProvider = new MarComputerUseProvider(() => {
       if (this.config?.computerUse?.enabled !== true) return undefined;
-      if (this.config.computerUse.runtimeExecutable !== undefined) return undefined;
-      const runtimeDirectory = computerUseRuntimeDirectory(this.config, this.configPath);
+      const runtimeDirectory = this.computerUseEnablement.runtimeDirectory();
       return runtimeDirectory === undefined
         ? undefined
         : {
@@ -760,17 +758,13 @@ export class NodeConnector {
             runtimeVersion: computerUseRuntimeVersion
           };
     });
-    this.managedComputerUseRuntime = new ManagedComputerUseRuntime(
-      () => this.config,
-      this.configPath
-    );
     this.computerUseEnablement = new ComputerUseEnablementService({
       mutations: this.configMutations,
       config: () => this.config,
       setConfig: (config) => (this.config = config),
       configPath: this.configPath,
       provider: this.computerUseProvider,
-      prepareRuntime: () => this.managedComputerUseRuntime.ensure(),
+      verifyRuntime: () => managedComputerUseRuntime.verifyInstalled(),
       publish: (capability) => {
         this.capabilities = { ...this.capabilities, computerUse: capability };
         this.send('capabilities', this.capabilities);

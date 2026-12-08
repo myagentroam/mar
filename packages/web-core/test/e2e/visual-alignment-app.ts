@@ -447,15 +447,17 @@ const resourceDetailsFixture = {
     const open = ref(true);
     const waiting = ref(false);
     const refreshed = ref(0);
+    const params = new URLSearchParams(location.search);
+    const unavailable = params.has('computer-unavailable');
     const computerUse = {
-      apiVersion: 1 as const,
+      apiVersion: 2 as const,
       enabled: true,
-      state: 'AVAILABLE' as const,
-      backend: 'PYAUTOGUI' as const,
-      supportsScreenshot: true,
-      supportsInput: true,
-      supportsUnicodePaste: true,
-      supportsPrimaryDisplay: true,
+      state: unavailable ? ('UNAVAILABLE' as const) : ('AVAILABLE' as const),
+      ...(unavailable ? { reasonCode: 'COMPUTER_RUNTIME_MISSING' } : {}),
+      backend: 'CUA' as const,
+      supportsScreenshot: !unavailable,
+      supportsInput: !unavailable,
+      supportsPrimaryDisplay: !unavailable,
       measuredAt: 1
     };
     return () =>
@@ -468,7 +470,20 @@ const resourceDetailsFixture = {
           node: {
             id: 'node',
             label: 'Fixture Node',
-            connected: true,
+            platform: 'windows',
+            architecture: 'x64',
+            nodeAppVersion: '0.16.3',
+            nodeVersion: '24.15.0',
+            metadata: {
+              desktopSession: 'AVAILABLE',
+              runtimeCommands: [
+                { id: 'git', command: 'git', available: true, version: '2.52.0' },
+                { id: 'npx', command: 'npx', available: true, version: '11.12.1' },
+                { id: 'python', command: 'python', available: false },
+                { id: 'pip', command: 'pip', available: false }
+              ]
+            },
+            connected: !params.has('node-offline'),
             manageable: true,
             capabilities: {
               computerUse,
@@ -484,12 +499,13 @@ const resourceDetailsFixture = {
             const enabled = path.endsWith('/enable');
             return {
               capability: {
-                ...computerUse,
+                apiVersion: 2,
+                backend: 'CUA',
+                measuredAt: 1,
                 enabled,
                 state: enabled ? 'AVAILABLE' : 'DISABLED',
                 supportsScreenshot: enabled,
                 supportsInput: enabled,
-                supportsUnicodePaste: enabled,
                 supportsPrimaryDisplay: enabled
               }
             } as T;

@@ -422,6 +422,8 @@ export const nodeMetadataSchema = z
     openCode: runnerAvailabilitySchema.optional(),
     marAgent: runnerAvailabilitySchema.optional(),
     runtimeCommands: z.array(runtimeCommandSchema).max(16).optional(),
+    /** Display context of the Node process, not permission to automate it. */
+    desktopSession: z.enum(['AVAILABLE', 'UNAVAILABLE', 'UNKNOWN']).optional(),
     supervisedUpgrade: z.boolean().optional(),
     upgradeProgress: z
       .object({ apiVersion: z.literal(1) })

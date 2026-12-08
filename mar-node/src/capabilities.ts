@@ -5,6 +5,7 @@ import { probeClaudeCode, probeClaudeCodeAsync } from './runner/claude/claude-ag
 import { probeCodex, probeCodexAsync } from './runner/codex/codex-app-server.js';
 import { probeOpenCode, probeOpenCodeAsync } from './opencode-runtime.js';
 import { detectRuntimeCommands } from './runtime-command-detector.js';
+import { detectDesktopSession } from './desktop-session.js';
 
 const nodeAppVersion = typeof nodePackage.version === 'string' ? nodePackage.version : 'unknown';
 const runtimeCredentialCapability = (): NonNullable<
@@ -138,11 +139,12 @@ export async function detectCapabilitiesAsync(
   if (!isSupportedPlatform()) {
     throw new Error('NODE_PLATFORM_UNSUPPORTED');
   }
-  const [codex, claudeCode, openCode, runtimeCommands] = await Promise.all([
+  const [codex, claudeCode, openCode, runtimeCommands, desktopSession] = await Promise.all([
     probeCodexAsync(commands.codex),
     probeClaudeCodeAsync(commands.claudeCode),
     probeOpenCodeAsync(commands.openCode),
-    detectRuntimeCommands()
+    detectRuntimeCommands(),
+    detectDesktopSession()
   ]);
   return {
     platform: reportedPlatform(),
@@ -152,7 +154,8 @@ export async function detectCapabilitiesAsync(
     metadata: {
       osRelease: release(),
       osVersion: version(),
-      runtimeCommands
+      runtimeCommands,
+      desktopSession
     },
     codex: {
       available: codex.available && codex.compatible,

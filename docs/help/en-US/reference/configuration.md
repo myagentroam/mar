@@ -1,6 +1,6 @@
 ---
 title: Configuration Reference
-lastUpdated: 2026-12-07
+lastUpdated: 2026-12-08
 ---
 
 # Configuration Reference
@@ -40,7 +40,7 @@ On a supported online Linux Node, a system administrator can enable Bubblewrap-h
 
 Node details can also disable hosting. Disable preserves the hosted directory, SQLite index, and conversation history, but Node rejects the request while a hosted Run is active or starting; it never cancels that Run. Stop Node and back up the private data before changing the directory or retention setting. Automatic inactivity cleanup permanently deletes threshold-qualified conversations. A user-confirmed conversation deletion is also immediately permanent and has no recovery window.
 
-`computerUse.enabled` defaults to `false` when omitted. Use the Node details switch instead of editing it manually. Enabling asynchronously downloads or reuses the exact managed runtime npm package, verifies and installs it in Node-private storage, and probes the current interactive desktop. Node never invokes pip or falls back to system or Workspace Python. An unpublished, failed, or damaged package leaves the capability unavailable with a stable reason. When upgrading from an earlier version, remove `computerUse.runtimeExecutable` before enabling Computer Use; the old path is not used for Cua.
+`computerUse.enabled` defaults to `false` when omitted. Use the Node details switch to manage it. The package manager selects the exact Cua Runtime for the platform as an optional dependency when installing or upgrading Node. Enabling only verifies the local dependency and probes the interactive desktop. It does not download or install software or fall back to system or Workspace Python. If the Runtime is missing, reinstall Node with platform optional dependencies. When migrating from an earlier version, remove `computerUse.runtimeExecutable` first; Cua does not use that path.
 
 Use the exact names and examples in the current release deployment files. Restart the owning service after changing startup configuration and verify health before proceeding.
 

@@ -2,7 +2,6 @@ import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, relative, resolve, sep, win32 } from 'node:path';
-import { computerUseRuntimeVersion } from './computer-use-runtime-version.js';
 
 export interface ConversationHostingConfig {
   readonly enabled: boolean;
@@ -116,26 +115,6 @@ export function nodeDatabasePath(config: NodeConfig, configPath = nodeConfigPath
 export function nodeDataDirectory(config: NodeConfig, configPath = nodeConfigPath()): string {
   if (config.dataDirectory !== undefined) return resolve(dirname(configPath), config.dataDirectory);
   return resolve(dirname(configPath));
-}
-
-/**
- * Resolves the activated managed Cua runtime directory. The returned directory
- * contains `package.json` and a `node_modules` tree holding the official SDK
- * and its platform package, so the Driver can load its native library.
- */
-export function computerUseRuntimeDirectory(
-  config: NodeConfig,
-  configPath = nodeConfigPath(),
-  platform: NodeJS.Platform = process.platform,
-  architecture: string = process.arch
-): string | undefined {
-  if (config.computerUse?.enabled !== true) return undefined;
-  return resolve(
-    nodeDataDirectory(config, configPath),
-    'computer-use',
-    'runtime',
-    `${computerUseRuntimeVersion}-${platform}-${architecture}`
-  );
 }
 
 export function hostedConversationStorePath(

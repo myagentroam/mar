@@ -157,10 +157,12 @@ export const resourceDetailsEnUS = {
       nodeVersion: 'Node Version',
       toolEnvironment: 'Tool Environment',
       computerUse: 'Computer Use',
-      computerUseEnabled: 'Enabled',
       computerUseDisabled: 'Disabled',
-      computerUseDescription:
-        'When enabled, the node checks availability; see Tool Environment below for status.',
+      computerUseAvailable: 'Enabled · Available',
+      computerUseInitializing: 'Enabled · Checking',
+      computerUseUnavailable: 'Enabled · Unavailable',
+      computerUseRuntimeMissing:
+        'Cua Runtime is missing. Reinstall Node with platform dependencies.',
       status: 'Status',
       disabled: 'Disabled',
       online: 'Online',
@@ -176,17 +178,14 @@ export const resourceDetailsEnUS = {
       close2: 'Close'
     },
     nodeRuntimeEnvironment: {
+      desktopSession: 'Desktop Session',
+      desktopSessionAvailable: 'Accessible',
+      desktopSessionUnavailable: 'Not accessible',
+      desktopSessionUnknown: 'Not confirmed',
       available: 'Available',
       notFound: 'Not Found',
-      computerUseDisabled: 'GUI support is disabled',
-      computerUseInitializing: 'Initializing and probing',
-      computerUseAvailable: 'Available',
-      computerUseUnavailable: 'GUI unavailable ({reason})',
-      gui: 'GUI',
-      cuaDriver: 'Cua Driver',
-      pyAutoGui: 'PyAutoGUI',
-      theNodeHasNotReportedItsEnvironment:
-        'The node has not reported its environment. Refresh or upgrade the node.'
+      commandsNotReported:
+        'The node has not reported command availability. Refresh or upgrade the node.'
     }
   },
   common: {

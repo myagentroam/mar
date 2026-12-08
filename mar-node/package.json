@@ -58,7 +58,6 @@
     "minimatch": "^10.2.6",
     "node-datachannel": "0.33.4",
     "node-pty": "1.2.0-beta.18",
-    "npm": "11.12.1",
     "playwright": "1.65.1",
     "sharp": "0.35.5",
     "turndown": "^7.2.4",
@@ -81,5 +80,13 @@
     },
     "./cli": "./dist/main.js",
     "./package.json": "./package.json"
+  },
+  "optionalDependencies": {
+    "@myagentroam/computer-runtime-darwin-arm64": "workspace:0.16.3",
+    "@myagentroam/computer-runtime-darwin-x64": "workspace:0.16.3",
+    "@myagentroam/computer-runtime-linux-arm64": "workspace:0.16.3",
+    "@myagentroam/computer-runtime-linux-x64": "workspace:0.16.3",
+    "@myagentroam/computer-runtime-win32-arm64": "workspace:0.16.3",
+    "@myagentroam/computer-runtime-win32-x64": "workspace:0.16.3"
   }
 }

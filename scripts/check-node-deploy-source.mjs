@@ -2,6 +2,7 @@ import { readdir, readFile, realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { computerRuntimeTarget } from './computer-runtime-packages.mjs';
 
 async function files(directory, prefix = '') {
   const entries = await readdir(resolve(directory, prefix), { withFileTypes: true });
@@ -82,6 +83,21 @@ export async function checkNodeDeploySource(source, deployed) {
       (path) => /\.(?:mjs|cjs)$/u.test(path)
     );
   const node = await json(resolve(source, 'mar-node/package.json'));
+  const runtime = computerRuntimeTarget(process.platform, process.arch);
+  if (runtime && node.optionalDependencies?.[runtime.name]) {
+    const original = resolve(source, runtime.path);
+    const deployedManifest = resolve(deployed, 'package.json');
+    const installed = createRequire(deployedManifest).resolve(`${runtime.name}/package.json`);
+    const { version } = await json(resolve(original, 'package.json'));
+    const installedPackage = await json(installed);
+    if (
+      node.optionalDependencies[runtime.name] !== `workspace:${version}` ||
+      installedPackage.name !== runtime.name ||
+      version !== installedPackage.version
+    )
+      throw new Error(`NODE_DEPLOY_VERSION_MISMATCH: ${runtime.name}`);
+    await sameFiles(resolve(original, 'runtime'), resolve(installed, '../runtime'));
+  }
   const cli = await json(resolve(deployed, 'dist/marctl/package.json'));
   if (node.version !== cli.version) throw new Error('NODE_DEPLOY_VERSION_MISMATCH: marctl');
 }

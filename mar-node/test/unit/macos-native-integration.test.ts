@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { NodeConfig } from '../../src/config.js';
 import { ManagedComputerUseRuntime } from '../../src/computer-use-runtime.js';
 import { bundledCtagsPath, repairBundledCtagsExecutable } from '../../src/ctags-binary.js';
 import { CuaDriverAdapter } from '../../src/computer-use/cua-adapter.js';
@@ -189,16 +188,8 @@ describe.runIf(process.platform === 'darwin' && process.env['MAR_MACOS_NATIVE_TE
     }, 45_000);
 
     it('loads the managed Cua runtime and checks desktop permissions without injecting input', async () => {
-      const root = await directory();
-      const config: NodeConfig = {
-        serverUrl: 'https://server.example.invalid',
-        allowedRoots: [root],
-        dataDirectory: join(root, 'data'),
-        computerUse: { enabled: true }
-      };
-      const runtime = new ManagedComputerUseRuntime(() => config, join(root, 'node.json'));
-      const runtimeDirectory = await runtime.ensure();
-      expect(await runtime.ensure()).toBe(runtimeDirectory);
+      const runtime = new ManagedComputerUseRuntime();
+      const runtimeDirectory = await runtime.verifyInstalled();
       const captures = await directory();
       const adapter = new CuaDriverAdapter({ runtimeDirectory });
       try {

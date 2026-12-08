@@ -43,10 +43,26 @@ test('Node deploy source verifies binaries and embedded navigation and CLI again
     await put(join(source, original), 'fixture');
     await put(join(stage, target), 'fixture');
   }
-  await put(join(source, 'mar-node/package.json'), '{"version":"1.0.0"}');
+  const runtimeName = `@myagentroam/computer-runtime-${platform}`;
+  const runtimePath = 'runtime/node_modules/@trycua/cua-driver/dist/index.js';
+  for (const root of [
+    join(source, 'packages', `computer-runtime-${platform}`),
+    join(stage, 'node_modules', runtimeName)
+  ]) {
+    await put(join(root, 'package.json'), JSON.stringify({ name: runtimeName, version: '0.16.3' }));
+    await put(join(root, runtimePath), 'fixture');
+  }
+  await put(
+    join(source, 'mar-node/package.json'),
+    JSON.stringify({
+      version: '1.0.0',
+      optionalDependencies: { [runtimeName]: 'workspace:0.16.3' }
+    })
+  );
   await put(join(stage, 'dist/marctl/package.json'), '{"version":"1.0.0"}');
   await checkNodeDeploySource(source, stage);
   for (const path of [
+    `node_modules/${runtimeName}/${runtimePath}`,
     `node_modules/@myagentroam/${platformPackage}/vendor/ripgrep/${platform}/rg`,
     'dist/browser-vnc/index.js',
     'dist/code-navigation/index.js',

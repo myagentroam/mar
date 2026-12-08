@@ -4,7 +4,6 @@ import { MarButton } from '@myagentroam/mar-ui/button';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { computed } from 'vue';
 import { translate } from '../../service/locale-preference-service';
-import type { ComputerUseCapability } from '@myagentroam/protocol';
 
 type RuntimeCommand = {
   readonly id: 'npx' | 'git' | 'python' | 'pip';
@@ -16,11 +15,23 @@ type RuntimeCommand = {
 
 const props = defineProps<{
   readonly metadata?: Readonly<Record<string, unknown>> | undefined;
-  readonly computerUse?: ComputerUseCapability | undefined;
+  readonly connected: boolean;
   readonly refreshable?: boolean;
   readonly refreshing?: boolean;
 }>();
 const emit = defineEmits<{ refresh: [] }>();
+
+// A persisted capability is not evidence of a currently accessible desktop.
+const desktopSession = computed(() =>
+  props.connected ? props.metadata?.['desktopSession'] : undefined
+);
+const desktopSessionStatus = computed(() => {
+  if (desktopSession.value === 'AVAILABLE')
+    return translate('generated.nodeRuntimeEnvironment.desktopSessionAvailable');
+  if (desktopSession.value === 'UNAVAILABLE')
+    return translate('generated.nodeRuntimeEnvironment.desktopSessionUnavailable');
+  return translate('generated.nodeRuntimeEnvironment.desktopSessionUnknown');
+});
 
 const rows = computed(() => {
   const value = props.metadata?.['runtimeCommands'];
@@ -42,18 +53,6 @@ function isRuntimeCommand(value: unknown): value is RuntimeCommand {
     (command['path'] === undefined || typeof command['path'] === 'string')
   );
 }
-
-function computerUseStatus(capability: ComputerUseCapability): string {
-  if (capability.state === 'DISABLED')
-    return translate('generated.nodeRuntimeEnvironment.computerUseDisabled');
-  if (capability.state === 'INITIALIZING')
-    return translate('generated.nodeRuntimeEnvironment.computerUseInitializing');
-  if (capability.state === 'AVAILABLE')
-    return translate('generated.nodeRuntimeEnvironment.computerUseAvailable');
-  return translate('generated.nodeRuntimeEnvironment.computerUseUnavailable', {
-    reason: capability.reasonCode ?? translate('generated.nodeDetailsDialogs.unknown')
-  });
-}
 </script>
 
 <template>
@@ -63,27 +62,13 @@ function computerUseStatus(capability: ComputerUseCapability): string {
         {{ translate('generated.nodeDetailsDialogs.refreshCapabilities') }}
       </MarButton>
     </div>
-    <div v-if="rows.length || computerUse !== undefined" class="runtime-command-list">
-      <div v-if="computerUse !== undefined" class="runtime-command-row">
-        <code>{{ translate('generated.nodeRuntimeEnvironment.gui') }}</code>
-        <MarTag
-          :type="
-            computerUse.state === 'AVAILABLE'
-              ? 'success'
-              : computerUse.state === 'UNAVAILABLE'
-                ? 'danger'
-                : 'info'
-          "
-          effect="plain"
-        >
-          {{ computerUseStatus(computerUse) }}
-        </MarTag>
-        <span class="runtime-command-version">{{
-          computerUse.backend === 'CUA'
-            ? translate('generated.nodeRuntimeEnvironment.cuaDriver')
-            : translate('generated.nodeRuntimeEnvironment.pyAutoGui')
-        }}</span>
-      </div>
+    <div class="runtime-command-row runtime-desktop-session">
+      <span>{{ translate('generated.nodeRuntimeEnvironment.desktopSession') }}</span>
+      <MarTag :type="desktopSession === 'AVAILABLE' ? 'success' : 'info'" effect="plain">
+        {{ desktopSessionStatus }}
+      </MarTag>
+    </div>
+    <div v-if="rows.length" class="runtime-command-list">
       <div v-for="row in rows" :key="row.id" class="runtime-command-row">
         <code>{{ row.command }}</code>
         <MarTag :type="row.available ? 'success' : 'info'" effect="plain">
@@ -99,9 +84,7 @@ function computerUseStatus(capability: ComputerUseCapability): string {
         }}</span>
       </div>
     </div>
-    <span v-else>{{
-      translate('generated.nodeRuntimeEnvironment.theNodeHasNotReportedItsEnvironment')
-    }}</span>
+    <span v-else>{{ translate('generated.nodeRuntimeEnvironment.commandsNotReported') }}</span>
   </div>
 </template>
 
@@ -141,6 +124,11 @@ function computerUseStatus(capability: ComputerUseCapability): string {
 
 .runtime-command-row code {
   flex: 0 0 54px;
+  color: var(--mar-text-primary);
+}
+
+.runtime-desktop-session {
+  flex-wrap: wrap;
   color: var(--mar-text-primary);
 }
 

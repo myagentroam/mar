@@ -45,14 +45,14 @@ async function fixture(enabled = false) {
   const setConfig = (next: NodeConfig) => {
     config = next;
   };
-  const prepareRuntime = vi.fn(async () => join(root, 'runtime'));
+  const verifyRuntime = vi.fn<() => Promise<string>>(async () => join(root, 'runtime'));
   const service = new ComputerUseEnablementService({
     mutations,
     config: () => config,
     setConfig,
     configPath: path,
     provider,
-    prepareRuntime,
+    verifyRuntime,
     publish,
     now: () => 42
   });
@@ -75,12 +75,28 @@ async function fixture(enabled = false) {
     prepareForDisable: () => () => undefined,
     publishCapabilities: () => undefined
   });
-  return { path, provider, prepareRuntime, publish, service, hosting, config: () => config };
+  return { path, provider, verifyRuntime, publish, service, hosting, config: () => config };
 }
 
 describe('ComputerUseEnablementService', () => {
-  it('does not prepare or probe after an obsolete reset completes', async () => {
-    const { service, provider, prepareRuntime } = await fixture(true);
+  it('ignores a verified directory from a superseded enablement attempt', async () => {
+    const { service, provider, verifyRuntime } = await fixture(true);
+    const obsolete = Promise.withResolvers<string>();
+    verifyRuntime.mockReturnValueOnce(obsolete.promise);
+    service.initialize();
+    await vi.waitFor(() => expect(verifyRuntime).toHaveBeenCalledTimes(1));
+    await service.operations()['computer.use.disable']!({});
+    verifyRuntime.mockRejectedValueOnce(new ComputerUseRuntimeError('COMPUTER_RUNTIME_MISSING'));
+    await service.operations()['computer.use.enable']!({ enabled: true });
+    await vi.waitFor(() => expect(service.capability().state).toBe('UNAVAILABLE'));
+    obsolete.resolve('/obsolete-runtime');
+    await obsolete.promise;
+    expect(service.runtimeDirectory()).toBeUndefined();
+    expect(provider.support).not.toHaveBeenCalled();
+  });
+
+  it('does not verify or probe after an obsolete reset completes', async () => {
+    const { service, provider, verifyRuntime } = await fixture(true);
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -90,7 +106,7 @@ describe('ComputerUseEnablementService', () => {
     await service.operations()['computer.use.disable']!({});
     release();
     await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(prepareRuntime).not.toHaveBeenCalled();
+    expect(verifyRuntime).not.toHaveBeenCalled();
     expect(provider.support).not.toHaveBeenCalled();
     expect(service.capability().state).toBe('DISABLED');
   });
