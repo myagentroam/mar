@@ -9,6 +9,53 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+for (const { device, width, theme } of [
+  { device: 'desktop', width: 1440, theme: 'daylight' },
+  { device: 'mobile', width: 390, theme: 'dark' }
+]) {
+  test.describe(`Git Changes ${device}`, () => {
+    test.use({ hasTouch: device === 'mobile', viewport: { width, height: 844 } });
+
+    test('keeps folder and file icons the same size', async ({ page }, testInfo) => {
+      const changes = [
+        { path: 'docs/README.md', state: 'UNSTAGED', change: 'MODIFIED', diffAvailable: true }
+      ];
+      await page.route('**/api/workspaces/*/changes?*', (route) =>
+        route.fulfill({
+          json: {
+            changes,
+            repositories: [
+              { repositoryPath: '', source: 'ROOT', branch: 'main', status: 'DIRTY', changes }
+            ]
+          }
+        })
+      );
+      await page.goto(`${fixture.url}inspector-read-state.html?theme=${theme}`);
+      const panel = page.getByTestId('Git Changes');
+      const folder = panel.getByRole('button', { name: 'docs', exact: true });
+      const file = panel.getByRole('button', { name: /docs\/README\.md/u });
+      await expect(folder).toHaveAttribute('aria-expanded', 'true');
+      await expect(file.locator('svg')).toBeVisible();
+
+      const iconSize = (icon: Locator) =>
+        icon.evaluate((element) => {
+          const { width, height } = element.getBoundingClientRect();
+          return { width, height };
+        });
+      const folderIcon = folder.locator('svg').nth(1); // The first SVG is the disclosure arrow.
+      const fileIconSize = await iconSize(file.locator('svg'));
+      await panel.screenshot({ path: testInfo.outputPath(`git-change-icons-${device}.png`) });
+      expect(await iconSize(folderIcon)).toEqual(fileIconSize);
+
+      if (device === 'mobile') await folder.tap();
+      else await folder.click();
+      await expect(folder).toHaveAttribute('aria-expanded', 'false');
+      await expect(file).toBeHidden();
+      expect(await iconSize(folderIcon)).toEqual(fileIconSize);
+    });
+  });
+}
+
 test('Files switches directory views without rereading the tree and remembers the choice', async ({
   page
 }) => {
@@ -193,7 +240,9 @@ for (const theme of ['daylight', 'dark']) {
     const files = page.getByTestId('Files');
     const file = files.locator('[data-file-path="src/existing.ts"]');
     const gitChanges = page.getByTestId('Git Changes');
-    const change = gitChanges.locator('.change-entry').first();
+    await gitChanges.getByRole('button', { name: '显示方式', exact: true }).click();
+    await page.getByRole('menuitemradio', { name: '平铺列表', exact: true }).click();
+    const change = gitChanges.getByRole('button', { name: /scripts\/release-uat\.mjs/u });
     const history = page.getByTestId('Git History');
     const commit = history.locator('.history-commit-row').first();
     await commit.click();
@@ -212,14 +261,14 @@ for (const theme of ['daylight', 'dark']) {
       {
         panel: gitChanges,
         name: 'git-changes',
-        row: change,
-        target: change.locator('.change-path'),
-        text: ['.change-file-name', '.change-directory', '.change-status']
+        row: change.locator('..'),
+        target: change,
+        text: ['.change-file-name', '.change-directory', '.mar-file-change-status']
       },
       {
         panel: history,
         name: 'git-history',
-        row: commit,
+        row: commit.locator('..'),
         target: commit,
         text: ['.history-subject', 'small', '.history-ref']
       },
