@@ -3,16 +3,29 @@ import type { HostSkill } from '@myagentroam/agent/host';
 
 export const computerUseHostSkill: HostSkill = {
   name: 'computer-use',
-  description: `Optional reference for ${NODE_COMPUTER_TOOL_NAME}: advanced Cua APIs, snapshot scope, and desktop lease behavior.`,
+  description: `Read before using ${NODE_COMPUTER_TOOL_NAME}. Covers screenshots, desktop and window input, capture coordinates, and native Cua APIs.`,
   requiredTools: [NODE_COMPUTER_TOOL_NAME, NODE_COMPUTER_WAIT_TOOL_NAME],
   load: async () => computerUseSkill()
 };
 
 export function computerUseSkill(): string {
-  // Keep this optional reference on the managed Driver's native script surface, not SDK wrappers.
-  return `## Advanced desktop operations
+  // Document the managed Driver's native script surface, not SDK wrappers.
+  return `## Computer Use
 
-Signatures show the resolved value after \`await\` (\`app.where()\` is synchronous). A failed Driver call throws \`CuaError\` with \`code\`. An **action receipt** is native JSON with fields such as \`effect\`, \`route\`, \`delivery\` and \`summary\`, not a boolean. Fields and supported options vary by platform.
+Signatures show the resolved value after \`await\` (\`app.where()\` is synchronous). An **action receipt** is native JSON with fields such as \`effect\`, \`route\`, \`delivery\` and \`summary\`, not a boolean. Fields and supported options vary by platform.
+
+### Screenshots and desktop input
+- \`mar.screenshot()\` → primary-display capture metadata such as \`{screenshot_width, screenshot_height, scale_factor?, capture_id?, mar_capture_id?}\`, not image bytes.
+- \`mar.save(capture)\` → temporary file path on the target Node for an image captured by this script. Pass the returned capture object, including a window state with a screenshot. The file is available while the current Computer Use binding is open, normally until the Run ends.
+- \`mar.display(capture)\` → \`null\`; selects an image captured by this script for the tool result, up to four.
+- \`cua.call('click', {scope: 'desktop', x, y, button?, count?, modifier?})\` → action receipt. Use primary-display screenshot pixels. This is foreground input: no caller-supplied window ID is needed, but on Windows the Driver still resolves the window at that point and checks foreground ownership.
+
+Captured images are saved automatically. If none are selected with \`mar.display\`, the last four captures are attached. A successful script without a capture gets a primary-display screenshot.
+
+### Script errors
+An awaited Driver failure can throw \`CuaError\` with \`op\`, \`code\` and \`message\`. Without a structured code, a Driver failure can surface as \`tool_error\`. Do not infer a specific code from the message: for example, a Windows desktop click can mention \`foreground_unavailable\` but throw with \`code: 'tool_error'\`.
+
+An exception that escapes the script stops it. Captures already made remain available, but no automatic screenshot is added on failure. Catching an error does not undo an action or confirm its effect. To observe after a failed action in the same script, catch that call, preserve the error in the return value or console, and capture the resulting state without repeating the action. If the exception escaped, use a new observation-only script when needed. A script deadline or an outer tool failure cannot be recovered inside the script.
 
 ### App and window discovery
 - \`cua.listApps()\` → app rows such as \`{name, pid?, running, bundle_id?, launch_path?}\`.
@@ -24,7 +37,7 @@ Signatures show the resolved value after \`await\` (\`app.where()\` is synchrono
 - \`app.where()\` → \`{pid, window_id?}\`; includes \`window_id\` only for a pinned App.
 
 ### Window state and selectors
-- \`app.getState({include_screenshot?, include_accessibility_tree?, tree_format?, since?, full_output?} = {})\` → \`{pid, window_id, snapshot_id?, tree_markdown?, elements?, tree_diff?, screenshot_width?, screenshot_height?}\`; image bytes are not a JS value. Set \`include_screenshot: false\` for a tree-only read; \`tree_format\` is \`'markdown'\`, \`'elements'\` or \`'both'\`; \`since\` takes a snapshot ID or \`'latest'\`.
+- \`app.getState({include_screenshot?, include_accessibility_tree?, tree_format?, since?, full_output?} = {})\` → \`{pid, window_id, snapshot_id?, tree_markdown?, elements?, tree_diff?, screenshot_width?, screenshot_height?, mar_capture_id?}\`; image bytes are not a JS value. For a visual-only read, use \`app.getState({include_screenshot: true, include_accessibility_tree: false})\`. Set \`include_screenshot: false\` for a tree-only read; \`tree_format\` is \`'markdown'\`, \`'elements'\` or \`'both'\`; \`since\` takes a snapshot ID or \`'latest'\`.
 - \`app.query({role?, name?, text?} = {})\` → up to 50 matching rows with \`window: {window_id, title}\` and fields such as \`role\`, \`label\` and \`value\`; \`text\` searches display-only rows, not actionable elements. Only rows with \`element_token\` are actionable by token.
 - \`app.waitFor({role?, name?, text?, nth?}, {gone?, value?, value_contains?, enabled?, selected?, timeout_ms?} = {})\` → \`{ok: true, observed, waited_ms}\` when the condition holds; throws otherwise. \`observed\` is a string or null. Supply at least one of \`role\`, \`name\` or \`text\`; \`nth\` selects a zero-based match for value, enabled or selected checks, which cannot be combined with \`gone: true\`.
 - \`app.verify(predicate | predicates, {timeout_ms?, stable_samples?, include_screenshot?} = {})\` → \`{status, stable, elapsed_ms, samples, predicates}\`; \`status\` is \`'satisfied'\`, \`'unsatisfied'\` or \`'unknown'\`. Example predicate: \`{element: {selector: {role: 'button', label_contains: 'Save'}, exists: true}}\`.
@@ -44,9 +57,9 @@ Signatures show the resolved value after \`await\` (\`app.where()\` is synchrono
 
 Where supported, input options accept \`delivery_mode\`: omit it for Cua's background-preferred default; \`'background'\` rules out escalation even if the operator enabled it, and \`'foreground'\` explicitly uses foreground input.
 
-Repeated window-targeted pointer actions can incur per-action overhead; pointer actions with \`scope: 'desktop'\` use the real foreground pointer without targeting a window.
+The Driver requires a capture of the target window before accepting a window-coordinate click. Pin \`cua.getApp({pid, windowId})\` to the window you captured, then use a point from that window's screenshot, e.g. \`app.click({x, y})\`. Do not use coordinates from a desktop screenshot or from another window, even within the same app. If a dialog has its own window ID, target and capture that window. Refresh the screenshot if the frame is no longer valid or the layout changes. For a point picked from an \`app.zoom\` image, pass \`from_zoom: true\` to the click.
 
-Some background routes require accessibility. A newer snapshot of the same window invalidates the old element token. The Driver requires a capture of the target window before accepting a window-coordinate click; without a current frame, capture the window again. For coordinates from a zoomed image, pass \`from_zoom: true\` to the click. If an action replaces or closes a window, the window list can show that transition without reading the old window.
+Some background routes require accessibility. Rebuilding the accessibility snapshot of the same window invalidates the old element token; a screenshot-only read does not rebuild it. If an action replaces or closes a window, the window list can show that transition without reading the old window.
 
 ### Driver tools without a dedicated script method
 - \`cua.call(name, args = {})\` → the named, script-allowed Driver tool's native result; \`args\` is a JSON object.

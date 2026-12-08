@@ -151,6 +151,53 @@ describe('Computer Use managed asynchronous tasks', () => {
     }
   });
 
+  it.each([false, true])(
+    'reports a failed action without implying it was not sent (caught=%s)',
+    async (caught) => {
+      const adapter = new GatedAdapter();
+      const message = 'Target was not foreground after the click';
+      const error = {
+        kind: 'exception',
+        code: 'tool_error',
+        op: 'click',
+        message,
+        line: 1,
+        driver: null
+      };
+      adapter.run = {
+        report: report({
+          ok: caught,
+          ...(caught ? {} : { error }),
+          driverCalls: 1,
+          calls: [{ call: 1, op: 'click', ok: false, detail: message }]
+        }),
+        images: [],
+        uncertain: false
+      };
+      const provider = new MarComputerUseProvider(() => true, { createAdapter: () => adapter });
+      try {
+        const binding = await provider.bind({
+          runId: 'run-1',
+          sessionId: 'session-1',
+          mode: 'run',
+          enabled: true,
+          modelSupportsImages: true
+        });
+        if (binding === undefined) throw new Error('binding unavailable');
+        const result = await binding.call(
+          { name: 'mcp__mar_computer__exec', arguments: { code: 'return null;' } },
+          signal()
+        );
+        expect(result.content).toContain(caught ? 'script=ok' : 'script=error');
+        expect(result.content).toContain(`#1 click failed: ${message}`);
+        expect(result.content).not.toContain('refused');
+        if (!caught) expect(result.content).toContain('code=tool_error');
+      } finally {
+        await provider.dispose();
+      }
+    }
+  );
+
   it('holds the lease while running and stopping, then releases it without waiting for Run close', async () => {
     const { adapter, provider, execution } = setup();
     const held = gate();
