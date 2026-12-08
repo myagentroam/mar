@@ -552,6 +552,26 @@ for (const width of [1280, 390]) {
   });
 }
 
+test('Aside keeps the tool and session divider visible in forced colors', async ({ page }) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/workbench-aside.html');
+  try {
+    await page.emulateMedia({ forcedColors: 'active' });
+    await page.goto(`${fixture.url}workbench-aside.html`);
+    const tabs = page.getByRole('tablist', { name: 'Workbench Aside' });
+    const divider = tabs.locator('.mar-tab-strip-separator');
+    await expect(divider).toHaveCount(1);
+    await expect(divider).toHaveCSS('border-inline-start-width', '1px');
+    await expect(divider).toHaveCSS('border-inline-start-style', 'solid');
+    const colors = await divider.evaluate((element) => ({
+      line: getComputedStyle(element).borderInlineStartColor,
+      surface: getComputedStyle(element.closest('.workbench-aside')!).backgroundColor
+    }));
+    expect(colors.line).not.toBe(colors.surface);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test('Aside uses shared tabs for tool, session and stable Terminal surfaces', async ({ page }) => {
   const fixture = await startCustomThemeFixture('test/e2e/support/workbench-aside.html');
   try {

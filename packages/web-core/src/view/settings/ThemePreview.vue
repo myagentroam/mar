@@ -175,6 +175,13 @@ const sampleInput = ref('');
   background: var(--mar-fill-selection);
   color: var(--mar-text-primary);
 }
+@media (forced-colors: active) {
+  /* Match the selected MarTabs contour without changing the sample layout. */
+  .tab.active {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}
 .conversation {
   padding: 0.6rem;
 }

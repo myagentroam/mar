@@ -452,6 +452,13 @@ function activate(name: Name): void {
   .mar-tab-strip-item.is-active {
     border-color: Highlight;
   }
+
+  /* Preserve the group boundary when the system replaces the separator fill. */
+  .mar-ui-tabs__list .mar-ui-tabs__separator,
+  .mar-tab-strip-separator {
+    border-inline-start: 1px solid CanvasText;
+    background: transparent;
+  }
 }
 
 .mar-tab-strip-item + .mar-tab-strip-item {

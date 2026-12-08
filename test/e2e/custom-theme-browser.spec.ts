@@ -2380,6 +2380,14 @@ test('filled primary controls and the preview use their respective active palett
   await page.mouse.up();
 });
 
+test('theme preview retains the selected tab contour in forced colors', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active' });
+  await useThemeMenu(page, page.locator('.theme-option').first(), 'Duplicate');
+  const preview = page.locator('.mar-theme-preview');
+  await expect(preview.locator('.tab.active')).toHaveCSS('outline-style', 'solid');
+  await expect(preview.locator('.tab:not(.active)')).toHaveCSS('outline-style', 'none');
+});
+
 test('expanded and compact previews share the applied palette without changing global state', async ({
   page
 }, testInfo) => {
