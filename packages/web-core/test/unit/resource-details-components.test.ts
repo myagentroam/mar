@@ -85,8 +85,12 @@ describe('Public resource details', () => {
           commonMessages['en-US'].generated.nodeDetailsDialogs.computerUse
         );
         expect(textContent(view.root)).not.toContain('Remote Desktop');
-        expect(textContent(view.root)).toContain('Desktop Session');
-        expect(textContent(view.root)).toContain(available ? 'Not accessible' : 'Accessible');
+        const desktopRow = view
+          .findAll('div')
+          .find((row) => String(row.props['class']).includes('runtime-desktop-session'))!;
+        expect(textContent(desktopRow)).toBe(
+          available ? 'Desktop SessionNot accessible' : 'Desktop SessionAvailable'
+        );
         expect(controls[0]!.props['checked']).toBe(false);
         expect(controls[0]!.props['aria-label']).toBe('Computer Use');
         await trigger(controls[0]!, 'onChange', { currentTarget: { checked: true } });

@@ -173,7 +173,6 @@ export const resourceDetailsEnUS = {
     },
     nodeRuntimeEnvironment: {
       desktopSession: 'Desktop Session',
-      desktopSessionAvailable: 'Accessible',
       desktopSessionUnavailable: 'Not accessible',
       desktopSessionUnknown: 'Not confirmed',
       available: 'Available',
