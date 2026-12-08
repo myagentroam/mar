@@ -53,7 +53,11 @@ function controlsFixture(sessionResolved = true) {
   const profiles = ref<readonly RunnerProfile[]>([
     {
       runner: 'mar-agent',
-      models: [{ id: 'model', label: 'Model', supportedEfforts: ['high'] }],
+      models: [
+        { id: 'model', label: 'Model', supportedEfforts: ['high'], contextGcMode: 'auto' },
+        { id: 'off', label: 'Off', supportedEfforts: ['high'], contextGcMode: 'off' },
+        { id: 'unknown', label: 'Unknown', supportedEfforts: ['high'] }
+      ],
       accessOptions: [{ id: 'full-access', label: 'Full access' }],
       commands: [compact],
       capabilities: ['turn.start']
@@ -64,6 +68,7 @@ function controlsFixture(sessionResolved = true) {
     profiles,
     effortLabel: String
   });
+  configuration.selectModel('model', 'high');
   const loading = ref(false);
   const submissionPending = ref(false);
   const draftOpen = ref(false);
@@ -82,6 +87,7 @@ function controlsFixture(sessionResolved = true) {
     runnerProfilesLoading: ref(false),
     runnerProfilesFailed: ref(false),
     composerProfile: configuration.profile,
+    composerSelectedModel: configuration.selectedModel,
     composerModels: configuration.models,
     composerAccessOptions: configuration.accessOptions,
     currentSessionQueue: computed(() => ({
@@ -129,6 +135,8 @@ function controlsFixture(sessionResolved = true) {
   });
   return {
     state,
+    configuration,
+    profiles,
     session,
     runService,
     compact,
@@ -187,6 +195,12 @@ describe('Workbench context usage label', () => {
       expect(f.state.contextUsageLabel.value).toBe(
         `${expected}\n${locale === 'zh-CN' ? 'GC：3 次 · 12345 tokens' : 'GC: 3 · 12345 tokens'}`
       );
+      for (const model of ['off', 'unknown', 'missing']) {
+        f.configuration.selectModel(model, 'high');
+        expect(f.state.contextUsageLabel.value).toBe(expected);
+      }
+      f.configuration.selectModel('model', 'high');
+      expect(f.state.contextUsageLabel.value).toContain('12345 tokens');
       f.sessionContextUsage.value = {
         ...f.sessionContextUsage.value,
         gcCount: 0,
@@ -206,6 +220,9 @@ describe('Workbench context usage label', () => {
       );
       f.sessionContextUsage.value = null;
       expect(f.state.contextUsageLabel.value).toBe(emptyLabel);
+      f.profiles.value = [{ ...f.profiles.value[0]!, runner: 'codex' }];
+      f.session.value = { ...f.session.value, runner: 'codex' };
+      expect(f.state.contextUsageLabel.value).toBe(emptyLabel.split('\n')[0]);
     } finally {
       preference.setLocale(previousLocale);
     }

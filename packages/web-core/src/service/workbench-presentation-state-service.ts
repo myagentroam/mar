@@ -72,6 +72,9 @@ interface WorkbenchPresentationStateOptions {
   readonly runnerProfilesFailed: Readonly<Ref<boolean>>;
   readonly composerProfile: ReturnType<typeof createComposerConfigurationService>['profile'];
   readonly composerModels: ReturnType<typeof createComposerConfigurationService>['models'];
+  readonly composerSelectedModel: ReturnType<
+    typeof createComposerConfigurationService
+  >['selectedModel'];
   readonly composerAccessOptions: ReturnType<
     typeof createComposerConfigurationService
   >['accessOptions'];
@@ -251,6 +254,12 @@ export function createWorkspaceSessionPresentationStateService(
     const label = translate('generated.workbenchPresentationStateService.contextWindow', {
       value0: detail
     });
+    // Session statistics can outlive a model switch or include hard image reclamation.
+    if (
+      options.composerProfile.value?.runner !== 'mar-agent' ||
+      options.composerSelectedModel.value?.contextGcMode !== 'auto'
+    )
+      return label;
     const gc = translate('generated.workbenchPresentationStateService.gcCount', {
       value0: usage?.gcCount ?? 0,
       value1: options.formatTokenCount(usage?.gcReclaimedTokens ?? 0)

@@ -2143,7 +2143,8 @@ export const runnerProfileSchema = z.object({
       supportedEfforts: z.array(z.string().min(1).max(64)).max(32),
       isDefault: z.boolean().optional(),
       defaultEffort: z.string().min(1).max(64).optional(),
-      subagentModel: z.boolean().optional()
+      subagentModel: z.boolean().optional(),
+      contextGcMode: marAgentContextGcModeSchema.optional()
     })
   ),
   accessOptions: z.array(

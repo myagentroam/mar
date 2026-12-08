@@ -423,6 +423,7 @@ export function createWorkspaceSessionPaneController(
     selectedSession: configuration.selectedSession,
     composerProfile: configuration.profile,
     composerModels: configuration.models,
+    composerSelectedModel: configuration.selectedModel,
     composerAccessOptions: configuration.accessOptions,
     currentSessionQueue
   });

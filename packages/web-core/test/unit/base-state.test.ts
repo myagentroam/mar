@@ -600,6 +600,7 @@ describe('shared Workbench state composition', () => {
         runnerProfilesFailed: ref(false),
         composerProfile: computed(() => undefined),
         composerModels: computed(() => []),
+        composerSelectedModel: computed(() => undefined),
         composerAccessOptions: computed(() => []),
         currentSessionQueue: computed(() => ({ version: 0, paused: false, items: [] })),
         loading: ref(false),

@@ -1,6 +1,6 @@
 ---
 title: Context, Compact, and Plan
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-08
 ---
 
 # Context, Compact, and Plan
@@ -11,9 +11,9 @@ Before compacting a long conversation, preserve important decisions in files, a 
 
 MAR Agent Context GC differs from Compact: deterministic rules reclaim stale or otherwise eligible tool content from the active context sent to later requests, while Compact organizes semantic information for continuation. Neither provides unlimited memory or guarantees that every old detail remains visible. Preserve important decisions in project files or explicit task instructions.
 
-The indicator details always show the GC count and reclaimed tokens. Missing statistics use the placeholder `GC: 0 · 0 tokens`; each missing value also defaults to `0` for display. This does not mean a measured zero or GC support, and does not change stored statistics. MAR Agent's actual statistics cover only the period since the latest successful Compact, or the session start before its first Compact. Tokens sum measured decreases between pre-GC and post-GC request inputs. Intervening additions affect this value; it is not an exact deletion count or billing savings. Refreshing preserves the statistics; successful Compact resets both, while failed or cancelled Compact does not. Skipped or failed GC attempts are not counted. Clear, rollback and fork use the retained session records.
+The indicator shows the GC count and reclaimed tokens only when the selected MAR Agent model has **Context GC** set to **Automatic**. Missing values display as `0`; that does not mean a measured zero. The statistics describe the whole session since its latest successful Compact, or since the start if it has not been compacted. Switching models or refreshing does not reset them. Tokens sum measured decreases between pre-GC and post-GC request inputs. Intervening additions affect this value; it is not an exact deletion count or billing savings. Successful Compact resets both values; failed or cancelled Compact does not. Skipped or failed GC attempts are not counted. Clear, rollback and fork use the retained session records.
 
-Hover over the indicator or focus it with the keyboard to see full usage details. When compaction is available, clicking or tapping the indicator opens a confirmation dialog with the same context usage and GC statistics. Compact runs only after confirmation. When compaction is unavailable, tapping still shows full usage and an unavailable notice.
+Hover over the indicator or focus it with the keyboard to see full usage details. When compaction is available, clicking or tapping opens a confirmation dialog with the same details. Compact runs only after confirmation. When compaction is unavailable, tapping still shows full usage and an unavailable notice.
 
 Plan mode asks the Agent to analyze without making changes and produce a structured plan. Review the latest plan card; when **Implement** appears and the session can start another turn, select it to continue in the same session. The latest plan may come from an earlier turn, but older plan cards do not show this action.
 

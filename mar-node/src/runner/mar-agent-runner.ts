@@ -10,6 +10,7 @@ import {
   marAgentRuntimeModelConfigurationSchema,
   parseComposerTags,
   resolveMarAgentDefaultReasoningEffort,
+  resolveMarAgentRuntimeContextGcMode,
   serializeComposerTag
 } from '@myagentroam/protocol';
 import type { NodeAgentSession } from '../session/contracts.js';
@@ -215,6 +216,7 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
         label: model.name,
         supportedEfforts: [...model.reasoningEfforts],
         subagentModel: model.subagentModel === true,
+        contextGcMode: resolveMarAgentRuntimeContextGcMode(model.contextGcMode),
         defaultEffort: resolveMarAgentDefaultReasoningEffort(
           model.defaultReasoningEffort,
           model.reasoningEfforts
