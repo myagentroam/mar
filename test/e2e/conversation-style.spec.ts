@@ -2479,7 +2479,7 @@ test('uses the bright daylight palette with accessible interactive and text colo
   const daylight = await paletteColors(page);
   expect(daylight['--mar-bg-page']).toBe('#f8fbff');
   expect(daylight['--mar-bg-panel']).toBe('#ffffff');
-  expect(daylight['--mar-bg-tab-inactive']).toBe('#f8fbff');
+  expect(daylight).not.toHaveProperty('--mar-bg-tab-inactive');
   expect(daylight['--mar-border-default']).toBe('#b9cadf');
   expect(daylight['--mar-conversation-activity-fg']).toBe('#005fd6');
   expect(daylight).not.toHaveProperty('--mar-color-brand');

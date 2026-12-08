@@ -1019,6 +1019,7 @@ test('custom theme JSON flows through warnings, save, Appearance, reload, export
       colors: {
         '--mar-bg-page': '#ffffff',
         '--mar-bg-panel': '#ddeeff',
+        '--mar-bg-tab-inactive': '#334455',
         '--mar-text-primary': '#112233',
         '--mar-control-fill-color': '#ff66bb',
         '--mar-conversation-activity-fg': '#2155bb',
@@ -1066,6 +1067,12 @@ test('custom theme JSON flows through warnings, save, Appearance, reload, export
   await page.getByRole('button', { name: 'Inspect Ocean', exact: true }).click();
   await expect(editor).toHaveValue(source);
   await expect(page.locator('.validation')).toContainText('--mar-control-fill-color');
+  await expect(page.locator('.validation')).toContainText('--mar-bg-tab-inactive');
+  expect(
+    await page
+      .locator('html')
+      .evaluate((root) => getComputedStyle(root).getPropertyValue('--mar-bg-tab-inactive'))
+  ).toBe('');
   expect(
     await page
       .locator('html')
@@ -2388,6 +2395,7 @@ test('expanded and compact previews share the applied palette without changing g
       '--mar-conversation-activity-fg': '#ff00ff',
       '--mar-control-focus': '#e2d4bf',
       '--mar-fill-selection': '#38475a',
+      '--mar-bg-tab-inactive': '#334455',
       '--mar-fill-row-hover': '#283442',
       '--mar-color-diff-add-text': '#123456',
       '--mar-conversation-surface': '#16324f',
@@ -2407,6 +2415,9 @@ test('expanded and compact previews share the applied palette without changing g
   await expect(preview.locator('.user-message')).toHaveText('This is a sample message.');
   await expect(preview.locator('.assistant-message strong')).toHaveText('Sample heading');
   const expectPreviewText = async (sample: Locator) => {
+    const inactiveTab = sample.locator('.tab:not(.active)');
+    await expect(inactiveTab).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(inactiveTab).toHaveCSS('color', 'rgb(153, 170, 187)');
     for (const selector of ['.user-message', '.assistant-message p', '.process'])
       await expect(sample.locator(selector)).toHaveCSS('color', 'rgb(248, 238, 221)');
     const sampleLink = sample.getByText('Reference link', { exact: true });
@@ -2429,7 +2440,9 @@ test('expanded and compact previews share the applied palette without changing g
     await page.keyboard.press('Tab');
     await page.keyboard.press('Shift+Tab');
     await expect(item).toBeFocused();
-    await expect(item).toHaveCSS('outline', 'rgb(226, 212, 191) solid 2px');
+    await expect(item).toHaveCSS('outline-color', 'rgb(226, 212, 191)');
+    await expect(item).toHaveCSS('outline-style', 'solid');
+    await expect(item).toHaveCSS('outline-width', '2px');
   };
   await expectPreviewText(preview);
   await expect(preview.locator('.assistant-message')).toHaveCSS(

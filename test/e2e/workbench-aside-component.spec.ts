@@ -317,11 +317,10 @@ for (const [language, theme, width] of [
           primary: resolve('--mar-text-primary'),
           secondary: resolve('--mar-text-secondary'),
           panel: resolve('--mar-bg-panel'),
-          inactiveTab: resolve('--mar-bg-tab-inactive'),
+          inactiveTab: 'rgba(0, 0, 0, 0)',
           selectedTab: resolve('--mar-fill-selection'),
           divider: resolve('--mar-border-subtle'),
           mediumBorder: resolve('--mar-border-medium'),
-          tabBorder: resolve('--mar-border-default'),
           success: resolve('--mar-control-color-success')
         };
         probe.remove();
@@ -340,7 +339,7 @@ for (const [language, theme, width] of [
       );
       for (const item of await tabs.locator('.mar-tab-strip-item').all()) {
         await expect(item).toHaveCSS('border-top-width', '1px');
-        await expect(item).toHaveCSS('border-top-color', colors.tabBorder);
+        await expect(item).toHaveCSS('border-top-color', colors.inactiveTab);
         await expect(item).toHaveCSS('border-bottom-width', '0px');
         for (const edge of ['left', 'right']) {
           await expect(item).toHaveCSS(`border-top-${edge}-radius`, '6px');
@@ -360,8 +359,8 @@ for (const [language, theme, width] of [
       );
       const genericItems = page.locator('#generic-tabs-tablist .mar-tab-strip-item');
       await expect(genericItems).toHaveCount(3);
-      await expect(genericItems.first()).toHaveCSS('border-top-color', colors.tabBorder);
-      await expect(genericItems.nth(1)).toHaveCSS('border-top-color', colors.tabBorder);
+      await expect(genericItems.first()).toHaveCSS('border-top-color', colors.inactiveTab);
+      await expect(genericItems.nth(1)).toHaveCSS('border-top-color', colors.inactiveTab);
       await expect(aside).toHaveCSS('background-color', colors.panel);
       await expect(session.locator('..')).toHaveCSS('background-color', colors.selectedTab);
       await expect(aside.locator('.workbench-aside-header')).toHaveCSS(
@@ -401,7 +400,7 @@ for (const [language, theme, width] of [
         .getByTestId('tool-files')
         .locator('[role="tablist"][aria-label="Nested tabs"] .mar-tab-strip-item');
       await expect(nestedTab).toHaveCount(1);
-      await expect(nestedTab).toHaveCSS('border-top-color', colors.tabBorder);
+      await expect(nestedTab).toHaveCSS('border-top-color', colors.inactiveTab);
       await page.locator('.workbench-aside').screenshot({
         path: test.info().outputPath(`aside-tools-${language}-${theme}-${width}.png`)
       });

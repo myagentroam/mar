@@ -311,19 +311,18 @@ function activate(name: Name): void {
 .mar-ui-tabs__list [role='tab'] {
   min-block-size: var(--mar-ui-compact-control-size, 24px);
   padding: 0 var(--mar-ui-compact-option-padding-inline);
-  border: 1px solid var(--mar-ui-border-default);
+  border: 1px solid transparent;
   border-block-end: 0;
   border-radius: var(--mar-ui-radius-control) var(--mar-ui-radius-control) 0 0;
-  background: var(--mar-ui-bg-tab-inactive, var(--mar-ui-bg-subtle));
+  background: transparent;
   color: var(--mar-ui-text-secondary);
   font: inherit;
   font-size: var(--mar-ui-font-size-control);
   line-height: 1.35;
   cursor: pointer;
 }
-.mar-ui-tabs__list [role='tab']:hover:enabled {
+.mar-ui-tabs__list [role='tab']:not([aria-selected='true']):hover:enabled {
   background: var(--mar-ui-fill-row-hover);
-  color: var(--mar-ui-text-primary);
 }
 .mar-ui-tabs__list [role='tab'][aria-selected='true'] {
   background: var(--mar-ui-fill-selection);
@@ -391,10 +390,10 @@ function activate(name: Name): void {
   height: var(--mar-tab-strip-item-height, 28px);
   max-width: min(15rem, 100%);
   align-items: center;
-  border: 1px solid var(--mar-ui-border-default);
+  border: 1px solid transparent;
   border-bottom: 0;
   border-radius: var(--mar-ui-radius-selection) var(--mar-ui-radius-selection) 0 0;
-  background: var(--mar-ui-bg-tab-inactive);
+  background: transparent;
   color: var(--mar-ui-text-secondary);
 }
 
@@ -445,7 +444,14 @@ function activate(name: Name): void {
 
 .mar-tab-strip-item:not(.is-active):has(.mar-tab-strip-tab:enabled):hover {
   background: var(--mar-ui-fill-row-hover);
-  color: var(--mar-ui-text-primary);
+}
+
+@media (forced-colors: active) {
+  /* Forced colors can flatten the selected fill; show its contour without using the focus ring. */
+  .mar-ui-tabs__list [role='tab'][aria-selected='true'],
+  .mar-tab-strip-item.is-active {
+    border-color: Highlight;
+  }
 }
 
 .mar-tab-strip-item + .mar-tab-strip-item {

@@ -3,6 +3,7 @@ import { resolvedColorToHex } from '../../packages/web-core/src/util/theme-palet
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 // @test-covers packages/web-core/src/styles/mar-ui-theme.css
+// @test-covers packages/mar-ui/components/tabs/MarTabsHeader.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchActivityCenter.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchNotificationList.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchRecentSessionList.vue
@@ -542,15 +543,38 @@ for (const width of [1280, 390]) {
       const colors = await tabs.evaluate((element) => {
         const probe = document.createElement('span');
         element.append(probe);
-        probe.style.color = 'var(--mar-bg-tab-inactive)';
-        const inactive = getComputedStyle(probe).color;
-        probe.style.color = 'var(--mar-fill-selection)';
-        const selected = getComputedStyle(probe).color;
+        const resolve = (token: string) => {
+          probe.style.color = `var(${token})`;
+          return getComputedStyle(probe).color;
+        };
+        const colors = {
+          selected: resolve('--mar-fill-selection'),
+          hover: resolve('--mar-fill-row-hover'),
+          primary: resolve('--mar-text-primary'),
+          secondary: resolve('--mar-text-secondary')
+        };
         probe.remove();
-        return { inactive, selected };
+        return colors;
       });
-      await expect(recent.locator('..')).toHaveCSS('background-color', colors.inactive);
-      await expect(notifications.locator('..')).toHaveCSS('background-color', colors.selected);
+      const expectSelectedStyle = async (tab: Locator) => {
+        await expect(tab.locator('..')).toHaveCSS('background-color', colors.selected);
+        await expect(tab.locator('..')).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+        await expect(tab).toHaveCSS('color', colors.primary);
+        expect(await tab.evaluate((element) => getComputedStyle(element, '::after').content)).toBe(
+          'none'
+        );
+      };
+      await expect(recent.locator('..')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(recent.locator('..')).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+      await expect(recent).toHaveCSS('color', colors.secondary);
+      await expectSelectedStyle(notifications);
+      if (width >= 768) {
+        await recent.hover();
+        await expect(recent.locator('..')).toHaveCSS('background-color', colors.hover);
+        await expect(recent).toHaveCSS('color', colors.secondary);
+        await notifications.hover();
+        await expectSelectedStyle(notifications);
+      }
       const overlap = await notifications.evaluate((element) => {
         const row = element.parentElement!;
         return (
@@ -565,6 +589,8 @@ for (const width of [1280, 390]) {
         await page.keyboard.press(key);
         await expect(target).toBeFocused();
         await expect(target).toHaveAttribute('aria-selected', 'true');
+        await expect(target).toHaveCSS('outline-style', 'solid');
+        await expectSelectedStyle(target);
         expect(await expectActivityPanels(panel, target)).toEqual(identities);
         await expect(trigger.locator('.activity-entry-count')).toHaveText('30');
       }
@@ -584,6 +610,17 @@ for (const width of [1280, 390]) {
         path: testInfo.outputPath(`activity-panel-${width}-${theme}.png`),
         animations: 'disabled'
       });
+      if (width === 1280 && theme === 'dark') {
+        await page.emulateMedia({ forcedColors: 'active' });
+        const selected = recent.locator('..');
+        const inactive = notifications.locator('..');
+        await expect(selected).not.toHaveCSS(
+          'border-top-color',
+          await inactive.evaluate((element) => getComputedStyle(element).borderTopColor)
+        );
+        await recent.focus();
+        await expect(recent).toHaveCSS('outline-style', 'solid');
+      }
     });
 
     test(`Activity notification badges share compact dimensions at ${width}px ${theme}`, async ({

@@ -21,7 +21,6 @@ export const CUSTOM_THEME_TOKENS = [
   '--mar-bg-panel',
   '--mar-bg-chrome',
   '--mar-bg-subtle',
-  '--mar-bg-tab-inactive',
   '--mar-fill-subtle',
   '--mar-fill-muted',
   '--mar-fill-row-hover',

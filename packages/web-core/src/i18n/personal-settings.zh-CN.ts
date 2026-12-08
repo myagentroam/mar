@@ -247,7 +247,6 @@ export const personalSettingsZhCN = {
       'bg-panel': '面板、对话框和主要内容容器背景',
       'bg-chrome': '工作台导航、标题栏及辅助面板背景',
       'bg-subtle': '次级凹入区域背景',
-      'bg-tab-inactive': '未选中标签页背景',
       'fill-subtle': '分区的轻微填充色和用量分布轨道',
       'fill-muted': '低强调控件和容器填充',
       'fill-row-hover': '列表行悬停背景',
