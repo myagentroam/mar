@@ -121,8 +121,9 @@ test('Skill settings show the available internal catalog and remove Skill Center
   const navigationItems = primaryNavigation
     .getByRole('button')
     .or(primaryNavigation.getByRole('link'));
-  await expect(navigationItems).toHaveCount(6);
-  for (const [index, name] of ['工作', '对话', '会话与通知', '管理', '设置', '帮助'].entries()) {
+  const names = ['会话与通知', '工作', '定时任务', '对话', '便签', '管理', '设置', '帮助'];
+  await expect(navigationItems).toHaveCount(names.length);
+  for (const [index, name] of names.entries()) {
     await expect(navigationItems.nth(index)).toHaveAccessibleName(name);
   }
   await page.getByRole('button', { name: '管理', exact: true }).click();

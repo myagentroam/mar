@@ -348,6 +348,22 @@ function runBlankMenuCommand(command: string): void {
   </header>
   <aside class="activity-rail" :aria-label="$t('navigation.main')">
     <nav :aria-label="$t('navigation.main')">
+      <WorkbenchActivityCenter
+        :service="notificationService"
+        :uploads="uploads"
+        :status-label="uploadStatusLabel"
+        :mobile-mode="mobileViewport"
+        :mobile-open="mobileUtilityPanel === 'activity'"
+        :mobile-presented="displayUtility === 'activity'"
+        :mobile-panel-target="mobilePanelTarget"
+        :preview-suppressed="mobileViewport && (mobileSidebarOpen || mobileHistoryOpen)"
+        @update:mobile-open="setMobileUtilityPanel('activity', $event)"
+        @open-recent-run="emit('openRecentRun', $event)"
+        @open-notification="emit('openNotification', $event)"
+        @retry-upload="emit('retryUpload', $event)"
+        @cancel-upload="emit('cancelUpload', $event)"
+        @remove-upload="emit('removeUpload', $event)"
+      />
       <template v-for="item in navigationItems" :key="item.id">
         <div
           v-if="$slots.notes && item.id === 'management'"
@@ -392,23 +408,6 @@ function runBlankMenuCommand(command: string): void {
             <MarIcon name="administration" aria-hidden="true" v-else />
           </span>
         </button>
-        <WorkbenchActivityCenter
-          v-if="item.id === 'conversations'"
-          :service="notificationService"
-          :uploads="uploads"
-          :status-label="uploadStatusLabel"
-          :mobile-mode="mobileViewport"
-          :mobile-open="mobileUtilityPanel === 'activity'"
-          :mobile-presented="displayUtility === 'activity'"
-          :mobile-panel-target="mobilePanelTarget"
-          :preview-suppressed="mobileViewport && (mobileSidebarOpen || mobileHistoryOpen)"
-          @update:mobile-open="setMobileUtilityPanel('activity', $event)"
-          @open-recent-run="emit('openRecentRun', $event)"
-          @open-notification="emit('openNotification', $event)"
-          @retry-upload="emit('retryUpload', $event)"
-          @cancel-upload="emit('cancelUpload', $event)"
-          @remove-upload="emit('removeUpload', $event)"
-        />
       </template>
       <MarLink
         v-tooltip="$t('navigation.help')"

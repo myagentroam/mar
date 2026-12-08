@@ -183,6 +183,10 @@ describe('Shared workbench shell', () => {
             view: 'conversations',
             navigationItems: [
               { id: 'nodes', label: 'Work' },
+              {
+                id: 'schedules',
+                label: commonMessages[locale].generated.scheduledSession.panelTitle
+              },
               { id: 'conversations', label },
               { id: 'management', label: 'Management' },
               { id: 'settings', label: 'Settings' }
