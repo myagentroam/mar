@@ -137,7 +137,7 @@ for (const theme of ['dark', 'daylight']) {
     const request = page.locator('[data-session-id="session-3"] .session-unread-label');
     const plain = page.locator('[data-session-id="session-4"] .session-unread-label');
     await expect(urgent.locator('.mar-unread-text')).toHaveText('Urgent');
-    await expect(request.locator('.mar-unread-text')).toHaveText('Review');
+    await expect(request.locator('.mar-unread-text')).toHaveText('Attention');
     await expect(plain.locator('.mar-unread-text')).toHaveText('Unread');
     await expect(urgent).toHaveAttribute('data-tone', 'danger');
     await expect(request).toHaveAttribute('data-tone', 'warning');
@@ -274,6 +274,9 @@ test('Touch navigation keeps close controls available and long titles bounded', 
     const bounds = await last.boundingBox();
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
     await expect(last.locator('strong')).toHaveCSS('text-overflow', 'ellipsis');
+    const attention = page.locator('[data-session-id="session-3"] .session-unread-label');
+    await expect(attention).toBeInViewport({ ratio: 1 });
+    await expect(attention.locator('.mar-unread-text')).toHaveText('请留意');
     await page.screenshot({ path: testInfo.outputPath('navigation-mobile.png') });
   } finally {
     await context.close();

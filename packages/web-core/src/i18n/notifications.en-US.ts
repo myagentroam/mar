@@ -61,12 +61,12 @@ export const notificationsEnUS = {
     runAttention: {
       approval: 'Approval',
       userInput: 'Answer',
-      both: 'Attention'
+      both: 'Pending'
     },
     notificationLabel: {
       approval: 'Approval',
       userInput: 'Question',
-      reviewRequested: 'Review',
+      reviewRequested: 'Attention',
       urgent: 'Urgent'
     },
     runStatus: {
