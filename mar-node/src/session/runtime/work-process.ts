@@ -109,10 +109,7 @@ export function projectConversationWorkProcesses(turn: NodeConversationTurn): No
     let isStart = false;
     if (visible(item)) {
       const collaboration = isAgentCollaborationMessage(item, turn.userItemId);
-      const compactionProgress =
-        item.kind === 'context_compaction' &&
-        item.status !== 'COMPLETED' &&
-        typeof record(item.payload).mode === 'string';
+      const compactionProgress = item.kind === 'context_compaction' && isCompactProgress(item);
       const independent =
         !collaboration &&
         !compactionProgress &&
@@ -154,4 +151,10 @@ export function projectConversationWorkProcesses(turn: NodeConversationTurn): No
       : { ...rest, processGroup: { id: group, ...(isStart ? { isStart: true as const } : {}) } };
   });
   return items.every((item, index) => item === turn.items[index]) ? turn : { ...turn, items };
+}
+
+function isCompactProgress(item: NodeConversationItem): boolean {
+  const { mode, phase } = record(item.payload);
+  // Run finalization can set the item status without installing a Compact snapshot.
+  return typeof mode === 'string' && (item.status !== 'COMPLETED' || phase !== 'COMPLETED');
 }

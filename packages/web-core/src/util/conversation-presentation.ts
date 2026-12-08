@@ -7,6 +7,7 @@ import {
 } from './conversation-reasoning.js';
 import { fileChangeDiffSchema } from '@myagentroam/protocol';
 import { conversationPayload } from './conversation-history.js';
+import { showsContextCompaction } from './conversation-compaction.js';
 import type { Approval, ConversationItem } from '../model/workbench.js';
 import { translate } from '../service/locale-preference-service.js';
 import { conversationUiEnUS } from '../i18n/conversation-ui.en-US.js';
@@ -630,11 +631,9 @@ export function conversationItemText(
       : translate('generated.conversationPresentation.planItems', { value0: steps.length });
   }
   if (kind === 'context_compaction') {
+    if (!showsContextCompaction(value, status)) return '';
     if (status === 'PENDING' || status === 'IN_PROGRESS') {
-      if (stringField(value, 'stage') === 'READY') return '';
-      if (stringField(value, 'mode') === 'BACKGROUND')
-        return translate('generated.conversationPresentation.contextCompactionBackground');
-      if (stringField(value, 'mode') === 'BLOCKING')
+      if (value.stage === 'WAITING' || value.mode === 'BLOCKING')
         return translate('generated.conversationPresentation.contextCompactionRunning');
       return translate('nodeMessages.contextCompacting');
     }
@@ -647,7 +646,7 @@ export function conversationItemText(
         ? translate('generated.conversationPresentation.contextCompactionCancelled')
         : translate('generated.conversationPresentation.stopped');
     if (stringField(value, 'mode'))
-      return translate('generated.conversationPresentation.contextCompaction');
+      return translate('generated.conversationPresentation.contextCompacted');
     return stringField(value, 'summary') || translate('nodeMessages.contextCompacted');
   }
   if (kind === 'error') {

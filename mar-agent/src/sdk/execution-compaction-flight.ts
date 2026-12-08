@@ -37,6 +37,8 @@ export function createExecutionCompactionFlight(ports: {
   ): Promise<{ changed: boolean }>;
   emit(event: ExecutionEventPayload): Promise<void>;
 }) {
+  // Only a hard-watermark wait turns a speculative failure into a blocking outcome.
+  let blockingSpeculationId: string | undefined;
   const start = (input: CompactInput = {}) => {
     const id =
       (input.usePrepared ? ports.preparedId?.() : undefined) ?? ports.manualId ?? randomUUID();
@@ -76,7 +78,7 @@ export function createExecutionCompactionFlight(ports: {
               type: 'context.compact_failed',
               compactionId: id,
               code: diagnostic.code,
-              async: input.async === true,
+              async: input.async === true && blockingSpeculationId !== id,
               cancelled: linked.aborted
             });
           } catch {
@@ -96,8 +98,11 @@ export function createExecutionCompactionFlight(ports: {
       if (speculativeId === undefined) await ports.coordinator.checkpoint(true);
       else {
         // Mark the flight as blocking before publication can yield to its READY path.
+        blockingSpeculationId = speculativeId;
         await Promise.all([
-          ports.coordinator.checkpoint(true),
+          ports.coordinator.checkpoint(true).finally(() => {
+            blockingSpeculationId = undefined;
+          }),
           ports.emit({
             type: 'context.compacting',
             compactionId: speculativeId,

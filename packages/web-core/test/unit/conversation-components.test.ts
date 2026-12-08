@@ -1440,7 +1440,7 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
     expect(html).toMatch(/<summary\b[^>]*class="[^"]*\btask-list-heading\b[^"]*"/u);
   });
 
-  it('renders only active background and completed Compact markers without exposing the candidate', async () => {
+  it('renders only blocking and installed Compact markers without exposing the candidate', async () => {
     const html = await render(ConversationTimeline, {
       ...timelineProps,
       turns: [
@@ -1464,6 +1464,12 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
               'IN_PROGRESS'
             ),
             conversationItem(
+              'compact-waiting',
+              'context_compaction',
+              { phase: 'STARTED', summary: null, mode: 'BLOCKING', stage: 'WAITING' },
+              'IN_PROGRESS'
+            ),
+            conversationItem(
               'compact-completed',
               'context_compaction',
               { phase: 'COMPLETED', summary: null, mode: 'BACKGROUND', retainedContext: true },
@@ -1474,11 +1480,12 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
         )
       ]
     });
-    expect(html).toContain(
-      i18n.global.t('generated.conversationPresentation.contextCompactionBackground')
-    );
+    expect(html).not.toContain('compact-background');
     expect(html).not.toContain('compact-ready');
-    expect(html).toContain(i18n.global.t('generated.conversationPresentation.contextCompaction'));
+    expect(html).toContain(
+      i18n.global.t('generated.conversationPresentation.contextCompactionRunning')
+    );
+    expect(html).toContain(i18n.global.t('generated.conversationPresentation.contextCompacted'));
     expect(html).not.toContain('private handoff summary');
   });
 
@@ -2643,9 +2650,12 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
       expect(html).toContain('data-process-id="process-before"');
       expect(html).toContain('data-process-id="process-after"');
       expect(html).not.toContain('Before compact');
+      const visibleCompact = mode !== 'BACKGROUND' || status === 'COMPLETED';
+      const compactMarker = 'data-entry-key="session-1:compact"';
+      expect(html.includes(compactMarker)).toBe(visibleCompact);
       const positions = [
         'data-process-id="process-before"',
-        'data-entry-key="session-1:compact"',
+        ...(visibleCompact ? [compactMarker] : []),
         'data-process-id="process-after"',
         'After compact'
       ].map((marker) => html.indexOf(marker));

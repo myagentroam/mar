@@ -1285,6 +1285,9 @@ describe('asynchronous Compact', () => {
     });
     await cancelled.promise;
     expect(f.host.events.some((event) => event.type === 'context.compacted')).toBe(false);
+    expect(f.host.events.filter((event) => event.type === 'context.compact_failed')).toEqual([
+      expect.objectContaining({ async: true, cancelled: true })
+    ]);
     const store = await JsonlSessionStore.open(f.home);
     try {
       expect((await store.read(f.session.id)).some((r) => r.type === 'compact.prepared')).toBe(
@@ -1706,6 +1709,7 @@ describe('asynchronous Compact', () => {
   });
 
   it('never releases the hard gate when speculative and foreground compaction both fail', async () => {
+    const release = barrier();
     const f = await fixture(
       (request, index) => {
         if (request.toolChoice === 'none') return [{ type: 'completed', reason: 'max_output' }];
@@ -1713,14 +1717,32 @@ describe('asynchronous Compact', () => {
         return index === 2 ? readCall('prepare-read', 8500) : readCall('blocked-read', 9000);
       },
       async () => {
+        await release.promise;
         throw new Error('Generator unavailable');
       }
     );
     await f.session.run({ prompt: 'Seed' }).result();
-    const result = await f.session.run({ prompt: 'Read and continue' }).result();
-    expect(result.status).toBe('failed');
+    const result = f.session.run({ prompt: 'Read and continue' }).result();
+    let waitingId: string | undefined;
+    try {
+      await vi.waitFor(() => {
+        const waiting = f.host.events.find(
+          (event) => event.type === 'context.compacting' && event.stage === 'WAITING'
+        );
+        expect(waiting).toMatchObject({ async: false, compactionId: expect.any(String) });
+        if (waiting?.type === 'context.compacting') waitingId = waiting.compactionId;
+      });
+    } finally {
+      release.release();
+      await result;
+    }
+    expect((await result).status).toBe('failed');
     expect(f.generations()).toBe(2);
     expect(f.requests.filter((request) => request.toolChoice !== 'none')).toHaveLength(3);
     expect(f.host.events.some((event) => event.type === 'context.compacted')).toBe(false);
+    expect(f.host.events.filter((event) => event.type === 'context.compact_failed')).toEqual([
+      expect.objectContaining({ compactionId: waitingId, async: false }),
+      expect.objectContaining({ async: false })
+    ]);
   });
 });

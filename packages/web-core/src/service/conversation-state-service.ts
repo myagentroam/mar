@@ -1,5 +1,6 @@
 import { ref, shallowRef } from 'vue';
-import { limitConversationHistory } from '../util/conversation-history.js';
+import { conversationPayload, limitConversationHistory } from '../util/conversation-history.js';
+import { isCompletedContextCompaction } from '../util/conversation-compaction.js';
 import { createConversationProjectionState } from './conversation-projection-service.js';
 
 export interface SessionContextUsage {
@@ -11,23 +12,12 @@ export interface SessionContextUsage {
   readonly gcReclaimedTokens?: number;
 }
 
-export function isCompletedContextCompaction(item: unknown): boolean {
-  const value = record(item);
-  return value?.kind === 'context_compaction' && value.status === 'COMPLETED';
-}
-
-export function hasRetainedContextCompaction(item: unknown): boolean {
-  const value = record(item);
-  const payload = record(value?.payload);
-  return isCompletedContextCompaction(item) && payload?.retainedContext === true;
-}
-
 export function contextUsageAfterCompaction(
   item: unknown,
   current: SessionContextUsage | null | undefined
 ): SessionContextUsage | null | undefined {
   if (!isCompletedContextCompaction(item)) return current;
-  if (hasRetainedContextCompaction(item)) return null;
+  if (conversationPayload(item.payload)?.retainedContext === true) return null;
   return current === null || current === undefined
     ? current
     : {
@@ -103,10 +93,4 @@ export function createConversationStateService(onRecentWindowOverflow: () => voi
     nextDetailRequest: () => ++detailRequest,
     currentDetailRequest: () => detailRequest
   };
-}
-
-function record(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
 }
