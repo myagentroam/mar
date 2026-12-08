@@ -34,7 +34,7 @@ describe('legacy model delivery without Node capability evidence', () => {
     }
   );
   it.each([undefined, 'auto', 'off', 'with_thought'] as const)(
-    'permits only Automatic GC without capability evidence: %s',
+    'permits only the legacy runtime auto value without capability evidence: %s',
     async (contextGcMode) => {
       const selected = contextGcMode === undefined ? { id: 'm' } : { id: 'm', contextGcMode };
       const models = {

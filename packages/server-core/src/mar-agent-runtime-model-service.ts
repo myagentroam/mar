@@ -4,6 +4,7 @@ import {
   OPENAI_IMAGE_EDIT_ENDPOINT,
   OPENAI_IMAGE_GENERATION_ENDPOINT,
   XAI_SUBSCRIPTION_BASE_URL,
+  encodeMarAgentRuntimeContextGcMode,
   marAgentRuntimeModelConfigurationSchema,
   resolveMarAgentDefaultReasoningEffort,
   type MarAgentRuntimeCredentialCapability,
@@ -88,7 +89,8 @@ export class MarAgentRuntimeModelService {
       throw new Error('MAR_AGENT_MODEL_DISABLED');
     const runtimeScopeId = this.#id();
     const capability = this.#capability(context.nodeId);
-    for (const model of stored) assertContextGcCapability(model, capability);
+    // GC belongs to Agent executions, not the shared transport projection used for one-off requests.
+    if (stored.length > 0) assertContextGcCapability(capability);
     if (
       stored.some((model) => model.conversationModel === false) &&
       capability?.conversationModels !== true
@@ -124,7 +126,10 @@ export class MarAgentRuntimeModelService {
           : undefined,
         imageGeneration,
         capability,
-        resourceUrlsEnabled
+        {
+          resourceUrlsEnabled,
+          contextGcMode: encodeMarAgentRuntimeContextGcMode(model.contextGcMode)
+        }
       )
     );
     const compact =
@@ -166,7 +171,10 @@ export class MarAgentRuntimeModelService {
       });
     }
     // Auxiliary generation has no image, Compact, child-agent or unrelated model authority.
-    return { runtimeScopeId, model: runtimeModel(model, ticket, undefined, capability, false) };
+    return {
+      runtimeScopeId,
+      model: runtimeModel(model, ticket, undefined, capability, { resourceUrlsEnabled: false })
+    };
   }
 
   async prepareTest(context: ModelTransportTestContext): Promise<{
@@ -194,13 +202,9 @@ export class MarAgentRuntimeModelService {
         : undefined;
     return {
       runtimeScopeId,
-      model: runtimeModel(
-        model,
-        ticket,
-        undefined,
-        capability,
-        (await this.#models.resourceInputEnabled?.()) ?? true
-      )
+      model: runtimeModel(model, ticket, undefined, capability, {
+        resourceUrlsEnabled: (await this.#models.resourceInputEnabled?.()) ?? true
+      })
     };
   }
 
@@ -314,16 +318,11 @@ function assertTransportAvailable(
 }
 
 function assertContextGcCapability(
-  model: MarAgentStoredModelConfiguration,
   capability: MarAgentRuntimeCredentialCapability | undefined
 ): void {
-  const mode = model.contextGcMode ?? 'off';
-  if (mode !== 'auto' && capability?.contextGcWithThought !== true)
+  if (capability?.contextGcWithThought !== true)
     throw Object.assign(new Error('CAPABILITY_VERSION_UNSUPPORTED'), {
-      publicMessage:
-        mode === 'with_thought'
-          ? 'Upgrade this Node to use GC with thought.'
-          : 'Upgrade this Node to turn off Context GC.'
+      publicMessage: 'Upgrade this Node to use per-model Context GC settings.'
     });
 }
 
@@ -332,11 +331,13 @@ function runtimeModel(
   ticket: RuntimeCredentialTicket | undefined,
   imageGeneration: MarAgentRuntimeModelConfiguration['imageGeneration'],
   capability: MarAgentRuntimeCredentialCapability | undefined,
-  resourceUrlsEnabled: boolean = true
+  options: {
+    readonly resourceUrlsEnabled: boolean;
+    readonly contextGcMode?: ReturnType<typeof encodeMarAgentRuntimeContextGcMode>;
+  }
 ): MarAgentRuntimeModelConfiguration {
   if (model.socks5Url !== undefined && capability?.modelSocks5Proxy !== true)
     throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
-  assertContextGcCapability(model, capability);
   if (model.inputCapabilities.includes('IMAGE') && capability?.resourceInput !== true)
     throw new Error('MAR_AGENT_MODEL_RESOURCE_INPUT_UNAVAILABLE');
   const responses = model.protocol === 'OPENAI_RESPONSES';
@@ -391,11 +392,11 @@ function runtimeModel(
     subagentModel: model.subagentModel ?? false,
     titleGeneration: model.titleGeneration,
     codeMode: model.codeMode,
-    contextGcMode: model.contextGcMode ?? 'off',
+    ...(options.contextGcMode === undefined ? {} : { contextGcMode: options.contextGcMode }),
     unifiedCompact: model.unifiedCompact ?? false,
     ...(supportsTier ? { serviceTier } : {}),
     hostedWebSearch: model.hostedWebSearch,
-    useResourceUrl: resourceUrlsEnabled && model.metadata?.useResourceUrl === true,
+    useResourceUrl: options.resourceUrlsEnabled && model.metadata?.useResourceUrl === true,
     ...(model.responsesTransport === undefined
       ? {}
       : { responsesTransport: model.responsesTransport }),

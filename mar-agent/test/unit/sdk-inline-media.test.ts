@@ -437,7 +437,8 @@ describe('SDK inline media lifecycle', () => {
       const secondImage = await imagePng('soft-second');
       const adapter = new ScriptedAdapter(modelBase, [
         { events: [{ type: 'text.completed', itemId: 'first', text: 'first image turn' }] },
-        { events: [{ type: 'text.completed', itemId: 'second', text: 'second image turn' }] }
+        { events: [{ type: 'text.completed', itemId: 'second', text: 'second image turn' }] },
+        { events: [{ type: 'text.completed', itemId: 'third', text: 'images reclaimed' }] }
       ]);
       let agent = await create(adapter);
       let sessionId = '';
@@ -465,6 +466,13 @@ describe('SDK inline media lifecycle', () => {
           status: 'completed'
         });
         expect(adapter.requests[1]!.imageHashes).toHaveLength(2);
+        expect(adapter.resetContinuationCalls).toBe(0);
+        expect(
+          await session.run({ prompt: 'continue after the protection period' }).result()
+        ).toMatchObject({
+          status: 'completed'
+        });
+        expect(adapter.requests[2]!.imageHashes).toEqual([imageHash(secondImage)]);
         expect(adapter.resetContinuationCalls).toBe(1);
         await agent.dispose();
 
@@ -527,7 +535,15 @@ describe('SDK inline media lifecycle', () => {
       );
     const adapter = new ScriptedAdapter(modelBase, [
       { events: [readCall('read-1')], reason: 'tool_use' },
-      { events: [readCall('read-2')], reason: 'tool_use' },
+      {
+        events: [
+          toolCall('thought-1', 'thought', {
+            title: 'Images inspected',
+            content: 'Both images are in history.'
+          })
+        ],
+        reason: 'tool_use'
+      },
       { events: [{ type: 'text.completed', itemId: 'answer', text: 'still complete' }] }
     ]);
     let agent: Awaited<ReturnType<typeof createAgentWithAdapter>> | undefined;
@@ -568,16 +584,19 @@ describe('SDK inline media lifecycle', () => {
   });
 
   it.each([undefined, 'off'] as const)(
-    'rejects media over the hard budget without GC (mode=%s)',
+    'only reclaims historical images under hard pressure with regular GC disabled (mode=%s)',
     async (mode) => {
       const { home, create } = await fixture();
-      const first = await imagePng('disabled-first');
-      const second = await imagePng('disabled-second');
+      const old = await Promise.all(
+        ['disabled-first', 'disabled-second', 'disabled-third'].map(imagePng)
+      );
       const fresh = await imagePng('disabled-fresh');
       const { contextGcMode: _auto, ...model } = modelBase;
       const adapter = new ScriptedAdapter(
         mode === undefined ? model : { ...model, contextGcMode: mode },
-        [{ events: [{ type: 'text.completed', itemId: 'seed', text: 'history' }] }]
+        ['seed', 'below-limit', 'above-limit'].map((itemId) => ({
+          events: [{ type: 'text.completed', itemId, text: itemId }]
+        }))
       );
       const agent = await create(adapter);
       const session = await agent.createSession({ workspace: home });
@@ -586,23 +605,33 @@ describe('SDK inline media lifecycle', () => {
           await session
             .run({
               prompt: 'seed',
-              images: [imageInput('first.png', first), imageInput('second.png', second)]
+              images: old.map((image, index) => imageInput(`old-${index}.png`, image))
             })
             .result()
         ).toMatchObject({ status: 'completed' });
         expect(
+          await session.run({ prompt: 'keep all old images below the hard limit' }).result()
+        ).toMatchObject({ status: 'completed' });
+        expect(adapter.requests[1]!.imageHashes).toEqual(old.map(imageHash));
+        expect(adapter.resetContinuationCalls).toBe(0);
+        expect(
           await session.run({ prompt: 'fresh', images: [imageInput('fresh.png', fresh)] }).result()
-        ).toMatchObject({ status: 'failed', errorCode: 'MAR_AGENT_INLINE_MEDIA_LIMIT' });
-        expect(adapter.requests).toHaveLength(1);
+        ).toMatchObject({ status: 'completed' });
+        expect(adapter.requests).toHaveLength(3);
         expect(adapter.requests[0]!.thoughtSchema).toBeDefined();
+        expect(adapter.requests[2]!.imageHashes).toEqual([imageHash(fresh)]);
+        expect(adapter.resetContinuationCalls).toBe(1);
       } finally {
         await agent.dispose();
       }
+      const records = await readRecords(home, session.id);
+      expectSingleInlineGcCheckpoint(records, 'HARD_LIMIT');
       expect(
-        (await readRecords(home, session.id)).filter(
-          (record) => record.type === 'context.gc.completed'
-        )
-      ).toHaveLength(0);
+        records.find((record) => record.type === 'context.gc.completed')?.payload
+      ).toMatchObject({
+        replacements: []
+      });
+      expect(records.some((record) => record.type === 'compact.completed')).toBe(false);
     }
   );
 
@@ -610,7 +639,7 @@ describe('SDK inline media lifecycle', () => {
     'resolves hard-limit GC append failures from the durable outcome (appended=%s)',
     async (appended) => {
       const { home, create } = await fixture();
-      const images = await Promise.all(['old-1', 'old-2', 'fresh'].map(imagePng));
+      const images = await Promise.all(['old-1', 'old-2', 'old-3', 'fresh'].map(imagePng));
       const store = await JsonlSessionStore.open(home);
       const adapter = new ScriptedAdapter(modelBase, [
         { events: [{ type: 'text.completed', itemId: 'seed', text: 'history' }] },
@@ -623,7 +652,7 @@ describe('SDK inline media lifecycle', () => {
           await session
             .run({
               prompt: 'seed',
-              images: images.slice(0, 2).map((image, i) => imageInput(`old-${i}.png`, image))
+              images: images.slice(0, 3).map((image, i) => imageInput(`old-${i}.png`, image))
             })
             .result()
         ).toMatchObject({ status: 'completed' });
@@ -637,14 +666,14 @@ describe('SDK inline media lifecycle', () => {
           throw failure;
         });
         const result = await session
-          .run({ prompt: 'fresh', images: [imageInput('fresh.png', images[2]!)] })
+          .run({ prompt: 'fresh', images: [imageInput('fresh.png', images[3]!)] })
           .result();
         expect(result).toMatchObject(
           appended ? { status: 'completed' } : { status: 'failed', errorCode: failure.code }
         );
         expect(commit).toHaveBeenCalledOnce();
         expect(adapter.requests).toHaveLength(appended ? 2 : 1);
-        if (appended) expect(adapter.requests[1]!.imageHashes).toEqual([imageHash(images[2]!)]);
+        if (appended) expect(adapter.requests[1]!.imageHashes).toEqual([imageHash(images[3]!)]);
         expect(adapter.resetContinuationCalls).toBe(appended ? 1 : 0);
         expect(
           (await store.read(session.id)).some((record) => record.type === 'context.gc.completed')
@@ -673,22 +702,19 @@ describe('SDK inline media lifecycle', () => {
           ? { permission: { action: 'deny', reason: 'Do not record this note.' } }
           : {})
       };
-      const adapter = new ScriptedAdapter(
-        { ...modelBase, codeMode, contextGcMode: 'with_thought' },
-        [
-          { events: [{ type: 'text.completed', itemId: 'seed', text: 'history' }] },
-          {
-            events: [
-              ...(codeMode
-                ? [codeModeCall('code-1', 'observe.text("same-batch cell completed");')]
-                : []),
-              toolCall('thought-1', 'thought', thoughtInput)
-            ],
-            reason: 'tool_use'
-          },
-          { events: [{ type: 'text.completed', itemId: 'answer', text: 'done' }] }
-        ]
-      );
+      const adapter = new ScriptedAdapter({ ...modelBase, codeMode }, [
+        { events: [{ type: 'text.completed', itemId: 'seed', text: 'history' }] },
+        {
+          events: [
+            ...(codeMode
+              ? [codeModeCall('code-1', 'observe.text("same-batch cell completed");')]
+              : []),
+            toolCall('thought-1', 'thought', thoughtInput)
+          ],
+          reason: 'tool_use'
+        },
+        { events: [{ type: 'text.completed', itemId: 'answer', text: 'done' }] }
+      ]);
       const agent = await createAgentWithAdapter(
         {
           mode: 'normal',
@@ -772,30 +798,27 @@ describe('SDK inline media lifecycle', () => {
     'no-usage',
     'model-switch',
     'compact-model-switch',
-    'reopen-no-usage',
-    'thought-mode'
+    'reopen-no-usage'
   ] as const;
   it.each(hardGcModes)(
     'hard-GCs history before dispatch while preserving fresh media (%s)',
     async (mode) => {
-      const emitUsage = mode !== 'no-usage' && mode !== 'thought-mode';
+      const emitUsage = mode !== 'no-usage';
       const { home, create } = await fixture();
       const firstImage = await imagePng('hard-first');
       const secondImage = await imagePng('hard-second');
+      const thirdImage = await imagePng('hard-third');
       const freshImage = await imagePng('hard-fresh');
-      let adapter = new ScriptedAdapter(
-        mode === 'thought-mode' ? { ...modelBase, contextGcMode: 'with_thought' } : modelBase,
-        [
-          {
-            events: [{ type: 'text.completed', itemId: 'seed', text: 'protected history' }],
-            noUsage: !emitUsage
-          },
-          {
-            events: [{ type: 'text.completed', itemId: 'hard', text: 'fresh image retained' }],
-            noUsage: !emitUsage
-          }
-        ]
-      );
+      let adapter = new ScriptedAdapter(modelBase, [
+        {
+          events: [{ type: 'text.completed', itemId: 'seed', text: 'protected history' }],
+          noUsage: !emitUsage
+        },
+        {
+          events: [{ type: 'text.completed', itemId: 'hard', text: 'fresh image retained' }],
+          noUsage: !emitUsage
+        }
+      ]);
       let agent = await create(adapter);
       let sessionId = '';
       try {
@@ -805,7 +828,11 @@ describe('SDK inline media lifecycle', () => {
           await session
             .run({
               prompt: 'protected old history',
-              images: [imageInput('first.png', firstImage), imageInput('second.png', secondImage)]
+              images: [
+                imageInput('first.png', firstImage),
+                imageInput('second.png', secondImage),
+                imageInput('third.png', thirdImage)
+              ]
             })
             .result()
         ).toMatchObject({ status: 'completed' });
@@ -926,7 +953,7 @@ describe('SDK inline media lifecycle', () => {
     });
     await store.close();
     const images = await Promise.all(
-      ['child-1', 'child-2', 'child-fresh'].map((id) => imagePng(id))
+      ['child-1', 'child-2', 'child-3', 'child-fresh'].map(imagePng)
     );
     const adapter = new ScriptedAdapter(modelBase, [
       { events: [{ type: 'text.completed', itemId: 'seed', text: 'protected child history' }] },
@@ -939,7 +966,7 @@ describe('SDK inline media lifecycle', () => {
         await session
           .run({
             prompt: 'inspect',
-            images: images.slice(0, 2).map((image, i) => imageInput(`old-${i}.png`, image))
+            images: images.slice(0, 3).map((image, i) => imageInput(`old-${i}.png`, image))
           })
           .result()
       ).toMatchObject({ status: 'completed' });
@@ -947,12 +974,12 @@ describe('SDK inline media lifecycle', () => {
         await session
           .run({
             prompt: 'fresh image',
-            images: [imageInput('fresh.png', images[2]!)]
+            images: [imageInput('fresh.png', images[3]!)]
           })
           .result()
       ).toMatchObject({ status: 'completed' });
       expect(adapter.requests).toHaveLength(2);
-      expect(adapter.requests[1]!.imageHashes).toEqual([imageHash(images[2]!)]);
+      expect(adapter.requests[1]!.imageHashes).toEqual([imageHash(images[3]!)]);
       expect(adapter.resetContinuationCalls).toBe(1);
     } finally {
       await agent.dispose();
@@ -962,12 +989,16 @@ describe('SDK inline media lifecycle', () => {
 
   it('fails fresh media above the hard limit before dispatch when no history can be reclaimed', async () => {
     const { home, create } = await fixture();
-    const images = await Promise.all([
-      imagePng('fresh-only-1'),
-      imagePng('fresh-only-2'),
-      imagePng('fresh-only-3')
+    const paths = ['fresh-only-1', 'fresh-only-2', 'fresh-only-3', 'fresh-only-4'];
+    await Promise.all(
+      paths.map(async (path) => writeFile(join(home, `${path}.png`), await imagePng(path)))
+    );
+    const adapter = new ScriptedAdapter(modelBase, [
+      {
+        reason: 'tool_use',
+        events: paths.map((path) => toolCall(path, 'view_image', { path: `${path}.png` }))
+      }
     ]);
-    const adapter = new ScriptedAdapter(modelBase, []);
     const agent = await create(adapter);
     let sessionId = '';
     try {
@@ -976,19 +1007,11 @@ describe('SDK inline media lifecycle', () => {
         title: 'Fresh media hard limit'
       });
       sessionId = session.id;
-      const input = images.map((image, index) => imageInput(`fresh-${index}.png`, image));
-      expect(input.map((image) => Buffer.byteLength(image.dataBase64))).toEqual([
-        4 * MiB,
-        4 * MiB,
-        4 * MiB
-      ]);
-      expect(
-        await session.run({ prompt: 'three fresh images', images: input }).result()
-      ).toMatchObject({
+      expect(await session.run({ prompt: 'view four fresh images' }).result()).toMatchObject({
         status: 'failed',
         errorCode: 'MAR_AGENT_INLINE_MEDIA_LIMIT'
       });
-      expect(adapter.requests).toHaveLength(0);
+      expect(adapter.requests).toHaveLength(1);
       expect(adapter.resetContinuationCalls).toBe(0);
       await agent.dispose();
     } finally {

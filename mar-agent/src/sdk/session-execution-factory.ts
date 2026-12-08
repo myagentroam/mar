@@ -735,7 +735,7 @@ export function createSessionExecutionFactory(ports: {
             availableTools,
             promptMode,
             // Tool visibility must not enable the existing GC-mode prompt in other runs.
-            mode !== 'compact' && selectedModel.contextGcMode === 'with_thought',
+            mode !== 'compact' && selectedModel.contextGcMode === 'auto',
             executionSystemInstruction
           );
         const buildExecutionSystemPrompt = (
@@ -1261,10 +1261,11 @@ export function createSessionExecutionFactory(ports: {
               if (capturedDiscoveryRevision !== sessionRuntime.mcpDiscoveryRevision)
                 return { retry: true as const };
               resourceInput.observe(candidateRequest.messages);
-              const media =
+              const media = await resourceInput.gcCandidate(
+                request,
+                candidateRequest.images,
                 contextGcMode === 'off'
-                  ? undefined
-                  : await resourceInput.gcCandidate(request, candidateRequest.images);
+              );
               if (
                 await contextCoordinator.prepareRequestGc(
                   { request, toolScope },
@@ -1379,8 +1380,8 @@ export function createSessionExecutionFactory(ports: {
               modelLifecycle.afterModel(continuing, closedPrefixLength, request),
             observeContextTokens: (tokens) => modelLifecycle.observeTokens(tokens),
             observeUsage: (usage) => modelLifecycle.observeUsage(usage),
-            checkpoint: (round, latestUsage, thoughtCallIds) =>
-              contextCoordinator.checkpoint(round, latestUsage, thoughtCallIds),
+            checkpoint: (latestUsage, thoughtCallIds) =>
+              contextCoordinator.checkpoint(latestUsage, thoughtCallIds),
             mailbox: {
               hasPending: () => inputs.hasBoundaryPending && !inputs.executing,
               append: appendMailboxMessages,

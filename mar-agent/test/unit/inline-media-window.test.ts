@@ -53,7 +53,7 @@ describe('inline media window', () => {
   ) => ({
     reason: 'HARD_LIMIT' as const,
     state: { version: 1 as const, evictedThrough, consideredThrough },
-    beforeBytes: 13 * MiB,
+    beforeBytes: 16 * MiB,
     afterBytes: 5 * MiB
   });
   it('proposes mature oldest-first reclamation without independently changing the window', async () => {
@@ -92,15 +92,15 @@ describe('inline media window', () => {
     expect(a.images).toHaveLength(1);
   });
 
-  it('rejects three available maximum legal images before they can be sent', async () => {
+  it('rejects four available maximum-size tool images before they can be sent', async () => {
     const { projection, store } = fixture();
     const prepared = await projection.prepare(
-      request(['a', 'b', 'c'].map((id) => imageMessage(id)))
+      request(['a', 'b', 'c', 'd'].map((id) => imageMessage(id)))
     );
     expect(() => assertInlineMediaBudget(projectModelRequest(prepared))).toThrow(
       expect.objectContaining({ code: 'MAR_AGENT_INLINE_MEDIA_LIMIT' })
     );
-    expect(store.readResource).toHaveBeenCalledTimes(3);
+    expect(store.readResource).toHaveBeenCalledTimes(4);
     expect(projection.hasPendingImages([imageMessage('a')])).toBe(true);
   });
 
@@ -146,9 +146,9 @@ describe('inline media window', () => {
 
   it('proposes urgent GC without sacrificing fresh images or waiting for protection', async () => {
     const { projection } = fixture();
-    const old = imageMessage('old');
-    await projection.complete(await projection.prepare(request([old])));
-    const candidate = request([old, imageMessage('b'), imageMessage('c')]);
+    const old = [imageMessage('old-a'), imageMessage('old-b')];
+    await projection.complete(await projection.prepare(request(old)));
+    const candidate = request([...old, imageMessage('b'), imageMessage('c')]);
     projection.observe(candidate.messages);
     const proposal = await projection.gcCandidate(candidate);
     expect(proposal?.reason).toBe('HARD_LIMIT');
@@ -158,8 +158,22 @@ describe('inline media window', () => {
     );
     projection.adoptGc(proposal!.state);
     const next = await projection.prepare(candidate);
-    expect(next.messages.map((m) => m.images?.length)).toEqual([0, 1, 1]);
+    expect(next.messages.map((m) => m.images?.length)).toEqual([0, 0, 1, 1]);
     expect(projection.hasPendingImages([imageMessage('b')])).toBe(true);
+  });
+
+  it('does not read omitted history to check a request for hard pressure', async () => {
+    const { projection, store } = fixture();
+    const old: ModelMessage = {
+      ...imageMessage('old'),
+      images: [{ mimeType: 'image/png', resourceId: 'old' }]
+    };
+    await projection.complete(await projection.prepare(request([old])));
+    projection.releaseBytes();
+    store.readResource.mockClear();
+    const current = request([imageMessage('small', 1024)]);
+    expect(await projection.gcCandidate(current, [], true)).toBeUndefined();
+    expect(store.readResource.mock.calls.map(([, id]) => id)).toEqual(['small']);
   });
 
   it('does not process uncompleted requests or lose a later steer behind a prepared candidate', async () => {
@@ -177,7 +191,7 @@ describe('inline media window', () => {
     expect(INLINE_MEDIA_POLICY).toEqual({
       historicalInlineMediaTrigger: 7 * MiB,
       historicalInlineMediaTarget: 5 * MiB,
-      requestInlineMediaHardLimit: 12 * MiB
+      requestInlineMediaHardLimit: 15 * MiB
     });
   });
 

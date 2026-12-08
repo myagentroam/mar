@@ -10,6 +10,7 @@ import {
   codexModelCatalogSchema,
   codexModelImportRequestSchema,
   codexModelImportResultSchema,
+  encodeMarAgentRuntimeContextGcMode,
   marAgentModelTransportTestInputSchema,
   marAgentCompactConfigurationSchema,
   marAgentModelTransportTestResultSchema,
@@ -20,6 +21,7 @@ import {
   marAgentRuntimeModelConfigurationSchema,
   marAgentStoredModelConfigurationSchema,
   nodeCapabilitiesSchema,
+  resolveMarAgentRuntimeContextGcMode,
   runtimeCredentialResolveRequestSchema,
   runtimeCredentialResolveResponseSchema,
   runtimeCredentialTicketSchema,
@@ -56,6 +58,33 @@ const ticket = {
   nonce: 'nonce-1',
   signature: 'a'.repeat(64)
 };
+
+describe('Context GC public modes and Node wire compatibility', () => {
+  it('exposes only Off and Automatic while preserving existing runtime encodings', () => {
+    const model = { ...baseModel, sortOrder: 0, access: 'PUBLIC' };
+    for (const mode of ['off', 'auto'] as const) {
+      expect(
+        marAgentModelSummarySchema.parse({ ...model, contextGcMode: mode }).contextGcMode
+      ).toBe(mode);
+    }
+    expect(
+      marAgentModelSummarySchema.safeParse({ ...model, contextGcMode: 'with_thought' }).success
+    ).toBe(false);
+    const { access: _access, ...nodeModel } = model;
+    const summary = { ...nodeModel, contextGcMode: 'with_thought' };
+    const parsed = marAgentNodeModelSummarySchema.parse({ ...summary, futureField: true });
+    expect(parsed.contextGcMode).toBe('with_thought');
+    expect(parsed).not.toHaveProperty('futureField');
+    expect(
+      marAgentNodeModelSummarySchema.safeParse({ ...summary, contextGcMode: 'unknown' }).success
+    ).toBe(false);
+    expect(encodeMarAgentRuntimeContextGcMode('auto')).toBe('with_thought');
+    expect(encodeMarAgentRuntimeContextGcMode(undefined)).toBe('off');
+    expect(resolveMarAgentRuntimeContextGcMode('with_thought')).toBe('auto');
+    expect(resolveMarAgentRuntimeContextGcMode('auto')).toBe('auto');
+    expect(resolveMarAgentRuntimeContextGcMode(undefined)).toBe('off');
+  });
+});
 
 describe('Retired Smart Compact wire fields', () => {
   it('keeps dedicated Compact settings strict', () => {

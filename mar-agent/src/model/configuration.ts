@@ -33,7 +33,7 @@ export const agentReasoningEffortSchema = z.enum([
 ]);
 export type AgentReasoningEffort = z.infer<typeof agentReasoningEffortSchema>;
 
-const contextGcModeSchema = z.enum(['off', 'auto', 'with_thought']);
+const contextGcModeSchema = z.enum(['off', 'auto']);
 export type ContextGcMode = z.infer<typeof contextGcModeSchema>;
 
 const modelFieldsSchema = z

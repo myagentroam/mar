@@ -996,7 +996,7 @@ describe('maragent CLI', () => {
           reasoningEfforts: ['low'],
           defaultReasoningEffort: 'low',
           codeMode: false,
-          contextGcMode: 'with_thought',
+          contextGcMode: 'auto',
           socks5Url: proxyCatalog.models[0].socks5Url
         })
       ]

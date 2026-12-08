@@ -95,7 +95,7 @@ class ContextGcAdapter implements ModelAdapter {
     const finalCall = this.options.finalCall ?? finalFixtureRollout;
     const thought =
       call === lastFixtureToolRollout &&
-      (this.options.thought ?? this.configuration.contextGcMode === 'with_thought');
+      (this.options.thought ?? this.configuration.contextGcMode === 'auto');
     await request.onAttemptDiagnostic?.({
       protocol: 'ANTHROPIC_MESSAGES',
       transport: 'HTTP',
@@ -257,7 +257,7 @@ describe('context GC runtime integration', () => {
     }
   });
 
-  it.each([undefined, 'auto', 'off', 'with_thought'] as const)(
+  it.each([undefined, 'auto', 'off'] as const)(
     'keeps Thought available and honors GC setting %s in a real SDK run',
     async (setting) => {
       const home = await mkdtemp(join(tmpdir(), 'mar-gc-model-setting-'));
@@ -289,12 +289,12 @@ describe('context GC runtime integration', () => {
       try {
         const records = await store.read(session.id);
         const checkpoint = records.find((record) => record.type === 'context.gc.completed');
-        expect(checkpoint !== undefined).toBe(setting === 'auto' || setting === 'with_thought');
+        expect(checkpoint !== undefined).toBe(setting === 'auto');
         const guidance = adapter.requests[0]?.messages.find(
           (message) => message.contextualBlock?.id === 'core:reasoning'
         );
         expect(adapter.requests[0]?.tools.map(({ name }) => name)).toContain('thought');
-        if (setting === 'with_thought') {
+        if (setting === 'auto') {
           expect(guidance).toMatchObject({
             contextualBlock: { source: 'sdk', authority: 'instruction', operation: 'replace' },
             content: expect.stringContaining('<reasoning>')
@@ -313,7 +313,7 @@ describe('context GC runtime integration', () => {
           expect.objectContaining({ role: 'tool_call', name: 'thought' }),
           expect.objectContaining({ role: 'tool', content: '{"status":"recorded"}' })
         ]);
-        if (setting === 'with_thought') {
+        if (setting === 'auto') {
           const contextInputTokens = fixtureInputTokens(lastFixtureToolRollout - 1);
           const priorUsage = records.find(
             (record) =>
@@ -326,8 +326,7 @@ describe('context GC runtime integration', () => {
             trigger: { usageSequence: priorUsage!.sequence, contextInputTokens }
           });
           expect(gc).toHaveBeenCalledTimes(1);
-        } else if (setting === 'auto') expect(gc).toHaveBeenCalled();
-        else expect(gc).not.toHaveBeenCalled();
+        } else expect(gc).not.toHaveBeenCalled();
       } finally {
         await store.close();
       }
@@ -344,7 +343,7 @@ describe('context GC runtime integration', () => {
       const home = await mkdtemp(join(tmpdir(), 'mar-gc-next-turn-'));
       homes.push(home);
       await writeFile(join(home, 'large.txt'), `before\n${'old context '.repeat(2_000)}\n`);
-      const configured = { ...model, contextGcMode: 'with_thought' as const };
+      const configured = { ...model, contextGcMode: 'auto' as const };
       const adapter = new ContextGcAdapter(configured, 0, 'large.txt', {
         thought: false,
         finalCall
@@ -439,7 +438,7 @@ describe('context GC runtime integration', () => {
         this: ContextGcRuntime,
         input
       ) {
-        if (!paused && timing === 'included' && adapter.requests.length === firstMatureRollout) {
+        if (!paused && timing === 'included') {
           paused = true;
           notifyPaused();
           await released;
@@ -573,7 +572,7 @@ describe('context GC runtime integration', () => {
       expect(worldBeforeFailure).toBeDefined();
       expect(captured.runtime(session.id).contextualWorldState).toBe(worldBeforeFailure);
       expect(worldBeforeFailure!.generation).not.toBe(committedGeneration);
-      expect(adapter.requests).toHaveLength(firstMatureRollout);
+      expect(adapter.requests).toHaveLength(lastFixtureToolRollout);
       expect(
         agent
           .extensionDiagnostics()
@@ -825,7 +824,7 @@ describe('context GC runtime integration', () => {
     }
   });
 
-  it('anchors Compact to the latest completed message restored by GC in the same execution', async () => {
+  it('anchors Compact to the latest completed tool restored by GC in the same execution', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mar-gc-compact-message-anchor-'));
     homes.push(home);
     await writeFile(join(home, 'large.txt'), `before\n${'old context '.repeat(2_000)}\n`);
@@ -885,17 +884,30 @@ describe('context GC runtime integration', () => {
               ? 'The file change is verified.'
               : 'Finished after Compact.'
         };
-        if (call === lastFixtureToolRollout)
+        if (call === lastFixtureToolRollout) {
           await context.session.append({ content: 'Continue after GC.', delivery: 'boundary' });
+          yield {
+            type: 'client_tool.call',
+            callId: 'thought-before-compact',
+            name: 'thought',
+            arguments: {
+              title: 'File change verified',
+              content: 'Old file contents were superseded.'
+            }
+          };
+        }
         yield {
           type: 'usage',
           usage: {
-            inputTokens: call === lastFixtureToolRollout ? 6_400 : 100,
-            contextInputTokens: call === lastFixtureToolRollout ? 6_400 : 100,
+            inputTokens: call === lastFixtureToolRollout ? 5_500 : 100,
+            contextInputTokens: call === lastFixtureToolRollout ? 5_500 : 100,
             outputTokens: 10
           }
         };
-        yield { type: 'completed', reason: 'completed' };
+        yield {
+          type: 'completed',
+          reason: call === lastFixtureToolRollout ? 'tool_use' : 'completed'
+        };
         await request.onAttemptDiagnostic?.({
           protocol: 'ANTHROPIC_MESSAGES',
           transport: 'HTTP',
@@ -967,7 +979,7 @@ describe('context GC runtime integration', () => {
       for (const event of compacting)
         expect(event).toMatchObject({
           executionId: latestMessage.executionId,
-          anchor: { kind: 'message', id: (latestMessage.payload as { itemId: string }).itemId }
+          anchor: { kind: 'tool', id: 'thought-before-compact' }
         });
     } finally {
       await store.close();
@@ -980,7 +992,9 @@ describe('context GC runtime integration', () => {
     for (const path of ['first.txt', 'second.txt'])
       await writeFile(join(home, path), `before\n${'old context '.repeat(2_000)}\n`);
     const first = new ContextGcAdapter(model, 0, 'first.txt');
-    const overflow = new ContextGcAdapter(model, lastFixtureToolRollout - 1);
+    const overflow = new ContextGcAdapter(model, lastFixtureToolRollout - 1, 'first.txt', {
+      thought: false
+    });
     const second = new ContextGcAdapter(model, 0, 'second.txt');
     let normalCalls = 0;
     const adapter: ModelAdapter = {

@@ -271,10 +271,13 @@ describe('Core Session active message views', () => {
         (_request, index) =>
           index === 0
             ? [
-                ...call('read', { reads: [{ path: 'input.txt' }] }).slice(0, 1),
+                ...call('thought', {
+                  title: 'Checkpoint',
+                  content: 'An immediate append may race GC.'
+                }).slice(0, 1),
                 {
                   type: 'usage',
-                  usage: { inputTokens: 120_000, contextInputTokens: 120_000, outputTokens: 1 }
+                  usage: { inputTokens: 115_000, contextInputTokens: 115_000, outputTokens: 1 }
                 },
                 { type: 'completed', reason: 'tool_use' }
               ]
@@ -301,7 +304,7 @@ describe('Core Session active message views', () => {
         });
       try {
         expect((await f.session.run({ prompt: 'read input' }).result()).status).toBe('completed');
-        expect(run).toHaveBeenCalled();
+        expect(run).toHaveBeenCalledOnce();
         expect(
           f.adapter.requests[1]!.messages.filter((message) => message.content === 'GC late note')
         ).toHaveLength(1);

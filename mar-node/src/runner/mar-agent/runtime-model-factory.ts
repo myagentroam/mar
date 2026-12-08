@@ -9,6 +9,7 @@ import {
 import {
   marAgentRuntimeModelConfigurationSchema,
   resolveMarAgentDefaultReasoningEffort,
+  resolveMarAgentRuntimeContextGcMode,
   type MarAgentRuntimeModelConfiguration,
   type RuntimeCredentialTicket
 } from '@myagentroam/protocol';
@@ -137,7 +138,7 @@ export class MarAgentRuntimeModelFactory {
           unifiedCompact: configuration.unifiedCompact ?? false,
           titleGeneration: configuration.titleGeneration,
           codeMode: configuration.codeMode,
-          contextGcMode: configuration.contextGcMode ?? 'off',
+          contextGcMode: resolveMarAgentRuntimeContextGcMode(configuration.contextGcMode),
           ...(configuration.serviceTier === undefined
             ? {}
             : { serviceTier: configuration.serviceTier }),

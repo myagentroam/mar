@@ -82,6 +82,9 @@ function parseCliModelCatalog(
 
   const externalCredentialModels = new Set<number>();
   const normalizedModels = input.models.map((model, index) => {
+    // Read existing catalogs without exposing the retired spelling in the SDK or new writes.
+    if (isRecord(model) && model.contextGcMode === 'with_thought')
+      model = { ...model, contextGcMode: 'auto' };
     if (isRecord(model) && Object.hasOwn(model, 'highDensityCompaction')) {
       if (typeof model.highDensityCompaction !== 'boolean') throw invalidCatalog();
       const { highDensityCompaction: _compaction, ...configuration } = model;

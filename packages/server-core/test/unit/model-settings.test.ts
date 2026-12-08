@@ -41,7 +41,7 @@ describe('model settings documents', () => {
   it.each(['ANTHROPIC_MESSAGES', 'OPENAI_RESPONSES'] as const)(
     'round-trips only the explicit GC mode for %s and defaults new settings to Off',
     (protocol) => {
-      for (const contextGcMode of ['off', 'auto', 'with_thought'] as const) {
+      for (const contextGcMode of ['off', 'auto'] as const) {
         const settings = modelSettingsFromInput({
           protocol,
           hostedWebSearch: false,
@@ -54,6 +54,9 @@ describe('model settings documents', () => {
       }
       const defaults = modelSettingsFromInput({ protocol, hostedWebSearch: false });
       expect(defaults.contextGcMode).toBe('off');
+      expect(() =>
+        parseModelSettings(protocol, { ...defaults, contextGcMode: 'with_thought' })
+      ).toThrow('MAR_AGENT_MODEL_CONFIG_INVALID');
       expect(() => parseModelSettings(protocol, { ...defaults, contextGcMode: true })).toThrow(
         'MAR_AGENT_MODEL_CONFIG_INVALID'
       );

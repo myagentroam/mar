@@ -3,9 +3,7 @@ import {
   ExecutionContextCoordinator,
   previousNaturalTurnGc
 } from '../../src/sdk/execution-context-coordinator.js';
-import type { PreparedExecutionRound } from '../../src/runtime/execution.js';
 import type { SessionRecord } from '../../src/session/record-contract.js';
-import type { RoundToolScope } from '../../src/tools/execution.js';
 
 const unused = (): never => {
   throw new Error('not used');
@@ -16,7 +14,6 @@ function basePorts(): ConstructorParameters<typeof ExecutionContextCoordinator>[
     messages: [],
     resources: {
       hasPendingImages: () => false,
-      gcCandidate: unused,
       historyView: (messages) => [...messages]
     },
     execution: { appendBoundary: 0, assertContextValid: () => {} },
@@ -104,17 +101,16 @@ it('uses a successful Thought only at the next request boundary without restrict
   const skipRollout = vi.fn();
   const coordinator = new ExecutionContextCoordinator({
     ...ports,
-    contextGcMode: 'with_thought',
     gc: { run, skipRollout }
   });
   const round = {
     request: { system: 's' },
     toolScope: { tools: [] }
-  } as PreparedExecutionRound<RoundToolScope>;
+  };
   const usage = { inputTokens: 60 };
   const hard = { reason: 'HARD_LIMIT' } as NonNullable<Parameters<typeof coordinator.gc>[2]>;
   const soft = { ...hard, reason: 'SOFT_LIMIT' } as const;
-  await coordinator.checkpoint(round, usage);
+  await coordinator.checkpoint(usage);
   await coordinator.prepareRequestGc(round, [], usage, soft);
   expect(run).not.toHaveBeenCalled();
   expect(skipRollout).toHaveBeenCalledExactlyOnceWith(usage, ports.window);
@@ -129,7 +125,7 @@ it('uses a successful Thought only at the next request boundary without restrict
     content: ''
   } as const;
   // The last authoritative usage remains available even if the Thought round reports none.
-  await coordinator.checkpoint(round, undefined, [thought.callId]);
+  await coordinator.checkpoint(undefined, [thought.callId]);
   expect(run).toHaveBeenCalledTimes(1);
   await coordinator.prepareRequestGc(round, [thought], usage, hard);
   expect(run).toHaveBeenCalledTimes(2);
@@ -139,35 +135,31 @@ it('uses a successful Thought only at the next request boundary without restrict
   expect(run).toHaveBeenCalledTimes(2);
 
   // Request transforms may omit the last call while retaining an earlier successful Thought.
-  await coordinator.checkpoint(round, undefined, [thought.callId, 'filtered-thought']);
+  await coordinator.checkpoint(undefined, [thought.callId, 'filtered-thought']);
   await coordinator.prepareRequestGc(round, [thought], usage, soft);
   expect(run).toHaveBeenCalledTimes(3);
   expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ inlineMedia: soft, usage }));
 });
 
-it.each(['auto', 'with_thought'] as const)(
-  'combines the first request of a new Turn and image pressure in %s',
-  async (contextGcMode) => {
-    const ports = basePorts();
-    const run = vi.fn(async () => false);
-    const usage = { contextInputTokens: 60 };
-    const coordinator = new ExecutionContextCoordinator({
-      ...ports,
-      contextGcMode,
-      naturalTurnGc: { usage },
-      gc: { ...ports.gc, run }
-    });
-    const round = { request: { system: 's' }, toolScope: { tools: [] } };
-    const hard = { reason: 'HARD_LIMIT' } as NonNullable<Parameters<typeof coordinator.gc>[2]>;
-    const soft = { ...hard, reason: 'SOFT_LIMIT' } as const;
-    await coordinator.prepareRequestGc(round, [], undefined, hard);
-    expect(run).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ inlineMedia: hard, usage })
-    );
-    await coordinator.prepareRequestGc(round, [], undefined, soft);
-    expect(run).toHaveBeenCalledTimes(1);
-  }
-);
+it('combines the first request of a new Turn and image pressure', async () => {
+  const ports = basePorts();
+  const run = vi.fn(async () => false);
+  const usage = { contextInputTokens: 60 };
+  const coordinator = new ExecutionContextCoordinator({
+    ...ports,
+    naturalTurnGc: { usage },
+    gc: { ...ports.gc, run }
+  });
+  const round = { request: { system: 's' }, toolScope: { tools: [] } };
+  const hard = { reason: 'HARD_LIMIT' } as NonNullable<Parameters<typeof coordinator.gc>[2]>;
+  const soft = { ...hard, reason: 'SOFT_LIMIT' } as const;
+  await coordinator.prepareRequestGc(round, [], undefined, hard);
+  expect(run).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ inlineMedia: hard, usage })
+  );
+  await coordinator.prepareRequestGc(round, [], undefined, soft);
+  expect(run).toHaveBeenCalledTimes(1);
+});
 
 it('drops the cross-Turn trigger after Compact adoption without disabling image hard-limit GC', async () => {
   const ports = basePorts();

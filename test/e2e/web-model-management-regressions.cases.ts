@@ -839,7 +839,7 @@ for (const english of [false, true]) {
       defaultReasoningEffort: 'high',
       conversationModel: true,
       titleGeneration: true,
-      contextGcMode: 'with_thought',
+      contextGcMode: 'auto',
       unifiedCompact: true,
       codeMode: true,
       responsesTransport: { transport: 'HTTP', httpVersion: '2' },
@@ -895,13 +895,10 @@ for (const english of [false, true]) {
     const gcField = firstCopy
       .locator('.mar-ui-form-item')
       .filter({ hasText: english ? 'Context GC' : '上下文回收' });
-    await expect(gcField.getByRole('combobox')).toContainText(
-      english ? 'GC with thought' : '带思考摘要的 GC'
-    );
+    await expect(gcField.getByRole('combobox')).toContainText(english ? 'Automatic' : '自动');
     await gcField.getByRole('combobox').click();
-    for (const label of english
-      ? ['Off', 'Automatic', 'GC with thought']
-      : ['关闭', '自动', '带思考摘要的 GC']) {
+    await expect(page.getByRole('option')).toHaveCount(2);
+    for (const label of english ? ['Off', 'Automatic'] : ['关闭', '自动']) {
       await expect(page.getByRole('option', { name: label, exact: true })).toBeVisible();
     }
     await page.keyboard.press('Escape');
@@ -974,7 +971,7 @@ for (const english of [false, true]) {
     expect(duplicateBodies[0]).toMatchObject({
       name: copyName,
       protocol: 'OPENAI_RESPONSES',
-      contextGcMode: 'with_thought',
+      contextGcMode: 'auto',
       unifiedCompact: true,
       baseUrl: 'https://gateway.example/v1',
       modelId: 'source-model-id',

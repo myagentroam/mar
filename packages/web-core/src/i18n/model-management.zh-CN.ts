@@ -129,7 +129,6 @@ export const modelManagementZhCN = {
     contextGc: '上下文回收',
     contextGcOff: '关闭',
     contextGcAuto: '自动',
-    contextGcWithThought: '带思考摘要的 GC',
     serviceTier: '速度',
     serviceTierDefault: '默认',
     serviceTierFast: 'Fast',

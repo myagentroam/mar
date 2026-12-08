@@ -2054,10 +2054,6 @@ onBeforeUnmount(() => {
           >
             <MarOption :label="translate('marAgentModels.contextGcOff')" value="off" />
             <MarOption :label="translate('marAgentModels.contextGcAuto')" value="auto" />
-            <MarOption
-              :label="translate('marAgentModels.contextGcWithThought')"
-              value="with_thought"
-            />
           </MarSelect>
         </MarFormItem>
         <MarFormItem :label="translate('marAgentModels.capabilities')">

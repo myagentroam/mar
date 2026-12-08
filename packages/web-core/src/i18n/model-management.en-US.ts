@@ -136,7 +136,6 @@ export const modelManagementEnUS = {
     contextGc: 'Context GC',
     contextGcOff: 'Off',
     contextGcAuto: 'Automatic',
-    contextGcWithThought: 'GC with thought',
     serviceTier: 'Speed',
     serviceTierDefault: 'Default',
     serviceTierFast: 'Fast',
