@@ -3,42 +3,6 @@
  * entry points; the native Driver wire format is private to the adapter.
  */
 
-export type ComputerPlatform = 'windows' | 'macos' | 'linux';
-
-export interface ComputerSupport {
-  readonly available: boolean;
-  readonly reasonCode: string | null;
-  readonly platform: ComputerPlatform;
-  readonly backend: 'CUA';
-  readonly runtimeVersion: string;
-  readonly supportsScreenshot: boolean;
-  readonly supportsInput: boolean;
-  readonly supportsPrimaryDisplay: boolean;
-}
-
-/** Both capability publication and binding promise the full desktop surface. */
-export function canUseDesktop(
-  support: Pick<
-    ComputerSupport,
-    'available' | 'supportsScreenshot' | 'supportsInput' | 'supportsPrimaryDisplay'
-  >
-): boolean {
-  return (
-    support.available &&
-    support.supportsScreenshot &&
-    support.supportsInput &&
-    support.supportsPrimaryDisplay
-  );
-}
-
-export interface ComputerUseConfiguration {
-  readonly enabled: boolean;
-  /** Activated managed runtime directory. */
-  readonly runtimeDirectory: string;
-  /** Version of the activated MAR runtime artifact. */
-  readonly runtimeVersion: string;
-}
-
 export interface ComputerScreenshot {
   readonly mimeType: string;
   readonly dataBase64: string;

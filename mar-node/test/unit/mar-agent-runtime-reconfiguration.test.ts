@@ -295,8 +295,6 @@ observe.text("retained fixture result");`
           ? {
               resourceIdleTtlMs: 50,
               computerUse: {
-                support: vi.fn(),
-                reset: vi.fn(),
                 releaseSession: vi.fn(),
                 dispose: vi.fn(),
                 bind: async ({ runId }: { runId: string }) => ({

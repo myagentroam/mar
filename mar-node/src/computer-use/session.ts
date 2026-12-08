@@ -74,9 +74,8 @@ export class ComputerUseSessionResources {
   #adapter: ComputerAdapter | undefined;
 
   constructor(
-    private readonly runtimeDirectory: string,
     private readonly lease: ComputerUseDesktopLeaseService,
-    private readonly createAdapter: (runtimeDirectory: string) => ComputerAdapter
+    private readonly createAdapter: () => ComputerAdapter | Promise<ComputerAdapter>
   ) {}
 
   attach(runId: string, signal?: AbortSignal): void {
@@ -229,8 +228,15 @@ export class ComputerUseSessionResources {
     // and nothing could have changed on the desktop. The same answer covers a
     // stop during admission and during adapter preparation.
     if (this.#stopped(signal, runId)) return this.#stoppedBeforeDispatch();
-    const adapter = this.#ensureAdapter();
-    let run: ScriptRunResult | undefined;
+    let adapter: ComputerAdapter;
+    try {
+      adapter = await this.#ensureAdapter();
+    } catch (error) {
+      if (this.#stopped(signal, runId)) return this.#stoppedBeforeDispatch();
+      throw error;
+    }
+    if (this.#stopped(signal, runId)) return this.#stoppedBeforeDispatch();
+    let run: ScriptRunResult;
     try {
       run = await adapter.runScript({
         code: input.code,
@@ -330,11 +336,12 @@ export class ComputerUseSessionResources {
     return signal.aborted || this.#closed || this.#runId !== runId;
   }
 
-  #ensureAdapter(): ComputerAdapter {
+  async #ensureAdapter(): Promise<ComputerAdapter> {
     if (this.#adapter !== undefined) return this.#adapter;
     try {
-      return (this.#adapter = this.createAdapter(this.runtimeDirectory));
+      return (this.#adapter = await this.createAdapter());
     } catch (error) {
+      if (error instanceof ComputerUseError) throw error;
       throw new ComputerUseError(
         'COMPUTER_RUNTIME_UNAVAILABLE',
         'The managed Cua Driver runtime could not be created.',

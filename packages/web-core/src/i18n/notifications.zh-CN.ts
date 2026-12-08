@@ -57,7 +57,7 @@ export const notificationsZhCN = {
     notificationLabel: {
       approval: '审批请求',
       userInput: '回答请求',
-      reviewRequested: '确认请求',
+      reviewRequested: '请留意',
       urgent: '紧急'
     },
     runStatus: {

@@ -3,8 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NodeConfig } from '../../src/config.js';
-import { ComputerUseRuntimeError } from '../../src/computer-use-runtime.js';
-import { ComputerUseError, type ComputerSupport } from '../../src/computer-use/contracts.js';
 import { ComputerUseEnablementService } from '../../src/service/computer-use-enablement-service.js';
 import { ConversationHostingEnablementService } from '../../src/service/conversation-hosting-enablement-service.js';
 import { NodeConfigMutations } from '../../src/service/node-config-mutations.js';
@@ -25,36 +23,18 @@ async function fixture(enabled = false) {
   };
   await writeFile(path, JSON.stringify(config));
   const publish = vi.fn();
-  const provider = {
-    support: vi.fn<() => Promise<ComputerSupport>>(async () => ({
-      available: true,
-      reasonCode: null,
-      platform: 'linux' as const,
-      backend: 'CUA' as const,
-      runtimeVersion: '0.73.3',
-      supportsScreenshot: true,
-      supportsInput: true,
-      supportsPrimaryDisplay: true
-    })),
-    bind: vi.fn(),
-    releaseSession: vi.fn(),
-    reset: vi.fn<() => Promise<void>>(async () => undefined),
-    dispose: vi.fn()
-  };
+  const provider = { reset: vi.fn<() => Promise<void>>(async () => undefined) };
   const mutations = new NodeConfigMutations();
   const setConfig = (next: NodeConfig) => {
     config = next;
   };
-  const verifyRuntime = vi.fn<() => Promise<string>>(async () => join(root, 'runtime'));
   const service = new ComputerUseEnablementService({
     mutations,
     config: () => config,
     setConfig,
     configPath: path,
     provider,
-    verifyRuntime,
-    publish,
-    now: () => 42
+    publish
   });
   const hosting = new ConversationHostingEnablementService({
     mutations,
@@ -75,40 +55,27 @@ async function fixture(enabled = false) {
     prepareForDisable: () => () => undefined,
     publishCapabilities: () => undefined
   });
-  return { path, provider, verifyRuntime, publish, service, hosting, config: () => config };
+  return { path, provider, publish, service, hosting, config: () => config };
 }
 
 describe('ComputerUseEnablementService', () => {
-  it('ignores a verified directory from a superseded enablement attempt', async () => {
-    const { service, provider, verifyRuntime } = await fixture(true);
-    const obsolete = Promise.withResolvers<string>();
-    verifyRuntime.mockReturnValueOnce(obsolete.promise);
-    service.initialize();
-    await vi.waitFor(() => expect(verifyRuntime).toHaveBeenCalledTimes(1));
-    await service.operations()['computer.use.disable']!({});
-    verifyRuntime.mockRejectedValueOnce(new ComputerUseRuntimeError('COMPUTER_RUNTIME_MISSING'));
-    await service.operations()['computer.use.enable']!({ enabled: true });
-    await vi.waitFor(() => expect(service.capability().state).toBe('UNAVAILABLE'));
-    obsolete.resolve('/obsolete-runtime');
-    await obsolete.promise;
-    expect(service.runtimeDirectory()).toBeUndefined();
-    expect(provider.support).not.toHaveBeenCalled();
+  it('reports the saved switch on startup without initializing runtime resources', async () => {
+    const { service, provider, publish } = await fixture(true);
+    expect(service.capability()).toEqual({ apiVersion: 3, enabled: true });
+    expect(provider.reset).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
   });
 
-  it('does not verify or probe after an obsolete reset completes', async () => {
-    const { service, provider, verifyRuntime } = await fixture(true);
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    provider.reset.mockImplementationOnce(() => gate);
-    service.initialize();
-    await service.operations()['computer.use.disable']!({});
-    release();
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(verifyRuntime).not.toHaveBeenCalled();
-    expect(provider.support).not.toHaveBeenCalled();
-    expect(service.capability().state).toBe('DISABLED');
+  it('persists enable and only publishes the switch, including on repeated enable', async () => {
+    const { service, provider, path, publish } = await fixture();
+    expect(service.capability()).toEqual({ apiVersion: 3, enabled: false });
+    const enable = service.operations()['computer.use.enable']!;
+    const result = await enable({ enabled: true });
+    expect(result).toEqual({ capability: { apiVersion: 3, enabled: true } });
+    expect(JSON.parse(await readFile(path, 'utf8')).computerUse.enabled).toBe(true);
+    expect(await enable({ enabled: true })).toEqual(result);
+    expect(provider.reset).not.toHaveBeenCalled();
+    expect(publish).toHaveBeenLastCalledWith({ apiVersion: 3, enabled: true });
   });
 
   it('restores authorization after a failed save and permits the next feature write', async () => {
@@ -120,6 +87,7 @@ describe('ComputerUseEnablementService', () => {
     });
     await expect(service.operations()['computer.use.disable']!({})).rejects.toThrow();
     expect(config().computerUse?.enabled).toBe(true);
+    expect(service.capability()).toEqual({ apiVersion: 3, enabled: true });
     await rm(path, { recursive: true });
     await writeFile(path, original);
     await hosting.operations()['conversation.hosting.enable']!({ enabled: true });
@@ -180,116 +148,23 @@ describe('ComputerUseEnablementService', () => {
     }
   );
 
-  it('projects partial and complete Cua desktop support without inventing clipboard data', async () => {
-    for (const support of [
-      {
-        available: true,
-        reasonCode: null,
-        supportsScreenshot: true,
-        supportsInput: true,
-        supportsPrimaryDisplay: true
-      },
-      {
-        available: true,
-        reasonCode: null,
-        supportsScreenshot: true,
-        supportsInput: false,
-        supportsPrimaryDisplay: true
-      },
-      {
-        available: true,
-        reasonCode: null,
-        supportsScreenshot: true,
-        supportsInput: true,
-        supportsPrimaryDisplay: true
-      },
-      {
-        available: false,
-        reasonCode: 'COMPUTER_INPUT_PERMISSION_DENIED',
-        supportsScreenshot: true,
-        supportsInput: false,
-        supportsPrimaryDisplay: true
-      }
-    ] as const) {
-      const { provider, publish, service } = await fixture(true);
-      provider.support.mockResolvedValueOnce({
-        ...support,
-        platform: 'linux' as const,
-        backend: 'CUA' as const,
-        runtimeVersion: '0.73.3'
-      });
-      service.initialize();
-      await vi.waitFor(() => expect(service.capability().state).not.toBe('INITIALIZING'));
-      const capability = service.capability();
-      const complete =
-        support.available &&
-        support.supportsScreenshot &&
-        support.supportsInput &&
-        support.supportsPrimaryDisplay;
-      expect(capability).toMatchObject({
-        apiVersion: 2,
-        enabled: true,
-        backend: 'CUA',
-        // A partial probe is reported as unavailable, never as AVAILABLE with
-        // missing surface; the protocol rejects the latter.
-        state: complete ? 'AVAILABLE' : 'UNAVAILABLE',
-        supportsScreenshot: support.supportsScreenshot,
-        supportsInput: support.supportsInput,
-        supportsPrimaryDisplay: support.supportsPrimaryDisplay,
-        measuredAt: 42
-      });
-      // v2 has no clipboard prerequisite; the projection must not carry one.
-      expect('supportsUnicodePaste' in capability).toBe(false);
-      expect(publish).toHaveBeenLastCalledWith(service.capability());
+  it('releases Computer Use resources before publishing the disabled switch', async () => {
+    const { service, provider, publish, config, path } = await fixture(true);
+    const cleanup = Promise.withResolvers<void>();
+    provider.reset.mockReturnValueOnce(cleanup.promise);
+    const disable = service.operations()['computer.use.disable']!({});
+    try {
+      expect(config().computerUse?.enabled).toBe(false);
+      expect(service.capability()).toEqual({ apiVersion: 3, enabled: true });
+      expect(publish).not.toHaveBeenCalled();
+      expect(JSON.parse(await readFile(path, 'utf8')).computerUse.enabled).toBe(true);
+    } finally {
+      cleanup.resolve();
+      await disable;
     }
-  });
-
-  it('defaults to disabled and persists enable before probing asynchronously', async () => {
-    const { path, provider, publish, service, config } = await fixture();
-    expect(service.capability().state).toBe('DISABLED');
-    const result = await service.operations()['computer.use.enable']!({ enabled: true });
-    expect((result as { capability: { state: string } }).capability.state).toBe('INITIALIZING');
-    expect(config().computerUse?.enabled).toBe(true);
-    expect(JSON.parse(await readFile(path, 'utf8')).computerUse.enabled).toBe(true);
-    await vi.waitFor(() => expect(provider.support).toHaveBeenCalledOnce());
-    await vi.waitFor(() =>
-      expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'AVAILABLE' }))
-    );
-  });
-
-  it('publishes failure reason and disables by resetting resources', async () => {
-    const { provider, publish, service, config } = await fixture(true);
-    provider.support.mockRejectedValueOnce(
-      new ComputerUseError('COMPUTER_INPUT_PERMISSION_DENIED', 'Input permission denied.')
-    );
-    service.initialize();
-    await vi.waitFor(() =>
-      expect(publish).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          state: 'UNAVAILABLE',
-          reasonCode: 'COMPUTER_INPUT_PERMISSION_DENIED'
-        })
-      )
-    );
-    const result = await service.operations()['computer.use.disable']!({});
-    expect((result as { capability: { state: string } }).capability.state).toBe('DISABLED');
-    expect(config().computerUse?.enabled).toBe(false);
-    expect(provider.reset).toHaveBeenCalled();
-  });
-
-  it('does not interpret an unknown error message as a stable code', async () => {
-    const { provider, service } = await fixture(true);
-    provider.support.mockRejectedValueOnce(new Error('COMPUTER_INPUT_PERMISSION_DENIED'));
-    service.initialize();
-    await vi.waitFor(() => expect(service.capability().state).toBe('UNAVAILABLE'));
-    expect(service.capability().reasonCode).toBe('COMPUTER_PROBE_FAILED');
-  });
-
-  it('preserves the structured runtime error code', async () => {
-    const { provider, service } = await fixture(true);
-    provider.reset.mockRejectedValueOnce(new ComputerUseRuntimeError('COMPUTER_RUNTIME_MISSING'));
-    service.initialize();
-    await vi.waitFor(() => expect(service.capability().state).toBe('UNAVAILABLE'));
-    expect(service.capability().reasonCode).toBe('COMPUTER_RUNTIME_MISSING');
+    await expect(disable).resolves.toEqual({ capability: { apiVersion: 3, enabled: false } });
+    expect(provider.reset).toHaveBeenCalledOnce();
+    expect(publish).toHaveBeenCalledExactlyOnceWith({ apiVersion: 3, enabled: false });
+    expect(JSON.parse(await readFile(path, 'utf8')).computerUse.enabled).toBe(false);
   });
 });

@@ -4,7 +4,6 @@ import {
   ComputerUseError,
   type ComputerScriptResult,
   type ComputerScreenshot,
-  type ComputerSupport,
   type ComputerUseWaitInput
 } from '../../computer-use/contracts.js';
 import { ComputerUseProvider } from '../../computer-use/provider.js';
@@ -21,8 +20,6 @@ export interface ComputerUseExecutionBinding extends LocalAgentMcpBinding {
 }
 
 export interface ComputerUseExecutionProvider {
-  support(): Promise<ComputerSupport>;
-  reset(): Promise<void>;
   bind(input: {
     readonly runId: string;
     readonly sessionId: string;
@@ -43,9 +40,6 @@ export class MarComputerUseProvider implements ComputerUseExecutionProvider {
     this.#provider = new ComputerUseProvider(...args);
   }
 
-  support(): Promise<ComputerSupport> {
-    return this.#provider.support();
-  }
   reset(): Promise<void> {
     return this.#provider.reset();
   }

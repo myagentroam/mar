@@ -157,12 +157,6 @@ export const resourceDetailsEnUS = {
       nodeVersion: 'Node Version',
       toolEnvironment: 'Tool Environment',
       computerUse: 'Computer Use',
-      computerUseDisabled: 'Disabled',
-      computerUseAvailable: 'Enabled · Available',
-      computerUseInitializing: 'Enabled · Checking',
-      computerUseUnavailable: 'Enabled · Unavailable',
-      computerUseRuntimeMissing:
-        'Cua Runtime is missing. Reinstall Node with platform dependencies.',
       status: 'Status',
       disabled: 'Disabled',
       online: 'Online',

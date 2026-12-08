@@ -57,6 +57,9 @@ describe('notification MCP capability', () => {
         await invoke(endpoint, token, { message: 'Legacy' }, 'send_email_notification')
       ).toEqual({ error: expect.stringContaining('not found') });
       const notification = tools.tools.find((tool) => tool.name === 'send_notification')!;
+      expect(notification.description).toContain(
+        'Send a notification only when the user explicitly requests one or when their timely attention or action is needed.'
+      );
       expect(Object.keys(notification.inputSchema.properties ?? {}).sort()).toEqual([
         'label',
         'message',

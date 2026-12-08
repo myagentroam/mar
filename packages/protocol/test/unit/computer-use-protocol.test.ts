@@ -34,12 +34,22 @@ describe('Computer Use protocol', () => {
           supportsUnicodePaste: true,
           supportsPrimaryDisplay: true
         }
-      }).capability.state
-    ).toBe('AVAILABLE');
+      }).capability
+    ).toMatchObject({ state: 'AVAILABLE' });
     expect(computerUseEnableInputSchema.parse({ enabled: true })).toEqual({ enabled: true });
     expect(computerUseDisableInputSchema.parse({})).toEqual({});
     expect(workbenchNodeOperationSchema.parse('computer.use.enable')).toBe('computer.use.enable');
     expect(workbenchNodeOperationSchema.parse('computer.use.disable')).toBe('computer.use.disable');
+  });
+
+  it.each([true, false])('accepts a v3 switch and strips extensions (enabled: %s)', (enabled) => {
+    const capability = { apiVersion: 3, enabled };
+    expect(
+      computerUseEnableResultSchema.parse({ capability: { ...capability, futureField: true } })
+    ).toEqual({ capability });
+    for (const apiVersion of [1, 2, 4]) {
+      expect(computerUseCapabilitySchema.safeParse({ apiVersion, enabled }).success).toBe(false);
+    }
   });
 
   it('rejects inconsistent capability data', () => {

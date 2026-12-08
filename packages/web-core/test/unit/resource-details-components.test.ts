@@ -36,24 +36,8 @@ describe('Public resource details', () => {
         removeEventListener() {}
       });
       i18n.global.locale.value = 'en-US';
-      const computerUse = {
-        apiVersion: 2,
-        enabled: false,
-        state: 'DISABLED',
-        backend: 'CUA',
-        supportsScreenshot: false,
-        supportsInput: false,
-        supportsPrimaryDisplay: false,
-        measuredAt: 1
-      };
-      const enabled = {
-        ...computerUse,
-        enabled: true,
-        state: 'AVAILABLE',
-        supportsScreenshot: true,
-        supportsInput: true,
-        supportsPrimaryDisplay: true
-      };
+      const computerUse = { apiVersion: 3, enabled: false };
+      const enabled = { ...computerUse, enabled: true };
       const remoteDesktop = available
         ? {
             apiVersion: 1,
@@ -103,13 +87,12 @@ describe('Public resource details', () => {
         expect(textContent(view.root)).not.toContain('Remote Desktop');
         expect(textContent(view.root)).toContain('Desktop Session');
         expect(textContent(view.root)).toContain(available ? 'Not accessible' : 'Accessible');
-        const control = () =>
-          view.findAll('div').find((item) => item.props['class'] === 'node-feature-control')!;
-        expect(textContent(control())).toBe('Disabled');
+        expect(controls[0]!.props['checked']).toBe(false);
         expect(controls[0]!.props['aria-label']).toBe('Computer Use');
         await trigger(controls[0]!, 'onChange', { currentTarget: { checked: true } });
         await flushComponent();
-        expect(textContent(control())).toBe('Enabled · Available');
+        const toggle = view.findAll('input').find((input) => input.props['role'] === 'switch')!;
+        expect(toggle.props['checked']).toBe(true);
         expect(request).toHaveBeenCalledWith('/api/management/nodes/node-1/computer-use/enable', {
           method: 'POST',
           body: JSON.stringify({ enabled: true })

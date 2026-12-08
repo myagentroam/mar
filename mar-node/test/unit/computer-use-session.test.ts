@@ -11,8 +11,6 @@ import {
 } from '../../src/computer-use/session.js';
 import type { ScriptRunResult } from '../../src/computer-use/contracts.js';
 
-const runtimeDirectory = '/nonexistent/runtime';
-
 const call = (name: string, ok = true, detail?: string): ComputerScriptCall => ({
   call: name,
   ok,
@@ -66,11 +64,7 @@ function deferred(): { readonly promise: Promise<void>; resolve(): void } {
 }
 
 function session(adapter: FakeAdapter): ComputerUseSessionResources {
-  return new ComputerUseSessionResources(
-    runtimeDirectory,
-    new ComputerUseDesktopLeaseService(),
-    () => adapter
-  );
+  return new ComputerUseSessionResources(new ComputerUseDesktopLeaseService(), () => adapter);
 }
 
 const signal = () => new AbortController().signal;
@@ -215,7 +209,7 @@ describe('Computer Use Session task flow', () => {
       uncertain: false
     };
     const lease = new ComputerUseDesktopLeaseService();
-    const current = new ComputerUseSessionResources(runtimeDirectory, lease, () => adapter);
+    const current = new ComputerUseSessionResources(lease, () => adapter);
     current.attach('run-1');
     const running = await current.call(
       {

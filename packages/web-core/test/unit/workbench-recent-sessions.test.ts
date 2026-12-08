@@ -107,30 +107,39 @@ describe('Workbench recent session groups', () => {
   });
 
   it.each([
-    { locale: 'en-US' as const, labels: ['Approval', 'Answer', 'Attention'] },
-    { locale: 'zh-CN' as const, labels: ['待审批', '待回答', '待处理'] }
-  ])('shows live request status labels in $locale', ({ locale, labels }) => {
-    localePreferenceService().setLocale(locale);
-    const requests = ['APPROVAL', 'USER_INPUT', 'BOTH'] as const;
-    const mounted = mountSessionGroupTestComponent(WorkbenchRecentSessionList, {
-      runs: requests.map((pendingAttention, index) => ({
-        ...run(pendingAttention, 'MAIN', index),
-        pendingAttention
-      })),
-      sessionUnreadKind: () => undefined,
-      runTime: () => 'Just now'
-    });
-    mountedApps.push(mounted.app);
-    const tags = mounted.container.findAll(
-      (node) => node.type === 'span' && node.props.get('class') === 'mar-ui-tag mar-activity-tag'
-    );
-    expect(tags.map((tag) => tag.textContent)).toEqual(labels);
-    expect(tags.map((tag) => tag.props.get('data-type'))).toEqual([
-      'warning',
-      'warning',
-      'warning'
-    ]);
-  });
+    { locale: 'en-US' as const, labels: ['Approval', 'Answer', 'Pending'], badge: 'Attention' },
+    { locale: 'zh-CN' as const, labels: ['待审批', '待回答', '待处理'], badge: '请留意' }
+  ])(
+    'shows live request statuses separately from the unread badge in $locale',
+    ({ locale, labels, badge }) => {
+      localePreferenceService().setLocale(locale);
+      const requests = ['APPROVAL', 'USER_INPUT', 'BOTH'] as const;
+      const mounted = mountSessionGroupTestComponent(WorkbenchRecentSessionList, {
+        runs: requests.map((pendingAttention, index) => ({
+          ...run(pendingAttention, 'MAIN', index),
+          pendingAttention
+        })),
+        sessionUnreadKind: (_nodeId, _workspaceId, sessionId) =>
+          sessionId === 'BOTH' ? 'reviewRequested' : undefined,
+        runTime: () => 'Just now'
+      });
+      mountedApps.push(mounted.app);
+      const tags = mounted.container.findAll(
+        (node) => node.type === 'span' && node.props.get('class') === 'mar-ui-tag mar-activity-tag'
+      );
+      expect(tags.map((tag) => tag.textContent)).toEqual(labels);
+      expect(tags.map((tag) => tag.props.get('data-type'))).toEqual([
+        'warning',
+        'warning',
+        'warning'
+      ]);
+      const bothRow = mounted.container.findAll((node) => node.type === 'li')[2]!;
+      expect(
+        bothRow.findAll((node) => node.props.get('class') === 'mar-unread-text')[0]?.textContent
+      ).toBe(badge);
+      expect(tags[2]?.textContent).not.toBe(badge);
+    }
+  );
 
   it('shows session-scoped unread labels and removes them after reading', async () => {
     localePreferenceService().setLocale('en-US');

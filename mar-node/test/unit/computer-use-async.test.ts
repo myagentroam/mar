@@ -6,12 +6,6 @@ import type { ComputerAdapter } from '../../src/computer-use/session.js';
 import type { ScriptRunResult } from '../../src/computer-use/contracts.js';
 import { MarComputerUseProvider } from '../../src/runner/mar-agent/computer-use.js';
 
-const configuration = {
-  enabled: true,
-  runtimeDirectory: '/managed/runtime',
-  runtimeVersion: '0.73.3'
-};
-
 function report(overrides: Partial<ComputerScriptResult> = {}): ComputerScriptResult {
   return {
     ok: true,
@@ -69,22 +63,9 @@ afterEach(async () => {
   await Promise.all(providers.splice(0).map((provider) => provider.dispose().catch(() => {})));
 });
 
-function setup(options: { probeAvailable?: boolean; adapter?: GatedAdapter } = {}) {
-  const adapter = options.adapter ?? new GatedAdapter();
-  const available = options.probeAvailable ?? true;
-  const provider = new ComputerUseProvider(configuration as never, {
-    probe: async () => ({
-      available,
-      reasonCode: available ? null : 'COMPUTER_RUNTIME_UNAVAILABLE',
-      platform: 'linux',
-      backend: 'CUA',
-      runtimeVersion: '0.73.3',
-      supportsScreenshot: available,
-      supportsInput: available,
-      supportsPrimaryDisplay: available
-    }),
-    createAdapter: () => adapter
-  });
+function setup() {
+  const adapter = new GatedAdapter();
+  const provider = new ComputerUseProvider(() => true, { createAdapter: () => adapter });
   providers.push(provider);
   const execution = new AbortController();
   return { adapter, provider, execution };
@@ -118,19 +99,7 @@ describe('Computer Use managed asynchronous tasks', () => {
     const validating = gate();
     const adapter = new GatedAdapter();
     adapter.preparation = validating.promise;
-    const provider = new MarComputerUseProvider(configuration, {
-      probe: async () => ({
-        available: true,
-        reasonCode: null,
-        platform: 'linux',
-        backend: 'CUA',
-        runtimeVersion: configuration.runtimeVersion,
-        supportsScreenshot: true,
-        supportsInput: true,
-        supportsPrimaryDisplay: true
-      }),
-      createAdapter: () => adapter
-    });
+    const provider = new MarComputerUseProvider(() => true, { createAdapter: () => adapter });
     try {
       const binding = await provider.bind({
         runId: 'run-1',
@@ -309,6 +278,15 @@ describe('Computer Use managed asynchronous tasks', () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(adapter.scripts).toBe(1);
     const reset = provider.reset();
+    await expect(
+      provider.bind({
+        runId: 'run-without-desktop',
+        sessionId: 'session-without-desktop',
+        mode: 'run',
+        enabled: false,
+        modelSupportsImages: true
+      })
+    ).resolves.toBeUndefined();
     // A bind while the reset is unfinished does not slip past cleanup.
     await expect(
       provider.bind({

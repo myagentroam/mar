@@ -726,7 +726,10 @@ describe('Web Workbench notification state', () => {
     const kinds = ['urgent', 'approval', 'userInput', 'reviewRequested', 'unread'] as const;
     expect(
       kinds.map((kind) => i18n.global.t(unreadLabelKey(kind), {}, { locale: 'en-US' }))
-    ).toEqual(['Urgent', 'Approval', 'Question', 'Review', 'Unread']);
+    ).toEqual(['Urgent', 'Approval', 'Question', 'Attention', 'Unread']);
+    expect(i18n.global.t(unreadLabelKey('reviewRequested'), {}, { locale: 'zh-CN' })).toBe(
+      '请留意'
+    );
   });
 
   it('opens a scheduled-task notification by its own ID without reading another session', async () => {

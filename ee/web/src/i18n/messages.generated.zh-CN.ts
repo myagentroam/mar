@@ -1818,10 +1818,6 @@ const generatedZhCNFlat: Readonly<Record<string, string>> = {
   'nodeDetailsDialogs.toolEnvironment':
     resourceDetailsZhCN.generated.nodeDetailsDialogs.toolEnvironment,
   'nodeDetailsDialogs.computerUse': resourceDetailsZhCN.generated.nodeDetailsDialogs.computerUse,
-  'nodeDetailsDialogs.computerUseEnabled':
-    resourceDetailsZhCN.generated.nodeDetailsDialogs.computerUseEnabled,
-  'nodeDetailsDialogs.computerUseDisabled':
-    resourceDetailsZhCN.generated.nodeDetailsDialogs.computerUseDisabled,
   'nodeDetailsDialogs.status': resourceDetailsZhCN.generated.nodeDetailsDialogs.status,
   'nodeDetailsDialogs.disabled': resourceDetailsZhCN.generated.nodeDetailsDialogs.disabled,
   'nodeDetailsDialogs.online': resourceDetailsZhCN.generated.nodeDetailsDialogs.online,
@@ -2176,24 +2172,12 @@ const generatedZhCNFlat: Readonly<Record<string, string>> = {
   'licenseManagementPage.licenseDocument': 'License 文档',
   'licenseManagementPage.pasteTheCompleteLicenseDocument': '粘贴完整 License 文档',
   'licenseManagementPage.importLicense': '导入 License',
-  'nodeRuntimeEnvironment.available':
-    resourceDetailsZhCN.generated.nodeRuntimeEnvironment.available,
-  'nodeRuntimeEnvironment.computerUseDisabled':
-    resourceDetailsZhCN.generated.nodeRuntimeEnvironment.computerUseDisabled,
-  'nodeRuntimeEnvironment.computerUseInitializing':
-    resourceDetailsZhCN.generated.nodeRuntimeEnvironment.computerUseInitializing,
-  'nodeRuntimeEnvironment.computerUseAvailable':
-    resourceDetailsZhCN.generated.nodeRuntimeEnvironment.computerUseAvailable,
-  'nodeRuntimeEnvironment.computerUseUnavailable':
-    resourceDetailsZhCN.generated.nodeRuntimeEnvironment.computerUseUnavailable,
-  'nodeRuntimeEnvironment.gui': resourceDetailsZhCN.generated.nodeRuntimeEnvironment.gui,
-  'nodeRuntimeEnvironment.cuaDriver':
-    resourceDetailsZhCN.generated.nodeRuntimeEnvironment.cuaDriver,
-  'nodeRuntimeEnvironment.pyAutoGui':
-    resourceDetailsZhCN.generated.nodeRuntimeEnvironment.pyAutoGui,
-  'nodeRuntimeEnvironment.notFound': resourceDetailsZhCN.generated.nodeRuntimeEnvironment.notFound,
-  'nodeRuntimeEnvironment.theNodeHasNotReportedItsEnvironment':
-    resourceDetailsZhCN.generated.nodeRuntimeEnvironment.theNodeHasNotReportedItsEnvironment,
+  ...Object.fromEntries(
+    Object.entries(resourceDetailsZhCN.generated.nodeRuntimeEnvironment).map(([key, value]) => [
+      `nodeRuntimeEnvironment.${key}`,
+      value
+    ])
+  ),
   'skillErrors.SKILL_SOURCE_IN_USE':
     skillConfigurationZhCN.generated.skillErrors.SKILL_SOURCE_IN_USE,
   'skillErrors.SKILL_SOURCE_LIMIT_EXCEEDED':

@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { computerUseRuntimeVersion } from './computer-use-runtime-version.js';
+import { ComputerUseError } from './computer-use/contracts.js';
 import { CUA_DRIVER_ENTRY } from './computer-use/cua-adapter.js';
 
 const manifestSchema = z
@@ -39,23 +40,40 @@ const supportedTargets = new Set([
 ]);
 const resolveDependency = createRequire(import.meta.url).resolve;
 
-export class ComputerUseRuntimeError extends Error {
-  constructor(
-    readonly code: string,
-    options: { cause?: unknown } = {}
-  ) {
-    super(code, options);
+export class ComputerUseRuntimeError extends ComputerUseError {
+  constructor(code: string, options: { cause?: unknown } = {}) {
+    super(
+      code,
+      code === 'COMPUTER_RUNTIME_MISSING'
+        ? 'The bundled Cua Runtime is missing. Reinstall Node with its platform dependencies.'
+        : 'The bundled Cua Runtime could not be prepared.',
+      options
+    );
     this.name = 'ComputerUseRuntimeError';
   }
 }
 
 /** Resolves and verifies the preinstalled platform dependency without writing or installing anything. */
 export class ManagedComputerUseRuntime {
+  #directory: string | undefined;
+
   constructor(
     private readonly platform: NodeJS.Platform = process.platform,
     private readonly architecture: string = process.arch,
     private readonly resolvePackage: (specifier: string) => string = resolveDependency
   ) {}
+
+  /** Resolve the fixed dependency on first use, not when the feature switch changes. */
+  async directoryForExecution(): Promise<string> {
+    try {
+      return (this.#directory ??= await this.verifyInstalled());
+    } catch (error) {
+      // Package and filesystem diagnostics can include private installation paths.
+      throw new ComputerUseRuntimeError(
+        error instanceof ComputerUseRuntimeError ? error.code : 'COMPUTER_RUNTIME_UNAVAILABLE'
+      );
+    }
+  }
 
   async verifyInstalled(): Promise<string> {
     const target = `${this.platform}-${this.architecture}`;

@@ -1833,10 +1833,6 @@ const generatedEnUSFlat: Readonly<Record<string, string>> = {
   'nodeDetailsDialogs.toolEnvironment':
     resourceDetailsEnUS.generated.nodeDetailsDialogs.toolEnvironment,
   'nodeDetailsDialogs.computerUse': resourceDetailsEnUS.generated.nodeDetailsDialogs.computerUse,
-  'nodeDetailsDialogs.computerUseEnabled':
-    resourceDetailsEnUS.generated.nodeDetailsDialogs.computerUseEnabled,
-  'nodeDetailsDialogs.computerUseDisabled':
-    resourceDetailsEnUS.generated.nodeDetailsDialogs.computerUseDisabled,
   'nodeDetailsDialogs.status': resourceDetailsEnUS.generated.nodeDetailsDialogs.status,
   'nodeDetailsDialogs.disabled': resourceDetailsEnUS.generated.nodeDetailsDialogs.disabled,
   'nodeDetailsDialogs.online': resourceDetailsEnUS.generated.nodeDetailsDialogs.online,
@@ -2199,24 +2195,12 @@ const generatedEnUSFlat: Readonly<Record<string, string>> = {
   'licenseManagementPage.licenseDocument': 'License Document',
   'licenseManagementPage.pasteTheCompleteLicenseDocument': 'Paste the complete license document',
   'licenseManagementPage.importLicense': 'Import license',
-  'nodeRuntimeEnvironment.available':
-    resourceDetailsEnUS.generated.nodeRuntimeEnvironment.available,
-  'nodeRuntimeEnvironment.computerUseDisabled':
-    resourceDetailsEnUS.generated.nodeRuntimeEnvironment.computerUseDisabled,
-  'nodeRuntimeEnvironment.computerUseInitializing':
-    resourceDetailsEnUS.generated.nodeRuntimeEnvironment.computerUseInitializing,
-  'nodeRuntimeEnvironment.computerUseAvailable':
-    resourceDetailsEnUS.generated.nodeRuntimeEnvironment.computerUseAvailable,
-  'nodeRuntimeEnvironment.computerUseUnavailable':
-    resourceDetailsEnUS.generated.nodeRuntimeEnvironment.computerUseUnavailable,
-  'nodeRuntimeEnvironment.gui': resourceDetailsEnUS.generated.nodeRuntimeEnvironment.gui,
-  'nodeRuntimeEnvironment.cuaDriver':
-    resourceDetailsEnUS.generated.nodeRuntimeEnvironment.cuaDriver,
-  'nodeRuntimeEnvironment.pyAutoGui':
-    resourceDetailsEnUS.generated.nodeRuntimeEnvironment.pyAutoGui,
-  'nodeRuntimeEnvironment.notFound': resourceDetailsEnUS.generated.nodeRuntimeEnvironment.notFound,
-  'nodeRuntimeEnvironment.theNodeHasNotReportedItsEnvironment':
-    resourceDetailsEnUS.generated.nodeRuntimeEnvironment.theNodeHasNotReportedItsEnvironment,
+  ...Object.fromEntries(
+    Object.entries(resourceDetailsEnUS.generated.nodeRuntimeEnvironment).map(([key, value]) => [
+      `nodeRuntimeEnvironment.${key}`,
+      value
+    ])
+  ),
   'skillErrors.SKILL_SOURCE_IN_USE':
     skillConfigurationEnUS.generated.skillErrors.SKILL_SOURCE_IN_USE,
   'skillErrors.SKILL_SOURCE_LIMIT_EXCEEDED':

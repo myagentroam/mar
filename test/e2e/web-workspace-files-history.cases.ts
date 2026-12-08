@@ -125,7 +125,7 @@ test('Activity attention labels stay independent of unread notifications', async
     '紧急',
     '审批请求',
     '回答请求',
-    '确认请求',
+    '请留意',
     '未读'
   ]);
   await expect(unread.first()).toHaveAttribute('data-tone', 'danger');

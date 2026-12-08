@@ -183,8 +183,6 @@ async function fixture(phase: Phase, mode: 'run' | 'plan' | 'compact' = 'run') {
   };
   const runner = new MarAgentRunner();
   const computerUse = {
-    support: vi.fn(),
-    reset: vi.fn(),
     bind,
     releaseSession: vi.fn(),
     dispose: vi.fn()
