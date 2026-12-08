@@ -106,30 +106,28 @@ input:disabled,
   color: var(--mar-ui-text-disabled);
   cursor: not-allowed;
 }
-@media (forced-colors: none) {
-  input {
-    appearance: none;
-    /* The outline alone identifies an unchecked box. */
-    border: 1px solid color-mix(in srgb, var(--mar-ui-border-medium) 60%, var(--mar-ui-text-muted));
-    border-radius: min(3px, var(--mar-ui-radius-control));
-    background: var(--mar-ui-bg-panel);
-  }
-  .mar-ui-checkbox:hover input:enabled:not(:checked) {
-    border-color: color-mix(in srgb, var(--mar-ui-border-medium) 45%, var(--mar-ui-text-muted));
-  }
-  input:checked {
-    border-color: var(--mar-ui-control-primary-bg);
-    background: var(--mar-ui-control-primary-bg);
-  }
-  input:checked + .mar-ui-checkbox__check {
-    display: block;
-  }
-  input:disabled {
-    border-color: var(--mar-ui-border-subtle);
-    background: var(--mar-ui-fill-soft);
-  }
-  input:disabled + .mar-ui-checkbox__check {
-    color: var(--mar-ui-text-disabled);
-  }
+input {
+  appearance: none;
+  /* The outline alone identifies an unchecked box. */
+  border: 1px solid color-mix(in srgb, var(--mar-ui-border-medium) 60%, var(--mar-ui-text-muted));
+  border-radius: min(3px, var(--mar-ui-radius-control));
+  background: var(--mar-ui-bg-panel);
+}
+.mar-ui-checkbox:hover input:enabled:not(:checked) {
+  border-color: color-mix(in srgb, var(--mar-ui-border-medium) 45%, var(--mar-ui-text-muted));
+}
+input:checked {
+  border-color: var(--mar-ui-control-primary-bg);
+  background: var(--mar-ui-control-primary-bg);
+}
+input:checked + .mar-ui-checkbox__check {
+  display: block;
+}
+input:disabled {
+  border-color: var(--mar-ui-border-subtle);
+  background: var(--mar-ui-fill-soft);
+}
+input:disabled + .mar-ui-checkbox__check {
+  color: var(--mar-ui-text-disabled);
 }
 </style>

@@ -44,14 +44,4 @@ const emit = defineEmits<{ change: [checked: boolean]; 'update:checked': [checke
 .mar-ui-check-tag:focus-visible {
   outline-offset: -2px;
 }
-@media (forced-colors: active) {
-  .mar-ui-check-tag[aria-pressed='true'] {
-    border-color: Highlight;
-    color: HighlightText;
-    background: Highlight;
-  }
-  .mar-ui-check-tag[aria-pressed='true']:focus-visible {
-    outline-color: HighlightText;
-  }
-}
 </style>

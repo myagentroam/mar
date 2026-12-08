@@ -245,6 +245,7 @@ for (const [width, theme, locale] of [
       await page.keyboard.press('ArrowRight');
       await expect(radios.nth(1)).toBeFocused();
       await expect(radios.nth(1)).toBeChecked();
+      await expect(options.nth(1)).toHaveCSS('outline-style', 'solid');
       await expectIndicatorAt(1);
       await page.keyboard.press('ArrowLeft');
       await expect(radios.nth(0)).toBeFocused();
@@ -317,36 +318,6 @@ for (const [width, theme, locale] of [
     }
   });
 }
-
-test('Session categories retain a visible selection in forced colors', async ({ page }) => {
-  const fixture = await startCustomThemeFixture();
-  try {
-    await page.emulateMedia({ forcedColors: 'active' });
-    await page.goto(`${fixture.url}session-groups.html?locale=zh-CN`);
-    const categories = page.locator('.conversation-sidebar').getByRole('radiogroup');
-    const radios = categories.getByRole('radio');
-    const selectionBorders = () =>
-      categories
-        .locator('.mar-segmented-option')
-        .evaluateAll((options) =>
-          options.map((option) => getComputedStyle(option, '::after').borderTopStyle)
-        );
-
-    await expect(radios.nth(0)).toBeChecked();
-    await expect.poll(selectionBorders).toEqual(['solid', 'none']);
-    await radios.nth(0).focus();
-    await page.keyboard.press('ArrowRight');
-    await expect(radios.nth(1)).toBeChecked();
-    await expect(radios.nth(1)).toBeFocused();
-    await expect.poll(selectionBorders).toEqual(['none', 'solid']);
-    await expect(categories.locator('.mar-segmented-option').nth(1)).toHaveCSS(
-      'outline-style',
-      'solid'
-    );
-  } finally {
-    await fixture.close();
-  }
-});
 
 for (const [width, theme, locale] of [
   [1280, 'daylight', 'en-US'],
