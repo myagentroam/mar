@@ -745,13 +745,6 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
               <FileTypeIcon :name="row.name" kind="DIRECTORY" />
               <span class="change-tree-name">{{ row.name }}</span>
             </button>
-            <small
-              class="change-tree-count"
-              :aria-label="
-                translate('generated.workspaceInspector.changedPathCount', { count: row.fileCount })
-              "
-              >{{ row.fileCount }}</small
-            >
             <div class="change-folder-actions">
               <MarButton
                 v-if="row.selection && !restoreUnavailable(repository)"
@@ -1310,7 +1303,7 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
 }
 
 .change-list .change-tree-folder {
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   min-height: 20px;
 }
 
@@ -1318,10 +1311,6 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
   display: flex;
   align-items: center;
   min-inline-size: 20px;
-}
-
-.change-tree-count {
-  font-variant-numeric: tabular-nums;
 }
 
 .change-path-content {

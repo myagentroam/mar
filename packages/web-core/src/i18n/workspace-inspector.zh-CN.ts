@@ -41,7 +41,6 @@ export const workspaceInspectorZhCN = {
       deletedUntrackedBatch: '已删除「{path}」下的 {count} 个未跟踪文件',
       changesViewLabel: '显示方式',
       changesViewFlat: '平铺列表',
-      changedPathCount: '变更路径：{count} 项',
       restoreToHead: '还原到 HEAD',
       restorePathToHead: '将 {path} 还原到 HEAD',
       confirmFileRestoreToHead:

@@ -47,7 +47,6 @@ export const workspaceInspectorEnUS = {
       deletedUntrackedBatch: 'Deleted {count} untracked file(s) under “{path}”',
       changesViewLabel: 'Changes view',
       changesViewFlat: 'Flat list',
-      changedPathCount: 'Changed paths: {count}',
       restoreToHead: 'Restore to HEAD',
       restorePathToHead: 'Restore {path} to HEAD',
       confirmFileRestoreToHead:
