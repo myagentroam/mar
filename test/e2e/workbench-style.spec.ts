@@ -597,11 +597,6 @@ for (const theme of ['daylight', 'dark']) {
     await expect(checkbox).toBeChecked();
     await page.keyboard.press('Space');
     await expect(checkbox).not.toBeChecked();
-    await page.emulateMedia({ forcedColors: 'active' });
-    await expect(checkbox).toHaveCSS('appearance', 'auto');
-    await checkbox.press('Space');
-    await expect(checkbox).toBeChecked();
-    await expect(option.locator('svg')).toBeHidden();
   });
 }
 
@@ -1462,29 +1457,25 @@ test('Resource tree distinguishes inserting a workspace from moving it into a gr
   const bounds = (await row.boundingBox())!;
   await row.dispatchEvent('dragover', { clientY: bounds.y + 2 });
   const marker = (target: typeof row, edge: 'top' | 'bottom') =>
-    target.evaluate(
-      (element, side) => getComputedStyle(element, '::after').getPropertyValue(`border-${side}`),
-      edge
-    );
-  expect(await marker(row, 'top')).toBe('2px solid rgb(23, 78, 158)');
-  expect(await marker(row, 'bottom')).toMatch(/^0px none /u);
+    target.evaluate((element, side) => {
+      const style = getComputedStyle(element, '::after');
+      return {
+        width: style.getPropertyValue(`border-${side}-width`),
+        style: style.getPropertyValue(`border-${side}-style`),
+        color: style.getPropertyValue(`border-${side}-color`)
+      };
+    }, edge);
+  const inactive = { width: '0px', style: 'none' };
+  const active = { style: 'solid', color: 'rgb(23, 78, 158)' };
+  expect(await marker(row, 'top')).toEqual({ ...active, width: '2px' });
+  expect(await marker(row, 'bottom')).toMatchObject(inactive);
   await group.dispatchEvent('dragenter');
   await row.dispatchEvent('dragleave', { relatedTarget: await group.elementHandle() });
-  expect(await marker(group, 'top')).toBe('1px solid rgb(23, 78, 158)');
-  expect(await marker(group, 'bottom')).toBe('1px solid rgb(23, 78, 158)');
-  expect(await marker(row, 'top')).toMatch(/^0px none /u);
-  await page.emulateMedia({ forcedColors: 'active' });
-  const highlight = await group.evaluate((element) => {
-    const probe = document.createElement('span');
-    probe.style.color = 'Highlight';
-    element.append(probe);
-    const color = getComputedStyle(probe).color;
-    probe.remove();
-    return color;
-  });
-  expect(await marker(group, 'top')).toBe(`1px solid ${highlight}`);
+  expect(await marker(group, 'top')).toEqual({ ...active, width: '1px' });
+  expect(await marker(group, 'bottom')).toEqual({ ...active, width: '1px' });
+  expect(await marker(row, 'top')).toMatchObject(inactive);
   await group.dispatchEvent('dragleave');
-  expect(await marker(group, 'top')).toMatch(/^0px none /u);
+  expect(await marker(group, 'top')).toMatchObject(inactive);
 });
 
 for (const { sourceId, targetId, after, expected } of [

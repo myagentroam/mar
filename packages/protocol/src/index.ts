@@ -385,6 +385,18 @@ export const nodeUpgradeStatusSchema = z.object({
   updatedAt: z.number().int().nonnegative()
 });
 export type NodeUpgradeStatus = z.infer<typeof nodeUpgradeStatusSchema>;
+const legacyNodeUpgradeResultSchema = z.discriminatedUnion('state', [
+  z.object({ attemptId: z.string().uuid(), state: z.literal('SUCCEEDED') }),
+  z.object({
+    attemptId: z.string().uuid(),
+    state: z.literal('FAILED'),
+    errorCode: z
+      .string()
+      .regex(/^NODE_UPGRADE_[A-Z0-9_]+$/u)
+      .max(80)
+  })
+]);
+export type LegacyNodeUpgradeResult = z.infer<typeof legacyNodeUpgradeResultSchema>;
 
 /** Shared wire identity for the restricted idle-only upgrade request. */
 export const NODE_IDLE_UPGRADE_REQUESTER = {
@@ -415,8 +427,9 @@ export const nodeMetadataSchema = z
       .object({ apiVersion: z.literal(1) })
       // Progress extensions do not grant permission to start an upgrade.
       .optional(),
-    /** Explicit idle-only auto-upgrade negotiation; requires Supervisor handoff. */
+    /** Node-owned idle admission, independent of live Supervisor progress. */
     idleOnlyUpgrade: z.literal(true).optional(),
+    legacyUpgradeResult: legacyNodeUpgradeResultSchema.optional(),
     upgradeAttemptId: z.string().uuid().optional(),
     upgrade: nodeUpgradeStatusSchema.optional()
   })

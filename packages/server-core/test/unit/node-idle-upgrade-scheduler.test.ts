@@ -32,6 +32,29 @@ function candidateNode(): NodeIdleUpgradePolicyNode<{ readonly socket: number }>
   };
 }
 
+function memoryProgress() {
+  let record: StoredNodeUpgrade | null = null;
+  const attempts = new Map<string, NodeUpgradeAttemptRecord>();
+  const store: NodeUpgradeProgressStore = {
+    async updateNodeUpgrade(_nodeId, update, options) {
+      const previous =
+        options?.autoPauseTarget === undefined
+          ? undefined
+          : [...attempts.values()]
+              .reverse()
+              .find((attempt) => attempt.targetVersion === options.autoPauseTarget);
+      const change = update(record, previous);
+      record = change.next;
+      if (change.history) attempts.set(change.history.attemptId, change.history);
+      return change.result;
+    },
+    async listNodeUpgradeAttempts() {
+      return { attempts: [...attempts.values()], total: attempts.size };
+    }
+  };
+  return new NodeUpgradeProgress(store);
+}
+
 function harness(
   overrides: {
     readonly connected?: () => readonly string[];
@@ -96,6 +119,57 @@ describe('idle auto-upgrade scheduling', () => {
     expect(calls.map((call) => call.step)).toEqual(['begin', 'dispatch', 'markAccepted']);
   });
 
+  it.each(['SUCCEEDED', 'FAILED'] as const)(
+    'settles a legacy idle upgrade as %s only from authorized matching evidence',
+    async (state) => {
+      const progress = memoryProgress();
+      const dispatch = vi.fn(async (nodeId: string, data: { attemptId: string }) => {
+        const earlyResult = { attemptId: data.attemptId, state: 'SUCCEEDED' } as const;
+        await progress.confirmLegacyResult(nodeId, '0.11.0', earlyResult);
+        expect(await progress.snapshot(nodeId)).toBeNull();
+        await expect(progress.issueReportCredential(nodeId, data.attemptId)).rejects.toThrow(
+          'NODE_UPGRADE_ATTEMPT_INVALID'
+        );
+        await progress.authorizeLegacyHandoff(nodeId, data.attemptId);
+        await expect(progress.authorizeLegacyHandoff(nodeId, data.attemptId)).rejects.toThrow(
+          'NODE_UPGRADE_ATTEMPT_INVALID'
+        );
+        return { status: 'ACCEPTED' };
+      });
+      const { scheduler, calls } = harness({
+        nodes: () => ({ ...candidateNode(), progressSupported: false }),
+        progress,
+        dispatch
+      });
+      scheduler.consider('node');
+      await scheduler.drain();
+      expect(dispatch).toHaveBeenCalledOnce();
+      expect(calls).toEqual([]);
+      const { attemptId } = dispatch.mock.calls[0]![1];
+      await progress.confirmLegacyResult('node', '0.10.1', { attemptId, state: 'SUCCEEDED' });
+      expect(await progress.snapshot('node')).toMatchObject({
+        requestAccepted: true,
+        state: 'WAITING_FOR_RUNS'
+      });
+      await progress.confirmLegacyResult(
+        'node',
+        state === 'SUCCEEDED' ? '0.11.0' : '0.10.1',
+        state === 'SUCCEEDED'
+          ? { attemptId, state }
+          : { attemptId, state, errorCode: 'NODE_UPGRADE_INSTALL_FAILED' }
+      );
+      expect(await progress.history('node', { offset: 0, limit: 10 })).toMatchObject({
+        attempts: [{ origin: 'AUTO', state }],
+        total: 1
+      });
+      if (state === 'FAILED') {
+        scheduler.consider('node');
+        await scheduler.drain();
+        expect(dispatch).toHaveBeenCalledOnce();
+      }
+    }
+  );
+
   it('skips Nodes without the fresh idle-only capability', async () => {
     const { scheduler, calls } = harness({
       nodes: () => ({
@@ -156,27 +230,7 @@ describe('idle auto-upgrade scheduling', () => {
   });
 
   it('keeps an unknown receipt pending instead of resending or inferring failure', async () => {
-    let record: StoredNodeUpgrade | null = null;
-    const attempts = new Map<string, NodeUpgradeAttemptRecord>();
-    const store: NodeUpgradeProgressStore = {
-      async updateNodeUpgrade<T>(
-        _nodeId: string,
-        update: (current: StoredNodeUpgrade | null) => {
-          next: StoredNodeUpgrade | null;
-          result: T;
-          history?: NodeUpgradeAttemptRecord;
-        }
-      ): Promise<T> {
-        const change = update(record);
-        record = change.next;
-        if (change.history) attempts.set(change.history.attemptId, change.history);
-        return change.result;
-      },
-      async listNodeUpgradeAttempts() {
-        return { attempts: [...attempts.values()], total: attempts.size };
-      }
-    };
-    const progress = new NodeUpgradeProgress(store);
+    const progress = memoryProgress();
     let current = candidateNode();
     const dispatch = vi.fn(async () => {
       current = { ...current, connection: { socket: 2 } };

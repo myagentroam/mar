@@ -27,6 +27,9 @@ describe('cancelled upgrade reconciliation', () => {
           const result = update(record);
           record = result.next;
           return result.result;
+        },
+        async listNodeUpgradeAttempts() {
+          return { attempts: [], total: 0 };
         }
       },
       Date.now,

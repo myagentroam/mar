@@ -136,7 +136,6 @@ export class NodeIdleUpgradeScheduler<Connection extends object> {
         node.disabled ||
         !node.idleUpgradeEnabled ||
         !node.idleOnlySupported ||
-        !node.progressSupported ||
         node.connection === undefined
       )
         return;
@@ -152,7 +151,11 @@ export class NodeIdleUpgradeScheduler<Connection extends object> {
           nodeId,
           availability.targetVersion,
           NODE_IDLE_UPGRADE_REQUESTER,
-          { origin: 'AUTO', sourceVersion: node.nodeAppVersion }
+          {
+            origin: 'AUTO',
+            sourceVersion: node.nodeAppVersion,
+            ...(node.progressSupported ? {} : { legacy: true })
+          }
         );
       } catch (error) {
         // Paused targets and in-progress conflicts are expected policy outcomes, not faults.

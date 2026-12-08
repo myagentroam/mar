@@ -1,6 +1,6 @@
 ---
 title: 升级 MyAgentRoam
-lastUpdated: 2026-11-27
+lastUpdated: 2026-12-08
 ---
 
 # 升级 MyAgentRoam
@@ -27,7 +27,7 @@ Server 与 Web 必须配套，Server 版本必须大于等于 Node；最低业�
 2. 选择维护窗口，确认没有关键运行中的 Agent 或终端。
 3. 更新 Server/Web 容器或发布产物，启动后确认数据库迁移与 `/health` 成功。
 4. Server 使用运行账号的 npm 配置查询 `@myagentroam/node` 的已发布版本，选择不超过当前 Server 版本且达到当前业务基线的最高稳定版本作为 Node 升级目标。Server 同版本尚未发布时，只有符合这两个条件的较低版本才可使用；不直接推送浮动的 `latest`，也不升级到比 Server 更新的版本。Server 检测与 Supervisor 安装都会自动读取各自运行账号的 npm 配置，不另设 Registry 配置项。
-5. 已部署 Supervisor 的 Node 可在“管理 → 节点管理”打开节点详情并点击“推送升级”；系统不会自动升级，也不会降级。推送给 Supervisor 的始终是查询后确定的精确版本，而不是浮动的 `latest`。旧 Node 首次启用该能力时仍需手工更新 npm 包并按 [Linux](node-linux.md)、[Windows](node-windows.md)或[macOS](node-macos.md)文档把自启动入口改为 `mar-node supervise`。
+5. 已部署 Supervisor 的 Node 可在“管理 → 节点管理”打开节点详情并点击“推送升级”；系统不会降级。推送给 Supervisor 的始终是查询后确定的精确版本，而不是浮动的 `latest`。旧 Node 首次启用该能力时仍需手工更新 npm 包并按 [Linux](node-linux.md)、[Windows](node-windows.md)或[macOS](node-macos.md)文档把自启动入口改为 `mar-node supervise`。
 6. 确认弹窗会说明目标版本、Run 排空和 Terminal 断开影响。推送后 Node 等待活动 Run 完成，并在等待期间拒绝新 Run、队列派发和 Terminal；“等待 Run”阶段可在节点详情取消，进入“准备重启”后不可取消。
 7. Supervisor 使用固定包名安装精确版本，在目标平台重建 `node-pty`，验证入口后切换 Node 子进程。安装失败时保留旧入口并上报失败；修复 npm 网络、Registry、磁盘、权限或安全软件问题后再重新推送。
 8. 确认本次升级完成且目标 Node 重新认证上线，再执行一次新会话、文件读取和终端的冒烟验证，并验证重启服务或主机后仍能自动上线。
@@ -44,7 +44,7 @@ Server 与 Web 必须配套，Server 版本必须大于等于 Node；最低业�
 - “完成”：本次目标版本已经通过 Node 控制连接认证上线。之后离线不会改变本次成功记录。
 - “失败”：查看页面原因、Node/Supervisor 服务日志和 `dataDirectory` 下的升级结果。只有旧操作已结束且 Node 在线时才重新推送；否则先在主机上排查。切换入口前安装失败保留旧入口，切换后启动失败不会自动回滚。
 
-实时进度和退出超时兜底需要 Server、Node 及其实际运行的 Supervisor 均支持新能力。仅升级 Node 子进程不会更新正在运行的 Supervisor；首次启用时先升级 Server，再在维护窗口按平台文档更新 Supervisor 启动入口并重启服务。旧 Supervisor 管理的 Node 仍使用原有升级流程，不显示实时进度；已卡住的旧进程需单独处理。
+如需自动升级，请启用[空闲自动升级](../administration/nodes-workspaces.md)。支持空闲自动升级的 Node 可复用旧 Supervisor 已有的安装链路。只有实时进度和退出超时兜底需要 Server、Node 及其实际运行的 Supervisor 均支持新能力。仅升级 Node 子进程不会更新正在运行的 Supervisor。如需启用实时进度，先升级 Server，再在维护窗口按平台文档更新 Supervisor 启动入口并重启服务；已卡住的旧进程需单独处理。
 
 如果页面没有“推送升级”按钮，先确认当前账号具有该 Node 的管理写权限、企业 License 未冻结、Node 在线且未禁用，并检查上述状态。远程升级只负责 Node npm 包和子进程，不会远程安装 Node.js、创建 systemd/计划任务、提升权限或修改 Server/Web。Server 和 Node 若使用不同运行账号，应分别保证两个账号的 npm 配置都能访问同一包版本。
 

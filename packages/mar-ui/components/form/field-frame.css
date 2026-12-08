@@ -51,25 +51,3 @@
   color: var(--mar-ui-text-disabled);
   cursor: not-allowed;
 }
-
-@media (forced-colors: active) {
-  .mar-ui-field-frame {
-    border: 1px solid CanvasText;
-  }
-
-  .mar-ui-field-frame:where([data-invalid='true']) {
-    border-style: dashed;
-  }
-
-  .mar-ui-field-frame:where(:has(.mar-ui-field-frame__control:focus)) {
-    outline: 2px solid Highlight;
-  }
-
-  .mar-ui-field-frame:where(
-    [data-disabled='true'],
-    :has(> .mar-ui-input__body > .mar-ui-input__field:disabled)
-  ) {
-    border: 1px solid GrayText;
-    outline: none;
-  }
-}

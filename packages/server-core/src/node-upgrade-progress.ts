@@ -1,5 +1,9 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { NODE_IDLE_UPGRADE_REQUESTER, publicErrorMessage } from '@myagentroam/protocol';
+import {
+  NODE_IDLE_UPGRADE_REQUESTER,
+  publicErrorMessage,
+  type LegacyNodeUpgradeResult
+} from '@myagentroam/protocol';
 
 export type NodeUpgradeStep = 'CLOSING_NODE' | 'INSTALLING' | 'WAITING_FOR_ONLINE';
 export type NodeUpgradeFailure = {
@@ -34,6 +38,8 @@ export interface NodeUpgradeSnapshot {
 
 /** Internal storage only; never include the credential digest in public projections. */
 export interface StoredNodeUpgrade extends NodeUpgradeSnapshot {
+  readonly legacy?: true;
+  readonly legacyAuthorized?: true;
   readonly reportCredentialHash?: string;
   readonly reportCredentialExpiresAt?: number;
   readonly requesterUserId: number;
@@ -123,7 +129,11 @@ export class NodeUpgradeProgress {
     nodeId: string,
     targetVersion: string,
     requester: { readonly userId: number; readonly sessionHash: string },
-    options?: { readonly origin?: NodeUpgradeOrigin; readonly sourceVersion?: string }
+    options?: {
+      readonly origin?: NodeUpgradeOrigin;
+      readonly sourceVersion?: string;
+      readonly legacy?: true;
+    }
   ): Promise<{ attemptId: string; existing: boolean }> {
     const origin = options?.origin ?? 'MANUAL';
     const result = await this.store.updateNodeUpgrade<{ attemptId: string; existing: boolean }>(
@@ -157,6 +167,7 @@ export class NodeUpgradeProgress {
           requesterUserId: requester.userId,
           requesterSessionHash: requester.sessionHash,
           origin,
+          ...(origin === 'AUTO' && options?.legacy === true ? { legacy: true } : {}),
           ...(options?.sourceVersion === undefined ? {} : { sourceVersion: options.sourceVersion }),
           createdAt: timestamp,
           updatedAt: timestamp
@@ -179,7 +190,7 @@ export class NodeUpgradeProgress {
     const requester = await this.store.updateNodeUpgrade(nodeId, (current) => ({
       next: current,
       result:
-        current?.attemptId === attemptId && current.state === 'WAITING_FOR_RUNS'
+        current?.attemptId === attemptId && current.state === 'WAITING_FOR_RUNS' && !current.legacy
           ? { userId: current.requesterUserId, sessionHash: current.requesterSessionHash }
           : undefined
     }));
@@ -198,7 +209,8 @@ export class NodeUpgradeProgress {
         current.attemptId !== attemptId ||
         current.requesterUserId !== requester.userId ||
         current.requesterSessionHash !== requester.sessionHash ||
-        current.state !== 'WAITING_FOR_RUNS'
+        current.state !== 'WAITING_FOR_RUNS' ||
+        current.legacy === true
       )
         throw new Error('NODE_UPGRADE_ATTEMPT_INVALID');
       if (current.reportCredentialHash !== undefined)
@@ -212,6 +224,63 @@ export class NodeUpgradeProgress {
         result: token
       };
     });
+  }
+
+  /** Same attempt fence as credential issuance, but no HTTP capability for the old installer. */
+  async authorizeLegacyHandoff(nodeId: string, attemptId: string): Promise<void> {
+    await this.store.updateNodeUpgrade(nodeId, (current) => {
+      if (
+        current?.attemptId !== attemptId ||
+        current.state !== 'WAITING_FOR_RUNS' ||
+        current.origin !== 'AUTO' ||
+        current.legacy !== true ||
+        current.legacyAuthorized === true ||
+        !isNodeIdleUpgradeRequester({
+          userId: current.requesterUserId,
+          sessionHash: current.requesterSessionHash
+        })
+      )
+        throw new Error('NODE_UPGRADE_ATTEMPT_INVALID');
+      return { next: { ...current, legacyAuthorized: true }, result: undefined };
+    });
+  }
+
+  async confirmLegacyResult(
+    nodeId: string,
+    version: string | undefined,
+    result: LegacyNodeUpgradeResult
+  ): Promise<void> {
+    const changed = await this.store.updateNodeUpgrade(nodeId, (current) => {
+      if (
+        current?.attemptId !== result.attemptId ||
+        current.legacyAuthorized !== true ||
+        current.state !== 'WAITING_FOR_RUNS' ||
+        (result.state === 'SUCCEEDED' && current.targetVersion !== version)
+      )
+        return { next: current, result: false };
+      const succeeded = result.state === 'SUCCEEDED';
+      const next: StoredNodeUpgrade = {
+        ...current,
+        state: result.state,
+        requestAccepted: true,
+        installed: succeeded,
+        targetOnline: succeeded,
+        operationEnded: true,
+        updatedAt: this.now(),
+        ...(result.state === 'FAILED'
+          ? {
+              failure: {
+                code: result.errorCode,
+                message: publicErrorMessage(result.errorCode),
+                step: 'INSTALLING',
+                kind: 'INSTALL'
+              }
+            }
+          : {})
+      };
+      return { next, result: true, history: attemptRecord(nodeId, next) };
+    });
+    if (changed) this.onChange(nodeId, await this.snapshot(nodeId));
   }
 
   async report(
@@ -320,8 +389,7 @@ export class NodeUpgradeProgress {
   /** Called after the new connection reports no pending upgrade. */
   async releaseOrphanedAutoReservation(nodeId: string, startupAttemptId?: string): Promise<void> {
     await this.store.updateNodeUpgrade(nodeId, (current) => ({
-      // A crash can lose the dispatch marker. Only clear before credential issuance:
-      // under the same row lock, this fences a late credential request for the old attempt.
+      // Under the same row lock, releasing the reservation fences either handoff mode.
       next:
         isInternalAutoReservation(current) && current.attemptId !== startupAttemptId
           ? null
@@ -432,6 +500,7 @@ function isVisibleAttempt(snapshot: StoredNodeUpgrade): boolean {
     snapshot.requestAccepted === true ||
     snapshot.state === 'FAILED' ||
     snapshot.reportCredentialHash !== undefined ||
+    snapshot.legacyAuthorized === true ||
     snapshot.dispatchedAt !== undefined
   );
 }
@@ -480,6 +549,8 @@ function publicUpgradeSnapshot(record: StoredNodeUpgrade): NodeUpgradeSnapshot {
     requesterSessionHash: _sessionHash,
     origin: _origin,
     sourceVersion: _sourceVersion,
+    legacy: _legacy,
+    legacyAuthorized: _legacyAuthorized,
     ...snapshot
   } = record;
   return snapshot;

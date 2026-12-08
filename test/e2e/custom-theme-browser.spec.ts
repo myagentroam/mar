@@ -2273,27 +2273,6 @@ test('solid and inset field frames retain invalid and keyboard focus cues', asyn
   await calendar.focus();
   await expect(calendar).toHaveCSS('outline-width', '2px');
   await expect(frame).toHaveCSS('outline-style', 'none');
-  await page.emulateMedia({ forcedColors: 'active' });
-  await expect(calendar).toHaveCSS('outline-width', '2px');
-  await expect(frame).toHaveCSS('outline-style', 'none');
-  for (const [input, fieldFrame] of fields) {
-    await input.focus();
-    await expect(fieldFrame).toHaveCSS('border-top-style', 'dashed');
-    await expect(fieldFrame).toHaveCSS('border-top-width', '1px');
-    await expect(fieldFrame).toHaveCSS('outline-style', 'solid');
-    await expect(fieldFrame).toHaveCSS('outline-width', '2px');
-  }
-  const disabledInput = page.getByRole('textbox', { name: 'Text field in disabled fieldset' });
-  const disabledFrame = page.locator('.mar-ui-input').filter({ has: disabledInput });
-  const propDisabled = page.locator('.mar-ui-input').filter({
-    has: page.getByRole('textbox', { name: 'Disabled text field' })
-  });
-  await expect(disabledFrame).toHaveCSS('border-top-style', 'solid');
-  await expect(disabledFrame).toHaveCSS(
-    'border-top-color',
-    await propDisabled.evaluate((element) => getComputedStyle(element).borderTopColor)
-  );
-  await expect(disabledFrame).toHaveCSS('outline-style', 'none');
 });
 
 test('theme preview input uses its own palette independently of the active theme', async ({

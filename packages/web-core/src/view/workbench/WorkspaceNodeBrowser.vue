@@ -1772,12 +1772,6 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
   left: 100%;
   background: radial-gradient(circle at 100% 0, transparent 68%, var(--mar-ui-fill-selection) 72%);
 }
-@media (forced-colors: active) {
-  .node-browser-tabs :deep(.browser-web-tab.is-active) {
-    outline: 1px solid Highlight;
-    outline-offset: -1px;
-  }
-}
 .node-browser-toolbar {
   background: color-mix(in srgb, var(--mar-ui-bg-panel) 75%, var(--mar-ui-fill-row-hover));
   gap: 0.25rem;

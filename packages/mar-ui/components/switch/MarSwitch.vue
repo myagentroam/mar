@@ -163,25 +163,4 @@ async function onChange(event: Event) {
     }
   }
 }
-@media (forced-colors: active) {
-  .mar-ui-switch__track {
-    forced-color-adjust: none;
-    border-color: ButtonText;
-    background: Canvas;
-    color: ButtonText;
-  }
-  .mar-ui-switch > input:checked + .mar-ui-switch__track {
-    border-color: Highlight;
-    background: Highlight;
-    color: HighlightText;
-  }
-  .mar-ui-switch > input:disabled + .mar-ui-switch__track {
-    border-color: GrayText;
-    background: Canvas;
-    color: GrayText;
-  }
-  .mar-ui-switch > input:focus-visible + .mar-ui-switch__track {
-    outline-color: Highlight;
-  }
-}
 </style>

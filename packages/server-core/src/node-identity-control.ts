@@ -319,7 +319,8 @@ export class NodeIdentityControl {
         !(
           envelope.type === 'node.upgrade.credential.request' &&
           this.freshCapabilities.has(socket) &&
-          this.capabilities.get(currentNodeId)?.metadata?.upgradeProgress?.apiVersion === 1
+          (this.capabilities.get(currentNodeId)?.metadata?.upgradeProgress?.apiVersion === 1 ||
+            this.capabilities.get(currentNodeId)?.metadata?.idleOnlyUpgrade === true)
         )
       ) {
         this.sendError(socket, 'NODE_UPGRADE_REQUIRED', envelope.id);

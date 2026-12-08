@@ -300,15 +300,6 @@ html.console-ui[data-theme='dark'],
   --mar-scrollbar-thumb: #707070;
 }
 
-@media (forced-colors: active) {
-  :root,
-  html.console-ui[data-theme],
-  .mar-theme-preview,
-  .mar-theme-preview[data-theme] {
-    --mar-drop-indicator: Highlight;
-  }
-}
-
 /* Keep anchored overlays readable over any workspace surface without changing the palette. */
 :root,
 .mar-theme-preview {

@@ -37,32 +37,6 @@ async function colors(page: Page) {
   });
 }
 
-test('Catalog category tags distinguish selection in forced colors', async ({ page }) => {
-  await page.emulateMedia({ forcedColors: 'active' });
-  await page.goto(`${fixture.url}visual-alignment.html?list-hierarchy=skills&scope-columns`);
-  const filters = page.locator('.mar-management-filter:visible');
-  const all = filters.getByRole('button', { name: 'All', exact: true });
-  const engineering = filters.getByRole('button', { name: 'Engineering', exact: true });
-  await expect(all).toHaveAttribute('aria-pressed', 'true');
-  const fill = (tag: typeof all) =>
-    tag.evaluate((element) => getComputedStyle(element).backgroundColor);
-  const selected = await fill(all);
-  const inactive = await fill(engineering);
-  expect(selected).not.toBe(inactive);
-  await all.focus();
-  await page.keyboard.press('Tab');
-  await expect(engineering).toBeFocused();
-  await page.keyboard.press('Enter');
-  await expect(engineering).toHaveAttribute('aria-pressed', 'true');
-  await expect(engineering).toHaveCSS('background-color', selected);
-  await expect(all).toHaveCSS('background-color', inactive);
-  // The catalog replaces its facets when the filter changes. Check focus on the new button.
-  await all.focus();
-  await page.keyboard.press('Tab');
-  await expect(engineering).toBeFocused();
-  await expect(engineering).toHaveCSS('outline-style', 'solid');
-});
-
 test('MCP source search discards old results when switching sources', async ({ page }) => {
   const old = Promise.withResolvers<void>();
   const oldStarted = Promise.withResolvers<void>();
@@ -771,6 +745,11 @@ for (const theme of ['daylight', 'dark']) {
         await writing.press('Enter');
         await expect(writing).toHaveAttribute('aria-pressed', 'true');
         await expect(engineering).toHaveAttribute('aria-pressed', 'false');
+        // Catalog facets can be replaced after selection; verify keyboard focus on the new buttons.
+        await engineering.focus();
+        await page.keyboard.press('Tab');
+        await expect(writing).toBeFocused();
+        await expect(writing).toHaveCSS('outline-style', 'solid');
       }
     }
   });
@@ -789,6 +768,7 @@ for (const theme of ['daylight', 'dark']) {
             for (const [token, value] of Object.entries({
               '--mar-conversation-activity-fg': '#bf6ac9',
               '--mar-control-focus': '#8899aa',
+              '--mar-input-border-focus': '#a7b3bd',
               '--mar-text-primary': '#dae5cf',
               '--mar-action-hover-overlay': 'rgba(91, 112, 120, 0.24)',
               '--mar-fill-row-hover': '#334455',
@@ -803,10 +783,12 @@ for (const theme of ['daylight', 'dark']) {
           element.append(probe);
           probe.style.color = 'var(--mar-control-focus)';
           const focus = getComputedStyle(probe).color;
+          probe.style.color = 'var(--mar-input-border-focus)';
+          const fieldFocus = getComputedStyle(probe).color;
           probe.style.color = 'var(--mar-border-medium)';
           const hover = getComputedStyle(probe).color;
           probe.remove();
-          return { focus, hover };
+          return { focus, fieldFocus, hover };
         });
         for (const kind of ['runner', 'access', 'model-effort']) {
           const select = page.locator(`.composer-${kind}-select`);
@@ -846,7 +828,11 @@ for (const theme of ['daylight', 'dark']) {
             await wrapper.hover();
             await expect(wrapper).toHaveCSS('box-shadow', `${borders.hover} 0px 0px 0px 1px inset`);
             await input.focus();
-            await expect(wrapper).toHaveCSS('box-shadow', `${borders.focus} 0px 0px 0px 1px inset`);
+            await expect(input).toBeFocused();
+            await expect(wrapper).toHaveCSS(
+              'box-shadow',
+              `${borders.fieldFocus} 0px 0px 0px 1px inset`
+            );
           }
           await input.press('ArrowDown');
           const dropdown = page.locator(`[role="listbox"].composer-${kind}-popper:visible`);

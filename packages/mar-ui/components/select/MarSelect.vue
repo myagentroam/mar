@@ -849,13 +849,4 @@ input.mar-ui-select__trigger {
     animation: none;
   }
 }
-@media (forced-colors: active) {
-  .mar-ui-select__action:focus-visible {
-    outline: 2px solid Highlight;
-  }
-  .mar-ui-select__field:has(.mar-ui-select__trigger:focus-visible)
-    + .mar-ui-popup:not([data-pointer-driven]) {
-    --mar-ui-select-option-focus: 2px solid Highlight;
-  }
-}
 </style>

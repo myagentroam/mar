@@ -5,6 +5,7 @@ import {
   runtimeCredentialConnectionError
 } from '@myagentroam/server-core/runtime-credential-channel';
 import { NodeIdentityControl } from '@myagentroam/server-core/node-identity-control';
+import type { NodeUpgradeProgress } from '@myagentroam/server-core/node-upgrade-progress';
 import { NodeFileRelay } from '@myagentroam/server-core/node-file-relay';
 import { NodeRelayChannel } from '@myagentroam/server-core/node-relay-channel';
 import type { DirectTransferCoordinator } from '@myagentroam/server-core/direct-transfer-coordinator';
@@ -110,14 +111,19 @@ export interface NodeControlComponents {
 }
 
 export interface NodeControlConsumers extends NodeMessageConsumers {
-  readonly nodeUpgradeProgress?: {
-    issueReportCredential(nodeId: string, attemptId: string): Promise<string>;
-    confirmConnection(nodeId: string, attemptId: string, version: string): Promise<void>;
-    failBeforeHandoff(nodeId: string, attemptId: string, code: string): Promise<void>;
-    markAccepted(nodeId: string, attemptId: string, activeRunCount?: number): Promise<void>;
-    cancel(nodeId: string, attemptId: string): Promise<void>;
-    releaseOrphanedAutoReservation(nodeId: string, startupAttemptId?: string): Promise<void>;
-  };
+  readonly nodeUpgradeProgress?:
+    | Pick<
+        NodeUpgradeProgress,
+        | 'issueReportCredential'
+        | 'authorizeLegacyHandoff'
+        | 'confirmConnection'
+        | 'confirmLegacyResult'
+        | 'failBeforeHandoff'
+        | 'markAccepted'
+        | 'cancel'
+        | 'releaseOrphanedAutoReservation'
+      >
+    | undefined;
   /** Idle auto-upgrade policy trigger; sync fan-out only, no Node round-trip here. */
   readonly nodeIdleUpgradeConsider?: (nodeId: string) => void;
   readonly authorizeHostedConversation: (
@@ -430,8 +436,15 @@ export class NodeControl extends NodeIdentityControl {
     const progress = this.consumers.nodeUpgradeProgress;
     if (!progress) return;
     const metadata = capabilities.metadata;
-    if (metadata?.upgradeProgress?.apiVersion !== 1) return;
-    if (metadata.upgradeAttemptId && capabilities.nodeAppVersion)
+    const liveProgress = metadata?.upgradeProgress?.apiVersion === 1;
+    if (!metadata || (!liveProgress && metadata.idleOnlyUpgrade !== true)) return;
+    if (firstReconciliation && metadata.legacyUpgradeResult)
+      await progress.confirmLegacyResult(
+        nodeId,
+        capabilities.nodeAppVersion,
+        metadata.legacyUpgradeResult
+      );
+    if (liveProgress && metadata.upgradeAttemptId && capabilities.nodeAppVersion)
       await progress.confirmConnection(
         nodeId,
         metadata.upgradeAttemptId,
@@ -467,7 +480,10 @@ export class NodeControl extends NodeIdentityControl {
       metadata.upgrade?.state !== 'WAITING_FOR_RUNS' &&
       metadata.upgrade?.state !== 'READY_TO_RESTART'
     )
-      await progress.releaseOrphanedAutoReservation(nodeId, metadata.upgradeAttemptId);
+      await progress.releaseOrphanedAutoReservation(
+        nodeId,
+        metadata.legacyUpgradeResult?.attemptId ?? metadata.upgradeAttemptId
+      );
   }
   protected override onNodeDisconnected(nodeId: string): void {
     this.dataRelay.disconnectNode(nodeId);
@@ -1006,7 +1022,9 @@ export class NodeControl extends NodeIdentityControl {
       return true;
     }
     if (envelope.type === 'node.upgrade.credential.request') {
-      const payload = envelope.payload as { attemptId?: unknown } | null;
+      const payload = envelope.payload as { attemptId?: unknown; legacy?: unknown } | null;
+      const metadata = this.upgradeCapabilities(nodeId)?.metadata;
+      const legacy = payload?.legacy === true;
       let response: unknown = {
         error: {
           code: 'NODE_UPGRADE_CREDENTIAL_REJECTED',
@@ -1015,17 +1033,27 @@ export class NodeControl extends NodeIdentityControl {
       };
       if (
         this.consumers.nodeUpgradeProgress !== undefined &&
-        this.upgradeCapabilities(nodeId)?.metadata?.upgradeProgress?.apiVersion === 1 &&
+        (legacy
+          ? metadata?.idleOnlyUpgrade === true && metadata.upgradeProgress === undefined
+          : payload?.legacy === undefined && metadata?.upgradeProgress?.apiVersion === 1) &&
         typeof payload?.attemptId === 'string' &&
         /^[0-9a-f-]{36}$/u.test(payload.attemptId)
       ) {
         try {
-          response = {
-            token: await this.consumers.nodeUpgradeProgress.issueReportCredential(
+          if (legacy) {
+            await this.consumers.nodeUpgradeProgress.authorizeLegacyHandoff(
               nodeId,
               payload.attemptId
-            )
-          };
+            );
+            response = { authorized: true };
+          } else {
+            response = {
+              token: await this.consumers.nodeUpgradeProgress.issueReportCredential(
+                nodeId,
+                payload.attemptId
+              )
+            };
+          }
         } catch {
           /* Never expose credential or authorization internals. */
         }

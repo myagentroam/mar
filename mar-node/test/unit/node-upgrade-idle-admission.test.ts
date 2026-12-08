@@ -1,9 +1,12 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { NodeOperationAdmission } from '../../src/application/node-operation-admission.js';
-import { NodeUpgradeCoordinator } from '../../src/service/node-upgrade-coordinator.js';
+import {
+  NodeUpgradeCoordinator,
+  upgradeMetadata
+} from '../../src/service/node-upgrade-coordinator.js';
 
 const attemptId = '00000000-0000-4000-8000-000000000001';
 
@@ -35,6 +38,103 @@ async function coordinator(options: {
 }
 
 describe('idle auto-upgrade ordering', () => {
+  it('advertises idle-only without progress and uses the unchanged legacy install request', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mar-idle-legacy-'));
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    const requestPath = join(directory, 'upgrade-request.json');
+    const resultPath = join(directory, 'upgrade-result.json');
+    const onReady = vi.fn();
+    const authorize = vi.fn(async () => {});
+    let idle = false;
+    const upgrade = new NodeUpgradeCoordinator(
+      () => requestPath,
+      () => 0,
+      vi.fn(),
+      onReady,
+      () => 100,
+      undefined,
+      () => idle,
+      authorize
+    );
+    onTestFinished(() => upgrade.stop());
+    expect(upgradeMetadata({}, upgrade.snapshot(), false, true)).toMatchObject({
+      idleOnlyUpgrade: true
+    });
+    expect(upgradeMetadata({}, upgrade.snapshot(), false, true).upgradeProgress).toBeUndefined();
+    const input = { idleOnly: true, attemptId, targetVersion: '0.11.0' };
+    expect(() => upgrade.request(input)).toThrow('NODE_UPGRADE_BUSY');
+    expect(authorize).not.toHaveBeenCalled();
+    await expect(readFile(requestPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    await writeFile(
+      resultPath,
+      JSON.stringify({ state: 'SUCCEEDED', targetVersion: input.targetVersion, updatedAt: 200 })
+    );
+    idle = true;
+    expect(upgrade.request(input).status).toBe('ACCEPTED');
+    expect(upgrade.blocks('terminal.open')).toBe(true);
+    await vi.waitFor(() => expect(onReady).toHaveBeenCalledOnce());
+    expect(authorize).toHaveBeenCalledExactlyOnceWith(attemptId);
+    expect(JSON.parse(await readFile(requestPath, 'utf8'))).toEqual({
+      schemaVersion: 1,
+      targetVersion: input.targetVersion,
+      createdAt: 100
+    });
+    const restarted = new NodeUpgradeCoordinator(
+      () => requestPath,
+      () => 0,
+      vi.fn(),
+      vi.fn()
+    );
+    await expect(readFile(resultPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    await restarted.loadResult(resultPath);
+    expect(restarted.legacyResult()).toBeUndefined();
+    await writeFile(
+      resultPath,
+      JSON.stringify({ state: 'SUCCEEDED', targetVersion: input.targetVersion, updatedAt: 99 })
+    );
+    await restarted.loadResult(resultPath);
+    expect(restarted.legacyResult()).toEqual({ attemptId, state: 'SUCCEEDED' });
+    await writeFile(
+      resultPath,
+      JSON.stringify({ state: 'FAILED', errorCode: 'NODE_UPGRADE_INSTALL_FAILED', updatedAt: 102 })
+    );
+    await restarted.loadResult(resultPath);
+    expect(restarted.legacyResult()).toEqual({
+      attemptId,
+      state: 'FAILED',
+      errorCode: 'NODE_UPGRADE_INSTALL_FAILED'
+    });
+  });
+
+  it('skips an automatic check while an untracked manual upgrade is draining', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mar-idle-manual-'));
+    const requestPath = join(directory, 'upgrade-request.json');
+    const authorize = vi.fn(async () => {});
+    const upgrade = new NodeUpgradeCoordinator(
+      () => requestPath,
+      () => 1,
+      vi.fn(),
+      vi.fn(),
+      Date.now,
+      undefined,
+      () => false,
+      authorize
+    );
+    onTestFinished(async () => {
+      upgrade.stop();
+      await rm(directory, { recursive: true, force: true });
+    });
+    const targetVersion = '0.11.0';
+    expect(upgrade.request({ targetVersion }).status).toBe('ACCEPTED');
+    expect(() => upgrade.request({ targetVersion, attemptId, idleOnly: true })).toThrow(
+      'NODE_UPGRADE_BUSY'
+    );
+    expect(upgrade.snapshot()).toMatchObject({ state: 'WAITING_FOR_RUNS', activeRunCount: 1 });
+    expect(upgrade.snapshot().attemptId).toBeUndefined();
+    expect(authorize).not.toHaveBeenCalled();
+    await expect(readFile(requestPath)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('rejects an idle-only request while user work already holds the native admission gate', async () => {
     const upgrade = await coordinator({ idle: () => false });
     expect(() => upgrade.request({ targetVersion: '0.11.0', idleOnly: true, attemptId })).toThrow(

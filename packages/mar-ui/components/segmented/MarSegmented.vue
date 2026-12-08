@@ -179,21 +179,4 @@ function navigateToEdge(event: KeyboardEvent): void {
       width 160ms ease-out;
   }
 }
-@media (forced-colors: active) {
-  .mar-segmented-indicator {
-    display: none;
-  }
-  .mar-segmented-option.is-selected::after {
-    position: absolute;
-    inset: 0;
-    border: 1px solid Highlight;
-    border-radius: inherit;
-    pointer-events: none;
-    content: '';
-  }
-  .mar-segmented-option:has(:focus-visible) {
-    outline-color: CanvasText;
-    outline-offset: -4px;
-  }
-}
 </style>

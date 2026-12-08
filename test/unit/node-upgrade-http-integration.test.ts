@@ -22,6 +22,9 @@ describe('upgrade report over loopback HTTP', () => {
           const change = update(record);
           record = change.next;
           return change.result;
+        },
+        async listNodeUpgradeAttempts() {
+          return { attempts: [], total: 0 };
         }
       },
       Date.now,
