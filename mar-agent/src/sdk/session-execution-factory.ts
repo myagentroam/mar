@@ -181,7 +181,6 @@ export function createSessionExecutionFactory(ports: {
   buildSessionPromptSections: (
     tools: readonly ClientToolDefinition[],
     mode: ExecutionMode,
-    thoughtGuidance: boolean,
     instruction: string | undefined
   ) => ReturnType<typeof buildSystemPromptSections>;
   sessionAdapter(
@@ -730,14 +729,7 @@ export function createSessionExecutionFactory(ports: {
         const buildExecutionPromptSections = (
           availableTools: readonly ClientToolDefinition[] = toolCatalog.tools,
           promptMode: ExecutionMode = mode
-        ) =>
-          buildSessionPromptSections(
-            availableTools,
-            promptMode,
-            // Tool visibility must not enable the existing GC-mode prompt in other runs.
-            mode !== 'compact' && selectedModel.contextGcMode === 'auto',
-            executionSystemInstruction
-          );
+        ) => buildSessionPromptSections(availableTools, promptMode, executionSystemInstruction);
         const buildExecutionSystemPrompt = (
           availableTools: readonly ClientToolDefinition[] = toolCatalog.tools,
           promptMode: ExecutionMode = mode
@@ -1064,6 +1056,7 @@ export function createSessionExecutionFactory(ports: {
             usage: () => modelLifecycle.usage,
             effort: () => requestReasoningEffort ?? reasoningEffort,
             environment: () => executionEnvironment,
+            // Compose the ordinary prompt for prefix reuse; Compact adds its own control message.
             compose: (tools) =>
               operation((call) =>
                 coreExtensions.composeModelSystem(promptComposition(tools, 'run'), call)

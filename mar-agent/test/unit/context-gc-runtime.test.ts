@@ -258,7 +258,7 @@ describe('context GC runtime integration', () => {
   });
 
   it.each([undefined, 'auto', 'off'] as const)(
-    'keeps Thought available and honors GC setting %s in a real SDK run',
+    'keeps Thought and its guidance available while honoring GC setting %s',
     async (setting) => {
       const home = await mkdtemp(join(tmpdir(), 'mar-gc-model-setting-'));
       homes.push(home);
@@ -294,12 +294,10 @@ describe('context GC runtime integration', () => {
           (message) => message.contextualBlock?.id === 'core:reasoning'
         );
         expect(adapter.requests[0]?.tools.map(({ name }) => name)).toContain('thought');
-        if (setting === 'auto') {
-          expect(guidance).toMatchObject({
-            contextualBlock: { source: 'sdk', authority: 'instruction', operation: 'replace' },
-            content: expect.stringContaining('<reasoning>')
-          });
-        } else expect(guidance).toBeUndefined();
+        expect(guidance).toMatchObject({
+          contextualBlock: { source: 'sdk', authority: 'instruction', operation: 'replace' },
+          content: expect.stringContaining('<reasoning>')
+        });
         expect(records).toContainEqual(
           expect.objectContaining({
             type: 'thought.recorded',

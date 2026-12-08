@@ -10,17 +10,17 @@ afterEach(cleanupCoreFixtures);
 
 describe('Core structured Prompt composition', () => {
   it.each([
-    ['run', [], '4bbcfbafdc7d14bc1dc7d09b49bc0aae991cb08a099a843149068c1183b0be4b'],
+    ['run', [], 'eea63180d9a6404c0c9601d7091159595ce6175221f52318a1382afa616e4bdf'],
     [
       'run',
       ['read', 'exec', 'skill'],
-      '87171f03eddbd938f4b0b72e2a12f7ef8cbcdd241e0791fddb3aadf6844169af'
+      '9e99132ded463f7f1808863d392c0dbc188b1730370836a6165720453ac20313'
     ],
-    ['plan', [], '84bc891464adf2bd757846a8f2b1d80d5288ae35029187925cea662e89566cee'],
+    ['plan', [], '795ac7cc540c57e4caffeb16e42fd3e0984a601b603815db2cadca4a420e7648'],
     [
       'plan',
       ['read', 'exec', 'skill'],
-      'cfa3e4a80a4cee15467ae26ecb962a5bfbbce7bf96a59430701a561b30b2794d'
+      'e217a0a568d1ccc85d9bb613ad8248f28f2d5bfcf7c1458812322a36021fd44c'
     ],
     ['compact', [], 'c6a6854c4b0ebcedd491321822e634e610e55fac3985f27b0b86034bb2a3822d'],
     [

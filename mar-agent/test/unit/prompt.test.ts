@@ -310,7 +310,7 @@ describe('system prompt', () => {
     expect(buildSystemPrompt({ ...input, directTools: [] })).not.toContain(preference);
   });
 
-  it('adds the reasoning guidance only when Thought is directly available', () => {
+  it('keeps Thought guidance fixed in Run and Plan regardless of the tool catalog, not Compact', () => {
     const input = { mode: 'run', platform: 'linux', workspace: '/workspace' } as const;
     const guidance =
       '<reasoning>\nDuring extended reasoning, earlier insights may be lost if left unrecorded.\n\nWhen you reach a conclusion useful for later reasoning - such as confirming a hypothesis, ruling out an approach, or making a decision - use `thought` to record it and its key evidence before moving on.\n\nSkip trivial observations. Do not repeat conclusions already recorded with their supporting evidence.\n</reasoning>';
@@ -320,14 +320,11 @@ describe('system prompt', () => {
       directTools: ['code_exec', 'thought']
     });
     expect(sections.find((section) => section.id === 'core:reasoning')?.text).toBe(guidance);
-    expect(buildSystemPrompt({ ...input, tools: ['exec'] })).not.toContain('<reasoning>');
-    expect(
-      buildSystemPrompt({ ...input, tools: ['thought'], thoughtGuidance: false })
-    ).not.toContain('<reasoning>');
-    expect(
-      buildSystemPrompt({ ...input, tools: ['thought', 'code_exec'], directTools: ['code_exec'] })
-    ).not.toContain('<reasoning>');
-    expect(buildSystemPrompt({ ...input, mode: 'compact', tools: [] })).not.toContain(
+    expect(buildSystemPrompt({ ...input, tools: ['exec'] })).toContain(guidance);
+    expect(buildSystemPrompt({ ...input, mode: 'plan', tools: [], directTools: [] })).toContain(
+      guidance
+    );
+    expect(buildSystemPrompt({ ...input, mode: 'compact', tools: ['thought'] })).not.toContain(
       '<reasoning>'
     );
   });

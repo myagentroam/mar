@@ -1,5 +1,4 @@
 import type { ExecutionMode } from '../runtime/contracts.js';
-import { THOUGHT_TOOL_NAME } from '../runtime/context/thought-contract.js';
 import { renderPromptSections, type PromptPart } from './prompt-sections.js';
 import { compactionPrompt } from './compact.js';
 import {
@@ -25,7 +24,6 @@ interface SystemPromptInput {
   worktreeRoot?: string;
   tools: readonly string[];
   directTools?: readonly string[];
-  thoughtGuidance?: boolean;
   extension?: string | undefined;
 }
 
@@ -41,13 +39,8 @@ export function buildSystemPromptSections(input: SystemPromptInput): readonly Pr
     ['instruction-priority', instructionPriorityPrompt],
     ['safety', securityPrompt],
     ['environment-rules', environmentPrompt(input)],
-    [
-      'reasoning',
-      input.thoughtGuidance !== false &&
-      (input.directTools ?? input.tools).includes(THOUGHT_TOOL_NAME)
-        ? reasoningPrompt
-        : ''
-    ],
+    // Thought is an unconditional Run/Plan builtin, not a model or GC capability.
+    ['reasoning', input.mode === 'compact' ? null : reasoningPrompt],
     ['interaction', input.mode === 'compact' ? null : progressCommunicationPrompt],
     // This model preference belongs to tool-using requests, not the fixed system prefix.
     [
