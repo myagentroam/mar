@@ -109,10 +109,15 @@ export function projectConversationWorkProcesses(turn: NodeConversationTurn): No
     let isStart = false;
     if (visible(item)) {
       const collaboration = isAgentCollaborationMessage(item, turn.userItemId);
+      const compactionProgress =
+        item.kind === 'context_compaction' &&
+        item.status !== 'COMPLETED' &&
+        typeof record(item.payload).mode === 'string';
       const independent =
         !collaboration &&
+        !compactionProgress &&
         (boundaries.has(item.kind) || (item.kind === 'error' && item.parentItemId === null));
-      if (!collaboration) {
+      if (!collaboration && !compactionProgress) {
         // Collaboration may still join the previous work, but ordinary work must start fresh.
         if (item.kind === 'assistant_message') beforeReply ??= current;
         else beforeReply = undefined;

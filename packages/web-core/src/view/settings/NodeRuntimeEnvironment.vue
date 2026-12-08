@@ -27,7 +27,7 @@ const desktopSession = computed(() =>
 );
 const desktopSessionStatus = computed(() => {
   if (desktopSession.value === 'AVAILABLE')
-    return translate('generated.nodeRuntimeEnvironment.desktopSessionAvailable');
+    return translate('generated.nodeRuntimeEnvironment.available');
   if (desktopSession.value === 'UNAVAILABLE')
     return translate('generated.nodeRuntimeEnvironment.desktopSessionUnavailable');
   return translate('generated.nodeRuntimeEnvironment.desktopSessionUnknown');

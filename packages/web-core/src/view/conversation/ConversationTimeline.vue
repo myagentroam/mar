@@ -1527,7 +1527,22 @@ function stepDuration(item: ConversationItem): string | undefined {
           </details>
         </template>
         <template v-else>
-          <details v-if="hasConversationDetail(displayItem.item)">
+          <div
+            v-if="
+              displayItem.item.kind === 'context_compaction' &&
+              conversationPayload(displayItem.item.payload)?.mode
+            "
+            class="conversation-item-heading"
+          >
+            <strong>{{
+              conversationItemText(
+                displayItem.item.kind,
+                displayItem.item.payload,
+                displayItem.item.status
+              )
+            }}</strong>
+          </div>
+          <details v-else-if="hasConversationDetail(displayItem.item)">
             <summary class="mar-disclosure-summary">
               <MarIcon class="mar-disclosure-icon" name="chevron-right" />
               <strong>{{

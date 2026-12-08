@@ -163,7 +163,8 @@ const app = createApp({
             : state === 'CANCELLED'
               ? 'CANCELLED'
               : 'IN_PROGRESS';
-      const stage = state === 'WAITING' || state === 'BLOCKING_WAITING' ? 'WAITING' : undefined;
+      const stage =
+        state === 'READY' ? 'READY' : state === 'BLOCKING_WAITING' ? 'WAITING' : undefined;
       const mode = state === 'BLOCKING_WAITING' ? 'BLOCKING' : 'BACKGROUND';
       const code =
         state === 'FAILED'

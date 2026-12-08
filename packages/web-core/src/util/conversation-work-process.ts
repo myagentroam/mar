@@ -191,6 +191,19 @@ export function conversationWorkProcessProjection(
   >();
   for (const turn of turns) {
     for (const item of turn.items) {
+      if (item.kind === 'context_compaction') {
+        const payload = conversationPayload(item.payload);
+        if (
+          item.status === 'IN_PROGRESS' &&
+          (payload?.stage === 'READY' ||
+            (payload?.mode === 'BACKGROUND' &&
+              turn.status !== 'RUNNING' &&
+              !activeRuns.has(turn.runId ?? '')))
+        )
+          continue;
+        if (payload?.mode === 'BACKGROUND' && ['CANCELLED', 'INTERRUPTED'].includes(item.status))
+          continue;
+      }
       const mounted = visibleItems.has(item);
       const itemFacts = conversationProcessItemFacts(item, mounted);
       if (!itemFacts.visible) continue;
@@ -258,10 +271,11 @@ export function conversationWorkProcessProjection(
             'approval_request',
             'user_input_request',
             'plan',
-            'context_compaction',
             'error',
             'turn_summary'
           ].includes(item.kind) ||
+          (item.kind === 'context_compaction' &&
+            (item.status === 'COMPLETED' || typeof payload?.mode !== 'string')) ||
           (item.kind === 'assistant_message' &&
             typeof payload?.text === 'string' &&
             !!payload.text.trim());

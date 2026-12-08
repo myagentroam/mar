@@ -499,7 +499,14 @@ describe('Installed Compact reasoning prefixes', () => {
           });
           expect(
             blocks.flatMap((block) => block.entries.map((entry) => entry.displayItem.id))
-          ).toEqual(source.items.map((entry) => entry.id));
+          ).toEqual(
+            source.items
+              .filter(
+                (entry) =>
+                  !(entry === source.compact && mode === 'BACKGROUND' && state === 'CANCELLED')
+              )
+              .map((entry) => entry.id)
+          );
           expect(source.before.status).toBe('IN_PROGRESS');
         }
       );
@@ -661,7 +668,7 @@ function processBlock(blocks: ReturnType<typeof conversationWorkProcessBlocks>, 
 
 describe('Conversation work process blocks', () => {
   it.each(['BACKGROUND', 'BLOCKING', undefined])(
-    'seals the preceding process at %s compaction before subsequent work arrives',
+    'seals the preceding process only on installed %s compaction (legacy progress stays compatible)',
     (mode) => {
       const before = item('before', 'reasoning', {
         processGroup: { id: 'before-process', isStart: true },
@@ -678,18 +685,20 @@ describe('Conversation work process blocks', () => {
       expect(blocks).toHaveLength(2);
       expect(blocks[0]).toMatchObject({
         groupId: 'before-process',
-        sealed: true,
-        active: false,
-        status: 'completed'
+        sealed: mode === undefined,
+        active: mode !== undefined,
+        status: mode === undefined ? 'completed' : 'running'
       });
       expect(blocks[1]?.groupId).toBeUndefined();
       expect(blocks[1]?.entries[0]?.displayItem.id).toBe('compact');
 
-      const running = conversationWorkProcessBlocks(
-        [turn([{ ...before, status: 'IN_PROGRESS' }, compact])],
+      const installed = conversationWorkProcessBlocks(
+        [
+          turn([before, { ...compact, status: 'COMPLETED', payload: { mode, phase: 'COMPLETED' } }])
+        ],
         [{ id: runId, status: 'RUNNING' }]
       );
-      expect(running[0]).toMatchObject({ sealed: true, active: true });
+      expect(installed[0]).toMatchObject({ sealed: true, active: false, status: 'completed' });
     }
   );
 

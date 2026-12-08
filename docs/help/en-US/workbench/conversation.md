@@ -29,7 +29,7 @@ On desktop, scroll the wheel over the image area to zoom, then hold the primary 
 
 Within the same conversation segment and aggregation phase, reasoning, ordinary tools, commands, and file changes each share a card positioned at that type's last item. Adding another item of the same type moves the whole group to that item's position, while members retain their original order. Streaming content or status updates to existing items do not move cards. Groups never span segments or user turns, and new activity after an Agent reply does not merge into cards before that reply. Image generation, plans, approvals, and questions remain separate.
 
-Context compaction appears separately and marks a work-process boundary, including background compaction. Subsequent reasoning and tools start a new process instead of merging with earlier records. Compaction status updates do not repeatedly split the process or mean that the current task has ended.
+MAR Agent shows **Background summary** only while it generates an automatic summary. The indicator disappears when generation ends. **Context compaction** appears only when the summary is applied; there is no pending state, and the marker does not mean the task has ended. Generating a summary does not split the work process. Manual compaction applies an available summary directly. If no summary is available, it shows **Compacting context** while generating a new one.
 
 A message from another session that starts a new turn, such as the initial task for a child Agent, appears directly in the conversation with its full source. Rewind and Rollback follow the same availability rules as for other messages in the main conversation.
 

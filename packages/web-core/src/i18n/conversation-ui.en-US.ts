@@ -213,9 +213,8 @@ export const conversationUiEnUS = {
       fileChanges2: '{value0} file changes',
       planItems: '{value0} plan items',
       contextCompacted: 'Context compacted',
-      contextCompactionBackground: 'Compacting context in the background',
-      contextCompactionReady: 'Context compaction ready',
-      contextCompactionWaiting: 'Waiting for context compaction before continuing',
+      contextCompactionBackground: 'Background summary',
+      contextCompactionRunning: 'Compacting context',
       contextCompactionFailed: 'Context compaction failed',
       contextCompactionCancelled: 'Context compaction canceled',
       unrecognizedAgentEvent: 'Unrecognized Agent event'

@@ -1625,7 +1625,7 @@ describe('Conversation Show Aggregation', () => {
   });
 
   it('Uses the item status for context-compaction labels', () => {
-    expect(conversationItemLabel('context_compaction')).toBe('上下文整理');
+    expect(conversationItemLabel('context_compaction')).toBe('上下文压缩');
     expect(conversationItemText('context_compaction', { phase: 'STARTED' }, 'IN_PROGRESS')).toBe(
       '整理中'
     );
@@ -1642,14 +1642,14 @@ describe('Conversation Show Aggregation', () => {
         { phase: 'STARTED', mode: 'BACKGROUND', stage: 'READY' },
         'IN_PROGRESS'
       )
-    ).toBe(zhGeneratedPresentation.contextCompactionReady);
+    ).toBe('');
     expect(
       conversationItemText(
         'context_compaction',
         { phase: 'STARTED', mode: 'BACKGROUND', stage: 'WAITING' },
         'IN_PROGRESS'
       )
-    ).toBe(zhGeneratedPresentation.contextCompactionWaiting);
+    ).toBe(zhGeneratedPresentation.contextCompactionBackground);
     expect(
       conversationItemText(
         'context_compaction',
@@ -1691,7 +1691,7 @@ describe('Conversation Show Aggregation', () => {
         { phase: 'STARTED', mode: 'BACKGROUND', stage: 'WAITING' },
         'IN_PROGRESS'
       )
-    ).toBe(enGeneratedPresentation.contextCompactionWaiting);
+    ).toBe(enGeneratedPresentation.contextCompactionBackground);
   });
 
   it('treats retained post-compaction context usage as unknown but preserves the empty reset baseline', () => {

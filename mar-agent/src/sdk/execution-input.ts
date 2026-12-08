@@ -92,8 +92,12 @@ export function createExecutionInput(input: {
     request: Extract<ExtensionSessionRequest, { kind: 'append' }>,
     call: ExtensionOperationContext
   ): Promise<ExtensionSessionActionResult>;
-  startCompact(): (input?: { focus?: string; async?: boolean }) => CompactFlight;
-  compactContext(): (input?: { focus?: string; async?: boolean }) => Promise<boolean>;
+  startCompact(): (input?: { focus?: string; async?: boolean; manual?: boolean }) => CompactFlight;
+  compactContext(): (input?: {
+    focus?: string;
+    async?: boolean;
+    manual?: boolean;
+  }) => Promise<boolean>;
 }) {
   const {
     host,
@@ -207,8 +211,11 @@ export function createExecutionInput(input: {
       projectCommitted(actualContent, inputRef, inputMetadata);
       const projected = messages.findLast((message) => message.metadata?.recordId === inputRef);
       if (projected) messageSources.set(projected, record);
-      for (const text of content.modelContext ?? content.context ?? [])
-        messages.push({ role: 'user', content: text, contextKind: 'contextual' });
+      for (const text of content.modelContext ?? content.context ?? []) {
+        const message = { role: 'user', content: text, contextKind: 'contextual' } as const;
+        messages.push(message);
+        messageSources.set(message, record);
+      }
       if (metadata.clientMessageId)
         await store.append(sessionId, {
           type: 'input.applied',
@@ -224,11 +231,14 @@ export function createExecutionInput(input: {
         call.signal.throwIfAborted();
         if (request.kind === 'compact') {
           if (request.input.async) {
-            const flight = startCompact()(request.input);
+            const flight = startCompact()({ ...request.input, manual: true });
             entry.start();
             return { changed: await flight.result, executionId };
           }
-          return { changed: await compactContext()(request.input), executionId };
+          return {
+            changed: await compactContext()({ ...request.input, manual: true }),
+            executionId
+          };
         }
         if (request.kind === 'append') {
           const result = await appendExtensionMessage(entry, request, call);

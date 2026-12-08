@@ -340,7 +340,9 @@ for (const theme of ['daylight', 'dark']) {
           runtime.getByText(locale === 'en-US' ? 'Desktop Session' : '桌面会话', { exact: true })
         ).toBeVisible();
         await expect(
-          runtime.getByText(locale === 'en-US' ? 'Accessible' : '可访问', { exact: true })
+          runtime
+            .locator('.runtime-desktop-session')
+            .getByText(locale === 'en-US' ? 'Available' : '可用', { exact: true })
         ).toBeVisible();
         await expect(runtime.locator('.runtime-command-row code')).toHaveText([
           'git',

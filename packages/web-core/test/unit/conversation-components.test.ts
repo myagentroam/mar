@@ -1440,39 +1440,45 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
     expect(html).toMatch(/<summary\b[^>]*class="[^"]*\btask-list-heading\b[^"]*"/u);
   });
 
-  it('renders background, waiting, and completed compaction states without exposing a summary', async () => {
+  it('renders only active background and completed Compact markers without exposing the candidate', async () => {
     const html = await render(ConversationTimeline, {
       ...timelineProps,
       turns: [
-        conversationTurn([
-          conversationItem(
-            'compact-background',
-            'context_compaction',
-            { phase: 'STARTED', summary: null, mode: 'BACKGROUND', stage: 'GENERATING' },
-            'IN_PROGRESS'
-          ),
-          conversationItem(
-            'compact-waiting',
-            'context_compaction',
-            { phase: 'STARTED', summary: null, mode: 'BACKGROUND', stage: 'WAITING' },
-            'IN_PROGRESS'
-          ),
-          conversationItem(
-            'compact-completed',
-            'context_compaction',
-            { phase: 'COMPLETED', summary: null, mode: 'BACKGROUND', retainedContext: true },
-            'COMPLETED'
-          )
-        ])
+        conversationTurn(
+          [
+            conversationItem(
+              'compact-background',
+              'context_compaction',
+              { phase: 'STARTED', summary: null, mode: 'BACKGROUND', stage: 'GENERATING' },
+              'IN_PROGRESS'
+            ),
+            conversationItem(
+              'compact-ready',
+              'context_compaction',
+              {
+                phase: 'STARTED',
+                summary: 'private handoff summary',
+                mode: 'BACKGROUND',
+                stage: 'READY'
+              },
+              'IN_PROGRESS'
+            ),
+            conversationItem(
+              'compact-completed',
+              'context_compaction',
+              { phase: 'COMPLETED', summary: null, mode: 'BACKGROUND', retainedContext: true },
+              'COMPLETED'
+            )
+          ],
+          { status: 'RUNNING' }
+        )
       ]
     });
     expect(html).toContain(
       i18n.global.t('generated.conversationPresentation.contextCompactionBackground')
     );
-    expect(html).toContain(
-      i18n.global.t('generated.conversationPresentation.contextCompactionWaiting')
-    );
-    expect(html).toContain(i18n.global.t('nodeMessages.contextCompacted'));
+    expect(html).not.toContain('compact-ready');
+    expect(html).toContain(i18n.global.t('generated.conversationPresentation.contextCompaction'));
     expect(html).not.toContain('private handoff summary');
   });
 

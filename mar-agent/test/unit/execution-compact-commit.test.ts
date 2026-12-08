@@ -132,7 +132,7 @@ describe('execution compact commit', () => {
       expect(compact.mock.calls[0]?.[1].retainedModelContext?.map(restoreCompactTail)).toEqual(
         tail
       );
-      expect(replace).toHaveBeenCalledWith(tail);
+      expect(replace).toHaveBeenCalledWith(tail, result?.record);
     }
   );
 

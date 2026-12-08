@@ -7,6 +7,8 @@ import { SecretValue, type AgentModelConfiguration } from '../../src/index.js';
 import { createAgentWithAdapter } from '../../src/sdk/agent.js';
 import type { ExecutionHandle, Agent } from '../../src/sdk/types.js';
 import type { AgentExtension } from '../../src/extensions/contracts.js';
+import type { ExtensionCompactContext } from '../../src/extensions/compaction.js';
+import { SESSION_CONTEXT_PROVIDER } from '../../src/extensions/session-context.js';
 import {
   createSubagentExtension,
   SUBAGENT_NATIVE_SERVICE
@@ -81,8 +83,11 @@ async function fixture(
   script: (
     request: ModelRequest,
     index: number
-  ) => AsyncIterable<ModelEvent> | readonly ModelEvent[],
-  generate: (signal: AbortSignal) => Promise<{ summary: string } | undefined>,
+  ) => AsyncIterable<ModelEvent> | readonly ModelEvent[] | Promise<readonly ModelEvent[]>,
+  generate: (
+    signal: AbortSignal,
+    input: ExtensionCompactContext
+  ) => Promise<{ summary: string } | undefined>,
   attach?: (context: Parameters<NonNullable<AgentExtension['attachSession']>>[0]) => void,
   withSubagents = false
 ) {
@@ -100,9 +105,9 @@ async function fixture(
     ...(withSubagents ? { serviceDependencies: [{ key: SUBAGENT_NATIVE_SERVICE }] } : {}),
     attachSession(value) {
       context = value;
-      value.hooks.intercept('compact.generate', async (_input, call) => {
+      value.hooks.intercept('compact.generate', async (input, call) => {
         generations++;
-        return generate(call.signal);
+        return generate(call.signal, input);
       });
       attach?.(value);
     }
@@ -112,7 +117,7 @@ async function fixture(
     configuration,
     async *start(request) {
       const index = requests.push(request);
-      yield* script(request, index);
+      yield* await script(request, index);
     }
   };
   const agent: Agent = await createAgentWithAdapter(
@@ -135,12 +140,281 @@ async function fixture(
     session,
     adapter,
     requests,
+    async reopen(model = configuration) {
+      await agent.dispose();
+      const reopened = await createAgentWithAdapter(
+        {
+          mode: 'normal',
+          host: new LocalAgentHost({ homeDirectory: home, workspace }),
+          models: [model],
+          extensions: [extension]
+        },
+        () => ({ ...adapter, configuration: model })
+      );
+      agents.push(reopened);
+      return reopened.openSession(session.id);
+    },
     generations: () => generations,
     context: () => context
   };
 }
 
 describe('asynchronous Compact', () => {
+  it.each([false, true])(
+    'preserves delivered private history and tool pairs across install and reopen (sidecar fault: %s)',
+    async (fault) => {
+      let data = 'COMPACT_OLD_PRIVATE_DATA';
+      const prepared = barrier();
+      const skillLoad = (name: string, tokens: number): ModelEvent[] => [
+        {
+          type: 'client_tool.call',
+          callId: `load-${name}`,
+          name: 'skill_load',
+          arguments: { name }
+        },
+        { type: 'usage', usage: { inputTokens: tokens, contextInputTokens: tokens } },
+        { type: 'completed', reason: 'tool_use' }
+      ];
+      const f = await fixture(
+        async (_request, index) => {
+          if (index === 1) return skillLoad('older', 100);
+          if (index === 2) return response('older material read', 100);
+          if (index === 3) {
+            data = 'COMPACT_RECENT_PRIVATE_DATA';
+            return skillLoad('recent', 6000);
+          }
+          if (index === 4) {
+            await prepared.promise;
+            data = '';
+            return readCall('recent-evidence', 9000);
+          }
+          return response(`finished-${index}`, 100);
+        },
+        async () => ({ summary: 'A public-safe factual handoff.' }),
+        (context) =>
+          context.services.provide(SESSION_CONTEXT_PROVIDER, {
+            collect: () => [],
+            requestContext: () => ({
+              items: data ? [{ id: 'workspace-facts', content: data }] : []
+            })
+          })
+      );
+      for (const name of ['older', 'recent']) {
+        const dir = join(f.home, '.agents', 'skills', name);
+        await mkdir(dir, { recursive: true });
+        await writeFile(join(dir, 'SKILL.md'), `COMPACT_${name.toUpperCase()}_PRIVATE_SKILL`);
+      }
+      let persisted = false;
+      let refreshFailed = false;
+      let lastWrittenSidecar: Parameters<JsonlSessionStore['writeContextualWorldState']>;
+      let preInstallSidecar: typeof lastWrittenSidecar | undefined;
+      const append = JsonlSessionStore.prototype.append;
+      const compact = JsonlSessionStore.prototype.compact;
+      const write = JsonlSessionStore.prototype.writeContextualWorldState;
+      vi.spyOn(JsonlSessionStore.prototype, 'append').mockImplementation(async function (
+        this: JsonlSessionStore,
+        ...args
+      ) {
+        const record = await append.apply(this, args);
+        if (record.type === 'compact.prepared') prepared.release();
+        return record;
+      });
+      vi.spyOn(JsonlSessionStore.prototype, 'compact').mockImplementation(async function (
+        this: JsonlSessionStore,
+        ...args
+      ) {
+        const record = await compact.apply(this, args);
+        preInstallSidecar = lastWrittenSidecar;
+        persisted = true;
+        return record;
+      });
+      const writes = vi
+        .spyOn(JsonlSessionStore.prototype, 'writeContextualWorldState')
+        .mockImplementation(async function (this: JsonlSessionStore, ...args) {
+          if (fault && persisted && !refreshFailed) {
+            refreshFailed = true;
+            throw new Error('Compact committed but the private projection was not refreshed.');
+          }
+          await write.apply(this, args);
+          lastWrittenSidecar = args;
+        });
+      const inspect = (request: ModelRequest) => {
+        const all = request.messages.map(({ content }) => content);
+        expect(all).not.toContain('COMPACT_OLDER_PRIVATE_SKILL');
+        expect(all.join('\n')).not.toContain('COMPACT_OLD_PRIVATE_DATA');
+        const data = all.findIndex((content) => content.includes('COMPACT_RECENT_PRIVATE_DATA'));
+        const skill = all.findIndex((content) => content.includes('COMPACT_RECENT_PRIVATE_SKILL'));
+        const toolCall = request.messages.findIndex(
+          (message) => message.callId === 'recent-evidence'
+        );
+        expect(data).toBeGreaterThan(-1);
+        expect(skill).toBeGreaterThan(data);
+        expect(toolCall).toBeGreaterThan(skill);
+        expect(
+          all.filter((content) => content.includes('COMPACT_RECENT_PRIVATE_SKILL'))
+        ).toHaveLength(1);
+        expect(
+          all.filter((content) => content.includes('COMPACT_RECENT_PRIVATE_DATA'))
+        ).toHaveLength(1);
+        expect(
+          request.messages
+            .filter((message) => message.callId === 'recent-evidence')
+            .map(({ role }) => role)
+        ).toEqual(['tool_call', 'tool']);
+        return [data, skill, toolCall];
+      };
+      expect(await f.session.run({ prompt: 'Read older guidance.' }).result()).toMatchObject({
+        status: 'completed'
+      });
+      expect(
+        await f.session.run({ prompt: 'Continue with recent guidance.' }).result()
+      ).toMatchObject({ status: 'completed' });
+      expect(persisted).toBe(true);
+      expect(refreshFailed).toBe(fault);
+      inspect(f.requests.at(-1)!);
+      const store = await JsonlSessionStore.open(f.home);
+      try {
+        const checkpoints = (await store.read(f.session.id)).filter((record) =>
+          record.type.startsWith('compact.')
+        );
+        expect(JSON.stringify(checkpoints)).not.toContain('COMPACT_RECENT_PRIVATE');
+        // Simulate a stop before any write of the new generation, including later catalog changes.
+        if (fault) {
+          expect(preInstallSidecar).toBeDefined();
+          await write.apply(store, preInstallSidecar!);
+        }
+      } finally {
+        await store.close();
+      }
+      writes.mockRestore();
+      const reopened = await f.reopen();
+      expect(await reopened.run({ prompt: 'Resume.' }).result()).toMatchObject({
+        status: 'completed'
+      });
+      inspect(f.requests.at(-1)!);
+    }
+  );
+
+  it('rolls the preceding summary into the next candidate and leaves only the latest one active', async () => {
+    const contexts: ExtensionCompactContext[] = [];
+    const f = await fixture(
+      (_request, index) => {
+        if (index === 1) return response('seed-answer', 100);
+        if (index === 2 || index === 4) return readCall(`prepare-${index}`, 6000);
+        if (index === 3 || index === 5) return readCall(`tail-${index}`, 9000);
+        return response('finished', 100);
+      },
+      async (_signal, input) => {
+        contexts.push(input);
+        return { summary: `ROLLING_HANDOFF_${contexts.length}` };
+      }
+    );
+    await f.session.run({ prompt: 'Seed history' }).result();
+    expect(await f.session.run({ prompt: 'Continue work' }).result()).toMatchObject({
+      status: 'completed',
+      finalAnswer: 'finished'
+    });
+    expect(contexts).toHaveLength(2);
+    expect(
+      contexts[1]?.messages.some((message) => message.content.includes('ROLLING_HANDOFF_1'))
+    ).toBe(true);
+    const latest = f.requests.at(-1)!.messages;
+    const summaries = latest.filter((message) => message.contextKind === 'summary');
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]?.content).toContain('ROLLING_HANDOFF_2');
+    expect(
+      latest.filter((message) => message.callId === 'tail-5').map((message) => message.role)
+    ).toEqual(['tool_call', 'tool']);
+  });
+
+  it.each(['same model', 'changed model', 'manual'] as const)(
+    'persists without installing, then handles a cold continuation with %s',
+    async (next) => {
+      const model: AgentModelConfiguration =
+        next === 'changed model'
+          ? {
+              ...configuration,
+              id: 'second',
+              modelId: 'second-provider-model',
+              protocol: 'OPENAI_RESPONSES',
+              contextWindowTokens: 11_000
+            }
+          : configuration;
+      const f = await fixture(
+        async (request, index) => {
+          if (index === 1) return response('OLD_ANSWER', 100);
+          if (index === 2) return readCall('before-restart', 6000);
+          if (index === 3) {
+            await vi.waitFor(() =>
+              expect(
+                f.host.events.some((e) => e.type === 'context.compacting' && e.stage === 'READY')
+              ).toBe(true)
+            );
+            expect(request.messages.some((m) => m.content === 'OLD_ANSWER')).toBe(true);
+            expect(request.messages.some((m) => m.contextKind === 'summary')).toBe(false);
+            return response('UNCOMPRESSED_BEFORE_RESTART', 8999);
+          }
+          if (index === 4 && next !== 'manual') {
+            expect(request.messages.some((m) => m.content === 'UNCOMPRESSED_BEFORE_RESTART')).toBe(
+              true
+            );
+            return readCall('after-restart', 9000);
+          }
+          if (index === 5 && next === 'changed model') {
+            expect(request.messages.some((m) => m.contextKind === 'summary')).toBe(false);
+            return readCall('current-hard-watermark', model.contextWindowTokens * 0.9);
+          }
+          return response('finished', 100);
+        },
+        async () => ({ summary: `HANDOFF_${f.generations()}` })
+      );
+      await f.session.run({ prompt: 'Seed' }).result();
+      expect(await f.session.run({ prompt: 'First work' }).result()).toMatchObject({
+        status: 'completed'
+      });
+      const store = await JsonlSessionStore.open(f.home);
+      try {
+        const before = await store.read(f.session.id);
+        expect(before.filter((r) => r.type === 'compact.prepared')).toHaveLength(1);
+        expect(before.some((r) => r.type === 'compact.completed')).toBe(false);
+        const resumed = await f.reopen(model);
+        const result = await (
+          next === 'manual' ? resumed.compact() : resumed.run({ prompt: 'Second work' })
+        ).result();
+        expect(result.status).toBe('completed');
+        const records = await store.read(f.session.id);
+        const checkpoints = records.filter((r) => r.type === 'compact.completed');
+        expect(checkpoints).toHaveLength(1);
+        expect(checkpoints[0]).toMatchObject({
+          payload: { summary: 'HANDOFF_1', automatic: next !== 'manual' }
+        });
+        expect(f.generations()).toBe(1);
+        const tail =
+          next === 'manual'
+            ? (
+                await restoreMessages(
+                  store,
+                  f.session.id,
+                  (await store.readExecutionState(f.session.id)).contextRecords,
+                  { includeImages: false }
+                )
+              ).messages
+            : f.requests.at(-1)!.messages;
+        expect(tail.filter((m) => m.content === 'UNCOMPRESSED_BEFORE_RESTART')).toHaveLength(1);
+        const tailCalls = ['before-restart'];
+        if (next !== 'manual') tailCalls.push('after-restart');
+        if (next === 'changed model') tailCalls.push('current-hard-watermark');
+        for (const callId of tailCalls)
+          expect(tail.filter((m) => m.callId === callId).map((m) => m.role)).toEqual([
+            'tool_call',
+            'tool'
+          ]);
+        expect(tail.filter((m) => m.contextKind === 'summary')).toHaveLength(1);
+      } finally {
+        await store.close();
+      }
+    }
+  );
   it.each([8500, 9000])(
     'does not start Compact for a final answer at %i tokens',
     async (tokens) => {
@@ -182,8 +456,13 @@ describe('asynchronous Compact', () => {
       const generated = barrier(),
         release = barrier();
       const f = await fixture(
-        (_request, index) =>
-          index === 1 ? response('original answer', 8500, 'pause') : response('finished', 100),
+        async (_request, index) => {
+          if (index === 1) return response('original answer', 8500, 'pause');
+          await vi.waitFor(() =>
+            expect(f.host.events.some((e) => e.type === 'context.compact_failed')).toBe(true)
+          );
+          return response('finished', 100);
+        },
         async () => {
           generated.release();
           await release.promise;
@@ -225,8 +504,8 @@ describe('asynchronous Compact', () => {
         const reopened = await JsonlSessionStore.open(f.home);
         try {
           expect(
-            (await reopened.read(f.session.id)).some(
-              (record) => record.type === 'compact.completed'
+            (await reopened.read(f.session.id)).some((record) =>
+              ['compact.completed', 'compact.prepared'].includes(record.type)
             )
           ).toBe(false);
         } finally {
@@ -340,7 +619,7 @@ describe('asynchronous Compact', () => {
       const f = await fixture(
         (_request, index) => {
           f.adapter.createTurnSession = () => ({ start, close });
-          return index === 1 ? readCall('read-before-compact', 8500) : response('finished', 100);
+          return index === 1 ? readCall('read-before-compact', 9000) : response('finished', 100);
         },
         async (signal) => {
           extensionStarted.release();
@@ -361,12 +640,13 @@ describe('asynchronous Compact', () => {
       ]);
       if (outcome === 'cancel') await handle.cancel();
       await handle.result();
-      expect(close).toHaveBeenCalledTimes(1);
-      expect(start).toHaveBeenCalledTimes(outcome === 'failure' ? 1 : 0);
+      const expectedAttempts = 1; // A direct jump to the hard gate needs no speculative request.
+      expect(close).toHaveBeenCalledTimes(expectedAttempts);
+      expect(start).toHaveBeenCalledTimes(outcome === 'failure' ? expectedAttempts : 0);
       expect(f.host.events.filter((event) => event.type === 'context.compacted')).toHaveLength(
         outcome === 'success' ? 1 : 0
       );
-      expect(f.generations()).toBe(1);
+      expect(f.generations()).toBe(expectedAttempts);
     }
   );
 
@@ -397,7 +677,7 @@ describe('asynchronous Compact', () => {
         if (index === 3) {
           requestStarted.release();
           await releaseRequest.promise;
-          yield* response('interim', 8500);
+          yield* response('interim', 9000);
           return;
         }
         releaseCompact.release();
@@ -424,6 +704,7 @@ describe('asynchronous Compact', () => {
     });
     expect(receipt.status).toBe('accepted');
     receivedId = receipt.status === 'accepted' ? receipt.entry.recordId : undefined;
+    releaseCompact.release();
     releaseRequest.release();
     expect(await handle.result()).toMatchObject({ status: 'completed' });
     const store = await JsonlSessionStore.open(f.home);
@@ -515,16 +796,25 @@ describe('asynchronous Compact', () => {
     ).toBeUndefined();
   });
 
-  it.each([8499, 8500])(
-    'starts automatically at the exact 85 percent boundary when tools continue the task: %i',
+  it.each([5999, 6000])(
+    'starts automatically at the capped preparation watermark when tools continue the task: %i',
     async (tokens) => {
       const f = await fixture(
-        (_request, index) =>
-          index === 1 ? readCall('read-before-continuing', tokens) : response('answer', 100),
+        async (_request, index) => {
+          if (index === 1) return readCall('read-before-continuing', tokens);
+          if (tokens === 6000)
+            await vi.waitFor(() =>
+              expect(
+                f.host.events.some((e) => e.type === 'context.compacting' && e.stage === 'READY')
+              ).toBe(true)
+            );
+          return response('answer', 100);
+        },
         async () => ({ summary: 'HANDOFF' })
       );
       expect((await f.session.run({ prompt: 'Task' }).result()).status).toBe('completed');
-      expect(f.generations()).toBe(tokens < 8500 ? 0 : 1);
+      expect(f.generations()).toBe(tokens < 6000 ? 0 : 1);
+      expect(f.host.events.some((e) => e.type === 'context.compacted')).toBe(false);
     }
   );
 
@@ -600,7 +890,7 @@ describe('asynchronous Compact', () => {
     }
   });
 
-  it('continues at 85, awaits the same generation at 90, and restores the complete tool suffix once', async () => {
+  it('continues above preparation, awaits the same generation at 90, and restores the complete tool suffix once', async () => {
     const generated = barrier();
     const release = barrier();
     const third = barrier();
@@ -882,12 +1172,13 @@ describe('asynchronous Compact', () => {
   it('keeps a committed Compact successful if its recoverable sidecar refresh fails', async () => {
     const f = await fixture(
       (_request, index) =>
-        index === 1 ? readCall('read-before-compact', 8500) : response('answer', 100),
+        index === 1 ? readCall('read-before-compact', 9000) : response('answer', 100),
       async () => ({ summary: 'COMMITTED_HANDOFF' })
     );
     const compact = JsonlSessionStore.prototype.compact;
     const write = JsonlSessionStore.prototype.writeContextualWorldState;
     let committed = false;
+    let failedRefresh = false;
     const compactSpy = vi
       .spyOn(JsonlSessionStore.prototype, 'compact')
       .mockImplementation(async function (this: JsonlSessionStore, ...args) {
@@ -898,12 +1189,16 @@ describe('asynchronous Compact', () => {
     const writeSpy = vi
       .spyOn(JsonlSessionStore.prototype, 'writeContextualWorldState')
       .mockImplementation(async function (this: JsonlSessionStore, ...args) {
-        if (committed) throw new Error('Injected sidecar failure.');
+        if (committed && !failedRefresh) {
+          failedRefresh = true;
+          throw new Error('Injected sidecar failure.');
+        }
         return write.apply(this, args);
       });
     try {
       expect((await f.session.run({ prompt: 'Finish' }).result()).status).toBe('completed');
       expect(committed).toBe(true);
+      expect(failedRefresh).toBe(true);
       expect(f.host.events.filter((event) => event.type === 'context.compacted')).toHaveLength(1);
       expect(f.host.events.filter((event) => event.type === 'context.compact_failed')).toHaveLength(
         0
@@ -939,44 +1234,38 @@ describe('asynchronous Compact', () => {
     ).toBe(true);
   });
 
-  it('waits for a running generation before the Execution result and terminal event', async () => {
+  it('cancels unfinished speculative generation on normal completion without installing it', async () => {
     const generated = barrier();
-    const release = barrier();
+    const cancelled = barrier();
     const f = await fixture(
-      (_request, index) =>
-        index === 1 ? readCall('read-before-final', 8500) : response('final-answer', 100),
-      async () => {
+      async (_request, index) => {
+        if (index === 1) return readCall('read-before-final', 8500);
+        await generated.promise;
+        return response('final-answer', 100);
+      },
+      async (signal) => {
         generated.release();
-        await release.promise;
-        return { summary: 'READY_HANDOFF' };
+        await new Promise<void>((resolve) =>
+          signal.addEventListener('abort', () => resolve(), { once: true })
+        );
+        cancelled.release();
+        return { summary: 'MUST_NOT_PERSIST' };
       }
     );
-    let settled = false;
-    const result = f.session
-      .run({ prompt: 'Finish the task' })
-      .result()
-      .then((value) => {
-        settled = true;
-        return value;
-      });
+    expect(await f.session.run({ prompt: 'Finish the task' }).result()).toMatchObject({
+      status: 'completed',
+      finalAnswer: 'final-answer'
+    });
+    await cancelled.promise;
+    expect(f.host.events.some((event) => event.type === 'context.compacted')).toBe(false);
+    const store = await JsonlSessionStore.open(f.home);
     try {
-      await generated.promise;
-      await vi.waitFor(() =>
-        expect(f.host.events).toContainEqual(
-          expect.objectContaining({ type: 'message.completed', text: 'final-answer' })
-        )
+      expect((await store.read(f.session.id)).some((r) => r.type === 'compact.prepared')).toBe(
+        false
       );
-      expect(settled).toBe(false);
-      expect(f.host.events.some((event) => event.type === 'execution.completed')).toBe(false);
     } finally {
-      release.release();
-      expect((await result).status).toBe('completed');
+      await store.close();
     }
-    const compacted = f.host.events.findIndex((event) => event.type === 'context.compacted');
-    expect(compacted).toBeGreaterThan(-1);
-    expect(
-      f.host.events.findIndex((event) => event.type === 'execution.completed')
-    ).toBeGreaterThan(compacted);
   });
 
   it('routes external true/false requests into one operation without another main loop', async () => {
@@ -1142,9 +1431,14 @@ describe('asynchronous Compact', () => {
     }
   });
 
-  it.each(['sdk', 'core'] as const)(
-    'honors a %s blocking join admitted by request middleware before sampling its rebuilt context',
-    async (api) => {
+  it.each([
+    ['sdk', false],
+    ['sdk', true],
+    ['core', false],
+    ['core', true]
+  ] as const)(
+    'honors a %s manual Compact admitted by request middleware (candidate ready: %s)',
+    async (api, ready) => {
       const release = barrier();
       const hookEntered = barrier();
       const continueHook = barrier();
@@ -1163,6 +1457,14 @@ describe('asynchronous Compact', () => {
           requested = true;
           hookEntered.release();
           await continueHook.promise;
+          if (ready) {
+            release.release();
+            await vi.waitFor(() =>
+              expect(f.host.events).toContainEqual(
+                expect.objectContaining({ type: 'context.compacting', stage: 'READY' })
+              )
+            );
+          }
           if (api === 'sdk') blocking = f.session.compact({ async: false });
           else await f.context().session!.compact({ async: false });
           release.release();
@@ -1187,7 +1489,7 @@ describe('asynchronous Compact', () => {
           expect(
             (await f.context().session!.inspect()).operations
               .filter((entry) => entry.kind === 'compact')
-              .every((entry) => entry.status === 'completed')
+              .some((entry) => entry.status === 'completed' && entry.changed === true)
           ).toBe(true);
         expect(f.requests).toHaveLength(3);
         expect(
@@ -1195,7 +1497,17 @@ describe('asynchronous Compact', () => {
             message.content.includes('LATE_BLOCKING_HANDOFF')
           )
         ).toBe(true);
-        expect(f.generations()).toBe(1);
+        expect(f.generations()).toBe(ready ? 1 : 2);
+        if (ready) {
+          const installed = f.host.events.findLast((event) => event.type === 'context.compacted');
+          expect(installed).toMatchObject({ async: false, retainedContext: true });
+          expect(f.host.events).not.toContainEqual(
+            expect.objectContaining({
+              type: 'context.compacting',
+              compactionId: installed?.compactionId
+            })
+          );
+        }
         const dispatched = await f.context().session.captureRequest();
         expect(dispatched).not.toEqual(before);
         expect(JSON.stringify(dispatched!.request)).toContain('LATE_BLOCKING_HANDOFF');
@@ -1206,6 +1518,10 @@ describe('asynchronous Compact', () => {
           const restored = await restoreMessages(store, f.session.id, records, {
             includeImages: false
           });
+          if (ready)
+            expect(
+              restored.messages.filter((message) => message.callId === 'read').map((m) => m.role)
+            ).toEqual(['tool_call', 'tool']);
           expect(
             restored.messages.filter((message) => message.content.includes('LATE_BLOCKING_HANDOFF'))
           ).toHaveLength(1);
@@ -1288,8 +1604,11 @@ describe('asynchronous Compact', () => {
   it('cancels and drains generation before publishing Execution cancellation', async () => {
     const generated = barrier();
     const f = await fixture(
-      (_request, index) =>
-        index === 1 ? readCall('read-before-cancellation', 8500) : response('final-answer', 100),
+      async (_request, index) => {
+        if (index === 1) return readCall('read-before-cancellation', 8500);
+        await generated.promise;
+        return response('final-answer', 100);
+      },
       async (signal) => {
         generated.release();
         await new Promise<void>((_resolve, reject) => {
@@ -1355,7 +1674,8 @@ describe('asynchronous Compact', () => {
     const f = await fixture(
       (request, index) => {
         if (request.toolChoice === 'none') return [{ type: 'completed', reason: 'max_output' }];
-        return index === 1 ? response('seed', 100) : readCall('blocked-read', 9000);
+        if (index === 1) return response('seed', 100);
+        return index === 2 ? readCall('prepare-read', 8500) : readCall('blocked-read', 9000);
       },
       async () => {
         throw new Error('Generator unavailable');
@@ -1365,7 +1685,7 @@ describe('asynchronous Compact', () => {
     const result = await f.session.run({ prompt: 'Read and continue' }).result();
     expect(result.status).toBe('failed');
     expect(f.generations()).toBe(2);
-    expect(f.requests.filter((request) => request.toolChoice !== 'none')).toHaveLength(2);
+    expect(f.requests.filter((request) => request.toolChoice !== 'none')).toHaveLength(3);
     expect(f.host.events.some((event) => event.type === 'context.compacted')).toBe(false);
   });
 });

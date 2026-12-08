@@ -71,7 +71,7 @@ class ContextGcAdapter implements ModelAdapter {
     readonly configuration = model,
     initialCall = 0,
     readonly filePath = 'large.txt',
-    readonly options: { readonly thought?: false; readonly finalCall?: number } = {}
+    readonly options: { readonly thought?: boolean; readonly finalCall?: number } = {}
   ) {
     this.call = initialCall;
   }
@@ -85,13 +85,17 @@ class ContextGcAdapter implements ModelAdapter {
     };
   }
   async *start(request: ModelRequest): AsyncIterable<ModelEvent> {
+    if (request.toolChoice === 'none') {
+      yield { type: 'text.completed', itemId: 'compact', text: 'Fixture summary' };
+      yield { type: 'completed', reason: 'completed' };
+      return;
+    }
     this.requests.push(request);
     const call = ++this.call;
     const finalCall = this.options.finalCall ?? finalFixtureRollout;
     const thought =
       call === lastFixtureToolRollout &&
-      this.configuration.contextGcMode === 'with_thought' &&
-      this.options.thought !== false;
+      (this.options.thought ?? this.configuration.contextGcMode === 'with_thought');
     await request.onAttemptDiagnostic?.({
       protocol: 'ANTHROPIC_MESSAGES',
       transport: 'HTTP',
@@ -254,7 +258,7 @@ describe('context GC runtime integration', () => {
   });
 
   it.each([undefined, 'auto', 'off', 'with_thought'] as const)(
-    'honors model GC setting %s in a real SDK run',
+    'keeps Thought available and honors GC setting %s in a real SDK run',
     async (setting) => {
       const home = await mkdtemp(join(tmpdir(), 'mar-gc-model-setting-'));
       homes.push(home);
@@ -263,7 +267,7 @@ describe('context GC runtime integration', () => {
         ...model,
         contextGcMode: setting
       };
-      const adapter = new ContextGcAdapter(configured);
+      const adapter = new ContextGcAdapter(configured, 0, 'large.txt', { thought: true });
       const gc = vi.spyOn(ContextGcRuntime.prototype, 'run');
       const agent = await createMarAgent(
         {
@@ -289,12 +293,27 @@ describe('context GC runtime integration', () => {
         const guidance = adapter.requests[0]?.messages.find(
           (message) => message.contextualBlock?.id === 'core:reasoning'
         );
-        expect(guidance !== undefined).toBe(setting === 'with_thought');
+        expect(adapter.requests[0]?.tools.map(({ name }) => name)).toContain('thought');
         if (setting === 'with_thought') {
           expect(guidance).toMatchObject({
             contextualBlock: { source: 'sdk', authority: 'instruction', operation: 'replace' },
             content: expect.stringContaining('<reasoning>')
           });
+        } else expect(guidance).toBeUndefined();
+        expect(records).toContainEqual(
+          expect.objectContaining({
+            type: 'thought.recorded',
+            payload: expect.objectContaining({ title: 'File updated' })
+          })
+        );
+        const thoughtCallId = `thought-${lastFixtureToolRollout}`;
+        expect(
+          adapter.requests.at(-1)?.messages.filter(({ callId }) => callId === thoughtCallId)
+        ).toEqual([
+          expect.objectContaining({ role: 'tool_call', name: 'thought' }),
+          expect.objectContaining({ role: 'tool', content: '{"status":"recorded"}' })
+        ]);
+        if (setting === 'with_thought') {
           const contextInputTokens = fixtureInputTokens(lastFixtureToolRollout - 1);
           const priorUsage = records.find(
             (record) =>
@@ -307,13 +326,6 @@ describe('context GC runtime integration', () => {
             trigger: { usageSequence: priorUsage!.sequence, contextInputTokens }
           });
           expect(gc).toHaveBeenCalledTimes(1);
-          expect(adapter.requests.at(-1)?.messages).toContainEqual(
-            expect.objectContaining({
-              role: 'tool_call',
-              name: 'thought',
-              callId: `thought-${lastFixtureToolRollout}`
-            })
-          );
         } else if (setting === 'auto') expect(gc).toHaveBeenCalled();
         else expect(gc).not.toHaveBeenCalled();
       } finally {

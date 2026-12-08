@@ -31,6 +31,7 @@ import type { AgentEvent } from '../runtime/events.js';
 import type { ResolvedModelConfiguration } from './model-runtime.js';
 import type { SessionExecution, SessionExecutionContext } from './session-execution.js';
 import { SessionModelAdapters } from './session-model-adapters.js';
+import { recoverCompactWorldTail } from '../runtime/compaction/world-tail.js';
 
 /** Owns warm Session state and serializes private context writes from Executions and retained cells. */
 export class SessionRuntime {
@@ -41,6 +42,7 @@ export class SessionRuntime {
   readonly scheduleTool = createSessionToolScheduler();
   readonly #modelAdapters: SessionModelAdapters;
   #contextualWorldState: ContextualWorldState | undefined;
+  #compactSidecarDirty = false;
   #pendingSkillContext = new Map<string, string>();
   #contextualWrite: Promise<void> | undefined;
   #inputs: SessionInputCoordinator | undefined;
@@ -113,6 +115,7 @@ export class SessionRuntime {
     this.#modelAdapters.setGeneration(generation);
     this.#todo = undefined;
     this.#contextualWorldState = undefined;
+    this.#compactSidecarDirty = false;
     this.#pendingSkillContext.clear();
     this.#inputs = undefined;
     this.#requestSnapshots = undefined;
@@ -144,6 +147,7 @@ export class SessionRuntime {
         );
       }
       this.#pendingSkillContext = pending;
+      this.#compactSidecarDirty = false;
     });
   }
 
@@ -164,10 +168,28 @@ export class SessionRuntime {
           if (pending.get(name) === content) pending.delete(name);
       }
       // Once a Compact checkpoint commits, its generation wins even if the sidecar write fails.
-      if (options?.checkpoint) this.#contextualWorldState = world;
+      if (options?.checkpoint) {
+        this.#contextualWorldState = world;
+        this.#compactSidecarDirty = true;
+      }
       await persistContextualWorldState(store, this.storedSession.id, world, pending);
       this.#contextualWorldState = world;
       this.#pendingSkillContext = pending;
+      this.#compactSidecarDirty = false;
+    });
+  }
+
+  ensureCompactTailSource(store: Pick<SessionStore, 'writeContextualWorldState'>): Promise<void> {
+    return this.#withContextualWrite(async () => {
+      // A later Compact can reference the current generation only after its sidecar exists.
+      if (!this.#compactSidecarDirty || !this.#contextualWorldState) return;
+      await persistContextualWorldState(
+        store,
+        this.storedSession.id,
+        this.#contextualWorldState,
+        this.#pendingSkillContext
+      );
+      this.#compactSidecarDirty = false;
     });
   }
 
@@ -276,6 +298,7 @@ export class SessionRuntime {
     const generation = latestContextualWorldStateGeneration(state.contextRecords);
     const payload = await store.readContextualWorldState(sessionId);
     const persisted = parsePersistedContextualWorldState(payload);
+    const checkpoint = state.contextRecords.findLast((record) => record.recordId === generation);
     if (this.#contextualWorldState === undefined)
       this.#pendingSkillContext = parsePendingSkillContext(payload);
     const world =
@@ -289,7 +312,10 @@ export class SessionRuntime {
               initialized: false,
               instructionSnapshot: undefined,
               resourceSnapshot: undefined,
-              entries: recoverLoadedSkillEntries(persisted, state.contextRecords)
+              entries:
+                checkpoint?.type === 'compact.completed'
+                  ? recoverCompactWorldTail(persisted, checkpoint)
+                  : recoverLoadedSkillEntries(persisted, state.contextRecords)
             };
     this.#contextualWorldState = world;
     return { todo, contextRecords: state.contextRecords, generation, world };

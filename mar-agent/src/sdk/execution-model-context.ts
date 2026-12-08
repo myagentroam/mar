@@ -83,6 +83,7 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
   };
   const resetCompactWorldState = async (
     generation: string,
+    retainedWorld: ContextualWorldState['entries'],
     committed?: { readonly resources: string | undefined }
   ) => {
     instructionInsertIndex = contextualInstructionInsertIndex(messages);
@@ -91,6 +92,7 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
       instructionContent: ports.renderInstructions(true),
       resourceSnapshot: committed ? committed.resources : await ports.retainedResourceSnapshot()
     });
+    next.entries.push(...retainedWorld);
     if (!committed) await commitWorldState(next);
     else {
       // The checkpoint is authoritative; its sidecar is recoverable on restart.
@@ -105,13 +107,14 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
   const recordEnvironment = async () => {
     const message = environmentContextUpdate(ports.environment(), recordedEnvironment);
     if (!message) return;
-    await store.append(sessionId, {
+    const record = await store.append(sessionId, {
       type: 'context.environment',
       payload: { version: 1, state: ports.environment() },
       executionId,
       turnId
     });
     messages.push(message);
+    messageSources.set(message, record);
     recordedEnvironment = ports.environment();
   };
   const syncCatalogWorldState = async (index = instructionInsertIndex) => {
@@ -170,22 +173,20 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
     async initializeWorldState() {
       instructionInsertIndex =
         mode === 'compact' ? contextualInstructionInsertIndex(messages) : messages.length;
-      // A stale sidecar can recover only Skill entries; their old anchors belong to the pre-GC history.
-      if (!worldState.initialized && worldState.entries.length)
+      const restoringCompact = contextRecords.some(
+        (record) =>
+          record.recordId === contextualWorldStateGeneration &&
+          compactSummaryFromCheckpoint(record) !== undefined
+      );
+      // A stale GC sidecar recovers Skill entries without their pre-GC anchors.
+      if (!worldState.initialized && !restoringCompact && worldState.entries.length)
         worldState = {
           ...worldState,
           entries: worldState.entries.map((entry) => ({ ...entry, index: messages.length }))
         };
       // Only the latest Compact may rebuild missing sidecar resources, never a GC boundary.
-      if (
-        !worldState.initialized &&
-        contextRecords.some(
-          (record) =>
-            record.recordId === contextualWorldStateGeneration &&
-            compactSummaryFromCheckpoint(record) !== undefined
-        )
-      )
-        await resetCompactWorldState(contextualWorldStateGeneration!);
+      if (!worldState.initialized && restoringCompact)
+        await resetCompactWorldState(contextualWorldStateGeneration!, worldState.entries);
       const nextInstructionWorldState = updateContextualWorldState(
         worldState,
         instructionInsertIndex,
@@ -240,7 +241,8 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
       recordId: string,
       replacementHistory: ReturnType<typeof buildCompactedHistory>,
       retainedModelContext: readonly ModelMessage[],
-      resources: string | undefined
+      resources: string | undefined,
+      retainedWorld: ContextualWorldState['entries']
     ) {
       ports.resetGc();
       ports.restoreMcp();
@@ -259,7 +261,7 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
             ...(message.metadata ? { metadata: message.metadata } : {})
           }))
       );
-      await resetCompactWorldState(recordId, { resources });
+      await resetCompactWorldState(recordId, retainedWorld, { resources });
     },
     async adoptGcCheckpoint(committed: ContextGcCommitResult, appendBoundary: number) {
       ports.resetContinuation();

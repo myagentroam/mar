@@ -171,7 +171,6 @@ export const resourceDetailsZhCN = {
     },
     nodeRuntimeEnvironment: {
       desktopSession: '桌面会话',
-      desktopSessionAvailable: '可访问',
       desktopSessionUnavailable: '不可访问',
       desktopSessionUnknown: '未确认',
       available: '可用',

@@ -13,13 +13,17 @@ export async function commitExecutionCompaction(input: {
   readonly messages: readonly SessionModelMessage[];
   readonly generation: string | undefined;
   readonly messageSources: WeakMap<SessionModelMessage, SessionRecord>;
-  draft(): Omit<SessionStoreCompactInput, 'retainedModelContext' | 'inlineMediaState'>;
+  draft(
+    translateTailAnchor: (index: number) => number
+  ):
+    | Omit<SessionStoreCompactInput, 'retainedModelContext' | 'inlineMediaState'>
+    | Promise<Omit<SessionStoreCompactInput, 'retainedModelContext' | 'inlineMediaState'>>;
   readonly checkpoint: ResourceInputProjection['checkpoint'];
   readonly withProjection: <T>(action: () => Promise<T>) => Promise<T>;
   readonly pendingDiscoveryNames: (message: SessionModelMessage) => readonly string[];
   readonly currentGeneration: () => string | undefined;
   readonly recordCommit: (recordId: string) => void;
-  readonly replace: (retained: SessionModelMessage[]) => void;
+  readonly replace: (retained: SessionModelMessage[], record: SessionRecord) => void;
 }) {
   return input.withProjection(async () => {
     input.signal.throwIfAborted();
@@ -29,21 +33,24 @@ export async function commitExecutionCompaction(input: {
     )
       throw new AgentError('MAR_AGENT_COMPACT_STALE', 'The compaction prefix has changed.');
     if (input.prefix.length === 0) return undefined;
-    const retained = [
-      ...input.prefix.flatMap((message) => {
-        const receipt = message.mcpDiscovery;
-        if (!receipt) return [];
-        const names = input.pendingDiscoveryNames(message);
-        if (!names.length) return [];
-        // Do not preserve delivered definitions only because a sibling is pending.
-        return names.length === receipt.names.length
-          ? [message]
-          : [{ ...message, mcpDiscovery: { id: receipt.id, names } }];
-      }),
-      ...input.messages
-        .slice(input.prefix.length)
-        .filter((message) => message.contextKind !== 'private' || message.role === 'provider')
-    ];
+    const pendingDiscovery = input.prefix.flatMap((message) => {
+      const receipt = message.mcpDiscovery;
+      if (!receipt) return [];
+      const names = input.pendingDiscoveryNames(message);
+      if (!names.length) return [];
+      // Do not preserve delivered definitions only because a sibling is pending.
+      return names.length === receipt.names.length
+        ? [message]
+        : [{ ...message, mcpDiscovery: { id: receipt.id, names } }];
+    });
+    const retained = [...pendingDiscovery];
+    const tailAnchors = [retained.length];
+    for (const message of input.messages.slice(input.prefix.length)) {
+      if (message.contextKind !== 'private' || message.role === 'provider') retained.push(message);
+      tailAnchors.push(retained.length);
+    }
+    const translateTailAnchor = (index: number) =>
+      tailAnchors[Math.max(0, Math.min(index - input.prefix.length, tailAnchors.length - 1))]!;
     const retainedModelContext = retained.map((message) => {
       const source = input.messageSources.get(message);
       const saved =
@@ -73,14 +80,14 @@ export async function commitExecutionCompaction(input: {
     const record = await input.store.compact(
       input.sessionId,
       {
-        ...input.draft(),
+        ...(await input.draft(translateTailAnchor)),
         inlineMediaState: input.checkpoint(retained),
         retainedModelContext
       },
       { signal: input.signal }
     );
     input.recordCommit(record.recordId);
-    input.replace(retained);
+    input.replace(retained, record);
     return { record, retained };
   });
 }

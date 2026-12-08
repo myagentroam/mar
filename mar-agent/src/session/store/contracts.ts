@@ -77,6 +77,7 @@ export interface SessionStoreCompactInput {
   summary: string;
   replacementHistory?: readonly CompactHistoryMessage[];
   retainedModelContext?: readonly ModelMessage[];
+  worldTail?: import('../../runtime/compaction/world-tail.js').CompactWorldTail;
   inlineMediaState?: import('../inline-media.js').InlineMediaState;
   pendingInputs?: readonly SessionRecord[];
   snapshotRecordId?: string;

@@ -4,6 +4,7 @@ import { AgentError } from '../../error.js';
 export interface CompactFlight {
   readonly id: string;
   readonly focus: string | undefined;
+  readonly speculative?: boolean;
   readonly result: Promise<boolean>;
 }
 
@@ -28,6 +29,15 @@ export class CompactCoordinator {
     return this.#flight?.waiting === true;
   }
 
+  get speculative(): boolean {
+    return this.#flight?.speculative === true;
+  }
+
+  get unfinishedSpeculationId(): string | undefined {
+    const flight = this.#flight;
+    return flight?.speculative && !flight.settled ? flight.id : undefined;
+  }
+
   assertNotReentrant(): void {
     if (this.#owner.getStore())
       throw new AgentError('MAR_AGENT_COMPACT_REENTRANT', 'Recursive compaction is not allowed.');
@@ -36,17 +46,22 @@ export class CompactCoordinator {
   start(
     id: string,
     focus: string | undefined,
-    run: (prepare: () => Promise<void>, signal: AbortSignal) => Promise<boolean>
+    run: (prepare: () => Promise<void>, signal: AbortSignal) => Promise<boolean>,
+    speculative = false
   ): CompactFlight {
     this.assertNotReentrant();
-    if (this.#flight) {
-      if (focus !== undefined && focus !== this.#flight.focus)
+    const previous = this.#flight;
+    if (previous && !(previous.speculative && !speculative)) {
+      if (focus !== undefined && focus !== previous.focus)
         throw new AgentError(
           'MAR_AGENT_COMPACT_CONFLICT',
           'A different compaction is already active.'
         );
-      return this.#flight;
+      return previous;
     }
+    previous?.controller.abort(
+      new AgentError('MAR_AGENT_CANCELLED', 'Background summary superseded.')
+    );
     let ready!: () => void;
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -56,6 +71,7 @@ export class CompactCoordinator {
     const flight = {
       id,
       focus,
+      speculative,
       controller,
       prepared: false,
       settled: false,
@@ -71,6 +87,9 @@ export class CompactCoordinator {
     controller.signal.addEventListener('abort', abort, { once: true });
     flight.result = this.#owner.run(id, async () => {
       try {
+        // Explicit Compact replaces speculation, but never overlaps its generation or cleanup.
+        if (previous) await previous.result.catch(() => undefined);
+        controller.signal.throwIfAborted();
         return await run(async () => {
           controller.signal.throwIfAborted();
           flight.prepared = true;
@@ -82,7 +101,6 @@ export class CompactCoordinator {
         flight.settled = true;
         ready();
         controller.signal.removeEventListener('abort', abort);
-        this.#owner.disable();
       }
     });
     // The result remains observable at the next checkpoint, including asynchronous failures.

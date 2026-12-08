@@ -5064,8 +5064,11 @@ describe('agent runtime', () => {
     const session = await agent.createSession({ workspace });
     await session.run({ prompt: 'first' }).result();
     await session.run({ prompt: 'second' }).result();
-    await session.compact().result();
-    const compactRequest = adapter.requests.find((request) => request.toolChoice === 'none')!;
+    const beforeManual = adapter.requests.length;
+    expect((await session.compact().result()).status).toBe('completed');
+    const compactRequest = adapter.requests
+      .slice(beforeManual)
+      .find((request) => request.toolChoice === 'none')!;
     expect(baseMessages(compactRequest)).toHaveLength(2);
     expect(JSON.stringify(compactRequest.messages)).not.toContain('<mar_environment>');
     await agent.dispose();
