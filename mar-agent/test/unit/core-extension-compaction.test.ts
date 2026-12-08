@@ -189,7 +189,13 @@ describe('Core compact generation extension', () => {
       const compact = compactExtension(() => undefined);
       const f = await compactFixture({
         extensions: [compact.extension],
-        model: { protocol, codeMode, contextWindowTokens: 50_000, maxOutputTokens: 1_000 },
+        model: {
+          protocol,
+          codeMode,
+          contextGcMode: 'off',
+          contextWindowTokens: 50_000,
+          maxOutputTokens: 1_000
+        },
         script: (request, index) =>
           request.toolChoice === 'none'
             ? modelSummary('SAFE_NATIVE_HANDOFF')
@@ -226,6 +232,12 @@ describe('Core compact generation extension', () => {
       const previous = f.adapter.requests[f.adapter.requests.indexOf(native) - 1]!;
       expect(native).toBeDefined();
       expect(JSON.stringify(previous.messages)).toContain('ENV_RULE_MARKER');
+      expect(previous.messages.map(({ contextualBlock }) => contextualBlock?.id)).toContain(
+        'core:reasoning'
+      );
+      expect(
+        native.messages.filter(({ contextualBlock }) => contextualBlock?.id === 'core:reasoning')
+      ).toHaveLength(1);
       expect(native.messages.slice(0, previous.messages.length)).toEqual(previous.messages);
       expect(native.messages.at(-1)).toMatchObject({ contextKind: 'compact_control' });
       expect(native).toMatchObject({

@@ -324,7 +324,7 @@ export class MarAgentManagedRunController {
   async executeCommand(
     session: NodeAgentSession,
     command: RunnerCommandDescriptor,
-    input: string,
+    _input: string,
     context: RunnerCommandContext
   ): Promise<unknown> {
     if (command.id === 'plan') {
@@ -357,7 +357,8 @@ export class MarAgentManagedRunController {
     void this.run({
       runId,
       sessionId: session.id,
-      input,
+      // The no-argument command is not a custom SDK compaction focus.
+      input: '',
       cwd: session.cwd,
       ...resolved,
       effort: session.effort ?? '',

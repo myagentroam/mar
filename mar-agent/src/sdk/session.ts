@@ -77,12 +77,10 @@ export function createSessionOpener(services: SessionServices) {
     const buildSessionPromptSections = (
       availableTools: readonly ClientToolDefinition[],
       promptMode: ExecutionMode,
-      thoughtGuidance: boolean,
       executionSystemInstruction: string | undefined
     ) =>
       buildSystemPromptSections({
         mode: promptMode,
-        thoughtGuidance,
         platform: description.platform,
         ...(description.architecture ? { architecture: description.architecture } : {}),
         ...(description.shell ? { shell: description.shell } : {}),
@@ -240,7 +238,7 @@ export function createSessionOpener(services: SessionServices) {
           instruction: () => settings.systemInstruction,
           capture: (call) => services.extensions.session(sessionId)?.capture(call),
           sections: (tools, mode, _model, instruction) =>
-            buildSessionPromptSections(tools, mode, true, instruction)
+            buildSessionPromptSections(tools, mode, instruction)
         }),
         captureRequest: async (call, input) => {
           call.signal.throwIfAborted();

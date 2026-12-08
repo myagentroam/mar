@@ -38,7 +38,7 @@ const base = {
 };
 
 describe('MAR Agent managed run projection', () => {
-  it('forwards an immediate command owner into the managed Run', async () => {
+  it('forwards the Compact command owner without passing the command text as focus', async () => {
     const host = {
       ...executionActivity(),
       adopt: vi.fn(),
@@ -103,6 +103,7 @@ describe('MAR Agent managed run projection', () => {
       expect.objectContaining({
         sessionId: 'session',
         mode: 'compact',
+        input: '',
         initiatedByUserId: 7
       })
     );
