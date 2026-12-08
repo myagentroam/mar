@@ -411,6 +411,7 @@ export class NodeControl extends NodeIdentityControl {
       supervisedUpgrade: fresh?.metadata?.supervisedUpgrade === true,
       idleOnlySupported: fresh?.metadata?.idleOnlyUpgrade === true,
       progressSupported: fresh?.metadata?.upgradeProgress?.apiVersion === 1,
+      legacyProcessId: fresh?.metadata?.legacyUpgradeStartup?.processId,
       connection: socket
     };
   }

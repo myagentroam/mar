@@ -25,7 +25,16 @@ import { ServerDatabase } from '../../ee/server/src/database.js';
 import { createTestNodeControl, testNodeConsumers } from '../support/create-test-node-control.js';
 
 describe('upgrade-only Node connection admission', () => {
-  it.each(['installed', 'interrupted', 'staged', 'reconnected'] as const)(
+  const legacyHandoffOutcomes = [
+    'installed',
+    'interrupted',
+    'before-authorization',
+    'unknown-receipt',
+    'staged',
+    'reconnected'
+  ] as const;
+
+  it.each(legacyHandoffOutcomes)(
     'reconciles the %s legacy handoff state on connection entry',
     async (outcome) => {
       const directory = await mkdtemp(join(tmpdir(), 'mar-legacy-idle-upgrade-'));
@@ -68,6 +77,8 @@ describe('upgrade-only Node connection admission', () => {
       const onReady = vi.fn();
       const requestPath = join(directory, 'upgrade-request.json');
       const resultPath = join(directory, 'upgrade-result.json');
+      const beforeAuthorization =
+        outcome === 'before-authorization' || outcome === 'unknown-receipt';
       const coordinator = new NodeUpgradeCoordinator(
         () => requestPath,
         () => 0,
@@ -77,6 +88,7 @@ describe('upgrade-only Node connection admission', () => {
         undefined,
         () => true,
         async (id) => {
+          if (beforeAuthorization) await new Promise<never>(() => {});
           await credentials.authorizeLegacy(id);
           if (outcome === 'interrupted' || outcome === 'reconnected')
             await new Promise<never>(() => {});
@@ -147,16 +159,35 @@ describe('upgrade-only Node connection admission', () => {
       const node = new NodeRequestService({
         nodeId: () => identity.nodeId,
         databaseAvailable: () => true,
-        execute: async (_operation, data) => coordinator.request(data),
+        execute: async (_operation, data) => {
+          const receipt = coordinator.request(data);
+          return outcome === 'unknown-receipt' ? {} : receipt;
+        },
         send: (type, payload, replyTo) => socket.receive(type, payload, replyTo)
       });
       await node.handle(findUpgrade()!);
-      await vi.waitFor(() =>
-        expect(
-          frames(socket).find((frame) => frame.type === 'node.upgrade.credential.response')?.payload
-        ).toEqual({ authorized: true })
-      );
-      if (outcome === 'interrupted' || outcome === 'reconnected') {
+      if (beforeAuthorization) {
+        await vi.waitFor(async () =>
+          expect(await progress.snapshot(identity.nodeId)).toMatchObject(
+            outcome === 'unknown-receipt'
+              ? { dispatchedAt: expect.any(Number) }
+              : { requestAccepted: true }
+          )
+        );
+        const current = (await progress.snapshot(identity.nodeId))!;
+        await expect(
+          progress.authorizeLegacyHandoff(identity.nodeId, current.attemptId, randomUUID())
+        ).rejects.toThrow('NODE_UPGRADE_ATTEMPT_INVALID');
+      } else {
+        await vi.waitFor(() =>
+          expect(
+            frames(socket).find((frame) => frame.type === 'node.upgrade.credential.response')
+              ?.payload
+          ).toEqual({ authorized: true })
+        );
+      }
+      const interrupted = outcome === 'interrupted' || beforeAuthorization;
+      if (interrupted || outcome === 'reconnected') {
         expect(onReady).not.toHaveBeenCalled();
         await expect(readFile(requestPath)).rejects.toMatchObject({ code: 'ENOENT' });
       } else {
@@ -210,7 +241,7 @@ describe('upgrade-only Node connection admission', () => {
       );
       if (outcome !== 'installed') {
         expect(await progress.snapshot(identity.nodeId)).toMatchObject(
-          outcome !== 'interrupted'
+          !interrupted
             ? { state: 'WAITING_FOR_RUNS' }
             : {
                 state: 'FAILED',
@@ -223,7 +254,7 @@ describe('upgrade-only Node connection admission', () => {
             origin: 'AUTO',
             legacy: true
           })
-        ).toMatchObject({ existing: outcome !== 'interrupted' });
+        ).toMatchObject({ existing: !interrupted });
         return;
       }
       await vi.waitFor(async () =>

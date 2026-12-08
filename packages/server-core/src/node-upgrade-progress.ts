@@ -138,6 +138,7 @@ export class NodeUpgradeProgress {
       readonly origin?: NodeUpgradeOrigin;
       readonly sourceVersion?: string;
       readonly legacy?: true;
+      readonly legacyProcessId?: string | undefined;
     }
   ): Promise<{ attemptId: string; existing: boolean }> {
     const origin = options?.origin ?? 'MANUAL';
@@ -180,7 +181,15 @@ export class NodeUpgradeProgress {
           requesterUserId: requester.userId,
           requesterSessionHash: requester.sessionHash,
           origin,
-          ...(origin === 'AUTO' && options?.legacy === true ? { legacy: true } : {}),
+          ...(origin === 'AUTO' && options?.legacy === true
+            ? {
+                legacy: true,
+                // Bind before sending: Node can acknowledge and exit before requesting authorization.
+                ...(options.legacyProcessId === undefined
+                  ? {}
+                  : { legacyProcessId: options.legacyProcessId })
+              }
+            : {}),
           ...(options?.sourceVersion === undefined ? {} : { sourceVersion: options.sourceVersion }),
           createdAt: timestamp,
           updatedAt: timestamp
@@ -254,6 +263,7 @@ export class NodeUpgradeProgress {
         current.origin !== 'AUTO' ||
         current.legacy !== true ||
         current.legacyAuthorized === true ||
+        (current.legacyProcessId !== undefined && current.legacyProcessId !== processId) ||
         !isNodeIdleUpgradeRequester({
           userId: current.requesterUserId,
           sessionHash: current.requesterSessionHash
@@ -407,7 +417,7 @@ export class NodeUpgradeProgress {
    */
   async releaseUndispatched(nodeId: string, attemptId: string): Promise<void> {
     await this.store.updateNodeUpgrade(nodeId, (current) => ({
-      next: isInternalAutoReservation(current) && current.attemptId === attemptId ? null : current,
+      next: current?.attemptId === attemptId && isInternalAutoReservation(current) ? null : current,
       result: undefined
     }));
   }
@@ -422,10 +432,11 @@ export class NodeUpgradeProgress {
     const changed = await this.store.updateNodeUpgrade(nodeId, (current) => {
       if (current === null || current.attemptId === startupAttemptId)
         return { next: current, result: false };
+      if (isInternalAutoReservation(current)) return { next: null, result: false };
       // Under the same row lock, releasing the reservation fences delayed handoffs.
       if (
         current.state !== 'WAITING_FOR_RUNS' ||
-        current.legacyAuthorized !== true ||
+        current.legacy !== true ||
         current.legacyProcessId === undefined ||
         sourceVersion === undefined ||
         current.sourceVersion !== sourceVersion ||
@@ -433,7 +444,7 @@ export class NodeUpgradeProgress {
         legacyStartup.lastAttemptId === current.attemptId ||
         legacyStartup.processId === current.legacyProcessId
       )
-        return { next: isInternalAutoReservation(current) ? null : current, result: false };
+        return { next: current, result: false };
       // A new process on the same entry has no request or marker for this attempt.
       const next: StoredNodeUpgrade = {
         ...current,
@@ -559,9 +570,7 @@ function isVisibleAttempt(snapshot: StoredNodeUpgrade): boolean {
   );
 }
 
-function isInternalAutoReservation(
-  snapshot: StoredNodeUpgrade | null
-): snapshot is StoredNodeUpgrade {
+function isInternalAutoReservation(snapshot: StoredNodeUpgrade | null): boolean {
   return (
     snapshot?.origin === 'AUTO' &&
     snapshot.state === 'WAITING_FOR_RUNS' &&
