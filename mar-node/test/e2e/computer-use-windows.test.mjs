@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 
 // Opt-in physical-desktop E2E. Never run alongside human desktop input.
 //
@@ -15,7 +16,7 @@ const enabled =
   process.platform === 'win32' && process.env.MAR_TEST_WINDOWS_DESKTOP_EXCLUSIVE === '1';
 
 test(
-  'managed Computer Use: both PNGs, Unicode typing, background click without focus, cancellation',
+  'managed Computer Use: popup selection, PNGs, Unicode, background click, cancellation',
   {
     skip: enabled ? false : 'Requires an exclusively allocated interactive Windows desktop.',
     timeout: 300_000
@@ -130,7 +131,8 @@ test(
     let journey, journeyClosed;
     try {
       await once(fixture, 'spawn');
-      await waitForLog(/FORM_READY/);
+      const readyLog = await waitForLog(/FORM_READY/);
+      await testPopupClick(runtime, readyLog, waitForLog);
       const config = join(output, 'journey-config.json');
       await writeFile(
         config,
@@ -276,3 +278,43 @@ test(
     }
   }
 );
+
+async function testPopupClick(runtime, readyLog, waitForLog) {
+  const entry = join(runtime, 'node_modules/@trycua/cua-driver/dist/index.js');
+  const { CuaDriver } = await import(pathToFileURL(entry).href);
+  const driver = CuaDriver.create({ embedded: true });
+  try {
+    async function click(log, marker, button) {
+      const point = new RegExp(`${marker} (-?\\d+) (-?\\d+)`).exec(log);
+      assert(point, `${marker}: fixture did not record the click point`);
+      const args = { scope: 'desktop', x: Number(point[1]), y: Number(point[2]), button };
+      const receipt = await driver.callTool(
+        'run_script',
+        JSON.stringify({ script: `return await cua.call('click', ${JSON.stringify(args)});` })
+      );
+      assert.equal(receipt.isError, false, receipt.text);
+      const report = JSON.parse(receipt.structuredJson);
+      assert.equal(report.ok, true, receipt.text);
+      assert.equal(report.value.effect, 'unverifiable');
+    }
+
+    await click(readyLog, 'POPUP_TARGET', 'right');
+    const opened = await waitForLog(/POPUP_ITEM /);
+    await click(opened, 'POPUP_ITEM', 'left');
+    const selected = await waitForLog(/POPUP_COMMAND/);
+    assert.equal(selected.match(/POPUP_COMMAND/g)?.length, 1);
+    // Some popup toolkits still run the command after forced activation. Detect
+    // the unwanted focus transfer independently of the command's side effect.
+    assert.doesNotMatch(
+      selected.slice(opened.indexOf('POPUP_ITEM '), selected.indexOf('POPUP_COMMAND')),
+      /TARGET_DEACTIVATED/,
+      'desktop click took focus away from the popup owner before selecting the item'
+    );
+  } finally {
+    try {
+      await driver.shutdown();
+    } finally {
+      driver.uniffiDestroy();
+    }
+  }
+}

@@ -1,6 +1,6 @@
 ---
 title: 使用 marctl 管理节点
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-09
 ---
 
 # 使用 marctl 管理节点
@@ -228,6 +228,8 @@ printf '%s\n' '{"code":"return await mar.screenshot();"}' | marctl computer linu
 用 `await mar.display(capture)` 选择要下载的图片，最多四张。未选择时返回最近四张；脚本成功但没有截图时，自动返回一张主屏截图。`await mar.save(capture)` 返回的是 **目标 Node** 的临时路径，CLI 连接关闭后清理。要保留本机文件，请使用回执中的 `images` 路径。
 
 `COMPUTER_CLEANUP_FAILED` 表示脚本已执行，但桌面清理失败。不要重跑该脚本。
+
+在 Windows 上，用 `cua.call('click', {scope: 'desktop', x, y})` 按主屏截图坐标点击时，不会先切换前台窗口。可用 `button: 'right'` 打开右键菜单，再按新截图上的坐标选择菜单项。回执只确认输入已发送，应用是否响应需要另行观察。
 
 ## 长任务与断线
 

@@ -1,13 +1,13 @@
 {
   "formatVersion": 2,
-  "runtimeId": "cua-driver-0.73.3-mar-script-r4",
-  "driverVersion": "0.73.3",
+  "runtimeId": "cua-driver-0.73.7-mar-script-r5",
+  "driverVersion": "0.73.7",
   "contractVersion": "0.9.0",
   "entry": "node_modules/@trycua/cua-driver/dist/index.js",
   "nativeSource": {
-    "commit": "f59b340e09a48a9bad90ef96ee5fdbe17c4c8c9a",
-    "archiveSha256": "d2ea2c8e49af531d82bc51d1ea79234314c304d1632e3caec20104dde48cc2cb",
-    "patchSha256": "0c5576527b6f1de866a35fc1b4d1e0cb1bbee0fc5ef5f193ebbae326eca0e149"
+    "commit": "fb3fb6b9a05ac64c9a3775e226814aab2718a0c9",
+    "archiveSha256": "6346f4e6f6e14062d86ecf84aa7694e7a17de7dc7a322362a13a31bec30e82d6",
+    "patchSha256": "05532d2fb685899118549bd5cb8b6f60f7a3cb40db2ab943401acae12b2e1e26"
   },
   "packages": {
     "common": [
@@ -23,50 +23,50 @@
       },
       {
         "name": "@trycua/cua-driver",
-        "version": "0.73.3",
-        "integrity": "sha512-TL8DbWIrk/BXv8wT+zqzS8FJB/5ycYJq+12o5AJBUnqF7s4BRIXG+AwCH/KknkO/kgxG/3/iY95EvPCGlRv2Lw=="
+        "version": "0.73.7",
+        "integrity": "sha512-Cds3HWguDxumvdHn2ac1KN7vY1ADCGZ8ao6WwqLu3boMiwphNI3HN92lj5lgnhNNC5G5ZQK1hWu+s9FsRm+9Rg=="
       }
     ],
     "win32-x64": [
       {
         "name": "@trycua/cua-driver-win32-x64-msvc",
-        "version": "0.73.3",
-        "integrity": "sha512-nSsd/wmT2rPisVqbRVe+25/CQZeq8GV2O4G7ZLx1Q8er4bakinLJYacg3vQAX0bYn/tvwWz0OuNmNhU7c8ONoQ=="
+        "version": "0.73.7",
+        "integrity": "sha512-cnFoPPAkSW0Sg0kmLKogmbL4Uu+ddEuzsqZCoFlL2ZYk1WN9Y8g1Nm2hJIdCyNC9dfJBB/+1EPxdf88bFxcSOw=="
       }
     ],
     "win32-arm64": [
       {
         "name": "@trycua/cua-driver-win32-arm64-msvc",
-        "version": "0.73.3",
-        "integrity": "sha512-ybrDIqRXbD+XvwRv5bL/DY0axg8+ei5GzV1m+w3v5PkaoN/gHXLXIaWeUhevyxUuw1Ljgc0jnMwd47psYK2hkw=="
+        "version": "0.73.7",
+        "integrity": "sha512-A0jcq2bnkMSi37AtDGme++mTuC+trvaqzXPvilMnfVaTw21ma3e93luuxmvKbWQwgu7b1MqKUFxl/ZMgqJe/bw=="
       }
     ],
     "darwin-x64": [
       {
         "name": "@trycua/cua-driver-darwin-x64",
-        "version": "0.73.3",
-        "integrity": "sha512-ivW0SFpqT8XGp6d0+yQVIvrZsUgwMr+wWekmPBVzKmvr0gXivHvtEW4RYHMjAMTV9BJsIYy6D8URpzu3UlpYZg=="
+        "version": "0.73.7",
+        "integrity": "sha512-Nu+nFK79anb3bi8ngbzwR2mvcGW8jQgdA8iKhoBz+QkAtMi4v+S6935i0Gp9Jl+o1dlo9rc14VUarpUAvUDocQ=="
       }
     ],
     "darwin-arm64": [
       {
         "name": "@trycua/cua-driver-darwin-arm64",
-        "version": "0.73.3",
-        "integrity": "sha512-hsnfepjESrCJ5sgsnc2yooqbeb7h3GgoYOXkFAzqX68iMLkk77bm/0c65V+HJ9gO5G1HWEzsTl/FMw0VWiIv3Q=="
+        "version": "0.73.7",
+        "integrity": "sha512-SUADV6JPcg3QR5xvAdGo0QdHy3AST8ZnttCcGfasL1wqpjtQyMXfUAs1skiEb441++gssQSJMgwBYuwScytchQ=="
       }
     ],
     "linux-x64": [
       {
         "name": "@trycua/cua-driver-linux-x64-gnu",
-        "version": "0.73.3",
-        "integrity": "sha512-q+engsTafLriIds8IXAEphGigovGF2wexavKZJfaIywgK+xU9PWV5DNoktZksT3rGDVDKd1M3SAkFPSc4O9qSQ=="
+        "version": "0.73.7",
+        "integrity": "sha512-ODXekqwEiK3EbW3g4w2ZrBmYmnlWK48WKSPCA0ryQNvPsGRLt58kxEEdc7phIcnEX6c81vC61lQRmibHcMNwpA=="
       }
     ],
     "linux-arm64": [
       {
         "name": "@trycua/cua-driver-linux-arm64-gnu",
-        "version": "0.73.3",
-        "integrity": "sha512-I0KiJPr0hmzApA0U0hs0k5dRvXGZxf1zEAsygEYAlDIHqsY8ResH/W0j+UM71tDhIs+sABWAguRzfrcxmqqcRg=="
+        "version": "0.73.7",
+        "integrity": "sha512-QnfLp5XXuDnkddqNd+WUhInZUt0bNVpg41Ew8j2yjoyNdqbGzckYUJG8UCU3+rFimmUi42xlR5n7x0C5ybJHNg=="
       }
     ]
   }

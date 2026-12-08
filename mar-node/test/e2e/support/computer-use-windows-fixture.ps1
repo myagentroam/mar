@@ -11,11 +11,14 @@ Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 public static class Fg {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
 }
 '@
+# Report physical screen pixels, the units used by the Driver's desktop click.
+[void][Fg]::SetProcessDPIAware()
 $base = if ($env:MAR_CU_FIXTURE_DIR) { $env:MAR_CU_FIXTURE_DIR } else { $env:TEMP }
 $log = Join-Path $base 'fixture-events.log'
 $eventStream = [IO.File]::Open($log, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
@@ -68,11 +71,32 @@ $button.Add_Click({
   Note ("CLICK count=" + $script:n + " fg=" + $tag + " " + $h.ToInt64())
 })
 $form.Controls.Add($label); $form.Controls.Add($box); $form.Controls.Add($count); $form.Controls.Add($button)
+
+# A real popup menu, separate from the form's HWND. Capture its item geometry
+# while open and log the item's command, not merely whether the menu closed.
+$popupTarget = New-Object System.Windows.Forms.Label
+$popupTarget.Text = 'Open fixture context menu'
+$popupTarget.SetBounds(20, 175, 190, 32)
+$popup = New-Object System.Windows.Forms.ContextMenuStrip
+$popupItem = $popup.Items.Add('Run fixture menu command')
+$popupItem.Add_Click({ Note 'POPUP_COMMAND' })
+$popup.Add_Opened({
+  $item = $popupItem.Bounds
+  $point = $popup.PointToScreen([Drawing.Point]::new($item.X + 24, $item.Y + [int]($item.Height / 2)))
+  Note ("POPUP_ITEM {0} {1}" -f $point.X, $point.Y)
+})
+$popupTarget.ContextMenuStrip = $popup
+$form.Controls.Add($popupTarget)
 # Independent foreground evidence: sample the real GetForegroundWindow HWND.
 $sampler = New-Object System.Windows.Forms.Timer
 $sampler.Interval = 100
 $sampler.Add_Tick({
-  if (-not $script:ready) { $script:ready = $true; Note 'FORM_READY' }
+  if (-not $script:ready) {
+    $script:ready = $true
+    $point = $popupTarget.PointToScreen([Drawing.Point]::new(24, 16))
+    Note ("POPUP_TARGET {0} {1}" -f $point.X, $point.Y)
+    Note 'FORM_READY'
+  }
   $h = [Fg]::GetForegroundWindow()
   $tag = 'other'
   if ($h -eq $sentinel.Handle) { $tag = 'SENTINEL' }

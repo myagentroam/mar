@@ -128,7 +128,9 @@ it('requires the Computer Use skill before scripting and keeps script APIs in th
     'app.getState({include_screenshot: true, include_accessibility_tree: false})'
   );
   expect(skill).toContain('element_token');
-  expect(skill.match(/\bdelivery_mode\b/gu)).toHaveLength(1);
+  expect(skill).toContain(
+    "On macOS, clicking a non-frontmost app this way requires explicit `delivery_mode: 'foreground'`."
+  );
   expect(skill).not.toMatch(/mcp__mar_computer__wait|OUTCOME_UNKNOWN/);
 });
 
