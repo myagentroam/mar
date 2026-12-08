@@ -115,7 +115,7 @@ test('model settings follow transactional create, duplicate, update and deletion
       responsesTransport: { transport: 'HTTP', httpVersion: '2' },
       responsesPreviousResponseId: true,
       unifiedCompact: true,
-      contextGcMode: 'with_thought',
+      contextGcMode: 'auto',
       enabled: true,
       sortOrder: 0
     };
@@ -123,7 +123,7 @@ test('model settings follow transactional create, duplicate, update and deletion
     expect(created).toMatchObject({
       id: 'm'.repeat(128),
       unifiedCompact: true,
-      contextGcMode: 'with_thought',
+      contextGcMode: 'auto',
       modelId: input.modelId,
       serviceTier: 'priority'
     });
@@ -135,14 +135,14 @@ test('model settings follow transactional create, duplicate, update and deletion
     expect(copy).toMatchObject({
       id: 'copy-model',
       unifiedCompact: true,
-      contextGcMode: 'with_thought',
+      contextGcMode: 'auto',
       modelId: input.modelId,
       serviceTier: 'priority'
     });
     await models.update(userId, created.id, {
       name: 'Updated Source',
       serviceTier: 'flex',
-      contextGcMode: 'auto'
+      contextGcMode: 'off'
     });
     expect(JSON.stringify(await models.listManagedForUser(userId))).not.toContain(input.socks5Url);
     expect(await models.connectionDetails(userId, created.id)).toEqual({
@@ -154,7 +154,7 @@ test('model settings follow transactional create, duplicate, update and deletion
     expect(await models.stored(created.id)).toMatchObject({
       name: 'Updated Source',
       unifiedCompact: true,
-      contextGcMode: 'auto',
+      contextGcMode: 'off',
       serviceTier: 'flex'
     });
 

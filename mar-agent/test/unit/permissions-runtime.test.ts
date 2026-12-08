@@ -589,7 +589,7 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
       [],
       approval
     );
-    await f.agent.reconfigureModels({ models: [{ ...model, contextGcMode: 'with_thought' }] });
+    await f.agent.reconfigureModels({ models: [{ ...model, contextGcMode: 'auto' }] });
     const handle = f.session.run({ prompt: 'Review the route.', permissionMode: 'auto' });
     const events: AgentEvent[] = [];
     for await (const event of handle) events.push(event);

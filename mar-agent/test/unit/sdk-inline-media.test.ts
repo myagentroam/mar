@@ -437,7 +437,8 @@ describe('SDK inline media lifecycle', () => {
       const secondImage = await imagePng('soft-second');
       const adapter = new ScriptedAdapter(modelBase, [
         { events: [{ type: 'text.completed', itemId: 'first', text: 'first image turn' }] },
-        { events: [{ type: 'text.completed', itemId: 'second', text: 'second image turn' }] }
+        { events: [{ type: 'text.completed', itemId: 'second', text: 'second image turn' }] },
+        { events: [{ type: 'text.completed', itemId: 'third', text: 'images reclaimed' }] }
       ]);
       let agent = await create(adapter);
       let sessionId = '';
@@ -465,6 +466,13 @@ describe('SDK inline media lifecycle', () => {
           status: 'completed'
         });
         expect(adapter.requests[1]!.imageHashes).toHaveLength(2);
+        expect(adapter.resetContinuationCalls).toBe(0);
+        expect(
+          await session.run({ prompt: 'continue after the protection period' }).result()
+        ).toMatchObject({
+          status: 'completed'
+        });
+        expect(adapter.requests[2]!.imageHashes).toEqual([imageHash(secondImage)]);
         expect(adapter.resetContinuationCalls).toBe(1);
         await agent.dispose();
 
@@ -527,7 +535,15 @@ describe('SDK inline media lifecycle', () => {
       );
     const adapter = new ScriptedAdapter(modelBase, [
       { events: [readCall('read-1')], reason: 'tool_use' },
-      { events: [readCall('read-2')], reason: 'tool_use' },
+      {
+        events: [
+          toolCall('thought-1', 'thought', {
+            title: 'Images inspected',
+            content: 'Both images are in history.'
+          })
+        ],
+        reason: 'tool_use'
+      },
       { events: [{ type: 'text.completed', itemId: 'answer', text: 'still complete' }] }
     ]);
     let agent: Awaited<ReturnType<typeof createAgentWithAdapter>> | undefined;
@@ -673,22 +689,19 @@ describe('SDK inline media lifecycle', () => {
           ? { permission: { action: 'deny', reason: 'Do not record this note.' } }
           : {})
       };
-      const adapter = new ScriptedAdapter(
-        { ...modelBase, codeMode, contextGcMode: 'with_thought' },
-        [
-          { events: [{ type: 'text.completed', itemId: 'seed', text: 'history' }] },
-          {
-            events: [
-              ...(codeMode
-                ? [codeModeCall('code-1', 'observe.text("same-batch cell completed");')]
-                : []),
-              toolCall('thought-1', 'thought', thoughtInput)
-            ],
-            reason: 'tool_use'
-          },
-          { events: [{ type: 'text.completed', itemId: 'answer', text: 'done' }] }
-        ]
-      );
+      const adapter = new ScriptedAdapter({ ...modelBase, codeMode }, [
+        { events: [{ type: 'text.completed', itemId: 'seed', text: 'history' }] },
+        {
+          events: [
+            ...(codeMode
+              ? [codeModeCall('code-1', 'observe.text("same-batch cell completed");')]
+              : []),
+            toolCall('thought-1', 'thought', thoughtInput)
+          ],
+          reason: 'tool_use'
+        },
+        { events: [{ type: 'text.completed', itemId: 'answer', text: 'done' }] }
+      ]);
       const agent = await createAgentWithAdapter(
         {
           mode: 'normal',
@@ -772,30 +785,26 @@ describe('SDK inline media lifecycle', () => {
     'no-usage',
     'model-switch',
     'compact-model-switch',
-    'reopen-no-usage',
-    'thought-mode'
+    'reopen-no-usage'
   ] as const;
   it.each(hardGcModes)(
     'hard-GCs history before dispatch while preserving fresh media (%s)',
     async (mode) => {
-      const emitUsage = mode !== 'no-usage' && mode !== 'thought-mode';
+      const emitUsage = mode !== 'no-usage';
       const { home, create } = await fixture();
       const firstImage = await imagePng('hard-first');
       const secondImage = await imagePng('hard-second');
       const freshImage = await imagePng('hard-fresh');
-      let adapter = new ScriptedAdapter(
-        mode === 'thought-mode' ? { ...modelBase, contextGcMode: 'with_thought' } : modelBase,
-        [
-          {
-            events: [{ type: 'text.completed', itemId: 'seed', text: 'protected history' }],
-            noUsage: !emitUsage
-          },
-          {
-            events: [{ type: 'text.completed', itemId: 'hard', text: 'fresh image retained' }],
-            noUsage: !emitUsage
-          }
-        ]
-      );
+      let adapter = new ScriptedAdapter(modelBase, [
+        {
+          events: [{ type: 'text.completed', itemId: 'seed', text: 'protected history' }],
+          noUsage: !emitUsage
+        },
+        {
+          events: [{ type: 'text.completed', itemId: 'hard', text: 'fresh image retained' }],
+          noUsage: !emitUsage
+        }
+      ]);
       let agent = await create(adapter);
       let sessionId = '';
       try {

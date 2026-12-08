@@ -67,7 +67,9 @@ describe('Server MAR Agent model authorization routes', () => {
       'node-1',
       'runner.profiles.list',
       expect.objectContaining({
-        marAgentModels: [expect.objectContaining({ id: 'coding-id' })]
+        marAgentModels: [
+          expect.objectContaining({ id: 'coding-id', contextGcMode: 'with_thought' })
+        ]
       }),
       expect.objectContaining({ userId: 8, sessionHash: 'session-hash' }),
       undefined
@@ -148,7 +150,8 @@ describe('Server MAR Agent model authorization routes', () => {
       expect(accepted.json()).toEqual({ session: { id: 'child', modelId: authorized.id } });
       expect(fixture.models.listForUser).toHaveBeenCalledWith(8);
       expect(fixture.secrets.resolve).toHaveBeenCalledWith(8, 'node-1', 'workspace-1');
-      const { access: _access, ...nodeSummary } = authorized;
+      const { access: _access, ...summary } = authorized;
+      const nodeSummary = { ...summary, contextGcMode: 'with_thought' };
       expect(fixture.nodeControl.requestNode).toHaveBeenLastCalledWith(
         'node-1',
         'session.config.update',
@@ -383,8 +386,7 @@ describe('Server MAR Agent model authorization routes', () => {
       nodeId: 'node-1',
       workspaceId: 'workspace-1',
       sessionId: 'session-1',
-      selectedModelId: 'coding-id',
-      purpose: 'compact'
+      selectedModelId: 'coding-id'
     });
     expect(fixture.nodeControl.requestNode).toHaveBeenCalledWith(
       'node-1',
@@ -570,6 +572,7 @@ function routeFixture() {
     reasoningEfforts: coding.reasoningEfforts,
     titleGeneration: coding.titleGeneration,
     codeMode: coding.codeMode,
+    contextGcMode: 'auto',
     hostedWebSearch: coding.hostedWebSearch,
     responsesPreviousResponseId: coding.responsesPreviousResponseId,
     enabled: coding.enabled,

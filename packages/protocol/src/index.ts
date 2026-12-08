@@ -972,8 +972,23 @@ export const imageGenerationCatalogSchema = z
     if (new Set(models.map((model) => model.id)).size !== models.length)
       context.addIssue({ code: 'custom', message: 'Image model IDs must be unique.' });
   });
-export const marAgentContextGcModeSchema = z.enum(['off', 'auto', 'with_thought']);
+export const marAgentContextGcModeSchema = z.enum(['off', 'auto']);
 export type MarAgentContextGcMode = z.infer<typeof marAgentContextGcModeSchema>;
+
+// Keep the runtime wire spelling understood by existing Nodes. Older Servers may still send auto.
+const runtimeContextGcModeSchema = z.enum(['off', 'auto', 'with_thought']);
+type RuntimeContextGcMode = z.infer<typeof runtimeContextGcModeSchema>;
+export function encodeMarAgentRuntimeContextGcMode(
+  mode: MarAgentContextGcMode | undefined
+): 'off' | 'with_thought' {
+  return mode === 'auto' ? 'with_thought' : 'off';
+}
+
+export function resolveMarAgentRuntimeContextGcMode(
+  mode: RuntimeContextGcMode | undefined
+): MarAgentContextGcMode {
+  return mode === 'with_thought' || mode === 'auto' ? 'auto' : 'off';
+}
 
 const marAgentModelShape = {
   metadata: z
@@ -1051,6 +1066,7 @@ export const marAgentNodeModelSummarySchema = refineMarAgentModel(
   z
     .object({
       ...marAgentModelSummaryShape,
+      contextGcMode: runtimeContextGcModeSchema.optional(),
       access: z.never().optional(),
       apiKey: z.never().optional(),
       socks5Url: z.never().optional(),
@@ -1102,11 +1118,14 @@ export interface MarAgentModelSummary {
   lastTestCode?: string | null;
   ownership?: ResourceOwnership;
 }
-export type MarAgentNodeModelSummary = Omit<MarAgentModelSummary, 'access'>;
+export type MarAgentNodeModelSummary = Omit<MarAgentModelSummary, 'access' | 'contextGcMode'> & {
+  contextGcMode?: RuntimeContextGcMode;
+};
 export const marAgentRuntimeModelConfigurationSchema = refineMarAgentModel(
   z
     .object({
       ...marAgentModelShape,
+      contextGcMode: runtimeContextGcModeSchema.optional(),
       baseUrl: z.string().url().max(2048),
       useResourceUrl: z.boolean().default(false),
       credential: marAgentRuntimeCredentialSchema,

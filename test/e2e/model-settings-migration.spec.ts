@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import mysql from 'mysql2/promise';
 import {
+  MODEL_CONTEXT_GC_AUTOMATIC_MIGRATION,
   MODEL_CONTEXT_GC_MODE_MIGRATION,
   MODEL_SETTINGS_MIGRATION
 } from '../../packages/server-core/src/model-settings-migration.js';
@@ -11,7 +12,7 @@ import {
   resolvePlaywrightTestDatabase
 } from './support/playwright-test-database.js';
 
-test('model GC settings migrate once without changing effective modes or unrelated settings', async () => {
+test('model GC settings fold with_thought into Automatic without changing other settings', async () => {
   const runId = process.env['MAR_TEST_RUN_ID'];
   if (!runId) throw new Error('MAR_TEST_RUN_ID_REQUIRED');
   const target = resolvePlaywrightTestDatabase(`${runId}-model-gc`);
@@ -27,6 +28,7 @@ test('model GC settings migrate once without changing effective modes or unrelat
       enabled: [{ gcEnabled: true }, 'auto'],
       disabled: [{ gcEnabled: false }, 'off'],
       unspecified: [{}, 'auto'],
+      automatic: [{ contextGcMode: 'auto' }, 'auto'],
       thought: [{ gcEnabled: false, contextGcMode: 'with_thought' }, 'with_thought'],
       current: [{ contextGcMode: 'off' }, 'off']
     } as const;
@@ -39,7 +41,7 @@ test('model GC settings migrate once without changing effective modes or unrelat
     }
     await connection.execute('INSERT INTO system_settings VALUES (?,?,42)', [
       'unrelated',
-      JSON.stringify({ gcEnabled: false })
+      JSON.stringify({ gcEnabled: false, contextGcMode: 'with_thought' })
     ]);
     const read = async () => {
       const [rows] = await connection.execute<mysql.RowDataPacket[]>(
@@ -78,6 +80,17 @@ test('model GC settings migrate once without changing effective modes or unrelat
     expect(after.unrelated).toEqual(before.unrelated);
     await MODEL_CONTEXT_GC_MODE_MIGRATION.up(migration);
     expect(await read()).toEqual(after);
+    await MODEL_CONTEXT_GC_AUTOMATIC_MIGRATION.up(migration);
+    const automatic = {
+      ...after,
+      'mar_agent_model_config:thought': {
+        value: { version: 1, unifiedCompact: true, contextGcMode: 'auto' },
+        updatedAt: 42
+      }
+    };
+    expect(await read()).toEqual(automatic);
+    await MODEL_CONTEXT_GC_AUTOMATIC_MIGRATION.up(migration);
+    expect(await read()).toEqual(automatic);
   } finally {
     await connection.end();
     await dropPlaywrightTestDatabase(target);

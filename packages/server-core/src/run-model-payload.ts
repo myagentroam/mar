@@ -6,6 +6,7 @@ export function assertLegacyModelCompatibility(models: readonly unknown[]): void
     models.some((model) => {
       if (model === null || typeof model !== 'object') return false;
       if ('socks5Url' in model && model.socks5Url !== undefined) return true;
+      // This fallback accepts only the legacy wire value, not today's Automatic mode.
       return !('contextGcMode' in model) || model.contextGcMode !== 'auto';
     })
   )

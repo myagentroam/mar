@@ -56,6 +56,7 @@ describe('Server MAR Agent runtime model service', () => {
       capability: () => ({
         apiVersion: 1,
         websocket: true,
+        contextGcWithThought: true,
         httpVersions: ['1.1'],
         resourceInput: true
       })
@@ -79,6 +80,7 @@ describe('Server MAR Agent runtime model service', () => {
       capability: () => ({
         apiVersion: 1,
         websocket: true,
+        contextGcWithThought: true,
         httpVersions: ['1.1']
       })
     });
@@ -128,6 +130,7 @@ describe('Server MAR Agent runtime model service', () => {
     expect(available).toHaveBeenCalledWith(7);
     expect(result.model.id).toBe('completion');
     expect(result.model.imageGeneration).toBeUndefined();
+    expect(result.model).not.toHaveProperty('contextGcMode');
     expect(issue).toHaveBeenCalledExactlyOnceWith({
       userId: 7,
       credentialId: 'credential',
@@ -169,7 +172,7 @@ describe('Server MAR Agent runtime model service', () => {
         }))
       },
       tickets: { issue: vi.fn() },
-      capability: () => ({ apiVersion: 1 }),
+      capability: () => ({ apiVersion: 1, contextGcWithThought: true }),
       id: () => 'scope-1'
     });
     const result = await service.prepare({
@@ -231,6 +234,7 @@ describe('Server MAR Agent runtime model service', () => {
       capability: () => ({
         apiVersion: 1,
         websocket: true,
+        contextGcWithThought: true,
         httpVersions: ['1.1', '2'],
         resourceInput: true
       }),
@@ -299,7 +303,7 @@ describe('Server MAR Agent runtime model service', () => {
     const service = new MarAgentRuntimeModelService({
       models: { storedConfigurationsForUser: vi.fn(async () => [configured]) },
       tickets: { issue: vi.fn() },
-      capability: () => ({ apiVersion: 1 }),
+      capability: () => ({ apiVersion: 1, contextGcWithThought: true }),
       id: () => 'scope-1'
     });
 
@@ -326,6 +330,7 @@ describe('Server MAR Agent runtime model service', () => {
       capability: () => {
         apiVersion: 1;
         websocket: boolean;
+        contextGcWithThought: boolean;
         httpVersions: ('1.1' | '2')[];
       }
     ) =>
@@ -348,6 +353,7 @@ describe('Server MAR Agent runtime model service', () => {
     const supported = createService(() => ({
       apiVersion: 1,
       websocket: true,
+      contextGcWithThought: true,
       httpVersions: ['1.1', '2']
     }));
     const first = await supported.prepare({
@@ -368,6 +374,7 @@ describe('Server MAR Agent runtime model service', () => {
       createService(() => ({
         apiVersion: 1,
         websocket: false,
+        contextGcWithThought: true,
         httpVersions: ['1.1', '2']
       })).prepare({
         userId: 7,
@@ -421,6 +428,7 @@ describe('Server MAR Agent runtime model service', () => {
       capability: () => ({
         apiVersion: 1,
         websocket: true,
+        contextGcWithThought: true,
         httpVersions: ['1.1', '2']
       }),
       id: () => 'scope-test'
@@ -469,6 +477,7 @@ describe('Server MAR Agent runtime model service', () => {
       capability: () => ({
         apiVersion: 1,
         websocket: false,
+        contextGcWithThought: true,
         httpVersions: ['1.1']
       }),
       id: () => 'scope-static-test'

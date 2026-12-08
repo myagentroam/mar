@@ -1,4 +1,8 @@
-import type { MarAgentModelSummary, MarAgentNodeModelSummary } from '@myagentroam/protocol';
+import {
+  encodeMarAgentRuntimeContextGcMode,
+  type MarAgentModelSummary,
+  type MarAgentNodeModelSummary
+} from '@myagentroam/protocol';
 import type { ProcessSecretResolver, RunnerModelCatalog } from './session-run-contracts.js';
 
 /** Profiles must use the requesting user's Runner credentials and model visibility. */
@@ -20,7 +24,11 @@ export async function prepareRunnerProfileContext(input: {
 }
 
 export function nodeModelSummary(model: MarAgentModelSummary): MarAgentNodeModelSummary {
-  const summary: Partial<MarAgentModelSummary> = { ...model };
-  delete summary.access;
-  return summary as MarAgentNodeModelSummary;
+  const { access: _access, contextGcMode, ...summary } = model;
+  return {
+    ...summary,
+    ...(contextGcMode === undefined
+      ? {}
+      : { contextGcMode: encodeMarAgentRuntimeContextGcMode(contextGcMode) })
+  };
 }

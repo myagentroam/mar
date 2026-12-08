@@ -56,7 +56,6 @@ export interface ExecutionLoopInput<TScope = unknown> {
     acceptedRequest?: ModelRequest
   ) => Promise<void>;
   readonly checkpoint: (
-    round: PreparedExecutionRound<TScope>,
     usage: ModelUsage | undefined,
     thoughtCallIds: readonly string[]
   ) => Promise<void>;
@@ -486,7 +485,7 @@ export class ExecutionLoop<TScope = unknown> {
         await input.publish({ type: 'thought.recorded', callId: result.call.callId, title });
         thoughtCallIds.push(result.call.callId);
       }
-      await input.checkpoint(round, latestUsage, thoughtCallIds);
+      await input.checkpoint(latestUsage, thoughtCallIds);
       if (input.signal.aborted) {
         const aborted = toolResults.find(
           (result): result is Extract<ExecutedToolCall, { failed: true }> => result.failed

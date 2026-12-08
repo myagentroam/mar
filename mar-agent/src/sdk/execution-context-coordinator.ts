@@ -98,10 +98,7 @@ export class ExecutionContextCoordinator {
     private readonly ports: {
       readonly initialBoundary: number;
       readonly messages: SessionModelMessage[];
-      readonly resources: Pick<
-        ResourceInputProjection,
-        'hasPendingImages' | 'gcCandidate' | 'historyView'
-      >;
+      readonly resources: Pick<ResourceInputProjection, 'hasPendingImages' | 'historyView'>;
       readonly execution: Pick<SessionExecution, 'appendBoundary' | 'assertContextValid'>;
       readonly model: Pick<ExecutionModelLifecycle, 'tokens'>;
       readonly context: Pick<
@@ -197,11 +194,7 @@ export class ExecutionContextCoordinator {
         this.ports.prepareAutomatic();
     }
   }
-  async checkpoint(
-    round: PreparedExecutionRound<RoundToolScope>,
-    usage: GcUsage,
-    thoughtCallIds: readonly string[] = []
-  ): Promise<void> {
+  async checkpoint(usage: GcUsage, thoughtCallIds: readonly string[] = []): Promise<void> {
     this.advanceBoundary();
     const blocking = this.drainRequests();
     if (blocking) await this.ports.compact.checkpoint(true);
@@ -210,9 +203,8 @@ export class ExecutionContextCoordinator {
         this.ports.signal.throwIfAborted();
         this.ports.execution.assertContextValid();
       });
-    if (this.ports.contextGcMode === 'auto' && !this.#compactBlocksGc())
-      await this.gc(round, usage, await this.ports.resources.gcCandidate(), true);
-    if (this.ports.contextGcMode === 'with_thought') {
+    if (this.ports.contextGcMode === 'auto') {
+      // Ordinary tool rounds only age GC admission; a fresh Thought is checked at dispatch.
       this.#thoughtCallIds = thoughtCallIds;
       if (thoughtCallIds.length === 0 && !this.#compactBlocksGc())
         this.ports.gc.skipRollout(usage, this.ports.window);

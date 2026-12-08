@@ -24,6 +24,15 @@ import { SessionLifecycleService } from '../../src/session/session-lifecycle-ser
 import { SessionMessageService } from '../../src/session/session-message-service.js';
 
 describe('Node MAR Agent runtime credentials', () => {
+  it('translates the Automatic wire mode before handing models to the SDK', () => {
+    const control = new RuntimeCredentialControlService({ send: () => {}, timeoutMs: 1_000 });
+    const models = new MarAgentRuntimeModelFactory(control, () => 1_000).create(
+      [{ ...runtimeModel(ticket('automatic-gc', 1_000)), contextGcMode: 'with_thought' }],
+      { runtimeScopeId: 'scope-1', executionId: 'execution-1' }
+    );
+    expect(sdkModelConfigurations(models)[0]?.contextGcMode).toBe('auto');
+  });
+
   it('relays unknown nested model options safely through the SDK', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mar-node-model-options-'));
     const control = new RuntimeCredentialControlService({ send: () => {}, timeoutMs: 1_000 });

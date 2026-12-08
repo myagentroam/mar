@@ -37,6 +37,7 @@ import {
 import { mailTemplatesZhCN } from './i18n/mail-templates.zh-CN.js';
 import { mailTemplatesEnUS } from './i18n/mail-templates.en-US.js';
 import {
+  MODEL_CONTEXT_GC_AUTOMATIC_MIGRATION,
   MODEL_CONTEXT_GC_MODE_MIGRATION,
   MODEL_SETTINGS_MIGRATION
 } from './model-settings-migration.js';
@@ -947,5 +948,6 @@ export const CORE_MYSQL_MIGRATIONS = [
         node_upgrade_attempts: NODE_UPGRADE_ATTEMPTS_SQL
       });
     }
-  }
+  },
+  MODEL_CONTEXT_GC_AUTOMATIC_MIGRATION
 ] as const;
