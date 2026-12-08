@@ -107,7 +107,9 @@ export function createExecutionCompactionFlight(ports: {
         ]);
       }
     }
-    const usingPrepared = input.usePrepared && ports.preparedId?.() !== undefined;
+    const usingPrepared =
+      (input.usePrepared || input.manual || ports.mode === 'compact') &&
+      ports.preparedId?.() !== undefined;
     if (input.usePrepared && !usingPrepared && !ports.coordinator.pending) return false;
     const flight = start(input);
     if (input.async) return false;

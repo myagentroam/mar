@@ -22,9 +22,7 @@ import type { ContextualWorldState } from '../runtime/context/world-state.js';
 import type { ExecutionCompactInput } from './execution-compaction-flight.js';
 import {
   compactCut,
-  compactModelIdentity,
   prefixAtCompactCut,
-  type CompactModel,
   type PreparedCompact
 } from '../runtime/compaction/prepared.js';
 
@@ -36,7 +34,7 @@ export function createExecutionCompaction(ports: {
   readonly sessionId: string;
   readonly executionId: string;
   readonly turnId: string;
-  readonly model: CompactModel;
+  readonly model: { readonly id: string; readonly contextWindowTokens: number };
   readonly messages: SessionModelMessage[];
   readonly pendingInputs: Map<string, SessionRecord>;
   readonly messageSources: WeakMap<SessionModelMessage, SessionRecord>;
@@ -93,10 +91,11 @@ export function createExecutionCompaction(ports: {
   ): Promise<boolean> => {
     const { messages, modelContext } = ports;
     if (messages.length < 2) return false;
-    const saved = input.usePrepared ? validPrepared() : undefined;
+    const manual = ports.mode === 'compact' || input.manual === true;
+    // Manual Compact bypasses the watermark, not the existing closed snapshot.
+    const saved = manual || input.usePrepared ? validPrepared() : undefined;
     const cutoff = Math.min(ports.boundary(), messages.length);
     const current = messages[cutoff - 1];
-    const manual = ports.mode === 'compact' || input.manual === true;
     const retainCurrent = !manual && current?.role === 'user' && current.contextKind === undefined;
     const hasEvidence = (history: readonly SessionModelMessage[]) =>
       history.some(
@@ -171,7 +170,6 @@ export function createExecutionCompaction(ports: {
         version: 1,
         id: compactionId,
         generation: generation ?? null,
-        ...compactModelIdentity(ports.model),
         cut,
         worldBoundary,
         ...candidate
@@ -295,7 +293,7 @@ export function createExecutionCompaction(ports: {
     await ports.emit({
       type: 'context.compacted',
       compactionId,
-      async: saved !== undefined || input.async === true,
+      async: input.async === true || (!manual && saved !== undefined),
       retainedContext: retained.length > 0 || retainedWorld.length > 0,
       ...anchor
     });

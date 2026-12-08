@@ -30,7 +30,7 @@ import {
   createExecutionCompactionFlight,
   type ExecutionCompactInput
 } from './execution-compaction-flight.js';
-import { compactModelIdentity, restorePreparedCompact } from '../runtime/compaction/prepared.js';
+import { restorePreparedCompact } from '../runtime/compaction/prepared.js';
 import { createExecutionCompaction } from './execution-compaction.js';
 import {
   ExecutionContextCoordinator,
@@ -961,9 +961,10 @@ export function createSessionExecutionFactory(ports: {
             payload: {
               promptVersion: MAR_AGENT_PROMPT_VERSION,
               promptHash: createHash('sha256').update(initialSystemPrompt).digest('hex'),
-              ...compactModelIdentity(selectedModel),
+              modelId: selectedModel.id,
               modelName: selectedModel.name,
               reasoningEffort,
+              contextWindowTokens: selectedModel.contextWindowTokens,
               mode
             },
             executionId,
@@ -1029,11 +1030,7 @@ export function createSessionExecutionFactory(ports: {
             modelContext,
             resourceInput,
             store,
-            prepared: restorePreparedCompact(
-              contextRecords,
-              contextualWorldStateGeneration,
-              selectedModel
-            ),
+            prepared: restorePreparedCompact(contextRecords, contextualWorldStateGeneration),
             coordinator: compactCoordinator,
             ensureCompactTailSource: () => sessionRuntime.ensureCompactTailSource(store),
             userTokenLimit: compactUserTokenLimit,

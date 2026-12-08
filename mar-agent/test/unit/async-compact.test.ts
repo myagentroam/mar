@@ -327,9 +327,19 @@ describe('asynchronous Compact', () => {
     ).toEqual(['tool_call', 'tool']);
   });
 
-  it.each(['same model', 'switched model', 'changed provider model', 'manual'] as const)(
+  it.each(['same model', 'changed model', 'manual'] as const)(
     'persists without installing, then handles a cold continuation with %s',
     async (next) => {
+      const model: AgentModelConfiguration =
+        next === 'changed model'
+          ? {
+              ...configuration,
+              id: 'second',
+              modelId: 'second-provider-model',
+              protocol: 'OPENAI_RESPONSES',
+              contextWindowTokens: 11_000
+            }
+          : configuration;
       const f = await fixture(
         async (request, index) => {
           if (index === 1) return response('OLD_ANSWER', 100);
@@ -350,6 +360,10 @@ describe('asynchronous Compact', () => {
             );
             return readCall('after-restart', 9000);
           }
+          if (index === 5 && next === 'changed model') {
+            expect(request.messages.some((m) => m.contextKind === 'summary')).toBe(false);
+            return readCall('current-hard-watermark', model.contextWindowTokens * 0.9);
+          }
           return response('finished', 100);
         },
         async () => ({ summary: `HANDOFF_${f.generations()}` })
@@ -363,33 +377,39 @@ describe('asynchronous Compact', () => {
         const before = await store.read(f.session.id);
         expect(before.filter((r) => r.type === 'compact.prepared')).toHaveLength(1);
         expect(before.some((r) => r.type === 'compact.completed')).toBe(false);
-        const resumed = await f.reopen({
-          ...configuration,
-          ...(next === 'switched model' ? { id: 'second' } : {}),
-          ...(next === 'changed provider model' ? { modelId: 'second-provider-model' } : {})
-        });
+        const resumed = await f.reopen(model);
         const result = await (
           next === 'manual' ? resumed.compact() : resumed.run({ prompt: 'Second work' })
         ).result();
         expect(result.status).toBe('completed');
-        const checkpoints = (await store.read(f.session.id)).filter(
-          (r) => r.type === 'compact.completed'
-        );
+        const records = await store.read(f.session.id);
+        const checkpoints = records.filter((r) => r.type === 'compact.completed');
         expect(checkpoints).toHaveLength(1);
         expect(checkpoints[0]).toMatchObject({
-          payload: { summary: next === 'same model' ? 'HANDOFF_1' : 'HANDOFF_2' }
+          payload: { summary: 'HANDOFF_1', automatic: next !== 'manual' }
         });
-        expect(f.generations()).toBe(next === 'same model' ? 1 : 2);
-        if (next === 'same model') {
-          const tail = f.requests.at(-1)!.messages;
-          expect(tail.filter((m) => m.content === 'UNCOMPRESSED_BEFORE_RESTART')).toHaveLength(1);
-          for (const callId of ['before-restart', 'after-restart'])
-            expect(tail.filter((m) => m.callId === callId).map((m) => m.role)).toEqual([
-              'tool_call',
-              'tool'
-            ]);
-          expect(tail.filter((m) => m.contextKind === 'summary')).toHaveLength(1);
-        }
+        expect(f.generations()).toBe(1);
+        const tail =
+          next === 'manual'
+            ? (
+                await restoreMessages(
+                  store,
+                  f.session.id,
+                  (await store.readExecutionState(f.session.id)).contextRecords,
+                  { includeImages: false }
+                )
+              ).messages
+            : f.requests.at(-1)!.messages;
+        expect(tail.filter((m) => m.content === 'UNCOMPRESSED_BEFORE_RESTART')).toHaveLength(1);
+        const tailCalls = ['before-restart'];
+        if (next !== 'manual') tailCalls.push('after-restart');
+        if (next === 'changed model') tailCalls.push('current-hard-watermark');
+        for (const callId of tailCalls)
+          expect(tail.filter((m) => m.callId === callId).map((m) => m.role)).toEqual([
+            'tool_call',
+            'tool'
+          ]);
+        expect(tail.filter((m) => m.contextKind === 'summary')).toHaveLength(1);
       } finally {
         await store.close();
       }
@@ -1411,9 +1431,14 @@ describe('asynchronous Compact', () => {
     }
   });
 
-  it.each(['sdk', 'core'] as const)(
-    'honors a %s manual Compact admitted by request middleware and replaces speculation',
-    async (api) => {
+  it.each([
+    ['sdk', false],
+    ['sdk', true],
+    ['core', false],
+    ['core', true]
+  ] as const)(
+    'honors a %s manual Compact admitted by request middleware (candidate ready: %s)',
+    async (api, ready) => {
       const release = barrier();
       const hookEntered = barrier();
       const continueHook = barrier();
@@ -1432,6 +1457,14 @@ describe('asynchronous Compact', () => {
           requested = true;
           hookEntered.release();
           await continueHook.promise;
+          if (ready) {
+            release.release();
+            await vi.waitFor(() =>
+              expect(f.host.events).toContainEqual(
+                expect.objectContaining({ type: 'context.compacting', stage: 'READY' })
+              )
+            );
+          }
           if (api === 'sdk') blocking = f.session.compact({ async: false });
           else await f.context().session!.compact({ async: false });
           release.release();
@@ -1464,7 +1497,17 @@ describe('asynchronous Compact', () => {
             message.content.includes('LATE_BLOCKING_HANDOFF')
           )
         ).toBe(true);
-        expect(f.generations()).toBe(2);
+        expect(f.generations()).toBe(ready ? 1 : 2);
+        if (ready) {
+          const installed = f.host.events.findLast((event) => event.type === 'context.compacted');
+          expect(installed).toMatchObject({ async: false, retainedContext: true });
+          expect(f.host.events).not.toContainEqual(
+            expect.objectContaining({
+              type: 'context.compacting',
+              compactionId: installed?.compactionId
+            })
+          );
+        }
         const dispatched = await f.context().session.captureRequest();
         expect(dispatched).not.toEqual(before);
         expect(JSON.stringify(dispatched!.request)).toContain('LATE_BLOCKING_HANDOFF');
@@ -1475,6 +1518,10 @@ describe('asynchronous Compact', () => {
           const restored = await restoreMessages(store, f.session.id, records, {
             includeImages: false
           });
+          if (ready)
+            expect(
+              restored.messages.filter((message) => message.callId === 'read').map((m) => m.role)
+            ).toEqual(['tool_call', 'tool']);
           expect(
             restored.messages.filter((message) => message.content.includes('LATE_BLOCKING_HANDOFF'))
           ).toHaveLength(1);

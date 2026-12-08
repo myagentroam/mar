@@ -34,12 +34,7 @@ describe('execution compaction', () => {
       sessionId: 'session',
       executionId: 'execution',
       turnId: 'turn',
-      model: {
-        id: 'model',
-        modelId: 'model',
-        protocol: 'ANTHROPIC_MESSAGES',
-        contextWindowTokens: 1000
-      },
+      model: { id: 'model', contextWindowTokens: 1000 },
       messages,
       pendingInputs: new Map(),
       messageSources: new WeakMap(),
@@ -114,12 +109,7 @@ describe('execution compaction', () => {
       sessionId: 's',
       executionId: 'e',
       turnId: 't',
-      model: {
-        id: 'model',
-        modelId: 'model',
-        protocol: 'ANTHROPIC_MESSAGES',
-        contextWindowTokens: 1000
-      },
+      model: { id: 'model', contextWindowTokens: 1000 },
       messages,
       pendingInputs: new Map(),
       messageSources: new WeakMap(),
