@@ -9,6 +9,27 @@ import { promisify } from 'node:util';
 const exec = promisify(execFile);
 export const computerUseIndicatorExecutable = 'mar-computer-use-indicator';
 
+export function computerUseIndicatorFilename(platform) {
+  return platform === 'win32'
+    ? `${computerUseIndicatorExecutable}.exe`
+    : computerUseIndicatorExecutable;
+}
+
+/** Windows uses the same system WinForms runtime as the former PowerShell helper. */
+export async function buildWindowsIndicator(source, destination) {
+  const compiler = resolve(process.env.SystemRoot, 'Microsoft.NET/Framework/v4.0.30319/csc.exe');
+  await exec(compiler, [
+    '/nologo',
+    '/target:exe',
+    '/platform:anycpu',
+    '/optimize+',
+    '/reference:System.Drawing.dll',
+    '/reference:System.Windows.Forms.dll',
+    `/out:${destination}`,
+    source
+  ]);
+}
+
 const platforms = {
   linux: ['unknown-linux-gnu', 'libcua_driver_sdk.so'],
   darwin: ['apple-darwin', 'libcua_driver_sdk.dylib'],
@@ -125,6 +146,11 @@ export async function buildCuaScriptExtension({ directory, lock, target, staging
       '-o',
       resolve(staging, indicator)
     ]);
+  } else {
+    await buildWindowsIndicator(
+      resolve(directory, 'scripts/computer-use-runtime/indicator-windows.cs'),
+      resolve(staging, computerUseIndicatorFilename(target.platform))
+    );
   }
   const path = resolve(cargoTarget, triple, 'release', filename);
   if (!(await stat(path)).isFile()) throw new Error('COMPUTER_RUNTIME_NATIVE_BUILD_FAILED');

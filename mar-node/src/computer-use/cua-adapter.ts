@@ -3,7 +3,6 @@ import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 import { startComputerUseIndicator } from './indicator.js';
 import {
-  canUseDesktop,
   ComputerUseError,
   type ComputerScriptCall,
   type ComputerScriptResult,
@@ -83,27 +82,16 @@ export class CuaDriverAdapter {
    * capture separately. Neither check sends input or publishes screenshot data.
    */
   async probe(): Promise<ComputerSupport> {
-    const driver = await withTimeout(this.#load(), PROBE_TIMEOUT_MS);
+    const driver = await this.#load();
     const metadata = await withTimeout(driver.metadata(), PROBE_TIMEOUT_MS);
     const driverVersion = metadata.driverVersion ?? metadata.metadata?.driverVersion ?? 'unknown';
     return { ...(await this.#checkDesktop(driver)), backend: 'CUA', runtimeVersion: driverVersion };
   }
 
-  async validateDesktop(): Promise<void> {
-    const driver = await withTimeout(this.#load(), PROBE_TIMEOUT_MS);
-    const support = await this.#checkDesktop(driver);
-    if (!canUseDesktop(support))
-      throw new ComputerUseError(
-        support.reasonCode ?? 'COMPUTER_UNAVAILABLE',
-        'The interactive desktop is no longer available.'
-      );
-  }
-
   async #checkDesktop(
     driver: DriverLike
   ): Promise<Omit<ComputerSupport, 'backend' | 'runtimeVersion'>> {
-    // Time out the read-only native call, not just its JS waiter: this Driver
-    // can serve another task once the current task settles.
+    // Bound the native diagnostics themselves, not just the JS waiter.
     const signal = AbortSignal.timeout(PROBE_TIMEOUT_MS);
     const platform = platformName();
     let permissions: DriverToolResult;
@@ -147,8 +135,7 @@ export class CuaDriverAdapter {
   /**
    * Probes this desktop with a throwaway Driver and always releases it.
    *
-   * Node-level support checks own no Session and keep no FFI handle. Checks
-   * before script dispatch instead run on the Session's existing adapter.
+   * Node-level support checks own no Session and keep no FFI handle.
    */
   static async probeSupport(runtimeDirectory: string): Promise<ComputerSupport> {
     const adapter = new CuaDriverAdapter({ runtimeDirectory });
@@ -178,9 +165,18 @@ export class CuaDriverAdapter {
     readonly signal: AbortSignal;
     readonly createCaptureDirectory: () => Promise<string>;
   }): Promise<ScriptRunResult> {
-    const driver = await this.#load();
-    assertBeforeDispatch(input.signal);
-    const captureDirectory = await input.createCaptureDirectory();
+    // Capability probes belong to admission. A Session only prepares its
+    // Driver and lets actual operations report failures, on every platform.
+    let driver: DriverLike;
+    let captureDirectory: string;
+    try {
+      driver = await this.#load();
+      assertBeforeDispatch(input.signal);
+      captureDirectory = await input.createCaptureDirectory();
+    } catch (error) {
+      assertBeforeDispatch(input.signal);
+      throw error;
+    }
     assertBeforeDispatch(input.signal);
     let indicator;
     try {
@@ -284,7 +280,7 @@ export class CuaDriverAdapter {
       // Share only in-flight loading. A failed create must not poison a warm Session.
       this.#loading = undefined;
     });
-    return this.#loading;
+    return withTimeout(this.#loading, PROBE_TIMEOUT_MS);
   }
 }
 
@@ -517,7 +513,8 @@ async function withTimeout<T>(promise: Promise<T>, milliseconds: number): Promis
       promise,
       new Promise<never>((_, reject) => {
         timer = setTimeout(
-          () => reject(new ComputerUseError('COMPUTER_TIMEOUT', 'The desktop probe timed out.')),
+          () =>
+            reject(new ComputerUseError('COMPUTER_TIMEOUT', 'Cua Driver preparation timed out.')),
           milliseconds
         );
       })

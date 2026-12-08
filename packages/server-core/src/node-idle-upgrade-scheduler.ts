@@ -17,6 +17,7 @@ export interface NodeIdleUpgradePolicyNode<Connection extends object> {
   /** Fresh capability of this authenticated connection; never the stored metadata. */
   readonly idleOnlySupported: boolean;
   readonly progressSupported: boolean;
+  readonly legacyProcessId?: string | undefined;
   /** Opaque handle of the connection the target was computed for. */
   readonly connection: Connection | undefined;
 }
@@ -154,7 +155,9 @@ export class NodeIdleUpgradeScheduler<Connection extends object> {
           {
             origin: 'AUTO',
             sourceVersion: node.nodeAppVersion,
-            ...(node.progressSupported ? {} : { legacy: true })
+            ...(node.progressSupported
+              ? {}
+              : { legacy: true, legacyProcessId: node.legacyProcessId })
           }
         );
       } catch (error) {

@@ -430,6 +430,13 @@ export const nodeMetadataSchema = z
     /** Node-owned idle admission, independent of live Supervisor progress. */
     idleOnlyUpgrade: z.literal(true).optional(),
     legacyUpgradeResult: legacyNodeUpgradeResultSchema.optional(),
+    legacyUpgradeStartup: z
+      .object({
+        processId: z.string().uuid(),
+        // Omitted when startup could not rule out a staged install; null proves no marker.
+        lastAttemptId: z.string().uuid().nullable().optional()
+      })
+      .optional(),
     upgradeAttemptId: z.string().uuid().optional(),
     upgrade: nodeUpgradeStatusSchema.optional()
   })

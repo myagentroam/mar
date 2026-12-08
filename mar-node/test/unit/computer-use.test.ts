@@ -33,7 +33,6 @@ class FakeAdapter implements ComputerAdapter {
   closed = 0;
   run: ScriptRunResult | Error = { report: report(), images: [], uncertain: false };
   gate: Promise<void> | undefined;
-  validateDesktop = vi.fn(async () => {});
 
   async runScript(input: {
     readonly code: string;
@@ -147,7 +146,7 @@ describe('Computer Use core', () => {
     expect(adapter.closed).toBe(0);
   });
 
-  it('rechecks on one Session adapter before each dispatch, without a new support probe', async () => {
+  it('reuses one Session adapter and the support probe after a dispatch preparation failure', async () => {
     const adapter = new FakeAdapter();
     const probe = vi.fn(async () => ({
       available: true,
@@ -168,22 +167,22 @@ describe('Computer Use core', () => {
     const binding = await bind(provider);
     expect(createAdapter).not.toHaveBeenCalled();
     await binding.call({ code: 'return 1;', timeoutMs: 100 }, signal());
-    adapter.validateDesktop.mockRejectedValueOnce(
-      new ComputerUseError(
-        'COMPUTER_UNAVAILABLE',
-        'The interactive desktop is no longer available.'
-      )
-    );
+    const result = adapter.run;
+    adapter.run = new ComputerUseError('COMPUTER_RUNTIME_UNAVAILABLE', 'Driver could not load.');
     await expect(
       binding.call({ code: 'return 2;', timeoutMs: 100 }, signal())
     ).rejects.toMatchObject({
-      code: 'COMPUTER_UNAVAILABLE'
+      code: 'COMPUTER_RUNTIME_UNAVAILABLE'
     });
+    adapter.run = result;
     await binding.call({ code: 'return 3;', timeoutMs: 100 }, signal());
     expect(probe).toHaveBeenCalledOnce();
     expect(createAdapter).toHaveBeenCalledOnce();
-    expect(adapter.validateDesktop).toHaveBeenCalledTimes(3);
-    expect(adapter.scripts.map(({ code }) => code)).toEqual(['return 1;', 'return 3;']);
+    expect(adapter.scripts.map(({ code }) => code)).toEqual([
+      'return 1;',
+      'return 2;',
+      'return 3;'
+    ]);
   });
 
   it('runs one code request and returns the native report plus images', async () => {

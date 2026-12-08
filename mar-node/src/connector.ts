@@ -605,7 +605,8 @@ export class NodeConnector {
         this.upgradeCoordinator.snapshot(),
         hasLiveUpgradeProgress,
         hasLiveUpgradeProgress || hasLegacyUpgrade,
-        this.upgradeCoordinator.legacyResult()
+        this.upgradeCoordinator.legacyResult(),
+        hasLegacyUpgrade ? this.upgradeCoordinator.legacyStartupEvidence() : undefined
       );
     this.upgradeCoordinator = new NodeUpgradeCoordinator(
       () => {

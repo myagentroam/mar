@@ -411,6 +411,7 @@ export class NodeControl extends NodeIdentityControl {
       supervisedUpgrade: fresh?.metadata?.supervisedUpgrade === true,
       idleOnlySupported: fresh?.metadata?.idleOnlyUpgrade === true,
       progressSupported: fresh?.metadata?.upgradeProgress?.apiVersion === 1,
+      legacyProcessId: fresh?.metadata?.legacyUpgradeStartup?.processId,
       connection: socket
     };
   }
@@ -482,7 +483,11 @@ export class NodeControl extends NodeIdentityControl {
     )
       await progress.releaseOrphanedAutoReservation(
         nodeId,
-        metadata.legacyUpgradeResult?.attemptId ?? metadata.upgradeAttemptId
+        metadata.legacyUpgradeResult?.attemptId ??
+          metadata.upgradeAttemptId ??
+          metadata.upgrade?.attemptId,
+        metadata.legacyUpgradeStartup,
+        capabilities.nodeAppVersion
       );
   }
   protected override onNodeDisconnected(nodeId: string): void {
@@ -1043,7 +1048,9 @@ export class NodeControl extends NodeIdentityControl {
           if (legacy) {
             await this.consumers.nodeUpgradeProgress.authorizeLegacyHandoff(
               nodeId,
-              payload.attemptId
+              payload.attemptId,
+              metadata?.legacyUpgradeStartup?.processId,
+              () => this.sockets.get(nodeId) === socket
             );
             response = { authorized: true };
           } else {

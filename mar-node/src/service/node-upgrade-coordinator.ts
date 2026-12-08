@@ -1,4 +1,5 @@
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import type {
   LegacyNodeUpgradeResult,
@@ -8,6 +9,7 @@ import type {
 
 const STABLE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
 const ATTEMPT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+type LegacyStartup = NonNullable<NonNullable<NodeCapabilities['metadata']>['legacyUpgradeStartup']>;
 
 /** Owns upgrade admission, status and the handoff to the existing Supervisor. */
 export class NodeUpgradeCoordinator {
@@ -15,6 +17,7 @@ export class NodeUpgradeCoordinator {
   private timer: NodeJS.Timeout | undefined;
   private attemptId: string | undefined;
   private completedLegacyUpgrade: LegacyNodeUpgradeResult | undefined;
+  private legacyStartup: LegacyStartup = { processId: randomUUID() };
 
   constructor(
     private readonly requestPath: () => string,
@@ -36,21 +39,32 @@ export class NodeUpgradeCoordinator {
     return this.completedLegacyUpgrade;
   }
 
+  legacyStartupEvidence(): LegacyStartup {
+    return this.legacyStartup;
+  }
+
   async loadResult(resultPath = nodeUpgradeResultPath(this.requestPath())): Promise<void> {
+    const lastAttemptId = await legacyStartupAttempt(this.requestPath());
+    this.legacyStartup = {
+      processId: this.legacyStartup.processId,
+      ...(lastAttemptId === undefined ? {} : { lastAttemptId })
+    };
     this.completedLegacyUpgrade = undefined;
     try {
       const result = record(JSON.parse(await readFile(resultPath, 'utf8')));
       this.completedLegacyUpgrade = await this.matchLegacyResult(result);
-      if (result['state'] === 'FAILED' && typeof result['errorCode'] === 'string')
+      if (result['state'] === 'FAILED' && typeof result['errorCode'] === 'string') {
         this.update({
           state: 'FAILED',
           errorCode: result['errorCode'],
           updatedAt: typeof result['updatedAt'] === 'number' ? result['updatedAt'] : this.now()
         });
-      else if (this.completedLegacyUpgrade !== undefined) this.onStatus(this.status);
+        return;
+      }
     } catch {
       // Missing or malformed historical result does not prevent Node startup.
     }
+    this.onStatus(this.status);
   }
 
   private async matchLegacyResult(
@@ -285,6 +299,25 @@ function legacyAttemptPath(requestPath: string): string {
   return resolve(dirname(requestPath), 'upgrade-legacy-attempt.json');
 }
 
+/** Capture startup facts; never treat unreadable files or a staged install as absence. */
+async function legacyStartupAttempt(path: string): Promise<string | null | undefined> {
+  try {
+    await lstat(path);
+    return undefined;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return undefined;
+  }
+  try {
+    const marker = record(JSON.parse(await readFile(legacyAttemptPath(path), 'utf8')));
+    return typeof marker.attemptId === 'string' && ATTEMPT_ID.test(marker.attemptId)
+      ? marker.attemptId
+      : undefined;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    return undefined;
+  }
+}
+
 async function writeUpgradeFile(path: string, value: object): Promise<void> {
   const temporary = `${path}.${process.pid}.tmp`;
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
@@ -308,7 +341,8 @@ export function upgradeMetadata(
   status: ReturnType<NodeUpgradeCoordinator['snapshot']>,
   supervisedHandoffAvailable: boolean,
   idleOnlyAvailable = supervisedHandoffAvailable,
-  legacyResult?: LegacyNodeUpgradeResult
+  legacyResult?: LegacyNodeUpgradeResult,
+  legacyStartup?: LegacyStartup
 ): NonNullable<NodeCapabilities['metadata']> {
   const next = { ...(metadata ?? {}) };
   if (process.env['MAR_NODE_SUPERVISED'] === '1') next.supervisedUpgrade = true;
@@ -319,6 +353,8 @@ export function upgradeMetadata(
   else delete next.idleOnlyUpgrade;
   if (legacyResult !== undefined) next.legacyUpgradeResult = legacyResult;
   else delete next.legacyUpgradeResult;
+  if (legacyStartup !== undefined) next.legacyUpgradeStartup = legacyStartup;
+  else delete next.legacyUpgradeStartup;
   const attemptId = process.env['MAR_NODE_UPGRADE_ATTEMPT_ID'];
   if (supervisedHandoffAvailable && attemptId && /^[0-9a-f-]{36}$/iu.test(attemptId))
     next.upgradeAttemptId = attemptId;

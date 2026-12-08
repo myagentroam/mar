@@ -25,9 +25,7 @@ import {
 
 /** Narrow adapter surface the Session needs; the Cua adapter implements it. */
 export interface ComputerAdapter {
-  /** Rechecks desktop eligibility on the Driver that will run the script. */
-  validateDesktop(): Promise<void>;
-  /** Runs one script body against the same Driver handle as every other task. */
+  /** Prepares the Session Driver and runs one script on that reusable handle. */
   runScript(input: {
     readonly code: string;
     readonly timeoutMs: number;
@@ -229,17 +227,9 @@ export class ComputerUseSessionResources {
   ): Promise<ComputerUseResult> {
     // A stop before dispatch is a normal termination, not an error: nothing ran
     // and nothing could have changed on the desktop. The same answer covers a
-    // stop during admission, during desktop validation and during adapter
-    // preparation, so callers never have to tell those apart.
+    // stop during admission and during adapter preparation.
     if (this.#stopped(signal, runId)) return this.#stoppedBeforeDispatch();
     const adapter = this.#ensureAdapter();
-    try {
-      await adapter.validateDesktop();
-    } catch (error) {
-      if (this.#stopped(signal, runId)) return this.#stoppedBeforeDispatch();
-      throw error;
-    }
-    if (this.#stopped(signal, runId)) return this.#stoppedBeforeDispatch();
     let run: ScriptRunResult | undefined;
     try {
       run = await adapter.runScript({

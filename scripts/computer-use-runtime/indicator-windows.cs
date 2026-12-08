@@ -1,10 +1,3 @@
-// The WinForms helper draws an input-transparent, non-activating primary-display overlay.
-export function windowsIndicatorScript(): string {
-  return `
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Drawing
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -ReferencedAssemblies System.Drawing,System.Windows.Forms -TypeDefinition @'
 using System;
 using System.Drawing;
 using System.IO;
@@ -12,7 +5,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
-public sealed class MarComputerUseIndicatorForm : Form {
+internal sealed class MarComputerUseIndicatorForm : Form {
   const int WS_EX_TRANSPARENT = 0x00000020;
   const int WS_EX_TOOLWINDOW = 0x00000080;
   const int WS_EX_LAYERED = 0x00080000;
@@ -68,31 +61,36 @@ public sealed class MarComputerUseIndicatorForm : Form {
   }
 }
 
-public static class MarComputerUseIndicatorLifetime {
-  static void CloseForm(MarComputerUseIndicatorForm form) {
-    try {
-      if (!form.IsDisposed) form.BeginInvoke((MethodInvoker)(() => form.Close()));
-    } catch (InvalidOperationException) { }
+// The Node owns this overlay through stdin, including when Node exits unexpectedly.
+internal static class MarComputerUseIndicator {
+  [STAThread]
+  static void Main(string[] args) {
+    if (args.Length == 1 && args[0] == "--version") {
+      Console.WriteLine("mar-computer-use-indicator");
+      return;
+    }
+    MarComputerUseIndicatorForm.EnablePhysicalPixelCoordinates();
+    using (var form = new MarComputerUseIndicatorForm()) {
+      form.Shown += (sender, eventArgs) => {
+        form.Refresh();
+        WatchOwnerPipe(Console.OpenStandardInput(), form);
+        Console.WriteLine("MAR_INDICATOR_READY");
+        Console.Out.Flush();
+      };
+      Application.Run(form);
+    }
   }
 
-  public static void WatchOwnerPipe(Stream input, MarComputerUseIndicatorForm form) {
+  static void WatchOwnerPipe(Stream input, MarComputerUseIndicatorForm form) {
     Thread thread = new Thread(() => {
       try { while (input.ReadByte() != -1) { } }
-      finally { CloseForm(form); }
+      catch (IOException) { }
+      finally {
+        try { form.BeginInvoke((MethodInvoker)(() => form.Close())); }
+        catch (InvalidOperationException) { }
+      }
     });
     thread.IsBackground = true;
     thread.Start();
   }
-}
-'@
-[MarComputerUseIndicatorForm]::EnablePhysicalPixelCoordinates()
-$form = New-Object MarComputerUseIndicatorForm
-$form.Add_Shown({
-  $form.Refresh()
-  [MarComputerUseIndicatorLifetime]::WatchOwnerPipe([Console]::OpenStandardInput(), $form)
-  [Console]::Out.WriteLine('MAR_INDICATOR_READY')
-  [Console]::Out.Flush()
-})
-[System.Windows.Forms.Application]::Run($form)
-`;
 }

@@ -2,8 +2,12 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import {
   NODE_IDLE_UPGRADE_REQUESTER,
   publicErrorMessage,
-  type LegacyNodeUpgradeResult
+  type LegacyNodeUpgradeResult,
+  type NodeCapabilities
 } from '@myagentroam/protocol';
+
+const LEGACY_HANDOFF_INTERRUPTED = 'NODE_UPGRADE_LEGACY_HANDOFF_INTERRUPTED';
+type LegacyStartup = NonNullable<NonNullable<NodeCapabilities['metadata']>['legacyUpgradeStartup']>;
 
 export type NodeUpgradeStep = 'CLOSING_NODE' | 'INSTALLING' | 'WAITING_FOR_ONLINE';
 export type NodeUpgradeFailure = {
@@ -40,6 +44,7 @@ export interface NodeUpgradeSnapshot {
 export interface StoredNodeUpgrade extends NodeUpgradeSnapshot {
   readonly legacy?: true;
   readonly legacyAuthorized?: true;
+  readonly legacyProcessId?: string;
   readonly reportCredentialHash?: string;
   readonly reportCredentialExpiresAt?: number;
   readonly requesterUserId: number;
@@ -133,6 +138,7 @@ export class NodeUpgradeProgress {
       readonly origin?: NodeUpgradeOrigin;
       readonly sourceVersion?: string;
       readonly legacy?: true;
+      readonly legacyProcessId?: string | undefined;
     }
   ): Promise<{ attemptId: string; existing: boolean }> {
     const origin = options?.origin ?? 'MANUAL';
@@ -152,10 +158,18 @@ export class NodeUpgradeProgress {
         if (current?.state === 'FAILED') {
           if (current.operationEnded !== true) throw new Error('NODE_UPGRADE_ALREADY_IN_PROGRESS');
           // Same-target pause converges with the reservation in this node transaction.
-          if (origin === 'AUTO' && current.targetVersion === targetVersion)
+          if (
+            origin === 'AUTO' &&
+            current.targetVersion === targetVersion &&
+            current.failure?.code !== LEGACY_HANDOFF_INTERRUPTED
+          )
             throw new Error('NODE_UPGRADE_AUTO_PAUSED');
         }
-        if (latestTargetAttempt?.state === 'CANCELLED' || latestTargetAttempt?.state === 'FAILED')
+        if (
+          latestTargetAttempt?.state === 'CANCELLED' ||
+          (latestTargetAttempt?.state === 'FAILED' &&
+            latestTargetAttempt.failure?.code !== LEGACY_HANDOFF_INTERRUPTED)
+        )
           throw new Error('NODE_UPGRADE_AUTO_PAUSED');
         const timestamp = this.now();
         const next: StoredNodeUpgrade = {
@@ -167,7 +181,15 @@ export class NodeUpgradeProgress {
           requesterUserId: requester.userId,
           requesterSessionHash: requester.sessionHash,
           origin,
-          ...(origin === 'AUTO' && options?.legacy === true ? { legacy: true } : {}),
+          ...(origin === 'AUTO' && options?.legacy === true
+            ? {
+                legacy: true,
+                // Bind before sending: Node can acknowledge and exit before requesting authorization.
+                ...(options.legacyProcessId === undefined
+                  ? {}
+                  : { legacyProcessId: options.legacyProcessId })
+              }
+            : {}),
           ...(options?.sourceVersion === undefined ? {} : { sourceVersion: options.sourceVersion }),
           createdAt: timestamp,
           updatedAt: timestamp
@@ -227,21 +249,35 @@ export class NodeUpgradeProgress {
   }
 
   /** Same attempt fence as credential issuance, but no HTTP capability for the old installer. */
-  async authorizeLegacyHandoff(nodeId: string, attemptId: string): Promise<void> {
+  async authorizeLegacyHandoff(
+    nodeId: string,
+    attemptId: string,
+    processId?: string,
+    isCurrentConnection: () => boolean = () => true
+  ): Promise<void> {
     await this.store.updateNodeUpgrade(nodeId, (current) => {
       if (
+        !isCurrentConnection() ||
         current?.attemptId !== attemptId ||
         current.state !== 'WAITING_FOR_RUNS' ||
         current.origin !== 'AUTO' ||
         current.legacy !== true ||
         current.legacyAuthorized === true ||
+        (current.legacyProcessId !== undefined && current.legacyProcessId !== processId) ||
         !isNodeIdleUpgradeRequester({
           userId: current.requesterUserId,
           sessionHash: current.requesterSessionHash
         })
       )
         throw new Error('NODE_UPGRADE_ATTEMPT_INVALID');
-      return { next: { ...current, legacyAuthorized: true }, result: undefined };
+      return {
+        next: {
+          ...current,
+          legacyAuthorized: true,
+          ...(processId === undefined ? {} : { legacyProcessId: processId })
+        },
+        result: undefined
+      };
     });
   }
 
@@ -381,21 +417,50 @@ export class NodeUpgradeProgress {
    */
   async releaseUndispatched(nodeId: string, attemptId: string): Promise<void> {
     await this.store.updateNodeUpgrade(nodeId, (current) => ({
-      next: isInternalAutoReservation(current) && current.attemptId === attemptId ? null : current,
+      next: current?.attemptId === attemptId && isInternalAutoReservation(current) ? null : current,
       result: undefined
     }));
   }
 
   /** Called after the new connection reports no pending upgrade. */
-  async releaseOrphanedAutoReservation(nodeId: string, startupAttemptId?: string): Promise<void> {
-    await this.store.updateNodeUpgrade(nodeId, (current) => ({
-      // Under the same row lock, releasing the reservation fences either handoff mode.
-      next:
-        isInternalAutoReservation(current) && current.attemptId !== startupAttemptId
-          ? null
-          : current,
-      result: undefined
-    }));
+  async releaseOrphanedAutoReservation(
+    nodeId: string,
+    startupAttemptId?: string,
+    legacyStartup?: LegacyStartup,
+    sourceVersion?: string
+  ): Promise<void> {
+    const changed = await this.store.updateNodeUpgrade(nodeId, (current) => {
+      if (current === null || current.attemptId === startupAttemptId)
+        return { next: current, result: false };
+      if (isInternalAutoReservation(current)) return { next: null, result: false };
+      // Under the same row lock, releasing the reservation fences delayed handoffs.
+      if (
+        current.state !== 'WAITING_FOR_RUNS' ||
+        current.legacy !== true ||
+        current.legacyProcessId === undefined ||
+        sourceVersion === undefined ||
+        current.sourceVersion !== sourceVersion ||
+        legacyStartup?.lastAttemptId === undefined ||
+        legacyStartup.lastAttemptId === current.attemptId ||
+        legacyStartup.processId === current.legacyProcessId
+      )
+        return { next: current, result: false };
+      // A new process on the same entry has no request or marker for this attempt.
+      const next: StoredNodeUpgrade = {
+        ...current,
+        state: 'FAILED',
+        operationEnded: true,
+        updatedAt: this.now(),
+        failure: {
+          code: LEGACY_HANDOFF_INTERRUPTED,
+          message: 'The Node restarted before handing the upgrade to its Supervisor.',
+          step: 'CLOSING_NODE',
+          kind: 'INSTALL'
+        }
+      };
+      return { next, result: true, history: attemptRecord(nodeId, next) };
+    });
+    if (changed) this.onChange(nodeId, await this.snapshot(nodeId));
   }
 
   async failBeforeHandoff(nodeId: string, attemptId: string, code: string): Promise<void> {
@@ -505,9 +570,7 @@ function isVisibleAttempt(snapshot: StoredNodeUpgrade): boolean {
   );
 }
 
-function isInternalAutoReservation(
-  snapshot: StoredNodeUpgrade | null
-): snapshot is StoredNodeUpgrade {
+function isInternalAutoReservation(snapshot: StoredNodeUpgrade | null): boolean {
   return (
     snapshot?.origin === 'AUTO' &&
     snapshot.state === 'WAITING_FOR_RUNS' &&
@@ -551,6 +614,7 @@ function publicUpgradeSnapshot(record: StoredNodeUpgrade): NodeUpgradeSnapshot {
     sourceVersion: _sourceVersion,
     legacy: _legacy,
     legacyAuthorized: _legacyAuthorized,
+    legacyProcessId: _legacyProcessId,
     ...snapshot
   } = record;
   return snapshot;

@@ -25,155 +25,251 @@ import { ServerDatabase } from '../../ee/server/src/database.js';
 import { createTestNodeControl, testNodeConsumers } from '../support/create-test-node-control.js';
 
 describe('upgrade-only Node connection admission', () => {
-  it('upgrades an idle Node via legacy Supervisor and records the result on a fresh connection', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'mar-legacy-idle-upgrade-'));
-    const database = new ServerDatabase(':memory:');
-    const identity = database.registerNode(
-      database.createNodeRegistrationToken(database.getAdmin().id).token,
-      { metadata: '{}' }
-    )!;
-    const control = createTestNodeControl(database, async () => false);
-    let record: StoredNodeUpgrade | null = null;
-    const history = new Map<string, NodeUpgradeAttemptRecord>();
-    const progress = new NodeUpgradeProgress({
-      async updateNodeUpgrade(_id, update) {
-        const change = update(record);
-        record = change.next;
-        if (change.history) history.set(change.history.attemptId, change.history);
-        return change.result;
-      },
-      async listNodeUpgradeAttempts() {
-        return { attempts: [...history.values()], total: history.size };
-      }
-    });
-    const consumers = testNodeConsumers(control);
-    consumers.nodeUpgradeProgress = progress;
-    const socket = new AdmissionSocket();
-    const frames = (s: AdmissionSocket): NodeEnvelope[] =>
-      s.send.mock.calls.map(([text]) => JSON.parse(text as string));
-    socket.send.mockImplementation((text) => {
-      credentials.handle(JSON.parse(text as string));
-    });
-    const credentials = new NodeUpgradeCredentialControl((envelope) =>
-      socket.receive(envelope.type, envelope.payload, undefined, envelope.id)
-    );
-    const onReady = vi.fn();
-    const requestPath = join(directory, 'upgrade-request.json');
-    const resultPath = join(directory, 'upgrade-result.json');
-    const coordinator = new NodeUpgradeCoordinator(
-      () => requestPath,
-      () => 0,
-      () => {},
-      onReady,
-      () => 100,
-      undefined,
-      () => true,
-      (id) => credentials.authorizeLegacy(id)
-    );
-    const targetVersion = '0.11.40';
-    const scheduler = new NodeIdleUpgradeScheduler({
-      progress,
-      policyEnabled: async () => true,
-      connectedNodeIds: () => control.connectedNodeIds(),
-      lookupNode: (id) => control.idleUpgradeCandidate(id),
-      upgrades: {
-        availability: async (version) =>
-          version === targetVersion
-            ? { state: 'CURRENT', targetVersion }
-            : { state: 'AVAILABLE', targetVersion }
-      },
-      dispatch: (id, data, connection) => control.requestNodeIdleUpgrade(id, data, connection)
-    });
-    consumers.nodeIdleUpgradeConsider = (id) => scheduler.consider(id);
-    onTestFinished(async () => {
-      coordinator.stop();
-      credentials.disconnect();
-      scheduler.stop();
-      control.close();
-      await scheduler.drain();
-      await control.drainProjections();
-      database.close();
-      await rm(directory, { recursive: true, force: true });
-    });
-    const authenticate = (connection: AdmissionSocket) => {
-      control.attach(connection.websocket);
-      connection.receive('authenticate', {
-        nodeId: identity.nodeId,
-        credential: identity.credential
+  const legacyHandoffOutcomes = [
+    'installed',
+    'interrupted',
+    'before-authorization',
+    'unknown-receipt',
+    'staged',
+    'reconnected'
+  ] as const;
+
+  it.each(legacyHandoffOutcomes)(
+    'reconciles the %s legacy handoff state on connection entry',
+    async (outcome) => {
+      const directory = await mkdtemp(join(tmpdir(), 'mar-legacy-idle-upgrade-'));
+      const database = new ServerDatabase(':memory:');
+      const identity = database.registerNode(
+        database.createNodeRegistrationToken(database.getAdmin().id).token,
+        { metadata: '{}' }
+      )!;
+      const control = createTestNodeControl(database, async () => false);
+      let record: StoredNodeUpgrade | null = null;
+      const history = new Map<string, NodeUpgradeAttemptRecord>();
+      const progress = new NodeUpgradeProgress({
+        async updateNodeUpgrade(_id, update, options) {
+          const latest =
+            options?.autoPauseTarget === undefined
+              ? undefined
+              : [...history.values()]
+                  .reverse()
+                  .find((attempt) => attempt.targetVersion === options.autoPauseTarget);
+          const change = update(record, latest);
+          record = change.next;
+          if (change.history) history.set(change.history.attemptId, change.history);
+          return change.result;
+        },
+        async listNodeUpgradeAttempts() {
+          return { attempts: [...history.values()], total: history.size };
+        }
       });
-    };
-    const capabilities = {
-      platform: 'linux',
-      architecture: 'x64',
-      nodeVersion: 'v24',
-      nodeAppVersion: '0.11.37',
-      codex: { available: false },
-      claudeCode: { available: false },
-      metadata: {
-        ...upgradeMetadata({}, coordinator.snapshot(), false, true),
-        supervisedUpgrade: true
+      const consumers = testNodeConsumers(control);
+      consumers.nodeUpgradeProgress = progress;
+      const socket = new AdmissionSocket();
+      const frames = (s: AdmissionSocket): NodeEnvelope[] =>
+        s.send.mock.calls.map(([text]) => JSON.parse(text as string));
+      socket.send.mockImplementation((text) => {
+        credentials.handle(JSON.parse(text as string));
+      });
+      const credentials = new NodeUpgradeCredentialControl((envelope) =>
+        socket.receive(envelope.type, envelope.payload, undefined, envelope.id)
+      );
+      const onReady = vi.fn();
+      const requestPath = join(directory, 'upgrade-request.json');
+      const resultPath = join(directory, 'upgrade-result.json');
+      const beforeAuthorization =
+        outcome === 'before-authorization' || outcome === 'unknown-receipt';
+      const coordinator = new NodeUpgradeCoordinator(
+        () => requestPath,
+        () => 0,
+        () => {},
+        onReady,
+        () => 100,
+        undefined,
+        () => true,
+        async (id) => {
+          if (beforeAuthorization) await new Promise<never>(() => {});
+          await credentials.authorizeLegacy(id);
+          if (outcome === 'interrupted' || outcome === 'reconnected')
+            await new Promise<never>(() => {});
+        }
+      );
+      await coordinator.loadResult();
+      const targetVersion = '0.11.40';
+      const scheduler = new NodeIdleUpgradeScheduler({
+        progress,
+        policyEnabled: async () => true,
+        connectedNodeIds: () => control.connectedNodeIds(),
+        lookupNode: (id) => control.idleUpgradeCandidate(id),
+        upgrades: {
+          availability: async (version) =>
+            version === targetVersion
+              ? { state: 'CURRENT', targetVersion }
+              : { state: 'AVAILABLE', targetVersion }
+        },
+        dispatch: (id, data, connection) => control.requestNodeIdleUpgrade(id, data, connection)
+      });
+      consumers.nodeIdleUpgradeConsider = (id) => scheduler.consider(id);
+      onTestFinished(async () => {
+        coordinator.stop();
+        credentials.disconnect();
+        scheduler.stop();
+        control.close();
+        await scheduler.drain();
+        await control.drainProjections();
+        database.close();
+        await rm(directory, { recursive: true, force: true });
+      });
+      const authenticate = (connection: AdmissionSocket) => {
+        control.attach(connection.websocket);
+        connection.receive('authenticate', {
+          nodeId: identity.nodeId,
+          credential: identity.credential
+        });
+      };
+      const capabilities = {
+        platform: 'linux',
+        architecture: 'x64',
+        nodeVersion: 'v24',
+        nodeAppVersion: '0.11.37',
+        codex: { available: false },
+        claudeCode: { available: false },
+        metadata: {
+          ...upgradeMetadata(
+            {},
+            coordinator.snapshot(),
+            false,
+            true,
+            undefined,
+            coordinator.legacyStartupEvidence()
+          ),
+          supervisedUpgrade: true
+        }
+      };
+      authenticate(socket);
+      await vi.waitFor(() =>
+        expect(frames(socket).some((frame) => frame.type === 'authenticated')).toBe(true)
+      );
+      credentials.setFeatures(
+        frames(socket).find((frame) => frame.type === 'authenticated')?.payload
+      );
+      socket.receive('capabilities', capabilities);
+      const findUpgrade = () => frames(socket).find((frame) => frame.type === 'node.request');
+      await vi.waitFor(() => expect(findUpgrade()).toBeDefined());
+      const node = new NodeRequestService({
+        nodeId: () => identity.nodeId,
+        databaseAvailable: () => true,
+        execute: async (_operation, data) => {
+          const receipt = coordinator.request(data);
+          return outcome === 'unknown-receipt' ? {} : receipt;
+        },
+        send: (type, payload, replyTo) => socket.receive(type, payload, replyTo)
+      });
+      await node.handle(findUpgrade()!);
+      if (beforeAuthorization) {
+        await vi.waitFor(async () =>
+          expect(await progress.snapshot(identity.nodeId)).toMatchObject(
+            outcome === 'unknown-receipt'
+              ? { dispatchedAt: expect.any(Number) }
+              : { requestAccepted: true }
+          )
+        );
+        const current = (await progress.snapshot(identity.nodeId))!;
+        await expect(
+          progress.authorizeLegacyHandoff(identity.nodeId, current.attemptId, randomUUID())
+        ).rejects.toThrow('NODE_UPGRADE_ATTEMPT_INVALID');
+      } else {
+        await vi.waitFor(() =>
+          expect(
+            frames(socket).find((frame) => frame.type === 'node.upgrade.credential.response')
+              ?.payload
+          ).toEqual({ authorized: true })
+        );
       }
-    };
-    authenticate(socket);
-    await vi.waitFor(() =>
-      expect(frames(socket).some((frame) => frame.type === 'authenticated')).toBe(true)
-    );
-    credentials.setFeatures(
-      frames(socket).find((frame) => frame.type === 'authenticated')?.payload
-    );
-    socket.receive('capabilities', capabilities);
-    const findUpgrade = () => frames(socket).find((frame) => frame.type === 'node.request');
-    await vi.waitFor(() => expect(findUpgrade()).toBeDefined());
-    const node = new NodeRequestService({
-      nodeId: () => identity.nodeId,
-      databaseAvailable: () => true,
-      execute: async (_operation, data) => coordinator.request(data),
-      send: (type, payload, replyTo) => socket.receive(type, payload, replyTo)
-    });
-    await node.handle(findUpgrade()!);
-    await vi.waitFor(() => expect(onReady).toHaveBeenCalledOnce());
-    expect(
-      frames(socket).find((frame) => frame.type === 'node.upgrade.credential.response')?.payload
-    ).toEqual({ authorized: true });
-    expect(JSON.parse(await readFile(requestPath, 'utf8'))).toEqual({
-      schemaVersion: 1,
-      targetVersion,
-      createdAt: 100
-    });
-    // The older installer does not know about the Server's attempt or its progress protocol.
-    await writeFile(
-      resultPath,
-      JSON.stringify({ state: 'SUCCEEDED', targetVersion, updatedAt: 101 })
-    );
-    const restarted = new NodeUpgradeCoordinator(
-      () => requestPath,
-      () => 0,
-      () => {},
-      () => {}
-    );
-    await restarted.loadResult(resultPath);
-    const replacement = new AdmissionSocket();
-    authenticate(replacement);
-    await vi.waitFor(() =>
-      expect(frames(replacement).some((frame) => frame.type === 'authenticated')).toBe(true)
-    );
-    replacement.receive('capabilities', {
-      ...capabilities,
-      nodeAppVersion: targetVersion,
-      metadata: { ...capabilities.metadata, legacyUpgradeResult: restarted.legacyResult() }
-    });
-    await vi.waitFor(async () =>
-      expect(await progress.snapshot(identity.nodeId)).toMatchObject({
-        state: 'SUCCEEDED',
-        installed: true,
-        targetOnline: true
-      })
-    );
-    expect(await progress.history(identity.nodeId, { offset: 0, limit: 10 })).toMatchObject({
-      attempts: [{ origin: 'AUTO', state: 'SUCCEEDED' }],
-      total: 1
-    });
-  });
+      const interrupted = outcome === 'interrupted' || beforeAuthorization;
+      if (interrupted || outcome === 'reconnected') {
+        expect(onReady).not.toHaveBeenCalled();
+        await expect(readFile(requestPath)).rejects.toMatchObject({ code: 'ENOENT' });
+      } else {
+        await vi.waitFor(() => expect(onReady).toHaveBeenCalledOnce());
+        expect(JSON.parse(await readFile(requestPath, 'utf8'))).toEqual({
+          schemaVersion: 1,
+          targetVersion,
+          createdAt: 100
+        });
+        if (outcome === 'installed') {
+          // The old installer has no attempt-aware result or live progress.
+          await writeFile(
+            resultPath,
+            JSON.stringify({ state: 'SUCCEEDED', targetVersion, updatedAt: 101 })
+          );
+        }
+      }
+      const restarted = new NodeUpgradeCoordinator(
+        () => requestPath,
+        () => 0,
+        () => {},
+        () => {}
+      );
+      await restarted.loadResult(resultPath);
+      // Observe reconciliation before any new scheduled check replaces the snapshot.
+      consumers.nodeIdleUpgradeConsider = () => {};
+      const replacement = new AdmissionSocket();
+      authenticate(replacement);
+      await vi.waitFor(() =>
+        expect(frames(replacement).some((frame) => frame.type === 'authenticated')).toBe(true)
+      );
+      replacement.receive('capabilities', {
+        ...capabilities,
+        nodeAppVersion: outcome === 'installed' ? targetVersion : capabilities.nodeAppVersion,
+        metadata: {
+          ...capabilities.metadata,
+          ...upgradeMetadata(
+            {},
+            restarted.snapshot(),
+            false,
+            true,
+            restarted.legacyResult(),
+            outcome === 'reconnected'
+              ? coordinator.legacyStartupEvidence()
+              : restarted.legacyStartupEvidence()
+          )
+        }
+      });
+      await vi.waitFor(() =>
+        expect(frames(replacement).some((frame) => frame.type === 'ack')).toBe(true)
+      );
+      if (outcome !== 'installed') {
+        expect(await progress.snapshot(identity.nodeId)).toMatchObject(
+          !interrupted
+            ? { state: 'WAITING_FOR_RUNS' }
+            : {
+                state: 'FAILED',
+                operationEnded: true,
+                failure: { code: 'NODE_UPGRADE_LEGACY_HANDOFF_INTERRUPTED' }
+              }
+        );
+        expect(
+          await progress.begin(identity.nodeId, targetVersion, NODE_IDLE_UPGRADE_REQUESTER, {
+            origin: 'AUTO',
+            legacy: true
+          })
+        ).toMatchObject({ existing: !interrupted });
+        return;
+      }
+      await vi.waitFor(async () =>
+        expect(await progress.snapshot(identity.nodeId)).toMatchObject({
+          state: 'SUCCEEDED',
+          installed: true,
+          targetOnline: true
+        })
+      );
+      expect(await progress.history(identity.nodeId, { offset: 0, limit: 10 })).toMatchObject({
+        attempts: [{ origin: 'AUTO', state: 'SUCCEEDED' }],
+        total: 1
+      });
+    }
+  );
 
   it('does not trigger idle upgrade until a newly registered Node reports capabilities after initialization', async () => {
     const database = new ServerDatabase(':memory:');
