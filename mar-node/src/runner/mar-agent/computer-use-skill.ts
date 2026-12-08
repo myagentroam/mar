@@ -18,12 +18,12 @@ Signatures show the resolved value after \`await\` (\`app.where()\` is synchrono
 - \`mar.screenshot()\` → primary-display capture metadata such as \`{screenshot_width, screenshot_height, scale_factor?, capture_id?, mar_capture_id?}\`, not image bytes.
 - \`mar.save(capture)\` → temporary file path on the target Node for an image captured by this script. Pass the returned capture object, including a window state with a screenshot. The file is available while the current Computer Use binding is open, normally until the Run ends.
 - \`mar.display(capture)\` → \`null\`; selects an image captured by this script for the tool result, up to four.
-- \`cua.call('click', {scope: 'desktop', x, y, button?, count?, modifier?})\` → action receipt. Use primary-display screenshot pixels. This is foreground input: no caller-supplied window ID is needed, but on Windows the Driver still resolves the window at that point and checks foreground ownership.
+- \`cua.call('click', {scope: 'desktop', x, y, button?, count?, modifier?})\` → action receipt. Use primary-display screenshot pixels. This is foreground input at the screen point, not a window-targeted click. On macOS, clicking a non-frontmost app this way requires explicit \`delivery_mode: 'foreground'\`.
 
 Captured images are saved automatically. If none are selected with \`mar.display\`, the last four captures are attached. A successful script without a capture gets a primary-display screenshot.
 
 ### Script errors
-An awaited Driver failure can throw \`CuaError\` with \`op\`, \`code\` and \`message\`. Without a structured code, a Driver failure can surface as \`tool_error\`. Do not infer a specific code from the message: for example, a Windows desktop click can mention \`foreground_unavailable\` but throw with \`code: 'tool_error'\`.
+An awaited Driver failure can throw \`CuaError\` with \`op\`, \`code\` and \`message\`. Without a structured code, a Driver failure can surface as \`tool_error\`. Do not infer a specific code from the message.
 
 An exception that escapes the script stops it. Captures already made remain available, but no automatic screenshot is added on failure. Catching an error does not undo an action or confirm its effect. To observe after a failed action in the same script, catch that call, preserve the error in the return value or console, and capture the resulting state without repeating the action. If the exception escaped, use a new observation-only script when needed. A script deadline or an outer tool failure cannot be recovered inside the script.
 

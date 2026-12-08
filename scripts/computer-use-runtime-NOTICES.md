@@ -1,10 +1,10 @@
 # Cua Driver runtime notices
 
-This runtime redistributes the Cua Driver Node SDK and its native loader unchanged. The Cua Driver native library is rebuilt from the pinned source with the MAR script extension patch in `scripts/computer-use-runtime/mar-native-script.patch`.
+This runtime redistributes the Cua Driver Node SDK and its native loader unchanged. The Cua Driver native library is rebuilt from the pinned source with the MAR script extensions and Windows desktop-click fix in `scripts/computer-use-runtime/mar-native-script.patch`.
 
 ## Cua Driver (MIT)
 
-Source: https://github.com/trycua/cua/tree/f59b340e09a48a9bad90ef96ee5fdbe17c4c8c9a/libs/cua-driver
+Source: https://github.com/trycua/cua/tree/fb3fb6b9a05ac64c9a3775e226814aab2718a0c9/libs/cua-driver
 
 MIT License
 

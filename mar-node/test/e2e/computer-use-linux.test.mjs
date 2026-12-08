@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, open, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 
-// Opt-in real-desktop E2E on Linux. It starts its own Xvfb display, keeps an
-// `xev -root -event mouse` client alive so the X server cannot reset the
-// pointer, and uses xmessage windows as fixtures. Nothing touches the caller's desktop.
+// Opt-in real-desktop E2E on Linux. It starts its own Xvfb display, observes
+// root pointer events with xev, and uses xmessage windows as fixtures.
+// Nothing touches the caller's desktop.
 //
 // Required: MAR_TEST_COMPUTER_USE_RUNTIME=<extracted managed runtime dir with manifest.json>
 // Optional: MAR_TEST_COMPUTER_USE_RUNTIME_VERSION (defaults to the supplied manifest)
@@ -58,7 +58,9 @@ test(
     try {
       const xvfb = spawn(
         'Xvfb',
-        ['-displayfd', '1', '-screen', '0', '1024x768x24', '-nolisten', 'tcp'],
+        // Do not reset the display between clients, including the first
+        // connection immediately after Xvfb reports its display number.
+        ['-displayfd', '1', '-screen', '0', '1024x768x24', '-nolisten', 'tcp', '-noreset'],
         {
           env,
           stdio: ['ignore', 'pipe', 'inherit']
@@ -73,13 +75,12 @@ test(
       ]);
       assert.match(String(display).trim(), /^\d+$/);
       env.DISPLAY = `:${String(display).trim()}`;
-      // A real X11 client on the root window keeps pointer state across queries;
-      // without one, Xvfb resets the pointer and readback looks frozen.
+      // Observe delivery to the root, independently of the Driver's receipt.
       const mouseLog = join(output, 'xev.log');
       const eventOutput = await open(mouseLog, 'wx');
       try {
         children.push(
-          spawn('stdbuf', ['-oL', 'xev', '-root', '-event', 'mouse'], {
+          spawn('stdbuf', ['-oL', 'xev', '-display', env.DISPLAY, '-root', '-event', 'mouse'], {
             env,
             stdio: ['ignore', eventOutput.fd, 'inherit']
           })
@@ -87,6 +88,21 @@ test(
       } finally {
         await eventOutput.close();
       }
+      // On this isolated root, xev is the only client selecting button events.
+      // Its process starting does not mean the server has registered its mask.
+      await waitFor(
+        () =>
+          new Promise((done) => {
+            execFile(
+              'xwininfo',
+              ['-root', '-events'],
+              { env: { ...env, LC_ALL: 'C' } },
+              (err, text) => done(!err && /^\s+ButtonPress$/mu.test(text))
+            );
+          }),
+        'xev did not subscribe to root button events',
+        5_000
+      );
       start('xmessage', [
         '-title',
         'mar-cua-linux-fixture',

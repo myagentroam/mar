@@ -1,6 +1,6 @@
 ---
 title: Manage Nodes with marctl
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-09
 ---
 
 # Manage Nodes with marctl
@@ -226,6 +226,8 @@ Each JSON line contains JavaScript in `code`. The target Node runs it as a Quick
 Use `await mar.display(capture)` to select up to four images to download. If you do not select any, the last four captures are returned. A successful script with no capture returns a primary-display screenshot. `await mar.save(capture)` returns a temporary path on the **target Node** that is cleared when the CLI connection closes. Use the `images` paths for local files that you want to keep.
 
 `COMPUTER_CLEANUP_FAILED` means the script ran, but desktop cleanup failed. Do not run it again.
+
+On Windows, `cua.call('click', {scope: 'desktop', x, y})` clicks at primary-display screenshot coordinates without first switching the foreground window. Use `button: 'right'` to open a context menu, then choose the item using coordinates from a fresh screenshot. The receipt confirms only that the input was sent; observe the result to verify that the app responded.
 
 ## Long-running tasks and disconnects
 

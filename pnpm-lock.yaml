@@ -250,22 +250,22 @@ importers:
 
     optionalDependencies:
       '@myagentroam/computer-runtime-darwin-arm64':
-        specifier: workspace:0.16.3
+        specifier: workspace:0.16.4
         version: link:../packages/computer-runtime-darwin-arm64
       '@myagentroam/computer-runtime-darwin-x64':
-        specifier: workspace:0.16.3
+        specifier: workspace:0.16.4
         version: link:../packages/computer-runtime-darwin-x64
       '@myagentroam/computer-runtime-linux-arm64':
-        specifier: workspace:0.16.3
+        specifier: workspace:0.16.4
         version: link:../packages/computer-runtime-linux-arm64
       '@myagentroam/computer-runtime-linux-x64':
-        specifier: workspace:0.16.3
+        specifier: workspace:0.16.4
         version: link:../packages/computer-runtime-linux-x64
       '@myagentroam/computer-runtime-win32-arm64':
-        specifier: workspace:0.16.3
+        specifier: workspace:0.16.4
         version: link:../packages/computer-runtime-win32-arm64
       '@myagentroam/computer-runtime-win32-x64':
-        specifier: workspace:0.16.3
+        specifier: workspace:0.16.4
         version: link:../packages/computer-runtime-win32-x64
 
   mar-server:
