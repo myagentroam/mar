@@ -91,6 +91,10 @@ export class CuaDriverAdapter {
 
   async validateDesktop(): Promise<void> {
     const driver = await withTimeout(this.#load(), PROBE_TIMEOUT_MS);
+    // Windows check_permissions spawns PowerShell for a token diagnostic;
+    // its input flags do not check the live desktop. Keep it and the capture
+    // in the support probe, and let native operations report dispatch failures.
+    if (platformName() === 'windows') return;
     const support = await this.#checkDesktop(driver);
     if (!canUseDesktop(support))
       throw new ComputerUseError(
@@ -147,8 +151,8 @@ export class CuaDriverAdapter {
   /**
    * Probes this desktop with a throwaway Driver and always releases it.
    *
-   * Node-level support checks own no Session and keep no FFI handle. Checks
-   * before script dispatch instead run on the Session's existing adapter.
+   * Node-level support checks own no Session and keep no FFI handle. Platforms
+   * that recheck desktop state before dispatch use the existing Session adapter.
    */
   static async probeSupport(runtimeDirectory: string): Promise<ComputerSupport> {
     const adapter = new CuaDriverAdapter({ runtimeDirectory });

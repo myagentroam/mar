@@ -28,6 +28,17 @@ export const CuaDriver = {
       async metadata() { return { driverVersion: '0.73.3' }; },
       async callTool(name, args) {
         calls.push([name, JSON.parse(args)]);
+        if (name === 'run_script') {
+          const failed = calls.filter(([tool]) => tool === 'run_script').length === 2;
+          return {
+            isError: failed,
+            text: failed ? 'The desktop is unavailable.' : '',
+            structuredJson: JSON.stringify(failed
+              ? { ok: false, error: { kind: 'exception', op: 'list_windows' } }
+              : { ok: true, value: 1 }),
+            images: []
+          };
+        }
         if (name === 'get_desktop_state') {
           const result = ${JSON.stringify(
             options.desktopResult ?? {

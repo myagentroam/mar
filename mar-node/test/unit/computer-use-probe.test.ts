@@ -1,15 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   captureAvailable,
   CuaDriverAdapter,
   inputAvailable
 } from '../../src/computer-use/cua-adapter.js';
+import { ComputerUseProvider } from '../../src/computer-use/provider.js';
 import { createTransientDriverFixture } from './support/computer-use-driver-fixture.js';
 
-/**
- * Admission and dispatch checks use the same platform mapping for the Driver's
- * `check_permissions` payload. A successful call alone proves neither capture nor input.
- */
+vi.mock('../../src/computer-use/indicator.js', () => ({
+  startComputerUseIndicator: async () => ({ close: async () => undefined })
+}));
 
 describe('Computer Use support mapping', () => {
   it('maps Windows permissions to input, not capture', () => {
@@ -88,12 +88,7 @@ describe('Computer Use Session Driver validation', () => {
           supportsPrimaryDisplay: capture,
           reasonCode
         });
-        const validation = adapter.validateDesktop();
-        if (capture) await expect(validation).resolves.toBeUndefined();
-        else await expect(validation).rejects.toMatchObject({ code: reasonCode });
         expect(fixture.calls).toEqual([
-          ['check_permissions', {}],
-          ['get_desktop_state', { session: 'mar-desktop-probe' }],
           ['check_permissions', {}],
           ['get_desktop_state', { session: 'mar-desktop-probe' }]
         ]);
@@ -108,6 +103,59 @@ describe('Computer Use Session Driver validation', () => {
       }
     }
   );
+
+  it('dispatches repeated Windows scripts without probing again and returns native failures', async () => {
+    const fixture = await createTransientDriverFixture({ failFirst: false });
+    const provider = new ComputerUseProvider({
+      enabled: true,
+      runtimeDirectory: fixture.directory,
+      runtimeVersion: 'fixture'
+    });
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    try {
+      Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+      const binding = await provider.bind({
+        runId: 'run',
+        sessionId: 'session',
+        mode: 'run',
+        enabled: true,
+        modelSupportsImages: true
+      });
+      if (binding === undefined) throw new Error('Computer Use did not bind');
+      const signal = new AbortController().signal;
+      await expect(
+        binding.call({ code: 'return 1;', timeoutMs: 1000 }, signal)
+      ).resolves.toMatchObject({
+        status: 'COMPLETED',
+        script: { ok: true, value: 1 }
+      });
+      await expect(
+        binding.call({ code: 'await cua.listWindows();', timeoutMs: 1000 }, signal)
+      ).resolves.toMatchObject({
+        status: 'COMPLETED',
+        outcome: 'SUCCEEDED',
+        completed: true,
+        script: {
+          ok: false,
+          error: { kind: 'exception', op: 'list_windows', message: 'The desktop is unavailable.' }
+        }
+      });
+      expect(fixture.calls.map(([tool]) => tool)).toEqual([
+        'check_permissions',
+        'get_desktop_state',
+        'run_script',
+        'run_script'
+      ]);
+      expect(fixture.attempts()).toBe(2); // One support Driver and one warm Session Driver.
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+      try {
+        await provider.dispose();
+      } finally {
+        await fixture.remove();
+      }
+    }
+  });
 
   it('can validate again after a transient Driver creation failure', async () => {
     const fixture = await createTransientDriverFixture();

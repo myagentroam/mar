@@ -25,7 +25,7 @@ import {
 
 /** Narrow adapter surface the Session needs; the Cua adapter implements it. */
 export interface ComputerAdapter {
-  /** Rechecks desktop eligibility on the Driver that will run the script. */
+  /** Prepares the Session Driver and performs any platform-specific desktop checks. */
   validateDesktop(): Promise<void>;
   /** Runs one script body against the same Driver handle as every other task. */
   runScript(input: {
