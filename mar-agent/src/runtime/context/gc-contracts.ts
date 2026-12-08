@@ -28,6 +28,7 @@ export interface ContextGcInspection {
 
 export interface ContextGcPlannerInput {
   readonly inlineMedia?: import('../../session/inline-media.js').InlineMediaGcCandidate;
+  readonly mediaOnly?: boolean;
   readonly records: readonly SessionRecord[];
   readonly messages: readonly ModelMessage[];
   readonly messageSources: readonly SessionRecord[];

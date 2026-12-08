@@ -1261,10 +1261,11 @@ export function createSessionExecutionFactory(ports: {
               if (capturedDiscoveryRevision !== sessionRuntime.mcpDiscoveryRevision)
                 return { retry: true as const };
               resourceInput.observe(candidateRequest.messages);
-              const media =
+              const media = await resourceInput.gcCandidate(
+                request,
+                candidateRequest.images,
                 contextGcMode === 'off'
-                  ? undefined
-                  : await resourceInput.gcCandidate(request, candidateRequest.images);
+              );
               if (
                 await contextCoordinator.prepareRequestGc(
                   { request, toolScope },

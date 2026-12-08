@@ -305,9 +305,12 @@ export class ResourceInputProjection {
   /** Propose a cursor; only the unified GC checkpoint may adopt it. */
   async gcCandidate(
     request?: ModelRequest,
-    mirroredImages: readonly ModelImage[] = []
+    mirroredImages: readonly ModelImage[] = [],
+    hardOnly = false
   ): Promise<InlineMediaGcCandidate | undefined> {
     if (this.useResourceUrl) return undefined;
+    if (hardOnly && !request?.images?.length && !request?.messages.some((m) => m.images?.length))
+      return undefined;
     const size = async (image: ModelImage, entry?: Entry) => {
       if (entry?.unavailable && isDeepStrictEqual(entry.image, image)) return 0;
       const sized =
@@ -320,19 +323,9 @@ export class ResourceInputProjection {
       const projected = await this.#project(image, entry);
       return projected ? inlineMediaBytes(projected) : 0;
     };
-    const history = await Promise.all(
-      this.#entries.map(async (entry, index) => ({
-        index,
-        bytes:
-          entry.active && entry.image && index > this.#evicted && index <= this.#considered
-            ? await size(entry.image, entry)
-            : 0
-      }))
-    );
-    let beforeBytes = history.reduce((sum, entry) => sum + entry.bytes, 0);
     let freshBytes = 0;
     let requestBytes = 0;
-    const requestHistory = new Map<number, number>();
+    const requestHistory = new Map<number, { bytes: number; total: number }>();
     if (request) {
       for (const message of request.messages)
         for (const [index, image] of (message.images ?? []).entries()) {
@@ -343,8 +336,10 @@ export class ResourceInputProjection {
           const bytes = await actualSize(image, entry);
           requestBytes += bytes;
           if (original && position! <= this.#considered) {
-            requestHistory.set(position!, (requestHistory.get(position!) ?? 0) + bytes);
-            history[position!]!.bytes = bytes;
+            requestHistory.set(position!, {
+              bytes,
+              total: (requestHistory.get(position!)?.total ?? 0) + bytes
+            });
           } else freshBytes += bytes;
         }
       for (const image of request.images ?? []) {
@@ -353,10 +348,22 @@ export class ResourceInputProjection {
         freshBytes += bytes;
         requestBytes += bytes;
       }
-      beforeBytes = history.reduce((sum, item) => sum + item.bytes, 0);
       if (freshBytes > policy.requestInlineMediaHardLimit) inlineMediaLimit();
     }
     const hard = requestBytes > policy.requestInlineMediaHardLimit;
+    // A hard-only check must not read historical resources omitted from a legal request.
+    if (hardOnly && !hard) return undefined;
+    const history = await Promise.all(
+      this.#entries.map(async (entry, index) => ({
+        index,
+        bytes:
+          requestHistory.get(index)?.bytes ??
+          (entry.active && entry.image && index > this.#evicted && index <= this.#considered
+            ? await size(entry.image, entry)
+            : 0)
+      }))
+    );
+    const beforeBytes = history.reduce((sum, entry) => sum + entry.bytes, 0);
     if (!hard && beforeBytes <= policy.historicalInlineMediaTarget) return undefined;
     const target = hard
       ? Math.max(0, policy.historicalInlineMediaTarget - freshBytes)
@@ -369,7 +376,7 @@ export class ResourceInputProjection {
       if (!item.bytes) continue;
       if (!hard && this.#rollout - this.#entries[item.index]!.rollout < 2) break;
       afterBytes -= item.bytes;
-      requestBytes -= requestHistory.get(item.index) ?? 0;
+      requestBytes -= requestHistory.get(item.index)?.total ?? 0;
       evicted = item.index;
     }
     if (afterBytes > target || (hard && requestBytes > policy.requestInlineMediaHardLimit))

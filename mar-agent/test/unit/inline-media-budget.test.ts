@@ -8,9 +8,16 @@ import type { ModelMessage, ModelRequest } from '../../src/model/contracts.js';
 import { projectModelRequest } from '../../src/sdk/model-input-projection.js';
 import type { SessionModelMessage } from '../../src/session/model-request.js';
 
-const image = { mimeType: 'image/png', dataBase64: 'A'.repeat(7 * 1_048_576) };
+const image = { mimeType: 'image/png', dataBase64: 'A'.repeat(8 * 1_048_576) };
 const request = (messages: ModelMessage[]): ModelRequest => ({ system: '', tools: [], messages });
 const part = { type: 'image' as const, image };
+const call: ModelMessage = {
+  role: 'tool_call',
+  callId: 'cell',
+  name: 'code_exec',
+  arguments: { code: '' },
+  content: ''
+};
 
 describe('inline media protocol budget', () => {
   it('counts each projected observation image, without also counting its source array', () => {
@@ -101,6 +108,7 @@ describe('inline media protocol budget', () => {
       const run = async () => {
         for await (const event of adapter.start(
           request([
+            call,
             {
               role: 'tool',
               callId: 'cell',
@@ -183,6 +191,7 @@ describe('inline media protocol budget', () => {
         const imagePart = { type: 'image' as const, image: { ...image, url } };
         for await (const event of adapter.start(
           request([
+            call,
             {
               role: 'tool',
               callId: 'cell',

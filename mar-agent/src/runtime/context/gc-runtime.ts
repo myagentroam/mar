@@ -17,6 +17,7 @@ type ContextGcStore = Pick<SessionStore, 'readExecutionState' | 'commitContextGc
 
 export interface ContextGcRuntimeInput {
   readonly inlineMedia?: import('../../session/inline-media.js').InlineMediaGcCandidate | undefined;
+  readonly mediaOnly?: boolean;
   readonly store: ContextGcStore;
   readonly sessionId: string;
   readonly records?: readonly SessionRecord[];
@@ -138,6 +139,7 @@ async function attemptContextGc(input: ContextGcRuntimeInput): Promise<ContextGc
     const messages = projection.entries.map((entry) => entry.message);
     const inspection = inspectContextGc({
       ...(input.inlineMedia ? { inlineMedia: input.inlineMedia } : {}),
+      ...(input.mediaOnly ? { mediaOnly: true } : {}),
       records,
       checkpointCache,
       messages: input.mediaView?.(messages) ?? messages,

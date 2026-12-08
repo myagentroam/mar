@@ -3,7 +3,7 @@ import { isModelImageUrl, type ModelImage } from './image.js';
 import type { ModelRequest } from './contracts.js';
 import { isRealUserMessage, uniqueModelImages } from './input-images.js';
 
-export const REQUEST_INLINE_MEDIA_HARD_LIMIT = 12 * 1_048_576;
+export const REQUEST_INLINE_MEDIA_HARD_LIMIT = 15 * 1_048_576;
 
 export function inlineMediaBytes(image: ModelImage): number {
   const bytes =
@@ -20,7 +20,7 @@ export function inlineMediaBytes(image: ModelImage): number {
 export function inlineMediaLimit(): never {
   throw new AgentError(
     'MAR_AGENT_INLINE_MEDIA_LIMIT',
-    'Inline images exceed the 12 MiB request limit. Reduce this image batch or use view_image with resize or region before retrying.'
+    `Inline images exceed the ${REQUEST_INLINE_MEDIA_HARD_LIMIT / 1_048_576} MiB request limit. Reduce this image batch or use view_image with resize or region before retrying.`
   );
 }
 

@@ -1228,6 +1228,23 @@ describe('unified inline media GC', () => {
     }
   });
 
+  it('skips eligible text GC when hard pressure permits only image reclamation', async () => {
+    const { fixture, candidate, tokens } = await mediaFixture(3 * 1_048_576, true);
+    const usage = { contextInputTokens: tokens };
+    const inlineMedia = { ...candidate!, reason: 'HARD_LIMIT' as const };
+    expect(plan(fixture.values, usage, { inlineMedia })?.draft.replacements.length).toBeGreaterThan(
+      0
+    );
+    expect(plan(fixture.values, usage, { inlineMedia, mediaOnly: true })).toMatchObject({
+      stage: 'INLINE_MEDIA',
+      draft: {
+        replacements: [],
+        trigger: { contextInputTokens: tokens },
+        inlineMedia: { reason: 'HARD_LIMIT' }
+      }
+    });
+  });
+
   it.each(['size', 'protection'] as const)(
     'does not let image pressure relax the text %s gate',
     async (gate) => {

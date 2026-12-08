@@ -59,7 +59,7 @@ export function planContextGc(input: ContextGcPlannerInput): ContextGcPlan | und
 }
 
 export function inspectContextGc(input: ContextGcPlannerInput): ContextGcInspection {
-  const text = inspectTextGc(input);
+  const text: ContextGcInspection = input.mediaOnly ? {} : inspectTextGc(input);
   const media = input.inlineMedia;
   if (!media || (media.reason === 'TEXT_GC' && !text.plan)) return text;
   const currentUsage = modelContextUsage(input.usage);

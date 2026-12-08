@@ -184,7 +184,7 @@ describe('ResourceInputProjection', () => {
   });
 
   it('bounds retained Base64 without rejecting subsequent individually legal requests', async () => {
-    const payload = 'Y'.repeat(7 * 1024 * 1024);
+    const payload = 'Y'.repeat(8 * 1024 * 1024);
     const store = createStore({ a: payload, b: payload });
     const projection = new ResourceInputProjection(false, store, 'session-1', []);
     const first = request([], { images: [image('a')] });
@@ -413,7 +413,7 @@ describe('ResourceInputProjection', () => {
 
   it('plans hard-limit GC from actual bytes when stored image sizes are stale', async () => {
     const MiB = 1024 * 1024;
-    const store = createStore({ historical: 'a'.repeat(8 * MiB), fresh: 'b'.repeat(5 * MiB) });
+    const store = createStore({ historical: 'a'.repeat(11 * MiB), fresh: 'b'.repeat(5 * MiB) });
     const historical = {
       ...imageMessage('historical', { callId: 'historical' }),
       images: [{ ...image('historical'), byteSize: 1 }]

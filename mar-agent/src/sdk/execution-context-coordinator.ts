@@ -114,7 +114,13 @@ export class ExecutionContextCoordinator {
       readonly gc: Pick<ContextGcRuntime, 'run' | 'skipRollout'>;
       readonly gcBase: Omit<
         ContextGcRuntimeInput,
-        'system' | 'tools' | 'usage' | 'inlineMedia' | 'mediaView' | 'getActiveProcessIds'
+        | 'system'
+        | 'tools'
+        | 'usage'
+        | 'inlineMedia'
+        | 'mediaOnly'
+        | 'mediaView'
+        | 'getActiveProcessIds'
       >;
       start(input?: ExecutionCompactInput): CompactFlight;
       wait(input?: ExecutionCompactInput): Promise<boolean>;
@@ -244,12 +250,15 @@ export class ExecutionContextCoordinator {
     media: ContextGcRuntimeInput['inlineMedia'],
     includeProcesses = false
   ): Promise<boolean> {
-    if (this.ports.contextGcMode === 'off' || this.#compactBlocksGc()) return false;
+    const mediaOnly = this.ports.contextGcMode === 'off';
+    // The hard byte limit is dispatch admission, not an opt-in to regular GC.
+    if ((mediaOnly && media?.reason !== 'HARD_LIMIT') || this.#compactBlocksGc()) return false;
     this.ports.signal.throwIfAborted();
     const appendBoundary = this.ports.execution.appendBoundary;
     const committed = await this.ports.gc.run({
       ...this.ports.gcBase,
       inlineMedia: media,
+      ...(mediaOnly ? { mediaOnly: true } : {}),
       mediaView: (messages) => this.ports.resources.historyView(messages),
       system: round.request.system,
       tools: round.toolScope.tools,
