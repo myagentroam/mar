@@ -4472,6 +4472,8 @@ const FIXED_PUBLIC_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   TERMINAL_COMMAND_INVALID: 'The remote command must be non-empty and at most 64 KiB.',
   TERMINAL_COMMAND_START_FAILED: 'The remote command could not be started.',
   COMPUTER_REMOTE_DISABLED: 'Remote Computer Use is disabled in the target Node configuration.',
+  COMPUTER_USE_DISABLED:
+    'Computer Use is off on the target Node. Enable Computer Use in Node details.',
   FILE_REVEAL_INVALID: 'The Workspace file manager target is invalid.',
   FILE_RELAY_UNAVAILABLE:
     'The Node file connection is unavailable. Check that the Node and Server run the same release.',

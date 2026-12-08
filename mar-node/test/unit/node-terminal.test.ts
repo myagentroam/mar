@@ -82,6 +82,37 @@ class FakePty implements TerminalPty {
   }
 }
 
+it.each([false, true])(
+  'opens remote Computer Use only when the Node switch is on (%s)',
+  async (enabled) => {
+    const manager = new TerminalManager({ platform: 'linux' });
+    const connector = new NodeConnector({
+      reconnect: false,
+      database: new NodeDatabase(':memory:', 'terminal-computer-switch'),
+      terminalManager: manager,
+      config: { serverUrl: 'http://server.test', allowedRoots: [], computerUse: { enabled } }
+    });
+    try {
+      const opened = operation(connector, 'computer.use.open', {
+        apiVersion: 2,
+        __requestUserId: 1,
+        __requestUserSessionFingerprint: 'a'.repeat(43)
+      });
+      if (enabled) {
+        await expect(opened).resolves.toMatchObject({
+          apiVersion: 2,
+          terminal: { id: expect.any(String) }
+        });
+      } else {
+        await expect(opened).rejects.toThrow('COMPUTER_USE_DISABLED');
+        expect(manager.list()).toEqual([]);
+      }
+    } finally {
+      await connector.stop();
+    }
+  }
+);
+
 it.each(['eof', 'disconnect'] as const)(
   'keeps remote desktop data out of Terminal replay and history after %s',
   async (ending) => {

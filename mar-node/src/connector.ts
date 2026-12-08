@@ -2200,11 +2200,8 @@ export class NodeConnector {
     this.operationRouter.registerAll(this.runnerService.operations());
     this.operationRouter.registerAll(this.terminalService.operations());
     this.operationRouter.register('computer.use.open', (data) => {
-      if (
-        this.config?.computerUse?.enabled !== true ||
-        this.config.computerUse.remoteEnabled !== true
-      )
-        throw new Error('COMPUTER_REMOTE_DISABLED');
+      // Agent MCP and marctl share the Node switch; remote access still requires Node authorization.
+      if (this.config?.computerUse?.enabled !== true) throw new Error('COMPUTER_USE_DISABLED');
       return this.terminalService.openComputer(
         data,
         (id) =>

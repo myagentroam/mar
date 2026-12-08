@@ -1,5 +1,6 @@
 import { NODE_COMPUTER_TOOL_NAME, NODE_COMPUTER_WAIT_TOOL_NAME } from '../../mcp/naming.js';
 import type { ClientToolDefinition, LocalAgentMcpBinding } from '@myagentroam/agent/host';
+import { publicErrorMessage } from '@myagentroam/protocol';
 import {
   ComputerUseError,
   type ComputerScriptResult,
@@ -50,8 +51,8 @@ export class MarComputerUseProvider implements ComputerUseExecutionProvider {
     return this.#provider.dispose();
   }
 
-  bindRemote(id: string, signal: AbortSignal) {
-    return this.#provider.bind({
+  async bindRemote(id: string, signal: AbortSignal) {
+    const binding = await this.#provider.bind({
       runId: id,
       sessionId: id,
       mode: 'run',
@@ -59,6 +60,13 @@ export class MarComputerUseProvider implements ComputerUseExecutionProvider {
       modelSupportsImages: true,
       signal
     });
+    // A remote pipe binds lazily, so the switch can be off even after a successful open.
+    if (binding === undefined)
+      throw new ComputerUseError(
+        'COMPUTER_USE_DISABLED',
+        publicErrorMessage('COMPUTER_USE_DISABLED')
+      );
+    return binding;
   }
 
   async bind(

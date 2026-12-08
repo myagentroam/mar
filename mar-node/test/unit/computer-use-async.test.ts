@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ComputerScriptResult } from '../../src/computer-use/contracts.js';
 import { ComputerUseError } from '../../src/computer-use/contracts.js';
 import { ComputerUseProvider } from '../../src/computer-use/provider.js';
@@ -95,6 +95,19 @@ function signal(): AbortSignal {
 const codeInput = { code: 'await cua.sleep(10); return "done";', timeoutMs: 30_000, yieldMs: 0 };
 
 describe('Computer Use managed asynchronous tasks', () => {
+  it('reports the disabled switch when a remote attachment binds lazily', async () => {
+    const createAdapter = vi.fn(() => new GatedAdapter());
+    const provider = new MarComputerUseProvider(() => false, { createAdapter });
+    try {
+      await expect(provider.bindRemote('remote:terminal', signal())).rejects.toMatchObject({
+        code: 'COMPUTER_USE_DISABLED'
+      });
+      expect(createAdapter).not.toHaveBeenCalled();
+    } finally {
+      await provider.dispose();
+    }
+  });
+
   it('reports an explicit pre-dispatch cancellation to the model without a script receipt', async () => {
     const validating = gate();
     const adapter = new GatedAdapter();

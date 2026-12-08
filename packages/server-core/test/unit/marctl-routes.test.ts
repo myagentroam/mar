@@ -62,6 +62,18 @@ describe('marctl execution-context authorization', () => {
       expect((await open(token)).statusCode).toBe(403);
       expect(requestNode).not.toHaveBeenCalled();
       canUseNode.mockResolvedValue(true);
+      requestNode.mockRejectedValueOnce(new Error('COMPUTER_USE_DISABLED'));
+      const disabled = await open(token);
+      expect(disabled.statusCode).toBe(403);
+      expect(disabled.json()).toMatchObject({
+        error: {
+          code: 'COMPUTER_USE_DISABLED',
+          message: 'Computer Use is off on the target Node. Enable Computer Use in Node details.',
+          requestId: expect.any(String)
+        }
+      });
+      expect(createTerminalTicket).not.toHaveBeenCalled();
+      requestNode.mockClear();
       const keys = [
         token,
         execution,
