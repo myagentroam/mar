@@ -1,6 +1,6 @@
 ---
 title: Manage Nodes with marctl
-lastUpdated: 2026-12-07
+lastUpdated: 2026-12-08
 ---
 
 # Manage Nodes with marctl
@@ -211,7 +211,7 @@ Press Ctrl+C to stop foreground forwarding. Use `-fN` to run in the background, 
 
 ## Use a remote desktop
 
-Use `marctl computer <node> <output-directory>` to operate a remote desktop with Cua Driver. It accepts the same credentials and Node access as `marctl ssh`; an Agent Run or Node management permission is not required, and Workspace access alone is not enough. The Node must have Computer Use enabled and explicitly set `computerUse.remoteEnabled: true` in its local configuration. Do not operate the same desktop while automation is active.
+Use `marctl computer <node> <output-directory>` to operate a remote desktop with Cua Driver. It accepts the same credentials and Node access as `marctl ssh`; an Agent Run or Node management permission is not required, and Workspace access alone is not enough. Enable Computer Use in the target Node's details. There is no separate remote switch. `COMPUTER_USE_DISABLED` means the Node's Computer Use switch is off. Do not operate the same desktop while automation is active.
 
 The remote desktop operation belongs to the account that started it, not to the login credential used at the time.
 

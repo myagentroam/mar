@@ -258,6 +258,9 @@ function authDatabaseFixture() {
     rotateCsrfToken: vi.fn(async () => {
       throw new Error('Unexpected CSRF rotation');
     }),
+    renewLoginSession: vi.fn(async () => {
+      throw new Error('Unexpected login renewal');
+    }),
     changePassword: vi.fn(async () => {
       throw new Error('Unexpected password change');
     }),

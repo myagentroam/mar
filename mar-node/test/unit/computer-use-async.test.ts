@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ComputerScriptResult } from '../../src/computer-use/contracts.js';
 import { ComputerUseError } from '../../src/computer-use/contracts.js';
 import { ComputerUseProvider } from '../../src/computer-use/provider.js';
@@ -95,6 +95,19 @@ function signal(): AbortSignal {
 const codeInput = { code: 'await cua.sleep(10); return "done";', timeoutMs: 30_000, yieldMs: 0 };
 
 describe('Computer Use managed asynchronous tasks', () => {
+  it('reports the disabled switch when a remote attachment binds lazily', async () => {
+    const createAdapter = vi.fn(() => new GatedAdapter());
+    const provider = new MarComputerUseProvider(() => false, { createAdapter });
+    try {
+      await expect(provider.bindRemote('remote:terminal', signal())).rejects.toMatchObject({
+        code: 'COMPUTER_USE_DISABLED'
+      });
+      expect(createAdapter).not.toHaveBeenCalled();
+    } finally {
+      await provider.dispose();
+    }
+  });
+
   it('reports an explicit pre-dispatch cancellation to the model without a script receipt', async () => {
     const validating = gate();
     const adapter = new GatedAdapter();
@@ -137,6 +150,53 @@ describe('Computer Use managed asynchronous tasks', () => {
       await provider.dispose();
     }
   });
+
+  it.each([false, true])(
+    'reports a failed action without implying it was not sent (caught=%s)',
+    async (caught) => {
+      const adapter = new GatedAdapter();
+      const message = 'Target was not foreground after the click';
+      const error = {
+        kind: 'exception',
+        code: 'tool_error',
+        op: 'click',
+        message,
+        line: 1,
+        driver: null
+      };
+      adapter.run = {
+        report: report({
+          ok: caught,
+          ...(caught ? {} : { error }),
+          driverCalls: 1,
+          calls: [{ call: 1, op: 'click', ok: false, detail: message }]
+        }),
+        images: [],
+        uncertain: false
+      };
+      const provider = new MarComputerUseProvider(() => true, { createAdapter: () => adapter });
+      try {
+        const binding = await provider.bind({
+          runId: 'run-1',
+          sessionId: 'session-1',
+          mode: 'run',
+          enabled: true,
+          modelSupportsImages: true
+        });
+        if (binding === undefined) throw new Error('binding unavailable');
+        const result = await binding.call(
+          { name: 'mcp__mar_computer__exec', arguments: { code: 'return null;' } },
+          signal()
+        );
+        expect(result.content).toContain(caught ? 'script=ok' : 'script=error');
+        expect(result.content).toContain(`#1 click failed: ${message}`);
+        expect(result.content).not.toContain('refused');
+        if (!caught) expect(result.content).toContain('code=tool_error');
+      } finally {
+        await provider.dispose();
+      }
+    }
+  );
 
   it('holds the lease while running and stopping, then releases it without waiting for Run close', async () => {
     const { adapter, provider, execution } = setup();

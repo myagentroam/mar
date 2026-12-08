@@ -67,7 +67,7 @@ MAR Agent summarizes older history while keeping recent work intact. It starts p
 
 Manual Compact does not wait for the watermark. It uses a saved summary when available, or generates one from current history. An SDK call with a custom focus, such as `session.compact({ prompt: "Preserve the experimental results" })`, generates a new summary instead.
 
-The timeline reports background summarization, waiting if needed, and the outcome without exposing the private summary. After successful compaction with a retained tail, the Context indicator stays unknown until a foreground request reports usage. With no retained tail, it resets to `0 / window`. Background Compact usage counts toward costs but does not replace foreground context usage, Latency, or average output TPS.
+Background summary preparation stays off the timeline. When execution must wait, the timeline shows “Compacting context”; after successful installation, it shows “Context compacted” without revealing the private summary. After successful compaction with a retained tail, the Context indicator stays unknown until a foreground request reports usage. With no retained tail, it resets to `0 / window`. Background Compact usage counts toward costs but does not replace foreground context usage, Latency, or average output TPS.
 
 ## ChatGPT plan authorization
 

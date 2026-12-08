@@ -13,7 +13,13 @@ import ConversationTimeline from '../../../packages/web-core/src/view/conversati
 import { createConversationScrollService } from '../../../packages/web-core/src/service/conversation-scroll-service.js';
 
 type CompactState =
-  'WAITING' | 'BLOCKING_WAITING' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'UNRESOLVED';
+  | 'READY'
+  | 'BLOCKING_WAITING'
+  | 'COMPLETED'
+  | 'FAILED'
+  | 'CANCELLED'
+  | 'BLOCKING_FAILED'
+  | 'UNRESOLVED';
 
 declare global {
   interface Window {
@@ -158,16 +164,17 @@ const app = createApp({
       const status =
         state === 'COMPLETED'
           ? 'COMPLETED'
-          : state === 'FAILED'
+          : state === 'FAILED' || state === 'BLOCKING_FAILED'
             ? 'FAILED'
             : state === 'CANCELLED'
               ? 'CANCELLED'
               : 'IN_PROGRESS';
       const stage =
         state === 'READY' ? 'READY' : state === 'BLOCKING_WAITING' ? 'WAITING' : undefined;
-      const mode = state === 'BLOCKING_WAITING' ? 'BLOCKING' : 'BACKGROUND';
+      const mode =
+        state === 'BLOCKING_WAITING' || state === 'BLOCKING_FAILED' ? 'BLOCKING' : 'BACKGROUND';
       const code =
-        state === 'FAILED'
+        status === 'FAILED'
           ? 'MAR_AGENT_COMPACT_FAILED'
           : state === 'CANCELLED'
             ? 'MAR_AGENT_COMPACT_CANCELLED'

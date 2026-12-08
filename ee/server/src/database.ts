@@ -239,6 +239,11 @@ export class ServerDatabase {
     return revoked;
   }
 
+  renewLoginSession(): never {
+    // This SQLite fixture does not implement the production MySQL login lifecycle.
+    throw new Error('TEST_FIXTURE_LOGIN_RENEWAL_UNSUPPORTED');
+  }
+
   createUserSession(
     userId: number,
     metadata: { readonly ipAddress: string; readonly userAgent: string } = {

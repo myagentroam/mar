@@ -100,6 +100,22 @@ describe('Node data-directory configuration', () => {
     expect(config.computerUse).toEqual({ enabled: true, runtimeExecutable: 'old-python' });
   });
 
+  it.each([false, true])(
+    'ignores the retired remoteEnabled setting (%s)',
+    async (remoteEnabled) => {
+      const directory = await temporaryDirectory();
+      const path = join(directory, 'node.json');
+      await writeFile(
+        path,
+        JSON.stringify({
+          serverUrl: 'https://server.example',
+          computerUse: { enabled: true, remoteEnabled }
+        })
+      );
+      expect((await loadNodeConfig(path)).computerUse).toEqual({ enabled: true });
+    }
+  );
+
   it.each([
     {},
     { enabled: 'yes' },

@@ -42,6 +42,7 @@ describe('authentication persistence composition', () => {
         must_change_password: false,
         session_hash: hashOpaque('fixture-cookie'),
         csrf_token_hash: hashOpaque('fixture-csrf'),
+        created_at: 1_000,
         expires_at: 10_000
       };
       Object.assign(database.raw, { execute: vi.fn(async () => [[session], []]) });

@@ -8,6 +8,58 @@ import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.
 
 // Authentication and account/settings scenarios.
 
+test('Only real foreground Console input renews sign-in, and explicit expiry returns to login', async ({
+  page
+}) => {
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await page.route('**/api/auth/me', (route) =>
+    json(route, { authenticated: true, userId: 1, mustChangePassword: false, isAdmin: true })
+  );
+  await page.addInitScript(() => {
+    let activityRequests = 0;
+    const fetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (new URL(url, location.href).pathname === '/api/auth/activity') activityRequests += 1;
+      return fetch(input, init);
+    };
+    Object.defineProperty(window, '__loginActivityRequests', { get: () => activityRequests });
+  });
+
+  const reports: string[] = [];
+  let expired = false;
+  await page.route('**/api/auth/activity', (route) => {
+    reports.push(route.request().headers()['x-csrf-token'] ?? '');
+    return expired
+      ? json(route, { error: { code: 'UNAUTHENTICATED', message: 'Expired' } }, 401)
+      : route.fulfill({ status: 204 });
+  });
+  await page.goto('/console?view=settings&settings=account');
+  await expect(page.getByRole('heading', { name: '账户安全' })).toBeVisible();
+  expect(
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('online'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift' }));
+      document.body.click();
+      return Reflect.get(window, '__loginActivityRequests');
+    })
+  ).toBe(0);
+  const activity = page.waitForResponse('**/api/auth/activity');
+  await page.keyboard.press('Shift');
+  expect((await activity).status()).toBe(204);
+  await page.keyboard.press('Shift');
+  expect(reports).toEqual(['csrf-1']);
+
+  await page.reload();
+  await expect(page.getByRole('heading', { name: '账户安全' })).toBeVisible();
+  expect(reports).toHaveLength(1);
+  expired = true;
+  await page.keyboard.press('Shift');
+  await expect(page.locator('.auth-form input[autocomplete="username"]')).toBeVisible();
+  expect(reports).toHaveLength(2);
+});
+
 test('Authentication recovery preserves CSRF after network failure and resumes the page on reload', async ({
   page
 }) => {
@@ -31,7 +83,8 @@ test('Authentication recovery preserves CSRF after network failure and resumes t
     if (path.startsWith('/api/') && !path.startsWith('/api/auth/')) businessRequests.push(path);
   });
   await page.goto('/console?view=settings&settings=account');
-  await expect(page.locator('.mar-message')).toContainText('无法确认登录状态，请刷新重试');
+  await expect(page.locator('.mar-message')).toContainText('无法确认登录状态，请重试');
+  await expect(page.locator('.mar-message')).toContainText('NETWORK_UNAVAILABLE');
   await expect(page.getByRole('textbox', { name: '账户', exact: true })).toHaveCount(0);
   await expect(page.getByTestId('workbench-brand')).toHaveCount(0);
   expect(businessRequests).toEqual([]);

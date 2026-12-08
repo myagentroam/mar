@@ -46,7 +46,7 @@ ${configurationHelp}
 
 {program} [--no-reuse] <node> <output-directory>
   --no-reuse       仅本次调用绕过连接池。
-  所需 Node 使用权与 SSH 相同，且目标 Node 须开启远程 Computer Use。
+  所需 Node 使用权与 SSH 相同，且目标 Node 须打开 Computer Use 开关。
   输出目录须已存在。从 stdin 每次发送一行 JSON。
   code 是原生 Cua 脚本引擎中的一个 async 函数体：可使用上游 cua 命名空间
   （cua.call、cua.getApp、cua.listApps、cua.listWindows、cua.sleep、cua.launch）

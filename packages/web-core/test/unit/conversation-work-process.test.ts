@@ -455,11 +455,11 @@ describe('Installed Compact reasoning prefixes', () => {
       payload: kind === 'tool_call' ? { toolName: 'read' } : { text: 'Snapshot anchor' }
     });
     const compact = item('compact', 'context_compaction', {
-      status: state === 'WAITING' ? 'IN_PROGRESS' : state,
+      status: state === 'WAITING' || state === 'READY' ? 'IN_PROGRESS' : state,
       payload: {
         mode,
         phase: state === 'COMPLETED' ? 'COMPLETED' : 'STARTED',
-        ...(state === 'WAITING' ? { stage: 'WAITING' } : {}),
+        ...(state === 'WAITING' || state === 'READY' ? { stage: state } : {}),
         anchorItemId: anchor.id
       }
     });
@@ -473,7 +473,7 @@ describe('Installed Compact reasoning prefixes', () => {
 
   for (const kind of ['assistant_message', 'tool_call'] as const) {
     for (const mode of ['BACKGROUND', 'BLOCKING']) {
-      it.each(['IN_PROGRESS', 'WAITING', 'COMPLETED', 'FAILED', 'CANCELLED'])(
+      it.each(['PENDING', 'IN_PROGRESS', 'READY', 'WAITING', 'COMPLETED', 'FAILED', 'CANCELLED'])(
         `projects only installed reasoning before a ${mode} ${kind} anchor: %s`,
         (state) => {
           const source = snapshot(kind, state, mode);
@@ -497,14 +497,14 @@ describe('Installed Compact reasoning prefixes', () => {
             preview: { text: 'Prefix reasoning' },
             items: [{ status: 'IN_PROGRESS' }]
           });
+          const showsCompact =
+            state !== 'READY' &&
+            (mode === 'BLOCKING' || state === 'COMPLETED' || state === 'WAITING');
           expect(
             blocks.flatMap((block) => block.entries.map((entry) => entry.displayItem.id))
           ).toEqual(
             source.items
-              .filter(
-                (entry) =>
-                  !(entry === source.compact && mode === 'BACKGROUND' && state === 'CANCELLED')
-              )
+              .filter((entry) => showsCompact || entry !== source.compact)
               .map((entry) => entry.id)
           );
           expect(source.before.status).toBe('IN_PROGRESS');
@@ -512,6 +512,16 @@ describe('Installed Compact reasoning prefixes', () => {
       );
     }
   }
+
+  it('does not display a ready candidate whose status was finalized by the Run', () => {
+    const { before, anchor, compact, after } = snapshot('tool_call', 'READY');
+    const blocks = conversationWorkProcessBlocks([
+      turn([before, anchor, { ...compact, status: 'COMPLETED' }, after], { status: 'SUCCEEDED' })
+    ]);
+    expect(
+      blocks.flatMap((block) => block.entries.map(({ displayItem }) => displayItem.id))
+    ).toEqual([before.id, anchor.id, after.id]);
+  });
 
   it('keeps a pending tool active when its earlier reasoning prefix is installed', () => {
     const source = snapshot('tool_call');
@@ -594,6 +604,20 @@ describe('Installed Compact reasoning prefixes', () => {
       active: true,
       preview: { text: 'Prefix reasoning' }
     });
+  });
+
+  it('completes the installed prefix across two segments of the same turn', () => {
+    const source = snapshot('assistant_message');
+    const blocks = conversationWorkProcessBlocks(
+      [
+        turn([source.before, source.anchor], { id: 'segment-0', turnId: 'logical-turn' }),
+        turn([source.compact, source.after], { id: 'segment-1', turnId: 'logical-turn' })
+      ],
+      [{ id: runId, status: 'RUNNING' }]
+    );
+    expect(processBlock(blocks, 'prefix')).toMatchObject({ active: false, status: 'completed' });
+    expect(processBlock(blocks, 'prefix').preview).toBeUndefined();
+    expect(processBlock(blocks, 'tail')).toMatchObject({ active: true });
   });
 
   it('uses received anchors even before they mount, and re-evaluates a newly received prefix', () => {
@@ -682,15 +706,17 @@ describe('Conversation work process blocks', () => {
         [turn([before, compact])],
         [{ id: runId, status: 'RUNNING' }]
       );
-      expect(blocks).toHaveLength(2);
+      expect(blocks).toHaveLength(mode === 'BACKGROUND' ? 1 : 2);
       expect(blocks[0]).toMatchObject({
         groupId: 'before-process',
         sealed: mode === undefined,
         active: mode !== undefined,
         status: mode === undefined ? 'completed' : 'running'
       });
-      expect(blocks[1]?.groupId).toBeUndefined();
-      expect(blocks[1]?.entries[0]?.displayItem.id).toBe('compact');
+      if (mode !== 'BACKGROUND') {
+        expect(blocks[1]?.groupId).toBeUndefined();
+        expect(blocks[1]?.entries[0]?.displayItem.id).toBe('compact');
+      }
 
       const installed = conversationWorkProcessBlocks(
         [

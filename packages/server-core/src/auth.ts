@@ -1,6 +1,7 @@
 import type { FastifyRequest } from 'fastify';
 
 export const SESSION_COOKIE_NAME = 'mar_user_session';
+export const LOGIN_SESSION_MAX_AGE_SECONDS = 90 * 24 * 60 * 60;
 
 export function parseCookies(request: FastifyRequest): Record<string, string> {
   const cookieHeader = request.headers.cookie;
@@ -24,7 +25,8 @@ export function parseCookies(request: FastifyRequest): Record<string, string> {
 }
 
 export function serializeSessionCookie(sessionId: string, secure: boolean): string {
-  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(sessionId)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800${secure ? '; Secure' : ''}`;
+  // The Cookie has a fixed hard lifetime; the shorter sliding deadline belongs to the Server.
+  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(sessionId)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${LOGIN_SESSION_MAX_AGE_SECONDS}${secure ? '; Secure' : ''}`;
 }
 
 export function clearSessionCookie(secure: boolean): string {

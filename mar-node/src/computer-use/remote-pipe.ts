@@ -25,7 +25,7 @@ export class RemoteComputerPipe implements TerminalPipe {
   #onExit?: (exitCode: number) => void;
 
   constructor(
-    private readonly bind: (signal: AbortSignal) => Promise<ComputerUseBinding | undefined>,
+    private readonly bind: (signal: AbortSignal) => Promise<ComputerUseBinding>,
     private readonly release: () => Promise<void>
   ) {}
 
@@ -127,8 +127,6 @@ export class RemoteComputerPipe implements TerminalPipe {
     try {
       const input = parseRequest(bytes);
       const binding = (this.#binding ??= await this.bind(this.#stop.signal));
-      if (binding === undefined)
-        throw new ComputerUseError('COMPUTER_UNAVAILABLE', 'The target desktop is unavailable.');
       const result = await binding.call(input, this.#stop.signal);
       if (result.status !== 'COMPLETED') throw new Error('COMPUTER_RESULT_INVALID');
       const { images = [], outcome, ...detail } = result;

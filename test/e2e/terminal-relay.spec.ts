@@ -355,7 +355,7 @@ setTimeout(() => {
       afterPrivate: 'after-private',
       abandoned: expect.any(String),
       abandonedPid: expect.any(Number),
-      computer: 'COMPUTER_REMOTE_DISABLED',
+      computer: 'COMPUTER_USE_DISABLED',
       relay: { code: 0, output: 'relay', closeCode: 'TERMINAL_CLOSED' },
       relayAgain: { code: 0, output: 'relayAgain', closeCode: 'TERMINAL_CLOSED' },
       direct: { code: 0, output: 'direct', closeCode: 'TERMINAL_CLOSED' }

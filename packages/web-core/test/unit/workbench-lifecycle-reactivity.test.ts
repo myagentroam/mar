@@ -60,6 +60,7 @@ function mountLifecycle(initial: ConversationTurn[]) {
           workspaceShortcuts: [],
           refreshAdmin: async () => {},
           recoverAuthentication: noop,
+          recordSessionActivity: async () => {},
           cancelFileReferenceSearch: noop,
           disposeNavigation: noop,
           disposeWorkspaceUploads: noop,

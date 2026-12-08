@@ -34,6 +34,7 @@ interface WorkbenchPageLifecycleOptions {
   readonly workspaceShortcuts: readonly ConsoleShortcutBinding[];
   readonly refreshAdmin: () => Promise<unknown>;
   readonly recoverAuthentication: () => void;
+  readonly recordSessionActivity: () => Promise<void>;
   readonly cancelFileReferenceSearch: () => void;
   readonly disposeNavigation: () => void;
   readonly disposeWorkspaceUploads: () => void;
@@ -46,10 +47,18 @@ interface WorkbenchPageLifecycleOptions {
   readonly releaseRunImagePreviews: () => void;
 }
 
+const LOGIN_ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'wheel', 'click'] as const;
+
 export function installWorkbenchPageLifecycle(options: WorkbenchPageLifecycleOptions): void {
   let conversationResizeObserver: ResizeObserver | undefined;
   let cacheSaveTimer: ReturnType<typeof setTimeout> | undefined;
   let unregisterShortcuts: (() => void)[] = [];
+
+  function recordSessionActivity(event: Event): void {
+    // Capture real foreground input (including terminal input), not app events or heartbeats.
+    if (event.isTrusted && document.visibilityState === 'visible')
+      void options.recordSessionActivity();
+  }
 
   function scheduleWorkspaceViewSave(): void {
     if (cacheSaveTimer !== undefined) return;
@@ -99,6 +108,8 @@ export function installWorkbenchPageLifecycle(options: WorkbenchPageLifecycleOpt
     options.restoreWorkspaceUploads();
     options.startNavigation();
     document.addEventListener('visibilitychange', options.handleSessionWatchVisibility);
+    for (const event of LOGIN_ACTIVITY_EVENTS)
+      document.addEventListener(event, recordSessionActivity, { capture: true, passive: true });
     window.addEventListener('online', options.recoverAuthentication);
     unregisterShortcuts = options.workspaceShortcuts.map((binding) =>
       consoleKeyboardShortcutService.register(binding)
@@ -111,6 +122,8 @@ export function installWorkbenchPageLifecycle(options: WorkbenchPageLifecycleOpt
     options.cancelFileReferenceSearch();
     options.disposeNavigation();
     document.removeEventListener('visibilitychange', options.handleSessionWatchVisibility);
+    for (const event of LOGIN_ACTIVITY_EVENTS)
+      document.removeEventListener(event, recordSessionActivity, true);
     window.removeEventListener('online', options.recoverAuthentication);
     for (const unregister of unregisterShortcuts) unregister();
     options.disposeWorkspaceUploads();

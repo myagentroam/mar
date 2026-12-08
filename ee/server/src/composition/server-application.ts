@@ -466,6 +466,7 @@ export async function composeServerApplication(
       app.addHook('onReady', async () => {
         await prepareMysqlDatabase(mysqlPool);
         await database.initialize();
+        database.startLoginSessionExpiration((hash) => nodeControl.invalidateLoginSession(hash));
         // Scheduler lifecycle follows the Server: start after migrations, stop on close.
         nodeIdleUpgradeScheduler.start();
       });
@@ -956,6 +957,7 @@ export async function composeServerApplication(
       releaseScheduleEvents();
       scheduleProjection.stop();
       for (const stop of [
+        () => database.stopLoginSessionExpiration(),
         () => nodeIdleUpgradeScheduler.stop(),
         () => maintenance.stop(),
         () => notificationDelivery.stop(),

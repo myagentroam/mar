@@ -24,6 +24,7 @@ import {
   tokenCountLabel
 } from '../util/workbench-presentation.js';
 import { displayConversationItem } from '../util/conversation-domain.js';
+import { isCompletedContextCompaction } from '../util/conversation-compaction.js';
 import { createWorkbenchComposerController } from './workbench-composer-controller.js';
 import { createComposerAttachmentInputService } from './composer-attachment-input-service.js';
 import { createConversationImageService } from './conversation-image-service.js';
@@ -31,7 +32,6 @@ import { copyConversationMessage } from './workbench-conversation-copy-service.j
 import { createWorkbenchEventProjectionService } from './workbench-event-projection-service.js';
 import {
   contextUsageAfterCompaction,
-  isCompletedContextCompaction,
   type SessionContextUsage
 } from './conversation-state-service.js';
 import { toolChangeOpenIntent } from './tool-change-review-service.js';

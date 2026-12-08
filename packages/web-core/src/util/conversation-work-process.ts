@@ -6,6 +6,7 @@ import {
   conversationPayload
 } from './conversation-history.js';
 import { isTerminalRunStatus } from './run-state.js';
+import { showsContextCompaction } from './conversation-compaction.js';
 import { selectReasoningPreview, type ReasoningPreview } from './conversation-reasoning.js';
 import {
   aggregateConversationDisplayItems,
@@ -121,7 +122,8 @@ function installedReasoningPrefixes(
   let position = 0;
   let previous: { scope: string; group: string | undefined } | undefined;
   for (const turn of turns) {
-    const scope = JSON.stringify([turn.sessionId, turn.runId ?? null, turn.id]);
+    // An assistant anchor and the following Compact item may be in separate Segments.
+    const scope = JSON.stringify([turn.sessionId, turn.runId ?? null, turn.turnId ?? turn.id]);
     const received =
       anchors.get(scope) ?? new Map<string, { position: number; group: string | undefined }>();
     anchors.set(scope, received);
@@ -191,19 +193,11 @@ export function conversationWorkProcessProjection(
   >();
   for (const turn of turns) {
     for (const item of turn.items) {
-      if (item.kind === 'context_compaction') {
-        const payload = conversationPayload(item.payload);
-        if (
-          item.status === 'IN_PROGRESS' &&
-          (payload?.stage === 'READY' ||
-            (payload?.mode === 'BACKGROUND' &&
-              turn.status !== 'RUNNING' &&
-              !activeRuns.has(turn.runId ?? '')))
-        )
-          continue;
-        if (payload?.mode === 'BACKGROUND' && ['CANCELLED', 'INTERRUPTED'].includes(item.status))
-          continue;
-      }
+      if (
+        item.kind === 'context_compaction' &&
+        !showsContextCompaction(conversationPayload(item.payload), item.status)
+      )
+        continue;
       const mounted = visibleItems.has(item);
       const itemFacts = conversationProcessItemFacts(item, mounted);
       if (!itemFacts.visible) continue;

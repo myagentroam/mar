@@ -22,7 +22,6 @@ export interface DirectTransferUdpPortRange {
 
 export interface ComputerUseConfig {
   readonly enabled: boolean;
-  readonly remoteEnabled?: boolean;
   /**
    * A legacy Python runtime override, kept under its original persisted key so
    * existing configs stay valid. It only produces a migration diagnostic; it
@@ -224,8 +223,6 @@ function parseComputerUse(value: unknown): ComputerUseConfig | undefined {
     throw new Error('NODE_CONFIG_INVALID');
   const input = value as Record<string, unknown>;
   const runtimeExecutable = input['runtimeExecutable'];
-  if (input['remoteEnabled'] !== undefined && typeof input['remoteEnabled'] !== 'boolean')
-    throw new Error('NODE_CONFIG_INVALID');
   if (
     runtimeExecutable !== undefined &&
     (typeof runtimeExecutable !== 'string' ||
@@ -235,7 +232,6 @@ function parseComputerUse(value: unknown): ComputerUseConfig | undefined {
     throw new Error('NODE_CONFIG_INVALID');
   return {
     enabled: input['enabled'] as boolean,
-    ...(input['remoteEnabled'] === undefined ? {} : { remoteEnabled: input['remoteEnabled'] }),
     ...(runtimeExecutable === undefined ? {} : { runtimeExecutable })
   };
 }

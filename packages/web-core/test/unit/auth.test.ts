@@ -4,6 +4,46 @@ import { ApiError } from '../../src/util/api-error.js';
 
 afterEach(() => vi.unstubAllGlobals());
 describe('shared browser authentication lifecycle', () => {
+  it('renews only an authenticated unlocked tab and coalesces active input without a background timer', async () => {
+    const f = authFixture();
+    const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      await f.service.recordSessionActivity();
+      f.state.admin.value = { authenticated: true, userId: 101, mustChangePassword: true };
+      await f.service.recordSessionActivity();
+      expect(f.request).not.toHaveBeenCalled();
+
+      f.state.admin.value = { authenticated: true, userId: 101, mustChangePassword: false };
+      let finish!: () => void;
+      f.request.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+      const first = f.service.recordSessionActivity();
+      await f.service.recordSessionActivity();
+      finish();
+      await first;
+      expect(f.request).toHaveBeenCalledExactlyOnceWith('/api/auth/activity', { method: 'POST' });
+
+      now.mockReturnValue(59_999);
+      await f.service.recordSessionActivity();
+      expect(f.request).toHaveBeenCalledTimes(1);
+      now.mockReturnValue(60_000);
+      f.request.mockRejectedValueOnce(new ApiError('NETWORK_UNAVAILABLE', 'Offline'));
+      expect(f.request).toHaveBeenCalledTimes(1);
+      await f.service.recordSessionActivity();
+      expect(f.state.admin.value.authenticated).toBe(true);
+      await f.service.recordSessionActivity();
+      expect(f.request).toHaveBeenCalledTimes(2);
+
+      now.mockReturnValue(70_000);
+      f.request.mockRejectedValueOnce(new ApiError('UNAUTHENTICATED', 'Expired'));
+      await f.service.recordSessionActivity();
+      expect(f.request).toHaveBeenCalledTimes(3);
+      expect(f.state.admin.value.authenticated).toBe(false);
+      expect(f.signedOut).toHaveBeenCalledOnce();
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('logs in with the selected locale, retains CSRF only in tab storage and restores the host', async () => {
     const f = authFixture('en-US');
     f.request.mockResolvedValue({

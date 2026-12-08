@@ -22,6 +22,35 @@ const credentials = (response: {
 });
 
 describe('portable authentication HTTP flow', () => {
+  it('renews only a valid, unlocked, same-origin session with CSRF and never issues a new cookie', async () => {
+    const { app, store, login, sessions } = fixture();
+    const url = '/api/auth/activity';
+    const headers = { ...credentials(await login()), origin: 'https://console.example.test' };
+    const activity = (requestHeaders: Record<string, string> = headers) =>
+      app.inject({ method: 'POST', url, headers: requestHeaders });
+    expect((await activity({ origin: headers.origin })).statusCode).toBe(401);
+    expect(
+      (await activity({ ...headers, origin: 'https://other.example.test' })).json()
+    ).toMatchObject({
+      error: { code: 'ORIGIN_NOT_ALLOWED' }
+    });
+    expect((await activity()).json()).toMatchObject({
+      error: { code: 'PASSWORD_CHANGE_REQUIRED' }
+    });
+    const session = [...sessions.values()][0]!;
+    session.current = { ...session.current, mustChangePassword: false };
+    expect((await activity({ ...headers, 'x-csrf-token': 'wrong' })).json()).toMatchObject({
+      error: { code: 'CSRF_INVALID' }
+    });
+    expect(store.renewLoginSession).not.toHaveBeenCalled();
+    const response = await activity();
+    expect(response.statusCode).toBe(204);
+    expect(response.headers['set-cookie']).toBeUndefined();
+    expect(store.renewLoginSession).toHaveBeenCalledExactlyOnceWith(session.current.sessionHash);
+    store.renewLoginSession.mockResolvedValueOnce(false);
+    expect((await activity()).json()).toMatchObject({ error: { code: 'UNAUTHENTICATED' } });
+  });
+
   it('stores a bounded cache interval as the signed-in account configuration', async () => {
     const { app, login } = fixture();
     const url = '/api/auth/preferences/browser-settings';

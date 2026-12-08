@@ -14,7 +14,7 @@ import {
   SESSION_COOKIE_NAME
 } from './auth.js';
 import { assertPasswordPolicy, verifyPassword } from './password.js';
-import { currentSession, validCsrf } from './session.js';
+import { currentSession, protectedAdmin, validCsrf } from './session.js';
 import { sendError } from './http-errors.js';
 import {
   hashLoginUsername,
@@ -250,6 +250,16 @@ export function registerAuthenticationRoutes(input: AuthenticationRoutesOptions)
       return reply.code(204).send();
     }
   );
+
+  app.post('/api/auth/activity', async (request, reply) => {
+    if (!isAllowedOrigin(request, publicOrigin)) return sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
+    const current = protectedAdmin(store, request, reply);
+    if (current === undefined) return;
+    if (!validCsrf(request, current)) return sendError(reply, 403, 'CSRF_INVALID');
+    if (!(await store.renewLoginSession(current.sessionHash)))
+      return sendError(reply, 401, 'UNAUTHENTICATED');
+    return reply.code(204).send();
+  });
 
   // A Cookie-authenticated, same-Origin tab may have no sessionStorage entry
   // (new tab or a refreshed SPA).  Renewing the opaque CSRF secret here does

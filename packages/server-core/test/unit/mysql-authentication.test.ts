@@ -13,28 +13,33 @@ function fixture() {
     must_change_password: 0,
     session_hash: hashOpaque('cookie'),
     csrf_token_hash: hashOpaque('csrf'),
+    created_at: 1_000,
     expires_at: 10_000
   };
   const connection = {
     beginTransaction: vi.fn(async () => undefined),
-    execute: vi.fn(async (sql: string) =>
-      sql.startsWith('SELECT session_hash') ? [[row], []] : [{ affectedRows: 1 }, []]
+    execute: vi.fn(async (sql: string, _values?: readonly unknown[]): Promise<unknown[]> =>
+      sql.startsWith('SELECT') ? [[row], []] : [{ affectedRows: 1 }, []]
     ),
     commit: vi.fn(async () => undefined),
     rollback: vi.fn(async () => undefined),
     release: vi.fn()
   };
   const pool = {
-    execute: vi.fn(async () => [[row], []]),
+    execute: vi.fn(async (_sql: string, _values?: readonly unknown[]): Promise<unknown[]> => [
+      [row],
+      []
+    ]),
     getConnection: vi.fn(async () => connection)
   };
   const audit = vi.fn(async () => undefined);
+  const now = vi.fn(() => 1_000);
   const store = new MysqlAuthenticationStorage(pool as unknown as Pool, {
-    now: () => 1_000,
+    now,
     auditPasswordChange: audit,
     acceptsSession: (identity) => identity.isFixedAdmin
   });
-  return { store, pool, connection, audit, row };
+  return { store, pool, connection, audit, row, now };
 }
 
 describe('shared MySQL authentication storage', () => {
@@ -112,6 +117,136 @@ describe('shared MySQL authentication storage', () => {
     expect(store.findCurrentUserSession('cookie')).toBeUndefined();
     expect(pool.execute).not.toHaveBeenCalled();
   });
+
+  it('coalesces activity, persists no later than day 90 and refuses activity at the deadline', async () => {
+    const { store, pool, connection, row, now } = fixture();
+    const day = 86_400_000;
+    now.mockReturnValue(row.created_at + 89 * day);
+    const originalExpiry = now() + 30 * 60_000;
+    const absoluteExpiry = row.created_at + 90 * day;
+    pool.execute.mockResolvedValueOnce([[{ ...row, expires_at: originalExpiry }], []]);
+    await store.reloadSessions();
+    connection.execute.mockResolvedValueOnce([[{ expires_at: originalExpiry }], []]);
+    await expect(
+      Promise.all([
+        store.renewLoginSession(row.session_hash),
+        store.renewLoginSession(row.session_hash)
+      ])
+    ).resolves.toEqual([true, true]);
+    expect(connection.beginTransaction).toHaveBeenCalledOnce();
+    expect(connection.execute).toHaveBeenCalledWith(
+      expect.stringContaining('revoked_at IS NULL FOR UPDATE'),
+      [row.session_hash]
+    );
+    expect(connection.execute).toHaveBeenCalledWith(expect.stringContaining('SET expires_at=?'), [
+      absoluteExpiry,
+      row.session_hash
+    ]);
+    now.mockReturnValue(originalExpiry);
+    expect(store.isSessionHashActive(1, row.session_hash)).toBe(true);
+    now.mockReturnValue(absoluteExpiry);
+    await expect(store.renewLoginSession(row.session_hash)).resolves.toBe(false);
+    expect(connection.beginTransaction).toHaveBeenCalledOnce();
+  });
+
+  it.each(['revoked', 'expired'] as const)(
+    'refuses to renew a login %s while waiting for the row lock',
+    async (outcome) => {
+      const { store, connection, row, now } = fixture();
+      await store.reloadSessions();
+      let finish!: (value: unknown[]) => void;
+      const lockRequested = new Promise<void>((requested) => {
+        connection.execute.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = resolve;
+              requested();
+            })
+        );
+      });
+      const renewal = store.renewLoginSession(row.session_hash);
+      await lockRequested;
+      if (outcome === 'revoked') store.invalidateLoginSessions([row.session_hash]);
+      else now.mockReturnValue(row.expires_at);
+      finish([[row], []]);
+      await expect(renewal).resolves.toBe(false);
+      expect(connection.execute).toHaveBeenCalledTimes(1);
+      expect(store.isSessionHashActive(1, row.session_hash)).toBe(false);
+    }
+  );
+
+  it('does not retire a renewed login at its old deadline, but retires it at the new deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const { store, row, now } = fixture();
+      const renewedAt = row.expires_at + 7 * 86_400_000 - 1;
+      await store.reloadSessions();
+      const expired = vi.fn();
+      store.startSessionExpiration(expired);
+      now.mockReturnValue(row.expires_at - 1);
+      await expect(store.renewLoginSession(row.session_hash)).resolves.toBe(true);
+      now.mockReturnValue(row.expires_at);
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(expired).not.toHaveBeenCalled();
+      now.mockReturnValue(renewedAt);
+      await vi.advanceTimersByTimeAsync(renewedAt - row.expires_at);
+      expect(expired).toHaveBeenCalledExactlyOnceWith(row.session_hash);
+      expect(store.isSessionHashActive(1, row.session_hash)).toBe(false);
+      store.stopSessionExpiration();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['commits', 'fails'] as const)(
+    'waits at the idle deadline without admitting new requests when renewal %s',
+    async (outcome) => {
+      vi.useFakeTimers();
+      try {
+        const { store, connection, row, now } = fixture();
+        await store.reloadSessions();
+        const expired = vi.fn();
+        store.startSessionExpiration(expired);
+        const writeFailure = new Error('DATABASE_UNAVAILABLE');
+        let finishCommit!: () => void;
+        const committing = new Promise<void>((started) => {
+          connection.commit.mockImplementationOnce(
+            () =>
+              new Promise((resolve, reject) => {
+                finishCommit = () =>
+                  outcome === 'commits' ? resolve(undefined) : reject(writeFailure);
+                started();
+              })
+          );
+        });
+        now.mockReturnValue(row.expires_at - 1);
+        const renewal = store.renewLoginSession(row.session_hash);
+        await committing;
+        now.mockReturnValue(row.expires_at);
+        await vi.advanceTimersByTimeAsync(9_000);
+        expect(store.isSessionHashActive(1, row.session_hash)).toBe(false);
+        expect(expired).not.toHaveBeenCalled();
+
+        if (outcome === 'fails') {
+          const rejected = expect(renewal).rejects.toThrow(writeFailure);
+          finishCommit();
+          await rejected;
+          expect(expired).toHaveBeenCalledExactlyOnceWith(row.session_hash);
+          expect(store.isSessionHashActive(1, row.session_hash)).toBe(false);
+          return;
+        }
+        finishCommit();
+        await expect(renewal).resolves.toBe(true);
+        expect(store.isSessionHashActive(1, row.session_hash)).toBe(true);
+        const renewedAt = row.expires_at - 1 + 7 * 86_400_000;
+        now.mockReturnValue(renewedAt);
+        await vi.advanceTimersByTimeAsync(renewedAt - row.expires_at);
+        expect(expired).toHaveBeenCalledExactlyOnceWith(row.session_hash);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
 
   it('invalidates the projection rather than leaving a rejected access-time write unhandled', async () => {
     const { store, pool } = fixture();

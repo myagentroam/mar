@@ -741,9 +741,14 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
               type="button"
               @click="toggleDirectory(repository, row.path)"
             >
-              <MarIcon :name="row.expanded ? 'chevron-down' : 'chevron-right'" />
-              <FileTypeIcon :name="row.name" kind="DIRECTORY" />
-              <span class="change-tree-name">{{ row.name }}</span>
+              <MarIcon
+                :name="row.expanded ? 'chevron-down' : 'chevron-right'"
+                class="change-tree-chevron"
+              />
+              <span class="change-file-heading">
+                <FileTypeIcon :name="row.name" kind="DIRECTORY" />
+                <span class="change-tree-name">{{ row.name }}</span>
+              </span>
             </button>
             <div class="change-folder-actions">
               <MarButton
@@ -800,7 +805,7 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
             :key="entry.directory ? `directory:${entry.path}` : changeKey(entry)"
             class="change-entry"
             :class="entry.directory ? 'change-entry-directory' : 'mar-inspector-row'"
-            :style="flat ? undefined : { '--change-indent': row.depth + 1 }"
+            :style="flat ? undefined : { '--change-indent': row.depth }"
           >
             <template v-if="entry.directory">
               <strong class="change-directory-path">{{ entry.path }}/</strong>
@@ -1027,6 +1032,7 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
 }
 
 .change-list {
+  container-type: inline-size;
   flex: none;
   margin: 0;
   padding: 0;
@@ -1287,13 +1293,28 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
 }
 
 .change-list .change-tree-path {
-  padding-inline-start: calc(2px + min(var(--change-indent) * 8px, 25%));
-  gap: 0.35rem;
+  display: grid;
+  grid-template-columns: 0.6rem minmax(0, 1fr);
+  column-gap: 0.15rem;
+  /* Cap indentation against the list, not the row space left by status and action columns. */
+  padding-inline-start: calc(2px + min(var(--change-indent) * 8px, 48px));
+  padding-inline-start: calc(2px + min(var(--change-indent) * 8px, 25cqi));
 }
 
-.change-tree-path > .mar-icon {
-  flex-shrink: 0;
+.change-tree-chevron {
+  font-size: 0.6rem;
   color: var(--mar-text-secondary);
+}
+
+/* Reserve the same chevron column for leaves so file and folder labels share a start. */
+.change-tree-path > :is(.change-file-heading, .change-path-content) {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.change-tree-path .change-file-heading {
+  flex: 1 1 auto;
+  max-width: none;
 }
 
 .change-tree-name {

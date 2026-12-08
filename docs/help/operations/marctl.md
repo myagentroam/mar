@@ -1,6 +1,6 @@
 ---
 title: 使用 marctl 管理节点
-lastUpdated: 2026-12-07
+lastUpdated: 2026-12-08
 ---
 
 # 使用 marctl 管理节点
@@ -213,7 +213,7 @@ marctl ssh -N -R 19080:127.0.0.1:8080 <node-id>
 
 ## 操作远程桌面
 
-`marctl computer <节点> <输出目录>` 用 Cua Driver 操作远程桌面，使用与 `marctl ssh` 相同的凭据和 Node 使用权。无需管理权，也不限于 Agent 发起；只有工作区使用权不够。目标还须开启 Computer Use 并在本机配置中显式设置 `computerUse.remoteEnabled: true`。自动化期间不要同时操作同一桌面。
+`marctl computer <节点> <输出目录>` 用 Cua Driver 操作远程桌面，使用与 `marctl ssh` 相同的凭据和 Node 使用权。无需管理权，也不限于 Agent 发起；只有工作区使用权不够。打开目标节点详情中的 Computer Use 开关即可启用该功能，不另设远程开关。收到 `COMPUTER_USE_DISABLED` 表示该节点的开关未开启。自动化期间不要同时操作同一桌面。
 
 远程桌面操作只归创建账号，不绑定创建时的登录凭据。
 

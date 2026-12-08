@@ -1635,7 +1635,7 @@ describe('Conversation Show Aggregation', () => {
         { phase: 'STARTED', mode: 'BACKGROUND', stage: 'GENERATING' },
         'IN_PROGRESS'
       )
-    ).toBe(zhGeneratedPresentation.contextCompactionBackground);
+    ).toBe('');
     expect(
       conversationItemText(
         'context_compaction',
@@ -1649,7 +1649,14 @@ describe('Conversation Show Aggregation', () => {
         { phase: 'STARTED', mode: 'BACKGROUND', stage: 'WAITING' },
         'IN_PROGRESS'
       )
-    ).toBe(zhGeneratedPresentation.contextCompactionBackground);
+    ).toBe(zhGeneratedPresentation.contextCompactionRunning);
+    expect(
+      conversationItemText(
+        'context_compaction',
+        { phase: 'COMPLETED', mode: 'BACKGROUND' },
+        'COMPLETED'
+      )
+    ).toBe('上下文已压缩');
     expect(
       conversationItemText(
         'context_compaction',
@@ -1691,7 +1698,19 @@ describe('Conversation Show Aggregation', () => {
         { phase: 'STARTED', mode: 'BACKGROUND', stage: 'WAITING' },
         'IN_PROGRESS'
       )
-    ).toBe(enGeneratedPresentation.contextCompactionBackground);
+    ).toBe(enGeneratedPresentation.contextCompactionRunning);
+  });
+
+  it('does not present a candidate as compaction when only its generic status was completed', () => {
+    const payload = { phase: 'STARTED', mode: 'BACKGROUND', stage: 'READY' };
+    const usage = { model: 'coding', usedTokens: 18_000, maxTokens: 200_000, percentage: 9 };
+    expect(conversationItemText('context_compaction', payload, 'COMPLETED')).toBe('');
+    expect(
+      contextUsageAfterCompaction(
+        { kind: 'context_compaction', status: 'COMPLETED', payload },
+        usage
+      )
+    ).toBe(usage);
   });
 
   it('treats retained post-compaction context usage as unknown but preserves the empty reset baseline', () => {

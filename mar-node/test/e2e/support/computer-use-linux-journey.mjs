@@ -162,6 +162,23 @@ try {
   assert.equal(refused.data.script?.ok, false, refused.content);
   assert.equal(refused.data.script.error.code, 'invalid_args');
   capturePaths.push(refused.data.script.savedImages[0].path);
+  const caught = await exec(`let error;
+    try {
+      await cua.call('get_window_state', {screenshot_out_file: 'unused.png'});
+    } catch (e) {
+      error = {name: e.name, code: e.code, op: e.op};
+    }
+    await mar.display(await mar.screenshot());
+    return error;`);
+  assert.equal(caught.data.script?.ok, true, caught.content);
+  assert.deepEqual(caught.data.script.value, {
+    name: 'CuaError',
+    code: 'invalid_args',
+    op: 'get_window_state'
+  });
+  assert.match(caught.content, /get_window_state failed:/);
+  assert.equal(caught.images?.length, 1);
+  capturePaths.push(caught.data.script.savedImages[0].path);
   report = {
     status: data.status,
     outcome: data.outcome,

@@ -74,7 +74,7 @@ function byId(value: NodeConversationTurn, id: string): NodeConversationItem {
 }
 
 describe('Conversation work process projection', () => {
-  it('splits at anchored compaction throughout its lifecycle in live and historical projections', () => {
+  it('splits work at an anchored installation, not preparation or Run finalization', () => {
     const before = item('before', 'reasoning', {
       payload: { representation: 'summary', sections: [{ text: 'Before compact' }] }
     });
@@ -82,29 +82,42 @@ describe('Conversation work process projection', () => {
       status: 'IN_PROGRESS',
       payload: { representation: 'summary', sections: [{ text: 'After compact' }] }
     });
-    let previousGroups: unknown;
-    for (const [mode, status] of [
-      ['BACKGROUND', 'IN_PROGRESS'],
-      ['BLOCKING', 'IN_PROGRESS'],
-      ['BACKGROUND', 'COMPLETED'],
-      ['BACKGROUND', 'FAILED'],
-      ['BACKGROUND', 'CANCELLED']
+    for (const [mode, status, phase, stage] of [
+      ['BACKGROUND', 'IN_PROGRESS', 'STARTED', 'GENERATING'],
+      ['BLOCKING', 'IN_PROGRESS', 'STARTED', 'WAITING'],
+      ['BACKGROUND', 'COMPLETED', 'STARTED', 'READY'],
+      ['BACKGROUND', 'COMPLETED', 'COMPLETED'],
+      ['BACKGROUND', 'FAILED', 'STARTED'],
+      ['BACKGROUND', 'CANCELLED', 'STARTED']
     ] as const) {
       const compact = item('compact', 'context_compaction', {
         status,
-        payload: { mode, anchorItemId: before.id }
+        payload: {
+          mode,
+          phase,
+          summary: null,
+          ...(stage ? { stage } : {}),
+          anchorItemId: before.id
+        }
       });
-      const projected = projectConversationWorkProcesses(turn([before, after, compact]));
+      const installed = phase === 'COMPLETED';
+      const readyAtEnd = stage === 'READY';
+      const statusAtEnd = readyAtEnd ? 'SUCCEEDED' : 'RUNNING';
+      const projected = projectConversationWorkProcesses(
+        turn([before, after, compact], { status: statusAtEnd })
+      );
       expect(projected.items.map(({ id }) => id)).toEqual(['before', 'compact', 'after']);
       expect(byId(projected, 'compact').processGroup).toBeUndefined();
       const beforeGroup = byId(projected, 'before').processGroup;
       const afterGroup = byId(projected, 'after').processGroup;
       expect(beforeGroup).toMatchObject({ isStart: true });
-      expect(afterGroup).toMatchObject({ isStart: true });
-      expect(beforeGroup?.id).not.toBe(afterGroup?.id);
+      if (installed) {
+        expect(afterGroup).toMatchObject({ isStart: true });
+        expect(beforeGroup?.id).not.toBe(afterGroup?.id);
+      } else {
+        expect(afterGroup).toEqual({ id: beforeGroup?.id });
+      }
       const groups = [beforeGroup, afterGroup];
-      if (previousGroups !== undefined) expect(groups).toEqual(previousGroups);
-      previousGroups = groups;
       expect(projectConversationWorkProcesses(projected)).toBe(projected);
 
       const history = projectConversationWorkProcesses(
@@ -126,14 +139,23 @@ describe('Conversation work process projection', () => {
         nextCursor: null
       });
       expect(page).toBeDefined();
-      const blocks = conversationWorkProcessBlocks(page!.turns, [{ id: runId, status: 'RUNNING' }]);
-      expect(blocks.map(({ groupId }) => groupId)).toEqual([
-        beforeGroup?.id,
-        undefined,
-        afterGroup?.id
+      const blocks = conversationWorkProcessBlocks(page!.turns, [
+        { id: runId, status: statusAtEnd }
       ]);
-      expect(blocks[0]).toMatchObject({ sealed: true, active: false });
-      expect(blocks[2]).toMatchObject({ sealed: false, active: true });
+      if (installed) {
+        expect(blocks.map(({ groupId }) => groupId)).toEqual([
+          beforeGroup?.id,
+          undefined,
+          afterGroup?.id
+        ]);
+        expect(blocks[0]).toMatchObject({ sealed: true, active: false });
+        expect(blocks[2]).toMatchObject({ sealed: false, active: true });
+      } else {
+        expect(blocks.map(({ groupId }) => groupId)).toEqual(
+          stage === 'WAITING' ? [beforeGroup?.id, undefined] : [beforeGroup?.id]
+        );
+        expect(blocks[0]).toMatchObject({ sealed: false, active: !readyAtEnd });
+      }
     }
   });
 

@@ -47,7 +47,7 @@ Notes:
 
 {program} [--no-reuse] <node> <output-directory>
   --no-reuse       Bypass the connection pool for this invocation only.
-  Requires the same Node access as SSH and remote Computer Use enabled on the Node.
+  Requires the same Node access as SSH and the Computer Use switch on the target Node.
   Use an existing output directory. Send one JSON line at a time on stdin.
   code is the body of an async function in the native Cua script engine: the upstream
   cua namespace (cua.call, cua.getApp, cua.listApps, cua.listWindows, cua.sleep,

@@ -57,7 +57,7 @@ describe('cookie, Origin and CSRF boundaries', () => {
   it('preserves Cookie security attributes and safely decodes the session value', () => {
     const value = 'session/with = punctuation';
     const cookie = serializeSessionCookie(value, true);
-    expect(cookie).toContain('Path=/; HttpOnly; SameSite=Lax; Max-Age=604800; Secure');
+    expect(cookie).toContain('Path=/; HttpOnly; SameSite=Lax; Max-Age=7776000; Secure');
     expect(parseCookies(request({ cookie }))[SESSION_COOKIE_NAME]).toBe(value);
     expect(serializeSessionCookie(value, false)).not.toContain('; Secure');
     expect(clearSessionCookie(true)).toContain('Max-Age=0; Secure');

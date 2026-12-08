@@ -213,7 +213,6 @@ export const conversationUiEnUS = {
       fileChanges2: '{value0} file changes',
       planItems: '{value0} plan items',
       contextCompacted: 'Context compacted',
-      contextCompactionBackground: 'Background summary',
       contextCompactionRunning: 'Compacting context',
       contextCompactionFailed: 'Context compaction failed',
       contextCompactionCancelled: 'Context compaction canceled',

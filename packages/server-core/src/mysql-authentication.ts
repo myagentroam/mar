@@ -1,6 +1,8 @@
 import { emitAuditAfterCommit, commitMysqlAudits, discardMysqlAudits } from './audit.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import { LOGIN_SESSION_MAX_AGE_SECONDS } from './auth.js';
+import { withMysqlTransaction } from './mysql-reference-store.js';
 import { hashPassword, verifyPassword, INITIAL_ADMIN_PASSWORD } from './password.js';
 import type { CurrentUserSession } from './session.js';
 import {
@@ -31,15 +33,24 @@ export interface MysqlAuthenticationOptions {
   ) => Promise<void>;
 }
 
-const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_IDLE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_ABSOLUTE_TTL_MS = LOGIN_SESSION_MAX_AGE_SECONDS * 1000;
+const SESSION_RENEWAL_INTERVAL_MS = 60_000;
 const MAX_ACTIVE_USER_SESSIONS = 5;
 
-/** Owns MySQL login sessions and their in-process authentication projection. */
+interface LoginSessionProjection {
+  current: CurrentUserSession;
+  readonly absoluteExpiresAt: number;
+  expiresAt: number;
+  renewal?: Promise<boolean>;
+  committingRenewal?: true;
+  expirationTimer?: ReturnType<typeof setTimeout>;
+}
+
+/** Owns login persistence, its in-process projection, and expiration. The host owns access cleanup. */
 export class MysqlAuthenticationStorage {
-  private readonly sessionProjection = new Map<
-    string,
-    { readonly current: CurrentUserSession; readonly expiresAt: number }
-  >();
+  private readonly sessionProjection = new Map<string, LoginSessionProjection>();
+  private onSessionExpired: ((sessionHash: string) => void) | undefined;
   private readonly now: () => number;
   constructor(
     private readonly raw: Pool,
@@ -61,7 +72,7 @@ export class MysqlAuthenticationStorage {
 
   invalidateUserSessions(userId: number): void {
     for (const [hash, projection] of this.sessionProjection)
-      if (projection.current.userId === userId) this.sessionProjection.delete(hash);
+      if (projection.current.userId === userId) this.dropSession(hash);
   }
 
   /** Capture only the login identities revoked by the caller's transaction under the user lock. */
@@ -81,7 +92,55 @@ export class MysqlAuthenticationStorage {
   }
 
   invalidateLoginSessions(hashes: readonly string[]): void {
-    for (const hash of hashes) this.sessionProjection.delete(hash);
+    for (const hash of hashes) this.dropSession(hash);
+  }
+
+  startSessionExpiration(onExpired: (sessionHash: string) => void): void {
+    this.onSessionExpired = onExpired;
+    for (const projection of this.sessionProjection.values()) this.armExpiration(projection);
+  }
+
+  stopSessionExpiration(): void {
+    this.onSessionExpired = undefined;
+    for (const projection of this.sessionProjection.values()) {
+      clearTimeout(projection.expirationTimer);
+      delete projection.expirationTimer;
+    }
+  }
+
+  private armExpiration(projection: LoginSessionProjection): void {
+    if (!this.onSessionExpired || projection.expirationTimer !== undefined) return;
+    // An existing timer can check the renewed deadline when it wakes; no timer churn on activity.
+    projection.expirationTimer = setTimeout(
+      () => {
+        delete projection.expirationTimer;
+        if (this.activeSession(projection.current.sessionHash) === projection)
+          this.armExpiration(projection);
+      },
+      Math.max(0, Math.min(SESSION_IDLE_TTL_MS, projection.expiresAt - this.now()))
+    );
+    projection.expirationTimer.unref();
+  }
+
+  private dropSession(sessionHash: string): void {
+    const projection = this.sessionProjection.get(sessionHash);
+    if (projection) clearTimeout(projection.expirationTimer);
+    this.sessionProjection.delete(sessionHash);
+  }
+
+  private activeSession(sessionHash: string, now = this.now()): LoginSessionProjection | undefined {
+    const projection = this.sessionProjection.get(sessionHash);
+    if (!projection || projection.expiresAt > now) return projection;
+    // Don't admit new work past the old deadline, but let a validated renewal settle before
+    // irreversibly closing existing access. Waiting for the row lock alone does not defer expiry.
+    if (!projection.committingRenewal || projection.absoluteExpiresAt <= now)
+      this.retireSession(sessionHash);
+    return undefined;
+  }
+
+  private retireSession(sessionHash: string): void {
+    this.dropSession(sessionHash);
+    this.onSessionExpired?.(sessionHash);
   }
 
   async initializeAdmin(): Promise<void> {
@@ -185,6 +244,7 @@ export class MysqlAuthenticationStorage {
       }
       const sessionId = randomToken();
       const csrfToken = randomToken();
+      const expiresAt = timestamp + SESSION_IDLE_TTL_MS;
       await connection.execute(
         `INSERT INTO user_sessions
          (session_hash, public_id, user_id, csrf_token_hash, created_at, last_accessed_at,
@@ -197,7 +257,7 @@ export class MysqlAuthenticationStorage {
           sha256(csrfToken),
           timestamp,
           timestamp,
-          timestamp + SESSION_TTL_MS,
+          expiresAt,
           metadata.ipAddress,
           metadata.userAgent
         ]
@@ -211,9 +271,10 @@ export class MysqlAuthenticationStorage {
       if (!user) throw new Error('USER_NOT_FOUND');
       await connection.commit();
       commitMysqlAudits(connection);
-      for (const hash of evicted) this.sessionProjection.delete(hash);
-      this.sessionProjection.set(sessionHash, {
-        expiresAt: timestamp + SESSION_TTL_MS,
+      this.invalidateLoginSessions(evicted);
+      const projection: LoginSessionProjection = {
+        expiresAt,
+        absoluteExpiresAt: timestamp + SESSION_ABSOLUTE_TTL_MS,
         current: {
           userId,
           username: String(user['username']),
@@ -222,11 +283,13 @@ export class MysqlAuthenticationStorage {
           mustChangePassword: Boolean(user['must_change_password']),
           csrfTokenHash: sha256(csrfToken)
         }
-      });
+      };
+      this.sessionProjection.set(sessionHash, projection);
+      this.armExpiration(projection);
       return {
         sessionId,
         csrfToken,
-        expiresAt: timestamp + SESSION_TTL_MS,
+        expiresAt,
         evictedSessionHashes: evicted
       };
     } catch (error) {
@@ -240,31 +303,81 @@ export class MysqlAuthenticationStorage {
 
   findCurrentUserSession(sessionId: string): CurrentUserSession | undefined {
     const sessionHash = sha256(sessionId);
-    const projection = this.sessionProjection.get(sessionHash);
+    const projection = this.activeSession(sessionHash);
     if (!projection) return undefined;
-    if (projection.expiresAt <= this.now()) {
-      this.sessionProjection.delete(sessionHash);
-      return undefined;
-    }
     void this.raw
       .execute('UPDATE user_sessions SET last_accessed_at=? WHERE session_hash=?', [
         this.now(),
         sessionHash
       ])
       .catch(() => {
-        this.sessionProjection.delete(sessionHash);
+        if (this.sessionProjection.get(sessionHash) === projection) this.retireSession(sessionHash);
       });
     return projection.current;
   }
 
   isSessionHashActive(userId: number, sessionHash: string): boolean {
-    const projection = this.sessionProjection.get(sessionHash);
+    const projection = this.activeSession(sessionHash);
     return (
       projection !== undefined &&
-      projection.expiresAt > this.now() &&
       projection.current.userId === userId &&
       !projection.current.mustChangePassword
     );
+  }
+
+  async renewLoginSession(sessionHash: string): Promise<boolean> {
+    const now = this.now();
+    const projection = this.activeSession(sessionHash, now);
+    if (!projection || projection.current.mustChangePassword) return false;
+    if (projection.renewal) return projection.renewal;
+    const expiresAt = Math.min(now + SESSION_IDLE_TTL_MS, projection.absoluteExpiresAt);
+    if (
+      expiresAt <= projection.expiresAt ||
+      (expiresAt < projection.absoluteExpiresAt &&
+        expiresAt - projection.expiresAt < SESSION_RENEWAL_INTERVAL_MS)
+    )
+      return true;
+    projection.renewal = this.persistLoginRenewal(projection).finally(() => {
+      delete projection.renewal;
+      delete projection.committingRenewal;
+      if (this.sessionProjection.get(sessionHash) === projection && this.activeSession(sessionHash))
+        this.armExpiration(projection);
+    });
+    return projection.renewal;
+  }
+
+  private async persistLoginRenewal(projection: LoginSessionProjection): Promise<boolean> {
+    const { sessionHash } = projection.current;
+    const expiresAt = await withMysqlTransaction(this.raw, async (connection) => {
+      const [rows] = await connection.execute<RowDataPacket[]>(
+        'SELECT expires_at FROM user_sessions WHERE session_hash=? AND revoked_at IS NULL FOR UPDATE',
+        [sessionHash]
+      );
+      // Check the current clock after waiting on the row lock, not when the request was queued.
+      const now = this.now();
+      const persistedExpiry = Number(rows[0]?.['expires_at'] ?? 0);
+      if (persistedExpiry <= now || this.activeSession(sessionHash, now) !== projection)
+        return undefined;
+      const nextExpiry = Math.min(
+        Math.max(persistedExpiry, now + SESSION_IDLE_TTL_MS),
+        projection.absoluteExpiresAt
+      );
+      projection.committingRenewal = true;
+      if (nextExpiry > persistedExpiry)
+        await connection.execute('UPDATE user_sessions SET expires_at=? WHERE session_hash=?', [
+          nextExpiry,
+          sessionHash
+        ]);
+      return nextExpiry;
+    });
+    // An explicit revocation while the transaction settled owns the projection; never restore it.
+    if (this.sessionProjection.get(sessionHash) !== projection) return false;
+    if (expiresAt === undefined || expiresAt <= this.now()) {
+      this.retireSession(sessionHash);
+      return false;
+    }
+    projection.expiresAt = expiresAt;
+    return true;
   }
 
   async listActiveUserSessions(
@@ -289,10 +402,11 @@ export class MysqlAuthenticationStorage {
   }
 
   async revokeSession(sessionId: string): Promise<void> {
-    this.sessionProjection.delete(sha256(sessionId));
+    const sessionHash = sha256(sessionId);
+    this.dropSession(sessionHash);
     await this.raw.execute(
       'UPDATE user_sessions SET revoked_at=? WHERE session_hash=? AND revoked_at IS NULL',
-      [this.now(), sha256(sessionId)]
+      [this.now(), sessionHash]
     );
   }
 
@@ -303,7 +417,7 @@ export class MysqlAuthenticationStorage {
     );
     const hash = rows[0]?.['session_hash'];
     if (typeof hash !== 'string') return undefined;
-    this.sessionProjection.delete(hash);
+    this.dropSession(hash);
     await this.raw.execute('UPDATE user_sessions SET revoked_at=? WHERE session_hash=?', [
       this.now(),
       hash
@@ -321,11 +435,7 @@ export class MysqlAuthenticationStorage {
     if (result.affectedRows !== 1) return undefined;
     const hash = sha256(sessionId);
     const projection = this.sessionProjection.get(hash);
-    if (projection)
-      this.sessionProjection.set(hash, {
-        ...projection,
-        current: { ...projection.current, csrfTokenHash: sha256(token) }
-      });
+    if (projection) projection.current = { ...projection.current, csrfTokenHash: sha256(token) };
     return token;
   }
 
@@ -368,12 +478,12 @@ export class MysqlAuthenticationStorage {
 
   async reloadSessions(): Promise<void> {
     const [rows] = await this.raw.execute<RowDataPacket[]>(
-      `SELECT s.session_hash,s.csrf_token_hash,s.expires_at,u.id,u.username,u.role,u.is_fixed_admin,u.must_change_password
+      `SELECT s.session_hash,s.csrf_token_hash,s.created_at,s.expires_at,u.id,u.username,u.role,u.is_fixed_admin,u.must_change_password
        FROM user_sessions s JOIN users u ON u.id=s.user_id
        WHERE s.revoked_at IS NULL AND s.expires_at>? AND u.enabled=TRUE`,
       [this.now()]
     );
-    this.sessionProjection.clear();
+    for (const hash of this.sessionProjection.keys()) this.dropSession(hash);
     for (const row of rows) {
       if (
         !this.options.acceptsSession({
@@ -383,8 +493,10 @@ export class MysqlAuthenticationStorage {
       )
         continue;
       const sessionHash = String(row['session_hash']);
-      this.sessionProjection.set(sessionHash, {
-        expiresAt: Number(row['expires_at']),
+      const absoluteExpiresAt = Number(row['created_at']) + SESSION_ABSOLUTE_TTL_MS;
+      const projection: LoginSessionProjection = {
+        absoluteExpiresAt,
+        expiresAt: Math.min(Number(row['expires_at']), absoluteExpiresAt),
         current: {
           userId: Number(row['id']),
           username: String(row['username']),
@@ -393,7 +505,9 @@ export class MysqlAuthenticationStorage {
           mustChangePassword: Boolean(row['must_change_password']),
           csrfTokenHash: String(row['csrf_token_hash'])
         }
-      });
+      };
+      this.sessionProjection.set(sessionHash, projection);
+      this.armExpiration(projection);
     }
   }
 }
