@@ -122,8 +122,7 @@ test('Git Changes combines file states and confirms restore to HEAD', async ({
     inspector
       .locator('.change-tree-folder')
       .filter({ has: page.getByRole('button', { name: 'docs/design', exact: true }) })
-      .locator('.change-tree-count')
-  ).toHaveText('4');
+  ).toHaveText('docs/design');
   await expect(inspector.getByText('SCHEDULED_SESSIONS.md', { exact: true })).toHaveCount(1);
   await expect(
     inspector.getByRole('button', { name: '将 docs/design/SCHEDULED_SESSIONS.md 还原到 HEAD' })

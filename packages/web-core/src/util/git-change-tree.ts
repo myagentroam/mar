@@ -121,7 +121,6 @@ export type GitChangeTreeRow =
       readonly path: string;
       readonly name: string;
       readonly expanded: boolean;
-      readonly fileCount: number;
       readonly hasTrackedChanges: boolean;
       readonly selection: HeadRestoreSelection | undefined;
       readonly untrackedPaths: readonly string[];
@@ -163,7 +162,6 @@ export function buildGitChangeTree(entries: readonly GitChangeItem[]): readonly 
         path: child.path,
         depth,
         expanded: true,
-        fileCount: nested.length,
         hasTrackedChanges: nested.some(isTrackedChange),
         selection: headRestoreSelection(nested),
         untrackedPaths: untrackedDeletePaths(nested)
