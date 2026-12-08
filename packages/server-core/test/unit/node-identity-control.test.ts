@@ -301,7 +301,7 @@ describe('public Node identity connection lifecycle', () => {
           unifiedCompactControl: true,
           smartCompactControl: true
         },
-        metadata: { osRelease: '6.8.0', futureField: true }
+        metadata: { osRelease: '6.8.0', desktopSession: 'AVAILABLE', futureField: true }
       });
       await vi.waitFor(() => expect(store.updateNodeHeartbeat).toHaveBeenCalledTimes(2));
       const metadata = store.updateNodeHeartbeat.mock.calls[1]![1]!.metadata;
@@ -320,11 +320,13 @@ describe('public Node identity connection lifecycle', () => {
           httpVersions: ['1.1', '2'],
           unifiedCompactControl: true
         },
-        osRelease: '6.8.0'
+        osRelease: '6.8.0',
+        desktopSession: 'AVAILABLE'
       });
       const node = { ...(await store.authenticateNode()), metadata };
       expect(publicNode({ ...node, connected: true })).toMatchObject({
-        capabilities: { promptCompletion: { apiVersion: 1 } }
+        capabilities: { promptCompletion: { apiVersion: 1 } },
+        metadata: { desktopSession: 'AVAILABLE' }
       });
       socket.close();
       store.authenticateNode.mockResolvedValue(node);

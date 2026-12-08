@@ -4,7 +4,9 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.beforeAll(async () => {
-  fixture = await startCustomThemeFixture();
+  fixture = await startCustomThemeFixture('test/e2e/support/visual-alignment.html', {
+    protocolSource: true
+  });
 });
 test.afterAll(async () => {
   await fixture?.close();
@@ -320,25 +322,45 @@ test('Shared tooltip retains keyboard ownership when a transient hover leaves in
 });
 
 for (const theme of ['daylight', 'dark']) {
-  test(`Computer Use separates its switch state from the supporting hint in ${theme}`, async ({
+  test(`Node details groups desktop and commands in Tool Environment in ${theme}`, async ({
     page
   }) => {
     for (const width of [1280, 390]) {
-      await page.setViewportSize({ width, height: 844 });
+      await page.setViewportSize({ width, height: 1024 });
       for (const locale of ['en-US', 'zh-CN']) {
         await page.goto(
-          `${fixture.url}visual-alignment.html?resource-details=1&theme=${theme}&locale=${locale}`
+          `${fixture.url}visual-alignment.html?resource-details=1&theme=${theme}&locale=${locale}&computer-unavailable=1`
         );
+        const dialog = page.locator('.node-details-dialog');
+        const runtime = dialog.locator('.runtime-environment');
+        await expect(
+          dialog.getByText(locale === 'en-US' ? 'Desktop Session' : '桌面会话', { exact: true })
+        ).toHaveCount(1);
+        await expect(
+          runtime.getByText(locale === 'en-US' ? 'Desktop Session' : '桌面会话', { exact: true })
+        ).toBeVisible();
+        await expect(
+          runtime.getByText(locale === 'en-US' ? 'Accessible' : '可访问', { exact: true })
+        ).toBeVisible();
+        await expect(runtime.locator('.runtime-command-row code')).toHaveText([
+          'git',
+          'npx',
+          'python',
+          'pip'
+        ]);
+        await expect(runtime).not.toContainText(/GUI|Computer Use/);
         const setting = page.locator('.node-feature-setting');
         const control = setting.locator('.node-feature-control');
         const hint = setting.locator('.node-feature-hint');
         const toggle = setting.getByRole('switch', { name: 'Computer Use', exact: true });
         await expect(toggle).toBeChecked();
-        await expect(control).toHaveText(locale === 'en-US' ? 'Enabled' : '已开启');
+        await expect(control).toHaveText(
+          locale === 'en-US' ? 'Enabled · Unavailable' : '已开启 · 不可用'
+        );
         await expect(hint).toHaveText(
           locale === 'en-US'
-            ? 'When enabled, the node checks availability; see Tool Environment below for status.'
-            : '启用后由节点检测可用性，实际状态见下方工具环境。'
+            ? 'Cua Runtime is missing. Reinstall Node with platform dependencies.'
+            : '缺少 Cua Runtime，请重新安装 Node 并保留平台依赖。'
         );
         await hint.scrollIntoViewIfNeeded();
         const layout = await setting.evaluate((element) => {
@@ -372,15 +394,26 @@ for (const theme of ['daylight', 'dark']) {
         expect(layout.overflow).toBeLessThanOrEqual(1);
         expect(layout.fontSize).toBeLessThan(layout.controlFontSize);
         expect(layout.usesMeta && layout.usesSecondary).toBe(true);
-        await setting.screenshot({
-          path: test.info().outputPath(`computer-use-${theme}-${width}-${locale}.png`)
-        });
+        if (width === 1280 && locale === 'zh-CN') {
+          await page.goto(
+            `${fixture.url}visual-alignment.html?resource-details=1&theme=${theme}&locale=${locale}`
+          );
+          await expect(control).toHaveText('已开启 · 可用');
+          await dialog.screenshot({
+            path: test.info().outputPath(`node-details-${theme}-zh-CN.png`),
+            animations: 'disabled'
+          });
+        }
         await toggle.click();
         await expect(toggle).not.toBeChecked();
         await expect(control).toHaveText(locale === 'en-US' ? 'Disabled' : '已关闭');
-        await expect(hint).toBeVisible();
+        await expect(hint).toHaveCount(0);
       }
     }
+    await page.goto(
+      `${fixture.url}visual-alignment.html?resource-details=1&theme=${theme}&locale=zh-CN&node-offline=1`
+    );
+    await expect(page.locator('.runtime-desktop-session')).toHaveText('桌面会话未确认');
   });
 }
 

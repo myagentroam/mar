@@ -95,6 +95,17 @@ jobs:
           test/unit/node-process-lock.test.ts
           test/unit/git-execution-integration.test.ts
 
+      - name: Install the pinned Cua payload into the macOS test workspace
+        if: ${{ inputs.macos_validation }}
+        shell: bash
+        run: |
+          target="$(node -p '`${process.platform}-${process.arch}`')"
+          package="packages/computer-runtime-$target"
+          version="$(node -p "require('./$package/package.json').version")"
+          archive=$(npm pack --ignore-scripts --silent "@myagentroam/computer-runtime-$target@$version")
+          tar -xzf "$archive" --strip-components=1 -C "$package" package/runtime
+          rm -- "$archive"
+
       - name: Validate macOS native integrations
         if: ${{ inputs.macos_validation }}
         env:

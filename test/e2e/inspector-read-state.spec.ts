@@ -56,6 +56,99 @@ for (const { device, width, theme } of [
   });
 }
 
+test('Git History always compacts single-child folders in commit changes', async ({
+  page
+}, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const compactPath = 'application-service/server-with-a-long-name/src/main';
+  const path = `${compactPath}/nested/routes/v1/users.ts`;
+  const renamed = { path, previousPath: 'legacy/users.ts', change: 'RENAMED' };
+  let reads = 0;
+  await page.route('**/api/workspaces/*/git/commits/fixture-commit/files?*', (route) => {
+    reads++;
+    return route.fulfill({
+      json: {
+        files: [
+          renamed,
+          { path: `${compactPath}/nested/models/domain/user.ts`, change: 'ADDED' },
+          { path: `${compactPath}/README.md`, change: 'MODIFIED' },
+          { path: 'root.ts', change: 'DELETED' }
+        ]
+      }
+    });
+  });
+  await page.goto(`${fixture.url}inspector-read-state.html`);
+  const history = page.getByTestId('Commit files');
+  await history.getByRole('button', { name: /^Update workspace files/u }).click();
+  const compact = history.getByRole('button', { name: compactPath, exact: true });
+  const nested = history.getByRole('button', { name: 'nested', exact: true });
+  const routes = history.getByRole('button', { name: 'routes/v1', exact: true });
+  const userFile = history.getByRole('button', { name: /users\.ts$/u });
+  await expect(compact).toHaveAttribute('aria-expanded', 'false');
+  await expect(history.getByRole('button', { name: /root\.ts$/u })).toBeVisible();
+  await expect(nested).toHaveCount(0);
+  await compact.click();
+  await expect(history.getByRole('button', { name: /README\.md$/u })).toBeVisible();
+  await expect(nested).toHaveAttribute('aria-expanded', 'false');
+  await nested.click();
+  await expect(history.getByRole('button', { name: 'models/domain', exact: true })).toBeVisible();
+  await expect(routes).toHaveAttribute('aria-expanded', 'false');
+  await routes.hover();
+  await expect(page.getByRole('tooltip')).toHaveText(`${compactPath}/nested/routes/v1`);
+  await routes.press('Enter');
+  await expect(routes).toHaveAttribute('aria-expanded', 'true');
+  await userFile.click({ modifiers: ['Control'] });
+  await expect(page.getByTestId('opened-commit-file')).toHaveText(
+    JSON.stringify({ hash: 'fixture-commit', file: renamed, external: true })
+  );
+
+  await compact.click();
+  await expect(compact).toHaveAttribute('aria-expanded', 'false');
+  await expect(userFile).toHaveCount(0);
+  await compact.click();
+  await expect(userFile).toBeVisible();
+  expect(reads).toBe(1);
+  await page.mouse.move(0, 0);
+  await history
+    .locator('.git-history')
+    .screenshot({ path: testInfo.outputPath('compact-history.png') });
+});
+
+test.describe('Git History on touch', () => {
+  test.use({ hasTouch: true, viewport: { width: 320, height: 720 } });
+
+  test('shows the full compact directory label without hover', async ({ page }, testInfo) => {
+    const compactPath = 'application-service/voice-detection/src/main/java/organization/workspace';
+    await page.route('**/api/workspaces/*/git/commits/fixture-commit/files?*', (route) =>
+      route.fulfill({ json: { files: [{ path: `${compactPath}/App.java`, change: 'MODIFIED' }] } })
+    );
+    await page.goto(`${fixture.url}inspector-read-state.html`);
+    const history = page.getByTestId('Commit files');
+    await history.getByRole('button', { name: /^Update workspace files/u }).tap();
+    const folder = history.getByRole('button', { name: compactPath, exact: true });
+    const geometry = await folder.getByText(compactPath, { exact: true }).evaluate((label) => {
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      const lines = [...range.getClientRects()].filter(({ width }) => width > 0);
+      const bounds = label.getBoundingClientRect();
+      const lastSegment = [...label.childNodes].findLast((node) => node.textContent?.trim());
+      range.selectNodeContents(lastSegment!);
+      return {
+        wrapped: new Set(lines.map(({ top }) => top)).size > 1,
+        fits: lines.every(({ left, right }) => left >= bounds.left && right <= bounds.right),
+        lastSegmentIntact: range.getClientRects().length === 1
+      };
+    });
+    expect(geometry).toEqual({ wrapped: true, fits: true, lastSegmentIntact: true });
+    await folder.tap();
+    await expect(folder).toHaveAttribute('aria-expanded', 'true');
+    await expect(history.getByRole('button', { name: /App\.java$/u })).toBeVisible();
+    await history
+      .locator('.git-history')
+      .screenshot({ path: testInfo.outputPath('compact-touch.png') });
+  });
+});
+
 test('Files switches directory views without rereading the tree and remembers the choice', async ({
   page
 }) => {

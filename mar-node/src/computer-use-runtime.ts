@@ -1,22 +1,8 @@
-import { execFile } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
-import {
-  cp,
-  lstat,
-  mkdir,
-  readFile,
-  readdir,
-  realpath,
-  rename,
-  rm,
-  stat,
-  writeFile
-} from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, relative, resolve, sep } from 'node:path';
-import { promisify } from 'node:util';
 import { z } from 'zod';
-import { nodeDataDirectory, type NodeConfig } from './config.js';
 import { computerUseRuntimeVersion } from './computer-use-runtime-version.js';
 import { CUA_DRIVER_ENTRY } from './computer-use/cua-adapter.js';
 
@@ -43,47 +29,15 @@ const manifestSchema = z
   .strict();
 
 type ManagedRuntimeManifest = z.infer<typeof manifestSchema>;
-interface RuntimePackage {
-  readonly name: string;
-  readonly version: string;
-}
-type RuntimePackageInstaller = (
-  runtimePackage: RuntimePackage,
-  destination: string
-) => Promise<string>;
-
-// All six packages contain complete managed runtimes. Native Computer Use behavior
-// has currently been validated only on win32-x64 and linux-x64; package availability
-// for the other targets does not imply native behavior validation.
-const runtimePackages = {
-  'win32-x64': {
-    name: '@myagentroam/computer-runtime-win32-x64',
-    version: computerUseRuntimeVersion
-  },
-  'win32-arm64': {
-    name: '@myagentroam/computer-runtime-win32-arm64',
-    version: computerUseRuntimeVersion
-  },
-  'darwin-x64': {
-    name: '@myagentroam/computer-runtime-darwin-x64',
-    version: computerUseRuntimeVersion
-  },
-  'darwin-arm64': {
-    name: '@myagentroam/computer-runtime-darwin-arm64',
-    version: computerUseRuntimeVersion
-  },
-  'linux-x64': {
-    name: '@myagentroam/computer-runtime-linux-x64',
-    version: computerUseRuntimeVersion
-  },
-  'linux-arm64': {
-    name: '@myagentroam/computer-runtime-linux-arm64',
-    version: computerUseRuntimeVersion
-  }
-} as const;
-const execFileAsync = promisify(execFile);
-const installLockTimeoutMs = 620_000;
-const installLockPollMs = 100;
+const supportedTargets = new Set([
+  'win32-x64',
+  'win32-arm64',
+  'darwin-x64',
+  'darwin-arm64',
+  'linux-x64',
+  'linux-arm64'
+]);
+const resolveDependency = createRequire(import.meta.url).resolve;
 
 export class ComputerUseRuntimeError extends Error {
   constructor(
@@ -95,100 +49,36 @@ export class ComputerUseRuntimeError extends Error {
   }
 }
 
+/** Resolves and verifies the preinstalled platform dependency without writing or installing anything. */
 export class ManagedComputerUseRuntime {
-  #ensurePromise: Promise<string> | undefined;
-
   constructor(
-    private readonly config: () => NodeConfig | undefined,
-    private readonly configPath: string | undefined,
     private readonly platform: NodeJS.Platform = process.platform,
     private readonly architecture: string = process.arch,
-    private readonly installRuntimePackage: RuntimePackageInstaller = defaultRuntimePackageInstaller
+    private readonly resolvePackage: (specifier: string) => string = resolveDependency
   ) {}
 
-  ensure(): Promise<string> {
-    this.#ensurePromise ??= this.#ensure().finally(() => {
-      this.#ensurePromise = undefined;
-    });
-    return this.#ensurePromise;
-  }
-
-  /**
-   * Returns the activated runtime directory, not an executable. The Cua SDK is
-   * loaded from that directory's own `node_modules` so the managed artifact
-   * owns its native library layout; nothing resolves from the host `PATH`.
-   */
-  async #ensure(): Promise<string> {
-    const config = this.config();
-    if (config === undefined) throw new ComputerUseRuntimeError('NODE_CONFIG_UNAVAILABLE');
-    const runtimePackage =
-      runtimePackages[`${this.platform}-${this.architecture}` as keyof typeof runtimePackages];
-    if (runtimePackage === undefined)
+  async verifyInstalled(): Promise<string> {
+    const target = `${this.platform}-${this.architecture}`;
+    if (!supportedTargets.has(target))
       throw new ComputerUseRuntimeError('COMPUTER_RUNTIME_PLATFORM_UNSUPPORTED');
-
-    const runtimeRoot = resolve(
-      nodeDataDirectory(config, this.configPath),
-      'computer-use',
-      'runtime'
-    );
-    await mkdir(runtimeRoot, { recursive: true });
-    const current = resolve(
-      runtimeRoot,
-      `${runtimePackage.version}-${this.platform}-${this.architecture}`
-    );
-    const currentDirectory = await this.#currentDirectory(current, runtimePackage.version);
-    if (currentDirectory !== undefined) return currentDirectory;
-
-    return this.#withInstallLock(runtimeRoot, async () => {
-      const lockedCurrent = await this.#currentDirectory(current, runtimePackage.version);
-      if (lockedCurrent !== undefined) return lockedCurrent;
-      const packageStaging = resolve(runtimeRoot, `.package-${randomUUID()}`);
-      const staging = resolve(runtimeRoot, `.staging-${randomUUID()}`);
-      try {
-        const packageRoot = await this.installRuntimePackage(runtimePackage, packageStaging);
-        await this.#verifyPackageMetadata(packageRoot, runtimePackage);
-        const source = resolve(packageRoot, 'runtime');
-        const manifest = await this.#readManifest(source);
-        if (
-          manifest.runtimeVersion !== runtimePackage.version ||
-          manifest.platform !== this.platform ||
-          manifest.architecture !== this.architecture
-        )
-          throw new ComputerUseRuntimeError('COMPUTER_RUNTIME_MANIFEST_INVALID');
-        await this.#verify(source, manifest);
-        await cp(source, staging, { recursive: true, errorOnExist: true, force: false });
-        await this.#verify(staging, manifest);
-        await rm(current, { recursive: true, force: true });
-        try {
-          await rename(staging, current);
-        } catch (error) {
-          if (!(await this.#currentDirectory(current, runtimePackage.version))) throw error;
-        }
-        return current;
-      } catch (cause) {
-        await rm(staging, { recursive: true, force: true });
-        if (cause instanceof ComputerUseRuntimeError) throw cause;
-        throw new ComputerUseRuntimeError('COMPUTER_RUNTIME_INSTALL_FAILED', { cause });
-      } finally {
-        await rm(packageStaging, { recursive: true, force: true });
-      }
-    });
-  }
-
-  async #currentDirectory(directory: string, runtimeVersion: string): Promise<string | undefined> {
+    const name = `@myagentroam/computer-runtime-${target}`;
+    let manifestPath: string;
     try {
-      const manifest = await this.#readManifest(directory);
-      if (
-        manifest.runtimeVersion !== runtimeVersion ||
-        manifest.platform !== this.platform ||
-        manifest.architecture !== this.architecture
-      )
-        return undefined;
-      await this.#verify(directory, manifest);
-      return directory;
-    } catch {
-      return undefined;
+      manifestPath = this.resolvePackage(`${name}/package.json`);
+    } catch (cause) {
+      throw new ComputerUseRuntimeError('COMPUTER_RUNTIME_MISSING', { cause });
     }
+    await this.#verifyPackageMetadata(manifestPath, name);
+    const directory = resolve(dirname(manifestPath), 'runtime');
+    const manifest = await this.#readManifest(directory);
+    if (
+      manifest.runtimeVersion !== computerUseRuntimeVersion ||
+      manifest.platform !== this.platform ||
+      manifest.architecture !== this.architecture
+    )
+      throw new ComputerUseRuntimeError('COMPUTER_RUNTIME_MANIFEST_INVALID');
+    await this.#verify(directory, manifest);
+    return directory;
   }
 
   async #readManifest(directory: string): Promise<ManagedRuntimeManifest> {
@@ -199,7 +89,11 @@ export class ManagedComputerUseRuntime {
       return manifestSchema.parse(JSON.parse(await readFile(path, 'utf8')));
     } catch (cause) {
       if (cause instanceof ComputerUseRuntimeError) throw cause;
-      throw new ComputerUseRuntimeError('COMPUTER_RUNTIME_MANIFEST_INVALID', { cause });
+      const missing = (cause as NodeJS.ErrnoException)?.code === 'ENOENT';
+      throw new ComputerUseRuntimeError(
+        missing ? 'COMPUTER_RUNTIME_MISSING' : 'COMPUTER_RUNTIME_MANIFEST_INVALID',
+        { cause }
+      );
     }
   }
 
@@ -234,89 +128,24 @@ export class ManagedComputerUseRuntime {
     if (actualPaths.size !== paths.size || [...actualPaths].some((path) => !paths.has(path)))
       throw new ComputerUseRuntimeError('COMPUTER_RUNTIME_MANIFEST_INVALID');
     const entry = safeRuntimePath(directory, manifest.entry);
-    if (!paths.has(entry) || !(await stat(entry)).isFile())
-      throw new ComputerUseRuntimeError('COMPUTER_RUNTIME_MANIFEST_INVALID');
+    if (!paths.has(entry)) throw new ComputerUseRuntimeError('COMPUTER_RUNTIME_MANIFEST_INVALID');
   }
 
-  async #verifyPackageMetadata(packageRoot: string, runtimePackage: RuntimePackage): Promise<void> {
+  async #verifyPackageMetadata(path: string, name: string): Promise<void> {
     try {
-      const path = resolve(packageRoot, 'package.json');
       if (!(await lstat(path)).isFile())
         throw new ComputerUseRuntimeError('COMPUTER_RUNTIME_PACKAGE_INVALID');
       const metadata = z
         .object({ name: z.string(), version: z.string() })
         .passthrough()
         .parse(JSON.parse(await readFile(path, 'utf8')));
-      if (metadata.name !== runtimePackage.name || metadata.version !== runtimePackage.version)
+      if (metadata.name !== name || metadata.version !== computerUseRuntimeVersion)
         throw new ComputerUseRuntimeError('COMPUTER_RUNTIME_PACKAGE_INVALID');
     } catch (cause) {
       if (cause instanceof ComputerUseRuntimeError) throw cause;
       throw new ComputerUseRuntimeError('COMPUTER_RUNTIME_PACKAGE_INVALID', { cause });
     }
   }
-
-  async #withInstallLock<T>(runtimeRoot: string, operation: () => Promise<T>): Promise<T> {
-    const lock = resolve(runtimeRoot, '.install-lock');
-    const owner = resolve(lock, 'owner.json');
-    const deadline = Date.now() + installLockTimeoutMs;
-    for (;;) {
-      try {
-        await mkdir(lock);
-        await writeFile(owner, JSON.stringify({ pid: process.pid, id: randomUUID() }), {
-          flag: 'wx'
-        });
-        break;
-      } catch (cause) {
-        if (!isAlreadyExists(cause))
-          throw new ComputerUseRuntimeError('COMPUTER_RUNTIME_INSTALL_FAILED', { cause });
-        if (!(await lockOwnerIsAlive(owner, lock))) {
-          await rm(lock, { recursive: true, force: true });
-          continue;
-        }
-        if (Date.now() >= deadline)
-          throw new ComputerUseRuntimeError('COMPUTER_RUNTIME_INSTALL_FAILED', {
-            cause: new Error('COMPUTER_RUNTIME_INSTALL_LOCK_TIMEOUT')
-          });
-        await delay(installLockPollMs);
-      }
-    }
-    try {
-      return await operation();
-    } finally {
-      await rm(lock, { recursive: true, force: true });
-    }
-  }
-}
-
-async function defaultRuntimePackageInstaller(
-  runtimePackage: RuntimePackage,
-  destination: string
-): Promise<string> {
-  const npmRoot = dirname(createRequire(import.meta.url).resolve('npm/package.json'));
-  const npmCli = resolve(npmRoot, 'bin/npm-cli.js');
-  await mkdir(destination, { recursive: true });
-  await execFileAsync(
-    process.execPath,
-    [
-      npmCli,
-      'install',
-      `${runtimePackage.name}@${runtimePackage.version}`,
-      '--prefix',
-      destination,
-      '--ignore-scripts',
-      '--no-audit',
-      '--no-fund',
-      '--package-lock=false',
-      '--omit=dev',
-      '--loglevel=error'
-    ],
-    {
-      env: { ...process.env, NPM_CONFIG_UPDATE_NOTIFIER: 'false' },
-      timeout: 600_000,
-      maxBuffer: 1024 * 1024
-    }
-  );
-  return resolve(destination, 'node_modules', '@myagentroam', runtimePackage.name.split('/')[1]!);
 }
 
 function safeRuntimePath(root: string, path: string): string {
@@ -330,12 +159,6 @@ function safeRuntimePath(root: string, path: string): string {
   )
     throw new ComputerUseRuntimeError('COMPUTER_RUNTIME_MANIFEST_INVALID');
   return target;
-}
-
-function isAlreadyExists(error: unknown): boolean {
-  return (
-    error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === 'EEXIST'
-  );
 }
 
 function isWithin(root: string, target: string): boolean {
@@ -352,33 +175,4 @@ async function regularRuntimeFiles(directory: string): Promise<string[]> {
     else throw new ComputerUseRuntimeError('COMPUTER_RUNTIME_MANIFEST_INVALID');
   }
   return output;
-}
-
-async function lockOwnerIsAlive(ownerPath: string, lockPath: string): Promise<boolean> {
-  try {
-    const owner = z
-      .object({ pid: z.number().int().positive() })
-      .passthrough()
-      .parse(JSON.parse(await readFile(ownerPath, 'utf8')));
-    try {
-      process.kill(owner.pid, 0);
-      return true;
-    } catch (cause) {
-      return !(
-        cause instanceof Error &&
-        'code' in cause &&
-        (cause as NodeJS.ErrnoException).code === 'ESRCH'
-      );
-    }
-  } catch {
-    try {
-      return Date.now() - (await stat(lockPath)).mtimeMs < 5_000;
-    } catch {
-      return true;
-    }
-  }
-}
-
-function delay(milliseconds: number): Promise<void> {
-  return new Promise((resolveDelay) => setTimeout(resolveDelay, milliseconds));
 }

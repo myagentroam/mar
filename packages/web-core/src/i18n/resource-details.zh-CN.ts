@@ -155,9 +155,11 @@ export const resourceDetailsZhCN = {
       nodeVersion: '节点版本',
       toolEnvironment: '工具环境',
       computerUse: 'Computer Use',
-      computerUseEnabled: '已开启',
       computerUseDisabled: '已关闭',
-      computerUseDescription: '启用后由节点检测可用性，实际状态见下方工具环境。',
+      computerUseAvailable: '已开启 · 可用',
+      computerUseInitializing: '已开启 · 检测中',
+      computerUseUnavailable: '已开启 · 不可用',
+      computerUseRuntimeMissing: '缺少 Cua Runtime，请重新安装 Node 并保留平台依赖。',
       status: '状态',
       disabled: '已禁用',
       online: '在线',
@@ -173,16 +175,13 @@ export const resourceDetailsZhCN = {
       close2: '关闭'
     },
     nodeRuntimeEnvironment: {
+      desktopSession: '桌面会话',
+      desktopSessionAvailable: '可访问',
+      desktopSessionUnavailable: '不可访问',
+      desktopSessionUnknown: '未确认',
       available: '可用',
       notFound: '未发现',
-      computerUseDisabled: 'GUI 支持未启用',
-      computerUseInitializing: '正在初始化和探测',
-      computerUseAvailable: '可用',
-      computerUseUnavailable: 'GUI 不可用（{reason}）',
-      gui: 'GUI',
-      cuaDriver: 'Cua Driver',
-      pyAutoGui: 'PyAutoGUI',
-      theNodeHasNotReportedItsEnvironment: '节点尚未上报，请刷新或升级节点'
+      commandsNotReported: '节点尚未上报命令探测结果，请刷新或升级节点'
     }
   },
   common: {

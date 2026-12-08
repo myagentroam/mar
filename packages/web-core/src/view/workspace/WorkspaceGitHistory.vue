@@ -4,7 +4,6 @@ import '../../styles/file-change-colors.css';
 import './git-inline-loading.css';
 import './file-explorer-utility.css';
 import './inspector-row.css';
-import './file-tooltip-trigger.css';
 import { MarOption, MarOptionGroup, MarSelect } from '@myagentroam/mar-ui/select';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarAlert } from '@myagentroam/mar-ui/alert';
@@ -17,6 +16,7 @@ import { computed, ref, watch, watchEffect } from 'vue';
 import type { HistoryCommit, HistoryFile } from '../../model/workspace-git.js';
 import type { WorkspaceGitService } from '../../service/workspace-git-service.js';
 import { translate } from '../../service/locale-preference-service.js';
+import { historyFileRows } from '../../util/git-history-file-tree.js';
 import {
   buildGitHistoryGraph,
   gitGraphNodeX,
@@ -174,48 +174,6 @@ async function copyHistoryCommitId(hash: string): Promise<void> {
 function historyTreeIndent(depth: number): string {
   const safeDepth = Math.min(8, Math.max(0, depth));
   return `${safeDepth * 10 + 2}px`;
-}
-
-type HistoryFileRow =
-  | {
-      readonly kind: 'DIRECTORY';
-      readonly path: string;
-      readonly name: string;
-      readonly depth: number;
-    }
-  | {
-      readonly kind: 'FILE';
-      readonly file: HistoryFile;
-      readonly name: string;
-      readonly depth: number;
-    };
-
-function isVisibleHistoryPath(path: string, expandedDirectories: readonly string[]): boolean {
-  const parts = path.split('/').filter(Boolean);
-  return parts
-    .slice(0, -1)
-    .every((_, index) => expandedDirectories.includes(parts.slice(0, index + 1).join('/')));
-}
-
-function historyFileRows(
-  files: readonly HistoryFile[],
-  expandedDirectories: readonly string[]
-): readonly HistoryFileRow[] {
-  const directories = new Set<string>();
-  const rows: HistoryFileRow[] = [];
-  for (const file of [...files].sort((left, right) => left.path.localeCompare(right.path))) {
-    const parts = file.path.split('/').filter(Boolean);
-    for (let depth = 0; depth < parts.length - 1; depth += 1) {
-      const path = parts.slice(0, depth + 1).join('/');
-      if (directories.has(path)) continue;
-      directories.add(path);
-      if (!isVisibleHistoryPath(path, expandedDirectories)) continue;
-      rows.push({ kind: 'DIRECTORY', path, name: parts[depth] ?? path, depth });
-    }
-    if (!isVisibleHistoryPath(file.path, expandedDirectories)) continue;
-    rows.push({ kind: 'FILE', file, name: parts.at(-1) ?? file.path, depth: parts.length - 1 });
-  }
-  return rows;
 }
 
 function toggleHistoryDirectory(commitHash: string, path: string): void {
@@ -482,28 +440,28 @@ function toggleHistoryDirectory(commitHash: string, path: string): void {
                   : `file:${row.file.previousPath ?? ''}:${row.file.path}`
               "
             >
-              <span v-tooltip="row.path" v-if="row.kind === 'DIRECTORY'" class="mar-tooltip-control"
-                ><MarButton
-                  text
-                  class="history-directory"
-                  :style="{ paddingLeft: historyTreeIndent(row.depth) }"
-                  :aria-expanded="
-                    (expandedHistoryDirectories[commit.hash] ?? []).includes(row.path)
-                  "
-                  @click.stop="toggleHistoryDirectory(commit.hash, row.path)"
-                >
-                  <MarIcon
-                    name="chevron-right"
-                    class="history-directory-toggle"
-                    :class="{
-                      'is-expanded': (expandedHistoryDirectories[commit.hash] ?? []).includes(
-                        row.path
-                      )
-                    }"
-                  />
-                  <FileTypeIcon :name="row.name" kind="DIRECTORY" />{{ row.name }}
-                </MarButton></span
+              <MarButton
+                v-if="row.kind === 'DIRECTORY'"
+                v-tooltip="row.path"
+                text
+                class="history-directory"
+                :style="{ paddingLeft: historyTreeIndent(row.depth) }"
+                :aria-expanded="row.expanded"
+                :aria-label="row.label"
+                @click.stop="toggleHistoryDirectory(commit.hash, row.path)"
               >
+                <MarIcon
+                  name="chevron-right"
+                  class="history-directory-toggle"
+                  :class="{ 'is-expanded': row.expanded }"
+                />
+                <FileTypeIcon :name="row.name" kind="DIRECTORY" />
+                <span class="history-directory-name"
+                  ><template v-for="(segment, index) in row.label.split('/')" :key="index"
+                    ><template v-if="index">/<wbr /></template>{{ segment }}</template
+                  ></span
+                >
+              </MarButton>
               <MarButton
                 v-tooltip="
                   row.file.previousPath
@@ -837,6 +795,21 @@ button.history-refresh {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A touch user must be able to read the whole compact label without a tooltip. */
+@media (any-pointer: coarse) {
+  .history-files :deep(.history-directory .mar-ui-button__label) {
+    display: flex;
+    align-items: baseline;
+  }
+
+  .history-directory-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    text-align: start;
+    white-space: normal;
+  }
 }
 
 .history-file-path {

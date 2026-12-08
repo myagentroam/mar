@@ -37,13 +37,12 @@ describe('Public resource details', () => {
       });
       i18n.global.locale.value = 'en-US';
       const computerUse = {
-        apiVersion: 1,
+        apiVersion: 2,
         enabled: false,
         state: 'DISABLED',
-        backend: 'PYAUTOGUI',
+        backend: 'CUA',
         supportsScreenshot: false,
         supportsInput: false,
-        supportsUnicodePaste: false,
         supportsPrimaryDisplay: false,
         measuredAt: 1
       };
@@ -53,7 +52,6 @@ describe('Public resource details', () => {
         state: 'AVAILABLE',
         supportsScreenshot: true,
         supportsInput: true,
-        supportsUnicodePaste: true,
         supportsPrimaryDisplay: true
       };
       const remoteDesktop = available
@@ -89,6 +87,7 @@ describe('Public resource details', () => {
           label: 'Node',
           connected: true,
           manageable: true,
+          metadata: { desktopSession: available ? 'UNAVAILABLE' : 'AVAILABLE' },
           capabilities: { computerUse, remoteDesktop }
         },
         usageDisabledReason: () => '',
@@ -102,20 +101,15 @@ describe('Public resource details', () => {
           commonMessages['en-US'].generated.nodeDetailsDialogs.computerUse
         );
         expect(textContent(view.root)).not.toContain('Remote Desktop');
+        expect(textContent(view.root)).toContain('Desktop Session');
+        expect(textContent(view.root)).toContain(available ? 'Not accessible' : 'Accessible');
         const control = () =>
           view.findAll('div').find((item) => item.props['class'] === 'node-feature-control')!;
         expect(textContent(control())).toBe('Disabled');
         expect(controls[0]!.props['aria-label']).toBe('Computer Use');
         await trigger(controls[0]!, 'onChange', { currentTarget: { checked: true } });
         await flushComponent();
-        expect(textContent(control())).toBe('Enabled');
-        expect(
-          textContent(
-            view.findAll('p').find((item) => item.props['class'] === 'node-feature-hint')!
-          )
-        ).toBe(
-          'When enabled, the node checks availability; see Tool Environment below for status.'
-        );
+        expect(textContent(control())).toBe('Enabled · Available');
         expect(request).toHaveBeenCalledWith('/api/management/nodes/node-1/computer-use/enable', {
           method: 'POST',
           body: JSON.stringify({ enabled: true })
@@ -244,6 +238,7 @@ describe('Public resource details', () => {
     i18n.global.locale.value = 'en-US';
     const refresh = vi.fn();
     const view = renderComponent(UnitRuntimeEnvironment, {
+      connected: true,
       refreshable: true,
       refreshing: true,
       onRefresh: refresh
@@ -251,8 +246,9 @@ describe('Public resource details', () => {
     try {
       await flushComponent();
       expect(textContent(view.root)).toContain(
-        commonMessages['en-US'].generated.nodeRuntimeEnvironment.theNodeHasNotReportedItsEnvironment
+        commonMessages['en-US'].generated.nodeRuntimeEnvironment.commandsNotReported
       );
+      expect(textContent(view.root)).toContain('Not confirmed');
       const root = view.findAll('div')[0]!;
       expect(root.props['class']).toContain('runtime-environment--refreshable');
       const action = view
@@ -261,37 +257,6 @@ describe('Public resource details', () => {
       expect(action.props['loading']).toBe(true);
       await trigger(action, 'onClick');
       expect(refresh).toHaveBeenCalledOnce();
-    } finally {
-      view.unmount();
-    }
-  });
-  it('uses the standard available status for Computer Use in both locales', () => {
-    expect(commonMessages['zh-CN'].generated.nodeRuntimeEnvironment.computerUseAvailable).toBe(
-      '可用'
-    );
-    expect(commonMessages['en-US'].generated.nodeRuntimeEnvironment.computerUseAvailable).toBe(
-      'Available'
-    );
-  });
-  it.each(['en-US', 'zh-CN'] as const)('identifies the Cua runtime in %s', async (locale) => {
-    i18n.global.locale.value = locale;
-    const view = renderComponent(UnitRuntimeEnvironment, {
-      computerUse: {
-        apiVersion: 2,
-        backend: 'CUA',
-        enabled: true,
-        state: 'AVAILABLE',
-        supportsScreenshot: true,
-        supportsInput: true,
-        supportsPrimaryDisplay: true,
-        runtimeVersion: '0.73.3',
-        measuredAt: 1
-      }
-    });
-    try {
-      await flushComponent();
-      expect(textContent(view.root)).toContain('Cua Driver');
-      expect(textContent(view.root)).not.toContain('PyAutoGUI');
     } finally {
       view.unmount();
     }
@@ -427,6 +392,7 @@ describe('Public resource details', () => {
     const app = createSSRApp({
       render: () =>
         h(RuntimeEnvironment, {
+          connected: true,
           metadata: {
             runtimeCommands: [
               { id: 'git', command: 'git', available: true, version: '2.45', path: '/usr/bin/git' },

@@ -10,6 +10,7 @@ import { createWorkspaceGitService } from '../../src/service/workspace-git-servi
 import { createScopedHttpService } from '../../src/service/scoped-http-service.js';
 import { i18n, localePreferenceService } from '../../src/service/locale-preference-service.js';
 import { themePreferenceService } from '../../src/service/theme-preference-service.js';
+import type { HistoryCommit, HistoryFile } from '../../src/model/workspace-git.js';
 import type { WorkspaceFileTreeNode } from '../../src/service/workspace-file-tree-service.js';
 import '../../src/styles.css';
 
@@ -93,8 +94,13 @@ const git = gitService();
 void git.loadChanges(scrollFeedback);
 void git.loadHistory(true, scrollFeedback);
 const commitFiles = gitService();
+const openedCommitFile = ref('');
 commitFiles.restore({
-  changes: {},
+  changes: {
+    repositories: [
+      { repositoryPath: '', repositoryName: 'example-app', source: 'ROOT', changes: [] }
+    ]
+  },
   historyRepositoryPath: '',
   selectedHistoryRefs: [],
   historyNextCursor: null,
@@ -105,7 +111,7 @@ commitFiles.restore({
       subject: 'Update workspace files',
       authorName: 'Developer',
       authorEmail: 'dev@example.test',
-      committedAt: 1,
+      committedAt: Date.UTC(2026, 11, 8, 6, 30),
       refs: []
     }
   ]
@@ -140,7 +146,16 @@ createTooltipApp({
         h(WorkspaceGitChanges, { service: git, target, watchStatus: changesWatchStatus.value })
       ),
       panel('Git History', h(WorkspaceGitHistory, { service: git })),
-      panel('Commit files', h(WorkspaceGitHistory, { service: commitFiles })),
+      panel(
+        'Commit files',
+        h(WorkspaceGitHistory, {
+          service: commitFiles,
+          onOpen: (commit: HistoryCommit, file: HistoryFile, external: boolean) => {
+            openedCommitFile.value = JSON.stringify({ hash: commit.hash, file, external });
+          }
+        })
+      ),
+      h('output', { 'data-testid': 'opened-commit-file', hidden: true }, openedCommitFile.value),
       scrollFeedback
         ? h(
             'button',

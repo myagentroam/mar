@@ -5,7 +5,7 @@ import {
   type ComputerUseCapability,
   type ComputerUseEnableResult
 } from '@myagentroam/protocol';
-import { computerUseRuntimeDirectory, saveNodeConfig, type NodeConfig } from '../config.js';
+import { saveNodeConfig, type NodeConfig } from '../config.js';
 import { ComputerUseRuntimeError } from '../computer-use-runtime.js';
 import {
   canUseDesktop,
@@ -23,7 +23,7 @@ interface ComputerUseEnablementServiceOptions {
   readonly setConfig: (config: NodeConfig) => void;
   readonly configPath: string | undefined;
   readonly provider: Pick<ComputerUseProvider, 'support' | 'reset'>;
-  readonly prepareRuntime: () => Promise<string>;
+  readonly verifyRuntime: () => Promise<string>;
   readonly publish: (capability: ComputerUseCapability) => void;
   readonly now?: () => number;
 }
@@ -33,6 +33,7 @@ export class ComputerUseEnablementService {
   readonly #now: () => number;
   #capability: ComputerUseCapability;
   #probeGeneration = 0;
+  #runtimeDirectory: string | undefined;
 
   constructor(private readonly options: ComputerUseEnablementServiceOptions) {
     this.#now = options.now ?? Date.now;
@@ -43,6 +44,10 @@ export class ComputerUseEnablementService {
     return this.#capability;
   }
 
+  runtimeDirectory(): string | undefined {
+    return this.#runtimeDirectory;
+  }
+
   operations(): Readonly<Record<string, NodeOperationHandler>> {
     return {
       'computer.use.enable': (data) => this.options.mutations.run(() => this.enable(data)),
@@ -51,11 +56,7 @@ export class ComputerUseEnablementService {
   }
 
   initialize(): void {
-    if (this.options.config()?.computerUse?.enabled !== true) {
-      this.#set(this.#disabled(), false);
-      return;
-    }
-    this.#beginProbe();
+    this.#beginProbe(false);
   }
 
   private async enable(data: unknown): Promise<ComputerUseEnableResult> {
@@ -84,6 +85,7 @@ export class ComputerUseEnablementService {
     const current = this.options.config();
     if (current === undefined) throw new Error('NODE_CONFIG_UNAVAILABLE');
     this.#probeGeneration += 1;
+    this.#runtimeDirectory = undefined;
     if (current.computerUse?.enabled === true) {
       const next: NodeConfig = {
         ...current,
@@ -108,10 +110,12 @@ export class ComputerUseEnablementService {
     return computerUseEnableResultSchema.parse({ capability: this.#capability });
   }
 
-  #beginProbe(): void {
+  #beginProbe(publishDisabled = true): void {
+    const generation = ++this.#probeGeneration;
+    this.#runtimeDirectory = undefined;
     const config = this.options.config();
     if (config === undefined || config.computerUse?.enabled !== true) {
-      this.#set(this.#disabled());
+      this.#set(this.#disabled(), publishDisabled);
       return;
     }
     if (config.computerUse?.runtimeExecutable !== undefined) {
@@ -119,12 +123,6 @@ export class ComputerUseEnablementService {
       this.#set(this.#unavailable('COMPUTER_RUNTIME_LEGACY_OVERRIDE'));
       return;
     }
-    const runtimeDirectory = computerUseRuntimeDirectory(config, this.options.configPath);
-    if (runtimeDirectory === undefined) {
-      this.#set(this.#unavailable('COMPUTER_RUNTIME_MISSING'));
-      return;
-    }
-    const generation = ++this.#probeGeneration;
     this.#set({
       apiVersion: 2,
       enabled: true,
@@ -139,14 +137,17 @@ export class ComputerUseEnablementService {
       .reset()
       .then(async () => {
         if (generation !== this.#probeGeneration) return;
-        await this.options.prepareRuntime();
+        const directory = await this.options.verifyRuntime();
         if (generation !== this.#probeGeneration) return;
+        // Only the current enablement attempt can expose a verified dependency to its provider.
+        this.#runtimeDirectory = directory;
         const support = await this.options.provider.support();
         if (generation !== this.#probeGeneration) return;
         this.#set(this.#fromSupport(support));
       })
       .catch((error: unknown) => {
         if (generation !== this.#probeGeneration) return;
+        this.#runtimeDirectory = undefined;
         this.#set(
           this.#unavailable(
             error instanceof ComputerUseError || error instanceof ComputerUseRuntimeError

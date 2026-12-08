@@ -210,9 +210,6 @@ importers:
       node-pty:
         specifier: 1.2.0-beta.18
         version: 1.2.0-beta.18
-      npm:
-        specifier: 11.12.1
-        version: 11.12.1
       playwright:
         specifier: 1.65.1
         version: 1.65.1
@@ -250,6 +247,26 @@ importers:
       '@types/ws':
         specifier: ^8.18.1
         version: 8.18.1
+
+    optionalDependencies:
+      '@myagentroam/computer-runtime-darwin-arm64':
+        specifier: workspace:0.16.3
+        version: link:../packages/computer-runtime-darwin-arm64
+      '@myagentroam/computer-runtime-darwin-x64':
+        specifier: workspace:0.16.3
+        version: link:../packages/computer-runtime-darwin-x64
+      '@myagentroam/computer-runtime-linux-arm64':
+        specifier: workspace:0.16.3
+        version: link:../packages/computer-runtime-linux-arm64
+      '@myagentroam/computer-runtime-linux-x64':
+        specifier: workspace:0.16.3
+        version: link:../packages/computer-runtime-linux-x64
+      '@myagentroam/computer-runtime-win32-arm64':
+        specifier: workspace:0.16.3
+        version: link:../packages/computer-runtime-win32-arm64
+      '@myagentroam/computer-runtime-win32-x64':
+        specifier: workspace:0.16.3
+        version: link:../packages/computer-runtime-win32-x64
 
   mar-server:
     dependencies:
@@ -6744,80 +6761,6 @@ packages:
       }
     engines: { node: '>=20.0.0' }
 
-  npm@11.12.1:
-    resolution:
-      {
-        integrity: sha512-zcoUuF1kezGSAo0CqtvoLXX3mkRqzuqYdL6Y5tdo8g69NVV3CkjQ6ZBhBgB4d7vGkPcV6TcvLi3GRKPDFX+xTA==
-      }
-    engines: { node: ^20.17.0 || >=22.9.0 }
-    hasBin: true
-    bundledDependencies:
-      - '@isaacs/string-locale-compare'
-      - '@npmcli/arborist'
-      - '@npmcli/config'
-      - '@npmcli/fs'
-      - '@npmcli/map-workspaces'
-      - '@npmcli/metavuln-calculator'
-      - '@npmcli/package-json'
-      - '@npmcli/promise-spawn'
-      - '@npmcli/redact'
-      - '@npmcli/run-script'
-      - '@sigstore/tuf'
-      - abbrev
-      - archy
-      - cacache
-      - chalk
-      - ci-info
-      - fastest-levenshtein
-      - fs-minipass
-      - glob
-      - graceful-fs
-      - hosted-git-info
-      - ini
-      - init-package-json
-      - is-cidr
-      - json-parse-even-better-errors
-      - libnpmaccess
-      - libnpmdiff
-      - libnpmexec
-      - libnpmfund
-      - libnpmorg
-      - libnpmpack
-      - libnpmpublish
-      - libnpmsearch
-      - libnpmteam
-      - libnpmversion
-      - make-fetch-happen
-      - minimatch
-      - minipass
-      - minipass-pipeline
-      - ms
-      - node-gyp
-      - nopt
-      - npm-audit-report
-      - npm-install-checks
-      - npm-package-arg
-      - npm-pick-manifest
-      - npm-profile
-      - npm-registry-fetch
-      - npm-user-validate
-      - p-map
-      - pacote
-      - parse-conflict-json
-      - proc-log
-      - qrcode-terminal
-      - read
-      - semver
-      - spdx-expression-parse
-      - ssri
-      - supports-color
-      - tar
-      - text-table
-      - tiny-relative-date
-      - treeverse
-      - validate-npm-package-name
-      - which
-
   object-assign@4.1.1:
     resolution:
       {
@@ -12656,8 +12599,6 @@ snapshots:
   node-releases@2.0.61: {}
 
   nodemailer@10.0.11: {}
-
-  npm@11.12.1: {}
 
   object-assign@4.1.1: {}
 

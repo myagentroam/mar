@@ -41,6 +41,17 @@ const emit = defineEmits<{
 }>();
 
 const idleUpgradeControlId = useId();
+const computerUseStatusId = useId();
+const computerUseStatus = computed(() => {
+  const capability = props.computerUseCapability;
+  if (capability === undefined || !capability.enabled)
+    return translate('generated.nodeDetailsDialogs.computerUseDisabled');
+  if (capability.state === 'AVAILABLE')
+    return translate('generated.nodeDetailsDialogs.computerUseAvailable');
+  if (capability.state === 'INITIALIZING')
+    return translate('generated.nodeDetailsDialogs.computerUseInitializing');
+  return translate('generated.nodeDetailsDialogs.computerUseUnavailable');
+});
 
 function osVersionLabel(): string | undefined {
   const metadata = props.node.metadata as
@@ -130,21 +141,23 @@ function nodeStatus(): { label: string; type: 'success' | 'danger' | 'info' } {
             :model-value="computerUseCapability.enabled"
             :loading="computerUseChanging"
             :aria-label="translate('generated.nodeDetailsDialogs.computerUse')"
+            :aria-describedby="computerUseCapability.enabled ? computerUseStatusId : undefined"
             :disabled="
               node.manageable !== true || node.connected !== true || node.disabled === true
             "
             @change="emit('computerUseChange', $event)"
           />
-          <span>{{
-            translate(
-              computerUseCapability.enabled
-                ? 'generated.nodeDetailsDialogs.computerUseEnabled'
-                : 'generated.nodeDetailsDialogs.computerUseDisabled'
-            )
-          }}</span>
+          <span :id="computerUseStatusId">{{ computerUseStatus }}</span>
         </div>
-        <p class="node-feature-hint">
-          {{ translate('generated.nodeDetailsDialogs.computerUseDescription') }}
+        <p
+          v-if="computerUseCapability.state === 'UNAVAILABLE' && computerUseCapability.reasonCode"
+          class="node-feature-hint"
+        >
+          {{
+            computerUseCapability.reasonCode === 'COMPUTER_RUNTIME_MISSING'
+              ? translate('generated.nodeDetailsDialogs.computerUseRuntimeMissing')
+              : computerUseCapability.reasonCode
+          }}
         </p>
       </div>
     </MarDescriptionsItem>
@@ -173,7 +186,7 @@ function nodeStatus(): { label: string; type: 'success' | 'danger' | 'info' } {
     <MarDescriptionsItem :label="translate('generated.nodeDetailsDialogs.toolEnvironment')">
       <NodeRuntimeEnvironment
         :metadata="node.metadata"
-        :computer-use="computerUseCapability"
+        :connected="node.connected === true"
         :refreshable="nodeRefreshable"
         :refreshing="nodeRefreshing"
         @refresh="emit('refreshNode')"
@@ -224,6 +237,7 @@ function nodeStatus(): { label: string; type: 'success' | 'danger' | 'info' } {
 
 .node-feature-control {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
 }
