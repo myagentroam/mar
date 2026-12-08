@@ -131,6 +131,7 @@ export class MysqlServerDatabase {
   }
 
   async close(): Promise<void> {
+    this.stopLoginSessionExpiration();
     const pools = this.auditRaw === this.raw ? [this.raw] : [this.auditRaw, this.raw];
     const errors: unknown[] = [];
     for (const pool of pools) {
@@ -503,6 +504,15 @@ export class MysqlServerDatabase {
   }
   isSessionHashActive(userId: number, sessionHash: string): boolean {
     return this.authentication.isSessionHashActive(userId, sessionHash);
+  }
+  renewLoginSession(sessionHash: string): Promise<boolean> {
+    return this.authentication.renewLoginSession(sessionHash);
+  }
+  startLoginSessionExpiration(onExpired: (sessionHash: string) => void): void {
+    this.authentication.startSessionExpiration(onExpired);
+  }
+  stopLoginSessionExpiration(): void {
+    this.authentication.stopSessionExpiration();
   }
   userDisplayName(userId: number): Promise<string | undefined> {
     return this.authentication.userDisplayName(userId);

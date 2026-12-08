@@ -2291,6 +2291,7 @@ export function createWorkbenchPageController<
     handleSessionWatchVisibility,
     workspaceShortcuts,
     refreshAdmin,
+    recordSessionActivity: adminAuthService.recordSessionActivity,
     recoverAuthentication: () => {
       if (authenticationUnknown.value && !authenticationRestoring.value) void refreshAdmin();
     },

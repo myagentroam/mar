@@ -1008,6 +1008,118 @@ test('Fixed admin profile editing preserves recovery protection and rejects orga
   }
 });
 
+test('Web login activity persists a seven-day idle window and never extends past day ninety', async () => {
+  // Two product starts on a real database include the full startup migration and schema checks.
+  test.setTimeout(150_000);
+  const runId = process.env['MAR_TEST_RUN_ID'];
+  if (!runId) throw new Error('MAR_TEST_RUN_ID_REQUIRED');
+  const target = resolvePlaywrightTestDatabase(`${runId}-login-renewal`);
+  await createPlaywrightTestDatabase(target);
+  let directory: string | undefined;
+  let app: Awaited<ReturnType<typeof createServerApp>>['app'] | undefined;
+  const origin = 'http://localhost';
+  const day = 86_400_000;
+  const createdAt = Date.now();
+  let now = createdAt;
+  try {
+    directory = await mkdtemp(join(tmpdir(), 'web-login-renewal-'));
+    const start = async () => {
+      app = (
+        await createServerApp({
+          databaseUrl: target.databaseUrl,
+          dataDirectory: directory!,
+          now: () => now,
+          publicOrigin: origin,
+          productUuid: null,
+          secureCookies: false,
+          logger: false
+        })
+      ).app;
+      await app.ready();
+    };
+    await test.step('Start the isolated MySQL Server', start);
+    function headers(response: {
+      headers: Record<string, unknown>;
+      json(): { csrfToken: string };
+    }) {
+      return {
+        origin,
+        cookie: String(response.headers['set-cookie']).split(';')[0]!,
+        'x-csrf-token': response.json().csrfToken
+      };
+    }
+    const login = () =>
+      app!.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        headers: { origin },
+        payload: { username: 'admin', password: INITIAL_ADMIN_PASSWORD }
+      });
+    const changed = await test.step('Sign in and finish first password change', async () => {
+      const result = await login();
+      expect(result.statusCode).toBe(200);
+      const response = await app!.inject({
+        method: 'POST',
+        url: '/api/auth/change-password',
+        headers: headers(result),
+        payload: { currentPassword: INITIAL_ADMIN_PASSWORD, password: INITIAL_ADMIN_PASSWORD }
+      });
+      expect(response.statusCode).toBe(200);
+      return response;
+    });
+    expect(changed.headers['set-cookie']).toContain('Max-Age=7776000');
+    const active = headers(changed);
+    const idle = headers(await login());
+    const status = (credentials: typeof active) =>
+      app!.inject({ url: '/api/auth/me', headers: credentials });
+    const activity = (credentials = active) =>
+      app!.inject({
+        method: 'POST',
+        url: '/api/auth/activity',
+        headers: credentials
+      });
+    const expiration = async () => {
+      const result = await app!.inject({ url: '/api/auth/sessions', headers: active });
+      expect(result.statusCode).toBe(200);
+      return (
+        result.json() as { sessions: Array<{ current: boolean; expiresAt: number; id: string }> }
+      ).sessions.find((session) => session.current)!;
+    };
+
+    const initial = await expiration();
+    expect(initial.expiresAt).toBe(createdAt + 7 * day);
+    now = createdAt + 6 * day;
+    expect((await status(idle)).statusCode).toBe(200);
+    const renewed = await activity();
+    expect(renewed.statusCode).toBe(204);
+    expect(renewed.headers['set-cookie']).toBeUndefined();
+    expect(await expiration()).toMatchObject({ id: initial.id, expiresAt: now + 7 * day });
+    await test.step('Close the first Server before restoring its sessions', () => app!.close());
+
+    now = createdAt + 7 * day;
+    await test.step('Restart the Server and restore the MySQL sessions', start);
+    expect((await status(active)).statusCode).toBe(200);
+    expect((await status(idle)).statusCode).toBe(401);
+    expect((await activity(idle)).statusCode).toBe(401);
+    for (let days = 12; days <= 84; days += 6) {
+      now = createdAt + days * day;
+      expect((await activity()).statusCode).toBe(204);
+    }
+    now = createdAt + 90 * day - 1;
+    expect((await activity()).statusCode).toBe(204);
+    expect(await expiration()).toMatchObject({ id: initial.id, expiresAt: createdAt + 90 * day });
+    now += 1;
+    expect((await activity()).statusCode).toBe(401);
+  } finally {
+    try {
+      await app?.close();
+    } finally {
+      if (directory !== undefined) await rm(directory, { recursive: true, force: true });
+      await dropPlaywrightTestDatabase(target);
+    }
+  }
+});
+
 test('A new database supports the default login and first password change while invalidating old sessions', async ({
   request
 }) => {

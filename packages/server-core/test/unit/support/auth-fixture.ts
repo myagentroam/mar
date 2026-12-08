@@ -62,6 +62,7 @@ export function createAuthFixture() {
       verifyPassword(password, passwordHash)
     ),
     findCurrentUserSession: vi.fn((token: string) => sessions.get(token)?.current),
+    renewLoginSession: vi.fn<AuthenticationStore['renewLoginSession']>(async () => true),
     createUserSession: vi.fn<AuthenticationStore['createUserSession']>(async (userId: number) => {
       const sessionId = `session-${++sequence}`;
       const csrfToken = `csrf-${sequence}`;

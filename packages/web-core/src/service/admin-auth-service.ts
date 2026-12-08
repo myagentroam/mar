@@ -50,12 +50,16 @@ export interface AdminAuthStateOptions {
 
 const CSRF_STORAGE_KEY = 'mar.user.csrf-token';
 const MIN_PASSWORD_LENGTH = 8;
+const LOGIN_ACTIVITY_INTERVAL_MS = 60_000;
+const LOGIN_ACTIVITY_FAILURE_INTERVAL_MS = 10_000;
 
 export function createAdminAuthService(options: AdminAuthStateOptions) {
   const { translate, currentLocale } = options.presentation;
   let identityGeneration = 0;
   let refreshGeneration = 0;
   let sessionRefreshGeneration = 0;
+  let activityInFlight = false;
+  let nextActivityAt = 0;
   const authenticationUnknown = ref(false);
   const restoring = ref(false);
   const accountKey = ref('');
@@ -87,12 +91,34 @@ export function createAdminAuthService(options: AdminAuthStateOptions) {
   function replaceIdentity(): number {
     identityGeneration += 1;
     refreshGeneration += 1;
+    activityInFlight = false;
+    nextActivityAt = 0;
     sessionsRefreshing.value = false;
     sessionsManualRefresh.value = false;
     sessionsReadState.value = 'idle';
     sessionRevoking.value = undefined;
     options.invalidateRequests();
     return identityGeneration;
+  }
+
+  async function recordSessionActivity(): Promise<void> {
+    const admin = options.admin.value;
+    if (!admin.authenticated || admin.mustChangePassword || options.loading.value) return;
+    if (activityInFlight || performance.now() < nextActivityAt) return;
+    const identity = identityGeneration;
+    activityInFlight = true;
+    try {
+      await options.request('/api/auth/activity', { method: 'POST' });
+      if (identity === identityGeneration)
+        nextActivityAt = performance.now() + LOGIN_ACTIVITY_INTERVAL_MS;
+    } catch (error) {
+      if (identity !== identityGeneration) return;
+      if (error instanceof ApiError && error.code === 'UNAUTHENTICATED') returnToLogin();
+      // An unavailable network cannot sign the user out. Try only after later input.
+      else nextActivityAt = performance.now() + LOGIN_ACTIVITY_FAILURE_INTERVAL_MS;
+    } finally {
+      if (identity === identityGeneration) activityInFlight = false;
+    }
   }
 
   async function restoreAuthenticatedWorkbench(generation: number): Promise<void> {
@@ -435,6 +461,7 @@ export function createAdminAuthService(options: AdminAuthStateOptions) {
     authenticationUnknown,
     restoring,
     returnToLogin,
+    recordSessionActivity,
     refresh,
     refreshSessions,
     logoutSession,

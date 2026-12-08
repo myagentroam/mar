@@ -43,6 +43,8 @@ export interface AuthenticationStore extends SessionLookup {
   revokeUserSessionByPublicId(userId: number, publicId: string): Awaitable<string | undefined>;
   revokeSession(sessionId: string): Awaitable<void>;
   rotateCsrfToken(sessionId: string): Awaitable<string | undefined>;
+  /** Extend only the still-active login identified by the authenticated hash. */
+  renewLoginSession(sessionHash: string): Awaitable<boolean>;
   /** Commit password and session revocation; return only the affected login session hashes. */
   changePassword(
     userId: number,
