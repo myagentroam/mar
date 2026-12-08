@@ -23,7 +23,6 @@ export const THEME_TOKEN_HELP = {
   '--mar-bg-panel': { group: 'surfaces', description: 'bg-panel' },
   '--mar-bg-chrome': { group: 'surfaces', description: 'bg-chrome' },
   '--mar-bg-subtle': { group: 'surfaces', description: 'bg-subtle' },
-  '--mar-bg-tab-inactive': { group: 'surfaces', description: 'bg-tab-inactive' },
   '--mar-fill-subtle': { group: 'surfaces', description: 'fill-subtle' },
   '--mar-fill-muted': { group: 'surfaces', description: 'fill-muted' },
   '--mar-fill-row-hover': { group: 'surfaces', description: 'fill-row-hover' },

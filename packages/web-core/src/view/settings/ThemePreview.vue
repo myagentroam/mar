@@ -168,7 +168,6 @@ const sampleInput = ref('');
 }
 .tab {
   padding: 0.35rem 0.55rem;
-  background: var(--mar-bg-tab-inactive);
   color: var(--mar-text-secondary);
   border-radius: var(--mar-radius-selection);
 }

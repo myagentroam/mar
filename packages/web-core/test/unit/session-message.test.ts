@@ -1900,6 +1900,7 @@ describe('Workbench Message Submission Status', () => {
   it.each([
     new TypeError('Failed to fetch'),
     apiErrorFromResponse({}, 502),
+    apiErrorFromResponse({}, 503),
     apiErrorFromResponse({}, 504),
     new ApiError('NODE_REQUEST_TIMEOUT', 'The Node response timed out.'),
     new ApiError('MESSAGE_INPUT_NOT_CONFIRMED', 'The input write could not be confirmed.')
@@ -2142,6 +2143,7 @@ describe('Workbench Message Submission Status', () => {
     new ApiError('MESSAGE_INPUT_NOT_CONFIRMED', 'The input write could not be confirmed.'),
     new ApiError('NETWORK_UNAVAILABLE', 'The network connection was lost.'),
     apiErrorFromResponse({}, 502),
+    apiErrorFromResponse({}, 503),
     apiErrorFromResponse({}, 504),
     new SyntaxError('Unexpected end of JSON input'),
     new TypeError('Failed to read the response body')

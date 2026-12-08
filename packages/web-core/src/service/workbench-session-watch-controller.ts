@@ -54,6 +54,7 @@ export function createWorkbenchSessionWatchController(options: {
   let watchedNodeId: string | undefined;
   let watchedWorkspaceId: string | undefined;
   let watchedConnectionId: string | undefined;
+  let paused = false;
   let nodeGeneration: string | undefined;
   let previousWatch: { readonly id: string; readonly generation: string } | undefined;
   let initialBaseline:
@@ -230,7 +231,9 @@ export function createWorkbenchSessionWatchController(options: {
   ): Promise<void> | undefined {
     if (!enabled()) return undefined;
     const currentConnectionId = connectionId();
-    if (watchedSessionId === sessionId && watchedConnectionId !== currentConnectionId)
+    if (currentConnectionId === undefined) return undefined;
+    // Resuming the same logical connection does not replay missed Conversation frames.
+    if (paused || (watchedSessionId === sessionId && watchedConnectionId !== currentConnectionId))
       return restart(sessionId, input.preserveFailures !== true);
     // Lifecycle.start returns the existing in-flight promise for the same target.
     // All callers must await snapshot confirmation, not just the first caller.
@@ -247,7 +250,7 @@ export function createWorkbenchSessionWatchController(options: {
     const currentWatchId = watchId;
     const completion = operation?.then(() => {
       // Background lease cancellation is silent, but initial callers must not mistake it for success.
-      if (watchId !== currentWatchId || connectionId() !== currentConnectionId)
+      if (paused || watchId !== currentWatchId || connectionId() !== currentConnectionId)
         throw new ApiError('WATCH_CANCELLED', 'The watch was stopped or replaced.');
     });
     void completion?.catch(() => undefined);
@@ -255,6 +258,7 @@ export function createWorkbenchSessionWatchController(options: {
   }
 
   function stop(): void {
+    paused = false;
     previousWatch = undefined;
     appliedInitialSnapshot.value = undefined;
     cancelPendingInitial();
@@ -319,6 +323,7 @@ export function createWorkbenchSessionWatchController(options: {
     watchedConnectionId = undefined;
     watchId = undefined;
     nodeGeneration = undefined;
+    paused = false;
     if (resetFailures) failureRetries = 0;
     return begin(sessionId, { preserveFailures: !resetFailures });
   }
@@ -328,15 +333,18 @@ export function createWorkbenchSessionWatchController(options: {
   }
 
   function pause(): void {
+    paused = true;
     if (failureRetryTimer !== undefined) clearTimeout(failureRetryTimer);
     failureRetryTimer = undefined;
-    lifecycle.pause();
+    // Cancel old HTTP/snapshot waits without discarding the accepted baseline or handoff identity.
+    lifecycle.stop();
   }
 
   function acceptsCurrentWatchFrames(): boolean {
     // The identifier can outlive a failed initial request. Its late frames must not
     // be applied as incremental updates to a window the lease never confirmed.
     return (
+      !paused &&
       watchId !== undefined &&
       (pendingInitial?.watchId === watchId || appliedInitialSnapshot.value?.watchId === watchId)
     );
@@ -612,6 +620,7 @@ export function createWorkbenchSessionWatchController(options: {
 
   return {
     hasInitialSessionSnapshot: (sessionId: string): boolean =>
+      !paused &&
       appliedInitialSnapshot.value !== undefined &&
       appliedInitialSnapshot.value.watchId === watchId &&
       appliedInitialSnapshot.value.nodeId === options.workspaceTarget.value?.nodeId &&

@@ -990,6 +990,11 @@ test('English mobile navigation stays on one line without hiding notifications',
     name: 'Sessions & notifications',
     exact: true
   });
+  await expect(navigation.getByRole('button').first()).toHaveAccessibleName(
+    'Sessions & notifications'
+  );
+  // Opening Settings may scroll its entry into view. Check the inbox at the start of the same strip.
+  await navigation.evaluate((element) => (element.scrollLeft = 0));
   await expect(activity).toBeInViewport({ ratio: 1 });
   const row = await navigation.getByRole('button').evaluateAll((buttons) =>
     buttons.map((button) => {
@@ -1018,6 +1023,7 @@ test('English mobile navigation stays on one line without hiding notifications',
   expect(bounds.navigationOverscrollInline).toBe('contain');
   expect(bounds.documentWidth).toBeLessThanOrEqual(bounds.viewportWidth);
   if (bounds.navigationScrollWidth > bounds.navigationClientWidth) {
+    const initialActivityX = (await activity.boundingBox())!.x;
     await navigation.evaluate((element) => {
       element.scrollLeft = element.scrollWidth;
     });
@@ -1027,6 +1033,7 @@ test('English mobile navigation stays on one line without hiding notifications',
     await expect
       .poll(() => navigation.evaluate((element) => element.scrollLeft))
       .toBe(maxScrollLeft);
+    expect((await activity.boundingBox())!.x).toBeCloseTo(initialActivityX - maxScrollLeft, 0);
   }
   await activity.click();
   await expect(page.getByRole('tab', { name: 'Notifications', exact: true })).toBeVisible();

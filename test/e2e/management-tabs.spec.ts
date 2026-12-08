@@ -76,15 +76,13 @@ for (const [width, theme] of [
       await expect(first).toHaveAttribute('aria-selected', 'true');
       const expectedHeight = 26;
       const expectedFontSize = '12px';
-      const { selected, inactive } = await list.evaluate((list) => {
+      const selected = await list.evaluate((list) => {
         const probe = document.createElement('span');
         list.append(probe);
         probe.style.color = 'var(--mar-fill-selection)';
         const selected = getComputedStyle(probe).color;
-        probe.style.color = 'var(--mar-bg-tab-inactive)';
-        const inactive = getComputedStyle(probe).color;
         probe.remove();
-        return { selected, inactive };
+        return selected;
       });
       const expectTabStrip = async () => {
         const bounds = await list.getByRole('tab').evaluateAll((tabs) =>
@@ -114,7 +112,10 @@ for (const [width, theme] of [
         }
       }
       await expect(first).toHaveCSS('background-color', selected);
-      await expect(last).toHaveCSS('background-color', inactive);
+      await expect(last).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(last).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+      await expect(first).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+      expect(await first.evaluate((tab) => getComputedStyle(tab, '::after').content)).toBe('none');
       await list.screenshot({ path: testInfo.outputPath(`${view}-tablist.png`) });
 
       await first.press('End');

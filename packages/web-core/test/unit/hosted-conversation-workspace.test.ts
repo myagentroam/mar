@@ -348,6 +348,71 @@ describe('Web Hosted Conversation Workspace Service', () => {
     }
   });
 
+  it('starts a fresh Hosted Watch when a new connection arrives during initial loading', async () => {
+    const requests: RequestInit[] = [];
+    const installSnapshot = vi.fn();
+    let connection = 'connection-before-gap';
+    const owner = createHostedConversationWatchService({
+      request: <T>(_path: string, init?: RequestInit) => {
+        if (init?.method !== 'POST') return Promise.resolve(undefined as T);
+        requests.push(init);
+        if (requests.length === 1)
+          return new Promise<T>((_resolve, reject) => {
+            init.signal?.addEventListener('abort', () => reject(init.signal?.reason), {
+              once: true
+            });
+          });
+        const { watchId } = JSON.parse(String(init.body));
+        return Promise.resolve({
+          accepted: true,
+          watchId,
+          nodeGeneration: 'generation',
+          expiresAt: 10
+        } as T);
+      },
+      selectedNodeId: ref('node-1'),
+      selectedConversationId: ref('conversation-1'),
+      workbenchConnectionId: () => connection,
+      heartbeatMs: 15_000,
+      requestTimeoutMs: 10_000,
+      confirmationTimeoutMs: 45_000,
+      installSnapshot,
+      applyHostedPayload: vi.fn()
+    });
+    try {
+      const initial = owner.beginSelectedConversationWatch();
+      const oldWatchId = owner.selectedWatchId();
+      owner.pauseSelectedConversationWatch();
+      expect(requests[0]?.signal?.aborted).toBe(true);
+      connection = 'connection-after-gap';
+      const recovered = owner.beginSelectedConversationWatch();
+      const watchId = owner.selectedWatchId();
+      expect(watchId).not.toBe(oldWatchId);
+      expect(JSON.parse(String(requests[1]?.body))).toMatchObject({
+        mode: 'initial',
+        workbenchConnectionId: connection,
+        watchId
+      });
+      expect(
+        owner.handleWatchEvent({
+          type: 'watch.hosted-conversation.snapshot',
+          workbenchConnectionId: connection,
+          watchId,
+          nodeGeneration: 'generation',
+          nodeId: 'node-1',
+          conversationId: 'conversation-1',
+          snapshotSequence: 1,
+          payload: snapshot
+        })
+      ).toBe(true);
+      await Promise.all([initial, recovered]);
+      expect(owner.watchReady.value).toBe(true);
+      expect(installSnapshot).toHaveBeenCalledOnce();
+    } finally {
+      owner.stopSelectedConversationWatch();
+    }
+  });
+
   it('does not let a late old Watch response cancel the new initial waiter', async () => {
     const requests = new Map<string, ReturnType<typeof deferred<unknown>>>();
     const node = ref<string | undefined>('node-1');

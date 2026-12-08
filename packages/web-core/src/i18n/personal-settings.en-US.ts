@@ -251,7 +251,6 @@ export const personalSettingsEnUS = {
       'bg-panel': 'Main panels, dialogs and content surfaces',
       'bg-chrome': 'Workbench navigation, headers and auxiliary panel surfaces',
       'bg-subtle': 'Recessed secondary surfaces',
-      'bg-tab-inactive': 'Inactive tab backgrounds',
       'fill-subtle': 'Subtle section fills and usage distribution tracks',
       'fill-muted': 'Muted control and container fills',
       'fill-row-hover': 'List row hover backgrounds',

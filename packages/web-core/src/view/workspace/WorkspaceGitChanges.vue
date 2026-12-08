@@ -742,7 +742,7 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
               @click="toggleDirectory(repository, row.path)"
             >
               <MarIcon :name="row.expanded ? 'chevron-down' : 'chevron-right'" />
-              <MarIcon :name="row.expanded ? 'folder-open' : 'folder'" />
+              <FileTypeIcon :name="row.name" kind="DIRECTORY" />
               <span class="change-tree-name">{{ row.name }}</span>
             </button>
             <small

@@ -1,6 +1,6 @@
 ---
 title: Continue on Mobile
-lastUpdated: 2026-12-03
+lastUpdated: 2026-12-08
 ---
 
 # Continue on Mobile
@@ -9,7 +9,7 @@ Mobile Workbench keeps the current Agent conversation as the main Work surface. 
 
 In a work conversation, the title is on the left. The menu (which opens the session list), session tree, and auxiliary workspace icons appear in that order on the right when available. Tap the split-pane icon on the far right to reopen the auxiliary workspace at its last active tab. Choose Files, Search, Git, or Terminal there.
 
-The **Sessions & notifications** icon opens one custom panel with separate **Recent Sessions** and **Notifications** tabs; there is no separate bell. Its upper-right number counts unread notifications, and its lower-right dot indicates active workspace sessions. See [Reading conversations](conversation.md) for status colors. Each opening starts on Notifications when unread notifications exist, or Recent Sessions otherwise. Click or tap the icon, or use `Ctrl/Cmd+Shift+E`, to toggle it; click outside or press Escape to close. Hovering does not open or close it.
+The **Sessions & notifications** icon is the first control after the logo. Swipe the main navigation sideways if space is tight. The icon opens one custom panel with separate **Recent Sessions** and **Notifications** tabs; there is no separate bell. Its upper-right number counts unread notifications, and its lower-right dot indicates active workspace sessions. See [Reading conversations](conversation.md) for status colors. Each opening starts on Notifications when unread notifications exist, or Recent Sessions otherwise. Click or tap the icon, or use `Ctrl/Cmd+Shift+E`, to toggle it; click outside or press Escape to close. Hovering does not open or close it.
 
 Tap the fixed **Notes** icon on the right of the top bar to open the dialog without bringing up the keyboard. Use the close button or browser Back to return to your work. See [Personal notes](navigation.md#personal-notes).
 

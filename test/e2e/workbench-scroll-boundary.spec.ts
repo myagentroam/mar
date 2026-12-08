@@ -25,6 +25,74 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+for (const width of [1280, 390]) {
+  test(`Workbench inbox leads navigation at ${width}px`, async ({ page }, testInfo) => {
+    const mobile = width < 768;
+    await page.setViewportSize({ width, height: 640 });
+    await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+    await page.route('**/api/auth/me', (route) =>
+      json(route, { authenticated: true, userId: 1, username: 'admin', isAdmin: true })
+    );
+    await page.addInitScript(
+      (theme) => localStorage.setItem('mar.theme', theme),
+      mobile ? 'daylight' : 'dark'
+    );
+    await page.route('**/api/notifications', (route) => {
+      const now = Date.now();
+      return json(route, {
+        notifications: [
+          {
+            id: 'finished-run',
+            kind: 'run',
+            title: '工作区任务已完成',
+            message: '检查结果',
+            createdAt: now,
+            updatedAt: now,
+            expiresAt: now + 60_000,
+            read: false,
+            target: {
+              targetType: 'WORKSPACE_SESSION',
+              nodeId: 'node-1',
+              workspaceId: 'workspace-1',
+              sessionId: 'session-1'
+            }
+          }
+        ]
+      });
+    });
+    await page.goto(`${fixture.url}new-session-group.html`);
+    const rail = page.locator('.activity-rail');
+    const navigation = rail.getByRole('navigation', { name: '主导航', exact: true });
+    const inbox = navigation.getByRole('button', { name: '会话与通知', exact: true });
+    const work = navigation.getByRole('button', { name: '工作', exact: true });
+    await expect(navigation.getByRole('button').first()).toHaveAccessibleName('会话与通知');
+    await expect(work).toHaveAttribute('aria-current', 'page');
+    await expect(inbox).toHaveAttribute('aria-expanded', 'false');
+    await expect(inbox.locator('.activity-entry-count')).toHaveText('1');
+    await expect(inbox).toBeInViewport({ ratio: 1 });
+    const inboxBox = (await inbox.boundingBox())!;
+    const workBox = (await work.boundingBox())!;
+    if (mobile) {
+      expect(inboxBox.x + inboxBox.width).toBeLessThanOrEqual(workBox.x);
+      expect(Math.abs(inboxBox.y - workBox.y)).toBeLessThanOrEqual(1);
+    } else {
+      expect(inboxBox.y + inboxBox.height).toBeLessThanOrEqual(workBox.y);
+    }
+    await page.screenshot({
+      path: testInfo.outputPath(mobile ? 'inbox-mobile.png' : 'inbox-desktop.png'),
+      clip: { x: 0, y: 0, width: mobile ? width : 540, height: mobile ? 132 : 630 }
+    });
+    await inbox.click();
+    await expect(page.getByRole('tab', { name: '通知', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    await expect(work).toHaveAttribute('aria-current', 'page');
+    await inbox.click();
+    await expect(inbox).toHaveAttribute('aria-expanded', 'false');
+  });
+}
+
 for (const width of [1440, 390]) {
   test(`Aside Files, Search and Git content share a leading edge at ${width}px`, async ({
     page

@@ -328,11 +328,13 @@ export function createWorkbenchLiveService(options: WorkbenchLiveConnectionOptio
     if (reconnectTimer !== undefined) clearTimeout(reconnectTimer);
     reconnectTimer = undefined;
     const current = socket;
+    const wasConnected = connected.value;
     socket = undefined;
     connected.value = false;
     stopPing();
     options.diagnostics?.setConnectionState('connecting');
     current?.close(4000, 'PAGE_VISIBLE_RECONNECT');
+    if (wasConnected) options.onDisconnected?.();
     connect();
   }
 

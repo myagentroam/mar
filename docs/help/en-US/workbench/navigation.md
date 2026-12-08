@@ -1,6 +1,6 @@
 ---
 title: Work Mode, Nodes, and Workspaces
-lastUpdated: 2026-12-07
+lastUpdated: 2026-12-08
 ---
 
 # Work Mode, Nodes, and Workspaces
@@ -45,7 +45,7 @@ On mobile, tap the active **Work** icon in the top bar to open the resource tree
 
 Settings contains Account Security, Appearance, Notification preferences, Quick Prompts, Personal Instructions, Keyboard Shortcuts, and About. Personal Instructions provides additional guidance for later Agent runs by the current account and saves Common, MAR Agent, Codex, Claude Code, and OpenCode values separately; the MAR Agent label remains `MAR Agent` in every interface language; each run combines Common with the current Agent's instructions without modifying Node or Workspace `AGENTS.md` or `CLAUDE.md`. Appearance defaults to the dark color theme. Under **Settings → Appearance → Icon theme**, MAR File Icons is the only option. File icons are independent of interface colors, and appearance preferences stay in the current browser. About shows the current Web version, links to the documentation center, and groups major open-source components across Web, Server, Node/MAR Agent, bundled tools, icons, and the optional Computer Use Runtime. This is a selection, not a complete dependency inventory. "View Web third-party notices" covers Web only; consult the corresponding Server, Node, and optional runtime distributions for their license and notice files. The `@myagentroam/binaries` package used by Node contains tool materials under `vendor/ripgrep/` and `vendor/ctags/`. External Agents, SDKs, and separately installed tools remain subject to their own terms. Runtime status and License management remain under Admin > System Information.
 
-The **Sessions & notifications** icon after Chat opens one panel with separate recent-session and notification tabs. The upper-right number counts unread notifications; the lower-right dot indicates active workspace sessions. There is no separate top-right bell. See [Reading conversations](conversation.md) for status colors, retention, and ordering.
+The **Sessions & notifications** icon immediately after the logo opens one panel with separate recent-session and notification tabs. The upper-right number counts unread notifications; the lower-right dot indicates active workspace sessions. There is no separate top-right bell. See [Reading conversations](conversation.md) for status colors, retention, and ordering.
 
 Click or tap the icon, or press `Ctrl/Cmd+Shift+E`, to open the custom Recent Sessions / Notifications panel. Click or tap the icon again, use the same shortcut, click outside, or press `Esc` to close. Hovering does not open or close it on desktop or mobile, and moving away leaves it open. Each opening starts on Notifications when unread notifications exist, or Recent Sessions otherwise; tab selection then stays under your control. No extra text tooltip covers the panel.
 

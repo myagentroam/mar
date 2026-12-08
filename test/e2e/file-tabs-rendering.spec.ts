@@ -15,7 +15,7 @@ async function captureScreenshot(page: Page, name: string): Promise<void> {
 
 for (const theme of ['daylight', 'dark']) {
   for (const width of [1280, 390]) {
-    test(`File tabs and title retain joined top-rounded tabs with quiet borders in ${theme} at ${width}px`, async ({
+    test(`File tabs and title retain joined top-rounded tabs without individual outlines in ${theme} at ${width}px`, async ({
       page
     }, testInfo) => {
       const fixture = await startCustomThemeFixture('test/e2e/support/file-tabs.html');
@@ -43,9 +43,8 @@ for (const theme of ['daylight', 'dark']) {
           const result = {
             divider: resolve('--mar-border-subtle'),
             selected: resolve('--mar-fill-selection'),
-            inactive: resolve('--mar-bg-tab-inactive'),
+            inactive: 'rgba(0, 0, 0, 0)',
             hover: resolve('--mar-fill-row-hover'),
-            border: resolve('--mar-border-default'),
             focus: resolve('--mar-control-focus')
           };
           probe.remove();
@@ -69,7 +68,7 @@ for (const theme of ['daylight', 'dark']) {
         const selected = active.locator('..');
         await expect(selected).toHaveCSS('background-color', colors.selected);
         for (const edge of ['top', 'left', 'right'])
-          await expect(selected).toHaveCSS(`border-${edge}-color`, colors.border);
+          await expect(selected).toHaveCSS(`border-${edge}-color`, colors.inactive);
         await expect(selected).toHaveCSS('border-bottom-width', '0px');
         for (const edge of ['left', 'right']) {
           await expect(selected).toHaveCSS(`border-top-${edge}-radius`, '6px');
