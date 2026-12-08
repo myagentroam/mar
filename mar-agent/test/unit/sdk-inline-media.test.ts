@@ -594,7 +594,7 @@ describe('SDK inline media lifecycle', () => {
           await session.run({ prompt: 'fresh', images: [imageInput('fresh.png', fresh)] }).result()
         ).toMatchObject({ status: 'failed', errorCode: 'MAR_AGENT_INLINE_MEDIA_LIMIT' });
         expect(adapter.requests).toHaveLength(1);
-        expect(adapter.requests[0]!.thoughtSchema).toBeUndefined();
+        expect(adapter.requests[0]!.thoughtSchema).toBeDefined();
       } finally {
         await agent.dispose();
       }

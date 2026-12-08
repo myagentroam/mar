@@ -631,12 +631,11 @@ export function conversationItemText(
   }
   if (kind === 'context_compaction') {
     if (status === 'PENDING' || status === 'IN_PROGRESS') {
-      if (stringField(value, 'stage') === 'WAITING')
-        return translate('generated.conversationPresentation.contextCompactionWaiting');
-      if (stringField(value, 'stage') === 'READY')
-        return translate('generated.conversationPresentation.contextCompactionReady');
+      if (stringField(value, 'stage') === 'READY') return '';
       if (stringField(value, 'mode') === 'BACKGROUND')
         return translate('generated.conversationPresentation.contextCompactionBackground');
+      if (stringField(value, 'mode') === 'BLOCKING')
+        return translate('generated.conversationPresentation.contextCompactionRunning');
       return translate('nodeMessages.contextCompacting');
     }
     if (status === 'FAILED')
@@ -647,6 +646,8 @@ export function conversationItemText(
       return typeof value.code === 'string'
         ? translate('generated.conversationPresentation.contextCompactionCancelled')
         : translate('generated.conversationPresentation.stopped');
+    if (stringField(value, 'mode'))
+      return translate('generated.conversationPresentation.contextCompaction');
     return stringField(value, 'summary') || translate('nodeMessages.contextCompacted');
   }
   if (kind === 'error') {

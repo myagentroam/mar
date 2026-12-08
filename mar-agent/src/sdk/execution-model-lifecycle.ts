@@ -3,7 +3,7 @@ import type { SessionModelMessage, SessionModelRequest } from '../session/model-
 import type { SessionRuntime } from './session-runtime.js';
 import type { ResourceInputProjection } from './resource-input.js';
 import type { AuthoritativeModelUsage } from '../runtime/context/usage.js';
-import { AGENT_EXECUTION_POLICY } from '../runtime/execution-policy.js';
+import { compactPrepareWatermark, compactWatermark } from '../runtime/execution-policy.js';
 
 /** Owns request publication, continuation accounting and provider usage for one Execution. */
 export class ExecutionModelLifecycle {
@@ -80,14 +80,14 @@ export class ExecutionModelLifecycle {
       await this.ports.resources.complete(request);
       this.ports.updateBoundary(closedPrefixLength);
     }
-    // Overlap generation with in-flight work, not with a final answer. Any
-    // new input will use the next request's budget preflight instead.
+    // Overlap generation with continuing work below the hard gate. A direct jump
+    // to the gate can use the latest closed prefix once tool results are recorded.
     if (
       continuing &&
       !this.ports.signal.aborted &&
       this.contextTokens !== undefined &&
-      (this.contextTokens * 100) / this.ports.contextWindowTokens >=
-        AGENT_EXECUTION_POLICY.backgroundCompactionPercent &&
+      this.contextTokens >= compactPrepareWatermark(this.ports.contextWindowTokens) &&
+      this.contextTokens < compactWatermark(this.ports.contextWindowTokens) &&
       !this.ports.compactPending()
     )
       this.ports.startCompact();

@@ -26,7 +26,11 @@ import {
 import { createToolWaitInterrupt } from '../tools/wait.js';
 import { createExecutionCompactExtension } from './execution-compact-extension.js';
 import { generateExecutionCompaction } from './execution-compact-generation.js';
-import { createExecutionCompactionFlight } from './execution-compaction-flight.js';
+import {
+  createExecutionCompactionFlight,
+  type ExecutionCompactInput
+} from './execution-compaction-flight.js';
+import { compactModelIdentity, restorePreparedCompact } from '../runtime/compaction/prepared.js';
 import { createExecutionCompaction } from './execution-compaction.js';
 import {
   ExecutionContextCoordinator,
@@ -59,6 +63,7 @@ import {
 import { invokeCorePromptSubmission } from '../extensions/prompt-input.js';
 import {
   SessionInputCoordinator,
+  type ExtensionCompactInput,
   type ExtensionSessionActionResult,
   type ExtensionSessionRequest,
   type SessionInputEntry
@@ -154,6 +159,7 @@ export function createSessionExecutionFactory(ports: {
     | 'assertCanExecute'
     | 'bindExecutionContext'
     | 'commitContextualWorldState'
+    | 'ensureCompactTailSource'
     | 'deactivateExecution'
     | 'joinRecordProjection'
     | 'pendingSkillContext'
@@ -175,7 +181,7 @@ export function createSessionExecutionFactory(ports: {
   buildSessionPromptSections: (
     tools: readonly ClientToolDefinition[],
     mode: ExecutionMode,
-    model: ResolvedModelConfiguration,
+    thoughtGuidance: boolean,
     instruction: string | undefined
   ) => ReturnType<typeof buildSystemPromptSections>;
   sessionAdapter(
@@ -454,14 +460,9 @@ export function createSessionExecutionFactory(ports: {
         liveModelMessages = messages;
         const restoredRecordIds = new Set(contextRecords.map((record) => record.recordId));
         executionOwner.connectMessageProjection(messages, restoredRecordIds);
-        let compactContext!: (input?: {
-          readonly focus?: string;
-          readonly async?: boolean;
-        }) => Promise<boolean>;
-        let startCompact!: (input?: {
-          readonly focus?: string;
-          readonly async?: boolean;
-        }) => CompactFlight;
+        let compactContext!: (input?: ExecutionCompactInput) => Promise<boolean>;
+        let startCompact!: (input?: ExecutionCompactInput) => CompactFlight;
+        let prepareAutomaticCompact!: (acceptedBoundary?: boolean) => void;
         const { startInitialInput, receiveSteer, appendExtensionContext, appendMailboxMessages } =
           createExecutionInput({
             host,
@@ -653,9 +654,7 @@ export function createSessionExecutionFactory(ports: {
           resources: resourceInput,
           stream: streamModel,
           compactPending: () => compactCoordinator.pending,
-          startCompact: () => {
-            startCompact({ async: true });
-          },
+          startCompact: () => prepareAutomaticCompact(true),
           updateBoundary: (value) => applyCompactBoundary(value),
           initialUsage
         });
@@ -735,7 +734,8 @@ export function createSessionExecutionFactory(ports: {
           buildSessionPromptSections(
             availableTools,
             promptMode,
-            selectedModel,
+            // Tool visibility must not enable the existing GC-mode prompt in other runs.
+            mode !== 'compact' && selectedModel.contextGcMode === 'with_thought',
             executionSystemInstruction
           );
         const buildExecutionSystemPrompt = (
@@ -755,9 +755,9 @@ export function createSessionExecutionFactory(ports: {
         });
         if (mode !== 'compact') await modelContext.syncCatalogWorldState();
         const performCompact = (
-          input: { readonly focus?: string },
+          input: ExtensionCompactInput,
           leaf: (
-            input: { readonly focus?: string },
+            input: ExtensionCompactInput,
             call: ExtensionOperationContext
           ) => Promise<ExtensionSessionActionResult>
         ) =>
@@ -961,10 +961,9 @@ export function createSessionExecutionFactory(ports: {
             payload: {
               promptVersion: MAR_AGENT_PROMPT_VERSION,
               promptHash: createHash('sha256').update(initialSystemPrompt).digest('hex'),
-              modelId: selectedModel.id,
+              ...compactModelIdentity(selectedModel),
               modelName: selectedModel.name,
               reasoningEffort,
-              contextWindowTokens: selectedModel.contextWindowTokens,
               mode
             },
             executionId,
@@ -999,6 +998,8 @@ export function createSessionExecutionFactory(ports: {
             },
             start: (value) => startCompact(value),
             wait: (value) => compactContext(value),
+            preparedId: () => compactLeaf.preparedId(),
+            prepareAutomatic: () => prepareAutomaticCompact(),
             activeProcesses: async () => {
               const resources = await host.listSessionResources?.(sessionId).catch(() => undefined);
               return new Set(
@@ -1028,7 +1029,13 @@ export function createSessionExecutionFactory(ports: {
             modelContext,
             resourceInput,
             store,
+            prepared: restorePreparedCompact(
+              contextRecords,
+              contextualWorldStateGeneration,
+              selectedModel
+            ),
             coordinator: compactCoordinator,
+            ensureCompactTailSource: () => sessionRuntime.ensureCompactTailSource(store),
             userTokenLimit: compactUserTokenLimit,
             boundary: () => contextCoordinator.boundary,
             updateBoundary: (value) => {
@@ -1043,10 +1050,10 @@ export function createSessionExecutionFactory(ports: {
                 toolCatalog.tools.filter(({ name }) => resident.has(name) || paired.has(name))
               );
             },
-            projectRequest: (history, tools) => ({
+            projectRequest: (history, tools, worldEntries) => ({
               messages: projectSessionRequestMessages(
                 history,
-                modelContext.worldState.entries.filter(({ kind }) => kind !== 'provided-context'),
+                worldEntries.filter(({ kind }) => kind !== 'provided-context'),
                 false,
                 tools.some((tool) => tool.name === 'code_exec'),
                 permissionPolicy.mode === 'auto'
@@ -1095,15 +1102,33 @@ export function createSessionExecutionFactory(ports: {
             executionSignal: controller.signal,
             compactSignal,
             currentManual: () => Boolean(inputs.currentCompact()),
-            compact: compactLeaf,
+            compact: compactLeaf.run,
+            preparedId: compactLeaf.preparedId,
             perform: performCompact,
             emit
           }));
+          let attemptedGeneration: string | null | undefined;
+          prepareAutomaticCompact = (acceptedBoundary) => {
+            const generation = modelContext.worldState.generation ?? null;
+            if (
+              compactCoordinator.pending ||
+              compactLeaf.preparedId() !== undefined ||
+              attemptedGeneration === generation
+            )
+              return;
+            attemptedGeneration = generation;
+            startCompact({
+              async: true,
+              speculative: true,
+              ...(acceptedBoundary ? { acceptedBoundary } : {})
+            });
+          };
           compactRequests.bind((input) =>
-            compactCoordinator.pending
+            compactCoordinator.pending && !compactCoordinator.speculative
               ? startCompact({
                   ...(input.prompt === undefined ? {} : { focus: input.prompt }),
-                  async: input.async === true
+                  async: input.async === true,
+                  manual: true
                 })
               : undefined
           );
@@ -1112,7 +1137,8 @@ export function createSessionExecutionFactory(ports: {
             compactRequests.drain((input) =>
               startCompact({
                 ...(input.prompt === undefined ? {} : { focus: input.prompt }),
-                async: input.async === true
+                async: input.async === true,
+                manual: true
               })
             );
             await compactCoordinator.checkpoint(true);
@@ -1120,7 +1146,8 @@ export function createSessionExecutionFactory(ports: {
             compactRequests.drain((input) =>
               startCompact({
                 ...(input.prompt === undefined ? {} : { focus: input.prompt }),
-                async: input.async === true
+                async: input.async === true,
+                manual: true
               })
             );
             await compactCoordinator.checkpoint(true);
@@ -1217,7 +1244,8 @@ export function createSessionExecutionFactory(ports: {
               const lateBlocking = compactRequests.drain((input) =>
                 startCompact({
                   ...(input.prompt === undefined ? {} : { focus: input.prompt }),
-                  async: input.async === true
+                  async: input.async === true,
+                  manual: true
                 })
               );
               const lateAdopted = lateBlocking && (await compactCoordinator.checkpoint(true));
@@ -1290,7 +1318,7 @@ export function createSessionExecutionFactory(ports: {
             messages,
             toolImages: currentExecutionToolImages,
             publish: emit,
-            appendContext: (message) =>
+            appendContext: (message, projected) =>
               withRecordProjection(async () => {
                 const stored = await store.append(sessionId, {
                   type: 'model.context',
@@ -1298,7 +1326,7 @@ export function createSessionExecutionFactory(ports: {
                   executionId,
                   turnId
                 });
-                messageSources.set(message, stored);
+                messageSources.set(projected ?? message, stored);
               }),
             prepareRound,
             runTools: executeRoundTools,
@@ -1366,13 +1394,20 @@ export function createSessionExecutionFactory(ports: {
           compactRequests.drain((input) =>
             startCompact({
               ...(input.prompt === undefined ? {} : { focus: input.prompt }),
-              async: input.async === true
+              async: input.async === true,
+              manual: true
             })
           );
-          await compactCoordinator.checkpoint(true).catch(() => {
-            controller.signal.throwIfAborted();
-            executionOwner.assertContextValid();
-          });
+          if (compactCoordinator.speculative) {
+            // Do not hold a completed run open to wait for a speculative model request.
+            await compactCoordinator.close(
+              new AgentError('MAR_AGENT_CANCELLED', 'Execution finished below the Compact gate.')
+            );
+          } else
+            await compactCoordinator.checkpoint(true).catch(() => {
+              controller.signal.throwIfAborted();
+              executionOwner.assertContextValid();
+            });
           finalAnswer = completed.finalAnswer;
         };
         return {

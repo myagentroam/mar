@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { startPromptCompletionViteFixture } from './support/prompt-completion-vite.js';
 
 type CompactState =
-  'WAITING' | 'BLOCKING_WAITING' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'UNRESOLVED';
+  'READY' | 'BLOCKING_WAITING' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'UNRESOLVED';
 
 declare global {
   interface Window {
@@ -57,8 +57,8 @@ test('background Compact waits and installs in place without interrupting the re
   await openTimeline(page);
   const compact = page.locator('article.context_compaction');
   await expect(compact).toHaveCount(1);
-  await expect(compact.locator('.conversation-item-heading span')).toHaveText(
-    'Compacting context in the background'
+  await expect(compact.locator('.conversation-item-heading strong')).toHaveText(
+    'Background summary'
   );
   await expect(page.locator('.conversation-process .process-summary')).toHaveText([
     'Reasoning before anchor',
@@ -79,8 +79,8 @@ test('background Compact waits and installs in place without interrupting the re
   await page.evaluate(() => window.__compactLifecycleHarness.update('BLOCKING_WAITING'));
   await expect(compact).toHaveCount(1);
   await expect(compact).toHaveAttribute('data-stable-card', 'compact-1');
-  await expect(compact.locator('.conversation-item-heading span')).toHaveText(
-    'Waiting for context compaction before continuing'
+  await expect(compact.locator('.conversation-item-heading strong')).toHaveText(
+    'Compacting context'
   );
   await expect(page.locator('.conversation-process .process-summary')).toHaveText([
     'Reasoning before anchor',
@@ -91,7 +91,9 @@ test('background Compact waits and installs in place without interrupting the re
   await page.evaluate(() => window.__compactLifecycleHarness.update('COMPLETED'));
   await expect(compact).toHaveCount(1);
   await expect(compact).toHaveAttribute('data-stable-card', 'compact-1');
-  await expect(compact.locator('.conversation-item-heading span')).toHaveText('Compacted');
+  await expect(compact.locator('.conversation-item-heading strong')).toHaveText(
+    'Context compaction'
+  );
   await expect(page.locator('[data-process-id="prefix"] .process-summary')).toHaveCount(0);
   await expect(page.locator('[data-process-id="prefix"] .process-activity-label')).toHaveText(
     'Completed'
@@ -122,18 +124,19 @@ test('background Compact waits and installs in place without interrupting the re
   );
 });
 
-for (const terminal of [
-  { state: 'FAILED', label: 'Context compaction failed' },
-  { state: 'CANCELLED', label: 'Context compaction canceled' }
-] as const) {
-  test(`background Compact ${terminal.state.toLowerCase()} keeps its identity and active reasoning`, async ({
+for (const state of ['READY', 'CANCELLED', 'FAILED'] as const) {
+  test(`background Compact ${state.toLowerCase()} leaves both reasoning groups active`, async ({
     page
   }) => {
     await openTimeline(page);
     const compact = page.locator('article.context_compaction');
-    await page.evaluate((state) => window.__compactLifecycleHarness.update(state), terminal.state);
-    await expect(compact).toHaveCount(1);
-    await expect(compact.locator('.conversation-item-heading span')).toHaveText(terminal.label);
+    await page.evaluate((state) => window.__compactLifecycleHarness.update(state), state);
+    const visible = state === 'FAILED';
+    await expect(compact).toHaveCount(visible ? 1 : 0);
+    if (visible)
+      await expect(compact.locator('.conversation-item-heading strong')).toHaveText(
+        'Context compaction failed'
+      );
     await expect(page.locator('.conversation-process .process-summary')).toHaveText([
       'Reasoning before anchor',
       'Continuing after anchor'
@@ -142,7 +145,12 @@ for (const terminal of [
       'Reasoning before anchor',
       'Continuing after anchor'
     ]);
-    expect(await itemOrder(page)).toEqual(['reasoning', 'assistant', 'compact', 'reasoning']);
+    expect(await itemOrder(page)).toEqual([
+      'reasoning',
+      'assistant',
+      ...(visible ? ['compact'] : []),
+      'reasoning'
+    ]);
     expect(await page.evaluate(() => window.__compactLifecycleHarness.itemIds())).toEqual([
       'reasoning-before',
       'snapshot-anchor',
@@ -159,7 +167,9 @@ test('background Compact with a paginated-away anchor does not complete the tail
   await page.evaluate(() => window.__compactLifecycleHarness.update('UNRESOLVED'));
   const compact = page.locator('article.context_compaction');
   await expect(compact).toHaveCount(1);
-  await expect(compact.locator('.conversation-item-heading span')).toHaveText('Compacted');
+  await expect(compact.locator('.conversation-item-heading strong')).toHaveText(
+    'Context compaction'
+  );
   await expect(page.locator('.conversation-process .process-summary')).toHaveText([
     'Reasoning before anchor',
     'Continuing after anchor'
@@ -181,7 +191,9 @@ test('background Compact follows a tool anchor and completes only the installed 
   expect(await itemOrder(page)).toEqual(['reasoning', 'tool', 'compact', 'reasoning']);
 
   await page.evaluate(() => window.__compactLifecycleHarness.update('COMPLETED'));
-  await expect(compact.locator('.conversation-item-heading span')).toHaveText('Compacted');
+  await expect(compact.locator('.conversation-item-heading strong')).toHaveText(
+    'Context compaction'
+  );
   expect(await itemOrder(page)).toEqual(['reasoning', 'tool', 'compact', 'reasoning', 'assistant']);
   await expect(page.locator('[data-process-id="prefix"] .process-summary')).toHaveCount(0);
   await expect(page.locator('[data-process-id="prefix"] .process-activity-label')).toHaveText(

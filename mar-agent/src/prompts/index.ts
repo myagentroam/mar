@@ -25,6 +25,7 @@ interface SystemPromptInput {
   worktreeRoot?: string;
   tools: readonly string[];
   directTools?: readonly string[];
+  thoughtGuidance?: boolean;
   extension?: string | undefined;
 }
 
@@ -42,7 +43,10 @@ export function buildSystemPromptSections(input: SystemPromptInput): readonly Pr
     ['environment-rules', environmentPrompt(input)],
     [
       'reasoning',
-      (input.directTools ?? input.tools).includes(THOUGHT_TOOL_NAME) ? reasoningPrompt : ''
+      input.thoughtGuidance !== false &&
+      (input.directTools ?? input.tools).includes(THOUGHT_TOOL_NAME)
+        ? reasoningPrompt
+        : ''
     ],
     ['interaction', input.mode === 'compact' ? null : progressCommunicationPrompt],
     // This model preference belongs to tool-using requests, not the fixed system prefix.

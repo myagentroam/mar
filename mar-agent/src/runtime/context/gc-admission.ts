@@ -1,9 +1,9 @@
 import type { ModelUsage } from '../../model/contracts.js';
 
-import { AGENT_EXECUTION_POLICY } from '../execution-policy.js';
 const CONTEXT_GC_START_RATIO = 0.5;
 
-export const COMPACT_THRESHOLD_RATIO = AGENT_EXECUTION_POLICY.backgroundCompactionPercent / 100;
+// GC keeps its own admission band when Compact preparation moves earlier.
+export const COMPACT_THRESHOLD_RATIO = 0.85;
 
 export function contextGcMinimumReclaimedTokens(contextWindowTokens: number): number {
   return Math.floor(contextWindowTokens / 10) + 1;

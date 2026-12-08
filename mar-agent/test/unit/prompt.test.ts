@@ -322,6 +322,9 @@ describe('system prompt', () => {
     expect(sections.find((section) => section.id === 'core:reasoning')?.text).toBe(guidance);
     expect(buildSystemPrompt({ ...input, tools: ['exec'] })).not.toContain('<reasoning>');
     expect(
+      buildSystemPrompt({ ...input, tools: ['thought'], thoughtGuidance: false })
+    ).not.toContain('<reasoning>');
+    expect(
       buildSystemPrompt({ ...input, tools: ['thought', 'code_exec'], directTools: ['code_exec'] })
     ).not.toContain('<reasoning>');
     expect(buildSystemPrompt({ ...input, mode: 'compact', tools: [] })).not.toContain(

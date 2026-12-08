@@ -100,6 +100,7 @@ export async function forkSessionOperation(
     for (const record of retained) {
       if (
         record.type === 'context.gc.completed' ||
+        record.type === 'compact.prepared' ||
         record.type === 'responses.continuation' ||
         record.type === 'tool.resource'
       )

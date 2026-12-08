@@ -1,5 +1,6 @@
 import type { SessionModelMessage as ModelMessage } from '../../session/model-request.js';
 import { z } from 'zod';
+import { randomUUID } from 'node:crypto';
 import { AgentError } from '../../error.js';
 import { contextualBlock, contextualChanges, type ContextualPart } from './contextual-blocks.js';
 import type { ModelContextualBlock, ModelTextBlock } from '../../model/contracts.js';
@@ -23,6 +24,8 @@ export interface ContextualWorldState {
       | 'provided-context'
       | 'prompt';
     content: string;
+    /** Identifies a delivered historical revision, not a projection rebuilt from current state. */
+    deliveryId?: string;
     block?: ModelContextualBlock;
     textBlocks?: readonly ModelTextBlock[];
   }>;
@@ -222,6 +225,7 @@ export function updateLoadedSkillWorldState(
       index,
       kind: 'loaded-skill',
       content,
+      deliveryId: randomUUID(),
       block: contextualBlock(
         { id, source: 'runtime', authority: 'context', content },
         'loaded-skill'
@@ -278,6 +282,7 @@ export function updateProvidedContextWorldState(
       index,
       kind: 'provided-context',
       content,
+      deliveryId: randomUUID(),
       block: contextualBlock(part, 'context', 'replace')
     });
   }
@@ -304,9 +309,10 @@ export function parsePersistedContextualWorldState(
   if (record.entries.length > MAX_CONTEXTUAL_WORLD_STATE_ENTRIES) return undefined;
   const entries: ContextualWorldState['entries'] = [];
   let contentBytes = 0;
-  for (const value of record.entries) {
+  for (const [position, value] of record.entries.entries()) {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
     const entry = value as Record<string, unknown>;
+    const historical = entry.kind === 'loaded-skill' || entry.kind === 'provided-context';
     if (
       !Number.isSafeInteger(entry.index) ||
       (entry.index as number) < 0 ||
@@ -318,7 +324,12 @@ export function parsePersistedContextualWorldState(
         entry.kind !== 'provided-context' &&
         entry.kind !== 'prompt') ||
       typeof entry.content !== 'string' ||
-      entry.content.length === 0
+      entry.content.length === 0 ||
+      (entry.deliveryId !== undefined &&
+        (!historical ||
+          typeof entry.deliveryId !== 'string' ||
+          !entry.deliveryId ||
+          entry.deliveryId.length > 128))
     )
       return undefined;
     contentBytes += Buffer.byteLength(entry.content);
@@ -343,6 +354,9 @@ export function parsePersistedContextualWorldState(
       index: entry.index as number,
       kind: entry.kind,
       content: entry.content,
+      ...(historical
+        ? { deliveryId: (entry.deliveryId as string | undefined) ?? `legacy:${position}` }
+        : {}),
       ...(block?.success ? { block: block.data } : {}),
       ...(textBlocks?.success ? { textBlocks: textBlocks.data } : {})
     });

@@ -281,6 +281,8 @@ export function forkedPayload(
   };
   if (type === 'model.context' || type === 'input.applied') return application(payload);
   if (type === 'compact.completed') {
+    // Forks do not copy the private world-state sidecar.
+    delete payload.worldTail;
     if (payload.inlineMediaState) payload.inlineMediaState = remapWindow(payload.inlineMediaState);
     if (Array.isArray(payload.retainedModelContext))
       payload.retainedModelContext = payload.retainedModelContext.map((item) =>

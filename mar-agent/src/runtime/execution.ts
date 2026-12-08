@@ -35,7 +35,7 @@ export interface ExecutionLoopInput<TScope = unknown> {
   readonly messages: ModelMessage[];
   readonly toolImages: { readonly mimeType: string; readonly data: Buffer }[];
   readonly publish: (event: EventPayload) => Promise<void>;
-  readonly appendContext: (message: ModelMessage) => Promise<void>;
+  readonly appendContext: (message: ModelMessage, projected?: ModelMessage) => Promise<void>;
   readonly prepareRound: () => Promise<PreparedExecutionRound<TScope>>;
   readonly runTools: (
     calls: readonly ClientToolCall[],
@@ -288,6 +288,7 @@ export class ExecutionLoop<TScope = unknown> {
             const phase = event.phase ?? 'final_answer';
             if (phase === 'final_answer') this.finalAnswer = event.text;
             this.planOutputPrefixes.delete(event.itemId);
+            messages.push({ role: 'assistant', content: event.text });
             if (mode !== 'compact') {
               if (mode === 'plan' && input.sourceType !== 'subagent') {
                 const parts = splitPlanOutput(event.text);
@@ -317,7 +318,6 @@ export class ExecutionLoop<TScope = unknown> {
                 });
               }
             }
-            messages.push({ role: 'assistant', content: event.text });
           } else if (event.type === 'usage') {
             // Adapters merge intermediate usage within the request before publishing final usage.
             if (event.final === false) continue;
@@ -455,6 +455,11 @@ export class ExecutionLoop<TScope = unknown> {
       if (outputLimitReached) this.finalAnswer = '';
       if (streaming && (stop === 'cancelled' || input.signal.aborted))
         throw new AgentError('MAR_AGENT_EXECUTION_CANCELLED', 'Execution cancelled.');
+      // Bind measured usage to the accepted calls before appending their results.
+      if (streaming && pendingTools.length) {
+        input.signal.throwIfAborted();
+        await persistToolCalls(pendingTools);
+      }
       input.observeUsage(roundServerUsage);
       const emptyCompletion = stop === 'completed' && !sawTool && !this.finalAnswer.trim();
       await input.afterModel?.(
@@ -462,10 +467,6 @@ export class ExecutionLoop<TScope = unknown> {
         pendingTools.length || discardedToolResults ? roundMessageCount : messages.length,
         emptyCompletion || stop === 'cancelled' || discardedToolResults ? undefined : round.request
       );
-      if (streaming && pendingTools.length) {
-        input.signal.throwIfAborted();
-        await persistToolCalls(pendingTools);
-      }
       const toolResults = discardedToolResults
         ? await discardedToolResults
         : streaming
@@ -574,19 +575,24 @@ export class ExecutionLoop<TScope = unknown> {
       ...(toolSearchTools === undefined ? {} : { toolSearchTools }),
       ...('images' in result && result.images?.length ? { images: result.images } : {})
     };
-    await input.appendContext({
-      role: message.role,
-      callId: result.call.callId,
-      name: result.call.name,
-      isError: result.failed,
-      content: message.content,
-      ...(message.calls ? { calls: message.calls } : {}),
-      ...(message.observations ? { observations: message.observations } : {}),
-      ...(message.images?.length
-        ? { images: message.images.map(({ dataBase64: _bytes, ...image }) => image) }
-        : {}),
-      ...(message.toolSearchTools === undefined ? {} : { toolSearchTools: message.toolSearchTools })
-    });
+    await input.appendContext(
+      {
+        role: message.role,
+        callId: result.call.callId,
+        name: result.call.name,
+        isError: result.failed,
+        content: message.content,
+        ...(message.calls ? { calls: message.calls } : {}),
+        ...(message.observations ? { observations: message.observations } : {}),
+        ...(message.images?.length
+          ? { images: message.images.map(({ dataBase64: _bytes, ...image }) => image) }
+          : {}),
+        ...(message.toolSearchTools === undefined
+          ? {}
+          : { toolSearchTools: message.toolSearchTools })
+      },
+      message
+    );
     input.messages.push(message);
   }
 }

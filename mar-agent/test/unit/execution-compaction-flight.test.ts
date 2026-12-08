@@ -96,4 +96,93 @@ describe('execution compaction flights', () => {
     expect(calls).toBe(1);
     expect(events).toEqual(['context.compacting']);
   });
+
+  it('lets middleware remove focus without exposing or changing scheduling policy', async () => {
+    const coordinator = new CompactCoordinator();
+    const observed: unknown[] = [];
+    const flight = createExecutionCompactionFlight({
+      coordinator,
+      executionId: 'execution',
+      manualId: undefined,
+      mode: 'run',
+      executionSignal: new AbortController().signal,
+      compactSignal: new AbortController().signal,
+      currentManual: () => false,
+      perform: (input, run) => {
+        observed.push(input);
+        const effective = { async: false, speculative: false, usePrepared: true };
+        return run(effective, { signal: new AbortController().signal });
+      },
+      compact: async (input) => {
+        observed.push(input);
+        return false;
+      },
+      emit: async () => {}
+    });
+    await flight.start({ focus: 'Original focus', async: true, speculative: true }).result;
+    expect(observed).toEqual([
+      { focus: 'Original focus', async: true },
+      { async: true, speculative: true }
+    ]);
+  });
+
+  it.each(['generating', 'persisted', 'settled'] as const)(
+    'installs speculation that is %s at the hard gate',
+    async (stage) => {
+      const coordinator = new CompactCoordinator();
+      const generation = Promise.withResolvers<void>();
+      const persisted = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      const waitingPublication = Promise.withResolvers<void>();
+      const events: string[] = [];
+      let preparedId: string | undefined;
+      const flight = createExecutionCompactionFlight({
+        coordinator,
+        executionId: 'execution',
+        manualId: undefined,
+        mode: 'run',
+        executionSignal: new AbortController().signal,
+        compactSignal: new AbortController().signal,
+        currentManual: () => false,
+        preparedId: () => preparedId,
+        perform: (input, run) => run(input, { signal: new AbortController().signal }),
+        compact: async (input, _signal, prepare, id) => {
+          if (input.speculative) {
+            await generation.promise;
+            preparedId = id;
+            if (!coordinator.waiting) events.push('READY');
+            persisted.resolve();
+            await finish.promise;
+            return false;
+          }
+          await prepare();
+          events.push('INSTALLED');
+          expect(id).toBe(preparedId);
+          return true;
+        },
+        emit: async (event) => {
+          if (event.type !== 'context.compacting' || event.stage !== 'WAITING') return;
+          events.push(event.stage);
+          await waitingPublication.promise;
+        }
+      });
+      const background = flight.start({ async: true, speculative: true });
+      if (stage !== 'generating') {
+        generation.resolve();
+        await persisted.promise;
+      }
+      if (stage === 'settled') {
+        finish.resolve();
+        await background.result;
+      }
+      const installation = flight.wait({ usePrepared: true });
+      generation.resolve();
+      finish.resolve();
+      await background.result;
+      expect(events).not.toContain('INSTALLED');
+      waitingPublication.resolve();
+      await expect(installation).resolves.toBe(true);
+      expect(events).toEqual([stage === 'generating' ? 'WAITING' : 'READY', 'INSTALLED']);
+    }
+  );
 });

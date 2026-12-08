@@ -1998,6 +1998,7 @@ export class JsonlSessionStore implements SessionStore {
             ...(input.retainedModelContext?.length
               ? { retainedModelContext: input.retainedModelContext }
               : {}),
+            ...(input.worldTail?.entries.length ? { worldTail: input.worldTail } : {}),
             ...(input.inlineMediaState ? { inlineMediaState: input.inlineMediaState } : {}),
             ...(input.environment === undefined ? {} : { environment: input.environment }),
             boundarySequence: meta.nextSequence - 1,

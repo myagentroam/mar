@@ -1,9 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { describeAgentError } from '../error.js';
+import type { ExtensionCompactInput } from '../extensions/session-input.js';
 import type { CompactCoordinator } from '../runtime/compaction/coordinator.js';
 import type { ExecutionEventPayload } from './session-execution.js';
 
-type CompactInput = { readonly focus?: string; readonly async?: boolean };
+export type ExecutionCompactInput = ExtensionCompactInput & {
+  readonly speculative?: boolean;
+  readonly usePrepared?: boolean;
+  readonly manual?: boolean;
+  readonly acceptedBoundary?: boolean;
+};
+type CompactInput = ExecutionCompactInput;
 
 /** Owns Compact flight admission, joining, cancellation and failure publication. */
 export function createExecutionCompactionFlight(ports: {
@@ -13,6 +20,7 @@ export function createExecutionCompactionFlight(ports: {
   readonly mode: 'run' | 'plan' | 'compact';
   readonly executionSignal: AbortSignal;
   readonly compactSignal: AbortSignal;
+  preparedId?(): string | undefined;
   currentManual(): boolean;
   compact(
     input: CompactInput,
@@ -21,59 +29,95 @@ export function createExecutionCompactionFlight(ports: {
     id: string
   ): Promise<boolean>;
   perform(
-    input: CompactInput,
+    input: ExtensionCompactInput,
     run: (
-      effective: CompactInput,
+      effective: ExtensionCompactInput,
       call: { signal: AbortSignal }
     ) => Promise<{ changed: boolean; executionId: string }>
   ): Promise<{ changed: boolean }>;
   emit(event: ExecutionEventPayload): Promise<void>;
 }) {
   const start = (input: CompactInput = {}) => {
-    const id = ports.manualId ?? randomUUID();
-    const flight = ports.coordinator.start(id, input.focus, async (prepare, signal) => {
-      const linked = AbortSignal.any([signal, ports.executionSignal, ports.compactSignal]);
-      try {
-        if (ports.mode === 'compact' && ports.currentManual())
-          return await ports.compact(input, linked, prepare, id);
-        return (
-          await ports.perform(input, async (effective, call) => ({
-            changed: await ports.compact(
-              { ...effective, async: input.async === true },
-              AbortSignal.any([linked, call.signal]),
-              prepare,
-              id
-            ),
-            executionId: ports.executionId
-          }))
-        ).changed;
-      } catch (error) {
-        const diagnostic = describeAgentError(error, 'MAR_AGENT_COMPACT_FAILED');
+    const id =
+      (input.usePrepared ? ports.preparedId?.() : undefined) ?? ports.manualId ?? randomUUID();
+    const flight = ports.coordinator.start(
+      id,
+      input.focus,
+      async (prepare, signal) => {
+        const linked = AbortSignal.any([signal, ports.executionSignal, ports.compactSignal]);
         try {
-          await ports.emit({
-            type: 'context.compact_failed',
-            compactionId: id,
-            code: diagnostic.code,
-            async: input.async === true,
-            cancelled: linked.aborted
-          });
-        } catch {
-          // Failure notification cannot replace the authoritative Compact error.
+          if (ports.mode === 'compact' && ports.currentManual())
+            return await ports.compact(input, linked, prepare, id);
+          // Extensions can rewrite the focus; the flight alone owns scheduling and adoption.
+          const { focus, async, ...policy } = input;
+          const request: ExtensionCompactInput = {
+            ...(focus === undefined ? {} : { focus }),
+            ...(async === undefined ? {} : { async })
+          };
+          return (
+            await ports.perform(request, async (effective, call) => ({
+              changed: await ports.compact(
+                {
+                  ...policy,
+                  ...(effective.focus === undefined ? {} : { focus: effective.focus }),
+                  async: async === true
+                },
+                AbortSignal.any([linked, call.signal]),
+                prepare,
+                id
+              ),
+              executionId: ports.executionId
+            }))
+          ).changed;
+        } catch (error) {
+          const diagnostic = describeAgentError(error, 'MAR_AGENT_COMPACT_FAILED');
+          try {
+            await ports.emit({
+              type: 'context.compact_failed',
+              compactionId: id,
+              code: diagnostic.code,
+              async: input.async === true,
+              cancelled: linked.aborted
+            });
+          } catch {
+            // Failure notification cannot replace the authoritative Compact error.
+          }
+          throw error;
         }
-        throw error;
-      }
-    });
+      },
+      input.speculative
+    );
     return flight;
   };
   const wait = async (input: CompactInput = {}) => {
+    if (input.usePrepared && ports.coordinator.speculative) {
+      const speculativeId =
+        ports.preparedId?.() === undefined ? ports.coordinator.unfinishedSpeculationId : undefined;
+      if (speculativeId === undefined) await ports.coordinator.checkpoint(true);
+      else {
+        // Mark the flight as blocking before publication can yield to its READY path.
+        await Promise.all([
+          ports.coordinator.checkpoint(true),
+          ports.emit({
+            type: 'context.compacting',
+            compactionId: speculativeId,
+            stage: 'WAITING',
+            async: false
+          })
+        ]);
+      }
+    }
+    const usingPrepared = input.usePrepared && ports.preparedId?.() !== undefined;
+    if (input.usePrepared && !usingPrepared && !ports.coordinator.pending) return false;
     const flight = start(input);
     if (input.async) return false;
-    await ports.emit({
-      type: 'context.compacting',
-      compactionId: flight.id,
-      stage: 'WAITING',
-      async: false
-    });
+    if (!usingPrepared)
+      await ports.emit({
+        type: 'context.compacting',
+        compactionId: flight.id,
+        stage: 'WAITING',
+        async: false
+      });
     return (await ports.coordinator.checkpoint(true)) ?? false;
   };
   return { start, wait };

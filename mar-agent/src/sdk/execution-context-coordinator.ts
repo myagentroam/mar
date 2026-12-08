@@ -1,5 +1,6 @@
 import { AgentError } from '../error.js';
-import { AGENT_EXECUTION_POLICY } from '../runtime/execution-policy.js';
+import { compactPrepareWatermark, compactWatermark } from '../runtime/execution-policy.js';
+import type { ExecutionCompactInput } from './execution-compaction-flight.js';
 import type { ContextGcRuntime, ContextGcRuntimeInput } from '../runtime/context/gc-runtime.js';
 import { modelContextUsage } from '../runtime/context/gc-admission.js';
 import type { SessionModelMessage } from '../session/model-request.js';
@@ -107,7 +108,7 @@ export class ExecutionContextCoordinator {
         ReturnType<typeof createExecutionModelContext>,
         'syncCatalogWorldState' | 'recordEnvironment' | 'adoptGcCheckpoint'
       >;
-      readonly compact: Pick<CompactCoordinator, 'pending' | 'checkpoint'>;
+      readonly compact: Pick<CompactCoordinator, 'pending' | 'speculative' | 'checkpoint'>;
       readonly requests: Pick<CompactRequests, 'drain'>;
       readonly signal: AbortSignal;
       readonly window: number;
@@ -118,8 +119,10 @@ export class ExecutionContextCoordinator {
         ContextGcRuntimeInput,
         'system' | 'tools' | 'usage' | 'inlineMedia' | 'mediaView' | 'getActiveProcessIds'
       >;
-      start(input?: { focus?: string; async?: boolean }): CompactFlight;
-      wait(input?: { focus?: string; async?: boolean }): Promise<boolean>;
+      start(input?: ExecutionCompactInput): CompactFlight;
+      wait(input?: ExecutionCompactInput): Promise<boolean>;
+      preparedId(): string | undefined;
+      prepareAutomatic(): void;
       activeProcesses(): Promise<ReadonlySet<string>>;
     }
   ) {
@@ -133,6 +136,11 @@ export class ExecutionContextCoordinator {
   setBoundary(value: number): void {
     this.#boundary = value;
   }
+  #compactBlocksGc(): boolean {
+    const { compact } = this.ports;
+    // Speculation only reads a snapshot; let GC retain its normal admission rules.
+    return compact.pending && !compact.speculative;
+  }
   advanceBoundary(): void {
     if (!this.ports.resources.hasPendingImages(this.ports.messages.slice(this.#boundary)))
       this.#boundary = this.ports.messages.length;
@@ -141,7 +149,8 @@ export class ExecutionContextCoordinator {
     return this.ports.requests.drain((input) =>
       this.ports.start({
         ...(input.prompt === undefined ? {} : { focus: input.prompt }),
-        async: input.async === true
+        async: input.async === true,
+        manual: true
       })
     );
   }
@@ -165,19 +174,15 @@ export class ExecutionContextCoordinator {
   }
   async ensureBudget(): Promise<void> {
     const { model, compact, window, signal, execution } = this.ports;
-    const percent = model.tokens === undefined ? undefined : (model.tokens * 100) / window;
-    if (percent !== undefined && percent >= AGENT_EXECUTION_POLICY.automaticCompactionPercent) {
-      const hadPending = compact.pending;
-      let compacted: boolean;
-      try {
-        compacted = await this.ports.wait();
-      } catch (error) {
+    if (model.tokens !== undefined && model.tokens >= compactWatermark(window)) {
+      const canFallback = () => {
         signal.throwIfAborted();
         execution.assertContextValid();
-        if (!hadPending) throw error;
         this.advanceBoundary();
-        compacted = await this.ports.wait();
-      }
+      };
+      const canReuse = compact.pending || this.ports.preparedId() !== undefined;
+      const adopted = canReuse && (await this.ports.wait({ usePrepared: true }).catch(canFallback));
+      const compacted = adopted || (await this.ports.wait());
       if (!compacted)
         throw new AgentError(
           'MAR_AGENT_CONTEXT_LIMIT',
@@ -188,13 +193,8 @@ export class ExecutionContextCoordinator {
         signal.throwIfAborted();
         execution.assertContextValid();
       });
-      if (
-        !adopted &&
-        percent !== undefined &&
-        percent >= AGENT_EXECUTION_POLICY.backgroundCompactionPercent &&
-        !compact.pending
-      )
-        this.ports.start({ async: true });
+      if (!adopted && model.tokens !== undefined && model.tokens >= compactPrepareWatermark(window))
+        this.ports.prepareAutomatic();
     }
   }
   async checkpoint(
@@ -210,11 +210,11 @@ export class ExecutionContextCoordinator {
         this.ports.signal.throwIfAborted();
         this.ports.execution.assertContextValid();
       });
-    if (this.ports.contextGcMode === 'auto' && !this.ports.compact.pending)
+    if (this.ports.contextGcMode === 'auto' && !this.#compactBlocksGc())
       await this.gc(round, usage, await this.ports.resources.gcCandidate(), true);
     if (this.ports.contextGcMode === 'with_thought') {
       this.#thoughtCallIds = thoughtCallIds;
-      if (thoughtCallIds.length === 0 && !this.ports.compact.pending)
+      if (thoughtCallIds.length === 0 && !this.#compactBlocksGc())
         this.ports.gc.skipRollout(usage, this.ports.window);
     }
   }
@@ -252,7 +252,7 @@ export class ExecutionContextCoordinator {
     media: ContextGcRuntimeInput['inlineMedia'],
     includeProcesses = false
   ): Promise<boolean> {
-    if (this.ports.contextGcMode === 'off' || this.ports.compact.pending) return false;
+    if (this.ports.contextGcMode === 'off' || this.#compactBlocksGc()) return false;
     this.ports.signal.throwIfAborted();
     const appendBoundary = this.ports.execution.appendBoundary;
     const committed = await this.ports.gc.run({

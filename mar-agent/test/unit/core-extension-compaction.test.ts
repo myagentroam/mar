@@ -210,7 +210,7 @@ describe('Core compact generation extension', () => {
                 },
                 ...usageAnswer(
                   'verified answer',
-                  reason === 'automatic' && index === 1 ? 42_500 : 100,
+                  reason === 'automatic' && index === 1 ? 45_000 : 100,
                   reason === 'automatic' && index === 1 ? 'pause' : 'completed'
                 )
               ]
@@ -949,7 +949,7 @@ describe('Core compact generation extension', () => {
           return modelSummary('RECOVERED_DEFAULT_SUMMARY');
         }
         return latestUserText(request) === 'seed'
-          ? usageAnswer('seeded', 43_000)
+          ? usageAnswer('seeded', 45_000)
           : answer('continued-after-capacity-retry');
       }
     });

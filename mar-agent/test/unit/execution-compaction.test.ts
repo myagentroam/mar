@@ -29,12 +29,17 @@ describe('execution compaction', () => {
       content: 'CAPTURED_CONTEXT'
     };
     const compact = vi.fn();
-    const leaf = createExecutionCompaction({
+    const { run: leaf } = createExecutionCompaction({
       mode: 'compact',
       sessionId: 'session',
       executionId: 'execution',
       turnId: 'turn',
-      model: { id: 'model', contextWindowTokens: 1000 },
+      model: {
+        id: 'model',
+        modelId: 'model',
+        protocol: 'ANTHROPIC_MESSAGES',
+        contextWindowTokens: 1000
+      },
       messages,
       pendingInputs: new Map(),
       messageSources: new WeakMap(),
@@ -45,7 +50,7 @@ describe('execution compaction', () => {
         adoptCompactCheckpoint: unused
       },
       resourceInput: { checkpoint: unused },
-      store: { compact },
+      store: { compact, append: unused },
       coordinator: new CompactCoordinator(),
       userTokenLimit: 100,
       boundary: () => messages.length,
@@ -69,6 +74,7 @@ describe('execution compaction', () => {
       withProjection: (action) => action(),
       recordCommit: () => {},
       invalidateContext: () => {},
+      ensureCompactTailSource: unused,
       invalidateUsage: () => {},
       emit: async () => {}
     });
@@ -103,12 +109,17 @@ describe('execution compaction', () => {
     const failure = new Error('reset continuation');
     const committed: string[] = [];
     const coordinator = new CompactCoordinator();
-    const leaf = createExecutionCompaction({
+    const { run: leaf } = createExecutionCompaction({
       mode: 'compact',
       sessionId: 's',
       executionId: 'e',
       turnId: 't',
-      model: { id: 'model', contextWindowTokens: 1000 },
+      model: {
+        id: 'model',
+        modelId: 'model',
+        protocol: 'ANTHROPIC_MESSAGES',
+        contextWindowTokens: 1000
+      },
       messages,
       pendingInputs: new Map(),
       messageSources: new WeakMap(),
@@ -122,6 +133,7 @@ describe('execution compaction', () => {
       },
       resourceInput: { checkpoint: () => ({ version: 1 }) },
       store: {
+        append: unused,
         compact: async () => ({
           recordId: 'checkpoint',
           sessionId: 's',
@@ -146,6 +158,7 @@ describe('execution compaction', () => {
       withProjection: (action) => action(),
       recordCommit: (id) => committed.push(id),
       invalidateContext: (error) => owner.invalidateContext(error),
+      ensureCompactTailSource: unused,
       invalidateUsage: () => {},
       emit: async () => {}
     });

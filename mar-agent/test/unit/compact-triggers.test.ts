@@ -93,7 +93,7 @@ describe('Compact triggers', () => {
     async (mode) => {
       const f = await fixture(
         (request, index) => {
-          if (index === 1) return response('seed', 6000);
+          if (index === 1) return response('seed', 5999);
           expect(request.tools.map((tool) => tool.name)).not.toContain('smart_compact');
           if (index === 2) {
             expect(request.messages.find((message) => message.content === 'New phase')?.role).toBe(
