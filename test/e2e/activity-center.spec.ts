@@ -610,17 +610,6 @@ for (const width of [1280, 390]) {
         path: testInfo.outputPath(`activity-panel-${width}-${theme}.png`),
         animations: 'disabled'
       });
-      if (width === 1280 && theme === 'dark') {
-        await page.emulateMedia({ forcedColors: 'active' });
-        const selected = recent.locator('..');
-        const inactive = notifications.locator('..');
-        await expect(selected).not.toHaveCSS(
-          'border-top-color',
-          await inactive.evaluate((element) => getComputedStyle(element).borderTopColor)
-        );
-        await recent.focus();
-        await expect(recent).toHaveCSS('outline-style', 'solid');
-      }
     });
 
     test(`Activity notification badges share compact dimensions at ${width}px ${theme}`, async ({

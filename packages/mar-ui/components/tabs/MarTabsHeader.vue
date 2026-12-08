@@ -446,21 +446,6 @@ function activate(name: Name): void {
   background: var(--mar-ui-fill-row-hover);
 }
 
-@media (forced-colors: active) {
-  /* Forced colors can flatten the selected fill; show its contour without using the focus ring. */
-  .mar-ui-tabs__list [role='tab'][aria-selected='true'],
-  .mar-tab-strip-item.is-active {
-    border-color: Highlight;
-  }
-
-  /* Preserve the group boundary when the system replaces the separator fill. */
-  .mar-ui-tabs__list .mar-ui-tabs__separator,
-  .mar-tab-strip-separator {
-    border-inline-start: 1px solid CanvasText;
-    background: transparent;
-  }
-}
-
 .mar-tab-strip-item + .mar-tab-strip-item {
   margin-inline-start: -1px;
 }
