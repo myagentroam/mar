@@ -5,7 +5,7 @@ export class NodeUpgradeCredentialControl {
   private pending:
     | {
         id: string;
-        resolve(token: string): void;
+        resolve(payload: unknown): void;
         reject(error: Error): void;
         timer: NodeJS.Timeout;
       }
@@ -34,17 +34,29 @@ export class NodeUpgradeCredentialControl {
     if (!pending || pending.id !== envelope.replyTo) return true;
     this.pending = undefined;
     clearTimeout(pending.timer);
-    const payload = envelope.payload as { token?: unknown } | null;
-    if (typeof payload?.token !== 'string' || !/^[A-Za-z0-9_-]{43}$/u.test(payload.token))
-      pending.reject(new Error('NODE_UPGRADE_CREDENTIAL_REJECTED'));
-    else pending.resolve(payload.token);
+    pending.resolve(envelope.payload);
     return true;
   }
 
-  request(attemptId: string): Promise<string> {
+  async request(attemptId: string): Promise<string> {
+    const payload = (await this.requestHandoff(attemptId, false)) as { token?: unknown } | null;
+    if (typeof payload?.token !== 'string' || !/^[A-Za-z0-9_-]{43}$/u.test(payload.token))
+      throw new Error('NODE_UPGRADE_CREDENTIAL_REJECTED');
+    return payload.token;
+  }
+
+  async authorizeLegacy(attemptId: string): Promise<void> {
+    const payload = (await this.requestHandoff(attemptId, true)) as { authorized?: unknown } | null;
+    if (payload?.authorized !== true) throw new Error('NODE_UPGRADE_CREDENTIAL_REJECTED');
+  }
+
+  private requestHandoff(attemptId: string, legacy: boolean): Promise<unknown> {
     if (!this.available || this.pending)
       return Promise.reject(new Error('NODE_UPGRADE_CREDENTIAL_UNAVAILABLE'));
-    const envelope = createEnvelope('node.upgrade.credential.request', { attemptId });
+    const envelope = createEnvelope('node.upgrade.credential.request', {
+      attemptId,
+      ...(legacy ? { legacy: true } : {})
+    });
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending = undefined;

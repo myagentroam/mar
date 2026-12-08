@@ -1,6 +1,6 @@
 ---
 title: Upgrade MyAgentRoam
-lastUpdated: 2026-11-27
+lastUpdated: 2026-12-08
 ---
 
 # Upgrade MyAgentRoam
@@ -29,7 +29,7 @@ The first transition from the combined Server is not a routine automatic upgrade
 6. Supervisor installs the exact package, rebuilds `node-pty` for the target platform, validates the entry point, and switches the child process. A failed installation retains the previous entry.
 7. After reconnection, verify a new session, file read, terminal, and automatic startup after a service or host restart.
 
-The system does not automatically upgrade or downgrade Nodes. **Target npm package unavailable** means the published versions cannot be queried, no stable package satisfies both the Server ceiling and business baseline, or the Server version is invalid. Check the Server version, registry access, network, and publication status, then refresh.
+The system never downgrades Nodes. To enable automatic upgrades, see [Idle auto-upgrade](../administration/nodes-workspaces.md). A Node that supports idle auto-upgrade can use the existing installation path of an older Supervisor. **Target npm package unavailable** means the published versions cannot be queried, no stable package satisfies both the Server ceiling and business baseline, or the Server version is invalid. Check the Server version, registry access, network, and publication status, then refresh.
 
 ## Upgrade status and recovery
 
@@ -40,7 +40,7 @@ The system does not automatically upgrade or downgrade Nodes. **Target npm packa
 - **Completed** means the target Node authenticated on its control connection for this attempt. A later disconnect does not undo that result.
 - **Failed** provides the reason. Inspect Node and Supervisor logs and the result in the Node data directory. Retry only after the old operation has ended and the Node is online; otherwise investigate on the host. Installation failure before the entry switch retains the old entry; a subsequent startup failure does not automatically roll back.
 
-Live progress and the exit-timeout fallback require support from Server, Node, and the Supervisor actually running on the host. Updating only the Node child does not update an already running Supervisor. To enable the capability initially, update Server first, then update the Supervisor startup entry and restart the service in a maintenance window using the platform instructions. An older Supervisor continues the existing upgrade flow without live progress; a previously stuck old process requires separate intervention.
+To upgrade automatically, enable [idle auto-upgrade](../administration/nodes-workspaces.md). A Node that supports idle auto-upgrade can use an older Supervisor's existing install path. Only live progress and the exit-timeout fallback require support from Server, Node, and the Supervisor actually running on the host. Updating only the Node child does not update an already running Supervisor. To enable live progress, update Server first, then update the Supervisor startup entry and restart the service in a maintenance window using the platform instructions. A previously stuck old process requires separate intervention.
 
 If the push action is absent, check that your account can manage that Node, the enterprise License is not frozen, and the Node is online and enabled. Remote upgrade only installs the Node package and switches its child process: it does not install Node.js, configure a system service, elevate permissions, or update Server/Web. Server and Node service accounts must each be able to access the selected npm package.
 

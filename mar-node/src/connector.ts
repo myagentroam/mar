@@ -14,7 +14,7 @@ import { ScheduledExecutionService } from './application/scheduled-execution-ser
 import { isImageAttachment } from './session/attachments.js';
 import { ModelUsageOutbox } from './service/model-usage-outbox.js';
 import { NodeModelUsageService } from './service/model-usage-service.js';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { openJsonlSessionStore } from '@myagentroam/agent/session-store';
 import WebSocket from 'ws';
@@ -593,20 +593,30 @@ export class NodeConnector {
         }
       }
     });
+    const hasLiveUpgradeProgress = options.supervisorUpgradeHandoff !== undefined;
+    const hasLegacyUpgrade =
+      !hasLiveUpgradeProgress &&
+      options.upgradeReady !== undefined &&
+      process.env['MAR_NODE_SUPERVISED'] === '1' &&
+      process.env['MAR_QUICK_START_OWNER'] !== '1';
+    const projectUpgradeMetadata = (metadata: NodeCapabilities['metadata']) =>
+      upgradeMetadata(
+        metadata,
+        this.upgradeCoordinator.snapshot(),
+        hasLiveUpgradeProgress,
+        hasLiveUpgradeProgress || hasLegacyUpgrade,
+        this.upgradeCoordinator.legacyResult()
+      );
     this.upgradeCoordinator = new NodeUpgradeCoordinator(
       () => {
         if (this.config === undefined) throw new Error('NODE_CONFIG_UNAVAILABLE');
         return nodeUpgradeRequestPath(nodeDatabasePath(this.config, this.configPath));
       },
       () => this.runtime.activeExecutionCount(),
-      (status) => {
+      () => {
         this.capabilities = {
           ...this.capabilities,
-          metadata: upgradeMetadata(
-            this.capabilities.metadata,
-            status,
-            options.supervisorUpgradeHandoff !== undefined
-          )
+          metadata: projectUpgradeMetadata(this.capabilities.metadata)
         };
         this.controlChannel?.send('capabilities', this.capabilities);
       },
@@ -636,15 +646,14 @@ export class NodeConnector {
         !this.continuousRunCoordinator.hasPendingDispatches() &&
         !this.scheduledSessions.hasPendingAdmissions() &&
         !this.terminalManager.hasActiveTerminals() &&
-        !this.conversationHosting.hasActiveRuns()
+        !this.conversationHosting.hasActiveRuns(),
+      hasLegacyUpgrade
+        ? (attemptId) => this.upgradeCredentials.authorizeLegacy(attemptId)
+        : undefined
     );
     this.capabilities = {
       ...this.capabilities,
-      metadata: upgradeMetadata(
-        this.capabilities.metadata,
-        this.upgradeCoordinator.snapshot(),
-        options.supervisorUpgradeHandoff !== undefined
-      )
+      metadata: projectUpgradeMetadata(this.capabilities.metadata)
     };
     const detect = options.capabilityDetector ?? detectCapabilitiesAsync;
     this.capabilityDetector = async () => {
@@ -658,11 +667,7 @@ export class NodeConnector {
             scheduledTasks: { apiVersion: scheduledTasksApiVersion },
             durableExecutionInput: true,
             scheduledHourly: true,
-            metadata: upgradeMetadata(
-              capabilities.metadata,
-              this.upgradeCoordinator.snapshot(),
-              options.supervisorUpgradeHandoff !== undefined
-            )
+            metadata: projectUpgradeMetadata(capabilities.metadata)
           })
         )
       );
@@ -1974,11 +1979,7 @@ export class NodeConnector {
       setCapabilities: (capabilities) =>
         (this.capabilities = this.projectRemoteDesktopCapability({
           ...capabilities,
-          metadata: upgradeMetadata(
-            capabilities.metadata,
-            this.upgradeCoordinator.snapshot(),
-            options.supervisorUpgradeHandoff !== undefined
-          )
+          metadata: projectUpgradeMetadata(capabilities.metadata)
         })),
       control: this.controlChannel,
       metrics: this.metrics,
@@ -2393,9 +2394,7 @@ export class NodeConnector {
     this.sessionMessageService.setAccepting(true);
     this.config ??= await loadNodeConfig(this.configPath);
     this.promptCompletion.initializeJournal(nodeDataDirectory(this.config, this.configPath));
-    await this.upgradeCoordinator.loadResult(
-      resolve(dirname(nodeDatabasePath(this.config, this.configPath)), 'upgrade-result.json')
-    );
+    await this.upgradeCoordinator.loadResult();
     await assertLocalSqlitePath(nodeDatabasePath(this.config, this.configPath));
     this.database ??= new NodeDatabase(
       nodeDatabasePath(this.config, this.configPath),

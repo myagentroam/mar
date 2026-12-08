@@ -23,6 +23,23 @@ describe('idle-only upgrade negotiation', () => {
     expect(parsed.metadata?.idleOnlyUpgrade).toBe(true);
   });
 
+  it('decodes idle support and a terminal legacy result without live progress', () => {
+    const metadata = {
+      idleOnlyUpgrade: true,
+      legacyUpgradeResult: { attemptId: '00000000-0000-4000-8000-000000000001', state: 'SUCCEEDED' }
+    };
+    expect(nodeCapabilitiesSchema.parse({ ...capabilities, metadata }).metadata).toEqual(metadata);
+    expect(
+      nodeCapabilitiesSchema.safeParse({
+        ...capabilities,
+        metadata: {
+          ...metadata,
+          legacyUpgradeResult: { ...metadata.legacyUpgradeResult, state: 'FAILED' }
+        }
+      }).success
+    ).toBe(false);
+  });
+
   it('keeps the capability optional so manual-upgrade Nodes stay compatible', () => {
     const parsed = nodeCapabilitiesSchema.parse(capabilities);
     expect(parsed.metadata?.idleOnlyUpgrade).toBeUndefined();

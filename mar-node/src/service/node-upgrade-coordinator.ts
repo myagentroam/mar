@@ -1,14 +1,20 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import type { NodeCapabilities, NodeUpgradeStatus } from '@myagentroam/protocol';
+import type {
+  LegacyNodeUpgradeResult,
+  NodeCapabilities,
+  NodeUpgradeStatus
+} from '@myagentroam/protocol';
 
 const STABLE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
+const ATTEMPT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
 /** Owns upgrade admission, status and the handoff to the existing Supervisor. */
 export class NodeUpgradeCoordinator {
   private status: NodeUpgradeStatus = { state: 'IDLE', updatedAt: Date.now() };
   private timer: NodeJS.Timeout | undefined;
   private attemptId: string | undefined;
+  private completedLegacyUpgrade: LegacyNodeUpgradeResult | undefined;
 
   constructor(
     private readonly requestPath: () => string,
@@ -18,25 +24,56 @@ export class NodeUpgradeCoordinator {
     private readonly now: () => number = Date.now,
     private readonly prepareHandoff?: (attemptId: string, targetVersion: string) => Promise<void>,
     /** Other native work owners, independent of the active Run count above. */
-    private readonly otherWorkIdle?: () => boolean
+    private readonly otherWorkIdle?: () => boolean,
+    private readonly authorizeLegacyHandoff?: (attemptId: string) => Promise<void>
   ) {}
 
   snapshot(): NodeUpgradeStatus {
     return this.status;
   }
 
-  async loadResult(resultPath: string): Promise<void> {
+  legacyResult(): LegacyNodeUpgradeResult | undefined {
+    return this.completedLegacyUpgrade;
+  }
+
+  async loadResult(resultPath = nodeUpgradeResultPath(this.requestPath())): Promise<void> {
+    this.completedLegacyUpgrade = undefined;
     try {
-      const result = JSON.parse(await readFile(resultPath, 'utf8')) as Record<string, unknown>;
+      const result = record(JSON.parse(await readFile(resultPath, 'utf8')));
+      this.completedLegacyUpgrade = await this.matchLegacyResult(result);
       if (result['state'] === 'FAILED' && typeof result['errorCode'] === 'string')
         this.update({
           state: 'FAILED',
           errorCode: result['errorCode'],
           updatedAt: typeof result['updatedAt'] === 'number' ? result['updatedAt'] : this.now()
         });
+      else if (this.completedLegacyUpgrade !== undefined) this.onStatus(this.status);
     } catch {
       // Missing or malformed historical result does not prevent Node startup.
     }
+  }
+
+  private async matchLegacyResult(
+    result: Record<string, unknown>
+  ): Promise<LegacyNodeUpgradeResult | undefined> {
+    try {
+      const marker = record(
+        JSON.parse(await readFile(legacyAttemptPath(this.requestPath()), 'utf8'))
+      );
+      if (typeof marker.attemptId !== 'string' || !ATTEMPT_ID.test(marker.attemptId))
+        return undefined;
+      if (result.state === 'SUCCEEDED' && result.targetVersion === marker.targetVersion)
+        return { attemptId: marker.attemptId, state: 'SUCCEEDED' };
+      if (result.state === 'FAILED')
+        return {
+          attemptId: marker.attemptId,
+          state: 'FAILED',
+          errorCode: upgradeErrorCode(result.errorCode, 'NODE_UPGRADE_INSTALL_FAILED')
+        };
+    } catch {
+      // An unrelated legacy result cannot settle a tracked automatic attempt.
+    }
+    return undefined;
   }
 
   request(data: unknown): {
@@ -54,16 +91,17 @@ export class NodeUpgradeCoordinator {
     if (
       attemptId !== undefined &&
       (typeof attemptId !== 'string' ||
-        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(
-          attemptId
-        ) ||
-        this.prepareHandoff === undefined)
+        !ATTEMPT_ID.test(attemptId) ||
+        (this.prepareHandoff === undefined &&
+          (!idleOnly || this.authorizeLegacyHandoff === undefined)))
     )
       throw new Error('NODE_UPGRADE_REQUEST_INVALID');
-    // An idle-only request needs the supervised handoff and an authoritative idle owner.
+    // Idle admission belongs to the Node even when installation uses the old exit-code path.
     if (idleOnly && (attemptId === undefined || this.otherWorkIdle === undefined))
       throw new Error('NODE_UPGRADE_REQUEST_INVALID');
     if (this.status.state !== 'IDLE' && this.status.state !== 'FAILED') {
+      // A pending untracked manual upgrade is work, not a failed automatic attempt.
+      if (idleOnly && this.attemptId === undefined) throw new Error('NODE_UPGRADE_BUSY');
       if (this.status.targetVersion !== targetVersion || this.attemptId !== attemptId)
         throw new Error('NODE_UPGRADE_ALREADY_PENDING');
       return { status: 'ALREADY_PENDING', targetVersion, activeRunCount: this.activeRunCount() };
@@ -143,24 +181,36 @@ export class NodeUpgradeCoordinator {
       updatedAt: this.now()
     });
     const path = this.requestPath();
-    const temporary = `${path}.${process.pid}.tmp`;
-    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-    await writeFile(
-      temporary,
-      `${JSON.stringify({
+    const markerPath = legacyAttemptPath(path);
+    const attemptId = this.attemptId;
+    const legacy = attemptId !== undefined && this.prepareHandoff === undefined;
+    let writing = false;
+    let failureCode = 'NODE_UPGRADE_HANDOFF_UNAVAILABLE';
+    try {
+      if (legacy) {
+        // Fence an orphaned Server reservation before writing any install intent.
+        await this.authorizeLegacyHandoff!(attemptId);
+      }
+      const createdAt = this.now();
+      writing = true;
+      failureCode = 'NODE_UPGRADE_REQUEST_WRITE_FAILED';
+      if (legacy) {
+        // Isolate the old installer's single result slot before binding it to this attempt.
+        // Its wall-clock timestamp cannot establish freshness across a restart.
+        await rm(nodeUpgradeResultPath(path), { force: true });
+        await writeUpgradeFile(markerPath, { attemptId, targetVersion });
+      } else {
+        await rm(markerPath, { force: true });
+      }
+      this.completedLegacyUpgrade = undefined;
+      await writeUpgradeFile(path, {
         schemaVersion: 1,
         targetVersion,
-        createdAt: this.now(),
-        ...(this.attemptId === undefined ? {} : { attemptId: this.attemptId })
-      })}\n`,
-      { mode: 0o600 }
-    );
-    await rename(temporary, path).catch(async (error) => {
-      await rm(temporary, { force: true });
-      throw error;
-    });
-    try {
-      if (this.attemptId !== undefined) await this.prepareHandoff!(this.attemptId, targetVersion);
+        createdAt,
+        ...(attemptId === undefined || legacy ? {} : { attemptId })
+      });
+      failureCode = 'NODE_UPGRADE_HANDOFF_UNAVAILABLE';
+      if (!legacy && attemptId !== undefined) await this.prepareHandoff!(attemptId, targetVersion);
       this.onReady();
     } catch (error) {
       if (error instanceof Error && error.message === 'NODE_UPGRADE_HANDOFF_UNCERTAIN') {
@@ -173,14 +223,17 @@ export class NodeUpgradeCoordinator {
         });
         return;
       }
-      await rm(path, { force: true });
+      if (writing) {
+        await rm(path, { force: true });
+        if (legacy) await rm(markerPath, { force: true });
+      }
       this.update({
         state: 'FAILED',
         targetVersion,
-        errorCode:
-          error instanceof Error && /^NODE_UPGRADE_[A-Z_]+$/u.test(error.message)
-            ? error.message
-            : 'NODE_UPGRADE_HANDOFF_UNAVAILABLE',
+        errorCode: upgradeErrorCode(
+          error instanceof Error ? error.message : undefined,
+          failureCode
+        ),
         updatedAt: this.now()
       });
     }
@@ -218,28 +271,54 @@ export function nodeUpgradeRequestPath(databasePath: string): string {
   return resolve(dirname(databasePath), 'upgrade-request.json');
 }
 
+function nodeUpgradeResultPath(requestPath: string): string {
+  return resolve(dirname(requestPath), 'upgrade-result.json');
+}
+
 function record(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value))
     throw new Error('NODE_UPGRADE_REQUEST_INVALID');
   return value as Record<string, unknown>;
 }
 
+function legacyAttemptPath(requestPath: string): string {
+  return resolve(dirname(requestPath), 'upgrade-legacy-attempt.json');
+}
+
+async function writeUpgradeFile(path: string, value: object): Promise<void> {
+  const temporary = `${path}.${process.pid}.tmp`;
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  try {
+    await writeFile(temporary, `${JSON.stringify(value)}\n`, { mode: 0o600 });
+    await rename(temporary, path);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
+}
+
+function upgradeErrorCode(value: unknown, fallback: string): string {
+  return typeof value === 'string' && value.length <= 80 && /^NODE_UPGRADE_[A-Z0-9_]+$/u.test(value)
+    ? value
+    : fallback;
+}
+
 export function upgradeMetadata(
   metadata: NodeCapabilities['metadata'],
   status: ReturnType<NodeUpgradeCoordinator['snapshot']>,
-  supervisedHandoffAvailable: boolean
+  supervisedHandoffAvailable: boolean,
+  idleOnlyAvailable = supervisedHandoffAvailable,
+  legacyResult?: LegacyNodeUpgradeResult
 ): NonNullable<NodeCapabilities['metadata']> {
   const next = { ...(metadata ?? {}) };
   if (process.env['MAR_NODE_SUPERVISED'] === '1') next.supervisedUpgrade = true;
   else delete next.supervisedUpgrade;
-  // Both capabilities are provided together by this Node's supervised handoff.
-  if (supervisedHandoffAvailable) {
-    next.upgradeProgress = { apiVersion: 1 };
-    next.idleOnlyUpgrade = true;
-  } else {
-    delete next.upgradeProgress;
-    delete next.idleOnlyUpgrade;
-  }
+  if (supervisedHandoffAvailable) next.upgradeProgress = { apiVersion: 1 };
+  else delete next.upgradeProgress;
+  if (idleOnlyAvailable) next.idleOnlyUpgrade = true;
+  else delete next.idleOnlyUpgrade;
+  if (legacyResult !== undefined) next.legacyUpgradeResult = legacyResult;
+  else delete next.legacyUpgradeResult;
   const attemptId = process.env['MAR_NODE_UPGRADE_ATTEMPT_ID'];
   if (supervisedHandoffAvailable && attemptId && /^[0-9a-f-]{36}$/iu.test(attemptId))
     next.upgradeAttemptId = attemptId;
