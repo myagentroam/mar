@@ -44,6 +44,8 @@ Signatures show the resolved value after \`await\` (\`app.where()\` is synchrono
 
 Where supported, input options accept \`delivery_mode\`: omit it for Cua's background-preferred default; \`'background'\` rules out escalation even if the operator enabled it, and \`'foreground'\` explicitly uses foreground input.
 
+Repeated window-targeted pointer actions can incur per-action overhead; pointer actions with \`scope: 'desktop'\` use the real foreground pointer without targeting a window.
+
 Some background routes require accessibility. A newer snapshot of the same window invalidates the old element token. The Driver requires a capture of the target window before accepting a window-coordinate click; without a current frame, capture the window again. For coordinates from a zoomed image, pass \`from_zoom: true\` to the click. If an action replaces or closes a window, the window list can show that transition without reading the old window.
 
 ### Driver tools without a dedicated script method
