@@ -29,6 +29,7 @@ test('Git Changes combines file states and confirms restore to HEAD', async ({
     { path: 'docs/design/WEB_WORKBENCH.md', state: 'UNSTAGED', change: 'MODIFIED' },
     { path: 'docs/design/new-staged.md', state: 'STAGED', change: 'ADDED' },
     { path: 'docs/design/notes.md', state: 'UNTRACKED', change: 'ADDED' },
+    { path: 'docs/design/guides/authoring.md', state: 'UNTRACKED', change: 'ADDED' },
     { path: 'src/workspace/git.ts', state: 'UNSTAGED', change: 'MODIFIED' },
     { path: 'properties/local.md', state: 'UNTRACKED', change: 'ADDED' },
     { path: 'properties/other.md', state: 'UNTRACKED', change: 'ADDED' },
@@ -129,6 +130,35 @@ test('Git Changes combines file states and confirms restore to HEAD', async ({
   ).toHaveCount(1);
   const dualState = inspector.locator('.change-entry').filter({ hasText: 'SCHEDULED_SESSIONS.md' });
   const singleState = inspector.locator('.change-entry').filter({ hasText: 'WEB_WORKBENCH.md' });
+  const treeLayout = (path: Locator) =>
+    path.evaluate((element) => {
+      const icon = element.querySelector('.file-type-icon')!.getBoundingClientRect();
+      const name = element.querySelector('.change-tree-name, .change-file-name')!;
+      const arrow = element.querySelector('.mar-icon')?.getBoundingClientRect();
+      return {
+        iconX: icon.left,
+        nameX: name.getBoundingClientRect().left,
+        arrowGap: arrow ? icon.left - arrow.right : null
+      };
+    });
+  const rootFolder = await treeLayout(directory());
+  const rootFile = await treeLayout(
+    inspector.locator('.change-path').filter({ has: page.getByText('draft.md', { exact: true }) })
+  );
+  const nestedFolder = await treeLayout(
+    inspector.getByRole('button', { name: 'guides', exact: true })
+  );
+  const nestedFile = await treeLayout(singleState.locator('.change-path'));
+  for (const [folder, file] of [
+    [rootFolder, rootFile],
+    [nestedFolder, nestedFile]
+  ] as const) {
+    expect(folder.iconX).toBeCloseTo(file.iconX, 1);
+    expect(folder.nameX).toBeCloseTo(file.nameX, 1);
+    expect(folder.arrowGap).toBeGreaterThan(0);
+    expect(folder.arrowGap).toBeLessThanOrEqual(4);
+  }
+  expect(nestedFolder.iconX - rootFolder.iconX).toBeCloseTo(8, 1);
   await expect(dualState.locator('.change-layer-status')).toHaveText('S W');
   await expect(singleState.locator('.change-layer-status')).toHaveText('W');
   const statusLayout = (row: typeof singleState) =>
@@ -347,6 +377,36 @@ test('Git Changes combines file states and confirms restore to HEAD', async ({
   await expect(
     inspector.getByRole('button', { name: '删除未跟踪文件 properties/local.md' })
   ).toBeVisible();
+
+  // A file at each ancestor prevents the fixture from collapsing into one compact directory.
+  const segments = Array.from({ length: 12 }, (_, index) => `level-${index + 1}`);
+  const deepPath = segments.join('/');
+  remaining = [
+    ...segments.slice(1).map((_, index) => `${segments.slice(0, index + 1).join('/')}/change.md`),
+    `${deepPath}/peer.md`,
+    `${deepPath}/examples/sample.ts`
+  ].map((path) => ({ path, state: 'UNSTAGED', change: 'MODIFIED', diffAvailable: true }));
+  restoreToHead = true;
+  inspector = await open();
+  const deepFolderPath = inspector.getByRole('button', { name: 'examples', exact: true });
+  const peerFilePath = inspector
+    .locator('.change-path')
+    .filter({ has: page.getByText('peer.md', { exact: true }) });
+  const deepFilePath = inspector
+    .locator('.change-path')
+    .filter({ has: page.getByText('sample.ts', { exact: true }) });
+  for (const width of [280, 340]) {
+    await inspector.evaluate((element, size) => {
+      (element as HTMLElement).style.width = `${size}px`;
+    }, width);
+    const folder = await treeLayout(deepFolderPath);
+    // At the cap, both a sibling file and a deeper file use the same indentation.
+    for (const path of [peerFilePath, deepFilePath]) {
+      const file = await treeLayout(path);
+      expect(file.iconX).toBeCloseTo(folder.iconX, 1);
+      expect(file.nameX).toBeCloseTo(folder.nameX, 1);
+    }
+  }
 });
 
 test('Busy session list blocks its context menu through every trigger', async ({ page }) => {
