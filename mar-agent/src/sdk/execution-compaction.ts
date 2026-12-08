@@ -1,7 +1,7 @@
 import { splitContextualPrompt } from '../runtime/context/contextual-blocks.js';
 import { AgentError } from '../error.js';
 import { compactSnapshotAnchor } from '../runtime/compaction/retained-context.js';
-import { buildCompactedHistory } from '../runtime/compaction/history.js';
+import { buildCompactedHistory, DEFAULT_COMPACTION_FOCUS } from '../runtime/compaction/history.js';
 import type { SessionModelMessage, SessionModelRequest } from '../session/model-request.js';
 import type { SessionRecord } from '../session/record-contract.js';
 import type { SessionStore } from '../session/store/contracts.js';
@@ -92,8 +92,11 @@ export function createExecutionCompaction(ports: {
     const { messages, modelContext } = ports;
     if (messages.length < 2) return false;
     const manual = ports.mode === 'compact' || input.manual === true;
-    // Manual Compact bypasses the watermark, not the existing closed snapshot.
-    const saved = manual || input.usePrepared ? validPrepared() : undefined;
+    // Decide after middleware: a prepared summary cannot honor a new focus.
+    const focus = input.focus?.trim() || DEFAULT_COMPACTION_FOCUS;
+    const saved = (manual ? focus === DEFAULT_COMPACTION_FOCUS : input.usePrepared)
+      ? validPrepared()
+      : undefined;
     const cutoff = Math.min(ports.boundary(), messages.length);
     const current = messages[cutoff - 1];
     const retainCurrent = !manual && current?.role === 'user' && current.contextKind === undefined;

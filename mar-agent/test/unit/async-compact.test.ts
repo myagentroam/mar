@@ -327,9 +327,19 @@ describe('asynchronous Compact', () => {
     ).toEqual(['tool_call', 'tool']);
   });
 
-  it.each(['same model', 'changed model', 'manual'] as const)(
+  it.each([
+    'same model',
+    'changed model',
+    'manual',
+    'manual with focus',
+    'manual with middleware focus'
+  ] as const)(
     'persists without installing, then handles a cold continuation with %s',
     async (next) => {
+      const focused = next === 'manual with focus' || next === 'manual with middleware focus';
+      const manual = next === 'manual' || focused;
+      const focus = 'Keep the experiment results and measurements.';
+      let rewriteFocus = false;
       const model: AgentModelConfiguration =
         next === 'changed model'
           ? {
@@ -354,7 +364,7 @@ describe('asynchronous Compact', () => {
             expect(request.messages.some((m) => m.contextKind === 'summary')).toBe(false);
             return response('UNCOMPRESSED_BEFORE_RESTART', 8999);
           }
-          if (index === 4 && next !== 'manual') {
+          if (index === 4 && !manual) {
             expect(request.messages.some((m) => m.content === 'UNCOMPRESSED_BEFORE_RESTART')).toBe(
               true
             );
@@ -366,7 +376,21 @@ describe('asynchronous Compact', () => {
           }
           return response('finished', 100);
         },
-        async () => ({ summary: `HANDOFF_${f.generations()}` })
+        async (_signal, input) => {
+          if (input.reason === 'manual') {
+            expect(input.focus).toBe(focus);
+            expect(
+              input.messages.some((message) => message.content === 'UNCOMPRESSED_BEFORE_RESTART')
+            ).toBe(true);
+          }
+          return { summary: `HANDOFF_${f.generations()}` };
+        },
+        (context) => {
+          if (next === 'manual with middleware focus')
+            context.hooks.intercept('session.compact', (input, _call, forward) =>
+              forward(rewriteFocus ? { ...input, focus } : input)
+            );
+        }
       );
       await f.session.run({ prompt: 'Seed' }).result();
       expect(await f.session.run({ prompt: 'First work' }).result()).toMatchObject({
@@ -378,38 +402,41 @@ describe('asynchronous Compact', () => {
         expect(before.filter((r) => r.type === 'compact.prepared')).toHaveLength(1);
         expect(before.some((r) => r.type === 'compact.completed')).toBe(false);
         const resumed = await f.reopen(model);
+        rewriteFocus = true;
         const result = await (
-          next === 'manual' ? resumed.compact() : resumed.run({ prompt: 'Second work' })
+          manual
+            ? resumed.compact(next === 'manual with focus' ? { prompt: focus } : undefined)
+            : resumed.run({ prompt: 'Second work' })
         ).result();
         expect(result.status).toBe('completed');
         const records = await store.read(f.session.id);
         const checkpoints = records.filter((r) => r.type === 'compact.completed');
         expect(checkpoints).toHaveLength(1);
         expect(checkpoints[0]).toMatchObject({
-          payload: { summary: 'HANDOFF_1', automatic: next !== 'manual' }
+          payload: { summary: focused ? 'HANDOFF_2' : 'HANDOFF_1', automatic: !manual }
         });
-        expect(f.generations()).toBe(1);
-        const tail =
-          next === 'manual'
-            ? (
-                await restoreMessages(
-                  store,
-                  f.session.id,
-                  (await store.readExecutionState(f.session.id)).contextRecords,
-                  { includeImages: false }
-                )
-              ).messages
-            : f.requests.at(-1)!.messages;
+        expect(f.generations()).toBe(focused ? 2 : 1);
+        const tail = manual
+          ? (
+              await restoreMessages(
+                store,
+                f.session.id,
+                (await store.readExecutionState(f.session.id)).contextRecords,
+                { includeImages: false }
+              )
+            ).messages
+          : f.requests.at(-1)!.messages;
+        expect(tail.filter((m) => m.contextKind === 'summary')).toHaveLength(1);
+        if (focused) return;
         expect(tail.filter((m) => m.content === 'UNCOMPRESSED_BEFORE_RESTART')).toHaveLength(1);
         const tailCalls = ['before-restart'];
-        if (next !== 'manual') tailCalls.push('after-restart');
+        if (!manual) tailCalls.push('after-restart');
         if (next === 'changed model') tailCalls.push('current-hard-watermark');
         for (const callId of tailCalls)
           expect(tail.filter((m) => m.callId === callId).map((m) => m.role)).toEqual([
             'tool_call',
             'tool'
           ]);
-        expect(tail.filter((m) => m.contextKind === 'summary')).toHaveLength(1);
       } finally {
         await store.close();
       }
@@ -1432,20 +1459,29 @@ describe('asynchronous Compact', () => {
   });
 
   it.each([
-    ['sdk', false],
-    ['sdk', true],
-    ['core', false],
-    ['core', true]
+    ['sdk', false, false],
+    ['sdk', true, false],
+    ['sdk', true, true],
+    ['core', false, false],
+    ['core', true, false],
+    ['core', true, true]
   ] as const)(
-    'honors a %s manual Compact admitted by request middleware (candidate ready: %s)',
-    async (api, ready) => {
+    'honors a %s manual Compact admitted by request middleware (candidate ready: %s, custom focus: %s)',
+    async (api, ready, focused) => {
       const release = barrier();
       const hookEntered = barrier();
       const continueHook = barrier();
+      const focus = 'Preserve the evidence read in this turn.';
+      const summary = focused ? 'FOCUSED_HANDOFF' : 'LATE_BLOCKING_HANDOFF';
+      const reuse = ready && !focused;
       const f = await fixture(
         (_request, index) => (index === 2 ? readCall('read', 8500) : response('answer', 100)),
-        async () => {
+        async (_signal, input) => {
           await release.promise;
+          if (focused && input.reason === 'manual') {
+            expect(input.focus).toBe(focus);
+            return { summary };
+          }
           return { summary: 'LATE_BLOCKING_HANDOFF' };
         }
       );
@@ -1465,8 +1501,9 @@ describe('asynchronous Compact', () => {
               )
             );
           }
-          if (api === 'sdk') blocking = f.session.compact({ async: false });
-          else await f.context().session!.compact({ async: false });
+          if (api === 'sdk')
+            blocking = f.session.compact({ async: false, ...(focused ? { prompt: focus } : {}) });
+          else await f.context().session!.compact({ async: false, ...(focused ? { focus } : {}) });
           release.release();
         }
         return next(request);
@@ -1492,13 +1529,11 @@ describe('asynchronous Compact', () => {
               .some((entry) => entry.status === 'completed' && entry.changed === true)
           ).toBe(true);
         expect(f.requests).toHaveLength(3);
-        expect(
-          f.requests[2]!.messages.some((message) =>
-            message.content.includes('LATE_BLOCKING_HANDOFF')
-          )
-        ).toBe(true);
-        expect(f.generations()).toBe(ready ? 1 : 2);
-        if (ready) {
+        expect(f.requests[2]!.messages.some((message) => message.content.includes(summary))).toBe(
+          true
+        );
+        expect(f.generations()).toBe(reuse ? 1 : 2);
+        if (reuse) {
           const installed = f.host.events.findLast((event) => event.type === 'context.compacted');
           expect(installed).toMatchObject({ async: false, retainedContext: true });
           expect(f.host.events).not.toContainEqual(
@@ -1510,7 +1545,7 @@ describe('asynchronous Compact', () => {
         }
         const dispatched = await f.context().session.captureRequest();
         expect(dispatched).not.toEqual(before);
-        expect(JSON.stringify(dispatched!.request)).toContain('LATE_BLOCKING_HANDOFF');
+        expect(JSON.stringify(dispatched!.request)).toContain(summary);
         const store = await JsonlSessionStore.open(f.home);
         try {
           const records = await store.read(f.session.id);
@@ -1518,12 +1553,12 @@ describe('asynchronous Compact', () => {
           const restored = await restoreMessages(store, f.session.id, records, {
             includeImages: false
           });
-          if (ready)
+          if (reuse)
             expect(
               restored.messages.filter((message) => message.callId === 'read').map((m) => m.role)
             ).toEqual(['tool_call', 'tool']);
           expect(
-            restored.messages.filter((message) => message.content.includes('LATE_BLOCKING_HANDOFF'))
+            restored.messages.filter((message) => message.content.includes(summary))
           ).toHaveLength(1);
         } finally {
           await store.close();
