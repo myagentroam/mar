@@ -1,3 +1,5 @@
+import type { MarAgentContextGcMode } from '@myagentroam/protocol';
+
 export type RunnerId = 'codex' | 'claude-code' | 'opencode' | 'mar-agent';
 
 /** The only foreground selection identity in Work mode. */
@@ -127,6 +129,7 @@ export interface RunnerProfile {
     readonly isDefault?: boolean;
     readonly defaultEffort?: string;
     readonly subagentModel?: boolean;
+    readonly contextGcMode?: MarAgentContextGcMode;
   }[];
   readonly accessOptions: readonly {
     readonly id: string;

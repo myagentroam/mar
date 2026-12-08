@@ -159,7 +159,13 @@ describe('MAR Agent child model profile', () => {
     };
     runner.configureModels([
       { ...base, id: 'conversation', conversationModel: true, subagentModel: false },
-      { ...base, id: 'delegation', conversationModel: true, subagentModel: true },
+      {
+        ...base,
+        id: 'delegation',
+        conversationModel: true,
+        subagentModel: true,
+        contextGcMode: 'with_thought'
+      },
       { ...base, id: 'not-conversation', conversationModel: false, subagentModel: true },
       { ...base, id: 'disabled', conversationModel: true, subagentModel: true, enabled: false }
     ]);
@@ -173,12 +179,14 @@ describe('MAR Agent child model profile', () => {
     });
     expect(profile).toBeDefined();
     expect(
-      runnerProfileSchema
-        .parse(profile)
-        .models.map(({ id, subagentModel }) => ({ id, subagentModel }))
+      runnerProfileSchema.parse(profile).models.map(({ id, subagentModel, contextGcMode }) => ({
+        id,
+        subagentModel,
+        contextGcMode
+      }))
     ).toEqual([
-      { id: 'conversation', subagentModel: false },
-      { id: 'delegation', subagentModel: true }
+      { id: 'conversation', subagentModel: false, contextGcMode: 'off' },
+      { id: 'delegation', subagentModel: true, contextGcMode: 'auto' }
     ]);
   });
 });

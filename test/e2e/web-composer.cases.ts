@@ -1678,7 +1678,9 @@ test('Composer displays Node-reported context usage and compacts only after conf
         model: 'GPT-5.6 Sol',
         usedTokens: 156_000,
         maxTokens: 258_400,
-        percentage: 60.4
+        percentage: 60.4,
+        gcCount: 3,
+        gcReclaimedTokens: 12_000
       },
       conversation: {
         unit: 'SEGMENT',
@@ -1735,7 +1737,7 @@ test('Composer displays Node-reported context usage and compacts only after conf
     confirmation.getByText('确定压缩当前会话的上下文吗？', { exact: true })
   ).toBeVisible();
   await expect(confirmation).toContainText('上下文窗口：156k / 258k tokens (60.4%)');
-  await expect(confirmation).toContainText('GC：0 次 · 0 tokens');
+  await expect(confirmation).not.toContainText('GC：');
   const working = page.locator('.composer-working');
   await Promise.all([
     page.waitForResponse((item) => item.url().includes('/commands')),
