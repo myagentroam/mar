@@ -1,7 +1,6 @@
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { windowsIndicatorScript } from './indicator/windows.js';
 
 /** Task-owned visible marker; the helper's stdin is its lifetime signal. */
 export interface ComputerUseIndicator {
@@ -16,17 +15,8 @@ export async function startComputerUseIndicator(
   const x11 =
     process.platform === 'linux' && process.env.DISPLAY?.trim() && !process.env.WAYLAND_DISPLAY;
   if (!windows && !x11 && process.platform !== 'darwin') return undefined;
-  const command = windows ? 'powershell.exe' : join(runtimeDirectory, 'mar-computer-use-indicator');
-  const args = windows
-    ? [
-        '-NoProfile',
-        '-NonInteractive',
-        '-STA',
-        '-EncodedCommand',
-        Buffer.from(windowsIndicatorScript(), 'utf16le').toString('base64')
-      ]
-    : [];
-  const child = spawn(command, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const command = join(runtimeDirectory, `mar-computer-use-indicator${windows ? '.exe' : ''}`);
+  const child = spawn(command, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   child.stdin.on('error', () => {});
   let diagnostic = '';
   child.stderr.setEncoding('utf8');

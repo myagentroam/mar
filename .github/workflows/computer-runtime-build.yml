@@ -74,14 +74,20 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
+          import { execFileSync } from 'node:child_process';
           import { resolve } from 'node:path';
           import { pathToFileURL } from 'node:url';
           import { readComputerUseRuntimeLock, verifyPreparedComputerUseRuntime } from './scripts/prepare-computer-use-runtime.mjs';
+          import { computerUseIndicatorFilename } from './scripts/computer-use-runtime/build-native.mjs';
           const lock = await readComputerUseRuntimeLock();
           const target = process.env.TARGET;
           const root = resolve('test/runs/computer-runtime', target);
           assert.equal(target, `${process.platform}-${process.arch}`);
           await verifyPreparedComputerUseRuntime(root, lock, target);
+          if (process.platform === 'win32') {
+            const helper = resolve(root, computerUseIndicatorFilename(process.platform));
+            assert.equal(execFileSync(helper, ['--version'], { encoding: 'utf8', timeout: 5000, windowsHide: true }).trim(), 'mar-computer-use-indicator');
+          }
           const { CuaDriver } = await import(pathToFileURL(resolve(root, lock.entry)).href);
           const driver = CuaDriver.create({ embedded: true });
           try {

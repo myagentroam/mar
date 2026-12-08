@@ -34,9 +34,15 @@ class GatedAdapter implements ComputerAdapter {
   failClose: Error | undefined;
   gate: Promise<void> | undefined;
   run: ScriptRunResult = { report: report(), images: [], uncertain: false };
-  validateDesktop = () => Promise.resolve();
+  preparation: Promise<void> | undefined;
 
-  async runScript(input: { readonly timeoutMs: number }): Promise<ScriptRunResult> {
+  async runScript(input: {
+    readonly timeoutMs: number;
+    readonly signal: AbortSignal;
+  }): Promise<ScriptRunResult> {
+    if (this.preparation !== undefined) await this.preparation;
+    if (input.signal.aborted)
+      throw new ComputerUseError('COMPUTER_STOPPED_BEFORE_DISPATCH', 'stopped');
     this.scripts += 1;
     this.timeouts.push(input.timeoutMs);
     await this.gate;
@@ -111,7 +117,7 @@ describe('Computer Use managed asynchronous tasks', () => {
   it('reports an explicit pre-dispatch cancellation to the model without a script receipt', async () => {
     const validating = gate();
     const adapter = new GatedAdapter();
-    adapter.validateDesktop = () => validating.promise;
+    adapter.preparation = validating.promise;
     const provider = new MarComputerUseProvider(configuration, {
       probe: async () => ({
         available: true,
@@ -241,10 +247,10 @@ describe('Computer Use managed asynchronous tasks', () => {
     ).rejects.toMatchObject({ code: 'COMPUTER_UNAVAILABLE' });
   });
 
-  it('yields during desktop validation but holds the lease until the task settles', async () => {
+  it('yields during Driver preparation but holds the lease until the task settles', async () => {
     const { adapter, provider, execution } = setup();
     const validating = gate();
-    adapter.validateDesktop = () => validating.promise;
+    adapter.preparation = validating.promise;
     const binding = await bind(provider, execution);
     const other = await bind(provider, execution, 'session-2');
     try {
