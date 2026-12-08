@@ -444,6 +444,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
           code === 'NODE_REQUEST_TIMEOUT' ||
           code === 'NETWORK_UNAVAILABLE' ||
           code === 'REQUEST_FAILED_502' ||
+          code === 'REQUEST_FAILED_503' ||
           code === 'REQUEST_FAILED_504' ||
           error instanceof SyntaxError ||
           error instanceof TypeError

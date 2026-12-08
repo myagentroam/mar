@@ -106,6 +106,7 @@ describe('Public Workbench Real-Time Connection', () => {
     }
     vi.stubGlobal('WebSocket', FakeWebSocket);
     vi.stubGlobal('window', { location: { origin: 'https://console.example' } });
+    const onDisconnected = vi.fn();
     const service = createWorkbenchLiveService({
       canConnect: () => true,
       onEvent: vi.fn(),
@@ -113,6 +114,7 @@ describe('Public Workbench Real-Time Connection', () => {
       onNodeConnection: vi.fn(),
       onNodeReplaced: vi.fn(),
       onReconnect: vi.fn(),
+      onDisconnected,
       onUnauthenticated: vi.fn(),
       onInvalidMessage: vi.fn()
     });
@@ -140,6 +142,7 @@ describe('Public Workbench Real-Time Connection', () => {
       await expect(service.waitForReady()).resolves.toBe(true);
 
       service.reconnect();
+      expect(onDisconnected).toHaveBeenCalledOnce();
       const replacement = service.waitForReady();
       const resumed = vi.fn();
       void replacement.then(resumed);

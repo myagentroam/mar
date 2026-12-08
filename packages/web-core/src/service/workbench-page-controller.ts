@@ -327,7 +327,7 @@ export function createWorkbenchPageController<
         signal,
         onProgress
       ),
-    workbenchConnectionId: () => workbenchConnectionId.value,
+    workbenchConnectionId: readyWorkbenchConnectionId,
     heartbeatMs: SESSION_WATCH_HEARTBEAT_MS,
     requestTimeoutMs: SESSION_WATCH_REQUEST_TIMEOUT_MS,
     confirmationTimeoutMs: SESSION_WATCH_CONFIRMATION_TIMEOUT_MS
@@ -457,6 +457,11 @@ export function createWorkbenchPageController<
     close: closeWorkbenchSocket
   } = workbenchLiveConnection;
 
+  function readyWorkbenchConnectionId(): string | undefined {
+    // A retained logical ID is only a resume candidate until the next socket is ready.
+    return workbenchLiveConnection.connected.value ? workbenchConnectionId.value : undefined;
+  }
+
   const directTransport = createWorkbenchDirectTransportCoordinator({
     http: workbenchHttpService.request,
     nodes: () => nodes.value,
@@ -486,8 +491,7 @@ export function createWorkbenchPageController<
     ...(options.pwaApplication === undefined
       ? {}
       : { activeDownloadWorker: options.pwaApplication.activeWorker }),
-    connectionId: () =>
-      workbenchLiveConnection.connected.value ? workbenchConnectionId.value : undefined
+    connectionId: readyWorkbenchConnectionId
   });
   watch(
     workspaceTarget,
@@ -888,7 +892,7 @@ export function createWorkbenchPageController<
     notice,
     errorMessage: message,
     ensureDraftSupported: (profiles) => ensureDraftRunnerSupported(profiles),
-    connectionId: () => workbenchConnectionId.value,
+    connectionId: readyWorkbenchConnectionId,
     workspaceRevision: workspaceSelection.currentSelectionRevision,
     completion: {
       client: completionClient,
@@ -1708,7 +1712,7 @@ export function createWorkbenchPageController<
     workspaces,
     heartbeatMs: WORKSPACE_WATCH_HEARTBEAT_MS,
     enabled: () => true,
-    workbenchConnectionId: () => workbenchConnectionId.value,
+    workbenchConnectionId: readyWorkbenchConnectionId,
     request,
     onSnapshot: workspaceWatchProjection.accept
   });

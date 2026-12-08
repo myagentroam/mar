@@ -344,15 +344,27 @@ vi.mock('../../src/service/workbench-live-service.js', async (original) => {
   const actual = await original<typeof import('../../src/service/workbench-live-service.js')>();
   return {
     createWorkbenchLiveService: (options: Parameters<typeof createWorkbenchLiveService>[0]) => {
-      captured.live = options;
       if (captured.useRealWatches) {
+        captured.live = options;
         return (captured.liveConnection = actual.createWorkbenchLiveService({
           ...options,
           canConnect: () => true
         }));
       }
+      const connected = ref(false);
+      captured.live = {
+        ...options,
+        onReady: (id, resumed) => {
+          connected.value = true;
+          options.onReady?.(id, resumed);
+        },
+        onDisconnected: () => {
+          connected.value = false;
+          options.onDisconnected?.();
+        }
+      };
       return {
-        connected: ref(false),
+        connected,
         waitForReady: captured.waitForReady,
         restore: vi.fn(),
         connect: captured.connectLive,
@@ -2778,9 +2790,14 @@ describe('Workbench controller composition behavior', () => {
         expect(page.mainPaneController.state.conversation.loadingInitial.value).toBe(false);
     }
   );
-  it.each(['initial Watch failure', 'session promoted to Main'] as const)(
-    'uses the current Aside session group for notifications after reconnect: %s',
-    async (scenario) => {
+  it.each([
+    ['page reconnect', 'initial Watch failure'],
+    ['page reconnect', 'session promoted to Main'],
+    ['Node resync', 'initial Watch failure'],
+    ['Node resync', 'session promoted to Main']
+  ] as const)(
+    'uses the current Aside session group for notifications after %s: %s',
+    async (recovery, scenario) => {
       const { page } = controller();
       const initialFailure = scenario === 'initial Watch failure';
       const previousGroup = initialFailure ? 'MAIN' : 'CHILD';
@@ -2797,16 +2814,18 @@ describe('Workbench controller composition behavior', () => {
       await captured.seedNodes!([{ ...node, nodeAppVersion: '0.11.69' }]);
       captured.setTarget!(workspace);
       captured.setWorkspaces!([{ id: workspace.workspaceId, path: '/project', kind: 'DIRECTORY' }]);
-      await captured.seedManifest!({
+      const manifest = {
         manifestVersion: 1,
         observedAt: 1,
         conversation: { available: true, reasonCode: null },
         sessionGroups: { apiVersion: 1 },
         sessionAside: { apiVersion: 1 }
-      });
+      } as const;
+      await captured.seedManifest!(manifest);
       page.sessionList.selectWorkspaceSessionGroup(previousGroup);
       const requests: { watchId: string; workbenchConnectionId: string }[] = [];
       vi.mocked(fetch).mockImplementation(async (input, init) => {
+        if (String(input).endsWith('/workbench-capabilities')) return Response.json({ manifest });
         if (String(input).endsWith(`/${session.id}/watch`) && init?.method === 'POST') {
           const body = JSON.parse(String(init.body));
           requests.push(body);
@@ -2846,12 +2865,25 @@ describe('Workbench controller composition behavior', () => {
         await vi.waitFor(() => expect(conversation.loadingInitial.value).toBe(false));
       }
 
-      captured.live!.onReady?.('connection-b', false);
+      if (recovery === 'Node resync') {
+        captured.live!.onResyncRequired('another-node');
+        await flushComponent();
+        expect(requests).toHaveLength(1);
+        captured.live!.onResyncRequired(node.id);
+      } else captured.live!.onReady?.('connection-b', false);
       await vi.waitFor(() => expect(requests).toHaveLength(2));
+      expect(requests[1]!.watchId).not.toBe(requests[0]!.watchId);
+      expect(requests[1]!.workbenchConnectionId).toBe(
+        recovery === 'Node resync' ? 'connection-a' : 'connection-b'
+      );
+      const renderVersion = conversation.initialRenderVersion.value;
       snapshot(requests[0]!, 'CHILD');
-      expect(conversation.initialLoadFailed.value).toBe(initialFailure);
+      expect(conversation.initialRenderVersion.value).toBe(renderVersion);
+      if (recovery === 'page reconnect')
+        expect(conversation.initialLoadFailed.value).toBe(initialFailure);
       snapshot(requests[1]!, currentGroup);
       await flushComponent();
+      conversation.confirmInitialRender(conversation.initialRenderVersion.value);
       expect(conversation.initialLoadFailed.value).toBe(false);
       expect(conversation.initialFailureCause.value).toBeUndefined();
       expect(page.sessionList.workspaceSessionGroup).toBe(previousGroup);

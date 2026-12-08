@@ -1,6 +1,12 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import { emitMockSessionEvent, mockConsoleApi, json, write } from './support/web-console-api.js';
+import {
+  emitMockSessionEvent,
+  fulfillMockSessionWatch,
+  mockConsoleApi,
+  json,
+  write
+} from './support/web-console-api.js';
 import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
 import { createWorkbenchNotificationProxy } from './support/workbench-notification-proxy.js';
 
@@ -1151,6 +1157,125 @@ test('Admin Console renders controlled Sessions, Runs, approvals, and text event
       expect.objectContaining({ url: expect.stringContaining('/decision'), csrf: 'csrf-1' })
     ])
   );
+});
+
+test('Same-connection recovery shows the committed user message after a send timeout without resending', async ({
+  page
+}) => {
+  const session = {
+    id: 'session-1',
+    workspaceId: 'workspace-1',
+    runner: 'codex',
+    externalSessionId: 'vscode-thread-1',
+    activity: 'IDLE',
+    control: { level: 'MANAGED', capabilities: ['history.read', 'turn.start'] }
+  };
+  const text = 'Message committed despite a lost receipt';
+  let clientMessageId: string | undefined;
+  let sends = 0;
+  const watchIds: string[] = [];
+  await mockConsoleApi(
+    page,
+    'MANAGED',
+    ['history.read', 'turn.start'],
+    [],
+    'GIT_WORKSPACE',
+    true,
+    'IDLE'
+  );
+  await page.route('**/api/agent-sessions/session-1/messages', (route) => {
+    sends++;
+    clientMessageId = route.request().postDataJSON().clientMessageId;
+    return json(
+      route,
+      { error: 'NODE_REQUEST_TIMEOUT', message: 'The Node request timed out.' },
+      504
+    );
+  });
+  await page.route('**/api/agent-sessions/session-1/watch*', (route) => {
+    if (route.request().method() === 'DELETE') return json(route, { unwatched: true });
+    const { mode, watchId } = route.request().postDataJSON();
+    if (mode === 'renew') return route.fulfill({ status: 204 });
+    watchIds.push(watchId);
+    const sequence = clientMessageId === undefined ? 1 : 2;
+    const turn = {
+      sessionId: session.id,
+      turnId: 'turn-timeout',
+      runId: null,
+      startedAt: 2,
+      completedAt: 3
+    };
+    return fulfillMockSessionWatch(page, route, session, {
+      kind: 'session-watch-snapshot',
+      sequence,
+      session,
+      runs: [],
+      queue: { version: 0, paused: false, items: [] },
+      context: null,
+      conversation: {
+        unit: 'SEGMENT',
+        source: 'official',
+        nextCursor: null,
+        snapshotSequence: sequence,
+        segments:
+          clientMessageId === undefined
+            ? []
+            : [
+                {
+                  ...turn,
+                  id: 'turn-timeout:segment:0',
+                  index: 0,
+                  status: 'SUCCEEDED',
+                  items: [
+                    {
+                      ...turn,
+                      id: 'user-timeout',
+                      parentItemId: null,
+                      sourceSequence: null,
+                      revision: 1,
+                      kind: 'user_message',
+                      status: 'COMPLETED',
+                      payload: { clientMessageId, text, contexts: [], delivery: 'ACCEPTED' }
+                    }
+                  ]
+                }
+              ]
+      }
+    });
+  });
+  await page.goto('/console');
+  await page.getByRole('button', { name: '进入控制台' }).click();
+  await page.getByRole('button', { name: '工作', exact: true }).click();
+  await page
+    .locator('.workspace-tree')
+    .getByRole('button', { name: /node-1/ })
+    .click();
+  await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
+  await page.locator('.session-row[data-session-id="session-1"] .session-link').click();
+  await expect.poll(() => watchIds.length).toBe(1);
+  const composer = page.getByRole('textbox', { name: '输入消息' });
+  await composer.fill(text);
+  await composer.press('Enter');
+  await expect(
+    page.getByText('未能确认消息是否已保存。请先检查会话记录，再决定是否重发。')
+  ).toBeVisible();
+  await expect(composer).toHaveValue(text);
+  const bubble = page.locator('.conversation-item.user_message').filter({ hasText: text });
+  await expect(bubble).toHaveCount(0);
+
+  // Replacing a still-open socket also leaves a gap, e.g. when the browser no longer gets pongs.
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __consoleMockWorkbenchWebSocket: { resumeAsResumed: boolean };
+      }
+    ).__consoleMockWorkbenchWebSocket.resumeAsResumed = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(bubble).toHaveCount(1);
+  expect(sends).toBe(1);
+  expect(watchIds).toHaveLength(2);
+  expect(watchIds[1]).not.toBe(watchIds[0]);
 });
 
 test('Page-level Workbench WebSocket coalesces high-frequency events without turn backfill', async ({

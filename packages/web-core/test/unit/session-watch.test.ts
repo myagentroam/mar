@@ -1250,6 +1250,85 @@ describe('Web Session Watch Lifecycle', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(['initial', 'renew'] as const)(
+    'loads a fresh snapshot after a same-connection reconnect with an in-flight %s',
+    async (mode) => {
+      vi.useFakeTimers();
+      const requests: RequestInit[] = [];
+      const workspaceTarget = workspaceTargetRef(ref('node-1'), ref('workspace-1'));
+      const applySnapshot = vi.fn(() => ({ accepted: true, changed: true }));
+      let readyConnectionId: string | undefined = 'connection-1';
+      const controller = createWorkbenchSessionWatchController({
+        workspaceTarget,
+        selectedSessionId: ref('session-1'),
+        followConversation: ref(false),
+        workbenchConnectionId: () => readyConnectionId,
+        heartbeatMs: 15_000,
+        requestTimeoutMs: 10_000,
+        confirmationTimeoutMs: 45_000,
+        request: <T>(_path: string, init?: RequestInit) => {
+          if (init?.method !== 'POST') return Promise.resolve(undefined as T);
+          requests.push(init);
+          if (requests.length !== (mode === 'initial' ? 1 : 2))
+            return Promise.resolve({ nodeGeneration: 'generation' } as T);
+          return new Promise<T>((_resolve, reject) => {
+            init.signal?.addEventListener('abort', () => reject(init.signal?.reason), {
+              once: true
+            });
+          });
+        },
+        sessionPathId: (id) => id,
+        applySnapshot,
+        scrollAfterLayout: vi.fn(),
+        refreshSnapshot: vi.fn(),
+        openSession: vi.fn()
+      });
+      const watchRequest = (index: number) => JSON.parse(String(requests[index]?.body));
+      const emitSnapshot = (watchId: string) =>
+        controller.handleEvent({
+          type: 'watch.session.snapshot',
+          nodeId: 'node-1',
+          workspaceId: 'workspace-1',
+          sessionId: 'session-1',
+          workbenchConnectionId: 'connection-1',
+          nodeGeneration: 'generation',
+          watchId,
+          payload: { unit: 'SEGMENT', segments: [], nextCursor: null, source: 'official' }
+        });
+      try {
+        const initial = controller.beginSelectedSessionWatch('session-1')?.catch((error) => error);
+        const oldWatchId = watchRequest(0).watchId;
+        if (mode === 'renew') {
+          expect(emitSnapshot(oldWatchId)).toBe(true);
+          await initial;
+          await vi.advanceTimersByTimeAsync(15_000);
+        }
+        expect(watchRequest(requests.length - 1)).toMatchObject({ mode });
+        const inFlight = requests.at(-1);
+        applySnapshot.mockClear();
+
+        controller.pauseSelectedSessionWatch();
+        readyConnectionId = undefined;
+        // A navigation-driven start before readiness must not consume the recovery.
+        expect(controller.beginSelectedSessionWatch('session-1')).toBeUndefined();
+        readyConnectionId = 'connection-1';
+        const recovered = controller.beginSelectedSessionWatch('session-1');
+        expect(watchRequest(requests.length - 1)).toMatchObject({ mode: 'initial' });
+        const newWatchId = watchRequest(requests.length - 1).watchId;
+        expect(newWatchId).not.toBe(oldWatchId);
+        expect(inFlight?.signal?.aborted).toBe(true);
+        expect(emitSnapshot(oldWatchId)).toBe(false);
+        expect(emitSnapshot(newWatchId)).toBe(true);
+        await recovered;
+        expect(applySnapshot).toHaveBeenCalledOnce();
+        if (mode === 'initial') expect(await initial).toMatchObject({ code: 'WATCH_CANCELLED' });
+      } finally {
+        controller.stopSelectedSessionWatch();
+        vi.useRealTimers();
+      }
+    }
+  );
+
   it('Cancels the in-flight initial watch and immediately creates a new Watch when the connection ID changes', async () => {
     vi.stubGlobal('document', { visibilityState: 'visible' });
     const workbenchConnectionId = ref('connection-1');

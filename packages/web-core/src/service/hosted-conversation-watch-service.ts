@@ -175,6 +175,7 @@ export function createHostedConversationWatchService(options: {
         watchedConnectionId === connectionId &&
         selectedTarget() === target &&
         eligible(target) &&
+        errorCode(signal.reason) !== 'WATCH_CANCELLED' &&
         (!signal.aborted || errorCode(signal.reason) !== undefined)
       )
         markRestartFailure(signal.aborted ? signal.reason : error);
@@ -287,7 +288,9 @@ export function createHostedConversationWatchService(options: {
   function pauseSelectedConversationWatch(): void {
     watchReady.value = false;
     watchLoading.value = false;
-    watchLifecycle.pause();
+    // A new connection starts with an initial snapshot, even if the old request is still pending.
+    acceptingWatchEvents = false;
+    watchLifecycle.stop();
   }
 
   function handleVisibility(): void {
