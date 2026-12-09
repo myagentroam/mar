@@ -317,19 +317,18 @@
 +}
 --- a/libs/cua-driver/rust/crates/platform-windows/src/input/mouse.rs
 +++ b/libs/cua-driver/rust/crates/platform-windows/src/input/mouse.rs
-@@ -572,7 +572,10 @@
+@@ -572,7 +572,9 @@ fn send_click_synthesized_mods_impl(
      modifiers: &[&str],
      mode: ClickMode,
  ) -> Result<()> {
 -    let activate = mode != ClickMode::NonActivating;
-+    // Desktop coordinates address the visible desktop, not a window to activate
-+    // or restack. In particular, forcing a popup forward can dismiss it before input.
++    // Desktop clicks let Windows route the screen point without changing focus first.
 +    let activate = mode == ClickMode::Window;
 +    let restack = mode == ClickMode::NonActivating;
      let target = HWND(target as *mut _);
      if target.0.is_null() {
          bail!("invalid target hwnd");
-@@ -695,8 +698,8 @@
+@@ -695,8 +697,8 @@ fn send_click_synthesized_mods_impl(
          } else {
              None
          };
@@ -340,7 +339,7 @@
              let _ = SetWindowPos(
                  target,
                  Some(HWND_TOPMOST),
-@@ -764,7 +767,7 @@
+@@ -764,7 +766,7 @@ fn send_click_synthesized_mods_impl(
          } else {
              40
          }));
@@ -349,7 +348,7 @@
              let _ = SetWindowPos(
                  target,
                  Some(HWND_NOTOPMOST),
-@@ -775,7 +778,7 @@
+@@ -775,7 +777,7 @@ fn send_click_synthesized_mods_impl(
                  SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
              );
          }
@@ -358,83 +357,3 @@
              if !prev_fg.0.is_null() && prev_fg != target {
                  let _ = SetWindowPos(
                      prev_fg,
-@@ -806,10 +809,10 @@
-                  foreground click."
-             );
-         }
--        if activate {
-+        if let Some(foreground_target) = foreground_target {
-             let actual = GetForegroundWindow();
-             if !crate::win32::foreground_after_click_matches(
--                foreground_target.expect("foreground target captured before input"),
-+                foreground_target,
-                 actual.0 as usize as u64,
-             ) {
-                 bail!(
---- a/libs/cua-driver/rust/crates/platform-windows/src/tools/click.rs
-+++ b/libs/cua-driver/rust/crates/platform-windows/src/tools/click.rs
-@@ -327,31 +327,24 @@
-                 },
-             );
- 
--            // Click the HWND that owned the pixel before the driver overlay
--            // moved there. The active SendInput path performs the foreground
--            // swap and UIPI checks needed for Chromium and retained-mode apps.
--            let send_result = tokio::task::spawn_blocking(move || -> anyhow::Result<u64> {
-+            // Use the HWND under the pixel for UIPI admission, not activation or
-+            // delivery. Windows routes SendInput at the visible screen point.
-+            let send_result = tokio::task::spawn_blocking(move || {
-                 let mod_refs: Vec<&str> = modifiers.iter().map(String::as_str).collect();
-                 crate::input::send_click_synthesized_desktop_mods(
-                     hwnd_u, sx, sy, count, &button, &mod_refs,
--                )?;
--                Ok(hwnd_u)
-+                )
-             })
-             .await;
-             return match send_result {
--                Ok(Ok(hwnd_u)) => {
-+                Ok(Ok(())) => {
-                     let click_word = match count {
-                         2 => "double-click",
-                         3 => "triple-click",
-                         _ => "click",
-                     };
--                    let note = if crate::win32::window_closed_or_hidden(hwnd_u) {
--                        " The window closed or hid."
--                    } else {
--                        ""
--                    };
-                     ToolResult::text(format!(
--                        "✅ Sent {click_word} via SendInput at screen ({sx},{sy}) on HWND 0x{hwnd_u:x} (desktop scope).{note}"
-+                        "✅ Sent {click_word} via SendInput at screen ({sx},{sy}) (desktop scope)."
-                     ))
-                     // SendInput dispatched but is not driver-verifiable (no read-back).
-                     .with_structured(json!({ "path": "pixel", "verified": false, "effect": "unverifiable" }))
---- a/libs/cua-driver/rust/crates/platform-windows/src/win32/mod.rs
-+++ b/libs/cua-driver/rust/crates/platform-windows/src/win32/mod.rs
-@@ -16,7 +16,7 @@
- pub(crate) use windows::{
-     capture_foreground_target, find_window_by_pid_and_handle, foreground_after_click_matches,
-     foreground_matches_target_or_owned_window, hosted_app_pid, list_windows_via_win32,
--    lookup_window_for_pid, owned_windows, resolve_uwp_app_pid, window_closed_or_hidden,
--    window_owner, window_owner_pid, PidWindowLookup,
-+    lookup_window_for_pid, owned_windows, resolve_uwp_app_pid, window_owner, window_owner_pid,
-+    PidWindowLookup,
- };
- pub use windows::{list_windows, resolve_uwp_host_window, WindowInfo};
---- a/libs/cua-driver/rust/crates/platform-windows/src/win32/windows.rs
-+++ b/libs/cua-driver/rust/crates/platform-windows/src/win32/windows.rs
-@@ -304,12 +304,6 @@
-         .collect()
- }
- 
--/// Whether `hwnd` is destroyed or hidden.
--pub(crate) fn window_closed_or_hidden(hwnd: u64) -> bool {
--    let native = HWND(hwnd as *mut _);
--    !unsafe { IsWindow(Some(native)) }.as_bool() || !unsafe { IsWindowVisible(native) }.as_bool()
--}
--
- fn foreground_matches(target: ForegroundTarget, actual: u64, after_click: bool) -> bool {
-     let current_target_pid = window_owner_pid(target.hwnd);
-     let actual_pid = window_owner_pid(actual);

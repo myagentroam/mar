@@ -1,13 +1,13 @@
 {
   "formatVersion": 2,
-  "runtimeId": "cua-driver-0.73.7-mar-script-r5",
+  "runtimeId": "cua-driver-0.73.7-mar-script-r6",
   "driverVersion": "0.73.7",
   "contractVersion": "0.9.0",
   "entry": "node_modules/@trycua/cua-driver/dist/index.js",
   "nativeSource": {
     "commit": "fb3fb6b9a05ac64c9a3775e226814aab2718a0c9",
     "archiveSha256": "6346f4e6f6e14062d86ecf84aa7694e7a17de7dc7a322362a13a31bec30e82d6",
-    "patchSha256": "05532d2fb685899118549bd5cb8b6f60f7a3cb40db2ab943401acae12b2e1e26"
+    "patchSha256": "c82060ab8d2182f0044d33709ab2ad1ab2d927ecf267db717a80fc609e0cc853"
   },
   "packages": {
     "common": [
