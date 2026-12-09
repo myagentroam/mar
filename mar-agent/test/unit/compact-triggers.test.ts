@@ -12,11 +12,14 @@ import type { AgentExtension } from '../../src/extensions/contracts.js';
 import { compactPrepareWatermark, compactWatermark } from '../../src/runtime/execution-policy.js';
 
 it.each([
-  [10_000, 0, 9_000, 6_000],
-  [10_000, 2_000, 9_000, 6_000],
+  [10_000, 0, 9_000, 8_000],
+  [10_000, 2_000, 9_000, 7_000],
   [10_000, 4_000, 9_000, 5_000],
-  [272_000, 10_000, 244_800, 214_800],
+  [200_000, 10_000, 180_000, 160_000],
+  [272_000, 10_000, 244_800, 217_600],
+  [272_000, 40_000, 244_800, 204_800],
   [300_000, 30_000, 270_000, 240_000],
+  [384_000, 10_000, 354_000, 324_000],
   [384_000, 72_000, 354_000, 282_000]
 ])(
   'calculates Compact watermarks for %i window tokens and %i recent tokens',
