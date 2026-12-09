@@ -727,16 +727,14 @@ for (const width of [1280, 390]) {
       await expect(icon).toBeVisible();
       await expect(icon).toHaveAttribute('aria-hidden', 'true');
       await expect(icon).toHaveCSS('animation-name', 'none');
-      await expect(icon.locator('path')).toHaveCount(2);
-      const tray = await icon
-        .locator('path')
-        .last()
-        .evaluate((element: SVGPathElement) => {
-          const { width, height } = element.getBBox();
-          return { width, height };
-        });
-      expect(tray.width).toBeCloseTo(17.6);
-      expect(tray.height).toBeCloseTo(9.4);
+      const outline = icon.locator('path');
+      await expect(outline).toHaveCount(1);
+      const tray = await outline.evaluate((element: SVGPathElement) => {
+        const { width, height } = element.getBBox();
+        return { width, height };
+      });
+      expect(tray.width).toBeCloseTo(17.7);
+      expect(tray.height).toBeCloseTo(16);
       await trigger.screenshot({ path: testInfo.outputPath('activity-entry-inbox.png') });
       await expect(trigger.locator('.activity-entry-count')).toHaveText('30');
       await expect(trigger.locator('.activity-entry-running')).toHaveCount(1);

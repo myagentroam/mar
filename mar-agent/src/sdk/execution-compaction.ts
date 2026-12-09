@@ -47,7 +47,7 @@ export function createExecutionCompaction(ports: {
   readonly resourceInput: Pick<ResourceInputProjection, 'checkpoint'>;
   readonly store: Pick<SessionStore, 'compact' | 'append'>;
   readonly prepared?: PreparedCompact | undefined;
-  readonly coordinator: Pick<CompactCoordinator, 'waiting'>;
+  readonly coordinator: Pick<CompactCoordinator, 'waiting' | 'waitAnnounced'>;
   readonly rollouts: Pick<
     CompactRollouts,
     'end' | 'retentionStart' | 'retainedBoundaries' | 'rebase'
@@ -175,11 +175,15 @@ export function createExecutionCompaction(ports: {
       const usage = ports.usage();
       const effort = ports.effort();
       const composition = splitContextualPrompt(await ports.compose(tools));
+      // Composition can yield to a hard-watermark wait. Attach the anchor without reverting its phase.
+      const waiting = input.speculative
+        ? ports.coordinator.waiting
+        : input.async === true && ports.coordinator.waitAnnounced;
       await ports.emit({
         type: 'context.compacting',
         compactionId,
-        async: input.async === true && !(input.speculative && ports.coordinator.waiting),
-        stage: input.speculative && ports.coordinator.waiting ? 'WAITING' : 'GENERATING',
+        async: input.async === true && !waiting,
+        stage: waiting ? 'WAITING' : 'GENERATING',
         ...anchor
       });
       return ports.generate(
@@ -243,15 +247,19 @@ export function createExecutionCompaction(ports: {
       return false;
     }
     if (!saved && input.async === true && !ports.coordinator.waiting) {
-      await ports.emit({
-        type: 'context.compacting',
-        compactionId,
-        async: true,
-        stage: 'READY',
-        ...anchor
-      });
-    }
-    await prepare();
+      // Once READY is queued, a checkpoint must not announce another wait for generation.
+      // Installation still requires both successful publication and the safe checkpoint.
+      await Promise.all([
+        ports.emit({
+          type: 'context.compacting',
+          compactionId,
+          async: true,
+          stage: 'READY',
+          ...anchor
+        }),
+        prepare()
+      ]);
+    } else await prepare();
     signal.throwIfAborted();
     const resources = await ports.retainedResources();
     let committed = false;

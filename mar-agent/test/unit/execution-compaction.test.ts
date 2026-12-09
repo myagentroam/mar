@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createExecutionCompaction } from '../../src/sdk/execution-compaction.js';
+import { createExecutionCompactionFlight } from '../../src/sdk/execution-compaction-flight.js';
 import { CompactCoordinator } from '../../src/runtime/compaction/coordinator.js';
 import { CompactRollouts } from '../../src/runtime/compaction/rollouts.js';
-import { SessionExecution } from '../../src/sdk/session-execution.js';
+import { SessionExecution, type ExecutionEventPayload } from '../../src/sdk/session-execution.js';
 import type { SessionModelMessage } from '../../src/session/model-request.js';
 
 const unused = (): never => {
@@ -18,6 +19,127 @@ const worldState = (generation: string) => ({
 const environment = () => ({ platform: 'linux', workspace: '/tmp' });
 
 describe('execution compaction', () => {
+  it.each([
+    ['READY', 'prepared'],
+    ['WAITING', 'generating'],
+    ['WAITING', 'composing']
+  ] as const)('preserves the Compact phase while publishing %s (%s)', async (stage, progress) => {
+    const messages: SessionModelMessage[] = [
+      { role: 'user', content: 'old' },
+      { role: 'assistant', content: 'answer' },
+      { role: 'tool', callId: 'snapshot-tool', content: 'tool result' }
+    ];
+    const coordinator = new CompactCoordinator();
+    const publishing = Promise.withResolvers<void>();
+    const publish = Promise.withResolvers<void>();
+    const composing = Promise.withResolvers<void>();
+    const compose = Promise.withResolvers<void>();
+    const generating = Promise.withResolvers<void>();
+    const generate = Promise.withResolvers<void>();
+    const failure = new Error('installation failed');
+    const events: ExecutionEventPayload[] = [];
+    const emit = async (event: ExecutionEventPayload) => {
+      events.push(event);
+      if (event.type === 'context.compacting' && event.stage === stage) {
+        publishing.resolve();
+        await publish.promise;
+      }
+    };
+    const retainedResources = vi.fn(async () => {
+      throw failure;
+    });
+    const leaf = createExecutionCompaction({
+      mode: 'run',
+      sessionId: 'session',
+      executionId: 'execution',
+      turnId: 'turn',
+      model: { id: 'model', contextWindowTokens: 1000 },
+      messages,
+      pendingInputs: new Map(),
+      messageSources: new WeakMap(),
+      modelContext: {
+        worldState: worldState('g'),
+        replaceCompactMessages: unused,
+        adoptCompactCheckpoint: unused
+      },
+      resourceInput: { checkpoint: unused },
+      store: { compact: unused, append: unused },
+      coordinator,
+      rollouts: new CompactRollouts(messages, false),
+      boundary: () => messages.length,
+      updateBoundary: unused,
+      snapshotTools: () => [],
+      projectRequest: (history, tools) => ({ messages: history, tools }),
+      usage: () => undefined,
+      effort: () => 'low',
+      environment,
+      compose: async () => {
+        composing.resolve();
+        if (progress === 'composing') await compose.promise;
+        return { text: 'system' };
+      },
+      generate: async () => {
+        generating.resolve();
+        if (stage === 'WAITING') await generate.promise;
+        return { summary: 'summary' };
+      },
+      retainedResources,
+      withProjection: (action) => action(),
+      pendingDiscoveryNames: unused,
+      recordCommit: unused,
+      invalidateContext: unused,
+      ensureCompactTailSource: unused,
+      invalidateUsage: unused,
+      emit
+    });
+    const { start, wait } = createExecutionCompactionFlight({
+      coordinator,
+      executionId: 'execution',
+      manualId: undefined,
+      mode: 'run',
+      executionSignal: new AbortController().signal,
+      compactSignal: new AbortController().signal,
+      currentManual: () => false,
+      preparedId: leaf.preparedId,
+      compact: leaf.run,
+      perform: (input, run) => run(input, { signal: new AbortController().signal }),
+      emit
+    });
+    const flight = start({ async: true, manual: true });
+    await (progress === 'prepared'
+      ? publishing.promise
+      : progress === 'generating'
+        ? generating.promise
+        : composing.promise);
+    const install = wait({ usePrepared: true });
+    try {
+      await publishing.promise;
+      compose.resolve();
+      generate.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(retainedResources).not.toHaveBeenCalled();
+    } finally {
+      compose.resolve();
+      generate.resolve();
+      publish.resolve();
+      await expect(install).rejects.toBe(failure);
+    }
+    const phase = (stage: 'GENERATING' | 'READY' | 'WAITING', async: boolean) => ({
+      type: 'context.compacting',
+      compactionId: flight.id,
+      stage,
+      async
+    });
+    expect(events).toMatchObject([
+      ...(progress === 'composing' ? [] : [phase('GENERATING', true)]),
+      phase(stage, stage === 'READY'),
+      ...(progress === 'composing'
+        ? [{ ...phase('WAITING', false), anchor: { kind: 'tool', id: 'snapshot-tool' } }]
+        : []),
+      { type: 'context.compact_failed', compactionId: flight.id, async: stage === 'READY' }
+    ]);
+  });
+
   it('does not commit a generated candidate when the source generation changes', async () => {
     const messages: SessionModelMessage[] = [
       { role: 'user', content: 'old' },

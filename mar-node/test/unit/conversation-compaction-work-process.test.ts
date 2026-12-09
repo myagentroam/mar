@@ -57,7 +57,7 @@ const compact = (payload: Record<string, unknown> = {}) =>
 
 describe('Compact work process projection', () => {
   it.each(['BACKGROUND', 'BLOCKING', undefined])(
-    'keeps work identity stable before and after %s compaction is installed',
+    'keeps the prefix identity and splits the tail only on %s compaction completion',
     (mode) => {
       const source = compact({ mode, anchorItemId: before.id });
       const running = {
@@ -67,29 +67,45 @@ describe('Compact work process projection', () => {
       };
       const live = projectConversationWorkProcesses(turn([user, before, running, after]));
       const history = projectConversationWorkProcesses({
-        ...turn([user, before, after, source]),
+        ...turn(mode === undefined ? [user, before, source, after] : [user, before, after, source]),
         runId: null
       });
       const id = live.items[1]?.processGroup?.id;
       expect(id).toBeDefined();
-      const membership = [undefined, { id, isStart: true }, { id }, { id }];
-      expect(live.items.map((record) => record.processGroup)).toEqual(membership);
-      const byId = new Map(history.items.map((record) => [record.id, record.processGroup]));
-      expect([user, before, source, after].map((record) => byId.get(record.id))).toEqual(
-        membership
-      );
+      expect(live.items.map((record) => record.processGroup)).toEqual([
+        undefined,
+        { id, isStart: true },
+        undefined,
+        { id }
+      ]);
+      expect(history.items.map(({ id }) => id)).toEqual([user.id, before.id, source.id, after.id]);
+      expect(history.items.find((record) => record.id === before.id)?.processGroup).toEqual({
+        id,
+        isStart: true
+      });
+      expect(history.items.find((record) => record.id === source.id)?.processGroup).toBeUndefined();
+      const tail = history.items.find((record) => record.id === after.id)?.processGroup;
+      expect(tail).toMatchObject({ isStart: true });
+      expect(tail?.id).not.toBe(id);
       expect(projectConversationWorkProcesses(live)).toBe(live);
     }
   );
 
-  it('joins leading automatic compaction to real work without taking its group identity', () => {
+  it('does not create an empty work process for a leading compaction', () => {
     const source = compact({ trigger: 'AUTOMATIC' });
     const projected = projectConversationWorkProcesses(turn([user, source, after]));
     expect(projected.items[2]?.processGroup).toMatchObject({ isStart: true });
-    expect(projected.items[1]?.processGroup).toEqual({ id: projected.items[2]?.processGroup?.id });
+    expect(projected.items[1]?.processGroup).toBeUndefined();
     expect(projectConversationWorkProcesses(projected)).toBe(projected);
     const separated = projectConversationWorkProcesses(turn([user, source, reply, after]));
     expect(separated.items[1]?.processGroup).toBeUndefined();
+  });
+
+  it('does not pull new derived work back across an installed compaction', () => {
+    const derived = { ...item('derived', 'file_change'), parentItemId: before.id };
+    const projected = projectConversationWorkProcesses(turn([user, before, compact(), derived]));
+    expect(projected.items[3]?.processGroup).toMatchObject({ isStart: true });
+    expect(projected.items[3]?.processGroup?.id).not.toBe(projected.items[1]?.processGroup?.id);
   });
 
   it('does not regroup a manual command or merge work across a real reply', () => {
@@ -102,7 +118,7 @@ describe('Compact work process projection', () => {
     const [prefix, tail] = segments;
     expect(prefix?.items.map(({ id }) => id)).toEqual([user.id, before.id, reply.id, 'compact']);
     expect(tail?.items.map(({ id }) => id)).toEqual([after.id]);
-    expect(prefix?.items[3]?.processGroup?.id).toBe(tail?.items[0]?.processGroup?.id);
+    expect(prefix?.items[3]?.processGroup).toBeUndefined();
     expect(prefix?.items[1]?.processGroup?.id).not.toBe(tail?.items[0]?.processGroup?.id);
     expect(conversationSegmentIdentityForItem(source, 'compact', 'context_compaction').index).toBe(
       0

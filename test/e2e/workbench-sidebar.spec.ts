@@ -40,7 +40,7 @@ for (const theme of ['dark', 'daylight']) {
         const style = getComputedStyle(element);
         return {
           primary: style.getPropertyValue('--mar-text-primary').trim(),
-          focus: style.getPropertyValue('--mar-text-muted').trim(),
+          focus: style.getPropertyValue('--mar-control-focus').trim(),
           selection: style.getPropertyValue('--mar-fill-selection').trim()
         };
       });
@@ -152,6 +152,8 @@ for (const theme of ['dark', 'daylight']) {
     await expect(recent).toHaveAttribute('aria-expanded', 'false');
 
     const collapsed = await highlight(diagnostics);
+    await diagnostics.hover();
+    const hovered = await highlight(diagnostics);
     await diagnostics.click();
     await expect(panel).toBeVisible();
     expect(await highlight(diagnostics)).toEqual(expanded);
@@ -164,7 +166,11 @@ for (const theme of ['dark', 'daylight']) {
     await expect(diagnostics).toHaveAttribute('aria-expanded', 'false');
     expect(await highlight(diagnostics)).toEqual(collapsed);
 
-    await diagnostics.press('Enter');
+    await diagnostics.focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    await expect(diagnostics).toBeFocused();
+    await page.keyboard.press('Enter');
     await expect(panel).toBeVisible();
     expect(await highlight(diagnostics)).toEqual(expanded);
     await expect(diagnostics).toHaveCSS('outline-style', 'solid');
@@ -172,6 +178,10 @@ for (const theme of ['dark', 'daylight']) {
     await diagnostics.press('Escape');
     await expect(panel).toBeHidden();
     await expect(diagnostics).toBeFocused();
+    await expect(diagnostics).toHaveAttribute('aria-expanded', 'false');
+    await expect(diagnostics).toHaveCSS('outline-style', 'solid');
+    expect(await highlight(diagnostics)).toEqual(hovered);
+    await diagnostics.blur();
     expect(await highlight(diagnostics)).toEqual(collapsed);
   });
 }

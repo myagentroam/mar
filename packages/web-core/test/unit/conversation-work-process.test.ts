@@ -537,22 +537,17 @@ describe('Installed Compact reasoning prefixes', () => {
     expect(anchor.status).toBe('IN_PROGRESS');
   });
 
-  it('retires the installed reasoning preview without ending its process or retiring the tail', () => {
+  it('seals the installed prefix before any tail work arrives and keeps the tail active', () => {
     const { before, anchor, compact, after } = snapshot('tool_call');
-    const records = [
-      before,
-      anchor,
-      { ...compact, processGroup: { id: 'prefix' } },
-      { ...after, processGroup: { id: 'prefix' } }
-    ];
+    const records = [before, anchor, compact, after];
     const runs = [{ id: runId, status: 'RUNNING' }];
     const beforeTail = conversationWorkProcessBlocks([turn(records.slice(0, 3))], runs);
-    expect(beforeTail[0]).toMatchObject({ groupId: 'prefix', active: true, sealed: false });
+    expect(beforeTail[0]).toMatchObject({ groupId: 'prefix', active: false, sealed: true });
     expect(beforeTail[0]?.preview).toBeUndefined();
     const all = conversationWorkProcessBlocks([turn(records)], runs);
-    expect(all).toHaveLength(1);
-    expect(all[0]).toMatchObject({
-      id: beforeTail[0]?.id,
+    expect(all.map(({ groupId }) => groupId)).toEqual(['prefix', undefined, 'tail']);
+    expect(all[0]?.id).toBe(beforeTail[0]?.id);
+    expect(all[2]).toMatchObject({
       active: true,
       sealed: false,
       preview: { text: 'Tail reasoning' },
@@ -628,19 +623,26 @@ describe('Installed Compact reasoning prefixes', () => {
     });
   });
 
-  it('completes the installed prefix across two segments of the same turn', () => {
-    const source = snapshot('assistant_message');
-    const blocks = conversationWorkProcessBlocks(
-      [
-        turn([source.before, source.anchor], { id: 'segment-0', turnId: 'logical-turn' }),
-        turn([source.compact, source.after], { id: 'segment-1', turnId: 'logical-turn' })
-      ],
-      [{ id: runId, status: 'RUNNING' }]
-    );
-    expect(processBlock(blocks, 'prefix')).toMatchObject({ active: false, status: 'completed' });
-    expect(processBlock(blocks, 'prefix').preview).toBeUndefined();
-    expect(processBlock(blocks, 'tail')).toMatchObject({ active: true });
-  });
+  it.each([false, true])(
+    'completes the installed prefix across Segments after consecutive prose: %s',
+    (hasEarlierReply) => {
+      const source = snapshot('assistant_message');
+      const earlierReply = item('earlier-reply', 'assistant_message', {
+        payload: { text: 'Earlier part of the reply' }
+      });
+      const prefix = [source.before, ...(hasEarlierReply ? [earlierReply] : []), source.anchor];
+      const blocks = conversationWorkProcessBlocks(
+        [
+          turn(prefix, { id: 'segment-0', turnId: 'logical-turn' }),
+          turn([source.compact, source.after], { id: 'segment-1', turnId: 'logical-turn' })
+        ],
+        [{ id: runId, status: 'RUNNING' }]
+      );
+      expect(processBlock(blocks, 'prefix')).toMatchObject({ active: false, status: 'completed' });
+      expect(processBlock(blocks, 'prefix').preview).toBeUndefined();
+      expect(processBlock(blocks, 'tail')).toMatchObject({ active: true });
+    }
+  );
 
   it('uses received anchors even before they mount, and re-evaluates a newly received prefix', () => {
     const source = snapshot('assistant_message');
@@ -714,7 +716,7 @@ function processBlock(blocks: ReturnType<typeof conversationWorkProcessBlocks>, 
 
 describe('Conversation work process blocks', () => {
   it.each(['BACKGROUND', 'BLOCKING', undefined])(
-    'keeps the same process active through %s compaction',
+    'keeps the process active during %s compaction and seals it on completion',
     (mode) => {
       const before = item('before', 'reasoning', {
         processGroup: { id: 'before-process', isStart: true },
@@ -722,20 +724,19 @@ describe('Conversation work process blocks', () => {
       });
       const compact = item('compact', 'context_compaction', {
         status: 'IN_PROGRESS',
-        processGroup: { id: 'before-process' },
         payload: { mode, phase: 'STARTED' }
       });
       const blocks = conversationWorkProcessBlocks(
         [turn([before, compact])],
         [{ id: runId, status: 'RUNNING' }]
       );
-      expect(blocks).toHaveLength(1);
+      expect(blocks).toHaveLength(mode === 'BACKGROUND' ? 1 : 2);
       expect(blocks[0]).toMatchObject({
         groupId: 'before-process',
         sealed: false,
         active: true,
         status: 'running',
-        latestWork: { id: mode === 'BACKGROUND' ? 'before' : 'compact' }
+        latestWork: { id: 'before' }
       });
 
       const installed = conversationWorkProcessBlocks(
@@ -744,67 +745,61 @@ describe('Conversation work process blocks', () => {
         ],
         [{ id: runId, status: 'RUNNING' }]
       );
-      expect(installed).toHaveLength(1);
+      expect(installed).toHaveLength(2);
       expect(installed[0]).toMatchObject({
         id: blocks[0]?.id,
-        sealed: false,
-        active: true,
+        sealed: true,
+        active: false,
         latestWork: { id: 'before' }
       });
-      expect(installed[0]?.entries.map(({ displayItem }) => displayItem.id)).toEqual([
-        'before',
-        'compact'
-      ]);
+      expect(installed[0]?.entries.map(({ displayItem }) => displayItem.id)).toEqual(['before']);
+      expect(installed[1]?.entries[0]?.displayItem.id).toBe('compact');
     }
   );
 
-  it('keeps unassigned compaction records visible without creating or sealing a process', () => {
+  it('keeps manual compaction visible without creating or sealing a process', () => {
     const work = item('work', 'tool_call', { processGroup: { id: 'work', isStart: true } });
     const compact = (id: string, trigger?: string) =>
       item(id, 'context_compaction', { payload: { phase: 'COMPLETED', trigger } });
-    const legacy = compact('legacy');
-    const automatic = compact('automatic', 'AUTOMATIC');
     const manual = compact('manual', 'MANUAL');
-    const [active, flatLegacy, flatAutomatic, flatManual] = conversationWorkProcessBlocks(
-      [turn([work, legacy, automatic]), turn([manual], { id: 'manual-turn', runId: 'manual-run' })],
+    const [active, flatManual] = conversationWorkProcessBlocks(
+      [turn([work]), turn([manual], { id: 'manual-turn', runId: 'manual-run' })],
       [{ id: runId, status: 'RUNNING' }]
     );
     expect(active).toMatchObject({ groupId: 'work', active: true, sealed: false });
-    expect(flatLegacy?.groupId).toBeUndefined();
-    expect(flatLegacy?.entries[0]?.displayItem.id).toBe('legacy');
-    expect(flatAutomatic?.groupId).toBeUndefined();
-    expect(flatAutomatic?.entries[0]?.displayItem.id).toBe('automatic');
     expect(flatManual?.groupId).toBeUndefined();
     expect(flatManual?.entries[0]?.displayItem.id).toBe('manual');
   });
 
-  it('keeps reasoning and task snapshots aggregated around visible compaction in the same process', () => {
-    const group = { id: 'work' };
-    const reasoning = (id: string, isStart = false) =>
+  it('keeps each process reasoning and task snapshot separate across installed compaction', () => {
+    const reasoning = (id: string) =>
       item(id, 'reasoning', {
-        processGroup: { ...group, ...(isStart ? { isStart: true as const } : {}) },
+        processGroup: { id, isStart: true },
         payload: { sections: [{ text: id }] }
       });
-    const todo = (id: string) =>
+    const todo = (id: string, group: string) =>
       item(id, 'todo_list', {
-        processGroup: group,
+        processGroup: { id: group },
         payload: { items: [{ text: id, status: 'PENDING' }] }
       });
-    const [work] = conversationWorkProcessBlocks([
+    const [prefix, boundary, tail] = conversationWorkProcessBlocks([
       turn([
-        reasoning('before', true),
-        todo('old-tasks'),
+        reasoning('before'),
+        todo('old-tasks', 'before'),
         item('compact', 'context_compaction', {
-          processGroup: group,
           payload: { phase: 'COMPLETED', trigger: 'AUTOMATIC' }
         }),
         reasoning('after'),
-        todo('new-tasks')
+        todo('new-tasks', 'after')
       ])
     ]);
-    expect(work?.entries.map(({ displayItem }) => displayItem)).toMatchObject([
-      { type: 'item', id: 'compact' },
-      { type: 'reasoning_group', items: [{ id: 'before' }, { id: 'after' }] },
+    expect(prefix?.entries.map(({ displayItem }) => displayItem)).toMatchObject([
+      { type: 'reasoning_group', items: [{ id: 'before' }] },
+      { type: 'item', id: 'old-tasks' }
+    ]);
+    expect(boundary?.entries[0]?.displayItem).toMatchObject({ type: 'item', id: 'compact' });
+    expect(tail?.entries.map(({ displayItem }) => displayItem)).toMatchObject([
+      { type: 'reasoning_group', items: [{ id: 'after' }] },
       { type: 'item', id: 'new-tasks' }
     ]);
   });

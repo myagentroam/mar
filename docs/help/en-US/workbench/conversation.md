@@ -1,6 +1,6 @@
 ---
 title: Conversations, Tools, and Notifications
-lastUpdated: 2026-12-09
+lastUpdated: 2026-12-10
 ---
 
 # Conversations, Tools, and Notifications
@@ -29,7 +29,7 @@ On desktop, scroll the wheel over the image area to zoom, then hold the primary 
 
 Within the same conversation segment and aggregation phase, reasoning, ordinary tools, commands, and file changes each share a card positioned at that type's last item. Adding another item of the same type moves the whole group to that item's position, while members retain their original order. Streaming content or status updates to existing items do not move cards. Groups never span segments or user turns, and new activity after an Agent reply does not merge into cards before that reply. Image generation, plans, approvals, and questions remain separate.
 
-Automatic compaction does not start a new work process in any Runner. Visible compaction records stay with the current process, including progress when work has to wait. Manual compaction while idle appears as a standalone entry without an empty work process. The same grouping applies when you reopen the conversation or load older history.
+When automatic compaction completes, it ends the current work process in every Runner. Subsequent reasoning and tools start a new process instead of merging with earlier records. Waiting, failure, and cancellation do not split a process. Manual compaction while idle does not create an empty process. The same boundaries apply when you reopen the conversation or load older history.
 
 MAR Agent shows **Background summary** only while it generates an automatic summary. The indicator disappears when generation ends. **Context compaction** appears only when the summary is applied; there is no pending state, and the marker does not mean the task has ended. Manual compaction applies an available summary directly. If no summary is available, it shows **Compacting context** while generating a new one.
 

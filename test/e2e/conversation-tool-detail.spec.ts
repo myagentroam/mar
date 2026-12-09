@@ -30,32 +30,37 @@ test('standalone tool detail loads its own shared presentation', async ({ page }
   expect(requests.some((url) => url.includes('ConversationTimeline.vue'))).toBe(false);
 });
 
-test('renders live and reopened compaction with the same work grouping and standalone manual row', async ({
+test('splits live and reopened work at compaction without creating an empty manual process', async ({
   page
 }) => {
   const url = `${fixture.url}conversation-tool-detail.html?timeline&compact-probe=`;
   await page.goto(`${url}live`);
   const process = page.locator('[data-process-id="compact-work"]');
-  const heading = process.locator('.process-heading');
+  const tail = page.locator('[data-process-id="compact-tail"]');
   const automatic = page.locator('[data-entry-key="compact-session:automatic-compact"]');
   const manual = page.locator('[data-entry-key="compact-session:manual-compact"]');
   const expectInstalled = async () => {
-    await expect(page.locator('[data-process-id]')).toHaveCount(1);
-    if ((await heading.getAttribute('aria-expanded')) === 'false') await heading.click();
+    await expect(page.locator('[data-process-id]')).toHaveCount(2);
     await expect(automatic).toBeVisible();
     await expect(manual).toBeVisible();
-    await expect(process.locator(automatic)).toHaveCount(1);
-    await expect(process.locator(manual)).toHaveCount(0);
-    const reasoning = process.locator('.reasoning-group');
-    await expect(reasoning).toHaveCount(1);
-    await expect(reasoning.locator('summary')).toContainText('Work continued');
-    await reasoning.locator('summary').click();
-    await expect(reasoning).toContainText('Work started');
+    for (const [block, text] of [
+      [process, 'Work started'],
+      [tail, 'Work continued']
+    ] as const) {
+      const heading = block.locator('.process-heading');
+      if ((await heading.getAttribute('aria-expanded')) === 'false') await heading.click();
+      await expect(block.locator(automatic)).toHaveCount(0);
+      await expect(block.locator(manual)).toHaveCount(0);
+      await expect(block.locator('.reasoning-group summary')).toContainText(text);
+      await heading.click();
+      await expect(automatic).toBeVisible();
+    }
     await expect(automatic).toHaveText(await manual.innerText());
     return await automatic.innerText();
   };
   await expect(automatic).toBeVisible();
   await expect(automatic).toContainText('Compacting');
+  await expect(page.locator('[data-process-id]')).toHaveCount(1);
   await page.getByTestId('finish-compact').click();
   const live = await expectInstalled();
   await page.goto(`${url}history`);
