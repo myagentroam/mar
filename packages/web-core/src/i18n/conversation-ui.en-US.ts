@@ -221,9 +221,11 @@ export const conversationUiEnUS = {
     conversationScroll: {
       loadingEarlierMessages: 'Loading earlier messages…',
       loadingConversationHistory: 'Loading conversation history…',
-      loadEarlierMessages: 'Load earlier messages',
       reloadConversationHistory: 'Reload',
-      jumpToLatest: 'Jump to latest'
+      jumpToLatest: 'Jump to latest',
+      loadEarlierMessages: 'Load earlier messages',
+      loadLaterMessages: 'Load newer messages',
+      loadingLaterMessages: 'Loading newer messages'
     },
     imagePreviewDialogs: {
       attachmentPreview: 'Attachment Preview',

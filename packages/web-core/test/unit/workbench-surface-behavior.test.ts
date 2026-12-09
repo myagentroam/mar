@@ -17,7 +17,10 @@ import {
 import { createConversationStateService } from '../../src/service/conversation-state-service.js';
 import { createConversationScrollService } from '../../src/service/conversation-scroll-service.js';
 import type { ScopedHttpService } from '../../src/service/scoped-http-service.js';
+import { createWorkbenchAnchoredHistory } from '../../src/service/workbench-anchored-history-service.js';
 import { createWorkspaceFileToolsController } from '../../src/service/workspace-file-tools-controller.js';
+import { createWorkspaceSessionHistorySearchService } from '../../src/service/workspace-session-history-search-service.js';
+import { ApiError } from '../../src/util/api-error.js';
 
 beforeAll(() => {
   vi.stubGlobal(
@@ -232,6 +235,7 @@ function pageFixture() {
     },
     selection: shallowReactive({
       workspaceTarget: { nodeId: 'node', workspaceId: 'one' },
+      openSession: vi.fn(),
       workspaceTabs: tabs,
       activeWorkspaceTabId: 'one',
       workspaceStartupStatus: 'ready' as 'loading' | 'failed' | 'ready',
@@ -264,7 +268,17 @@ function pageFixture() {
       workspaceRegistrationReady: false,
       selectedWorkspaceDirectoryPath: ''
     }),
-    files: shallowReactive({}) as Record<string, any>,
+    files: shallowReactive({ filesReady: false, contentSearchReady: false }) as Record<string, any>,
+    search: shallowReactive({
+      activeSegment: 'files',
+      selectSegment: vi.fn(),
+      sessionHistorySearchReady: false,
+      sessionHistory: createWorkspaceSessionHistorySearchService({
+        workspace: ref(undefined),
+        ready: ref(false),
+        http: { request: vi.fn() } as unknown as ScopedHttpService
+      })
+    }),
     interactions: { notice: vi.fn() },
     sessionList: { sessions: [] },
     _test: shallowReactive({
@@ -328,6 +342,18 @@ function extendPage(
   return page;
 }
 
+function inactiveAnchoredHistory(scroll: ReturnType<typeof createConversationScrollService>) {
+  return createWorkbenchAnchoredHistory({
+    workspaceTarget: ref(undefined),
+    sessionId: ref(undefined),
+    request: vi.fn(),
+    sessionPathId: (id) => id,
+    scroll,
+    refreshLatest: vi.fn(),
+    errorMessage: String
+  });
+}
+
 function installMainPane(page: ReturnType<typeof pageFixture>): void {
   Object.assign(page, {
     mainPaneController: {
@@ -346,6 +372,7 @@ function installMainPane(page: ReturnType<typeof pageFixture>): void {
       canInterrupt: ref(false),
       performance: { current: ref(undefined) },
       conversationWindow: { paging: { olderHistoryError: ref(undefined) } },
+      anchoredHistory: inactiveAnchoredHistory(page._test.mainPane.scroll),
       selectedSessionId: ref(undefined),
       draftOpen: ref(false),
       nodeManifest: ref(undefined),
@@ -768,6 +795,68 @@ describe('Workbench surface composition behavior', () => {
       page.files.workspaceGit.reset();
     }
   });
+  it('shows one inline error for an expired history hit', async () => {
+    const notice = vi.fn();
+    const page = extendPage(pageFixture(), {
+      resources: {
+        workspaceHost: { connected: true },
+        selectedWorkspace: { id: 'one', kind: 'DIRECTORY' },
+        workspaceKindLabel: () => '',
+        workspaceBranchLabel: () => ''
+      },
+      selection: { workspaceTabLabel: () => 'Workspace' },
+      application: { notice },
+      aside: {
+        asideState: { tools: ['search'], sessions: [], active: { kind: 'tool', id: 'search' } }
+      }
+    });
+    const history = createWorkspaceSessionHistorySearchService({
+      workspace: computed(() => page.selection.workspaceTarget),
+      ready: ref(true),
+      http: {
+        request: vi.fn().mockResolvedValue({
+          matches: [
+            {
+              sessionId: 'session',
+              title: 'Session title',
+              segmentId: 'segment',
+              itemId: 'item',
+              timestamp: null,
+              snippet: { before: '', match: 'needle', after: '' }
+            }
+          ],
+          nextCursor: null,
+          partial: false
+        })
+      } as unknown as ScopedHttpService
+    });
+    Object.assign(page.search, {
+      activeSegment: 'session-history',
+      sessionHistory: history,
+      sessionHistorySearchReady: true
+    });
+    page.selection.openSession.mockImplementation(async () => {
+      throw new ApiError('SESSION_HISTORY_ANCHOR_NOT_FOUND', 'Matched message is unavailable.');
+    });
+    installMainPane(page);
+    await history.search('needle');
+    const view = renderComponent(Surface, { page });
+    try {
+      const hit = view
+        .findAll('button')
+        .find((node) => 'data-session-history-result' in node.props);
+      expect(hit).toBeDefined();
+      await trigger(hit!, 'onClick');
+      await flushComponent();
+      const error = translate('errors.SESSION_HISTORY_ANCHOR_NOT_FOUND');
+      const errors = view.findAll('p').filter((node) => node.props.role === 'alert');
+      expect(errors.map(textContent).filter((message) => message.includes(error))).toHaveLength(1);
+      expect(notice).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+    }
+  });
+
   it.each([
     ['search', 'aside', 'success'],
     ['search', 'aside', 'failure'],
@@ -865,6 +954,88 @@ describe('Workbench surface composition behavior', () => {
       }
     }
   );
+  it.each(['collapse', 'other tool'] as const)(
+    'invalidates a pending session-history hit when hiding search via %s',
+    async (action) => {
+      let finish!: () => void;
+      const response = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const navigate = vi.fn();
+      const openSession = vi.fn(
+        async (_id: string, options: { isHistoryHitCurrent: () => boolean }) => {
+          await response;
+          if (options.isHistoryHitCurrent()) navigate();
+        }
+      );
+      const page = extendPage(pageFixture(), {
+        resources: {
+          workspaceHost: { connected: true },
+          selectedWorkspace: { id: 'one', kind: 'DIRECTORY' },
+          workspaceKindLabel: () => '',
+          workspaceBranchLabel: () => ''
+        },
+        selection: { workspaceTabLabel: () => 'Workspace', openSession },
+        aside: {
+          asideState: {
+            tools: ['search', 'files'],
+            sessions: [],
+            active: { kind: 'tool', id: 'search' }
+          }
+        },
+        search: { activeSegment: 'session-history', sessionHistorySearchReady: true }
+      });
+      installMainPane(page);
+      page.search.sessionHistory = createWorkspaceSessionHistorySearchService({
+        workspace: computed(() => page.selection.workspaceTarget),
+        ready: ref(true),
+        http: {
+          request: vi.fn(async () => ({
+            matches: [
+              {
+                sessionId: 'session',
+                title: 'Archived session',
+                segmentId: 'segment',
+                itemId: 'item',
+                timestamp: null,
+                snippet: { before: '', match: 'needle', after: '' }
+              }
+            ],
+            nextCursor: null,
+            partial: false
+          }))
+        } as unknown as ScopedHttpService
+      });
+      const view = renderComponent(Surface, { page });
+      const findHit = () =>
+        view.findAll('button').find((button) => 'data-session-history-result' in button.props)!;
+      try {
+        await page.search.sessionHistory.search('needle');
+        await flushComponent();
+        const pending = trigger(findHit(), 'onClick');
+        expect(openSession).toHaveBeenCalledOnce();
+        const initialAside = page.aside.asideState;
+        const hiddenAside =
+          action === 'collapse'
+            ? { ...initialAside, collapsed: true }
+            : { ...initialAside, active: { kind: 'tool', id: 'files' } };
+        page.aside.asideState = hiddenAside;
+        await nextTick();
+        page.aside.asideState = initialAside;
+        await nextTick();
+        finish();
+        await pending;
+        expect(navigate).not.toHaveBeenCalled();
+        expect(textContent(findHit())).toContain('Archived session');
+        await trigger(findHit(), 'onClick');
+        expect(navigate).toHaveBeenCalledOnce();
+      } finally {
+        finish();
+        view.unmount();
+      }
+    }
+  );
+
   it.each(['hidden', 'capability'] as const)(
     'invalidates the initial History bootstrap when %s while Changes is pending',
     async (reason) => {
@@ -1033,6 +1204,7 @@ describe('Workbench surface composition behavior', () => {
         filesReady: ref(false),
         terminalReady: ref(false),
         conversationWindow: { paging: { olderHistoryError: ref(undefined) } },
+        anchoredHistory: inactiveAnchoredHistory(page._test.mainPane.scroll),
         selectedSessionId: ref(undefined),
         draftOpen: ref(false),
         nodeManifest: computed(() => page.resources.nodeManifest),

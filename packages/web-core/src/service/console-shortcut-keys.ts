@@ -57,6 +57,7 @@ export const workspaceKeys = {
   preview: controlOrMetaShift('v'),
   quickOpen: controlOrMetaShift('o'),
   search: controlOrMetaShift('f'),
+  sessionHistorySearch: controlOrMetaShift('h'),
   changes: controlOrMetaShift('k'),
   terminal: [
     { key: '`', code: 'Backquote', ctrl: true, shift: true },

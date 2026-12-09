@@ -18,7 +18,11 @@ import {
   unboundAccountStorage
 } from './account-storage-service.js';
 import { createComposerSendHistory } from './composer-send-history-service.js';
-import type { WorkbenchShellView, WorkbenchSurfaceView } from '../view/workbench-contract.js';
+import type {
+  WorkbenchShellView,
+  WorkbenchSurfaceView,
+  WorkspaceSearchSegment
+} from '../view/workbench-contract.js';
 import { clearMessages, showMessage } from './message-feedback-service.js';
 import type { WorkspaceTarget } from '../model/workbench.js';
 import {
@@ -96,6 +100,7 @@ import {
   createHostedConversationWatchRecovery
 } from './hosted-conversation-watch-coordinator.js';
 import { createWorkspaceFileToolsController } from './workspace-file-tools-controller.js';
+import { createWorkspaceSessionHistorySearchService } from './workspace-session-history-search-service.js';
 import { createWorkspaceFileWorkbenchController } from './workspace-file-workbench-controller.js';
 import { createWorkspaceFileAccessService } from './workspace-file-access-service.js';
 import { filePreviewErrorMessage } from '../util/error-presentation.js';
@@ -111,7 +116,12 @@ import {
   sessionNavigationQuery
 } from './session-navigation-projection.js';
 import { readCollaborationMessagePreview } from './collaboration-message-preview.js';
-import { supportsBrowserElementPick, supportsSessionAside } from '../util/node-features.js';
+import {
+  SESSION_HISTORY_SEARCH,
+  supportsBrowserElementPick,
+  supportsNodeFeature,
+  supportsSessionAside
+} from '../util/node-features.js';
 import { createWorkbenchSessionIdentity } from './workbench-session-identity.js';
 import { createWorkbenchSubmissionOwner } from './workbench-submission-service.js';
 import { WORKBENCH_HTTP_KEY } from './workbench-http-service.js';
@@ -295,6 +305,33 @@ export function createWorkbenchPageController<
   const { selectedWorkspace, workspaceHost, nodeReady, filesReady, terminalReady } =
     workspaceContext;
   const contentSearchReady = computed(() => filesReady.value);
+  const sessionHistorySearchReady = computed(() => {
+    const target = workspaceTarget.value;
+    const workspace = selectedWorkspace.value;
+    const host = workspaceHost.value;
+    return (
+      target !== undefined &&
+      workspace?.id === target.workspaceId &&
+      host?.id === target.nodeId &&
+      host.connected === true &&
+      host.disabled === false &&
+      host.nodeAppVersion !== undefined &&
+      supportsNodeFeature(host.nodeAppVersion, SESSION_HISTORY_SEARCH)
+    );
+  });
+  const sessionHistorySearch = createWorkspaceSessionHistorySearchService({
+    http: workspaceToolsHttp,
+    workspace: workspaceTarget,
+    ready: sessionHistorySearchReady
+  });
+  const activeSearchSegment = ref<WorkspaceSearchSegment>('files');
+  function selectSearchSegment(segment: WorkspaceSearchSegment): void {
+    activeSearchSegment.value = segment;
+  }
+  watch([contentSearchReady, sessionHistorySearchReady], ([files, history]) => {
+    if (files !== history) selectSearchSegment(files ? 'files' : 'session-history');
+  });
+  onBeforeUnmount(sessionHistorySearch.reset);
   const codeNavigationReady = computed(() => filesReady.value);
   const codeNavigationPrewarmReady = computed(() => codeNavigationReady.value);
   const fileWriteReady = computed(() => filesReady.value);
@@ -1610,13 +1647,15 @@ export function createWorkbenchPageController<
     openNewSessionComposer: () => openNewSessionComposerShortcut(),
     filesReady,
     contentSearchReady,
+    sessionHistorySearchReady,
     terminalReady,
     workspaceFileWorkbench,
     fileWorkbench,
     openWorkspaceFileExternal,
-    showAsideTool: (tool) => {
+    showAsideTool: (tool, searchSegment) => {
       const target = workspaceTarget.value;
       if (target === undefined) return;
+      if (tool === 'search' && searchSegment !== undefined) selectSearchSegment(searchSegment);
       const active = workbenchAsideService.current(target).active;
       const refreshChanges =
         tool === 'changes' &&
@@ -2087,7 +2126,8 @@ export function createWorkbenchPageController<
   workbenchAsideService.observeCapabilities({
     workspace: workspaceTarget,
     manifest: nodeManifest,
-    selectedWorkspace
+    selectedWorkspace,
+    sessionHistorySearchReady
   });
   const { select: selectAsideTool, toggleTerminal: toggleAsideTerminal } =
     workbenchAsideService.createInteraction({
@@ -2456,6 +2496,7 @@ export function createWorkbenchPageController<
       },
       selectedSessionId,
       openSessionFromList,
+      openSession,
       openSessionGroupTarget,
       openNewSessionComposer,
       draftSessionOpen
@@ -2502,6 +2543,12 @@ export function createWorkbenchPageController<
         asideSurfaceVisible.value = visible;
       },
       toggleAsideTerminal
+    }),
+    search: proxyRefs({
+      activeSegment: activeSearchSegment,
+      selectSegment: selectSearchSegment,
+      sessionHistory: sessionHistorySearch,
+      sessionHistorySearchReady
     }),
     files: proxyRefs({
       fileWorkbench,

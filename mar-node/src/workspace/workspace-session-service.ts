@@ -1,9 +1,11 @@
 import type { NodeAgentSession } from '../session/contracts.js';
 import { nodeLog } from '../operational.js';
 import type { SessionGroup } from '@myagentroam/protocol';
+import { settleWithin } from '../session/runner-native-session-parsers.js';
 
 const WATCH_INTERVAL_MS = 30_000;
 const CACHE_TTL_MS = 15_000;
+const SEARCH_DISCOVERY_BUDGET_MS = 5_000;
 
 export interface WorkspaceSessionServiceOptions {
   discover: (
@@ -72,6 +74,23 @@ export class WorkspaceSessionService {
 
   cachedSnapshot(workspaceId: string): readonly NodeAgentSession[] {
     return this.sessionCache.get(workspaceId)?.sessions ?? [];
+  }
+
+  /** Search needs coverage status, not the early snapshot used to render the catalog. */
+  async searchSnapshot(workspaceId: string): Promise<{
+    sessions: readonly NodeAgentSession[];
+    partial: boolean;
+  }> {
+    if (!this.accepting) throw new Error('NODE_STOPPED');
+    try {
+      const initial = this.cached(workspaceId);
+      const full = this.sessionCacheReads.get(workspaceId) ?? initial;
+      const sessions = await settleWithin(full, SEARCH_DISCOVERY_BUDGET_MS);
+      if (sessions !== undefined) return { sessions, partial: this.discoveryPending(workspaceId) };
+    } catch {
+      // A Runner can fail discovery after another Runner has published a usable batch.
+    }
+    return { sessions: this.cachedSnapshot(workspaceId), partial: true };
   }
 
   ensureWatch(workspaceId: string): void {

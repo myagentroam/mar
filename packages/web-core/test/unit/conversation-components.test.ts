@@ -2521,6 +2521,14 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
     expect(endedHtml).not.toContain(i18n.global.t('conversationActivity.running'));
     expect(endedHtml).not.toContain('process-activity-indicator');
 
+    const anchoredHtml = await render(
+      ConversationWorkProcess,
+      { block: ended, synchronized: true, historyHitId: 'historical-reply' },
+      { default: () => h('span', 'Historical search result') }
+    );
+    expect(anchoredHtml).toMatch(/class="process-heading"[^>]*aria-expanded="true"/u);
+    expect(anchoredHtml).toContain('Historical search result');
+
     const partial = conversationWorkProcessBlocks([
       conversationTurn(
         [

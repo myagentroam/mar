@@ -1,7 +1,11 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { serializeComposerTag } from '@myagentroam/protocol';
+import {
+  serializeComposerTag,
+  sessionHistorySearchPageSchema,
+  sessionHistoryWindowSchema
+} from '@myagentroam/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JsonlSessionStore } from '../../../mar-agent/dist/session/store/index.js';
 import { NodeConnector } from '../../src/connector.js';
@@ -25,6 +29,78 @@ afterEach(async () => {
   }
 });
 describe('Node Workbench history projection and pagination', () => {
+  it('opens the search anchor from a real main transcript without searching child or foreign sessions', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-workspace-history-'));
+    const database = new NodeDatabase(':memory:', 'workspace-history');
+    const workspace = database.saveWorkspace({ path: root, kind: 'DIRECTORY', gitSummary: null });
+    const other = database.saveWorkspace({
+      path: join(root, 'other'),
+      kind: 'DIRECTORY',
+      gitSummary: null
+    });
+    const connector = new NodeConnector({ reconnect: false, database });
+    rewindFixtures.push({ root, connector });
+    const { runtime, nativeSessionProjectionService } = connector as unknown as {
+      runtime: NodeRuntimeState;
+      nativeSessionProjectionService: NativeSessionProjectionService;
+    };
+    vi.spyOn(nativeSessionProjectionService, 'discoverWorkspace').mockResolvedValue([]);
+    const parent = runtime.createAgentSession({
+      workspaceId: workspace.id,
+      runner: 'codex',
+      cwd: root
+    });
+    const child = runtime.createAgentSession({
+      workspaceId: workspace.id,
+      runner: 'codex',
+      cwd: root,
+      parentSessionId: parent.id
+    });
+    const foreign = runtime.createAgentSession({
+      workspaceId: other.id,
+      runner: 'codex',
+      cwd: other.path
+    });
+    for (const session of [parent, child, foreign]) {
+      const { run } = runtime.createMessageRun({
+        sessionId: session.id,
+        clientMessageId: 'message',
+        content: 'Historical needle'
+      });
+      runtime.finishRun(run.id, 'SUCCEEDED');
+    }
+    const page = sessionHistorySearchPageSchema.parse(
+      await operation(connector, 'workspace.sessions.history.search', {
+        workspaceId: workspace.id,
+        query: 'needle'
+      })
+    );
+    expect(page.partial).toBe(false);
+    expect(page.nextCursor).toBeNull();
+    expect(page.matches.map(({ sessionId }) => sessionId)).toEqual([parent.id]);
+    const { sessionId, segmentId, itemId } = page.matches[0]!;
+    await expect(
+      operation(connector, 'session.get', { workspaceId: workspace.id, sessionId: child.id })
+    ).resolves.toMatchObject({ session: { id: child.id, sessionGroup: 'CHILD' } });
+    const window = sessionHistoryWindowSchema.parse(
+      await operation(connector, 'session.history.window', {
+        workspaceId: workspace.id,
+        sessionId,
+        segmentId,
+        itemId
+      })
+    );
+    expect(window.segments[0]).toMatchObject({ id: segmentId, items: [{ id: itemId }] });
+    await expect(
+      operation(connector, 'session.history.window', {
+        workspaceId: other.id,
+        sessionId,
+        segmentId,
+        itemId
+      })
+    ).rejects.toThrow('SESSION_NOT_FOUND');
+  });
+
   it('routes history activity and synchronous projection cleanup through the lazily bound resume owner', async () => {
     const root = await mkdtemp(join(tmpdir(), 'mar-history-resume-owner-'));
     const database = new NodeDatabase(':memory:', 'history-resume-owner');

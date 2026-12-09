@@ -89,6 +89,7 @@ interface LegacySelectionFixtureOptions {
 }
 
 type SelectionFixtureOptions = Omit<LegacySelectionFixtureOptions, 'createPaneLoader'> & {
+  anchoredHistory?: Parameters<typeof createWorkspaceSessionPaneOpening>[0]['anchoredHistory'];
   canRevealAside?: () => boolean;
   secondaryPane?: Parameters<typeof createWorkbenchSessionSelectionService>[0]['secondaryPane'];
   request: <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -143,6 +144,7 @@ function createSelection(
     hasAcceptedHistory: (id) => options.hasAcceptedHistory?.(id) === true,
     currentSession: () =>
       options.sessions.value.find((item) => item.id === options.selectedSessionId.value),
+    ...(options.anchoredHistory === undefined ? {} : { anchoredHistory: options.anchoredHistory }),
     loader,
     renderer,
     resetInteraction: () => {
@@ -280,6 +282,80 @@ function tabSessionFixture(sessionTabLimit = 1) {
 }
 
 describe('Synchronous Session handoff', () => {
+  it('keeps the selected conversation intact when a different session hit expired', async () => {
+    const { options, session } = tabSessionFixture();
+    options.selectedSessionId.value = session.id;
+    const previous = turn('reading', { sessionId: session.id });
+    options.installCachedDetail({
+      sessionId: session.id,
+      lastAccessedAt: 1,
+      contextUsage: undefined,
+      runs: [],
+      turns: [previous],
+      nextCursor: null
+    });
+    const failure = new Error('SESSION_HISTORY_ANCHOR_NOT_FOUND');
+    options.anchoredHistory = { prepare: vi.fn().mockRejectedValue(failure), reset: vi.fn() };
+    const selection = createSelection(options);
+    await expect(
+      selection.openSession('expired', {
+        historyAnchor: { segmentId: 'segment', itemId: 'item' },
+        markReadAfterOpen: true
+      })
+    ).rejects.toBe(failure);
+    expect(options.selectedSessionId.value).toBe(session.id);
+    expect(options.turns.value).toEqual([previous]);
+    expect(options.closeMobileSurface).not.toHaveBeenCalled();
+    expect(options.markSessionRead).not.toHaveBeenCalled();
+    expect(options.request).not.toHaveBeenCalled();
+    expect(options.anchoredHistory.reset).not.toHaveBeenCalled();
+  });
+
+  it('does not navigate to a delayed hit after the reader reselects the current session tab', async () => {
+    const { options, session } = tabSessionFixture();
+    options.selectedSessionId.value = session.id;
+    const reveal = vi.fn(async () => undefined);
+    let resolve!: (value: typeof reveal) => void;
+    options.anchoredHistory = {
+      prepare: vi.fn(
+        () =>
+          new Promise<typeof reveal>((done) => {
+            resolve = done;
+          })
+      ),
+      reset: vi.fn()
+    };
+    const selection = createSelection(options);
+    const pending = selection.openSession('late-hit', {
+      historyAnchor: { segmentId: 'segment', itemId: 'item' }
+    });
+    await selection.selectSession(session.id);
+    resolve(reveal);
+    await pending;
+    expect(options.selectedSessionId.value).toBe(session.id);
+    expect(reveal).not.toHaveBeenCalled();
+    expect(options.request).not.toHaveBeenCalled();
+  });
+
+  it('does not navigate when the search that owns a prepared hit was superseded', async () => {
+    const { options, session } = tabSessionFixture();
+    options.selectedSessionId.value = session.id;
+    const reveal = vi.fn(async () => undefined);
+    let active = true;
+    options.anchoredHistory = { prepare: vi.fn(async () => reveal), reset: vi.fn() };
+    const selection = createSelection(options);
+    const pending = selection.openSession('late-hit', {
+      historyAnchor: { segmentId: 'segment', itemId: 'item' },
+      isHistoryHitCurrent: () => active
+    });
+    active = false;
+    await pending;
+    expect(options.selectedSessionId.value).toBe(session.id);
+    expect(options.closeMobileSurface).not.toHaveBeenCalled();
+    expect(options.request).not.toHaveBeenCalled();
+    expect(reveal).not.toHaveBeenCalled();
+  });
+
   it('does not apply an old Workspace response to an equal Session id in another Workspace', async () => {
     const fixture = tabSessionFixture();
     let resolve!: (value: { session: Session }) => void;

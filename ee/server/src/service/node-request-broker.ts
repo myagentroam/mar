@@ -213,7 +213,11 @@ export class NodeRequestBroker {
       data,
       user.workspaceId
     );
-    if (conflict || (operation.startsWith('schedule.') && workspaceId === undefined))
+    const exactWorkspaceRequired =
+      operation.startsWith('schedule.') ||
+      operation === 'session.history.window' ||
+      operation === 'workspace.sessions.history.search';
+    if (conflict || (exactWorkspaceRequired && workspaceId === undefined))
       return this.denyAuthorizedRequest(nodeId, operation, data, user, workspaceId);
     const ownership = this.authorize(user.userId, nodeId, operation, data, workspaceId);
     if (ownership instanceof Promise)

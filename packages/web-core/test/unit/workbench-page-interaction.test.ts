@@ -54,6 +54,8 @@ function fixture() {
   const openAttachmentImage = vi.fn(async () => undefined);
   const openHtml = vi.fn();
   const openHtmlExternal = vi.fn();
+  const sessionHistorySearchReady = ref(true);
+  const showAsideTool = vi.fn();
   const workspaceFileWorkbench = ref<WorkspaceFileWorkbenchHandle | null>({
     openCurrentRenderedPreview: vi.fn(() => false),
     downloadFile: vi.fn(async () => undefined)
@@ -82,6 +84,7 @@ function fixture() {
     openNewSessionComposer,
     filesReady: ref(true),
     contentSearchReady: ref(true),
+    sessionHistorySearchReady,
     terminalReady: ref(true),
     workspaceFileWorkbench,
     openWorkspaceFileExternal,
@@ -90,7 +93,7 @@ function fixture() {
       openComparison: openWorkspaceFileComparison,
       openTab: vi.fn(async () => {})
     },
-    showAsideTool: vi.fn(),
+    showAsideTool,
     openAttachmentImage,
     openHtml,
     openHtmlExternal,
@@ -119,11 +122,26 @@ function fixture() {
     openWorkspaceFileExternal,
     openAttachmentImage,
     openHtml,
-    openHtmlExternal
+    openHtmlExternal,
+    sessionHistorySearchReady,
+    showAsideTool
   };
 }
 
 describe('Workbench page file interaction', () => {
+  it('opens session history Search with Ctrl+Shift+H only when the capability is ready', () => {
+    const f = fixture();
+    const event = { key: 'h', ctrlKey: true, shiftKey: true } as KeyboardEvent;
+
+    expect(dispatch(f.service, event)).toBe('HANDLED');
+    expect(f.showAsideTool).toHaveBeenCalledWith('search', 'session-history');
+
+    f.showAsideTool.mockClear();
+    f.sessionHistorySearchReady.value = false;
+    expect(dispatch(f.service, event)).toBe('IGNORED');
+    expect(f.showAsideTool).not.toHaveBeenCalled();
+  });
+
   it('routes only current-workspace conversation HTML to rendered preview', () => {
     const state = fixture();
     state.service.openAgentWorkspaceFile('/workspace/site/index.HTML', 3);

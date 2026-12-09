@@ -1,6 +1,6 @@
 ---
 title: 键盘快捷键
-lastUpdated: 2026-12-04
+lastUpdated: 2026-12-10
 ---
 
 # 键盘快捷键
@@ -34,6 +34,7 @@ Aside 和文件标签聚焦后，使用方向键或 Home/End 移动焦点，再�
 | 快速打开                     | Ctrl+Enter                                        | Cmd+Enter                                               | 在独立预览窗口打开选中符号或文件                       | 快速打开浮层已打开且选中的是符号或文件                                        |
 | 工作区                       | Ctrl+Shift+K                                      | Cmd+Shift+K                                             | 在检查器打开并刷新 Git 变更                            | 当前工作区为 Git 工作区                                                       |
 | 工作区                       | Ctrl+Shift+F                                      | Cmd+Shift+F                                             | 搜索工作区文件内容                                     | 当前 Node 支持内容搜索                                                        |
+| 工作区                       | Ctrl+Shift+H                                      | Cmd+Shift+H                                             | 打开检查器中的“搜索”并选择“会话内容”                   | 当前工作区 Node 在线、未停用且支持会话历史搜索                                |
 | 文件树/预览                  | Ctrl+点击                                         | Cmd+点击                                                | 在复用的独立预览窗口打开文件                           | 文件项或聊天内的文件链接可用                                                  |
 | 文件标签                     | ←/→、Home/End                                     | ←/→、Home/End                                           | 在标签间移动或跳到首尾                                 | 文件标签获得焦点                                                              |
 | 文本文件预览或 Diff          | Ctrl+F                                            | Cmd+F                                                   | 查找当前内容                                           | 已打开文本文件或 Diff                                                         |

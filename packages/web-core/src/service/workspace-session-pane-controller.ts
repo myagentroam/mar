@@ -9,6 +9,10 @@
 import { computed, getCurrentScope, onScopeDispose, ref, watch as watchRef, type Ref } from 'vue';
 import type { ComposerQuoteTarget } from '../model/composer-quote.js';
 import { MarMessageBox } from './message-box-service.js';
+import {
+  createWorkbenchAnchoredHistory,
+  type ConversationHistoryAnchor
+} from './workbench-anchored-history-service.js';
 import { sessionSubmissionContext } from './workbench-submission-service.js';
 import { errorCode } from '../util/api-error.js';
 import { agentSessionPathId } from '../util/workbench-presentation.js';
@@ -80,6 +84,8 @@ type HistoryOptions = Parameters<PaneState['createHistoryMutation']>[0];
 type EventOptions = Parameters<typeof createWorkbenchEventProjectionService>[0];
 
 export interface WorkspacePaneOpenOptions {
+  readonly historyAnchor?: ConversationHistoryAnchor;
+  readonly isHistoryHitCurrent?: () => boolean;
   readonly throwOnFailure?: boolean;
   readonly preserveMobileWorkspaceSurface?: boolean;
   readonly deferInitialScroll?: boolean;
@@ -414,6 +420,7 @@ export function createWorkspaceSessionPaneController(
     commandAvailable: (command) => presentation.canExecuteRunnerCommand(command)
   });
   function prepareDraft(): void {
+    anchoredHistory.reset();
     state.prepareDraft();
     runner.reset();
   }
@@ -550,6 +557,15 @@ export function createWorkspaceSessionPaneController(
     request: common.request,
     sessionPathId: options.sessionPathId,
     notice: common.notice,
+    errorMessage: common.errorMessage
+  });
+  const anchoredHistory = createWorkbenchAnchoredHistory({
+    workspaceTarget: state.workspaceTarget,
+    sessionId: state.sessionId,
+    request: common.request,
+    sessionPathId: options.sessionPathId,
+    scroll: state.scroll,
+    refreshLatest: conversationWindow.paging.refreshRecentConversationTurns,
     errorMessage: common.errorMessage
   });
   const history = state.createHistoryMutation({
@@ -815,6 +831,7 @@ export function createWorkspaceSessionPaneController(
       },
       loader,
       renderer,
+      anchoredHistory,
       ports
     });
   }
@@ -972,6 +989,7 @@ export function createWorkspaceSessionPaneController(
     executeCommand,
     sessionPathId: options.sessionPathId,
     acceptMessage,
+    captureAcceptedAction: anchoredHistory.captureReturnToLatest,
     errorMessage: common.errorMessage
   });
   const sentHistory = options.composerSendHistory.createNavigation();
@@ -1150,8 +1168,14 @@ export function createWorkspaceSessionPaneController(
       }
     },
     loadRunnerProfiles: composer.loadProfiles,
-    loadOlderConversationTurns: conversationWindow.paging.loadOlderConversationTurns,
-    canLoadOlder: () => !conversationWindow.paging.olderHistoryError.value
+    loadOlderConversationTurns: () =>
+      anchoredHistory.reading.value
+        ? anchoredHistory.loadOlder()
+        : conversationWindow.paging.loadOlderConversationTurns(),
+    canLoadOlder: () =>
+      anchoredHistory.reading.value
+        ? !anchoredHistory.olderError.value
+        : !conversationWindow.paging.olderHistoryError.value
   });
   function selectCommand(command: Parameters<typeof runner.selectCommand>[0]): void {
     runner.selectCommand(command, (preserve) => void messaging.send(undefined, preserve));
@@ -1248,6 +1272,7 @@ export function createWorkspaceSessionPaneController(
     approvals,
     runControl,
     conversationWindow,
+    anchoredHistory,
     history,
     rewindConversation,
     rollbackConversation,
@@ -1301,6 +1326,7 @@ export function createWorkspaceSessionPaneController(
     context: controller.context,
     conversationRuns: controller.conversationRuns,
     conversationWindow: controller.conversationWindow,
+    anchoredHistory: controller.anchoredHistory,
     copyMessage: controller.copyMessage,
     currentSessionQueue: controller.currentSessionQueue,
     draftOpen: controller.draftOpen,
@@ -1377,6 +1403,10 @@ export function createWorkspaceSessionPaneOpening(input: {
   readonly acceptPreparedSession: (nodeId: string, session: Session) => void;
   readonly loader: ReturnType<PaneState['createLoader']>;
   readonly renderer: ReturnType<typeof createWorkspaceSessionPaneRenderLifecycle>;
+  readonly anchoredHistory?: Pick<
+    ReturnType<typeof createWorkbenchAnchoredHistory>,
+    'prepare' | 'reset'
+  >;
   readonly resetInteraction: () => void;
   readonly ports: Pick<
     PaneOpeningPorts,
@@ -1385,6 +1415,7 @@ export function createWorkspaceSessionPaneOpening(input: {
 }) {
   const scope = getCurrentScope();
   const { loader, renderer, ports } = input;
+  let openIntent = 0;
   let opening:
     | {
         requestId: number;
@@ -1397,7 +1428,12 @@ export function createWorkspaceSessionPaneOpening(input: {
         markRead: boolean;
       }
     | undefined;
-  const current = (requestId: number, nodeId: string, sessionId: string, workspaceId?: string) =>
+  const current = (
+    requestId: number,
+    nodeId: string,
+    sessionId: string | undefined,
+    workspaceId?: string
+  ) =>
     (scope === undefined || scope.active) &&
     requestId === input.currentRequest() &&
     input.workspaceTarget.value?.nodeId === nodeId &&
@@ -1407,9 +1443,28 @@ export function createWorkspaceSessionPaneOpening(input: {
     sessionId: string,
     openOptions: WorkspacePaneOpenOptions = {}
   ): Promise<void> {
-    const nodeId = input.workspaceTarget.value?.nodeId;
-    const workspaceId = input.workspaceTarget.value?.workspaceId;
-    if (nodeId === undefined) return;
+    const workspace = input.workspaceTarget.value;
+    if (workspace === undefined) return;
+    const { nodeId, workspaceId } = workspace;
+    const intent = ++openIntent;
+    const anchor = openOptions.historyAnchor;
+    let reveal:
+      Awaited<ReturnType<NonNullable<typeof input.anchoredHistory>['prepare']>> | undefined;
+    if (anchor !== undefined && input.anchoredHistory !== undefined) {
+      const requestId = input.currentRequest();
+      const selectedId = input.sessionId.value;
+      const isCurrent = () =>
+        intent === openIntent &&
+        current(requestId, nodeId, selectedId, workspaceId) &&
+        (openOptions.isHistoryHitCurrent?.() ?? true);
+      try {
+        reveal = await input.anchoredHistory.prepare(workspace, sessionId, anchor);
+      } catch (error) {
+        if (isCurrent()) throw error;
+        return;
+      }
+      if (!isCurrent()) return;
+    }
     const operation: NonNullable<typeof opening> = {
       requestId: input.nextRequest(),
       preparing: true,
@@ -1445,6 +1500,8 @@ export function createWorkspaceSessionPaneOpening(input: {
     const requestId = input.currentRequest();
     operation.requestId = requestId;
     const readWorkspaceId = input.workspaceTarget.value.workspaceId;
+    if (reveal === undefined) input.anchoredHistory?.reset();
+    const isCurrent = () => current(requestId, nodeId, sessionId, readWorkspaceId);
     await renderer.openRestored({
       loader,
       nodeId,
@@ -1456,8 +1513,9 @@ export function createWorkspaceSessionPaneOpening(input: {
       hasAcceptedHistory: restored || input.hasAcceptedHistory(sessionId),
       activeRunId,
       deferInitialScroll: openOptions.deferInitialScroll === true,
+      positionAtHistoryAnchor: reveal !== undefined,
       throwOnFailure: openOptions.throwOnFailure === true,
-      isCurrent: () => current(requestId, nodeId, sessionId, readWorkspaceId),
+      isCurrent,
       onResolved: (resolved) => {
         operation.session = resolved;
         openOptions.onSessionResolved?.(resolved);
@@ -1479,11 +1537,13 @@ export function createWorkspaceSessionPaneOpening(input: {
           );
       }
     });
+    if (isCurrent() && !input.failed.value) await reveal?.(isCurrent);
   }
   async function openTab(
     sessionId: string,
     onSessionResolved?: (session: Session) => void
   ): Promise<void> {
+    ++openIntent;
     const target = input.workspaceTarget.value;
     if (target === undefined) return;
     if (input.sessionId.value === sessionId && !ports.draftOpen.value) {

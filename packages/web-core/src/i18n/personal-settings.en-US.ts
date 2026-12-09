@@ -96,6 +96,7 @@ export const personalSettingsEnUS = {
   keyboardShortcuts: {
     actionHint: '{label} ({keys})',
     focusContentSearch: 'Focus file content search',
+    focusSessionHistorySearch: 'Focus session history search',
     refreshGitChanges: 'Open and refresh Git Changes',
     toggleTerminal: 'Expand or collapse the terminal',
     queueMessage: 'Queue message',
@@ -114,6 +115,7 @@ export const personalSettingsEnUS = {
     quickOpenWorkspaceFile: 'Workspace: Quick Open',
     openGitChanges: 'Workspace: Switch the Inspector to Git Changes',
     searchWorkspaceContent: 'Workspace: Search file contents',
+    searchWorkspaceSessionHistory: 'Workspace: Search session history',
     findInPreview: 'Text file preview or Diff: Find in the current content',
     selectEditorContent: 'Text editor: Select all content',
     toggleFileEditing: 'Text file or Diff: Toggle editing/read-only or open the text tab',

@@ -96,6 +96,7 @@ export const personalSettingsZhCN = {
   keyboardShortcuts: {
     actionHint: '{label}（{keys}）',
     focusContentSearch: '聚焦文件内容搜索',
+    focusSessionHistorySearch: '聚焦会话历史搜索',
     refreshGitChanges: '打开 Git 变更并刷新',
     toggleTerminal: '展开或收起终端',
     queueMessage: '排队消息',
@@ -114,6 +115,7 @@ export const personalSettingsZhCN = {
     quickOpenWorkspaceFile: '工作区：快速打开',
     openGitChanges: '工作区：切换检查器至 Git 变更',
     searchWorkspaceContent: '工作区：搜索文件内容',
+    searchWorkspaceSessionHistory: '工作区：搜索会话历史',
     findInPreview: '文本文件预览或 Diff：查找当前内容',
     selectEditorContent: '文本编辑：全选当前内容',
     toggleFileEditing: '文本文件或 Diff：切换编辑/只读，或打开文本标签',

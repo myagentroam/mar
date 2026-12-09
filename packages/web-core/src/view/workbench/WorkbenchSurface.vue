@@ -28,7 +28,7 @@ import { errorMessage, hostedConversationTitle } from '../../util/workbench-pres
 import WorkspaceFileWorkbench from '../workspace/WorkspaceFileWorkbench.vue';
 import WorkspaceGitChanges from '../workspace/WorkspaceGitChanges.vue';
 import WorkspaceGitHistory from '../workspace/WorkspaceGitHistory.vue';
-import WorkspaceContentSearch from '../workspace/WorkspaceContentSearch.vue';
+import WorkspaceSearchPanel from '../workspace/WorkspaceSearchPanel.vue';
 import WorkspaceFilesPanel from '../workspace/WorkspaceFilesPanel.vue';
 import WorkspaceNodeBrowser from './WorkspaceNodeBrowser.vue';
 import BrowserClearDialog from '../settings/BrowserClearDialog.vue';
@@ -363,7 +363,12 @@ const asideTools = computed(() => [
     label: translate('generated.workspaceInspector.search'),
     tooltip: props.page.files.contentSearchReady
       ? shortcutTooltip(translate('keyboardShortcuts.focusContentSearch'), workspaceKeys.search)
-      : undefined
+      : props.page.search.sessionHistorySearchReady
+        ? shortcutTooltip(
+            translate('keyboardShortcuts.focusSessionHistorySearch'),
+            workspaceKeys.sessionHistorySearch
+          )
+        : undefined
   },
   {
     id: 'changes' as const,
@@ -406,8 +411,7 @@ const searchVisible = computed(() => {
   const active = props.page.aside.asideState?.active;
   return (
     asideVisible.value &&
-    props.page.files.filesReady &&
-    props.page.files.contentSearchReady &&
+    (props.page.files.contentSearchReady || props.page.search.sessionHistorySearchReady) &&
     active?.kind === 'tool' &&
     active.id === 'search'
   );
@@ -1107,16 +1111,21 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                     @notice="(message, type) => page.application.notice(message, type)"
                     @retry-watch="page.application.retryWorkspaceWatch"
                   />
-                  <WorkspaceContentSearch
+                  <WorkspaceSearchPanel
                     v-if="tool === 'search' && page.selection.workspaceTarget !== undefined"
                     :key="`${page.selection.workspaceTarget.nodeId}:${page.selection.workspaceTarget.workspaceId}`"
                     :ref="(instance) => page.files.setWorkspaceSearchPanel(instance as never)"
-                    v-show="searchVisible"
-                    :service="page.files.workspaceSearch"
-                    :enabled="page.files.contentSearchReady"
+                    :visible="searchVisible"
+                    :content-search="page.files.workspaceSearch"
+                    :session-history-search="page.search.sessionHistory"
+                    :active-segment="page.search.activeSegment"
+                    :content-search-ready="page.files.contentSearchReady"
+                    :session-history-search-ready="page.search.sessionHistorySearchReady"
                     :node-id="page.selection.workspaceTarget?.nodeId"
                     :workspace-id="page.selection.workspaceTarget?.workspaceId"
-                    @open="
+                    :open-session="page.selection.openSession"
+                    @select-segment="page.search.selectSegment"
+                    @open-file="
                       (path, line, column, external) =>
                         external
                           ? page.files.openWorkspaceFileExternal(path, line, column)
@@ -1125,8 +1134,10 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                   />
                   <p
                     v-if="
-                      (activeTool(tool) === 'files' || activeTool(tool) === 'search') &&
-                      !page.files.filesReady &&
+                      ((activeTool(tool) === 'files' && !page.files.filesReady) ||
+                        (activeTool(tool) === 'search' &&
+                          page.search.activeSegment === 'files' &&
+                          !page.files.contentSearchReady)) &&
                       (workspaceCapabilitiesLoading || workspaceFilesRestriction !== undefined)
                     "
                     class="workspace-tool-unavailable"

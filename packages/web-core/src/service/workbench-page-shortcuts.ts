@@ -116,7 +116,19 @@ export function createWorkbenchPageShortcuts(
       keys: workspaceKeys.search,
       when: () => options.contentSearchReady.value && options.workspaceTarget.value !== undefined,
       execute: () => {
-        options.showAsideTool('search');
+        options.showAsideTool('search', 'files');
+        return 'HANDLED';
+      }
+    },
+    {
+      command: 'workspace.sessionHistorySearch',
+      priority: 10,
+      scope: 'workspace',
+      keys: workspaceKeys.sessionHistorySearch,
+      when: () =>
+        options.sessionHistorySearchReady.value && options.workspaceTarget.value !== undefined,
+      execute: () => {
+        options.showAsideTool('search', 'session-history');
         return 'HANDLED';
       }
     },

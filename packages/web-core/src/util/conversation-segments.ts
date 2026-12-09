@@ -103,26 +103,27 @@ export function segmentPageAsTurnPage(
   if (!Array.isArray((page as Partial<ConversationSegmentPage>).segments))
     throw new Error('The conversation history response contains no segments.');
   const segmentPage = page as ConversationSegmentPage;
-  if (!segmentPage.segments.every(isConversationSegment))
+  return { ...segmentPage, turns: conversationSegmentsAsTurns(segmentPage.segments) };
+}
+
+export function conversationSegmentsAsTurns(segments: readonly unknown[]): ConversationTurn[] {
+  if (!segments.every(isConversationSegment))
     throw new Error('The conversation Segment response contains an invalid Segment.');
-  return {
-    ...segmentPage,
-    turns: segmentPage.segments.map((segment) => ({
-      id: segment.id,
-      turnId: segment.turnId,
-      segmentIndex: segment.index,
-      sessionId: segment.sessionId,
-      runId: segment.runId,
-      status: segment.status,
-      ...(segment.rewind === undefined ? {} : { rewind: segment.rewind }),
-      ...(segment.rollbackBoundary === undefined
-        ? {}
-        : { rollbackBoundary: segment.rollbackBoundary }),
-      items: segment.items,
-      ...(segment.startedAt === undefined ? {} : { startedAt: segment.startedAt }),
-      ...(segment.completedAt === undefined ? {} : { completedAt: segment.completedAt })
-    }))
-  };
+  return segments.map((segment) => ({
+    id: segment.id,
+    turnId: segment.turnId,
+    segmentIndex: segment.index,
+    sessionId: segment.sessionId,
+    runId: segment.runId,
+    status: segment.status,
+    ...(segment.rewind === undefined ? {} : { rewind: segment.rewind }),
+    ...(segment.rollbackBoundary === undefined
+      ? {}
+      : { rollbackBoundary: segment.rollbackBoundary }),
+    items: segment.items,
+    ...(segment.startedAt === undefined ? {} : { startedAt: segment.startedAt }),
+    ...(segment.completedAt === undefined ? {} : { completedAt: segment.completedAt })
+  }));
 }
 
 /** A partial projection can omit a confirmed history boundary; an explicit reset never merges it. */

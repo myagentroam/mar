@@ -79,6 +79,7 @@ export interface WorkbenchSessionMessageOptions {
       }
     | undefined;
   readonly acceptMessage: (receipt: AcceptedSessionMessage) => void;
+  readonly captureAcceptedAction?: () => (() => void) | undefined;
   readonly scrollToLatest: () => void;
   readonly errorMessage: (error: unknown) => string;
   readonly beginSubmission: (
@@ -427,6 +428,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
         computerUse: session.runner === 'mar-agent',
         attachmentIds: outgoing.map((attachment) => attachment.id)
       });
+      const acceptedAction = options.captureAcceptedAction?.();
       options.scrollToLatest();
       const request = options.request<SessionMessageResult>(path, {
         method: 'POST',
@@ -476,6 +478,7 @@ export function createWorkbenchSessionMessageService(options: WorkbenchSessionMe
         createdDraft,
         result
       });
+      acceptedAction?.();
       receipt.finishLatestSubmission();
       if (
         contentOverride === undefined &&

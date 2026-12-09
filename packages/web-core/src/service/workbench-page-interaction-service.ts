@@ -46,6 +46,7 @@ export interface WorkbenchPageInteractionOptions {
   readonly openNewSessionComposer: () => void;
   readonly filesReady: Readonly<Ref<boolean>>;
   readonly contentSearchReady: Readonly<Ref<boolean>>;
+  readonly sessionHistorySearchReady: Readonly<Ref<boolean>>;
   readonly terminalReady: Readonly<Ref<boolean>>;
   readonly workspaceFileWorkbench: Ref<WorkspaceFileWorkbenchHandle | null | undefined>;
   readonly openWorkspaceFileExternal: (path: string, line?: number, column?: number) => void;
@@ -64,7 +65,10 @@ export interface WorkbenchPageInteractionOptions {
       quotePane?: 'main' | 'aside'
     ): Promise<void>;
   };
-  readonly showAsideTool: (tool: 'search' | 'changes') => void;
+  readonly showAsideTool: (
+    tool: 'search' | 'changes',
+    searchSegment?: 'files' | 'session-history'
+  ) => void;
   readonly openAttachmentImage?: (attachment: ComposerAttachmentFile) => Promise<void>;
   readonly openHtml: (path: string) => void;
   readonly openHtmlExternal: (path: string) => void;

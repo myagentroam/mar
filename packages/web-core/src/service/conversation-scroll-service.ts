@@ -13,6 +13,7 @@ export function createConversationScrollService() {
   let scrollHeight: number | undefined;
   let lastScrollTop = 0;
   let latestScrollTarget: number | undefined;
+  let historyReading = false;
   let readingAnchor: { readonly element: Element; readonly top: number } | undefined;
 
   function setElement(next: HTMLElement | undefined): void {
@@ -90,7 +91,10 @@ export function createConversationScrollService() {
       return;
     }
     following.value =
-      !movedUp && (following.value || movedDown) && distanceFromBottom < FOLLOW_THRESHOLD_PX;
+      !historyReading &&
+      !movedUp &&
+      (following.value || movedDown) &&
+      distanceFromBottom < FOLLOW_THRESHOLD_PX;
     if (following.value) readingAnchor = undefined;
     else if (movedUp || movedDown || readingAnchor === undefined) captureReadingAnchor(current);
     if (
@@ -120,7 +124,7 @@ export function createConversationScrollService() {
 
   function scrollToLatest(): void {
     const current = element.value;
-    if (current === undefined) return;
+    if (current === undefined || historyReading) return;
     latestScrollTarget = undefined;
     current.scrollTop = current.scrollHeight;
     lastScrollTop = current.scrollTop;
@@ -155,7 +159,7 @@ export function createConversationScrollService() {
 
   function jumpToLatest(): void {
     const current = element.value;
-    if (current === undefined) return;
+    if (current === undefined || historyReading) return;
     const bottom = current.scrollHeight - current.clientHeight;
     if (
       current.scrollTop >= bottom - 1 ||
@@ -212,6 +216,31 @@ export function createConversationScrollService() {
     return captureAnchor(false);
   }
 
+  function setHistoryReading(reading: boolean): void {
+    historyReading = reading;
+    if (reading) stopFollowing();
+  }
+
+  function revealHistoryItem(anchor: {
+    readonly segmentId: string;
+    readonly itemId: string;
+  }): void {
+    const current = element.value;
+    const item = current?.querySelector<HTMLElement>(
+      `[data-history-segment="${CSS.escape(anchor.segmentId)}"][data-history-item="${CSS.escape(anchor.itemId)}"]`
+    );
+    if (!current || !item) return;
+    const bounds = item.getBoundingClientRect();
+    current.scrollTop +=
+      bounds.top -
+      current.getBoundingClientRect().top -
+      Math.max(0, (current.clientHeight - bounds.height) / 2);
+    lastScrollTop = current.scrollTop;
+    updateLayout(current);
+    captureReadingAnchor(current);
+    item.focus({ preventScroll: true });
+  }
+
   async function scrollToLatestAfterLayout(isCurrent: () => boolean = () => true): Promise<void> {
     const target = element.value;
     if (target === undefined || !isCurrent()) return;
@@ -235,6 +264,8 @@ export function createConversationScrollService() {
     handleScroll,
     handleResize,
     stopFollowing,
+    setHistoryReading,
+    revealHistoryItem,
     scrollToLatest,
     jumpToLatest,
     captureRenderAnchor,

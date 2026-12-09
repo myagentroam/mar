@@ -97,13 +97,17 @@ export function createWorkspaceSessionPaneReader() {
     nodeId: string,
     id: string,
     request: <T>(path: string, init?: RequestInit) => Promise<T>,
-    sessionPathId: (id: string) => string
+    sessionPathId: (id: string) => string,
+    workspaceId?: string
   ): Promise<{ session: Session }> {
+    const target = new URLSearchParams({
+      nodeId,
+      ...(workspaceId === undefined ? {} : { workspaceId })
+    });
     return readWithSignal((signal) =>
-      request<{ session: Session }>(
-        `/api/agent-sessions/${sessionPathId(id)}?nodeId=${encodeURIComponent(nodeId)}`,
-        { signal }
-      )
+      request<{ session: Session }>(`/api/agent-sessions/${sessionPathId(id)}?${target}`, {
+        signal
+      })
     );
   }
   async function readInitialHistory(
@@ -472,7 +476,9 @@ export function createWorkspaceSessionPaneState(options: {
           acceptedHistorySessionId = sessionId.value;
           projection.saveCurrent();
         },
-        readSession: (nodeId, id) => reader.read(nodeId, id, request, sessionPathId),
+        // Search results can reveal a session not yet seen by the Server's scope index.
+        readSession: (nodeId, id, workspaceId) =>
+          reader.read(nodeId, id, request, sessionPathId, workspaceId),
         readInitialHistory: (nodeId, id) =>
           reader.readInitialHistory(nodeId, id, request, sessionPathId)
       });

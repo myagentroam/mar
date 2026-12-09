@@ -132,6 +132,7 @@ import {
   ConversationSegmentService,
   conversationSegments
 } from './service/conversation-segment-service.js';
+import { SessionHistoryQueryService } from './service/session-history-query-service.js';
 import { RunnerInteractionService } from './service/runner-interaction-service.js';
 import { SessionLifecycleService } from './session/session-lifecycle-service.js';
 import { ExternalSessionResumeService } from './service/external-session-resume-service.js';
@@ -1094,6 +1095,22 @@ export class NodeConnector {
       present: (session) => this.sessionPresentationService.present(session),
       history: (session, input) => this.conversationHistoryService.read(session, input),
       segments: (session, input) => this.conversationSegmentService.read(session, input),
+      historyQuery: {
+        service: new SessionHistoryQueryService((session, input) =>
+          this.conversationHistoryService.read(session, input)
+        ),
+        candidates: async (workspaceId) => {
+          const { sessions, partial } =
+            await this.workspaceSessionService.searchSnapshot(workspaceId);
+          return {
+            sessions: await this.sessionCatalogService.historySearchCandidates(
+              workspaceId,
+              sessions
+            ),
+            partial
+          };
+        }
+      },
       context: this.sessionContextService,
       discover: (runner, workspaceId) =>
         this.nativeSessionProjectionService.discover(runner, workspaceId),

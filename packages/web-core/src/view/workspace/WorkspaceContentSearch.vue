@@ -9,14 +9,13 @@ import { MarCheckbox } from '@myagentroam/mar-ui/checkbox';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { computed, nextTick, ref } from 'vue';
-import { MarIcon } from '@myagentroam/mar-ui/icons';
+import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import FileTypeIcon from './FileTypeIcon.vue';
 import { translate } from '../../service/locale-preference-service.js';
 import type { createWorkspaceContentSearchService } from '../../service/workspace-content-search-service.js';
 import { errorMessage } from '../../util/error-presentation.js';
 import { changeDirectory, changeFileName } from '../../util/workspace-git.js';
-import { marIcon } from '@myagentroam/mar-ui/icons';
 
 const props = defineProps<{
   service: ReturnType<typeof createWorkspaceContentSearchService>;
@@ -96,11 +95,11 @@ defineExpose({
           v-model="contentQuery"
           :aria-label="translate('generated.workspaceInspector.searchFileContents')"
           maxlength="256"
-          :placeholder="translate('generated.workspaceInspector.searchFileContents2')"
+          :placeholder="translate('generated.workspaceInspector.searchFileContents')"
           :prefix-icon="marIcon('search')"
         />
         <button
-          v-tooltip="translate('generated.workspaceInspector.runContentSearch2')"
+          v-tooltip="translate('generated.workspaceInspector.runContentSearch')"
           class="content-search-button file-explorer-utility-button mar-icon-button mar-icon-action"
           :disabled="contentSearchLoading"
           :aria-label="translate('generated.workspaceInspector.runContentSearch')"
@@ -165,7 +164,7 @@ defineExpose({
           <button
             v-tooltip="match.path"
             :aria-label="match.path"
-            class="mar-inspector-row mar-inspector-row-action"
+            class="mar-inspector-row mar-inspector-row-action mar-inspector-row-button"
             type="button"
             @click="
               emit('open', match.path, match.line, match.column, $event.ctrlKey || $event.metaKey)
@@ -264,20 +263,10 @@ defineExpose({
 
 .content-search-results button {
   display: grid;
-  width: 100%;
   grid-template-columns: auto minmax(0, 1fr) max-content;
   align-items: center;
   gap: 0.125rem 0.375rem;
-  border: 0;
-  border-radius: var(--mar-radius-selection);
-  background: transparent;
-  color: var(--mar-text-primary);
-  font: inherit;
-  font-size: var(--mar-font-size-meta);
-  line-height: 1.25;
-  padding: 0.25rem 0.375rem;
   text-align: left;
-  cursor: pointer;
 }
 
 .content-search-file,

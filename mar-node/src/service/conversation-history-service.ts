@@ -249,14 +249,16 @@ export class ConversationHistoryService {
       return this.page(runtimePage.nextCursor, runtimePage.turns, {
         snapshotSequence,
         source: 'runtime',
-        readAt
+        readAt,
+        incompleteHistory: true
       });
     }
     if (selected.page?.source === 'native')
       return this.page(selected.page.nextCursor, selected.page.turns, {
         snapshotSequence,
         source: 'native',
-        readAt
+        readAt,
+        ...(selected.nativeCursorReset ? { cursorReset: true } : {})
       });
     let official = selected.page?.source === 'official' ? selected.page : undefined;
     if (official !== undefined) {
@@ -385,7 +387,8 @@ export class ConversationHistoryService {
       return this.page(runtimePage.nextCursor, runtimePage.turns, {
         snapshotSequence,
         source: 'runtime',
-        readAt
+        readAt,
+        incompleteHistory: true
       });
     }
     const page =
@@ -398,7 +401,12 @@ export class ConversationHistoryService {
       page.turns.length === 0
     )
       throw new Error('NATIVE_TRANSCRIPT_UNAVAILABLE');
-    return this.page(page.nextCursor, page.turns, { snapshotSequence, source: 'runtime', readAt });
+    return this.page(page.nextCursor, page.turns, {
+      snapshotSequence,
+      source: 'runtime',
+      readAt,
+      ...(session.externalSessionId !== null ? { incompleteHistory: true } : {})
+    });
   }
 
   private async readIdleMarAgentHistory(
@@ -490,9 +498,11 @@ export class ConversationHistoryService {
   ): Promise<{
     readonly page: RunnerConversationHistoryPage | undefined;
     readonly incompleteNative: boolean;
+    readonly nativeCursorReset: boolean;
   }> {
     const runner = this.options.runners.require(session.runner);
     let incompleteNative = false;
+    let nativeCursorReset = false;
     const page = await runner.readConversationHistory({
       native: async () => {
         const startedAt = performance.now();
@@ -511,6 +521,7 @@ export class ConversationHistoryService {
             });
         }
         if (history === undefined) return undefined;
+        nativeCursorReset = history.cursorReset === true;
         if (
           history.truncated === true &&
           (!runner.acceptsTruncatedNativeHistory() || history.items.length === 0)
@@ -539,7 +550,7 @@ export class ConversationHistoryService {
       session,
       official: () => this.readOfficial(session, input)
     });
-    return { page, incompleteNative };
+    return { page, incompleteNative, nativeCursorReset };
   }
 
   private async readActiveHistory(
@@ -562,7 +573,12 @@ export class ConversationHistoryService {
       });
       const history = selected.page;
       if (history === undefined)
-        return this.page(null, [], { snapshotSequence, source: 'runtime', readAt });
+        return this.page(null, [], {
+          snapshotSequence,
+          source: 'runtime',
+          readAt,
+          incompleteHistory: true
+        });
       // A Runner can record the same Turn before Node timestamps its first Item.
       // A clock boundary alone would admit that copy as older history.
       const turns = history.turns.filter((turn) => {
@@ -584,7 +600,14 @@ export class ConversationHistoryService {
               cursor: history.nextCursor
             }),
         turns,
-        { snapshotSequence, source: history.source, readAt }
+        {
+          snapshotSequence,
+          source: history.source,
+          readAt,
+          ...(history.source === 'native' && selected.nativeCursorReset
+            ? { cursorReset: true }
+            : {})
+        }
       );
     }
     const runtimePage = this.options.runtime.listConversationTurns({

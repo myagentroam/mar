@@ -443,6 +443,7 @@ function pendingRequestHarness(
     existingSession?: Session;
     busy?: boolean;
     attachmentsPending?: boolean;
+    captureAcceptedAction?: () => () => void;
     migrateSessionCache?: Parameters<
       typeof createWorkbenchMessageReceiptProjection
     >[0]['migrateSessionCache'];
@@ -604,6 +605,7 @@ function pendingRequestHarness(
       beginSessionWatch,
       scrollToLatestAfterLayout
     }),
+    captureAcceptedAction: input.captureAcceptedAction,
     acceptConversationTurn,
     scrollToLatest,
     rollbackCached: vi.fn(),
@@ -668,6 +670,23 @@ const acceptedResult = {
 };
 
 describe('Workbench Message Submission Status', () => {
+  it('runs the accepted reading action only after a usable receipt, including a queued send', async () => {
+    const acceptedAction = vi.fn();
+    const captured = () => acceptedAction;
+    const failed = pendingRequestHarness({ captureAcceptedAction: captured });
+    const failure = failed.service.sendFromComposer();
+    failed.rejectRequest(new ApiError('MESSAGE_INPUT_NOT_CONFIRMED', 'No receipt'));
+    await failure;
+    expect(acceptedAction).not.toHaveBeenCalled();
+
+    const queued = pendingRequestHarness({ captureAcceptedAction: captured });
+    const sending = queued.service.sendFromComposer();
+    await vi.waitFor(() => expect(queued.request).toHaveBeenCalledOnce());
+    expect(acceptedAction).not.toHaveBeenCalled();
+    queued.resolveRequest({ session, queueItemId: 'queue', delivery: 'QUEUED_NEXT_TURN' });
+    await sending;
+    expect(acceptedAction).toHaveBeenCalledTimes(1);
+  });
   it.each([false, true])(
     'does not replay a Run settled by Watch even if its Session snapshot did not change (switched: %s)',
     async (switched) => {

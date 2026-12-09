@@ -383,6 +383,47 @@ describe('shared ordinary Session and Run routes', () => {
     expect(requestNode).not.toHaveBeenCalled();
   });
 
+  it('requires a Workspace and exactly one anchored history selector before forwarding', async () => {
+    const { app, requestNode, headers } = fixture();
+    const base = '/api/agent-sessions/session-one/history/window?nodeId=node-one';
+    const scoped = `${base}&workspaceId=workspace-one`;
+    const anchor = '&segmentId=segment&itemId=item';
+    const window = { segments: [], beforeCursor: null, afterCursor: null };
+    requestNode.mockResolvedValueOnce(window);
+    const good = await app.inject({ url: `${scoped}${anchor}`, headers });
+    expect(good.statusCode).toBe(200);
+    expect(good.json()).toEqual(window);
+    expect(requestNode.mock.calls[0]).toContain('session.history.window');
+    expect(requestNode.mock.calls[0]).toContainEqual({
+      workspaceId: 'workspace-one',
+      sessionId: 'session-one',
+      segmentId: 'segment',
+      itemId: 'item'
+    });
+    expect((await app.inject({ url: `${base}${anchor}`, headers })).statusCode).toBe(400);
+    expect((await app.inject({ url: `${scoped}${anchor}&cursor=abc`, headers })).statusCode).toBe(
+      400
+    );
+    expect((await app.inject({ url: `${scoped}${anchor}` })).statusCode).toBe(401);
+    expect(requestNode).toHaveBeenCalledTimes(1);
+  });
+
+  it('relays Workspace-scoped session detail when opening a discovered session', async () => {
+    const { app, requestNode, headers } = fixture();
+    const url = '/api/agent-sessions/discovered?nodeId=node-one';
+    expect((await app.inject({ url: `${url}&workspaceId=`, headers })).statusCode).toBe(400);
+    expect(
+      (await app.inject({ url: `${url}&workspaceId=workspace-one`, headers })).statusCode
+    ).toBe(200);
+    expect(requestNode).toHaveBeenCalledExactlyOnceWith(
+      'node-one',
+      'session.get',
+      { workspaceId: 'workspace-one', sessionId: 'discovered' },
+      expect.objectContaining({ workspaceId: 'workspace-one' }),
+      undefined
+    );
+  });
+
   it('authorizes bounded session tool resources and rejects invalid requests before forwarding', async () => {
     const { app, requestNode, headers } = fixture();
     const resourceRef = 'c10a59dd-680f-46f6-9b75-31bfbd520506';
@@ -783,12 +824,19 @@ describe('shared ordinary Session and Run routes', () => {
       'session.start',
       expect.objectContaining({
         workspaceId: 'workspace-one',
-        computerUse: true,
-        secretEnvironment: { FIXTURE_TOKEN: 'private-value', MAR_USERNAME: 'admin' }
+        computerUse: true
       }),
-      { userId: 1, sessionHash: 'fingerprint', workspaceId: 'workspace-one' },
+      expect.objectContaining({
+        userId: 1,
+        sessionHash: 'fingerprint',
+        workspaceId: 'workspace-one',
+        preparedExecution: expect.objectContaining({
+          environment: { FIXTURE_TOKEN: 'private-value', MAR_USERNAME: 'admin' }
+        })
+      }),
       undefined
     );
+    expect(requestNode.mock.calls[0]?.[2]).not.toHaveProperty('secretEnvironment');
     expect(secrets.resolve).toHaveBeenCalledWith(1, 'node-one', 'workspace-one');
     expect(response.body).not.toContain('private-value');
   });
@@ -868,7 +916,12 @@ describe('shared ordinary Session and Run routes', () => {
         access: 'auto',
         clientMessageId: 'auto-start'
       }),
-      { userId: 1, sessionHash: 'fingerprint', workspaceId: 'workspace-one' },
+      expect.objectContaining({
+        userId: 1,
+        sessionHash: 'fingerprint',
+        workspaceId: 'workspace-one',
+        preparedExecution: expect.objectContaining({ environment: expect.any(Object) })
+      }),
       undefined
     );
     expect(secrets.resolve).toHaveBeenCalledOnce();
@@ -1090,13 +1143,20 @@ describe('shared ordinary Session and Run routes', () => {
         }
       });
       expect(response.statusCode, url).toBeLessThan(300);
+      const environment = { FIXTURE_TOKEN: 'private-value', MAR_USERNAME: 'admin' };
       expect(requestNode).toHaveBeenLastCalledWith(
         'node-one',
         operation,
+        operation === 'terminal.open'
+          ? expect.objectContaining({ secretEnvironment: environment })
+          : expect.not.objectContaining({ secretEnvironment: expect.anything() }),
         expect.objectContaining({
-          secretEnvironment: { FIXTURE_TOKEN: 'private-value', MAR_USERNAME: 'admin' }
+          userId: 1,
+          workspaceId: 'workspace-one',
+          ...(operation === 'terminal.open'
+            ? {}
+            : { preparedExecution: expect.objectContaining({ environment }) })
         }),
-        expect.objectContaining({ userId: 1, workspaceId: 'workspace-one' }),
         undefined
       );
       expect(secrets.resolve).toHaveBeenLastCalledWith(1, 'node-one', 'workspace-one');
@@ -1173,7 +1233,13 @@ describe('shared ordinary Session and Run routes', () => {
         commandId: 'compact',
         input: '/compact'
       }),
-      { userId: 1, sessionHash: 'fingerprint' },
+      expect.objectContaining({
+        userId: 1,
+        sessionHash: 'fingerprint',
+        preparedExecution: expect.objectContaining({
+          environment: { FIXTURE_TOKEN: 'private-value', MAR_USERNAME: 'admin' }
+        })
+      }),
       undefined
     );
     expect(requestNode.mock.calls.at(-1)?.[2]).not.toHaveProperty('workspaceId');
@@ -1211,17 +1277,20 @@ describe('shared ordinary Session and Run routes', () => {
       nodeId: 'node-one',
       workspaceId: 'workspace-one',
       sessionId: 'session-one',
-      selectedModelId: 'selected',
-      purpose: 'compact'
+      selectedModelId: 'selected'
     });
     expect(requestNode).toHaveBeenLastCalledWith(
       'node-one',
       'session.command.execute',
+      expect.objectContaining({ sessionId: 'session-one' }),
       expect.objectContaining({
-        sessionId: 'session-one',
-        marAgentRuntimeScopeId: 'command-runtime'
+        userId: 1,
+        sessionHash: 'fingerprint',
+        workspaceId: 'workspace-one',
+        preparedExecution: expect.objectContaining({
+          model: expect.objectContaining({ runtimeScopeId: 'command-runtime' })
+        })
       }),
-      { userId: 1, sessionHash: 'fingerprint', workspaceId: 'workspace-one' },
       undefined
     );
     expect(requestNode.mock.calls.at(-1)?.[2]).not.toHaveProperty('workspaceId');
@@ -1317,11 +1386,16 @@ describe('MAR Agent runtime model payload forwarding', () => {
         selectedModelId: 'main-model'
       })
     );
-    expect(requestNode.mock.calls[0]![2]).toMatchObject({
-      marAgentRuntimeScopeId: 'scope-compact-1',
-      marAgentModel: mainModel,
-      marAgentModels: [mainModel, compactModel],
-      marAgentCompact: { model: compactModel, reasoningEffort: 'high' }
+    expect(requestNode.mock.calls[0]![2]).not.toHaveProperty('marAgentCompact');
+    expect(requestNode.mock.calls[0]![3]).toMatchObject({
+      preparedExecution: {
+        model: {
+          runtimeScopeId: 'scope-compact-1',
+          selected: mainModel,
+          catalog: [mainModel, compactModel],
+          compact: { model: compactModel, reasoningEffort: 'high' }
+        }
+      }
     });
   });
 
@@ -1348,5 +1422,8 @@ describe('MAR Agent runtime model payload forwarding', () => {
     });
     expect(response.statusCode).toBe(201);
     expect(requestNode.mock.calls[0]![2]).not.toHaveProperty('marAgentCompact');
+    expect(requestNode.mock.calls[0]![3]).toMatchObject({
+      preparedExecution: { model: { runtimeScopeId: 'scope-plain-1', compact: undefined } }
+    });
   });
 });
