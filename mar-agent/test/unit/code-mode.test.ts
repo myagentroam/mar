@@ -21,7 +21,10 @@ import { allowsToolCaller, toolCallers } from '../../src/tools/callers.js';
 import { BUILTIN_TOOL_DEFINITIONS } from '../../src/tools/registry.js';
 import { execToolDefinition } from '../../src/tools/local/exec.js';
 import { readToolDefinition } from '../../src/tools/local/read.js';
-import { projectPermissionTool } from '../../src/tools/permissions.js';
+import {
+  projectPermissionTool,
+  projectResidentPermissionTool
+} from '../../src/tools/permissions.js';
 import { WorkspacePathResolver } from '../../src/tools/shared/path-resolver.js';
 import {
   directLocalProcessExecutor,
@@ -574,16 +577,12 @@ describe('QuickJS Code Mode', () => {
         ? [
             {
               name: tool.name,
-              description: expect.stringContaining(tool.description),
+              description: tool.description,
               inputSchema: tool.inputSchema
             }
           ]
         : []
     );
-    if (row.programmatic)
-      expect(directory[0]!.description).toContain(
-        row.direct ? 'Call directly or as tools.fixture_tool' : 'Call only as tools.fixture_tool'
-      );
     expect(projectCodeModeTools([tool]).some((entry) => entry.name === tool.name)).toBe(
       row.callers.includes('direct')
     );
@@ -731,7 +730,6 @@ describe('QuickJS Code Mode', () => {
     for (const tool of directory) expect(tool).not.toHaveProperty('inputMode');
     const visible = directory.find((tool: { name: string }) => tool.name === raw.name);
     expect(visible.inputSchema).toEqual(raw.inputSchema);
-    expect(visible.description).toContain(`Call directly or as tools.${raw.name} inside code_exec`);
     const message = {
       role: 'tool' as const,
       name: 'tool_search',
@@ -740,13 +738,16 @@ describe('QuickJS Code Mode', () => {
       toolSearchTools: [raw, direct, readToolDefinition]
     };
     const searched = projectCodeModeSearchResult(message, true);
-    expect(searched.toolSearchTools!.find((tool) => tool.name === raw.name)).toEqual({
-      ...visible,
+    const discovered = {
+      name: raw.name,
+      description: expect.stringContaining(raw.description),
+      inputSchema: raw.inputSchema,
       inputMode: raw.inputMode
-    });
+    };
+    expect(searched.toolSearchTools!.find((tool) => tool.name === raw.name)).toEqual(discovered);
     expect(
       JSON.parse(searched.content).tools.find((tool: { name: string }) => tool.name === raw.name)
-    ).toEqual({ ...visible, inputMode: raw.inputMode, caller: 'both' });
+    ).toEqual({ ...discovered, caller: 'both' });
     expect(searched.toolSearchTools!.find((tool) => tool.name === direct.name)).toMatchObject({
       name: direct.name,
       description: direct.description,
@@ -789,7 +790,7 @@ describe('QuickJS Code Mode', () => {
     }
   });
 
-  it('fits an Auto directory without repeating shared calling and permission instructions per tool', () => {
+  it('fits a populated Auto directory with each tool retaining its business schema', () => {
     const tools: ClientToolDefinition[] = Array.from({ length: 22 }, (_, index) => ({
       name: `host_tool_${index}`,
       description: 'A bounded host tool. '.repeat(48),
@@ -802,7 +803,8 @@ describe('QuickJS Code Mode', () => {
       }
     }));
     const projected = projectCodeModeTools(
-      [codeModeToolDefinition, ...tools].map(projectPermissionTool)
+      [codeModeToolDefinition, ...tools].map(projectPermissionTool),
+      tools.map(projectResidentPermissionTool)
     );
     const description = projected.find((tool) => tool.name === 'code_exec')!.description;
     expect(description).toContain("Pass a JavaScript value matching the tool's inputSchema");
@@ -810,19 +812,11 @@ describe('QuickJS Code Mode', () => {
     const serialized = description.slice(description.lastIndexOf(marker) + marker.length);
     expect(Buffer.byteLength(serialized)).toBeLessThanOrEqual(32 * 1024);
     const directory = JSON.parse(serialized);
-    expect(directory.map((tool: ClientToolDefinition) => tool.name)).toEqual(
-      tools.map((tool) => tool.name).sort()
+    expect(directory).toEqual(
+      tools
+        .map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))
+        .sort((a, b) => a.name.localeCompare(b.name))
     );
-    for (const tool of directory) {
-      expect(tool.description).not.toContain('Inside code_exec, pass a JavaScript value');
-      expect(tool.description).toContain(`Call only as tools.${tool.name} inside code_exec`);
-      expect(tool.inputSchema.properties.permission.properties.action.enum).toEqual([
-        'allow',
-        'ask',
-        'deny'
-      ]);
-      expect(tool.inputSchema.properties.permission.properties.reason).toEqual({ type: 'string' });
-    }
   });
 
   it.each([-1, 0, 1])('enforces the 48 KiB directory boundary at offset %i bytes', (offset) => {

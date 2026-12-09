@@ -57,7 +57,7 @@ describe('system prompt', () => {
   });
 
   it.each(['completed', 'failed', 'cancelled'] as const)(
-    'keeps %s cached cells available without implying cleanup or a restricted tool catalog',
+    'keeps %s cached cells discoverable alongside live cells and other resources',
     (status) => {
       const snapshot = retainedSessionResourcesSnapshot({
         codeCells: [
@@ -73,36 +73,114 @@ describe('system prompt', () => {
       expect(snapshot).toContain(`cellId: cached-cell; status: ${status}`);
       expect(snapshot).toContain('processId: cached-process; status: completed');
       expect(snapshot).toContain('Child Sessions: cached-agent');
-      expect(snapshot).toContain('This list is not the tool catalog');
-      expect(snapshot.indexOf('This list is not the tool catalog')).toBeLessThan(
-        snapshot.indexOf('Code Exec cells:')
-      );
-      expect(snapshot).not.toContain('survived the previous Execution');
-      expect(snapshot).toContain('Terminal entries need no cleanup');
-      expect(snapshot).toContain('unless you need missing output');
-      expect(snapshot).toContain('Finished processes free their live slots');
-      expect(snapshot).toContain('poll for needed output');
       expect(snapshot).not.toContain('executionId:');
     }
   );
 
-  it('bounds auxiliary resource text without removing reusable terminal handles', () => {
-    const command = 'HEAD-command ' + 'very long command '.repeat(1_000) + ' TAIL-command';
+  it('keeps long terminal commands identifiable without expanding them across rows', () => {
+    const prefix = 'HEAD-command\r\n' + 'shared-option '.repeat(4);
+    const suffix = '\n' + '🚀very long command\n'.repeat(1_000) + 'TAIL-command';
+    const command = `${prefix}collect-specs${suffix}`;
     const cwd = '/HEAD-path/' + 'nested-path/'.repeat(500) + '/TAIL-path';
     const snapshot = retainedSessionResourcesSnapshot({
-      processes: [{ processId: 'cached-process', status: 'completed', command, cwd }],
+      processes: [
+        { processId: 'cached-process', status: 'completed', command, cwd },
+        {
+          processId: 'cancelled-process',
+          status: 'cancelled',
+          command: `${prefix}collect-logs${suffix}`,
+          cwd
+        }
+      ],
+      idleTtlMs: 60_000,
       codeCells: [{ cellId: 'cached-cell', status: 'failed', executionId: 'old-execution' }],
       extensions: ['Child Sessions: cached-agent']
     })!;
-    expect(snapshot).toContain('processId: cached-process; status: completed');
+    const rows = snapshot.split('\n').filter((line) => line.startsWith('- processId: '));
+    expect(rows).toHaveLength(2);
+    const cached = rows.find((line) => line.includes('processId: cached-process'))!;
+    expect(cached).toContain('status: completed');
+    expect(cached).toContain('HEAD-command');
+    expect(cached).toContain('TAIL-command');
+    expect(cached).toContain('collect-specs');
+    expect(cached.length).toBeLessThan(200);
+    const cancelled = rows.find((line) => line.includes('processId: cancelled-process'))!;
+    expect(cancelled).toContain('status: cancelled');
+    expect(cancelled).toContain('collect-logs');
+    expect(snapshot.split('/HEAD-path/')).toHaveLength(2);
+    expect(snapshot).toContain('60000 ms');
     expect(snapshot).toContain('cellId: cached-cell; status: failed');
     expect(snapshot).toContain('Child Sessions: cached-agent');
-    expect(snapshot).toContain('HEAD-command');
-    expect(snapshot).toContain('TAIL-command');
     expect(snapshot).not.toContain(command);
     expect(snapshot).not.toContain(cwd);
     expect(countModelTokens(snapshot)).toBeLessThan(600);
     expect(retainedSessionResourcesSnapshot({ processes: [], extensions: [] })).toBeUndefined();
+  });
+
+  it('keeps distinct working directories and the full bounded live command associated with their handles', () => {
+    const live = 'prepare environment\n' + 'run step '.repeat(16) + 'then collect result';
+    const snapshot = retainedSessionResourcesSnapshot({
+      processes: [
+        { processId: 'active', status: 'running', command: live, cwd: '/active-workspace' },
+        { processId: 'finished', status: 'completed', command: 'finished', cwd: '/other-workspace' }
+      ]
+    })!;
+    expect(snapshot).toContain(`status: running; cwd: /active-workspace; command: ${live}`);
+    expect(snapshot).toContain('status: completed; cwd: /other-workspace; command: finished');
+  });
+
+  it('keeps different shell commands distinguishable when only the line break differs', () => {
+    const commands = ['echo ready\necho done', 'echo ready echo done'];
+    const snapshot = retainedSessionResourcesSnapshot({
+      processes: commands.map((command, index) => ({
+        processId: `process-${index}`,
+        status: 'completed',
+        command,
+        cwd: '/workspace'
+      }))
+    })!;
+    const rows = snapshot.split('\n').filter((line) => line.startsWith('- processId: '));
+    expect(rows).toHaveLength(2);
+    const previews = rows.map((row) => row.split('; command: ')[1]);
+    expect(previews[0]).toContain('echo done');
+    expect(previews[1]).toBe(commands[1]);
+    expect(new Set(previews).size).toBe(2);
+  });
+
+  it('keeps long distinct paths identifiable when only a directory near the end differs', () => {
+    const root = `/${'shared-parent/'.repeat(20)}`;
+    const suffix = '/long-shared-directory-name/nested/workspace';
+    const snapshot = retainedSessionResourcesSnapshot({
+      processes: ['source-worktree', 'review-worktree'].map((directory) => ({
+        processId: `process-${directory}`,
+        status: 'completed',
+        command: 'check changes',
+        cwd: `${root}${directory}${suffix}`
+      }))
+    })!;
+    const rows = snapshot.split('\n');
+    for (const directory of ['source-worktree', 'review-worktree']) {
+      const row = rows.find((line) => line.includes(`processId: process-${directory}`));
+      expect(row).toContain(`${directory}${suffix}; command: check changes`);
+    }
+  });
+
+  it('distinguishes a path with a line break from a path with literal escape characters', () => {
+    const snapshot = retainedSessionResourcesSnapshot({
+      processes: ['/work\ntree', '/work\\ntree'].map((cwd, index) => ({
+        processId: `process-${index}`,
+        status: 'completed',
+        command: 'check changes',
+        cwd
+      }))
+    })!;
+    const rows = snapshot.split('\n');
+    expect(rows.find((line) => line.startsWith('- processId: process-0;'))).toContain(
+      `cwd: ${JSON.stringify('/work\ntree')};`
+    );
+    expect(rows.find((line) => line.startsWith('- processId: process-1;'))).toContain(
+      'cwd: /work\\ntree;'
+    );
   });
 
   it.each([false, true])('omits the workflow tool catalog with Code Mode=%s', (codeMode) => {

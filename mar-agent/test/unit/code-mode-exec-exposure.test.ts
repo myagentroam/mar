@@ -129,7 +129,6 @@ describe('Code Mode exec exposure', () => {
           expect(directory).toContainEqual(
             expect.objectContaining({
               name: 'exec',
-              description: expect.stringContaining('Call directly or as tools.exec'),
               inputSchema: expect.objectContaining({
                 required: expect.arrayContaining(['command'])
               })

@@ -74,12 +74,25 @@ function flatInput(tool: ClientToolDefinition): boolean {
 }
 
 export function projectPermissionTool(tool: ClientToolDefinition): ClientToolDefinition {
+  return projectAutoTool(tool, true);
+}
+
+/** The outer cell declares permission; its resident directory still shows the real argument wrapper. */
+export function projectResidentPermissionTool(tool: ClientToolDefinition): ClientToolDefinition {
+  return projectAutoTool(tool, false);
+}
+
+function projectAutoTool(
+  tool: ClientToolDefinition,
+  includePermission: boolean
+): ClientToolDefinition {
   const flat = flatInput(tool);
   if (flat && tool.inputMode !== 'freeform' && tool.autoPermission === 'omit') return tool;
   const parameterless =
     flat &&
     Object.keys(tool.inputSchema.properties as object).length === 0 &&
     (!Array.isArray(tool.inputSchema.required) || tool.inputSchema.required.length === 0);
+  const permissionProperties = includePermission ? { permission: permissionSchema } : {};
   return {
     ...tool,
     inputMode: 'json',
@@ -89,12 +102,12 @@ export function projectPermissionTool(tool: ClientToolDefinition): ClientToolDef
           ...tool.inputSchema,
           properties: {
             ...(tool.inputSchema.properties as Record<string, unknown>),
-            permission: permissionSchema
+            ...permissionProperties
           }
         }
       : {
           type: 'object',
-          properties: { input: tool.inputSchema, permission: permissionSchema },
+          properties: { input: tool.inputSchema, ...permissionProperties },
           required: ['input'],
           additionalProperties: false
         }

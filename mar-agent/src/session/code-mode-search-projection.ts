@@ -4,11 +4,14 @@ import { stableToolDefinition, stableToolSchema } from '../model/tool-definition
 import { allowsDirectTool, allowsToolCaller } from './tool-callers.js';
 
 export function projectProgrammaticTool(
-  tool: ClientToolDefinition
+  tool: ClientToolDefinition,
+  { includeCallerHint = true }: { includeCallerHint?: boolean } = {}
 ): Pick<ClientToolDefinition, 'name' | 'description' | 'inputSchema'> {
   return {
     name: tool.name,
-    description: `${allowsDirectTool(tool, true) ? `Call directly or as tools.${tool.name} inside code_exec.` : `Call only as tools.${tool.name} inside code_exec, never as a direct model tool.`}\n${tool.description}`,
+    description: includeCallerHint
+      ? `${allowsDirectTool(tool, true) ? `Call directly or as tools.${tool.name} inside code_exec.` : `Call only as tools.${tool.name} inside code_exec, never as a direct model tool.`}\n${tool.description}`
+      : tool.description,
     inputSchema: stableToolSchema(tool.inputSchema)
   };
 }
