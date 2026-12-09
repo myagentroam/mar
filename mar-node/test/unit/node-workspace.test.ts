@@ -20,9 +20,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   assertSafeGitRef,
   inspectWorkspace,
-  isWorkspaceChangeVisible,
   readCurrentChanges,
-  readCurrentChangesSummary
+  readCurrentChangesSummary,
+  visibleWorkspaceChange
 } from '../../src/workspace/git.js';
 import {
   createWorkspaceDirectory,
@@ -330,11 +330,15 @@ describe('Node path and reconnection safety', () => {
     await expect(listWorkspaceFiles(root)).resolves.toMatchObject({
       entries: expect.not.arrayContaining([expect.objectContaining({ name: 'escape' })])
     });
-    await expect(isWorkspaceChangeVisible(root, 'escape')).resolves.toBe(false);
-    await expect(isWorkspaceChangeVisible(root, 'src/main.ts')).resolves.toBe(true);
-    await expect(isWorkspaceChangeVisible(root, 'escape', true)).resolves.toBe(false);
-    await expect(isWorkspaceChangeVisible(root, 'src/main.ts', true)).resolves.toBe(false);
-    await expect(isWorkspaceChangeVisible(root, 'src', true)).resolves.toBe(true);
+    const change = (path: string) => ({ path, state: 'UNTRACKED', change: 'ADDED' }) as const;
+    const directory = (path: string) => ({ ...change(path), untrackedDirectory: true }) as const;
+    await expect(visibleWorkspaceChange(root, change('escape'))).resolves.toBeUndefined();
+    await expect(visibleWorkspaceChange(root, change('src/main.ts'))).resolves.toEqual(
+      change('src/main.ts')
+    );
+    await expect(visibleWorkspaceChange(root, directory('escape'))).resolves.toBeUndefined();
+    await expect(visibleWorkspaceChange(root, directory('src/main.ts'))).resolves.toBeUndefined();
+    await expect(visibleWorkspaceChange(root, directory('src'))).resolves.toEqual(directory('src'));
     await expect(listWorkspaceFiles(root, '.', undefined, 1)).resolves.toMatchObject({
       entries: [expect.any(Object)],
       nextCursor: expect.any(String),
