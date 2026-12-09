@@ -12,6 +12,26 @@ export interface RetainedSessionResources {
   extensions?: readonly string[];
 }
 
+function resourcePreview(value: string, head: number, tail: number): string {
+  const characters = [...value];
+  if (characters.length <= head + tail + 1) return value;
+  return `${characters.slice(0, head).join('')}…${characters.slice(-tail).join('')}`;
+}
+
+function singleLineResourcePreview(value: string, head: number, tail: number): string {
+  if (!/[\r\n\u2028\u2029]/.test(value)) return resourcePreview(value, head, tail);
+  // Preserve line breaks as data: a shell command separator is not a space.
+  const escaped = JSON.stringify(value).replace(/[\u2028\u2029]/g, (separator) =>
+    separator === '\u2028' ? '\\u2028' : '\\u2029'
+  );
+  return `"${resourcePreview(escaped.slice(1, -1), head - 1, tail - 1)}"`;
+}
+
+function cwdPreview(cwd: string): string {
+  // Keep more of the path suffix: sibling worktrees can have the same root and basename.
+  return singleLineResourcePreview(cwd, 48, 79);
+}
+
 export function retainedSessionResourcesSnapshot(
   input: RetainedSessionResources
 ): string | undefined {
@@ -20,29 +40,35 @@ export function retainedSessionResourcesSnapshot(
   const processes = [...input.processes].sort((left, right) =>
     left.processId.localeCompare(right.processId)
   );
+  const cwd = processes[0]?.cwd;
+  const sharedCwd =
+    cwd !== undefined && processes.length > 1 && processes.every((process) => process.cwd === cwd)
+      ? cwdPreview(cwd)
+      : undefined;
   return [
     '# Retained Session resources',
-    'These resources belong to this Session. Reuse their stable IDs instead of starting duplicates. This list is not the tool catalog. Terminal entries need no cleanup; reuse recorded results unless you need missing output.',
+    'Reuse existing IDs instead of starting duplicates. Terminal entries need no cleanup; retrieve missing output before eviction.',
     ...(input.codeCells?.length
       ? [
-          'Code Exec cells: use direct code_exec_wait with the retained cellId for ongoing work or needed output; cancelling a wait does not terminate the cell.',
+          'Code Exec cells (code_exec_wait):',
           ...input.codeCells.map((cell) => `- cellId: ${cell.cellId}; status: ${cell.status}`)
         ]
       : []),
-    processes.length === 0
-      ? ''
-      : 'Use exec_wait with processId to wait, write stdin or cancel. Cancelling a wait does not stop the process. Finished processes free their live slots; poll for needed output before older unclaimed results are evicted.',
     input.idleTtlMs === undefined
       ? ''
-      : `When the Session becomes idle again, unclaimed resources are retained for up to ${input.idleTtlMs} ms.`,
+      : `Unclaimed resources are retained for up to ${input.idleTtlMs} ms after the Session becomes idle.`,
     processes.length === 0
       ? ''
       : [
-          'Managed processes:',
-          ...processes.map(
-            (process) =>
-              `- processId: ${process.processId}; status: ${process.status}; cwd: ${truncateModelText(process.cwd, 64, 'resource cwd').content}; command: ${truncateModelText(process.command, 128, 'resource command').content}`
-          )
+          `Managed processes (exec_wait${sharedCwd === undefined ? '' : `; shared cwd: ${sharedCwd}`}):`,
+          ...processes.map((process) => {
+            const directory = sharedCwd === undefined ? `; cwd: ${cwdPreview(process.cwd)}` : '';
+            const command =
+              process.status === 'running'
+                ? truncateModelText(process.command, 128, 'resource command').content
+                : singleLineResourcePreview(process.command, 96, 31);
+            return `- processId: ${process.processId}; status: ${process.status}${directory}; command: ${command}`;
+          })
         ].join('\n'),
     ...(input.extensions ?? [])
   ]

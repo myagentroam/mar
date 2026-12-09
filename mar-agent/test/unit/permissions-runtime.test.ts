@@ -140,7 +140,17 @@ async function persistedToolResult(home: string, sessionId: string, callId: stri
 }
 
 describe('Auto execution and ordinary-message continuation', () => {
-  it('omits Auto permission in the Code Mode directory for SDK coordination tools only', async () => {
+  it('shows only business inputs in the resident directory without changing Auto dispatch', async () => {
+    const wrapped: ClientToolDefinition = {
+      ...effect,
+      name: 'wrapped',
+      inputSchema: {
+        type: 'object',
+        properties: { permission: { type: 'string' } },
+        required: ['permission'],
+        additionalProperties: false
+      }
+    };
     const f = await fixture(
       [
         [
@@ -148,6 +158,8 @@ describe('Auto execution and ordinary-message continuation', () => {
             'cell',
             {
               code: `observe.result(await tools.todo({action:'read'}));
+await tools.effect({target:'allowed'});
+await tools.wrapped({input:{permission:'reader'}});
 observe.result(await tools.effect({target:'blocked',permission:{action:'deny',reason:'Out of scope.'}}));`
             },
             'code_exec'
@@ -156,7 +168,7 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
         ],
         final
       ],
-      [{ ...effect, autoPermission: 'omit' }]
+      [effect, wrapped]
     );
     expect(await f.session.run({ prompt: 'Work.', permissionMode: 'auto' }).result()).toMatchObject(
       {
@@ -169,17 +181,34 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
     expect(
       directory.find((tool: ClientToolDefinition) => tool.name === 'todo').inputSchema.properties
     ).not.toHaveProperty('permission');
-    expect(
-      directory.find((tool: ClientToolDefinition) => tool.name === 'effect').inputSchema.properties
-    ).toHaveProperty('permission');
+    expect(directory).toContainEqual(
+      expect.objectContaining({
+        name: effect.name,
+        inputSchema: effect.inputSchema
+      })
+    );
+    expect(directory).toContainEqual(
+      expect.objectContaining({
+        name: wrapped.name,
+        inputSchema: {
+          type: 'object',
+          properties: { input: wrapped.inputSchema },
+          required: ['input'],
+          additionalProperties: false
+        }
+      })
+    );
     expect(code.inputSchema.properties).toHaveProperty('permission');
+    expect(
+      f.requests[0]!.tools.find((tool) => tool.name === 'exec')?.inputSchema.properties
+    ).toHaveProperty('permission');
     expect(await persistedToolResult(f.home, f.session.id, 'cell')).toEqual(
       expect.objectContaining({ content: expect.stringContaining('MAR_AGENT_PERMISSION_DENIED') })
     );
     expect(await persistedToolResult(f.home, f.session.id, 'cell')).toEqual(
       expect.objectContaining({ content: expect.stringContaining('revision') })
     );
-    expect(f.effects).toEqual([]);
+    expect(f.effects).toEqual([{ target: 'allowed' }, { permission: 'reader' }]);
   });
 
   it.each(['replace', 'wrap'] as const)(
@@ -722,13 +751,12 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
         .result()
     ).toMatchObject({ status: 'completed', finalAnswer: 'done' });
     expect(f.effects).toEqual([{ target: 'shared' }]);
-    expect(
-      f.requests[2]!.messages.some(
-        (message) => message.role === 'user' && message.content === authorization
-      )
-    ).toBe(true);
-    expect(f.requests[2]!.system + JSON.stringify(f.requests[2]!.messages)).toContain(
-      'Reuse actual user authorization'
+    expect(f.requests[2]!.messages).toContainEqual(
+      expect.objectContaining({
+        role: 'user',
+        contextKind: 'summary',
+        content: expect.stringContaining(authorization)
+      })
     );
   });
 

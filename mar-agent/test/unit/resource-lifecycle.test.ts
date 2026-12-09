@@ -15,9 +15,14 @@ import {
 import { AsyncQueue } from '../../src/runtime/async-queue.js';
 
 const roots: string[] = [];
-afterEach(async () =>
-  Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
-);
+const cleanups: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  try {
+    await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
+  } finally {
+    await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+  }
+});
 
 const model: AgentModelConfiguration = {
   id: 'coding',
@@ -46,9 +51,9 @@ class ImmediateAdapter implements ModelAdapter {
 class McpScopeTrackingHost extends LocalAgentHost {
   readonly catalogContexts: McpToolCatalogContext[] = [];
 
-  override listMcpTools(context?: McpToolCatalogContext) {
-    if (context !== undefined) this.catalogContexts.push({ ...context });
-    return super.listMcpTools(context);
+  override listMcpToolCatalog(context: McpToolCatalogContext) {
+    this.catalogContexts.push({ ...context });
+    return super.listMcpToolCatalog(context);
   }
 }
 
@@ -78,10 +83,10 @@ class WarmProcessAdapter implements ModelAdapter {
         callId: prompt === 'start warm process' ? 'start-process' : 'interrupt-process',
         name: 'exec',
         arguments: {
-          command:
-            JSON.stringify(process.execPath) +
-            ' -e "console.log(\'READY\'); setInterval(() => {}, 1000)"',
-          timeoutMs: 12_000
+          command: `"${process.execPath}" -e "process.stdin.once('data', () => process.exit(7))"`,
+          login: false,
+          yieldMs: 0,
+          timeoutMs: 60_000
         }
       };
       yield { type: 'completed', reason: 'tool_use' };
@@ -96,10 +101,7 @@ class WarmProcessAdapter implements ModelAdapter {
       });
       return;
     }
-    if (
-      (prompt === 'resume warm process' || prompt === 'reuse interrupted process') &&
-      round === 0
-    ) {
+    if ((prompt === 'resume warm process' || prompt === 'reuse interrupted process') && round < 2) {
       const retained = request.messages
         .filter((message) => message.role === 'tool')
         .flatMap((message) => {
@@ -113,9 +115,9 @@ class WarmProcessAdapter implements ModelAdapter {
       if (!processId) throw new Error('retained process ID missing from history');
       yield {
         type: 'client_tool.call',
-        callId: prompt === 'resume warm process' ? 'resume-process' : 'reuse-process',
+        callId: round === 0 ? 'signal-process' : 'collect-process',
         name: 'exec_wait',
-        arguments: { processId }
+        arguments: round === 0 ? { action: 'write', processId, data: 'finish\n' } : { processId }
       };
       yield { type: 'completed', reason: 'tool_use' };
       return;
@@ -866,17 +868,33 @@ describe('resource lifecycle', () => {
     const workspace = await mkdtemp(join(tmpdir(), 'mar-agent-process-lifecycle-'));
     roots.push(workspace);
     const tools = new LocalWorkspaceTools(workspace);
-    const started = await tools.exec({
-      action: 'start',
-      command: `${process.execPath} -e "console.log(process.pid); setInterval(() => {}, 1000)"`,
-      timeoutMs: 30_000
-    });
-    expect(started).toMatchObject({ status: 'running', waitOutcome: 'timeout' });
-    const pid = Number(started.stdout.trim().split(/\s+/u).at(-1));
-    expect(Number.isSafeInteger(pid)).toBe(true);
-    await tools.dispose();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(() => process.kill(pid, 0)).toThrow();
+    let pid: number;
+    try {
+      const started = await tools.exec({
+        action: 'start',
+        command: `"${process.execPath}" -e "console.log(process.pid); setInterval(() => {}, 1000)"`,
+        login: false,
+        yieldMs: 0,
+        timeoutMs: 30_000
+      });
+      expect(started).toMatchObject({ status: 'running', waitOutcome: 'timeout' });
+      pid = Number(started.stdout.trim().split(/\s+/u).at(-1));
+      expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
+      expect(() => process.kill(pid, 0)).not.toThrow();
+    } finally {
+      await tools.dispose();
+    }
+    await expect
+      .poll(() => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
+          throw error;
+        }
+      })
+      .toBe(false);
   });
 
   it('retains managed processes for the next Session execution', async () => {
@@ -893,6 +911,7 @@ describe('resource lifecycle', () => {
       },
       () => adapter
     );
+    cleanups.push(() => agent.dispose());
     const session = await agent.createSession({ workspace, title: 'Warm process' });
 
     await expect(session.run({ prompt: 'start warm process' }).result()).resolves.toMatchObject({
@@ -924,7 +943,13 @@ describe('resource lifecycle', () => {
         expect.objectContaining({
           type: 'tool.completed',
           toolName: 'exec_wait',
-          callId: 'resume-process'
+          callId: 'signal-process'
+        }),
+        expect.objectContaining({
+          type: 'tool.completed',
+          toolName: 'exec_wait',
+          callId: 'collect-process',
+          data: expect.objectContaining({ status: 'completed', exitCode: 7 })
         })
       ])
     );
@@ -953,10 +978,16 @@ describe('resource lifecycle', () => {
       },
       () => adapter
     );
+    cleanups.push(() => agent.dispose());
     const session = await agent.createSession({ workspace, title: 'Interrupted warm process' });
 
     const interrupted = session.run({ prompt: 'interrupt warm process' });
-    await adapter.processReady;
+    await Promise.race([
+      adapter.processReady,
+      interrupted.result().then(() => {
+        throw new Error('Execution ended before the process could be retained.');
+      })
+    ]);
     expect(host.catalogContexts).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -992,12 +1023,16 @@ describe('resource lifecycle', () => {
         expect.objectContaining({
           type: 'tool.completed',
           toolName: 'exec_wait',
-          callId: 'reuse-process'
+          callId: 'signal-process'
+        }),
+        expect.objectContaining({
+          type: 'tool.completed',
+          toolName: 'exec_wait',
+          callId: 'collect-process',
+          data: expect.objectContaining({ status: 'completed', exitCode: 7 })
         })
       ])
     );
-
-    await agent.dispose();
   });
 
   it('immediately cancels an active Session execution before deleting the Session', async () => {

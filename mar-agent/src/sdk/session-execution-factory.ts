@@ -20,6 +20,7 @@ import { pairedMcpToolNames } from '../tools/mcp/history.js';
 import {
   ExecutionToolPermissions,
   projectPermissionTool,
+  projectResidentPermissionTool,
   resolvePermissionMode,
   withToolPermissions
 } from '../tools/permissions.js';
@@ -697,6 +698,12 @@ export function createSessionExecutionFactory(ports: {
         const currentInstructionSnapshot = renderAgentInstructions(instructionEntries, false);
         instructionSkills = instructionContext?.skills;
         const baseTools = () => toolCatalog.base();
+        const residentRequestTools = () => {
+          const resident = mcpRegistry.projectDirect(baseTools());
+          return permissionPolicy.mode === 'auto'
+            ? resident.map(projectResidentPermissionTool)
+            : resident;
+        };
         let discoveryRevision: number;
         const restoreMcpDiscovery = () => {
           toolCatalog.restore();
@@ -1045,11 +1052,7 @@ export function createSessionExecutionFactory(ports: {
                 tools.some((tool) => tool.name === 'code_exec'),
                 permissionPolicy.mode === 'auto'
               ),
-              tools: projectSessionRequestTools(
-                selectedModel,
-                tools,
-                projectTools(mcpRegistry.projectDirect(baseTools()))
-              )
+              tools: projectSessionRequestTools(selectedModel, tools, residentRequestTools())
             }),
             usage: () => modelLifecycle.usage,
             effort: () => requestReasoningEffort ?? reasoningEffort,
@@ -1211,7 +1214,7 @@ export function createSessionExecutionFactory(ports: {
                   ...(modelInputImages?.length ? { images: modelInputImages } : {}),
                   onAttemptDiagnostic: recordModelAttempt('EXECUTION')
                 },
-                residentTools: () => projectTools(mcpRegistry.projectDirect(baseTools())),
+                residentTools: residentRequestTools,
                 autoPermission: permissionPolicy.mode === 'auto',
                 signal: controller.signal,
                 capture: captureRoundToolScope,

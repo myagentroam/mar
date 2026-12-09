@@ -1150,7 +1150,8 @@ describe('Code Mode SDK and protocol integration', () => {
             'code_exec_wait',
             'exec',
             'exec_wait',
-            'sleep'
+            'sleep',
+            'thought'
           ]);
           expect(effectiveInstructions(request)).not.toContain('Available client tools:');
           expect(effectiveInstructions(request)).not.toContain('Code Mode Only:');
@@ -1160,9 +1161,6 @@ describe('Code Mode SDK and protocol integration', () => {
           expect(directory).toContainEqual(
             expect.objectContaining({
               name: 'read',
-              description: expect.stringMatching(
-                /Call only as tools\.read[\s\S]*rg --files.*rg -n/
-              ),
               inputSchema: expect.objectContaining({ required: ['reads'] })
             })
           );
@@ -1776,7 +1774,6 @@ describe('Code Mode SDK and protocol integration', () => {
         expect(childCodeModeDescription).not.toContain('callableNames');
         expect(childCodeModeDescription).not.toContain('ToolResults');
         expect(childCodeModeDescription).toContain('"agent_start"');
-        expect(childCodeModeDescription).toContain('Call directly or as tools.exec');
         expect(child.tools.some((tool) => tool.name === 'exec')).toBe(true);
         expect(child.messages).toContainEqual(
           expect.objectContaining({

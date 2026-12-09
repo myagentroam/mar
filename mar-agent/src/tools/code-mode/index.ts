@@ -125,7 +125,10 @@ export function projectCodeModeTools(
   const programmatic = orderToolDefinitions(
     residentTools.filter((tool) => allowsToolCaller(tool, 'programmatic'))
   );
-  const directory = JSON.stringify(programmatic.map(projectProgrammaticTool));
+  // The resident directory is already scoped by code_exec; keep caller hints on standalone discovery.
+  const directory = JSON.stringify(
+    programmatic.map((tool) => projectProgrammaticTool(tool, { includeCallerHint: false }))
+  );
   if (Buffer.byteLength(directory) > 48 * 1024)
     throw new AgentError(
       'MAR_AGENT_TOOL_EXPOSURE_LIMIT',
