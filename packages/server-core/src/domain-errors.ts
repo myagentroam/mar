@@ -17,7 +17,10 @@ export function domainErrorStatus(code: string): number {
   if (code === 'TERMINAL_GIT_OWNER_REQUIRED' || code === 'TERMINAL_OWNER_REQUIRED') return 403;
   if (code === 'COMPUTER_REMOTE_DISABLED' || code === 'COMPUTER_USE_DISABLED') return 403;
   if (code === 'SCP_OPEN_INVALID') return 400;
+  if (code === 'SESSION_HISTORY_INPUT_INVALID' || code === 'EVENT_CURSOR_INVALID') return 400;
+  if (code === 'SESSION_HISTORY_SCAN_LIMIT' || code === 'SESSION_HISTORY_UNAVAILABLE') return 503;
   return code === 'SESSION_NOT_FOUND' ||
+    code === 'SESSION_HISTORY_ANCHOR_NOT_FOUND' ||
     code === 'WORKSPACE_NOT_FOUND' ||
     code === 'RUN_NOT_FOUND' ||
     code === 'APPROVAL_NOT_FOUND' ||

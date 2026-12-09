@@ -1,5 +1,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
+  sessionHistorySearchInputSchema,
+  sessionHistorySearchPageSchema,
   workspaceChangeDeleteUntrackedSchema,
   workspaceChangeHeadRestoreSchema,
   workspaceGitSettingsSchema,
@@ -877,6 +879,38 @@ export function registerWorkspaceRoutes(input: {
       return databaseError(reply, error);
     }
   });
+
+  app.post<{ Params: { workspaceId: string }; Body: unknown }>(
+    '/api/workspaces/:workspaceId/session-history/search',
+    async (request, reply) => {
+      if (!isAllowedOrigin(request, publicOrigin))
+        return sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
+      const actor = protectedAdmin(database, request, reply);
+      if (actor === undefined) return;
+      if (!validCsrf(request, actor)) return sendError(reply, 403, 'CSRF_INVALID');
+      const body = isPlainObject(request.body) ? request.body : {};
+      if (!isNonEmptyString(body.nodeId)) return sendError(reply, 400, 'NODE_ID_REQUIRED');
+      const parsed = sessionHistorySearchInputSchema.safeParse({ ...body, ...request.params });
+      if (!parsed.success) return sendError(reply, 400, 'SESSION_HISTORY_INPUT_INVALID');
+      reply.header('cache-control', 'private, no-store');
+      try {
+        const result = await requestUserNode(
+          nodeControl,
+          actor,
+          body.nodeId,
+          'workspace.sessions.history.search',
+          parsed.data,
+          parsed.data.workspaceId,
+          30_000
+        );
+        const page = sessionHistorySearchPageSchema.safeParse(result);
+        if (!page.success) throw new Error('NODE_RESPONSE_INVALID');
+        return reply.send(page.data);
+      } catch (error) {
+        return databaseError(reply, error);
+      }
+    }
+  );
 
   app.get<{
     Params: { workspaceId: string };

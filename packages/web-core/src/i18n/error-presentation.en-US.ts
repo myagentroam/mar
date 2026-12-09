@@ -120,6 +120,10 @@ export const errorPresentationEnUS = {
     SESSION_WATCH_SNAPSHOT_TIMEOUT:
       'Timed out waiting for the initial session snapshot. Reload to try again.',
     SESSION_HISTORY_INITIAL_FAILED: 'Unable to load conversation history. Reload it to try again.',
+    SESSION_HISTORY_INPUT_INVALID: 'Enter a valid search query or message location.',
+    SESSION_HISTORY_ANCHOR_NOT_FOUND: 'This message can no longer be located. Search again.',
+    SESSION_HISTORY_SCAN_LIMIT: 'The history location could not be read within the scan limit.',
+    SESSION_HISTORY_UNAVAILABLE: 'Some history is temporarily unavailable. Try again.',
     UPLOAD_CANCELLED: 'The upload was cancelled.',
     UPLOAD_CLEANUP_UNCONFIRMED:
       'Temporary upload cleanup could not be confirmed. The task has been kept. Retry or ask an administrator to check the Node.'

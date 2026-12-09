@@ -3839,6 +3839,56 @@ export const conversationSegmentPageSchema = z.object({
 });
 export type ConversationSegmentPage = z.infer<typeof conversationSegmentPageSchema>;
 
+const sessionHistoryCursorSchema = z
+  .string()
+  .min(1)
+  .max(8192)
+  .regex(/^[A-Za-z0-9_-]+$/);
+const sessionHistoryWorkspaceSchema = z.object({ workspaceId: z.string().min(1).max(128) });
+export const sessionHistorySearchInputSchema = sessionHistoryWorkspaceSchema.extend({
+  query: z.string().trim().min(1).max(256),
+  cursor: sessionHistoryCursorSchema.optional()
+});
+export const sessionHistorySearchHitSchema = z.object({
+  sessionId: conversationSegmentSchema.shape.sessionId,
+  title: z.string().max(256),
+  segmentId: conversationSegmentSchema.shape.id,
+  itemId: z.string().min(1).max(128),
+  timestamp: conversationSegmentSchema.shape.startedAt,
+  snippet: z.object({
+    before: z.string().max(81),
+    match: z.string().min(1).max(256),
+    after: z.string().max(81)
+  })
+});
+export type SessionHistorySearchHit = z.infer<typeof sessionHistorySearchHitSchema>;
+export const sessionHistorySearchPageSchema = z.object({
+  matches: z.array(sessionHistorySearchHitSchema).max(20),
+  nextCursor: sessionHistoryCursorSchema.nullable(),
+  partial: z.boolean()
+});
+export type SessionHistorySearchPage = z.infer<typeof sessionHistorySearchPageSchema>;
+
+export const sessionHistoryWindowInputSchema = sessionHistoryWorkspaceSchema
+  .extend({
+    sessionId: conversationSegmentSchema.shape.sessionId,
+    segmentId: conversationSegmentSchema.shape.id.optional(),
+    itemId: sessionHistorySearchHitSchema.shape.itemId.optional(),
+    cursor: sessionHistoryCursorSchema.optional()
+  })
+  .refine(({ segmentId, itemId, cursor }) =>
+    cursor === undefined
+      ? segmentId !== undefined && itemId !== undefined
+      : segmentId === undefined && itemId === undefined
+  );
+export type SessionHistoryWindowInput = z.infer<typeof sessionHistoryWindowInputSchema>;
+export const sessionHistoryWindowSchema = z.object({
+  segments: z.array(conversationSegmentSchema).max(13),
+  beforeCursor: sessionHistoryCursorSchema.nullable(),
+  afterCursor: sessionHistoryCursorSchema.nullable()
+});
+export type SessionHistoryWindow = z.infer<typeof sessionHistoryWindowSchema>;
+
 export const conversationItemDeltaSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('assistant_text_append'),
@@ -4268,6 +4318,8 @@ export const workbenchNodeOperationSchema = z.enum([
   'workspace.sessions.cleanup',
   'session.config.update',
   'session.turns.list',
+  'session.history.window',
+  'workspace.sessions.history.search',
   'session.events.read',
   'session.context.read',
   'session.tool-resource.read',
@@ -4456,6 +4508,10 @@ const ERROR_SUBJECT_WORDS: Readonly<Record<string, string>> = {
   WORKSPACE: 'Workspace'
 };
 const FIXED_PUBLIC_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  SESSION_HISTORY_INPUT_INVALID: 'Enter a valid history query or message location.',
+  SESSION_HISTORY_ANCHOR_NOT_FOUND: 'The matched message is no longer available.',
+  SESSION_HISTORY_SCAN_LIMIT: 'The history location could not be read within the scan limit.',
+  SESSION_HISTORY_UNAVAILABLE: 'Some history is temporarily unavailable. Try again.',
   SESSION_RESTART_PENDING:
     'This session is being restored after a system restart. Wait before changing it.',
   NODE_STOPPED: 'This Node has stopped and cannot accept new operations.',
@@ -4661,6 +4717,10 @@ export const nodeErrorSchema = z.object({
     'CAPABILITY_STALE',
     'EVENT_CURSOR_INVALID',
     'EVENT_CURSOR_GAP',
+    'SESSION_HISTORY_INPUT_INVALID',
+    'SESSION_HISTORY_ANCHOR_NOT_FOUND',
+    'SESSION_HISTORY_SCAN_LIMIT',
+    'SESSION_HISTORY_UNAVAILABLE',
     'ITEM_REVISION_CONFLICT',
     'RUNNER_PROFILE_INVALID',
     'RUNNER_COMMAND_UNSUPPORTED',

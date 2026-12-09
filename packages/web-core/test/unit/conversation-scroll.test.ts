@@ -32,6 +32,20 @@ function readingAnchor(element: HTMLElement): { shiftContent: (delta: number) =>
 }
 
 describe('Web session scrolling status', () => {
+  it('never treats the bottom of a history window as the latest tail', () => {
+    const element = scrollElement({ scrollHeight: 1000, scrollTop: 500, clientHeight: 200 });
+    const state = createConversationScrollService();
+    state.setElement(element);
+    state.setHistoryReading(true);
+    state.scrollToLatest();
+    expect(element.scrollTop).toBe(500);
+    element.scrollTop = 800;
+    state.handleScroll(vi.fn());
+    expect(state.following.value).toBe(false);
+    state.setHistoryReading(false);
+    state.scrollToLatest();
+    expect(state.following.value).toBe(true);
+  });
   it.each(['capturePrependAnchor', 'captureRenderAnchor'] as const)(
     'preserves the top reading anchor without chaining through %s',
     (capture) => {

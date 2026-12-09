@@ -1,11 +1,39 @@
 import { describe, expect, it } from 'vitest';
-import { ref } from 'vue';
+import { nextTick, ref } from 'vue';
+import type { NodeWorkbenchManifest, Workspace } from '../../src/model/workbench.js';
 import {
   asideViewMode,
   createWorkbenchAsideService
 } from '../../src/service/workbench-aside-service.js';
 
 describe('Workspace Aside metadata', () => {
+  it('exposes history-only Search without a Manifest and removes it when readiness is revoked', async () => {
+    const service = createWorkbenchAsideService();
+    const target = { nodeId: 'node', workspaceId: 'workspace' };
+    const historyReady = ref(false);
+    service.observeCapabilities({
+      workspace: ref(target),
+      manifest: ref<NodeWorkbenchManifest | undefined>(undefined),
+      selectedWorkspace: ref<Workspace | undefined>({
+        id: target.workspaceId,
+        path: '/workspace',
+        kind: 'DIRECTORY'
+      }),
+      sessionHistorySearchReady: historyReady
+    });
+
+    await nextTick();
+    expect(service.current(target).tools).not.toContain('search');
+
+    historyReady.value = true;
+    await nextTick();
+    expect(service.current(target).tools).toContain('search');
+
+    historyReady.value = false;
+    await nextTick();
+    expect(service.current(target).tools).not.toContain('search');
+  });
+
   it('keeps the desktop collapse preference when selecting content in the mobile surface', () => {
     const mobileViewport = ref(true);
     const service = createWorkbenchAsideService({ mobileViewport });

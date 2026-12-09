@@ -17,12 +17,24 @@ const props = defineProps<{
   synchronized: boolean;
   retainKnownActivity?: boolean;
   performance?: RunPerformance | undefined;
+  historyHitId?: string | undefined;
 }>();
 const root = ref<HTMLElement>();
 const manualOpen = ref<boolean>();
 // Restore cached disclosure without treating cached activity as confirmed live progress.
 const defaultOpen = ref(props.block.active);
-const open = computed(() => !props.block.groupId || (manualOpen.value ?? defaultOpen.value));
+const open = computed(
+  () =>
+    !props.block.groupId ||
+    (manualOpen.value ?? (props.historyHitId !== undefined || defaultOpen.value))
+);
+// A search hit inside a folded process must be mounted before the reader positions it.
+watch(
+  () => props.historyHitId,
+  (id) => {
+    if (id !== undefined) manualOpen.value = undefined;
+  }
+);
 // The scheduler reads the actual disclosure state, including manual and focus overrides.
 defineExpose({ isOpen: () => open.value });
 const statusLabel = computed(() =>
@@ -47,7 +59,8 @@ function updateDefault() {
   defaultOpen.value = props.block.active;
 }
 watch([() => props.block.active, () => props.synchronized], updateDefault);
-watch(open, async () => {
+watch([open, () => props.historyHitId], async ([isOpen, hit], [wasOpen, previousHit]) => {
+  if (isOpen === wasOpen || hit !== previousHit) return;
   const element = root.value;
   const scroll = element?.closest<HTMLElement>('.conversation-scroll');
   if (!element || !scroll) return;

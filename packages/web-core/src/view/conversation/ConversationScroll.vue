@@ -16,6 +16,10 @@ import {
 const props = defineProps<{
   readonly contextKey?: string | undefined;
   readonly hasOlder: boolean;
+  readonly readingHistory?: boolean;
+  readonly hasNewer?: boolean;
+  readonly loadingNewer?: boolean;
+  readonly newerError?: string;
   readonly loadingInitial: boolean;
   readonly initialSyncPending?: boolean;
   readonly initialLoadFailed: boolean;
@@ -33,6 +37,7 @@ const emit = defineEmits<{
   scroll: [];
   scrollIntent: [];
   loadOlder: [];
+  loadNewer: [];
   latest: [];
   reload: [];
 }>();
@@ -41,9 +46,12 @@ const region = ref<HTMLElement>();
 const element = ref<HTMLElement>();
 const content = ref<HTMLElement>();
 const historyMarker = ref<HTMLElement>();
+const newerMarker = ref<HTMLElement>();
 const showFocusOutline = ref(false);
 const hasScrollRange = ref(false);
-const showLatest = computed(() => hasScrollRange.value && !props.following && props.hasTurns);
+const showLatest = computed(
+  () => props.readingHistory || (hasScrollRange.value && !props.following && props.hasTurns)
+);
 let contentObserver: ResizeObserver | undefined;
 let renderedEmpty = false;
 let previousComposerRect: DOMRect | undefined;
@@ -56,9 +64,8 @@ let scrollbarPointerY: number | undefined;
 let initialLayoutChecked = false;
 let initialLayoutFrame: number | undefined;
 
-function historyMarkerVisible(): boolean {
+function historyMarkerVisible(marker = historyMarker.value): boolean {
   const current = element.value;
-  const marker = historyMarker.value;
   if (!current || current.clientHeight === 0 || !marker) return false;
   const markerRect = marker.getBoundingClientRect();
   const viewport = current.getBoundingClientRect();
@@ -66,12 +73,13 @@ function historyMarkerVisible(): boolean {
 }
 
 function scheduleInitialHistoryCheck(): void {
-  if (initialLayoutChecked || initialLayoutFrame !== undefined) return;
+  if (props.readingHistory || initialLayoutChecked || initialLayoutFrame !== undefined) return;
   initialLayoutFrame = requestAnimationFrame(() => {
     initialLayoutFrame = undefined;
     const current = element.value;
     if (
       initialLayoutChecked ||
+      props.readingHistory ||
       current === undefined ||
       current.clientHeight === 0 ||
       props.loadingInitial ||
@@ -105,6 +113,16 @@ function onUpwardIntent(): void {
 
 function onWheel(event: WheelEvent): void {
   if (event.deltaY < 0) onUpwardIntent();
+  else if (event.deltaY > 0) onDownwardIntent();
+}
+
+function onDownwardIntent(): void {
+  if (newerMarker.value && historyMarkerVisible(newerMarker.value) && !props.newerError)
+    loadNewer();
+}
+
+function loadNewer(): void {
+  if (props.hasNewer && !props.loadingNewer && !props.loadingInitial) emit('loadNewer');
 }
 
 function onTouchStart(event: TouchEvent): void {
@@ -113,7 +131,10 @@ function onTouchStart(event: TouchEvent): void {
 
 function onTouchMove(event: TouchEvent): void {
   const nextY = event.touches[0]?.clientY;
-  if (nextY !== undefined && touchY !== undefined && nextY > touchY) onUpwardIntent();
+  if (nextY !== undefined && touchY !== undefined) {
+    if (nextY > touchY) onUpwardIntent();
+    else if (nextY < touchY) onDownwardIntent();
+  }
   touchY = nextY;
 }
 
@@ -141,6 +162,12 @@ function onScrollKeydown(event: KeyboardEvent): void {
   )
     showFocusOutline.value = true;
   if (scrollsUp) onUpwardIntent();
+  else if (
+    ['ArrowDown', 'PageDown', 'End', ' '].includes(event.key) &&
+    (target === event.currentTarget ||
+      (target instanceof HTMLElement && target.hasAttribute('data-history-item')))
+  )
+    onDownwardIntent();
 }
 
 function onScrollPointerdown(event: PointerEvent): void {
@@ -172,7 +199,10 @@ function onScrollPointerdown(event: PointerEvent): void {
 
 function onScrollbarPointermove(event: PointerEvent): void {
   if (scrollbarPointerY === undefined) return;
-  if (event.buttons === 1 && event.clientY < scrollbarPointerY) onUpwardIntent();
+  if (event.buttons === 1) {
+    if (event.clientY < scrollbarPointerY) onUpwardIntent();
+    else if (event.clientY > scrollbarPointerY) onDownwardIntent();
+  }
   scrollbarPointerY = event.buttons === 1 ? event.clientY : undefined;
 }
 
@@ -265,7 +295,10 @@ function updateMotionPreference(event: MediaQueryListEvent): void {
 }
 
 onBeforeUpdate(() => {
-  if (!props.hasOlder && historyMarker.value?.contains(document.activeElement))
+  if (
+    (!props.hasOlder && historyMarker.value?.contains(document.activeElement)) ||
+    (!props.hasNewer && newerMarker.value?.contains(document.activeElement))
+  )
     element.value?.focus({ preventScroll: true });
   const composer = composerHost();
   const motionAllowed =
@@ -432,6 +465,13 @@ onBeforeUnmount(() => {
             />
             <template v-else>{{ translate('common.loadFailedRetry') }}</template>
           </MarButton>
+          <MarButton
+            v-if="readingHistory && !olderError && !loadingOlder && olderAction === undefined"
+            link
+            native-type="button"
+            @click="loadOlder"
+            >{{ translate('generated.conversationScroll.loadEarlierMessages') }}</MarButton
+          >
         </div>
         <section v-if="showEmptyPrompt" class="conversation-empty">
           <h2>{{ translate(`conversationEmpty.${emptyPrompt}.title`) }}</h2>
@@ -440,6 +480,36 @@ onBeforeUnmount(() => {
           </slot>
         </section>
         <slot />
+        <div v-if="hasNewer" ref="newerMarker" class="conversation-history-control">
+          <MarButton
+            class="conversation-load-older"
+            :class="{ 'conversation-history-error': newerError }"
+            link
+            native-type="button"
+            v-tooltip="!loadingNewer ? newerError : ''"
+            :aria-disabled="loadingNewer"
+            :aria-busy="loadingNewer"
+            :aria-label="
+              loadingNewer
+                ? translate('generated.conversationScroll.loadingLaterMessages')
+                : undefined
+            "
+            :aria-description="!loadingNewer ? newerError || undefined : undefined"
+            @click="loadNewer"
+          >
+            <MarBusyIndicator
+              v-if="loadingNewer"
+              class="history-busy-indicator mar-read-loading-indicator"
+            />
+            <template v-else>{{
+              translate(
+                newerError
+                  ? 'common.loadFailedRetry'
+                  : 'generated.conversationScroll.loadLaterMessages'
+              )
+            }}</template>
+          </MarButton>
+        </div>
       </div>
     </div>
     <Transition name="conversation-latest">

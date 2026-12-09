@@ -1,6 +1,6 @@
 ---
 title: Keyboard Shortcuts
-lastUpdated: 2026-12-04
+lastUpdated: 2026-12-10
 ---
 
 # Keyboard Shortcuts
@@ -34,6 +34,7 @@ While typing into a page in the [Workspace browser](../workbench/browser.md), `E
 | Quick Open                    | `Ctrl+Enter`                                                | `Cmd+Enter`                                                       | Open the selected symbol or file in a separate preview window                  | Quick Open is visible and a symbol or file can be selected                                                  |
 | Workspace                     | `Ctrl+Shift+K`                                              | `Cmd+Shift+K`                                                     | Open and refresh Git Changes in the Inspector                                  | The selected Workspace is a Git Workspace                                                                   |
 | Workspace                     | `Ctrl+Shift+F`                                              | `Cmd+Shift+F`                                                     | Search Workspace file contents                                                 | The current Node supports content search                                                                    |
+| Workspace                     | `Ctrl+Shift+H`                                              | `Cmd+Shift+H`                                                     | Open Search and select Session contents                                        | The current Workspace's Node is online, enabled, and supports session history search                        |
 | File tree or preview          | `Ctrl+click`                                                | `Cmd+click`                                                       | Open a file in the reusable companion preview window                           | A file item or file link in the conversation is available                                                   |
 | File tabs                     | `←/→`, `Home/End`                                           | `←/→`, `Home/End`                                                 | Move between tabs or jump to the first or last tab                             | A file tab has focus                                                                                        |
 | Text file preview or Diff     | `Ctrl+F`                                                    | `Cmd+F`                                                           | Find in the current content                                                    | A text file or Diff is open                                                                                 |

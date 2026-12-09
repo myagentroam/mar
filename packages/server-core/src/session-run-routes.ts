@@ -1,5 +1,10 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import { toolResultResourceInputSchema, toolResultResourcePageSchema } from '@myagentroam/protocol';
+import {
+  sessionHistoryWindowInputSchema,
+  sessionHistoryWindowSchema,
+  toolResultResourceInputSchema,
+  toolResultResourcePageSchema
+} from '@myagentroam/protocol';
 import { isAllowedOrigin } from './auth.js';
 import { protectedAdmin, validCsrf } from './session.js';
 import { sendError } from './http-errors.js';
@@ -48,6 +53,40 @@ export function registerSessionRunRoutes(input: {
 }): void {
   const { app, databaseError, database, nodeControl, secrets, audits, publicOrigin } = input;
   const sessionInputs = new SessionInputService(input);
+  app.get<{
+    Params: { sessionId: string };
+    Querystring: {
+      nodeId?: string;
+      workspaceId?: string;
+      segmentId?: string;
+      itemId?: string;
+      cursor?: string;
+    };
+  }>('/api/agent-sessions/:sessionId/history/window', async (request, reply) => {
+    const actor = protectedAdmin(database, request, reply);
+    if (actor === undefined) return;
+    const { nodeId, ...query } = request.query;
+    if (!isNonEmptyString(nodeId)) return sendError(reply, 400, 'NODE_ID_REQUIRED');
+    const parsed = sessionHistoryWindowInputSchema.safeParse({ ...query, ...request.params });
+    if (!parsed.success) return sendError(reply, 400, 'SESSION_HISTORY_INPUT_INVALID');
+    reply.header('cache-control', 'private, no-store');
+    try {
+      const result = await requestUserNode(
+        nodeControl,
+        actor,
+        nodeId,
+        'session.history.window',
+        parsed.data,
+        parsed.data.workspaceId,
+        25_000
+      );
+      const window = sessionHistoryWindowSchema.safeParse(result);
+      if (!window.success) throw new Error('NODE_RESPONSE_INVALID');
+      return reply.send(window.data);
+    } catch (error) {
+      return databaseError(reply, error);
+    }
+  });
   app.get<{
     Params: { sessionId: string; resourceRef: string };
     Querystring: { nodeId?: string; workspaceId?: string; cursor?: string; maxBytes?: string };
@@ -636,25 +675,29 @@ export function registerSessionRunRoutes(input: {
     }
   });
 
-  app.get<{ Params: { sessionId: string }; Querystring: { nodeId?: string } }>(
-    '/api/agent-sessions/:sessionId',
-    async (request, reply) => {
-      const admin = protectedAdmin(database, request, reply);
-      if (admin === undefined) return;
-      if (typeof request.query.nodeId !== 'string' || request.query.nodeId.length === 0) {
-        return sendError(reply, 400, 'NODE_ID_REQUIRED');
-      }
-      try {
-        return reply.send(
-          await requestUserNode(nodeControl, admin, request.query.nodeId, 'session.get', {
-            sessionId: request.params.sessionId
-          })
-        );
-      } catch (error) {
-        return databaseError(reply, error);
-      }
+  app.get<{
+    Params: { sessionId: string };
+    Querystring: { nodeId?: string; workspaceId?: string };
+  }>('/api/agent-sessions/:sessionId', async (request, reply) => {
+    const admin = protectedAdmin(database, request, reply);
+    if (admin === undefined) return;
+    if (typeof request.query.nodeId !== 'string' || request.query.nodeId.length === 0) {
+      return sendError(reply, 400, 'NODE_ID_REQUIRED');
     }
-  );
+    const { workspaceId } = request.query;
+    if (workspaceId !== undefined && (!isNonEmptyString(workspaceId) || workspaceId.length > 128))
+      return sendError(reply, 400, 'WORKSPACE_ID_REQUIRED');
+    try {
+      return reply.send(
+        await requestUserNode(nodeControl, admin, request.query.nodeId, 'session.get', {
+          sessionId: request.params.sessionId,
+          ...(workspaceId === undefined ? {} : { workspaceId })
+        })
+      );
+    } catch (error) {
+      return databaseError(reply, error);
+    }
+  });
 
   app.get<{ Params: { sessionId: string }; Querystring: { nodeId?: string } }>(
     '/api/agent-sessions/:sessionId/runs',

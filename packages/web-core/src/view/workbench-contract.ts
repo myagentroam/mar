@@ -1,5 +1,6 @@
 import type { WorkbenchUploadsView } from '../service/workspace-upload-service.js';
 import type { WorkspaceSessionPaneView } from '../service/workspace-session-pane-controller.js';
+import type { createWorkspaceSessionHistorySearchService } from '../service/workspace-session-history-search-service.js';
 import type { WorkbenchInteractionsView } from '../service/workbench-page-interaction-service.js';
 import type { WorkbenchSettingsView } from '../service/node-registration-service.js';
 import type { WorkbenchRegistrationView } from '../service/workspace-registration-service.js';
@@ -20,6 +21,8 @@ import type {
   WorkbenchBrowserCapability,
   WorkbenchBrowserService
 } from '../service/workbench-browser-service.js';
+
+export type WorkspaceSearchSegment = 'files' | 'session-history';
 
 export interface WorkbenchShellView<
   ManagementSection extends string,
@@ -62,6 +65,12 @@ export interface WorkbenchSurfaceView<
   readonly notifications: WorkbenchNotificationsView;
   readonly registration: WorkbenchRegistrationView<RegistrationContext>;
   readonly resources: WorkbenchResourcesView;
+  readonly search: {
+    readonly activeSegment: WorkspaceSearchSegment;
+    readonly selectSegment: (segment: WorkspaceSearchSegment) => void;
+    readonly sessionHistory: ReturnType<typeof createWorkspaceSessionHistorySearchService>;
+    readonly sessionHistorySearchReady: boolean;
+  };
   readonly selection: WorkbenchSelectionView;
   readonly sessionList: WorkbenchSessionListView;
   readonly settings: WorkbenchSettingsView<NodeRegistrationContext>;

@@ -7,8 +7,14 @@ import type { SessionContextService } from './session-context-service.js';
 import { marctlSessionDetail } from '../service/session-recent-activity.js';
 import { isPlainRecord } from '../util/records.js';
 import type { RunnerName } from '@myagentroam/protocol';
-import { toolResultResourceInputSchema, toolResultResourcePageSchema } from '@myagentroam/protocol';
+import {
+  sessionHistorySearchInputSchema,
+  sessionHistoryWindowInputSchema,
+  toolResultResourceInputSchema,
+  toolResultResourcePageSchema
+} from '@myagentroam/protocol';
 import type { ConversationHistoryPage } from './runner-native-session-parsers.js';
+import type { SessionHistoryQueryService } from '../service/session-history-query-service.js';
 import { publicConversationTurn } from './runtime/conversation-projection.js';
 
 export interface SessionQueryServiceOptions {
@@ -31,6 +37,13 @@ export interface SessionQueryServiceOptions {
     session: NodeAgentSession,
     input: { readonly cursor?: string; readonly limit?: number }
   ) => Promise<unknown>;
+  readonly historyQuery: {
+    readonly service: SessionHistoryQueryService;
+    readonly candidates: (workspaceId: string) => Promise<{
+      readonly sessions: readonly NodeAgentSession[];
+      readonly partial: boolean;
+    }>;
+  };
   readonly context: SessionContextService;
   readonly discover: (
     runner: RunnerName,
@@ -57,6 +70,8 @@ export class SessionQueryService {
       },
       'session.runs': (data) => this.runs(record(data)),
       'session.turns.list': (data) => this.turns(record(data)),
+      'session.history.window': (data) => this.historyWindow(data),
+      'workspace.sessions.history.search': (data) => this.searchHistory(data),
       'session.events.read': (data) => this.events(record(data)),
       'session.context.read': (data) => this.readContext(record(data)),
       'session.tool-resource.read': (data) => this.readToolResource(record(data)),
@@ -119,6 +134,23 @@ export class SessionQueryService {
     if (input.unit !== undefined && input.unit !== 'TURN') throw new Error('EVENT_CURSOR_INVALID');
     const history = await this.options.history(session, page);
     return { ...history, turns: history.turns.map(publicConversationTurn) };
+  }
+
+  private async searchHistory(data: unknown): Promise<unknown> {
+    const parsed = sessionHistorySearchInputSchema.safeParse(data);
+    if (!parsed.success) throw new Error('SESSION_HISTORY_INPUT_INVALID');
+    const { workspaceId } = parsed.data;
+    if (this.options.workspace(workspaceId) === undefined) throw new Error('WORKSPACE_NOT_FOUND');
+    const query = this.options.historyQuery;
+    return query.service.search(parsed.data, await query.candidates(workspaceId));
+  }
+
+  private async historyWindow(data: unknown): Promise<unknown> {
+    const parsed = sessionHistoryWindowInputSchema.safeParse(data);
+    if (!parsed.success) throw new Error('SESSION_HISTORY_INPUT_INVALID');
+    const { workspaceId, sessionId } = parsed.data;
+    const session = await this.requireSession(sessionId, workspaceId);
+    return this.options.historyQuery.service.window(session, parsed.data);
   }
 
   private events(input: Record<string, unknown>): unknown {

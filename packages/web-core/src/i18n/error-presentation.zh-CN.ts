@@ -100,6 +100,10 @@ export const errorPresentationZhCN = {
     WATCH_REQUEST_TIMEOUT: '订阅请求超时，请重新加载。',
     SESSION_WATCH_SNAPSHOT_TIMEOUT: '等待会话初始快照超时，请重新加载。',
     SESSION_HISTORY_INITIAL_FAILED: '无法加载会话记录，请重新加载。',
+    SESSION_HISTORY_INPUT_INVALID: '请输入有效的搜索内容或消息位置。',
+    SESSION_HISTORY_ANCHOR_NOT_FOUND: '这条命中消息已无法定位，请重新搜索。',
+    SESSION_HISTORY_SCAN_LIMIT: '未能在扫描限制内读取该历史位置。',
+    SESSION_HISTORY_UNAVAILABLE: '部分历史暂时不可读取，请重试。',
     UPLOAD_CANCELLED: '上传已取消。',
     UPLOAD_CLEANUP_UNCONFIRMED: '未能确认临时上传已清理，任务已保留。请重试或联系管理员核查节点。'
   },

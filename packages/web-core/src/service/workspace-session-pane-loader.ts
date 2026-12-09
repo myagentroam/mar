@@ -3,6 +3,16 @@ import type { AgentRun, ConversationTurnPage, Session } from '../model/workbench
 import { ApiError, errorCode } from '../util/api-error.js';
 import type { DraftTarget } from './session-draft-service.js';
 
+export interface WorkspaceSessionPaneLoadInput {
+  readonly nodeId: string;
+  readonly workspaceId: string | undefined;
+  readonly sessionId: string;
+  readonly isCurrent: () => boolean;
+  readonly onResolved: (session: Session) => void;
+  readonly useCachedSession?: boolean;
+  readonly scopeSessionDetail?: boolean;
+}
+
 export function createWorkspaceSessionPaneWatchGate<
   T extends { readonly sessionId?: string }
 >(options: {
@@ -87,6 +97,7 @@ export function createWorkspaceSessionPaneRenderLifecycle(options: {
     readonly hasAcceptedHistory: boolean;
     readonly switching: boolean;
     readonly deferInitialScroll: boolean;
+    readonly positionAtHistoryAnchor?: boolean;
     readonly activeRunId: string | undefined;
     readonly onResolved: (session: Session) => void;
     readonly onLoaded: (session: Session) => void;
@@ -99,7 +110,7 @@ export function createWorkspaceSessionPaneRenderLifecycle(options: {
     const restoredView = input.hasAcceptedHistory || hasContent;
     begin(restoredView);
     const cachedPositioning =
-      input.restored && hasContent && !input.deferInitialScroll
+      input.restored && hasContent && !input.deferInitialScroll && !input.positionAtHistoryAnchor
         ? positionRestored(input.requestId, input.isCurrent)
         : undefined;
     await input.loader.read({
@@ -108,6 +119,7 @@ export function createWorkspaceSessionPaneRenderLifecycle(options: {
       sessionId: input.sessionId,
       isCurrent: input.isCurrent,
       onResolved: input.onResolved,
+      scopeSessionDetail: input.positionAtHistoryAnchor === true,
       useCachedSession: restoredView,
       loading: options.loading,
       failed: options.failed,
@@ -125,7 +137,9 @@ export function createWorkspaceSessionPaneRenderLifecycle(options: {
           isCurrent: input.isCurrent,
           initialRender: !restoredView,
           shouldScroll: () =>
-            !restoredView && (input.switching || loaded.changed || !input.deferInitialScroll),
+            !restoredView &&
+            !input.positionAtHistoryAnchor &&
+            (input.switching || loaded.changed || !input.deferInitialScroll),
           cachedPositioning
         });
         if (input.isCurrent()) input.onLoaded(loaded.session);
@@ -160,7 +174,11 @@ export function createWorkspaceSessionPaneRenderLifecycle(options: {
 export function createWorkspaceSessionPaneLoader(options: {
   readonly runs: Readonly<Ref<readonly AgentRun[]>>;
   readonly currentSession?: () => Session | undefined;
-  readonly readSession: (nodeId: string, sessionId: string) => Promise<{ session: Session }>;
+  readonly readSession: (
+    nodeId: string,
+    sessionId: string,
+    workspaceId?: string
+  ) => Promise<{ session: Session }>;
   readonly readInitialHistory: (nodeId: string, sessionId: string) => Promise<ConversationTurnPage>;
   readonly replaceSession: (previousId: string, session: Session) => void;
   readonly applyComposerConfiguration: (session: Session, authoritative: boolean) => void;
@@ -179,14 +197,9 @@ export function createWorkspaceSessionPaneLoader(options: {
       );
   }
 
-  async function load(input: {
-    readonly nodeId: string;
-    readonly workspaceId: string | undefined;
-    readonly sessionId: string;
-    readonly isCurrent: () => boolean;
-    readonly onResolved: (session: Session) => void;
-    readonly useCachedSession?: boolean;
-  }): Promise<{ readonly session: Session; readonly changed: boolean } | undefined> {
+  async function load(
+    input: WorkspaceSessionPaneLoadInput
+  ): Promise<{ readonly session: Session; readonly changed: boolean } | undefined> {
     const cached = input.useCachedSession ? options.currentSession?.() : undefined;
     if (
       cached?.id === input.sessionId &&
@@ -203,7 +216,9 @@ export function createWorkspaceSessionPaneLoader(options: {
       options.saveCurrent();
       return { session, changed: false };
     }
-    const result = await options.readSession(input.nodeId, input.sessionId);
+    const result = input.scopeSessionDetail
+      ? await options.readSession(input.nodeId, input.sessionId, input.workspaceId)
+      : await options.readSession(input.nodeId, input.sessionId);
     if (!input.isCurrent()) return undefined;
     if (input.workspaceId !== undefined && result.session.workspaceId !== input.workspaceId)
       throw new ApiError(
@@ -236,14 +251,9 @@ export function createWorkspaceSessionPaneLoader(options: {
 }
 
 export function createWorkspaceSessionPaneRead(
-  load: (input: {
-    readonly nodeId: string;
-    readonly workspaceId: string | undefined;
-    readonly sessionId: string;
-    readonly isCurrent: () => boolean;
-    readonly onResolved: (session: Session) => void;
-    readonly useCachedSession?: boolean;
-  }) => Promise<{ readonly session: Session; readonly changed: boolean } | undefined>
+  load: (
+    input: WorkspaceSessionPaneLoadInput
+  ) => Promise<{ readonly session: Session; readonly changed: boolean } | undefined>
 ) {
   return async function read(
     input: Parameters<typeof load>[0] & {

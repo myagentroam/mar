@@ -92,6 +92,33 @@ it('relays bounded GIF previews and returns 413 without image data when Node rej
   expect(requestNode).toHaveBeenCalledTimes(2);
 });
 describe('Shared Workspace HTTP routes', () => {
+  it('relays history search with the authorized path Workspace and no client overrides', async () => {
+    const { app, requestNode, headers } = fixture();
+    const url = '/api/workspaces/workspace-1/session-history/search';
+    const payload = { nodeId: 'node-1', workspaceId: 'foreign', query: '  needle  ' };
+    const responseBody = { matches: [], nextCursor: null, partial: false };
+    requestNode.mockResolvedValue(responseBody);
+    const good = await app.inject({ method: 'POST', url, headers, payload });
+    expect(good.statusCode).toBe(200);
+    expect(good.json()).toEqual(responseBody);
+    expect(good.headers['cache-control']).toBe('private, no-store');
+    expect(requestNode).toHaveBeenCalledWith(
+      'node-1',
+      'workspace.sessions.history.search',
+      { workspaceId: 'workspace-1', query: 'needle' },
+      { workspaceId: 'workspace-1', userId: 1, sessionHash: 'session-hash' },
+      30_000
+    );
+    expect(
+      (await app.inject({ method: 'POST', url, headers, payload: { ...payload, query: ' ' } }))
+        .statusCode
+    ).toBe(400);
+    expect(
+      (await app.inject({ method: 'POST', url, headers: { cookie: headers.cookie }, payload }))
+        .statusCode
+    ).toBe(403);
+    expect(requestNode).toHaveBeenCalledTimes(1);
+  });
   it.each([undefined, '', 'modules/tool'])(
     'forwards authenticated fetch with repository scope %s and only its result marker',
     async (repositoryPath) => {

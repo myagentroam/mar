@@ -114,6 +114,7 @@ const props = defineProps<{
   readonly loading: boolean;
   readonly initializing: boolean;
   readonly initialRenderVersion: number;
+  readonly historyAnchor?: { readonly segmentId: string; readonly itemId: string } | undefined;
   readonly imageAttachments: (runId: string | null, payload: unknown) => readonly ImageAttachment[];
   readonly userInputQuestions: (payload: unknown) => readonly UserInputQuestion[];
   readonly userInputAnswer: (itemId: string, questionId: string) => UserInputAnswer;
@@ -235,6 +236,13 @@ let preparedInitialRenderVersion = 0;
 let renderedSessionId: string | undefined;
 
 const renderedTurns = computed(() => latestConversationItems(props.turns, renderedItemCount.value));
+function isHistoryHit(turn: ConversationTurn, entry: ConversationDisplayItem): boolean {
+  return (
+    props.historyAnchor?.segmentId === turn.id &&
+    entry.type === 'item' &&
+    props.historyAnchor.itemId === entry.item.id
+  );
+}
 const runDurations = computed(() => {
   const labels = new Map<string, string>();
   for (const [turnId, duration] of completedConversationDurations(props.turns)) {
@@ -327,10 +335,17 @@ async function prepareInitialRender(version: number, turns: readonly Conversatio
 }
 
 watch(
-  [() => props.initialRenderVersion, () => props.turns],
-  ([version, turns], previous) => {
+  [() => props.initialRenderVersion, () => props.turns, () => props.historyAnchor],
+  ([version, turns, historyAnchor], previous) => {
     const total = conversationItemCount(turns);
     const sessionId = turns[0]?.sessionId;
+    if (historyAnchor !== undefined) {
+      // The hit can be outside the initial tail render budget of a long Segment.
+      cancelProgressiveRender();
+      renderedSessionId = sessionId;
+      renderedItemCount.value = total;
+      return;
+    }
     const switching = sessionId !== renderedSessionId;
     if (switching) {
       cancelProgressiveRender();
@@ -654,12 +669,23 @@ function stepDuration(item: ConversationItem): string | undefined {
       :synchronized="synchronized"
       :retain-known-activity="retainKnownActivity"
       :performance="block.id === performanceBlockId ? performance : undefined"
+      :history-hit-id="
+        historyAnchor &&
+        block.entries.some(({ turn, displayItem }) => isHistoryHit(turn, displayItem))
+          ? historyAnchor.itemId
+          : undefined
+      "
       class="conversation-turn"
     >
       <article
         v-for="{ turn, displayItem } in block.entries"
         :key="`${turn.sessionId}:${displayItem.id}`"
         :data-entry-key="`${turn.sessionId}:${displayItem.id}`"
+        :data-history-segment="
+          isHistoryHit(turn, displayItem) ? historyAnchor?.segmentId : undefined
+        "
+        :data-history-item="isHistoryHit(turn, displayItem) ? historyAnchor?.itemId : undefined"
+        :tabindex="isHistoryHit(turn, displayItem) ? -1 : undefined"
         :class="[
           'conversation-item',
           {
@@ -1625,6 +1651,11 @@ function stepDuration(item: ConversationItem): string | undefined {
 </template>
 
 <style scoped>
+.conversation-item[data-history-item] {
+  outline: 2px solid var(--mar-control-focus);
+  outline-offset: 3px;
+  border-radius: var(--mar-radius-control);
+}
 .conversation-list-detail {
   position: relative;
   --mar-conversation-detail-end: calc(var(--mar-utility-control-size) + 1rem);

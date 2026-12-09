@@ -1,6 +1,6 @@
 ---
 title: Browse, Search, and Manage Files
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-10
 ---
 
 # Browse, Search, and Manage Files
@@ -45,6 +45,10 @@ In ordinary Work mode, chat file and image links support absolute paths readable
 Image files open fitted to the window without changing their aspect ratio. On desktop, use the wheel to zoom over the image area and hold the primary mouse button to drag after zooming in. On mobile, pinch with two fingers to zoom and drag with one finger. The file toolbar (in the desktop header or at the bottom right on mobile) also lets you zoom in, zoom out, fit the image, or use the four-way arrow to choose a pan direction.
 
 **Success:** The preview title matches the selected tree path, and refreshing the tree shows the real file-system state.
+
+## Search session history
+
+In the **Search** tab, choose **File contents** or **Session contents**. Each mode keeps a separate query. Enter a query and click the refresh icon beside the input or press Enter. Session history search finds messages in main sessions of the current Workspace and does not require Files permission. It is available while the selected Node is online, enabled, and supports session history search. Selecting a hit opens its session at the matching message. If the hit is no longer available, the workbench keeps your current conversation and reading position and asks you to search again. Press `Ctrl+Shift+H` (`Cmd+Shift+H` on macOS) to open session history search directly. For loading context around a hit, returning to the latest messages, and what happens after a confirmed send or queue, see [Reading a history search result](conversation.md#reading-a-history-search-result).
 
 ## Troubleshooting
 

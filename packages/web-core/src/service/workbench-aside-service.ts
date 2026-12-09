@@ -62,16 +62,26 @@ export function createWorkbenchAsideService({
     readonly selectedWorkspace: Readonly<
       Ref<import('../model/workbench.js').Workspace | undefined>
     >;
+    readonly sessionHistorySearchReady: Readonly<Ref<boolean>>;
   }): void {
     const workspaceTarget = input.workspace;
     const nodeManifest = input.manifest;
     const selectedWorkspace = input.selectedWorkspace;
+    const historySearchReady = input.sessionHistorySearchReady;
     watch(
-      [workspaceTarget, nodeManifest, () => selectedWorkspace.value?.kind],
-      ([target, manifest, kind]) => {
-        if (target === undefined || manifest === undefined) return;
+      [workspaceTarget, nodeManifest, () => selectedWorkspace.value?.kind, historySearchReady],
+      ([target, manifest, kind, historyReady]) => {
+        if (target === undefined) return;
+        if (manifest === undefined) {
+          // Node-version-gated history search does not depend on a conversation Manifest.
+          const tools: AsideTool[] = current(target).tools.filter((tool) => tool !== 'search');
+          if (historyReady) tools.push('search');
+          ensure(target, tools);
+          return;
+        }
         const tools: AsideTool[] = [];
         if (manifest.files?.available === true) tools.push('files', 'search');
+        else if (historyReady) tools.push('search');
         if (kind === 'GIT_WORKSPACE') {
           tools.push('changes');
           if (manifest.git?.supportsHistory === true) tools.push('history');

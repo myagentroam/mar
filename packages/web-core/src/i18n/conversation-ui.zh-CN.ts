@@ -216,7 +216,9 @@ export const conversationUiZhCN = {
       loadingConversationHistory: '正在加载会话记录…',
       loadEarlierMessages: '加载更早记录',
       reloadConversationHistory: '重新加载',
-      jumpToLatest: '回到最新'
+      jumpToLatest: '回到最新',
+      loadLaterMessages: '加载更新消息',
+      loadingLaterMessages: '正在加载更新消息'
     },
     imagePreviewDialogs: {
       attachmentPreview: '附件预览',

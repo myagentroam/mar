@@ -299,6 +299,7 @@ export interface WorkbenchSelectionView {
   retryWorkspaceSelection: () => void;
   selectedSessionId: string | undefined;
   openSessionFromList: (sessionId: string) => Promise<void>;
+  openSession: (sessionId: string, options?: WorkspacePaneOpenOptions) => Promise<void>;
   openSessionGroupTarget: (target: {
     nodeId: string;
     workspaceId: string;

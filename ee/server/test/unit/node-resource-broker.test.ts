@@ -287,6 +287,55 @@ function activeObservations(broker: NodeRequestBroker): number {
 }
 
 describe('Node broker resource scope lifecycle', () => {
+  it('requires exact Workspace authorization for history and rejects a known mismatched Session', async () => {
+    const f = fixture();
+    await f.call(
+      'session.list',
+      { workspaceId: 'w' },
+      { sessions: [{ id: 's', workspaceId: 'w' }] },
+      'w'
+    );
+    const query = { query: 'needle' };
+    await expect(
+      f.broker.request('n', 'workspace.sessions.history.search', query, f.user)
+    ).rejects.toThrow('NODE_ACCESS_DENIED');
+    await expect(
+      f.broker.request(
+        'n',
+        'workspace.sessions.history.search',
+        { ...query, workspaceId: 'other' },
+        f.user
+      )
+    ).rejects.toThrow('NODE_ACCESS_DENIED');
+    await expect(
+      f.broker.request(
+        'n',
+        'session.history.window',
+        { workspaceId: 'other', sessionId: 's' },
+        f.user
+      )
+    ).rejects.toThrow('NODE_ACCESS_DENIED');
+    expect(f.sent).toHaveLength(1);
+    await f.call(
+      'workspace.sessions.history.search',
+      { ...query, workspaceId: 'w' },
+      { matches: [] },
+      'w'
+    );
+    await f.call(
+      'session.history.window',
+      { workspaceId: 'w', sessionId: 's' },
+      { segments: [] },
+      'w'
+    );
+    expect(f.authorize).toHaveBeenCalledWith(
+      2,
+      'n',
+      'session.history.window',
+      expect.anything(),
+      'w'
+    );
+  });
   it.each(['schedule.task.update', 'schedule.task.remove', 'schedule.task.resolveProposal'])(
     'never dispatches %s without an exact Workspace grant',
     async (operation) => {

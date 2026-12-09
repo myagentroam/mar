@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   FEATURE_DEMO,
   SESSION_ASIDE,
+  SESSION_HISTORY_SEARCH,
   NODE_FEATURES,
   isNodeVersionInFeatureRange,
   supportsBrowserElementPick,
@@ -47,6 +48,14 @@ describe('Public Node Feature Gating', () => {
     expect(supportsBrowserElementPick('0.15.36', undefined)).toBe(false);
     for (const version of [undefined, '0.15.35', '0.15.36-beta', 'unknown'])
       expect(supportsBrowserElementPick(version, true)).toBe(false);
+  });
+
+  it('gates Workspace session history search by the first Node package version that supports it', () => {
+    expect(NODE_FEATURES[SESSION_HISTORY_SEARCH]).toEqual({ introducedIn: '0.16.25' });
+    expect(supportsNodeFeature('0.16.24', SESSION_HISTORY_SEARCH)).toBe(false);
+    expect(supportsNodeFeature('0.16.25', SESSION_HISTORY_SEARCH)).toBe(true);
+    expect(supportsNodeFeature('unknown', SESSION_HISTORY_SEARCH)).toBe(false);
+    expect(supportsNodeFeature('0.16.25-beta.1', SESSION_HISTORY_SEARCH)).toBe(false);
   });
 
   it('Rejects unknown, invalid, prerelease, and out-of-range versions conservatively', () => {

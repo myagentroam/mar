@@ -49,6 +49,7 @@ async function fixture() {
     present: (session) => session,
     history,
     segments,
+    historyQuery: {} as never,
     context: { read: vi.fn() } as never,
     runners: {} as never,
     discover: async () => [],
@@ -76,6 +77,7 @@ it('reads cold Session details and queues without loading or resuming the Sessio
     goal: () => null,
     history: f.history,
     segments: f.segments,
+    historyQuery: {} as never,
     context: {} as never,
     runners: {} as never,
     discover: async () => [],
@@ -256,15 +258,17 @@ it('preserves an explicitly requested CLI title across native promotion and auto
 
 it('preserves inline images and delegated notification policy on Session startup', async () => {
   const execute = vi.fn(async (operation: string) => {
-    if (operation === 'session.create') return { session: { id: 'bootstrap', runner: 'codex' } };
+    if (operation === 'session.create')
+      return { session: { id: 'bootstrap', runner: 'codex', workspaceId: 'local' } };
     return { run: { id: 'run' }, delivery: 'STARTED', idempotent: false };
   });
   const service = new SessionLifecycleService({
     database: () => ({}) as never,
     runtime: {
       getAgentSession: () => ({ id: 'native' }),
-      getRun: () => ({ id: 'run' }),
-      conversationTurnForRun: () => ({ id: 'turn' })
+      getWorkspaceRun: (runId: string, workspaceId: string) =>
+        runId === 'run' && workspaceId === 'local' ? { id: runId } : undefined,
+      conversationTurnForRun: () => ({ id: 'turn', items: [] })
     } as never,
     runners: { require: () => ({ prepareExecutionContext: () => undefined }) } as never,
     projection: {} as never,

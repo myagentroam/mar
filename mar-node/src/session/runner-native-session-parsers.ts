@@ -28,6 +28,10 @@ export interface ConversationHistoryPage {
   readonly readAt: number;
   readonly latestVisibleAt: number;
   readonly deferredOlderHistory?: boolean;
+  /** True when the canonical reader can only return fallback data from an unavailable source. */
+  readonly incompleteHistory?: boolean;
+  /** The native source reopened its tail instead of honoring the supplied page boundary. */
+  readonly cursorReset?: boolean;
 }
 
 export async function settleWithin<T>(

@@ -1623,8 +1623,9 @@ test('Ctrl+Shift+F searches Workspace file contents and jumps to matching lines'
   await page.keyboard.press('Control+Shift+F');
   const search = page.getByRole('textbox', { name: '搜索文件内容' });
   await expect(search).toBeFocused();
-  const contentSearchButton = page.locator('.content-search-toolbar .content-search-button');
+  const contentSearchButton = page.getByRole('button', { name: '执行内容搜索', exact: true });
   await expect(contentSearchButton).toHaveAttribute('type', 'submit');
+  await expect(contentSearchButton).toHaveText('');
   await expect(contentSearchButton).toHaveClass(/file-explorer-utility-button/u);
   await expect(contentSearchButton).toHaveClass(/mar-icon-action/u);
   expect(
@@ -1637,7 +1638,7 @@ test('Ctrl+Shift+F searches Workspace file contents and jumps to matching lines'
   await regex.check();
   await expect(regex).toBeChecked();
   await search.fill('中文内容');
-  await search.press('Enter');
+  await contentSearchButton.click();
   await expect.poll(() => contentSearchUrl?.searchParams.get('regex')).toBe('true');
   const searchResult = page
     .locator('.content-search-results')

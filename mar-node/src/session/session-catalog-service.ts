@@ -111,6 +111,10 @@ export class SessionCatalogService {
     });
   }
 
+  historySearchCandidates(workspaceId: string, native: readonly NodeAgentSession[]) {
+    return this.collect({ workspaceId }, native);
+  }
+
   async listRegisteredChildren(
     workspaceId: string,
     parentSessionId: string
@@ -491,7 +495,10 @@ export class SessionCatalogService {
     };
   }
 
-  private async collect(input: Record<string, unknown>): Promise<NodeAgentSession[]> {
+  private async collect(
+    input: Record<string, unknown>,
+    workspaceSnapshot?: readonly NodeAgentSession[]
+  ): Promise<NodeAgentSession[]> {
     const workspaceId = typeof input.workspaceId === 'string' ? input.workspaceId : undefined;
     const registeredOnly = input.registeredOnly === true;
     if (registeredOnly && workspaceId === undefined) throw new Error('WORKSPACE_NOT_FOUND');
@@ -500,11 +507,12 @@ export class SessionCatalogService {
         ? input.query.trim().normalize('NFKC').toLocaleLowerCase()
         : undefined;
     const nativeSessions =
-      registeredOnly || workspaceId === undefined
+      workspaceSnapshot ??
+      (registeredOnly || workspaceId === undefined
         ? this.options.cachedNative()
         : query === undefined
           ? await this.options.cachedWorkspace(workspaceId)
-          : await this.options.discoverWorkspace(workspaceId);
+          : await this.options.discoverWorkspace(workspaceId));
     const inWorkspace = (session: NodeAgentSession) =>
       workspaceId === undefined || session.workspaceId === workspaceId;
     const native = nativeSessions
@@ -565,7 +573,10 @@ export class SessionCatalogService {
       this.mergePersisted(
         merged,
         workspaceId,
-        !registeredOnly && query === undefined && this.options.discoveryPending(workspaceId)
+        workspaceSnapshot === undefined &&
+          !registeredOnly &&
+          query === undefined &&
+          this.options.discoveryPending(workspaceId)
       );
     const sessions = [...merged.values()];
     return workspaceId === undefined

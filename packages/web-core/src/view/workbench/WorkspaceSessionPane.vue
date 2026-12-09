@@ -89,9 +89,27 @@ const submitting = props.controller.submitting;
 const canInterrupt = props.controller.canInterrupt;
 const performance = props.controller.performance.current;
 const olderHistoryError = props.controller.conversationWindow.paging.olderHistoryError;
+const anchoredHistory = props.controller.anchoredHistory;
+const readingHistory = anchoredHistory.reading;
+const displayedTurns = computed(
+  () => anchoredHistory.turns.value ?? presentation.displayedConversationTurns
+);
+function loadOlderHistory() {
+  return readingHistory.value
+    ? anchoredHistory.loadOlder()
+    : props.controller.conversationWindow.paging.loadOlderConversationTurns();
+}
+function jumpToLatest() {
+  if (readingHistory.value) void anchoredHistory.latest();
+  else state.scroll.jumpToLatest();
+}
 const connected = computed(() => props.controller.status.connected());
-const initialLoadFailed = state.conversation.initialLoadFailed;
-const loadingContent = computed(() => props.controller.status.initialContentLoading());
+const initialLoadFailed = computed(
+  () => !readingHistory.value && state.conversation.initialLoadFailed.value
+);
+const loadingContent = computed(
+  () => !readingHistory.value && props.controller.status.initialContentLoading()
+);
 const connectionLabel = computed(() =>
   connected.value ? '' : translate('conversationActivity.reconnecting')
 );
@@ -212,23 +230,38 @@ onBeforeUnmount(() => {
       </ConversationHeader>
       <ConversationScroll
         :context-key="sessionContextKey"
-        :has-older="state.conversation.nextCursor.value !== null"
+        :has-older="
+          readingHistory
+            ? anchoredHistory.hasOlder.value
+            : state.conversation.nextCursor.value !== null
+        "
+        :reading-history="readingHistory"
+        :has-newer="anchoredHistory.hasNewer.value"
+        :loading-newer="anchoredHistory.loadingNewer.value"
+        :newer-error="anchoredHistory.newerError.value"
         :loading-initial="loadingContent"
         :initial-load-failed="initialLoadFailed"
         allow-paging-on-read-error
         :initial-error="
           initialLoadFailed ? errorMessage(state.conversation.initialFailureCause.value) : undefined
         "
-        :loading-older="state.conversation.loadingOlder.value"
-        :older-error="olderHistoryError"
-        :has-turns="state.conversation.turns.value.length > 0"
+        :loading-older="
+          readingHistory
+            ? anchoredHistory.loadingOlder.value
+            : state.conversation.loadingOlder.value
+        "
+        :older-error="readingHistory ? anchoredHistory.olderError.value : olderHistoryError"
+        :has-turns="
+          readingHistory ? displayedTurns.length > 0 : state.conversation.turns.value.length > 0
+        "
         :following="state.scroll.following.value"
         :empty-prompt="presentation.composerDraftOpen ? 'workspace' : undefined"
         @scroll-element="state.scroll.setElement($event)"
         @scroll="interactions.onComposerScroll"
         @scroll-intent="state.scroll.stopFollowing"
-        @load-older="controller.conversationWindow.paging.loadOlderConversationTurns"
-        @latest="state.scroll.jumpToLatest"
+        @load-older="loadOlderHistory"
+        @load-newer="anchoredHistory.loadNewer"
+        @latest="jumpToLatest"
         @reload="emit('reload')"
       >
         <template v-if="presentation.canUseComposer && hasDraftAgent" #empty-description>
@@ -290,7 +323,8 @@ onBeforeUnmount(() => {
         <ConversationTimeline
           :quote-target="controller.quoteTarget"
           :runs="controller.conversationRuns.value"
-          :turns="presentation.displayedConversationTurns"
+          :turns="displayedTurns"
+          :history-anchor="anchoredHistory.anchor.value"
           :performance="performance"
           :initializing="loadingContent"
           :initial-render-version="state.conversation.initialRenderVersion.value"
@@ -303,13 +337,13 @@ onBeforeUnmount(() => {
           :user-input-questions="userInputQuestions"
           :user-input-answer="controller.userInput.answer"
           :user-input-submitted="controller.userInput.submitted"
-          :plan-continuation="controller.activePlanContinuation.value"
-          :node-ready="presentation.nodeReady"
-          :synchronized="connected && presentation.nodeReady"
+          :plan-continuation="readingHistory ? undefined : controller.activePlanContinuation.value"
+          :node-ready="!readingHistory && presentation.nodeReady"
+          :synchronized="!readingHistory && connected && presentation.nodeReady"
           :retain-known-activity="!loadingContent && (!connected || !presentation.nodeReady)"
           :tool-change-enabled="presentation.nodeReady"
-          :rewind-enabled="presentation.rewindConversationEnabled"
-          :rollback-enabled="presentation.rollbackConversationEnabled"
+          :rewind-enabled="!readingHistory && presentation.rewindConversationEnabled"
+          :rollback-enabled="!readingHistory && presentation.rollbackConversationEnabled"
           @initial-rendered="state.conversation.confirmInitialRender"
           @open-image="controller.images.open"
           @image-unavailable="controller.images.markUnavailable"
