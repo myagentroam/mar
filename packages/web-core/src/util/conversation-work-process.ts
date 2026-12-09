@@ -41,7 +41,7 @@ export interface ConversationProcessBlock {
   readonly footerTurnId?: string;
 }
 
-/** Consume authoritative membership of work items; never infer a group from text or time. */
+/** Consume authoritative membership; never infer a group from text, time, or Item type. */
 export function conversationWorkProcessBlocks(
   turns: readonly ConversationTurn[],
   runs: readonly Pick<AgentRun, 'id' | 'status'>[] = [],
@@ -133,10 +133,9 @@ function installedReasoningPrefixes(
         : undefined;
       if (item.kind === 'reasoning' && group !== undefined)
         reasoning.push({ item, group, position });
-      if (item.kind === 'context_compaction') {
+      if (item.kind === 'context_compaction' && item.status === 'COMPLETED') {
         const payload = conversationPayload(item.payload);
         if (
-          item.status === 'COMPLETED' &&
           payload?.phase === 'COMPLETED' &&
           payload.trigger !== 'MANUAL' &&
           (payload.mode === 'BACKGROUND' || payload.mode === 'BLOCKING') &&
@@ -149,18 +148,16 @@ function installedReasoningPrefixes(
               Math.max(installed.get(anchor.group) ?? -1, anchor.position)
             );
         }
-        // Maintenance records are neither anchors nor boundaries for the preceding process.
-        position++;
-        continue;
       }
-      // Consecutive replies share the preceding work interval, only for anchor attribution.
-      const anchorGroup =
-        group ??
-        (item.kind === 'assistant_message' && previous?.scope === scope
-          ? previous.group
-          : undefined);
-      received.set(item.id, { position, group: anchorGroup });
-      previous = { scope, group: anchorGroup };
+      received.set(item.id, {
+        position,
+        group:
+          group ??
+          (item.kind === 'assistant_message' && previous?.scope === scope
+            ? previous.group
+            : undefined)
+      });
+      previous = { scope, group };
       position++;
     }
   }
@@ -211,8 +208,7 @@ export function conversationWorkProcessProjection(
       const displayItem = mounted
         ? (itemFacts.reasoning ?? conversationDisplayItems([item])[0])
         : undefined;
-      // A Compact row belongs to the Segment, even if older data also assigned it a process.
-      if (!compaction && item.processGroup !== undefined) {
+      if (item.processGroup !== undefined) {
         const key = `${turn.sessionId}:${item.processGroup.id}`;
         let group = groups.get(key);
         if (group === undefined) {
@@ -233,19 +229,23 @@ export function conversationWorkProcessProjection(
           facts.set(key, { turn, executing: false });
         }
         const state = facts.get(key)!;
-        state.first ??= item;
-        if (item.kind !== 'user_message' || state.last === undefined) state.last = item;
+        // Maintenance rows can precede the actual group start or arrive after its last work.
+        if (!compaction) {
+          state.first ??= item;
+          if (item.kind !== 'user_message' || state.last === undefined) state.last = item;
+        }
         state.turn = turn;
         state.executing ||= itemFacts.executing;
         if (turn.runId != null) group.runId = turn.runId;
         if (item.processGroup.isStart) group.partial = false;
         const pending = item.status === 'PENDING' || item.status === 'IN_PROGRESS';
-        if (pending && !installedReasoning.has(item)) activeMembers.add(key);
+        if (pending && !compaction && !installedReasoning.has(item)) activeMembers.add(key);
         if (itemFacts.preview !== undefined && !installedReasoning.has(item)) {
           const preview = selectReasoningPreview(group.preview, itemFacts.preview);
           if (preview) group.preview = preview;
         }
         if (
+          (compaction && pending) ||
           [
             'reasoning',
             'command_execution',

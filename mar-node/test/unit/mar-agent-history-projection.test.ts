@@ -1,11 +1,7 @@
 import type { AgentEvent, AgentSessionHistoryEntry } from '@myagentroam/agent';
 import { describe, expect, it } from 'vitest';
-import { MarAgentConversationNormalizer } from '../../src/runner/mar-agent/conversation-normalizer.js';
 import { projectMarAgentHistory } from '../../src/runner/mar-agent/history-projection.js';
-import type { NodeAgentRun, NodeConversationTurn } from '../../src/runtime-model.js';
-import { conversationSegments } from '../../src/service/conversation-segment-service.js';
 import type { NodeAgentSession } from '../../src/session/contracts.js';
-import { projectConversationEvent } from '../../src/session/runtime/conversation-projection.js';
 
 const session = {
   id: 'session',
@@ -135,14 +131,13 @@ describe('MAR Agent history projection', () => {
       })
     ]);
 
-    const items = conversationSegments(turn!).flatMap((segment) => segment.items);
-    expect(items.map(({ id }) => id)).toEqual([
+    expect(turn?.items.map(({ id }) => id)).toEqual([
       'mar-agent-message:anchor',
-      'mar-agent-message:tail',
-      'mar-agent-compact:compact'
+      'mar-agent-compact:compact',
+      'mar-agent-message:tail'
     ]);
-    const compact = items[2];
-    expect(compact).toMatchObject({ status: 'COMPLETED', startedAt: 4_000, completedAt: 4_000 });
+    const compact = turn?.items[1];
+    expect(compact).toMatchObject({ status: 'COMPLETED', startedAt: 2_000, completedAt: 4_000 });
     expect(compact?.payload).toEqual({
       phase: 'COMPLETED',
       summary: null,
@@ -151,163 +146,6 @@ describe('MAR Agent history projection', () => {
       retainedContext: true
     });
   });
-
-  it.each([
-    ['same-turn', false],
-    ['previous-turn', false],
-    ['missing', false],
-    ['same-turn', true],
-    ['private-installed-cut', false],
-    ['private-installed-cut', true],
-    ['untracked-installed-tool', true]
-  ] as const)(
-    'projects Compact in the Segment where installation begins (anchor=%s, waits=%s)',
-    (anchorScope, waits) => {
-      const turnId = 'install-turn';
-      const run = { id: 'run', sessionId: session.id } as NodeAgentRun;
-      const work = (sequence: number, title: string) =>
-        entry({ ...eventBase(sequence, turnId), type: 'thought.recorded', callId: title, title });
-      const anchor =
-        anchorScope === 'missing'
-          ? undefined
-          : ({
-              kind: 'message',
-              id: anchorScope === 'previous-turn' ? 'previous' : 'progress'
-            } as const);
-      type Cut = Pick<
-        Extract<AgentEvent, { type: 'context.compacted' }>,
-        'anchor' | 'anchorRecordId'
-      >;
-      const candidate: Cut = anchor === undefined ? {} : { anchor };
-      const installedAnchor: Cut =
-        anchorScope === 'private-installed-cut'
-          ? { anchorRecordId: 'installed-prefix' }
-          : anchorScope === 'untracked-installed-tool'
-            ? { anchor: { kind: 'tool', id: 'not-projected' } }
-            : candidate;
-      const events = [
-        entry({ ...eventBase(2, turnId), type: 'execution.started', mode: 'run' }),
-        work(3, 'prefix'),
-        entry({
-          ...eventBase(4, turnId),
-          type: 'context.compacting',
-          compactionId: 'compact',
-          async: true,
-          stage: 'GENERATING',
-          ...candidate
-        }),
-        entry({
-          ...eventBase(5, turnId),
-          type: 'context.compacting',
-          compactionId: 'compact',
-          async: !waits,
-          stage: waits ? 'WAITING' : 'READY'
-        }),
-        message(6, turnId, 'progress', 'Progress reply'),
-        work(7, 'install-work'),
-        entry({
-          ...eventBase(8, turnId),
-          type: 'context.compacted',
-          compactionId: 'compact',
-          async: true,
-          ...installedAnchor
-        }),
-        work(9, 'later-work')
-      ];
-      const input: AgentSessionHistoryEntry = {
-        kind: 'user',
-        sequence: 1,
-        timestamp: new Date(1_000).toISOString(),
-        sessionId: session.id,
-        executionId: `execution-${turnId}`,
-        turnId,
-        clientMessageId: 'same-segment-prefix',
-        text: 'Continue working'
-      };
-      const [previous, history] = projectMarAgentHistory(session, [
-        message(0, 'previous-turn', 'previous', 'Previous reply'),
-        input,
-        ...events
-      ]);
-      expect(previous?.items.map(({ kind }) => kind)).toEqual(['assistant_message']);
-      const user = history!.items.find(({ kind }) => kind === 'user_message')!;
-      let live: NodeConversationTurn = {
-        ...history!,
-        runId: run.id,
-        status: 'RUNNING',
-        items: [{ ...user, runId: run.id }]
-      };
-      const normalizer = new MarAgentConversationNormalizer();
-      normalizer.normalize(message(0, 'previous-turn', 'previous', 'Previous reply').event);
-      for (const { event } of events) {
-        for (const projected of normalizer.normalize(event, { publicItemIdPrefix: run.id })) {
-          live = projectConversationEvent(
-            live,
-            run,
-            {
-              runId: run.id,
-              eventType: 'conversation.item',
-              sequence: event.sequence,
-              createdAt: Date.parse(event.timestamp),
-              payload: projected
-            },
-            false
-          );
-        }
-        if (event.sequence === 4 || event.sequence === 5)
-          expect(live.items.filter(({ kind }) => kind === 'context_compaction')).toHaveLength(
-            event.sequence === 5 && waits ? 1 : 0
-          );
-      }
-
-      const layout = (turn: NodeConversationTurn) =>
-        conversationSegments(turn).map(({ id, items }) => ({
-          id,
-          items: items.map(({ kind, processGroup }) => ({ kind, processGroup }))
-        }));
-      expect(layout(live)).toEqual(layout(history!));
-      const segments = conversationSegments(history!);
-      const [before, current] = segments;
-      const compaction = segments
-        .flatMap(({ items }) => items)
-        .filter(({ kind }) => kind === 'context_compaction');
-      expect(compaction).toHaveLength(1);
-      expect(compaction[0]).toMatchObject({
-        status: 'COMPLETED',
-        startedAt: waits ? 5_000 : 8_000,
-        completedAt: 8_000
-      });
-      expect(before?.items.map(({ kind }) => kind)).toEqual([
-        'user_message',
-        'reasoning',
-        ...(waits ? ['context_compaction'] : []),
-        'assistant_message'
-      ]);
-      expect(current?.items.map(({ kind }) => kind)).toEqual([
-        'reasoning',
-        ...(waits ? [] : ['context_compaction']),
-        'reasoning'
-      ]);
-      expect(current?.items[0]?.processGroup).toMatchObject({ isStart: true });
-      expect(compaction[0]?.processGroup).toBeUndefined();
-      const anchorId =
-        installedAnchor.anchor?.kind === 'message'
-          ? `mar-agent-message:${installedAnchor.anchor.id}`
-          : undefined;
-      const liveCompact = live.items.find(({ kind }) => kind === 'context_compaction');
-      expect(compaction[0]?.payload).toMatchObject({
-        mode: waits ? 'BLOCKING' : 'BACKGROUND',
-        trigger: 'AUTOMATIC',
-        ...(anchorId && { anchorItemId: anchorId })
-      });
-      if (anchorId !== undefined)
-        expect(liveCompact?.payload).toMatchObject({ anchorItemId: `${run.id}:${anchorId}` });
-      else {
-        expect(compaction[0]?.payload).not.toHaveProperty('anchorItemId');
-        expect(liveCompact?.payload).not.toHaveProperty('anchorItemId');
-      }
-    }
-  );
 
   it('restores the explicit Compact command origin only for its own execution', () => {
     const [manual, unknown] = projectMarAgentHistory(session, [
@@ -318,33 +156,6 @@ describe('MAR Agent history projection', () => {
     expect(manual?.items[0]?.payload).toMatchObject({ trigger: 'MANUAL' });
     expect(unknown?.items[0]?.payload).not.toHaveProperty('trigger');
   });
-
-  it('publishes a reused candidate only in the Turn where it installs', () => {
-    const [prepared, installed] = projectMarAgentHistory(session, [
-      entry({ ...eventBase(1, 'prepare'), type: 'execution.started', mode: 'run' }),
-      message(2, 'prepare', 'anchor', 'Prepare a candidate in the background'),
-      entry({
-        ...eventBase(3, 'prepare'),
-        type: 'context.compacting',
-        compactionId: 'reused',
-        stage: 'READY',
-        async: true,
-        anchor: { kind: 'message', id: 'anchor' }
-      }),
-      entry({ ...eventBase(4, 'install'), type: 'execution.started', mode: 'run' }),
-      entry({
-        ...eventBase(5, 'install'),
-        type: 'context.compacted',
-        compactionId: 'reused',
-        async: true
-      })
-    ]);
-    expect(prepared?.items.map(({ kind }) => kind)).toEqual(['assistant_message']);
-    expect(installed?.items).toMatchObject([
-      { kind: 'context_compaction', status: 'COMPLETED', startedAt: 5_000 }
-    ]);
-    expect(installed?.items[0]?.payload).not.toHaveProperty('anchorItemId');
-  });
 });
 
 function message(
@@ -352,7 +163,7 @@ function message(
   turnId: string,
   itemId: string,
   text: string
-): Extract<AgentSessionHistoryEntry, { kind: 'event' }> {
+): AgentSessionHistoryEntry {
   return entry({
     ...eventBase(sequence, turnId),
     type: 'message.completed',
@@ -375,6 +186,6 @@ function eventBase(sequence: number, turnId: string) {
   };
 }
 
-function entry(event: AgentEvent): Extract<AgentSessionHistoryEntry, { kind: 'event' }> {
+function entry(event: AgentEvent): AgentSessionHistoryEntry {
   return { kind: 'event', sequence: event.sequence, event };
 }

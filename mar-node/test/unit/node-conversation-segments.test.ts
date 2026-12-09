@@ -852,7 +852,7 @@ describe('Node Conversation Segment', () => {
     );
   });
 
-  function verifyStreamedSegments(compact?: 'BLOCKING' | 'BACKGROUND') {
+  function verifyStreamedSegments(withCompact: boolean) {
     const database = new NodeDatabase(':memory:', 'conversation-segment-terminal');
     const workspace = database.saveWorkspace({
       path: '/workspace-segment-terminal',
@@ -898,8 +898,22 @@ describe('Node Conversation Segment', () => {
     }).run;
     internals.emitRunEvent(run.id, 'run.started', {}, 'STARTING');
     internals.emitRunEvent(run.id, 'run.running', {}, 'RUNNING');
-    internals.emitRunEvent(run.id, 'text.delta', { text: 'Completed', itemId: 'prefix-reply' });
-    const publishInstall = () =>
+    internals.emitRunEvent(run.id, 'text.delta', { text: 'Completed' });
+    internals.emitConversationItem(run.id, {
+      itemId: 'tool-1',
+      kind: 'tool_call',
+      status: 'IN_PROGRESS',
+      payload: { toolName: 'read' }
+    });
+    internals.emitRunEvent(run.id, 'text.delta', { text: 'Continue and complete' });
+    internals.emitConversationItem(run.id, {
+      itemId: 'tool-1',
+      kind: 'tool_call',
+      status: 'COMPLETED',
+      merge: true,
+      payload: { outputSummary: 'Read completed' }
+    });
+    if (withCompact)
       internals.emitConversationItem(run.id, {
         itemId: 'compact',
         kind: 'context_compaction',
@@ -908,38 +922,10 @@ describe('Node Conversation Segment', () => {
           phase: 'COMPLETED',
           summary: null,
           trigger: 'AUTOMATIC',
-          mode: compact,
-          anchorItemId: `${run.id}:prefix-reply`,
-          retainedContext: true
+          mode: 'BLOCKING',
+          anchorItemId: `${run.id}:tool-1`
         }
       });
-    if (compact === 'BLOCKING') {
-      internals.emitConversationItem(run.id, {
-        itemId: 'compact',
-        kind: 'context_compaction',
-        status: 'IN_PROGRESS',
-        payload: { phase: 'STARTED', summary: null, mode: 'BLOCKING', stage: 'WAITING' }
-      });
-      publishInstall();
-    }
-    internals.emitConversationItem(run.id, {
-      itemId: 'tool-1',
-      kind: 'tool_call',
-      status: 'IN_PROGRESS',
-      payload: { toolName: 'read' }
-    });
-    if (compact === undefined)
-      internals.emitRunEvent(run.id, 'text.delta', { text: 'Continue and complete' });
-    internals.emitConversationItem(run.id, {
-      itemId: 'tool-1',
-      kind: 'tool_call',
-      status: 'COMPLETED',
-      merge: true,
-      payload: { outputSummary: 'Read completed' }
-    });
-    if (compact === 'BACKGROUND') publishInstall();
-    if (compact !== undefined)
-      internals.emitRunEvent(run.id, 'text.delta', { text: 'Continue and complete' });
     internals.emitRunEvent(run.id, 'run.completed', { status: 'SUCCEEDED' }, 'SUCCEEDED');
 
     const toolEvents = emitRealtime.mock.calls.flatMap(([, event]) => {
@@ -961,49 +947,39 @@ describe('Node Conversation Segment', () => {
       })
     ]);
 
-    expect(
-      emitRealtime.mock.calls.some(([, { payload }]) => {
-        const { segments } = payload as {
-          segments?: Array<{ items: Array<{ kind: string }> }>;
-        };
-        return (
-          segments?.some(({ items }) =>
-            items.some(({ kind }) => kind === 'tool_call' || kind === 'context_compaction')
-          ) === true
-        );
-      })
-    ).toBe(false);
-    if (compact !== undefined) {
-      const compactEvents = emitRealtime.mock.calls.flatMap(([, event]) => {
-        const payload = event.payload as {
-          item?: { itemId: string; startedAt: number; processGroup?: unknown };
-        };
-        return payload.item?.itemId === `${run.id}:compact` ? [payload.item] : [];
-      });
-      const waits = compact === 'BLOCKING';
-      expect(compactEvents).toEqual([
-        ...(waits ? [expect.objectContaining({ status: 'IN_PROGRESS', segmentIndex: 0 })] : []),
-        expect.objectContaining({
-          status: 'COMPLETED',
-          ...(waits ? { startedAt: compactEvents[0]?.startedAt } : {}),
-          segmentIndex: waits ? 0 : 1,
-          payload: expect.objectContaining({ phase: 'COMPLETED', retainedContext: true })
-        })
+    const snapshots = emitRealtime.mock.calls.flatMap(([, event]) => {
+      const payload = event.payload as {
+        turn?: { runId?: string };
+        segments?: Array<{ items: Array<{ kind: string; processGroup?: { id: string } }> }>;
+      };
+      return payload.turn?.runId === run.id
+        ? (payload.segments?.filter((segment) =>
+            segment.items.some((item) => item.kind === 'tool_call')
+          ) ?? [])
+        : [];
+    });
+    expect(snapshots).toHaveLength(withCompact ? 1 : 0);
+    if (withCompact) {
+      const items = snapshots[0]?.items ?? [];
+      expect(items.map(({ kind }) => kind)).toEqual([
+        'tool_call',
+        'context_compaction',
+        'assistant_message'
       ]);
-      expect(compactEvents.every(({ processGroup }) => processGroup === undefined)).toBe(true);
+      expect(items[0]?.processGroup?.id).toBeDefined();
+      expect(items[1]?.processGroup?.id).toBe(items[0]?.processGroup?.id);
     }
     disconnectTestSocket(connector);
     connector.stop();
   }
 
   it('streams derived Segments without replaying a complete successful Runner Turn', () => {
-    verifyStreamedSegments();
+    verifyStreamedSegments(false);
   });
 
-  it.each(['BLOCKING', 'BACKGROUND'] as const)(
-    'delivers %s Compact at the installation position without replaying layout',
-    verifyStreamedSegments
-  );
+  it('converges realtime Segments when Compact is inserted at an earlier anchor', () => {
+    verifyStreamedSegments(true);
+  });
 
   it('publishes exactly one complete Turn convergence frame for rejection and interruption terminal states', () => {
     const database = new NodeDatabase(':memory:', 'conversation-segment-terminal-dedup');

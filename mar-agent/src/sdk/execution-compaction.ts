@@ -243,19 +243,15 @@ export function createExecutionCompaction(ports: {
       return false;
     }
     if (!saved && input.async === true && !ports.coordinator.waiting) {
-      // Once READY is queued, a checkpoint must not announce another wait for generation.
-      // Installation still requires both successful publication and the safe checkpoint.
-      await Promise.all([
-        ports.emit({
-          type: 'context.compacting',
-          compactionId,
-          async: true,
-          stage: 'READY',
-          ...anchor
-        }),
-        prepare()
-      ]);
-    } else await prepare();
+      await ports.emit({
+        type: 'context.compacting',
+        compactionId,
+        async: true,
+        stage: 'READY',
+        ...anchor
+      });
+    }
+    await prepare();
     signal.throwIfAborted();
     const resources = await ports.retainedResources();
     let committed = false;

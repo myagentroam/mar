@@ -25,11 +25,6 @@ export class CompactCoordinator {
   get pending(): boolean {
     return this.#flight !== undefined;
   }
-  /** A prepared or settled flight can be drained without waiting for generation. */
-  get checkpointReady(): boolean {
-    const flight = this.#flight;
-    return flight !== undefined && (flight.prepared || flight.settled);
-  }
   get waiting(): boolean {
     return this.#flight?.waiting === true;
   }
@@ -115,7 +110,7 @@ export class CompactCoordinator {
 
   async checkpoint(wait: boolean): Promise<boolean | undefined> {
     const flight = this.#flight;
-    if (!flight || (!wait && !this.checkpointReady)) return undefined;
+    if (!flight || (!wait && !flight.prepared && !flight.settled)) return undefined;
     flight.waiting ||= wait;
     try {
       await flight.ready;

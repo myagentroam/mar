@@ -1663,7 +1663,7 @@ describe('native session history adapter', () => {
       expect(work?.items.map(({ processGroup }) => processGroup?.id)).toEqual([
         undefined,
         group,
-        undefined,
+        group,
         group
       ]);
 

@@ -13,11 +13,7 @@ import {
   restoreLocalSteers
 } from '../util/conversation-history.js';
 
-import type {
-  ConversationItem,
-  ConversationTurn,
-  ConversationTurnPage
-} from '../model/workbench.js';
+import type { ConversationTurn, ConversationTurnPage } from '../model/workbench.js';
 
 import {
   latestConversationProjectionIndex,
@@ -30,10 +26,6 @@ const deltaEncoder = new TextEncoder();
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function affectsStreamingReply(item: ConversationItem): boolean {
-  return item.kind !== 'context_compaction' && (item.kind !== 'user_message' || !item.processGroup);
 }
 
 /** Compare immutable JSON projections without serializing unrelated history or large text. */
@@ -538,10 +530,9 @@ export function createConversationProjectionService(options: {
       return false;
     const eventAt = validConversationTime(createdAt) ? createdAt : Date.now();
     const collaboration = kind === 'user_message' && event.processGroup !== undefined;
-    const trailingItem =
-      collaboration || kind === 'context_compaction'
-        ? undefined
-        : turn.items.findLast(affectsStreamingReply);
+    const trailingItem = collaboration
+      ? undefined
+      : turn.items.findLast((item) => item.kind !== 'user_message' || !item.processGroup);
     const items = turn.items.map((item) =>
       item === trailingItem && item.kind === 'assistant_message' && item.status === 'IN_PROGRESS'
         ? { ...item, status: 'COMPLETED', completedAt: eventAt }
@@ -601,7 +592,9 @@ export function createConversationProjectionService(options: {
     if (target === undefined) return false;
     const { turnIndex, turn } = target;
     const nativeItemId = typeof payload?.itemId === 'string' ? payload.itemId : undefined;
-    const lastIndex = turn.items.findLastIndex(affectsStreamingReply);
+    const lastIndex = turn.items.findLastIndex(
+      (item) => item.kind !== 'user_message' || !item.processGroup
+    );
     const lastItem = turn.items[lastIndex];
     const existingIndex =
       nativeItemId === undefined

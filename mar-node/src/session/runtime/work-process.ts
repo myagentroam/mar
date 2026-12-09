@@ -76,17 +76,46 @@ function sourceIdentity(item: NodeConversationItem): string {
 
 /** Project complete public input before transport segmentation, without clocks or stored groups. */
 export function projectConversationWorkProcesses(turn: NodeConversationTurn): NodeConversationTurn {
+  const positions = new Map(turn.items.map((item, index) => [item.id, index]));
+  const anchored = new Map<string, NodeConversationItem[]>();
+  const relocated = new Set<string>();
+  for (const item of turn.items) {
+    const payload = record(item.payload);
+    if (
+      item.kind !== 'context_compaction' ||
+      payload.trigger === 'MANUAL' ||
+      !['BACKGROUND', 'BLOCKING'].includes(String(payload.mode)) ||
+      typeof payload.anchorItemId !== 'string' ||
+      !positions.has(payload.anchorItemId) ||
+      payload.anchorItemId === item.id ||
+      turn.items[positions.get(payload.anchorItemId)!]?.kind === 'context_compaction'
+    )
+      continue;
+    const list = anchored.get(payload.anchorItemId) ?? [];
+    list.push(item);
+    anchored.set(payload.anchorItemId, list);
+    relocated.add(item.id);
+  }
+  const ordered = turn.items.flatMap((item) =>
+    relocated.has(item.id) ? [] : [item, ...(anchored.get(item.id) ?? [])]
+  );
   let knownBoundary = turn.runId !== null || turn.items.some((item) => item.id === turn.userItemId);
   let current: string | undefined;
   let beforeReply: string | undefined;
   let afterReply = false;
   const assigned = new Map<string, string>();
-  const items = turn.items.map((item) => {
-    // Compact stays in its Segment but is neither a process member nor a boundary.
-    if (item.kind === 'context_compaction') return withProcessGroup(item, undefined, false);
+  const leadingCompactions: number[] = [];
+  const items: NodeConversationItem[] = [];
+  for (const item of ordered) {
     let group: string | undefined;
     let isStart = false;
-    if (visible(item)) {
+    if (item.kind === 'context_compaction') {
+      // Compact follows work in the same interval. It never creates or closes an interval.
+      if (record(item.payload).trigger !== 'MANUAL') {
+        group = afterReply ? undefined : current;
+        if (group === undefined && knownBoundary) leadingCompactions.push(items.length);
+      }
+    } else if (visible(item)) {
       const collaboration = isAgentCollaborationMessage(item, turn.userItemId);
       const independent =
         !collaboration &&
@@ -100,6 +129,7 @@ export function projectConversationWorkProcesses(turn: NodeConversationTurn): No
       }
       if (independent) {
         current = undefined;
+        leadingCompactions.length = 0;
         knownBoundary = true;
       } else if (
         collaboration ||
@@ -115,13 +145,16 @@ export function projectConversationWorkProcesses(turn: NodeConversationTurn): No
               .digest('hex')}`;
             current = group;
             isStart = true;
+            for (const index of leadingCompactions)
+              items[index] = withProcessGroup(ordered[index]!, group, false);
+            leadingCompactions.length = 0;
           }
         }
         if (group !== undefined) assigned.set(item.id, group);
       }
     }
-    return withProcessGroup(item, group, isStart);
-  });
+    items.push(withProcessGroup(item, group, isStart));
+  }
   return items.every((item, index) => item === turn.items[index]) ? turn : { ...turn, items };
 }
 

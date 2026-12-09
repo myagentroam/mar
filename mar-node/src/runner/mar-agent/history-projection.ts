@@ -67,6 +67,7 @@ export function projectMarAgentHistory(
         : {
             ...existing,
             ...item,
+            payload: mergeCompactLifecycleFacts(existing, item),
             startedAt: existing.startedAt
           }
     );
@@ -169,6 +170,35 @@ export function marAgentHistoryUserItemId(
 ): string {
   if (input.recordId) return boundedConversationItemId('mar-agent-input', input.recordId);
   return first ? `${turnId}:user` : `${turnId}:user:${input.sequence}`;
+}
+
+function mergeCompactLifecycleFacts(
+  previous: NodeConversationItem,
+  next: NodeConversationItem
+): unknown {
+  if (previous.kind !== 'context_compaction' || next.kind !== 'context_compaction')
+    return next.payload;
+  const previousPayload = record(previous.payload);
+  const nextPayload = record(next.payload);
+  if (previousPayload === undefined || nextPayload === undefined) return next.payload;
+  return {
+    ...nextPayload,
+    ...(nextPayload.trigger === undefined && previousPayload.trigger !== undefined
+      ? { trigger: previousPayload.trigger }
+      : {}),
+    ...(nextPayload.mode === undefined && previousPayload.mode !== undefined
+      ? { mode: previousPayload.mode }
+      : {}),
+    ...(nextPayload.anchorItemId === undefined && previousPayload.anchorItemId !== undefined
+      ? { anchorItemId: previousPayload.anchorItemId }
+      : {})
+  };
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
 }
 
 function historyItem(

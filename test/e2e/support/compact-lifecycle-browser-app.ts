@@ -76,6 +76,7 @@ function initialTurn(): ConversationTurn {
         status: 'COMPLETED',
         payload: { text: 'Snapshot anchor', format: 'markdown', model: 'Fixture model' }
       },
+      compactItem('IN_PROGRESS', 'GENERATING'),
       {
         id: 'reasoning-after',
         kind: 'reasoning',
@@ -119,11 +120,12 @@ const app = createApp({
               truncated: false
             }
           },
+          compactItem('IN_PROGRESS', 'GENERATING', activeAnchorItemId),
           {
             id: 'reasoning-after',
             kind: 'reasoning',
             status: 'IN_PROGRESS',
-            processGroup: { id: 'prefix' },
+            processGroup: { id: 'tail', isStart: true },
             payload: { representation: 'summary', sections: [{ text: 'Continuing after anchor' }] }
           }
         ]
@@ -162,55 +164,33 @@ const app = createApp({
       const status =
         state === 'COMPLETED'
           ? 'COMPLETED'
-          : state === 'BLOCKING_FAILED' || state === 'FAILED'
+          : state === 'FAILED' || state === 'BLOCKING_FAILED'
             ? 'FAILED'
             : state === 'CANCELLED'
               ? 'CANCELLED'
               : 'IN_PROGRESS';
       const stage =
-        state === 'BLOCKING_WAITING' ? 'WAITING' : state === 'READY' ? 'READY' : undefined;
-      const existing = turn.value.items.find(({ kind }) => kind === 'context_compaction');
+        state === 'READY' ? 'READY' : state === 'BLOCKING_WAITING' ? 'WAITING' : undefined;
       const mode =
-        existing || state === 'BLOCKING_WAITING' || state === 'BLOCKING_FAILED'
-          ? 'BLOCKING'
-          : 'BACKGROUND';
+        state === 'BLOCKING_WAITING' || state === 'BLOCKING_FAILED' ? 'BLOCKING' : 'BACKGROUND';
       const code =
         status === 'FAILED'
           ? 'MAR_AGENT_COMPACT_FAILED'
-          : status === 'CANCELLED'
+          : state === 'CANCELLED'
             ? 'MAR_AGENT_COMPACT_CANCELLED'
             : undefined;
-      const nextCompact = compactItem(status, stage, activeAnchorItemId, code, mode);
-      const items = existing
-        ? turn.value.items.map((item) => (item === existing ? nextCompact : item))
-        : [...turn.value.items, nextCompact];
-      const afterInstallId =
-        activeAnchorItemId === 'snapshot-tool' ? 'reasoning-after-install' : 'tail-message';
-      if (state === 'COMPLETED' && !items.some((item) => item.id === afterInstallId)) {
-        items.push(
-          activeAnchorItemId === 'snapshot-tool'
-            ? {
-                id: afterInstallId,
-                kind: 'reasoning',
-                status: 'IN_PROGRESS',
-                processGroup: { id: 'prefix' },
-                payload: {
-                  representation: 'summary',
-                  sections: [{ text: 'Work after installation' }]
-                }
-              }
-            : {
-                id: afterInstallId,
-                kind: 'assistant_message',
-                status: 'COMPLETED',
-                payload: {
-                  text: 'Tail after compaction',
-                  format: 'markdown',
-                  model: 'Fixture model'
-                }
-              }
-        );
-      }
+      const items = turn.value.items.map((item) =>
+        item.id === 'mar-agent-compact:compact-1'
+          ? compactItem(status, stage, activeAnchorItemId, code, mode)
+          : item
+      );
+      if (state === 'COMPLETED' && !items.some((item) => item.id === 'tail-message'))
+        items.push({
+          id: 'tail-message',
+          kind: 'assistant_message',
+          status: 'COMPLETED',
+          payload: { text: 'Tail after compaction', format: 'markdown', model: 'Fixture model' }
+        });
       turn.value = { ...turn.value, items };
     };
     window.__compactLifecycleHarness = {

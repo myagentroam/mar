@@ -1297,7 +1297,7 @@ describe('MAR Agent managed run projection', () => {
       eventId: 'compact-waiting',
       type: 'context.compacting',
       compactionId: 'compaction-1',
-      async: false,
+      async: true,
       stage: 'WAITING'
     });
     project({
@@ -1312,6 +1312,7 @@ describe('MAR Agent managed run projection', () => {
       'todo_list',
       'reasoning',
       'tool_call',
+      'context_compaction',
       'context_compaction',
       'context_compaction'
     ]);
@@ -1342,10 +1343,22 @@ describe('MAR Agent managed run projection', () => {
         payload: {
           phase: 'STARTED',
           summary: null,
-          mode: 'BLOCKING',
-          stage: 'WAITING',
+          mode: 'BACKGROUND',
+          stage: 'GENERATING',
           anchorItemId: 'run:mar-agent-message:prefix-message'
-        }
+        },
+        merge: true
+      }),
+      expect.objectContaining({
+        itemId: 'mar-agent-compact:compaction-1',
+        status: 'IN_PROGRESS',
+        payload: {
+          phase: 'STARTED',
+          summary: null,
+          mode: 'BACKGROUND',
+          stage: 'WAITING'
+        },
+        merge: true
       }),
       expect.objectContaining({
         itemId: 'mar-agent-compact:compaction-1',
@@ -1353,13 +1366,12 @@ describe('MAR Agent managed run projection', () => {
         payload: {
           phase: 'COMPLETED',
           summary: null,
-          mode: 'BLOCKING',
-          anchorItemId: 'run:mar-agent-message:prefix-message',
+          mode: 'BACKGROUND',
           retainedContext: true
-        }
+        },
+        merge: true
       })
     ]);
-    expect(compactionItems.every((item) => item.merge !== true)).toBe(true);
     expectNormalizedItemsValid(compactionItems);
     expect(
       normalizeMarAgentUsage({
@@ -1440,10 +1452,10 @@ describe('MAR Agent managed run projection', () => {
       ]
     )[0]?.items;
     expect(projectedHistory?.map((item) => item.id)).toEqual([
-      'mar-agent-message:tail-message',
-      'mar-agent-compact:compaction-1'
+      'mar-agent-compact:compaction-1',
+      'mar-agent-message:tail-message'
     ]);
-    expect(projectedHistory?.[1]).toMatchObject({
+    expect(projectedHistory?.[0]).toMatchObject({
       status: 'COMPLETED',
       payload: {
         phase: 'COMPLETED',
@@ -1454,57 +1466,49 @@ describe('MAR Agent managed run projection', () => {
     });
   });
 
-  it.each([false, true])(
-    'publishes failure or cancellation only for a blocking Compact (cancelled=%s)',
-    (cancelled) => {
-      const normalizer = new MarAgentConversationNormalizer();
-      const failure = {
-        ...base,
-        type: 'context.compact_failed' as const,
-        compactionId: 'compact-failure',
-        code: cancelled ? 'MAR_AGENT_COMPACT_CANCELLED' : 'MAR_AGENT_COMPACT_FAILED',
-        cancelled,
-        async: true
-      };
-      const preparing = {
-        ...base,
-        type: 'context.compacting' as const,
-        compactionId: failure.compactionId,
-        stage: 'GENERATING' as const,
-        anchor: { kind: 'message' as const, id: 'prefix-message' },
-        async: true
-      };
-      expect(normalizer.normalize(preparing)).toEqual([]);
-      expect(normalizer.normalize(failure)).toEqual([]);
+  it('projects compact failure and cancellation as terminal states on the same item identity', () => {
+    const normalizer = new MarAgentConversationNormalizer();
+    const failed = normalizer.normalize({
+      ...base,
+      type: 'context.compact_failed',
+      compactionId: 'compact-failed',
+      code: 'MAR_AGENT_COMPACT_FAILED',
+      async: true,
+      anchor: { kind: 'message', id: 'prefix-message' }
+    });
+    const cancelled = normalizer.normalize({
+      ...base,
+      type: 'context.compact_failed',
+      compactionId: 'compact-cancelled',
+      code: 'MAR_AGENT_COMPACT_CANCELLED',
+      cancelled: true,
+      async: true
+    });
 
-      // Use a distinct flight for the blocking outcome.
-      const compactionId = 'blocking-compact';
-      expect(normalizer.normalize({ ...preparing, compactionId })).toEqual([]);
-      const waiting = normalizer.normalize({
-        ...preparing,
-        compactionId,
-        stage: 'WAITING',
-        async: false
-      });
-      expect(waiting[0]?.itemId).toBe(`mar-agent-compact:${compactionId}`);
-      expect(normalizer.normalize({ ...preparing, compactionId, stage: 'READY' })).toEqual([]);
-      const failed = normalizer.normalize({ ...failure, compactionId });
-      expect(failed).toMatchObject([
-        {
-          itemId: waiting[0]?.itemId,
-          kind: 'context_compaction',
-          status: cancelled ? 'CANCELLED' : 'FAILED',
-          payload: {
-            phase: 'STARTED',
-            mode: 'BLOCKING',
-            code: failure.code,
-            anchorItemId: 'mar-agent-message:prefix-message'
-          }
-        }
-      ]);
-      expectNormalizedItemsValid([...waiting, ...failed]);
-    }
-  );
+    expect(failed).toMatchObject([
+      {
+        itemId: 'mar-agent-compact:compact-failed',
+        kind: 'context_compaction',
+        status: 'FAILED',
+        payload: {
+          phase: 'STARTED',
+          mode: 'BACKGROUND',
+          code: 'MAR_AGENT_COMPACT_FAILED',
+          anchorItemId: 'mar-agent-message:prefix-message'
+        },
+        merge: true
+      }
+    ]);
+    expect(cancelled).toMatchObject([
+      {
+        itemId: 'mar-agent-compact:compact-cancelled',
+        status: 'CANCELLED',
+        payload: { phase: 'STARTED', mode: 'BACKGROUND', code: 'MAR_AGENT_COMPACT_CANCELLED' },
+        merge: true
+      }
+    ]);
+    expectNormalizedItemsValid([...failed, ...cancelled]);
+  });
 
   it('retains a mapped Compact anchor when waiting and failure events omit it', () => {
     const [turn] = projectMarAgentHistory(
@@ -1539,7 +1543,7 @@ describe('MAR Agent managed run projection', () => {
             sequence: 2,
             type: 'context.compacting',
             compactionId: 'compact-retained-anchor',
-            async: false,
+            async: true,
             stage: 'WAITING'
           }
         },
@@ -1565,7 +1569,7 @@ describe('MAR Agent managed run projection', () => {
         status: 'FAILED',
         payload: {
           phase: 'STARTED',
-          mode: 'BLOCKING',
+          mode: 'BACKGROUND',
           anchorItemId: 'mar-agent-message:prefix-message',
           code: 'MAR_AGENT_COMPACT_FAILED'
         }
@@ -1578,7 +1582,7 @@ describe('MAR Agent managed run projection', () => {
     const [messageAnchor] = normalizer.normalize(
       {
         ...base,
-        type: 'context.compacted',
+        type: 'context.compacting',
         compactionId: 'message-anchor',
         async: true,
         anchor: { kind: 'message', id: 'message-1' }
@@ -1596,7 +1600,7 @@ describe('MAR Agent managed run projection', () => {
     });
     const [toolAnchor] = normalizer.normalize({
       ...base,
-      type: 'context.compacted',
+      type: 'context.compacting',
       compactionId: 'tool-anchor',
       async: true,
       anchor: { kind: 'tool', id: 'tool-1' }
@@ -1605,7 +1609,7 @@ describe('MAR Agent managed run projection', () => {
 
     const [unknownTool] = normalizer.normalize({
       ...base,
-      type: 'context.compacted',
+      type: 'context.compacting',
       compactionId: 'unknown-tool-anchor',
       async: true,
       anchor: { kind: 'tool', id: 'missing-tool' }
