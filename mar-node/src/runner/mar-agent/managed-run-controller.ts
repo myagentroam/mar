@@ -129,7 +129,7 @@ interface MarAgentRunHost {
       merge?: boolean;
     }
   ): void;
-  refreshContext?(runId: string): void;
+  refreshContext?(runId: string, options: { republish: boolean }): void;
   run(runId: string): NodeAgentRun | undefined;
   commandState(sessionId: string, commandId: string): RunnerCommandState | undefined;
   setCommandState(sessionId: string, state: RunnerCommandState): void;
@@ -1177,7 +1177,8 @@ export class MarAgentManagedRunController {
   }
 
   private project(runId: string, event: AgentEvent) {
-    if (contextUsageChanged(event)) this.host.refreshContext?.(runId);
+    if (contextUsageChanged(event))
+      this.host.refreshContext?.(runId, { republish: event.type === 'context.compacted' });
     if (event.type === 'model.performance')
       this.host.emit(runId, 'run.performance', {
         ...(event.latencyMs === undefined ? {} : { latencyMs: event.latencyMs }),

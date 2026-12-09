@@ -1317,8 +1317,8 @@ describe('MAR Agent managed run projection', () => {
       'context_compaction'
     ]);
     expect(refreshContext).toHaveBeenCalledTimes(2);
-    expect(refreshContext).toHaveBeenNthCalledWith(1, 'run');
-    expect(refreshContext).toHaveBeenNthCalledWith(2, 'run');
+    expect(refreshContext).toHaveBeenNthCalledWith(1, 'run', { republish: false });
+    expect(refreshContext).toHaveBeenNthCalledWith(2, 'run', { republish: true });
     expect(emitItem.mock.calls[0]?.[1]).toMatchObject({
       kind: 'todo_list',
       payload: {

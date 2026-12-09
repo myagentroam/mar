@@ -796,9 +796,9 @@ export class NodeConnector {
             uncommittedClientMessageId
           ),
         emitItem: (runId, item) => this.emitConversationItem(runId, item),
-        refreshContext: (runId) => {
+        refreshContext: (runId, options) => {
           const sessionId = this.runtime.getRun(runId)?.sessionId;
-          if (sessionId !== undefined) this.sessionContextService.schedule(sessionId);
+          if (sessionId !== undefined) this.sessionContextService.schedule(sessionId, options);
         },
         run: (runId) => this.runtime.getRun(runId),
         commandState: (sessionId, commandId) => this.commandStates.get(sessionId, commandId),
