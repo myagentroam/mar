@@ -126,10 +126,19 @@ describe('execution compaction flights', () => {
     ]);
   });
 
-  it.each(['generating', 'persisted', 'settled'] as const)(
-    'installs speculation that is %s at the hard gate',
-    async (stage) => {
+  it.each([
+    ['generating', 'success'],
+    ['persisted', 'success'],
+    ['settled', 'success'],
+    ['generating', 'failure'],
+    ['persisted', 'failure'],
+    ['settled', 'cancelled']
+  ] as const)(
+    'reports speculation that is %s at the hard gate with %s on installation',
+    async (stage, outcome) => {
       const coordinator = new CompactCoordinator();
+      const compact = new AbortController();
+      const failure = new Error('installation rejected');
       const generation = Promise.withResolvers<void>();
       const persisted = Promise.withResolvers<void>();
       const finish = Promise.withResolvers<void>();
@@ -142,7 +151,7 @@ describe('execution compaction flights', () => {
         manualId: undefined,
         mode: 'run',
         executionSignal: new AbortController().signal,
-        compactSignal: new AbortController().signal,
+        compactSignal: compact.signal,
         currentManual: () => false,
         preparedId: () => preparedId,
         perform: (input, run) => run(input, { signal: new AbortController().signal }),
@@ -156,11 +165,19 @@ describe('execution compaction flights', () => {
             return false;
           }
           await prepare();
-          events.push('INSTALLED');
           expect(id).toBe(preparedId);
+          if (outcome === 'cancelled') compact.abort(failure);
+          if (outcome !== 'success') throw failure;
+          events.push('INSTALLED');
           return true;
         },
         emit: async (event) => {
+          if (event.type === 'context.compact_failed') {
+            expect(event.compactionId).toBe(preparedId);
+            events.push(
+              `${event.async ? 'DIRECT' : 'BLOCKING'}_${event.cancelled ? 'CANCELLED' : 'FAILED'}`
+            );
+          }
           if (event.type !== 'context.compacting' || event.stage !== 'WAITING') return;
           events.push(event.stage);
           await waitingPublication.promise;
@@ -181,8 +198,15 @@ describe('execution compaction flights', () => {
       await background.result;
       expect(events).not.toContain('INSTALLED');
       waitingPublication.resolve();
-      await expect(installation).resolves.toBe(true);
-      expect(events).toEqual([stage === 'generating' ? 'WAITING' : 'READY', 'INSTALLED']);
+      if (outcome === 'success') await expect(installation).resolves.toBe(true);
+      else await expect(installation).rejects.toBe(failure);
+      const blocked = stage === 'generating';
+      expect(events).toEqual([
+        blocked ? 'WAITING' : 'READY',
+        outcome === 'success'
+          ? 'INSTALLED'
+          : `${blocked ? 'BLOCKING' : 'DIRECT'}_${outcome === 'cancelled' ? 'CANCELLED' : 'FAILED'}`
+      ]);
     }
   );
 });

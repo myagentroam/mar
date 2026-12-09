@@ -186,7 +186,7 @@ test('background Compact with a paginated-away anchor does not complete the tail
   expect(await itemOrder(page)).toEqual(['reasoning', 'compact', 'reasoning']);
 });
 
-test('direct Compact appears at install time without joining work around its tool anchor', async ({
+test('direct Compact appears at install time without splitting the work process around it', async ({
   page
 }) => {
   await openTimeline(page);
@@ -195,19 +195,25 @@ test('direct Compact appears at install time without joining work around its too
   await expect(compact).toHaveCount(0);
   expect(await itemOrder(page)).toEqual(['tool', 'reasoning']);
   const beforeInstall = await page.evaluate(() => window.__compactLifecycleHarness.itemIds());
+  const process = page.locator('.conversation-process[data-process-id]');
+  await expect(process).toHaveCount(1);
+  await process.evaluate((element) => element.setAttribute('data-test-mounted-process', 'same'));
 
   await page.evaluate(() => window.__compactLifecycleHarness.update('COMPLETED'));
   await expect(compact.locator('.conversation-item-heading strong')).toHaveText(
     'Context compacted'
   );
-  expect(await itemOrder(page)).toEqual(['tool', 'reasoning', 'compact', 'assistant']);
+  expect(await itemOrder(page)).toEqual(['tool', 'reasoning', 'compact']);
   expect(await page.evaluate(() => window.__compactLifecycleHarness.itemIds())).toEqual([
     ...beforeInstall,
     'mar-agent-compact:compact-1',
-    'tail-message'
+    'reasoning-after-install'
   ]);
-  const process = page.locator('.conversation-process[data-process-id]');
   await expect(process).toHaveCount(1);
+  await expect(process).toHaveAttribute('data-test-mounted-process', 'same');
+  await expect(process.locator('.process-heading')).toHaveAttribute('aria-expanded', 'true');
   await expect(process.locator('article.context_compaction')).toHaveCount(0);
-  await expect(process.locator('.process-summary')).toHaveText('Continuing after anchor');
+  await expect(process.locator('article.tool-group')).toHaveCount(1);
+  await expect(process.locator('article.reasoning-group')).toHaveCount(1);
+  await expect(process.locator('.process-summary')).toHaveText('Work after installation');
 });

@@ -184,13 +184,33 @@ const app = createApp({
       const items = existing
         ? turn.value.items.map((item) => (item === existing ? nextCompact : item))
         : [...turn.value.items, nextCompact];
-      if (state === 'COMPLETED' && !items.some((item) => item.id === 'tail-message'))
-        items.push({
-          id: 'tail-message',
-          kind: 'assistant_message',
-          status: 'COMPLETED',
-          payload: { text: 'Tail after compaction', format: 'markdown', model: 'Fixture model' }
-        });
+      const afterInstallId =
+        activeAnchorItemId === 'snapshot-tool' ? 'reasoning-after-install' : 'tail-message';
+      if (state === 'COMPLETED' && !items.some((item) => item.id === afterInstallId)) {
+        items.push(
+          activeAnchorItemId === 'snapshot-tool'
+            ? {
+                id: afterInstallId,
+                kind: 'reasoning',
+                status: 'IN_PROGRESS',
+                processGroup: { id: 'prefix' },
+                payload: {
+                  representation: 'summary',
+                  sections: [{ text: 'Work after installation' }]
+                }
+              }
+            : {
+                id: afterInstallId,
+                kind: 'assistant_message',
+                status: 'COMPLETED',
+                payload: {
+                  text: 'Tail after compaction',
+                  format: 'markdown',
+                  model: 'Fixture model'
+                }
+              }
+        );
+      }
       turn.value = { ...turn.value, items };
     };
     window.__compactLifecycleHarness = {
