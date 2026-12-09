@@ -39,7 +39,7 @@ function* segmentItemPositions(turn: NodeConversationTurn) {
   let index = 0;
   let previousKind: string | undefined;
   for (const item of turn.items) {
-    if (!isAgentCollaborationMessage(item, turn.userItemId)) {
+    if (item.kind !== 'context_compaction' && !isAgentCollaborationMessage(item, turn.userItemId)) {
       if (previousKind === 'assistant_message' && item.kind !== 'assistant_message') index++;
       previousKind = item.kind;
     }
@@ -97,7 +97,12 @@ export function conversationSegmentIdentityForItem(
     if (position.item.id === itemId || position.item.id === runtimeItemId)
       return { id: `${prefix}:segment:${index}`, index };
   }
-  if (previousKind === 'assistant_message' && itemKind !== 'assistant_message') index++;
+  if (
+    previousKind === 'assistant_message' &&
+    itemKind !== 'assistant_message' &&
+    itemKind !== 'context_compaction'
+  )
+    index++;
   return { id: `${prefix}:segment:${index}`, index };
 }
 

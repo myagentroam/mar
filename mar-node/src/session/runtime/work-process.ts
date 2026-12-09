@@ -15,7 +15,6 @@ const boundaries = new Set([
   'approval_request',
   'user_input_request',
   'plan',
-  'context_compaction',
   'turn_summary'
 ]);
 
@@ -84,6 +83,7 @@ export function projectConversationWorkProcesses(turn: NodeConversationTurn): No
     const payload = record(item.payload);
     if (
       item.kind !== 'context_compaction' ||
+      payload.trigger === 'MANUAL' ||
       !['BACKGROUND', 'BLOCKING'].includes(String(payload.mode)) ||
       typeof payload.anchorItemId !== 'string' ||
       !positions.has(payload.anchorItemId) ||
@@ -104,17 +104,23 @@ export function projectConversationWorkProcesses(turn: NodeConversationTurn): No
   let beforeReply: string | undefined;
   let afterReply = false;
   const assigned = new Map<string, string>();
-  const items = ordered.map((item): NodeConversationItem => {
+  const leadingCompactions: number[] = [];
+  const items: NodeConversationItem[] = [];
+  for (const item of ordered) {
     let group: string | undefined;
     let isStart = false;
-    if (visible(item)) {
+    if (item.kind === 'context_compaction') {
+      // Compact follows work in the same interval. It never creates or closes an interval.
+      if (record(item.payload).trigger !== 'MANUAL') {
+        group = afterReply ? undefined : current;
+        if (group === undefined && knownBoundary) leadingCompactions.push(items.length);
+      }
+    } else if (visible(item)) {
       const collaboration = isAgentCollaborationMessage(item, turn.userItemId);
-      const compactionProgress = item.kind === 'context_compaction' && isCompactProgress(item);
       const independent =
         !collaboration &&
-        !compactionProgress &&
         (boundaries.has(item.kind) || (item.kind === 'error' && item.parentItemId === null));
-      if (!collaboration && !compactionProgress) {
+      if (!collaboration) {
         // Collaboration may still join the previous work, but ordinary work must start fresh.
         if (item.kind === 'assistant_message') beforeReply ??= current;
         else beforeReply = undefined;
@@ -123,6 +129,7 @@ export function projectConversationWorkProcesses(turn: NodeConversationTurn): No
       }
       if (independent) {
         current = undefined;
+        leadingCompactions.length = 0;
         knownBoundary = true;
       } else if (
         collaboration ||
@@ -138,23 +145,28 @@ export function projectConversationWorkProcesses(turn: NodeConversationTurn): No
               .digest('hex')}`;
             current = group;
             isStart = true;
+            for (const index of leadingCompactions)
+              items[index] = withProcessGroup(ordered[index]!, group, false);
+            leadingCompactions.length = 0;
           }
         }
         if (group !== undefined) assigned.set(item.id, group);
       }
     }
-    if (item.processGroup?.id === group && (item.processGroup?.isStart === true) === isStart)
-      return item;
-    const { processGroup: _previous, ...rest } = item;
-    return group === undefined
-      ? rest
-      : { ...rest, processGroup: { id: group, ...(isStart ? { isStart: true as const } : {}) } };
-  });
+    items.push(withProcessGroup(item, group, isStart));
+  }
   return items.every((item, index) => item === turn.items[index]) ? turn : { ...turn, items };
 }
 
-function isCompactProgress(item: NodeConversationItem): boolean {
-  const { mode, phase } = record(item.payload);
-  // Run finalization can set the item status without installing a Compact snapshot.
-  return typeof mode === 'string' && (item.status !== 'COMPLETED' || phase !== 'COMPLETED');
+function withProcessGroup(
+  item: NodeConversationItem,
+  group: string | undefined,
+  isStart: boolean
+): NodeConversationItem {
+  if (item.processGroup?.id === group && (item.processGroup?.isStart === true) === isStart)
+    return item;
+  const { processGroup: _previous, ...rest } = item;
+  return group === undefined
+    ? rest
+    : { ...rest, processGroup: { id: group, ...(isStart ? { isStart: true as const } : {}) } };
 }

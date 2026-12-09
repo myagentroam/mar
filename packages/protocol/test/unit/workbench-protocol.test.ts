@@ -1437,6 +1437,7 @@ describe('Workbench protocol contracts', () => {
       payload: {
         phase: 'STARTED',
         summary: null,
+        trigger: 'AUTOMATIC',
         mode: 'BACKGROUND',
         stage: 'WAITING',
         anchorItemId: 'mar-agent-message:prefix'
@@ -1451,12 +1452,19 @@ describe('Workbench protocol contracts', () => {
       payload: {
         phase: 'COMPLETED',
         summary: null,
+        trigger: 'MANUAL',
         mode: 'BACKGROUND',
         anchorItemId: 'mar-agent-message:prefix',
         retainedContext: true
       }
     };
     expect(conversationItemSchema.parse(retained).payload).toEqual(retained.payload);
+    expect(
+      conversationItemSchema.safeParse({
+        ...retained,
+        payload: { ...retained.payload, trigger: 'BACKGROUND' }
+      }).success
+    ).toBe(false);
 
     const failed = {
       ...base,

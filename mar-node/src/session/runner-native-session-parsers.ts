@@ -310,6 +310,14 @@ function nativeTranscriptTurns(items: readonly NativeTranscriptItem[]): readonly
   const turns: { entry: NativeTranscriptItem; index: number }[][] = [];
   let current: { entry: NativeTranscriptItem; index: number }[] = [];
   for (const [index, entry] of items.entries()) {
+    // A confirmed standalone command belongs to its own Turn, not to the
+    // preceding input's managed replay (which can replace that entire Turn).
+    if (entry.kind === 'context_compaction' && entry.trigger === 'MANUAL') {
+      if (current.length > 0) turns.push(current);
+      turns.push([{ entry, index }]);
+      current = [];
+      continue;
+    }
     if (entry.kind === 'message' && entry.role === 'USER' && current.length > 0) {
       turns.push(current);
       current = [];
@@ -392,7 +400,12 @@ function nativeTranscriptConversationItem(
       : isReasoning
         ? { representation: entry.representation ?? 'unspecified', sections: entry.sections }
         : isContextCompaction
-          ? { phase: entry.phase, summary: entry.summary }
+          ? {
+              phase: entry.phase,
+              summary: entry.summary,
+              ...(entry.trigger === undefined ? {} : { trigger: entry.trigger }),
+              ...(entry.mode === undefined ? {} : { mode: entry.mode })
+            }
           : isToolCall
             ? {
                 ...(normalizedTool?.payload ?? {

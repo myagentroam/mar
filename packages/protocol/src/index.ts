@@ -2865,6 +2865,7 @@ const contextCompactionItemSchema = conversationItemBaseSchema.extend({
   payload: z.object({
     phase: z.enum(['STARTED', 'COMPLETED']),
     summary: z.string().max(10000).nullable(),
+    trigger: z.enum(['MANUAL', 'AUTOMATIC']).optional(),
     mode: z.enum(['BACKGROUND', 'BLOCKING']).optional(),
     stage: z.enum(['GENERATING', 'READY', 'WAITING']).optional(),
     anchorItemId: z.string().min(1).max(128).optional(),

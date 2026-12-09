@@ -61,7 +61,8 @@ export function projectConversationEvent(
       const stableItemId =
         nativeItemId === undefined ? undefined : `${event.runId}:${nativeItemId}`;
       const lastItem = turn.items.findLast(
-        (item) => !isAgentCollaborationMessage(item, turn.userItemId)
+        (item) =>
+          item.kind !== 'context_compaction' && !isAgentCollaborationMessage(item, turn.userItemId)
       );
       const existing =
         stableItemId === undefined
@@ -108,10 +109,12 @@ export function projectConversationEvent(
     if (projected !== undefined) {
       const itemId = runConversationItemId(event.runId, projected.itemId, projected.kind);
       const trailingItem = turn.items.findLast(
-        (item) => !isAgentCollaborationMessage(item, turn.userItemId)
+        (item) =>
+          item.kind !== 'context_compaction' && !isAgentCollaborationMessage(item, turn.userItemId)
       );
       const orderedItems =
         projected.kind !== 'user_message' &&
+        projected.kind !== 'context_compaction' &&
         trailingItem?.kind === 'assistant_message' &&
         activeConversationItem(trailingItem.status)
           ? turn.items.map((item) =>

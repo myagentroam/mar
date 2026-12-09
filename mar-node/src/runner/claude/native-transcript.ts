@@ -37,26 +37,55 @@ function parse(_path: string, window: JsonlBackwardWindow): ParsedNativeTranscri
   const toolIndexes = new Map<string, number>();
   const metaRecordIds = new Set<string>();
   const claudeCompactCommandIds = new Set<string>();
+  const commandsWithBoundary = new Set<string>();
   forEachJsonlRecord(content, (value) => {
     if (derivedTranscriptRecord(value)) derivedSession = true;
     cwd ??= workspacePath(value);
     id ??= sessionId(value);
     if (typeof value['uuid'] === 'string' && isClaudeCompactCommand(value))
       claudeCompactCommandIds.add(value['uuid']);
+    const logicalParent = value['logicalParentUuid'] ?? value['parentUuid'];
+    if (typeof logicalParent === 'string' && claudeCompactTrigger(value) === 'MANUAL')
+      commandsWithBoundary.add(logicalParent);
   });
   forEachJsonlRecord(truncated ? window.pageContent : content, (value) => {
     const recordId = typeof value['uuid'] === 'string' ? value['uuid'] : undefined;
     const parentId = typeof value['parentUuid'] === 'string' ? value['parentUuid'] : undefined;
     if (value['isMeta'] === true && recordId !== undefined) metaRecordIds.add(recordId);
+    const trigger = claudeCompactTrigger(value);
+    if (trigger !== undefined) {
+      const logicalParent = value['logicalParentUuid'] ?? parentId;
+      const commandId =
+        trigger === 'MANUAL' &&
+        typeof logicalParent === 'string' &&
+        claudeCompactCommandIds.has(logicalParent)
+          ? logicalParent
+          : undefined;
+      const nativeId = commandId ?? recordId;
+      items.push({
+        kind: 'context_compaction',
+        phase: 'COMPLETED',
+        summary: null,
+        ...(trigger === 'AUTOMATIC' ? { mode: 'BLOCKING' } : {}),
+        trigger,
+        createdAt: timestampOf(value),
+        ...(nativeId === undefined ? {} : { nativeId }),
+        ...(commandId === undefined ? {} : { rewindAfter: commandId })
+      });
+      return;
+    }
     if (
       parentId !== undefined &&
       claudeCompactCommandIds.has(parentId) &&
       isClaudeCompactSuccess(value)
     ) {
+      // Some transcripts record both the installed boundary and its command receipt.
+      if (commandsWithBoundary.has(parentId)) return;
       items.push({
         kind: 'context_compaction',
         phase: 'COMPLETED',
         summary: null,
+        trigger: 'MANUAL',
         createdAt: timestampOf(value),
         nativeId: parentId,
         rewindAfter: parentId
@@ -210,6 +239,17 @@ function toolResultsOf(
 
 function isClaudeCompactCommand(record: Record<string, unknown>): boolean {
   return textOf(record)?.trim() === '<command-name>/compact</command-name>';
+}
+
+function claudeCompactTrigger(value: Record<string, unknown>): 'AUTOMATIC' | 'MANUAL' | undefined {
+  if (
+    value['type'] !== 'system' ||
+    value['subtype'] !== 'compact_boundary' ||
+    !isPlainRecord(value['compactMetadata'])
+  )
+    return undefined;
+  const trigger = value['compactMetadata']['trigger'];
+  return trigger === 'auto' ? 'AUTOMATIC' : trigger === 'manual' ? 'MANUAL' : undefined;
 }
 
 function isClaudeCompactSuccess(record: Record<string, unknown>): boolean {

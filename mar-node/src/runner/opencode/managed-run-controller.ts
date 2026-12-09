@@ -12,7 +12,12 @@ import type { RunnerImageAttachment } from '../../service/run-attachment-service
 import { parseSecretEnvironment } from '../../mcp/secret-environment.js';
 import { runnerErrorProjection } from '../runner-error.js';
 import { boundedConversationItemId, compactRunnerText } from '../normalization.js';
-import { openCodePatchToolPayload, openCodeQuestions } from './conversation-parser.js';
+import {
+  isOpenCodeCompactionSummary,
+  openCodeCompactionTrigger,
+  openCodePatchToolPayload,
+  openCodeQuestions
+} from './conversation-parser.js';
 import { normalizeOpenCodeTool } from './tool-normalizer.js';
 import { OpenCodeRunner } from '../opencode-runner.js';
 import { ResponseLatencyTracker } from '../../service/response-latency-tracker.js';
@@ -105,7 +110,7 @@ export class OpenCodeManagedRunController {
   private readonly promptAdmitted = new Set<string>();
   private readonly pendingIdle = new Set<string>();
   private readonly cancelling = new Set<string>();
-  private readonly messageRoles = new Map<string, Map<string, 'user' | 'assistant'>>();
+  private readonly messageRoles = new Map<string, Map<string, OpenCodeMessageRole>>();
   private readonly messageParents = new Map<string, Map<string, string>>();
   private readonly compactionPartIds = new Map<string, Map<string, string>>();
   private readonly completedCompactionParents = new Map<string, Set<string>>();
@@ -588,13 +593,17 @@ export class OpenCodeManagedRunController {
     if (event?.type === 'message.updated') {
       const info = record(properties?.info);
       if (typeof info?.id === 'string' && (info.role === 'user' || info.role === 'assistant')) {
-        const roles = this.messageRoles.get(runId) ?? new Map<string, 'user' | 'assistant'>();
-        roles.set(info.id, info.role);
+        const roles = this.messageRoles.get(runId) ?? new Map<string, OpenCodeMessageRole>();
+        const role =
+          isOpenCodeCompactionSummary(info) || roles.get(info.id) === 'compaction-summary'
+            ? 'compaction-summary'
+            : info.role;
+        roles.set(info.id, role);
         this.messageRoles.set(runId, roles);
         const execution = this.runner.execution.get(runId);
         const created = record(info.time)?.created;
         if (
-          info.role === 'assistant' &&
+          role === 'assistant' &&
           execution?.responseStartedAt !== undefined &&
           typeof created === 'number' &&
           created >= execution.responseStartedAt
@@ -663,7 +672,10 @@ export class OpenCodeManagedRunController {
         if (partIds.get(part.messageID) === part.id) return;
         partIds.set(part.messageID, part.id);
         this.compactionPartIds.set(runId, partIds);
-        this.host.emitItem(runId, openCodeCompactionItem('opencode', part.id, false));
+        this.host.emitItem(
+          runId,
+          openCodeCompactionItem('opencode', part.id, false, openCodeCompactionTrigger(part.auto))
+        );
         if (this.completedCompactionParents.get(runId)?.has(part.messageID))
           this.host.emitItem(runId, openCodeCompactionItem('opencode', part.id, true));
         return;
@@ -960,6 +972,8 @@ function hasMcpConfiguration(value: unknown): boolean {
   return value !== null && typeof value === 'object' && Object.keys(value).length > 0;
 }
 
+type OpenCodeMessageRole = 'user' | 'assistant' | 'compaction-summary';
+
 function openCodePart(
   part: Record<string, unknown> | undefined,
   planMode = false
@@ -1033,13 +1047,20 @@ function openCodePart(
 function openCodeCompactionItem(
   namespace: 'opencode' | 'opencode-compact',
   id: string,
-  completed: boolean
+  completed: boolean,
+  trigger: ReturnType<typeof openCodeCompactionTrigger> = namespace === 'opencode-compact'
+    ? 'MANUAL'
+    : undefined
 ): OpenCodePublicItem {
   return {
     itemId: boundedConversationItemId(namespace, id),
     kind: 'context_compaction',
     status: completed ? 'COMPLETED' : 'IN_PROGRESS',
-    payload: { phase: completed ? 'COMPLETED' : 'STARTED', summary: null },
+    payload: {
+      phase: completed ? 'COMPLETED' : 'STARTED',
+      summary: null,
+      ...(trigger === undefined ? {} : { trigger })
+    },
     merge: true
   };
 }

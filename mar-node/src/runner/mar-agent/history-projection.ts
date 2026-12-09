@@ -183,6 +183,9 @@ function mergeCompactLifecycleFacts(
   if (previousPayload === undefined || nextPayload === undefined) return next.payload;
   return {
     ...nextPayload,
+    ...(nextPayload.trigger === undefined && previousPayload.trigger !== undefined
+      ? { trigger: previousPayload.trigger }
+      : {}),
     ...(nextPayload.mode === undefined && previousPayload.mode !== undefined
       ? { mode: previousPayload.mode }
       : {}),

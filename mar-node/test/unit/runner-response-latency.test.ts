@@ -436,7 +436,7 @@ describe('Native Runner observed response latency', () => {
     expect(emit.mock.calls.filter(([, type]) => type === 'run.performance')).toHaveLength(3);
   });
 
-  it('Claude observes partial thinking without exposing it and excludes tool time', () => {
+  it('Claude preserves response timing and one public compaction lifecycle in a tool continuation', () => {
     let now = 0;
     vi.spyOn(performance, 'now').mockImplementation(() => now);
     let input: ClaudeQueryInput | undefined;
@@ -517,6 +517,14 @@ describe('Native Runner observed response latency', () => {
       }
     });
     expect(emit.mock.calls.filter(([, type]) => type === 'run.performance')).toHaveLength(1);
+    message({ type: 'system', subtype: 'status', status: 'compacting', uuid: 'start-compact' });
+    message({ type: 'system', subtype: 'status', status: 'compacting', uuid: 'duplicate-start' });
+    message({
+      type: 'system',
+      subtype: 'compact_boundary',
+      uuid: 'installed-compact',
+      compact_metadata: { trigger: 'auto', pre_tokens: 100 }
+    });
     message({ type: 'stream_event', event: { type: 'message_start', message: { id: 'second' } } });
     message({
       type: 'stream_event',
@@ -557,6 +565,22 @@ describe('Native Runner observed response latency', () => {
     expect(
       emit.mock.calls.filter(([, type]) => type === 'run.performance').map(([, , value]) => value)
     ).toEqual([{ latencyMs: 100 }, { latencyMs: 70 }, { latencyMs: 30 }]);
+    expect(
+      emitItem.mock.calls
+        .map(([, item]) => item)
+        .filter(({ kind }) => kind === 'context_compaction')
+    ).toMatchObject([
+      {
+        itemId: 'claude-compact:start-compact',
+        status: 'IN_PROGRESS',
+        payload: { mode: 'BLOCKING', phase: 'STARTED' }
+      },
+      {
+        itemId: 'claude-compact:start-compact',
+        status: 'COMPLETED',
+        payload: { mode: 'BLOCKING', phase: 'COMPLETED', trigger: 'AUTOMATIC' }
+      }
+    ]);
     expect(JSON.stringify(emitItem.mock.calls)).not.toContain('Never expose this raw thinking');
     expect(JSON.stringify(emit.mock.calls)).not.toContain('Never expose this raw thinking');
     expect(runner.execution.runs.size).toBe(0);

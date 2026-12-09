@@ -222,6 +222,7 @@ export class MarAgentConversationNormalizer {
   readonly #codeModeOutputArchive = new Map<string, Map<string, CodeModeOutputSnapshot>>();
   readonly #runningCodeModeCells = new Map<string, RunningCodeModeCell>();
   readonly #codeModeCellWaiters = new Map<string, Set<string>>();
+  #compactExecution: { id: string; trigger: 'MANUAL' | 'AUTOMATIC' } | undefined;
 
   messageItemId(nativeItemId: string): string {
     return itemId('message', nativeItemId);
@@ -233,6 +234,10 @@ export class MarAgentConversationNormalizer {
   ): readonly MarAgentNormalizedItem[] {
     if (event.type === 'tool.output') return this.#toolOutput(event);
     if (event.type === 'execution.started') {
+      this.#compactExecution = {
+        id: event.executionId,
+        trigger: event.mode === 'compact' ? 'MANUAL' : 'AUTOMATIC'
+      };
       this.#startExecution(event.executionId);
       return [];
     }
@@ -439,7 +444,11 @@ export class MarAgentConversationNormalizer {
       event.type === 'context.compact_failed'
     ) {
       const anchorItemId = this.#compactAnchorItemId(event, options.publicItemIdPrefix);
-      return [normalizeContextCompaction(event, anchorItemId)];
+      const trigger =
+        this.#compactExecution?.id === event.executionId
+          ? this.#compactExecution.trigger
+          : undefined;
+      return [normalizeContextCompaction(event, anchorItemId, trigger)];
     }
     if (event.type === 'subagent.started' || event.type === 'subagent.completed')
       return this.#subagentLifecycle(event);
@@ -1404,7 +1413,8 @@ type MarAgentCompactLifecycleEvent = Extract<
 
 function normalizeContextCompaction(
   event: MarAgentCompactLifecycleEvent,
-  anchorItemId: string | undefined
+  anchorItemId: string | undefined,
+  trigger: 'MANUAL' | 'AUTOMATIC' | undefined
 ): MarAgentNormalizedItem {
   const completed = event.type === 'context.compacted';
   const failed = event.type === 'context.compact_failed';
@@ -1422,6 +1432,7 @@ function normalizeContextCompaction(
     payload: {
       phase: completed ? 'COMPLETED' : 'STARTED',
       summary: null,
+      ...(trigger === undefined ? {} : { trigger }),
       ...(event.async === undefined ? {} : { mode: event.async ? 'BACKGROUND' : 'BLOCKING' }),
       ...(event.type === 'context.compacting' && event.stage !== undefined
         ? { stage: event.stage }

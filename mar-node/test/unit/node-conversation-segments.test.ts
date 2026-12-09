@@ -852,7 +852,7 @@ describe('Node Conversation Segment', () => {
     );
   });
 
-  it('streams derived Segments without replaying a complete successful Runner Turn', () => {
+  function verifyStreamedSegments(withCompact: boolean) {
     const database = new NodeDatabase(':memory:', 'conversation-segment-terminal');
     const workspace = database.saveWorkspace({
       path: '/workspace-segment-terminal',
@@ -869,7 +869,9 @@ describe('Node Conversation Segment', () => {
     const internals = connector as unknown as {
       runtime: {
         createAgentSession(input: Record<string, unknown>): { readonly id: string };
-        createMessageRun(input: Record<string, unknown>): { readonly run: { readonly id: string } };
+        createMessageRun(input: Record<string, unknown>): {
+          readonly run: { readonly id: string };
+        };
       };
       emitRunEvent(
         runId: string,
@@ -911,6 +913,19 @@ describe('Node Conversation Segment', () => {
       merge: true,
       payload: { outputSummary: 'Read completed' }
     });
+    if (withCompact)
+      internals.emitConversationItem(run.id, {
+        itemId: 'compact',
+        kind: 'context_compaction',
+        status: 'COMPLETED',
+        payload: {
+          phase: 'COMPLETED',
+          summary: null,
+          trigger: 'AUTOMATIC',
+          mode: 'BLOCKING',
+          anchorItemId: `${run.id}:tool-1`
+        }
+      });
     internals.emitRunEvent(run.id, 'run.completed', { status: 'SUCCEEDED' }, 'SUCCEEDED');
 
     const toolEvents = emitRealtime.mock.calls.flatMap(([, event]) => {
@@ -932,22 +947,38 @@ describe('Node Conversation Segment', () => {
       })
     ]);
 
-    expect(
-      emitRealtime.mock.calls.some(([, event]) => {
-        const payload = event.payload as {
-          turn?: { runId?: string };
-          segments?: Array<{ items?: Array<{ kind?: string }> }>;
-        };
-        return (
-          payload.turn?.runId === run.id &&
-          payload.segments?.some((segment) =>
-            segment.items?.some((item) => item.kind === 'tool_call')
-          ) === true
-        );
-      })
-    ).toBe(false);
+    const snapshots = emitRealtime.mock.calls.flatMap(([, event]) => {
+      const payload = event.payload as {
+        turn?: { runId?: string };
+        segments?: Array<{ items: Array<{ kind: string; processGroup?: { id: string } }> }>;
+      };
+      return payload.turn?.runId === run.id
+        ? (payload.segments?.filter((segment) =>
+            segment.items.some((item) => item.kind === 'tool_call')
+          ) ?? [])
+        : [];
+    });
+    expect(snapshots).toHaveLength(withCompact ? 1 : 0);
+    if (withCompact) {
+      const items = snapshots[0]?.items ?? [];
+      expect(items.map(({ kind }) => kind)).toEqual([
+        'tool_call',
+        'context_compaction',
+        'assistant_message'
+      ]);
+      expect(items[0]?.processGroup?.id).toBeDefined();
+      expect(items[1]?.processGroup?.id).toBe(items[0]?.processGroup?.id);
+    }
     disconnectTestSocket(connector);
     connector.stop();
+  }
+
+  it('streams derived Segments without replaying a complete successful Runner Turn', () => {
+    verifyStreamedSegments(false);
+  });
+
+  it('converges realtime Segments when Compact is inserted at an earlier anchor', () => {
+    verifyStreamedSegments(true);
   });
 
   it('publishes exactly one complete Turn convergence frame for rejection and interruption terminal states', () => {

@@ -30,6 +30,36 @@ test('standalone tool detail loads its own shared presentation', async ({ page }
   expect(requests.some((url) => url.includes('ConversationTimeline.vue'))).toBe(false);
 });
 
+test('renders live and reopened compaction with the same work grouping and standalone manual row', async ({
+  page
+}) => {
+  const url = `${fixture.url}conversation-tool-detail.html?timeline&compact-probe=`;
+  await page.goto(`${url}live`);
+  const process = page.locator('[data-process-id="compact-work"]');
+  const heading = process.locator('.process-heading');
+  const automatic = page.locator('[data-entry-key="compact-session:automatic-compact"]');
+  const manual = page.locator('[data-entry-key="compact-session:manual-compact"]');
+  const expectInstalled = async () => {
+    await expect(page.locator('[data-process-id]')).toHaveCount(1);
+    if ((await heading.getAttribute('aria-expanded')) === 'false') await heading.click();
+    await expect(automatic).toBeVisible();
+    await expect(manual).toBeVisible();
+    await expect(process.locator(automatic)).toHaveCount(1);
+    await expect(process.locator(manual)).toHaveCount(0);
+    await expect(process).toContainText('Work continued');
+    await expect(automatic).toHaveText(await manual.innerText());
+    return await automatic.innerText();
+  };
+  await expect(automatic).toBeVisible();
+  await expect(automatic).toContainText('Compacting');
+  await page.getByTestId('finish-compact').click();
+  const live = await expectInstalled();
+  await page.goto(`${url}history`);
+  expect(await expectInstalled()).toBe(live);
+  await page.reload();
+  expect(await expectInstalled()).toBe(live);
+});
+
 async function expectUnclippedDetail(content: Locator) {
   await content.evaluate(async (element) => {
     const animations = new Set<Animation>();

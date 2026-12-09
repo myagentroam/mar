@@ -489,8 +489,14 @@ export class CodexManagedRunController<TAttachment> {
         attachments
       );
       if (item !== undefined) {
-        this.emitItem(runId, item);
         if (item.kind === 'context_compaction') {
+          this.emitItem(runId, {
+            ...item,
+            payload: {
+              ...item.payload,
+              trigger: activeRun.refreshTitle === false ? 'MANUAL' : 'AUTOMATIC'
+            }
+          });
           activeRun.generationCompacting = notification.method === 'item/started';
           if (activeRun.generationCompacting) {
             for (const key of activeRun.generationKeys ?? [])
@@ -500,6 +506,7 @@ export class CodexManagedRunController<TAttachment> {
           }
           return;
         }
+        this.emitItem(runId, item);
         const tracker = activeRun.responseLatency;
         const tool = ['tool_call', 'command_execution', 'file_change'].includes(item.kind);
         if (tool) {
