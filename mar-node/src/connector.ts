@@ -1488,8 +1488,8 @@ export class NodeConnector {
         })
     });
     this.workspaceResources = composeWorkspaceResources({
-      discover: (workspaceId, onRunnerDiscovered, signal) =>
-        this.discoverWorkspaceSessions(workspaceId, onRunnerDiscovered, signal),
+      discover: (workspaceId, onRunnerDiscovered, signal, markIncomplete) =>
+        this.discoverWorkspaceSessions(workspaceId, onRunnerDiscovered, signal, markIncomplete),
       listPage: (workspaceId, group) =>
         this.sessionCatalogService.listWorkspacePage(workspaceId, group),
       invalidateSessions: (workspaceId) =>
@@ -2889,13 +2889,15 @@ export class NodeConnector {
       runner: NodeAgentSession['runner'],
       sessions: readonly NodeAgentSession[]
     ) => void,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    markIncomplete?: () => void
   ): Promise<readonly NodeAgentSession[]> =>
     this.nativeSessionProjectionService.discoverWorkspace(
       workspaceId,
       onRunnerDiscovered,
       false,
-      signal
+      signal,
+      markIncomplete
     );
   private readonly invalidateWorkspaceWatchTopics = (workspaceId: string): void =>
     this.workspaceCoordinator.invalidate(workspaceId);

@@ -15,6 +15,7 @@ import { rewindTitle } from '../../src/session/session-catalog-service.js';
 import type { NativeSessionProjectionService } from '../../src/session/native-session-projection-service.js';
 import type { ExternalSessionResumeService } from '../../src/service/external-session-resume-service.js';
 import type { RunnerRegistry } from '../../src/runner/runner-registry.js';
+import type { OpenCodeServerClient } from '../../src/runner/opencode/opencode-server.js';
 import { MarAgentRunner } from '../../src/runner/mar-agent-runner.js';
 import type { NodeRuntimeState } from '../../src/runtime-state.js';
 import { NodeDatabase, type NodeAgentSession } from '../../src/database.js';
@@ -100,6 +101,302 @@ describe('Node Workbench history projection and pagination', () => {
       })
     ).rejects.toThrow('SESSION_NOT_FOUND');
   });
+
+  it.each(['codex', 'claude-code'] as const)(
+    'opens a protocol-valid search hit from persisted %s history without runtime items',
+    async (runner) => {
+      const root = await mkdtemp(join(tmpdir(), 'mar-history-persisted-'));
+      const previousHome = process.env.HOME;
+      process.env.HOME = root;
+      const database = new NodeDatabase(':memory:', 'history-persisted');
+      const workspace = database.saveWorkspace({
+        path: '/workspace/persisted',
+        kind: 'DIRECTORY',
+        gitSummary: null
+      });
+      const connector = new NodeConnector({
+        reconnect: false,
+        database,
+        capabilities: {
+          platform: 'linux',
+          architecture: 'x64',
+          nodeVersion: process.version,
+          codex: { available: runner === 'codex' },
+          claudeCode: { available: runner === 'claude-code' }
+        }
+      });
+      rewindFixtures.push({ root, connector });
+      const { nativeSessionProjectionService, codexClient } = connector as unknown as {
+        nativeSessionProjectionService: NativeSessionProjectionService;
+        codexClient: { client: { start(): Promise<void>; listThreadTurns(): Promise<unknown> } };
+      };
+      const externalSessionId = 'persisted-history';
+      const reply = 'Persisted reply needle';
+      try {
+        if (runner === 'codex') {
+          vi.spyOn(codexClient.client, 'start').mockResolvedValue(undefined);
+          vi.spyOn(codexClient.client, 'listThreadTurns').mockResolvedValue({
+            nextCursor: null,
+            data: [
+              {
+                id: 'native-turn',
+                status: 'completed',
+                itemsView: 'full',
+                items: [
+                  { id: 'user', type: 'userMessage', content: [{ type: 'text', text: 'Prompt' }] },
+                  { id: 'reply', type: 'agentMessage', text: reply }
+                ]
+              }
+            ]
+          });
+        } else {
+          const directory = join(root, '.claude', 'projects', 'workspace-persisted');
+          await mkdir(directory, { recursive: true });
+          await writeFile(
+            join(directory, `${externalSessionId}.jsonl`),
+            [
+              { type: 'user', message: { role: 'user', content: 'Prompt' } },
+              {
+                type: 'assistant',
+                message: { role: 'assistant', content: [{ type: 'text', text: reply }] }
+              }
+            ]
+              .map((entry) =>
+                JSON.stringify({ ...entry, cwd: workspace.path, sessionId: externalSessionId })
+              )
+              .join('\n')
+          );
+        }
+        const session = nativeSessionProjectionService.project({
+          workspace,
+          runner,
+          externalSessionId,
+          cwd: workspace.path,
+          title: 'Persisted session'
+        });
+        nativeSessionProjectionService.remember([session]);
+        vi.spyOn(nativeSessionProjectionService, 'discoverWorkspace').mockResolvedValue([session]);
+        const page = sessionHistorySearchPageSchema.parse(
+          await operation(connector, 'workspace.sessions.history.search', {
+            workspaceId: workspace.id,
+            query: 'needle'
+          })
+        );
+        expect(page).toMatchObject({ partial: false, matches: [{ sessionId: session.id }] });
+        const { sessionId, segmentId, itemId } = page.matches[0]!;
+        const window = sessionHistoryWindowSchema.parse(
+          await operation(connector, 'session.history.window', {
+            workspaceId: workspace.id,
+            sessionId,
+            segmentId,
+            itemId
+          })
+        );
+        expect(window.segments.flatMap(({ items }) => items)).toEqual([
+          expect.objectContaining({ kind: 'user_message', sourceSequence: expect.any(Number) }),
+          expect.objectContaining({
+            id: itemId,
+            payload: { text: reply, format: 'markdown', model: null }
+          })
+        ]);
+      } finally {
+        if (previousHome === undefined) delete process.env.HOME;
+        else process.env.HOME = previousHome;
+      }
+    }
+  );
+
+  it('searches and opens persisted OpenCode inputs, distinguishing a truncated official window from exhaustion', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-history-opencode-'));
+    const database = new NodeDatabase(':memory:', 'history-opencode');
+    const workspace = database.saveWorkspace({ path: root, kind: 'DIRECTORY', gitSummary: null });
+    const connector = new NodeConnector({
+      reconnect: false,
+      database,
+      capabilities: {
+        platform: 'linux',
+        architecture: 'x64',
+        nodeVersion: process.version,
+        codex: { available: false },
+        claudeCode: { available: false },
+        openCode: { available: true }
+      }
+    });
+    rewindFixtures.push({ root, connector });
+    const {
+      openCodeClient: { client }
+    } = connector as unknown as {
+      openCodeClient: { client: OpenCodeServerClient };
+    };
+    vi.spyOn(client, 'sessions').mockResolvedValue([
+      { id: 'open-session', directory: root, title: 'Persisted OpenCode session' }
+    ]);
+    const rows = (id: string, text: string) => [
+      {
+        info: { id, role: 'user', time: { created: 1 } },
+        parts: [
+          { id: `${id}-text`, type: 'text', text },
+          { id: `${id}-synthetic`, type: 'text', text: 'Internal marker', synthetic: true }
+        ]
+      },
+      {
+        info: { id: `${id}-reply`, parentID: id, role: 'assistant', time: { completed: 2 } },
+        parts: [{ id: `${id}-answer`, type: 'text', text: 'Persisted reply' }]
+      }
+    ];
+    const recent = rows('recent', 'Recent needle');
+    const older = rows('older', 'Older needle');
+    const listMessages = vi.spyOn(client, 'messagePage').mockResolvedValue({
+      messages: [...older, ...recent],
+      nextCursor: null
+    });
+    const search = async (query: string) =>
+      sessionHistorySearchPageSchema.parse(
+        await operation(connector, 'workspace.sessions.history.search', {
+          workspaceId: workspace.id,
+          query
+        })
+      );
+    const readWindow = ({
+      sessionId,
+      segmentId,
+      itemId
+    }: {
+      sessionId: string;
+      segmentId: string;
+      itemId: string;
+    }) =>
+      operation(connector, 'session.history.window', {
+        workspaceId: workspace.id,
+        sessionId,
+        segmentId,
+        itemId
+      });
+
+    const persisted = await search('Older needle');
+    expect(persisted).toMatchObject({
+      partial: false,
+      matches: [{ snippet: { match: 'Older needle' } }]
+    });
+    const anchor = persisted.matches[0]!;
+    const window = sessionHistoryWindowSchema.parse(await readWindow(anchor));
+    expect(window.segments.find(({ id }) => id === anchor.segmentId)?.items[0]).toMatchObject({
+      id: anchor.itemId,
+      kind: 'user_message',
+      payload: { text: 'Older needle', clientMessageId: null, delivery: 'ACCEPTED' }
+    });
+    expect(await search('Internal marker')).toMatchObject({ matches: [], partial: false });
+
+    listMessages.mockResolvedValue({
+      messages: [...rows('edge', 'Earliest visible input'), ...recent],
+      nextCursor: 'earlier-native-page'
+    });
+    expect(await search('Older needle')).toEqual({ matches: [], nextCursor: null, partial: true });
+    const latest = await search('Recent needle');
+    expect(latest).toMatchObject({
+      partial: true,
+      matches: [{ snippet: { match: 'Recent needle' } }]
+    });
+    const latestHit = latest.matches[0]!;
+    const bounded = sessionHistoryWindowSchema.parse(await readWindow(latestHit));
+    expect(bounded.segments.map(({ id }) => id)).toContain(latestHit.segmentId);
+    expect(bounded.beforeCursor).not.toBeNull();
+    await expect(
+      operation(connector, 'session.history.window', {
+        workspaceId: workspace.id,
+        sessionId: latestHit.sessionId,
+        cursor: bounded.beforeCursor!
+      })
+    ).rejects.toThrow('SESSION_HISTORY_UNAVAILABLE');
+    await expect(readWindow(anchor)).rejects.toThrow('SESSION_HISTORY_UNAVAILABLE');
+    listMessages.mockResolvedValue({ messages: [], nextCursor: 'earlier-native-page' });
+    expect(await search('Older needle')).toEqual({ matches: [], nextCursor: null, partial: true });
+    await expect(readWindow(anchor)).rejects.toThrow('SESSION_HISTORY_UNAVAILABLE');
+    listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    expect(await search('Older needle')).toEqual({ matches: [], nextCursor: null, partial: false });
+    await expect(readWindow(anchor)).rejects.toThrow('SESSION_HISTORY_ANCHOR_NOT_FOUND');
+  });
+
+  it.each([true, false])(
+    'keeps other Runner hits when OpenCode discovery fails=%s',
+    async (fails) => {
+      const root = await mkdtemp(join(tmpdir(), 'mar-discovery-opencode-'));
+      const database = new NodeDatabase(':memory:', 'discovery-opencode');
+      const workspace = database.saveWorkspace({ path: root, kind: 'DIRECTORY', gitSummary: null });
+      const connector = new NodeConnector({
+        reconnect: false,
+        database,
+        capabilities: {
+          platform: 'linux',
+          architecture: 'x64',
+          nodeVersion: process.version,
+          codex: { available: true },
+          claudeCode: { available: false },
+          openCode: { available: true }
+        }
+      });
+      rewindFixtures.push({ root, connector });
+      const {
+        runtime,
+        runners,
+        openCodeClient: { client }
+      } = connector as unknown as {
+        runtime: NodeRuntimeState;
+        runners: RunnerRegistry;
+        openCodeClient: { client: OpenCodeServerClient };
+      };
+      const session = runtime.createAgentSession({
+        workspaceId: workspace.id,
+        runner: 'codex',
+        cwd: root
+      });
+      const { run } = runtime.createMessageRun({
+        sessionId: session.id,
+        clientMessageId: 'message',
+        content: 'Other Runner needle'
+      });
+      runtime.finishRun(run.id, 'SUCCEEDED');
+      vi.spyOn(runners.require('codex'), 'discoverSessions').mockResolvedValue([session]);
+      const listSessions = vi.spyOn(client, 'sessions').mockImplementation(async () => {
+        if (fails) throw new Error('Official catalog unavailable');
+        return [];
+      });
+      const search = async () =>
+        sessionHistorySearchPageSchema.parse(
+          await operation(connector, 'workspace.sessions.history.search', {
+            workspaceId: workspace.id,
+            query: 'needle'
+          })
+        );
+      expect(await search()).toMatchObject({
+        partial: fails,
+        matches: [{ sessionId: session.id }]
+      });
+      if (fails) {
+        const persisted = 'registered-codex-session';
+        database.saveNativeSessionMetadata({
+          workspaceId: workspace.id,
+          runner: 'codex',
+          externalSessionId: persisted
+        });
+        await expect(
+          operation(connector, 'session.list', { workspaceId: workspace.id })
+        ).resolves.toMatchObject({
+          sessions: expect.arrayContaining(
+            [{ id: session.id }, { id: persisted }].map((fields) => expect.objectContaining(fields))
+          )
+        });
+        expect(listSessions).toHaveBeenCalledOnce();
+        database.deleteSessionRecord(persisted);
+        listSessions.mockResolvedValue([]);
+        expect(await search()).toMatchObject({
+          partial: false,
+          matches: [{ sessionId: session.id }]
+        });
+        expect(listSessions).toHaveBeenCalledTimes(2);
+      }
+    }
+  );
 
   it('routes history activity and synchronous projection cleanup through the lazily bound resume owner', async () => {
     const root = await mkdtemp(join(tmpdir(), 'mar-history-resume-owner-'));

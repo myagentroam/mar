@@ -250,6 +250,28 @@ describe('Workspace session history queries', () => {
     }
   );
 
+  it('returns the short readable page before an unavailable older edge, not an end cursor', async () => {
+    const rows = Array.from({ length: 9 }, (_, i) => turn(main, i, 'Needle'));
+    const { read } = service({ main: rows }, 4);
+    const query = new SessionHistoryQueryService(async (session, input) => ({
+      ...(await read(session, input)),
+      olderHistoryTruncated: true
+    }));
+    const identity = { workspaceId: main.workspaceId, sessionId: main.id };
+    const initial = await query.window(main, {
+      ...identity,
+      segmentId: 'turn-8:segment:0',
+      itemId: 'item-8'
+    });
+    const older = await query.window(main, { ...identity, cursor: initial.beforeCursor! });
+    expect(older.segments.map(({ id }) => id)).toEqual(['turn-0:segment:0', 'turn-1:segment:0']);
+    expect(older.beforeCursor).not.toBeNull();
+    expect(older.beforeCursor).not.toBe(initial.beforeCursor);
+    await expect(query.window(main, { ...identity, cursor: older.beforeCursor! })).rejects.toThrow(
+      'SESSION_HISTORY_UNAVAILABLE'
+    );
+  });
+
   it('opens exactly six neighbors per side and continues independently in each direction', async () => {
     const rows = Array.from({ length: 25 }, (_, index) => turn(main, index, `Message ${index}`));
     const { query } = service({ main: rows });

@@ -28,8 +28,10 @@ export interface ConversationHistoryPage {
   readonly readAt: number;
   readonly latestVisibleAt: number;
   readonly deferredOlderHistory?: boolean;
-  /** True when the canonical reader can only return fallback data from an unavailable source. */
+  /** A fallback or failed canonical read cannot prove coverage within the requested window. */
   readonly incompleteHistory?: boolean;
+  /** Canonical pages are readable, but older history extends beyond their available boundary. */
+  readonly olderHistoryTruncated?: boolean;
   /** The native source reopened its tail instead of honoring the supplied page boundary. */
   readonly cursorReset?: boolean;
 }
@@ -378,7 +380,7 @@ function nativeTranscriptConversationItem(
     turnId,
     runId: null,
     parentItemId: null,
-    sourceSequence: index,
+    sourceSequence: index + 1,
     revision: 0,
     kind: isUserInputRequest
       ? 'user_input_request'
@@ -439,7 +441,7 @@ function nativeTranscriptConversationItem(
                   }
                 : planText !== undefined
                   ? { explanation: compactRunnerText(planText, 20_000), steps: [] }
-                  : { text: entryText, format: 'markdown', source: 'native-file' },
+                  : { text: entryText, format: 'markdown', model: null, source: 'native-file' },
     startedAt: time,
     completedAt: time
   };

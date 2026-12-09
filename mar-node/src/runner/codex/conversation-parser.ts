@@ -858,7 +858,7 @@ export function codexOfficialItem(
     return {
       ...base,
       kind: 'assistant_message',
-      payload: { text: value.text, format: 'markdown', source: 'codex-app-server' }
+      payload: { text: value.text, format: 'markdown', model: null, source: 'codex-app-server' }
     };
   if (value.type === 'reasoning') {
     const sections = Array.isArray(value.summary)

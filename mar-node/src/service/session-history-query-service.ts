@@ -122,7 +122,7 @@ export class SessionHistoryQueryService {
           incomplete = true;
           break;
         }
-        incomplete ||= page.incompleteHistory;
+        incomplete ||= page.incompleteHistory || page.olderHistoryTruncated;
         const messages = page.segments
           .flatMap((segment) =>
             segment.items.flatMap((item) =>
@@ -190,6 +190,7 @@ export class SessionHistoryQueryService {
     const size = cursor === undefined ? CONTEXT_SIZE : PAGE_SIZE;
     let found: WindowPosition | undefined;
     let incomplete = false;
+    let truncated = false;
     const visited = new Set<string | null>();
     const deadline = Date.now() + WINDOW_BUDGET_MS;
     let turnCursor = cursor?.kind === 'older' ? cursor.turnCursor : null;
@@ -207,6 +208,7 @@ export class SessionHistoryQueryService {
         }
       );
       incomplete ||= page.incompleteHistory;
+      truncated ||= page.olderHistoryTruncated;
       for (const segment of page.segments.toReversed()) {
         const position = { segment, turnCursor };
         if (found !== undefined) {
@@ -215,7 +217,7 @@ export class SessionHistoryQueryService {
         } else if (segment.id === segmentId) {
           if (input.itemId !== undefined && !segment.items.some((item) => item.id === input.itemId))
             throw new Error(
-              page.incompleteHistory
+              page.incompleteHistory || page.olderHistoryTruncated
                 ? 'SESSION_HISTORY_UNAVAILABLE'
                 : 'SESSION_HISTORY_ANCHOR_NOT_FOUND'
             );
@@ -230,8 +232,11 @@ export class SessionHistoryQueryService {
       turnCursor = page.nextCursor;
       if (found !== undefined && (older.length > size || cursor?.kind === 'newer')) break;
     } while (turnCursor !== null);
-    // A fallback page cannot establish a missing anchor or prove that older history ended.
+    // Fallback data cannot certify missing context. A successful but bounded canonical window
+    // can open a known anchor and page its available context, without claiming exhaustion.
     if (incomplete && (!found || (cursor?.kind !== 'newer' && older.length <= size)))
+      throw new Error('SESSION_HISTORY_UNAVAILABLE');
+    if (truncated && (!found || (cursor?.kind === 'older' && older.length === 0)))
       throw new Error('SESSION_HISTORY_UNAVAILABLE');
     if (!found)
       throw new Error(cursor ? 'EVENT_CURSOR_INVALID' : 'SESSION_HISTORY_ANCHOR_NOT_FOUND');
@@ -252,7 +257,10 @@ export class SessionHistoryQueryService {
           });
     return {
       segments: selected.map(({ segment }) => segment),
-      beforeCursor: older.length > size ? continuation('older', selected[0]) : null,
+      beforeCursor:
+        older.length > size || (truncated && cursor?.kind !== 'newer')
+          ? continuation('older', selected[0])
+          : null,
       afterCursor: newer.length > size ? continuation('newer', selected.at(-1)) : null
     };
   }
@@ -281,7 +289,8 @@ export class SessionHistoryQueryService {
     return {
       segments: page.turns.flatMap(conversationSegments),
       nextCursor: page.nextCursor,
-      incompleteHistory: page.incompleteHistory === true
+      incompleteHistory: page.incompleteHistory === true,
+      olderHistoryTruncated: page.olderHistoryTruncated === true
     };
   }
 }

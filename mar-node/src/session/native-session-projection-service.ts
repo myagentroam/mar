@@ -65,7 +65,8 @@ export class NativeSessionProjectionService {
     runnerName: NodeAgentSession['runner'],
     workspaceId?: string,
     cleanup = false,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    markIncomplete?: () => void
   ): Promise<readonly NodeAgentSession[]> {
     signal?.throwIfAborted();
     const revision = ++this.revision;
@@ -81,6 +82,7 @@ export class NativeSessionProjectionService {
         {
           ...(signal === undefined ? {} : { signal }),
           ...(cleanup ? { cleanup: true } : {}),
+          ...(markIncomplete === undefined ? {} : { markIncomplete }),
           workspaces: database.listWorkspaces(),
           createProjection: (input) => {
             signal?.throwIfAborted();
@@ -142,7 +144,8 @@ export class NativeSessionProjectionService {
       sessions: readonly NodeAgentSession[]
     ) => void,
     cleanup = false,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    markIncomplete?: () => void
   ): Promise<readonly NodeAgentSession[]> {
     signal?.throwIfAborted();
     const revision = ++this.revision;
@@ -152,7 +155,7 @@ export class NativeSessionProjectionService {
         .filter((runner) => runner.available(this.options.capabilities()))
         .map(async (runner) => {
           const name = runner.name as NodeAgentSession['runner'];
-          const sessions = await this.discover(name, workspaceId, cleanup, signal);
+          const sessions = await this.discover(name, workspaceId, cleanup, signal, markIncomplete);
           signal?.throwIfAborted();
           onRunnerDiscovered?.(name, sessions);
           return sessions;

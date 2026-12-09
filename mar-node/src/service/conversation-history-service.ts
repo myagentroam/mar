@@ -375,7 +375,8 @@ export class ConversationHistoryService {
       return this.page(official.nextCursor, turns, {
         snapshotSequence,
         source: 'official',
-        readAt
+        readAt,
+        ...(official.olderHistoryTruncated === true ? { olderHistoryTruncated: true } : {})
       });
     }
     if (session.externalSessionId !== null && selected.incompleteNative) {
@@ -604,6 +605,7 @@ export class ConversationHistoryService {
           snapshotSequence,
           source: history.source,
           readAt,
+          ...(history.olderHistoryTruncated === true ? { olderHistoryTruncated: true } : {}),
           ...(history.source === 'native' && selected.nativeCursorReset
             ? { cursorReset: true }
             : {})
