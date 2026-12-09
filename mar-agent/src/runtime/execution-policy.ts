@@ -13,7 +13,7 @@ export function compactWatermark(window: number): number {
 }
 
 export function compactPrepareWatermark(window: number, recentRolloutTokens: number): number {
-  // Timing is separate from the historical cut; large rollouts can exceed the floor.
-  const retainedContextBudget = Math.max(Math.min(30_000, window * 0.3), recentRolloutTokens);
+  // Scale the scheduling floor with the window; 30K caps the floor, not the rollout budget.
+  const retainedContextBudget = Math.max(Math.min(30_000, window * 0.1), recentRolloutTokens);
   return compactWatermark(window) - retainedContextBudget;
 }

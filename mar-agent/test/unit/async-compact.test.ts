@@ -179,7 +179,7 @@ describe('asynchronous Compact', () => {
     async (count) => {
       const f = await fixture(
         (request, index) => {
-          if (index === 1) return readCall('first-new-read', 7000);
+          if (index === 1) return readCall('first-new-read', 8000);
           expect(
             request.messages.filter(({ content }) => content.startsWith('Warm history '))
           ).toHaveLength(count);
@@ -294,7 +294,7 @@ describe('asynchronous Compact', () => {
           if (index === 2) return response('older material read', 100);
           if (index === 3) {
             data = 'COMPACT_RECENT_PRIVATE_DATA';
-            return skillLoad('recent', 6000);
+            return skillLoad('recent', 8000);
           }
           if (index === 4) {
             await prepared.promise;
@@ -417,7 +417,7 @@ describe('asynchronous Compact', () => {
       (_request, index) => {
         if (index === 1) return response(plan, 100, 'pause');
         if (index <= 9)
-          return response(`Protected rollout ${index}`, index === 9 ? 6000 : 100, 'pause');
+          return response(`Protected rollout ${index}`, index === 9 ? 8000 : 100, 'pause');
         return ready.promise.then(() => response(index === 10 ? 'Finished.' : 'Resumed.', 100));
       },
       async (_signal, context) => {
@@ -475,7 +475,7 @@ describe('asynchronous Compact', () => {
           return;
         }
         if (index <= 9) {
-          yield* response(`Protected rollout ${index}`, index === 9 ? 6000 : 100, 'pause');
+          yield* response(`Protected rollout ${index}`, index === 9 ? 8000 : 100, 'pause');
           return;
         }
         await resume.promise;
@@ -521,10 +521,23 @@ describe('asynchronous Compact', () => {
   it('rolls the preceding summary into the next candidate and leaves only the latest one active', async () => {
     const contexts: ExtensionCompactContext[] = [];
     const f = await fixture(
-      (_request, index) => {
+      async (request, index) => {
         if (index === 1) return response('seed-answer', 100);
-        if (index === 2 || index === 5) return readCall(`prepare-${index}`, 6000);
-        if (index === 3 || index === 6) return readCall(`tail-${index}`, 9000);
+        if (index === 2 || index === 5) return readCall(`prepare-${index}`, 8000);
+        if (index === 3 || index === 6) {
+          const secondCycle = index === 6;
+          await vi.waitFor(() =>
+            expect(
+              f.host.events.filter(
+                (event) => event.type === 'context.compacting' && event.stage === 'READY'
+              )
+            ).toHaveLength(secondCycle ? 2 : 1)
+          );
+          const summaries = request.messages.filter(({ contextKind }) => contextKind === 'summary');
+          expect(summaries).toHaveLength(secondCycle ? 1 : 0);
+          if (secondCycle) expect(summaries[0]?.content).toContain('ROLLING_HANDOFF_1');
+          return readCall(`tail-${index}`, 9000);
+        }
         return response('finished', 100);
       },
       async (_signal, input) => {
@@ -583,7 +596,7 @@ describe('asynchronous Compact', () => {
       const f = await fixture(
         async (request, index) => {
           if (index === 1) return response('OLD_ANSWER', 100);
-          if (index === 2) return readCall('before-restart', 6000);
+          if (index === 2) return readCall('before-restart', 8000);
           if (index === 3) {
             await vi.waitFor(() =>
               expect(
@@ -1068,13 +1081,13 @@ describe('asynchronous Compact', () => {
     ).toBeUndefined();
   });
 
-  it.each([5999, 6000])(
-    'starts automatically at the small-window preparation floor when tools continue: %i',
+  it.each([7999, 8000])(
+    'starts automatically at the small-window preparation watermark when tools continue: %i',
     async (tokens) => {
       const f = await fixture(
         async (_request, index) => {
           if (index === 1) return readCall('read-before-continuing', tokens);
-          if (tokens === 6000)
+          if (tokens === 8000)
             await vi.waitFor(() =>
               expect(
                 f.host.events.some((e) => e.type === 'context.compacting' && e.stage === 'READY')
@@ -1086,7 +1099,7 @@ describe('asynchronous Compact', () => {
       );
       await f.closeRecentRollouts(9);
       expect((await f.session.run({ prompt: 'Task' }).result()).status).toBe('completed');
-      expect(f.generations()).toBe(tokens < 6000 ? 0 : 1);
+      expect(f.generations()).toBe(tokens < 8000 ? 0 : 1);
       expect(f.host.events.some((e) => e.type === 'context.compacted')).toBe(false);
     }
   );
