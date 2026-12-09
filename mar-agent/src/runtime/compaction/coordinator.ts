@@ -19,14 +19,23 @@ export class CompactCoordinator {
         prepared: boolean;
         settled: boolean;
         waiting: boolean;
+        waitAnnounced: boolean;
       })
     | undefined;
 
   get pending(): boolean {
     return this.#flight !== undefined;
   }
+  /** A prepared or settled flight can be drained without waiting for generation. */
+  get checkpointReady(): boolean {
+    const flight = this.#flight;
+    return flight !== undefined && (flight.prepared || flight.settled);
+  }
   get waiting(): boolean {
     return this.#flight?.waiting === true;
+  }
+  get waitAnnounced(): boolean {
+    return this.#flight?.waitAnnounced === true;
   }
 
   get speculative(): boolean {
@@ -76,6 +85,7 @@ export class CompactCoordinator {
       prepared: false,
       settled: false,
       waiting: false,
+      waitAnnounced: false,
       release,
       ready: new Promise<void>((resolve) => {
         ready = resolve;
@@ -108,10 +118,18 @@ export class CompactCoordinator {
     return flight;
   }
 
-  async checkpoint(wait: boolean): Promise<boolean | undefined> {
+  async checkpoint(
+    wait: boolean,
+    beforeRelease?: () => Promise<void>
+  ): Promise<boolean | undefined> {
     const flight = this.#flight;
-    if (!flight || (!wait && !flight.prepared && !flight.settled)) return undefined;
+    if (!flight || (!wait && !this.checkpointReady)) return undefined;
     flight.waiting ||= wait;
+    // Make the wait visible to generation immediately, but keep the gate closed until publication.
+    if (beforeRelease) {
+      flight.waitAnnounced = true;
+      await beforeRelease();
+    }
     try {
       await flight.ready;
       flight.release();

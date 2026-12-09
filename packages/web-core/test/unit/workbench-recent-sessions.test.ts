@@ -1,7 +1,10 @@
 import { nextTick, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionGroup } from '@myagentroam/protocol';
-import type { RecentRun } from '../../src/service/workbench-notification-service.js';
+import type {
+  RecentRun,
+  WorkbenchNotificationView
+} from '../../src/service/workbench-notification-service.js';
 import WorkbenchRecentSessionList from '../../src/view/workbench/WorkbenchRecentSessionList.vue?unit-render';
 import { localePreferenceService } from '../../src/service/locale-preference-service.js';
 import { mountSessionGroupTestComponent } from './support/session-group-tabs-renderer.js';
@@ -114,13 +117,17 @@ describe('Workbench recent session groups', () => {
     ({ locale, labels, badge }) => {
       localePreferenceService().setLocale(locale);
       const requests = ['APPROVAL', 'USER_INPUT', 'BOTH'] as const;
+      const sessionUnreadKind: WorkbenchNotificationView['sessionUnreadKind'] = (
+        _nodeId,
+        _workspaceId,
+        sessionId
+      ) => (sessionId === 'BOTH' ? 'reviewRequested' : undefined);
       const mounted = mountSessionGroupTestComponent(WorkbenchRecentSessionList, {
         runs: requests.map((pendingAttention, index) => ({
           ...run(pendingAttention, 'MAIN', index),
           pendingAttention
         })),
-        sessionUnreadKind: (_nodeId, _workspaceId, sessionId) =>
-          sessionId === 'BOTH' ? 'reviewRequested' : undefined,
+        sessionUnreadKind,
         runTime: () => 'Just now'
       });
       mountedApps.push(mounted.app);
