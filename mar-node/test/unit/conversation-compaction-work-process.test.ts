@@ -67,26 +67,24 @@ describe('Compact work process projection', () => {
       };
       const live = projectConversationWorkProcesses(turn([user, before, running, after]));
       const history = projectConversationWorkProcesses({
-        ...turn([user, before, after, source]),
+        ...turn([user, before, source, after]),
         runId: null
       });
       const id = live.items[1]?.processGroup?.id;
       expect(id).toBeDefined();
-      const membership = [undefined, { id, isStart: true }, { id }, { id }];
+      const membership = [undefined, { id, isStart: true }, undefined, { id }];
       expect(live.items.map((record) => record.processGroup)).toEqual(membership);
-      const byId = new Map(history.items.map((record) => [record.id, record.processGroup]));
-      expect([user, before, source, after].map((record) => byId.get(record.id))).toEqual(
-        membership
-      );
+      expect(history.items.map(({ id }) => id)).toEqual([user.id, before.id, source.id, after.id]);
+      expect(history.items.map(({ processGroup }) => processGroup)).toEqual(membership);
       expect(projectConversationWorkProcesses(live)).toBe(live);
     }
   );
 
-  it('joins leading automatic compaction to real work without taking its group identity', () => {
+  it('keeps a leading automatic Compact independent of the first work process', () => {
     const source = compact({ trigger: 'AUTOMATIC' });
     const projected = projectConversationWorkProcesses(turn([user, source, after]));
     expect(projected.items[2]?.processGroup).toMatchObject({ isStart: true });
-    expect(projected.items[1]?.processGroup).toEqual({ id: projected.items[2]?.processGroup?.id });
+    expect(projected.items[1]?.processGroup).toBeUndefined();
     expect(projectConversationWorkProcesses(projected)).toBe(projected);
     const separated = projectConversationWorkProcesses(turn([user, source, reply, after]));
     expect(separated.items[1]?.processGroup).toBeUndefined();
@@ -102,7 +100,7 @@ describe('Compact work process projection', () => {
     const [prefix, tail] = segments;
     expect(prefix?.items.map(({ id }) => id)).toEqual([user.id, before.id, reply.id, 'compact']);
     expect(tail?.items.map(({ id }) => id)).toEqual([after.id]);
-    expect(prefix?.items[3]?.processGroup?.id).toBe(tail?.items[0]?.processGroup?.id);
+    expect(prefix?.items[3]?.processGroup).toBeUndefined();
     expect(prefix?.items[1]?.processGroup?.id).not.toBe(tail?.items[0]?.processGroup?.id);
     expect(conversationSegmentIdentityForItem(source, 'compact', 'context_compaction').index).toBe(
       0

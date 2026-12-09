@@ -146,7 +146,6 @@ export function projectConversationEvent(
       needsProcessProjection =
         existing === undefined ||
         existing.kind !== projected.kind ||
-        projected.kind === 'context_compaction' ||
         existing.parentItemId !== parentItemId ||
         existing.sourceItemId !== sourceItemId ||
         (projected.kind === 'user_message' &&

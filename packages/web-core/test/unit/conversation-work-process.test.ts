@@ -539,25 +539,32 @@ describe('Installed Compact reasoning prefixes', () => {
 
   it('retires the installed reasoning preview without ending its process or retiring the tail', () => {
     const { before, anchor, compact, after } = snapshot('tool_call');
-    const records = [
-      before,
-      anchor,
-      { ...compact, processGroup: { id: 'prefix' } },
-      { ...after, processGroup: { id: 'prefix' } }
-    ];
+    const tail = { ...after, processGroup: { id: 'prefix' } };
+    const installed = { ...compact, processGroup: { id: 'prefix' } };
     const runs = [{ id: runId, status: 'RUNNING' }];
-    const beforeTail = conversationWorkProcessBlocks([turn(records.slice(0, 3))], runs);
-    expect(beforeTail[0]).toMatchObject({ groupId: 'prefix', active: true, sealed: false });
-    expect(beforeTail[0]?.preview).toBeUndefined();
-    const all = conversationWorkProcessBlocks([turn(records)], runs);
-    expect(all).toHaveLength(1);
+    const beforeInstall = conversationWorkProcessBlocks([turn([before, anchor, tail])], runs);
+    expect(beforeInstall).toHaveLength(1);
+    expect(beforeInstall[0]).toMatchObject({ groupId: 'prefix', active: true, sealed: false });
+    const all = conversationWorkProcessBlocks([turn([before, anchor, tail, installed])], runs);
+    expect(all).toHaveLength(2);
     expect(all[0]).toMatchObject({
-      id: beforeTail[0]?.id,
+      id: beforeInstall[0]?.id,
       active: true,
       sealed: false,
       preview: { text: 'Tail reasoning' },
       latestWork: { id: after.id }
     });
+    expect(all[0]?.entries.map(({ displayItem }) => displayItem)).toMatchObject([
+      { id: anchor.id },
+      { type: 'reasoning_group', items: [{ id: before.id }, { id: tail.id }] }
+    ]);
+    expect(all[1]?.groupId).toBeUndefined();
+    expect(all[1]?.entries[0]?.displayItem.id).toBe(compact.id);
+    const installedWithoutTail = conversationWorkProcessBlocks(
+      [turn([before, anchor, installed])],
+      runs
+    );
+    expect(installedWithoutTail[0]?.preview).toBeUndefined();
   });
 
   it.each(['missing', 'later', 'other-run', 'other-session'])(
@@ -642,6 +649,44 @@ describe('Installed Compact reasoning prefixes', () => {
     expect(processBlock(blocks, 'tail')).toMatchObject({ active: true });
   });
 
+  it('keeps the assistant anchor attached to its prefix across an unrelated Compact record', () => {
+    const { before, anchor, compact, after } = snapshot('assistant_message');
+    const uninstalled = item('other-compact', 'context_compaction', {
+      status: 'FAILED',
+      payload: { mode: 'BACKGROUND', phase: 'STARTED' }
+    });
+    const blocks = conversationWorkProcessBlocks(
+      [turn([before, uninstalled, anchor, after, compact])],
+      [{ id: runId, status: 'RUNNING' }]
+    );
+    expect(processBlock(blocks, 'prefix')).toMatchObject({ active: false, status: 'completed' });
+    expect(processBlock(blocks, 'prefix').preview).toBeUndefined();
+    expect(processBlock(blocks, 'tail')).toMatchObject({
+      active: true,
+      preview: { text: 'Tail reasoning' }
+    });
+  });
+
+  it.each([false, true])(
+    'attributes the last assistant anchor only within the same reply interval (boundary=%s)',
+    (withBoundary) => {
+      const { before, anchor, compact, after } = snapshot('assistant_message');
+      const firstReply = item('first-reply', 'assistant_message', { payload: { text: 'Update' } });
+      const intervening = withBoundary ? [item('plan', 'plan')] : [];
+      const blocks = conversationWorkProcessBlocks(
+        [turn([before, firstReply, ...intervening, anchor, compact, after])],
+        [{ id: runId, status: 'RUNNING' }]
+      );
+      const prefix = processBlock(blocks, 'prefix');
+      expect(prefix.active).toBe(withBoundary);
+      expect(prefix.preview?.text).toBe(withBoundary ? 'Prefix reasoning' : undefined);
+      expect(processBlock(blocks, 'tail')).toMatchObject({
+        active: true,
+        preview: { text: 'Tail reasoning' }
+      });
+    }
+  );
+
   it('uses received anchors even before they mount, and re-evaluates a newly received prefix', () => {
     const source = snapshot('assistant_message');
     const runs = [{ id: runId, status: 'RUNNING' }];
@@ -714,7 +759,7 @@ function processBlock(blocks: ReturnType<typeof conversationWorkProcessBlocks>, 
 
 describe('Conversation work process blocks', () => {
   it.each(['BACKGROUND', 'BLOCKING', undefined])(
-    'keeps the same process active through %s compaction',
+    'keeps %s Compact separate without sealing the active process',
     (mode) => {
       const before = item('before', 'reasoning', {
         processGroup: { id: 'before-process', isStart: true },
@@ -729,14 +774,18 @@ describe('Conversation work process blocks', () => {
         [turn([before, compact])],
         [{ id: runId, status: 'RUNNING' }]
       );
-      expect(blocks).toHaveLength(1);
+      expect(blocks).toHaveLength(mode === 'BACKGROUND' ? 1 : 2);
       expect(blocks[0]).toMatchObject({
         groupId: 'before-process',
         sealed: false,
         active: true,
         status: 'running',
-        latestWork: { id: mode === 'BACKGROUND' ? 'before' : 'compact' }
+        latestWork: { id: 'before' }
       });
+      if (mode !== 'BACKGROUND') {
+        expect(blocks[1]?.groupId).toBeUndefined();
+        expect(blocks[1]?.entries[0]?.displayItem.id).toBe(compact.id);
+      }
 
       const installed = conversationWorkProcessBlocks(
         [
@@ -744,17 +793,17 @@ describe('Conversation work process blocks', () => {
         ],
         [{ id: runId, status: 'RUNNING' }]
       );
-      expect(installed).toHaveLength(1);
+      expect(installed).toHaveLength(2);
       expect(installed[0]).toMatchObject({
         id: blocks[0]?.id,
         sealed: false,
         active: true,
         latestWork: { id: 'before' }
       });
-      expect(installed[0]?.entries.map(({ displayItem }) => displayItem.id)).toEqual([
-        'before',
-        'compact'
-      ]);
+      expect(installed[0]?.entries.map(({ displayItem }) => displayItem.id)).toEqual(['before']);
+      expect(installed[1]?.groupId).toBeUndefined();
+      expect(installed[1]?.entries[0]?.displayItem.id).toBe('compact');
+      if (mode !== 'BACKGROUND') expect(installed[1]?.id).toBe(blocks[1]?.id);
     }
   );
 
@@ -778,7 +827,7 @@ describe('Conversation work process blocks', () => {
     expect(flatManual?.entries[0]?.displayItem.id).toBe('manual');
   });
 
-  it('keeps reasoning and task snapshots aggregated around visible compaction in the same process', () => {
+  it('keeps reasoning and task snapshots aggregated across a separate Compact row', () => {
     const group = { id: 'work' };
     const reasoning = (id: string, isStart = false) =>
       item(id, 'reasoning', {
@@ -790,7 +839,7 @@ describe('Conversation work process blocks', () => {
         processGroup: group,
         payload: { items: [{ text: id, status: 'PENDING' }] }
       });
-    const [work] = conversationWorkProcessBlocks([
+    const [work, compact] = conversationWorkProcessBlocks([
       turn([
         reasoning('before', true),
         todo('old-tasks'),
@@ -803,10 +852,11 @@ describe('Conversation work process blocks', () => {
       ])
     ]);
     expect(work?.entries.map(({ displayItem }) => displayItem)).toMatchObject([
-      { type: 'item', id: 'compact' },
       { type: 'reasoning_group', items: [{ id: 'before' }, { id: 'after' }] },
       { type: 'item', id: 'new-tasks' }
     ]);
+    expect(compact?.groupId).toBeUndefined();
+    expect(compact?.entries[0]?.displayItem.id).toBe('compact');
   });
 
   it('only renders the footer of the mounted session when turn ids coincide', () => {

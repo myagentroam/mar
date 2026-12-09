@@ -76,7 +76,6 @@ function initialTurn(): ConversationTurn {
         status: 'COMPLETED',
         payload: { text: 'Snapshot anchor', format: 'markdown', model: 'Fixture model' }
       },
-      compactItem('IN_PROGRESS', 'GENERATING'),
       {
         id: 'reasoning-after',
         kind: 'reasoning',
@@ -120,12 +119,11 @@ const app = createApp({
               truncated: false
             }
           },
-          compactItem('IN_PROGRESS', 'GENERATING', activeAnchorItemId),
           {
             id: 'reasoning-after',
             kind: 'reasoning',
             status: 'IN_PROGRESS',
-            processGroup: { id: 'tail', isStart: true },
+            processGroup: { id: 'prefix' },
             payload: { representation: 'summary', sections: [{ text: 'Continuing after anchor' }] }
           }
         ]
@@ -164,26 +162,28 @@ const app = createApp({
       const status =
         state === 'COMPLETED'
           ? 'COMPLETED'
-          : state === 'FAILED' || state === 'BLOCKING_FAILED'
+          : state === 'BLOCKING_FAILED' || state === 'FAILED'
             ? 'FAILED'
             : state === 'CANCELLED'
               ? 'CANCELLED'
               : 'IN_PROGRESS';
       const stage =
-        state === 'READY' ? 'READY' : state === 'BLOCKING_WAITING' ? 'WAITING' : undefined;
+        state === 'BLOCKING_WAITING' ? 'WAITING' : state === 'READY' ? 'READY' : undefined;
+      const existing = turn.value.items.find(({ kind }) => kind === 'context_compaction');
       const mode =
-        state === 'BLOCKING_WAITING' || state === 'BLOCKING_FAILED' ? 'BLOCKING' : 'BACKGROUND';
+        existing || state === 'BLOCKING_WAITING' || state === 'BLOCKING_FAILED'
+          ? 'BLOCKING'
+          : 'BACKGROUND';
       const code =
         status === 'FAILED'
           ? 'MAR_AGENT_COMPACT_FAILED'
-          : state === 'CANCELLED'
+          : status === 'CANCELLED'
             ? 'MAR_AGENT_COMPACT_CANCELLED'
             : undefined;
-      const items = turn.value.items.map((item) =>
-        item.id === 'mar-agent-compact:compact-1'
-          ? compactItem(status, stage, activeAnchorItemId, code, mode)
-          : item
-      );
+      const nextCompact = compactItem(status, stage, activeAnchorItemId, code, mode);
+      const items = existing
+        ? turn.value.items.map((item) => (item === existing ? nextCompact : item))
+        : [...turn.value.items, nextCompact];
       if (state === 'COMPLETED' && !items.some((item) => item.id === 'tail-message'))
         items.push({
           id: 'tail-message',

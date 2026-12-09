@@ -192,6 +192,15 @@ type EventMetadata = {
   turnId?: string;
 };
 
+type CompactMode = 'BACKGROUND' | 'BLOCKING';
+type PendingCompactFacts = {
+  executionId: string;
+  turnId: string | undefined;
+  mode: CompactMode | undefined;
+  anchorItemId: string | undefined;
+};
+
+/** Projects MAR Agent events into public conversation items for both delivery and history. */
 export class MarAgentConversationNormalizer {
   input(entry: Extract<import('@myagentroam/agent').AgentSessionHistoryEntry, { kind: 'user' }>) {
     return {
@@ -223,6 +232,7 @@ export class MarAgentConversationNormalizer {
   readonly #runningCodeModeCells = new Map<string, RunningCodeModeCell>();
   readonly #codeModeCellWaiters = new Map<string, Set<string>>();
   #compactExecution: { id: string; trigger: 'MANUAL' | 'AUTOMATIC' } | undefined;
+  readonly #pendingCompactions = new Map<string, PendingCompactFacts>();
 
   messageItemId(nativeItemId: string): string {
     return itemId('message', nativeItemId);
@@ -234,6 +244,7 @@ export class MarAgentConversationNormalizer {
   ): readonly MarAgentNormalizedItem[] {
     if (event.type === 'tool.output') return this.#toolOutput(event);
     if (event.type === 'execution.started') {
+      this.#pendingCompactions.clear();
       this.#compactExecution = {
         id: event.executionId,
         trigger: event.mode === 'compact' ? 'MANUAL' : 'AUTOMATIC'
@@ -442,14 +453,8 @@ export class MarAgentConversationNormalizer {
       event.type === 'context.compacting' ||
       event.type === 'context.compacted' ||
       event.type === 'context.compact_failed'
-    ) {
-      const anchorItemId = this.#compactAnchorItemId(event, options.publicItemIdPrefix);
-      const trigger =
-        this.#compactExecution?.id === event.executionId
-          ? this.#compactExecution.trigger
-          : undefined;
-      return [normalizeContextCompaction(event, anchorItemId, trigger)];
-    }
+    )
+      return this.#contextCompaction(event, options.publicItemIdPrefix);
     if (event.type === 'subagent.started' || event.type === 'subagent.completed')
       return this.#subagentLifecycle(event);
     return [];
@@ -969,6 +974,45 @@ export class MarAgentConversationNormalizer {
       if (cell.executionId !== executionId) this.#clearRunningCodeModeCell(sourceCallId);
   }
 
+  #contextCompaction(
+    event: MarAgentCompactLifecycleEvent,
+    publicItemIdPrefix: string | undefined
+  ): readonly MarAgentNormalizedItem[] {
+    const { compactionId, executionId, turnId } = event;
+    const pending = this.#pendingCompactions.get(compactionId);
+    const previous =
+      pending?.executionId === executionId && pending.turnId === turnId ? pending : undefined;
+    // The installed cut can differ from the candidate. Only events carrying no cut facts
+    // inherit the last mapped anchor (including legacy completions).
+    const anchorItemId =
+      event.anchor !== undefined || event.anchorRecordId !== undefined
+        ? this.#compactAnchorItemId(event, publicItemIdPrefix)
+        : previous?.anchorItemId;
+    const mode =
+      previous?.mode === 'BLOCKING' ||
+      (event.type === 'context.compacting' && event.stage === 'WAITING')
+        ? 'BLOCKING'
+        : event.async === undefined
+          ? previous?.mode
+          : event.async
+            ? 'BACKGROUND'
+            : 'BLOCKING';
+
+    if (event.type === 'context.compacting') {
+      this.#pendingCompactions.set(compactionId, { executionId, turnId, mode, anchorItemId });
+      // Preparation carries anchor facts but must not reserve a conversation slot. The first
+      // published item is the blocking wait, or the successful install when there was no wait.
+      if (mode === 'BACKGROUND' || event.stage === 'READY') return [];
+    } else {
+      this.#pendingCompactions.delete(compactionId);
+      if (event.type === 'context.compact_failed' && mode === 'BACKGROUND') return [];
+    }
+
+    const trigger =
+      this.#compactExecution?.id === executionId ? this.#compactExecution.trigger : undefined;
+    return [normalizeContextCompaction(event, anchorItemId, trigger, mode)];
+  }
+
   #compactAnchorItemId(
     event: MarAgentCompactLifecycleEvent,
     publicItemIdPrefix: string | undefined
@@ -1414,7 +1458,8 @@ type MarAgentCompactLifecycleEvent = Extract<
 function normalizeContextCompaction(
   event: MarAgentCompactLifecycleEvent,
   anchorItemId: string | undefined,
-  trigger: 'MANUAL' | 'AUTOMATIC' | undefined
+  trigger: 'MANUAL' | 'AUTOMATIC' | undefined,
+  mode: CompactMode | undefined
 ): MarAgentNormalizedItem {
   const completed = event.type === 'context.compacted';
   const failed = event.type === 'context.compact_failed';
@@ -1433,7 +1478,7 @@ function normalizeContextCompaction(
       phase: completed ? 'COMPLETED' : 'STARTED',
       summary: null,
       ...(trigger === undefined ? {} : { trigger }),
-      ...(event.async === undefined ? {} : { mode: event.async ? 'BACKGROUND' : 'BLOCKING' }),
+      ...(mode === undefined ? {} : { mode }),
       ...(event.type === 'context.compacting' && event.stage !== undefined
         ? { stage: event.stage }
         : {}),
@@ -1442,8 +1487,7 @@ function normalizeContextCompaction(
         ? { retainedContext: event.retainedContext }
         : {}),
       ...(code === undefined ? {} : { code })
-    },
-    merge: true
+    }
   };
 }
 
