@@ -82,11 +82,11 @@
     "./package.json": "./package.json"
   },
   "optionalDependencies": {
-    "@myagentroam/computer-runtime-darwin-arm64": "workspace:0.16.4",
-    "@myagentroam/computer-runtime-darwin-x64": "workspace:0.16.4",
-    "@myagentroam/computer-runtime-linux-arm64": "workspace:0.16.4",
-    "@myagentroam/computer-runtime-linux-x64": "workspace:0.16.4",
-    "@myagentroam/computer-runtime-win32-arm64": "workspace:0.16.4",
-    "@myagentroam/computer-runtime-win32-x64": "workspace:0.16.4"
+    "@myagentroam/computer-runtime-darwin-arm64": "workspace:0.16.5",
+    "@myagentroam/computer-runtime-darwin-x64": "workspace:0.16.5",
+    "@myagentroam/computer-runtime-linux-arm64": "workspace:0.16.5",
+    "@myagentroam/computer-runtime-linux-x64": "workspace:0.16.5",
+    "@myagentroam/computer-runtime-win32-arm64": "workspace:0.16.5",
+    "@myagentroam/computer-runtime-win32-x64": "workspace:0.16.5"
   }
 }
