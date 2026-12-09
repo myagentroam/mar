@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createExecutionCompaction } from '../../src/sdk/execution-compaction.js';
+import { createExecutionCompactionFlight } from '../../src/sdk/execution-compaction-flight.js';
 import { CompactCoordinator } from '../../src/runtime/compaction/coordinator.js';
 import { CompactRollouts } from '../../src/runtime/compaction/rollouts.js';
-import { SessionExecution } from '../../src/sdk/session-execution.js';
+import { SessionExecution, type ExecutionEventPayload } from '../../src/sdk/session-execution.js';
 import type { SessionModelMessage } from '../../src/session/model-request.js';
 
 const unused = (): never => {
@@ -18,6 +19,92 @@ const worldState = (generation: string) => ({
 const environment = () => ({ platform: 'linux', workspace: '/tmp' });
 
 describe('execution compaction', () => {
+  it('does not announce a hard-watermark wait after starting READY publication', async () => {
+    const messages: SessionModelMessage[] = [
+      { role: 'user', content: 'old' },
+      { role: 'assistant', content: 'answer' }
+    ];
+    const coordinator = new CompactCoordinator();
+    const ready = Promise.withResolvers<void>();
+    const publish = Promise.withResolvers<void>();
+    const failure = new Error('installation failed');
+    const events: ExecutionEventPayload[] = [];
+    const emit = async (event: ExecutionEventPayload) => {
+      events.push(event);
+      if (event.type === 'context.compacting' && event.stage === 'READY') {
+        ready.resolve();
+        await publish.promise;
+      }
+    };
+    const retainedResources = vi.fn(async () => {
+      throw failure;
+    });
+    const leaf = createExecutionCompaction({
+      mode: 'run',
+      sessionId: 'session',
+      executionId: 'execution',
+      turnId: 'turn',
+      model: { id: 'model', contextWindowTokens: 1000 },
+      messages,
+      pendingInputs: new Map(),
+      messageSources: new WeakMap(),
+      modelContext: {
+        worldState: worldState('g'),
+        replaceCompactMessages: unused,
+        adoptCompactCheckpoint: unused
+      },
+      resourceInput: { checkpoint: unused },
+      store: { compact: unused, append: unused },
+      coordinator,
+      rollouts: new CompactRollouts(messages, false),
+      boundary: () => messages.length,
+      updateBoundary: unused,
+      snapshotTools: () => [],
+      projectRequest: (history, tools) => ({ messages: history, tools }),
+      usage: () => undefined,
+      effort: () => 'low',
+      environment,
+      compose: async () => ({ text: 'system' }),
+      generate: async () => ({ summary: 'summary' }),
+      retainedResources,
+      withProjection: (action) => action(),
+      pendingDiscoveryNames: unused,
+      recordCommit: unused,
+      invalidateContext: unused,
+      ensureCompactTailSource: unused,
+      invalidateUsage: unused,
+      emit
+    });
+    const { start, wait } = createExecutionCompactionFlight({
+      coordinator,
+      executionId: 'execution',
+      manualId: undefined,
+      mode: 'run',
+      executionSignal: new AbortController().signal,
+      compactSignal: new AbortController().signal,
+      currentManual: () => false,
+      preparedId: leaf.preparedId,
+      compact: leaf.run,
+      perform: (input, run) => run(input, { signal: new AbortController().signal }),
+      emit
+    });
+    const flight = start({ async: true, manual: true });
+    await ready.promise;
+    const install = wait({ usePrepared: true });
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(retainedResources).not.toHaveBeenCalled();
+    } finally {
+      publish.resolve();
+      await expect(install).rejects.toBe(failure);
+    }
+    expect(events).toMatchObject([
+      { type: 'context.compacting', compactionId: flight.id, stage: 'GENERATING', async: true },
+      { type: 'context.compacting', compactionId: flight.id, stage: 'READY', async: true },
+      { type: 'context.compact_failed', compactionId: flight.id, async: true }
+    ]);
+  });
+
   it('does not commit a generated candidate when the source generation changes', async () => {
     const messages: SessionModelMessage[] = [
       { role: 'user', content: 'old' },

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CompactCoordinator } from '../../src/runtime/compaction/coordinator.js';
 import { createExecutionCompactionFlight } from '../../src/sdk/execution-compaction-flight.js';
+import type { ExecutionEventPayload } from '../../src/sdk/session-execution.js';
 
 describe('execution compaction flights', () => {
   it.each(['compact', 'run'] as const)(
@@ -55,47 +56,81 @@ describe('execution compaction flights', () => {
     await coordinator.checkpoint(true);
   });
 
-  it('joins an existing flight and publishes one waiting event', async () => {
-    const coordinator = new CompactCoordinator();
-    let finish!: () => void;
-    let entered!: () => void;
-    const started = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    const gate = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
-    const events: string[] = [];
-    let calls = 0;
-    const flight = createExecutionCompactionFlight({
-      coordinator,
-      executionId: 'execution',
-      manualId: undefined,
-      mode: 'run',
-      executionSignal: new AbortController().signal,
-      compactSignal: new AbortController().signal,
-      currentManual: () => false,
-      perform: (input, run) => run(input, { signal: new AbortController().signal }),
-      compact: async (_input, _signal, prepare) => {
-        calls++;
-        entered();
-        await gate;
-        await prepare();
-        return true;
-      },
-      emit: async (event) => {
-        events.push(event.type);
+  it.each([
+    ['generating', 'success', false],
+    ['ready', 'success', false],
+    ['generating', 'failure', false],
+    ['ready', 'failure', false],
+    ['settled', 'failure', false],
+    ['generating', 'failure', true]
+  ] as const)(
+    'joins an async flight that is %s at the hard gate, with %s (older candidate: %s)',
+    async (stage, outcome, hasOlderCandidate) => {
+      const coordinator = new CompactCoordinator();
+      const entered = Promise.withResolvers<void>();
+      const generation = Promise.withResolvers<void>();
+      const prepared = Promise.withResolvers<void>();
+      const failure = new Error('compact failed');
+      const events: ExecutionEventPayload[] = [];
+      let calls = 0;
+      const flight = createExecutionCompactionFlight({
+        coordinator,
+        executionId: 'execution',
+        manualId: undefined,
+        mode: 'run',
+        executionSignal: new AbortController().signal,
+        compactSignal: new AbortController().signal,
+        currentManual: () => false,
+        preparedId: () => (hasOlderCandidate ? 'older-candidate' : undefined),
+        perform: (input, run) => run(input, { signal: new AbortController().signal }),
+        compact: async (_input, _signal, prepare) => {
+          calls++;
+          entered.resolve();
+          await generation.promise;
+          if (outcome === 'failure' && stage !== 'ready') throw failure;
+          const install = prepare();
+          prepared.resolve();
+          await install;
+          if (outcome === 'failure') throw failure;
+          return true;
+        },
+        emit: async (event) => {
+          events.push(event);
+        }
+      });
+      const first = flight.start({
+        async: true,
+        ...(hasOlderCandidate ? { manual: true, focus: 'Keep the current evidence' } : {})
+      });
+      await entered.promise;
+      if (stage !== 'generating') {
+        generation.resolve();
+        if (stage === 'ready') await prepared.promise;
+        else await expect(first.result).rejects.toBe(failure);
       }
-    });
-    const first = flight.start({ async: true });
-    await started;
-    const joined = flight.wait();
-    finish();
-    await expect(joined).resolves.toBe(true);
-    await expect(first.result).resolves.toBe(true);
-    expect(calls).toBe(1);
-    expect(events).toEqual(['context.compacting']);
-  });
+      const joined = flight.wait({ usePrepared: true });
+      generation.resolve();
+      if (outcome === 'failure') await expect(joined).rejects.toBe(failure);
+      else await expect(joined).resolves.toBe(true);
+      expect(calls).toBe(1);
+      const waits = stage === 'generating';
+      expect(events).toEqual([
+        ...(waits
+          ? [{ type: 'context.compacting', compactionId: first.id, stage: 'WAITING', async: false }]
+          : []),
+        ...(outcome === 'failure'
+          ? [
+              expect.objectContaining({
+                type: 'context.compact_failed',
+                compactionId: first.id,
+                async: !waits
+              })
+            ]
+          : [])
+      ]);
+      expect(coordinator.pending).toBe(false);
+    }
+  );
 
   it('lets middleware remove focus without exposing or changing scheduling policy', async () => {
     const coordinator = new CompactCoordinator();

@@ -37,8 +37,8 @@ export function createExecutionCompactionFlight(ports: {
   ): Promise<{ changed: boolean }>;
   emit(event: ExecutionEventPayload): Promise<void>;
 }) {
-  // Only a hard-watermark wait turns a speculative failure into a blocking outcome.
-  let blockingSpeculationId: string | undefined;
+  // A flight started in the background becomes blocking only when we announce a wait for it.
+  let blockingFlightId: string | undefined;
   const start = (input: CompactInput = {}, waitedForCandidateId?: string) => {
     const preparedId = input.usePrepared ? ports.preparedId?.() : undefined;
     const id = preparedId ?? ports.manualId ?? randomUUID();
@@ -82,7 +82,7 @@ export function createExecutionCompactionFlight(ports: {
               async:
                 (input.async === true || preparedId !== undefined) &&
                 waitedForCandidateId !== id &&
-                blockingSpeculationId !== id,
+                blockingFlightId !== id,
               cancelled: linked.aborted
             });
           } catch {
@@ -104,10 +104,10 @@ export function createExecutionCompactionFlight(ports: {
       else {
         // Mark the flight as blocking before publication can yield to its READY path.
         waitedForCandidateId = speculativeId;
-        blockingSpeculationId = speculativeId;
+        blockingFlightId = speculativeId;
         await Promise.all([
           ports.coordinator.checkpoint(true).finally(() => {
-            blockingSpeculationId = undefined;
+            blockingFlightId = undefined;
           }),
           ports.emit({
             type: 'context.compacting',
@@ -118,20 +118,31 @@ export function createExecutionCompactionFlight(ports: {
         ]);
       }
     }
-    const usingPrepared =
-      (input.usePrepared || input.manual || ports.mode === 'compact') &&
-      ports.preparedId?.() !== undefined;
-    if (input.usePrepared && !usingPrepared && !ports.coordinator.pending) return false;
+    const candidateId =
+      input.usePrepared || input.manual || ports.mode === 'compact'
+        ? ports.preparedId?.()
+        : undefined;
+    if (input.usePrepared && candidateId === undefined && !ports.coordinator.pending) return false;
     const flight = start(input, waitedForCandidateId);
     if (input.async) return false;
-    if (!usingPrepared)
-      await ports.emit({
-        type: 'context.compacting',
-        compactionId: flight.id,
-        stage: 'WAITING',
-        async: false
-      });
-    return (await ports.coordinator.checkpoint(true)) ?? false;
+    // Automatic adoption keeps the candidate ID. If we joined a different flight, only
+    // that flight's checkpoint readiness can tell us whether generation is still pending.
+    const adoptingPrepared =
+      candidateId !== undefined && (!input.usePrepared || candidateId === flight.id);
+    const waits = !adoptingPrepared && !ports.coordinator.checkpointReady;
+    if (waits) blockingFlightId = flight.id;
+    try {
+      if (waits)
+        await ports.emit({
+          type: 'context.compacting',
+          compactionId: flight.id,
+          stage: 'WAITING',
+          async: false
+        });
+      return (await ports.coordinator.checkpoint(true)) ?? false;
+    } finally {
+      if (waits) blockingFlightId = undefined;
+    }
   };
   return { start, wait };
 }
