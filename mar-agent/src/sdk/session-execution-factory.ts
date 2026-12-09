@@ -541,10 +541,6 @@ export function createSessionExecutionFactory(ports: {
               }
         );
         const initialUsage = latestModelUsage(contextRecords, selectedModel.id);
-        const compactUserTokenLimit = Math.min(
-          20_000,
-          Math.floor(selectedModel.contextWindowTokens / 8)
-        );
         const reasoningEffort = input.reasoningEffort ?? selectedModel.defaultReasoningEffort;
         const catalogContext = {
           sessionId,
@@ -993,6 +989,7 @@ export function createSessionExecutionFactory(ports: {
             start: (value) => startCompact(value),
             wait: (value) => compactContext(value),
             preparedId: () => compactLeaf.preparedId(),
+            canReclaim: () => compactLeaf.canReclaim(),
             prepareAutomatic: () => prepareAutomaticCompact(),
             activeProcesses: async () => {
               const resources = await host.listSessionResources?.(sessionId).catch(() => undefined);
@@ -1026,7 +1023,6 @@ export function createSessionExecutionFactory(ports: {
             prepared: restorePreparedCompact(contextRecords, contextualWorldStateGeneration),
             coordinator: compactCoordinator,
             ensureCompactTailSource: () => sessionRuntime.ensureCompactTailSource(store),
-            userTokenLimit: compactUserTokenLimit,
             rollouts: modelContext.rollouts,
             boundary: () => contextCoordinator.boundary,
             updateBoundary: (value) => {
@@ -1377,8 +1373,8 @@ export function createSessionExecutionFactory(ports: {
             },
             recoverySignal: () => controller.signal,
             compactContext: () => compactContext({ overflowRecovery: true }),
-            afterModel: (continuing, closedPrefixLength, request) =>
-              modelLifecycle.afterModel(continuing, closedPrefixLength, request),
+            afterModel: (runningTools, closedPrefixLength, request) =>
+              modelLifecycle.afterModel(runningTools, closedPrefixLength, request),
             observeContextTokens: (tokens) => modelLifecycle.observeTokens(tokens),
             observeUsage: (usage) => modelLifecycle.observeUsage(usage),
             closeRollout: () =>

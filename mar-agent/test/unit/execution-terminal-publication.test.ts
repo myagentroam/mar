@@ -36,11 +36,14 @@ it('retains a committed idle input when its active projection fails and restores
   const projection = vi
     .spyOn(modelContext, 'createExecutionModelContext')
     .mockImplementation((ports) => {
-      const result = create(ports);
-      result.rememberInput = () => {
-        throw new Error('projection failed after input commit');
-      };
-      return result;
+      const messages = ports.restored.messages;
+      const push = messages.push.bind(messages);
+      vi.spyOn(messages, 'push').mockImplementation((...entries) => {
+        if (entries.some(({ content }) => content === 'committed-before-projection'))
+          throw new Error('projection failed after input commit');
+        return push(...entries);
+      });
+      return create(ports);
     });
   const submitted = await context.session!.submit({ text: 'committed-before-projection' });
   await vi.waitFor(async () => {

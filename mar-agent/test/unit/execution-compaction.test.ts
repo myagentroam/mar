@@ -41,14 +41,12 @@ describe('execution compaction', () => {
       messageSources: new WeakMap(),
       modelContext: {
         worldState: world,
-        compactInputs: () => [],
         replaceCompactMessages: unused,
         adoptCompactCheckpoint: unused
       },
       resourceInput: { checkpoint: unused },
       store: { compact, append: unused },
       coordinator: new CompactCoordinator(),
-      userTokenLimit: 100,
       rollouts: new CompactRollouts(messages, false),
       boundary: () => messages.length,
       updateBoundary: () => {},
@@ -117,7 +115,6 @@ describe('execution compaction', () => {
       messageSources: new WeakMap(),
       modelContext: {
         worldState: worldState('g'),
-        compactInputs: () => [],
         replaceCompactMessages: () => {
           throw failure;
         },
@@ -136,7 +133,6 @@ describe('execution compaction', () => {
         })
       },
       coordinator,
-      userTokenLimit: 100,
       rollouts: new CompactRollouts(messages, false),
       boundary: () => messages.length,
       updateBoundary: () => {},

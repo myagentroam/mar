@@ -126,6 +126,7 @@ export class ExecutionContextCoordinator {
       start(input?: ExecutionCompactInput): CompactFlight;
       wait(input?: ExecutionCompactInput): Promise<boolean>;
       preparedId(): string | undefined;
+      canReclaim(): boolean;
       prepareAutomatic(): void;
       activeProcesses(): Promise<ReadonlySet<string>>;
     }
@@ -179,6 +180,8 @@ export class ExecutionContextCoordinator {
   async ensureBudget(): Promise<void> {
     const { model, compact, window, signal, execution } = this.ports;
     if (model.tokens !== undefined && model.tokens >= compactWatermark(window)) {
+      // A scheduling watermark cannot reject a request when there is no raw prefix to reclaim.
+      if (!this.ports.canReclaim()) return;
       const canFallback = () => {
         signal.throwIfAborted();
         execution.assertContextValid();

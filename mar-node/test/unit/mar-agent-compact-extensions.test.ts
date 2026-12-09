@@ -645,8 +645,18 @@ describe('MAR Agent compact extension', () => {
     expect(handler).toBeTypeOf('function');
     generateModelText.mockResolvedValueOnce({ text: 'extension summary' });
     const signal = new AbortController().signal;
-    const result = (await handler?.(compactContext(), { signal })) as { summary: string };
-    expect(result).toEqual({ summary: 'extension summary' });
+    const result = (await handler?.(
+      compactContext({
+        userInputs: [{ content: 'Snapshot-only user request' }]
+      }),
+      { signal }
+    )) as {
+      summary: string;
+    };
+    expect(result).toEqual({
+      summary:
+        '## Recent user messages (from the summary snapshot, in message order)\n- Snapshot-only user request\n\n## Compact content\nextension summary'
+    });
     expect((generateModelText.mock.calls.at(-1)![0] as { signal: AbortSignal }).signal).toBe(
       signal
     );

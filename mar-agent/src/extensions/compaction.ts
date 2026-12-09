@@ -9,6 +9,8 @@ export type {
 import type { SessionModelMessage as ModelMessage } from '../session/model-request.js';
 import type { ModelUsage } from '../model/contracts.js';
 import { countModelTokens } from '../runtime/token-budget.js';
+import { compactUserInputs, type CompactUserInput } from '../runtime/compaction/history.js';
+export { composeCompactSummary, type CompactUserInput } from '../runtime/compaction/history.js';
 
 export interface ExtensionCompactMessage {
   readonly role: 'user' | 'assistant' | 'tool' | 'tool_call';
@@ -27,11 +29,20 @@ export interface ExtensionCompactContext {
   readonly reason: 'manual' | 'automatic';
   readonly messages: readonly ExtensionCompactMessage[];
   readonly focus?: string;
+  /** Model-generated handoff budget; the bounded quote section has a separate allowance. */
   readonly summaryTokenBudget: number;
+  /** Actual inputs from this snapshot in message order, with no retention policy applied. */
+  readonly userInputs?: readonly CompactUserInput[];
   /** Return the default compaction instructions used by Core, independent of model configuration. */
   readonly getPrompt: () => string;
   /** Private, bounded telemetry only; reporting never changes the generation result. */
   readonly reportDiagnostic?: (diagnostic: ExtensionCompactDiagnostic) => Promise<void>;
+}
+
+export function compactExtensionUserInputs(
+  history: readonly ModelMessage[]
+): readonly CompactUserInput[] {
+  return freeze(compactUserInputs(history));
 }
 /** Copy only neutral evidence; a hook never receives provider payloads or history ownership. */
 export function compactExtensionMessages(
@@ -139,8 +150,9 @@ export function compactExtensionResult(
     typeof value.summary !== 'string'
   )
     return undefined;
-  const summary = value.summary.trim();
-  if (!summary || countModelTokens(summary) > budget) return undefined;
+  const { summary } = value;
+  // Validate without changing the extension-owned handoff's formatting.
+  if (!summary.trim() || countModelTokens(summary) > budget) return undefined;
   if (!('usage' in value) || value.usage === undefined) return { summary };
   if (value.usage === null || typeof value.usage !== 'object' || Array.isArray(value.usage))
     return undefined;

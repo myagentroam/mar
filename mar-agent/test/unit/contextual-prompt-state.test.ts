@@ -651,8 +651,8 @@ describe('Contextual prompt state', () => {
       const context = createExecutionModelContext({
         restored: {
           messages: [{ role: 'user', content: 'task' }],
-          userMessages: [],
-          environmentState: undefined
+          environmentState: undefined,
+          rolloutBoundaries: [0]
         },
         initialContextualWorldState: initial,
         sessionId: 'session',

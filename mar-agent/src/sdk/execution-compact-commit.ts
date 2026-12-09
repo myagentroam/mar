@@ -11,10 +11,12 @@ export async function commitExecutionCompaction(input: {
   readonly signal: AbortSignal;
   readonly prefix: readonly SessionModelMessage[];
   readonly messages: readonly SessionModelMessage[];
+  retainFrom?(snapshotEnd: number): number;
   readonly generation: string | undefined;
   readonly messageSources: WeakMap<SessionModelMessage, SessionRecord>;
   draft(
-    translateTailAnchor: (index: number) => number
+    translateTailAnchor: (index: number) => number,
+    replacedPrefix: readonly SessionModelMessage[]
   ):
     | Omit<SessionStoreCompactInput, 'retainedModelContext' | 'inlineMediaState'>
     | Promise<Omit<SessionStoreCompactInput, 'retainedModelContext' | 'inlineMediaState'>>;
@@ -33,7 +35,11 @@ export async function commitExecutionCompaction(input: {
     )
       throw new AgentError('MAR_AGENT_COMPACT_STALE', 'The compaction prefix has changed.');
     if (input.prefix.length === 0) return undefined;
-    const pendingDiscovery = input.prefix.flatMap((message) => {
+    // Validate the full summary snapshot even when part of it is kept verbatim.
+    const retainedStart = input.retainFrom?.(input.prefix.length) ?? input.prefix.length;
+    const replacedPrefix =
+      retainedStart === input.prefix.length ? input.prefix : input.prefix.slice(0, retainedStart);
+    const pendingDiscovery = replacedPrefix.flatMap((message) => {
       const receipt = message.mcpDiscovery;
       if (!receipt) return [];
       const names = input.pendingDiscoveryNames(message);
@@ -45,12 +51,12 @@ export async function commitExecutionCompaction(input: {
     });
     const retained = [...pendingDiscovery];
     const tailAnchors = [retained.length];
-    for (const message of input.messages.slice(input.prefix.length)) {
+    for (const message of input.messages.slice(retainedStart)) {
       if (message.contextKind !== 'private' || message.role === 'provider') retained.push(message);
       tailAnchors.push(retained.length);
     }
     const translateTailAnchor = (index: number) =>
-      tailAnchors[Math.max(0, Math.min(index - input.prefix.length, tailAnchors.length - 1))]!;
+      tailAnchors[Math.max(0, Math.min(index - retainedStart, tailAnchors.length - 1))]!;
     const retainedModelContext = retained.map((message) => {
       const source = input.messageSources.get(message);
       const inputRef = message.metadata?.recordId;
@@ -84,7 +90,7 @@ export async function commitExecutionCompaction(input: {
     const record = await input.store.compact(
       input.sessionId,
       {
-        ...(await input.draft(translateTailAnchor)),
+        ...(await input.draft(translateTailAnchor, replacedPrefix)),
         inlineMediaState: input.checkpoint(retained),
         retainedModelContext
       },

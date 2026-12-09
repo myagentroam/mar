@@ -21,6 +21,7 @@ import { compactSnapshotAnchor } from '../../src/runtime/compaction/retained-con
 import { captureExecutionContext } from './support/checkpoint-context.js';
 import * as worldState from '../../src/runtime/context/world-state.js';
 import { ContextGcRuntime } from '../../src/runtime/context/gc-runtime.js';
+import { composeCompactSummary } from '../../src/extensions.js';
 
 const configuration: AgentModelConfiguration = {
   id: 'test',
@@ -174,8 +175,165 @@ async function fixture(
 }
 
 describe('asynchronous Compact', () => {
+  it.each([
+    { count: 7, largeTail: true, backfill: true },
+    { count: 8, largeTail: true, backfill: false },
+    { count: 10, largeTail: true, backfill: false },
+    { count: 10, largeTail: false, backfill: true }
+  ])(
+    'combines rollout and token backfill at install ($count closed, large tail: $largeTail)',
+    async ({ count, largeTail, backfill }) => {
+      const snapshotText = `Snapshot end ${'x'.repeat(4_000)}`;
+      const f = await fixture(
+        async (_request, index) => {
+          if (index === 1) return response(snapshotText, 8000, 'pause');
+          if (index <= count + 1) {
+            const reads = readCall(`suffix-${index - 1}`, index === count + 1 ? 9000 : 8100);
+            if (largeTail && index === 2)
+              return [
+                { type: 'text.completed', itemId: 'large-tail', text: 'y'.repeat(4_000) },
+                ...reads
+              ];
+            return reads;
+          }
+          return response('Finished.', 100);
+        },
+        async (_signal, snapshot) => {
+          expect(snapshot.messages.some(({ content }) => content === snapshotText)).toBe(true);
+          expect(snapshot.messages.some(({ content }) => content === 'New work')).toBe(true);
+          expect(snapshot.messages.some(({ callId }) => callId?.startsWith('suffix-'))).toBe(false);
+          return {
+            summary: composeCompactSummary('FIXED_HANDOFF', snapshot.userInputs!, {
+              maxMessages: 1,
+              maxTokens: 500
+            })
+          };
+        }
+      );
+      await f.closeRecentRollouts(8);
+      expect((await f.session.run({ prompt: 'New work' }).result()).status).toBe('completed');
+      expect(f.generations()).toBe(1);
+      const assertTail = (messages: ModelRequest['messages']) => {
+        const summaries = messages.filter(({ contextKind }) => contextKind === 'summary');
+        expect(summaries).toHaveLength(1);
+        expect(summaries[0]!.content).toContain('- New work\n\n## Compact content\nFIXED_HANDOFF');
+        expect(messages.filter(({ content }) => content === snapshotText)).toHaveLength(
+          backfill ? 1 : 0
+        );
+        // The fixed handoff can quote a user message whose rollout is backfilled intact.
+        expect(messages.filter(({ content }) => content === 'New work')).toHaveLength(
+          backfill ? 1 : 0
+        );
+        expect(messages.some(({ content }) => content.startsWith('Warm history '))).toBe(false);
+        for (let i = 1; i <= count; i++)
+          expect(
+            messages.filter(({ callId }) => callId === `suffix-${i}`).map(({ role }) => role)
+          ).toEqual(['tool_call', 'tool']);
+      };
+      assertTail(f.requests.at(-1)!.messages);
+      const store = await JsonlSessionStore.open(f.home);
+      try {
+        const records = (await store.readExecutionState(f.session.id)).contextRecords;
+        const prepared = (await store.read(f.session.id)).find(
+          ({ type }) => type === 'compact.prepared'
+        )!;
+        const installed = records.find(({ type }) => type === 'compact.completed')!;
+        expect(installed.payload).toHaveProperty(
+          'summary',
+          (prepared.payload as { summary: string }).summary
+        );
+        expect(installed.payload).not.toHaveProperty('replacementHistory');
+        const restored = await restoreMessages(store, f.session.id, records, {
+          includeImages: false
+        });
+        assertTail(restored.messages);
+      } finally {
+        await store.close();
+      }
+    }
+  );
+
+  it('backfills multiple short rollouts beyond the eight most recent and restores their boundaries', async () => {
+    const older = [
+      'Older history.',
+      ...Array.from({ length: 5 }, (_, i) => `older-${i}:${'x'.repeat(1_396)}`)
+    ];
+    const suffixCount = 9;
+    const f = await fixture(
+      (_request, index) => {
+        if (index <= older.length)
+          return response(older[index - 1]!, index === older.length ? 8000 : 100, 'pause');
+        if (index <= older.length + suffixCount)
+          return response(
+            'short suffix',
+            index === older.length + suffixCount ? 9000 : 8100,
+            'pause'
+          );
+        return response('Finished.', 100);
+      },
+      async () => ({ summary: 'SHORT_ROLLOUT_HANDOFF' })
+    );
+    expect((await f.session.run({ prompt: 'Continue development' }).result()).status).toBe(
+      'completed'
+    );
+    expect(f.generations()).toBe(1);
+    const assertTail = (messages: ModelRequest['messages']) => {
+      expect(
+        messages.filter(({ content }) => older.includes(content)).map(({ content }) => content)
+      ).toEqual(older.slice(-3));
+      expect(messages.filter(({ content }) => content === 'short suffix')).toHaveLength(
+        suffixCount
+      );
+    };
+    assertTail(f.requests.at(-1)!.messages);
+    const store = await JsonlSessionStore.open(f.home);
+    try {
+      const state = await store.readExecutionState(f.session.id);
+      const restored = await restoreMessages(store, f.session.id, state.contextRecords, {
+        includeImages: false
+      });
+      assertTail(restored.messages);
+      // Three backfilled rollouts, nine original suffix rollouts, and the final answer.
+      expect(restored.rolloutBoundaries).toHaveLength(14);
+    } finally {
+      await store.close();
+    }
+  });
+
+  it('reuses a prepared handoff on manual Compact without adding it to an unchanged history', async () => {
+    const ready = barrier();
+    const f = await fixture(
+      async (_request, index) => {
+        if (index === 1) return response('Closed snapshot answer', 8000, 'pause');
+        if (index === 2) {
+          await ready.promise;
+          return response('Post-snapshot answer', 100);
+        }
+        return response('Continued.', 100);
+      },
+      async () => ({ summary: 'MANUALLY_ADOPTED_HANDOFF' })
+    );
+    const append = JsonlSessionStore.prototype.append;
+    vi.spyOn(JsonlSessionStore.prototype, 'append').mockImplementation(async function (
+      this: JsonlSessionStore,
+      ...args
+    ) {
+      const record = await append.apply(this, args);
+      if (record.type === 'compact.prepared') ready.release();
+      return record;
+    });
+    expect((await f.session.run({ prompt: 'Task' }).result()).status).toBe('completed');
+    expect((await f.session.compact().result()).status).toBe('completed');
+    expect((await f.session.run({ prompt: 'Continue' }).result()).status).toBe('completed');
+    const messages = f.requests.at(-1)!.messages;
+    expect(f.generations()).toBe(1);
+    expect(messages.some(({ content }) => content.includes('MANUALLY_ADOPTED_HANDOFF'))).toBe(true);
+    expect(messages.some(({ content }) => content === 'Post-snapshot answer')).toBe(true);
+    expect(messages.some(({ content }) => content === 'Closed snapshot answer')).toBe(false);
+  });
+
   it.each([0, 1, 7, 8])(
-    'keeps all available recent rollouts when there is no older history (%i closed)',
+    'keeps all available raw history before the hard gate (%i already closed)',
     async (count) => {
       const f = await fixture(
         (request, index) => {
@@ -188,10 +346,8 @@ describe('asynchronous Compact', () => {
         async () => ({ summary: 'UNNEEDED_HANDOFF' })
       );
       if (count > 0) await f.closeRecentRollouts(count);
-      // A completed ninth rollout makes older history eligible at the next dispatch.
       expect((await f.session.run({ prompt: 'Read once' }).result()).status).toBe('completed');
       expect(f.host.events.some(({ type }) => type === 'context.compacted')).toBe(false);
-      if (count < 8) expect(f.generations()).toBe(0);
     }
   );
 
@@ -244,17 +400,20 @@ describe('asynchronous Compact', () => {
       expect((await reopened.run({ prompt: 'Recent task' }).result()).status).toBe('completed');
       expect(captured).toHaveLength(1);
       expect(captured[0]!.messages.some(({ content }) => content === prefix)).toBe(true);
-      expect(captured[0]!.messages.some(({ content }) => content.includes('protected-read-'))).toBe(
-        false
-      );
+      for (const id of pairIds)
+        expect(
+          captured[0]!.messages.filter(({ callId }) => callId === id).map(({ role }) => role)
+        ).toEqual(['tool_call', 'tool']);
+      const retainedPairs = hard ? pairIds : pairIds.slice(2);
       const assertPairs = (messages: ModelRequest['messages']) => {
         expect(messages.filter(({ contextKind }) => contextKind === 'summary')).toHaveLength(1);
         expect(messages.some(({ content }) => content === prefix)).toBe(false);
-        for (const id of pairIds)
-          expect(messages.filter(({ callId }) => callId === id).map(({ role }) => role)).toEqual([
-            'tool_call',
-            'tool'
-          ]);
+        for (const id of [...pairIds, 'prepare-with-large-tail', 'hard-gate'])
+          expect(messages.filter(({ callId }) => callId === id).map(({ role }) => role)).toEqual(
+            retainedPairs.includes(id) || (!hard && !pairIds.includes(id))
+              ? ['tool_call', 'tool']
+              : []
+          );
       };
       assertPairs(f.requests.at(-1)!.messages);
       const store = await JsonlSessionStore.open(f.home);
@@ -266,7 +425,8 @@ describe('asynchronous Compact', () => {
           { includeImages: false }
         );
         assertPairs(restored.messages);
-        expect(restored.rolloutBoundaries).toHaveLength(9);
+        // The eight kept rollouts plus the final answer are still individually addressable.
+        expect(restored.rolloutBoundaries).toHaveLength(10);
       } finally {
         await store.close();
       }
@@ -409,7 +569,7 @@ describe('asynchronous Compact', () => {
     }
   );
 
-  it('prepares after a completed Plan row and installs the same cut after reopen', async () => {
+  it('prepares after a completed Plan row and reuses the same snapshot after reopen', async () => {
     const plan = 'Plan introduction.\n<proposed_plan>\nInspect the design.\n</proposed_plan>';
     const ready = barrier();
     const captures: ExtensionCompactContext[] = [];
@@ -434,13 +594,14 @@ describe('asynchronous Compact', () => {
       if (record.type === 'compact.prepared') ready.release();
       return record;
     });
+    await f.closeRecentRollouts(1);
     const handle = f.session.plan({ prompt: 'Plan changes' });
     try {
       await vi.waitFor(() => expect(captures).toHaveLength(1));
       expect(captures[0]!.messages.some(({ content }) => content === plan)).toBe(true);
       expect(
-        captures[0]!.messages.some(({ content }) => content.includes('Protected rollout'))
-      ).toBe(false);
+        captures[0]!.messages.filter(({ content }) => content.startsWith('Protected rollout '))
+      ).toHaveLength(8);
     } finally {
       ready.release();
       expect(await handle.result()).toMatchObject({ status: 'completed' });
@@ -454,10 +615,16 @@ describe('asynchronous Compact', () => {
     });
     const messages = f.requests.at(-1)!.messages;
     expect(messages.some(({ content }) => content.includes('PLAN_HANDOFF'))).toBe(true);
-    expect(messages.filter(({ content }) => content.startsWith('Protected rollout '))).toHaveLength(
-      8
+    expect(messages.some(({ content }) => content.startsWith('Warm history '))).toBe(false);
+    expect(
+      messages
+        .filter(({ content }) => content.startsWith('Protected rollout '))
+        .map(({ content }) => content)
+    ).toEqual(Array.from({ length: 8 }, (_, i) => `Protected rollout ${i + 2}`));
+    expect(messages.some(({ content }) => content === 'Finished.')).toBe(true);
+    expect(messages.filter(({ content }) => content.includes('Inspect the design.'))).toHaveLength(
+      1
     );
-    expect(messages.some(({ content }) => content.includes('Inspect the design.'))).toBe(false);
   });
 
   it('anchors a candidate at live SDK context appended before the rollout closes', async () => {
@@ -484,8 +651,8 @@ describe('asynchronous Compact', () => {
       async (_signal, context) => {
         expect(context.messages.some(({ content }) => content === contextText)).toBe(true);
         expect(
-          context.messages.some(({ content }) => content.startsWith('Protected rollout '))
-        ).toBe(false);
+          context.messages.filter(({ content }) => content.startsWith('Protected rollout '))
+        ).toHaveLength(8);
         return { summary: 'APPEND_HANDOFF' };
       }
     );
@@ -498,6 +665,7 @@ describe('asynchronous Compact', () => {
       if (record.type === 'compact.prepared') persisted = true;
       return record;
     });
+    await f.closeRecentRollouts(1);
     const handle = f.session.run({ prompt: 'Continue work' });
     try {
       await vi.waitFor(() => expect(persisted).toBe(true));
@@ -512,10 +680,14 @@ describe('asynchronous Compact', () => {
       status: 'completed'
     });
     const messages = f.requests.at(-1)!.messages;
-    expect(messages.some(({ content }) => content === contextText)).toBe(false);
-    expect(messages.filter(({ content }) => content.startsWith('Protected rollout '))).toHaveLength(
-      8
-    );
+    expect(messages.filter(({ content }) => content === contextText)).toHaveLength(1);
+    expect(messages.some(({ content }) => content.startsWith('Warm history '))).toBe(false);
+    expect(
+      messages
+        .filter(({ content }) => content.startsWith('Protected rollout '))
+        .map(({ content }) => content)
+    ).toEqual(Array.from({ length: 8 }, (_, i) => `Protected rollout ${i + 2}`));
+    expect(messages.some(({ content }) => content === 'Finished.')).toBe(true);
   });
 
   it('rolls the preceding summary into the next candidate and leaves only the latest one active', async () => {
@@ -657,7 +829,10 @@ describe('asynchronous Compact', () => {
         const checkpoints = records.filter((r) => r.type === 'compact.completed');
         expect(checkpoints).toHaveLength(1);
         expect(checkpoints[0]).toMatchObject({
-          payload: { summary: focused ? 'HANDOFF_2' : 'HANDOFF_1', automatic: !manual }
+          payload: {
+            summary: expect.stringContaining(focused ? 'HANDOFF_2' : 'HANDOFF_1'),
+            automatic: !manual
+          }
         });
         expect(f.generations()).toBe(focused ? 2 : 1);
         const tail = manual
@@ -1155,7 +1330,7 @@ describe('asynchronous Compact', () => {
         );
         expect(checkpoints).toHaveLength(1);
         expect(checkpoints[0]).toMatchObject({
-          payload: { summary: 'DURABLE_BACKGROUND_CHECKPOINT' }
+          payload: { summary: expect.stringContaining('DURABLE_BACKGROUND_CHECKPOINT') }
         });
       } finally {
         await store.close();
@@ -1214,10 +1389,14 @@ describe('asynchronous Compact', () => {
     await f.session.run({ prompt: 'Seed objective' }).result();
     await f.closeRecentRollouts();
     const gcRun = vi.spyOn(ContextGcRuntime.prototype, 'run');
-    const seedAnswer = f.host.events.find(
+    const snapshotEnd = f.host.events.find(
+      (event) => event.type === 'message.completed' && event.text === 'Warm history 0'
+    );
+    const retainedStart = f.host.events.find(
       (event) => event.type === 'message.completed' && event.text === 'seed-answer'
     );
-    if (seedAnswer?.type !== 'message.completed') throw new Error('Missing seed answer.');
+    if (snapshotEnd?.type !== 'message.completed' || retainedStart?.type !== 'message.completed')
+      throw new Error('Missing closed rollout.');
     const handle = f.session.run({ prompt: 'Read twice and finish' });
     const result = handle.result();
     await generated.promise;
@@ -1237,7 +1416,7 @@ describe('asynchronous Compact', () => {
         (event) => event.type === 'context.compacting' && event.stage === 'GENERATING'
       )
     ).toMatchObject({
-      anchor: { kind: 'message', id: seedAnswer.itemId }
+      anchor: { kind: 'message', id: snapshotEnd.itemId }
     });
     release.release();
     expect(await result).toMatchObject({ status: 'completed', finalAnswer: 'finished' });
@@ -1248,7 +1427,7 @@ describe('asynchronous Compact', () => {
       )
     ).toHaveLength(1);
     expect(f.host.events.find((event) => event.type === 'context.compacted')).toMatchObject({
-      anchor: { kind: 'message', id: seedAnswer.itemId }
+      anchor: { kind: 'message', id: retainedStart.itemId }
     });
     for (const id of ['first-read', 'second-read']) {
       expect(
@@ -1289,9 +1468,6 @@ describe('asynchronous Compact', () => {
       expect(
         restored.messages.filter((message) => message.content === 'Read twice and finish')
       ).toHaveLength(1);
-      expect(
-        restored.userMessages.some((message) => message.content === 'Read twice and finish')
-      ).toBe(true);
       expect(records.filter((record) => record.type === 'compact.completed')).toHaveLength(1);
       const checkpoint = records.find((record) => record.type === 'compact.completed')!;
       expect(checkpoint.payload).toHaveProperty('snapshotMessageCount');
@@ -1447,8 +1623,8 @@ describe('asynchronous Compact', () => {
           restored.messages.filter((message) => message.content.includes('<mar_subagent_update'))
         ).toEqual(update);
         expect(
-          restored.userMessages.some((message) => message.content.includes('<mar_subagent_update'))
-        ).toBe(false);
+          restored.messages.find(({ contextKind }) => contextKind === 'summary')?.content
+        ).not.toContain('<mar_subagent_update');
       } finally {
         await store.close();
       }

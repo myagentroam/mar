@@ -9,14 +9,9 @@ import {
   replacementHistoryFromCheckpoint,
   inputMetadataFromRecord
 } from '../../session/record-projection.js';
-import type { CompactUserInput } from '../../session/record-contract.js';
-import { compactedHistoryMessages, continuationMessage } from '../compaction/history.js';
+import { compactedHistoryMessages, compactSummaryMessage } from '../compaction/history.js';
 import { restoreCompactTail } from '../compaction/retained-context.js';
-import {
-  appendRolloutEnd,
-  MODEL_ROLLOUT_CLOSED,
-  retainedRolloutOffsets
-} from '../compaction/rollouts.js';
+import { MODEL_ROLLOUT_CLOSED, retainedRolloutOffsets } from '../compaction/rollouts.js';
 import type { EnvironmentContextState } from './contracts.js';
 import { environmentContextUpdate, restoreEnvironmentState } from './environment.js';
 import {
@@ -72,7 +67,6 @@ export async function restoreMessages(
       (entry) => [entry.record.recordId, entry.message] as const
     )
   );
-  let userMessages: CompactUserInput[] = [];
   let ignoredImages = 0;
   let currentTurnUserIndex: number | undefined;
   let environmentState: EnvironmentContextState | undefined;
@@ -92,7 +86,7 @@ export async function restoreMessages(
       rolloutBaseline = messages.length;
     if (record.type === MODEL_ROLLOUT_CLOSED) {
       if (rolloutBoundaries.length === 0) rolloutBoundaries.push(rolloutBaseline);
-      appendRolloutEnd(rolloutBoundaries, messages.length);
+      rolloutBoundaries.push(messages.length);
     }
     if (
       (record.type === 'tool.completed' || record.type === 'tool.failed') &&
@@ -114,7 +108,6 @@ export async function restoreMessages(
     ) {
       const content = typeof payload.modelText === 'string' ? payload.modelText : payload.prompt;
       const metadata = inputMetadataFromRecord(inputRecord);
-      userMessages.push({ content, metadata });
       let images = [] as Awaited<ReturnType<RestoreStore['readInputImages']>>;
       if (options.includeImages)
         try {
@@ -165,28 +158,8 @@ export async function restoreMessages(
       environmentState = restoreEnvironmentState({ version: 1, state: payload.environment });
       if (environmentState) messages.push(environmentContextUpdate(environmentState)!);
       const history = replacementHistoryFromCheckpoint(record);
-      userMessages =
-        history
-          ?.filter((message) => message.kind !== 'summary')
-          .map((message) => ({
-            content: message.content,
-            ...(message.metadata
-              ? { metadata: { ...message.metadata } }
-              : message.kind === 'extension_input'
-                ? { metadata: { source: 'extension' as const } }
-                : {})
-          })) ?? [];
-      messages.push(
-        ...(history
-          ? compactedHistoryMessages(history)
-          : [
-              {
-                role: 'user' as const,
-                content: continuationMessage(compactSummary),
-                contextKind: 'summary' as const
-              }
-            ])
-      );
+      if (history) messages.push(...compactedHistoryMessages(history));
+      else messages.push(compactSummaryMessage(compactSummary));
       const retained = Array.isArray(payload.retainedModelContext)
         ? payload.retainedModelContext
         : [];
@@ -216,11 +189,6 @@ export async function restoreMessages(
             if (images.length) message.images = images;
           }
           messages.push(message);
-          if (message.role === 'user' && message.contextKind === undefined)
-            userMessages.push({
-              content: message.content,
-              ...(message.metadata ? { metadata: message.metadata } : {})
-            });
         }
       }
     } else if (record.type === 'context.environment') {
@@ -283,7 +251,6 @@ export async function restoreMessages(
     pendingInputs,
     environmentState,
     lastReprojectedContextRecordId,
-    userMessages,
     messages: paired,
     rolloutBoundaries: rolloutBoundaries.length ? rolloutBoundaries : [paired.length],
     ignoredImages,

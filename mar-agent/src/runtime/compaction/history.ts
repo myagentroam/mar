@@ -1,6 +1,6 @@
 import type { SessionModelMessage as ModelMessage } from '../../session/model-request.js';
 
-import type { CompactHistoryMessage, CompactUserInput } from '../../session/record-contract.js';
+import type { CompactHistoryMessage } from '../../session/record-contract.js';
 import { countModelTokens, truncateModelText } from '../token-budget.js';
 import { compactionPrompt } from '../../prompts/compact.js';
 
@@ -122,79 +122,64 @@ export function buildCompactionInput(
     .content;
 }
 
-export function retainCompactionUserMessages(
-  messages: readonly string[],
-  maxTokens: number
-): string[];
-export function retainCompactionUserMessages(
-  messages: readonly CompactUserInput[],
-  maxTokens: number
-): CompactUserInput[];
-export function retainCompactionUserMessages(
-  messages: readonly (string | CompactUserInput)[],
-  maxTokens: number
-): (string | CompactUserInput)[] {
-  const budget = Math.max(0, Math.floor(maxTokens));
-  let remaining = budget;
-  const selected: (string | CompactUserInput)[] = [];
-  for (let index = messages.length - 1; index >= 0 && remaining > 0; index--) {
+export interface CompactUserInput {
+  readonly content: string;
+  readonly source?: NonNullable<ModelMessage['metadata']>['source'];
+}
+
+/** Only actual inputs since the previous handoff, not its quotes or legacy receipts. */
+export function compactUserInputs(messages: readonly ModelMessage[]): CompactUserInput[] {
+  const inputs: CompactUserInput[] = [];
+  for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]!;
-    const content = typeof message === 'string' ? message : message.content;
-    const tokens = countModelTokens(content) + 8;
-    if (tokens <= remaining) {
-      selected.push(message);
-      remaining -= tokens;
-    } else {
-      const truncated = truncateModelText(content, Math.max(0, remaining - 8), 'user input');
-      if (truncated.content)
-        selected.push(
-          typeof message === 'string'
-            ? truncated.content
-            : {
-                ...message,
-                content: truncated.content,
-                metadata: {
-                  source: message.metadata?.source ?? 'user',
-                  ...message.metadata,
-                  truncated: true
-                }
-              }
-        );
-      break;
-    }
+    if (message.contextKind === 'summary') break;
+    if (message.role !== 'user' || message.contextKind !== undefined || !message.content) continue;
+    inputs.push({
+      content: message.content,
+      ...(message.metadata ? { source: message.metadata.source } : {})
+    });
   }
-  return selected.reverse();
+  return inputs.reverse();
 }
 
-export function buildCompactedHistory(
+/** Format already identified user inputs using the caller's own quote budget. */
+export function composeCompactSummary(
   summary: string,
-  userMessages: readonly (string | CompactUserInput)[],
-  maxUserTokens: number,
-  currentUserMessage?: string | CompactUserInput
-): CompactHistoryMessage[] {
-  return [
-    ...retainCompactionUserMessages(userMessages.map(asCompactInput), maxUserTokens).map(
-      asHistoryInput
-    ),
-    { role: 'user', content: continuationMessage(summary), kind: 'summary' },
-    ...(currentUserMessage === undefined
-      ? []
-      : [asHistoryInput(asCompactInput(currentUserMessage))])
-  ];
+  inputs: readonly CompactUserInput[],
+  budget: { readonly maxMessages: number; readonly maxTokens: number }
+): string {
+  const heading = '## Recent user messages (from the summary snapshot, in message order)\n';
+  const bodyHeading = '\n\n## Compact content\n';
+  let remaining = budget.maxTokens - countModelTokens(heading + bodyHeading);
+  const selected: string[] = [];
+  for (
+    let index = inputs.length - 1;
+    index >= 0 && remaining > 0 && selected.length < budget.maxMessages;
+    index--
+  ) {
+    const { content: input, source } = inputs[index]!;
+    const label =
+      source === 'extension' ? '[Extension] ' : source === 'parent_agent' ? '[Parent agent] ' : '';
+    const prefix = `- ${label}`;
+    const overhead = countModelTokens(`${prefix}\n\n`);
+    const { content, truncated } = truncateModelText(
+      input,
+      Math.max(0, remaining - overhead),
+      'user input'
+    );
+    if (content) {
+      selected.push(prefix + content);
+      remaining -= countModelTokens(content) + overhead;
+    }
+    if (truncated) break;
+  }
+  return selected.length
+    ? `${heading}${selected.reverse().join('\n\n')}${bodyHeading}${summary}`
+    : summary;
 }
 
-function asCompactInput(input: string | CompactUserInput): CompactUserInput {
-  return typeof input === 'string'
-    ? { content: input }
-    : { content: input.content, ...(input.metadata ? { metadata: { ...input.metadata } } : {}) };
-}
-
-function asHistoryInput(input: CompactUserInput): CompactHistoryMessage {
-  return {
-    ...input,
-    role: 'user',
-    kind: input.metadata?.source === 'extension' ? 'extension_input' : 'user_input'
-  };
+export function compactSummaryMessage(summary: string): ModelMessage {
+  return { role: 'user', content: continuationMessage(summary), contextKind: 'summary' };
 }
 
 export function compactedHistoryMessages(

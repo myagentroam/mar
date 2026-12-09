@@ -11,6 +11,7 @@ import { createAgentWithAdapter } from '../../src/sdk/agent.js';
 import type { Agent } from '../../src/sdk/types.js';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
 import { restoreMessages } from '../../src/runtime/context/restore.js';
+import { composeCompactSummary } from '../../src/extensions.js';
 
 const homes: string[] = [];
 const agents = new Set<Agent>();
@@ -209,7 +210,16 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
           attachSession(context) {
             context.hooks.intercept('compact.generate', (input) => {
               generatedInputs.push(input.messages.map((message) => message.content));
-              return { summary: `HANDOFF-${generatedInputs.length}` };
+              return {
+                summary: composeCompactSummary(
+                  `HANDOFF-${generatedInputs.length}`,
+                  input.userInputs!,
+                  {
+                    maxMessages: 2,
+                    maxTokens: 500
+                  }
+                )
+              };
             });
           }
         };
@@ -265,6 +275,8 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
         expect(generatedInputs[0]).toEqual(expect.arrayContaining(['seed-0', 'seed-3']));
 
         // A second Compact must not bring archived native items back into active history.
+        const keptNative =
+          trigger === 'automatic' ? [1, 2, 3].map((i) => nativeItem(protocol, i)) : [];
         if (trigger === 'manual') {
           expect((await session.compact().result()).status).toBe('completed');
           expect(generatedInputs).toHaveLength(2);
@@ -280,7 +292,7 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
             (payload.retainedModelContext ?? [])
               .filter((message) => message.role === 'provider')
               .map((message) => message.item)
-          ).toEqual([]);
+          ).toEqual(keptNative);
           const restored = await restoreMessages(store, session.id, state.contextRecords, {
             includeImages: false
           });
@@ -288,10 +300,15 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
             restored.messages
               .filter((message) => message.role === 'provider')
               .map((message) => message.item)
-          ).toEqual([]);
+          ).toEqual(keptNative);
+          const summary = restored.messages.filter(({ contextKind }) => contextKind === 'summary');
+          expect(summary).toHaveLength(1);
+          if (trigger === 'automatic')
+            expect(summary[0]!.content).toContain('- seed-2\n\n- seed-3');
+          expect(restored.messages.some((message) => message.content === 'seed-0')).toBe(false);
           for (const content of ['seed-2', 'seed-3'])
             expect(restored.messages.filter((message) => message.content === content)).toHaveLength(
-              1
+              trigger === 'automatic' ? 1 : 0
             );
         } finally {
           await store.close();
@@ -308,7 +325,7 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
             .at(-1)!
             .messages.filter((message) => message.role === 'provider')
             .map((message) => message.item)
-        ).toEqual([]);
+        ).toEqual(keptNative);
       }
     );
   }

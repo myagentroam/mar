@@ -16,7 +16,7 @@ import {
 import { loadAgentInstructions } from '../../src/runtime/context/instructions.js';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
 import { restoreMessages } from '../../src/runtime/context/restore.js';
-import { buildCompactedHistory } from '../../src/runtime/compaction/history.js';
+import { compactUserInputs, composeCompactSummary } from '../../src/runtime/compaction/history.js';
 
 const execFileAsync = promisify(execFile);
 const roots: string[] = [];
@@ -657,9 +657,9 @@ describe('AGENTS model context', () => {
       await store.close();
       expect(JSON.stringify(records)).not.toContain(marker);
       expect(JSON.stringify(records)).not.toContain('retained-process');
-      expect(records.find((record) => record.type === 'compact.completed')?.payload.summary).toBe(
-        'durable summary'
-      );
+      expect(
+        records.find((record) => record.type === 'compact.completed')?.payload.summary
+      ).toContain('## Compact content\ndurable summary');
       const postCompactRequest = adapter.requests.at(-1);
       expect(postCompactRequest?.toolChoice).not.toBe('none');
       expect(postCompactRequest?.messages).toEqual(
@@ -838,7 +838,10 @@ describe('AGENTS model context', () => {
         (message) => message.metadata?.source === 'user'
       );
       expect(ruleIndex).toBeGreaterThanOrEqual(0);
-      expect(ruleIndex).toBeLessThan(userIndex);
+      const summaryIndex = resumed.messages.findIndex(
+        ({ contextKind }) => contextKind === 'summary'
+      );
+      expect(ruleIndex).toBeLessThan(mode === 'mid-turn' ? summaryIndex : userIndex);
       expect(
         resumed.messages.filter((message) =>
           message.content.includes('# Retained Session resources')
@@ -849,9 +852,10 @@ describe('AGENTS model context', () => {
       expect(resumed.messages.filter((message) => message.contextKind === 'summary')).toHaveLength(
         1
       );
-      expect(resumed.messages[userIndex]?.content).toBe(
-        mode === 'mid-turn' ? 'REAL_ORDER_INPUT' : 'LATEST_ORDER_INPUT'
-      );
+      if (mode === 'mid-turn') {
+        expect(userIndex).toBe(-1);
+        expect(resumed.messages[summaryIndex]?.content).toContain('- REAL_ORDER_INPUT');
+      } else expect(resumed.messages[userIndex]?.content).toBe('LATEST_ORDER_INPUT');
       const reopenedAgent = await createMarAgent(
         { ...options, host: new LocalAgentHost({ homeDirectory: home, workspace }) },
         () => adapter
@@ -902,9 +906,18 @@ describe('AGENTS model context', () => {
       const restored = await restoreMessages(store, session.id, await store.read(session.id), {
         includeImages: false
       });
-      expect(restored.userMessages).toEqual([
-        { content: 'MODEL_INPUT', metadata: { source: 'user', recordId: user.recordId } },
+      expect(
+        restored.messages.filter(
+          ({ role, contextKind }) => role === 'user' && contextKind === undefined
+        )
+      ).toEqual([
         {
+          role: 'user',
+          content: 'MODEL_INPUT',
+          metadata: { source: 'user', recordId: user.recordId }
+        },
+        {
+          role: 'user',
           content: 'EXTENSION_INPUT',
           metadata: { source: 'extension', recordId: extension.recordId, extensionId: 'fixture' }
         }
@@ -914,23 +927,30 @@ describe('AGENTS model context', () => {
           .filter((message) => message.contextKind === 'contextual')
           .map((message) => message.content)
       ).toEqual(['ATTACHED_CONTEXT', 'INJECTED_CONTEXT', 'APPENDED_NOTE']);
-      const history = buildCompactedHistory('source summary', restored.userMessages, 20_000);
-      expect(history.map((message) => message.kind)).toEqual([
-        'user_input',
-        'extension_input',
-        'summary'
-      ]);
-      await store.compact(session.id, { summary: 'source summary', replacementHistory: history });
+      const summary = composeCompactSummary(
+        'source summary',
+        compactUserInputs(restored.messages),
+        {
+          maxMessages: 20,
+          maxTokens: 10_000
+        }
+      );
+      expect(summary).toContain('- MODEL_INPUT\n\n- [Extension] EXTENSION_INPUT');
+      for (const text of ['display input', 'ATTACHED_CONTEXT', 'INJECTED_CONTEXT', 'APPENDED_NOTE'])
+        expect(summary).not.toContain(text);
+      await store.compact(session.id, { summary });
       const resumed = await restoreMessages(
         store,
         session.id,
         (await store.readExecutionState(session.id)).contextRecords,
         { includeImages: false }
       );
-      expect(resumed.userMessages).toEqual(restored.userMessages);
-      expect(
-        resumed.messages.filter((message) => message.metadata?.recordId === user.recordId)
-      ).toHaveLength(1);
+      expect(resumed.messages).toEqual([
+        expect.objectContaining({
+          contextKind: 'summary',
+          content: expect.stringContaining(summary)
+        })
+      ]);
       expect(resumed.messages.some((message) => message.content === 'display input')).toBe(false);
     } finally {
       await store.close();

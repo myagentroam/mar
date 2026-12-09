@@ -970,15 +970,22 @@ describe('context GC runtime integration', () => {
       )!;
       expect(latestMessage.payload).toMatchObject({ itemId: 'latest-message-before-gc' });
       expect(compact.executionId).toBe(latestMessage.executionId);
-      const compacting = host.events.filter(
-        (event) => event.type === 'context.compacting' && event.stage === 'GENERATING'
-      );
-      expect(compacting).toHaveLength(1);
-      for (const event of compacting)
-        expect(event).toMatchObject({
-          executionId: latestMessage.executionId,
-          anchor: { kind: 'tool', id: 'thought-before-compact' }
-        });
+      expect(records.filter(({ type }) => type === 'compact.completed')).toHaveLength(1);
+      const installed = host.events.find((event) => event.type === 'context.compacted');
+      expect(installed?.type).toBe('context.compacted');
+      // GC can supersede a speculative candidate. Inspect generation for the one actually installed.
+      expect(
+        host.events.find(
+          (event) =>
+            event.type === 'context.compacting' &&
+            event.stage === 'GENERATING' &&
+            installed?.type === 'context.compacted' &&
+            event.compactionId === installed.compactionId
+        )
+      ).toMatchObject({
+        executionId: latestMessage.executionId,
+        anchor: { kind: 'tool', id: 'thought-before-compact' }
+      });
     } finally {
       await store.close();
     }

@@ -2723,26 +2723,7 @@ describe('agent runtime', () => {
         expect.objectContaining({
           type: 'compact.completed',
           payload: expect.objectContaining({
-            summary: 'answer-3',
-            replacementHistory: [
-              {
-                role: 'user',
-                content: 'first',
-                kind: 'user_input',
-                metadata: {
-                  source: 'user',
-                  recordId: expect.any(String),
-                  clientMessageId: 'client-first'
-                }
-              },
-              {
-                role: 'user',
-                content: 'second',
-                kind: 'user_input',
-                metadata: { source: 'user', recordId: expect.any(String) }
-              },
-              { role: 'user', content: expect.stringContaining('answer-3'), kind: 'summary' }
-            ],
+            summary: expect.stringContaining('- first\n\n- second\n\n## Compact content\nanswer-3'),
             boundarySequence: expect.any(Number),
             automatic: false,
             modelId: model.id
@@ -2776,44 +2757,20 @@ describe('agent runtime', () => {
     });
     expect(restoredSummary?.content).toContain('a factual handoff, not a new user request');
     expect(
-      adapter.requests[3]?.messages
-        .filter((message) => message.metadata?.source === 'user')
-        .slice(0, 2)
-    ).toEqual([
-      {
-        role: 'user',
-        content: 'first',
-        metadata: { source: 'user', recordId: expect.any(String), clientMessageId: 'client-first' }
-      },
-      {
-        role: 'user',
-        content: 'second',
-        metadata: { source: 'user', recordId: expect.any(String) }
-      }
-    ]);
+      adapter.requests[3]?.messages.filter((message) => message.metadata?.source === 'user')
+    ).toEqual([expect.objectContaining({ content: 'after compact' })]);
     const reopened = await agent.openSession(sessionId);
     await reopened.compact({ prompt: 'Keep task facts, not this control instruction.' }).result();
     await reopened.run({ prompt: 'continue again' }).result();
     const lastRequest = adapter.requests.at(-1)!;
-    expect(
-      lastRequest.messages.filter((message) => message.metadata?.source === 'user').slice(0, 3)
-    ).toEqual([
-      {
-        role: 'user',
-        content: 'first',
-        metadata: { source: 'user', recordId: expect.any(String), clientMessageId: 'client-first' }
-      },
-      {
-        role: 'user',
-        content: 'second',
-        metadata: { source: 'user', recordId: expect.any(String) }
-      },
-      {
-        role: 'user',
-        content: 'after compact',
-        metadata: { source: 'user', recordId: expect.any(String) }
-      }
+    expect(lastRequest.messages.filter((message) => message.metadata?.source === 'user')).toEqual([
+      expect.objectContaining({ content: 'continue again' })
     ]);
+    const latestSummary = lastRequest.messages.find(
+      ({ contextKind }) => contextKind === 'summary'
+    )?.content;
+    expect(latestSummary).toContain('- after compact');
+    expect(latestSummary).not.toContain('- first');
     expect(lastRequest.messages.map((message) => message.content).join('\n')).not.toContain(
       'Keep task facts'
     );
@@ -4144,17 +4101,18 @@ describe('agent runtime', () => {
       'summary'
     );
     const continuedRequest = adapter.requests.at(-1)!;
-    expect(baseMessages(continuedRequest)).toHaveLength(5);
+    expect(baseMessages(continuedRequest)).toHaveLength(4);
     expect(continuedRequest.messages[0]?.content).toContain(
       'replace all previously provided AGENTS.md instructions'
     );
     expect(continuedRequest.messages[0]?.content).toContain('MID_COMPACT_RULE');
     expect(continuedRequest.messages[1]?.content).toContain('processId: retained-process');
     expect(continuedRequest.messages[2]?.content).toContain(`<cwd>${workspace}</cwd>`);
-    expect(continuedRequest.messages[3]?.content).toBe(
-      'inspect the large file only as far as useful'
+    expect(continuedRequest.messages[3]).toMatchObject({ contextKind: 'summary' });
+    expect(continuedRequest.messages[3]?.content).toContain(
+      '- inspect the large file only as far as useful'
     );
-    expect(continuedRequest.messages[4]?.content).toContain('bounded exploration summary');
+    expect(continuedRequest.messages[3]?.content).toContain('bounded exploration summary');
     const compactRequest = adapter.requests.find((request) => request.toolChoice === 'none')!;
     expect(JSON.stringify(compactRequest.messages)).not.toContain('<mar_environment>');
     expect(JSON.stringify(compactRequest.messages)).not.toContain('retained-process');
@@ -4185,12 +4143,19 @@ describe('agent runtime', () => {
       () => adapter
     );
     const session = await agent.createSession({ workspace, title: 'Usage calibrated' });
-    const result = await session.run({ prompt: 'alpha beta gamma delta '.repeat(6_000) }).result();
+    const handle = session.run({ prompt: 'alpha beta gamma delta '.repeat(6_000) });
+    const events = [];
+    for await (const event of handle) events.push(event);
+    const result = await handle.result();
     expect(result).toMatchObject({
       status: 'completed',
       finalAnswer: 'continued from calibrated usage'
     });
-    expect(adapter.requests.some((request) => request.toolChoice === 'none')).toBe(false);
+    // A large rollout can move the preparation watermark, but only provider usage can trigger install.
+    expect(events.some(({ type }) => type === 'context.compacted')).toBe(false);
+    expect(
+      adapter.requests.at(-1)!.messages.some(({ contextKind }) => contextKind === 'summary')
+    ).toBe(false);
     await agent.dispose();
   });
 
@@ -4797,7 +4762,7 @@ describe('agent runtime', () => {
       expect.objectContaining({
         type: 'compact.completed',
         payload: expect.objectContaining({
-          summary: 'switched model summary',
+          summary: expect.stringContaining('## Compact content\nswitched model summary'),
           automatic: true,
           modelId: targetModel.id
         })

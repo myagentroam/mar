@@ -112,6 +112,34 @@ async function fixture(
 }
 
 describe('Compact triggers', () => {
+  it.each([false, true])(
+    'skips the watermark with no reclaimable raw history (provider overflow: %s)',
+    async (overflow) => {
+      const f = await fixture((_request, index) => {
+        if (index === 1) return response('old answer', 100);
+        if (index === 2)
+          return [
+            { type: 'usage', usage: { inputTokens: 9000, contextInputTokens: 9000 } },
+            { type: 'completed', reason: 'pause' }
+          ];
+        if (index === 3 && overflow)
+          throw new AgentError(
+            'context_length_exceeded',
+            'The request exceeds the context window.'
+          );
+        return response('continued', 100);
+      }, configuration);
+      expect((await f.session.run({ prompt: 'Old task' }).result()).status).toBe('completed');
+      expect((await f.session.compact().result()).status).toBe('completed');
+      expect(await f.session.run({ prompt: 'New task' }).result()).toMatchObject({
+        status: 'completed',
+        finalAnswer: 'continued'
+      });
+      expect(f.generations()).toBe(overflow ? 2 : 1);
+      expect(f.requests).toHaveLength(overflow ? 4 : 3);
+    }
+  );
+
   it.each(['watermark', 'overflow'] as const)(
     'reclaims old history without summarizing pending input and its context after %s',
     async (trigger) => {
