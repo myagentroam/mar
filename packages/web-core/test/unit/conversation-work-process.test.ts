@@ -778,6 +778,37 @@ describe('Conversation work process blocks', () => {
     expect(flatManual?.entries[0]?.displayItem.id).toBe('manual');
   });
 
+  it('keeps reasoning and task snapshots aggregated around visible compaction in the same process', () => {
+    const group = { id: 'work' };
+    const reasoning = (id: string, isStart = false) =>
+      item(id, 'reasoning', {
+        processGroup: { ...group, ...(isStart ? { isStart: true as const } : {}) },
+        payload: { sections: [{ text: id }] }
+      });
+    const todo = (id: string) =>
+      item(id, 'todo_list', {
+        processGroup: group,
+        payload: { items: [{ text: id, status: 'PENDING' }] }
+      });
+    const [work] = conversationWorkProcessBlocks([
+      turn([
+        reasoning('before', true),
+        todo('old-tasks'),
+        item('compact', 'context_compaction', {
+          processGroup: group,
+          payload: { phase: 'COMPLETED', trigger: 'AUTOMATIC' }
+        }),
+        reasoning('after'),
+        todo('new-tasks')
+      ])
+    ]);
+    expect(work?.entries.map(({ displayItem }) => displayItem)).toMatchObject([
+      { type: 'item', id: 'compact' },
+      { type: 'reasoning_group', items: [{ id: 'before' }, { id: 'after' }] },
+      { type: 'item', id: 'new-tasks' }
+    ]);
+  });
+
   it('only renders the footer of the mounted session when turn ids coincide', () => {
     const first = turn([item('first', 'command_execution')]);
     const second = turn([item('second', 'command_execution')], { sessionId: 'session-2' });

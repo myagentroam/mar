@@ -46,7 +46,11 @@ test('renders live and reopened compaction with the same work grouping and stand
     await expect(manual).toBeVisible();
     await expect(process.locator(automatic)).toHaveCount(1);
     await expect(process.locator(manual)).toHaveCount(0);
-    await expect(process).toContainText('Work continued');
+    const reasoning = process.locator('.reasoning-group');
+    await expect(reasoning).toHaveCount(1);
+    await expect(reasoning.locator('summary')).toContainText('Work continued');
+    await reasoning.locator('summary').click();
+    await expect(reasoning).toContainText('Work started');
     await expect(automatic).toHaveText(await manual.innerText());
     return await automatic.innerText();
   };

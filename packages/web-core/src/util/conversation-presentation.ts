@@ -297,12 +297,13 @@ export function aggregateConversationDisplayItems(
       taskListIndex = undefined;
     }
     groupId = item.processGroup?.id;
-    // Independent tool rows and task lists do not split categories in the same process.
+    // Compact, independent tool rows and task lists do not split categories in the same process.
     if (
       groupId &&
       entry.type === 'item' &&
       item.permissionStop === undefined &&
-      (item.kind === 'todo_list' ||
+      (item.kind === 'context_compaction' ||
+        item.kind === 'todo_list' ||
         (item.kind === 'tool_call' && toolPresentation(item.payload) !== undefined))
     ) {
       if (item.kind === 'todo_list') {

@@ -60,6 +60,9 @@ export function conversationSegments(turn: NodeConversationTurn): ConversationSe
   return groups.map((items, index) => {
     const id = `${prefix}:segment:${index}`;
     const latest = index === groups.length - 1;
+    // A maintenance row beside real work carries its own timestamps, not the Segment boundary.
+    const first = items.find((item) => item.kind !== 'context_compaction') ?? items[0];
+    const last = items.findLast((item) => item.kind !== 'context_compaction') ?? items.at(-1);
     const projectedItems = items.map(({ sourceItemId: _sourceItemId, ...item }) => ({
       ...item,
       runId: turn.runId,
@@ -75,10 +78,8 @@ export function conversationSegments(turn: NodeConversationTurn): ConversationSe
       status: (latest ? turn.status : 'SUCCEEDED') as ConversationSegment['status'],
       ...(turn.rewind === undefined ? {} : { rewind: turn.rewind }),
       items: projectedItems,
-      startedAt: projectedItems[0]?.startedAt ?? turn.startedAt,
-      completedAt: latest
-        ? (turn.completedAt ?? null)
-        : (projectedItems.at(-1)?.completedAt ?? null)
+      startedAt: first?.startedAt ?? turn.startedAt,
+      completedAt: latest ? (turn.completedAt ?? null) : (last?.completedAt ?? null)
     };
   });
 }
