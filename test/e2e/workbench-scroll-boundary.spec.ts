@@ -25,18 +25,19 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
-for (const width of [1280, 390]) {
-  test(`Workbench inbox leads navigation at ${width}px`, async ({ page }, testInfo) => {
+for (const { width, theme } of [
+  { width: 1280, theme: 'dark' },
+  { width: 1280, theme: 'daylight' },
+  { width: 390, theme: 'daylight' }
+]) {
+  test(`Workbench inbox leads navigation at ${width}px in ${theme}`, async ({ page }, testInfo) => {
     const mobile = width < 768;
     await page.setViewportSize({ width, height: 640 });
     await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
     await page.route('**/api/auth/me', (route) =>
       json(route, { authenticated: true, userId: 1, username: 'admin', isAdmin: true })
     );
-    await page.addInitScript(
-      (theme) => localStorage.setItem('mar.theme', theme),
-      mobile ? 'daylight' : 'dark'
-    );
+    await page.addInitScript((value) => localStorage.setItem('mar.theme', value), theme);
     await page.route('**/api/notifications', (route) => {
       const now = Date.now();
       return json(route, {
@@ -65,7 +66,11 @@ for (const width of [1280, 390]) {
     const navigation = rail.getByRole('navigation', { name: '主导航', exact: true });
     const inbox = navigation.getByRole('button', { name: '会话与通知', exact: true });
     const work = navigation.getByRole('button', { name: '工作', exact: true });
+    const divider = navigation.locator('.activity-rail-divider');
     await expect(navigation.getByRole('button').first()).toHaveAccessibleName('会话与通知');
+    const root = page.locator('html');
+    if (theme === 'dark') await expect(root).toHaveAttribute('data-theme', 'dark');
+    else await expect(root).not.toHaveAttribute('data-theme', 'dark');
     await expect(work).toHaveAttribute('aria-current', 'page');
     await expect(inbox).toHaveAttribute('aria-expanded', 'false');
     await expect(inbox.locator('.activity-entry-count')).toHaveText('1');
@@ -73,13 +78,22 @@ for (const width of [1280, 390]) {
     const inboxBox = (await inbox.boundingBox())!;
     const workBox = (await work.boundingBox())!;
     if (mobile) {
+      await expect(divider).toHaveCount(0);
       expect(inboxBox.x + inboxBox.width).toBeLessThanOrEqual(workBox.x);
       expect(Math.abs(inboxBox.y - workBox.y)).toBeLessThanOrEqual(1);
     } else {
-      expect(inboxBox.y + inboxBox.height).toBeLessThanOrEqual(workBox.y);
+      await expect(divider).toBeVisible();
+      const line = (await divider.boundingBox())!;
+      expect(line.height).toBe(1);
+      expect(line.width).toBeLessThan(inboxBox.width);
+      expect(line.x + line.width / 2).toBeCloseTo(inboxBox.x + inboxBox.width / 2, 0);
+      const gapAbove = line.y - (inboxBox.y + inboxBox.height);
+      const gapBelow = workBox.y - (line.y + line.height);
+      expect(gapAbove).toBeGreaterThan(0);
+      expect(gapBelow - gapAbove).toBeCloseTo(3, 0);
     }
     await page.screenshot({
-      path: testInfo.outputPath(mobile ? 'inbox-mobile.png' : 'inbox-desktop.png'),
+      path: testInfo.outputPath(mobile ? 'inbox-mobile.png' : `inbox-desktop-${theme}.png`),
       clip: { x: 0, y: 0, width: mobile ? width : 540, height: mobile ? 132 : 630 }
     });
     await inbox.click();

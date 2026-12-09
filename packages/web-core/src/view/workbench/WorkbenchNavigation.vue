@@ -364,6 +364,7 @@ function runBlankMenuCommand(command: string): void {
         @cancel-upload="emit('cancelUpload', $event)"
         @remove-upload="emit('removeUpload', $event)"
       />
+      <span v-if="!mobileViewport" class="activity-rail-divider" aria-hidden="true" />
       <template v-for="item in navigationItems" :key="item.id">
         <div
           v-if="$slots.notes && item.id === 'management'"
@@ -797,6 +798,15 @@ function runBlankMenuCommand(command: string): void {
 
   .activity-rail nav > * {
     pointer-events: auto;
+  }
+
+  .activity-rail nav > .activity-rail-divider {
+    flex: none;
+    align-self: center;
+    inline-size: 1.75rem;
+    margin-block-end: 3px;
+    border-block-start: 1px solid var(--mar-border-subtle);
+    pointer-events: none;
   }
 
   .documentation-icon {
