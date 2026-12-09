@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/markdown-preview",
-  "version": "0.16.23",
+  "version": "0.16.24",
   "private": true,
   "type": "module",
   "exports": {
