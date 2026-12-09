@@ -888,7 +888,7 @@ describe('Node Conversation Segment', () => {
     const emitRealtime = vi.spyOn(internals.nativeSessionWatchService, 'emitRealtime');
     const session = internals.runtime.createAgentSession({
       workspaceId: workspace.id,
-      runner: 'codex',
+      runner: withCompact ? 'mar-agent' : 'codex',
       cwd: workspace.path
     });
     const run = internals.runtime.createMessageRun({
@@ -899,6 +899,13 @@ describe('Node Conversation Segment', () => {
     internals.emitRunEvent(run.id, 'run.started', {}, 'STARTING');
     internals.emitRunEvent(run.id, 'run.running', {}, 'RUNNING');
     internals.emitRunEvent(run.id, 'text.delta', { text: 'Completed' });
+    if (withCompact)
+      internals.emitConversationItem(run.id, {
+        itemId: 'compact',
+        kind: 'context_compaction',
+        status: 'IN_PROGRESS',
+        payload: { phase: 'STARTED', mode: 'BLOCKING', stage: 'WAITING' }
+      });
     internals.emitConversationItem(run.id, {
       itemId: 'tool-1',
       kind: 'tool_call',
@@ -969,17 +976,39 @@ describe('Node Conversation Segment', () => {
     });
     expect(snapshots).toHaveLength(withCompact ? 1 : 0);
     if (withCompact) {
+      const markers = emitRealtime.mock.calls.flatMap(([, event]) => {
+        const payload = event.payload as {
+          item?: { kind: string; segmentIndex: number; status: string };
+          segments?: Array<{
+            index: number;
+            items: Array<{ kind: string; status: string }>;
+          }>;
+        };
+        return [
+          ...(payload.item?.kind === 'context_compaction'
+            ? [[payload.item.segmentIndex, payload.item.status]]
+            : []),
+          ...(payload.segments ?? []).flatMap(({ index, items }) =>
+            items.flatMap(({ kind, status }) =>
+              kind === 'context_compaction' ? [[index, status]] : []
+            )
+          )
+        ];
+      });
+      expect(markers).toEqual([
+        [0, 'IN_PROGRESS'],
+        [1, 'COMPLETED']
+      ]);
       const items = snapshots[0]?.items ?? [];
       expect(items.map(({ kind }) => kind)).toEqual([
         'tool_call',
-        'context_compaction',
         'tool_call',
-        'assistant_message'
+        'assistant_message',
+        'context_compaction'
       ]);
       expect(items[0]?.processGroup).toMatchObject({ isStart: true });
-      expect(items[1]?.processGroup).toBeUndefined();
-      expect(items[2]?.processGroup).toMatchObject({ isStart: true });
-      expect(items[2]?.processGroup?.id).not.toBe(items[0]?.processGroup?.id);
+      expect(items[1]?.processGroup).toEqual({ id: items[0]?.processGroup?.id });
+      expect(items[3]?.processGroup).toBeUndefined();
     }
     disconnectTestSocket(connector);
     connector.stop();
@@ -989,7 +1018,7 @@ describe('Node Conversation Segment', () => {
     verifyStreamedSegments(false);
   });
 
-  it('converges realtime Segments when Compact is inserted at an earlier anchor', () => {
+  it('converges realtime Segments at Compact installation, not the earlier wait or anchor', () => {
     verifyStreamedSegments(true);
   });
 

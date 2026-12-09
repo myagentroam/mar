@@ -7,6 +7,11 @@ import {
 } from './conversation-normalizer.js';
 import { publicGoalHistoryText } from '../../service/goal-runtime.js';
 import { boundedConversationItemId } from '../normalization.js';
+import {
+  activeConversationItem,
+  completedStatusForRun
+} from '../../session/runtime/conversation-projection.js';
+import { installsBlockedCompaction } from '../../session/runtime/work-process.js';
 
 interface MarAgentHistoryProjectionOptions {
   readonly registerInputImages?: (
@@ -59,7 +64,9 @@ export function projectMarAgentHistory(
   };
   const replace = (turn: MarAgentHistoryTurn, item: NodeConversationItem) => {
     const existing = turn.itemsById.get(item.id);
-    // Replacing a Map value keeps the item's first insertion position.
+    // Ordinary updates keep their first position. An installed Compact is a new boundary.
+    if (existing !== undefined && installsBlockedCompaction(existing, item))
+      turn.itemsById.delete(item.id);
     turn.itemsById.set(
       item.id,
       existing === undefined
@@ -123,18 +130,25 @@ export function projectMarAgentHistory(
       event.type === 'execution.failed' ||
       event.type === 'execution.cancelled'
     ) {
-      turns.set(event.turnId, {
-        ...turn,
-        status:
-          event.type === 'execution.completed'
-            ? event.permissionStop === undefined
-              ? 'SUCCEEDED'
-              : 'INTERRUPTED'
-            : event.type === 'execution.failed'
-              ? 'FAILED'
-              : 'INTERRUPTED',
-        completedAt: at
-      });
+      const status =
+        event.type === 'execution.completed'
+          ? event.permissionStop === undefined
+            ? 'SUCCEEDED'
+            : 'INTERRUPTED'
+          : event.type === 'execution.failed'
+            ? 'FAILED'
+            : 'INTERRUPTED';
+      // A wait may end without installing anything. Like live projection, close
+      // the notice at execution end without changing its installation phase.
+      for (const [id, item] of turn.itemsById) {
+        if (item.kind === 'context_compaction' && activeConversationItem(item.status))
+          turn.itemsById.set(id, {
+            ...item,
+            status: completedStatusForRun(status),
+            completedAt: at
+          });
+      }
+      turns.set(event.turnId, { ...turn, status, completedAt: at });
       if (event.type !== 'execution.failed') continue;
     }
     for (const projected of normalizer.normalize(event)) {

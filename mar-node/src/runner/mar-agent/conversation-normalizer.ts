@@ -223,6 +223,7 @@ export class MarAgentConversationNormalizer {
   readonly #runningCodeModeCells = new Map<string, RunningCodeModeCell>();
   readonly #codeModeCellWaiters = new Map<string, Set<string>>();
   #compactExecution: { id: string; trigger: 'MANUAL' | 'AUTOMATIC' } | undefined;
+  #blockingCompaction: { executionId: string; id: string } | undefined;
 
   messageItemId(nativeItemId: string): string {
     return itemId('message', nativeItemId);
@@ -234,6 +235,7 @@ export class MarAgentConversationNormalizer {
   ): readonly MarAgentNormalizedItem[] {
     if (event.type === 'tool.output') return this.#toolOutput(event);
     if (event.type === 'execution.started') {
+      this.#blockingCompaction = undefined;
       this.#compactExecution = {
         id: event.executionId,
         trigger: event.mode === 'compact' ? 'MANUAL' : 'AUTOMATIC'
@@ -443,6 +445,19 @@ export class MarAgentConversationNormalizer {
       event.type === 'context.compacted' ||
       event.type === 'context.compact_failed'
     ) {
+      // A failure may come from adopting an already prepared summary. Only a
+      // previously announced block can leave a failure card at the wait position.
+      if (event.type === 'context.compacting') {
+        if (event.stage === 'READY' || (event.async === true && event.stage !== 'WAITING'))
+          return [];
+        this.#blockingCompaction = { executionId: event.executionId, id: event.compactionId };
+      } else {
+        const wasBlocking =
+          this.#blockingCompaction?.executionId === event.executionId &&
+          this.#blockingCompaction.id === event.compactionId;
+        if (event.type === 'context.compact_failed' && !wasBlocking) return [];
+        if (wasBlocking) this.#blockingCompaction = undefined;
+      }
       const anchorItemId = this.#compactAnchorItemId(event, options.publicItemIdPrefix);
       const trigger =
         this.#compactExecution?.id === event.executionId
@@ -1425,6 +1440,7 @@ function normalizeContextCompaction(
       : failed
         ? 'MAR_AGENT_COMPACT_FAILED'
         : undefined;
+  const blocking = failed || (event.type === 'context.compacting' && event.stage === 'WAITING');
   return {
     itemId: itemId('compact', event.compactionId),
     kind: 'context_compaction',
@@ -1433,10 +1449,13 @@ function normalizeContextCompaction(
       phase: completed ? 'COMPLETED' : 'STARTED',
       summary: null,
       ...(trigger === undefined ? {} : { trigger }),
-      ...(event.async === undefined ? {} : { mode: event.async ? 'BACKGROUND' : 'BLOCKING' }),
-      ...(event.type === 'context.compacting' && event.stage !== undefined
-        ? { stage: event.stage }
-        : {}),
+      ...(blocking
+        ? { mode: 'BLOCKING' }
+        : event.async === undefined
+          ? {}
+          : { mode: event.async ? 'BACKGROUND' : 'BLOCKING' }),
+      // A visible legacy start without a stage represents generation, not readiness.
+      ...(event.type === 'context.compacting' ? { stage: event.stage ?? 'GENERATING' } : {}),
       ...(anchorItemId === undefined ? {} : { anchorItemId }),
       ...(event.type === 'context.compacted' && event.retainedContext !== undefined
         ? { retainedContext: event.retainedContext }

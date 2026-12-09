@@ -35,7 +35,7 @@ Within the same conversation segment and aggregation phase, reasoning, ordinary 
 
 When automatic compaction completes, it ends the current work process in every Runner. Subsequent reasoning and tools start a new process instead of merging with earlier records. Waiting, failure, and cancellation do not split a process. Manual compaction while idle does not create an empty process. The same boundaries apply when you reopen the conversation or load older history.
 
-MAR Agent shows **Background summary** only while it generates an automatic summary. The indicator disappears when generation ends. **Context compaction** appears only when the summary is applied; there is no pending state, and the marker does not mean the task has ended. Manual compaction applies an available summary directly. If no summary is available, it shows **Compacting context** while generating a new one.
+MAR Agent does not add a compaction entry while it generates a summary in the background. When the summary is applied, the entry appears at that point in the conversation, not next to an earlier message. **Compacting context** appears ahead of time only if the conversation has to wait for summary generation. Applying an available summary shows no waiting message. After successful automatic compaction, new work starts a separate process, and the current task can continue.
 
 A message from another session that starts a new turn, such as the initial task for a child Agent, appears directly in the conversation with its full source. Rewind and Rollback follow the same availability rules as for other messages in the main conversation.
 

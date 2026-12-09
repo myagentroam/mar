@@ -6,7 +6,11 @@ import {
   type PermissionStop,
   type AgentRunStatus
 } from '@myagentroam/protocol';
-import { isAgentCollaborationMessage, projectConversationWorkProcesses } from './work-process.js';
+import {
+  installsBlockedCompaction,
+  isAgentCollaborationMessage,
+  projectConversationWorkProcesses
+} from './work-process.js';
 import type {
   NodeAgentRun,
   NodeConversationItem,
@@ -181,7 +185,9 @@ export function projectConversationEvent(
         items:
           existing === undefined
             ? [...orderedItems, item]
-            : orderedItems.map((value) => (value.id === existing.id ? item : value))
+            : installsBlockedCompaction(existing, item)
+              ? [...orderedItems.filter((value) => value.id !== existing.id), item]
+              : orderedItems.map((value) => (value.id === existing.id ? item : value))
       };
     }
     if (event.eventType === 'run.started' || event.eventType === 'run.running')
