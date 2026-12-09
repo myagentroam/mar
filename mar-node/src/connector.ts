@@ -648,9 +648,6 @@ export class NodeConnector {
         !this.conversationHosting.hasActiveRuns(),
       hasLegacyUpgrade
         ? (attemptId) => this.upgradeCredentials.authorizeLegacy(attemptId)
-        : undefined,
-      hasLegacyUpgrade && this.capabilities.nodeAppVersion !== undefined
-        ? { pid: process.ppid, version: this.capabilities.nodeAppVersion }
         : undefined
     );
     this.capabilities = {

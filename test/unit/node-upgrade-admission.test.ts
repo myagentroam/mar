@@ -32,7 +32,8 @@ describe('upgrade-only Node connection admission', () => {
     'unknown-receipt',
     'restarted-after-staging',
     'different-intent',
-    'staged',
+    'still-pending',
+    'missing-process-id',
     'reconnected'
   ] as const;
 
@@ -79,7 +80,6 @@ describe('upgrade-only Node connection admission', () => {
       const onReady = vi.fn();
       const requestPath = join(directory, 'upgrade-request.json');
       const resultPath = join(directory, 'upgrade-result.json');
-      const supervisor = { pid: 1234, version: '0.11.37' };
       const beforeAuthorization =
         outcome === 'before-authorization' || outcome === 'unknown-receipt';
       const coordinator = new NodeUpgradeCoordinator(
@@ -95,11 +95,10 @@ describe('upgrade-only Node connection admission', () => {
           await credentials.authorizeLegacy(id);
           if (outcome === 'interrupted' || outcome === 'reconnected')
             await new Promise<never>(() => {});
-        },
-        supervisor
+        }
       );
       await coordinator.loadResult();
-      const targetVersion = '0.11.40';
+      const targetVersion = '0.16.20';
       const scheduler = new NodeIdleUpgradeScheduler({
         progress,
         policyEnabled: async () => true,
@@ -135,7 +134,7 @@ describe('upgrade-only Node connection admission', () => {
         platform: 'linux',
         architecture: 'x64',
         nodeVersion: 'v24',
-        nodeAppVersion: supervisor.version,
+        nodeAppVersion: '0.16.19',
         codex: { available: false },
         claudeCode: { available: false },
         metadata: {
@@ -215,28 +214,18 @@ describe('upgrade-only Node connection admission', () => {
       const restarted = new NodeUpgradeCoordinator(
         () => requestPath,
         () => 0,
-        () => {},
-        () => {},
-        Date.now,
-        undefined,
-        undefined,
-        undefined,
-        outcome === 'staged' ? { ...supervisor, pid: supervisor.pid + 1 } : supervisor
+        vi.fn(),
+        vi.fn()
       );
       await restarted.loadResult(resultPath);
-      if (outcome === 'restarted-after-staging') {
-        expect(restarted.snapshot()).toMatchObject({ state: 'FAILED' });
+      const restartedWithStaleIntent =
+        outcome === 'restarted-after-staging' || outcome === 'different-intent';
+      if (restartedWithStaleIntent) {
+        // 0.16.19 reports only the new process ID when its old install intent remains.
+        expect(restarted.legacyStartupEvidence()).not.toHaveProperty('lastAttemptId');
+        expect(restarted.legacyResult()).toBeUndefined();
+        expect(restarted.snapshot()).toMatchObject({ state: 'IDLE' });
         expect(restarted.blocks('session.start')).toBe(false);
-        expect(JSON.parse(await readFile(resultPath, 'utf8'))).toMatchObject({
-          state: 'FAILED',
-          errorCode: 'NODE_UPGRADE_LEGACY_RESTARTED'
-        });
-        await expect(readFile(requestPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
-      } else if (outcome === 'staged' || outcome === 'different-intent') {
-        await expect(readFile(resultPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
-        expect(JSON.parse(await readFile(requestPath, 'utf8')).createdAt).toBe(
-          outcome === 'staged' ? 100 : 101
-        );
       }
       // Observe reconciliation before any new scheduled check replaces the snapshot.
       consumers.nodeIdleUpgradeConsider = () => {};
@@ -249,23 +238,25 @@ describe('upgrade-only Node connection admission', () => {
         ...capabilities,
         nodeAppVersion: outcome === 'installed' ? targetVersion : capabilities.nodeAppVersion,
         metadata: {
-          ...capabilities.metadata,
+          supervisedUpgrade: true,
           ...upgradeMetadata(
             {},
-            restarted.snapshot(),
+            outcome === 'still-pending' ? coordinator.snapshot() : restarted.snapshot(),
             false,
             true,
             restarted.legacyResult(),
             outcome === 'reconnected'
               ? coordinator.legacyStartupEvidence()
-              : restarted.legacyStartupEvidence()
+              : outcome === 'missing-process-id'
+                ? undefined
+                : restarted.legacyStartupEvidence()
           )
         }
       });
       await vi.waitFor(() =>
         expect(frames(replacement).some((frame) => frame.type === 'ack')).toBe(true)
       );
-      if (outcome === 'restarted-after-staging') {
+      if (restartedWithStaleIntent) {
         const failure = { code: 'NODE_UPGRADE_LEGACY_RESTARTED', step: 'CLOSING_NODE' };
         expect(await progress.snapshot(identity.nodeId)).toMatchObject({
           state: 'FAILED',
@@ -281,9 +272,21 @@ describe('upgrade-only Node connection admission', () => {
             origin: 'AUTO'
           })
         ).rejects.toThrow('NODE_UPGRADE_AUTO_PAUSED');
-        await expect(
-          progress.begin(identity.nodeId, targetVersion, { userId: 1, sessionHash: 'admin' })
-        ).resolves.toMatchObject({ existing: false });
+        if (outcome === 'different-intent')
+          await expect(
+            progress.begin(identity.nodeId, '0.16.24', NODE_IDLE_UPGRADE_REQUESTER, {
+              origin: 'AUTO'
+            })
+          ).resolves.toMatchObject({ existing: false });
+        else
+          await expect(
+            progress.begin(identity.nodeId, targetVersion, { userId: 1, sessionHash: 'admin' })
+          ).resolves.toMatchObject({ existing: false });
+        // Server reconciliation doesn't touch the Node's installation files.
+        await expect(readFile(resultPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+        expect(JSON.parse(await readFile(requestPath, 'utf8')).createdAt).toBe(
+          outcome === 'different-intent' ? 101 : 100
+        );
         return;
       }
       if (outcome !== 'installed') {

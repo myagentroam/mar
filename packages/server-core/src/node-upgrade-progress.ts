@@ -7,6 +7,7 @@ import {
 } from '@myagentroam/protocol';
 
 const LEGACY_HANDOFF_INTERRUPTED = 'NODE_UPGRADE_LEGACY_HANDOFF_INTERRUPTED';
+const LEGACY_RESTARTED = 'NODE_UPGRADE_LEGACY_RESTARTED';
 type LegacyStartup = NonNullable<NonNullable<NodeCapabilities['metadata']>['legacyUpgradeStartup']>;
 
 export type NodeUpgradeStep = 'CLOSING_NODE' | 'INSTALLING' | 'WAITING_FOR_ONLINE';
@@ -308,10 +309,7 @@ export class NodeUpgradeProgress {
               failure: {
                 code: result.errorCode,
                 message: publicErrorMessage(result.errorCode),
-                step:
-                  result.errorCode === 'NODE_UPGRADE_LEGACY_RESTARTED'
-                    ? 'CLOSING_NODE'
-                    : 'INSTALLING',
+                step: result.errorCode === LEGACY_RESTARTED ? 'CLOSING_NODE' : 'INSTALLING',
                 kind: 'INSTALL'
               }
             }
@@ -425,7 +423,7 @@ export class NodeUpgradeProgress {
     }));
   }
 
-  /** Called after the new connection reports no pending upgrade. */
+  /** Reconciles abandoned attempts on the first authenticated report with no pending upgrade. */
   async releaseOrphanedAutoReservation(
     nodeId: string,
     startupAttemptId?: string,
@@ -443,20 +441,26 @@ export class NodeUpgradeProgress {
         current.legacyProcessId === undefined ||
         sourceVersion === undefined ||
         current.sourceVersion !== sourceVersion ||
-        legacyStartup?.lastAttemptId === undefined ||
-        legacyStartup.lastAttemptId === current.attemptId ||
+        legacyStartup === undefined ||
         legacyStartup.processId === current.legacyProcessId
       )
         return { next: current, result: false };
-      // A new process on the same entry has no request or marker for this attempt.
+      // A legacy Supervisor does not run a Node child during installation. The new
+      // source process is enough to end the attempt, even if its old intent is still on disk.
+      const beforeStaging =
+        current.legacyAuthorized !== true ||
+        (legacyStartup.lastAttemptId !== undefined &&
+          legacyStartup.lastAttemptId !== current.attemptId);
       const next: StoredNodeUpgrade = {
         ...current,
         state: 'FAILED',
         operationEnded: true,
         updatedAt: this.now(),
         failure: {
-          code: LEGACY_HANDOFF_INTERRUPTED,
-          message: 'The Node restarted before handing the upgrade to its Supervisor.',
+          code: beforeStaging ? LEGACY_HANDOFF_INTERRUPTED : LEGACY_RESTARTED,
+          message: beforeStaging
+            ? 'The Node restarted before handing the upgrade to its Supervisor.'
+            : 'The Node restarted on the source version before completing the upgrade.',
           step: 'CLOSING_NODE',
           kind: 'INSTALL'
         }
