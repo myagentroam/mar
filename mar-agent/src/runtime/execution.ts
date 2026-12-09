@@ -34,7 +34,7 @@ export interface ExecutionLoopInput<TScope = unknown> {
   readonly model: Pick<AgentModelConfiguration, 'id' | 'name'>;
   readonly messages: ModelMessage[];
   readonly toolImages: { readonly mimeType: string; readonly data: Buffer }[];
-  readonly publish: (event: EventPayload) => Promise<void>;
+  readonly publish: (event: EventPayload, completedMessage?: ModelMessage) => Promise<void>;
   readonly appendContext: (message: ModelMessage, projected?: ModelMessage) => Promise<void>;
   readonly prepareRound: () => Promise<PreparedExecutionRound<TScope>>;
   readonly runTools: (
@@ -55,6 +55,7 @@ export interface ExecutionLoopInput<TScope = unknown> {
     closedPrefixLength: number,
     acceptedRequest?: ModelRequest
   ) => Promise<void>;
+  readonly closeRollout?: () => Promise<void>;
   readonly checkpoint: (
     usage: ModelUsage | undefined,
     thoughtCallIds: readonly string[]
@@ -116,6 +117,7 @@ export class ExecutionLoop<TScope = unknown> {
       const startedMessages = new Set<string>();
       const leadingMessageWhitespace = new Map<string, string>();
       let sawModelSemanticEvent = false;
+      let recordedModelOutput = false;
       let firstModelResponseAt: number | undefined;
       let generation = new ModelGenerationTiming();
       let requestCompletedAt: number | undefined;
@@ -250,6 +252,7 @@ export class ExecutionLoop<TScope = unknown> {
             };
             messages.push(message);
             await input.appendContext(message);
+            recordedModelOutput = true;
           } else if (event.type === 'text.delta') {
             let delta = event.delta;
             if (mode === 'plan' && input.sourceType !== 'subagent') {
@@ -287,34 +290,47 @@ export class ExecutionLoop<TScope = unknown> {
             const phase = event.phase ?? 'final_answer';
             if (phase === 'final_answer') this.finalAnswer = event.text;
             this.planOutputPrefixes.delete(event.itemId);
-            messages.push({ role: 'assistant', content: event.text });
+            const message: ModelMessage = { role: 'assistant', content: event.text };
+            messages.push(message);
+            recordedModelOutput ||= event.text.trim().length > 0;
             if (mode !== 'compact') {
               if (mode === 'plan' && input.sourceType !== 'subagent') {
                 const parts = splitPlanOutput(event.text);
                 for (const [index, part] of parts.entries()) {
                   const itemId = index === 0 ? event.itemId : `${event.itemId}:plan-part:${index}`;
+                  // The last durable part closes the entire live assistant row.
+                  const completedMessage = index === parts.length - 1 ? message : undefined;
                   if (part.kind === 'plan')
-                    await input.publish({ type: 'plan.completed', itemId, text: part.text });
+                    await input.publish(
+                      { type: 'plan.completed', itemId, text: part.text },
+                      completedMessage
+                    );
                   else {
-                    await input.publish({
-                      type: 'message.completed',
-                      itemId,
-                      phase,
-                      text: part.text,
-                      modelId: input.model.id,
-                      modelName: input.model.name
-                    });
+                    await input.publish(
+                      {
+                        type: 'message.completed',
+                        itemId,
+                        phase,
+                        text: part.text,
+                        modelId: input.model.id,
+                        modelName: input.model.name
+                      },
+                      completedMessage
+                    );
                   }
                 }
               } else {
-                await input.publish({
-                  type: 'message.completed',
-                  itemId: event.itemId,
-                  phase,
-                  text: event.text,
-                  modelId: input.model.id,
-                  modelName: input.model.name
-                });
+                await input.publish(
+                  {
+                    type: 'message.completed',
+                    itemId: event.itemId,
+                    phase,
+                    text: event.text,
+                    modelId: input.model.id,
+                    modelName: input.model.name
+                  },
+                  message
+                );
               }
             }
           } else if (event.type === 'usage') {
@@ -476,6 +492,18 @@ export class ExecutionLoop<TScope = unknown> {
       if (discardedToolResults) await persistToolCalls(toolResults.map(({ call }) => call));
       await persistToolResults(toolResults);
       setDrain();
+      // A silent provider pause must not age the last complete working rollouts.
+      if (
+        stop !== 'cancelled' &&
+        !input.signal.aborted &&
+        !discardedToolResults &&
+        !incompleteToolCall &&
+        toolResults.length === pendingTools.length &&
+        ((stop === 'completed' && !emptyCompletion) ||
+          (stop === 'pause' && recordedModelOutput) ||
+          toolResults.length > 0)
+      )
+        await input.closeRollout?.();
       if (sawTool && input.sourceType === 'subagent') this.finalAnswer = '';
       const thoughtCallIds: string[] = [];
       for (const result of toolResults) {

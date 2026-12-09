@@ -20,9 +20,11 @@ import type { SessionStore } from '../session/store/contracts.js';
 import type { SessionModelMessage as ModelMessage } from '../session/model-request.js';
 import type { ContextGcCommitResult } from '../runtime/context/gc-runtime.js';
 import type { ResourceInputProjection } from './resource-input.js';
+import { CompactRollouts, MODEL_ROLLOUT_CLOSED } from '../runtime/compaction/rollouts.js';
 
 interface ExecutionModelContextPorts {
   readonly restored: Awaited<ReturnType<typeof restoreMessages>>;
+  readonly supportsImages: boolean;
   readonly initialContextualWorldState: ContextualWorldState;
   readonly store: Parameters<typeof restoreMessages>[0] & Pick<SessionStore, 'append'>;
   readonly sessionId: string;
@@ -74,6 +76,8 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
   let recordedEnvironment = restored.environmentState;
   let instructionInsertIndex = 0;
   let worldState = initialContextualWorldState;
+  const rollouts = new CompactRollouts(messages, ports.supportsImages);
+  rollouts.reset(restored.rolloutBoundaries, worldState);
   const commitWorldState = async (
     next: ContextualWorldState,
     deliveredSkills?: ReadonlyMap<string, string>
@@ -149,6 +153,21 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
   };
   return {
     messages,
+    rollouts,
+    async closeRollout(signal: AbortSignal) {
+      signal.throwIfAborted();
+      await store.append(
+        sessionId,
+        {
+          type: MODEL_ROLLOUT_CLOSED,
+          payload: {},
+          executionId,
+          turnId
+        },
+        { signal }
+      );
+      rollouts.close(worldState);
+    },
     get worldState(): ContextualWorldState {
       return worldState;
     },
@@ -298,6 +317,7 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
           .map((entry) => ({ ...entry, index: messages.length }))
       );
       await commitWorldState(next);
+      rollouts.reset(refreshed.rolloutBoundaries, worldState);
     }
   };
 }

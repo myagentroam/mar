@@ -12,6 +12,11 @@ import {
 import type { CompactUserInput } from '../../session/record-contract.js';
 import { compactedHistoryMessages, continuationMessage } from '../compaction/history.js';
 import { restoreCompactTail } from '../compaction/retained-context.js';
+import {
+  appendRolloutEnd,
+  MODEL_ROLLOUT_CLOSED,
+  retainedRolloutOffsets
+} from '../compaction/rollouts.js';
 import type { EnvironmentContextState } from './contracts.js';
 import { environmentContextUpdate, restoreEnvironmentState } from './environment.js';
 import {
@@ -72,6 +77,8 @@ export async function restoreMessages(
   let currentTurnUserIndex: number | undefined;
   let environmentState: EnvironmentContextState | undefined;
   let lastReprojectedContextRecordId: string | undefined;
+  let rolloutBoundaries: number[] = [];
+  let rolloutBaseline = 0;
   const pendingInputs = pendingDeferredInputs(records);
   const unresolved = unresolvedEarlyDispatches(records);
   for (const record of records) {
@@ -80,6 +87,13 @@ export async function restoreMessages(
     const inputRecord = applied ?? record;
     const payload = inputRecord.payload as Record<string, unknown>;
     const unresolvedDispatch = unresolved.get(record.recordId);
+    // Upgrade starts observing from the first new Execution, without interpreting legacy diagnostics.
+    if (record.type === 'execution.started' && rolloutBoundaries.length === 0)
+      rolloutBaseline = messages.length;
+    if (record.type === MODEL_ROLLOUT_CLOSED) {
+      if (rolloutBoundaries.length === 0) rolloutBoundaries.push(rolloutBaseline);
+      appendRolloutEnd(rolloutBoundaries, messages.length);
+    }
     if (
       (record.type === 'tool.completed' || record.type === 'tool.failed') &&
       typeof payload.callId === 'string'
@@ -173,31 +187,42 @@ export async function restoreMessages(
               }
             ])
       );
-      if (Array.isArray(payload.retainedModelContext))
-        for (const item of payload.retainedModelContext) {
-          if (!item || typeof item !== 'object') continue;
-          const message = restoreCompactTail(item);
-          if (message) {
-            if (options.includeImages && (item as Record<string, unknown>).inputRef !== undefined) {
-              const input = appliedInputRecord({
-                ...record,
-                type: 'model.context',
-                payload: item
-              })!;
-              const images = await store.readInputImages(
-                sessionId,
-                (input.payload as Record<string, unknown>).images
-              );
-              if (images.length) message.images = images;
-            }
-            messages.push(message);
-            if (message.role === 'user' && message.contextKind === undefined)
-              userMessages.push({
-                content: message.content,
-                ...(message.metadata ? { metadata: message.metadata } : {})
-              });
-          }
+      const retained = Array.isArray(payload.retainedModelContext)
+        ? payload.retainedModelContext
+        : [];
+      const offsets = retainedRolloutOffsets(payload.retainedRolloutBoundaries, retained.length);
+      rolloutBoundaries = [];
+      rolloutBaseline = messages.length;
+      let offsetIndex = 0;
+      for (let i = 0; i <= retained.length; i++) {
+        while (offsets[offsetIndex] === i) {
+          rolloutBoundaries.push(messages.length);
+          offsetIndex++;
         }
+        const item = retained[i];
+        if (!item || typeof item !== 'object') continue;
+        const message = restoreCompactTail(item);
+        if (message) {
+          if (options.includeImages && (item as Record<string, unknown>).inputRef !== undefined) {
+            const input = appliedInputRecord({
+              ...record,
+              type: 'model.context',
+              payload: item
+            })!;
+            const images = await store.readInputImages(
+              sessionId,
+              (input.payload as Record<string, unknown>).images
+            );
+            if (images.length) message.images = images;
+          }
+          messages.push(message);
+          if (message.role === 'user' && message.contextKind === undefined)
+            userMessages.push({
+              content: message.content,
+              ...(message.metadata ? { metadata: message.metadata } : {})
+            });
+        }
+      }
     } else if (record.type === 'context.environment') {
       const current = restoreEnvironmentState(payload);
       if (current) {
@@ -238,18 +263,29 @@ export async function restoreMessages(
   for (const message of messages)
     if (message.role === 'tool' && message.callId !== undefined)
       completedToolCalls.add(message.callId);
+  const paired: ModelMessage[] = [];
+  let boundaryIndex = 0;
+  for (let i = 0; i <= messages.length; i++) {
+    while (rolloutBoundaries[boundaryIndex] === i)
+      rolloutBoundaries[boundaryIndex++] = paired.length;
+    const message = messages[i];
+    if (!message) break;
+    const callId = message.role === 'tool_call' ? message.callId : providerToolCallId(message);
+    if (
+      message.role === 'tool_call'
+        ? callId !== undefined && completedToolCalls.has(callId)
+        : callId === undefined || completedToolCalls.has(callId)
+    )
+      paired.push(message);
+  }
   return {
     toolOutcomes,
     pendingInputs,
     environmentState,
     lastReprojectedContextRecordId,
     userMessages,
-    messages: messages.filter((message) => {
-      if (message.role === 'tool_call')
-        return message.callId !== undefined && completedToolCalls.has(message.callId);
-      const callId = providerToolCallId(message);
-      return callId === undefined || completedToolCalls.has(callId);
-    }),
+    messages: paired,
+    rolloutBoundaries: rolloutBoundaries.length ? rolloutBoundaries : [paired.length],
     ignoredImages,
     currentTurnUserIndex
   };

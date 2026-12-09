@@ -1,6 +1,6 @@
 ---
 title: Configure and Use MAR Agent
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-09
 ---
 
 # Configure and Use MAR Agent
@@ -63,7 +63,7 @@ If the Compact panel reports an invalid saved configuration after an upgrade, it
 
 The Node extension always uses a high-density Textual Continuation IR prompt; there is no standalone CLI flag. IR headings and keys use English, while natural-language values may follow the task language. Default compaction and fallback use the Core structured handoff prompt. The dedicated model generates an internal continuation summary without tools or changing the main conversation model. Both Workspace sessions and hosted conversations still require the execution user's model access and credential scope; enabling this setting grants neither. If the estimated input exceeds the dedicated model's window, the first request trims it to 90% of that window, potentially omitting older or lengthy evidence. An unavailable model, remaining context overflow, or failed generation falls back to default compaction with the current model. There is no second capacity-trimming retry of the dedicated model. Cancellation or the total compaction deadline does not trigger fallback. The summary is used for continuation, not displayed as public chat text.
 
-MAR Agent summarizes older history while keeping recent work intact. It starts preparing a summary in the background when the latest context-input usage reaches 90% of the input window minus the recent-context budget: 60,000 tokens, capped at 30% of the window. The task and tools continue. A finished summary is saved without changing the active context. At 90%, MAR Agent applies it before the next model request, waiting if generation is still underway. If no valid summary is available, it summarizes the latest eligible history before continuing. Messages and tool results after the summary snapshot stay in context. The budget sets the preparation threshold, not an exact cutoff for retained messages.
+MAR Agent summarizes older history while keeping the latest eight complete model rollouts and their tool results intact whenever capacity permits. It uses the amount of history added in those rollouts to decide when to prepare a summary, without a fixed cap on retained history. The summary is prepared and saved in the background without interrupting ongoing work. When the input window has only 10% or 30,000 tokens of headroom left, whichever is smaller, MAR Agent installs the summary before the next model request. It waits for ongoing generation or generates a summary if none is available. If keeping all eight rollouts would leave insufficient room to continue, it prioritizes freeing working space.
 
 Manual Compact does not wait for the watermark. It uses a saved summary when available, or generates one from current history. An SDK call with a custom focus, such as `session.compact({ prompt: "Preserve the experimental results" })`, generates a new summary instead.
 

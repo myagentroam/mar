@@ -290,8 +290,11 @@ export function createExecutionInput(input: {
             messages.push(message);
             messageSources.set(message, applied);
             modelContext.rememberInput({ content, metadata });
-            for (const text of (payload.modelContext ?? payload.context ?? []) as string[])
-              messages.push({ role: 'user', content: text, contextKind: 'contextual' });
+            for (const text of (payload.modelContext ?? payload.context ?? []) as string[]) {
+              const context = { role: 'user', content: text, contextKind: 'contextual' } as const;
+              messages.push(context);
+              messageSources.set(context, applied);
+            }
             return outcome;
           });
         }

@@ -264,7 +264,6 @@ export function createSessionExecutionFactory(ports: {
       ModelMessage,
       import('../session/store/index.js').SessionRecord
     >();
-    let liveModelMessages: readonly ModelMessage[] = [];
     const compactRequests = executionOwner.compactRequests;
     const permissionPolicy = new ExecutionToolPermissions(
       mode === 'compact' ? 'full-access' : resolvePermissionMode(input.permissionMode),
@@ -292,25 +291,22 @@ export function createSessionExecutionFactory(ports: {
     sessionRuntime.registerExecution(executionOwner);
     const inputs = sessionInputs();
     let exhaustedModelAttempt: ExhaustedModelAttemptSummary | undefined;
+    const persistEvent = async (
+      full: import('./types.js').AgentEvent,
+      persistent: import('./types.js').AgentEvent,
+      completedMessage?: ModelMessage
+    ) => {
+      const record = await store.append(sessionId, {
+        type: full.type,
+        payload: persistent,
+        executionId,
+        turnId
+      });
+      if (completedMessage) messageSources.set(completedMessage, record);
+    };
     const eventPorts = {
       hasRetainedLease: () => store.hasRetainedSessionLease(sessionId, sessionWriterOwner),
-      persist: async (
-        full: import('./types.js').AgentEvent,
-        persistent: import('./types.js').AgentEvent
-      ) => {
-        const stored = await store.append(sessionId, {
-          type: full.type,
-          payload: persistent,
-          executionId,
-          turnId
-        });
-        if (full.type === 'message.completed') {
-          const message = liveModelMessages.findLast(
-            (item) => item.role === 'assistant' && item.content === full.text
-          );
-          if (message) messageSources.set(message, stored);
-        }
-      },
+      persist: persistEvent,
       observe: (event: import('./types.js').AgentEvent) => sessionRuntime.publishEvent(event),
       ...(internal.publishHostEvents === false
         ? {}
@@ -375,8 +371,10 @@ export function createSessionExecutionFactory(ports: {
           bindCommittedInputs: () => {
             executionOwner.bindViews({
               appendedMessages: {
-                append(recordId, message) {
-                  executionOwner.appendCommittedMessage(recordId, message);
+                append(record, message) {
+                  // Live appends must carry the same durable source as a restored projection.
+                  messageSources.set(message, record);
+                  executionOwner.appendCommittedMessage(record.recordId, message);
                 }
               }
             });
@@ -419,8 +417,11 @@ export function createSessionExecutionFactory(ports: {
         });
         let modelLifecycle!: ExecutionModelLifecycle;
         let applyCompactBoundary: (value: number) => void = () => {};
+        const executionModelId = input.modelId ?? executionDefaultModelId;
+        const selectedModel = executionModels.get(executionModelId)!;
         const modelContext = createExecutionModelContext({
           restored,
+          supportsImages: selectedModel?.inputCapabilities.includes('IMAGE') ?? false,
           initialContextualWorldState,
           store,
           sessionId,
@@ -456,12 +457,11 @@ export function createSessionExecutionFactory(ports: {
         const messages = modelContext.messages;
         const pendingInputs = restored.pendingInputs;
         const waitInterrupt = createToolWaitInterrupt(() => pendingInputs.size > 0);
-        liveModelMessages = messages;
         const restoredRecordIds = new Set(contextRecords.map((record) => record.recordId));
         executionOwner.connectMessageProjection(messages, restoredRecordIds);
         let compactContext!: (input?: ExecutionCompactInput) => Promise<boolean>;
         let startCompact!: (input?: ExecutionCompactInput) => CompactFlight;
-        let prepareAutomaticCompact!: (acceptedBoundary?: boolean) => void;
+        let prepareAutomaticCompact!: () => void;
         const { startInitialInput, receiveSteer, appendExtensionContext, appendMailboxMessages } =
           createExecutionInput({
             host,
@@ -504,8 +504,7 @@ export function createSessionExecutionFactory(ports: {
             executionId,
             turnId
           });
-        selectedAdapter = sessionAdapter(input.modelId ?? executionDefaultModelId, executionModels);
-        const selectedModel = executionModels.get(input.modelId ?? executionDefaultModelId)!;
+        selectedAdapter = sessionAdapter(executionModelId, executionModels);
         const restoredMessageCount = messages.length;
         const resourceInput = new ResourceInputProjection(
           selectedModel.useResourceUrl === true,
@@ -653,7 +652,8 @@ export function createSessionExecutionFactory(ports: {
           resources: resourceInput,
           stream: streamModel,
           compactPending: () => compactCoordinator.pending,
-          startCompact: () => prepareAutomaticCompact(true),
+          recentRolloutTokens: () => modelContext.rollouts.tokens,
+          startCompact: () => prepareAutomaticCompact(),
           updateBoundary: (value) => applyCompactBoundary(value),
           initialUsage
         });
@@ -802,7 +802,7 @@ export function createSessionExecutionFactory(ports: {
               { type: 'model.context', payload: message, executionId, turnId },
               { signal }
             );
-            sessionRuntime.publishMcpDiscovery(record.recordId, message);
+            sessionRuntime.publishMcpDiscovery(record, message);
           },
           coreExtensions,
           operations: extensionManager.operations,
@@ -974,6 +974,7 @@ export function createSessionExecutionFactory(ports: {
             requests: compactRequests,
             signal: controller.signal,
             window: selectedModel.contextWindowTokens,
+            recentRolloutTokens: () => modelContext.rollouts.tokens,
             contextGcMode,
             naturalTurnGc:
               contextGcMode !== 'off' && mode !== 'compact' && internal.inputSource === undefined
@@ -1026,6 +1027,7 @@ export function createSessionExecutionFactory(ports: {
             coordinator: compactCoordinator,
             ensureCompactTailSource: () => sessionRuntime.ensureCompactTailSource(store),
             userTokenLimit: compactUserTokenLimit,
+            rollouts: modelContext.rollouts,
             boundary: () => contextCoordinator.boundary,
             updateBoundary: (value) => {
               contextCoordinator.setBoundary(value);
@@ -1098,19 +1100,19 @@ export function createSessionExecutionFactory(ports: {
             emit
           }));
           let attemptedGeneration: string | null | undefined;
-          prepareAutomaticCompact = (acceptedBoundary) => {
+          prepareAutomaticCompact = () => {
             const generation = modelContext.worldState.generation ?? null;
             if (
               compactCoordinator.pending ||
               compactLeaf.preparedId() !== undefined ||
-              attemptedGeneration === generation
+              attemptedGeneration === generation ||
+              !compactLeaf.canPrepare()
             )
               return;
             attemptedGeneration = generation;
             startCompact({
               async: true,
-              speculative: true,
-              ...(acceptedBoundary ? { acceptedBoundary } : {})
+              speculative: true
             });
           };
           compactRequests.bind((input) =>
@@ -1308,7 +1310,13 @@ export function createSessionExecutionFactory(ports: {
             model: selectedModel,
             messages,
             toolImages: currentExecutionToolImages,
-            publish: emit,
+            publish: (event, completedMessage) =>
+              completedMessage === undefined
+                ? emit(event)
+                : executionOwner.emit(event, {
+                    ...eventPorts,
+                    persist: (full, persistent) => persistEvent(full, persistent, completedMessage)
+                  }),
             appendContext: (message, projected) =>
               withRecordProjection(async () => {
                 const stored = await store.append(sessionId, {
@@ -1368,11 +1376,13 @@ export function createSessionExecutionFactory(ports: {
               if (contextAcknowledgementFailed) selected.resetContinuation?.();
             },
             recoverySignal: () => controller.signal,
-            compactContext,
+            compactContext: () => compactContext({ overflowRecovery: true }),
             afterModel: (continuing, closedPrefixLength, request) =>
               modelLifecycle.afterModel(continuing, closedPrefixLength, request),
             observeContextTokens: (tokens) => modelLifecycle.observeTokens(tokens),
             observeUsage: (usage) => modelLifecycle.observeUsage(usage),
+            closeRollout: () =>
+              withRecordProjection(() => modelContext.closeRollout(controller.signal)),
             checkpoint: (latestUsage, thoughtCallIds) =>
               contextCoordinator.checkpoint(latestUsage, thoughtCallIds),
             mailbox: {

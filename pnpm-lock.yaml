@@ -247,25 +247,24 @@ importers:
       '@types/ws':
         specifier: ^8.18.1
         version: 8.18.1
-
     optionalDependencies:
       '@myagentroam/computer-runtime-darwin-arm64':
-        specifier: workspace:0.16.4
+        specifier: workspace:0.16.5
         version: link:../packages/computer-runtime-darwin-arm64
       '@myagentroam/computer-runtime-darwin-x64':
-        specifier: workspace:0.16.4
+        specifier: workspace:0.16.5
         version: link:../packages/computer-runtime-darwin-x64
       '@myagentroam/computer-runtime-linux-arm64':
-        specifier: workspace:0.16.4
+        specifier: workspace:0.16.5
         version: link:../packages/computer-runtime-linux-arm64
       '@myagentroam/computer-runtime-linux-x64':
-        specifier: workspace:0.16.4
+        specifier: workspace:0.16.5
         version: link:../packages/computer-runtime-linux-x64
       '@myagentroam/computer-runtime-win32-arm64':
-        specifier: workspace:0.16.4
+        specifier: workspace:0.16.5
         version: link:../packages/computer-runtime-win32-arm64
       '@myagentroam/computer-runtime-win32-x64':
-        specifier: workspace:0.16.4
+        specifier: workspace:0.16.5
         version: link:../packages/computer-runtime-win32-x64
 
   mar-server:
@@ -343,12 +342,12 @@ importers:
 
   packages/code-editor:
     dependencies:
-      '@codemirror/commands':
-        specifier: ^6.11.0
-        version: 6.11.0
       '@codemirror/autocomplete':
         specifier: ^6.20.3
         version: 6.20.3
+      '@codemirror/commands':
+        specifier: ^6.11.0
+        version: 6.11.0
       '@codemirror/language':
         specifier: ^6.12.4
         version: 6.12.4
@@ -440,6 +439,18 @@ importers:
         specifier: ^3.5.46
         version: 3.5.46(typescript@5.9.3)
 
+  packages/marctl:
+    dependencies:
+      '@myagentroam/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      node-datachannel:
+        specifier: 0.33.4
+        version: 0.33.4
+      ws:
+        specifier: 8.23.1
+        version: 8.23.1
+
   packages/markdown-preview:
     dependencies:
       '@myagentroam/mar-ui':
@@ -464,18 +475,6 @@ importers:
       '@types/markdown-it':
         specifier: ^14.1.2
         version: 14.1.2
-
-  packages/marctl:
-    dependencies:
-      '@myagentroam/protocol':
-        specifier: workspace:*
-        version: link:../protocol
-      node-datachannel:
-        specifier: 0.33.4
-        version: 0.33.4
-      ws:
-        specifier: 8.23.1
-        version: 8.23.1
 
   packages/protocol:
     dependencies:

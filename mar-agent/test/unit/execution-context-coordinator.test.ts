@@ -27,6 +27,7 @@ function basePorts(): ConstructorParameters<typeof ExecutionContextCoordinator>[
     requests: { drain: () => false },
     signal: new AbortController().signal,
     window: 100,
+    recentRolloutTokens: () => 0,
     contextGcMode: 'auto',
     gc: { run: async () => false, skipRollout: () => {} },
     gcBase: {

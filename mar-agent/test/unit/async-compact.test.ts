@@ -89,7 +89,8 @@ async function fixture(
     input: ExtensionCompactContext
   ) => Promise<{ summary: string } | undefined>,
   attach?: (context: Parameters<NonNullable<AgentExtension['attachSession']>>[0]) => void,
-  withSubagents = false
+  withSubagents = false,
+  model = configuration
 ) {
   const home = await mkdtemp(join(tmpdir(), 'mar-async-compact-'));
   homes.push(home);
@@ -98,6 +99,7 @@ async function fixture(
   await writeFile(join(workspace, 'evidence.txt'), 'TAIL_TOOL_EVIDENCE');
   const requests: ModelRequest[] = [];
   let generations = 0;
+  let priming = 0;
   let context!: Parameters<NonNullable<AgentExtension['attachSession']>>[0];
   const extension: AgentExtension = {
     id: 'compact-test',
@@ -114,8 +116,13 @@ async function fixture(
   };
   const host = new LocalAgentHost({ homeDirectory: home, workspace });
   const adapter: ModelAdapter = {
-    configuration,
+    configuration: model,
     async *start(request) {
+      if (priming > 0) {
+        const reason = --priming ? 'pause' : 'completed';
+        yield* response(`Warm history ${priming}`, 100, reason);
+        return;
+      }
       const index = requests.push(request);
       yield* await script(request, index);
     }
@@ -124,7 +131,7 @@ async function fixture(
     {
       mode: 'normal',
       host,
-      models: [withSubagents ? { ...configuration, subagentModel: true } : configuration],
+      models: [withSubagents ? { ...model, subagentModel: true } : model],
       extensions: withSubagents
         ? [createSubagentExtension({ agent: () => agent }), extension]
         : [extension]
@@ -140,16 +147,23 @@ async function fixture(
     session,
     adapter,
     requests,
-    async reopen(model = configuration) {
+    async closeRecentRollouts(count = 8) {
+      priming = count;
+      expect(await session.run({ prompt: 'Warm recent history' }).result()).toMatchObject({
+        status: 'completed'
+      });
+      expect(priming).toBe(0);
+    },
+    async reopen(reopenModel = model) {
       await agent.dispose();
       const reopened = await createAgentWithAdapter(
         {
           mode: 'normal',
           host: new LocalAgentHost({ homeDirectory: home, workspace }),
-          models: [model],
+          models: [reopenModel],
           extensions: [extension]
         },
-        () => ({ ...adapter, configuration: model })
+        () => ({ ...adapter, configuration: reopenModel })
       );
       agents.push(reopened);
       return reopened.openSession(session.id);
@@ -160,6 +174,105 @@ async function fixture(
 }
 
 describe('asynchronous Compact', () => {
+  it.each([0, 1, 7, 8])(
+    'keeps all available recent rollouts when there is no older history (%i closed)',
+    async (count) => {
+      const f = await fixture(
+        (request, index) => {
+          if (index === 1) return readCall('first-new-read', 7000);
+          expect(
+            request.messages.filter(({ content }) => content.startsWith('Warm history '))
+          ).toHaveLength(count);
+          return response('finished', 100);
+        },
+        async () => ({ summary: 'UNNEEDED_HANDOFF' })
+      );
+      if (count > 0) await f.closeRecentRollouts(count);
+      // A completed ninth rollout makes older history eligible at the next dispatch.
+      expect((await f.session.run({ prompt: 'Read once' }).result()).status).toBe('completed');
+      expect(f.host.events.some(({ type }) => type === 'context.compacted')).toBe(false);
+      if (count < 8) expect(f.generations()).toBe(0);
+    }
+  );
+
+  it.each([false, true])(
+    'protects eight large complete rollouts without a 60K cap (direct hard gate: %s)',
+    async (hard) => {
+      const window = 384_000;
+      const install = 354_000;
+      const pairIds = Array.from({ length: 8 }, (_, i) => `protected-read-${i}`);
+      const prefix = 'OLD_RAW_ANSWER';
+      const captured: ExtensionCompactContext[] = [];
+      const candidateReady = barrier();
+      const f = await fixture(
+        async (request, index) => {
+          if (index === 1) return response(prefix, 100);
+          if (index <= 9) {
+            const id = pairIds[index - 2]!;
+            return [
+              { type: 'text.completed', itemId: id, text: `${id}:${'x'.repeat(38_000)}` },
+              ...readCall(id, index === 9 && hard ? install : 100)
+            ];
+          }
+          if (!hard && index === 10) return readCall('prepare-with-large-tail', 280_000);
+          if (!hard && index === 11) {
+            await candidateReady.promise;
+            expect(request.messages.some(({ content }) => content === prefix)).toBe(true);
+            return readCall('hard-gate', install);
+          }
+          return response('finished', 100);
+        },
+        async (_, input) => {
+          captured.push(input);
+          return { summary: 'LARGE_TAIL_HANDOFF' };
+        },
+        undefined,
+        false,
+        { ...configuration, contextWindowTokens: window }
+      );
+      const append = JsonlSessionStore.prototype.append;
+      vi.spyOn(JsonlSessionStore.prototype, 'append').mockImplementation(async function (
+        this: JsonlSessionStore,
+        ...args
+      ) {
+        const record = await append.apply(this, args);
+        if (record.type === 'compact.prepared') candidateReady.release();
+        return record;
+      });
+      expect((await f.session.run({ prompt: 'Old task' }).result()).status).toBe('completed');
+      const reopened = await f.reopen();
+      expect((await reopened.run({ prompt: 'Recent task' }).result()).status).toBe('completed');
+      expect(captured).toHaveLength(1);
+      expect(captured[0]!.messages.some(({ content }) => content === prefix)).toBe(true);
+      expect(captured[0]!.messages.some(({ content }) => content.includes('protected-read-'))).toBe(
+        false
+      );
+      const assertPairs = (messages: ModelRequest['messages']) => {
+        expect(messages.filter(({ contextKind }) => contextKind === 'summary')).toHaveLength(1);
+        expect(messages.some(({ content }) => content === prefix)).toBe(false);
+        for (const id of pairIds)
+          expect(messages.filter(({ callId }) => callId === id).map(({ role }) => role)).toEqual([
+            'tool_call',
+            'tool'
+          ]);
+      };
+      assertPairs(f.requests.at(-1)!.messages);
+      const store = await JsonlSessionStore.open(f.home);
+      try {
+        const restored = await restoreMessages(
+          store,
+          f.session.id,
+          (await store.readExecutionState(f.session.id)).contextRecords,
+          { includeImages: false }
+        );
+        assertPairs(restored.messages);
+        expect(restored.rolloutBoundaries).toHaveLength(9);
+      } finally {
+        await store.close();
+      }
+    }
+  );
+
   it.each([false, true])(
     'preserves delivered private history and tool pairs across install and reopen (sidecar fault: %s)',
     async (fault) => {
@@ -266,6 +379,7 @@ describe('asynchronous Compact', () => {
       expect(await f.session.run({ prompt: 'Read older guidance.' }).result()).toMatchObject({
         status: 'completed'
       });
+      await f.closeRecentRollouts();
       expect(
         await f.session.run({ prompt: 'Continue with recent guidance.' }).result()
       ).toMatchObject({ status: 'completed' });
@@ -295,13 +409,122 @@ describe('asynchronous Compact', () => {
     }
   );
 
+  it('prepares after a completed Plan row and installs the same cut after reopen', async () => {
+    const plan = 'Plan introduction.\n<proposed_plan>\nInspect the design.\n</proposed_plan>';
+    const ready = barrier();
+    const captures: ExtensionCompactContext[] = [];
+    const f = await fixture(
+      (_request, index) => {
+        if (index === 1) return response(plan, 100, 'pause');
+        if (index <= 9)
+          return response(`Protected rollout ${index}`, index === 9 ? 6000 : 100, 'pause');
+        return ready.promise.then(() => response(index === 10 ? 'Finished.' : 'Resumed.', 100));
+      },
+      async (_signal, context) => {
+        captures.push(context);
+        return { summary: 'PLAN_HANDOFF' };
+      }
+    );
+    const append = JsonlSessionStore.prototype.append;
+    vi.spyOn(JsonlSessionStore.prototype, 'append').mockImplementation(async function (
+      this: JsonlSessionStore,
+      ...args
+    ) {
+      const record = await append.apply(this, args);
+      if (record.type === 'compact.prepared') ready.release();
+      return record;
+    });
+    const handle = f.session.plan({ prompt: 'Plan changes' });
+    try {
+      await vi.waitFor(() => expect(captures).toHaveLength(1));
+      expect(captures[0]!.messages.some(({ content }) => content === plan)).toBe(true);
+      expect(
+        captures[0]!.messages.some(({ content }) => content.includes('Protected rollout'))
+      ).toBe(false);
+    } finally {
+      ready.release();
+      expect(await handle.result()).toMatchObject({ status: 'completed' });
+    }
+    const reopened = await f.reopen();
+    expect(await reopened.compact().result()).toMatchObject({ status: 'completed' });
+    expect(captures).toHaveLength(1);
+    expect(await reopened.run({ prompt: 'Resume work' }).result()).toMatchObject({
+      status: 'completed',
+      finalAnswer: 'Resumed.'
+    });
+    const messages = f.requests.at(-1)!.messages;
+    expect(messages.some(({ content }) => content.includes('PLAN_HANDOFF'))).toBe(true);
+    expect(messages.filter(({ content }) => content.startsWith('Protected rollout '))).toHaveLength(
+      8
+    );
+    expect(messages.some(({ content }) => content.includes('Inspect the design.'))).toBe(false);
+  });
+
+  it('anchors a candidate at live SDK context appended before the rollout closes', async () => {
+    const contextText = 'APPENDED_HISTORICAL_CONTEXT';
+    const resume = barrier();
+    let persisted = false;
+    const f = await fixture(
+      async function* (_request, index) {
+        if (index === 1) {
+          yield { type: 'text.completed', itemId: 'old', text: 'Old work' };
+          expect(
+            await f.context().session.append({ content: contextText, delivery: 'immediate' })
+          ).toMatchObject({ status: 'committed' });
+          yield { type: 'completed', reason: 'pause' };
+          return;
+        }
+        if (index <= 9) {
+          yield* response(`Protected rollout ${index}`, index === 9 ? 6000 : 100, 'pause');
+          return;
+        }
+        await resume.promise;
+        yield* response('Finished.', 100);
+      },
+      async (_signal, context) => {
+        expect(context.messages.some(({ content }) => content === contextText)).toBe(true);
+        expect(
+          context.messages.some(({ content }) => content.startsWith('Protected rollout '))
+        ).toBe(false);
+        return { summary: 'APPEND_HANDOFF' };
+      }
+    );
+    const append = JsonlSessionStore.prototype.append;
+    vi.spyOn(JsonlSessionStore.prototype, 'append').mockImplementation(async function (
+      this: JsonlSessionStore,
+      ...args
+    ) {
+      const record = await append.apply(this, args);
+      if (record.type === 'compact.prepared') persisted = true;
+      return record;
+    });
+    const handle = f.session.run({ prompt: 'Continue work' });
+    try {
+      await vi.waitFor(() => expect(persisted).toBe(true));
+    } finally {
+      resume.release();
+      expect(await handle.result()).toMatchObject({ status: 'completed' });
+    }
+    const reopened = await f.reopen();
+    expect(await reopened.compact().result()).toMatchObject({ status: 'completed' });
+    expect(f.generations()).toBe(1);
+    expect(await reopened.run({ prompt: 'Continue again' }).result()).toMatchObject({
+      status: 'completed'
+    });
+    const messages = f.requests.at(-1)!.messages;
+    expect(messages.some(({ content }) => content === contextText)).toBe(false);
+    expect(messages.filter(({ content }) => content.startsWith('Protected rollout '))).toHaveLength(
+      8
+    );
+  });
+
   it('rolls the preceding summary into the next candidate and leaves only the latest one active', async () => {
     const contexts: ExtensionCompactContext[] = [];
     const f = await fixture(
       (_request, index) => {
         if (index === 1) return response('seed-answer', 100);
-        if (index === 2 || index === 4) return readCall(`prepare-${index}`, 6000);
-        if (index === 3 || index === 5) return readCall(`tail-${index}`, 9000);
+        if (index === 2 || index === 5) return readCall(`prepare-${index}`, 6000);
+        if (index === 3 || index === 6) return readCall(`tail-${index}`, 9000);
         return response('finished', 100);
       },
       async (_signal, input) => {
@@ -310,9 +533,16 @@ describe('asynchronous Compact', () => {
       }
     );
     await f.session.run({ prompt: 'Seed history' }).result();
+    await f.closeRecentRollouts();
     expect(await f.session.run({ prompt: 'Continue work' }).result()).toMatchObject({
       status: 'completed',
       finalAnswer: 'finished'
+    });
+    await f.closeRecentRollouts();
+    expect(
+      await f.session.run({ prompt: 'Continue after the old tail has aged' }).result()
+    ).toMatchObject({
+      status: 'completed'
     });
     expect(contexts).toHaveLength(2);
     expect(
@@ -323,7 +553,7 @@ describe('asynchronous Compact', () => {
     expect(summaries).toHaveLength(1);
     expect(summaries[0]?.content).toContain('ROLLING_HANDOFF_2');
     expect(
-      latest.filter((message) => message.callId === 'tail-5').map((message) => message.role)
+      latest.filter((message) => message.callId === 'tail-6').map((message) => message.role)
     ).toEqual(['tool_call', 'tool']);
   });
 
@@ -393,6 +623,7 @@ describe('asynchronous Compact', () => {
         }
       );
       await f.session.run({ prompt: 'Seed' }).result();
+      await f.closeRecentRollouts();
       expect(await f.session.run({ prompt: 'First work' }).result()).toMatchObject({
         status: 'completed'
       });
@@ -496,6 +727,9 @@ describe('asynchronous Compact', () => {
           return { summary: 'UNCOMMITTED_CANDIDATE' };
         }
       );
+      await f.closeRecentRollouts(1);
+      await f.closeRecentRollouts();
+      const oldInput = 'Warm recent history';
       const result = f.session.run({ prompt: 'Original input' }).result();
       try {
         await generated.promise;
@@ -517,7 +751,7 @@ describe('asynchronous Compact', () => {
             generation: 'superseded'
           });
         else {
-          const index = messages.findIndex((message) => message.content === 'Original input');
+          const index = messages.findIndex((message) => message.content === oldInput);
           expect(index).toBeGreaterThanOrEqual(0);
           messages[index] = { ...messages[index]!, content: 'Superseded input' };
         }
@@ -714,9 +948,18 @@ describe('asynchronous Compact', () => {
         generated.release();
         await releaseCompact.promise;
         return { summary: 'PREFIX_HANDOFF' };
-      }
+      },
+      (context) =>
+        context.hooks.intercept('prompt.submit', (input, _call, next) =>
+          next(
+            input.text === 'Retained guidance'
+              ? { ...input, modelContext: ['Retained context'] }
+              : input
+          )
+        )
     );
     await f.session.run({ prompt: 'Seed' }).result();
+    await f.closeRecentRollouts();
     const handle = f.session.run({ prompt: 'Read and finish', permissionMode: 'full-access' });
     await Promise.race([
       Promise.all([generated.promise, requestStarted.promise]),
@@ -753,6 +996,7 @@ describe('asynchronous Compact', () => {
         { includeImages: true, strictImages: true }
       );
       expect(restored.messages.filter((m) => m.content === 'Retained guidance')).toHaveLength(1);
+      expect(restored.messages.filter((m) => m.content === 'Retained context')).toHaveLength(1);
       expect(restored.messages.find((m) => m.content === 'Retained guidance')).toMatchObject({
         role: 'user',
         metadata: {
@@ -779,12 +1023,13 @@ describe('asynchronous Compact', () => {
     );
     await writeFile(join(f.home, 'workspace', 'AGENTS.md'), marker);
     await f.session.run({ prompt: 'Seed' }).result();
+    await f.closeRecentRollouts();
     expect((await f.session.run({ prompt: 'Finish' }).result()).status).toBe('completed');
     expect(f.requests[0]!.messages.some((message) => message.content.includes(marker))).toBe(true);
     const compact = f.requests.find((request) => request.toolChoice === 'none');
     expect(compact).toBeDefined();
-    expect(compact!.messages.slice(0, f.requests[1]!.messages.length)).toEqual(
-      f.requests[1]!.messages
+    expect(compact!.messages.slice(0, f.requests[0]!.messages.length)).toEqual(
+      f.requests[0]!.messages
     );
     expect(compact!.messages.some((message) => message.content.includes(marker))).toBe(true);
     const store = await JsonlSessionStore.open(f.home);
@@ -824,7 +1069,7 @@ describe('asynchronous Compact', () => {
   });
 
   it.each([5999, 6000])(
-    'starts automatically at the capped preparation watermark when tools continue the task: %i',
+    'starts automatically at the small-window preparation floor when tools continue: %i',
     async (tokens) => {
       const f = await fixture(
         async (_request, index) => {
@@ -839,6 +1084,7 @@ describe('asynchronous Compact', () => {
         },
         async () => ({ summary: 'HANDOFF' })
       );
+      await f.closeRecentRollouts(9);
       expect((await f.session.run({ prompt: 'Task' }).result()).status).toBe('completed');
       expect(f.generations()).toBe(tokens < 6000 ? 0 : 1);
       expect(f.host.events.some((e) => e.type === 'context.compacted')).toBe(false);
@@ -866,6 +1112,7 @@ describe('asynchronous Compact', () => {
       }
     );
     await f.session.run({ prompt: 'seed' }).result();
+    await f.closeRecentRollouts();
     let failReset = true;
     f.adapter.createTurnSession = () => ({
       start: (request) => f.adapter.start(request),
@@ -952,6 +1199,7 @@ describe('asynchronous Compact', () => {
     );
     await writeFile(join(f.home, 'workspace', 'AGENTS.md'), 'PRIVATE_CONTEXT_MARKER');
     await f.session.run({ prompt: 'Seed objective' }).result();
+    await f.closeRecentRollouts();
     const gcRun = vi.spyOn(ContextGcRuntime.prototype, 'run');
     const seedAnswer = f.host.events.find(
       (event) => event.type === 'message.completed' && event.text === 'seed-answer'
@@ -1069,6 +1317,7 @@ describe('asynchronous Compact', () => {
       }
     );
     await f.session.run({ prompt: 'Seed' }).result();
+    await f.closeRecentRollouts();
     expect(await f.session.run({ prompt: 'Read three times' }).result()).toMatchObject({
       status: 'completed'
     });
@@ -1108,7 +1357,6 @@ describe('asynchronous Compact', () => {
     const generated = barrier();
     const release = barrier();
     let parentRounds = 0;
-    let interceptedParentRounds = 0;
     let childId = '';
     const isChild = (request: ModelRequest) =>
       request.messages.some(
@@ -1136,7 +1384,7 @@ describe('asynchronous Compact', () => {
       },
       (context) => {
         context.hooks.intercept('model.request', async (request, _call, next) => {
-          if (!isChild(request) && ++interceptedParentRounds === 3) {
+          if (!isChild(request) && parentRounds === 2 && !childId) {
             await generated.promise;
             const client = context.services.consume(SUBAGENT_NATIVE_SERVICE)!.open();
             const child = await client.spawn({
@@ -1153,6 +1401,7 @@ describe('asynchronous Compact', () => {
       true
     );
     await f.session.run({ prompt: 'Seed objective' }).result();
+    await f.closeRecentRollouts();
     const result = f.session.run({ prompt: 'Read twice and finish' }).result();
     try {
       await vi.waitFor(() =>
@@ -1279,6 +1528,7 @@ describe('asynchronous Compact', () => {
         return { summary: 'MUST_NOT_PERSIST' };
       }
     );
+    await f.closeRecentRollouts(9);
     expect(await f.session.run({ prompt: 'Finish the task' }).result()).toMatchObject({
       status: 'completed',
       finalAnswer: 'final-answer'
@@ -1489,6 +1739,7 @@ describe('asynchronous Compact', () => {
         }
       );
       await f.session.run({ prompt: 'Seed' }).result();
+      await f.closeRecentRollouts();
       let blocking: ReturnType<typeof f.session.compact> | undefined;
       let requested = false;
       f.context().hooks.intercept('model.request', async (request, _call, next) => {
@@ -1656,6 +1907,7 @@ describe('asynchronous Compact', () => {
         return { summary: 'NOT_COMMITTED' };
       }
     );
+    await f.closeRecentRollouts(9);
     const handle = f.session.run({ prompt: 'Task' });
     const result = handle.result();
     await generated.promise;
@@ -1722,6 +1974,7 @@ describe('asynchronous Compact', () => {
       }
     );
     await f.session.run({ prompt: 'Seed' }).result();
+    await f.closeRecentRollouts();
     const result = f.session.run({ prompt: 'Read and continue' }).result();
     let waitingId: string | undefined;
     try {
