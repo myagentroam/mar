@@ -460,6 +460,64 @@ describe('asynchronous Compact', () => {
     expect(messages.some(({ content }) => content.includes('Inspect the design.'))).toBe(false);
   });
 
+  it('anchors a candidate at live SDK context appended before the rollout closes', async () => {
+    const contextText = 'APPENDED_HISTORICAL_CONTEXT';
+    const resume = barrier();
+    let persisted = false;
+    const f = await fixture(
+      async function* (_request, index) {
+        if (index === 1) {
+          yield { type: 'text.completed', itemId: 'old', text: 'Old work' };
+          expect(
+            await f.context().session.append({ content: contextText, delivery: 'immediate' })
+          ).toMatchObject({ status: 'committed' });
+          yield { type: 'completed', reason: 'pause' };
+          return;
+        }
+        if (index <= 9) {
+          yield* response(`Protected rollout ${index}`, index === 9 ? 6000 : 100, 'pause');
+          return;
+        }
+        await resume.promise;
+        yield* response('Finished.', 100);
+      },
+      async (_signal, context) => {
+        expect(context.messages.some(({ content }) => content === contextText)).toBe(true);
+        expect(
+          context.messages.some(({ content }) => content.startsWith('Protected rollout '))
+        ).toBe(false);
+        return { summary: 'APPEND_HANDOFF' };
+      }
+    );
+    const append = JsonlSessionStore.prototype.append;
+    vi.spyOn(JsonlSessionStore.prototype, 'append').mockImplementation(async function (
+      this: JsonlSessionStore,
+      ...args
+    ) {
+      const record = await append.apply(this, args);
+      if (record.type === 'compact.prepared') persisted = true;
+      return record;
+    });
+    const handle = f.session.run({ prompt: 'Continue work' });
+    try {
+      await vi.waitFor(() => expect(persisted).toBe(true));
+    } finally {
+      resume.release();
+      expect(await handle.result()).toMatchObject({ status: 'completed' });
+    }
+    const reopened = await f.reopen();
+    expect(await reopened.compact().result()).toMatchObject({ status: 'completed' });
+    expect(f.generations()).toBe(1);
+    expect(await reopened.run({ prompt: 'Continue again' }).result()).toMatchObject({
+      status: 'completed'
+    });
+    const messages = f.requests.at(-1)!.messages;
+    expect(messages.some(({ content }) => content === contextText)).toBe(false);
+    expect(messages.filter(({ content }) => content.startsWith('Protected rollout '))).toHaveLength(
+      8
+    );
+  });
+
   it('rolls the preceding summary into the next candidate and leaves only the latest one active', async () => {
     const contexts: ExtensionCompactContext[] = [];
     const f = await fixture(
@@ -890,7 +948,15 @@ describe('asynchronous Compact', () => {
         generated.release();
         await releaseCompact.promise;
         return { summary: 'PREFIX_HANDOFF' };
-      }
+      },
+      (context) =>
+        context.hooks.intercept('prompt.submit', (input, _call, next) =>
+          next(
+            input.text === 'Retained guidance'
+              ? { ...input, modelContext: ['Retained context'] }
+              : input
+          )
+        )
     );
     await f.session.run({ prompt: 'Seed' }).result();
     await f.closeRecentRollouts();
@@ -930,6 +996,7 @@ describe('asynchronous Compact', () => {
         { includeImages: true, strictImages: true }
       );
       expect(restored.messages.filter((m) => m.content === 'Retained guidance')).toHaveLength(1);
+      expect(restored.messages.filter((m) => m.content === 'Retained context')).toHaveLength(1);
       expect(restored.messages.find((m) => m.content === 'Retained guidance')).toMatchObject({
         role: 'user',
         metadata: {

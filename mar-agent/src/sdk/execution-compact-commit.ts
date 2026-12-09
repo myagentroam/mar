@@ -53,15 +53,19 @@ export async function commitExecutionCompaction(input: {
       tailAnchors[Math.max(0, Math.min(index - input.prefix.length, tailAnchors.length - 1))]!;
     const retainedModelContext = retained.map((message) => {
       const source = input.messageSources.get(message);
+      const inputRef = message.metadata?.recordId;
+      // An applied input and its contextual rows share a record, but only the input owns its receipt.
       const saved =
-        source?.type === 'model.context' && (source.payload as Record<string, unknown>).inputRef
-          ? source.payload
-          : source?.type === 'compact.completed' && message.metadata?.recordId !== undefined
-            ? (
-                (source.payload as { retainedModelContext?: Record<string, unknown>[] })
-                  .retainedModelContext ?? []
-              ).find((item) => item.inputRef === message.metadata?.recordId)
-            : undefined;
+        inputRef === undefined
+          ? undefined
+          : source?.type === 'model.context' &&
+              (source.payload as Record<string, unknown>).inputRef === inputRef
+            ? source.payload
+            : source?.type === 'compact.completed'
+              ? (
+                  source.payload as { retainedModelContext?: Record<string, unknown>[] }
+                ).retainedModelContext?.find((item) => item.inputRef === inputRef)
+              : undefined;
       return saved
         ? {
             ...(saved as { role: 'user'; content: string }),

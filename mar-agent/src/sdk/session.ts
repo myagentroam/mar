@@ -175,7 +175,7 @@ export function createSessionOpener(services: SessionServices) {
             ...(call.executionId ? { executionId: call.executionId } : {})
           };
           recordSessionInputCommit(entry, result);
-          if (message) sessionRuntime.execution?.appendedMessages?.append(record.recordId, message);
+          if (message) sessionRuntime.execution?.appendedMessages?.append(record, message);
           return result;
         });
       } finally {

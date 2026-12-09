@@ -15,6 +15,7 @@ import type {
 } from '../model/contracts.js';
 import { AgentError } from '../error.js';
 import type { SessionModelMessage } from '../session/model-request.js';
+import type { SessionRecord } from '../session/record-contract.js';
 import type { ExecutionToolSources } from './extension-tools.js';
 import type { ExecutionHandle, SteerResult } from './types.js';
 import {
@@ -59,7 +60,7 @@ export interface SessionExecutionContext {
   readonly compactRequests?: CompactRequests | undefined;
   readonly requestMessages?: { read(): readonly SessionModelMessage[] } | undefined;
   readonly appendedMessages?:
-    { append(recordId: string, message: SessionModelMessage): void } | undefined;
+    { append(record: SessionRecord, message: SessionModelMessage): void } | undefined;
   readonly toolSources?: ExecutionToolSources | undefined;
 }
 

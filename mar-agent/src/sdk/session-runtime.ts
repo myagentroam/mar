@@ -14,6 +14,7 @@ import type {
   SessionModelRequest as ModelRequest
 } from '../session/model-request.js';
 import type { SessionStore } from '../session/store/contracts.js';
+import type { SessionRecord } from '../session/record-contract.js';
 import { restorePendingMcpDiscovery, type McpDiscoveryReceipt } from '../session/mcp-discovery.js';
 import {
   assertLoadedSkillCapacity,
@@ -203,10 +204,10 @@ export class SessionRuntime {
     }
   }
 
-  publishMcpDiscovery(recordId: string, message: SessionModelMessage): void {
+  publishMcpDiscovery(record: SessionRecord, message: SessionModelMessage): void {
     const receipt = message.mcpDiscovery!;
     for (const name of receipt.names) this.#pendingMcpDiscovery.set(name, receipt.id);
-    this.execution?.appendedMessages?.append(recordId, message);
+    this.execution?.appendedMessages?.append(record, message);
     this.#mcpDiscoveryRevision++;
   }
 

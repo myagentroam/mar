@@ -371,8 +371,10 @@ export function createSessionExecutionFactory(ports: {
           bindCommittedInputs: () => {
             executionOwner.bindViews({
               appendedMessages: {
-                append(recordId, message) {
-                  executionOwner.appendCommittedMessage(recordId, message);
+                append(record, message) {
+                  // Live appends must carry the same durable source as a restored projection.
+                  messageSources.set(message, record);
+                  executionOwner.appendCommittedMessage(record.recordId, message);
                 }
               }
             });
@@ -800,7 +802,7 @@ export function createSessionExecutionFactory(ports: {
               { type: 'model.context', payload: message, executionId, turnId },
               { signal }
             );
-            sessionRuntime.publishMcpDiscovery(record.recordId, message);
+            sessionRuntime.publishMcpDiscovery(record, message);
           },
           coreExtensions,
           operations: extensionManager.operations,
