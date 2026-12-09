@@ -20,6 +20,7 @@ import {
 } from '../runtime/compaction/world-tail.js';
 import type { ContextualWorldState } from '../runtime/context/world-state.js';
 import type { ExecutionCompactInput } from './execution-compaction-flight.js';
+import type { CompactRollouts } from '../runtime/compaction/rollouts.js';
 import {
   compactCut,
   prefixAtCompactCut,
@@ -47,6 +48,7 @@ export function createExecutionCompaction(ports: {
   readonly prepared?: PreparedCompact | undefined;
   readonly coordinator: Pick<CompactCoordinator, 'waiting'>;
   readonly userTokenLimit: number;
+  readonly rollouts: Pick<CompactRollouts, 'start' | 'retainedBoundaries' | 'rebase'>;
   boundary(): number;
   updateBoundary(value: number): void;
   snapshotTools(): readonly ClientToolDefinition[];
@@ -83,6 +85,41 @@ export function createExecutionCompaction(ports: {
     prepared?.value.generation === (ports.modelContext.worldState.generation ?? null)
       ? prepared
       : undefined;
+  const hasEvidence = (message: SessionModelMessage) =>
+    message.role !== 'user' ||
+    message.contextKind === undefined ||
+    message.contextKind === 'summary';
+  const prefixHasEvidence = (end: number, requireRaw = false) => {
+    for (let i = end - 1; i >= 0; i--) {
+      const message = ports.messages[i]!;
+      // Re-summarizing only the IR (and its bounded input receipts) frees no working history.
+      if (requireRaw && message.contextKind === 'summary') return false;
+      if (hasEvidence(message)) return true;
+    }
+    return false;
+  };
+  const selectCut = (input: ExecutionCompactInput, manual: boolean) => {
+    const { messages, rollouts } = ports;
+    const cutoff = Math.min(ports.boundary(), messages.length);
+    let latest = cutoff;
+    if (!manual) {
+      // Leave pending user input intact even when context rows follow its text.
+      for (let i = cutoff - 1; i >= 0; i--) {
+        const message = messages[i]!;
+        if (message.role !== 'user' || message.contextKind === 'summary') break;
+        if (message.contextKind === undefined) latest = i;
+      }
+    }
+    if (!manual && !input.overflowRecovery) {
+      const protectedEnd = Math.min(rollouts.start, latest);
+      if (prefixHasEvidence(protectedEnd, true)) return { end: protectedEnd, historical: true };
+      // No older evidence: do not speculate. At the hard gate the existing
+      // foreground path can still reclaim space from the closed history.
+      if (input.speculative) return undefined;
+    }
+    if (prefixHasEvidence(latest)) return { end: latest, historical: false };
+    return undefined;
+  };
   const run = async (
     input: ExecutionCompactInput,
     signal: AbortSignal,
@@ -97,44 +134,44 @@ export function createExecutionCompaction(ports: {
     const saved = (manual ? focus === DEFAULT_COMPACTION_FOCUS : input.usePrepared)
       ? validPrepared()
       : undefined;
-    const cutoff = Math.min(ports.boundary(), messages.length);
-    const current = messages[cutoff - 1];
-    const retainCurrent = !manual && current?.role === 'user' && current.contextKind === undefined;
-    const hasEvidence = (history: readonly SessionModelMessage[]) =>
-      history.some(
-        (message) =>
-          message.role !== 'user' ||
-          message.contextKind === undefined ||
-          message.contextKind === 'summary'
-      );
-    let prefix = saved?.prefix ?? messages.slice(0, cutoff - (retainCurrent ? 1 : 0));
-    if (!hasEvidence(prefix) && input.speculative && input.acceptedBoundary && retainCurrent)
-      prefix = messages.slice(0, cutoff);
-    if (!hasEvidence(prefix)) return false;
+    const selected = saved ? undefined : selectCut(input, manual);
+    const prefix = saved?.prefix ?? (selected && messages.slice(0, selected.end));
+    if (!prefix) return false;
     const generation = modelContext.worldState.generation;
     const cut = input.speculative ? compactCut(prefix, ports.messageSources) : undefined;
     if (input.speculative && !cut) return false;
     const snapshotWorld = modelContext.worldState;
+    // Deliveries at a historical cut were sent with the succeeding rollout, not the prefix.
     const worldBoundary =
-      saved?.value.worldBoundary ?? captureCompactWorldBoundary(snapshotWorld, prefix.length);
-    const anchorRecordId = prefix
-      .map((message) => ports.messageSources.get(message)?.recordId ?? message.metadata?.recordId)
-      .findLast((id) => id !== undefined);
+      saved?.value.worldBoundary ??
+      (selected?.historical ? [] : captureCompactWorldBoundary(snapshotWorld, prefix.length));
+    let anchorRecordId: string | undefined;
+    for (let i = prefix.length - 1; i >= 0 && anchorRecordId === undefined; i--) {
+      const message = prefix[i]!;
+      anchorRecordId = ports.messageSources.get(message)?.recordId ?? message.metadata?.recordId;
+    }
     const visibleAnchor = compactSnapshotAnchor(prefix, ports.messageSources);
     const anchor = {
       ...(anchorRecordId ? { anchorRecordId } : {}),
       ...(visibleAnchor ? { anchor: visibleAnchor } : {})
     };
     const generate = async () => {
-      const history = structuredClone(prefix.filter((message) => !message.mcpDiscovery)).map(
-        ({ images: _images, ...message }) => message
+      const history = structuredClone(
+        prefix
+          .filter((message) => !message.mcpDiscovery)
+          .map(({ images: _images, ...message }) => message)
       );
       const tools = structuredClone(ports.snapshotTools());
       const request = structuredClone(
         ports.projectRequest(
           history,
           tools,
-          snapshotWorld.entries.filter((entry) => !entry.deliveryId || entry.index <= prefix.length)
+          snapshotWorld.entries.filter(
+            (entry) =>
+              !entry.deliveryId ||
+              entry.index < prefix.length ||
+              (entry.index === prefix.length && !selected?.historical)
+          )
         )
       );
       const usage = ports.usage();
@@ -223,6 +260,7 @@ export function createExecutionCompaction(ports: {
     let committed = false;
     let retained: SessionModelMessage[];
     let retainedWorld: ContextualWorldState['entries'] = [];
+    let retainedRolloutBoundaries: number[] = [];
     try {
       const result = await commitExecutionCompaction({
         store: ports.store,
@@ -244,7 +282,12 @@ export function createExecutionCompaction(ports: {
           modelContext.replaceCompactMessages(replacementHistory, value);
           // The next cut must use the same durable source as a cold restore.
           for (const message of messages) ports.messageSources.set(message, record);
-          ports.updateBoundary(messages.length - value.length);
+          const retainedStart = messages.length - value.length;
+          ports.rollouts.rebase(
+            retainedRolloutBoundaries.map((index) => retainedStart + index),
+            retainedStart
+          );
+          ports.updateBoundary(retainedStart);
         },
         draft: async (translateTailAnchor) => {
           replacementHistory = buildCompactedHistory(
@@ -253,6 +296,10 @@ export function createExecutionCompaction(ports: {
             ports.userTokenLimit
           );
           const world = modelContext.worldState;
+          retainedRolloutBoundaries = ports.rollouts.retainedBoundaries(
+            prefix.length,
+            translateTailAnchor
+          );
           const worldTail = retainCompactWorldTail(
             world,
             prefix.length,
@@ -264,6 +311,7 @@ export function createExecutionCompaction(ports: {
           return {
             summary: candidate.summary,
             replacementHistory,
+            retainedRolloutBoundaries,
             worldTail,
             pendingInputs: [...ports.pendingInputs.values()],
             snapshotMessageCount: prefix.length,
@@ -302,5 +350,12 @@ export function createExecutionCompaction(ports: {
     });
     return true;
   };
-  return { run, preparedId: () => validPrepared()?.value.id };
+  return {
+    run,
+    preparedId: () => validPrepared()?.value.id,
+    canPrepare: () => {
+      const selected = selectCut({ speculative: true }, false);
+      return selected !== undefined && ports.messageSources.has(ports.messages[selected.end - 1]!);
+    }
+  };
 }

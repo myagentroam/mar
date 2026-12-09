@@ -8,7 +8,7 @@ export type ExecutionCompactInput = ExtensionCompactInput & {
   readonly speculative?: boolean;
   readonly usePrepared?: boolean;
   readonly manual?: boolean;
-  readonly acceptedBoundary?: boolean;
+  readonly overflowRecovery?: boolean;
 };
 type CompactInput = ExecutionCompactInput;
 

@@ -109,6 +109,7 @@ export class ExecutionContextCoordinator {
       readonly requests: Pick<CompactRequests, 'drain'>;
       readonly signal: AbortSignal;
       readonly window: number;
+      recentRolloutTokens(): number;
       readonly contextGcMode: ContextGcMode;
       readonly naturalTurnGc?: NaturalTurnGc | undefined;
       readonly gc: Pick<ContextGcRuntime, 'run' | 'skipRollout'>;
@@ -196,7 +197,11 @@ export class ExecutionContextCoordinator {
         signal.throwIfAborted();
         execution.assertContextValid();
       });
-      if (!adopted && model.tokens !== undefined && model.tokens >= compactPrepareWatermark(window))
+      if (
+        !adopted &&
+        model.tokens !== undefined &&
+        model.tokens >= compactPrepareWatermark(window, this.ports.recentRolloutTokens())
+      )
         this.ports.prepareAutomatic();
     }
   }

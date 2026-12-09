@@ -7,6 +7,25 @@ import { SecretValue, type AgentModelConfiguration } from '../../src/index.js';
 import { createAgentWithAdapter } from '../../src/sdk/agent.js';
 import type { Agent } from '../../src/sdk/types.js';
 import type { ModelEvent, ModelRequest } from '../../src/model/contracts.js';
+import { AgentError } from '../../src/error.js';
+import type { AgentExtension } from '../../src/extensions/contracts.js';
+import { compactPrepareWatermark, compactWatermark } from '../../src/runtime/execution-policy.js';
+
+it.each([
+  [10_000, 0, 9_000, 6_000],
+  [10_000, 2_000, 9_000, 6_000],
+  [10_000, 4_000, 9_000, 5_000],
+  [272_000, 10_000, 244_800, 214_800],
+  [300_000, 30_000, 270_000, 240_000],
+  [384_000, 72_000, 354_000, 282_000]
+])(
+  'calculates Compact watermarks for %i window tokens and %i recent tokens',
+  (window, recent, install, prepare) => {
+    expect(compactWatermark(window)).toBe(install);
+    expect(compactPrepareWatermark(window, recent)).toBe(prepare);
+  }
+);
+
 const configuration: AgentModelConfiguration = {
   id: 'test',
   name: 'Test',
@@ -43,7 +62,8 @@ async function fixture(
     request: ModelRequest,
     index: number
   ) => readonly ModelEvent[] | Promise<readonly ModelEvent[]>,
-  model: AgentModelConfiguration
+  model: AgentModelConfiguration,
+  attach?: AgentExtension['attachSession']
 ) {
   const home = await mkdtemp(join(tmpdir(), 'mar-compact-triggers-'));
   homes.push(home);
@@ -66,6 +86,7 @@ async function fixture(
                 generations++;
                 return { summary: 'HANDOFF' };
               });
+              attach?.(context);
             }
           }
         ]
@@ -88,6 +109,48 @@ async function fixture(
 }
 
 describe('Compact triggers', () => {
+  it.each(['watermark', 'overflow'] as const)(
+    'reclaims old history without summarizing pending input and its context after %s',
+    async (trigger) => {
+      const current = 'New instructions';
+      const supplemental = 'CURRENT_MODEL_CONTEXT';
+      const f = await fixture(
+        (_request, index) => {
+          if (index === 1) return response('old answer', trigger === 'watermark' ? 9000 : 100);
+          if (trigger === 'overflow' && index === 2)
+            throw new AgentError(
+              'context_length_exceeded',
+              'The request exceeds the context window.'
+            );
+          return response('continued', 100);
+        },
+        configuration,
+        (context) =>
+          context.hooks.intercept('prompt.submit', (input, _call, next) =>
+            next(input.text === current ? { ...input, modelContext: [supplemental] } : input)
+          )
+      );
+      expect(await f.session.run({ prompt: 'Old task' }).result()).toMatchObject({
+        status: 'completed'
+      });
+      expect(await f.session.run({ prompt: current }).result()).toMatchObject({
+        status: 'completed',
+        finalAnswer: 'continued'
+      });
+      expect(f.generations()).toBe(1);
+      const messages = f.requests.at(-1)!.messages;
+      const summaryIndex = messages.findIndex(({ contextKind }) => contextKind === 'summary');
+      expect(summaryIndex).toBeGreaterThan(-1);
+      expect(messages.some(({ content }) => content === 'old answer')).toBe(false);
+      expect(
+        messages
+          .slice(summaryIndex + 1)
+          .filter(({ content }) => content === current || content === supplemental)
+          .map(({ content }) => content)
+      ).toEqual([current, supplemental]);
+    }
+  );
+
   it.each(['direct', 'code'] as const)(
     'keeps automatic protection after a %s attempt to use the removed tool',
     async (mode) => {

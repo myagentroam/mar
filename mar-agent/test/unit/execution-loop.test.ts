@@ -102,14 +102,16 @@ async function fixture(
 }
 
 describe('Execution loop boundaries', () => {
-  it('does not record a deferred call when the model boundary fails before releasing it', async () => {
+  it('pairs the accepted call without starting it when the model boundary fails', async () => {
     const failure = new Error('Fixture model boundary failed.');
+    const closeRollout = vi.fn(async () => {});
     const f = await fixture(async function* () {
       yield { type: 'client_tool.call', callId: 'deferred', name: 'sleep', arguments: {} };
       yield { type: 'completed', reason: 'tool_use' };
     });
     const loop = new ExecutionLoop({
       ...f.input,
+      closeRollout,
       openToolRound: (scope) => createStreamingToolRound(scope, async () => {}),
       afterModel: async () => {
         throw failure;
@@ -117,11 +119,21 @@ describe('Execution loop boundaries', () => {
     });
 
     await expect(loop.run()).rejects.toBe(failure);
-    expect(f.appendContext.mock.calls.map(([message]) => message)).toEqual([]);
+    expect(f.appendContext.mock.calls.map(([message]) => message)).toEqual([
+      expect.objectContaining({ role: 'tool_call', callId: 'deferred' }),
+      expect.objectContaining({
+        role: 'tool',
+        callId: 'deferred',
+        isError: true,
+        content: expect.stringContaining('MAR_AGENT_TOOL_RESULT_UNAVAILABLE')
+      })
+    ]);
     expect(f.publish.mock.calls.some(([event]) => event.type === 'tool.started')).toBe(false);
+    expect(closeRollout).not.toHaveBeenCalled();
   });
 
   it('keeps tool history paired when cancellation prevents later calls from starting', async () => {
+    const closeRollout = vi.fn(async () => {});
     const f = await fixture(
       async function* () {
         yield { type: 'client_tool.call', callId: 'first', name: 'sleep', arguments: {} };
@@ -135,10 +147,12 @@ describe('Execution loop boundaries', () => {
     });
     const loop = new ExecutionLoop({
       ...f.input,
+      closeRollout,
       openToolRound: (scope) => createStreamingToolRound(scope, async () => {})
     });
 
     await expect(loop.run()).rejects.toThrow();
+    expect(closeRollout).not.toHaveBeenCalled();
     expect(
       f.appendContext.mock.calls.map(([message]) => [
         message.role,
@@ -164,6 +178,7 @@ describe('Execution loop boundaries', () => {
   it.each(['disconnect', 'output limit', 'provider cancellation'] as const)(
     'does not admit a queued exec after %s requires discarding the tool batch',
     async (ending) => {
+      const closeRollout = vi.fn(async () => {});
       const queued = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
       const admit = vi.fn(async () => {});
@@ -208,6 +223,7 @@ describe('Execution loop boundaries', () => {
       );
       const loop = new ExecutionLoop({
         ...f.input,
+        closeRollout,
         openToolRound: (scope) =>
           createStreamingToolRound(
             {
@@ -243,6 +259,7 @@ describe('Execution loop boundaries', () => {
       }
       expect(admit).not.toHaveBeenCalled();
       expect(invoke).not.toHaveBeenCalled();
+      expect(closeRollout).toHaveBeenCalledTimes(ending === 'disconnect' ? 1 : 0);
       expect(f.input.messages.some((message) => message.role === 'tool_call')).toBe(false);
     }
   );
@@ -353,11 +370,7 @@ describe('Execution loop boundaries', () => {
       mailbox: {
         hasPending: () => pending,
         append: async () => {
-          expect(checkpoint).toHaveBeenLastCalledWith(
-            expect.anything(),
-            { rolloutBudgetUnits: 100 },
-            []
-          );
+          expect(checkpoint).toHaveBeenLastCalledWith({ rolloutBudgetUnits: 100 }, []);
           pending = false;
           return true;
         },
@@ -400,6 +413,7 @@ describe('Execution loop boundaries', () => {
   });
 
   it('continues provider pauses without giving a silent model step a new watchdog budget', async () => {
+    const closeRollout = vi.fn(async () => {});
     let requests = 0;
     const state = await fixture((request) =>
       observeModelProgress(
@@ -431,7 +445,7 @@ describe('Execution loop boundaries', () => {
     );
     vi.useFakeTimers();
     try {
-      const outcome = new ExecutionLoop(state.input).run().then(
+      const outcome = new ExecutionLoop({ ...state.input, closeRollout }).run().then(
         (result) => result,
         (error: unknown) => error
       );
@@ -441,6 +455,7 @@ describe('Execution loop boundaries', () => {
         details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' }
       });
       expect(requests).toBe(5);
+      expect(closeRollout).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
@@ -462,11 +477,13 @@ describe('Execution loop boundaries', () => {
     });
     const state = await fixture(startModel);
     const checkpoint = vi.fn(async () => {});
+    const closeRollout = vi.fn(async () => {});
     const afterModel = vi.fn(async () => {});
     const append = vi.fn(async () => {
       expect(state.observeUsage).toHaveBeenLastCalledWith(usage);
       expect(afterModel).toHaveBeenCalledOnce();
-      expect(checkpoint).toHaveBeenLastCalledWith(expect.anything(), usage, []);
+      expect(checkpoint).toHaveBeenLastCalledWith(usage, []);
+      expect(closeRollout).not.toHaveBeenCalled();
       pending = false;
       return true;
     });
@@ -474,11 +491,13 @@ describe('Execution loop boundaries', () => {
       ...state.input,
       checkpoint,
       afterModel,
+      closeRollout,
       mailbox: { hasPending: () => pending, append, close: state.closeMailbox }
     });
     await expect(loop.run()).resolves.toMatchObject({ finalAnswer: 'Updated answer.' });
     expect(startModel).toHaveBeenCalledTimes(2);
     expect(append).toHaveBeenCalledOnce();
+    expect(closeRollout).toHaveBeenCalledOnce();
     expect(state.closeMailbox).toHaveBeenCalledOnce();
   });
 

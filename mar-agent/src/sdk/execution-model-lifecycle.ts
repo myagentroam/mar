@@ -27,6 +27,7 @@ export class ExecutionModelLifecycle {
         signal: AbortSignal
       ): AsyncIterable<ModelEvent>;
       compactPending(): boolean;
+      recentRolloutTokens(): number;
       startCompact(): void;
       updateBoundary(value: number): void;
       initialUsage: AuthoritativeModelUsage | undefined;
@@ -80,13 +81,14 @@ export class ExecutionModelLifecycle {
       await this.ports.resources.complete(request);
       this.ports.updateBoundary(closedPrefixLength);
     }
-    // Overlap generation with continuing work below the hard gate. A direct jump
-    // to the gate can use the latest closed prefix once tool results are recorded.
+    // Overlap generation below the hard gate, using only previously closed rollouts.
+    // The next dispatch checks the gate again after the current batch is durable.
     if (
       continuing &&
       !this.ports.signal.aborted &&
       this.contextTokens !== undefined &&
-      this.contextTokens >= compactPrepareWatermark(this.ports.contextWindowTokens) &&
+      this.contextTokens >=
+        compactPrepareWatermark(this.ports.contextWindowTokens, this.ports.recentRolloutTokens()) &&
       this.contextTokens < compactWatermark(this.ports.contextWindowTokens) &&
       !this.ports.compactPending()
     )

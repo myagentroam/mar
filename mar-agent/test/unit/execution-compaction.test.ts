@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createExecutionCompaction } from '../../src/sdk/execution-compaction.js';
 import { CompactCoordinator } from '../../src/runtime/compaction/coordinator.js';
+import { CompactRollouts } from '../../src/runtime/compaction/rollouts.js';
 import { SessionExecution } from '../../src/sdk/session-execution.js';
 import type { SessionModelMessage } from '../../src/session/model-request.js';
 
@@ -48,6 +49,7 @@ describe('execution compaction', () => {
       store: { compact, append: unused },
       coordinator: new CompactCoordinator(),
       userTokenLimit: 100,
+      rollouts: new CompactRollouts(messages, false),
       boundary: () => messages.length,
       updateBoundary: () => {},
       snapshotTools: () => [],
@@ -135,6 +137,7 @@ describe('execution compaction', () => {
       },
       coordinator,
       userTokenLimit: 100,
+      rollouts: new CompactRollouts(messages, false),
       boundary: () => messages.length,
       updateBoundary: () => {},
       snapshotTools: () => [],
