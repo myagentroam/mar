@@ -6,7 +6,7 @@ import {
   conversationPayload
 } from './conversation-history.js';
 import { isTerminalRunStatus } from './run-state.js';
-import { showsContextCompaction } from './conversation-compaction.js';
+import { isCompletedContextCompaction, showsContextCompaction } from './conversation-compaction.js';
 import { selectReasoningPreview, type ReasoningPreview } from './conversation-reasoning.js';
 import {
   aggregateConversationDisplayItems,
@@ -133,9 +133,10 @@ function installedReasoningPrefixes(
         : undefined;
       if (item.kind === 'reasoning' && group !== undefined)
         reasoning.push({ item, group, position });
-      if (item.kind === 'context_compaction' && item.status === 'COMPLETED') {
+      if (item.kind === 'context_compaction') {
         const payload = conversationPayload(item.payload);
         if (
+          item.status === 'COMPLETED' &&
           payload?.phase === 'COMPLETED' &&
           payload.trigger !== 'MANUAL' &&
           (payload.mode === 'BACKGROUND' || payload.mode === 'BLOCKING') &&
@@ -148,16 +149,20 @@ function installedReasoningPrefixes(
               Math.max(installed.get(anchor.group) ?? -1, anchor.position)
             );
         }
+        // Only a successful cut ends attribution to the preceding work interval.
+        if (payload?.trigger !== 'MANUAL' && isCompletedContextCompaction(item))
+          previous = undefined;
+        position++;
+        continue;
       }
-      received.set(item.id, {
-        position,
-        group:
-          group ??
-          (item.kind === 'assistant_message' && previous?.scope === scope
-            ? previous.group
-            : undefined)
-      });
-      previous = { scope, group };
+      // Consecutive replies share the preceding interval for anchor attribution only.
+      const anchorGroup =
+        group ??
+        (item.kind === 'assistant_message' && previous?.scope === scope
+          ? previous.group
+          : undefined);
+      received.set(item.id, { position, group: anchorGroup });
+      previous = { scope, group: anchorGroup };
       position++;
     }
   }
@@ -208,7 +213,7 @@ export function conversationWorkProcessProjection(
       const displayItem = mounted
         ? (itemFacts.reasoning ?? conversationDisplayItems([item])[0])
         : undefined;
-      if (item.processGroup !== undefined) {
+      if (!compaction && item.processGroup !== undefined) {
         const key = `${turn.sessionId}:${item.processGroup.id}`;
         let group = groups.get(key);
         if (group === undefined) {
@@ -229,23 +234,19 @@ export function conversationWorkProcessProjection(
           facts.set(key, { turn, executing: false });
         }
         const state = facts.get(key)!;
-        // Maintenance rows can precede the actual group start or arrive after its last work.
-        if (!compaction) {
-          state.first ??= item;
-          if (item.kind !== 'user_message' || state.last === undefined) state.last = item;
-        }
+        state.first ??= item;
+        if (item.kind !== 'user_message' || state.last === undefined) state.last = item;
         state.turn = turn;
         state.executing ||= itemFacts.executing;
         if (turn.runId != null) group.runId = turn.runId;
         if (item.processGroup.isStart) group.partial = false;
         const pending = item.status === 'PENDING' || item.status === 'IN_PROGRESS';
-        if (pending && !compaction && !installedReasoning.has(item)) activeMembers.add(key);
+        if (pending && !installedReasoning.has(item)) activeMembers.add(key);
         if (itemFacts.preview !== undefined && !installedReasoning.has(item)) {
           const preview = selectReasoningPreview(group.preview, itemFacts.preview);
           if (preview) group.preview = preview;
         }
         if (
-          (compaction && pending) ||
           [
             'reasoning',
             'command_execution',
@@ -268,6 +269,8 @@ export function conversationWorkProcessProjection(
       } else {
         const payload = conversationPayload(item.payload);
         const boundary =
+          // Seal immediately on installation, even if no post-Compact work has arrived yet.
+          (payload?.trigger !== 'MANUAL' && isCompletedContextCompaction(item)) ||
           [
             'user_message',
             'approval_request',

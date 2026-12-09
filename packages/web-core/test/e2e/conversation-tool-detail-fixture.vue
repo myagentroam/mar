@@ -850,23 +850,18 @@ const compactTurns = computed<ConversationTurn[]>(() => {
           id: 'automatic-compact',
           kind: 'context_compaction',
           status,
-          processGroup: { id: 'compact-work' },
           payload: { mode: 'BLOCKING', trigger: 'AUTOMATIC', phase }
         },
-        ...(installed
-          ? [
-              {
-                id: 'after-compact',
-                kind: 'reasoning',
-                status: 'COMPLETED',
-                processGroup: { id: 'compact-work' },
-                payload: {
-                  representation: 'summary',
-                  sections: [{ index: 0, text: 'Work continued' }]
-                }
-              }
-            ]
-          : [])
+        {
+          id: 'after-compact',
+          kind: 'reasoning',
+          status: 'COMPLETED',
+          processGroup: installed ? { id: 'compact-tail', isStart: true } : { id: 'compact-work' },
+          payload: {
+            representation: 'summary',
+            sections: [{ index: 0, text: 'Work continued' }]
+          }
+        }
       ]
     },
     ...(installed

@@ -905,6 +905,13 @@ describe('Node Conversation Segment', () => {
       status: 'IN_PROGRESS',
       payload: { toolName: 'read' }
     });
+    if (withCompact)
+      internals.emitConversationItem(run.id, {
+        itemId: 'tool-2',
+        kind: 'tool_call',
+        status: 'COMPLETED',
+        payload: { toolName: 'inspect' }
+      });
     internals.emitRunEvent(run.id, 'text.delta', { text: 'Continue and complete' });
     internals.emitConversationItem(run.id, {
       itemId: 'tool-1',
@@ -950,7 +957,9 @@ describe('Node Conversation Segment', () => {
     const snapshots = emitRealtime.mock.calls.flatMap(([, event]) => {
       const payload = event.payload as {
         turn?: { runId?: string };
-        segments?: Array<{ items: Array<{ kind: string; processGroup?: { id: string } }> }>;
+        segments?: Array<{
+          items: Array<{ kind: string; processGroup?: { id: string; isStart?: true } }>;
+        }>;
       };
       return payload.turn?.runId === run.id
         ? (payload.segments?.filter((segment) =>
@@ -964,10 +973,13 @@ describe('Node Conversation Segment', () => {
       expect(items.map(({ kind }) => kind)).toEqual([
         'tool_call',
         'context_compaction',
+        'tool_call',
         'assistant_message'
       ]);
-      expect(items[0]?.processGroup?.id).toBeDefined();
-      expect(items[1]?.processGroup?.id).toBe(items[0]?.processGroup?.id);
+      expect(items[0]?.processGroup).toMatchObject({ isStart: true });
+      expect(items[1]?.processGroup).toBeUndefined();
+      expect(items[2]?.processGroup).toMatchObject({ isStart: true });
+      expect(items[2]?.processGroup?.id).not.toBe(items[0]?.processGroup?.id);
     }
     disconnectTestSocket(connector);
     connector.stop();

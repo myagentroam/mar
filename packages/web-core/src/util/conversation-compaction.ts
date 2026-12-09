@@ -12,7 +12,10 @@ export function isCompletedContextCompaction(item: unknown): item is {
 
 function isInstalled(payload: Record<string, unknown> | undefined): boolean {
   // A Run may finalize an unfinished item without installing its candidate.
-  return typeof payload?.mode !== 'string' || payload.phase === 'COMPLETED';
+  return (
+    payload?.phase === 'COMPLETED' ||
+    (payload?.phase === undefined && typeof payload?.mode !== 'string')
+  );
 }
 
 export function showsContextCompaction(

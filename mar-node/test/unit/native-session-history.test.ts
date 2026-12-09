@@ -1658,14 +1658,11 @@ describe('native session history adapter', () => {
         })
       ]);
       expect(manual?.items[0]?.processGroup).toBeUndefined();
-      const group = work?.items[1]?.processGroup?.id;
-      expect(group).toBeDefined();
-      expect(work?.items.map(({ processGroup }) => processGroup?.id)).toEqual([
-        undefined,
-        group,
-        group,
-        group
-      ]);
+      expect(work?.items[0]?.processGroup).toBeUndefined();
+      expect(work?.items[1]?.processGroup).toMatchObject({ isStart: true });
+      expect(work?.items[2]?.processGroup).toBeUndefined();
+      expect(work?.items[3]?.processGroup).toMatchObject({ isStart: true });
+      expect(work?.items[3]?.processGroup?.id).not.toBe(work?.items[1]?.processGroup?.id);
 
       const liveWork = {
         ...work!,

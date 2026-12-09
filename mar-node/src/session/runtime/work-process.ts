@@ -104,18 +104,28 @@ export function projectConversationWorkProcesses(turn: NodeConversationTurn): No
   let beforeReply: string | undefined;
   let afterReply = false;
   const assigned = new Map<string, string>();
-  const leadingCompactions: number[] = [];
-  const items: NodeConversationItem[] = [];
-  for (const item of ordered) {
+  const items = ordered.map((item) => {
+    if (item.kind === 'context_compaction') {
+      const { trigger, mode, phase } = record(item.payload);
+      // A Run can finalize an unfinished candidate. Only an installed automatic
+      // Compact (or a completed legacy marker) cuts the work interval.
+      if (
+        trigger !== 'MANUAL' &&
+        item.status === 'COMPLETED' &&
+        (phase === 'COMPLETED' || (phase === undefined && typeof mode !== 'string'))
+      ) {
+        current = undefined;
+        beforeReply = undefined;
+        afterReply = false;
+        knownBoundary = true;
+        // New derived entries must not bridge this cut via an earlier parent.
+        assigned.clear();
+      }
+      return withProcessGroup(item, undefined, false);
+    }
     let group: string | undefined;
     let isStart = false;
-    if (item.kind === 'context_compaction') {
-      // Compact follows work in the same interval. It never creates or closes an interval.
-      if (record(item.payload).trigger !== 'MANUAL') {
-        group = afterReply ? undefined : current;
-        if (group === undefined && knownBoundary) leadingCompactions.push(items.length);
-      }
-    } else if (visible(item)) {
+    if (visible(item)) {
       const collaboration = isAgentCollaborationMessage(item, turn.userItemId);
       const independent =
         !collaboration &&
@@ -129,7 +139,6 @@ export function projectConversationWorkProcesses(turn: NodeConversationTurn): No
       }
       if (independent) {
         current = undefined;
-        leadingCompactions.length = 0;
         knownBoundary = true;
       } else if (
         collaboration ||
@@ -145,16 +154,13 @@ export function projectConversationWorkProcesses(turn: NodeConversationTurn): No
               .digest('hex')}`;
             current = group;
             isStart = true;
-            for (const index of leadingCompactions)
-              items[index] = withProcessGroup(ordered[index]!, group, false);
-            leadingCompactions.length = 0;
           }
         }
         if (group !== undefined) assigned.set(item.id, group);
       }
     }
-    items.push(withProcessGroup(item, group, isStart));
-  }
+    return withProcessGroup(item, group, isStart);
+  });
   return items.every((item, index) => item === turn.items[index]) ? turn : { ...turn, items };
 }
 

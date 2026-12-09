@@ -1268,6 +1268,35 @@ describe('Web Conversation Projection State', () => {
     ]);
   });
 
+  it('keeps a reply streaming across Compact updates, even for deltas without an Item ID', () => {
+    const { turns, controller } = state();
+    controller.mergeTextDelta('run-1', { text: 'First' }, 1);
+    for (const [sequence, status, phase] of [
+      [2, 'IN_PROGRESS', 'STARTED'],
+      [3, 'COMPLETED', 'COMPLETED']
+    ] as const) {
+      controller.mergeItem(
+        'run-1',
+        {
+          itemId: 'compact',
+          kind: 'context_compaction',
+          status,
+          payload: { mode: 'BACKGROUND', phase }
+        },
+        sequence
+      );
+      expect(turns.value[0]?.items[0]).toMatchObject({ status: 'IN_PROGRESS' });
+    }
+    controller.mergeTextDelta('run-1', { text: ' reply' }, 4);
+    controller.flushPendingTextDeltas();
+    expect(turns.value[0]?.items).toMatchObject([
+      { kind: 'assistant_message', status: 'IN_PROGRESS', payload: { text: 'First reply' } },
+      { id: 'compact', status: 'COMPLETED' }
+    ]);
+    controller.mergeItem('run-1', { itemId: 'tool', kind: 'tool_call', status: 'COMPLETED' }, 5);
+    expect(turns.value[0]?.items[0]?.status).toBe('COMPLETED');
+  });
+
   it('Stitches Codex reasoning by section index while preserving section order', () => {
     const { turns, controller } = state();
     for (const [sequence, index, text] of [
