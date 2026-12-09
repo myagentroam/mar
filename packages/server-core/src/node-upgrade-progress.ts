@@ -308,7 +308,10 @@ export class NodeUpgradeProgress {
               failure: {
                 code: result.errorCode,
                 message: publicErrorMessage(result.errorCode),
-                step: 'INSTALLING',
+                step:
+                  result.errorCode === 'NODE_UPGRADE_LEGACY_RESTARTED'
+                    ? 'CLOSING_NODE'
+                    : 'INSTALLING',
                 kind: 'INSTALL'
               }
             }

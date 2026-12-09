@@ -4,12 +4,12 @@ import { randomUUID } from 'node:crypto';
 import { createServer, type ServerResponse } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { describe, expect, it, vi } from 'vitest';
-import { createEnvelope, type NodeEnvelope } from '@myagentroam/protocol';
+import { createEnvelope, type NodeEnvelope, type PreparedExecution } from '@myagentroam/protocol';
 import type { GoalState } from '../../src/service/goal-runtime.js';
 import { NodeConnector } from '../../src/connector.js';
 import { NodeDatabase } from '../../src/database.js';
@@ -181,7 +181,14 @@ describe('Node CLI orderly restart with the real SDK', () => {
       const workspace = join(root, 'workspace');
       const home = join(root, 'home');
       const data = join(root, 'node-data');
-      await Promise.all([mkdir(workspace), mkdir(home)]);
+      const bin = join(root, 'bin');
+      await Promise.all([mkdir(workspace), mkdir(home), mkdir(bin)]);
+      // The CLI fixture exercises the real MAR SDK, not host-installed Runner probes that can write to its HOME.
+      await Promise.all(
+        ['claude', 'codex', 'opencode'].map((name) =>
+          writeFile(join(bin, name), '#!/bin/sh\nexit 1\n', { mode: 0o700 })
+        )
+      );
       const requests: unknown[] = [];
       let hold = true;
       let goalCompleted = false;
@@ -287,6 +294,8 @@ describe('Node CLI orderly restart with the real SDK', () => {
           }
         ]
       };
+      const modelPreparation = { model: { selected: model, catalog: [model] } };
+      const initialPreparation = { ...modelPreparation, gitConfiguration: initialGitConfiguration };
       const sockets = new WebSocketServer({ server: http, path: '/api/node/connect' });
       let control: WebSocket | undefined;
       let connections = 0;
@@ -367,6 +376,7 @@ describe('Node CLI orderly restart with the real SDK', () => {
             env: {
               ...process.env,
               HOME: home,
+              PATH: [bin, process.env['PATH'] ?? ''].join(delimiter),
               NODE_OPTIONS: `${process.env['NODE_OPTIONS'] ?? ''} --import ${createRequire(import.meta.url).resolve('tsx')}`
             },
             detached: true,
@@ -385,7 +395,11 @@ describe('Node CLI orderly restart with the real SDK', () => {
           { timeout: 15000 }
         );
       };
-      const operation = async (operation: string, input: Record<string, unknown> = {}) => {
+      const operation = async (
+        operation: string,
+        input: Record<string, unknown> = {},
+        preparedExecution?: PreparedExecution
+      ) => {
         const envelope = createEnvelope('node.request', {});
         const issuedAt = Date.now();
         const payload = {
@@ -398,7 +412,8 @@ describe('Node CLI orderly restart with the real SDK', () => {
             operation,
             requestId: envelope.id,
             issuedAt,
-            expiresAt: issuedAt + 15000
+            expiresAt: issuedAt + 15000,
+            preparedExecution
           }
         };
         const result = new Promise<TestOperationResponse>((done, reject) => {
@@ -432,50 +447,53 @@ describe('Node CLI orderly restart with the real SDK', () => {
         await start();
         const registered = await operation('workspace.register', { path: workspace });
         const workspaceId = registered.workspace.id;
-        const started = await operation('session.start', {
-          workspaceId,
-          runner: 'mar-agent',
-          cwd: workspace,
-          content: 'first unfinished request',
-          clientMessageId: 'first-input',
-          ...(mode === 'goal' ? { deferredCommands: [{ commandId: 'goal', input: '/goal' }] } : {}),
-          modelId: model.id,
-          effort: '',
-          access: 'full-access',
-          marAgentModel: model,
-          marAgentModels: [model],
-          secretEnvironment: {
-            SYNTHETIC_TOKEN: 'before-restart',
-            MAR_GIT_TOKEN: 'stale-git-lease-token',
-            MAR_GIT_ENDPOINT: 'http://stale-git-lease.invalid'
+        const started = await operation(
+          'session.start',
+          {
+            workspaceId,
+            runner: 'mar-agent',
+            cwd: workspace,
+            content: 'first unfinished request',
+            clientMessageId: 'first-input',
+            ...(mode === 'goal'
+              ? { deferredCommands: [{ commandId: 'goal', input: '/goal' }] }
+              : {}),
+            modelId: model.id,
+            effort: '',
+            access: 'full-access'
           },
-          gitConfiguration: initialGitConfiguration
-        });
+          {
+            ...initialPreparation,
+            environment: {
+              SYNTHETIC_TOKEN: 'before-restart',
+              MAR_GIT_TOKEN: 'stale-git-lease-token',
+              MAR_GIT_ENDPOINT: 'http://stale-git-lease.invalid'
+            }
+          }
+        );
         const sessionId = started.session.id;
         await vi.waitFor(() => expect(requests).toHaveLength(1), { timeout: 10000 });
         if (mode === 'native-steer') {
-          const accepted = await operation('session.message', {
-            sessionId,
-            deliveryIntent: 'REPLACE_CURRENT',
-            content: 'accepted native guidance',
-            clientMessageId: 'native-guidance',
-            marAgentModel: model,
-            marAgentModels: [model],
-            gitConfiguration: initialGitConfiguration
-          });
+          const accepted = await operation(
+            'session.message',
+            {
+              sessionId,
+              deliveryIntent: 'REPLACE_CURRENT',
+              content: 'accepted native guidance',
+              clientMessageId: 'native-guidance'
+            },
+            initialPreparation
+          );
           expect(accepted.run?.id).toBe(started.run?.id);
           const history = await operation('session.turns.list', { sessionId, limit: 10 });
           expect(JSON.stringify(history).split('accepted native guidance')).toHaveLength(2);
           expect(requests).toHaveLength(1);
         }
-        await operation('session.message', {
-          sessionId,
-          content: 'queued followup',
-          clientMessageId: 'queued-input',
-          marAgentModel: model,
-          marAgentModels: [model],
-          gitConfiguration: initialGitConfiguration
-        });
+        await operation(
+          'session.message',
+          { sessionId, content: 'queued followup', clientMessageId: 'queued-input' },
+          initialPreparation
+        );
         const priorPreparations = executionPreparations.length;
         await stop('SIGTERM');
         const saved = await readFile(join(data, 'planned-restart-handoff.json'), 'utf8');
@@ -609,13 +627,11 @@ describe('Node CLI orderly restart with the real SDK', () => {
           code: 'ENOENT'
         });
         hold = true;
-        await operation('session.message', {
-          sessionId,
-          content: 'do not recover a crash',
-          clientMessageId: 'crash-input',
-          marAgentModel: model,
-          marAgentModels: [model]
-        });
+        await operation(
+          'session.message',
+          { sessionId, content: 'do not recover a crash', clientMessageId: 'crash-input' },
+          modelPreparation
+        );
         await vi.waitFor(() => expect(requests).toHaveLength(resumedRequests + 1), {
           timeout: 10000
         });
@@ -626,13 +642,11 @@ describe('Node CLI orderly restart with the real SDK', () => {
         await expect(readFile(join(data, 'planned-restart-handoff.json'))).rejects.toMatchObject({
           code: 'ENOENT'
         });
-        await operation('session.message', {
-          sessionId,
-          content: 'fail the handoff publication',
-          clientMessageId: 'failed-handoff',
-          marAgentModel: model,
-          marAgentModels: [model]
-        });
+        await operation(
+          'session.message',
+          { sessionId, content: 'fail the handoff publication', clientMessageId: 'failed-handoff' },
+          modelPreparation
+        );
         await vi.waitFor(() => expect(requests).toHaveLength(resumedRequests + 2), {
           timeout: 10000
         });

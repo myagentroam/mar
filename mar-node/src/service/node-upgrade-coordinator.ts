@@ -9,6 +9,7 @@ import type {
 
 const STABLE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
 const ATTEMPT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const LEGACY_RESTARTED = 'NODE_UPGRADE_LEGACY_RESTARTED';
 type LegacyStartup = NonNullable<NonNullable<NodeCapabilities['metadata']>['legacyUpgradeStartup']>;
 
 /** Owns upgrade admission, status and the handoff to the existing Supervisor. */
@@ -28,7 +29,8 @@ export class NodeUpgradeCoordinator {
     private readonly prepareHandoff?: (attemptId: string, targetVersion: string) => Promise<void>,
     /** Other native work owners, independent of the active Run count above. */
     private readonly otherWorkIdle?: () => boolean,
-    private readonly authorizeLegacyHandoff?: (attemptId: string) => Promise<void>
+    private readonly authorizeLegacyHandoff?: (attemptId: string) => Promise<void>,
+    private readonly legacySupervisor?: { readonly pid: number; readonly version: string }
   ) {}
 
   snapshot(): NodeUpgradeStatus {
@@ -44,27 +46,62 @@ export class NodeUpgradeCoordinator {
   }
 
   async loadResult(resultPath = nodeUpgradeResultPath(this.requestPath())): Promise<void> {
-    const lastAttemptId = await legacyStartupAttempt(this.requestPath());
+    const path = this.requestPath();
+    let result: Record<string, unknown> | undefined;
+    try {
+      result = await readOptionalUpgradeFile(resultPath);
+      if (result === undefined || result.errorCode === LEGACY_RESTARTED)
+        result = await this.recoverLegacyRestart(path, resultPath, result);
+    } catch {
+      // An unreadable result is not evidence that an upgrade was interrupted.
+    }
+    const lastAttemptId = await legacyStartupAttempt(path);
     this.legacyStartup = {
       processId: this.legacyStartup.processId,
       ...(lastAttemptId === undefined ? {} : { lastAttemptId })
     };
-    this.completedLegacyUpgrade = undefined;
-    try {
-      const result = record(JSON.parse(await readFile(resultPath, 'utf8')));
-      this.completedLegacyUpgrade = await this.matchLegacyResult(result);
-      if (result['state'] === 'FAILED' && typeof result['errorCode'] === 'string') {
-        this.update({
-          state: 'FAILED',
-          errorCode: result['errorCode'],
-          updatedAt: typeof result['updatedAt'] === 'number' ? result['updatedAt'] : this.now()
-        });
-        return;
-      }
-    } catch {
-      // Missing or malformed historical result does not prevent Node startup.
+    this.completedLegacyUpgrade = result && (await this.matchLegacyResult(result));
+    if (result?.state === 'FAILED' && typeof result.errorCode === 'string')
+      this.update({
+        state: 'FAILED',
+        errorCode: result.errorCode,
+        updatedAt: typeof result.updatedAt === 'number' ? result.updatedAt : this.now()
+      });
+    else this.onStatus(this.status);
+  }
+
+  /** The same legacy Supervisor can only relaunch the source child after abandoning installation. */
+  private async recoverLegacyRestart(
+    path: string,
+    resultPath: string,
+    result: Record<string, unknown> | undefined
+  ): Promise<Record<string, unknown> | undefined> {
+    const supervisor = this.legacySupervisor;
+    if (supervisor === undefined) return result;
+    const marker = await readOptionalUpgradeFile(legacyAttemptPath(path));
+    if (
+      marker?.supervisorPid !== supervisor.pid ||
+      marker.sourceVersion !== supervisor.version ||
+      typeof marker.attemptId !== 'string' ||
+      !ATTEMPT_ID.test(marker.attemptId) ||
+      marker.processId === this.legacyStartup.processId
+    )
+      return result;
+    const intent = await readOptionalUpgradeFile(path);
+    if (
+      intent !== undefined &&
+      (intent.schemaVersion !== 1 ||
+        intent.attemptId !== undefined ||
+        intent.targetVersion !== marker.targetVersion ||
+        intent.createdAt !== marker.createdAt)
+    )
+      return result;
+    if (result === undefined) {
+      result = { state: 'FAILED', errorCode: LEGACY_RESTARTED, updatedAt: this.now() };
+      await writeUpgradeFile(resultPath, result);
     }
-    this.onStatus(this.status);
+    if (intent !== undefined) await rm(path, { force: true });
+    return result;
   }
 
   private async matchLegacyResult(
@@ -212,7 +249,14 @@ export class NodeUpgradeCoordinator {
         // Isolate the old installer's single result slot before binding it to this attempt.
         // Its wall-clock timestamp cannot establish freshness across a restart.
         await rm(nodeUpgradeResultPath(path), { force: true });
-        await writeUpgradeFile(markerPath, { attemptId, targetVersion });
+        await writeUpgradeFile(markerPath, {
+          attemptId,
+          targetVersion,
+          createdAt,
+          processId: this.legacyStartup.processId,
+          supervisorPid: this.legacySupervisor?.pid,
+          sourceVersion: this.legacySupervisor?.version
+        });
       } else {
         await rm(markerPath, { force: true });
       }
@@ -326,6 +370,15 @@ async function writeUpgradeFile(path: string, value: object): Promise<void> {
     await rename(temporary, path);
   } catch (error) {
     await rm(temporary, { force: true });
+    throw error;
+  }
+}
+
+async function readOptionalUpgradeFile(path: string): Promise<Record<string, unknown> | undefined> {
+  try {
+    return record(JSON.parse(await readFile(path, 'utf8')));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
   }
 }
