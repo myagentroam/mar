@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/code-editor",
-  "version": "0.16.24",
+  "version": "0.16.25",
   "private": true,
   "type": "module",
   "exports": {
