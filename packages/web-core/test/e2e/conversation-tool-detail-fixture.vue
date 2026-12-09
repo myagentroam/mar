@@ -837,6 +837,16 @@ const compactTurns = computed<ConversationTurn[]>(() => {
           processGroup: { id: 'compact-work', isStart: true }
         },
         {
+          id: 'before-compact',
+          kind: 'reasoning',
+          status: 'COMPLETED',
+          processGroup: { id: 'compact-work' },
+          payload: {
+            representation: 'summary',
+            sections: [{ index: 0, text: 'Work started' }]
+          }
+        },
+        {
           id: 'automatic-compact',
           kind: 'context_compaction',
           status,

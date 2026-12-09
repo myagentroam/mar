@@ -147,4 +147,33 @@ describe('Compact work process projection', () => {
       { id: reply.id, status: 'IN_PROGRESS', payload: { text: 'Progress update continues' } }
     ]);
   });
+
+  it.each(['IN_PROGRESS', 'COMPLETED'])(
+    'does not replace the finished Segment timestamp with %s compaction',
+    (status) => {
+      const maintenance = {
+        ...compact({ trigger: 'AUTOMATIC' }),
+        status,
+        startedAt: 10,
+        completedAt: status === 'COMPLETED' ? 11 : null
+      };
+      const [prefix, tail] = conversationSegments(
+        turn([user, before, reply, maintenance, { ...after, startedAt: 12 }])
+      );
+      expect(prefix).toMatchObject({ status: 'SUCCEEDED', completedAt: reply.completedAt });
+      expect(prefix?.items.at(-1)?.id).toBe(maintenance.id);
+      expect(tail).toMatchObject({ startedAt: 12, completedAt: null });
+    }
+  );
+
+  it('uses the first work timestamp but preserves the time of a standalone Compact', () => {
+    const automatic = { ...compact({ trigger: 'AUTOMATIC' }), startedAt: 10 };
+    const work = { ...after, startedAt: 12 };
+    expect(conversationSegments(turn([automatic, work]))[0]?.startedAt).toBe(12);
+    const manual = { ...compact({ trigger: 'MANUAL' }), startedAt: 10, completedAt: 11 };
+    expect(conversationSegments({ ...turn([manual]), completedAt: 11 })[0]).toMatchObject({
+      startedAt: 10,
+      completedAt: 11
+    });
+  });
 });
