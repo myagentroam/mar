@@ -434,7 +434,15 @@ export function codexOfficialTurn(
       }
       if (replacement !== undefined) {
         if (!consumedOfficialIds.has(replacement.id)) {
-          reconciledItems.push(replacement);
+          const trigger =
+            managedItem.kind === 'context_compaction' && isPlainRecord(managedItem.payload)
+              ? managedItem.payload.trigger
+              : undefined;
+          reconciledItems.push(
+            (trigger === 'MANUAL' || trigger === 'AUTOMATIC') && isPlainRecord(replacement.payload)
+              ? { ...replacement, payload: { ...replacement.payload, trigger } }
+              : replacement
+          );
           consumedOfficialIds.add(replacement.id);
         }
       } else if (retainedLocalIds.has(managedItem.id)) reconciledItems.push(managedItem);

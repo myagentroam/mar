@@ -1613,7 +1613,7 @@ describe('MAR Agent Node Runner', () => {
     }
   });
 
-  it('excludes Compact usage and keeps context usage unknown when compaction retains a tail', async () => {
+  it('forwards the installed Compact baseline without using Compact request usage', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mar-agent-runner-usage-home-'));
     let runner: MarAgentRunner | undefined;
     let restore = () => {};
@@ -1738,7 +1738,10 @@ describe('MAR Agent Node Runner', () => {
         gcCount: 1,
         gcReclaimedTokens: 500
       });
-      await compacted.compact(native.id, { summary: 'Start a new GC counting window.' });
+      await compacted.compact(native.id, {
+        executionId: 'execution',
+        summary: 'Start a new GC counting window.'
+      });
       await compacted.append(native.id, {
         type: 'context.compacted',
         payload: {
@@ -1774,14 +1777,18 @@ describe('MAR Agent Node Runner', () => {
       });
       await compacted.close();
 
-      await expect(runner.readContextUsage(session)).resolves.toEqual({
+      const estimate = await runner.readContextUsage(session);
+      expect(estimate).toEqual({
         model: 'provider-coding',
-        usedTokens: 0,
+        usedTokens: expect.any(Number),
         maxTokens: 200000,
         gcCount: 0,
         gcReclaimedTokens: 0
       });
+      expect(estimate!.usedTokens).toBeGreaterThan(0);
+      expect(estimate!.usedTokens).toBeLessThan(12000);
 
+      // An event-only legacy completion must not reuse an earlier Compact's checkpoint.
       const retained = await JsonlSessionStore.open(home);
       await retained.append(native.id, {
         type: 'context.compacted',
@@ -1792,11 +1799,11 @@ describe('MAR Agent Node Runner', () => {
           sequence: 5,
           timestamp: '2026-01-01T00:00:03.000Z',
           sessionId: native.id,
-          executionId: 'execution',
+          executionId: 'legacy-execution',
           turnId: 'turn',
           retainedContext: true
         },
-        executionId: 'execution',
+        executionId: 'legacy-execution',
         turnId: 'turn'
       });
       await retained.close();

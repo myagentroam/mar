@@ -111,35 +111,86 @@ export function openCodeConversationPage(
 ):
   | { readonly turns: readonly NodeConversationTurn[]; readonly nextCursor: string | null }
   | undefined {
-  const records = messages.flatMap((value) => {
+  const records = messages.flatMap<OpenCodeHistoryRecord>((value) => {
     const entry = record(value);
     const info = record(entry?.info);
     return info === undefined || typeof info.id !== 'string'
       ? []
-      : [{ info, parts: array(entry?.parts) }];
+      : [{ id: info.id, info, parts: array(entry?.parts) }];
   });
-  const messageIndexes = new Map(records.map(({ info }, index) => [info.id, index]));
-  const turns = records
-    .filter(({ info }) => info.role === 'user')
-    .flatMap(({ info, parts }, sequence) => {
-      const assistants = records.filter(
-        (candidate) => candidate.info.role === 'assistant' && candidate.info.parentID === info.id
-      );
-      const existing = managedTurn(info.id as string);
-      const turn = openCodeTurn(session, info, parts, assistants, sequence, existing);
-      if (turn === undefined) return [];
-      const last = assistants.at(-1)?.info.id ?? info.id;
-      const next = records[messageIndexes.get(last)! + 1]?.info.id;
-      return [
-        {
-          ...turn,
-          rewind: {
-            before: `before:${info.id}`,
-            after: next === undefined ? `tip:${last}` : `before:${next}`
-          }
+  const assistantsByParent = new Map<string, OpenCodeHistoryRecord[]>();
+  const inputs: OpenCodeHistoryTurn[] = [];
+  const memberships = new Map<string, { turn: OpenCodeHistoryTurn; compaction: boolean }>();
+  let current: OpenCodeHistoryTurn | undefined;
+  let automaticChain = false;
+  let afterOverflowCompaction = false;
+  for (const [index, entry] of records.entries()) {
+    if (entry.info.role === 'assistant' && typeof entry.info.parentID === 'string') {
+      const siblings = assistantsByParent.get(entry.info.parentID) ?? [];
+      siblings.push(entry);
+      assistantsByParent.set(entry.info.parentID, siblings);
+    }
+    if (entry.info.role !== 'user') continue;
+    const managed = managedTurn(entry.id);
+    const parts = entry.parts.map(record);
+    const compaction = parts.some((part) => part?.type === 'compaction');
+    const automatic =
+      compaction && parts.every((part) => part?.type === 'compaction' && part.auto === true);
+    // Overflow recovery can copy the original user parts without the synthetic
+    // marker. A matching managed Turn is the proof that this is not new input.
+    const replay: boolean =
+      afterOverflowCompaction &&
+      !compaction &&
+      managed !== undefined &&
+      current?.managed?.id === managed.id;
+    const continuation =
+      replay || (automaticChain && parts.length > 0 && parts.every(isCompactionContinuation));
+    // Native maintenance and its marked follow-up are not new user Turns. Do
+    // not attach them across an explicit execution boundary or a manual command.
+    const sameExecution = managed === undefined || current?.managed?.id === managed.id;
+    if (
+      current === undefined ||
+      !sameExecution ||
+      !(continuation || (automatic && !current.compaction))
+    ) {
+      current = { user: entry, managed, compaction, timeline: [], lastIndex: index };
+      inputs.push(current);
+      automaticChain = automatic;
+    } else if (automatic) automaticChain = true;
+    afterOverflowCompaction = automatic && parts.some((part) => part?.overflow === true);
+    memberships.set(entry.id, { turn: current, compaction });
+  }
+  for (const [index, entry] of records.entries()) {
+    const userId = entry.info.role === 'user' ? entry.id : entry.info.parentID;
+    if (
+      typeof userId !== 'string' ||
+      (entry.info.role !== 'assistant' && entry.info.role !== 'user')
+    )
+      continue;
+    const membership = memberships.get(userId);
+    if (membership === undefined) continue;
+    membership.turn.lastIndex = index;
+    if (
+      entry.info.role === 'user'
+        ? membership.compaction
+        : !membership.compaction && !isOpenCodeCompactionSummary(entry.info)
+    )
+      membership.turn.timeline.push(entry);
+  }
+  const turns = inputs.flatMap(({ user, managed, timeline, lastIndex }, sequence) => {
+    const turn = openCodeTurn(session, user, timeline, assistantsByParent, sequence, managed);
+    if (turn === undefined) return [];
+    const next = records[lastIndex + 1]?.id;
+    return [
+      {
+        ...turn,
+        rewind: {
+          before: `before:${user.id}`,
+          after: next === undefined ? `tip:${records[lastIndex]!.id}` : `before:${next}`
         }
-      ];
-    });
+      }
+    ];
+  });
   if (turns.length === 0) return undefined;
   const limit = Math.min(Math.max(input.limit ?? 30, 1), 500);
   const end = pageEnd(input.cursor, session.id, turns.length);
@@ -153,27 +204,51 @@ export function openCodeConversationPage(
   };
 }
 
+interface OpenCodeHistoryRecord {
+  readonly id: string;
+  readonly info: Record<string, unknown>;
+  readonly parts: readonly unknown[];
+}
+
+interface OpenCodeHistoryTurn {
+  readonly user: OpenCodeHistoryRecord;
+  readonly managed: NodeConversationTurn | undefined;
+  readonly compaction: boolean;
+  readonly timeline: OpenCodeHistoryRecord[];
+  lastIndex: number;
+}
+
+function isCompactionContinuation(part: Record<string, unknown> | undefined): boolean {
+  return (
+    part?.type === 'text' &&
+    part.synthetic === true &&
+    record(part.metadata)?.compaction_continue === true
+  );
+}
+
+/** Native summary messages are private even when their parent Part is not in the window. */
+export function isOpenCodeCompactionSummary(info: Record<string, unknown>): boolean {
+  return info.role === 'assistant' && info.summary === true;
+}
+
 function openCodeTurn(
   session: NodeAgentSession,
-  user: Record<string, unknown>,
-  userParts: readonly unknown[],
-  assistants: readonly {
-    readonly info: Record<string, unknown>;
-    readonly parts: readonly unknown[];
-  }[],
+  { id: nativeTurnId, info: user, parts: userParts }: OpenCodeHistoryRecord,
+  timeline: readonly OpenCodeHistoryRecord[],
+  assistantsByParent: ReadonlyMap<string, readonly OpenCodeHistoryRecord[]>,
   sequence: number,
   managed: NodeConversationTurn | undefined
 ): NodeConversationTurn | undefined {
-  const nativeTurnId = user.id as string;
   const startedAt = number(record(user.time)?.created);
   const items: NodeConversationItem[] = [];
-  const compactionParts = userParts.filter((part) => record(part)?.type === 'compaction');
-  const compactionCompletedAt =
-    Math.max(0, ...assistants.map(({ info }) => number(record(info.time)?.completed) ?? 0)) || null;
   const userText = userParts
     .flatMap((part) => {
       const value = record(part);
-      return value?.type === 'text' && typeof value.text === 'string' ? [value.text] : [];
+      return value?.type === 'text' &&
+        !isCompactionContinuation(value) &&
+        typeof value.text === 'string'
+        ? [value.text]
+        : [];
     })
     .join('\n');
   const localUser = managed?.items.find((item) => item.kind === 'user_message');
@@ -195,19 +270,26 @@ function openCodeTurn(
         sequence
       )
     );
-  for (const part of compactionParts) {
-    const projected = partItem(
-      session,
-      nativeTurnId,
-      part,
-      false,
-      startedAt,
-      compactionCompletedAt,
-      sequence
-    );
-    if (projected !== undefined) items.push(projected);
-  }
-  for (const assistant of compactionParts.length === 0 ? assistants : []) {
+  const assistants = timeline.flatMap((entry) =>
+    entry.info.role === 'assistant' ? [entry] : (assistantsByParent.get(entry.id) ?? [])
+  );
+  for (const assistant of timeline) {
+    if (assistant.info.role === 'user') {
+      const start = number(record(assistant.info.time)?.created);
+      const end =
+        Math.max(
+          0,
+          ...(assistantsByParent.get(assistant.id) ?? []).map(
+            ({ info }) => number(record(info.time)?.completed) ?? 0
+          )
+        ) || null;
+      for (const part of assistant.parts) {
+        if (record(part)?.type !== 'compaction') continue;
+        const projected = partItem(session, nativeTurnId, part, false, start, end, sequence);
+        if (projected !== undefined) items.push(projected);
+      }
+      continue;
+    }
     const completedAt = number(record(assistant.info.time)?.completed);
     for (const part of assistant.parts) {
       const projected = partItem(
@@ -265,6 +347,10 @@ function openCodeTurn(
     startedAt,
     completedAt
   };
+}
+
+export function openCodeCompactionTrigger(auto: unknown): 'MANUAL' | 'AUTOMATIC' | undefined {
+  return typeof auto === 'boolean' ? (auto ? 'AUTOMATIC' : 'MANUAL') : undefined;
 }
 
 function partItem(
@@ -335,7 +421,8 @@ function partItem(
       sequence
     );
   }
-  if (part.type === 'compaction')
+  if (part.type === 'compaction') {
+    const trigger = openCodeCompactionTrigger(part.auto);
     return item(
       session,
       turnId,
@@ -344,12 +431,14 @@ function partItem(
       completedAt === null ? 'IN_PROGRESS' : 'COMPLETED',
       {
         phase: completedAt === null ? 'STARTED' : 'COMPLETED',
-        summary: null
+        summary: null,
+        ...(trigger === undefined ? {} : { trigger })
       },
       startedAt,
       completedAt,
       sequence
     );
+  }
   if (part.type === 'patch')
     return item(
       session,

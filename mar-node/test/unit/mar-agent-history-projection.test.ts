@@ -146,6 +146,16 @@ describe('MAR Agent history projection', () => {
       retainedContext: true
     });
   });
+
+  it('restores the explicit Compact command origin only for its own execution', () => {
+    const [manual, unknown] = projectMarAgentHistory(session, [
+      entry({ ...eventBase(1, 'manual'), type: 'execution.started', mode: 'compact' }),
+      entry({ ...eventBase(2, 'manual'), type: 'context.compacted', compactionId: 'manual' }),
+      entry({ ...eventBase(3, 'unknown'), type: 'context.compacted', compactionId: 'unknown' })
+    ]);
+    expect(manual?.items[0]?.payload).toMatchObject({ trigger: 'MANUAL' });
+    expect(unknown?.items[0]?.payload).not.toHaveProperty('trigger');
+  });
 });
 
 function message(

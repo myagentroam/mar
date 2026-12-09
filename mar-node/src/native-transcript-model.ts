@@ -50,6 +50,8 @@ export interface NativeTranscriptContextCompaction {
   readonly kind: 'context_compaction';
   readonly phase: 'COMPLETED';
   readonly summary: string | null;
+  readonly trigger?: 'MANUAL' | 'AUTOMATIC';
+  readonly mode?: 'BLOCKING';
   readonly createdAt: number | null;
   readonly nativeId?: string;
 }

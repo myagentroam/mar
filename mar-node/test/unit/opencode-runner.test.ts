@@ -16,7 +16,7 @@ import { OpenCodeManagedRunController } from '../../src/runner/opencode/managed-
 import { normalizeOpenCodeTool } from '../../src/runner/opencode/tool-normalizer.js';
 import { NodeRuntimeState } from '../../src/runtime-state.js';
 import { projectConversationWorkProcesses } from '../../src/session/runtime/work-process.js';
-import type { NodeConversationItem } from '../../src/runtime-model.js';
+import type { NodeConversationItem, NodeConversationTurn } from '../../src/runtime-model.js';
 
 describe('OpenCode Runner', () => {
   it('keeps reasoning process identity across SSE and official history without empty cards', async () => {
@@ -783,7 +783,7 @@ describe('OpenCode Runner', () => {
     expect(compaction).toMatchObject({
       id: expect.stringContaining('compaction-part'),
       status: 'COMPLETED',
-      payload: { phase: 'COMPLETED', summary: null }
+      payload: { phase: 'COMPLETED', summary: null, trigger: 'AUTOMATIC' }
     });
     expect(page?.turns[0]?.items).not.toContainEqual(
       expect.objectContaining({
@@ -792,6 +792,111 @@ describe('OpenCode Runner', () => {
       })
     );
   });
+
+  it.each(['synthetic', 'replay', 'new-input'] as const)(
+    'restores paginated work after automatic compaction (%s)',
+    (continuation) => {
+      const session = {
+        id: 'session-compact',
+        externalSessionId: 'session-compact'
+      } as NodeAgentSession;
+      const user = (id: string, parts: unknown[]) => ({
+        info: { id, role: 'user', time: { created: 1 } },
+        parts
+      });
+      const assistant = (id: string, parentID: string, parts: unknown[]) => ({
+        info: { id, role: 'assistant', parentID, time: { created: 2, completed: 3 } },
+        parts
+      });
+      const thought = (id: string) => ({ id, type: 'reasoning', text: id });
+      const records = [
+        user('request', [{ type: 'text', text: 'Work on this' }]),
+        assistant('first-step', 'request', [thought('before')]),
+        user('auto-request', [
+          {
+            id: 'auto-part',
+            type: 'compaction',
+            auto: true,
+            overflow: continuation !== 'synthetic'
+          }
+        ]),
+        assistant('summary', 'auto-request', [
+          { id: 'internal', type: 'text', text: 'Private summary' }
+        ]),
+        user('continuation', [
+          continuation !== 'synthetic'
+            ? { type: 'text', text: 'Work on this' }
+            : {
+                type: 'text',
+                text: 'Continue',
+                synthetic: true,
+                metadata: { compaction_continue: true }
+              }
+        ]),
+        assistant('tail', 'continuation', [thought('after')]),
+        user('manual-request', [{ id: 'manual-part', type: 'compaction', auto: false }]),
+        assistant('manual-summary', 'manual-request', [])
+      ];
+      const managed: NodeConversationTurn = {
+        id: 'work',
+        sessionId: session.id,
+        runId: 'run',
+        items: [],
+        userItemId: null,
+        status: 'SUCCEEDED',
+        startedAt: 1,
+        completedAt: 3,
+        model: null,
+        effort: null,
+        access: null
+      };
+      const read = (cursor?: string) =>
+        openCodeConversationPage(
+          session,
+          records,
+          { limit: 1, ...(cursor === undefined ? {} : { cursor }) },
+          (id) =>
+            continuation === 'synthetic' || id === 'manual-request'
+              ? undefined
+              : continuation === 'new-input' && id === 'continuation'
+                ? { ...managed, id: 'next-work', runId: 'next-run' }
+                : managed
+        )!;
+      const manualPage = read();
+      const manual = projectConversationWorkProcesses(manualPage.turns[0]!);
+      expect(manual.items).toMatchObject([
+        { kind: 'context_compaction', status: 'COMPLETED', payload: { trigger: 'MANUAL' } }
+      ]);
+      expect(manual.items[0]?.processGroup).toBeUndefined();
+      expect(manualPage.nextCursor).not.toBeNull();
+      let workPage = read(manualPage.nextCursor!);
+      if (continuation === 'new-input') {
+        expect(workPage.turns[0]).toMatchObject({
+          id: 'next-work',
+          rewind: { before: 'before:continuation', after: 'before:manual-request' },
+          items: [{ kind: 'user_message' }, { kind: 'reasoning' }]
+        });
+        expect(workPage.nextCursor).not.toBeNull();
+        workPage = read(workPage.nextCursor!);
+      }
+      const work = projectConversationWorkProcesses(workPage.turns[0]!);
+      expect(work.rewind).toEqual({
+        before: 'before:request',
+        after: continuation === 'new-input' ? 'before:continuation' : 'before:manual-request'
+      });
+      expect(work.items.map(({ kind }) => kind)).toEqual([
+        'user_message',
+        'reasoning',
+        'context_compaction',
+        ...(continuation === 'new-input' ? [] : ['reasoning'])
+      ]);
+      const group = work.items[1]?.processGroup?.id;
+      expect(group).toBeDefined();
+      expect(work.items[2]?.processGroup?.id).toBe(group);
+      if (continuation !== 'new-input') expect(work.items[3]?.processGroup?.id).toBe(group);
+      expect(workPage.nextCursor).toBeNull();
+    }
+  );
 
   it('preserves the remaining live messages from a managed Turn when official history backfills only some Agent Parts', () => {
     const session = {
@@ -1034,146 +1139,152 @@ describe('OpenCode Runner', () => {
     });
   });
 
-  it('updates a compaction Part in place from compacting to compacted using an explicit parent association', async () => {
-    const items: Record<string, unknown>[] = [];
-    let listener: ((value: unknown) => void) | undefined;
-    const fakeClient = {
-      configureEnvironment: vi.fn(),
-      createSession: vi.fn(async () => ({ id: 'native-compaction' })),
-      subscribe: vi.fn(
-        async (
-          _cwd: string,
-          signal: AbortSignal,
-          event: (value: unknown) => void,
-          ready: () => void
-        ) => {
-          listener = event;
-          ready();
-          await waitForAbort(signal);
-        }
-      ),
-      prompt: vi.fn(async () => undefined),
-      abort: vi.fn(async () => undefined),
-      stop: vi.fn(async () => undefined)
-    } as unknown as OpenCodeServerClient;
-    const runner = new OpenCodeRunner(fakeClient, () => fakeClient);
-    const active = new Set<string>();
-    const controller = new OpenCodeManagedRunController(runner, {
-      ...commandHost(),
-      intercepted: () => false,
-      ...executionActivity(active),
-      parseAttachments: () => [],
-      persistAttachments: async () => [],
-      emit: (runId, _type, _payload, status) => releaseTerminal(active, runId, status),
-      emitItem: (_runId, item) => items.push(item as unknown as Record<string, unknown>),
-      adopt: () => undefined,
-      promote: () => undefined,
-      rememberNative: () => undefined,
-      send: () => undefined,
-      createApproval: () => undefined,
-      publishApproval: () => undefined,
-      expireApproval: () => undefined
-    });
+  it.each([false, true])(
+    'updates one Compact and hides its summary (Part delivered late: %s)',
+    async (latePart) => {
+      const items: Record<string, unknown>[] = [];
+      let listener: ((value: unknown) => void) | undefined;
+      const fakeClient = {
+        configureEnvironment: vi.fn(),
+        createSession: vi.fn(async () => ({ id: 'native-compaction' })),
+        subscribe: vi.fn(
+          async (
+            _cwd: string,
+            signal: AbortSignal,
+            event: (value: unknown) => void,
+            ready: () => void
+          ) => {
+            listener = event;
+            ready();
+            await waitForAbort(signal);
+          }
+        ),
+        prompt: vi.fn(async () => undefined),
+        abort: vi.fn(async () => undefined),
+        stop: vi.fn(async () => undefined)
+      } as unknown as OpenCodeServerClient;
+      const runner = new OpenCodeRunner(fakeClient, () => fakeClient);
+      const active = new Set<string>();
+      const controller = new OpenCodeManagedRunController(runner, {
+        ...commandHost(),
+        intercepted: () => false,
+        ...executionActivity(active),
+        parseAttachments: () => [],
+        persistAttachments: async () => [],
+        emit: (runId, _type, _payload, status) => releaseTerminal(active, runId, status),
+        emitItem: (_runId, item) => items.push(item as unknown as Record<string, unknown>),
+        adopt: () => undefined,
+        promote: () => undefined,
+        rememberNative: () => undefined,
+        send: () => undefined,
+        createApproval: () => undefined,
+        publishApproval: () => undefined,
+        expireApproval: () => undefined
+      });
 
-    controller.start(envelope());
-    await vi.waitFor(() => expect(fakeClient.prompt).toHaveBeenCalledOnce());
-    listener?.({
-      type: 'message.updated',
-      properties: {
-        info: {
-          id: 'user-compaction',
-          sessionID: 'native-compaction',
-          role: 'user'
+      controller.start(envelope());
+      await vi.waitFor(() => expect(fakeClient.prompt).toHaveBeenCalledOnce());
+      listener?.({
+        type: 'message.updated',
+        properties: {
+          info: {
+            id: 'user-compaction',
+            sessionID: 'native-compaction',
+            role: 'user'
+          }
         }
-      }
-    });
-    listener?.({
-      type: 'message.part.updated',
-      properties: {
-        part: {
-          id: 'compaction-part',
-          messageID: 'user-compaction',
-          sessionID: 'native-compaction',
-          type: 'compaction',
-          auto: true
+      });
+      const compactionPart = {
+        type: 'message.part.updated',
+        properties: {
+          part: {
+            id: 'compaction-part',
+            messageID: 'user-compaction',
+            sessionID: 'native-compaction',
+            type: 'compaction',
+            auto: true
+          }
         }
-      }
-    });
-    listener?.({
-      type: 'message.updated',
-      properties: {
-        info: {
-          id: 'assistant-summary',
-          sessionID: 'native-compaction',
-          role: 'assistant',
-          parentID: 'user-compaction'
+      };
+      if (!latePart) listener?.(compactionPart);
+      listener?.({
+        type: 'message.updated',
+        properties: {
+          info: {
+            id: 'assistant-summary',
+            sessionID: 'native-compaction',
+            role: 'assistant',
+            parentID: 'user-compaction',
+            ...(latePart ? { summary: true, mode: 'compaction' } : {})
+          }
         }
-      }
-    });
-    listener?.({
-      type: 'message.part.updated',
-      properties: {
-        part: {
-          id: 'summary-text',
-          messageID: 'assistant-summary',
-          sessionID: 'native-compaction',
-          type: 'text',
-          text: 'internal compact summary',
-          time: { start: 10, end: 20 }
+      });
+      listener?.({
+        type: 'message.part.updated',
+        properties: {
+          part: {
+            id: 'summary-text',
+            messageID: 'assistant-summary',
+            sessionID: 'native-compaction',
+            type: 'text',
+            text: 'internal compact summary',
+            time: { start: 10, end: 20 }
+          }
         }
-      }
-    });
-    listener?.({
-      type: 'message.updated',
-      properties: {
-        info: {
-          id: 'assistant-summary',
-          sessionID: 'native-compaction',
-          role: 'assistant',
-          parentID: 'user-compaction',
-          time: { completed: 20 }
+      });
+      listener?.({
+        type: 'message.updated',
+        properties: {
+          info: {
+            id: 'assistant-summary',
+            sessionID: 'native-compaction',
+            role: 'assistant',
+            parentID: 'user-compaction',
+            time: { completed: 20 }
+          }
         }
-      }
-    });
+      });
+      if (latePart) listener?.(compactionPart);
 
-    expect(items).toEqual([
-      expect.objectContaining({
-        itemId: 'opencode:compaction-part',
-        kind: 'context_compaction',
-        status: 'IN_PROGRESS',
-        payload: { phase: 'STARTED', summary: null },
-        merge: true
-      }),
-      expect.objectContaining({
-        itemId: 'opencode:compaction-part',
-        kind: 'context_compaction',
-        status: 'COMPLETED',
-        payload: { phase: 'COMPLETED', summary: null },
-        merge: true
-      })
-    ]);
-    for (const item of items)
-      expect(
-        conversationItemSchema.safeParse({
-          id: item.itemId,
-          sessionId: 'session',
-          turnId: 'turn',
-          runId: 'run-1',
-          parentItemId: null,
-          sourceSequence: 1,
-          revision: 0,
-          status: item.status,
-          startedAt: 1,
-          completedAt: item.status === 'IN_PROGRESS' ? null : 2,
-          kind: item.kind,
-          payload: item.payload
-        }).success
-      ).toBe(true);
+      expect(items).toEqual([
+        expect.objectContaining({
+          itemId: 'opencode:compaction-part',
+          kind: 'context_compaction',
+          status: 'IN_PROGRESS',
+          payload: { phase: 'STARTED', summary: null, trigger: 'AUTOMATIC' },
+          merge: true
+        }),
+        expect.objectContaining({
+          itemId: 'opencode:compaction-part',
+          kind: 'context_compaction',
+          status: 'COMPLETED',
+          payload: { phase: 'COMPLETED', summary: null },
+          merge: true
+        })
+      ]);
+      for (const item of items)
+        expect(
+          conversationItemSchema.safeParse({
+            id: item.itemId,
+            sessionId: 'session',
+            turnId: 'turn',
+            runId: 'run-1',
+            parentItemId: null,
+            sourceSequence: 1,
+            revision: 0,
+            status: item.status,
+            startedAt: 1,
+            completedAt: item.status === 'IN_PROGRESS' ? null : 2,
+            kind: item.kind,
+            payload: item.payload
+          }).success
+        ).toBe(true);
 
-    listener?.({ type: 'session.idle', properties: { sessionID: 'native-compaction' } });
-    await vi.waitFor(() => expect(active).not.toContain('run-1'));
-    await runner.stop();
-  });
+      listener?.({ type: 'session.idle', properties: { sessionID: 'native-compaction' } });
+      await vi.waitFor(() => expect(active).not.toContain('run-1'));
+      await runner.stop();
+    }
+  );
 
   it('ignores idle before subscription setup and completes the Run with official idle after the prompt', async () => {
     const events: { readonly type: string; readonly status?: string }[] = [];

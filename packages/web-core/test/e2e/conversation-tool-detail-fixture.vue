@@ -13,6 +13,8 @@ type ToolDetailFixtureItem = Omit<ConversationItem, 'payload'> & {
 };
 
 const integrated = new URL(location.href).searchParams.has('timeline');
+const compactProbe = new URL(location.href).searchParams.get('compact-probe');
+const compactInstalled = ref(compactProbe === 'history');
 const listLayout = new URL(location.href).searchParams.has('list-layout');
 const listDesign = new URL(location.href).searchParams.has('list-design');
 const fileCards = new URL(location.href).searchParams.has('file-cards');
@@ -818,7 +820,66 @@ if (new URL(location.href).searchParams.has('wait-titles')) {
     });
   }
 }
-const turns = computed<ConversationTurn[]>(() => [
+const compactTurns = computed<ConversationTurn[]>(() => {
+  const installed = compactInstalled.value;
+  const status = installed ? 'COMPLETED' : 'IN_PROGRESS';
+  const phase = installed ? 'COMPLETED' : 'STARTED';
+  return [
+    {
+      id: 'compact-work',
+      sessionId: 'compact-session',
+      runId: 'compact-work-run',
+      status: installed ? 'SUCCEEDED' : 'RUNNING',
+      items: [
+        {
+          ...command.value,
+          status: 'COMPLETED',
+          processGroup: { id: 'compact-work', isStart: true }
+        },
+        {
+          id: 'automatic-compact',
+          kind: 'context_compaction',
+          status,
+          processGroup: { id: 'compact-work' },
+          payload: { mode: 'BLOCKING', trigger: 'AUTOMATIC', phase }
+        },
+        ...(installed
+          ? [
+              {
+                id: 'after-compact',
+                kind: 'reasoning',
+                status: 'COMPLETED',
+                processGroup: { id: 'compact-work' },
+                payload: {
+                  representation: 'summary',
+                  sections: [{ index: 0, text: 'Work continued' }]
+                }
+              }
+            ]
+          : [])
+      ]
+    },
+    ...(installed
+      ? [
+          {
+            id: 'compact-command',
+            sessionId: 'compact-session',
+            runId: 'compact-command-run',
+            status: 'SUCCEEDED',
+            items: [
+              {
+                id: 'manual-compact',
+                kind: 'context_compaction',
+                status: 'COMPLETED',
+                payload: { mode: 'BLOCKING', trigger: 'MANUAL', phase: 'COMPLETED' }
+              }
+            ]
+          }
+        ]
+      : [])
+  ];
+});
+const regularTurns = computed<ConversationTurn[]>(() => [
   {
     id: 'turn',
     sessionId: `session-${sessionVersion.value}`,
@@ -880,6 +941,7 @@ const turns = computed<ConversationTurn[]>(() => [
     ]
   }
 ]);
+const turns = computed(() => (compactProbe ? compactTurns.value : regularTurns.value));
 const empty: ConversationItem = {
   id: 'empty',
   kind: 'command_execution',
@@ -956,6 +1018,13 @@ function finish() {
 
 <template>
   <main class="fixture">
+    <button
+      v-if="compactProbe === 'live'"
+      data-testid="finish-compact"
+      @click="compactInstalled = true"
+    >
+      Finish compaction
+    </button>
     <button
       v-if="taskSnapshotProbe"
       data-testid="append-task-snapshot"
@@ -1054,6 +1123,11 @@ function finish() {
     <ConversationTimeline
       v-if="integrated"
       :turns="turns"
+      :runs="
+        compactProbe
+          ? [{ id: 'compact-work-run', status: compactInstalled ? 'SUCCEEDED' : 'RUNNING' }]
+          : []
+      "
       :workspace-root="undefined"
       :loading="false"
       :initializing="false"

@@ -1204,10 +1204,11 @@ describe('Node Workbench Manifest and command control', () => {
         pauseSessionQueue(sessionId: string): void;
         sessionQueue(sessionId: string): { paused: boolean };
       };
-      sessionContextService: {
-        read(session: unknown): Promise<{
-          context: { model: string; usedTokens: number; maxTokens: number; percentage: number };
-          pending: false;
+      codexClient: {
+        readContextUsage(session: unknown): Promise<{
+          model: string;
+          usedTokens: number;
+          maxTokens: number;
         }>;
       };
       nativeSessionWatchService: {
@@ -1248,11 +1249,11 @@ describe('Node Workbench Manifest and command control', () => {
         input: '/compact'
       })
     ).rejects.toThrow('RUNNER_COMMAND_UNAVAILABLE');
-    const contextRead = vi.fn().mockResolvedValue({
-      context: { model: 'gpt-5.6-sol', usedTokens: 20_000, maxTokens: 200_000, percentage: 10 },
-      pending: false
+    const contextRead = vi.spyOn(internals.codexClient, 'readContextUsage').mockResolvedValue({
+      model: 'gpt-5.6-sol',
+      usedTokens: 20_000,
+      maxTokens: 200_000
     });
-    internals.sessionContextService.read = contextRead;
     expect(internals.runtime.getRun(result.run.id)?.status).toBe('RUNNING');
     notify?.({
       method: 'turn/started',
@@ -1284,7 +1285,6 @@ describe('Node Workbench Manifest and command control', () => {
         MAR_USERNAME: ''
       })
     ]);
-    await new Promise((resolve) => setTimeout(resolve, 150));
     const compactRunEvent = emitRealtime.mock.calls.find(
       ([sessionId, event]) =>
         sessionId === 'thread-compact' &&
@@ -1294,15 +1294,17 @@ describe('Node Workbench Manifest and command control', () => {
     expect(
       (compactRunEvent?.[1].payload as { run?: { sessionId?: string } }).run?.sessionId ?? ''
     ).toBe('thread-compact');
-    expect(contextRead).toHaveBeenCalled();
-    expect(
-      emitRealtime.mock.calls.some(
-        ([sessionId, event]) =>
-          sessionId === 'thread-compact' &&
-          event.category === 'session' &&
-          (event.payload as { context?: { usedTokens?: number } }).context?.usedTokens === 20_000
-      )
-    ).toBe(true);
+    await vi.waitFor(() => {
+      expect(contextRead).toHaveBeenCalled();
+      expect(
+        emitRealtime.mock.calls.some(
+          ([sessionId, event]) =>
+            sessionId === 'thread-compact' &&
+            event.category === 'session' &&
+            (event.payload as { context?: { usedTokens?: number } }).context?.usedTokens === 20_000
+        )
+      ).toBe(true);
+    });
     connector.stop();
   });
 

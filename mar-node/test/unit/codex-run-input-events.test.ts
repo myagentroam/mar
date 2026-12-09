@@ -461,7 +461,7 @@ describe('Codex input, commands, and event projection', () => {
               runId: 'run-history-compaction-reconcile',
               kind: 'context_compaction',
               status: 'COMPLETED',
-              payload: { phase: 'COMPLETED' }
+              payload: { phase: 'COMPLETED', trigger: 'MANUAL' }
             },
             {
               id: 'run-history-compaction-reconcile:local-tool',
@@ -478,6 +478,7 @@ describe('Codex input, commands, and event projection', () => {
       1
     );
     expect(page?.turns[0]?.items[0]?.id).toContain('official-compaction');
+    expect(page?.turns[0]?.items[0]?.payload).toMatchObject({ trigger: 'MANUAL' });
     expect(page?.turns[0]?.items.map((item) => item.kind)).toEqual([
       'context_compaction',
       'tool_call'

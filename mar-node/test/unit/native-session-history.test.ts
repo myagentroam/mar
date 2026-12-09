@@ -1501,118 +1501,201 @@ describe('native session history adapter', () => {
     ]);
   });
 
-  it('ignores interruption, compaction, and local-command metadata records and their follow-up replies in Claude transcripts', async () => {
-    const home = join(tmpdir(), `mar-native-history-claude-meta-${crypto.randomUUID()}`);
-    directories.push(home);
-    previousHome = process.env.HOME;
-    process.env.HOME = home;
-    const directory = join(home, '.claude', 'projects', 'workspace');
-    await mkdir(directory, { recursive: true });
-    await writeFile(
-      join(directory, 'claude-meta.jsonl'),
-      [
-        JSON.stringify({
-          type: 'user',
-          sessionId: 'claude-meta',
-          cwd: '/workspace/current',
-          uuid: 'actual-user',
-          message: { role: 'user', content: 'Actual user question' }
-        }),
-        JSON.stringify({
-          type: 'user',
-          sessionId: 'claude-meta',
-          cwd: '/workspace/current',
-          uuid: 'interrupted',
-          interruptedByShutdown: true,
-          message: { role: 'user', content: '[Request interrupted by user]' }
-        }),
-        JSON.stringify({
-          type: 'user',
-          sessionId: 'claude-meta',
-          cwd: '/workspace/current',
-          uuid: 'resume-meta',
-          parentUuid: 'interrupted',
-          isMeta: true,
-          message: { role: 'user', content: 'Continue from where you left off.' }
-        }),
-        JSON.stringify({
-          type: 'assistant',
-          sessionId: 'claude-meta',
-          cwd: '/workspace/current',
-          uuid: 'meta-answer',
-          parentUuid: 'resume-meta',
-          message: {
-            role: 'assistant',
-            content: [{ type: 'text', text: 'No response requested.' }]
-          }
-        }),
-        JSON.stringify({
-          type: 'user',
-          sessionId: 'claude-meta',
-          cwd: '/workspace/current',
-          uuid: 'compact-summary',
-          isVisibleInTranscriptOnly: true,
-          isCompactSummary: true,
-          message: {
-            role: 'user',
-            content: 'This session is being continued from a previous conversation.'
-          }
-        }),
-        JSON.stringify({
-          type: 'user',
-          sessionId: 'claude-meta',
-          cwd: '/workspace/current',
-          uuid: 'local-command',
-          message: { role: 'user', content: '<command-name>/compact</command-name>' }
-        }),
-        JSON.stringify({
-          type: 'user',
-          sessionId: 'claude-meta',
-          cwd: '/workspace/current',
-          uuid: 'local-output',
-          parentUuid: 'local-command',
-          message: {
-            role: 'user',
-            content: '<local-command-stdout>Compacted</local-command-stdout>'
-          }
-        })
-      ].join('\n')
-    );
+  it.each(['stdout', 'boundary', 'both'] as const)(
+    'restores Claude Compact history without internal messages (manual evidence: %s)',
+    async (evidence) => {
+      const home = join(tmpdir(), `mar-native-history-claude-meta-${crypto.randomUUID()}`);
+      directories.push(home);
+      previousHome = process.env.HOME;
+      process.env.HOME = home;
+      const directory = join(home, '.claude', 'projects', 'workspace');
+      await mkdir(directory, { recursive: true });
+      await writeFile(
+        join(directory, 'claude-meta.jsonl'),
+        [
+          JSON.stringify({
+            type: 'user',
+            sessionId: 'claude-meta',
+            cwd: '/workspace/current',
+            uuid: 'actual-user',
+            message: { role: 'user', content: 'Actual user question' }
+          }),
+          JSON.stringify({
+            type: 'user',
+            sessionId: 'claude-meta',
+            cwd: '/workspace/current',
+            uuid: 'interrupted',
+            interruptedByShutdown: true,
+            message: { role: 'user', content: '[Request interrupted by user]' }
+          }),
+          JSON.stringify({
+            type: 'user',
+            sessionId: 'claude-meta',
+            cwd: '/workspace/current',
+            uuid: 'resume-meta',
+            parentUuid: 'interrupted',
+            isMeta: true,
+            message: { role: 'user', content: 'Continue from where you left off.' }
+          }),
+          JSON.stringify({
+            type: 'assistant',
+            sessionId: 'claude-meta',
+            cwd: '/workspace/current',
+            uuid: 'meta-answer',
+            parentUuid: 'resume-meta',
+            message: {
+              role: 'assistant',
+              content: [{ type: 'text', text: 'No response requested.' }]
+            }
+          }),
+          JSON.stringify({
+            type: 'user',
+            sessionId: 'claude-meta',
+            cwd: '/workspace/current',
+            uuid: 'compact-summary',
+            isVisibleInTranscriptOnly: true,
+            isCompactSummary: true,
+            message: {
+              role: 'user',
+              content: 'This session is being continued from a previous conversation.'
+            }
+          }),
+          ...[
+            {
+              type: 'assistant',
+              uuid: 'before',
+              message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'Before' }] }
+            },
+            {
+              type: 'system',
+              subtype: 'compact_boundary',
+              uuid: 'auto-compact',
+              compactMetadata: { trigger: 'auto' }
+            },
+            {
+              type: 'assistant',
+              uuid: 'after',
+              message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'After' }] }
+            }
+          ].map((record) =>
+            JSON.stringify({ ...record, sessionId: 'claude-meta', cwd: '/workspace/current' })
+          ),
+          ...(evidence === 'boundary'
+            ? []
+            : [
+                JSON.stringify({
+                  type: 'user',
+                  sessionId: 'claude-meta',
+                  cwd: '/workspace/current',
+                  uuid: 'local-command',
+                  message: { role: 'user', content: '<command-name>/compact</command-name>' }
+                })
+              ]),
+          ...(evidence === 'stdout'
+            ? []
+            : [
+                JSON.stringify({
+                  type: 'system',
+                  subtype: 'compact_boundary',
+                  sessionId: 'claude-meta',
+                  cwd: '/workspace/current',
+                  uuid: 'manual-boundary',
+                  logicalParentUuid: evidence === 'both' ? 'local-command' : 'after',
+                  compactMetadata: { trigger: 'manual' }
+                })
+              ]),
+          ...(evidence === 'boundary'
+            ? []
+            : [
+                JSON.stringify({
+                  type: 'user',
+                  sessionId: 'claude-meta',
+                  cwd: '/workspace/current',
+                  uuid: 'local-output',
+                  parentUuid: 'local-command',
+                  message: {
+                    role: 'user',
+                    content: '<local-command-stdout>Compacted</local-command-stdout>'
+                  }
+                })
+              ])
+        ].join('\n')
+      );
 
-    await discoverNativeSessions('claude-code', '/workspace/current');
-    const history = await readNativeSession('claude-code', '/workspace/current', 'claude-meta');
-    expect(history).toMatchObject({
-      title: 'Actual user question',
-      items: [
-        { kind: 'message', role: 'USER', text: 'Actual user question' },
-        {
-          kind: 'context_compaction',
-          phase: 'COMPLETED',
-          summary: null,
-          nativeId: 'local-command'
-        }
-      ]
-    });
-    expect(JSON.stringify(history?.items)).not.toContain(
-      'This session is being continued from a previous conversation.'
-    );
-    const page = nativeConversationPage(
-      {
+      await discoverNativeSessions('claude-code', '/workspace/current');
+      const history = await readNativeSession('claude-code', '/workspace/current', 'claude-meta');
+      expect(history).toMatchObject({
+        title: 'Actual user question',
+        items: [
+          { kind: 'message', role: 'USER', text: 'Actual user question' },
+          { kind: 'reasoning_summary', nativeId: 'before' },
+          { kind: 'context_compaction', trigger: 'AUTOMATIC', nativeId: 'auto-compact' },
+          { kind: 'reasoning_summary', nativeId: 'after' },
+          {
+            kind: 'context_compaction',
+            phase: 'COMPLETED',
+            summary: null,
+            trigger: 'MANUAL',
+            nativeId: evidence === 'boundary' ? 'manual-boundary' : 'local-command'
+          }
+        ]
+      });
+      expect(JSON.stringify(history?.items)).not.toContain(
+        'This session is being continued from a previous conversation.'
+      );
+      const session = {
         id: 'managed-claude-meta',
         runner: 'claude-code',
         externalSessionId: 'claude-meta'
-      } as NodeAgentSession,
-      history!,
-      { limit: 30 }
-    );
-    expect(page.turns[0]?.items).toContainEqual(
-      expect.objectContaining({
-        kind: 'context_compaction',
-        status: 'COMPLETED',
-        payload: { phase: 'COMPLETED', summary: null }
-      })
-    );
-  });
+      } as NodeAgentSession;
+      const page = nativeConversationPage(session, history!, { limit: 30 });
+      const [work, manual] = page.turns.map(projectConversationWorkProcesses);
+      expect(manual?.items).toEqual([
+        expect.objectContaining({
+          kind: 'context_compaction',
+          status: 'COMPLETED',
+          payload: { phase: 'COMPLETED', summary: null, trigger: 'MANUAL' }
+        })
+      ]);
+      expect(manual?.items[0]?.processGroup).toBeUndefined();
+      const group = work?.items[1]?.processGroup?.id;
+      expect(group).toBeDefined();
+      expect(work?.items.map(({ processGroup }) => processGroup?.id)).toEqual([
+        undefined,
+        group,
+        group,
+        group
+      ]);
+
+      const liveWork = {
+        ...work!,
+        id: 'live-work',
+        runId: 'run',
+        items: work!.items.map((item) => ({
+          ...item,
+          ...(item.kind === 'user_message'
+            ? { payload: { clientMessageId: 'input', text: 'Actual user question' } }
+            : {})
+        }))
+      };
+      const recent = nativeConversationPage(session, history!, { limit: 1 }, [liveWork]);
+      expect(recent.turns.map(({ id }) => id)).toEqual([manual?.id]);
+      expect(recent.nextCursor).not.toBeNull();
+      const older = nativeConversationPage(
+        session,
+        history!,
+        { limit: 1, cursor: recent.nextCursor! },
+        [liveWork]
+      );
+      expect(older.turns.map(({ id }) => id)).toEqual([liveWork.id]);
+      expect(older.turns[0]?.items.map(({ kind }) => kind)).toEqual([
+        'user_message',
+        'reasoning',
+        'context_compaction',
+        'reasoning'
+      ]);
+    }
+  );
 
   it('sorts long sessions by valid conversation records while ignoring transcript file modification time', async () => {
     const home = join(tmpdir(), `mar-native-history-recency-${crypto.randomUUID()}`);

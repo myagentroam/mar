@@ -340,22 +340,26 @@ export class RunEventService {
     const projectedTurn =
       this.options.runtime.conversationTurnForExecution(executionId) ??
       this.options.runtime.conversationTurnForRun(runId);
-    const previousGroups = new Map(targetTurn?.items.map((item) => [item.id, item.processGroup]));
-    const correctedGroups =
+    const previousTurn = targetTurn ?? currentTurn;
+    // An item-only event cannot move an earlier row or correct its membership.
+    const correctedLayout =
       projectedTurn !== undefined &&
-      projectedTurn.items.some(
-        (item) =>
-          previousGroups.has(item.id) &&
-          (previousGroups.get(item.id)?.id !== item.processGroup?.id ||
-            previousGroups.get(item.id)?.isStart !== item.processGroup?.isStart)
-      );
+      previousTurn?.id === projectedTurn.id &&
+      previousTurn.items.some((previous, index) => {
+        const item = projectedTurn.items[index];
+        return (
+          previous.id !== item?.id ||
+          previous.processGroup?.id !== item.processGroup?.id ||
+          previous.processGroup?.isStart !== item.processGroup?.isStart
+        );
+      });
     if (removedVisibleInput) {
       // Ordinary refreshes merge history and would keep the discarded provisional Turn.
       this.options.resetConversationWatch?.(run.sessionId);
     } else if (targetsCurrentTurn)
       this.emitWorkbench(
         'conversation',
-        createdTurn === undefined && !correctedGroups
+        createdTurn === undefined && !correctedLayout
           ? {
               event: {
                 ...event,

@@ -355,8 +355,7 @@ describe('Latest work process labels', () => {
     ['tool_call', { toolPresentation: { kind: 'SLEEP' } }, '正在等待'],
     ['tool_call', { toolCategory: 'IMAGE_GENERATION' }, '正在生成图片'],
     ['tool_call', { subagentOperation: 'START' }, '正在协作'],
-    ['file_change', { changes: [{ path: 'a.ts', change: 'MODIFIED' }] }, '正在修改文件'],
-    ['context_compaction', { phase: 'STARTED' }, '正在整理上下文']
+    ['file_change', { changes: [{ path: 'a.ts', change: 'MODIFIED' }] }, '正在修改文件']
   ])(
     'labels the last %s record regardless of its completion state (%j)',
     (kind, payload, expected) => {
@@ -538,6 +537,29 @@ describe('Installed Compact reasoning prefixes', () => {
     expect(anchor.status).toBe('IN_PROGRESS');
   });
 
+  it('retires the installed reasoning preview without ending its process or retiring the tail', () => {
+    const { before, anchor, compact, after } = snapshot('tool_call');
+    const records = [
+      before,
+      anchor,
+      { ...compact, processGroup: { id: 'prefix' } },
+      { ...after, processGroup: { id: 'prefix' } }
+    ];
+    const runs = [{ id: runId, status: 'RUNNING' }];
+    const beforeTail = conversationWorkProcessBlocks([turn(records.slice(0, 3))], runs);
+    expect(beforeTail[0]).toMatchObject({ groupId: 'prefix', active: true, sealed: false });
+    expect(beforeTail[0]?.preview).toBeUndefined();
+    const all = conversationWorkProcessBlocks([turn(records)], runs);
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({
+      id: beforeTail[0]?.id,
+      active: true,
+      sealed: false,
+      preview: { text: 'Tail reasoning' },
+      latestWork: { id: after.id }
+    });
+  });
+
   it.each(['missing', 'later', 'other-run', 'other-session'])(
     'does not infer installation from an anchor that is %s',
     (invalid) => {
@@ -692,7 +714,7 @@ function processBlock(blocks: ReturnType<typeof conversationWorkProcessBlocks>, 
 
 describe('Conversation work process blocks', () => {
   it.each(['BACKGROUND', 'BLOCKING', undefined])(
-    'seals the preceding process only on installed %s compaction (legacy progress stays compatible)',
+    'keeps the same process active through %s compaction',
     (mode) => {
       const before = item('before', 'reasoning', {
         processGroup: { id: 'before-process', isStart: true },
@@ -700,23 +722,21 @@ describe('Conversation work process blocks', () => {
       });
       const compact = item('compact', 'context_compaction', {
         status: 'IN_PROGRESS',
+        processGroup: { id: 'before-process' },
         payload: { mode, phase: 'STARTED' }
       });
       const blocks = conversationWorkProcessBlocks(
         [turn([before, compact])],
         [{ id: runId, status: 'RUNNING' }]
       );
-      expect(blocks).toHaveLength(mode === 'BACKGROUND' ? 1 : 2);
+      expect(blocks).toHaveLength(1);
       expect(blocks[0]).toMatchObject({
         groupId: 'before-process',
-        sealed: mode === undefined,
-        active: mode !== undefined,
-        status: mode === undefined ? 'completed' : 'running'
+        sealed: false,
+        active: true,
+        status: 'running',
+        latestWork: { id: mode === 'BACKGROUND' ? 'before' : 'compact' }
       });
-      if (mode !== 'BACKGROUND') {
-        expect(blocks[1]?.groupId).toBeUndefined();
-        expect(blocks[1]?.entries[0]?.displayItem.id).toBe('compact');
-      }
 
       const installed = conversationWorkProcessBlocks(
         [
@@ -724,9 +744,39 @@ describe('Conversation work process blocks', () => {
         ],
         [{ id: runId, status: 'RUNNING' }]
       );
-      expect(installed[0]).toMatchObject({ sealed: true, active: false, status: 'completed' });
+      expect(installed).toHaveLength(1);
+      expect(installed[0]).toMatchObject({
+        id: blocks[0]?.id,
+        sealed: false,
+        active: true,
+        latestWork: { id: 'before' }
+      });
+      expect(installed[0]?.entries.map(({ displayItem }) => displayItem.id)).toEqual([
+        'before',
+        'compact'
+      ]);
     }
   );
+
+  it('keeps unassigned compaction records visible without creating or sealing a process', () => {
+    const work = item('work', 'tool_call', { processGroup: { id: 'work', isStart: true } });
+    const compact = (id: string, trigger?: string) =>
+      item(id, 'context_compaction', { payload: { phase: 'COMPLETED', trigger } });
+    const legacy = compact('legacy');
+    const automatic = compact('automatic', 'AUTOMATIC');
+    const manual = compact('manual', 'MANUAL');
+    const [active, flatLegacy, flatAutomatic, flatManual] = conversationWorkProcessBlocks(
+      [turn([work, legacy, automatic]), turn([manual], { id: 'manual-turn', runId: 'manual-run' })],
+      [{ id: runId, status: 'RUNNING' }]
+    );
+    expect(active).toMatchObject({ groupId: 'work', active: true, sealed: false });
+    expect(flatLegacy?.groupId).toBeUndefined();
+    expect(flatLegacy?.entries[0]?.displayItem.id).toBe('legacy');
+    expect(flatAutomatic?.groupId).toBeUndefined();
+    expect(flatAutomatic?.entries[0]?.displayItem.id).toBe('automatic');
+    expect(flatManual?.groupId).toBeUndefined();
+    expect(flatManual?.entries[0]?.displayItem.id).toBe('manual');
+  });
 
   it('only renders the footer of the mounted session when turn ids coincide', () => {
     const first = turn([item('first', 'command_execution')]);

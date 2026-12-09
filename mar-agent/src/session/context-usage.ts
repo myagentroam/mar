@@ -1,5 +1,19 @@
+import { AgentError } from '../error.js';
+import { compactSummaryMessage } from '../runtime/compaction/history.js';
+import { restoreCompactTail } from '../runtime/compaction/retained-context.js';
+import {
+  environmentContextUpdate,
+  restoreEnvironmentState
+} from '../runtime/context/environment.js';
+import { normalizeMessagesForModel } from '../runtime/context/normalize.js';
+import { countModelTokens } from '../runtime/token-budget.js';
+import { observationModelText } from './code-observation-projection.js';
 import type { SessionRecord, SessionStore } from './store/contracts.js';
-import { compactSummaryFromCheckpoint, isAgentEvent } from './record-projection.js';
+import {
+  compactSummaryFromCheckpoint,
+  isAgentEvent,
+  replacementHistoryFromCheckpoint
+} from './record-projection.js';
 
 export interface AgentSessionContextUsage {
   inputTokens: number;
@@ -87,17 +101,25 @@ export class SessionContextUsageReader {
   private async readOnce(sessionId: string): Promise<AgentSessionContextUsage | undefined> {
     const page = await this.store.readPage(sessionId, { limit: 1000 });
     let inputTokens: number | undefined;
+    let compactExecutionId: string | undefined;
     for (const record of page.records.toReversed()) {
+      const summary = compactSummaryFromCheckpoint(record);
+      if (summary !== undefined) {
+        if (compactExecutionId === undefined || record.executionId === compactExecutionId)
+          inputTokens = estimateCompactInput(record, summary);
+        break;
+      }
       if (!isAgentEvent(record.payload)) continue;
       if (record.payload.type === 'context.compacted') {
-        if (record.payload.retainedContext === true) return undefined;
-        inputTokens = 0;
-        break;
+        // Keep legacy event-only behavior, but prefer this execution's durable checkpoint.
+        if (compactExecutionId !== undefined) break;
+        compactExecutionId = record.payload.executionId;
+        inputTokens = record.payload.retainedContext === true ? undefined : 0;
       }
       if (record.payload.type === 'usage.updated' && record.payload.purpose !== 'compact') {
         const tokens = record.payload.contextInputTokens ?? record.payload.inputTokens;
         if (typeof tokens === 'number' && Number.isSafeInteger(tokens) && tokens >= 0) {
-          inputTokens = tokens;
+          if (compactExecutionId === undefined) inputTokens = tokens;
           break;
         }
       }
@@ -229,6 +251,41 @@ export class SessionContextUsageReader {
       });
     }
   }
+}
+
+/** Estimate only recoverable checkpoint text, not the Compact generation request or provider usage. */
+function estimateCompactInput(record: SessionRecord, summary: string): number {
+  const payload = record.payload as Record<string, unknown>;
+  const replacement = replacementHistoryFromCheckpoint(record);
+  let tokens = replacement
+    ? replacement.reduce((total, message) => total + countModelTokens(message.content), 0)
+    : countModelTokens(compactSummaryMessage(summary).content);
+  const environment = restoreEnvironmentState({ version: 1, state: payload.environment });
+  if (environment) tokens += countModelTokens(environmentContextUpdate(environment)?.content ?? '');
+  if (!Array.isArray(payload.retainedModelContext)) return tokens;
+
+  const retained = payload.retainedModelContext.flatMap((value: unknown) => {
+    try {
+      const message = restoreCompactTail(value);
+      return message ? [message] : [];
+    } catch (error) {
+      // A malformed deferred input must not hide the rest of this display-only estimate.
+      if (error instanceof AgentError && error.code === 'MAR_AGENT_SESSION_CORRUPT') return [];
+      throw error;
+    }
+  });
+  for (const message of normalizeMessagesForModel(retained, { supportsImages: false })) {
+    if (message.role === 'provider' || message.mcpDiscovery) continue;
+    const toolText = message.role === 'tool' ? observationModelText(message) : undefined;
+    tokens += countModelTokens(toolText ?? message.content);
+    if (message.role === 'tool_call' && message.arguments !== undefined)
+      tokens += countModelTokens(
+        typeof message.arguments === 'string' && message.inputMode === 'freeform'
+          ? message.arguments
+          : JSON.stringify(message.arguments)
+      );
+  }
+  return tokens;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

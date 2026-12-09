@@ -225,7 +225,7 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
         itemId: contextCompactionItemId,
         kind: 'context_compaction',
         status: 'IN_PROGRESS',
-        payload: { phase: 'STARTED', summary: null },
+        payload: { phase: 'STARTED', summary: null, trigger: 'MANUAL' },
         merge: true
       });
     let terminal = false;
@@ -264,7 +264,7 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
           itemId: contextCompactionItemId,
           kind: 'context_compaction',
           status: 'COMPLETED',
-          payload: { phase: 'COMPLETED', summary: null },
+          payload: { phase: 'COMPLETED', summary: null, trigger: 'MANUAL' },
           merge: true
         });
       usage.finish(
@@ -281,6 +281,26 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
       const pendingOutputTokens = new Map<string, number>();
       const completedMessages = new Set<string>();
       let responseMessageId: string | undefined;
+      // Claude reports progress separately from the installed boundary. Keep one
+      // row for that lifecycle, without treating it as a response or Turn boundary.
+      let pendingCompactId: string | undefined;
+      const publishCompact = (
+        itemId: string,
+        status: 'IN_PROGRESS' | 'COMPLETED' | 'FAILED',
+        trigger?: 'AUTOMATIC' | 'MANUAL'
+      ) =>
+        this.host.emitItem(runId, {
+          itemId,
+          kind: 'context_compaction',
+          status,
+          merge: true,
+          payload: {
+            phase: status === 'COMPLETED' ? 'COMPLETED' : 'STARTED',
+            summary: null,
+            mode: 'BLOCKING',
+            ...(trigger === undefined ? {} : { trigger })
+          }
+        });
       const observeResponse = (id?: string, incremental = false) => {
         const latencyMs = responseLatency.response(id, incremental);
         if (latencyMs !== undefined) this.host.emit(runId, 'run.performance', { latencyMs });
@@ -373,6 +393,25 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
           }
           const mainTask =
             record.parent_tool_use_id === undefined || record.parent_tool_use_id === null;
+          if (mainTask && contextCompactionItemId === undefined && message.type === 'system') {
+            if (message.subtype === 'status') {
+              if (message.status === 'compacting' && pendingCompactId === undefined) {
+                pendingCompactId = boundedConversationItemId('claude-compact', message.uuid);
+                publishCompact(pendingCompactId, 'IN_PROGRESS');
+              } else if (message.compact_result === 'failed' && pendingCompactId !== undefined) {
+                publishCompact(pendingCompactId, 'FAILED');
+                pendingCompactId = undefined;
+              }
+            } else if (message.subtype === 'compact_boundary') {
+              const trigger = message.compact_metadata?.trigger;
+              publishCompact(
+                pendingCompactId ?? boundedConversationItemId('claude-compact', message.uuid),
+                'COMPLETED',
+                trigger === 'auto' ? 'AUTOMATIC' : trigger === 'manual' ? 'MANUAL' : undefined
+              );
+              pendingCompactId = undefined;
+            }
+          }
           if (record.type === 'stream_event' && mainTask) {
             // Observe semantic timing without forwarding raw thinking or input fragments.
             const event = record.event as Record<string, unknown> | undefined;

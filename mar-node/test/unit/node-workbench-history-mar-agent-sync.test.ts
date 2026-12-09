@@ -730,6 +730,7 @@ it('does not page in the SDK copy of an active manual compact before the followi
 
   const older = await segments.read(session, { cursor: initial.nextCursor!, limit: 1 });
   expect(older.segments.map((segment) => segment.turnId)).toEqual(['earlier-compact']);
+  expect(older.segments[0]?.items[0]?.processGroup).toBeUndefined();
   expect(older.nextCursor).toBeNull();
 
   local.push({ ...turn('steer', 19), runId, status: 'RUNNING', completedAt: null });
@@ -744,6 +745,8 @@ it('does not page in the SDK copy of an active manual compact before the followi
   expect(afterSteer.segments[0]?.items).toMatchObject([
     { id: initial.segments[0]?.items[0]?.id, kind: 'context_compaction', status: 'COMPLETED' }
   ]);
+  expect(initial.segments[0]?.items[0]?.processGroup).toBeUndefined();
+  expect(afterSteer.segments[0]?.items[0]?.processGroup).toBeUndefined();
   const olderAfterSteer = await segments.read(session, {
     cursor: afterSteer.nextCursor!,
     limit: 1

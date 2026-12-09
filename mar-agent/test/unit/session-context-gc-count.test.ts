@@ -2,6 +2,9 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { continuationMessage } from '../../src/runtime/compaction/history.js';
+import { environmentContextUpdate } from '../../src/runtime/context/environment.js';
+import { countModelTokens } from '../../src/runtime/token-budget.js';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
 import { openAgentSessionCatalog } from '../../src/sdk/session-catalog.js';
 
@@ -74,6 +77,111 @@ async function gcUsage(store: JsonlSessionStore, id: string) {
 }
 
 describe('Session GC count', () => {
+  it('estimates the installed Compact context until a new ordinary request reports input usage', async () => {
+    const { store, id } = await fixture();
+    await recordGc(store, id, 1, 5000, 3800);
+    const summary = 'Retain the current task facts.';
+    const environment = { platform: 'linux', workspace: '/workspace' };
+    const args = { path: 'source.txt' };
+    const result = 'The retained result seen by the model.';
+    const user = '继续当前任务';
+    const expected = {
+      inputTokens: [
+        continuationMessage(summary),
+        environmentContextUpdate(environment)!.content,
+        JSON.stringify(args),
+        result,
+        user
+      ].reduce((total, text) => total + countModelTokens(text), 0),
+      gcCount: 0,
+      gcReclaimedTokens: 0
+    };
+    try {
+      await store.compact(id, {
+        executionId: 'execution',
+        summary,
+        environment,
+        retainedModelContext: [
+          { role: 'tool_call', name: 'read', callId: 'call', content: '', arguments: args },
+          { role: 'tool', callId: 'call', content: result },
+          { role: 'user', content: user },
+          { role: 'user', contextKind: 'private', content: 'not part of restored model context' }
+        ]
+      });
+      // The durable checkpoint is sufficient even if publication was interrupted.
+      expect(await gcUsage(store, id)).toEqual(expected);
+      await store.append(id, {
+        type: 'context.compacted',
+        executionId: 'execution',
+        payload: {
+          type: 'context.compacted',
+          eventId: 'installed',
+          sequence: 2,
+          timestamp: new Date().toISOString(),
+          sessionId: id,
+          executionId: 'execution',
+          retainedContext: true
+        }
+      });
+      await recordUsage(store, id, 9000, { purpose: 'compact' });
+      expect(await gcUsage(store, id)).toEqual(expected);
+      await recordUsage(store, id, 120, { contextInputTokens: 240 });
+      expect(await gcUsage(store, id)).toEqual({ ...expected, inputTokens: 240 });
+    } finally {
+      await store.close();
+    }
+  });
+
+  it('counts only the replayed handoff for a legacy checkpoint after reopening the store', async () => {
+    const { home, store, id } = await fixture();
+    const original = 'Original user request';
+    const handoff = 'Already wrapped handoff';
+    try {
+      await store.compact(id, {
+        summary: 'Do not count this second copy of the legacy handoff.',
+        replacementHistory: [
+          { role: 'user', kind: 'user_input', content: original },
+          { role: 'user', kind: 'summary', content: handoff }
+        ]
+      });
+    } finally {
+      await store.close();
+    }
+    const catalog = await openAgentSessionCatalog({ homeDirectory: home });
+    try {
+      expect(await catalog.contextUsage(id)).toEqual({
+        inputTokens: countModelTokens(original) + countModelTokens(handoff),
+        gcCount: 0,
+        gcReclaimedTokens: 0
+      });
+    } finally {
+      await catalog.close();
+    }
+  });
+
+  it('does not reuse an earlier execution checkpoint for an event-only Compact', async () => {
+    const { store, id } = await fixture();
+    try {
+      await store.compact(id, { executionId: 'execution', summary: 'Earlier Compact.' });
+      await store.append(id, {
+        type: 'context.compacted',
+        executionId: 'legacy-execution',
+        payload: {
+          type: 'context.compacted',
+          eventId: 'legacy-completion',
+          sequence: 1,
+          timestamp: new Date().toISOString(),
+          sessionId: id,
+          executionId: 'legacy-execution',
+          retainedContext: true
+        }
+      });
+      expect(await gcUsage(store, id)).toBeUndefined();
+    } finally {
+      await store.close();
+    }
+  });
+
   it('reuses settled GC totals across repeated reads and ordinary input updates', async () => {
     const { store, id } = await fixture();
     await recordGc(store, id, 1, 5000, 3800);
@@ -294,9 +402,10 @@ describe('Session GC count', () => {
     await store.close();
     const reopened = await JsonlSessionStore.open(home);
     expect((await gcUsage(reopened, id))?.gcReclaimedTokens).toBe(2000);
-    await reopened.compact(id, { summary: 'Reset statistics.' });
+    const summary = 'Reset statistics.';
+    await reopened.compact(id, { summary });
     expect(await gcUsage(reopened, id)).toEqual({
-      inputTokens: 1999,
+      inputTokens: countModelTokens(continuationMessage(summary)),
       gcCount: 0,
       gcReclaimedTokens: 0
     });

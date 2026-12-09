@@ -137,6 +137,7 @@ function installedReasoningPrefixes(
         const payload = conversationPayload(item.payload);
         if (
           payload?.phase === 'COMPLETED' &&
+          payload.trigger !== 'MANUAL' &&
           (payload.mode === 'BACKGROUND' || payload.mode === 'BLOCKING') &&
           typeof payload.anchorItemId === 'string'
         ) {
@@ -189,14 +190,17 @@ export function conversationWorkProcessProjection(
   );
   const facts = new Map<
     string,
-    { first: ConversationItem; last: ConversationItem; turn: ConversationTurn; executing: boolean }
+    {
+      first?: ConversationItem;
+      last?: ConversationItem;
+      turn: ConversationTurn;
+      executing: boolean;
+    }
   >();
   for (const turn of turns) {
     for (const item of turn.items) {
-      if (
-        item.kind === 'context_compaction' &&
-        !showsContextCompaction(conversationPayload(item.payload), item.status)
-      )
+      const compaction = item.kind === 'context_compaction';
+      if (compaction && !showsContextCompaction(conversationPayload(item.payload), item.status))
         continue;
       const mounted = visibleItems.has(item);
       const itemFacts = conversationProcessItemFacts(item, mounted);
@@ -222,27 +226,31 @@ export function conversationWorkProcessProjection(
           };
           groups.set(key, group);
           open.set(turn.sessionId, group);
-          facts.set(key, { first: item, last: item, turn, executing: false });
+          facts.set(key, { turn, executing: false });
         }
         const state = facts.get(key)!;
-        if (item.kind !== 'user_message') state.last = item;
+        // Maintenance rows can precede the actual group start or arrive after its last work.
+        if (!compaction) {
+          state.first ??= item;
+          if (item.kind !== 'user_message' || state.last === undefined) state.last = item;
+        }
         state.turn = turn;
         state.executing ||= itemFacts.executing;
         if (turn.runId != null) group.runId = turn.runId;
         if (item.processGroup.isStart) group.partial = false;
-        if (['PENDING', 'IN_PROGRESS'].includes(item.status) && !installedReasoning.has(item))
-          activeMembers.add(key);
+        const pending = item.status === 'PENDING' || item.status === 'IN_PROGRESS';
+        if (pending && !compaction && !installedReasoning.has(item)) activeMembers.add(key);
         if (itemFacts.preview !== undefined && !installedReasoning.has(item)) {
           const preview = selectReasoningPreview(group.preview, itemFacts.preview);
           if (preview) group.preview = preview;
         }
         if (
+          (compaction && pending) ||
           [
             'reasoning',
             'command_execution',
             'tool_call',
             'file_change',
-            'context_compaction',
             'assistant_message',
             'subagent'
           ].includes(item.kind)
@@ -268,8 +276,6 @@ export function conversationWorkProcessProjection(
             'error',
             'turn_summary'
           ].includes(item.kind) ||
-          (item.kind === 'context_compaction' &&
-            (item.status === 'COMPLETED' || typeof payload?.mode !== 'string')) ||
           (item.kind === 'assistant_message' &&
             typeof payload?.text === 'string' &&
             !!payload.text.trim());
@@ -335,8 +341,8 @@ export function conversationWorkProcessProjection(
             : isTerminalRunStatus(run.status)
               ? 'incomplete'
               : 'history';
-    const start = state.first.startedAt ?? state.first.completedAt;
-    const end = state.last.completedAt ?? state.last.startedAt;
+    const start = state.first?.startedAt ?? state.first?.completedAt;
+    const end = state.last?.completedAt ?? state.last?.startedAt;
     if (!group.partial && typeof start === 'number' && Number.isFinite(start) && start >= 0)
       group.startedAt = start;
     if (
