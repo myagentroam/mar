@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/file-preview",
-  "version": "0.16.19",
+  "version": "0.16.20",
   "private": true,
   "type": "module",
   "exports": {
