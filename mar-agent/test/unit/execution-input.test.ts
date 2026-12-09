@@ -46,10 +46,7 @@ describe('execution input commit', () => {
       messages: [],
       pendingInputs: new Map(),
       messageSources: new WeakMap(),
-      modelContext: {
-        recordEnvironment: async () => {},
-        rememberInput: () => order.push('projection')
-      },
+      modelContext: { recordEnvironment: async () => {} },
       model: () => ({ inputCapabilities: ['TEXT'], contextWindowTokens: 1000 }),
       tokens: () => undefined,
       setSmartInput: () => {},
@@ -83,6 +80,7 @@ describe('execution input commit', () => {
           throw new Error('not used');
         },
         project: () => {
+          order.push('projection');
           throw error;
         }
       })
@@ -112,7 +110,7 @@ describe('execution input commit', () => {
       messages,
       pendingInputs: new Map(),
       messageSources: sources,
-      modelContext: { recordEnvironment: unused, rememberInput: unused },
+      modelContext: { recordEnvironment: unused },
       model: () => ({ inputCapabilities: ['TEXT'], contextWindowTokens: 1000 }),
       tokens: () => undefined,
       setSmartInput: () => {},

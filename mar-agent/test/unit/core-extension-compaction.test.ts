@@ -21,6 +21,7 @@ import type {
 import type { ExtensionOperationContext } from '../../src/extensions/operation.js';
 import {
   compactExtensionResult,
+  composeCompactSummary,
   type ExtensionCompactContext,
   type ExtensionCompactResult
 } from '../../src/extensions/compaction.js';
@@ -336,7 +337,7 @@ describe('Core compact generation extension', () => {
         const checkpoints = records.filter((record) => record.type === 'compact.completed');
         expect(checkpoints).toHaveLength(1);
         expect(checkpoints[0]!.payload).toMatchObject({
-          summary: 'GENERATED_COMPACT_HANDOFF',
+          summary: expect.stringContaining('GENERATED_COMPACT_HANDOFF'),
           automatic: reason === 'automatic',
           usage: expectedUsage
         });
@@ -523,7 +524,10 @@ describe('Core compact generation extension', () => {
             (record) => record.type === 'compact.completed'
           )
         ).toMatchObject({
-          payload: { summary: `summary from generation ${retained ? 1 : 2}`, automatic: false }
+          payload: {
+            summary: expect.stringContaining(`summary from generation ${retained ? 1 : 2}`),
+            automatic: false
+          }
         });
         if (retained) {
           await f.agent.reconfigureModels({
@@ -662,6 +666,52 @@ describe('Core compact generation extension', () => {
     ).toBe(true);
   });
 
+  it('preserves the extension-owned handoff verbatim in the checkpoint and resumed context', async () => {
+    const summary = '    Indented handoff\n\n';
+    const compact = compactExtension(() => ({ summary }));
+    const f = await compactFixture({
+      extensions: [compact.extension],
+      script: () => answer('Done.')
+    });
+    expect((await f.session.run({ prompt: 'Seed history' }).result()).status).toBe('completed');
+    expect((await f.session.compact().result()).status).toBe('completed');
+    const checkpoint = (await readRecords(f.home, f.session.id)).find(
+      ({ type }) => type === 'compact.completed'
+    );
+    expect(checkpoint?.payload.summary).toBe(summary);
+
+    expect((await f.session.run({ prompt: 'Continue' }).result()).status).toBe('completed');
+    const handoff = f.adapter.requests
+      .at(-1)
+      ?.messages.find(({ contextKind }) => contextKind === 'summary');
+    expect(handoff?.content.endsWith(summary)).toBe(true);
+  });
+
+  it('accepts a bounded final extension handoff independently of the SDK quote budget', async () => {
+    const prompt = `User evidence: ${'x'.repeat(24_000)}`;
+    const compact = compactExtension((context) => ({
+      summary: composeCompactSummary('EXTERNAL_BODY', context.userInputs!, {
+        maxMessages: 20,
+        maxTokens: 10_000
+      })
+    }));
+    const f = await compactFixture({
+      extensions: [compact.extension],
+      model: { contextWindowTokens: 16_000, maxOutputTokens: 1_000 },
+      script: (request) =>
+        request.toolChoice === 'none' ? modelSummary('UNEXPECTED_FALLBACK') : answer('seeded')
+    });
+    expect((await f.session.run({ prompt }).result()).status).toBe('completed');
+    expect((await f.session.compact().result()).status).toBe('completed');
+    expect(f.adapter.requests.some(({ toolChoice }) => toolChoice === 'none')).toBe(false);
+    const checkpoint = (await readRecords(f.home, f.session.id)).find(
+      ({ type }) => type === 'compact.completed'
+    );
+    expect(checkpoint?.payload.summary).toContain(
+      `- ${prompt}\n\n## Compact content\nEXTERNAL_BODY`
+    );
+  });
+
   it.each(['manual', 'automatic'] as const)(
     'provides the ordinary default prompt getter for %s compact',
     async (reason) => {
@@ -724,6 +774,9 @@ describe('Core compact generation extension', () => {
       )
     ).toBe(true);
     expect(Object.isFrozen(context)).toBe(true);
+    expect(context.userInputs).toEqual([{ content: 'seed objective', source: 'user' }]);
+    expect(Object.isFrozen(context.userInputs)).toBe(true);
+    expect(context).not.toHaveProperty('contextWindowTokens');
     expect(Object.isFrozen(context.messages)).toBe(true);
     expect(Object.isFrozen(context.messages[0])).toBe(true);
     expect(compact.signals[0]!.aborted).toBe(false);
@@ -856,7 +909,10 @@ describe('Core compact generation extension', () => {
     );
     expect(checkpoints).toHaveLength(1);
     expect(checkpoints[0]).toMatchObject({
-      payload: { summary: 'AUTO_EXTENSION_SUMMARY parser work done', automatic: true }
+      payload: {
+        summary: expect.stringContaining('AUTO_EXTENSION_SUMMARY parser work done'),
+        automatic: true
+      }
     });
     expect(checkpoints[0]!.payload).not.toHaveProperty('usage');
     expect(JSON.stringify(f.adapter.requests.at(-1)!.messages)).toContain('AUTO_EXTENSION_SUMMARY');
@@ -880,8 +936,8 @@ describe('Core compact generation extension', () => {
     ['returns a blank summary', () => ({ summary: '   ' })],
     [
       'returns an over-budget summary',
-      (context: ExtensionCompactContext) => ({
-        summary: 'word '.repeat(context.summaryTokenBudget * 3)
+      () => ({
+        summary: 'word '.repeat(10_000) // 12,500 estimated tokens exceed the 10K window.
       })
     ],
     [
@@ -914,7 +970,7 @@ describe('Core compact generation extension', () => {
       );
       expect(checkpoints).toHaveLength(1);
       expect(checkpoints[0]).toMatchObject({
-        payload: { summary: 'MODEL_DEFAULT_SUMMARY', automatic: true }
+        payload: { summary: expect.stringContaining('MODEL_DEFAULT_SUMMARY'), automatic: true }
       });
     }
   );
@@ -940,7 +996,10 @@ describe('Core compact generation extension', () => {
     );
     expect(checkpoints).toHaveLength(1);
     expect(checkpoints[0]).toMatchObject({
-      payload: { summary: 'MANUAL_DEFAULT_SUMMARY', automatic: false }
+      payload: {
+        summary: expect.stringContaining('- seed\n\n## Compact content\nMANUAL_DEFAULT_SUMMARY'),
+        automatic: false
+      }
     });
   });
 
@@ -982,7 +1041,7 @@ describe('Core compact generation extension', () => {
     );
     expect(checkpoints).toHaveLength(1);
     expect(checkpoints[0]).toMatchObject({
-      payload: { summary: 'RECOVERED_DEFAULT_SUMMARY', automatic: true }
+      payload: { summary: expect.stringContaining('RECOVERED_DEFAULT_SUMMARY'), automatic: true }
     });
   });
 
@@ -1113,7 +1172,10 @@ describe('Core compact generation extension', () => {
     );
     expect(checkpoints).toHaveLength(1);
     expect(checkpoints[0]).toMatchObject({
-      payload: { summary: 'USAGE_EXTENSION_SUMMARY', usage: { inputTokens: 120, outputTokens: 30 } }
+      payload: {
+        summary: expect.stringContaining('USAGE_EXTENSION_SUMMARY'),
+        usage: { inputTokens: 120, outputTokens: 30 }
+      }
     });
   });
 
@@ -1135,7 +1197,7 @@ describe('Core compact generation extension', () => {
     );
     expect(checkpoints).toHaveLength(1);
     expect(checkpoints[0]).toMatchObject({
-      payload: { summary: 'SMALL_WINDOW_HANDOFF', automatic: false }
+      payload: { summary: expect.stringContaining('SMALL_WINDOW_HANDOFF'), automatic: false }
     });
   });
 
@@ -1163,7 +1225,7 @@ describe('Core compact generation extension', () => {
     );
     expect(checkpoints).toHaveLength(1);
     expect(checkpoints[0]).toMatchObject({
-      payload: { summary: 'SMALL_WINDOW_AUTO_SUMMARY', automatic: true }
+      payload: { summary: expect.stringContaining('SMALL_WINDOW_AUTO_SUMMARY'), automatic: true }
     });
   });
 
@@ -1199,7 +1261,7 @@ describe('Core compact generation extension', () => {
       );
       expect(checkpoint).toHaveLength(1);
       expect(checkpoint[0]).toMatchObject({
-        payload: { summary: 'COMMITTED_BEFORE_RESET_FAILURE' }
+        payload: { summary: expect.stringContaining('COMMITTED_BEFORE_RESET_FAILURE') }
       });
       const receipt = (await context.session!.inspect()).operations.find(
         (item) => item.kind === 'compact'
@@ -1238,7 +1300,10 @@ describe('Core compact generation extension', () => {
       );
       expect(checkpoints).toHaveLength(1);
       expect(checkpoints[0]).toMatchObject({
-        payload: { summary: 'RESET_MANUAL_EXTENSION_SUMMARY', automatic: false }
+        payload: {
+          summary: expect.stringContaining('RESET_MANUAL_EXTENSION_SUMMARY'),
+          automatic: false
+        }
       });
     });
 
@@ -1286,7 +1351,10 @@ describe('Core compact generation extension', () => {
       );
       expect(checkpoints).toHaveLength(1);
       expect(checkpoints[0]).toMatchObject({
-        payload: { summary: 'RESET_AUTO_EXTENSION_SUMMARY', automatic: true }
+        payload: {
+          summary: expect.stringContaining('RESET_AUTO_EXTENSION_SUMMARY'),
+          automatic: true
+        }
       });
     });
   });

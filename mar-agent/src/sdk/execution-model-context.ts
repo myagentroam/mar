@@ -10,12 +10,9 @@ import {
 } from '../runtime/context/world-state.js';
 import { environmentContextUpdate } from '../runtime/context/environment.js';
 import type { EnvironmentContextState } from '../prompts/core.js';
-import {
-  compactedHistoryMessages,
-  type buildCompactedHistory
-} from '../runtime/compaction/history.js';
+import { compactSummaryMessage } from '../runtime/compaction/history.js';
 import { compactSummaryFromCheckpoint } from '../session/record-projection.js';
-import type { CompactUserInput, SessionRecord } from '../session/record-contract.js';
+import type { SessionRecord } from '../session/record-contract.js';
 import type { SessionStore } from '../session/store/contracts.js';
 import type { SessionModelMessage as ModelMessage } from '../session/model-request.js';
 import type { ContextGcCommitResult } from '../runtime/context/gc-runtime.js';
@@ -72,7 +69,6 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
   } = ports;
 
   const messages = restored.messages;
-  let userMessages = [...restored.userMessages];
   let recordedEnvironment = restored.environmentState;
   let instructionInsertIndex = 0;
   let worldState = initialContextualWorldState;
@@ -174,21 +170,6 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
     commitWorldState,
     recordEnvironment,
     syncCatalogWorldState,
-    rememberInput(input: CompactUserInput) {
-      userMessages.push(input);
-    },
-    compactInputs(prefix: readonly ModelMessage[]) {
-      return userMessages.filter((entry) =>
-        prefix.some(
-          (message) =>
-            message.role === 'user' &&
-            message.contextKind === undefined &&
-            (entry.metadata?.recordId
-              ? message.metadata?.recordId === entry.metadata.recordId
-              : message.content === entry.content)
-        )
-      );
-    },
     async initializeWorldState() {
       instructionInsertIndex =
         mode === 'compact' ? contextualInstructionInsertIndex(messages) : messages.length;
@@ -240,15 +221,12 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
       }
     },
     // Must run inside the existing writer/projection commit window.
-    replaceCompactMessages(
-      replacementHistory: ReturnType<typeof buildCompactedHistory>,
-      retainedModelContext: readonly ModelMessage[]
-    ) {
+    replaceCompactMessages(summary: string, retainedModelContext: readonly ModelMessage[]) {
       messages.splice(
         0,
         messages.length,
         environmentContextUpdate(ports.environment())!,
-        ...compactedHistoryMessages(replacementHistory),
+        compactSummaryMessage(summary),
         ...retainedModelContext
       );
       ports.clearAppendedMessages();
@@ -258,28 +236,12 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
     // Derived state follows the committed splice, never delays it past the writer window.
     async adoptCompactCheckpoint(
       recordId: string,
-      replacementHistory: ReturnType<typeof buildCompactedHistory>,
-      retainedModelContext: readonly ModelMessage[],
       resources: string | undefined,
       retainedWorld: ContextualWorldState['entries']
     ) {
       ports.resetGc();
       ports.restoreMcp();
       recordedEnvironment = ports.environment();
-      userMessages = replacementHistory
-        .filter((message) => message.kind !== 'summary')
-        .map((message) => ({
-          content: message.content,
-          ...(message.metadata ? { metadata: { ...message.metadata } } : {})
-        }));
-      userMessages.push(
-        ...retainedModelContext
-          .filter((message) => message.role === 'user' && message.contextKind === undefined)
-          .map((message) => ({
-            content: message.content,
-            ...(message.metadata ? { metadata: message.metadata } : {})
-          }))
-      );
       await resetCompactWorldState(recordId, retainedWorld, { resources });
     },
     async adoptGcCheckpoint(committed: ContextGcCommitResult, appendBoundary: number) {
@@ -297,7 +259,6 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
       ports.adoptGcResources(committed.projection.checkpoint?.inlineMedia?.state);
       ports.restoreMcp();
       recordedEnvironment = refreshed.environmentState;
-      userMessages = [...refreshed.userMessages];
       instructionInsertIndex = contextualInstructionInsertIndex(messages);
       const next = resetContextualWorldState(
         latestContextualWorldStateGeneration(committed.records),

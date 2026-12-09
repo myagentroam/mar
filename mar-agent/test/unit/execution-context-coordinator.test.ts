@@ -23,7 +23,7 @@ function basePorts(): ConstructorParameters<typeof ExecutionContextCoordinator>[
       syncCatalogWorldState: async () => {},
       recordEnvironment: async () => {}
     },
-    compact: { pending: false, checkpoint: async () => false },
+    compact: { pending: false, speculative: false, checkpoint: async () => false },
     requests: { drain: () => false },
     signal: new AbortController().signal,
     window: 100,
@@ -40,6 +40,9 @@ function basePorts(): ConstructorParameters<typeof ExecutionContextCoordinator>[
     },
     start: unused,
     wait: async () => false,
+    preparedId: () => undefined,
+    canReclaim: () => false,
+    prepareAutomatic: () => {},
     activeProcesses: async () => new Set()
   };
 }
@@ -215,6 +218,7 @@ it('prepares input and compact safety points before recording the environment', 
     },
     compact: {
       pending: false,
+      speculative: false,
       checkpoint: async (blocking) => {
         order.push(blocking ? 'blocking' : 'adopt');
         return false;

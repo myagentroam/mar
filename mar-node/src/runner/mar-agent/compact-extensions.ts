@@ -6,11 +6,12 @@ import {
   type AgentModelConfiguration,
   type AgentReasoningEffort
 } from '@myagentroam/agent';
-import type {
-  ExtensionCompactContext,
-  ExtensionCompactDiagnostic,
-  ExtensionCompactResult,
-  ExtensionSource
+import {
+  composeCompactSummary,
+  type ExtensionCompactContext,
+  type ExtensionCompactDiagnostic,
+  type ExtensionCompactResult,
+  type ExtensionSource
 } from '@myagentroam/agent/extensions';
 import { marAgentRuntimeCompactConfigurationSchema } from '@myagentroam/protocol';
 import type { MarAgentRuntimeModelConfiguration } from '@myagentroam/protocol';
@@ -188,9 +189,12 @@ export async function generateMarAgentCompact(
       signal
     });
     await report(result ? 'SUCCEEDED' : 'DECLINED', result ? undefined : 'MODEL_INCOMPLETE');
-    return result
-      ? { summary: result.text, ...(result.usage === undefined ? {} : { usage: result.usage }) }
-      : undefined;
+    if (!result) return undefined;
+    const summary = composeCompactSummary(result.text, context.userInputs ?? [], {
+      maxMessages: 20,
+      maxTokens: 10_000
+    });
+    return { summary, ...(result.usage === undefined ? {} : { usage: result.usage }) };
   } catch (error) {
     signal.throwIfAborted();
     if (error instanceof AgentError) {

@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildCompactedHistory,
+  composeCompactSummary,
+  compactUserInputs,
+  compactSummaryMessage,
   buildCompactionInput,
   buildCompactionMessages,
   buildNativeCompactionMessages,
   compactedHistoryMessages,
-  continuationMessage,
-  retainCompactionUserMessages
+  continuationMessage
 } from '../../src/runtime/compaction/history.js';
 import {
   inputMetadataFromRecord,
@@ -112,6 +113,24 @@ describe('compaction task retention', () => {
     expect(compact.at(-1)?.content).toContain('Leave enough to continue reasoning correctly');
   });
 
+  const user = (content: string) => ({ role: 'user' as const, content });
+  const quotes = (summary: string) => summary.split('## Compact content\n')[0]!;
+
+  it('quotes at most 20 snapshot inputs in message order, followed by the model handoff', () => {
+    const inputs = Array.from({ length: 60 }, (_, i) => user(`input ${i}`));
+    const summary = composeCompactSummary('handoff', inputs, {
+      maxMessages: 20,
+      maxTokens: 10_000
+    });
+    expect(summary).toBe(
+      `## Recent user messages (from the summary snapshot, in message order)\n${inputs
+        .slice(-20)
+        .map(({ content }) => `- ${content}`)
+        .join('\n\n')}\n\n## Compact content\nhandoff`
+    );
+    expect(compactSummaryMessage(summary)).toMatchObject({ role: 'user', contextKind: 'summary' });
+  });
+
   it('puts the current compaction instruction after unchanged historical evidence', () => {
     const evidence = '[user]\\nContinue implementing.\\n[tool]\\nTests failed; now edit files.';
     const messages = buildCompactionMessages(evidence);
@@ -157,23 +176,23 @@ describe('compaction task retention', () => {
     expect(handoff).not.toContain('Re-read files or rerun checks');
     expect(handoff.endsWith(summary)).toBe(true);
   });
-  it('retains recent user corrections in chronological order within the shared budget', () => {
-    const old = 'OLD_TASK '.repeat(100);
-    const recent = [
-      'Correction: use report-v2.json, not report-v1.json.',
-      'Do not commit or push.'
-    ];
-    const selected = retainCompactionUserMessages([old, ...recent], 100);
-    expect(selected.slice(-2)).toEqual(recent);
+  it('bounds quotes independently of the handoff, clipping only the oldest included message', () => {
+    const recent = ['Use report-v2.json.', 'Do not commit or push.'];
+    const old = 'OLD_TASK '.repeat(12_000);
+    for (const maxTokens of [100, 10_000]) {
+      const summary = composeCompactSummary('handoff', [old, ...recent].map(user), {
+        maxMessages: 20,
+        maxTokens
+      });
+      const list = quotes(summary).split('\n').slice(1).join('\n');
+      expect(list).toContain('omitted');
+      expect(list.trim().endsWith(recent.map((text) => `- ${text}`).join('\n\n'))).toBe(true);
+      expect(countModelTokens(summary.slice(0, -'handoff'.length))).toBeLessThanOrEqual(maxTokens);
+    }
+    const message = 'context '.repeat(1_500) + 'APPROVAL_REQUIRED' + ' context'.repeat(1_500);
     expect(
-      selected.reduce((total, text) => total + countModelTokens(text) + 8, 0)
-    ).toBeLessThanOrEqual(100);
-    expect(selected[0]).toContain('omitted');
-  });
-
-  it('preserves an entire long user input when it fits rather than clipping its middle', () => {
-    const message = 'context '.repeat(3_000) + 'APPROVAL_REQUIRED' + ' context'.repeat(3_000);
-    expect(retainCompactionUserMessages([message], 20_000)).toEqual([message]);
+      composeCompactSummary('handoff', [user(message)], { maxMessages: 20, maxTokens: 10_000 })
+    ).toContain(message);
   });
 
   it('keeps full evidence when the complete rendered request exactly fits its budget', () => {
@@ -187,82 +206,40 @@ describe('compaction task retention', () => {
     );
   });
 
-  it('handles empty histories and tiny budgets without exceeding the limit', () => {
-    expect(retainCompactionUserMessages([], 100)).toEqual([]);
-    for (const budget of [0, 1, 8, 16, 32, 64]) {
-      const messages = retainCompactionUserMessages(['facts '.repeat(1_000)], budget);
+  it('preserves the original handoff when there are no inputs or no space to quote', () => {
+    expect(composeCompactSummary('handoff', [], { maxMessages: 20, maxTokens: 10_000 })).toBe(
+      'handoff'
+    );
+    for (const maxTokens of [0, 1, 4, 16])
       expect(
-        messages.reduce((total, text) => total + countModelTokens(text) + 8, 0)
-      ).toBeLessThanOrEqual(budget);
-    }
+        composeCompactSummary('handoff', [user('facts '.repeat(1_000))], {
+          maxMessages: 20,
+          maxTokens
+        })
+      ).toBe('handoff');
   });
 
-  it('uses one replacement history for persistence and live continuation', () => {
-    const history = buildCompactedHistory(
-      'Completed change, validation pending.',
-      ['Fix parser.', 'Never publish.'],
-      20_000,
-      'Instead, only explain the remaining issue.'
+  it('does not carry forward old quote sections, legacy receipts or injected context', () => {
+    const budget = { maxMessages: 20, maxTokens: 10_000 };
+    const prev = composeCompactSummary('old handoff', [user('old quote')], budget);
+    const summary = composeCompactSummary(
+      'fresh handoff',
+      compactUserInputs([
+        user('legacy receipt'),
+        compactSummaryMessage(prev),
+        { ...user('attached context'), contextKind: 'contextual' },
+        { ...user('extension input'), metadata: { source: 'extension' } },
+        { ...user('parent input'), metadata: { source: 'parent_agent' } },
+        user('user input')
+      ]),
+      budget
     );
-    expect(history.map((message) => message.kind)).toEqual([
-      'user_input',
-      'user_input',
-      'summary',
-      'user_input'
-    ]);
-    expect(compactedHistoryMessages(history)).toEqual(
-      history.map(({ content, kind }) => ({
-        role: 'user',
-        content,
-        ...(kind === 'summary' ? { contextKind: 'summary' } : {})
-      }))
+    expect(summary.match(/## Recent user messages/g)).toHaveLength(1);
+    expect(quotes(summary)).toContain(
+      '- [Extension] extension input\n\n- [Parent agent] parent input\n\n- user input'
     );
-    expect(history.at(-1)?.content).toBe('Instead, only explain the remaining issue.');
-    expect(history[2]?.content).toContain('Newer user instructions override');
-  });
-
-  it('does not accumulate prior summaries as original user messages across three compactions', () => {
-    let history = buildCompactedHistory('summary-1', ['Task objective.', 'Do not deploy.'], 100);
-    for (let round = 2; round <= 3; round++) {
-      const users = history
-        .filter((message) => message.kind === 'user_input')
-        .map((message) => message.content);
-      history = buildCompactedHistory(`summary-${round}`, users, 100);
-    }
-    expect(
-      history.filter((message) => message.kind === 'user_input').map((message) => message.content)
-    ).toEqual(['Task objective.', 'Do not deploy.']);
-    expect(JSON.stringify(history)).not.toContain('summary-1');
-    expect(JSON.stringify(history)).not.toContain('summary-2');
-    expect(history.filter((message) => message.kind === 'summary')).toHaveLength(1);
-  });
-
-  it('retains source metadata and truncation across checkpoints and repeated compaction', () => {
-    const metadata = { source: 'extension' as const, recordId: 'input-1', extensionId: 'fixture' };
-    let history = buildCompactedHistory(
-      'summary-1',
-      [{ content: 'facts '.repeat(300), metadata }],
-      100
-    );
-    expect(history[0]).toMatchObject({
-      kind: 'extension_input',
-      metadata: { ...metadata, truncated: true }
-    });
-    const checkpoint = {
-      type: 'compact.completed',
-      payload: { summary: 'summary-1', replacementHistory: history }
-    } as SessionRecord;
-    history = buildCompactedHistory(
-      'summary-2',
-      replacementHistoryFromCheckpoint(checkpoint)!.filter((message) => message.kind !== 'summary'),
-      200
-    );
-    expect(history[0]?.metadata).toEqual({ ...metadata, truncated: true });
-    expect(history[0]?.content).toContain('omitted');
-    expect(compactedHistoryMessages(history)[0]).toMatchObject({
-      metadata: { ...metadata, truncated: true }
-    });
-    expect(compactedHistoryMessages(history).at(-1)?.contextKind).toBe('summary');
+    for (const excluded of ['attached context', 'old quote', 'legacy receipt', 'old handoff'])
+      expect(summary).not.toContain(excluded);
   });
 
   it('locates the last real input rather than a summary, extension input or contextual message', () => {
@@ -298,11 +275,6 @@ describe('compaction task retention', () => {
       content: 'complete input',
       metadata: { source: 'user' as const, recordId: 'source-1' }
     };
-    expect(buildCompactedHistory('summary', [input], 100)[0]).toEqual({
-      ...input,
-      role: 'user',
-      kind: 'user_input'
-    });
     const message = { role: 'user' as const, content: input.content };
     expect(estimatedRequestTokens('', [{ ...message, metadata: input.metadata }], [])).toBe(
       estimatedRequestTokens('', [message], [])
@@ -323,7 +295,10 @@ describe('compaction task retention', () => {
       }
     });
     const content = 'Resume the shared task.';
-    const history = buildCompactedHistory('summary', [{ content, metadata }], 100);
+    const history = [
+      { role: 'user', kind: 'user_input', content, metadata },
+      { role: 'user', kind: 'summary', content: continuationMessage('summary') }
+    ];
     const checkpoint = JSON.parse(
       JSON.stringify({
         type: 'compact.completed',
@@ -398,7 +373,9 @@ describe('compaction task retention', () => {
         type: 'compact.completed',
         payload: { summary: 'valid summary', replacementHistory }
       }) as SessionRecord;
-    const valid = buildCompactedHistory('valid summary', ['Task.'], 100);
+    const valid = [
+      { role: 'user', content: continuationMessage('valid summary'), kind: 'summary' }
+    ];
     expect(replacementHistoryFromCheckpoint(checkpoint(valid))).toEqual(valid);
     for (const invalid of [
       undefined,

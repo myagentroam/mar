@@ -81,10 +81,7 @@ export function createExecutionInput(input: {
   messages: ModelMessage[];
   pendingInputs: Map<string, SessionRecord>;
   messageSources: WeakMap<ModelMessage, SessionRecord>;
-  modelContext: Pick<
-    ReturnType<typeof createExecutionModelContext>,
-    'recordEnvironment' | 'rememberInput'
-  >;
+  modelContext: Pick<ReturnType<typeof createExecutionModelContext>, 'recordEnvironment'>;
   model(): Pick<ResolvedModelConfiguration, 'inputCapabilities'>;
   withRecordProjection<T>(action: () => Promise<T>): Promise<T>;
   appendExtensionMessage(
@@ -204,10 +201,6 @@ export function createExecutionInput(input: {
       const inputMetadata = inputMetadataFromRecord(
         received === undefined ? record : { ...received, payload }
       );
-      modelContext.rememberInput({
-        content: content.modelText ?? content.text,
-        metadata: inputMetadata
-      });
       projectCommitted(actualContent, inputRef, inputMetadata);
       const projected = messages.findLast((message) => message.metadata?.recordId === inputRef);
       if (projected) messageSources.set(projected, record);
@@ -289,7 +282,6 @@ export function createExecutionInput(input: {
             };
             messages.push(message);
             messageSources.set(message, applied);
-            modelContext.rememberInput({ content, metadata });
             for (const text of (payload.modelContext ?? payload.context ?? []) as string[]) {
               const context = { role: 'user', content: text, contextKind: 'contextual' } as const;
               messages.push(context);

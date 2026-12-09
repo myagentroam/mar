@@ -70,7 +70,7 @@ export class ExecutionModelLifecycle {
   }
 
   async afterModel(
-    continuing: boolean,
+    runningTools: boolean,
     closedPrefixLength: number,
     request: SessionModelRequest | undefined
   ): Promise<void> {
@@ -81,10 +81,10 @@ export class ExecutionModelLifecycle {
       await this.ports.resources.complete(request);
       this.ports.updateBoundary(closedPrefixLength);
     }
-    // Overlap generation below the hard gate, using only previously closed rollouts.
-    // The next dispatch checks the gate again after the current batch is durable.
+    // Overlap tool execution using the last closed rollout. Pauses can prepare
+    // at the next dispatch, after their output has been included in that boundary.
     if (
-      continuing &&
+      runningTools &&
       !this.ports.signal.aborted &&
       this.contextTokens !== undefined &&
       this.contextTokens >=
