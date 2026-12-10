@@ -298,11 +298,7 @@ export const conversationUiEnUS = {
       openMessage: '{title}: Open the original message in the side pane',
       openSession: '{title}: Open the session in the side pane',
       actions: '{title}: Reference actions',
-      openMessageAside: 'Open message in Aside',
-      openMessageMain: 'Open message in Main',
-      openSessionAside: 'Open session in Aside',
-      openSessionMain: 'Open session in Main',
-      copyExcerpt: 'Copy',
+      copyExcerpt: 'Copy excerpt',
       excerptCopied: 'Excerpt copied',
       noExcerpt: 'No excerpt was included. Open the original message to read it.',
       sessionOnly: 'This reference points to a session, not a specific message.'

@@ -458,10 +458,22 @@ for (const viewport of ['mobile', 'narrow desktop', 'desktop'] as const) {
     const actions = `${reference.title}：引用操作`;
     const more = block.getByRole('button', { name: actions, exact: true });
     const menu = page.getByRole('menu', { name: actions, exact: true });
-    const openAside = menu.getByRole('menuitem', { name: '在 Aside 打开消息', exact: true });
-    const openMain = menu.getByRole('menuitem', { name: '在 Main 打开消息', exact: true });
-    const copy = menu.getByRole('menuitem', { name: '复制', exact: true });
-    const commands = ['在 Aside 打开消息', '在 Main 打开消息', '复制'];
+    const commands = ['在侧栏打开', '在主工作面打开', '复制摘录'] as const;
+    const openAside = menu.getByRole('menuitem', { name: commands[0], exact: true });
+    const openMain = menu.getByRole('menuitem', { name: commands[1], exact: true });
+    const copy = menu.getByRole('menuitem', { name: commands[2], exact: true });
+    const expectReferenceCommands = async () => {
+      await expect(menu.getByRole('menuitem')).toHaveText([...commands]);
+      for (const [item, icon] of [
+        [openAside, 'split'],
+        [openMain, 'conversation'],
+        [copy, 'copy']
+      ] as const) {
+        await expect(
+          item.locator(`svg[data-mar-icon="${icon}"][aria-hidden="true"]`)
+        ).toBeVisible();
+      }
+    };
     const legacy = cards.filter({
       has: page.getByRole('button', { name: `${legacyTitle}：在侧栏打开原消息`, exact: true })
     });
@@ -487,7 +499,11 @@ for (const viewport of ['mobile', 'narrow desktop', 'desktop'] as const) {
     }
     if (viewport === 'desktop') {
       await excerptText.click({ button: 'right' });
-      await expect(menu.getByRole('menuitem')).toHaveText(commands);
+      await expectReferenceCommands();
+      await reply.screenshot({
+        path: testInfo.outputPath('session-reference-menu.png'),
+        animations: 'disabled'
+      });
       await openAside.press('Escape');
       await expect(card).toBeFocused();
 
@@ -508,10 +524,12 @@ for (const viewport of ['mobile', 'narrow desktop', 'desktop'] as const) {
       const legacyActions = `${legacyTitle}：引用操作`;
       await legacy.getByRole('button', { name: legacyActions, exact: true }).click();
       const legacyMenu = page.getByRole('menu', { name: legacyActions, exact: true });
-      await expect(legacyMenu.getByRole('menuitem')).toHaveText(commands);
-      await expect(legacyMenu.getByRole('menuitem', { name: '复制', exact: true })).toBeDisabled();
+      await expect(legacyMenu.getByRole('menuitem')).toHaveText([...commands]);
+      await expect(
+        legacyMenu.getByRole('menuitem', { name: commands[2], exact: true })
+      ).toBeDisabled();
       await more.click();
-      await expect(menu.getByRole('menuitem')).toHaveText(commands);
+      await expectReferenceCommands();
       expect(historyRequests).toEqual([]);
       await reply.screenshot({
         path: testInfo.outputPath('session-reference-menu.png'),
@@ -521,6 +539,28 @@ for (const viewport of ['mobile', 'narrow desktop', 'desktop'] as const) {
       await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(excerpt);
       await expect(menu).toBeHidden();
       expect(historyRequests).toEqual([]);
+      // Exercise the longer English label in the same mobile menu.
+      const syncLocale = (locale: 'zh-CN' | 'en-US') =>
+        page.evaluate((newValue) => {
+          const key = 'mar.locale.v2';
+          localStorage.setItem(key, newValue);
+          window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+        }, locale);
+      await syncLocale('en-US');
+      const englishActions = `${reference.title}: Reference actions`;
+      await main.getByRole('button', { name: englishActions, exact: true }).click();
+      const englishMenu = page.getByRole('menu', { name: englishActions, exact: true });
+      await expect(englishMenu.getByRole('menuitem')).toHaveText([
+        'Open Aside',
+        'Open Main',
+        'Copy excerpt'
+      ]);
+      await englishMenu.screenshot({
+        path: testInfo.outputPath('session-reference-menu-en-US.png'),
+        animations: 'disabled'
+      });
+      await englishMenu.getByRole('menuitem', { name: 'Open Aside', exact: true }).press('Escape');
+      await syncLocale('zh-CN');
       await more.click();
       await openAside.click();
     } else {
@@ -547,7 +587,7 @@ for (const viewport of ['mobile', 'narrow desktop', 'desktop'] as const) {
       await main.getByRole('button', { name: outsideActions, exact: true }).click();
       await page
         .getByRole('menu', { name: outsideActions, exact: true })
-        .getByRole('menuitem', { name: '在 Main 打开消息', exact: true })
+        .getByRole('menuitem', { name: commands[1], exact: true })
         .click();
       await expect(page.getByText('此会话不在当前工作区内。')).toBeVisible();
       expect(historyRequests).toHaveLength(initialRequests);

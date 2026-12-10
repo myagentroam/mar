@@ -289,11 +289,7 @@ export const conversationUiZhCN = {
       openMessage: '{title}：在侧栏打开原消息',
       openSession: '{title}：在侧栏打开会话',
       actions: '{title}：引用操作',
-      openMessageAside: '在 Aside 打开消息',
-      openMessageMain: '在 Main 打开消息',
-      openSessionAside: '在 Aside 打开会话',
-      openSessionMain: '在 Main 打开会话',
-      copyExcerpt: '复制',
+      copyExcerpt: '复制摘录',
       excerptCopied: '已复制摘录',
       noExcerpt: '这条引用未附摘录，可打开原消息查看。',
       sessionOnly: '此引用指向会话，未指定消息。'

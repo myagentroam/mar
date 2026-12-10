@@ -110,23 +110,18 @@ function runCommand(command: Command): void {
               translate('generated.conversationReference.actions', { title: reference.title })
             "
           >
-            <MarDropdownItem command="aside">{{
-              translate(
-                anchored
-                  ? 'generated.conversationReference.openMessageAside'
-                  : 'generated.conversationReference.openSessionAside'
-              )
+            <MarDropdownItem command="aside" icon="split">{{
+              translate('sessionGroups.openAside')
             }}</MarDropdownItem>
-            <MarDropdownItem command="main">{{
-              translate(
-                anchored
-                  ? 'generated.conversationReference.openMessageMain'
-                  : 'generated.conversationReference.openSessionMain'
-              )
+            <MarDropdownItem command="main" icon="conversation">{{
+              translate('sessionGroups.openMain')
             }}</MarDropdownItem>
-            <MarDropdownItem :disabled="reference.excerpt === undefined" command="copy">{{
-              translate('generated.conversationReference.copyExcerpt')
-            }}</MarDropdownItem>
+            <MarDropdownItem
+              :disabled="reference.excerpt === undefined"
+              command="copy"
+              icon="copy"
+              >{{ translate('generated.conversationReference.copyExcerpt') }}</MarDropdownItem
+            >
           </MarDropdownMenu>
         </template>
       </MarDropdown>
