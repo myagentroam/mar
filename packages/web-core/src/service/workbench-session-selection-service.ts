@@ -1,9 +1,9 @@
 import type { WorkspaceTab, Workspace, WorkspaceTarget, Session } from '../model/workbench.js';
 import type { AsideSession, createWorkbenchAsideService } from './workbench-aside-service.js';
-import type { createWorkbenchAnchoredHistory } from './workbench-anchored-history-service.js';
+import type { SessionOpenMessage } from './workbench-anchored-history-service.js';
 import type { WorkspacePaneOpenOptions } from './workspace-session-pane-controller.js';
 import { ApiError } from '../util/api-error.js';
-import { computed, getCurrentScope, nextTick, ref, type Ref } from 'vue';
+import { computed, nextTick, ref, type Ref } from 'vue';
 
 export interface WorkbenchSessionOpenOptions extends WorkspacePaneOpenOptions {
   readonly pane?: 'main' | 'aside';
@@ -39,8 +39,7 @@ export interface WorkbenchSessionSelectionOptions {
   readonly secondaryPane: {
     readonly target: Readonly<Ref<AsideSession | undefined>>;
     readonly reloadChecked: () => Promise<void>;
-    readonly completeOpening: () => Promise<Session | undefined>;
-    readonly anchoredHistory?: Pick<ReturnType<typeof createWorkbenchAnchoredHistory>, 'prepare'>;
+    readonly completeOpening: (message?: SessionOpenMessage) => Promise<Session | undefined>;
   };
   readonly aside: Pick<
     ReturnType<typeof createWorkbenchAsideService>,
@@ -77,8 +76,6 @@ export interface WorkbenchSessionSelectionOptions {
 /** Routes session selection to a pane; the panes own their loads and Aside owns its tab state. */
 export function createWorkbenchSessionSelectionService(options: WorkbenchSessionSelectionOptions) {
   let navigationRevision = 0;
-  let asideMessageRevision = 0;
-  const scope = getCurrentScope();
 
   function invalidateNavigation(): void {
     navigationRevision += 1;
@@ -175,29 +172,15 @@ export function createWorkbenchSessionSelectionService(options: WorkbenchSession
         'Session Aside is unavailable in this workspace.'
       );
     const message = openOptions.message;
-    const history = options.secondaryPane.anchoredHistory;
-    if (message === undefined || history === undefined) return;
-
-    // Reuse the normal Aside opening; a reference only adds a one-time message position.
-    const revision = ++asideMessageRevision;
-    const active = options.aside.current(workspace).active;
-    const current = () =>
-      scope?.active !== false &&
-      revision === asideMessageRevision &&
-      options.workspaceTarget.value === workspace &&
-      options.aside.current(workspace).active === active &&
-      message.isCurrent?.() !== false;
+    if (message === undefined) return;
     await nextTick();
-    if (!current()) return;
-    try {
-      const session = await options.secondaryPane.completeOpening();
-      if (!current() || session?.id !== sessionId || session.workspaceId !== workspace.workspaceId)
-        return;
-      const reveal = await history.prepare(workspace, sessionId, message.anchor, message.match);
-      if (current()) await reveal(current);
-    } catch (failure) {
-      if (current()) throw failure;
-    }
+    const target = options.secondaryPane.target.value;
+    if (
+      target?.nodeId === workspace.nodeId &&
+      target.workspaceId === workspace.workspaceId &&
+      target.sessionId === sessionId
+    )
+      await options.secondaryPane.completeOpening(message);
   }
 
   function closeAsideSession(target: AsideSession): void {

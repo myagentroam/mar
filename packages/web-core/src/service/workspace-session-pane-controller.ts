@@ -635,7 +635,7 @@ export function createWorkspaceSessionPaneController(
     invalidateDetail: (nodeId, session) =>
       options.cache.invalidateDetail(nodeId, session.workspaceId, session.id),
     clearHistory: (sessionId) => {
-      anchoredHistory.reset();
+      anchoredHistory.discard();
       conversationWindow.paging.resetWindow();
       state.conversation.projection.clearSession(sessionId);
       state.restoreDetail(undefined);
@@ -888,6 +888,7 @@ export function createWorkspaceSessionPaneController(
     const lifecycle = createWorkspaceSessionPaneLifecycle({
       target: ports.target,
       visible: ports.visible,
+      anchoredHistory,
       loading: state.conversation.loadingInitial,
       failed: state.conversation.initialLoadFailed,
       failureCause: state.conversation.initialFailureCause,
@@ -951,7 +952,8 @@ export function createWorkspaceSessionPaneController(
     },
     configure: composer.applyConfiguration,
     resetHistory: async (nodeId, session) => {
-      anchoredHistory.reset();
+      // Reopening the same Aside target does not cancel pre-mutation anchor lookups.
+      anchoredHistory.discard();
       options.cache.invalidateDetail(nodeId, session.workspaceId, session.id);
       state.conversation.projection.clearSession(session.id);
       state.restoreDetail(undefined);

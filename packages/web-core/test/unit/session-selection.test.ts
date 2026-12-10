@@ -557,28 +557,24 @@ describe('Synchronous Session handoff', () => {
     expect(f.aside.current(f.target.value).sessions).toEqual(['main']);
   });
 
-  it.each(['session only', 'cancelled load', 'loaded'] as const)(
+  it.each([undefined, { anchor: { messageRef: 'message-1' } }])(
     'opens Aside with an optional message (%s)',
-    async (opening) => {
+    async (message) => {
       const f = tabSessionFixture();
       const target = { ...f.target.value, sessionId: f.session.id };
-      const anchor = { messageRef: 'message-1' };
-      const reveal = vi.fn(async (isCurrent: () => boolean) => expect(isCurrent()).toBe(true));
-      const prepare = vi.fn(async () => reveal);
-      const completeOpening = vi.fn(async () => (opening === 'loaded' ? f.session : undefined));
+      const completeOpening = vi.fn(async () => f.session);
       const service = createSelection({
         ...f.options,
         secondaryPane: {
           target: ref(target),
           reloadChecked: async () => {},
-          completeOpening,
-          anchoredHistory: { prepare }
+          completeOpening
         }
       });
 
       await service.openSession(target.sessionId, {
         pane: 'aside',
-        ...(opening === 'session only' ? {} : { message: { anchor } })
+        ...(message === undefined ? {} : { message })
       });
 
       expect(f.aside.current(f.target.value).active).toEqual({
@@ -586,56 +582,10 @@ describe('Synchronous Session handoff', () => {
         sessionId: target.sessionId
       });
       expect(f.options.selectedSessionId.value).toBeUndefined();
-      expect(completeOpening).toHaveBeenCalledTimes(opening === 'session only' ? 0 : 1);
-      if (opening === 'loaded') {
-        expect(prepare).toHaveBeenCalledExactlyOnceWith(
-          f.target.value,
-          target.sessionId,
-          anchor,
-          undefined
-        );
-        expect(reveal).toHaveBeenCalledOnce();
-      } else {
-        expect(prepare).not.toHaveBeenCalled();
-        expect(reveal).not.toHaveBeenCalled();
-      }
+      if (message === undefined) expect(completeOpening).not.toHaveBeenCalled();
+      else expect(completeOpening).toHaveBeenCalledExactlyOnceWith(message);
     }
   );
-
-  it('keeps the newly selected Aside tab when the previous message lookup settles', async () => {
-    const f = tabSessionFixture();
-    const target = { ...f.target.value, sessionId: f.session.id };
-    const reveal = vi.fn(async () => {});
-    const prepared = Promise.withResolvers<typeof reveal>();
-    const started = Promise.withResolvers<void>();
-    const service = createSelection({
-      ...f.options,
-      secondaryPane: {
-        target: ref(target),
-        reloadChecked: async () => {},
-        completeOpening: async () => f.session,
-        anchoredHistory: {
-          prepare: () => {
-            started.resolve();
-            return prepared.promise;
-          }
-        }
-      }
-    });
-
-    const opening = service.openSession(target.sessionId, {
-      pane: 'aside',
-      message: { anchor: { messageRef: 'message-1' } }
-    });
-    await started.promise;
-    f.aside.ensure(f.target.value, ['files']);
-    f.aside.selectTool(f.target.value, 'files');
-    prepared.resolve(reveal);
-    await opening;
-
-    expect(reveal).not.toHaveBeenCalled();
-    expect(f.aside.current(f.target.value).active).toEqual({ kind: 'tool', id: 'files' });
-  });
 
   it('does not mutate Aside when capability is absent, and does not reload the active target', () => {
     const f = tabSessionFixture();

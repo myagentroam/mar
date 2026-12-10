@@ -1,4 +1,5 @@
 import type { MessageSubmissionSource } from '../../src/service/workbench-session-message-service.js';
+import type { SessionHistoryWindow } from '@myagentroam/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, nextTick, ref } from 'vue';
 import { createWorkbenchPageController } from '../../src/service/workbench-page-controller.js';
@@ -1533,6 +1534,124 @@ describe('Workbench controller composition behavior', () => {
     await vi.waitFor(() => expect(history.nextCursor.value).toBe('before-segment-16'));
     expect(reads).toEqual(['/api/agent-sessions/aside/turns?nodeId=node-a&limit=15&unit=SEGMENT']);
     expect(history.turns.value[0]?.id).toBe('segment-16');
+  });
+
+  it('does not restore an old Aside message after clearing and reopening the same session', async () => {
+    const { page } = controller();
+    const workspace = { nodeId: node.id, workspaceId: 'workspace-a' };
+    const session: Session = {
+      id: 'clear-aside',
+      workspaceId: workspace.workspaceId,
+      runner: 'mar-agent',
+      externalSessionId: 'native-aside',
+      activity: 'IDLE',
+      control: { level: 'MANAGED', capabilities: ['history.read', 'turn.start'] }
+    };
+    await captured.seedNodes!([{ ...node, nodeAppVersion: '0.11.69' }]);
+    captured.setTarget!(workspace);
+    captured.setWorkspaces!([{ id: workspace.workspaceId, path: '/project', kind: 'DIRECTORY' }]);
+    await captured.seedManifest!({
+      manifestVersion: 1,
+      observedAt: 1,
+      conversation: { available: true, reasonCode: null },
+      sessionAside: { apiVersion: 1 }
+    });
+    captured.setSessions!([session]);
+    const watchRequests: { watchId: string; workbenchConnectionId: string }[] = [];
+    const lookupResponse = Promise.withResolvers<Response>();
+    const lookup = vi.fn(() => lookupResponse.promise);
+    const clear = vi.fn(() => Response.json({ session }));
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const path = new URL(String(input), location.href).pathname;
+      if (path.endsWith('/history/window')) return lookup();
+      if (path.endsWith('/commands') && init?.method === 'POST') return clear();
+      if (path.endsWith(`/${session.id}/watch`) && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        watchRequests.push(body);
+        return Response.json({ watchId: body.watchId, nodeGeneration: 'generation-a' });
+      }
+      return Response.json({ session, csrfToken: 'fixture' });
+    });
+    const pane = page.aside.asidePaneController;
+    const segment = {
+      id: 'old-segment',
+      sessionId: session.id,
+      turnId: 'old-turn',
+      runId: null,
+      index: 0,
+      status: 'SUCCEEDED',
+      startedAt: 1,
+      completedAt: 2,
+      items: [
+        {
+          id: 'old-item',
+          sessionId: session.id,
+          turnId: 'old-turn',
+          runId: null,
+          parentItemId: null,
+          sourceSequence: 1,
+          revision: 1,
+          kind: 'assistant_message',
+          status: 'COMPLETED',
+          startedAt: 1,
+          completedAt: 2,
+          payload: { text: 'Cleared message', format: 'markdown', model: null }
+        }
+      ]
+    } satisfies SessionHistoryWindow['segments'][number];
+    async function applySnapshot(index: number, segments: SessionHistoryWindow['segments']) {
+      await vi.waitFor(() => expect(watchRequests).toHaveLength(index + 1));
+      captured.live!.onWatchEvent?.({
+        ...watchRequests[index]!,
+        ...workspace,
+        type: 'watch.session.snapshot',
+        watchType: 'session',
+        sessionId: session.id,
+        nodeGeneration: 'generation-a',
+        payload: {
+          kind: 'session-watch-snapshot',
+          sequence: index + 1,
+          session,
+          runs: [],
+          conversation: { unit: 'SEGMENT', segments, nextCursor: null }
+        }
+      });
+      await flushComponent();
+      const conversation = pane.state.conversation;
+      conversation.confirmInitialRender(conversation.initialRenderVersion.value);
+    }
+
+    captured.live!.onReady?.('connection-a', true);
+    page.aside.setAsideSurfaceVisible(true);
+    const opening = page.selection.openSession(session.id, {
+      pane: 'aside',
+      message: { anchor: { segmentId: segment.id, itemId: segment.items[0]!.id } }
+    });
+    const openingError = opening.catch((error: unknown) => error);
+    await applySnapshot(0, [segment]);
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+    vi.spyOn(MarMessageBox, 'confirm').mockResolvedValue('confirm');
+    pane.selectCommand({
+      id: 'clear',
+      runner: 'mar-agent',
+      label: '/clear',
+      description: 'Clear session history',
+      inputHint: '/clear',
+      source: 'MAR_RUNTIME',
+      interaction: 'DESTRUCTIVE_ACTION',
+      available: true,
+      reasonCode: null
+    });
+    await applySnapshot(1, []);
+    expect(clear).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(pane.loading.value).toBe(false));
+    lookupResponse.resolve(
+      Response.json({ beforeCursor: null, afterCursor: null, segments: [segment] })
+    );
+    const error = await openingError;
+    expect(pane.anchoredHistory.reading.value).toBe(false);
+    expect(pane.state.conversation.turns.value).toEqual([]);
+    expect(error).toMatchObject({ code: 'SESSION_HISTORY_ANCHOR_NOT_FOUND' });
   });
 
   it('keeps history operation loading independent for Main and Aside', () => {

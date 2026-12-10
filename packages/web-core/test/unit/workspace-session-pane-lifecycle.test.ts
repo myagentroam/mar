@@ -27,6 +27,69 @@ function deferred<T>() {
 }
 
 describe('secondary session Pane lifecycle', () => {
+  it.each(['loaded', 'closed during load', 'closed during lookup', 'switched tab'] as const)(
+    'positions an optional message only for the active opening (%s)',
+    async (action) => {
+      const workspace = { nodeId: 'n', workspaceId: 'w' };
+      const session = { id: 's', workspaceId: 'w', runner: 'codex' as const };
+      const target = ref<DraftTarget>();
+      target.value = { kind: 'session', ...workspace, sessionId: session.id };
+      const visible = ref(true);
+      const load = deferred<{ session: typeof session; changed: boolean }>();
+      const lookup = Promise.withResolvers<(current: () => boolean) => Promise<void>>();
+      const started = deferred<void>();
+      const prepare = vi.fn(() => {
+        started.resolve();
+        return lookup.promise;
+      });
+      const reveal = vi.fn(async (current: () => boolean) => expect(current()).toBe(true));
+      const scope = effectScope();
+      const lifecycle = scope.run(() =>
+        createWorkspaceSessionPaneLifecycle({
+          target,
+          visible,
+          anchoredHistory: { prepare },
+          loading: ref(false),
+          failed: ref(false),
+          failureCause: ref(),
+          currentRequest: () => 0,
+          getWatchedSession: () => undefined,
+          loader: fakeLoader(() => load.promise),
+          restore: () => {},
+          hasAcceptedHistory: () => false,
+          save: vi.fn(),
+          cancel: vi.fn(),
+          stopWatch: vi.fn(),
+          beginInitialRender: async () => {},
+          scrollElement: () => undefined,
+          scrollLatest: async () => {},
+          markRead: vi.fn()
+        })
+      )!;
+      try {
+        const anchor = { messageRef: 'ref-1' };
+        const opening = lifecycle.completeOpening({ anchor });
+        expect(prepare).not.toHaveBeenCalled();
+        if (action === 'closed during load') visible.value = false;
+        load.resolve({ session, changed: true });
+        if (action === 'closed during load') {
+          await opening;
+          expect(prepare).not.toHaveBeenCalled();
+        } else {
+          await started.promise;
+          expect(prepare).toHaveBeenCalledExactlyOnceWith(workspace, session.id, anchor, undefined);
+          if (action === 'closed during lookup') visible.value = false;
+          if (action === 'switched tab') target.value = undefined;
+          lookup.resolve(reveal);
+          await opening;
+        }
+        expect(reveal).toHaveBeenCalledTimes(action === 'loaded' ? 1 : 0);
+      } finally {
+        scope.stop();
+      }
+    }
+  );
+
   it.each([false, true])(
     'keeps failure diagnostics inline and supports explicit retry (cached=%s)',
     async (cached) => {
