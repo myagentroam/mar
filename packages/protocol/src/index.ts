@@ -3859,6 +3859,13 @@ export const sessionHistorySearchInputSchema = sessionHistoryWorkspaceSchema
       .optional()
   })
   .refine((input) => input.cursor === undefined || input.scan === undefined);
+export const scopedSessionHistorySearchInputSchema = sessionHistorySearchInputSchema
+  .innerType()
+  .extend({
+    cursor: z.never().optional(),
+    sessionId: conversationSegmentSchema.shape.sessionId,
+    scan: sessionHistorySearchInputSchema.innerType().shape.scan.unwrap()
+  });
 const sessionHistoryAnchorSchema = z.object({
   segmentId: conversationSegmentSchema.shape.id,
   itemId: z.string().min(1).max(128)
@@ -4404,6 +4411,7 @@ export const workbenchNodeOperationSchema = z.enum([
   'session.config.update',
   'session.turns.list',
   'session.history.window',
+  'session.history.search',
   'workspace.sessions.history.search',
   'session.events.read',
   'session.context.read',

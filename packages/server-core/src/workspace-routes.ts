@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
   sessionHistorySearchInputSchema,
+  scopedSessionHistorySearchInputSchema,
   sessionHistorySearchPageSchema,
   workspaceChangeDeleteUntrackedSchema,
   workspaceChangeHeadRestoreSchema,
@@ -881,9 +882,12 @@ export function registerWorkspaceRoutes(input: {
     }
   });
 
-  app.post<{ Params: { workspaceId: string }; Body: unknown }>(
+  type HistorySearchRoute = { Params: { workspaceId: string; sessionId?: string }; Body: unknown };
+  for (const url of [
     '/api/workspaces/:workspaceId/session-history/search',
-    async (request, reply) => {
+    '/api/workspaces/:workspaceId/session-history/:sessionId/search'
+  ]) {
+    app.post<HistorySearchRoute>(url, async (request, reply) => {
       if (!isAllowedOrigin(request, publicOrigin))
         return sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
       const actor = protectedAdmin(database, request, reply);
@@ -891,7 +895,12 @@ export function registerWorkspaceRoutes(input: {
       if (!validCsrf(request, actor)) return sendError(reply, 403, 'CSRF_INVALID');
       const body = isPlainObject(request.body) ? request.body : {};
       if (!isNonEmptyString(body.nodeId)) return sendError(reply, 400, 'NODE_ID_REQUIRED');
-      const parsed = sessionHistorySearchInputSchema.safeParse({ ...body, ...request.params });
+      const { sessionId } = request.params;
+      const schema =
+        sessionId === undefined
+          ? sessionHistorySearchInputSchema
+          : scopedSessionHistorySearchInputSchema;
+      const parsed = schema.safeParse({ ...body, ...request.params });
       if (!parsed.success) return sendError(reply, 400, 'SESSION_HISTORY_INPUT_INVALID');
       reply.header('cache-control', 'private, no-store');
       const { scan } = parsed.data;
@@ -904,7 +913,13 @@ export function registerWorkspaceRoutes(input: {
               scan: {
                 ...scan,
                 id: createHash('sha256')
-                  .update(JSON.stringify([actor.sessionHash, scan.id]))
+                  .update(
+                    JSON.stringify(
+                      sessionId === undefined
+                        ? [actor.sessionHash, scan.id]
+                        : [actor.sessionHash, parsed.data.workspaceId, sessionId, scan.id]
+                    )
+                  )
                   .digest('hex')
               }
             };
@@ -913,19 +928,25 @@ export function registerWorkspaceRoutes(input: {
           nodeControl,
           actor,
           body.nodeId,
-          'workspace.sessions.history.search',
+          sessionId === undefined ? 'workspace.sessions.history.search' : 'session.history.search',
           data,
           parsed.data.workspaceId,
           30_000
         );
         const page = sessionHistorySearchPageSchema.safeParse(result);
-        if (!page.success) throw new Error('NODE_RESPONSE_INVALID');
+        if (
+          !page.success ||
+          (sessionId !== undefined &&
+            (page.data.scan === undefined ||
+              page.data.matches.some((hit) => hit.sessionId !== sessionId)))
+        )
+          throw new Error('NODE_RESPONSE_INVALID');
         return reply.send(page.data);
       } catch (error) {
         return databaseError(reply, error);
       }
-    }
-  );
+    });
+  }
 
   app.get<{
     Params: { workspaceId: string };

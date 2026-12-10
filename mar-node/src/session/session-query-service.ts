@@ -10,6 +10,7 @@ import type { RunnerName } from '@myagentroam/protocol';
 import {
   marctlHistorySearchInputSchema,
   sessionHistorySearchInputSchema,
+  scopedSessionHistorySearchInputSchema,
   sessionHistoryWindowInputSchema,
   toolResultResourceInputSchema,
   toolResultResourcePageSchema
@@ -20,6 +21,7 @@ import {
   type SessionHistoryQueryService
 } from '../service/session-history-query-service.js';
 import { SessionHistoryScanService } from '../service/session-history-scan-service.js';
+import { sessionGroup } from './session-presentation-service.js';
 import { publicConversationTurn } from './runtime/conversation-projection.js';
 
 export interface SessionQueryServiceOptions {
@@ -91,6 +93,7 @@ export class SessionQueryService {
       'session.runs': (data) => this.runs(record(data)),
       'session.turns.list': (data) => this.turns(record(data)),
       'session.history.window': (data) => this.historyWindow(data),
+      'session.history.search': (data) => this.searchCurrentSessionHistory(data),
       'workspace.sessions.history.search': (data) => this.searchHistory(data),
       'session.events.read': (data) => this.events(record(data)),
       'session.context.read': (data) => this.readContext(record(data)),
@@ -154,6 +157,29 @@ export class SessionQueryService {
     if (input.unit !== undefined && input.unit !== 'TURN') throw new Error('EVENT_CURSOR_INVALID');
     const history = await this.options.history(session, page);
     return { ...history, turns: history.turns.map(publicConversationTurn) };
+  }
+
+  private async searchCurrentSessionHistory(data: unknown): Promise<unknown> {
+    const parsed = scopedSessionHistorySearchInputSchema.safeParse(data);
+    if (!parsed.success) throw new Error('SESSION_HISTORY_INPUT_INVALID');
+    const { workspaceId, sessionId, query, scan } = parsed.data;
+    if (this.options.workspace(workspaceId) === undefined) throw new Error('WORKSPACE_NOT_FOUND');
+    // Only the first read resolves a known session. Never fall back to native discovery.
+    // Continuations and cancellations can only address the same bound scan.
+    const session =
+      scan.offset === undefined && !scan.cancel
+        ? await this.requireSession(sessionId, workspaceId, true)
+        : undefined;
+    if (session !== undefined && sessionGroup(session) !== 'MAIN')
+      throw new Error('SESSION_NOT_FOUND');
+    return this.#scans.read(parsed.data, (signal, accept) => {
+      if (session === undefined) throw new Error('EVENT_CURSOR_INVALID');
+      return this.options.historyQuery.service.scan(
+        { workspaceId, query, signal },
+        { sessions: [session], partial: false },
+        accept
+      );
+    });
   }
 
   private async searchHistory(data: unknown): Promise<unknown> {

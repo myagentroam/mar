@@ -28,6 +28,10 @@ const controlOrMetaShift = (key: string): readonly ConsoleShortcutKey[] => [
   { key, ctrl: true, shift: true },
   { key, meta: true, shift: true }
 ];
+const controlOrMeta = (key: string): readonly ConsoleShortcutKey[] => [
+  { key, ctrl: true },
+  { key, meta: true }
+];
 export const closeTabKeys = [
   { key: 'w', code: 'KeyW', alt: true },
   { key: 'w', code: 'KeyW', ctrl: true }
@@ -58,6 +62,7 @@ export const workspaceKeys = {
   quickOpen: controlOrMetaShift('o'),
   search: controlOrMetaShift('f'),
   sessionHistorySearch: controlOrMetaShift('h'),
+  currentSessionFind: controlOrMeta('f'),
   changes: controlOrMetaShift('k'),
   terminal: [
     { key: '`', code: 'Backquote', ctrl: true, shift: true },
@@ -65,10 +70,6 @@ export const workspaceKeys = {
   ]
 } as const satisfies Record<string, readonly ConsoleShortcutKey[]>;
 
-const controlOrMeta = (key: string): readonly ConsoleShortcutKey[] => [
-  { key, ctrl: true },
-  { key, meta: true }
-];
 export const fileKeys = {
   back: [{ key: 'ArrowLeft', alt: true }],
   forward: [{ key: 'ArrowRight', alt: true }],

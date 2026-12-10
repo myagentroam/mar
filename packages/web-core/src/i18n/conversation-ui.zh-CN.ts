@@ -229,6 +229,7 @@ export const conversationUiZhCN = {
       newSession2: '新建会话',
       workspaceTools: '工作区工具',
       openSessionList: '打开会话列表',
+      findInSession: '在当前会话中查找',
       openAside: '打开辅助工作面',
       collapseAside: '收起辅助工作面',
       openFiles: '打开文件',

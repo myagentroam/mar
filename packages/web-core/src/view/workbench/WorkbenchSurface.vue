@@ -305,8 +305,13 @@ function desktopAsideWidth(mode: 'compact' | 'content'): number | undefined {
   return props.page.aside.asideWidth(mode, asideAvailableWidth.value, mainMinWidth);
 }
 watch(
-  () => (asideAvailableWidth.value > 0 ? desktopAsideWidth('content') !== undefined : undefined),
-  (fits) => props.page.aside.setAsideSessionFits(fits),
+  [
+    () => asideAvailableWidth.value > 0,
+    () => desktopAsideWidth('compact') !== undefined,
+    () => desktopAsideWidth('content') !== undefined
+  ],
+  ([measured, compact, content]) =>
+    props.page.aside.setAsideLayoutFit(measured ? { compact, content } : undefined),
   { immediate: true }
 );
 const treeStatus = computed(() =>
@@ -339,7 +344,7 @@ watch(asideVisible, (visible) => props.page.aside.setAsideSurfaceVisible(visible
 });
 onBeforeUnmount(() => {
   props.page.aside.setAsideSurfaceVisible(false);
-  props.page.aside.setAsideSessionFits(undefined);
+  props.page.aside.setAsideLayoutFit(undefined);
 });
 const terminalVisible = computed(
   () =>
@@ -961,6 +966,12 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             :aside-controls="asideSurfaceId"
             :aside-expanded="asideVisible"
             :aside-disabled="!page.layout.mobileViewport && asideWidth === undefined"
+            :current-history-search-ready="page.search.currentSessionFindAvailable"
+            :current-history-search-open="
+              searchVisible &&
+              page.search.activeSegment === 'session-history' &&
+              page.search.historyScope === 'session'
+            "
             :tree-supported="page.aside.asideSupported"
             :collaboration-enabled="collaborationEnabled"
             :tree-open-session-id="openTreeSessionId"
@@ -969,6 +980,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             @open-tree="(id, anchor, title) => showSessionTree(id, anchor, title, 'bottom-end')"
             @session-menu-open="closeSessionTree()"
             @open-surface="openPaneSurface"
+            @open-history-search="page.search.openCurrentSessionFind?.()"
             @preview-attachment="page.interactions.openAttachmentPreview"
             @reload="page.sessionList.reloadSelectedSession"
           >
@@ -1121,10 +1133,15 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                     :active-segment="page.search.activeSegment"
                     :content-search-ready="page.files.contentSearchReady"
                     :session-history-search-ready="page.search.sessionHistorySearchReady"
+                    :current-history-search="page.search.currentHistory"
+                    :current-history-search-ready="page.search.currentHistorySearchReady"
+                    :current-history-session-id="page.search.currentHistorySessionId"
+                    :history-scope="page.search.historyScope"
                     :node-id="page.selection.workspaceTarget?.nodeId"
                     :workspace-id="page.selection.workspaceTarget?.workspaceId"
                     :open-session="page.selection.openSession"
                     @select-segment="page.search.selectSegment"
+                    @select-history-scope="page.search.selectHistoryScope?.($event)"
                     @open-file="
                       (path, line, column, external) =>
                         external

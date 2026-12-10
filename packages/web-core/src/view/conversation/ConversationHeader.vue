@@ -6,6 +6,11 @@ import { translate } from '../../service/locale-preference-service.js';
 import type { RunnerId, Session } from '../../model/workbench.js';
 import { sessionIsDraft } from '../../util/session-presentation.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
+import {
+  shortcutKeyLabel,
+  shortcutTooltip,
+  workspaceKeys
+} from '../../service/console-shortcut-keys.js';
 import SessionNavigationMenu from '../session/SessionNavigationMenu.vue';
 
 const props = defineProps<{
@@ -18,6 +23,8 @@ const props = defineProps<{
   readonly asideControls?: string | undefined;
   readonly asideExpanded?: boolean;
   readonly asideDisabled?: boolean;
+  readonly currentHistorySearchReady?: boolean | undefined;
+  readonly currentHistorySearchOpen?: boolean;
   readonly contentSearchReady: boolean;
   readonly runnerIcon: (runner: RunnerId) => string;
   readonly sessionTitle: (session: Session) => string;
@@ -25,12 +32,14 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   openSurface: [surface: 'sessions' | 'inspector' | 'terminal'];
+  openHistorySearch: [];
   openTree: [sessionId: string, anchor: HTMLElement];
   sessionMenuOpen: [];
 }>();
 const titleButton = ref<HTMLButtonElement>();
 // Workspace navigation belongs to Main; Aside already has its own outer tab bar.
 const showWorkspaceNavigation = computed(() => props.pane !== 'aside');
+const historySearchLabel = computed(() => translate('generated.conversationHeader.findInSession'));
 const asideLabel = computed(() =>
   props.asideExpanded
     ? translate('generated.conversationHeader.collapseAside')
@@ -105,6 +114,21 @@ const asideLabel = computed(() =>
         @click="emit('openSurface', 'sessions')"
       >
         <MarIcon name="session-list" />
+      </button>
+      <button
+        v-if="showWorkspaceNavigation && currentHistorySearchReady"
+        type="button"
+        class="mar-icon-button mar-icon-action conversation-header-tool"
+        v-tooltip="shortcutTooltip(historySearchLabel, workspaceKeys.currentSessionFind)"
+        :aria-label="historySearchLabel"
+        :aria-controls="asideControls"
+        :aria-expanded="currentHistorySearchOpen ?? false"
+        :aria-keyshortcuts="
+          workspaceKeys.currentSessionFind.map((key) => shortcutKeyLabel(key, true)).join(' ')
+        "
+        @click="emit('openHistorySearch')"
+      >
+        <MarIcon name="search" />
       </button>
       <slot v-if="session && !sessionIsDraft(session)" name="tree" :session-id="session.id" />
       <button
@@ -214,6 +238,11 @@ const asideLabel = computed(() =>
   .conversation-header {
     justify-content: flex-start;
     gap: 0.25rem;
+    padding-inline: 0.375rem;
+  }
+
+  .conversation-header-tools {
+    gap: 0;
   }
 
   .conversation-header-title {

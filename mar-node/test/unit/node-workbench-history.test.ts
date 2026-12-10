@@ -50,7 +50,10 @@ describe('Node Workbench history projection and pagination', () => {
       runtime: NodeRuntimeState;
       nativeSessionProjectionService: NativeSessionProjectionService;
     };
-    vi.spyOn(nativeSessionProjectionService, 'discoverWorkspace').mockResolvedValue([]);
+    const discover = vi
+      .spyOn(nativeSessionProjectionService, 'discoverWorkspace')
+      .mockResolvedValue([]);
+    const lookup = vi.spyOn(nativeSessionProjectionService, 'list');
     const parent = runtime.createAgentSession({
       workspaceId: workspace.id,
       runner: 'codex',
@@ -75,6 +78,47 @@ describe('Node Workbench history projection and pagination', () => {
       });
       runtime.finishRun(run.id, 'SUCCEEDED');
     }
+    const scoped = {
+      workspaceId: workspace.id,
+      sessionId: parent.id,
+      query: 'needle',
+      scan: { id: randomBytes(16).toString('hex') }
+    };
+    const scopedPage = sessionHistorySearchPageSchema.parse(
+      await operation(connector, 'session.history.search', scoped)
+    );
+    expect(scopedPage.matches.map((match) => match.sessionId)).toEqual([parent.id]);
+    expect(scopedPage.scan).toMatchObject({ offset: 1, done: true });
+    await expect(
+      operation(connector, 'session.history.search', {
+        ...scoped,
+        sessionId: child.id,
+        scan: { ...scoped.scan, offset: 1 }
+      })
+    ).rejects.toThrow('EVENT_CURSOR_INVALID');
+    await expect(
+      operation(connector, 'session.history.search', {
+        ...scoped,
+        scan: { ...scoped.scan, cancel: true }
+      })
+    ).resolves.toMatchObject({ matches: [], scan: { done: true } });
+    await expect(
+      operation(connector, 'session.history.search', {
+        ...scoped,
+        scan: { ...scoped.scan, offset: 1 }
+      })
+    ).rejects.toThrow('EVENT_CURSOR_INVALID');
+    for (const sessionId of [child.id, foreign.id, 'unknown-session']) {
+      await expect(
+        operation(connector, 'session.history.search', {
+          ...scoped,
+          sessionId,
+          scan: { id: randomBytes(16).toString('hex') }
+        })
+      ).rejects.toThrow('SESSION_NOT_FOUND');
+    }
+    expect(discover).not.toHaveBeenCalled();
+    expect(lookup).not.toHaveBeenCalled();
     const page = sessionHistorySearchPageSchema.parse(
       await operation(connector, 'workspace.sessions.history.search', {
         workspaceId: workspace.id,

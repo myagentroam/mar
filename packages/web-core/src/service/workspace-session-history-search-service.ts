@@ -10,12 +10,15 @@ import { ApiError } from '../util/api-error.js';
 import type { ScopedHttpService } from './scoped-http-service.js';
 
 export const WORKSPACE_HISTORY_SEARCH_DISPLAY_LIMIT = 100;
+export type WorkspaceHistorySearchScope = 'session' | 'workspace';
+type SearchTarget = WorkspaceTarget & { readonly sessionId?: string };
 
-/** Owns session-history search state for the current exact Workspace, separate from file search/cache. */
+/** Owns one range's history search state; transport and batch merging are identical for both ranges. */
 export function createWorkspaceSessionHistorySearchService(options: {
   readonly http: ScopedHttpService;
   readonly workspace: Readonly<Ref<WorkspaceTarget | undefined>>;
   readonly ready: Readonly<Ref<boolean>>;
+  readonly sessionId?: Readonly<Ref<string | undefined>>;
 }) {
   const searchQuery = ref('');
   const hasSearched = ref(false);
@@ -30,7 +33,7 @@ export function createWorkspaceSessionHistorySearchService(options: {
   let generation = 0;
   let active:
     | {
-        target: WorkspaceTarget;
+        target: SearchTarget;
         query: string;
         id: string;
         controller: AbortController;
@@ -51,23 +54,17 @@ export function createWorkspaceSessionHistorySearchService(options: {
 
   function setSearchQuery(value: string): void {
     if (searchQuery.value === value) return;
-    generation += 1;
-    cancelScan();
-    searchQuery.value = value;
-    hasSearched.value = false;
-    matches.value = [];
-    nextCursor.value = null;
-    truncated.value = false;
-    loading.value = false;
-    loadingMore.value = false;
-    error.value = undefined;
-    loadMoreError.value = undefined;
+    clearResults(value);
   }
 
   function reset(): void {
+    clearResults('');
+  }
+
+  function clearResults(query: string): void {
     generation += 1;
     cancelScan();
-    searchQuery.value = '';
+    searchQuery.value = query;
     hasSearched.value = false;
     matches.value = [];
     nextCursor.value = null;
@@ -80,7 +77,7 @@ export function createWorkspaceSessionHistorySearchService(options: {
 
   function requestIsCurrent(
     requestGeneration: number,
-    target: WorkspaceTarget,
+    target: SearchTarget,
     query: string
   ): boolean {
     const current = options.workspace.value;
@@ -89,12 +86,13 @@ export function createWorkspaceSessionHistorySearchService(options: {
       options.ready.value &&
       current?.nodeId === target.nodeId &&
       current.workspaceId === target.workspaceId &&
+      options.sessionId?.value === target.sessionId &&
       searchQuery.value === query
     );
   }
 
   async function requestPage(
-    target: WorkspaceTarget,
+    target: SearchTarget,
     query: string,
     optionsInput: {
       cursor?: string;
@@ -103,8 +101,10 @@ export function createWorkspaceSessionHistorySearchService(options: {
     } = {}
   ): Promise<ReturnType<typeof sessionHistorySearchPageSchema.parse>> {
     const { cursor, scan, signal } = optionsInput;
+    const sessionPath =
+      target.sessionId === undefined ? '' : `/${encodeURIComponent(target.sessionId)}`;
     const result = await options.http.request<unknown>(
-      `/api/workspaces/${encodeURIComponent(target.workspaceId)}/session-history/search`,
+      `/api/workspaces/${encodeURIComponent(target.workspaceId)}/session-history${sessionPath}/search`,
       {
         method: 'POST',
         ...(signal === undefined ? {} : { signal }),
@@ -117,14 +117,25 @@ export function createWorkspaceSessionHistorySearchService(options: {
       }
     );
     const parsed = sessionHistorySearchPageSchema.safeParse(result);
-    if (!parsed.success) throw new Error('NODE_RESPONSE_INVALID');
+    if (
+      !parsed.success ||
+      (target.sessionId !== undefined &&
+        (parsed.data.scan === undefined ||
+          parsed.data.matches.some((hit) => hit.sessionId !== target.sessionId)))
+    )
+      throw new Error('NODE_RESPONSE_INVALID');
     return parsed.data;
   }
 
   async function search(value: string): Promise<void> {
     const query = value.trim();
-    if (!options.ready.value || options.workspace.value === undefined) {
-      reset();
+    const workspace = options.workspace.value;
+    const sessionId = options.sessionId?.value;
+    if (
+      !options.ready.value ||
+      workspace === undefined ||
+      (options.sessionId && sessionId === undefined)
+    ) {
       return;
     }
     if (query === '') {
@@ -142,7 +153,7 @@ export function createWorkspaceSessionHistorySearchService(options: {
 
     const requestGeneration = ++generation;
     cancelScan();
-    const target = { ...options.workspace.value };
+    const target = { ...workspace, ...(sessionId === undefined ? {} : { sessionId }) };
     const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
       byte.toString(16).padStart(2, '0')
     ).join('');
@@ -213,6 +224,7 @@ export function createWorkspaceSessionHistorySearchService(options: {
   }
 
   async function loadMore(): Promise<void> {
+    if (options.sessionId !== undefined) return; // Scoped search only uses live scan offsets.
     const target = options.workspace.value;
     const query = searchQuery.value;
     const cursor = nextCursor.value;
@@ -256,12 +268,16 @@ export function createWorkspaceSessionHistorySearchService(options: {
   }
 
   watch(
-    [
-      () => options.workspace.value?.nodeId,
-      () => options.workspace.value?.workspaceId,
-      options.ready
-    ],
+    [() => options.workspace.value?.nodeId, () => options.workspace.value?.workspaceId],
     () => reset(),
+    { flush: 'sync' }
+  );
+  watch(
+    [options.ready, () => options.sessionId?.value],
+    () => {
+      // Session switches invalidate results, not the term the user was looking for.
+      clearResults(options.sessionId === undefined ? '' : searchQuery.value);
+    },
     { flush: 'sync' }
   );
 

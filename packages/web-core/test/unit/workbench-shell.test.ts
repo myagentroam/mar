@@ -55,7 +55,7 @@ async function renderOfflineSurface() {
       asideViewMode: () => 'none',
       asideWidth: () => undefined,
       terminalTabOpen: () => false,
-      setAsideSessionFits: vi.fn(),
+      setAsideLayoutFit: vi.fn(),
       setAsideSurfaceVisible: vi.fn()
     },
     files: {},

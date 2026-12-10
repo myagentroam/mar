@@ -1,6 +1,9 @@
 import type { WorkbenchUploadsView } from '../service/workspace-upload-service.js';
 import type { WorkspaceSessionPaneView } from '../service/workspace-session-pane-controller.js';
-import type { createWorkspaceSessionHistorySearchService } from '../service/workspace-session-history-search-service.js';
+import type {
+  createWorkspaceSessionHistorySearchService,
+  WorkspaceHistorySearchScope
+} from '../service/workspace-session-history-search-service.js';
 import type { WorkbenchInteractionsView } from '../service/workbench-page-interaction-service.js';
 import type { WorkbenchSettingsView } from '../service/node-registration-service.js';
 import type { WorkbenchRegistrationView } from '../service/workspace-registration-service.js';
@@ -70,6 +73,13 @@ export interface WorkbenchSurfaceView<
     readonly selectSegment: (segment: WorkspaceSearchSegment) => void;
     readonly sessionHistory: ReturnType<typeof createWorkspaceSessionHistorySearchService>;
     readonly sessionHistorySearchReady: boolean;
+    readonly currentHistory?: ReturnType<typeof createWorkspaceSessionHistorySearchService>;
+    readonly currentHistorySessionId?: string | undefined;
+    readonly currentHistorySearchReady?: boolean;
+    readonly currentSessionFindAvailable?: boolean;
+    readonly historyScope?: WorkspaceHistorySearchScope;
+    readonly selectHistoryScope?: (scope: WorkspaceHistorySearchScope) => void;
+    readonly openCurrentSessionFind?: () => boolean;
   };
   readonly selection: WorkbenchSelectionView;
   readonly sessionList: WorkbenchSessionListView;

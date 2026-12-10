@@ -202,7 +202,7 @@ function pageFixture() {
     }),
     aside: shallowReactive({
       setAsideSurfaceVisible: vi.fn(),
-      setAsideSessionFits: vi.fn(),
+      setAsideLayoutFit: vi.fn(),
       asideViewMode: () => 'compact' as const,
       asideWidth: () => 320,
       terminalTabOpen: () => true,

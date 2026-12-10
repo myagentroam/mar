@@ -26,7 +26,7 @@ describe('Workbench surface host slots', () => {
         browserCapability: () => undefined,
         registration: { workspaceRegistrationNodeId: 'node-a' },
         aside: {
-          setAsideSessionFits: vi.fn(),
+          setAsideLayoutFit: vi.fn(),
           setAsideSurfaceVisible: vi.fn(),
           terminalTabOpen: () => false,
           asideViewMode: vi.fn(),

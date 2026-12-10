@@ -100,7 +100,10 @@ import {
   createHostedConversationWatchRecovery
 } from './hosted-conversation-watch-coordinator.js';
 import { createWorkspaceFileToolsController } from './workspace-file-tools-controller.js';
-import { createWorkspaceSessionHistorySearchService } from './workspace-session-history-search-service.js';
+import {
+  createWorkspaceSessionHistorySearchService,
+  type WorkspaceHistorySearchScope
+} from './workspace-session-history-search-service.js';
 import { createWorkspaceFileWorkbenchController } from './workspace-file-workbench-controller.js';
 import { createWorkspaceFileAccessService } from './workspace-file-access-service.js';
 import { filePreviewErrorMessage } from '../util/error-presentation.js';
@@ -109,6 +112,7 @@ import { createSessionDraftService } from './session-draft-service.js';
 import {
   asideViewMode,
   createWorkbenchAsideService,
+  type AsideLayoutFit,
   type AsideWorkspace
 } from './workbench-aside-service.js';
 import {
@@ -118,6 +122,7 @@ import {
 import { readCollaborationMessagePreview } from './collaboration-message-preview.js';
 import {
   SESSION_HISTORY_SEARCH,
+  SCOPED_SESSION_HISTORY_SEARCH,
   supportsBrowserElementPick,
   supportsNodeFeature,
   supportsSessionAside
@@ -158,6 +163,7 @@ import { translate, currentLocale, localePreferenceService } from './locale-pref
 import {
   sessionActivity,
   sessionActivityLabel,
+  sessionHasNativeIdentity,
   sessionTitle
 } from '../util/session-presentation.js';
 
@@ -325,6 +331,7 @@ export function createWorkbenchPageController<
     ready: sessionHistorySearchReady
   });
   const activeSearchSegment = ref<WorkspaceSearchSegment>('files');
+  const historySearchScope = ref<WorkspaceHistorySearchScope>('workspace');
   function selectSearchSegment(segment: WorkspaceSearchSegment): void {
     activeSearchSegment.value = segment;
   }
@@ -825,7 +832,7 @@ export function createWorkbenchPageController<
   });
 
   const asideSurfaceVisible = ref(false);
-  const asideSessionFits = ref<boolean>();
+  const asideLayoutFit = shallowRef<AsideLayoutFit>();
   const fileWorkbench: ReturnType<typeof createWorkspaceFileWorkbenchController> =
     createWorkspaceFileWorkbenchController({
       page: () => undefined,
@@ -1033,6 +1040,53 @@ export function createWorkbenchPageController<
 
   const composerConfigurationService = mainPaneController.configuration;
   const { selectedSession } = composerConfigurationService;
+  const currentHistorySessionId = computed(() => {
+    const session = selectedSession.value;
+    return !draftSessionOpen.value &&
+      sessionHasNativeIdentity(session) &&
+      session.id === selectedSessionId.value &&
+      session.workspaceId === workspaceTarget.value?.workspaceId &&
+      session.sessionGroup !== 'CHILD' &&
+      session.control?.capabilities?.includes('history.read') === true
+      ? session.id
+      : undefined;
+  });
+  const currentHistorySearchReady = computed(() => {
+    const version = workspaceHost.value?.nodeAppVersion;
+    return (
+      sessionHistorySearchReady.value &&
+      currentHistorySessionId.value !== undefined &&
+      version !== undefined &&
+      supportsNodeFeature(version, SCOPED_SESSION_HISTORY_SEARCH)
+    );
+  });
+  const currentHistorySearch = createWorkspaceSessionHistorySearchService({
+    http: workspaceToolsHttp,
+    workspace: workspaceTarget,
+    sessionId: currentHistorySessionId,
+    ready: currentHistorySearchReady
+  });
+  // Preserve the search data when Aside no longer fits, but do not claim the browser shortcut.
+  const currentSessionFindAvailable = computed(
+    () =>
+      currentHistorySearchReady.value &&
+      !workbenchHttpService.networkUnavailable.value &&
+      (mobileViewport.value || asideLayoutFit.value?.compact === true)
+  );
+  onBeforeUnmount(currentHistorySearch.reset);
+  watch(workspaceTarget, () => (historySearchScope.value = 'workspace'), { flush: 'sync' });
+  function openCurrentSessionFind(): boolean {
+    const target = workspaceTarget.value;
+    if (target === undefined || !currentSessionFindAvailable.value) return false;
+    historySearchScope.value = 'session';
+    selectSearchSegment('session-history');
+    selectAsideTool({ ...target, id: 'search' });
+    void nextTick(fileTools.focusSearch);
+    return true;
+  }
+  function selectHistoryScope(scope: WorkspaceHistorySearchScope): void {
+    if (scope === 'workspace' || currentHistorySearchReady.value) historySearchScope.value = scope;
+  }
 
   const {
     runner: newSessionRunner,
@@ -1648,6 +1702,7 @@ export function createWorkbenchPageController<
     filesReady,
     contentSearchReady,
     sessionHistorySearchReady,
+    openCurrentSessionFind,
     terminalReady,
     workspaceFileWorkbench,
     fileWorkbench,
@@ -1655,7 +1710,10 @@ export function createWorkbenchPageController<
     showAsideTool: (tool, searchSegment) => {
       const target = workspaceTarget.value;
       if (target === undefined) return;
-      if (tool === 'search' && searchSegment !== undefined) selectSearchSegment(searchSegment);
+      if (tool === 'search' && searchSegment !== undefined) {
+        if (searchSegment === 'session-history') historySearchScope.value = 'workspace';
+        selectSearchSegment(searchSegment);
+      }
       const active = workbenchAsideService.current(target).active;
       const refreshChanges =
         tool === 'changes' &&
@@ -1888,7 +1946,7 @@ export function createWorkbenchPageController<
         nodes.value.find((node) => node.id === workspaceNodeId.value)?.nodeAppVersion,
         nodeManifest.value?.sessionAside
       ),
-    canRevealAside: () => mobileViewport.value || asideSessionFits.value !== false,
+    canRevealAside: () => mobileViewport.value || asideLayoutFit.value?.content !== false,
     saveAside: () => saveAsideContext(),
     sessions,
     revealMobileAside: () => {
@@ -2536,8 +2594,8 @@ export function createWorkbenchPageController<
       reloadAsideSession,
       selectAsideTool,
       setAsideCollapsed: workbenchAsideService.setCollapsed,
-      setAsideSessionFits: (fits: boolean | undefined) => {
-        asideSessionFits.value = fits;
+      setAsideLayoutFit: (fit: AsideLayoutFit | undefined) => {
+        asideLayoutFit.value = fit;
       },
       setAsideSurfaceVisible: (visible: boolean) => {
         asideSurfaceVisible.value = visible;
@@ -2548,7 +2606,14 @@ export function createWorkbenchPageController<
       activeSegment: activeSearchSegment,
       selectSegment: selectSearchSegment,
       sessionHistory: sessionHistorySearch,
-      sessionHistorySearchReady
+      sessionHistorySearchReady,
+      currentHistory: currentHistorySearch,
+      currentHistorySessionId,
+      currentHistorySearchReady,
+      currentSessionFindAvailable,
+      historyScope: historySearchScope,
+      selectHistoryScope,
+      openCurrentSessionFind
     }),
     files: proxyRefs({
       fileWorkbench,

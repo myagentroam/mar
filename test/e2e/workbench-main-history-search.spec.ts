@@ -1,8 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { ConversationSegment } from '../../packages/protocol/src/index.js';
 import { fulfillMockSessionWatch, json, mockConsoleApi } from './support/web-console-api.js';
+import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
 
 // @test-covers packages/web-core/src/view/workbench/WorkspaceSessionPane.vue
+// @test-covers packages/web-core/src/view/workspace/WorkspaceSearchPanel.vue
 // @test-covers packages/web-core/src/view/workspace/WorkspaceSessionHistorySearch.vue
 // @test-covers packages/web-core/src/service/workbench-anchored-history-service.ts
 // @test-covers packages/web-core/src/service/workspace-session-history-search-service.ts
@@ -63,12 +65,18 @@ async function openWorkspace(
     hitReady,
     retryReady,
     twoSessions,
-    theme = 'daylight'
+    sessionAside = false,
+    filesAvailable = false,
+    theme = 'daylight',
+    nodeVersion = '0.16.25'
   }: {
     hitReady?: Promise<void>;
     retryReady?: Promise<void>;
     twoSessions?: boolean;
+    sessionAside?: boolean;
+    filesAvailable?: boolean;
     theme?: 'daylight' | 'dark';
+    nodeVersion?: string;
   } = {}
 ) {
   await mockConsoleApi(
@@ -80,7 +88,7 @@ async function openWorkspace(
     true,
     'IDLE',
     undefined,
-    '0.16.25'
+    nodeVersion
   );
   await page.addInitScript((value) => localStorage.setItem('mar.theme', value), theme);
   await page.route('**/api/nodes/node-1/workbench-capabilities', (route) =>
@@ -89,7 +97,10 @@ async function openWorkspace(
         manifestVersion: 1,
         observedAt: 1_800_000_000_000,
         conversation: { available: true, reasonCode: null },
-        files: { available: false, reasonCode: 'PERMISSION_DENIED' }
+        ...(sessionAside ? { sessionAside: { apiVersion: 1 } } : {}),
+        files: filesAvailable
+          ? { available: true, reasonCode: null }
+          : { available: false, reasonCode: 'PERMISSION_DENIED' }
       }
     })
   );
@@ -234,6 +245,145 @@ async function openWorkspace(
   const tree = page.locator('.workspace-tree');
   await tree.getByRole('button', { name: /node-1/ }).click();
   await tree.getByRole('button', { name: 'project', exact: true }).click();
+}
+
+for (const mobile of [false, true]) {
+  test(`Find in the current session on ${mobile ? 'mobile' : 'desktop'}`, async ({
+    page
+  }, testInfo) => {
+    await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+    if (!mobile) {
+      await mockWorkspaceFileRelay(page.context(), 'node-1', 'workspace-1', () =>
+        Buffer.from('export const answer = 42;')
+      );
+      await page.route('**/api/workspaces/workspace-1/symbols/prepare?**', (route) =>
+        json(route, { preparation: { state: 'UNAVAILABLE' } })
+      );
+    }
+    await openWorkspace(page, {
+      twoSessions: true,
+      sessionAside: true,
+      nodeVersion: '0.16.28',
+      theme: 'dark',
+      filesAvailable: !mobile
+    });
+    if (mobile) await page.getByRole('button', { name: '打开会话列表', exact: true }).click();
+    await page.locator('.session-row').filter({ hasText: 'Release planning' }).click();
+    await expect(page.getByText(latest, { exact: true })).toBeVisible();
+    const find = page.getByRole('button', { name: '在当前会话中查找', exact: true });
+    await expect(find).toBeVisible();
+    if (mobile) {
+      const tools = find.locator('..');
+      await expect(tools.getByRole('button')).toHaveCount(4);
+      expect((await tools.boundingBox())?.width).toBeLessThanOrEqual(148);
+    } else {
+      // A desktop layout too narrow for Aside must leave the browser's find shortcut alone.
+      await page.setViewportSize({ width: 800, height: 900 });
+      await expect(find).toBeHidden();
+      expect(
+        await page.locator('.conversation-header').evaluate((element) =>
+          element.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: 'f',
+              ctrlKey: true,
+              bubbles: true,
+              cancelable: true
+            })
+          )
+        )
+      ).toBe(true);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await expect(find).toBeVisible();
+    }
+    const capture = (name: string) =>
+      page.screenshot({ path: testInfo.outputPath(`${name}.png`), animations: 'disabled' });
+    await capture('conversation-header');
+    let scopedSearches = 0;
+    let workspaceSearches = 0;
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname.endsWith('/session-history/search')) workspaceSearches++;
+    });
+    await page.route('**/api/workspaces/workspace-1/session-history/session-1/search', (route) => {
+      scopedSearches++;
+      expect(route.request().postDataJSON()).toEqual({
+        nodeId: 'node-1',
+        query: needle,
+        scan: { id: expect.any(String) }
+      });
+      return json(route, {
+        matches: [
+          {
+            sessionId,
+            title: 'Release planning',
+            messageRef: 'persisted-message-ref',
+            timestamp: 1_800_000_007_000,
+            snippet: { before: 'The ', match: needle, after: ' is ready.' }
+          }
+        ],
+        nextCursor: null,
+        partial: false,
+        scan: { offset: 1, done: true }
+      });
+    });
+    if (mobile) await find.click();
+    else await page.keyboard.press('Control+f');
+    const aside = page.locator('.workspace-aside');
+    const scope = aside.getByRole('radiogroup', { name: '搜索范围', exact: true });
+    const currentScope = scope.getByRole('radio', { name: '当前会话', exact: true });
+    const workspaceScope = scope.getByRole('radio', { name: '整个工作区', exact: true });
+    await expect(aside.getByText('搜索范围', { exact: true })).toBeVisible();
+    await expect(scope.getByRole('radio')).toHaveCount(2);
+    await expect(scope).not.toContainText('Release planning');
+    await expect(currentScope).toBeChecked();
+    await expect(workspaceScope).not.toBeChecked();
+    const search = aside.getByRole('searchbox', { name: '搜索会话历史' });
+    await expect(search).toBeFocused();
+    await search.fill(needle);
+    expect(scopedSearches).toBe(0);
+    await search.press('Enter');
+    const results = aside.locator('[data-session-history-result]');
+    await expect(results).toHaveCount(1);
+    expect(scopedSearches).toBe(1);
+    await capture('session-search');
+    if (mobile) await scope.getByText('整个工作区', { exact: true }).click();
+    else await currentScope.press('ArrowRight');
+    await expect(workspaceScope).toBeChecked();
+    await expect(results).toHaveCount(0);
+    if (mobile) await scope.getByText('当前会话', { exact: true }).click();
+    else await workspaceScope.press('ArrowLeft');
+    await expect(currentScope).toBeChecked();
+    await expect(results).toHaveCount(1);
+    expect(scopedSearches).toBe(1);
+    expect(workspaceSearches).toBe(0);
+    await results.first().click();
+    await expect(page.locator('[data-history-item="item-7"]')).toBeInViewport();
+    if (mobile) {
+      await expect(search).toBeHidden();
+      await capture('located-message');
+    } else {
+      await expect(results.first()).toBeVisible();
+      await capture('located-message');
+      await page.keyboard.press('Control+Shift+H');
+      await expect(workspaceScope).toBeChecked();
+      await expect(results).toHaveCount(0);
+      await currentScope.check();
+      await expect(results).toHaveCount(1);
+      await page.locator('.session-row').filter({ hasText: 'Second conversation' }).click();
+      await expect(results).toHaveCount(0);
+      await expect(search).toHaveValue(needle);
+
+      await aside.getByRole('tab', { name: '文件', exact: true }).click();
+      await expect(scope).toBeHidden();
+      await aside.getByRole('treeitem', { name: 'src/main.ts', exact: true }).click();
+      const file = page.getByRole('tabpanel', { name: 'main.ts', exact: true });
+      const editor = file.locator('.cm-content');
+      await expect(editor).toContainText('export const answer = 42;');
+      await editor.click();
+      await page.keyboard.press('Control+f');
+      await expect(file.locator('.cm-search')).toBeVisible();
+      await expect(search).toBeHidden();
+    }
+  });
 }
 
 test('Search displays an actionable hit before the scan completes and inserts a newer late hit', async ({
@@ -786,7 +936,9 @@ test('Mobile session-history search retries automatic continuation and invalidat
   await expect(aside.getByRole('alert')).toContainText('这条命中消息已无法定位');
 
   const windowUrl = '**/api/agent-sessions/session-1/history/window?**';
-  const hit = aside.getByRole('button', { name: /Release planning/ });
+  const hit = aside
+    .locator('[data-session-history-result]')
+    .filter({ hasText: 'Release planning' });
   try {
     const requested = page.waitForRequest(windowUrl);
     await hit.click();

@@ -307,13 +307,13 @@ describe('Node broker resource scope lifecycle', () => {
         f.user
       )
     ).rejects.toThrow('NODE_ACCESS_DENIED');
+    for (const operation of ['session.history.window', 'session.history.search']) {
+      await expect(
+        f.broker.request('n', operation, { workspaceId: 'other', sessionId: 's' }, f.user)
+      ).rejects.toThrow('NODE_ACCESS_DENIED');
+    }
     await expect(
-      f.broker.request(
-        'n',
-        'session.history.window',
-        { workspaceId: 'other', sessionId: 's' },
-        f.user
-      )
+      f.broker.request('n', 'session.history.search', { ...query, sessionId: 'unknown' }, f.user)
     ).rejects.toThrow('NODE_ACCESS_DENIED');
     expect(f.sent).toHaveLength(1);
     await f.call(
@@ -332,6 +332,19 @@ describe('Node broker resource scope lifecycle', () => {
       2,
       'n',
       'session.history.window',
+      expect.anything(),
+      'w'
+    );
+    await f.call(
+      'session.history.search',
+      { ...query, workspaceId: 'w', sessionId: 's' },
+      { matches: [] },
+      'w'
+    );
+    expect(f.authorize).toHaveBeenCalledWith(
+      2,
+      'n',
+      'session.history.search',
       expect.anything(),
       'w'
     );

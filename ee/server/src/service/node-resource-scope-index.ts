@@ -54,6 +54,7 @@ const SESSION_TARGETS = new Set([
   'session.command.execute',
   'session.turns.list',
   'session.history.window',
+  'session.history.search',
   'session.events.read',
   'session.context.read',
   'session.tool-resource.read',

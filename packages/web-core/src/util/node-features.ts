@@ -10,12 +10,14 @@ export const FEATURE_DEMO = '__feature-demo__';
 export const SESSION_ASIDE = 'sessionAside';
 export const BROWSER_ELEMENT_PICK = 'browserElementPick';
 export const SESSION_HISTORY_SEARCH = 'sessionHistorySearch';
+export const SCOPED_SESSION_HISTORY_SEARCH = 'scopedSessionHistorySearch';
 
 export const NODE_FEATURES: Readonly<Record<string, NodeFeatureVersionRange>> = {
   [FEATURE_DEMO]: { introducedIn: '0.9.119' },
   [SESSION_ASIDE]: { introducedIn: '0.11.69' },
   [BROWSER_ELEMENT_PICK]: { introducedIn: '0.15.36' },
-  [SESSION_HISTORY_SEARCH]: { introducedIn: '0.16.25' }
+  [SESSION_HISTORY_SEARCH]: { introducedIn: '0.16.25' },
+  [SCOPED_SESSION_HISTORY_SEARCH]: { introducedIn: '0.16.28' }
 };
 
 const SEMVER_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;

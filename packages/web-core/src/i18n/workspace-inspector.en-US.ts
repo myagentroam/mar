@@ -101,6 +101,11 @@ export const workspaceInspectorEnUS = {
       searchFileContents: 'Search file contents',
       fileSearchTab: 'File contents',
       sessionHistorySearchTab: 'Session contents',
+      historySearchScope: 'Search scope',
+      currentSessionScope: 'Current session',
+      entireWorkspaceScope: 'Entire workspace',
+      currentSessionSearchUnavailable:
+        'The current session cannot be searched. Switch to the entire workspace to search there.',
       searchSessionHistory: 'Search session history',
       runSessionHistorySearch: 'Run session history search',
       sessionHistorySearchUnavailable:

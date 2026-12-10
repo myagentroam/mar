@@ -1,9 +1,13 @@
 <script setup lang="ts">
+import { MarRadio, MarRadioGroup } from '@myagentroam/mar-ui/radio';
 import { MarSegmented } from '@myagentroam/mar-ui/segmented';
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, ref, useId } from 'vue';
 import type { WorkspaceContentSearchSnapshot } from '../../service/workspace-content-search-service.js';
 import type { createWorkspaceContentSearchService } from '../../service/workspace-content-search-service.js';
-import type { createWorkspaceSessionHistorySearchService } from '../../service/workspace-session-history-search-service.js';
+import type {
+  createWorkspaceSessionHistorySearchService,
+  WorkspaceHistorySearchScope
+} from '../../service/workspace-session-history-search-service.js';
 import type { WorkspaceSearchSegment } from '../workbench-contract.js';
 import type { WorkbenchSelectionView } from '../../service/workbench-session-selection-service.js';
 import { translate } from '../../service/locale-preference-service.js';
@@ -17,12 +21,17 @@ const props = defineProps<{
   activeSegment: WorkspaceSearchSegment;
   contentSearchReady: boolean;
   sessionHistorySearchReady: boolean;
+  currentHistorySearch?: ReturnType<typeof createWorkspaceSessionHistorySearchService> | undefined;
+  currentHistorySearchReady?: boolean | undefined;
+  currentHistorySessionId?: string | undefined;
+  historyScope?: WorkspaceHistorySearchScope | undefined;
   nodeId: string | undefined;
   workspaceId: string | undefined;
   openSession: WorkbenchSelectionView['openSession'];
 }>();
 const emit = defineEmits<{
   selectSegment: [segment: WorkspaceSearchSegment];
+  selectHistoryScope: [scope: WorkspaceHistorySearchScope];
   openFile: [path: string, line: number, column: number, external: boolean];
 }>();
 
@@ -43,6 +52,21 @@ const segments = computed(() => [
   {
     value: 'session-history' as const,
     label: translate('generated.workspaceInspector.sessionHistorySearchTab')
+  }
+]);
+const currentOnly = computed(() => props.historyScope === 'session');
+const historyService = computed(() =>
+  currentOnly.value ? props.currentHistorySearch : props.sessionHistorySearch
+);
+const historyScopeLabelId = useId();
+const historyScopes = computed(() => [
+  {
+    value: 'session' as const,
+    label: translate('generated.workspaceInspector.currentSessionScope')
+  },
+  {
+    value: 'workspace' as const,
+    label: translate('generated.workspaceInspector.entireWorkspaceScope')
   }
 ]);
 
@@ -74,6 +98,23 @@ defineExpose({ focus, snapshot, restore });
         @update:model-value="emit('selectSegment', $event)"
       />
     </div>
+    <div
+      v-if="activeSegment === 'session-history' && (currentHistorySearchReady || currentOnly)"
+      class="workspace-search-panel__scope"
+    >
+      <span :id="historyScopeLabelId" class="workspace-search-panel__scope-label">
+        {{ translate('generated.workspaceInspector.historySearchScope') }}
+      </span>
+      <MarRadioGroup
+        :aria-labelledby="historyScopeLabelId"
+        :model-value="historyScope ?? 'workspace'"
+        @update:model-value="emit('selectHistoryScope', $event)"
+      >
+        <MarRadio v-for="option in historyScopes" :key="option.value" :value="option.value">
+          {{ option.label }}
+        </MarRadio>
+      </MarRadioGroup>
+    </div>
     <WorkspaceContentSearch
       v-show="activeSegment === 'files'"
       ref="contentSearchPanel"
@@ -84,11 +125,14 @@ defineExpose({ focus, snapshot, restore });
       @open="(path, line, column, external) => emit('openFile', path, line, column, external)"
     />
     <WorkspaceSessionHistorySearch
+      v-if="historyService"
       v-show="activeSegment === 'session-history'"
+      :key="currentOnly ? `session:${currentHistorySessionId ?? ''}` : 'workspace'"
       ref="sessionHistorySearchPanel"
-      :service="sessionHistorySearch"
-      :enabled="sessionHistorySearchReady"
+      :service="historyService"
+      :enabled="currentOnly ? currentHistorySearchReady === true : sessionHistorySearchReady"
       :active="visible && activeSegment === 'session-history'"
+      :current-session="currentOnly"
       :open-session="openSession"
     />
   </div>
@@ -102,9 +146,22 @@ defineExpose({ focus, snapshot, restore });
   flex-direction: column;
 }
 
-.workspace-search-panel__mode {
+.workspace-search-panel__mode,
+.workspace-search-panel__scope {
   flex: none;
   min-width: 0;
   padding: 0.375rem var(--mar-inspector-content-inset) 0;
+}
+
+.workspace-search-panel__scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+}
+
+.workspace-search-panel__scope-label {
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-meta);
 }
 </style>

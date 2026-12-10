@@ -37,6 +37,8 @@ const props = defineProps<{
   asideControls?: string;
   asideExpanded?: boolean;
   asideDisabled?: boolean;
+  currentHistorySearchReady?: boolean | undefined;
+  currentHistorySearchOpen?: boolean;
   treeOpenSessionId?: string | undefined;
   treeSummaries?: readonly NavigationSummary[] | undefined;
   treeStatus?: 'idle' | 'loading' | 'ready' | 'failed';
@@ -124,6 +126,7 @@ const sessionContextKey = computed(() =>
 const emit = defineEmits<{
   openTree: [sessionId: string, anchor: HTMLElement, title: string];
   openSurface: [surface: 'sessions' | 'inspector' | 'terminal'];
+  openHistorySearch: [];
   sessionMenuOpen: [];
   previewAttachment: [attachment: ComposerAttachment];
   reload: [];
@@ -190,10 +193,13 @@ onBeforeUnmount(() => {
         :aside-controls="asideControls"
         :aside-expanded="asideExpanded"
         :aside-disabled="asideDisabled"
+        :current-history-search-ready="currentHistorySearchReady"
+        :current-history-search-open="currentHistorySearchOpen"
         :runner-icon="runnerBrandIcon"
         :session-title="sessionTitle"
         :content-search-ready="controller.filesReady.value"
         @open-surface="emit('openSurface', $event)"
+        @open-history-search="emit('openHistorySearch')"
         @session-menu-open="emit('sessionMenuOpen')"
         @open-tree="
           (id, anchor) =>
