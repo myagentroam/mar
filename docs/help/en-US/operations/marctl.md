@@ -84,6 +84,8 @@ Search defaults to the current Session. Use `--session` to search a specific Ses
 
 Open a hit using its `sessionId` and `messageRef`. If the hit contains `segmentId` and `itemId` instead, use `--segment-id <id> --item-id <id>`. This returns the hit and nearby public messages; ordinary history pagination is unchanged.
 
+In a workbench Agent reply, use a [`mar-session` reference card](../workbench/conversation.md#session-reference-cards) to link a hit. Use its `title`, `sessionId`, and message anchor along with `MAR_CTL_NODE_ID` and `MAR_CTL_WORKSPACE_ID` from the authorized environment. Clicking the card opens the hit in Aside within the current Workspace. The CLI JSON output is unchanged.
+
 ## Scheduled tasks
 
 `marctl agents schedule` works in the current authorized regular Workspace. `list` defaults to the whole Workspace and returns compact `tasks[]` and `nextCursor`. Use `--current` to list only this session's tasks, or `--session <session-id>` to filter by a specific session. These options are mutually exclusive, and `--current` fails if there is no current session. Keep the same filter when passing `--cursor` for the next page. `get`, `update`, and `runs` require `--task <task-id>`, not a session ID. `runs` uses `--page`, defaults to page one, and returns trigger times, outcomes, and any available run references without the task prompt.

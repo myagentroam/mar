@@ -114,6 +114,7 @@ Input and results:
   use --session or --all. Search returns up to 20 hits by default; partial
   and truncated indicate incomplete coverage and omitted hits.
   Put options before -- when searching for a literal such as --help.
+  See the Workbench docs for clickable mar-session references in replies.
   From an Agent, omit --runner to use the calling Agent's type.
   From a terminal, specify --runner or --parent.
   Without --runner, the parent Session supplies the Agent type.

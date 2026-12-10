@@ -84,6 +84,8 @@ marctl agents history <session-id> --message-ref <ref> --json
 
 使用命中的 `sessionId` 和 `messageRef` 打开原文；如果命中返回的是 `segmentId` 和 `itemId`，改用 `--segment-id <id> --item-id <id>`。定位读取只返回命中及附近的公开消息，不改变普通 history 的分页行为。
 
+在工作台的 Agent 回复中，可把命中写成 [`mar-session` 引用卡](../workbench/conversation.md#会话引用卡)。使用命中的 `title`、`sessionId` 和消息锚点，以及当前授权环境的 `MAR_CTL_NODE_ID`、`MAR_CTL_WORKSPACE_ID`。点击卡片会在当前工作区的右侧会话中定位；CLI 的 JSON 输出不变。
+
 ## 定时任务
 
 `marctl agents schedule` 在当前授权的普通 Workspace 中操作。`list` 默认查整个工作区，返回精简的 `tasks[]` 和 `nextCursor`。用 `--current` 只列当前会话的任务，或用 `--session <session-id>` 筛选指定会话，两者不能混用；没有当前会话时 `--current` 会报错。用 `--cursor` 继续分页时保留原筛选条件。`get`、`update` 和 `runs` 必须传入 `--task <task-id>`，不能用会话 ID 代替。`runs` 以 `--page` 翻页，默认第一页，返回触发时间、结果及可用的运行引用，不返回提示词正文。
