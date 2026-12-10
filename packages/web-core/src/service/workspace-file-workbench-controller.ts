@@ -4,6 +4,7 @@
  * remain with the supplied Workbench/Pane owners, never with file loading or navigation.
  */
 import { computed, nextTick, ref, shallowReadonly, shallowRef, watch, type Ref } from 'vue';
+import { markdownHeadingLine } from '@myagentroam/markdown-preview/heading';
 import type {
   DirtyTextDraft,
   WorkspaceFilePagePort,
@@ -26,7 +27,11 @@ import {
 import { createWorkspaceFileTabService } from './workspace-file-tab-service.js';
 import type { WorkspaceFileTreeEntry } from './workspace-file-tree-service.js';
 import type { WorkspaceFileOperationTarget } from './workspace-file-operation-service.js';
-import { shouldReadTextFilePreview, usesRawFilePreview } from '../util/file-preview.js';
+import {
+  isMarkdownFile,
+  shouldReadTextFilePreview,
+  usesRawFilePreview
+} from '../util/file-preview.js';
 import {
   workspaceFileTabName,
   type WorkspaceFileOpenIntent,
@@ -106,7 +111,8 @@ export function createWorkspaceFileWorkbenchController(options: {
     column?: number,
     renderedPreview?: 'markdown' | 'html',
     worktreePath?: string,
-    repositoryPath?: string
+    repositoryPath?: string,
+    heading?: string
   ): void {
     const target = options.externalTarget();
     if (target === undefined) return;
@@ -123,7 +129,8 @@ export function createWorkspaceFileWorkbenchController(options: {
       ...(renderedPreview === 'markdown' ? { markdownPreview: '1' } : {}),
       ...(renderedPreview === 'html' ? { htmlPreview: '1' } : {}),
       ...(line === undefined ? {} : { line: String(line) }),
-      ...(column === undefined ? {} : { column: String(column) })
+      ...(column === undefined ? {} : { column: String(column) }),
+      ...(heading === undefined ? {} : { heading })
     });
     if (fileWindow.open(`/console?${parameters}`) === undefined) options.onPopupBlocked();
   }
@@ -184,7 +191,6 @@ export function createWorkspaceFileWorkbenchController(options: {
     });
     if (htmlWindows.openNew(`/console?${parameters}`) === undefined) options.onPopupBlocked();
   }
-  const stopActiveTabWatch = watch(tabs.activeTabId, () => navigation.cancel(), { flush: 'sync' });
   const frames = shallowRef<readonly WorkspaceFilePreviewFrame[]>([]);
   const suspended = ref(false);
   const drafts = new Map<string, DirtyTextDraft>();
@@ -197,9 +203,23 @@ export function createWorkspaceFileWorkbenchController(options: {
   let openGeneration = 0;
   let restoreGeneration = 0;
   let restorationPending = false;
+  let pendingHeading: { readonly id: number; readonly stop: () => void } | undefined;
+  function cancelHeading(): void {
+    pendingHeading?.stop();
+    pendingHeading = undefined;
+  }
+  const stopActiveTabWatch = watch(
+    tabs.activeTabId,
+    () => {
+      navigation.cancel();
+      cancelHeading();
+    },
+    { flush: 'sync' }
+  );
   let pendingFocus:
     { tab: WorkspaceFileTab; generation: number; line?: number; column?: number } | undefined;
   function beginOpen(): number {
+    cancelHeading();
     pendingFocus = undefined;
     pendingComparison.value = undefined;
     return ++openGeneration;
@@ -209,6 +229,7 @@ export function createWorkspaceFileWorkbenchController(options: {
   }
   function invalidateOpen(): void {
     openGeneration += 1;
+    cancelHeading();
     pendingFocus = undefined;
     pendingComparison.value = undefined;
   }
@@ -610,7 +631,8 @@ export function createWorkspaceFileWorkbenchController(options: {
     line?: number,
     column?: number,
     quotePane: 'main' | 'aside' = 'main',
-    continueOpen = false
+    continueOpen = false,
+    heading?: string
   ): Promise<void> {
     const generation = continueOpen ? openGeneration : beginOpen();
     const target = options.target();
@@ -654,7 +676,13 @@ export function createWorkspaceFileWorkbenchController(options: {
       tabs.activeTab.value === targetTab &&
       tabs.activeTabId.value === targetId;
     if (current() && targetId !== undefined) {
-      recordNavigation(source, targetId, line, column);
+      if (heading === undefined) recordNavigation(source, targetId, line, column);
+      else {
+        // A file switch is immediately reversible, even before its heading can be resolved.
+        if (source?.tabId !== targetId) recordNavigation(source, targetId);
+        const frame = existing ?? frames.value.find((candidate) => candidate.id === targetId);
+        if (frame !== undefined) locateHeading(frame, heading, source, current);
+      }
       if (!keepFocus)
         pendingFocus = {
           tab: targetTab!,
@@ -669,10 +697,52 @@ export function createWorkspaceFileWorkbenchController(options: {
           page()?.navigateTo(targetId, line, column, false);
       });
     }
-    void options.reveal(path, current).catch((error: unknown) => {
-      if (current()) options.onRevealFailure(error);
-    });
+    if (!/^(?:\/|[a-z]:\/)/iu.test(path))
+      void options.reveal(path, current).catch((error: unknown) => {
+        if (current()) options.onRevealFailure(error);
+      });
     await opening;
+  }
+  function locateHeading(
+    frame: WorkspaceFilePreviewFrame,
+    heading: string,
+    source: FileNavigationPosition | undefined,
+    current: () => boolean
+  ): void {
+    function locate(): void {
+      if (!current()) {
+        cancelHeading();
+        return;
+      }
+      if (frame.loading.value || frame.error.value !== undefined) return;
+      cancelHeading();
+      const file = frame.fileContent.value;
+      const line =
+        file?.encoding === 'utf-8' && !file.truncated && isMarkdownFile(file.path)
+          ? markdownHeadingLine(file.content, heading)
+          : undefined;
+      if (line !== undefined) {
+        frame.targetLine.value = line;
+        frame.targetColumn.value = undefined;
+        page()?.navigateTo(frame.id, line, undefined, false);
+      }
+      // A loading tab has no source cursor to return to; this only finishes its initial open.
+      if (source?.tabId === frame.id && source.line !== undefined)
+        recordNavigation(source, frame.id, line);
+    }
+    // Follow the authorized preview, including a manual retry, without starting another read.
+    pendingHeading = { id: frame.id, stop: watch(frame.loading, locate, { flush: 'sync' }) };
+    locate();
+  }
+  function openMarkdownHeading(
+    path: string,
+    heading: string,
+    external: boolean,
+    quotePane: 'main' | 'aside'
+  ): void {
+    if (external)
+      openExternal(path, undefined, undefined, undefined, undefined, undefined, heading);
+    else void openFile(path, undefined, undefined, quotePane, false, heading);
   }
   async function openComparison(
     path: string,
@@ -680,7 +750,9 @@ export function createWorkspaceFileWorkbenchController(options: {
     column?: number,
     quotePane: 'main' | 'aside' = 'main'
   ): Promise<void> {
-    if (needsReadablePreviewCheck(path)) return openFile(path, line, column, quotePane);
+    // Git Changes can only match workspace-relative paths.
+    if (needsReadablePreviewCheck(path) || /^(?:\/|[a-z]:\/)/iu.test(path))
+      return openFile(path, line, column, quotePane);
     let activeGeneration = beginOpen();
     const target = options.target();
     if (target === undefined) return;
@@ -737,7 +809,7 @@ export function createWorkspaceFileWorkbenchController(options: {
   async function openStandalone(intent: StandaloneFileOpenIntent): Promise<void> {
     if (intent.tab !== undefined) return openTab(intent.tab);
     if (intent.worktreePath === undefined && intent.repositoryPath === undefined)
-      return openFile(intent.path, intent.line, intent.column);
+      return openFile(intent.path, intent.line, intent.column, 'main', false, intent.heading);
     return openWorkspaceFile(
       intent.path,
       intent.line,
@@ -785,10 +857,17 @@ export function createWorkspaceFileWorkbenchController(options: {
   function travel(direction: -1 | 1): void {
     const target = history.travel(direction, currentPosition());
     if (target === undefined || !tabs.tabs.value.some((tab) => tab.id === target.tabId)) return;
+    cancelHeading();
     if (pendingComparison.value !== undefined) invalidateOpen();
     tabs.activate(target.tabId);
     const tab = tabs.activeTab.value;
     const targetPage = page();
+    const frame = frames.value.find((candidate) => candidate.id === target.tabId);
+    if (target.line !== undefined && frame?.loading.value) {
+      // The editor will apply the position when the text preview mounts.
+      frame.targetLine.value = target.line;
+      frame.targetColumn.value = target.column;
+    }
     void nextTick(() => {
       if (tab === undefined || tabs.activeTab.value !== tab || page() !== targetPage) return;
       if (target.line !== undefined)
@@ -808,6 +887,7 @@ export function createWorkspaceFileWorkbenchController(options: {
   function closePreview(preview: WorkspaceFilePreviewFrame): void {
     const index = frames.value.indexOf(preview);
     if (index < 0) return;
+    if (pendingHeading?.id === preview.id) cancelHeading();
     const tab = tabs.tabs.value.find((item) => item.id === preview.id);
     if (tab !== undefined) drafts.delete(tab.identity);
     const wasActive = tabs.activeTabId.value === preview.id;
@@ -845,6 +925,7 @@ export function createWorkspaceFileWorkbenchController(options: {
     }
   }
   function prepareConfirmedTabClose(ids: readonly number[]): () => void {
+    if (pendingHeading && ids.includes(pendingHeading.id)) cancelHeading();
     const pending = pendingComparison.value;
     let resumeComparison: (() => void) | undefined;
     if (pending && ids.includes(pending.tab.id)) {
@@ -901,6 +982,7 @@ export function createWorkspaceFileWorkbenchController(options: {
   function navigateInPage(id: number, line: number, column?: number): void {
     const frame = frames.value.find((candidate) => candidate.id === id);
     if (frame === undefined) return;
+    if (pendingHeading?.id === id) cancelHeading();
     const source = currentPosition();
     frame.targetLine.value = line;
     frame.targetColumn.value = column;
@@ -1048,6 +1130,7 @@ export function createWorkspaceFileWorkbenchController(options: {
     openWorktreeDiffText,
     openTab,
     openFile,
+    openMarkdownHeading,
     openExternal,
     openDiffExternal,
     openLocation,

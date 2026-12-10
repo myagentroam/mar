@@ -5,6 +5,10 @@ import DOMPurify from 'dompurify';
 import MarkdownIt from 'markdown-it';
 import taskLists from 'markdown-it-task-lists';
 
+export function isLocalMarkdownReference(href: string): boolean {
+  return /^(?:sandbox:|[a-z]:[\\/])/iu.test(href) || !/^(?:[a-z][a-z\d+.-]*:|\/\/)/iu.test(href);
+}
+
 /** Consumer-specific rules may change presentation, never the raw HTML or sanitization policy. */
 export function createMarkdownRenderer(highlight?: (source: string, language: string) => string) {
   return new MarkdownIt({

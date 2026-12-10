@@ -39,6 +39,7 @@ export interface WorkspaceFileTarget {
   readonly path: string;
   readonly line?: number;
   readonly column?: number;
+  readonly heading?: string;
 }
 
 export const TEXT_FILE_PREVIEW_LIMIT_BYTES = 512 * 1024;
@@ -139,6 +140,38 @@ export function workspaceFileTarget(
   return line === undefined
     ? { path }
     : { path, line, ...(column === undefined ? {} : { column }) };
+}
+
+export function workspaceMarkdownLinkTarget(
+  value: string,
+  workspaceRoot: string | undefined,
+  currentOrigin: string
+): WorkspaceFileTarget | undefined {
+  // A scheme-relative URL is a web link, not a host path (even with a line fragment).
+  if (value.startsWith('//')) return undefined;
+  const location = workspaceFileTarget(value, workspaceRoot, currentOrigin);
+  if (location !== undefined || workspaceRoot === undefined) return location;
+  const hash = value.indexOf('#');
+  if (hash <= 0) return undefined;
+  const file = value.slice(0, hash);
+  const fragment = value.slice(hash + 1);
+  // Only local Markdown links may opt into title navigation; HTTP(S) keeps web semantics.
+  if (
+    /^[\\/]{2}/u.test(file) ||
+    (/^[a-z][a-z\d+.-]*:/iu.test(file) && !/^(?:sandbox:|[a-z]:[\\/])/iu.test(file))
+  )
+    return undefined;
+  const target = workspaceFileTarget(file, workspaceRoot, currentOrigin);
+  if (target === undefined || target.line !== undefined || !isMarkdownFile(target.path))
+    return undefined;
+  try {
+    const heading = decodeURIComponent(fragment);
+    if (/^[\p{L}\p{M}\p{N}_-]+$/u.test(heading) && !/^L-?\d/u.test(heading))
+      return { path: target.path, heading };
+  } catch {
+    // Malformed escapes cannot name a heading.
+  }
+  return undefined;
 }
 
 export function canUseCodeEditor(file: {

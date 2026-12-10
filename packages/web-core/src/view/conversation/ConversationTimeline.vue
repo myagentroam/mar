@@ -151,7 +151,8 @@ const emit = defineEmits<{
     line: number | undefined,
     column: number | undefined,
     external: boolean,
-    attachment?: ComposerAttachmentFile
+    attachment?: ComposerAttachmentFile,
+    heading?: string
   ];
   setAnswer: [itemId: string, questionId: string, value: UserInputAnswer];
   submitInput: [turn: ConversationTurn, item: ConversationItem];
@@ -1163,7 +1164,8 @@ function stepDuration(item: ConversationItem): string | undefined {
               :image-resource-url="imageResourceUrl"
               @open-image="emit('openImage', $event)"
               @open-file="
-                (path, line, column, external) => emit('openFile', path, line, column, external)
+                (path, line, column, external, heading) =>
+                  emit('openFile', path, line, column, external, undefined, heading)
               "
             />
           </div>
@@ -1414,8 +1416,8 @@ function stepDuration(item: ConversationItem): string | undefined {
                       :image-resource-url="imageResourceUrl"
                       @open-image="emit('openImage', $event)"
                       @open-file="
-                        (path, line, column, external) =>
-                          emit('openFile', path, line, column, external)
+                        (path, line, column, external, heading) =>
+                          emit('openFile', path, line, column, external, undefined, heading)
                       "
                     />
                   </div>
@@ -1474,7 +1476,8 @@ function stepDuration(item: ConversationItem): string | undefined {
                 :image-resource-url="imageResourceUrl"
                 @open-image="emit('openImage', $event)"
                 @open-file="
-                  (path, line, column, external) => emit('openFile', path, line, column, external)
+                  (path, line, column, external, heading) =>
+                    emit('openFile', path, line, column, external, undefined, heading)
                 "
               />
               <ol v-if="planSteps(displayItem.item.payload).length" class="plan-step-list">
@@ -1486,8 +1489,8 @@ function stepDuration(item: ConversationItem): string | undefined {
                     :image-resource-url="imageResourceUrl"
                     @open-image="emit('openImage', $event)"
                     @open-file="
-                      (path, line, column, external) =>
-                        emit('openFile', path, line, column, external)
+                      (path, line, column, external, heading) =>
+                        emit('openFile', path, line, column, external, undefined, heading)
                     "
                   />
                 </li>

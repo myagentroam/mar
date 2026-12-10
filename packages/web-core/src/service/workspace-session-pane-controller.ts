@@ -210,7 +210,8 @@ export function createWorkspaceSessionPaneController(
         line?: number,
         column?: number,
         external?: boolean,
-        quotePane?: 'main' | 'aside'
+        quotePane?: 'main' | 'aside',
+        heading?: string
       ) => void;
       readonly attachments: (
         target: import('../model/workbench.js').WorkspaceTarget
@@ -1210,13 +1211,14 @@ export function createWorkspaceSessionPaneController(
     line?: number,
     column?: number,
     external = false,
-    attachment?: ComposerAttachmentFile
+    attachment?: ComposerAttachmentFile,
+    heading?: string
   ): void {
     if (!external && attachment?.mime.startsWith('image/')) {
       void images.openFileAttachment(attachment);
       return;
     }
-    options.files.openFile(path, line, column, external);
+    options.files.openFile(path, line, column, external, undefined, heading);
   }
   const controller = {
     state,
@@ -1694,8 +1696,9 @@ export function createWorkspaceSessionPane(
       ...services,
       files: {
         ...services.files,
-        openFile: (path: string, line?: number, column?: number, external?: boolean) =>
-          services.files.openFile(path, line, column, external, location.kind),
+        openFile: (
+          ...[path, line, column, external, , heading]: Parameters<typeof services.files.openFile>
+        ) => services.files.openFile(path, line, column, external, location.kind, heading),
         openChange: (intent: NonNullable<ReturnType<typeof toolChangeOpenIntent>>) =>
           services.files.openChange({ ...intent, quotePane: location.kind })
       },

@@ -236,6 +236,36 @@ describe('AgentMarkdown workspace images', () => {
     expect(html).not.toContain('target="_blank"');
   });
 
+  it('routes local Markdown heading fragments separately from the Workspace read path', async () => {
+    vi.stubGlobal('window', { location: { origin: 'https://console.example' } });
+    const path = '/project/docs/report.md';
+    const heading = '固定-1-秒窗口与最新-100-条复测';
+    const external = `https://other.example/report.md#${encodeURIComponent(heading)}`;
+    const networkUrl = '//other.example/docs/report.md#L25';
+    const content = `[Plain](${path}) [Section](${path}#${heading}) [Web](${external}) [Network URL](${networkUrl})`;
+    const app = createSSRApp({
+      render: () => h(AgentMarkdown, { content, workspaceRoot: '/project' })
+    });
+    app.use(i18n);
+    const html = await renderToString(app);
+    expect(html).toContain('data-workspace-file="docs/report.md">Plain</a>');
+    expect(html).toContain(
+      `data-workspace-file="docs/report.md" data-workspace-heading="${heading}">Section</a>`
+    );
+    expect(html).toContain(`href="${external}" target="_blank"`);
+    expect(html).toContain(`href="${networkUrl}" target="_blank"`);
+    expect(await render(content)).not.toContain('data-workspace-heading');
+  });
+
+  it('leaves unresolved local links as text rather than opening browser routes', async () => {
+    const html = await render(
+      '[Invalid](/project/report.md?view=1#heading) [Sandbox](sandbox:bad.md#heading)'
+    );
+    expect(html).toContain('<a>Invalid</a>');
+    expect(html).toContain('<a>Sandbox</a>');
+    expect(html).not.toContain('target="_blank"');
+  });
+
   it.each([
     ['[protocol](E:/project/docs/design/BLE_PROTOCOL.md#L7)', 'docs/design/BLE_PROTOCOL.md', 7],
     ['README.md:10', 'README.md', 10],

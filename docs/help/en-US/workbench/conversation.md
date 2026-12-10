@@ -7,6 +7,8 @@ lastUpdated: 2026-12-10
 
 In regular Workspace sessions, website links and authorized HTML/HTM file links follow your [browser opening preferences](browser.md). HTML opens in the Workspace browser by default; Ctrl/Cmd-click inverts the destination. See [file preview and security](files.md).
 
+Local Markdown links in agent replies open the [file preview](files.md). Add `#L29` to jump to a line or a heading fragment such as `#test-results` for the heading “Test Results.” Unicode headings are supported. If no heading matches, the file still opens. Ctrl/Cmd-click to open and jump in the companion file window.
+
 **Recent Sessions** shows main sessions only. Open child sessions from the workspace session list or their notifications.
 
 Conversation groups your messages, Agent replies, reasoning summaries, plans, commands, tools, file changes, approvals, and questions in execution order. Expand supporting cards when details are needed; Agent Markdown is sanitized before display.

@@ -23,6 +23,7 @@ export interface StandaloneFileOpenIntent {
   readonly repositoryPath?: string;
   readonly line?: number;
   readonly column?: number;
+  readonly heading?: string;
   readonly tab?: WorkspaceFileOpenIntent;
 }
 
@@ -46,6 +47,7 @@ export function standaloneFileOpenIntent(url: string): StandaloneFileOpenIntent 
   const worktreePath = parsed.searchParams.get('worktreePath');
   const line = Number(parsed.searchParams.get('line'));
   const column = Number(parsed.searchParams.get('column'));
+  const heading = parsed.searchParams.get('heading');
   const tabKind = parsed.searchParams.get('fileTabKind');
   let tab: WorkspaceFileOpenIntent | undefined;
   if (tabKind !== null) {
@@ -80,6 +82,7 @@ export function standaloneFileOpenIntent(url: string): StandaloneFileOpenIntent 
       : {}),
     ...(line > 0 ? { line } : {}),
     ...(column > 0 ? { column } : {}),
+    ...(line <= 0 && heading ? { heading } : {}),
     ...(tab === undefined ? {} : { tab })
   };
 }

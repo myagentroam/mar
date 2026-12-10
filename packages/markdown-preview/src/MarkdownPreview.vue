@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, useId, watch } from 'vue';
 import {
   createMarkdownRenderer,
+  isLocalMarkdownReference,
   renderMarkdown,
   sanitizeMarkdownDiagram
 } from './util/markdown-renderer.js';
@@ -32,8 +33,13 @@ renderer.renderer.rules.link_open = (tokens, index, options, environment, self) 
   const token = tokens[index]!;
   const target = String(token.attrGet('href') ?? '');
   const path = props.resolveLink?.(target);
-  if (path === undefined) token.attrSet('target', '_blank');
-  else token.attrSet('data-workspace-file', path);
+  if (path !== undefined) {
+    token.attrSet('href', '#');
+    token.attrSet('data-workspace-file', path);
+  } else if (props.resolveLink && isLocalMarkdownReference(target)) {
+    const hrefIndex = token.attrIndex('href');
+    if (hrefIndex >= 0) token.attrs?.splice(hrefIndex, 1);
+  } else token.attrSet('target', '_blank');
   token.attrSet('rel', 'noopener noreferrer');
   return self.renderToken(tokens, index, options);
 };

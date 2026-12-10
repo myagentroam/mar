@@ -350,6 +350,172 @@ it('shows an unknown-extension tab while its bounded content read is pending', a
   }
 });
 
+function markdownNavigationFixture(
+  read: ReturnType<ReturnType<typeof createFileAccessFixture>>['readPreviewRange'],
+  page?: ReturnType<Parameters<typeof createWorkspaceFileWorkbenchController>[0]['page']>
+) {
+  const target = { nodeId: 'node', workspaceId: 'workspace' };
+  const http = createScopedHttpService();
+  const owner = createWorkspaceFileWorkbenchController({
+    externalTarget: () => target,
+    fileWriteEnabled: () => false,
+    onPopupBlocked: vi.fn(),
+    target: () => target,
+    page: () => page,
+    prewarmEnabled: () => false,
+    resolveRepositoryPath: () => undefined,
+    reveal: async () => {},
+    comparison: async () => undefined,
+    onOpenFailure: vi.fn(),
+    onRevealFailure: vi.fn(),
+    access: createFileAccessFixture({ http, transfers: () => ({ readPreviewRange: read }) }),
+    preview: { onWritten: vi.fn() },
+    navigation: { http, onFileTarget: vi.fn(), onFailure: vi.fn() }
+  });
+  return { owner, target };
+}
+
+function markdownNavigationRange(): WorkspaceDirectFileRange {
+  const bytes = new TextEncoder().encode('# Report\n\n## First\n\n## Last\n');
+  return { bytes, size: bytes.length, offset: 0, nextOffset: null, revision: 'r' };
+}
+
+it('uses the in-flight preview read for consecutive Markdown links and applies the last heading', async () => {
+  const pending = Promise.withResolvers<WorkspaceDirectFileRange>();
+  const read = vi.fn(() => pending.promise);
+  const { owner } = markdownNavigationFixture(read);
+  try {
+    const opening = owner.openFile('report.md');
+    owner.openMarkdownHeading('report.md', 'first', false, 'main');
+    owner.openMarkdownHeading('report.md', 'last', false, 'main');
+    expect(read).toHaveBeenCalledTimes(1);
+    pending.resolve(markdownNavigationRange());
+    await opening;
+    expect(owner.frames.value[0]?.targetLine.value).toBe(5);
+  } finally {
+    owner.dispose();
+  }
+});
+
+it('ignores a heading result after the tab confirms close, before the leave animation ends', async () => {
+  const pending = Promise.withResolvers<WorkspaceDirectFileRange>();
+  const { owner, target } = markdownNavigationFixture(() => pending.promise);
+  try {
+    const opening = owner.openStandalone({ ...target, path: 'report.md', heading: 'last' });
+    const frame = owner.frames.value[0]!;
+    owner.prepareConfirmedTabClose([frame.id]);
+    pending.resolve(markdownNavigationRange());
+    await opening;
+    expect(frame.fileContent.value?.content).toContain('## Last');
+    expect(frame.targetLine.value).toBeUndefined();
+    owner.closeTabs([frame.id]);
+  } finally {
+    owner.dispose();
+  }
+});
+
+it('can go back from a loading Markdown file without waiting for or applying its heading', async () => {
+  const pending = Promise.withResolvers<WorkspaceDirectFileRange>();
+  const { owner, target } = markdownNavigationFixture(async ({ path }) =>
+    path === 'report.md' ? pending.promise : markdownNavigationRange()
+  );
+  try {
+    await owner.openFile('source.md');
+    const opening = owner.openStandalone({ ...target, path: 'report.md', heading: 'last' });
+    const report = owner.frames.value[1]!;
+    expect(owner.canGoBack.value).toBe(true);
+    owner.travel(-1);
+    expect(owner.activeTab.value?.path).toBe('source.md');
+    pending.resolve(markdownNavigationRange());
+    await opening;
+    expect(report.targetLine.value).toBeUndefined();
+  } finally {
+    pending.resolve(markdownNavigationRange());
+    owner.dispose();
+  }
+});
+
+it('keeps one return step when a second heading is requested before a newly opened file loads', async () => {
+  const pending = Promise.withResolvers<WorkspaceDirectFileRange>();
+  const { owner, target } = markdownNavigationFixture(async ({ path }) =>
+    path === 'report.md' ? pending.promise : markdownNavigationRange()
+  );
+  try {
+    await owner.openFile('source.md');
+    const opening = owner.openStandalone({ ...target, path: 'report.md', heading: 'first' });
+    owner.openMarkdownHeading('report.md', 'last', false, 'main');
+    pending.resolve(markdownNavigationRange());
+    await opening;
+    expect(owner.frames.value[1]?.targetLine.value).toBe(5);
+    owner.travel(-1);
+    expect(owner.activeTab.value?.path).toBe('source.md');
+  } finally {
+    pending.resolve(markdownNavigationRange());
+    owner.dispose();
+  }
+});
+
+it('abandons a pending heading when going back to a position in the same tab', async () => {
+  const retry = Promise.withResolvers<WorkspaceDirectFileRange>();
+  const navigateTo = vi.fn();
+  const cursorPosition = vi.fn(() => ({ line: 1, column: 1 }));
+  const { owner, target } = markdownNavigationFixture(
+    vi.fn().mockResolvedValueOnce(markdownNavigationRange()).mockReturnValueOnce(retry.promise),
+    {
+      requestCloseAll: async () => true,
+      captureDirtyDrafts: () => [],
+      hasPendingSave: () => false,
+      cursorPosition,
+      navigateTo,
+      focusPage: () => true
+    }
+  );
+  try {
+    await owner.openStandalone({ ...target, path: 'report.md' });
+    const frame = owner.frames.value[0]!;
+    owner.openMarkdownHeading('report.md', 'first', false, 'main');
+    expect(frame.targetLine.value).toBe(3);
+    cursorPosition.mockReturnValue({ line: 3, column: 1 });
+    const reloading = owner.reloadFile(frame.id);
+    owner.openMarkdownHeading('report.md', 'last', false, 'main');
+    owner.travel(-1);
+    await nextTick();
+    expect(navigateTo).toHaveBeenLastCalledWith(frame.id, 1, 1);
+    retry.resolve(markdownNavigationRange());
+    await reloading;
+    expect(frame.targetLine.value).toBe(1);
+    expect(navigateTo).toHaveBeenLastCalledWith(frame.id, 1, 1);
+  } finally {
+    retry.resolve(markdownNavigationRange());
+    owner.dispose();
+  }
+});
+
+it.each([false, true])(
+  'only retries the current Markdown heading intent (superseded=%s)',
+  async (superseded) => {
+    const read = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Unavailable'))
+      .mockResolvedValue(markdownNavigationRange());
+    const { owner, target } = markdownNavigationFixture(read);
+    try {
+      await owner.openStandalone({ ...target, path: 'report.md', heading: 'last' });
+      const frame = owner.frames.value[0]!;
+      expect(frame.error.value).toEqual(new Error('Unavailable'));
+      if (superseded) {
+        await owner.openFile('another.md');
+        owner.activateTab(frame.id);
+      }
+      await owner.reloadFile(frame.id);
+      expect(frame.error.value).toBeUndefined();
+      expect(frame.targetLine.value).toBe(superseded ? undefined : 5);
+    } finally {
+      owner.dispose();
+    }
+  }
+);
+
 it.each(['WORKTREE_DIFF', 'HISTORY_DIFF'] as const)(
   'opens %s as a Diff without reading a raw preview',
   async (kind) => {

@@ -52,6 +52,12 @@ export interface WorkbenchPageInteractionOptions {
   readonly openWorkspaceFileExternal: (path: string, line?: number, column?: number) => void;
   readonly fileWorkbench: {
     openTab(intent: WorkspaceFileOpenIntent): Promise<void>;
+    openMarkdownHeading(
+      path: string,
+      heading: string,
+      external: boolean,
+      quotePane: 'main' | 'aside'
+    ): void;
     openFile(
       path: string,
       line?: number,
@@ -112,7 +118,8 @@ export function createWorkbenchPageInteractionService(options: WorkbenchPageInte
     column?: number,
     external = false,
     attachment?: ComposerAttachmentFile,
-    quotePane: 'main' | 'aside' = 'main'
+    quotePane: 'main' | 'aside' = 'main',
+    heading?: string
   ): void {
     if (
       !external &&
@@ -122,7 +129,7 @@ export function createWorkbenchPageInteractionService(options: WorkbenchPageInte
       void options.openAttachmentImage(attachment);
       return;
     }
-    openWorkspaceFile(path, line, column, external, true, quotePane);
+    openWorkspaceFile(path, line, column, external, true, quotePane, heading);
   }
 
   function openQuickWorkspaceFile(
@@ -140,7 +147,8 @@ export function createWorkbenchPageInteractionService(options: WorkbenchPageInte
     column: number | undefined,
     external: boolean,
     preferGitChanges = false,
-    quotePane: 'main' | 'aside' = 'main'
+    quotePane: 'main' | 'aside' = 'main',
+    heading?: string
   ): void {
     const workspaceRoot = options.selectedWorkspace.value?.path
       .replaceAll('\\', '/')
@@ -172,6 +180,10 @@ export function createWorkbenchPageInteractionService(options: WorkbenchPageInte
         translate('generated.workbenchPageInteractionService.filePreviewIsCurrentlyUnavailable'),
         'error'
       );
+      return;
+    }
+    if (heading !== undefined) {
+      options.fileWorkbench.openMarkdownHeading(workspacePath, heading, external, quotePane);
       return;
     }
     if (external) {

@@ -941,8 +941,8 @@ export function createWorkbenchPageController<
     files: {
       attachments: (target) => fileAccess.forWorkspace(target).attachments,
       openChange: (intent) => fileWorkbench.openTab(intent),
-      openFile: (path, line, column, external, quotePane) =>
-        openAgentWorkspaceFile(path, line, column, external, undefined, quotePane)
+      openFile: (path, line, column, external, quotePane, heading) =>
+        openAgentWorkspaceFile(path, line, column, external, undefined, quotePane, heading)
     },
     identity: { replace: replaceSessionForTarget, transfer: transferSessionSubmission },
     events: {

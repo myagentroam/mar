@@ -2,6 +2,7 @@ export interface MarkdownFileTarget {
   readonly path: string;
   readonly line?: number;
   readonly column?: number;
+  readonly heading?: string;
 }
 
 export interface MarkdownImagePreview {
