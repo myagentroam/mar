@@ -7,6 +7,8 @@ import { translate } from './locale-preference-service.js';
 import { errorCode } from '../util/api-error.js';
 import { createWorkbenchSubmissionOwner } from './workbench-submission-service.js';
 
+const STOP_SUBMISSION_TIMEOUT_MS = 5_000;
+
 interface WorkbenchRunControlServiceOptions {
   readonly workspaceTarget: Readonly<Ref<WorkspaceTarget | undefined>>;
   readonly selectedSessionId: Readonly<Ref<string | undefined>>;
@@ -48,7 +50,7 @@ export function createWorkbenchRunControlService(options: WorkbenchRunControlSer
       options.selectedSessionId.value === sessionId &&
       options.currentRevision() === revision;
     const run = options.activeRun.value;
-    const finishSubmission = stop.begin();
+    const finishSubmission = stop.begin(undefined, undefined, STOP_SUBMISSION_TIMEOUT_MS);
     if (finishSubmission === undefined) return;
     if (run === undefined) {
       try {

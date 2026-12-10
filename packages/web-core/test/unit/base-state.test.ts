@@ -1159,6 +1159,7 @@ describe('shared Workbench state composition', () => {
   });
 
   it('shares pending Stop between panes for the same target without blocking other targets', async () => {
+    vi.useFakeTimers();
     const submissions = createWorkbenchSubmissionOwner();
     const first = {
       kind: 'session' as const,
@@ -1238,6 +1239,11 @@ describe('shared Workbench state composition', () => {
       expect(aside.pending.value).toBe(false);
       expect(main.pending.value).toBe(true);
 
+      vi.advanceTimersByTime(4_999);
+      expect(main.pending.value).toBe(true);
+      vi.advanceTimersByTime(1);
+      expect(main.pending.value).toBe(false);
+
       stopB.reject(new Error('RUN_NOT_FOUND'));
       await stoppingB;
       expect(main.pending.value).toBe(false);
@@ -1246,6 +1252,7 @@ describe('shared Workbench state composition', () => {
       stopA.reject(new Error('RUN_NOT_FOUND'));
       stopB.reject(new Error('RUN_NOT_FOUND'));
       await Promise.allSettled([stoppingA, stopB.promise]);
+      vi.useRealTimers();
     }
   });
 

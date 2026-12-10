@@ -27,7 +27,7 @@ describe('shared submission gate', () => {
     owner.transfer(oldSlot, currentSlot, 'old', 'new');
     expect(finishOld()).toBe(false);
     expect(current.pending.value).toBe(true);
-    vi.advanceTimersByTime(5_000);
+    vi.advanceTimersByTime(8_000);
     expect(onTimeout).not.toHaveBeenCalled();
     expect(current.pending.value).toBe(true);
     finishCurrent();
@@ -72,7 +72,7 @@ describe('shared submission gate', () => {
       const fresh = next.begin('session:next')!;
       expect(firstFinish()).toBe(false);
       expect(next.pending.value).toBe(true);
-      vi.advanceTimersByTime(5000);
+      vi.advanceTimersByTime(8_000);
       expect(next.pending.value).toBe(false);
       expect(fresh()).toBe(false);
     }
@@ -122,7 +122,7 @@ describe('shared submission gate', () => {
     const service = createWorkbenchSubmissionService();
     const onTimeout = vi.fn();
     const old = service.begin('session:a', onTimeout)!;
-    vi.advanceTimersByTime(5000);
+    vi.advanceTimersByTime(8_000);
     expect(service.pending.value).toBe(false);
     expect(service.context.value).toBeUndefined();
     expect(onTimeout).toHaveBeenCalledOnce();
@@ -143,7 +143,7 @@ describe('shared submission gate', () => {
     expect(service.begin('session:message')).toBeUndefined();
     expect(finish()).toBe(true);
     service.begin('session:message');
-    vi.advanceTimersByTime(5_000);
+    vi.advanceTimersByTime(8_000);
     expect(service.pending.value).toBe(false);
   });
 });

@@ -1,7 +1,8 @@
 import { computed, ref, shallowRef, type Ref } from 'vue';
 import type { DraftTarget } from './session-draft-service.js';
 
-const SUBMISSION_TIMEOUT_MS = 5_000;
+// Expiring the Composer admission unlocks editing without cancelling the in-flight request.
+const SUBMISSION_TIMEOUT_MS = 8_000;
 
 export function sessionSubmissionContext(sessionId: string | undefined): string {
   return `session:${sessionId === undefined || sessionId.startsWith('draft:') ? 'draft' : sessionId}`;

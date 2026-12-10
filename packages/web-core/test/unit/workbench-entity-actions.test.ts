@@ -5,6 +5,7 @@ const dialogs = vi.hoisted(() => ({ prompt: vi.fn(), confirm: vi.fn() }));
 vi.mock('../../src/service/message-box-service.js', () => ({ MarMessageBox: dialogs }));
 import { createWorkbenchEntityService } from '../../src/service/workbench-entity-service.js';
 import { createWorkbenchEntityController } from '../../src/service/workbench-entity-controller.js';
+import { createWorkbenchSubmissionService } from '../../src/service/workbench-submission-service.js';
 import { createWorkspaceViewCacheService } from '../../src/service/workspace-view-cache-service.js';
 import { localePreferenceService } from '../../src/service/locale-preference-service.js';
 import { ApiError } from '../../src/util/api-error.js';
@@ -17,6 +18,7 @@ function state(
   const renewCsrfToken = vi.fn().mockResolvedValue('renewed');
   const notice = vi.fn();
   const canDeleteSession = vi.fn(() => true);
+  const submission = createWorkbenchSubmissionService();
   const service = createWorkbenchEntityService({
     workspaceTarget: workspaceTargetRef(ref('node')),
     request: async <T>(path: string, init?: RequestInit) => (await request(path, init)) as T,
@@ -25,10 +27,18 @@ function state(
     nodeLabel: (value) => value.id,
     sessionTitle: (value) => value.id,
     canDeleteSession,
+    beginSubmission: submission.begin,
     notice,
     errorMessage: String
   });
-  return { service, loading: service.loading, renewCsrfToken, notice, canDeleteSession };
+  return {
+    service,
+    loading: service.loading,
+    renewCsrfToken,
+    notice,
+    canDeleteSession,
+    submission
+  };
 }
 
 beforeEach(() => vi.resetAllMocks());
@@ -203,6 +213,33 @@ describe('Public workbench entity actions', () => {
       expect(current.loading.value).toBe(false);
     }
   );
+
+  it('releases the shared submission gate after five seconds without ending session deletion', async () => {
+    vi.useFakeTimers();
+    dialogs.confirm.mockResolvedValue('confirm');
+    const response = Promise.withResolvers<void>();
+    const request = vi.fn(() => response.promise);
+    const current = state(request);
+    const deletion = current.service.deleteSession({
+      id: 'session',
+      runner: 'mar-agent'
+    } as Session);
+    try {
+      await Promise.resolve();
+      expect(request).toHaveBeenCalledOnce();
+      vi.advanceTimersByTime(4_999);
+      expect(current.submission.pending.value).toBe(true);
+      vi.advanceTimersByTime(1);
+      expect(current.submission.pending.value).toBe(false);
+      expect(current.loading.value).toBe(true);
+    } finally {
+      response.resolve();
+      await deletion;
+      vi.useRealTimers();
+    }
+    expect(await deletion).toBe(true);
+    expect(current.loading.value).toBe(false);
+  });
 
   it('does not send a request when confirmation is cancelled', async () => {
     dialogs.confirm.mockRejectedValue('cancel');
