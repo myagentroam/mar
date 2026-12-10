@@ -80,7 +80,7 @@ const SettingsContent = defineAsyncComponent({
 const props = defineProps<{
   page: WorkbenchSurfaceView<ManagementSection, RegistrationContext, NodeRegistrationContext>;
 }>();
-const navigateSession: OpenSessionReference = async (target) => {
+const navigateSession: OpenSessionReference = async (target, pane) => {
   try {
     const workspace = props.page.selection.workspaceTarget;
     if (workspace?.nodeId !== target.nodeId || workspace.workspaceId !== target.workspaceId)
@@ -92,7 +92,9 @@ const navigateSession: OpenSessionReference = async (target) => {
           ? { segmentId: target.segmentId, itemId: target.itemId }
           : undefined;
     await props.page.selection.openSession(target.sessionId, {
-      pane: 'aside',
+      pane,
+      // Use the scoped Main opening path, not generic selection that can switch Workspaces.
+      ...(pane === 'main' ? { markReadAfterOpen: true } : {}),
       ...(anchor === undefined ? {} : { message: { anchor } })
     });
   } catch (failure) {

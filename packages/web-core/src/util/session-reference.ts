@@ -8,9 +8,18 @@ export type SessionReferenceTarget = {
   | { readonly messageRef?: never; readonly segmentId?: never; readonly itemId?: never }
 );
 
-export type SessionReference = SessionReferenceTarget & { readonly title: string };
+export interface SessionReference {
+  readonly title: string;
+  readonly target: SessionReferenceTarget;
+  readonly excerpt?: string;
+  readonly timestamp?: number;
+}
 
-export type OpenSessionReference = (target: SessionReferenceTarget) => void | Promise<void>;
+export type SessionReferencePane = 'aside' | 'main';
+export type OpenSessionReference = (
+  target: SessionReferenceTarget,
+  pane: SessionReferencePane
+) => void | Promise<void>;
 
 const fields = new Set([
   'title',
@@ -19,7 +28,9 @@ const fields = new Set([
   'sessionId',
   'messageRef',
   'segmentId',
-  'itemId'
+  'itemId',
+  'excerpt',
+  'timestamp'
 ]);
 
 function boundedText(value: unknown, maximum: number): value is string {
@@ -31,7 +42,7 @@ function boundedText(value: unknown, maximum: number): value is string {
   );
 }
 
-/** Describes a navigation intent, never an authorization or a verified message preview. */
+/** Parses display-only text and time separately from the authorized navigation target. */
 export function parseSessionReference(source: string): SessionReference | undefined {
   if (source.length > 8192) return undefined;
   let value: unknown;
@@ -42,10 +53,17 @@ export function parseSessionReference(source: string): SessionReference | undefi
   }
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
   if (Object.keys(value).some((key) => !fields.has(key))) return undefined;
-  const { title, nodeId, workspaceId, sessionId, messageRef, segmentId, itemId } = value as Record<
-    string,
-    unknown
-  >;
+  const {
+    title,
+    nodeId,
+    workspaceId,
+    sessionId,
+    messageRef,
+    segmentId,
+    itemId,
+    excerpt,
+    timestamp
+  } = value as Record<string, unknown>;
   if (
     !boundedText(title, 256) ||
     !boundedText(nodeId, 128) ||
@@ -53,7 +71,8 @@ export function parseSessionReference(source: string): SessionReference | undefi
     !boundedText(sessionId, 128)
   )
     return undefined;
-  const target = { title, nodeId, workspaceId, sessionId };
+  const ids = { nodeId, workspaceId, sessionId };
+  let target: SessionReferenceTarget;
   if (messageRef !== undefined) {
     if (
       typeof messageRef !== 'string' ||
@@ -62,9 +81,34 @@ export function parseSessionReference(source: string): SessionReference | undefi
       itemId !== undefined
     )
       return undefined;
-    return { ...target, messageRef };
+    target = { ...ids, messageRef };
+  } else if (segmentId === undefined && itemId === undefined) {
+    return excerpt === undefined && timestamp === undefined ? { title, target: ids } : undefined;
+  } else {
+    if (!boundedText(segmentId, 256) || !boundedText(itemId, 128)) return undefined;
+    target = { ...ids, segmentId, itemId };
   }
-  if (segmentId === undefined && itemId === undefined) return target;
-  if (!boundedText(segmentId, 256) || !boundedText(itemId, 128)) return undefined;
-  return { ...target, segmentId, itemId };
+  if (
+    excerpt !== undefined &&
+    (typeof excerpt !== 'string' ||
+      excerpt.length > 420 ||
+      excerpt.trim() === '' ||
+      /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(excerpt))
+  )
+    return undefined;
+  // Use the four-digit calendar range for the HTML time element.
+  if (
+    timestamp !== undefined &&
+    (typeof timestamp !== 'number' ||
+      !Number.isInteger(timestamp) ||
+      timestamp < 0 ||
+      timestamp > 253_402_300_799_999)
+  )
+    return undefined;
+  return {
+    title,
+    target,
+    ...(excerpt === undefined ? {} : { excerpt }),
+    ...(timestamp === undefined ? {} : { timestamp })
+  };
 }

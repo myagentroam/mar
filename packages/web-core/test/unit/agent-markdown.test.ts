@@ -38,7 +38,9 @@ it('only marks valid mar-session fences when the host allows session navigation'
     nodeId: 'node',
     workspaceId: 'workspace',
     sessionId: 'session',
-    messageRef: 'ref'
+    messageRef: 'ref',
+    excerpt: '<img src="not-an-image">',
+    timestamp: 1_800_000_007_000
   });
   const content = `\`\`\`mar-session\n${payload}\n\`\`\``;
   async function draw(source: string, readOnlyPreview = false) {

@@ -55,15 +55,17 @@ Task lists and Agent queries provide a top-right button to copy the current publ
 
 ## Session reference cards
 
-In a regular Workspace, a `mar-session` fence in an Agent reply can display a clickable session reference card:
+In a regular Workspace, a `mar-session` fence in an Agent reply displays as a session reference card. The header shows the session title and the message time, if known. The body shows the excerpt saved with the reference.
 
 ````text
 ```mar-session
-{"title":"Release checklist","nodeId":"node-id","workspaceId":"workspace-id","sessionId":"session-id","messageRef":"opaque-ref"}
+{"title":"Release checklist","nodeId":"node-id","workspaceId":"workspace-id","sessionId":"session-id","messageRef":"opaque-ref","excerpt":"Verify the installer on a clean system.","timestamp":1800000007000}
 ```
 ````
 
-Use the actual IDs for the current Node and Workspace, the session ID, and the linked message’s `messageRef`. For older messages, use both `segmentId` and `itemId` instead. Clicking the card opens the session directly in Aside and locates the linked message when Aside loads. With no anchor, it just opens the session. It does not open Search or switch Workspaces. Do not include tokens or message bodies. Invalid data remains a code block, and a reference does not grant access.
+Use the actual IDs for the current Node and Workspace, the session ID, and the linked message’s `messageRef`. For older messages, use both `segmentId` and `itemId` instead. With a message anchor, you can include a plain-text `excerpt` safe to retain and share with the reply (up to 420 UTF-16 units) and the hit’s original Unix `timestamp` in milliseconds. Omit unknown times. Older references without an excerpt do not fetch one automatically; you can still open the original message.
+
+Click the card to open the linked message in Aside. The **…** menu at the top right offers **Open message in Aside**, **Open message in Main**, and **Copy**. With no anchor, the first two commands open only the session. Copy uses the saved excerpt and is disabled if there is none. In supported browsers, right-click the card with no text selected to open the same menu. It does not open Search or switch Workspaces. Do not include tokens, sensitive information, or full message bodies. Invalid data remains a code block, and a reference does not grant access.
 
 ## Inspect this file change
 

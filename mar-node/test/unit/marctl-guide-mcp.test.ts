@@ -99,6 +99,12 @@ it('publishes paired full MCP and management-only Host guidance without credenti
       expect(guidance).toContain('marctl agents history <id>');
       expect(guidance).toContain('marctl agents search <query> [--session <id> | --all]');
       expect(guidance).toContain('```mar-session\n{"title":"Release checklist"');
+      const example = /```mar-session\n([^\n]+)\n```/u.exec(guidance)?.[1];
+      expect(JSON.parse(example!)).toMatchObject({
+        messageRef: 'opaque-ref',
+        excerpt: expect.any(String),
+        timestamp: expect.any(Number)
+      });
       expect(guidance).toContain('for a legacy hit copy both segmentId and itemId instead');
       expect(guidance).toContain('printenv MAR_CTL_NODE_ID MAR_CTL_WORKSPACE_ID');
       expect(guidance).toContain('agents view returns state, Goal and recent activity only');

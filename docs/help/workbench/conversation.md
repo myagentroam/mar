@@ -53,15 +53,17 @@ Agent 请求或模型调用最终失败时，错误卡会显示可用的 HTTP �
 
 ## 会话引用卡
 
-在普通 Workspace 中，Agent 回复里的 `mar-session` 围栏可以显示可点击的会话引用卡：
+在普通 Workspace 中，Agent 回复里的 `mar-session` 围栏显示为独立的会话引用卡。卡片标题区显示会话名和已知的消息时间，下方显示随引用保存的摘录。
 
 ````text
 ```mar-session
-{"title":"发布检查清单","nodeId":"node-id","workspaceId":"workspace-id","sessionId":"session-id","messageRef":"opaque-ref"}
+{"title":"发布检查清单","nodeId":"node-id","workspaceId":"workspace-id","sessionId":"session-id","messageRef":"opaque-ref","excerpt":"请在干净环境中验证安装包。","timestamp":1800000007000}
 ```
 ````
 
-填写当前 Node、Workspace 和目标会话的实际 ID，以及关联消息的 `messageRef`；旧消息也可以用 `segmentId` 和 `itemId` 指定。点击卡片直接打开右侧会话，加载成功后定位消息；不填锚点则只打开会话。不会打开搜索栏或切换工作区。不要把令牌或消息正文放进引用。无效数据仍显示为代码块；引用不会授予访问权限。
+填写当前 Node、Workspace 和目标会话的实际 ID，以及关联消息的 `messageRef`；旧消息也可以用 `segmentId` 和 `itemId` 指定。带消息锚点时，可以用 `excerpt` 附上适合随回复保留和分享的纯文本摘录（最多 420 个 UTF-16 单元），用 `timestamp` 附上命中的原始 Unix 毫秒时间。不知道时间就不填；旧引用没有摘录时不会自动补读，仍可打开原消息。
+
+点击卡片会在 Aside（侧栏）打开并定位到消息。卡片右上角的 **…** 提供 **在 Aside 打开消息**、**在 Main 打开消息** 和 **复制**。不填锚点时只打开对应位置的会话；复制只取卡片上的摘录，没有摘录时不可用。支持右键菜单的浏览器中，未选中文字时右键点击卡片会打开同一菜单。不会打开搜索或切换工作区。不要放入令牌、敏感信息或完整消息正文。无效数据仍显示为代码块；引用不会授予访问权限。
 
 ## 查看本次文件修改
 
