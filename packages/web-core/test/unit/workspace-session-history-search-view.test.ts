@@ -33,7 +33,10 @@ afterEach(() => localePreferenceService().setLocale(originalLocale));
 
 function fixture(
   openSession: WorkbenchSelectionView['openSession'],
-  resolvePage: (body: { query: string; cursor?: string }) => SessionHistorySearchPage = (body) =>
+  resolvePage: (body: {
+    query: string;
+    cursor?: string;
+  }) => SessionHistorySearchPage | Promise<SessionHistorySearchPage> = (body) =>
     page(body.query.startsWith('zero') ? [] : [hit])
 ) {
   const scope = effectScope();
@@ -41,7 +44,8 @@ function fixture(
   const ready = ref(true);
   const http = {
     request: vi.fn(async (_path: string, init?: RequestInit) => {
-      return resolvePage(JSON.parse(String(init?.body)));
+      const body = JSON.parse(String(init?.body));
+      return body.scan?.cancel ? page([]) : resolvePage(body);
     })
   } as unknown as ScopedHttpService;
   const service = scope.run(() =>
@@ -63,6 +67,105 @@ function resultButton(view: ReturnType<typeof renderComponent>) {
 }
 
 describe('Workspace session history search view', () => {
+  it('ignores empty or whitespace-only submissions without field validation', async () => {
+    const viewState = fixture(vi.fn(async () => undefined));
+    const search = vi.spyOn(viewState.service, 'search');
+    try {
+      const input = viewState.view
+        .findAll('MarInput')
+        .find((node) => node.props.role === 'searchbox');
+      expect(input).toBeDefined();
+      expect(input?.props.required).toBeFalsy();
+      const form = viewState.view.findAll('form')[0]!;
+      for (const query of ['', '   ']) {
+        viewState.service.setSearchQuery(query);
+        await flushComponent();
+        await trigger(form, 'onSubmit', { preventDefault: vi.fn() });
+      }
+      expect(search).not.toHaveBeenCalled();
+    } finally {
+      viewState.view.unmount();
+      viewState.scope.stop();
+    }
+  });
+
+  it('uses the shared loading status for the first request and automatic continuation', async () => {
+    localePreferenceService().setLocale('en-US');
+    const first = Promise.withResolvers<SessionHistorySearchPage>();
+    const next = Promise.withResolvers<SessionHistorySearchPage>();
+    const viewState = fixture(
+      vi.fn(async () => undefined),
+      ({ cursor }) => (cursor === undefined ? first.promise : next.promise)
+    );
+    const statuses = () =>
+      [...viewState.view.findAll('p'), ...viewState.view.findAll('span')].filter(
+        (node) => node.props.role === 'status'
+      );
+    const expectSearchStatus = () => {
+      const nodes = statuses();
+      expect(nodes.map((status) => textContent(status).trim())).toEqual(['Loading…']);
+      for (let ancestor = nodes[0]!.parent; ancestor !== null; ancestor = ancestor.parent)
+        expect(ancestor.props['aria-busy']).not.toBe(true);
+    };
+    try {
+      const searching = viewState.service.search('needle');
+      await flushComponent();
+      expectSearchStatus();
+      first.resolve({ ...page([hit]), nextCursor: 'more' });
+      await searching;
+
+      const continuing = viewState.service.loadMore();
+      await flushComponent();
+      expectSearchStatus();
+      expect(resultButton(viewState.view).props.disabled).toBe(false);
+      next.resolve(page([]));
+      await continuing;
+      await flushComponent();
+      expect(statuses()).toHaveLength(0);
+    } finally {
+      viewState.view.unmount();
+      viewState.scope.stop();
+    }
+  });
+
+  it('keeps the initial read retry in place while it loads', async () => {
+    localePreferenceService().setLocale('en-US');
+    const next = Promise.withResolvers<SessionHistorySearchPage>();
+    let attempts = 0;
+    const viewState = fixture(
+      vi.fn(async () => undefined),
+      () => {
+        if (++attempts === 1) throw new ApiError('SESSION_HISTORY_UNAVAILABLE', 'Try again.');
+        return next.promise;
+      }
+    );
+    const retryButton = () =>
+      viewState.view
+        .findAll('button')
+        .find((element) => String(element.props.class).includes('mar-region-retry-action'));
+    try {
+      await viewState.service.search('needle');
+      await flushComponent();
+      const retry = retryButton()!;
+      expect(textContent(retry)).toContain('Failed to load. Retry');
+      expect(retry.props['aria-description']).toContain('SESSION_HISTORY_UNAVAILABLE');
+
+      const pending = trigger(retry, 'onClick');
+      await flushComponent();
+      expect(attempts).toBe(2);
+      expect(retryButton()).toBe(retry);
+      expect(retry.props['aria-busy']).toBe(true);
+      expect(textContent(retry)).toContain('Loading…');
+      next.resolve(page([hit]));
+      await pending;
+      expect(retryButton()).toBeUndefined();
+      expect(resultButton(viewState.view)).toBeDefined();
+    } finally {
+      viewState.view.unmount();
+      viewState.scope.stop();
+    }
+  });
+
   it.each([{ matches: [] }, { matches: [hit] }])(
     'keeps legacy continuation silent until the last page arrives ($matches.length hits)',
     async ({ matches }) => {
@@ -104,10 +207,19 @@ describe('Workspace session history search view', () => {
 
   it('shows the display limit but no separate coverage warning', async () => {
     localePreferenceService().setLocale('en-US');
+    const progress = Promise.withResolvers<SessionHistorySearchPage>();
+    const refresh = Promise.withResolvers<SessionHistorySearchPage>();
+    let request = 0;
     const viewState = fixture(
       vi.fn(async () => undefined),
-      () => ({ ...page([hit]), partial: true, scan: { offset: 1, done: true, truncated: true } })
+      () => {
+        if (++request === 2) return progress.promise;
+        if (request === 3) return refresh.promise;
+        return { ...page([hit]), partial: true, scan: { offset: 1, done: true, truncated: true } };
+      }
     );
+    const warning = () =>
+      viewState.view.findAll('div').find((node) => node.props['data-type'] === 'warning');
     try {
       await viewState.service.search('needle');
       await flushComponent();
@@ -115,6 +227,25 @@ describe('Workspace session history search view', () => {
       expect(result).toContain('Session A');
       expect(result).not.toContain('Some session history could not be searched');
       expect(result).toContain('Showing only 100 matches.');
+      const originalWarning = warning();
+      expect(originalWarning).toBeDefined();
+      expect(
+        viewState.view.findAll('svg').some((node) => node.props['data-mar-icon'] === 'warning')
+      ).toBe(true);
+
+      const refreshing = viewState.service.search('needle');
+      await flushComponent();
+      expect(resultButton(viewState.view)).toBeDefined();
+      expect(warning()).toBe(originalWarning);
+      progress.resolve({ ...page([]), scan: { offset: 0, done: false } });
+      await flushComponent();
+      expect(viewState.service.scanning.value).toBe(true);
+      expect(warning()).toBe(originalWarning);
+
+      refresh.resolve({ ...page([hit]), scan: { offset: 1, done: true } });
+      await refreshing;
+      await flushComponent();
+      expect(warning()).toBeUndefined();
     } finally {
       viewState.view.unmount();
       viewState.scope.stop();
@@ -126,7 +257,7 @@ describe('Workspace session history search view', () => {
     const viewState = fixture(vi.fn(async () => undefined));
     try {
       const searchLandmark = viewState.view
-        .findAll('div')
+        .findAll('form')
         .find((element) => element.props.role === 'search');
       expect(searchLandmark).toBeDefined();
       expect(searchLandmark?.props['aria-label']).toBeTruthy();
@@ -178,9 +309,10 @@ describe('Workspace session history search view', () => {
         isHistoryHitCurrent: expect.any(Function)
       });
       const alerts = viewState.view
-        .findAll('p')
+        .findAll('div')
         .filter((element) => element.props.role === 'alert');
       expect(alerts).toHaveLength(1);
+      expect(alerts[0]?.props['data-type']).toBe('error');
       expect(textContent(alerts[0]!)).toContain(
         'This message can no longer be located. Search again.'
       );
@@ -217,7 +349,7 @@ describe('Workspace session history search view', () => {
       await flushComponent();
 
       expect(
-        viewState.view.findAll('p').filter((element) => element.props.role === 'alert')
+        viewState.view.findAll('div').filter((element) => element.props.role === 'alert')
       ).toHaveLength(0);
     } finally {
       viewState.view.unmount();

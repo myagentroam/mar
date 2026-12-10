@@ -1202,7 +1202,7 @@ export function createWorkbenchPageController<
     paging: workspaceSessionPaging,
     sessions,
     sessionList: workspaceSessionDiscovery,
-    captureDetail: mainPane.captureDetail,
+    captureDetail: mainPaneController.captureDetail,
     queue: workspaceQueue,
     runner: newSessionRunner,
     modelId: newSessionModel,

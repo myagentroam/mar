@@ -9,6 +9,7 @@ export interface RunnerCommandResult {
   readonly goalExit?: GoalExitSummary;
 }
 
+/** Settles Runner commands against their initiating cache and, while current, their Pane. */
 export function createWorkbenchRunnerCommandService(options: {
   readonly workspaceTarget: Readonly<Ref<WorkspaceTarget | undefined>>;
   readonly selectedSessionId: Readonly<Ref<string | undefined>>;
@@ -21,6 +22,7 @@ export function createWorkbenchRunnerCommandService(options: {
     | {
         readonly isCurrent: () => boolean;
         readonly replaceSession: (previousId: string, session: Session) => void;
+        readonly clearReadingHistory: (sessionId: string) => void;
         readonly cacheRun: (run: AgentRun) => void;
       }
     | undefined;
@@ -89,6 +91,9 @@ export function createWorkbenchRunnerCommandService(options: {
       if (afterReset === selectionRevision || afterReset === selectionRevision + 1)
         selectionRevision = afterReset;
       await reset;
+    } else if (destructive) {
+      // The source Watch may already be gone. Invalidate its snapshot without reloading another Pane.
+      cache?.clearReadingHistory(session.id);
     }
     if (commandId === 'goal' && result.goalAlreadyActive === true && stillSelected())
       options.notifyGoalAlreadyActive();

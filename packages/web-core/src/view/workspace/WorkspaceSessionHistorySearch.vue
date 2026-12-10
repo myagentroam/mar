@@ -2,12 +2,12 @@
 import '@myagentroam/mar-ui/region-status.css';
 import '../../styles/region-retry-action.css';
 import './file-explorer-utility.css';
+import './git-inline-loading.css';
 import './inspector-row.css';
+import { MarAlert } from '@myagentroam/mar-ui/alert';
 import { MarButton } from '@myagentroam/mar-ui/button';
-import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
 import { MarInput } from '@myagentroam/mar-ui/input';
-import { MarForm, MarFormItem, type FormInstance, type FormRules } from '@myagentroam/mar-ui/form';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { historySearchHitKey, type SessionHistorySearchHit } from '@myagentroam/protocol';
@@ -32,22 +32,6 @@ const query = computed({
   get: () => service.searchQuery.value,
   set: (value: string) => service.setSearchQuery(value)
 });
-const formModel = computed(() => ({ query: query.value }));
-const formRules = computed<FormRules>(() => ({
-  query: [
-    {
-      required: true,
-      whitespace: true,
-      message: translate('generated.workspaceInspector.sessionHistorySearchQueryRequired')
-    },
-    {
-      type: 'string',
-      max: 256,
-      message: translate('generated.workspaceInspector.sessionHistorySearchQueryTooLong')
-    }
-  ]
-}));
-const form = ref<FormInstance>();
 const input = ref<{ focus(): void }>();
 const openingSessionId = ref<string>();
 const openError = shallowRef<unknown>();
@@ -56,12 +40,15 @@ const matches = service.matches;
 const hasSearched = service.hasSearched;
 const nextCursor = service.nextCursor;
 const loading = service.loading;
-const refreshing = computed(() => loading.value && hasSearched.value);
 const loadingMore = service.loadingMore;
 const scanning = service.scanning;
 const truncated = service.truncated;
 const error = service.error;
 const loadMoreError = service.loadMoreError;
+const buttonLoading = computed(
+  () => loading.value && hasSearched.value && error.value === undefined
+);
+const loadingText = computed(() => translate('generated.workspaceInspector.loading'));
 const resultsBody = ref<HTMLElement>();
 const appendMarker = ref<HTMLElement>();
 const canAppend = computed(
@@ -89,18 +76,10 @@ const noMatches = computed(
 );
 
 async function submit(): Promise<void> {
-  if (!props.enabled || loading.value) return;
-  const currentForm = form.value;
-  if (currentForm === undefined) return;
-  try {
-    await currentForm.validate();
-  } catch {
-    return;
-  }
-  if (props.enabled) {
-    invalidateOpen();
-    await service.search(query.value);
-  }
+  // An empty search is no action, not an invalid form submission.
+  if (!props.enabled || loading.value || !hasQuery.value) return;
+  invalidateOpen();
+  await service.search(query.value);
 }
 
 async function retryLoadMore(): Promise<void> {
@@ -141,14 +120,7 @@ function timestampAttribute(timestamp: number): string | undefined {
   return Number.isNaN(date.valueOf()) ? undefined : date.toISOString();
 }
 
-watch(
-  query,
-  (value) => {
-    invalidateOpen();
-    if (value.trim() !== '') form.value?.clearValidate('query');
-  },
-  { flush: 'sync' }
-);
+watch(query, invalidateOpen, { flush: 'sync' });
 watch(
   () => props.enabled && props.active,
   (active) => {
@@ -210,73 +182,92 @@ defineExpose({ focus: () => nextTick(() => input.value?.focus()) });
       </p>
     </MarRegionStatus>
     <template v-else>
-      <div
+      <form
         role="search"
         class="session-history-search__landmark"
         :aria-label="translate('generated.workspaceInspector.sessionHistorySearchTab')"
+        @submit.prevent="submit"
       >
-        <MarForm
-          ref="form"
-          :model="formModel"
-          :rules="formRules"
-          novalidate
-          @submit.prevent="submit"
+        <MarInput
+          v-model="query"
+          ref="input"
+          role="searchbox"
+          type="text"
+          name="query"
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="none"
+          spellcheck="false"
+          enterkeyhint="search"
+          :prefix-icon="marIcon('search')"
+          :aria-label="translate('generated.workspaceInspector.searchSessionHistory')"
+          :placeholder="translate('generated.workspaceInspector.searchSessionHistory')"
+          maxlength="256"
+        />
+        <button
+          v-tooltip="translate('generated.workspaceInspector.runSessionHistorySearch')"
+          class="file-explorer-utility-button mar-icon-button mar-icon-action"
+          :aria-label="translate('generated.workspaceInspector.runSessionHistorySearch')"
+          :aria-busy="buttonLoading || undefined"
+          :disabled="loading"
+          type="submit"
         >
-          <MarFormItem class="session-history-search__field" prop="query" :validate-event="false">
-            <div class="session-history-search__controls">
-              <MarInput
-                v-model="query"
-                ref="input"
-                role="searchbox"
-                type="text"
-                name="query"
-                autocomplete="off"
-                autocorrect="off"
-                autocapitalize="none"
-                spellcheck="false"
-                enterkeyhint="search"
-                :prefix-icon="marIcon('search')"
-                :aria-label="translate('generated.workspaceInspector.searchSessionHistory')"
-                :placeholder="translate('generated.workspaceInspector.searchSessionHistory')"
-                :maxlength="256"
-                required
-                :validate-event="false"
-              />
-              <button
-                v-tooltip="translate('generated.workspaceInspector.runSessionHistorySearch')"
-                class="file-explorer-utility-button mar-icon-button mar-icon-action"
-                :aria-label="translate('generated.workspaceInspector.runSessionHistorySearch')"
-                :aria-busy="refreshing || undefined"
-                :disabled="loading"
-                type="submit"
-              >
-                <MarIcon :name="refreshing ? 'loading-action' : 'refresh'" />
-              </button>
-            </div>
-          </MarFormItem>
-        </MarForm>
-      </div>
+          <MarIcon :name="buttonLoading ? 'loading-action' : 'refresh'" />
+        </button>
+      </form>
 
-      <div ref="resultsBody" class="session-history-search__body" :aria-busy="loading || undefined">
-        <MarRegionStatus v-if="loading && !refreshing" placement="center">
-          <p class="mar-region-status" role="status">
+      <div ref="resultsBody" class="session-history-search__body">
+        <MarRegionStatus
+          v-if="error !== undefined || (loading && !buttonLoading)"
+          :placement="hasSearched ? 'top' : 'center'"
+        >
+          <MarButton
+            v-if="error !== undefined"
+            v-tooltip="!loading ? errorMessage(error) : ''"
+            :aria-description="!loading ? errorMessage(error) : undefined"
+            class="mar-region-retry-action"
+            link
+            :aria-disabled="loading"
+            :aria-busy="loading || undefined"
+            :aria-label="loading ? loadingText : undefined"
+            @click="submit"
+          >
+            <span v-if="loading" class="mar-inline-loading">
+              <MarIcon name="loading-action" />{{ loadingText }}
+            </span>
+            <template v-else>{{ translate('common.loadFailedRetry') }}</template>
+          </MarButton>
+          <p v-else class="mar-region-status" role="status">
             <MarIcon name="loading-action" />
-            {{ translate('generated.workspaceInspector.sessionHistorySearchLoading') }}
+            {{ loadingText }}
           </p>
         </MarRegionStatus>
-        <MarRegionStatus v-if="error !== undefined" class="session-history-search__error">
-          <p class="mar-region-status" role="alert">{{ errorMessage(error) }}</p>
-          <MarButton link native-type="button" @click="submit">
-            {{ translate('common.loadFailedRetry') }}
-          </MarButton>
-        </MarRegionStatus>
-        <MarRegionStatus v-if="openError !== undefined" class="session-history-search__open-error">
-          <p class="mar-region-status" role="alert">{{ errorMessage(openError) }}</p>
-        </MarRegionStatus>
+        <MarAlert
+          v-if="openError !== undefined"
+          class="session-history-search__notice"
+          type="error"
+          show-icon
+          :closable="false"
+          :description="errorMessage(openError)"
+        />
+        <!-- While a refresh is waiting for new results, the displayed results keep their notice. -->
+        <MarAlert
+          v-if="truncated && (loading || !scanning)"
+          class="session-history-search__notice"
+          type="warning"
+          show-icon
+          :closable="false"
+          :description="
+            translate('generated.workspaceInspector.sessionHistorySearchTruncated', {
+              limit: WORKSPACE_HISTORY_SEARCH_DISPLAY_LIMIT
+            })
+          "
+        />
         <ul
           v-if="matches.length > 0"
           class="session-history-search__results"
           :aria-label="translate('generated.workspaceInspector.sessionHistorySearchResults')"
+          :aria-busy="loading || undefined"
         >
           <li v-for="hit in matches" :key="historySearchHitKey(hit)">
             <button
@@ -305,51 +296,35 @@ defineExpose({ focus: () => nextTick(() => input.value?.focus()) });
           {{ translate('generated.workspaceInspector.sessionHistorySearchNoResults') }}
         </p>
         <div
-          v-if="nextCursor !== null"
+          v-if="nextCursor !== null || (scanning && !loading)"
           ref="appendMarker"
           class="mar-list-append-state session-history-search__append"
         >
-          <span
-            v-if="loadingMore && loadMoreError === undefined"
+          <p
+            v-if="(loadingMore || scanning) && loadMoreError === undefined"
+            class="mar-region-status"
             role="status"
-            :aria-label="translate('generated.workspaceInspector.sessionHistorySearchLoading')"
           >
-            <MarBusyIndicator class="mar-read-loading-indicator" />
-          </span>
-          <p v-if="loadMoreError !== undefined && !loadingMore" role="alert">
-            {{ errorMessage(loadMoreError) }}
+            <MarIcon name="loading-action" />
+            {{ loadingText }}
           </p>
           <MarButton
             v-if="loadMoreError !== undefined"
+            v-tooltip="!loadingMore ? errorMessage(loadMoreError) : ''"
+            :aria-description="!loadingMore ? errorMessage(loadMoreError) : undefined"
             link
-            native-type="button"
             :aria-disabled="loadingMore || loading || undefined"
             :aria-busy="loadingMore || undefined"
-            :aria-label="loadingMore ? translate('common.loading') : undefined"
+            :aria-label="loadingMore ? loadingText : undefined"
             @click="retryLoadMore"
           >
-            <MarBusyIndicator v-if="loadingMore" class="mar-read-loading-indicator" />
+            <span v-if="loadingMore" class="mar-inline-loading">
+              <MarIcon name="loading-action" />
+              {{ loadingText }}
+            </span>
             <template v-else>{{ translate('common.loadFailedRetry') }}</template>
           </MarButton>
         </div>
-        <div
-          v-else-if="scanning && !loading"
-          class="mar-list-append-state session-history-search__append"
-        >
-          <span
-            role="status"
-            :aria-label="translate('generated.workspaceInspector.sessionHistorySearchLoading')"
-          >
-            <MarBusyIndicator class="mar-read-loading-indicator" />
-          </span>
-        </div>
-        <p v-if="truncated && !scanning" class="session-history-search__empty mar-region-status">
-          {{
-            translate('generated.workspaceInspector.sessionHistorySearchTruncated', {
-              limit: WORKSPACE_HISTORY_SEARCH_DISPLAY_LIMIT
-            })
-          }}
-        </p>
       </div>
     </template>
   </section>
@@ -371,25 +346,12 @@ defineExpose({ focus: () => nextTick(() => input.value?.focus()) });
 }
 
 .session-history-search__landmark {
-  display: block;
-  border-bottom: 1px solid var(--mar-border-subtle);
-  padding-block: 0.375rem;
-}
-
-.session-history-search__field {
-  margin: 0;
-}
-
-.session-history-search__field :deep(.mar-ui-form-item__content) {
-  min-block-size: 0;
-}
-
-.session-history-search__controls {
   display: grid;
-  inline-size: 100%;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.25rem;
+  border-bottom: 1px solid var(--mar-border-subtle);
+  padding-block: 0.375rem;
 }
 
 .session-history-search__body {
@@ -400,6 +362,12 @@ defineExpose({ focus: () => nextTick(() => input.value?.focus()) });
   gap: 8px;
   overflow: auto;
   overscroll-behavior: contain;
+}
+
+.session-history-search__notice {
+  flex: none;
+  padding: 0.375rem 0.5rem;
+  font-size: var(--mar-font-size-meta);
 }
 
 .session-history-search__results {

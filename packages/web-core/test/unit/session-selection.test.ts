@@ -295,7 +295,7 @@ describe('Synchronous Session handoff', () => {
       nextCursor: null
     });
     const failure = new Error('SESSION_HISTORY_ANCHOR_NOT_FOUND');
-    options.anchoredHistory = { prepare: vi.fn().mockRejectedValue(failure), reset: vi.fn() };
+    options.anchoredHistory = { prepare: vi.fn().mockRejectedValue(failure), restore: vi.fn() };
     const selection = createSelection(options);
     await expect(
       selection.openSession('expired', {
@@ -308,7 +308,7 @@ describe('Synchronous Session handoff', () => {
     expect(options.closeMobileSurface).not.toHaveBeenCalled();
     expect(options.markSessionRead).not.toHaveBeenCalled();
     expect(options.request).not.toHaveBeenCalled();
-    expect(options.anchoredHistory.reset).not.toHaveBeenCalled();
+    expect(options.anchoredHistory.restore).not.toHaveBeenCalled();
   });
 
   it('does not navigate to a delayed hit after the reader reselects the current session tab', async () => {
@@ -323,7 +323,7 @@ describe('Synchronous Session handoff', () => {
             resolve = done;
           })
       ),
-      reset: vi.fn()
+      restore: vi.fn()
     };
     const selection = createSelection(options);
     const pending = selection.openSession('late-hit', {
@@ -342,7 +342,7 @@ describe('Synchronous Session handoff', () => {
     options.selectedSessionId.value = session.id;
     const reveal = vi.fn(async () => undefined);
     let active = true;
-    options.anchoredHistory = { prepare: vi.fn(async () => reveal), reset: vi.fn() };
+    options.anchoredHistory = { prepare: vi.fn(async () => reveal), restore: vi.fn() };
     const selection = createSelection(options);
     const pending = selection.openSession('late-hit', {
       historyAnchor: { segmentId: 'segment', itemId: 'item' },

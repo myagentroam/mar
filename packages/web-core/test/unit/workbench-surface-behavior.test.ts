@@ -349,6 +349,7 @@ function inactiveAnchoredHistory(scroll: ReturnType<typeof createConversationScr
     request: vi.fn(),
     sessionPathId: (id) => id,
     scroll,
+    clearCachedReading: vi.fn(),
     refreshLatest: vi.fn(),
     errorMessage: String
   });
@@ -849,7 +850,7 @@ describe('Workbench surface composition behavior', () => {
       await trigger(hit!, 'onClick');
       await flushComponent();
       const error = translate('errors.SESSION_HISTORY_ANCHOR_NOT_FOUND');
-      const errors = view.findAll('p').filter((node) => node.props.role === 'alert');
+      const errors = view.findAll('div').filter((node) => node.props.role === 'alert');
       expect(errors.map(textContent).filter((message) => message.includes(error))).toHaveLength(1);
       expect(notice).not.toHaveBeenCalled();
     } finally {

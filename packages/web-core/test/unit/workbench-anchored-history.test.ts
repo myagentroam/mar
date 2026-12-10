@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { effectScope, ref } from 'vue';
 import type { SessionHistoryWindow } from '@myagentroam/protocol';
 import { createWorkbenchAnchoredHistory } from '../../src/service/workbench-anchored-history-service.js';
+import { ApiError } from '../../src/util/api-error.js';
 
 const hit = { segmentId: 'segment-8', itemId: 'item-8' };
 const workspace = { nodeId: 'node', workspaceId: 'workspace' };
@@ -50,6 +51,8 @@ function fixture() {
   const scroll = {
     setHistoryReading: vi.fn(),
     revealHistoryItem: vi.fn(),
+    captureHistoryPosition: vi.fn(() => ({ scrollTop: 123 })),
+    restoreHistoryPosition: vi.fn(),
     capturePrependAnchor: vi.fn(() => restoreAnchor),
     scrollToLatestAfterLayout: vi.fn(async () => undefined)
   };
@@ -62,6 +65,7 @@ function fixture() {
       request,
       sessionPathId: encodeURIComponent,
       scroll,
+      clearCachedReading: vi.fn(),
       refreshLatest,
       errorMessage: (error) => String(error)
     })
@@ -78,6 +82,114 @@ function fixture() {
 }
 
 describe('Anchored Workspace history', () => {
+  it.each(['session', 'other'])(
+    'scopes invalidation of a prepared hit to the reset session (%s)',
+    async (resetSession) => {
+      const f = fixture();
+      try {
+        f.request.mockResolvedValueOnce(window([8]));
+        const reveal = await f.service.prepare(workspace, 'session', hit);
+        f.sessionId.value = resetSession;
+        f.service.discard();
+        f.sessionId.value = 'session';
+
+        if (resetSession === 'session') {
+          await expect(reveal(() => true)).rejects.toMatchObject({
+            code: 'SESSION_HISTORY_ANCHOR_NOT_FOUND'
+          });
+          expect(f.service.reading.value).toBe(false);
+          expect(f.scroll.revealHistoryItem).not.toHaveBeenCalled();
+        } else {
+          await reveal(() => true);
+          expect(f.service.reading.value).toBe(true);
+          expect(f.scroll.revealHistoryItem).toHaveBeenCalledWith(hit);
+        }
+      } finally {
+        f.close();
+      }
+    }
+  );
+
+  it('rejects a hit invalidated before its window response arrives', async () => {
+    const f = fixture();
+    try {
+      let deliver!: (page: SessionHistoryWindow) => void;
+      f.request.mockImplementationOnce(() => new Promise((resolve) => (deliver = resolve)));
+      const prepared = f.service.prepare(workspace, 'session', hit);
+      f.service.discard();
+      deliver(window([8]));
+      await expect(prepared).rejects.toMatchObject({ code: 'SESSION_HISTORY_ANCHOR_NOT_FOUND' });
+      expect(f.service.reading.value).toBe(false);
+    } finally {
+      f.close();
+    }
+  });
+
+  it('does not fall back to a superseded hit when the latest preparation is invalidated', async () => {
+    const f = fixture();
+    try {
+      f.request.mockResolvedValueOnce(window([8])).mockResolvedValueOnce(window([8]));
+      const superseded = await f.service.prepare(workspace, 'session', hit);
+      const latest = await f.service.prepare(workspace, 'session', hit);
+      f.service.discard();
+      await expect(latest(() => true)).rejects.toMatchObject({
+        code: 'SESSION_HISTORY_ANCHOR_NOT_FOUND'
+      });
+      await superseded(() => true);
+      expect(f.service.reading.value).toBe(false);
+    } finally {
+      f.close();
+    }
+  });
+
+  it('restores the paged window and its viewport without focusing the search hit again', async () => {
+    const f = fixture();
+    try {
+      f.request.mockResolvedValueOnce(window([7, 8, 9], 'before', 'after'));
+      await (
+        await f.service.prepare(workspace, 'session', hit)
+      )(() => true);
+      f.request.mockResolvedValueOnce(window([4, 5, 6], 'earlier'));
+      await f.service.loadOlder();
+      const snapshot = f.service.capture()!;
+      f.sessionId.value = 'other';
+      expect(f.service.capture()).toBeUndefined();
+      f.sessionId.value = 'session';
+      const position = f.service.restore(snapshot);
+      expect(f.service.turns.value?.map(({ id }) => id)).toEqual(
+        [4, 5, 6, 7, 8, 9].map((id) => `segment-${id}`)
+      );
+      expect(f.service.hasOlder.value).toBe(true);
+      expect(f.service.hasNewer.value).toBe(true);
+      position();
+      expect(f.scroll.restoreHistoryPosition).toHaveBeenCalledExactlyOnceWith({ scrollTop: 123 });
+      expect(f.scroll.revealHistoryItem).toHaveBeenCalledOnce();
+
+      f.sessionId.value = 'other';
+      position();
+      expect(f.scroll.restoreHistoryPosition).toHaveBeenCalledOnce();
+      expect(f.request).toHaveBeenCalledTimes(2);
+    } finally {
+      f.close();
+    }
+  });
+
+  it('leaves an invalidated history window instead of retrying a stale cursor', async () => {
+    const f = fixture();
+    try {
+      f.request.mockResolvedValueOnce(window([8], 'stale'));
+      await (
+        await f.service.prepare(workspace, 'session', hit)
+      )(() => true);
+      f.request.mockRejectedValueOnce(new ApiError('EVENT_CURSOR_INVALID', 'Stale cursor'));
+      await f.service.loadOlder();
+      expect(f.service.capture()).toBeUndefined();
+      expect(f.service.olderError.value).toBe('');
+      expect(f.refreshLatest).toHaveBeenCalledOnce();
+    } finally {
+      f.close();
+    }
+  });
   it('resolves a persisted message reference before revealing its canonical item', async () => {
     const f = fixture();
     try {

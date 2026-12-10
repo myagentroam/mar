@@ -127,6 +127,11 @@ export function createWorkspaceViewCacheService(
     caches.get(tabId(nodeId, workspaceId))?.sessionDetails.delete(sessionId);
   }
 
+  function clearReadingHistory(nodeId: string, workspaceId: string, sessionId: string): void {
+    const detail = mutableDetail(nodeId, workspaceId, sessionId);
+    if (detail !== undefined) delete detail.readingHistory;
+  }
+
   function replaceSession(
     nodeId: string,
     workspaceId: string,
@@ -202,6 +207,9 @@ export function createWorkspaceViewCacheService(
       isCurrent: () => caches.get(key) === cache,
       replaceSession(previousId: string, session: Session): void {
         if (caches.get(key) === cache) replaceSession(nodeId, workspaceId, previousId, session);
+      },
+      clearReadingHistory(sessionId: string): void {
+        if (caches.get(key) === cache) clearReadingHistory(nodeId, workspaceId, sessionId);
       },
       cacheRun(run: AgentRun): void {
         if (caches.get(key) === cache) cacheRun(nodeId, workspaceId, run);
@@ -350,7 +358,9 @@ export function createWorkspaceViewCacheService(
     cache.queues.set(session.id, newestWorkspaceQueueSnapshot(cache.queues.get(session.id), queue));
     const protectedIds = new Set([session.id]);
     if (cache.selectedSessionId !== undefined) protectedIds.add(cache.selectedSessionId);
-    saveDetail(cache, detail, maximumDetails, protectedIds, true);
+    // Aside refreshes the shared detail, but only Main owns the anchored reading position.
+    const readingHistory = cache.sessionDetails.get(session.id)?.readingHistory;
+    saveDetail(cache, { ...detail, readingHistory }, maximumDetails, protectedIds, true);
     trimQueues(cache, session.id);
   }
 
@@ -444,6 +454,7 @@ export function createWorkspaceViewCacheService(
           ...detail,
           sessionId: nextId,
           session: nextSession,
+          readingHistory: undefined,
           turns: detail.turns.map((turn) =>
             turn.sessionId === previousId ? { ...turn, sessionId: nextId } : turn
           )
@@ -507,6 +518,7 @@ export function createWorkspaceViewCacheService(
     removeSession,
     queueFor,
     invalidateDetail,
+    clearReadingHistory,
     replaceSession,
     removeNode,
     detail,

@@ -1,11 +1,86 @@
 import { ref } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
-import type { AgentRun, Session, WorkspaceTarget } from '../../src/model/workbench.js';
+import type {
+  AgentRun,
+  ConversationHistoryReadingSnapshot,
+  Session,
+  WorkspaceTarget
+} from '../../src/model/workbench.js';
 import { createWorkbenchRunnerCommandService } from '../../src/service/workbench-runner-command-service.js';
 import { createRunService } from '../../src/service/run-service.js';
 import { createWorkspaceViewCacheService } from '../../src/service/workspace-view-cache-service.js';
 
 describe('Workbench runner command', () => {
+  it.each(['retained', 'reopened'] as const)(
+    'invalidates only the original reading snapshot after a late destructive reply (%s)',
+    async (state) => {
+      const workspaceTarget = ref({ nodeId: 'node-1', workspaceId: 'workspace-1' });
+      const selectedSessionId = ref<string | undefined>('session-1');
+      const cache = createWorkspaceViewCacheService((node, workspace) => `${node}:${workspace}`);
+      const session: Session = {
+        id: 'session-1',
+        workspaceId: 'workspace-1',
+        runner: 'codex',
+        externalSessionId: 'native'
+      };
+      const readingHistory: ConversationHistoryReadingSnapshot = {
+        window: { turns: [], beforeCursor: 'older', afterCursor: 'newer' },
+        anchor: { segmentId: 'segment-1', itemId: 'item-1' },
+        position: { scrollTop: 100 }
+      };
+      function capture() {
+        cache.activate('node-1', session.workspaceId);
+        cache.captureActive(
+          {
+            sessions: [session],
+            selectedSessionId: session.id,
+            detail: {
+              sessionId: session.id,
+              runs: [],
+              turns: [],
+              nextCursor: 'live-tail',
+              contextUsage: null,
+              lastAccessedAt: 1,
+              readingHistory
+            }
+          },
+          5
+        );
+      }
+      capture();
+      let finish!: (value: unknown) => void;
+      const resetHistory = vi.fn();
+      const service = createWorkbenchRunnerCommandService({
+        workspaceTarget,
+        selectedSessionId,
+        currentSelectionRevision: () => 1,
+        acceptRun: (run) => run,
+        captureCacheTarget: cache.captureCommandTarget,
+        request: (() => new Promise((resolve) => (finish = resolve))) as never,
+        sessionPathId: (id) => id,
+        acceptSession: vi.fn(),
+        configure: vi.fn(),
+        resetHistory,
+        openRun: vi.fn(),
+        notifyGoalAlreadyActive: vi.fn()
+      });
+
+      const pending = service.execute(session, 'clear', '', true);
+      selectedSessionId.value = 'session-2';
+      if (state === 'reopened') {
+        cache.remove('node-1', session.workspaceId);
+        capture();
+      }
+      finish({ session });
+      await pending;
+
+      const detail = cache.detail('node-1', session.workspaceId, session.id);
+      expect(detail?.nextCursor).toBe('live-tail');
+      expect(detail?.readingHistory).toBe(state === 'retained' ? undefined : readingHistory);
+      expect(resetHistory).not.toHaveBeenCalled();
+    }
+  );
+
   it.each(['retained', 'removed', 'reopened'] as const)(
     'delivers a late reply only to its original %s cache instance',
     async (state) => {
@@ -114,6 +189,7 @@ describe('Workbench runner command', () => {
       captureCacheTarget: (node, workspace) => ({
         isCurrent: () => true,
         replaceSession: vi.fn(),
+        clearReadingHistory: vi.fn(),
         cacheRun: (run) => cacheRun(node, workspace, run)
       }),
       notifyGoalAlreadyActive: vi.fn()
@@ -168,6 +244,7 @@ describe('Workbench runner command', () => {
       captureCacheTarget: (node, workspace) => ({
         isCurrent: () => true,
         replaceSession: vi.fn(),
+        clearReadingHistory: vi.fn(),
         cacheRun: (run) => cacheRun(node, workspace, run)
       }),
       notifyGoalAlreadyActive: vi.fn()
@@ -214,6 +291,7 @@ describe('Workbench runner command', () => {
       captureCacheTarget: (node, workspace) => ({
         isCurrent: () => true,
         replaceSession: vi.fn(),
+        clearReadingHistory: vi.fn(),
         cacheRun: (run) => cacheRun(node, workspace, run)
       }),
       notifyGoalAlreadyActive: vi.fn()
@@ -270,6 +348,7 @@ describe('Workbench runner command', () => {
       captureCacheTarget: () => ({
         isCurrent: () => true,
         replaceSession: vi.fn(),
+        clearReadingHistory: vi.fn(),
         cacheRun: vi.fn()
       }),
       notifyGoalAlreadyActive: vi.fn()
@@ -322,6 +401,7 @@ describe('Workbench runner command', () => {
       captureCacheTarget: (node, workspace) => ({
         isCurrent: () => true,
         replaceSession: vi.fn(),
+        clearReadingHistory: vi.fn(),
         cacheRun: (run) => cacheRun(node, workspace, run)
       }),
       notifyGoalAlreadyActive: vi.fn()
