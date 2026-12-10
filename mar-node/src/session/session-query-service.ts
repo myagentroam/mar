@@ -9,6 +9,7 @@ import { isPlainRecord } from '../util/records.js';
 import type { RunnerName } from '@myagentroam/protocol';
 import {
   marctlHistorySearchInputSchema,
+  marctlHistoryQuerySchema,
   sessionHistorySearchInputSchema,
   scopedSessionHistorySearchInputSchema,
   sessionHistoryWindowInputSchema,
@@ -240,6 +241,11 @@ export class SessionQueryService {
     const marctl = input.view === 'marctl';
     if (marctl && (input.__marctlCaller === undefined || parsed.data.cursor !== undefined))
       throw new Error('SESSION_HISTORY_INPUT_INVALID');
+    const query =
+      marctl && input.query !== undefined
+        ? marctlHistoryQuerySchema.safeParse(input.query)
+        : undefined;
+    if (query?.success === false) throw new Error('SESSION_HISTORY_INPUT_INVALID');
     const session = await this.requireSession(sessionId, workspaceId, marctl);
     const window = await this.options.historyQuery.service.window(session, parsed.data);
     if (!marctl) return window;
@@ -247,7 +253,8 @@ export class SessionQueryService {
     // A native Segment/Item pair has already been verified by the canonical window reader.
     return projectMarctlHistoryWindow(
       window,
-      segmentId !== undefined && itemId !== undefined ? { segmentId, itemId } : window.anchor
+      segmentId !== undefined && itemId !== undefined ? { segmentId, itemId } : window.anchor,
+      query?.data
     );
   }
 

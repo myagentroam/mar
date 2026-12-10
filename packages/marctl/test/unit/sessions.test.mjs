@@ -82,6 +82,18 @@ test('history search keeps explicit scope, continues heartbeats and cancels at t
     sessionId: 'child',
     messageRef: 'opaque'
   });
+  assert.equal(await invoke('history', 'child', '--message-ref', 'opaque', '--query=--help'), 0);
+  assert.deepEqual(calls.at(-1), {
+    action: 'history.window',
+    sessionId: 'child',
+    messageRef: 'opaque',
+    query: '--help'
+  });
+  assert.throws(() => parseArgs(['agents', 'history', 'child', '--query', 'needle']));
+  for (const query of [' ', 'a\nb', 'a'.repeat(257)])
+    assert.throws(() =>
+      parseArgs(['agents', 'history', 'child', '--message-ref', 'ref', '--query', query])
+    );
   assert.throws(() => parseArgs(['agents', 'history', 'child', '--item-id', 'item']));
   assert.throws(() =>
     parseArgs(['agents', 'history', 'child', '--message-ref', 'ref', '--limit', '1'])

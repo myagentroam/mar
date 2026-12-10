@@ -107,6 +107,7 @@ Management:
     [--] <query>
   {program} history [<id>]
     (--message-ref <ref> | --segment-id <id> --item-id <id>) [--json]
+    [--query=<query>]
 
 Input and results:
   Search defaults to the current Session; --all searches all known Sessions
@@ -114,6 +115,7 @@ Input and results:
   use --session or --all. Search returns up to 20 hits by default; partial
   and truncated indicate incomplete coverage and omitted hits.
   Put options before -- when searching for a literal such as --help.
+  With a history anchor, --query=<query> keeps the match in the excerpt.
   See the Workbench docs for clickable mar-session references in replies.
   From an Agent, omit --runner to use the calling Agent's type.
   From a terminal, specify --runner or --parent.

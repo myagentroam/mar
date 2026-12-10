@@ -258,6 +258,55 @@ describe('Workspace-bound marctl agents', () => {
     expect(window.json()).toMatchObject({ error: { code: 'NODE_RESPONSE_INVALID' } });
   });
 
+  it('relays the literal query for an anchored history read without falling back on older Nodes', async () => {
+    const { app, headers, requestNode } = await fixture();
+    const command = (query?: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/marctl/sessions',
+        headers,
+        payload: { action: 'history.window', sessionId: 'target', messageRef: 'ref', query }
+      });
+    const anchor = { segmentId: 'segment', itemId: 'item' };
+    const projected = {
+      view: 'marctl',
+      anchor,
+      messages: [{ ...anchor, kind: 'user_message', text: 'needle', truncated: true }]
+    };
+    const original = requestNode.getMockImplementation()!;
+    let windowResponse: object = { ...projected, queryMatched: true };
+    requestNode.mockImplementation((...args) =>
+      args[1] === 'session.history.window' ? Promise.resolve(windowResponse) : original(...args)
+    );
+    const focused = await command('needle');
+    expect(focused.statusCode).toBe(200);
+    expect(focused.json()).toEqual({
+      sessionId: 'target',
+      anchor,
+      messages: projected.messages,
+      queryMatched: true
+    });
+    expect(
+      requestNode.mock.calls.find(([, operation]) => operation === 'session.history.window')?.[2]
+    ).toMatchObject({
+      workspaceId: 'workspace',
+      sessionId: 'target',
+      messageRef: 'ref',
+      query: 'needle',
+      view: 'marctl'
+    });
+    windowResponse = projected;
+    expect((await command('needle')).json()).toMatchObject({
+      error: { code: 'CAPABILITY_VERSION_UNSUPPORTED' }
+    });
+    expect((await command()).json()).toEqual({
+      sessionId: 'target',
+      anchor,
+      messages: projected.messages
+    });
+    expect((await command('two\nlines')).statusCode).toBe(400);
+  });
+
   it('rejects removed Profile list queries before preparing models or contacting Node', async () => {
     const listForUser = vi.fn(async () => [
       {
@@ -872,9 +921,10 @@ describe('Workspace-bound marctl agents', () => {
           workspaceId: 'workspace',
           view: 'marctl',
           sessionId: 'target',
-          messageRef: hit.messageRef
+          messageRef: hit.messageRef,
+          query: 'needle'
         });
-        return { view: 'marctl', anchor, messages };
+        return { view: 'marctl', anchor, messages, queryMatched: true };
       }
       if (args[1] === 'agent.network' && args[2].action === 'send') {
         const approval = (args[2].input as Record<string, unknown>).approval;
@@ -908,7 +958,7 @@ describe('Workspace-bound marctl agents', () => {
         ['send', 'target', '--approval', 'approval-1', '--decision', 'approve'],
         ['list', '--scope', 'active', '--query', 'Review', '--limit', '1'],
         ['search', 'needle', '--all'],
-        ['history', 'target', '--message-ref', hit.messageRef],
+        ['history', 'target', '--message-ref', hit.messageRef, '--query', 'needle'],
         ['rename', '--title', 'reviewer#42 Updated'],
         ['config', '--effort', 'high'],
         ['schedule', 'list'],
@@ -970,7 +1020,12 @@ describe('Workspace-bound marctl agents', () => {
             truncated: false
           });
         if (args[0] === 'history')
-          expect(JSON.parse(result.stdout)).toEqual({ sessionId: 'target', anchor, messages });
+          expect(JSON.parse(result.stdout)).toEqual({
+            sessionId: 'target',
+            anchor,
+            messages,
+            queryMatched: true
+          });
         if (args[0] === 'send' && args.includes('--approval'))
           expect(JSON.parse(result.stdout)).toMatchObject({
             agentId: 'target',

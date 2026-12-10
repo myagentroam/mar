@@ -9,7 +9,7 @@ const commands = {
   graph: ['limit'],
   show: [],
   view: [],
-  history: ['cursor', 'limit', 'message-ref', 'segment-id', 'item-id'],
+  history: ['cursor', 'limit', 'message-ref', 'segment-id', 'item-id', 'query'],
   start: [
     'runner',
     'model-id',
@@ -101,6 +101,11 @@ function positiveInteger(value, maximum = Number.MAX_SAFE_INTEGER) {
     : undefined;
 }
 
+function historyQuery(value) {
+  const query = value?.trim();
+  return query && query.length <= 256 && !/[\r\n]/u.test(query) ? query : undefined;
+}
+
 function parseSearchArgs(argv, invalid) {
   const config = { args: argv, options: searchOptions, allowPositionals: true, tokens: true };
   let parsed;
@@ -118,15 +123,13 @@ function parseSearchArgs(argv, invalid) {
   }
   const { values, positionals, tokens } = parsed;
   if (values.help) return { command: 'agents', help: true };
-  const query = positionals[0]?.trim();
+  const query = historyQuery(positionals[0]);
   const limit = values.limit === undefined ? undefined : positiveInteger(values.limit, 100);
   const optionNames = tokens.filter(({ kind }) => kind === 'option').map(({ name }) => name);
   if (
     new Set(optionNames).size !== optionNames.length ||
     positionals.length !== 1 ||
     !query ||
-    query.length > 256 ||
-    /[\r\n]/u.test(query) ||
     (values.limit !== undefined && limit === undefined) ||
     (values.session !== undefined && (!values.session || values.session.length > 128 || values.all))
   )
@@ -210,18 +213,20 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
       args[key] = true;
       continue;
     }
-    const name = flag.startsWith('--') ? flag.slice(2) : '';
+    const inlineQuery =
+      action === 'history' && flag.startsWith('--query=') ? flag.slice(8) : undefined;
+    const name = inlineQuery !== undefined ? 'query' : flag.startsWith('--') ? flag.slice(2) : '';
     const key = fieldNames[name] ?? name;
     if (
       !commands[action].includes(name) ||
       (!(name === 'agent' && action === 'wait') && Object.hasOwn(args, key))
     )
       throw invalid();
-    const value = input.shift();
+    const value = inlineQuery ?? input.shift();
     if (
       value === undefined ||
       (value === '' && name !== 'effort') ||
-      (name !== 'message' && value.startsWith('--'))
+      (name !== 'message' && inlineQuery === undefined && value.startsWith('--'))
     )
       throw invalid();
     if (name === 'agent' && action === 'wait') {
@@ -231,6 +236,9 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
       const number = positiveInteger(value, name === 'limit' ? 100 : undefined);
       if (number === undefined) throw invalid();
       args[key] = number;
+    } else if (action === 'history' && name === 'query') {
+      args.query = historyQuery(value);
+      if (args.query === undefined) throw invalid();
     } else if (name === 'timeout') {
       const match = /^(0|[1-9][0-9]*)(ms|s|m)$/u.exec(value);
       const ms = match === null ? 0 : Number(match[1]) * { ms: 1, s: 1000, m: 60000 }[match[2]];
@@ -238,7 +246,10 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
       args[key] = ms;
     } else args[key] = value;
   }
-  if (action === 'history' && [args.messageRef, args.segmentId, args.itemId].some(Boolean)) {
+  if (
+    action === 'history' &&
+    [args.messageRef, args.segmentId, args.itemId, args.query].some(Boolean)
+  ) {
     if (
       args.cursor !== undefined ||
       args.limit !== undefined ||

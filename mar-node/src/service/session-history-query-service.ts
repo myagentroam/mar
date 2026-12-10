@@ -23,6 +23,7 @@ const WINDOW_BUDGET_MS = 20_000;
 const NEARBY_WINDOW_BUDGET_MS = 1_000;
 const CONTEXT_SIZE = 6;
 const PAGE_SIZE = 3;
+const MARCTL_MESSAGE_LIMIT = 4000;
 
 const turnCursorSchema = z.string().min(1).max(4096).nullable();
 const segmentIdSchema = z.string().min(1).max(256);
@@ -118,7 +119,7 @@ export class SessionHistoryQueryService {
           (input.includeChildren || sessionGroup(session) === 'MAIN')
       )
       .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
-    const pattern = new RegExp(input.query.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'iu');
+    const pattern = literalHistoryPattern(input.query);
     const marSessions = sessions.filter(
       (session) => session.runner === 'mar-agent' && session.externalSessionId !== null
     );
@@ -168,7 +169,7 @@ export class SessionHistoryQueryService {
       )
       .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const matches: SessionHistorySearchHit[] = [];
-    const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu');
+    const pattern = literalHistoryPattern(query);
     const deadline = Date.now() + SEARCH_BUDGET_MS;
     const hasPreviousMatches = cursor?.hasMatches === true || cursor?.resumeAfter !== undefined;
     let reads = 0;
@@ -237,11 +238,7 @@ export class SessionHistoryQueryService {
         } else {
           for (let index = position + 1; index < messages.length; index++) {
             const { segmentId, item } = messages[index]!;
-            const text =
-              item.kind === 'user_message'
-                ? composerVisibleText(item.payload.text)
-                : item.payload.text;
-            const snippet = matchSnippet(text, pattern);
+            const snippet = matchSnippet(searchableMessageText(item), pattern);
             if (!snippet) continue;
             matches.push({
               sessionId: session.id,
@@ -501,10 +498,9 @@ function historyTitle(session: NodeAgentSession): string {
 }
 
 type HistoryItem = ConversationSegment['items'][number];
+type SearchableMessage = Extract<HistoryItem, { kind: 'user_message' | 'assistant_message' }>;
 
-function isSearchableMessage(
-  item: HistoryItem
-): item is Extract<HistoryItem, { kind: 'user_message' | 'assistant_message' }> {
+function isSearchableMessage(item: HistoryItem): item is SearchableMessage {
   return (
     item.permissionStop === undefined &&
     (item.kind === 'assistant_message' ||
@@ -513,36 +509,70 @@ function isSearchableMessage(
   );
 }
 
+function searchableMessageText(item: SearchableMessage): string {
+  return item.kind === 'user_message' ? composerVisibleText(item.payload.text) : item.payload.text;
+}
+
+function literalHistoryPattern(query: string): RegExp {
+  return new RegExp(query.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'iu');
+}
+
 /** Share search visibility; do not forward the workbench window's structured payloads to CLI. */
 export function projectMarctlHistoryWindow(
   window: SessionHistoryWindow,
-  anchor = window.anchor
+  anchor = window.anchor,
+  query?: string
 ): z.infer<typeof marctlHistoryWindowSchema> {
   const messages = window.segments.flatMap(({ id: segmentId, items }) =>
-    items.filter(isSearchableMessage).map((item) => {
-      const text =
-        item.kind === 'user_message' ? composerVisibleText(item.payload.text) : item.payload.text;
-      return {
-        segmentId,
-        itemId: item.id,
-        kind: item.kind,
-        text: text.slice(0, 4000),
-        truncated: text.length > 4000
-      };
-    })
+    items.filter(isSearchableMessage).map((item) => ({ segmentId, item }))
   );
   const position =
     anchor === undefined
       ? -1
       : messages.findIndex(
-          (message) => message.segmentId === anchor.segmentId && message.itemId === anchor.itemId
+          ({ segmentId, item }) => segmentId === anchor.segmentId && item.id === anchor.itemId
         );
   if (anchor === undefined || position < 0) throw new Error('SESSION_HISTORY_ANCHOR_NOT_FOUND');
+  const text = searchableMessageText(messages[position]!.item);
+  const match = query === undefined ? null : literalHistoryPattern(query).exec(text);
+  const first = Math.max(position - 3, 0);
   return {
     view: 'marctl',
     anchor,
-    messages: messages.slice(Math.max(position - 3, 0), position + 4)
+    ...(query === undefined ? {} : { queryMatched: match !== null }),
+    messages: messages.slice(first, position + 4).map(({ segmentId, item }, index) => {
+      const anchored = first + index === position;
+      const body = anchored ? text : searchableMessageText(item);
+      return {
+        segmentId,
+        itemId: item.id,
+        kind: item.kind,
+        text: marctlMessageExcerpt(body, anchored ? match : null),
+        truncated: body.length > MARCTL_MESSAGE_LIMIT
+      };
+    })
   };
+}
+
+function marctlMessageExcerpt(text: string, match: RegExpExecArray | null): string {
+  if (match === null) return text.slice(0, MARCTL_MESSAGE_LIMIT);
+  // The anchor identifies a message, not an occurrence. Shift only if the prefix misses the match.
+  let start =
+    match.index + match[0].length <= MARCTL_MESSAGE_LIMIT
+      ? 0
+      : Math.min(
+          match.index - Math.floor((MARCTL_MESSAGE_LIMIT - match[0].length) / 2),
+          text.length - MARCTL_MESSAGE_LIMIT
+        );
+  let end = Math.min(start + MARCTL_MESSAGE_LIMIT, text.length);
+  // A focused read can shorten either edge by one code unit without losing the match.
+  if (splitsSurrogatePair(text, start)) start++;
+  if (splitsSurrogatePair(text, end)) end--;
+  return text.slice(start, end);
+}
+
+function splitsSurrogatePair(text: string, index: number): boolean {
+  return index > 0 && (text.codePointAt(index - 1) ?? 0) > 0xffff;
 }
 
 function persistedHit(
