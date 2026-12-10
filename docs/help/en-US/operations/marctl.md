@@ -76,7 +76,7 @@ Session `status` is `RUNNING`, `IDLE`, or `SLEEPING`. Sleeping requires a confir
 marctl agents search 'Node Connection' --json
 marctl agents search 'Node Connection' --session <session-id> --json
 marctl agents search 'Node Connection' --all --json
-marctl agents search -- --help --all --json
+marctl agents search --all --json -- --help
 marctl agents history <session-id> --message-ref <ref> --json
 ```
 

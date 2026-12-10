@@ -103,8 +103,8 @@ Management:
   {program} goal set <id> (-m <text> | --message-file <file|->) [--json]
   {program} current | show [<id>] | graph [<id>]
   {program} history [<id>] [--cursor <cursor>] [--limit <1..100>] [--json]
-  {program} search [--] <query> [--session <id> | --all]
-    [--limit <1..100>] [--json]
+  {program} search [--session <id> | --all] [--limit <1..100>] [--json]
+    [--] <query>
   {program} history [<id>]
     (--message-ref <ref> | --segment-id <id> --item-id <id>) [--json]
 
@@ -113,7 +113,7 @@ Input and results:
   (including children) in the authorized Workspace. Without a current Session,
   use --session or --all. Search returns up to 20 hits by default; partial
   and truncated indicate incomplete coverage and omitted hits.
-  Put -- before a query such as --help to search for it literally.
+  Put options before -- when searching for a literal such as --help.
   From an Agent, omit --runner to use the calling Agent's type.
   From a terminal, specify --runner or --parent.
   Without --runner, the parent Session supplies the Agent type.

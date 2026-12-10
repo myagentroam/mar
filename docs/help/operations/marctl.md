@@ -76,7 +76,7 @@ Server 在每次请求中复核用户凭证、账号、登录 Session（适用�
 marctl agents search 'Node Connection' --json
 marctl agents search 'Node Connection' --session <session-id> --json
 marctl agents search 'Node Connection' --all --json
-marctl agents search -- --help --all --json
+marctl agents search --all --json -- --help
 marctl agents history <session-id> --message-ref <ref> --json
 ```
 

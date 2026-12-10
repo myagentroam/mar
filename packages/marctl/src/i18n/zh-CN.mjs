@@ -100,8 +100,8 @@ ${configurationHelp}
   {program} goal set <id> (-m <text> | --message-file <file|->) [--json]
   {program} current | show [<id>] | graph [<id>]
   {program} history [<id>] [--cursor <cursor>] [--limit <1..100>] [--json]
-  {program} search [--] <query> [--session <id> | --all]
-    [--limit <1..100>] [--json]
+  {program} search [--session <id> | --all] [--limit <1..100>] [--json]
+    [--] <query>
   {program} history [<id>]
     (--message-ref <ref> | --segment-id <id> --item-id <id>) [--json]
 
@@ -109,7 +109,7 @@ ${configurationHelp}
   搜索默认只查当前会话；--all 查询授权工作区内全部已知会话（含子会话）。
   没有当前会话时须用 --session 或 --all。默认最多返回 20 条，
   partial 表示覆盖不完整，truncated 表示输出受限。
-  搜索 --help 等字面文本时，请在搜索词前加 --。
+  搜索 --help 等字面文本时，用 -- 结束选项解析；选项放在 -- 前。
   Agent 内调用 start 时，省略 --runner 则沿用调用方的 Agent 类型。
   从终端调用时须指定 --runner 或 --parent。
   省略 --runner 时继承父会话的 Agent 类型。

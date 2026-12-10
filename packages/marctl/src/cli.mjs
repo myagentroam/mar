@@ -186,7 +186,7 @@ export async function main(
         ...(error.progress === undefined ? {} : { progress: error.progress }),
         ...(error.clientMessageId === undefined ? {} : { clientMessageId: error.clientMessageId })
       };
-      if (args?.json === true || (args === undefined && argv.includes('--json')))
+      if (args?.json ?? error.json ?? (args === undefined && argv.includes('--json')))
         writeLine(stdout, JSON.stringify({ error: failure }));
       else {
         writeLine(stderr, program + ': ' + failure.message + ' [' + failure.code + ']');

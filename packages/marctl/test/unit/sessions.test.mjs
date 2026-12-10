@@ -103,17 +103,46 @@ test('search without a current Session requires an explicit scope and does not s
   assert.match(output[0].error.message, /--all/u);
 });
 
-test('history search can take an option-shaped literal without interpreting it as an option', () => {
+test('history search follows the standard end-of-options rule', () => {
   for (const query of ['--all', '--help', '-h', '--']) {
-    const args = parseArgs(['agents', 'search', '--', query, '--session', 'child', '--json']);
+    const args = parseArgs(['agents', 'search', '--session', 'child', '--json', '--', query]);
     assert.equal(args.query, query);
     assert.equal(args.sessionId, 'child');
     assert.equal(args.all, undefined);
     assert.equal(args.json, true);
   }
+  assert.equal(parseArgs(['agents', 'search', '--', '--json']).json, undefined);
   assert.equal(parseArgs(['agents', 'search', '--help']).help, true);
+  assert.equal(parseArgs(['agents', 'search', '-h']).help, true);
   assert.throws(() => parseArgs(['agents', 'search', '--all']));
   assert.throws(() => parseArgs(['agents', 'search', '--']));
+  assert.throws(() => parseArgs(['agents', 'search', '--', '--help', '--all']));
+  assert.throws(() => parseArgs(['agents', 'search', '--all', 'needle', '--all']));
+  assert.throws(() => parseArgs(['agents', 'search', 'needle', '--unknown']));
+});
+
+test('history search parse errors only emit JSON when requested before the terminator', async () => {
+  const stdout = [];
+  const stderr = [];
+  const invoke = (...argv) =>
+    main(['agents', 'search', ...argv], {
+      env,
+      client: { sessionCommand: () => assert.fail('Invalid arguments must not scan') },
+      stdout: { write: (line) => stdout.push(line) },
+      stderr: { write: (line) => stderr.push(line) }
+    });
+  assert.equal(await invoke('--', '--json', 'extra'), 2);
+  assert.equal(stdout.length, 0);
+  assert.match(stderr.join(''), /MARCTL_SESSION_INPUT_INVALID/u);
+  assert.equal(await invoke('--session', '--', '--json'), 2);
+  assert.equal(await invoke('--session=--json', '--unknown'), 2);
+  assert.equal(stdout.length, 0);
+  assert.equal(await invoke('--json', '--unknown'), 2);
+  assert.equal(await invoke('--limit', '--json', 'needle'), 2);
+  assert.deepEqual(
+    stdout.map((line) => JSON.parse(line).error.code),
+    ['MARCTL_SESSION_INPUT_INVALID', 'MARCTL_SESSION_INPUT_INVALID']
+  );
 });
 
 test('SIGINT cancels an in-flight history search using a fresh request and exits 130', async () => {
