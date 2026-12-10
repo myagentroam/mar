@@ -204,6 +204,7 @@ defineExpose({ focus: () => nextTick(() => input.value?.focus()) });
           role="searchbox"
           type="text"
           name="query"
+          clearable
           autocomplete="off"
           autocorrect="off"
           autocapitalize="none"

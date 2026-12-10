@@ -366,6 +366,23 @@ for (const mobile of [false, true]) {
     await expect(results).toHaveCount(1);
     expect(scopedSearches).toBe(1);
     expect(workspaceSearches).toBe(0);
+
+    await search.focus();
+    const clearSearch = aside.getByRole('button', { name: '清空', exact: true });
+    await expect(clearSearch).toBeVisible();
+    await clearSearch.click();
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue('');
+    await expect(clearSearch).toBeHidden();
+    await expect(results).toHaveCount(0);
+    await search.press('Enter');
+    expect(scopedSearches).toBe(1);
+    expect(workspaceSearches).toBe(0);
+
+    await search.fill(needle);
+    await search.press('Enter');
+    await expect(results).toHaveCount(1);
+    expect(scopedSearches).toBe(2);
     await results.first().click();
     await expect(page.locator('[data-history-item="item-7"]')).toBeInViewport();
     if (mobile) {
