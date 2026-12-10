@@ -54,14 +54,17 @@ export async function readRecordsAtPositions(
 /** Read only the prefix needed by discovery; never load the entire transcript. */
 export async function* readRecordsFromHead(
   path: string,
-  encoding = 1
+  encoding = 1,
+  signal?: AbortSignal
 ): AsyncGenerator<SessionRecord> {
+  signal?.throwIfAborted();
   const handle = await open(path, 'r');
   try {
     const { size } = await handle.stat();
     let position = 0;
     let pending: Buffer[] = [];
     while (position < size) {
+      signal?.throwIfAborted();
       const chunk = Buffer.allocUnsafe(Math.min(REVERSE_READ_CHUNK_BYTES, size - position));
       const { bytesRead } = await handle.read(
         chunk,

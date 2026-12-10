@@ -123,6 +123,9 @@ describe('Node Workbench history projection and pagination', () => {
     const readMatches = vi
       .spyOn(marAgentClient, 'scanPersistedHistory')
       .mockImplementation(runner.scanPersistedHistory.bind(runner));
+    vi.spyOn(marAgentClient, 'historyCursorAfter').mockImplementation(
+      runner.historyCursorAfter.bind(runner)
+    );
     vi.spyOn(nativeSessionProjectionService, 'discoverWorkspace').mockResolvedValue([]);
     const store = await JsonlSessionStore.open(root);
     let nativeId: string;
@@ -220,6 +223,21 @@ describe('Node Workbench history projection and pagination', () => {
     expect(window.segments.find(({ id }) => id === window.anchor!.segmentId)?.items[0]?.id).toBe(
       window.anchor!.itemId
     );
+    expect(readTurns.mock.calls.map(([session, { cursor }]) => [session.id, cursor])).toEqual([
+      [session.id, expect.any(String)]
+    ]);
+    readTurns.mockClear();
+    const newer = sessionHistoryWindowSchema.parse(
+      await operation(connector, 'session.history.window', {
+        workspaceId: workspace.id,
+        sessionId: session.id,
+        cursor: window.afterCursor!
+      })
+    );
+    expect(newer.segments.map(({ turnId }) => turnId)).toEqual(['turn-8', 'turn-9', 'turn-10']);
+    expect(readTurns.mock.calls.map(([session, { cursor }]) => [session.id, cursor])).toEqual([
+      [session.id, expect.any(String)]
+    ]);
     const groupedWindow = sessionHistoryWindowSchema.parse(
       await operation(connector, 'session.history.window', {
         workspaceId: workspace.id,
@@ -259,6 +277,7 @@ describe('Node Workbench history projection and pagination', () => {
               await accept(id!, {
                 kind: 'user',
                 recordId: 'candidate',
+                sequence: 1,
                 turnId: 'turn-2',
                 timestamp: '2026-01-01T00:00:00.000Z',
                 text: confirmed ? `${origin}Grouped collaboration match` : origin

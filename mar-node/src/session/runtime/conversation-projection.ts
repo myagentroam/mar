@@ -42,10 +42,15 @@ export function visibleConversationTurn(
 export function publicConversationTurn(turn: NodeConversationTurn): NodeConversationTurn {
   if (
     turn.pendingInitialInput === undefined &&
+    turn.historyStartSequence === undefined &&
     !turn.items.some((item) => item.historyRecordId !== undefined)
   )
     return turn;
-  const { pendingInitialInput: _pending, ...publicTurn } = turn;
+  const {
+    pendingInitialInput: _pending,
+    historyStartSequence: _historyStart,
+    ...publicTurn
+  } = turn;
   return {
     ...publicTurn,
     items: publicTurn.items.map(({ historyRecordId: _historyRecordId, ...item }) => item)

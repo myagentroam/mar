@@ -10,6 +10,7 @@ export interface SessionHistoryScanInput {
 export interface AgentSessionKeywordMatch {
   readonly kind: 'user' | 'assistant';
   readonly recordId: string;
+  readonly sequence: number;
   readonly turnId: string;
   readonly text: string;
   readonly timestamp: string;
@@ -21,6 +22,7 @@ export function historySearchMessage(record: SessionRecord): AgentSessionKeyword
     return {
       kind: 'user',
       recordId: record.recordId,
+      sequence: record.sequence,
       turnId: record.turnId,
       text: record.payload.prompt,
       timestamp: record.timestamp
@@ -37,6 +39,7 @@ export function historySearchMessage(record: SessionRecord): AgentSessionKeyword
     return {
       kind: 'assistant',
       recordId: record.recordId,
+      sequence: record.sequence,
       turnId: event.turnId,
       text: event.text,
       timestamp: event.timestamp

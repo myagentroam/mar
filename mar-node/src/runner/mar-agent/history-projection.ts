@@ -40,12 +40,14 @@ type MarAgentHistoryTurn = Omit<NodeConversationTurn, 'items'> & {
 /** Search candidates use the same public user text as the canonical MAR history. */
 export function projectMarAgentHistoryMatch({
   recordId,
+  sequence,
   timestamp,
   kind,
   text
 }: AgentSessionKeywordMatch) {
   return {
     recordId,
+    sequence,
     timestamp,
     text: kind === 'user' ? composerVisibleText(publicGoalHistoryText(text)) : text
   };
@@ -60,11 +62,12 @@ export function projectMarAgentHistory(
   const turns = new Map<string, MarAgentHistoryTurn>();
   const normalizer = new MarAgentConversationNormalizer();
   let lastTurnId: string | null = null;
-  const ensure = (turnId: string, at: number) => {
+  const ensure = (turnId: string, at: number, sequence: number) => {
     const existing = turns.get(turnId);
     if (existing) return existing;
     const created: MarAgentHistoryTurn = {
       id: turnId,
+      historyStartSequence: sequence,
       sessionId: session.id,
       runId: null,
       userItemId: null,
@@ -101,7 +104,7 @@ export function projectMarAgentHistory(
   for (const entry of entries) {
     if (entry.kind === 'user') {
       const at = Date.parse(entry.timestamp);
-      const turn = ensure(entry.turnId, at);
+      const turn = ensure(entry.turnId, at, entry.sequence);
       // SDK mailbox messages are persisted as additional turn.user records in the same Turn.
       // The first input keeps its existing identity; later inputs use their storage sequence.
       const id = marAgentHistoryUserItemId(entry.turnId, entry, turn.userItemId === null);
@@ -145,7 +148,7 @@ export function projectMarAgentHistory(
     const event = entry.event;
     if (event.turnId === undefined) continue;
     const at = Date.parse(event.timestamp);
-    const turn = ensure(event.turnId, at);
+    const turn = ensure(event.turnId, at, entry.sequence);
     if (
       event.type === 'execution.completed' ||
       event.type === 'execution.failed' ||

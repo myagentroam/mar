@@ -266,6 +266,20 @@ it('reads rotated segments once and selects only the readable generation after r
     expect(await scan(session.id)).toEqual([newer, older]);
     const appended = await append('turn-three');
     expect(await scan(session.id)).toEqual([newer, appended, older]);
+    expect(
+      await store.historyBoundaryAfter(session.id, { sequence: older.sequence, newerTurns: 1 })
+    ).toBe(appended.sequence);
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+      expect(
+        await store.historyBoundaryAfter(session.id, { sequence: newer.sequence, newerTurns: 0 })
+      ).toBe(appended.sequence);
+      expect(parse.mock.results.some((result) => result.value?.type === 'large.record')).toBe(
+        false
+      );
+    } finally {
+      parse.mockRestore();
+    }
     const fork = await store.forkSession(session.id, {
       title: 'Fork',
       boundaryTurnId: 'turn-one'
@@ -274,6 +288,9 @@ it('reads rotated segments once and selects only the readable generation after r
       expect.objectContaining({ sessionId: fork.id, turnId: 'turn-one' })
     ]);
     await store.rollbackSession(session.id, { boundaryTurnId: 'turn-one' });
+    expect(
+      await store.historyBoundaryAfter(session.id, { sequence: newer.sequence, newerTurns: 0 })
+    ).toBeUndefined();
     expect(await scan(session.id)).toEqual([older]);
   } finally {
     await store.close();

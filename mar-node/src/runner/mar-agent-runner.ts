@@ -708,6 +708,19 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
     input.signal.throwIfAborted();
   }
 
+  async historyCursorAfter(
+    session: NodeAgentSession,
+    input: { readonly sequence: number; readonly newerTurns: number; readonly signal: AbortSignal }
+  ): Promise<string | undefined> {
+    if (session.externalSessionId === null) return undefined;
+    const catalog = await openAgentSessionCatalog({ homeDirectory: this.homeDirectory });
+    try {
+      return await catalog.historyCursorAfter(session.externalSessionId, input);
+    } finally {
+      await catalog.close();
+    }
+  }
+
   override async readOfficialConversation(
     session: NodeAgentSession,
     input: { readonly cursor?: string; readonly limit?: number }

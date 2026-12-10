@@ -1997,6 +1997,58 @@ export class JsonlSessionStore implements SessionStore {
       return this.#shared.historyPages.read(meta, input, () => this.#segmentPaths(sessionId, meta));
     });
   }
+
+  async historyBoundaryAfter(
+    sessionId: string,
+    {
+      sequence,
+      newerTurns,
+      signal
+    }: {
+      readonly sequence: number;
+      readonly newerTurns: number;
+      readonly signal?: AbortSignal;
+    }
+  ): Promise<number | undefined> {
+    return withSessionReadPin(
+      this.#sessionRoot(sessionId),
+      async () => {
+        signal?.throwIfAborted();
+        await this.#refreshIndex();
+        const meta = this.#shared.index.sessions.find((item) => item.id === sessionId);
+        if (!meta) throw new AgentError('MAR_AGENT_SESSION_NOT_FOUND', 'Session was not found.');
+        const indexed = meta.segments?.find(
+          (segment) => segment.firstSequence <= sequence && sequence <= segment.lastSequence
+        );
+        // Without a known segment, leave ordinary paging in charge instead of scanning the prefix.
+        if (!indexed) return undefined;
+        const paths = await this.#segmentPaths(sessionId, meta);
+        const start = paths.indexOf(this.#segmentPath(sessionId, indexed.number, meta));
+        if (start < 0) return undefined;
+        const turns = new Set<string>();
+        // This is a local hint, not a second traversal for unusually large Turns.
+        for (const path of paths.slice(start, start + 3)) {
+          for await (const record of readRecordsFromHead(
+            path,
+            meta.storage?.encoding ?? 1,
+            signal
+          )) {
+            signal?.throwIfAborted();
+            if (record.sequence < sequence) continue;
+            if (turns.size === 0 && (record.sequence !== sequence || record.turnId === undefined))
+              return undefined;
+            if (record.turnId === undefined || turns.has(record.turnId)) continue;
+            // The cursor is exclusive; it leaves the next Turn out of the backward read.
+            if (turns.size > newerTurns) return record.sequence;
+            turns.add(record.turnId);
+          }
+        }
+        return undefined;
+      },
+      signal === undefined ? {} : { signal }
+    );
+  }
+
   async compact(
     sessionId: string,
     input: SessionStoreCompactInput,
