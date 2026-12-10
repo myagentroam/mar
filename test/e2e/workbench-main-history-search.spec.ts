@@ -6,6 +6,7 @@ import { fulfillMockSessionWatch, json, mockConsoleApi } from './support/web-con
 // @test-covers packages/web-core/src/view/workspace/WorkspaceSessionHistorySearch.vue
 // @test-covers packages/web-core/src/service/workbench-anchored-history-service.ts
 // @test-covers packages/web-core/src/service/workspace-session-history-search-service.ts
+// @test-covers packages/web-core/src/service/conversation-history-highlight-service.ts
 // @test-covers packages/web-core/src/view/conversation/ConversationTimeline.vue
 const sessionId = 'session-1';
 const needle = 'release checklist';
@@ -13,7 +14,11 @@ const latest = 'Latest live message';
 const historyText = (index: number) =>
   index === 7 ? `The ${needle} is ready.` : `Archived message ${index}`;
 
-function segments(start: number, end: number): ConversationSegment[] {
+function segments(
+  start: number,
+  end: number,
+  textAt?: (index: number) => string
+): ConversationSegment[] {
   return Array.from({ length: end - start + 1 }, (_, offset) => {
     const index = start + offset;
     const turnId = `turn-${index}`;
@@ -42,7 +47,7 @@ function segments(start: number, end: number): ConversationSegment[] {
           startedAt,
           completedAt: startedAt,
           payload: {
-            text: index === 17 ? latest : historyText(index),
+            text: textAt?.(index) ?? (index === 17 ? latest : historyText(index)),
             model: null,
             format: 'markdown'
           }
@@ -57,11 +62,13 @@ async function openWorkspace(
   {
     hitReady,
     retryReady,
-    twoSessions
+    twoSessions,
+    theme = 'daylight'
   }: {
     hitReady?: Promise<void>;
     retryReady?: Promise<void>;
     twoSessions?: boolean;
+    theme?: 'daylight' | 'dark';
   } = {}
 ) {
   await mockConsoleApi(
@@ -75,7 +82,7 @@ async function openWorkspace(
     undefined,
     '0.16.25'
   );
-  await page.addInitScript(() => localStorage.setItem('mar.theme', 'daylight'));
+  await page.addInitScript((value) => localStorage.setItem('mar.theme', value), theme);
   await page.route('**/api/nodes/node-1/workbench-capabilities', (route) =>
     json(route, {
       manifest: {
@@ -312,6 +319,12 @@ test('Search displays an actionable hit before the scan completes and inserts a 
   }
 });
 
+function highlightedText(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    Array.from(CSS.highlights.get('mar-history-match') ?? [], (range) => range.toString())
+  );
+}
+
 test('Search restores the history viewport after switching sessions without following live output', async ({
   page
 }) => {
@@ -328,6 +341,7 @@ test('Search restores the history viewport after switching sessions without foll
   const pane = page.locator('.workspace-grid > .conversation-panel');
   const hit = pane.locator('[data-history-item="item-7"]');
   await expect(hit).toBeFocused();
+  expect(await highlightedText(page)).toEqual([needle]);
   const scroll = pane.locator('.conversation-scroll');
   const newer = pane.getByRole('button', { name: '加载更新消息', exact: true });
   await newer.click();
@@ -340,8 +354,10 @@ test('Search restores the history viewport after switching sessions without foll
   const secondSession = page.locator('.session-row').filter({ hasText: 'Second conversation' });
   await secondSession.click();
   await expect(hit).toHaveCount(0);
+  expect(await highlightedText(page)).toEqual([]);
   await firstSession.click();
   await expect(reading).toBeInViewport();
+  expect(await highlightedText(page)).toEqual([needle]);
   await expect.poll(async () => Math.abs((await offset()) - previousOffset)).toBeLessThan(3);
   await expect(hit).not.toBeFocused();
 
@@ -374,6 +390,7 @@ test('Search restores the history viewport after switching sessions without foll
   await pane.getByRole('button', { name: '回到最新', exact: true }).click();
   await expect(pane.getByText(liveText, { exact: true })).toBeInViewport();
   await expect(hit).toHaveCount(0);
+  expect(await highlightedText(page)).toEqual([]);
 
   // A restored window must not be able to resurrect an authoritatively rejected boundary.
   await result.click();
@@ -482,6 +499,160 @@ test('Search opens the main-session hit, pages in both directions and returns to
   });
 });
 
+for (const [theme, color, background] of [
+  ['daylight', 'rgb(133, 74, 0)', 'rgb(255, 243, 222)'],
+  ['dark', 'rgb(248, 203, 114)', 'rgb(48, 38, 25)']
+] as const) {
+  test(`Search highlights only rendered words and reveals the first match in ${theme}`, async ({
+    page
+  }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 740 });
+    await openWorkspace(page, { theme });
+    await page.route('**/api/agent-sessions/session-1/history/window?**', (route) => {
+      const paragraphs = Array.from({ length: 32 }, (_, i) => `Introduction paragraph ${i + 1}.`);
+      const text = [
+        ...paragraphs,
+        'UAT 检查：RELEASE **checklist** 已就绪。',
+        `请在发布前确认 \`${needle}\`，再继续。`
+      ].join('\n\n');
+      return json(route, {
+        segments: segments(7, 8, (index) => (index === 7 ? text : `Different message: ${needle}`)),
+        anchor: { segmentId: 'segment-7', itemId: 'item-7' },
+        beforeCursor: null,
+        afterCursor: null
+      });
+    });
+    await page.keyboard.press('Control+Shift+H');
+    const aside = page.locator('.workspace-aside');
+    const search = aside.getByRole('searchbox', { name: '搜索会话历史', exact: true });
+    await search.fill(needle);
+    await search.press('Enter');
+    await aside.getByText('Release planning', { exact: true }).click();
+
+    const pane = page.locator('.workspace-grid > .conversation-panel');
+    const hit = pane.locator('[data-history-item="item-7"]');
+    await expect(hit).toBeFocused();
+    await expect(hit).toHaveCSS('outline-style', 'none');
+    await expect(hit.getByText('Introduction paragraph 1.', { exact: true })).not.toBeInViewport();
+    await expect(
+      hit.getByText('UAT 检查：RELEASE checklist 已就绪。', { exact: true })
+    ).toBeInViewport();
+    expect(await highlightedText(page)).toEqual(['RELEASE checklist', needle]);
+    const rendering = await hit
+      .locator('.agent-markdown p')
+      .filter({ hasText: 'UAT 检查' })
+      .evaluate((p) => {
+        const name = 'mar-history-match';
+        const style = getComputedStyle(p, `::highlight(${name})`);
+        const colors = [style.color, style.backgroundColor];
+        const highlight = CSS.highlights.get(name)!;
+        const measure = () => [
+          p.getBoundingClientRect().toJSON(),
+          ...Array.from(highlight).flatMap((range) =>
+            range instanceof Range
+              ? Array.from(range.getClientRects(), (rect) => rect.toJSON())
+              : []
+          )
+        ];
+        const marked = measure();
+        CSS.highlights.delete(name);
+        const unmarked = measure();
+        CSS.highlights.set(name, highlight);
+        return { colors, marked, unmarked };
+      });
+    expect(rendering.colors).toEqual([color, background]);
+    expect(rendering.marked.length).toBeGreaterThan(1);
+    expect(rendering.marked).toEqual(rendering.unmarked);
+    await pane.screenshot({
+      path: testInfo.outputPath(`history-keyword-${theme}.png`),
+      animations: 'disabled'
+    });
+  });
+}
+
+test('Search reveals the message without highlighting a hidden Markdown match or a neighboring reply', async ({
+  page
+}) => {
+  await openWorkspace(page);
+  await page.route('https://example.test/image.png', (route) =>
+    route.fulfill({
+      contentType: 'image/png',
+      body: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jfV0AAAAASUVORK5CYII=',
+        'base64'
+      )
+    })
+  );
+  await page.route('**/api/agent-sessions/session-1/history/window?**', (route) =>
+    json(route, {
+      segments: segments(7, 8, (index) =>
+        index === 7
+          ? `[Read more](https://example.test/ "${needle}")\n\nrelease ![Diagram](https://example.test/image.png)checklist`
+          : historyText(7)
+      ),
+      anchor: { segmentId: 'segment-7', itemId: 'item-7' },
+      beforeCursor: null,
+      afterCursor: null
+    })
+  );
+  await page.keyboard.press('Control+Shift+H');
+  const aside = page.locator('.workspace-aside');
+  const search = aside.getByRole('searchbox', { name: '搜索会话历史', exact: true });
+  await search.fill(needle);
+  await search.press('Enter');
+  await aside.getByText('Release planning', { exact: true }).click();
+
+  const hit = page.locator('[data-history-item="item-7"]');
+  await expect(hit).toBeFocused();
+  await expect(hit.getByRole('link', { name: 'Read more' })).toBeInViewport();
+  await expect(hit.getByRole('img', { name: 'Diagram' })).toHaveCount(1);
+  expect(await highlightedText(page)).toEqual([]);
+});
+
+for (const [label, tag, text, count] of [
+  ['code block', 'pre', `\`\`\`text\n${'x'.repeat(250)} ${needle}\n\`\`\``, 1],
+  [
+    'table',
+    'table',
+    `| Context | Match |\n| --- | --- |\n| ${'x'.repeat(250)} | release **checklist** |\n\n${needle}`,
+    2
+  ]
+] as const) {
+  test(`Search brings the first match inside a horizontally scrollable ${label} into view`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openWorkspace(page);
+    await page.route('**/api/agent-sessions/session-1/history/window?**', (route) =>
+      json(route, {
+        segments: segments(7, 7, () => text),
+        anchor: { segmentId: 'segment-7', itemId: 'item-7' },
+        beforeCursor: null,
+        afterCursor: null
+      })
+    );
+    await page.keyboard.press('Control+Shift+H');
+    const aside = page.locator('.workspace-aside');
+    const search = aside.getByRole('searchbox', { name: '搜索会话历史', exact: true });
+    await search.fill(needle);
+    await search.press('Enter');
+    await aside.getByText('Release planning', { exact: true }).click();
+
+    const scroller = page.locator(`[data-history-item="item-7"] ${tag}`);
+    await expect(scroller).toBeInViewport();
+    expect(await highlightedText(page)).toEqual(Array<string>(count).fill(needle));
+    const geometry = await scroller.evaluate((element) => {
+      const range = [...CSS.highlights.get('mar-history-match')!][0] as Range;
+      const { left, right } = range.getBoundingClientRect();
+      const start = element.getBoundingClientRect().left + element.clientLeft;
+      return { left, right, start, width: element.clientWidth, scrolled: element.scrollLeft };
+    });
+    expect(geometry.scrolled).toBeGreaterThan(0);
+    expect(geometry.left).toBeGreaterThanOrEqual(geometry.start - 1);
+    expect(geometry.right).toBeLessThanOrEqual(geometry.start + geometry.width + 1);
+  });
+}
+
 test('Search opens and focuses only the matching message in a folded Agent collaboration group', async ({
   page
 }) => {
@@ -522,6 +693,7 @@ test('Search opens and focuses only the matching message in a folded Agent colla
   const hit = pane.locator('[data-history-item="item-7"]');
   await expect(hit).toBeFocused();
   await expect(hit.locator('.collaboration-message-content')).toContainText(historyText(7));
+  expect(await highlightedText(page)).toEqual([needle]);
   const sibling = pane
     .locator('details.agent-collaboration-message')
     .filter({ hasText: 'A different message' });
@@ -636,4 +808,5 @@ test('Mobile session-history search retries automatic continuation and invalidat
   await hit.click();
   await expect(aside).toBeHidden();
   await expect(pane.locator('[data-history-item="item-7"]')).toBeInViewport();
+  expect(await highlightedText(page)).toEqual([needle]);
 });

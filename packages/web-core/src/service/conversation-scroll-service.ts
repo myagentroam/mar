@@ -1,5 +1,6 @@
 import { nextTick, ref } from 'vue';
 import type { ConversationHistoryAnchor, ConversationHistoryPosition } from '../model/workbench.js';
+import { firstHistoryMatch } from './conversation-history-highlight-service.js';
 
 const FOLLOW_THRESHOLD_PX = 28;
 const LOAD_OLDER_THRESHOLD_PX = 48;
@@ -263,7 +264,22 @@ export function createConversationScrollService() {
       `[data-history-segment="${CSS.escape(anchor.segmentId)}"][data-history-item="${CSS.escape(anchor.itemId)}"]`
     );
     if (!current || !item) return;
-    const bounds = item.getBoundingClientRect();
+    // A long reply can begin well above the matched words. Non-visible matches still reveal the message.
+    const match = firstHistoryMatch(item);
+    const bounds = match?.bounds ?? item.getBoundingClientRect();
+    if (match) {
+      const scroller = match.range.startContainer.parentElement?.closest<HTMLElement>('pre,table');
+      if (scroller && item.contains(scroller) && scroller.scrollWidth > scroller.clientWidth) {
+        // Reveal a clipped match on its own inline axis; the Main pane moves only vertically.
+        const left = scroller.getBoundingClientRect().left + scroller.clientLeft;
+        const right = left + scroller.clientWidth;
+        const fullMatch = match.range.getBoundingClientRect();
+        const inlineBounds = fullMatch.width <= scroller.clientWidth ? fullMatch : bounds;
+        if (inlineBounds.left < left || fullMatch.width > scroller.clientWidth)
+          scroller.scrollLeft += inlineBounds.left - left;
+        else if (inlineBounds.right > right) scroller.scrollLeft += inlineBounds.right - right;
+      }
+    }
     current.scrollTop +=
       bounds.top -
       current.getBoundingClientRect().top -

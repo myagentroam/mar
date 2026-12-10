@@ -99,6 +99,7 @@ async function openHit(hit: SessionHistorySearchHit): Promise<void> {
         hit.messageRef !== undefined
           ? { messageRef: hit.messageRef }
           : { segmentId: hit.segmentId, itemId: hit.itemId },
+      historyMatch: hit.snippet.match,
       markReadAfterOpen: true,
       isHistoryHitCurrent
     });

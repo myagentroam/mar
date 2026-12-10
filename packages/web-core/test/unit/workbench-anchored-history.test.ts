@@ -147,8 +147,10 @@ describe('Anchored Workspace history', () => {
     try {
       f.request.mockResolvedValueOnce(window([7, 8, 9], 'before', 'after'));
       await (
-        await f.service.prepare(workspace, 'session', hit)
+        await f.service.prepare(workspace, 'session', hit, 'needle')
       )(() => true);
+      expect(f.service.anchor.value).toEqual({ ...hit, match: 'needle' });
+      expect(f.request.mock.calls[0]?.[0]).not.toContain('needle');
       f.request.mockResolvedValueOnce(window([4, 5, 6], 'earlier'));
       await f.service.loadOlder();
       const snapshot = f.service.capture()!;
@@ -156,6 +158,7 @@ describe('Anchored Workspace history', () => {
       expect(f.service.capture()).toBeUndefined();
       f.sessionId.value = 'session';
       const position = f.service.restore(snapshot);
+      expect(f.service.anchor.value?.match).toBe('needle');
       expect(f.service.turns.value?.map(({ id }) => id)).toEqual(
         [4, 5, 6, 7, 8, 9].map((id) => `segment-${id}`)
       );

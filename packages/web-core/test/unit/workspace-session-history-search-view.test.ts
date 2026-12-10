@@ -305,6 +305,7 @@ describe('Workspace session history search view', () => {
 
       expect(openSession).toHaveBeenCalledWith('session-a', {
         historyAnchor: { segmentId: 'segment-a', itemId: 'item-a' },
+        historyMatch: 'needle',
         markReadAfterOpen: true,
         isHistoryHitCurrent: expect.any(Function)
       });

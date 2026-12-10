@@ -86,6 +86,7 @@ type EventOptions = Parameters<typeof createWorkbenchEventProjectionService>[0];
 
 export interface WorkspacePaneOpenOptions {
   readonly historyAnchor?: ConversationHistoryTarget;
+  readonly historyMatch?: string;
   readonly isHistoryHitCurrent?: () => boolean;
   readonly throwOnFailure?: boolean;
   readonly preserveMobileWorkspaceSurface?: boolean;
@@ -1487,7 +1488,12 @@ export function createWorkspaceSessionPaneOpening(input: {
         current(requestId, nodeId, selectedId, workspaceId) &&
         (openOptions.isHistoryHitCurrent?.() ?? true);
       try {
-        reveal = await input.anchoredHistory.prepare(workspace, sessionId, anchor);
+        reveal = await input.anchoredHistory.prepare(
+          workspace,
+          sessionId,
+          anchor,
+          openOptions.historyMatch
+        );
       } catch (error) {
         if (isCurrent()) throw error;
         return;
