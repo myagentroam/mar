@@ -49,7 +49,7 @@ Scroll upward to the top of the conversation to load earlier messages. Earlier c
 
 Use the session list to reopen, rename, pin, reorder, or delete sessions. On supported Nodes, title search can find sessions in the current Workspace even if they have not been loaded into the list. Clear the search to restore the normal list. Search and pagination stay within the selected Workspace. Deleting a session also permanently deletes all of its child sessions at every level. This cannot be undone, but it does not delete Workspace files.
 
-Working sessions hide Delete. If a session starts working during deletion confirmation, the operation is not submitted. Rename and Pin remain available.
+Working sessions hide Delete. If a session starts working during deletion confirmation, the operation is not submitted. After a delete request is sent, message submission for that session is blocked for up to eight seconds. The timeout does not cancel the delete request. Rename and Pin remain available.
 
 On supported Nodes, choose **Session Prompt** from an existing session's More menu to save multiline instructions of up to 20,000 characters. Leave it blank and save to clear it. The setting belongs only to that session and survives reopening or a Node restart. It is appended after the sender's shared and Agent-specific personal instructions, without replacing account settings or appearing as an ordinary message.
 

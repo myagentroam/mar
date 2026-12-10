@@ -33,7 +33,7 @@ When sending in a workspace or directly in an existing hosted conversation, the 
 
 In an existing ordinary session, a timeout or unknown network outcome preserves the draft. Sending the unchanged draft again reuses the original message identity. Within its bounded in-process retention window, Node returns the original acceptance result without executing again, even if that Run has ended. After a Node restart, record eviction, or explicit history clearing/session deletion, a manual retry can still execute twice; check the session history and actual outcome first. This guarantee does not cover the first request that creates a session and is not permanent deduplication.
 
-For direct MAR Agent sends in Workspace and hosted conversations, the send is confirmed once the message is written, without waiting for the model to start. Selecting **Stop** halts execution without withdrawing a message that has been written.
+For direct MAR Agent sends in Workspace and hosted conversations, the send is confirmed once the message is written, without waiting for the model to start. Selecting **Stop** halts execution without withdrawing a message that has been written. In a workspace, if the stop request has not returned after eight seconds and **Stop** is still available, you can retry. This does not cancel the original request.
 
 An idle session starts a sent message immediately and displays it in the conversation. During a run, an ordinary message first appears in the queue above the editor and enters the conversation when execution begins. Selecting Stop enters the stopping state and pauses the session queue; confirm the outcome before resuming or changing the queue.
 

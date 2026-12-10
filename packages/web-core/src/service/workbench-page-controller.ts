@@ -649,7 +649,6 @@ export function createWorkbenchPageController<
   });
   const mainPane = mainPaneOwner.state;
   const asidePane = asidePaneOwner.state;
-  const submissionService = mainPane.submission;
 
   const {
     skillTokens: composerSkillTokens,
@@ -1171,7 +1170,7 @@ export function createWorkbenchPageController<
 
   const workbenchEntityActions = createWorkbenchEntityService({
     canDeleteSession,
-    beginSubmission: submissionService.begin,
+    submissions: submissionOwner,
     workspaceTarget,
     request,
     renewCsrfToken,

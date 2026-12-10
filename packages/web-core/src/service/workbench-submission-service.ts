@@ -1,7 +1,7 @@
 import { computed, ref, shallowRef, type Ref } from 'vue';
 import type { DraftTarget } from './session-draft-service.js';
 
-// Expiring the Composer admission unlocks editing without cancelling the in-flight request.
+// Timed Workbench submissions expire locally without cancelling the in-flight request.
 const SUBMISSION_TIMEOUT_MS = 8_000;
 
 export function sessionSubmissionContext(sessionId: string | undefined): string {
@@ -66,11 +66,7 @@ export function createWorkbenchSubmissionOwner() {
       void revision.value;
       return groupFor(slot() ?? emptySlot);
     });
-    function begin(
-      context?: string,
-      onTimeout?: () => void,
-      timeoutMs: number | null = SUBMISSION_TIMEOUT_MS
-    ) {
+    function acquire(context: string | undefined, timed: boolean, onTimeout?: () => void) {
       const current = group.value;
       if (current.tokens.value.length !== 0) return undefined;
       const token: Token = { group: current, context, active: true };
@@ -84,10 +80,10 @@ export function createWorkbenchSubmissionOwner() {
       }
       current.tokens.value = [...current.tokens.value, token];
       finishes.add(finish);
-      if (timeoutMs !== null)
+      if (timed)
         token.timeout = setTimeout(() => {
           if (finish()) onTimeout?.();
-        }, timeoutMs);
+        }, SUBMISSION_TIMEOUT_MS);
       return finish;
     }
     return {
@@ -95,7 +91,9 @@ export function createWorkbenchSubmissionOwner() {
       context: computed(
         () => group.value.tokens.value.find((token) => token.context !== undefined)?.context
       ),
-      begin
+      begin: (context?: string, onTimeout?: () => void) => acquire(context, true, onTimeout),
+      // History mutations must stay exclusive until their authoritative result settles.
+      beginUntilSettled: (context?: string) => acquire(context, false)
     };
   }
   function transfer(

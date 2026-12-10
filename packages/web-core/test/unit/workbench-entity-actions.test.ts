@@ -5,7 +5,7 @@ const dialogs = vi.hoisted(() => ({ prompt: vi.fn(), confirm: vi.fn() }));
 vi.mock('../../src/service/message-box-service.js', () => ({ MarMessageBox: dialogs }));
 import { createWorkbenchEntityService } from '../../src/service/workbench-entity-service.js';
 import { createWorkbenchEntityController } from '../../src/service/workbench-entity-controller.js';
-import { createWorkbenchSubmissionService } from '../../src/service/workbench-submission-service.js';
+import { createWorkbenchSubmissionOwner } from '../../src/service/workbench-submission-service.js';
 import { createWorkspaceViewCacheService } from '../../src/service/workspace-view-cache-service.js';
 import { localePreferenceService } from '../../src/service/locale-preference-service.js';
 import { ApiError } from '../../src/util/api-error.js';
@@ -18,7 +18,17 @@ function state(
   const renewCsrfToken = vi.fn().mockResolvedValue('renewed');
   const notice = vi.fn();
   const canDeleteSession = vi.fn(() => true);
-  const submission = createWorkbenchSubmissionService();
+  const submissions = createWorkbenchSubmissionOwner();
+  const bindSession = (sessionId: string) =>
+    submissions.bind(() =>
+      submissions.forTarget({
+        kind: 'session',
+        nodeId: 'node',
+        workspaceId: 'workspace',
+        sessionId
+      })
+    );
+  const selected = bindSession('selected');
   const service = createWorkbenchEntityService({
     workspaceTarget: workspaceTargetRef(ref('node')),
     request: async <T>(path: string, init?: RequestInit) => (await request(path, init)) as T,
@@ -27,7 +37,7 @@ function state(
     nodeLabel: (value) => value.id,
     sessionTitle: (value) => value.id,
     canDeleteSession,
-    beginSubmission: submission.begin,
+    submissions,
     notice,
     errorMessage: String
   });
@@ -37,7 +47,8 @@ function state(
     renewCsrfToken,
     notice,
     canDeleteSession,
-    submission
+    bindSession,
+    selected
   };
 }
 
@@ -214,23 +225,27 @@ describe('Public workbench entity actions', () => {
     }
   );
 
-  it('releases the shared submission gate after five seconds without ending session deletion', async () => {
+  it('blocks submissions only for the deleted session and releases its gate after eight seconds', async () => {
     vi.useFakeTimers();
     dialogs.confirm.mockResolvedValue('confirm');
     const response = Promise.withResolvers<void>();
     const request = vi.fn(() => response.promise);
     const current = state(request);
+    const target = current.bindSession('session');
     const deletion = current.service.deleteSession({
       id: 'session',
+      workspaceId: 'workspace',
       runner: 'mar-agent'
     } as Session);
     try {
       await Promise.resolve();
       expect(request).toHaveBeenCalledOnce();
-      vi.advanceTimersByTime(4_999);
-      expect(current.submission.pending.value).toBe(true);
+      expect(current.selected.pending.value).toBe(false);
+      expect(target.begin('session:session')).toBeUndefined();
+      vi.advanceTimersByTime(7_999);
+      expect(target.pending.value).toBe(true);
       vi.advanceTimersByTime(1);
-      expect(current.submission.pending.value).toBe(false);
+      expect(target.pending.value).toBe(false);
       expect(current.loading.value).toBe(true);
     } finally {
       response.resolve();
@@ -239,6 +254,25 @@ describe('Public workbench entity actions', () => {
     }
     expect(await deletion).toBe(true);
     expect(current.loading.value).toBe(false);
+  });
+
+  it('does not delete a session while its own submission gate is occupied', async () => {
+    dialogs.confirm.mockResolvedValue('confirm');
+    const request = vi.fn();
+    const current = state(request);
+    const finish = current.bindSession('session').begin('session:session')!;
+    try {
+      expect(
+        await current.service.deleteSession({
+          id: 'session',
+          workspaceId: 'workspace',
+          runner: 'mar-agent'
+        } as Session)
+      ).toBe(false);
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      finish();
+    }
   });
 
   it('does not send a request when confirmation is cancelled', async () => {

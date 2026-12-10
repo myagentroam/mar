@@ -53,7 +53,7 @@ function fixture() {
     confirmRollback: confirm,
     request: request as never,
     sessionPathId: encodeURIComponent,
-    beginSubmission: (context) => submission.begin(context, undefined, null),
+    beginSubmission: submission.beginUntilSettled,
     draft: {
       read: () => draft,
       restore: (text) => {

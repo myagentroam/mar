@@ -7,10 +7,10 @@ import type { NodeSummary, Session } from '../model/workbench.js';
 import { translate } from './locale-preference-service.js';
 import { runnerLabel } from '../util/workbench-presentation.js';
 import { errorCode } from '../util/api-error.js';
-import type { createWorkbenchSubmissionService } from './workbench-submission-service.js';
-
-// Deleting a session shares the Composer gate, not the message submission window.
-const SESSION_DELETE_SUBMISSION_TIMEOUT_MS = 5_000;
+import {
+  sessionSubmissionContext,
+  type createWorkbenchSubmissionOwner
+} from './workbench-submission-service.js';
 
 export function createWorkbenchEntityService(options: {
   readonly workspaceTarget: Readonly<Ref<WorkspaceTarget | undefined>>;
@@ -20,7 +20,10 @@ export function createWorkbenchEntityService(options: {
   readonly nodeLabel: (node: NodeSummary) => string;
   readonly sessionTitle: (session: Session) => string;
   readonly canDeleteSession?: (session: Session) => boolean;
-  readonly beginSubmission?: ReturnType<typeof createWorkbenchSubmissionService>['begin'];
+  readonly submissions: Pick<
+    ReturnType<typeof createWorkbenchSubmissionOwner>,
+    'bind' | 'forTarget'
+  >;
   readonly notice: MessageFeedback;
   readonly errorMessage: (error: unknown) => string;
 }) {
@@ -257,12 +260,17 @@ export function createWorkbenchEntityService(options: {
       options.canDeleteSession?.(session) === false
     )
       return false;
-    const finishSubmission = options.beginSubmission?.(
-      `session:${session.id}`,
-      undefined,
-      SESSION_DELETE_SUBMISSION_TIMEOUT_MS
-    );
-    if (options.beginSubmission !== undefined && finishSubmission === undefined) return false;
+    // A list action can delete a session that is not selected in either Composer pane.
+    const slot = options.submissions.forTarget({
+      kind: 'session',
+      nodeId,
+      workspaceId: session.workspaceId,
+      sessionId: session.id
+    });
+    const finishSubmission = options.submissions
+      .bind(() => slot)
+      .begin(sessionSubmissionContext(session.id));
+    if (finishSubmission === undefined) return false;
     loading.value = true;
     try {
       await options.request(
@@ -281,7 +289,7 @@ export function createWorkbenchEntityService(options: {
       );
       return false;
     } finally {
-      finishSubmission?.();
+      finishSubmission();
       loading.value = false;
     }
   }

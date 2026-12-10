@@ -254,9 +254,9 @@ describe('shared Workbench state composition', () => {
     main.draft.input.value = 'main';
     aside.draft.input.value = 'aside';
     expect(main.draft.input.value).toBe('main');
-    const finish = main.submission.begin('session:same', undefined, null)!;
+    const finish = main.submission.beginUntilSettled('session:same')!;
     expect(aside.submission.pending.value).toBe(true);
-    expect(aside.submission.begin('session:same', undefined, null)).toBeUndefined();
+    expect(aside.submission.beginUntilSettled('session:same')).toBeUndefined();
     asideTarget.value = undefined;
     expect(main.draft.input.value).toBe('main');
     expect(main.submission.pending.value).toBe(true);
@@ -1239,7 +1239,7 @@ describe('shared Workbench state composition', () => {
       expect(aside.pending.value).toBe(false);
       expect(main.pending.value).toBe(true);
 
-      vi.advanceTimersByTime(4_999);
+      vi.advanceTimersByTime(7_999);
       expect(main.pending.value).toBe(true);
       vi.advanceTimersByTime(1);
       expect(main.pending.value).toBe(false);
@@ -1300,7 +1300,7 @@ describe('shared Workbench state composition', () => {
           errorMessage: String
         })
       )!;
-      const finishSend = pane.submission.begin('session:old', undefined, null)!;
+      const finishSend = pane.submission.beginUntilSettled('session:old')!;
       const stopping = controls.stopActiveRun();
       expect(controls.pending.value).toBe(true);
       if (change === 'switch') {
@@ -1357,13 +1357,13 @@ describe('shared Workbench state composition', () => {
       attachments,
       onConversationOverflow: vi.fn()
     });
-    const finishDraft = main.submission.begin('session:draft', undefined, null)!;
-    const finishOther = aside.submission.begin('session:created', undefined, null)!;
+    const finishDraft = main.submission.beginUntilSettled('session:draft')!;
+    const finishOther = aside.submission.beginUntilSettled('session:created')!;
     expect(finishOther).toBeDefined();
     const otherWorkspace = submissions.bind(() =>
       submissions.forTarget({ ...session, workspaceId: 'other-workspace' })
     );
-    const finishOtherWorkspace = otherWorkspace.begin('session:created', undefined, null)!;
+    const finishOtherWorkspace = otherWorkspace.beginUntilSettled('session:created')!;
     expect(finishOtherWorkspace).toBeDefined();
     const slot = drafts.forTarget(workspace);
     main
@@ -1371,7 +1371,7 @@ describe('shared Workbench state composition', () => {
       .createdSession({ id: session.sessionId, workspaceId: session.workspaceId });
     expect(drafts.forTarget(session).input).toBe(slot.input);
     expect(main.submission.pending.value).toBe(false);
-    const finishNewWorkspace = main.submission.begin('session:draft', undefined, null)!;
+    const finishNewWorkspace = main.submission.beginUntilSettled('session:draft')!;
     expect(finishNewWorkspace).toBeDefined();
     asideTarget.value = session;
     expect(aside.submission.pending.value).toBe(true);
@@ -1379,7 +1379,7 @@ describe('shared Workbench state composition', () => {
     expect(aside.submission.pending.value).toBe(false);
     expect(main.submission.pending.value).toBe(true);
     expect(finishNewWorkspace()).toBe(true);
-    const finishMigrated = aside.submission.begin('session:created', undefined, null)!;
+    const finishMigrated = aside.submission.beginUntilSettled('session:created')!;
     mainTarget.value = session;
     expect(main.submission.pending.value).toBe(true);
     expect(main.submission.context.value).toBe('session:created');
@@ -1414,14 +1414,14 @@ describe('shared Workbench state composition', () => {
     pane.attachments.add([new File(['next'], 'next.txt')]);
     const unsent = pane.attachments.attachments.value[0]!;
     const first = pane.captureDraft()!;
-    const finishFirst = pane.submission.begin('session:draft', undefined, null)!;
+    const finishFirst = pane.submission.beginUntilSettled('session:draft')!;
     // Timeout releases admission, but the first request can still return after a retry starts.
     finishFirst();
     const retry = pane.captureDraft()!;
-    const finishRetry = pane.submission.begin('session:draft', undefined, null)!;
+    const finishRetry = pane.submission.beginUntilSettled('session:draft')!;
     first.createdSession({ id: 'first', workspaceId: 'w' });
     expect(pane.submission.pending.value).toBe(false);
-    const finishNewer = pane.submission.begin('session:draft', undefined, null)!;
+    const finishNewer = pane.submission.beginUntilSettled('session:draft')!;
     expect(finishNewer).toBeDefined();
     retry.createdSession({ id: 'retry', workspaceId: 'w' });
     expect(pane.submission.pending.value).toBe(true);
@@ -1430,7 +1430,7 @@ describe('shared Workbench state composition', () => {
       attachments.forTarget(() => ({ ...target.value, kind: 'session', sessionId: 'first' }))
         .attachments.value
     ).toEqual([unsent]);
-    expect(pane.submission.begin('session:draft', undefined, null)).toBeUndefined();
+    expect(pane.submission.beginUntilSettled('session:draft')).toBeUndefined();
     expect(finishRetry()).toBe(true);
     expect(pane.submission.pending.value).toBe(true);
     expect(finishNewer()).toBe(true);

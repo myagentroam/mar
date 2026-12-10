@@ -727,7 +727,7 @@ export function createWorkspaceSessionPaneState(options: {
             : { nodeId: target.nodeId, session };
         },
         currentRevision: conversation.currentDetailRequest,
-        beginSubmission: (context) => submission.begin(context, undefined, null),
+        beginSubmission: submission.beginUntilSettled,
         draft: {
           read: () => draft.input.value,
           restore: (text) => {
