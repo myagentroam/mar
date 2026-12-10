@@ -19,6 +19,7 @@ import { createTerminalService } from '../../service/terminal-service.js';
 import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
 import { themePreferenceService } from '../../service/theme-preference-service.js';
 import type { OpenWorkbenchNodeStream } from '../../service/workbench-node-connection-service.js';
+import { preventNativeContextMenu } from '../../util/context-menu.js';
 
 const props = defineProps<{
   readonly terminalId: string;
@@ -108,11 +109,8 @@ function preventTerminalRightMouseDown(event: MouseEvent): void {
   if (event.button === 2) event.stopPropagation();
 }
 function openContextMenu(event: MouseEvent): void {
-  const pointerType = (event as PointerEvent).pointerType;
-  if (event.button !== 2 || (pointerType !== undefined && pointerType !== 'mouse')) return;
-  event.preventDefault();
+  if (xterm === undefined || !preventNativeContextMenu(event)) return;
   event.stopPropagation();
-  if (xterm === undefined) return;
   closeContextMenu();
   contextMenu.value = {
     x: event.clientX,

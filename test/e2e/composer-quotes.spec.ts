@@ -43,6 +43,27 @@ async function rightClickFileBody(editor: Locator) {
     .first()
     .click({ button: 'right', position: { x: 8, y: 8 } });
 }
+async function dispatchTouchContextMenu(target: Locator) {
+  return target.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    const event = new PointerEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      pointerType: 'touch',
+      clientX: rect.left + 8,
+      clientY: rect.top + 8
+    });
+    return !element.dispatchEvent(event);
+  });
+}
+async function chromiumTouchHold(page: Page, point: { x: number; y: number }) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+  // Let Chromium recognize a long hold rather than injecting a DOM contextmenu.
+  await new Promise((resolve) => setTimeout(resolve, 900));
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+}
 async function observeClipboardWrites(page: Page, context: BrowserContext) {
   if (context.browser()?.browserType().name() !== 'webkit') {
     await grantClipboardPermissions(context, { origin: fixture.url });
@@ -970,31 +991,21 @@ for (const pointerType of ['mouse', 'touch', 'pen', 'missing']) {
           pointerY: event.clientY
         };
       }, pointerType);
-    if (pointerType === 'mouse') {
-      await expect(bubble).toHaveCount(0);
-      expect(outcome).toMatchObject({ dispatched: false, defaultPrevented: true });
-      await expect
-        .poll(
-          async () =>
-            (await page.getByRole('menu', { name: 'Quote', exact: true }).boundingBox())?.y ?? -1
-        )
-        .toBeGreaterThanOrEqual(Math.floor(outcome.pointerY));
-      await page.getByRole('menuitem', { name: 'Quote', exact: true }).click();
-      expect(await result(page, 'references')).toMatchObject([
-        { source: 'assistant', text: 'Select this reply excerpt.' }
-      ]);
-    } else {
-      expect(outcome).toMatchObject({ dispatched: true, defaultPrevented: false });
-      await expect(bubble).toBeVisible();
-      await expect(page.getByRole('menu', { name: 'Quote', exact: true })).toHaveCount(0);
-      expect(await page.evaluate(() => window.getSelection()!.toString())).toBe(
-        'Select this reply excerpt.'
-      );
-      await bubble.getByRole('button', { name: 'Quote', exact: true }).click();
-      expect(await result(page, 'references')).toMatchObject([
-        { source: 'assistant', text: 'Select this reply excerpt.' }
-      ]);
-    }
+    await expect(bubble).toHaveCount(0);
+    expect(outcome).toMatchObject({ dispatched: false, defaultPrevented: true });
+    await expect
+      .poll(
+        async () =>
+          (await page.getByRole('menu', { name: 'Quote', exact: true }).boundingBox())?.y ?? -1
+      )
+      .toBeGreaterThanOrEqual(Math.floor(outcome.pointerY));
+    expect(await page.evaluate(() => window.getSelection()!.toString())).toBe(
+      'Select this reply excerpt.'
+    );
+    await page.getByRole('menuitem', { name: 'Quote', exact: true }).click();
+    expect(await result(page, 'references')).toMatchObject([
+      { source: 'assistant', text: 'Select this reply excerpt.' }
+    ]);
   });
 }
 
@@ -1870,7 +1881,9 @@ for (const selectionCase of [
 }
 
 for (const source of ['File', 'Diff'] as const) {
-  test(`${source} body context menu leaves unsupported requests native`, async ({ page }) => {
+  test(`${source} body context menu accepts any pointer type and leaves unsupported requests native`, async ({
+    page
+  }) => {
     await page.getByRole('button', { name: source, exact: true }).click();
     const body = page.locator(source === 'File' ? '.cm-content' : '.unified-history-diff');
     await expect(body).toBeVisible();
@@ -1896,9 +1909,9 @@ for (const source of ['File', 'Diff'] as const) {
     });
     expect(pointerResults).toEqual({
       mouse: true,
-      touch: false,
-      pen: false,
-      unmarked: false,
+      touch: true,
+      pen: true,
+      unmarked: true,
       noncancelable: false,
       unknownEngine: false
     });
@@ -2145,9 +2158,7 @@ test('Diff removes Quote when the composer target locks without disabling Copy',
 });
 
 for (const surface of ['File', 'Diff'] as const) {
-  test(`${surface} keeps its Quote button after a native touch context-menu event`, async ({
-    page
-  }) => {
+  test(`${surface} opens the Quote menu for a delivered touch contextmenu`, async ({ page }) => {
     await page.getByRole('button', { name: surface, exact: true }).click();
     const body = page.locator(surface === 'File' ? '.cm-content' : '.unified-history-diff');
     if (surface === 'File') {
@@ -2168,17 +2179,14 @@ for (const surface of ['File', 'Diff'] as const) {
     }
     const bubble = page.getByRole('group', { name: 'Quote', exact: true });
     await expect(bubble).toBeVisible();
-    const eventResult = await body.evaluate((element) => {
-      const event = new PointerEvent('contextmenu', {
-        bubbles: true,
-        cancelable: true,
-        pointerType: 'touch'
-      });
-      return { dispatched: element.dispatchEvent(event), defaultPrevented: event.defaultPrevented };
-    });
-    expect(eventResult).toEqual({ dispatched: true, defaultPrevented: false });
-    await expect(bubble).toBeVisible();
-    await bubble.getByRole('button', { name: 'Quote', exact: true }).click();
+    expect(await dispatchTouchContextMenu(body)).toBe(true);
+    await expect(bubble).toHaveCount(0);
+    const copy = page.getByRole('menuitem', { name: 'Copy', exact: true });
+    await expect(copy).toBeFocused();
+    // A browser can deliver the opening gesture's compatibility click after the menu opens.
+    await body.dispatchEvent('click');
+    await expect(copy).toBeFocused();
+    await page.getByRole('menuitem', { name: 'Quote', exact: true }).click();
     await expect(page.locator('.composer-file-reference-state')).toHaveCount(1);
     expect(await result(page, 'references')).toMatchObject([
       {
@@ -2218,7 +2226,7 @@ for (const surface of ['File', 'Diff'] as const) {
   });
 }
 
-test('large read-only fallback keeps native textarea selection and Quote after touch contextmenu', async ({
+test('large read-only fallback keeps textarea selection and offers Quote in touch contextmenu', async ({
   page
 }, testInfo) => {
   const excerpt = 'Select this excerpt';
@@ -2259,13 +2267,14 @@ test('large read-only fallback keeps native textarea selection and Quote after t
     };
   });
   expect(contextMenu).toEqual({
-    dispatched: true,
-    defaultPrevented: false,
+    dispatched: false,
+    defaultPrevented: true,
     from: 0,
     to: excerpt.length
   });
-  await expect(bubble).toBeVisible();
-  await bubble.getByRole('button', { name: 'Quote', exact: true }).click();
+  await expect(bubble).toHaveCount(0);
+  await expect(textarea).toHaveJSProperty('selectionEnd', excerpt.length);
+  await page.getByRole('menuitem', { name: 'Quote', exact: true }).click();
   expect(await result(page, 'references')).toMatchObject([{ source: 'file', text: excerpt }]);
 });
 
@@ -2473,11 +2482,100 @@ test.describe('touch quote actions', () => {
         document.dispatchEvent(new Event('selectionchange'));
         return event.defaultPrevented;
       });
-    expect(intercepted).toBe(false);
-    await expect(page.getByRole('menu', { name: 'Quote', exact: true })).toHaveCount(0);
+    expect(intercepted).toBe(true);
+    await expect(page.getByRole('menu', { name: 'Quote', exact: true })).toBeVisible();
     await expect(tag).toHaveCount(0);
     expect(await page.evaluate(() => window.getSelection()!.toString())).toBe(
       'Select this reply excerpt.'
     );
+  });
+
+  test('file touch contextmenu reopens after Select all for Copy and Quote', async ({
+    page,
+    context
+  }) => {
+    const copied = await observeClipboardWrites(page, context);
+    const content = 'const first = 1;\nconst second = 2;\nreturn first + second;';
+    await page.getByRole('button', { name: 'File', exact: true }).tap();
+    const line = page.locator('.cm-content .cm-line').first();
+    await expect(line).toBeVisible();
+    // Exercise delivered events and real menu taps; this does not synthesize the browser's long press.
+    expect(await dispatchTouchContextMenu(line)).toBe(true);
+    await expect(page.getByRole('menuitem', { name: 'Copy', exact: true })).toBeDisabled();
+    await page.getByRole('menuitem', { name: 'Select all', exact: true }).tap();
+    await expect(page.getByRole('menuitem', { name: 'Select all', exact: true })).toHaveCount(0);
+
+    expect(await dispatchTouchContextMenu(line)).toBe(true);
+    await page.getByRole('menuitem', { name: 'Copy', exact: true }).tap();
+    await expect.poll(copied).toBe(content);
+
+    expect(await dispatchTouchContextMenu(line)).toBe(true);
+    await page.getByRole('menuitem', { name: 'Quote', exact: true }).tap();
+    expect(await result(page, 'references')).toMatchObject([{ source: 'file', text: content }]);
+  });
+
+  test('a Chromium touch hold can reopen the file menu after Select all', async ({
+    browserName,
+    page,
+    context
+  }) => {
+    test.skip(browserName !== 'chromium', 'Uses Chromium touch input to generate contextmenu');
+    const copied = await observeClipboardWrites(page, context);
+    const content = 'const first = 1;\nconst second = 2;\nreturn first + second;';
+    await page.getByRole('button', { name: 'File', exact: true }).tap();
+    const line = page.locator('.cm-content .cm-line').first();
+    await line.tap({ position: { x: 25, y: 8 } });
+    expect(await dispatchTouchContextMenu(line)).toBe(true);
+    const selectAll = page.getByRole('menuitem', { name: 'Select all', exact: true });
+    await selectAll.tap();
+    await expect(selectAll).toHaveCount(0);
+
+    const bounds = (await line.boundingBox())!;
+    await chromiumTouchHold(page, { x: bounds.x + 25, y: bounds.y + bounds.height / 2 });
+
+    const copy = page.getByRole('menuitem', { name: 'Copy', exact: true });
+    await expect(copy).toBeFocused();
+    await copy.tap();
+    await expect.poll(copied).toBe(content);
+    await expect(copy).toHaveCount(0);
+  });
+
+  test('a Chromium touch hold opens the Diff menu for the selected text', async ({
+    browserName,
+    page
+  }) => {
+    test.skip(browserName !== 'chromium', 'Uses Chromium touch input to generate contextmenu');
+    await page.getByRole('button', { name: 'Diff', exact: true }).tap();
+    const line = page
+      .locator('.unified-history-diff code > span')
+      .filter({ hasText: '+new value' });
+    const { point, preventedWithoutSelection, preventedOutsideBody } = await line.evaluate(
+      (element) => {
+        const frame = element.closest('.workspace-file-page-frame')!;
+        const pane = element.closest('.unified-history-diff')!;
+        const requestOnFrame = (clientX: number, clientY: number) =>
+          !frame.dispatchEvent(
+            new PointerEvent('contextmenu', { bubbles: true, cancelable: true, clientX, clientY })
+          );
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const selection = window.getSelection()!;
+        selection.removeAllRanges();
+        const rect = range.getBoundingClientRect();
+        const point = { x: rect.left + 8, y: rect.top + rect.height / 2 };
+        const preventedWithoutSelection = requestOnFrame(point.x, point.y);
+        selection.addRange(range);
+        const preventedOutsideBody = requestOnFrame(point.x, pane.getBoundingClientRect().top - 2);
+        return { point, preventedWithoutSelection, preventedOutsideBody };
+      }
+    );
+    expect(preventedWithoutSelection).toBe(false);
+    expect(preventedOutsideBody).toBe(false);
+    await chromiumTouchHold(page, point);
+    await expect(page.getByRole('menuitem', { name: 'Copy', exact: true })).toBeFocused();
+    await page.getByRole('menuitem', { name: 'Quote', exact: true }).tap();
+    expect(await result(page, 'references')).toMatchObject([
+      { source: 'diff', text: '+new value' }
+    ]);
   });
 });

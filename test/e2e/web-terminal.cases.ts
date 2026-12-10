@@ -681,7 +681,18 @@ test('Terminal creation, attachment, resizing, and closure require explicit Node
   await expect(terminalMenu.getByRole('menuitem', { name: '复制' })).toBeEnabled();
   await terminalMenu.getByRole('menuitem', { name: '复制' }).click();
   await expect.poll(async () => (await clipboardWrites()).at(-1)).toContain('replayed');
-  await page.locator('.xterm-screen').click({ button: 'right' });
+  const touchMenuOpened = await page.locator('.xterm-screen').evaluate((screen) => {
+    const bounds = screen.getBoundingClientRect();
+    const event = new PointerEvent('contextmenu', {
+      pointerType: 'touch',
+      bubbles: true,
+      cancelable: true,
+      clientX: bounds.left + 16,
+      clientY: bounds.top + 16
+    });
+    return !screen.dispatchEvent(event);
+  });
+  expect(touchMenuOpened).toBe(true);
   await expect(terminalMenu).toBeVisible();
   expect(relay.frames().filter((frame) => frame.type === 'input')).toHaveLength(0);
   await terminalMenu.getByRole('menuitem', { name: '粘贴' }).click();
