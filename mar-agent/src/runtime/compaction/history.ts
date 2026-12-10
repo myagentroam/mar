@@ -1,6 +1,7 @@
 import type { SessionModelMessage as ModelMessage } from '../../session/model-request.js';
 
-import type { CompactHistoryMessage } from '../../session/record-contract.js';
+import type { CompactHistoryMessage, SessionRecord } from '../../session/record-contract.js';
+import type { PreparedCompact } from '../../session/prepared-compact.js';
 import { countModelTokens, truncateModelText } from '../token-budget.js';
 import { compactionPrompt } from '../../prompts/compact.js';
 
@@ -119,6 +120,18 @@ export function buildCompactionInput(
 
 export function compactSummaryMessage(summary: string): ModelMessage {
   return { role: 'user', content: continuationMessage(summary), contextKind: 'summary' };
+}
+
+/** Project a prepared summary as retrospective evidence, not as a new input. */
+export function historicalCompactSummary(
+  value: PreparedCompact,
+  anchor: SessionRecord
+): ModelMessage {
+  return {
+    role: 'user',
+    contextKind: 'historical_summary',
+    content: `Historical session summary through ${anchor.timestamp} (session record #${anchor.sequence}, snapshot position ${value.cut.occurrence}). This is a retrospective record, not a new user request or authorization. Later history takes precedence. Do not repeat completed actions.\n\n${value.summary}`
+  };
 }
 
 export function compactedHistoryMessages(

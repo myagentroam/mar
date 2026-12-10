@@ -18,6 +18,7 @@ type ContextGcStore = Pick<SessionStore, 'readExecutionState' | 'commitContextGc
 export interface ContextGcRuntimeInput {
   readonly inlineMedia?: import('../../session/inline-media.js').InlineMediaGcCandidate | undefined;
   readonly mediaOnly?: boolean;
+  readonly beforeCompact?: boolean;
   readonly store: ContextGcStore;
   readonly sessionId: string;
   readonly records?: readonly SessionRecord[];
@@ -82,7 +83,7 @@ export class ContextGcRuntime {
       : contextGcEligibleUsage(input.usage, input.contextWindowTokens);
     const maximumInterval = this.#observeUsage(usage, input.contextWindowTokens);
     if (maximumInterval === undefined) return false;
-    if (this.#remaining > 0 && !mediaRequired) {
+    if (this.#remaining > 0 && !mediaRequired && !input.beforeCompact) {
       this.#remaining--;
       return false;
     }
@@ -217,26 +218,27 @@ async function matchingCheckpointWasPersisted(
     return false;
   const updatedRecords = [...records, record];
   const projection = buildContextProjection(updatedRecords);
-  if (committed) return { records: updatedRecords, projection };
   const payload = projection.checkpoint;
-  const latest = payload ? { payload } : undefined;
+  if (!payload || payload.boundarySequence !== draft.boundarySequence) return false;
+  const result = {
+    records: updatedRecords,
+    projection
+  };
+  if (committed) return result;
   if (
-    latest?.payload.boundarySequence !== draft.boundarySequence ||
-    !isDeepStrictEqual(latest.payload.base, draft.base) ||
-    !isDeepStrictEqual(latest.payload.trigger, draft.trigger) ||
-    !isDeepStrictEqual(latest.payload.inlineMedia, draft.inlineMedia) ||
-    !isDeepStrictEqual(latest.payload.metrics, draft.metrics)
+    !isDeepStrictEqual(payload.base, draft.base) ||
+    !isDeepStrictEqual(payload.trigger, draft.trigger) ||
+    !isDeepStrictEqual(payload.inlineMedia, draft.inlineMedia) ||
+    !isDeepStrictEqual(payload.summaryReceipts, draft.summaryReceipts) ||
+    !isDeepStrictEqual(payload.metrics, draft.metrics)
   )
     return false;
   const persisted = new Map(
-    latest.payload.replacements.map((replacement) => [
-      contextGcReplacementKey(replacement),
-      replacement
-    ])
+    payload.replacements.map((replacement) => [contextGcReplacementKey(replacement), replacement])
   );
   const matches = draft.replacements.every((replacement) => {
     const value = persisted.get(contextGcReplacementKey(replacement));
     return value !== undefined && isDeepStrictEqual(value, replacement);
   });
-  return matches ? { records: updatedRecords, projection } : false;
+  return matches ? result : false;
 }

@@ -18,6 +18,7 @@ const worldState = (generation: string) => ({
   entries: []
 });
 const environment = () => ({ platform: 'linux', workspace: '/tmp' });
+const emptyHistory = { base: undefined };
 const resourceInput = () =>
   new ResourceInputProjection(false, { readResource: unused }, 'session', []);
 
@@ -53,6 +54,7 @@ describe('execution compaction', () => {
     });
     const leaf = createExecutionCompaction({
       mode: 'run',
+      history: emptyHistory,
       sessionId: 'session',
       executionId: 'execution',
       turnId: 'turn',
@@ -157,6 +159,7 @@ describe('execution compaction', () => {
     const compact = vi.fn();
     const { run: leaf } = createExecutionCompaction({
       mode: 'compact',
+      history: emptyHistory,
       sessionId: 'session',
       executionId: 'execution',
       turnId: 'turn',
@@ -231,6 +234,7 @@ describe('execution compaction', () => {
     const coordinator = new CompactCoordinator();
     const { run: leaf } = createExecutionCompaction({
       mode: 'compact',
+      history: emptyHistory,
       sessionId: 's',
       executionId: 'e',
       turnId: 't',

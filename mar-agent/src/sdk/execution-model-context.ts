@@ -11,6 +11,7 @@ import {
 import { environmentContextUpdate } from '../runtime/context/environment.js';
 import type { EnvironmentContextState } from '../prompts/core.js';
 import { compactSummaryMessage } from '../runtime/compaction/history.js';
+import { compactCut, indexAtCompactCut } from '../runtime/compaction/prepared.js';
 import { compactSummaryFromCheckpoint } from '../session/record-projection.js';
 import type { SessionRecord } from '../session/record-contract.js';
 import type { SessionStore } from '../session/store/contracts.js';
@@ -244,7 +245,13 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
       recordedEnvironment = ports.environment();
       await resetCompactWorldState(recordId, retainedWorld, { resources });
     },
-    async adoptGcCheckpoint(committed: ContextGcCommitResult, appendBoundary: number) {
+    async adoptGcCheckpoint(
+      committed: ContextGcCommitResult,
+      appendBoundary: number,
+      compactBoundary: number
+    ) {
+      // Rebase the image-safe cut by durable identity, never by its old array offset.
+      const cut = compactCut(messages, messageSources, compactBoundary);
       ports.resetContinuation();
       const refreshed = await restoreMessages(store, sessionId, committed.records, {
         includeImages: true,
@@ -279,6 +286,7 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
       );
       await commitWorldState(next);
       rollouts.reset(refreshed.rolloutBoundaries, worldState);
+      return cut ? indexAtCompactCut(messages, messageSources, cut) + 1 : 0;
     }
   };
 }

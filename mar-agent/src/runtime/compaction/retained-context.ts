@@ -35,7 +35,9 @@ export function restoreCompactTail(value: unknown): ModelMessage | undefined {
     const projected = restoreModelContext(input);
     const metadata = parseModelInputMetadata(input.metadata);
     const images = parseModelImages(input.images);
-    const contextKind = ['environment', 'contextual', 'summary'].includes(String(input.contextKind))
+    const contextKind = ['environment', 'contextual', 'summary', 'historical_summary'].includes(
+      String(input.contextKind)
+    )
       ? (input.contextKind as ModelMessage['contextKind'])
       : undefined;
     return {

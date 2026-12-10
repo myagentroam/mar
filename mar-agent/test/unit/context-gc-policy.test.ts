@@ -23,6 +23,7 @@ import { validateContextGcCheckpoint } from '../../src/session/context-gc-checkp
 import type { SessionRecord } from '../../src/session/store/index.js';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
 import { ContextGcRuntime } from '../../src/runtime/context/gc-runtime.js';
+import { restoreMessages } from '../../src/runtime/context/restore.js';
 import { ResourceInputProjection } from '../../src/sdk/resource-input.js';
 import {
   buildContextGcProtection,
@@ -419,6 +420,88 @@ describe('context GC checkpoint eligibility across planner, runtime and store', 
           result.projection.checkpoint?.replacements.some((r) => r.callId === 'pending-output')
       ).toBe(true);
       expect(commit).toHaveBeenCalledTimes(1);
+    } finally {
+      await store.close();
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it('does not charge a ready rolling summary to GC and restores it once across later GC', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'mar-gc-rwc-receipts-'));
+    const store = await JsonlSessionStore.open(home);
+    try {
+      const session = await store.createSession({ workspace: '/workspace' });
+      const fixture = records();
+      const read = async () => (await store.readExecutionState(session.id)).contextRecords;
+      let copied = 1;
+      const appendFixture = async () => {
+        for (const { type, payload, executionId, turnId } of fixture.values.slice(copied))
+          await store.append(session.id, { type, payload, executionId, turnId });
+        copied = fixture.values.length;
+      };
+      const usage = { contextInputTokens: 9_200 };
+      const mature = () => {
+        for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++)
+          successfulRollout(fixture.add, usage.contextInputTokens);
+      };
+      addPatchCandidate(fixture);
+      mature();
+      await appendFixture();
+      const anchor = await store.append(session.id, {
+        type: 'message.completed',
+        payload: { text: 'Stable snapshot anchor' }
+      });
+      await store.append(session.id, {
+        type: 'message.completed',
+        payload: { text: 'Live tail after anchor' }
+      });
+      const receipt = (summary: string, generation: string | null) =>
+        store.append(session.id, {
+          type: 'compact.prepared',
+          payload: {
+            version: 1,
+            id: `rwc-${generation}`,
+            generation,
+            summary,
+            worldBoundary: [],
+            cut: { recordId: anchor.recordId, occurrence: 1 }
+          }
+        });
+      const baseline = plan(await read(), usage)!;
+      expect(baseline.metrics.reclaimedTokens).toBeGreaterThan(1_000);
+      const summary = 'Compact note with an established decision. '.repeat(1_000).trim();
+      const accepted = await receipt(summary, null);
+      const before = await read();
+      const withSummary = plan(before, usage)!;
+      expect(withSummary.draft.summaryReceipts).toEqual([accepted.sequence]);
+      expect(withSummary.metrics).toEqual(baseline.metrics);
+      const first = await store.commitContextGc(session.id, withSummary.draft, before);
+
+      addPatchCandidate(fixture, 'next');
+      mature();
+      await appendFixture();
+      const withoutDuplicate = plan(await read(), usage)!;
+      await receipt('A second summary of the same cut must not be inserted.', first.recordId);
+      const later = await read();
+      const second = plan(later, usage)!;
+      expect(second.draft.summaryReceipts).toEqual([accepted.sequence]);
+      expect(second.metrics.reclaimedTokens).toBe(withoutDuplicate.metrics.reclaimedTokens);
+      const latestCheckpoint = await store.commitContextGc(session.id, second.draft, later);
+      expect(latestCheckpoint.payload).toMatchObject({
+        generation: 2,
+        base: withSummary.draft.base
+      });
+
+      const restored = (
+        await restoreMessages(store, session.id, await read(), { includeImages: false })
+      ).messages;
+      const anchorIndex = restored.findIndex(({ content }) => content === 'Stable snapshot anchor');
+      expect(anchorIndex).toBeGreaterThanOrEqual(0);
+      expect(restored[anchorIndex + 1]?.content).toContain(summary);
+      expect(restored[anchorIndex + 2]?.content).toBe('Live tail after anchor');
+      expect(
+        restored.filter(({ content }) => content.startsWith('Historical session summary'))
+      ).toHaveLength(1);
     } finally {
       await store.close();
       await rm(home, { recursive: true, force: true });

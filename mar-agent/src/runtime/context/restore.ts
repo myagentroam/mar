@@ -9,7 +9,11 @@ import {
   replacementHistoryFromCheckpoint,
   inputMetadataFromRecord
 } from '../../session/record-projection.js';
-import { compactedHistoryMessages, compactSummaryMessage } from '../compaction/history.js';
+import {
+  compactedHistoryMessages,
+  compactSummaryMessage,
+  historicalCompactSummary
+} from '../compaction/history.js';
 import { restoreCompactTail } from '../compaction/retained-context.js';
 import { MODEL_ROLLOUT_CLOSED, retainedRolloutOffsets } from '../compaction/rollouts.js';
 import type { EnvironmentContextState } from './contracts.js';
@@ -20,6 +24,7 @@ import {
   type ContextProjection
 } from './projection.js';
 import type { SessionRecord } from '../../session/record-contract.js';
+import { parsePreparedCompact } from '../../session/prepared-compact.js';
 
 type RestoreStore = Pick<SessionStore, 'readResource' | 'readInputImages'>;
 
@@ -62,10 +67,23 @@ export async function restoreMessages(
   const messages: ModelMessage[] = [];
   const outcomes = new Map<string, { isError: boolean; result?: unknown }>();
   const toolOutcomes = new WeakMap<ModelMessage, { isError: boolean; result?: unknown }>();
+  const projection = options.projection ?? buildContextProjection(records);
+  const summaries = new Map<
+    string,
+    { record: SessionRecord; value: NonNullable<ReturnType<typeof parsePreparedCompact>> }[]
+  >();
+  const receipts = new Set(projection.checkpoint?.summaryReceipts);
+  if (receipts.size)
+    for (const record of records) {
+      if (!receipts.has(record.sequence)) continue;
+      const value = parsePreparedCompact(record);
+      if (!value) continue;
+      const notes = summaries.get(value.cut.recordId) ?? [];
+      notes.push({ record, value });
+      summaries.set(value.cut.recordId, notes);
+    }
   const modelProjection = new Map(
-    (options.projection ?? buildContextProjection(records)).entries.map(
-      (entry) => [entry.record.recordId, entry.message] as const
-    )
+    projection.entries.map((entry) => [entry.record.recordId, entry.message] as const)
   );
   let ignoredImages = 0;
   let currentTurnUserIndex: number | undefined;
@@ -225,6 +243,25 @@ export async function restoreMessages(
       else if (options.strictImages && message.images?.length)
         message.images = await readResourceImages(store, sessionId, message.images);
       options.messageSources?.set(message, record);
+    }
+    const notes = summaries.get(record.recordId);
+    if (notes) {
+      // Insert at the captured record occurrence, never at the later GC or receipt record.
+      // A removed native alias leaves the note at the same logical record boundary.
+      const end = messages.length;
+      notes.sort((a, b) => a.value.cut.occurrence - b.value.cut.occurrence);
+      for (const [index, { record: receipt, value }] of notes.entries()) {
+        const at = Math.min(end, messageStart + value.cut.occurrence) + index;
+        const message = historicalCompactSummary(value, record);
+        messages.splice(at, 0, message);
+        options.messageSources?.set(message, receipt);
+        if (record.type === 'compact.completed') {
+          rolloutBoundaries = rolloutBoundaries.map((boundary) =>
+            boundary >= at ? boundary + 1 : boundary
+          );
+          if (rolloutBaseline >= at) rolloutBaseline++;
+        }
+      }
     }
   }
   const completedToolCalls = new Set<string>();

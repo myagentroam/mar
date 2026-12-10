@@ -66,18 +66,7 @@ export function insertContextualWorldState(
   return result;
 }
 
-export function latestContextualWorldStateGeneration(
-  records: readonly import('../../session/record-contract.js').SessionRecord[]
-): string | undefined {
-  let generation: string | undefined;
-  for (const record of records)
-    if (
-      record.type === 'context.gc.completed' ||
-      compactSummaryFromCheckpoint(record) !== undefined
-    )
-      generation = record.recordId;
-  return generation;
-}
+export { latestModelContextGeneration as latestContextualWorldStateGeneration } from '../../session/record-projection.js';
 
 /** A committed GC may be newer than its sidecar after an interruption. In
  * that case recover only loaded Skills, and only from the same Compact epoch. */

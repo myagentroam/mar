@@ -9,7 +9,9 @@ describe('context GC capacity admission', () => {
     [49_999, undefined],
     [50_000, 50_000],
     [84_999, 84_999],
-    [85_000, undefined]
+    [85_000, 85_000],
+    [95_000, 95_000],
+    [100_000, 100_000]
   ])('uses the selected input window for usage %i', (contextInputTokens, expected) => {
     expect(contextGcEligibleUsage({ contextInputTokens, inputTokens: 90_000 }, 100_000)).toBe(
       expected

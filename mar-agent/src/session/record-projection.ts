@@ -26,6 +26,16 @@ export function compactSummaryFromCheckpoint(
   return typeof summary === 'string' && summary.trim().length > 0 ? summary : undefined;
 }
 
+/** GC and Compact both establish a new active model projection. */
+export function latestModelContextGeneration(
+  records: readonly SessionRecord[]
+): string | undefined {
+  return records.findLast(
+    (record) =>
+      record.type === 'context.gc.completed' || compactSummaryFromCheckpoint(record) !== undefined
+  )?.recordId;
+}
+
 export function replacementHistoryFromCheckpoint(
   record: SessionRecord
 ): CompactHistoryMessage[] | undefined {

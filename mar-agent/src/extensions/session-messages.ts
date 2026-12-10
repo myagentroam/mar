@@ -69,6 +69,7 @@ export function sessionMessagesPage(
           (message) =>
             message.role !== 'provider' &&
             message.contextKind !== 'environment' &&
+            message.contextKind !== 'historical_summary' &&
             message.contextKind !== 'private'
         )
       : messages;
