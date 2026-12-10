@@ -79,13 +79,16 @@ export class WorkspaceSessionService {
   }
 
   /** Search needs coverage status, not the early snapshot used to render the catalog. */
-  async searchSnapshot(workspaceId: string): Promise<{
+  async searchSnapshot(
+    workspaceId: string,
+    mode: 'start' | 'continue' = 'start'
+  ): Promise<{
     sessions: readonly NodeAgentSession[];
     partial: boolean;
   }> {
     if (!this.accepting) throw new Error('NODE_STOPPED');
     try {
-      const read = this.readCache(workspaceId, 'complete');
+      const read = this.readCache(workspaceId, 'complete', mode === 'start');
       const generation = this.cacheGenerations.get(workspaceId);
       const sessions = await settleWithin(read, SEARCH_DISCOVERY_BUDGET_MS);
       // An invalidated read cannot borrow the replacement generation's coverage.
@@ -121,17 +124,18 @@ export class WorkspaceSessionService {
 
   private async readCache(
     workspaceId: string,
-    readiness: 'initial' | 'complete'
+    readiness: 'initial' | 'complete',
+    retryPartial = false
   ): Promise<readonly NodeAgentSession[]> {
     if (!this.accepting) throw new Error('NODE_STOPPED');
     const cached = this.sessionCache.get(workspaceId);
     let discovery = this.sessionCacheReads.get(workspaceId);
     if (readiness === 'complete' && discovery !== undefined) return discovery;
-    // A partial catalog remains usable for browsing; an explicit search retries its coverage.
+    // A fresh search retries incomplete discovery; pagination reuses the current catalog.
     if (
       cached !== undefined &&
       cached.expiresAt > Date.now() &&
-      (readiness === 'initial' || !this.partialDiscoveries.has(workspaceId))
+      !(retryPartial && this.partialDiscoveries.has(workspaceId))
     )
       return cached.sessions;
     if (discovery === undefined) {

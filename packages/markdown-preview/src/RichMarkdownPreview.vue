@@ -7,6 +7,7 @@ import { marIconSvg } from '@myagentroam/mar-ui/icon-shapes';
 import {
   createMarkdownRenderer,
   isLocalMarkdownReference,
+  openMarkdownHeadingLink,
   renderMarkdown
 } from './util/markdown-renderer.js';
 import type {
@@ -126,6 +127,8 @@ renderer.core.ruler.after('linkify', 'workspace-file-locations', (state) => {
 renderer.renderer.rules.link_open = (tokens, index, options, environment, self) => {
   const token = tokens[index]!;
   const href = String(token.attrGet('href') ?? '');
+  if (!props.readOnlyPreview && (href === '' || href.startsWith('#')))
+    return self.renderToken(tokens, index, options);
   const fileTarget = (props.resolveLink ?? props.resolveFile)?.(href);
   if (
     props.readOnlyPreview &&
@@ -275,18 +278,23 @@ onBeforeUnmount(() => {
 
 const html = computed(() => {
   const render = () =>
-    renderMarkdown(renderer, props.content, [
-      'data-code-block',
-      'data-code-copy',
-      'data-image-preview',
-      'data-image-source',
-      'data-image-direct',
-      'data-image-deferred',
-      'data-workspace-file',
-      'data-workspace-line',
-      'data-workspace-column',
-      'data-workspace-heading'
-    ]);
+    renderMarkdown(
+      renderer,
+      props.content,
+      [
+        'data-code-block',
+        'data-code-copy',
+        'data-image-preview',
+        'data-image-source',
+        'data-image-direct',
+        'data-image-deferred',
+        'data-workspace-file',
+        'data-workspace-line',
+        'data-workspace-column',
+        'data-workspace-heading'
+      ],
+      !props.readOnlyPreview
+    );
   return props.renderCached ? props.renderCached(render) : render();
 });
 
@@ -322,6 +330,7 @@ async function onCopyClick(event: MouseEvent): Promise<void> {
 }
 
 function onMarkdownClick(event: MouseEvent): void {
+  if (openMarkdownHeadingLink(event, markdownRoot.value)) return;
   if (event.target instanceof Element) {
     const image = event.target.closest('[data-image-preview]')?.querySelector('img');
     const source = image?.getAttribute('data-image-source');

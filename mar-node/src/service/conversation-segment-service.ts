@@ -63,12 +63,14 @@ export function conversationSegments(turn: NodeConversationTurn): ConversationSe
     // A maintenance row beside real work carries its own timestamps, not the Segment boundary.
     const first = items.find((item) => item.kind !== 'context_compaction') ?? items[0];
     const last = items.findLast((item) => item.kind !== 'context_compaction') ?? items.at(-1);
-    const projectedItems = items.map(({ sourceItemId: _sourceItemId, ...item }) => ({
-      ...item,
-      runId: turn.runId,
-      segmentId: id,
-      segmentIndex: index
-    })) as ConversationItem[];
+    const projectedItems = items.map(
+      ({ sourceItemId: _sourceItemId, historyRecordId: _historyRecordId, ...item }) => ({
+        ...item,
+        runId: turn.runId,
+        segmentId: id,
+        segmentIndex: index
+      })
+    ) as ConversationItem[];
     return {
       id,
       sessionId: turn.sessionId,

@@ -237,12 +237,8 @@ let preparedInitialRenderVersion = 0;
 let renderedSessionId: string | undefined;
 
 const renderedTurns = computed(() => latestConversationItems(props.turns, renderedItemCount.value));
-function isHistoryHit(turn: ConversationTurn, entry: ConversationDisplayItem): boolean {
-  return (
-    props.historyAnchor?.segmentId === turn.id &&
-    entry.type === 'item' &&
-    props.historyAnchor.itemId === entry.item.id
-  );
+function isHistoryHit(turn: ConversationTurn, itemId: string): boolean {
+  return props.historyAnchor?.segmentId === turn.id && props.historyAnchor.itemId === itemId;
 }
 const runDurations = computed(() => {
   const labels = new Map<string, string>();
@@ -604,6 +600,27 @@ const processBlocks = computed(() =>
     props.runs
   )
 );
+const collaborationHitGroup = computed(() => {
+  if (props.historyAnchor === undefined) return;
+  for (const block of processBlocks.value) {
+    const hit = block.entries.find(
+      ({ turn, displayItem }) =>
+        displayItem.type === 'subagent_group' &&
+        displayItem.items.some((item) => isHistoryHit(turn, item.id))
+    );
+    if (hit !== undefined) return hit.displayItem.id;
+  }
+});
+watch(
+  [() => props.historyAnchor, collaborationHitGroup],
+  ([anchor, group]) => {
+    // Reveal the leaf before the scroll service positions it. Later paging must not reopen it.
+    if (anchor === undefined || group === undefined) return;
+    groupedItemDisclosure[`group:${group}`] = true;
+    groupedItemDisclosure[anchor.itemId] = true;
+  },
+  { immediate: true }
+);
 watch(
   () => [
     ...renderedTurns.value.flatMap((turn) =>
@@ -672,7 +689,11 @@ function stepDuration(item: ConversationItem): string | undefined {
       :performance="block.id === performanceBlockId ? performance : undefined"
       :history-hit-id="
         historyAnchor &&
-        block.entries.some(({ turn, displayItem }) => isHistoryHit(turn, displayItem))
+        block.entries.some(({ turn, displayItem }) =>
+          displayItem.type === 'item'
+            ? isHistoryHit(turn, displayItem.item.id)
+            : displayItem.id === collaborationHitGroup
+        )
           ? historyAnchor.itemId
           : undefined
       "
@@ -683,10 +704,18 @@ function stepDuration(item: ConversationItem): string | undefined {
         :key="`${turn.sessionId}:${displayItem.id}`"
         :data-entry-key="`${turn.sessionId}:${displayItem.id}`"
         :data-history-segment="
-          isHistoryHit(turn, displayItem) ? historyAnchor?.segmentId : undefined
+          displayItem.type === 'item' && isHistoryHit(turn, displayItem.item.id)
+            ? historyAnchor?.segmentId
+            : undefined
         "
-        :data-history-item="isHistoryHit(turn, displayItem) ? historyAnchor?.itemId : undefined"
-        :tabindex="isHistoryHit(turn, displayItem) ? -1 : undefined"
+        :data-history-item="
+          displayItem.type === 'item' && isHistoryHit(turn, displayItem.item.id)
+            ? historyAnchor?.itemId
+            : undefined
+        "
+        :tabindex="
+          displayItem.type === 'item' && isHistoryHit(turn, displayItem.item.id) ? -1 : undefined
+        "
         :class="[
           'conversation-item',
           {
@@ -839,6 +868,9 @@ function stepDuration(item: ConversationItem): string | undefined {
               <details
                 v-for="item in displayItem.items"
                 :key="item.id"
+                :data-history-segment="isHistoryHit(turn, item.id) ? turn.id : undefined"
+                :data-history-item="isHistoryHit(turn, item.id) ? item.id : undefined"
+                :tabindex="isHistoryHit(turn, item.id) ? -1 : undefined"
                 :class="
                   item.kind === 'user_message'
                     ? 'agent-collaboration-message'

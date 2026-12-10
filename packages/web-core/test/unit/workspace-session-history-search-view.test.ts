@@ -31,14 +31,17 @@ const page = (matches: readonly SessionHistorySearchHit[]): SessionHistorySearch
 
 afterEach(() => localePreferenceService().setLocale(originalLocale));
 
-function fixture(openSession: WorkbenchSelectionView['openSession']) {
+function fixture(
+  openSession: WorkbenchSelectionView['openSession'],
+  resolvePage: (body: { query: string; cursor?: string }) => SessionHistorySearchPage = (body) =>
+    page(body.query.startsWith('zero') ? [] : [hit])
+) {
   const scope = effectScope();
   const workspace = ref({ nodeId: 'node-a', workspaceId: 'workspace-a' });
   const ready = ref(true);
   const http = {
     request: vi.fn(async (_path: string, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body)) as { query: string };
-      return page(body.query.startsWith('zero') ? [] : [hit]);
+      return resolvePage(JSON.parse(String(init?.body)));
     })
   } as unknown as ScopedHttpService;
   const service = scope.run(() =>
@@ -60,6 +63,64 @@ function resultButton(view: ReturnType<typeof renderComponent>) {
 }
 
 describe('Workspace session history search view', () => {
+  it.each([{ matches: [] }, { matches: [hit] }])(
+    'keeps legacy continuation silent until the last page arrives ($matches.length hits)',
+    async ({ matches }) => {
+      localePreferenceService().setLocale('en-US');
+      const viewState = fixture(
+        vi.fn(async () => undefined),
+        ({ cursor }) =>
+          cursor === undefined
+            ? { ...page([]), nextCursor: 'more', partial: true }
+            : { ...page(matches), partial: true }
+      );
+      try {
+        await viewState.service.search('needle');
+        await flushComponent();
+        const initial = textContent(viewState.view.root);
+        expect(initial).not.toContain('Load more results');
+        expect(
+          viewState.view
+            .findAll('div')
+            .some((node) => String(node.props.class).includes('mar-list-append-state'))
+        ).toBe(true);
+        expect(initial).not.toContain('Some session history could not be searched');
+        expect(initial).not.toContain('No matching messages');
+
+        await viewState.service.loadMore();
+        await flushComponent();
+        const final = textContent(viewState.view.root);
+        expect(final).not.toContain('Load more results');
+        expect(final).toContain(
+          matches.length > 0 ? 'Session A' : 'No matches in the history searched.'
+        );
+        expect(final).not.toContain('Some session history could not be searched');
+      } finally {
+        viewState.view.unmount();
+        viewState.scope.stop();
+      }
+    }
+  );
+
+  it('shows the display limit but no separate coverage warning', async () => {
+    localePreferenceService().setLocale('en-US');
+    const viewState = fixture(
+      vi.fn(async () => undefined),
+      () => ({ ...page([hit]), partial: true, scan: { offset: 1, done: true, truncated: true } })
+    );
+    try {
+      await viewState.service.search('needle');
+      await flushComponent();
+      const result = textContent(viewState.view.root);
+      expect(result).toContain('Session A');
+      expect(result).not.toContain('Some session history could not be searched');
+      expect(result).toContain('Showing only 100 matches.');
+    } finally {
+      viewState.view.unmount();
+      viewState.scope.stop();
+    }
+  });
+
   it('shows no results only after a successful zero-result search and omits unknown timestamps', async () => {
     localePreferenceService().setLocale('en-US');
     const viewState = fixture(vi.fn(async () => undefined));
@@ -72,25 +133,22 @@ describe('Workspace session history search view', () => {
 
       viewState.service.setSearchQuery('zero results');
       await flushComponent();
-      expect(textContent(viewState.view.root)).not.toContain(
-        'No matching messages found in main sessions.'
-      );
+      expect(textContent(viewState.view.root)).not.toContain('No matches in the history searched.');
 
       await viewState.service.search('zero results');
       await flushComponent();
-      expect(textContent(viewState.view.root)).toContain(
-        'No matching messages found in main sessions.'
-      );
+      expect(textContent(viewState.view.root)).toContain('No matches in the history searched.');
 
       viewState.service.setSearchQuery('needle');
       await flushComponent();
-      expect(textContent(viewState.view.root)).not.toContain(
-        'No matching messages found in main sessions.'
-      );
+      expect(textContent(viewState.view.root)).not.toContain('No matches in the history searched.');
       await viewState.service.search('needle');
       await flushComponent();
 
       expect(textContent(viewState.view.root)).toContain('Session A');
+      expect(textContent(viewState.view.root)).not.toContain(
+        'Some session history could not be searched'
+      );
       expect(viewState.view.findAll('time')).toHaveLength(0);
     } finally {
       viewState.view.unmount();

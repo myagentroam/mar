@@ -1,6 +1,8 @@
+import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import * as agentSdk from '@myagentroam/agent';
 import {
   serializeComposerTag,
   sessionHistorySearchPageSchema,
@@ -17,6 +19,7 @@ import type { ExternalSessionResumeService } from '../../src/service/external-se
 import type { RunnerRegistry } from '../../src/runner/runner-registry.js';
 import type { OpenCodeServerClient } from '../../src/runner/opencode/opencode-server.js';
 import { MarAgentRunner } from '../../src/runner/mar-agent-runner.js';
+import * as ripgrepBinary from '../../src/ripgrep-binary.js';
 import type { NodeRuntimeState } from '../../src/runtime-state.js';
 import { NodeDatabase, type NodeAgentSession } from '../../src/database.js';
 import { withClaudePlanTag } from '../../src/runner-command-engine.js';
@@ -100,6 +103,252 @@ describe('Node Workbench history projection and pagination', () => {
         itemId
       })
     ).rejects.toThrow('SESSION_NOT_FOUND');
+  });
+
+  it('finds and opens streamed MAR text hits without paging on scanner failure', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-history-search-jsonl-'));
+    const database = new NodeDatabase(':memory:', 'history-jsonl');
+    const workspace = database.saveWorkspace({ path: root, kind: 'DIRECTORY', gitSummary: null });
+    const connector = new NodeConnector({ reconnect: false, database });
+    rewindFixtures.push({ root, connector });
+    const { runtime, marAgentClient, nativeSessionProjectionService } = connector as unknown as {
+      runtime: NodeRuntimeState;
+      marAgentClient: MarAgentRunner;
+      nativeSessionProjectionService: NativeSessionProjectionService;
+    };
+    const runner = new MarAgentRunner(root);
+    const readTurns = vi
+      .spyOn(marAgentClient, 'readOfficialConversation')
+      .mockImplementation(runner.readOfficialConversation.bind(runner));
+    const readMatches = vi
+      .spyOn(marAgentClient, 'scanPersistedHistory')
+      .mockImplementation(runner.scanPersistedHistory.bind(runner));
+    vi.spyOn(nativeSessionProjectionService, 'discoverWorkspace').mockResolvedValue([]);
+    const store = await JsonlSessionStore.open(root);
+    let nativeId: string;
+    const query = String.raw`needle .*\literal`;
+    const origin = serializeComposerTag('mar_session_origin', {
+      sessionId: 'sender',
+      name: 'Metadata only',
+      relation: 'other'
+    });
+    try {
+      const native = await store.createSession({ workspace: root, title: 'MAR transcript' });
+      nativeId = native.id;
+      for (let index = 0; index < 34; index++) {
+        await store.append(nativeId, {
+          type: 'turn.user',
+          turnId: `turn-${index}`,
+          executionId: `execution-${index}`,
+          payload: {
+            prompt:
+              index === 1 || index === 33
+                ? `First line\nMatch: ${query}`
+                : index === 2
+                  ? `joined${origin}-text`
+                  : 'x'.repeat(160_000),
+            clientMessageId: `message-${index}`,
+            ...(index === 1
+              ? { images: [{ name: 'Attachment only.png', mimeType: 'image/png', byteSize: 16 }] }
+              : {})
+          }
+        });
+        if (index === 2)
+          await store.append(nativeId, {
+            type: 'turn.user',
+            turnId: 'turn-2',
+            executionId: 'execution-2',
+            payload: { prompt: `${origin}Grouped collaboration match` }
+          });
+      }
+    } finally {
+      await store.close();
+    }
+    const session = runtime.createAgentSession({
+      workspaceId: workspace.id,
+      cwd: root,
+      runner: 'mar-agent',
+      nativeControl: 'MAR_MANAGED',
+      externalSessionId: nativeId
+    });
+    const searchText = async (query: string, partial = false) => {
+      const id = randomBytes(16).toString('hex');
+      const matches = [];
+      let trace: { offset: number; done: boolean } | undefined;
+      do {
+        const page = sessionHistorySearchPageSchema.parse(
+          await operation(connector, 'workspace.sessions.history.search', {
+            workspaceId: workspace.id,
+            query,
+            scan: { id, ...(trace ? { offset: trace.offset } : {}) }
+          })
+        );
+        trace = page.scan!;
+        matches.push(...page.matches);
+        expect(page.partial).toBe(trace.done && partial);
+      } while (!trace.done);
+      return { matches };
+    };
+    const hits = await searchText(query);
+    expect(hits.matches).toHaveLength(2);
+    expect(new Set(hits.matches.map((hit) => hit.messageRef)).size).toBe(2);
+    expect(hits.matches[0]).toMatchObject({
+      sessionId: session.id,
+      messageRef: expect.any(String),
+      snippet: { before: 'First line\nMatch: ', match: query, after: '' }
+    });
+    expect((await searchText('joined-text')).matches).toEqual([
+      expect.objectContaining({ snippet: { before: '', match: 'joined-text', after: '' } })
+    ]);
+    expect((await searchText('Metadata only')).matches).toEqual([]);
+    expect((await searchText('Attachment only')).matches).toEqual([]);
+    const grouped = await searchText('Grouped collaboration match');
+    expect(grouped.matches).toHaveLength(1);
+    expect(readTurns).not.toHaveBeenCalled();
+    const { messageRef } = hits.matches.at(-1)!;
+    const window = sessionHistoryWindowSchema.parse(
+      await operation(connector, 'session.history.window', {
+        workspaceId: workspace.id,
+        sessionId: session.id,
+        messageRef
+      })
+    );
+    expect(window.anchor).toEqual({
+      segmentId: 'message:message-1:segment:0',
+      itemId: 'turn-1:user'
+    });
+    expect(window.segments.find(({ id }) => id === window.anchor!.segmentId)?.items[0]?.id).toBe(
+      window.anchor!.itemId
+    );
+    const groupedWindow = sessionHistoryWindowSchema.parse(
+      await operation(connector, 'session.history.window', {
+        workspaceId: workspace.id,
+        sessionId: session.id,
+        messageRef: grouped.matches[0]!.messageRef
+      })
+    );
+    expect(groupedWindow.segments.flatMap(({ items }) => items)).toContainEqual(
+      expect.objectContaining({
+        id: groupedWindow.anchor!.itemId,
+        processGroup: expect.any(Object)
+      })
+    );
+    readTurns.mockClear();
+    const unavailable = vi
+      .spyOn(ripgrepBinary, 'bundledRipgrepPath')
+      .mockReturnValueOnce(join(root, 'missing-rg'));
+    try {
+      expect((await searchText('Grouped collaboration match')).matches).toEqual([]);
+    } finally {
+      unavailable.mockRestore();
+    }
+    const openCatalog = agentSdk.openAgentSessionCatalog;
+    for (const { confirmed, interruptedScan } of [
+      { confirmed: false, interruptedScan: true },
+      { confirmed: true, interruptedScan: true },
+      { confirmed: false, interruptedScan: false },
+      { confirmed: true, interruptedScan: false }
+    ]) {
+      const interrupted = vi
+        .spyOn(agentSdk, 'openAgentSessionCatalog')
+        .mockImplementationOnce(async (options) => {
+          const catalog = await openCatalog(options);
+          return {
+            ...catalog,
+            async scanHistory([id], _input, accept) {
+              await accept(id!, {
+                kind: 'user',
+                recordId: 'candidate',
+                turnId: 'turn-2',
+                timestamp: '2026-01-01T00:00:00.000Z',
+                text: confirmed ? `${origin}Grouped collaboration match` : origin
+              });
+              if (interruptedScan) throw new Error('Scanner interrupted');
+            }
+          };
+        });
+      try {
+        expect((await searchText('Grouped collaboration match')).matches).toEqual(
+          confirmed ? [expect.objectContaining({ messageRef: expect.any(String) })] : []
+        );
+      } finally {
+        interrupted.mockRestore();
+      }
+    }
+    readMatches.mockResolvedValueOnce(undefined);
+    expect((await searchText('Grouped collaboration match')).matches).toEqual([]);
+
+    const { run } = runtime.createMessageRun({
+      sessionId: session.id,
+      clientMessageId: 'live-message',
+      content: 'A live history match'
+    });
+    try {
+      expect((await searchText('A live history match')).matches).toEqual([]);
+      expect((await searchText('Grouped collaboration match')).matches).toEqual(grouped.matches);
+      expect(readTurns).not.toHaveBeenCalled();
+    } finally {
+      runtime.finishRun(run.id, 'SUCCEEDED');
+    }
+  });
+
+  it('drains history reads that outlast the search deadline before closing the Node database', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-history-drain-'));
+    const database = new NodeDatabase(':memory:', 'history-drain');
+    const workspace = database.saveWorkspace({ path: root, kind: 'DIRECTORY', gitSummary: null });
+    const connector = new NodeConnector({ reconnect: false, database });
+    rewindFixtures.push({ root, connector });
+    const { runtime, conversationHistoryService, nativeSessionProjectionService } =
+      connector as unknown as {
+        runtime: NodeRuntimeState;
+        conversationHistoryService: ConversationHistoryService;
+        nativeSessionProjectionService: NativeSessionProjectionService;
+      };
+    vi.spyOn(nativeSessionProjectionService, 'discoverWorkspace').mockResolvedValue([]);
+    runtime.createAgentSession({
+      workspaceId: workspace.id,
+      runner: 'codex',
+      cwd: root
+    });
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    vi.spyOn(conversationHistoryService, 'readSearchHistory').mockImplementation(async () => {
+      started.resolve();
+      await release.promise;
+      return {
+        turns: [],
+        nextCursor: null,
+        snapshotSequence: 0,
+        readAt: 0,
+        latestVisibleAt: 0,
+        source: 'native'
+      };
+    });
+    const databaseClose = vi.spyOn(database, 'close');
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] });
+    try {
+      const search = operation(connector, 'workspace.sessions.history.search', {
+        workspaceId: workspace.id,
+        query: 'needle',
+        scan: { id: randomBytes(16).toString('hex') }
+      });
+      await started.promise;
+      await vi.advanceTimersByTimeAsync(4_000);
+      await expect(search).resolves.toMatchObject({
+        matches: [],
+        partial: true,
+        scan: { done: true }
+      });
+      const stopped = connector.stop();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(databaseClose).not.toHaveBeenCalled();
+      release.resolve();
+      await stopped;
+      expect(databaseClose).toHaveBeenCalledTimes(1);
+    } finally {
+      release.resolve();
+      vi.useRealTimers();
+    }
   });
 
   it.each(['codex', 'claude-code'] as const)(
@@ -263,15 +512,18 @@ describe('Node Workbench history projection and pagination', () => {
       itemId
     }: {
       sessionId: string;
-      segmentId: string;
-      itemId: string;
-    }) =>
-      operation(connector, 'session.history.window', {
+      segmentId?: string | undefined;
+      itemId?: string | undefined;
+    }) => {
+      if (segmentId === undefined || itemId === undefined)
+        throw new Error('Expected Segment anchor');
+      return operation(connector, 'session.history.window', {
         workspaceId: workspace.id,
         sessionId,
         segmentId,
         itemId
       });
+    };
 
     const persisted = await search('Older needle');
     expect(persisted).toMatchObject({
@@ -389,6 +641,11 @@ describe('Node Workbench history projection and pagination', () => {
         expect(listSessions).toHaveBeenCalledOnce();
         database.deleteSessionRecord(persisted);
         listSessions.mockResolvedValue([]);
+        expect(await search()).toMatchObject({
+          partial: false,
+          matches: [{ sessionId: session.id }]
+        });
+        expect(listSessions).toHaveBeenCalledTimes(2);
         expect(await search()).toMatchObject({
           partial: false,
           matches: [{ sessionId: session.id }]

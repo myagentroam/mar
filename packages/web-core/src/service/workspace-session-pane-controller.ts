@@ -11,7 +11,7 @@ import type { ComposerQuoteTarget } from '../model/composer-quote.js';
 import { MarMessageBox } from './message-box-service.js';
 import {
   createWorkbenchAnchoredHistory,
-  type ConversationHistoryAnchor
+  type ConversationHistoryTarget
 } from './workbench-anchored-history-service.js';
 import { sessionSubmissionContext } from './workbench-submission-service.js';
 import { errorCode } from '../util/api-error.js';
@@ -84,7 +84,7 @@ type HistoryOptions = Parameters<PaneState['createHistoryMutation']>[0];
 type EventOptions = Parameters<typeof createWorkbenchEventProjectionService>[0];
 
 export interface WorkspacePaneOpenOptions {
-  readonly historyAnchor?: ConversationHistoryAnchor;
+  readonly historyAnchor?: ConversationHistoryTarget;
   readonly isHistoryHitCurrent?: () => boolean;
   readonly throwOnFailure?: boolean;
   readonly preserveMobileWorkspaceSurface?: boolean;

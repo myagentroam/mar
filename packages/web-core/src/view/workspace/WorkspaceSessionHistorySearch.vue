@@ -3,15 +3,18 @@ import '@myagentroam/mar-ui/region-status.css';
 import '../../styles/region-retry-action.css';
 import './file-explorer-utility.css';
 import './inspector-row.css';
-import { MarAlert } from '@myagentroam/mar-ui/alert';
 import { MarButton } from '@myagentroam/mar-ui/button';
+import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarForm, MarFormItem, type FormInstance, type FormRules } from '@myagentroam/mar-ui/form';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
-import type { SessionHistorySearchHit } from '@myagentroam/protocol';
-import type { createWorkspaceSessionHistorySearchService } from '../../service/workspace-session-history-search-service.js';
+import { historySearchHitKey, type SessionHistorySearchHit } from '@myagentroam/protocol';
+import {
+  WORKSPACE_HISTORY_SEARCH_DISPLAY_LIMIT,
+  type createWorkspaceSessionHistorySearchService
+} from '../../service/workspace-session-history-search-service.js';
 import type { WorkbenchSelectionView } from '../../service/workbench-session-selection-service.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { errorMessage } from '../../util/error-presentation.js';
@@ -52,21 +55,37 @@ let openGeneration = 0;
 const matches = service.matches;
 const hasSearched = service.hasSearched;
 const nextCursor = service.nextCursor;
-const partial = service.partial;
 const loading = service.loading;
 const refreshing = computed(() => loading.value && hasSearched.value);
 const loadingMore = service.loadingMore;
+const scanning = service.scanning;
+const truncated = service.truncated;
 const error = service.error;
 const loadMoreError = service.loadMoreError;
+const resultsBody = ref<HTMLElement>();
+const appendMarker = ref<HTMLElement>();
+const canAppend = computed(
+  () =>
+    props.enabled &&
+    props.active &&
+    service.ready.value &&
+    nextCursor.value !== null &&
+    !loading.value &&
+    !loadingMore.value &&
+    error.value === undefined &&
+    loadMoreError.value === undefined
+);
 const hasQuery = computed(() => service.searchQuery.value.trim() !== '');
 const noMatches = computed(
   () =>
     hasQuery.value &&
     hasSearched.value &&
     matches.value.length === 0 &&
+    // An empty page with a continuation is not the end of the search.
+    nextCursor.value === null &&
+    !scanning.value &&
     !loading.value &&
-    error.value === undefined &&
-    !partial.value
+    error.value === undefined
 );
 
 async function submit(): Promise<void> {
@@ -85,6 +104,7 @@ async function submit(): Promise<void> {
 }
 
 async function retryLoadMore(): Promise<void> {
+  if (!props.enabled || !props.active || loading.value || loadingMore.value) return;
   await service.loadMore();
 }
 
@@ -96,7 +116,10 @@ async function openHit(hit: SessionHistorySearchHit): Promise<void> {
   const isHistoryHitCurrent = () => generation === openGeneration;
   try {
     await props.openSession(hit.sessionId, {
-      historyAnchor: { segmentId: hit.segmentId, itemId: hit.itemId },
+      historyAnchor:
+        hit.messageRef !== undefined
+          ? { messageRef: hit.messageRef }
+          : { segmentId: hit.segmentId, itemId: hit.itemId },
       markReadAfterOpen: true,
       isHistoryHitCurrent
     });
@@ -133,6 +156,46 @@ watch(
     if (!active) invalidateOpen();
   },
   { flush: 'sync' }
+);
+watch(matches, async () => {
+  const root = resultsBody.value;
+  if (!root?.scrollTop || !props.active) return;
+  const top = root.getBoundingClientRect().top;
+  const current = Array.from(root.querySelectorAll('[data-session-history-result]')).find(
+    (row) => row.getBoundingClientRect().bottom > top
+  );
+  if (!current) return;
+  const before = current.getBoundingClientRect().top;
+  await nextTick();
+  // Keyed rows survive reordering. Only correct any displacement not handled by the browser.
+  if (resultsBody.value === root && root.contains(current))
+    root.scrollTop += current.getBoundingClientRect().top - before;
+});
+watch(
+  [resultsBody, appendMarker, canAppend, nextCursor],
+  ([root, marker, ready], _previous, onCleanup) => {
+    if (!ready || !root || !marker || typeof IntersectionObserver === 'undefined') return;
+    // Re-observe after each page: an empty batch can leave the boundary visible without a scroll.
+    let observed = true;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (
+          observed &&
+          canAppend.value &&
+          root.getClientRects().length > 0 &&
+          entries.some((entry) => entry.isIntersecting)
+        )
+          void service.loadMore();
+      },
+      { root }
+    );
+    observer.observe(marker);
+    onCleanup(() => {
+      observed = false;
+      observer.disconnect();
+    });
+  },
+  { flush: 'post' }
 );
 onBeforeUnmount(invalidateOpen);
 
@@ -194,7 +257,7 @@ defineExpose({ focus: () => nextTick(() => input.value?.focus()) });
         </MarForm>
       </div>
 
-      <div class="session-history-search__body" :aria-busy="loading || loadingMore || undefined">
+      <div ref="resultsBody" class="session-history-search__body" :aria-busy="loading || undefined">
         <MarRegionStatus v-if="loading && !refreshing" placement="center">
           <p class="mar-region-status" role="status">
             <MarIcon name="loading-action" />
@@ -207,13 +270,6 @@ defineExpose({ focus: () => nextTick(() => input.value?.focus()) });
             {{ translate('common.loadFailedRetry') }}
           </MarButton>
         </MarRegionStatus>
-        <MarAlert
-          v-if="partial"
-          type="warning"
-          show-icon
-          :closable="false"
-          :description="translate('generated.workspaceInspector.sessionHistorySearchPartial')"
-        />
         <MarRegionStatus v-if="openError !== undefined" class="session-history-search__open-error">
           <p class="mar-region-status" role="alert">{{ errorMessage(openError) }}</p>
         </MarRegionStatus>
@@ -222,7 +278,7 @@ defineExpose({ focus: () => nextTick(() => input.value?.focus()) });
           class="session-history-search__results"
           :aria-label="translate('generated.workspaceInspector.sessionHistorySearchResults')"
         >
-          <li v-for="hit in matches" :key="`${hit.sessionId}:${hit.segmentId}:${hit.itemId}`">
+          <li v-for="hit in matches" :key="historySearchHitKey(hit)">
             <button
               class="session-history-search__result mar-inspector-row mar-inspector-row-action mar-inspector-row-button"
               data-session-history-result
@@ -248,22 +304,52 @@ defineExpose({ focus: () => nextTick(() => input.value?.focus()) });
         <p v-else-if="noMatches" class="session-history-search__empty mar-region-status">
           {{ translate('generated.workspaceInspector.sessionHistorySearchNoResults') }}
         </p>
-        <div v-if="loadMoreError !== undefined" class="session-history-search__more-error">
-          <p role="alert">{{ errorMessage(loadMoreError) }}</p>
-          <MarButton link native-type="button" @click="retryLoadMore">
-            {{ translate('common.loadFailedRetry') }}
+        <div
+          v-if="nextCursor !== null"
+          ref="appendMarker"
+          class="mar-list-append-state session-history-search__append"
+        >
+          <span
+            v-if="loadingMore && loadMoreError === undefined"
+            role="status"
+            :aria-label="translate('generated.workspaceInspector.sessionHistorySearchLoading')"
+          >
+            <MarBusyIndicator class="mar-read-loading-indicator" />
+          </span>
+          <p v-if="loadMoreError !== undefined && !loadingMore" role="alert">
+            {{ errorMessage(loadMoreError) }}
+          </p>
+          <MarButton
+            v-if="loadMoreError !== undefined"
+            link
+            native-type="button"
+            :aria-disabled="loadingMore || loading || undefined"
+            :aria-busy="loadingMore || undefined"
+            :aria-label="loadingMore ? translate('common.loading') : undefined"
+            @click="retryLoadMore"
+          >
+            <MarBusyIndicator v-if="loadingMore" class="mar-read-loading-indicator" />
+            <template v-else>{{ translate('common.loadFailedRetry') }}</template>
           </MarButton>
         </div>
-        <MarButton
-          v-if="nextCursor !== null"
-          class="session-history-search__load-more"
-          native-type="button"
-          :loading="loadingMore"
-          :disabled="loading"
-          @click="service.loadMore()"
+        <div
+          v-else-if="scanning && !loading"
+          class="mar-list-append-state session-history-search__append"
         >
-          {{ translate('generated.workspaceInspector.sessionHistorySearchLoadMore') }}
-        </MarButton>
+          <span
+            role="status"
+            :aria-label="translate('generated.workspaceInspector.sessionHistorySearchLoading')"
+          >
+            <MarBusyIndicator class="mar-read-loading-indicator" />
+          </span>
+        </div>
+        <p v-if="truncated && !scanning" class="session-history-search__empty mar-region-status">
+          {{
+            translate('generated.workspaceInspector.sessionHistorySearchTruncated', {
+              limit: WORKSPACE_HISTORY_SEARCH_DISPLAY_LIMIT
+            })
+          }}
+        </p>
       </div>
     </template>
   </section>
@@ -351,11 +437,7 @@ defineExpose({ focus: () => nextTick(() => input.value?.focus()) });
   text-underline-offset: 2px;
 }
 
-.session-history-search__more-error p {
+.session-history-search__append p {
   margin: 0;
-}
-
-.session-history-search__load-more {
-  align-self: center;
 }
 </style>

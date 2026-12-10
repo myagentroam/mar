@@ -1,9 +1,17 @@
 import type { SessionStore } from './session/store/contracts.js';
-import { JsonlSessionStore } from './session/store/jsonl/jsonl-store.js';
+import {
+  JsonlSessionStore,
+  type JsonlSessionStoreOptions
+} from './session/store/jsonl/jsonl-store.js';
 
-/** Open an SDK JSONL store for the caller to share and close. */
-export function openJsonlSessionStore(homeDirectory: string): Promise<SessionStore> {
-  return JsonlSessionStore.open(homeDirectory);
+export type { JsonlSessionStoreOptions };
+
+/** Open a shared JSONL store. An explicit rg executable enables optional keyword search. */
+export function openJsonlSessionStore(
+  homeDirectory: string,
+  options?: JsonlSessionStoreOptions
+): Promise<SessionStore> {
+  return JsonlSessionStore.open(homeDirectory, options);
 }
 
 export type { ExtensionCheckpoint, ExtensionJsonValue } from './session/extension-checkpoint.js';
@@ -33,6 +41,7 @@ export type {
   ModelUsage,
   RestoredSessionInputImage,
   SessionExecutionState,
+  SessionHistoryScanInput,
   SessionInputImage,
   SessionInputImageData,
   SessionInputImageMetadata,

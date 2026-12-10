@@ -25,10 +25,12 @@ import {
   type AgentSessionCatalog,
   type AgentSessionSummary
 } from '@myagentroam/agent';
+import { openJsonlSessionStore } from '@myagentroam/agent/session-store';
 import type { NativeTranscriptImageAttachment } from '../native-transcript-model.js';
 import type { NodeConversationTurn } from '../runtime-model.js';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
+import { bundledRipgrepPath } from '../ripgrep-binary.js';
 import type {
   ExternalResumeContext,
   ExternalResumeResult,
@@ -46,7 +48,8 @@ import {
 } from './mar-agent/generated-images.js';
 import {
   marAgentHistoryUserItemId,
-  projectMarAgentHistory
+  projectMarAgentHistory,
+  projectMarAgentHistoryMatch
 } from './mar-agent/history-projection.js';
 import { conversationClientMessageId } from '../session/conversation-identity.js';
 import {
@@ -665,6 +668,44 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
     } finally {
       await catalog.close();
     }
+  }
+
+  async scanPersistedHistory(
+    sessions: readonly NodeAgentSession[],
+    input: { readonly query: string; readonly signal: AbortSignal },
+    accept: (
+      session: NodeAgentSession,
+      message: ReturnType<typeof projectMarAgentHistoryMatch>
+    ) => Promise<void>
+  ): Promise<void> {
+    input.signal.throwIfAborted();
+    const selected = new Map<string, NodeAgentSession>();
+    for (const session of sessions)
+      if (session.externalSessionId !== null) selected.set(session.externalSessionId, session);
+    if (selected.size === 0) return;
+    try {
+      const store = await openJsonlSessionStore(this.homeDirectory, {
+        ripgrepPath: bundledRipgrepPath(),
+        userTextProjectionMarker: '<mar_'
+      });
+      try {
+        input.signal.throwIfAborted();
+        const catalog = await openAgentSessionCatalog({ sessionStore: store });
+        try {
+          await catalog.scanHistory([...selected.keys()], input, async (id, message) => {
+            const session = selected.get(id);
+            if (session) await accept(session, projectMarAgentHistoryMatch(message));
+          });
+        } finally {
+          await catalog.close();
+        }
+      } finally {
+        await store.close();
+      }
+    } catch {
+      // End with the hits already sent. There is no secondary search source for MAR history.
+    }
+    input.signal.throwIfAborted();
   }
 
   override async readOfficialConversation(

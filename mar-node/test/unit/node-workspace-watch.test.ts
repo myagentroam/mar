@@ -1247,6 +1247,40 @@ describe('Node Workspace watch', () => {
     expect(discover).toHaveBeenCalledTimes(2);
   });
 
+  it('reuses partial discovery for continuations but retries it for a fresh search', async () => {
+    const discover = vi
+      .fn<WorkspaceSessionServiceOptions['discover']>()
+      .mockImplementationOnce(async (_id, _publish, _signal, markIncomplete) => {
+        markIncomplete();
+        return [];
+      })
+      .mockResolvedValue([]);
+    const service = new WorkspaceSessionService({
+      discover,
+      listPage: vi.fn(),
+      active: () => true,
+      invalidate: vi.fn()
+    });
+    try {
+      await expect(service.searchSnapshot('workspace-1')).resolves.toEqual({
+        sessions: [],
+        partial: true
+      });
+      await expect(service.searchSnapshot('workspace-1', 'continue')).resolves.toEqual({
+        sessions: [],
+        partial: true
+      });
+      expect(discover).toHaveBeenCalledOnce();
+      await expect(service.searchSnapshot('workspace-1')).resolves.toEqual({
+        sessions: [],
+        partial: false
+      });
+      expect(discover).toHaveBeenCalledTimes(2);
+    } finally {
+      service.clear();
+    }
+  });
+
   it('does not pair a retired search result with the replacement catalog coverage', async () => {
     let finish!: (sessions: readonly NodeAgentSession[]) => void;
     const current = session('current-codex', 'codex');

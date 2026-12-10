@@ -111,8 +111,14 @@ export class SessionCatalogService {
     });
   }
 
-  historySearchCandidates(workspaceId: string, native: readonly NodeAgentSession[]) {
-    return this.collect({ workspaceId }, native);
+  async historySearchCandidates(
+    workspaceId: string,
+    native: { readonly sessions: readonly NodeAgentSession[]; readonly partial: boolean }
+  ) {
+    return {
+      sessions: await this.collect({ workspaceId }, native.sessions),
+      partial: native.partial
+    };
   }
 
   async listRegisteredChildren(

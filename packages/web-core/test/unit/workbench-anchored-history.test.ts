@@ -78,6 +78,21 @@ function fixture() {
 }
 
 describe('Anchored Workspace history', () => {
+  it('resolves a persisted message reference before revealing its canonical item', async () => {
+    const f = fixture();
+    try {
+      f.request.mockResolvedValueOnce({ ...window([7, 8, 9]), anchor: hit });
+      const reveal = await f.service.prepare(workspace, 'session', { messageRef: 'message-ref' });
+      expect(f.request).toHaveBeenCalledWith(
+        expect.stringContaining('&messageRef=message-ref'),
+        undefined
+      );
+      await reveal(() => true);
+      expect(f.scroll.revealHistoryItem).toHaveBeenCalledWith(hit);
+    } finally {
+      f.close();
+    }
+  });
   it('uses the independent history window and preserves the reading anchor while prepending a page', async () => {
     const f = fixture();
     f.request.mockResolvedValueOnce(window([7, 8, 9], 'previous', 'next'));

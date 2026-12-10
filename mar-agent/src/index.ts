@@ -52,6 +52,7 @@ export type {
   AgentSessionDeleteResult,
   AgentSessionHistoryEntry,
   AgentSessionHistoryPage,
+  AgentSessionKeywordMatch,
   AgentSessionInputReceipt,
   AgentSessionImage,
   AgentSessionPage,

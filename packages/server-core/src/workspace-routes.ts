@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
   sessionHistorySearchInputSchema,
@@ -893,13 +894,27 @@ export function registerWorkspaceRoutes(input: {
       const parsed = sessionHistorySearchInputSchema.safeParse({ ...body, ...request.params });
       if (!parsed.success) return sendError(reply, 400, 'SESSION_HISTORY_INPUT_INVALID');
       reply.header('cache-control', 'private, no-store');
+      const { scan } = parsed.data;
+      // A browser-provided query ID is not a bearer credential for another login's results.
+      const data =
+        scan === undefined
+          ? parsed.data
+          : {
+              ...parsed.data,
+              scan: {
+                ...scan,
+                id: createHash('sha256')
+                  .update(JSON.stringify([actor.sessionHash, scan.id]))
+                  .digest('hex')
+              }
+            };
       try {
         const result = await requestUserNode(
           nodeControl,
           actor,
           body.nodeId,
           'workspace.sessions.history.search',
-          parsed.data,
+          data,
           parsed.data.workspaceId,
           30_000
         );

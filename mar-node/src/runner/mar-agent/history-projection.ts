@@ -1,4 +1,9 @@
-import type { ExecutionResult, AgentSessionHistoryEntry } from '@myagentroam/agent';
+import type {
+  AgentSessionKeywordMatch,
+  ExecutionResult,
+  AgentSessionHistoryEntry
+} from '@myagentroam/agent';
+import { composerVisibleText } from '@myagentroam/protocol';
 import type { NodeAgentSession } from '../../session/contracts.js';
 import type { NodeConversationItem, NodeConversationTurn } from '../../runtime-model.js';
 import {
@@ -31,6 +36,20 @@ type MarAgentHistoryItem = NodeConversationItem & {
 type MarAgentHistoryTurn = Omit<NodeConversationTurn, 'items'> & {
   readonly itemsById: Map<string, NodeConversationItem>;
 };
+
+/** Search candidates use the same public user text as the canonical MAR history. */
+export function projectMarAgentHistoryMatch({
+  recordId,
+  timestamp,
+  kind,
+  text
+}: AgentSessionKeywordMatch) {
+  return {
+    recordId,
+    timestamp,
+    text: kind === 'user' ? composerVisibleText(publicGoalHistoryText(text)) : text
+  };
+}
 
 /** Folds SDK history for both ordinary and Hosted conversations into one request-local snapshot. */
 export function projectMarAgentHistory(
@@ -115,7 +134,9 @@ export function projectMarAgentHistory(
                 }
               : {})
           },
-          at
+          at,
+          undefined,
+          entry.historyRecordId
         )
       );
       if (turn.userItemId === null) turns.set(entry.turnId, { ...turn, userItemId: id });
@@ -166,7 +187,8 @@ export function projectMarAgentHistory(
           projected.status,
           attachments.length === 0 ? projected.payload : { ...projected.payload, attachments },
           at,
-          projected.permissionStop
+          projected.permissionStop,
+          entry.historyRecordId
         )
       );
     }
@@ -223,7 +245,8 @@ function historyItem(
   status: string,
   payload: unknown,
   at: number,
-  permissionStop?: MarAgentPermissionStop
+  permissionStop?: MarAgentPermissionStop,
+  historyRecordId?: string
 ): MarAgentHistoryItem {
   return {
     id,
@@ -236,6 +259,7 @@ function historyItem(
     kind,
     status,
     payload,
+    ...(historyRecordId === undefined ? {} : { historyRecordId }),
     ...(permissionStop === undefined ? {} : { permissionStop }),
     startedAt: at,
     completedAt: status === 'IN_PROGRESS' ? null : at

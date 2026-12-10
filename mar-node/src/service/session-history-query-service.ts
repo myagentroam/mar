@@ -32,6 +32,7 @@ const searchCursorSchema = z.object({
   sessionId: z.string(),
   turnCursor: turnCursorSchema,
   resumeAfter: z.object({ segmentId: segmentIdSchema, itemId: z.string() }).optional(),
+  hasMatches: z.boolean().optional(),
   partial: z.boolean()
 });
 const windowCursorSchema = z.object({
@@ -39,9 +40,25 @@ const windowCursorSchema = z.object({
   workspaceId: z.string(),
   sessionId: z.string(),
   segmentId: segmentIdSchema,
-  turnCursor: turnCursorSchema
+  turnCursor: turnCursorSchema,
+  persisted: z.boolean().optional()
 });
+const messageRefSchema = z.object({ sessionId: z.string(), recordId: z.string().min(1).max(256) });
 type WindowPosition = { readonly segment: ConversationSegment; readonly turnCursor: string | null };
+type PersistedMessage = {
+  readonly recordId: string;
+  readonly text: string;
+  readonly timestamp: string;
+};
+type SearchCandidates = {
+  readonly sessions: readonly NodeAgentSession[];
+  readonly partial: boolean;
+};
+type PersistedScan = (
+  sessions: readonly NodeAgentSession[],
+  input: { query: string; signal: AbortSignal },
+  accept: (session: NodeAgentSession, message: PersistedMessage) => Promise<void>
+) => Promise<void>;
 
 class HistoryScanLimit extends Error {
   constructor() {
@@ -49,30 +66,80 @@ class HistoryScanLimit extends Error {
   }
 }
 
-/** Stateless history queries over the same canonical Turn and Segment projection as the live pane.
- * Owns scan budgets and cursors, not session discovery, Runner state or a transcript copy.
+/** Confirms visible text and resolves history windows over the canonical conversation projection.
+ * Owns page cursors and the lifetime of issued page reads, not discovery, scan jobs, Runner state
+ * or a transcript copy.
  */
 export class SessionHistoryQueryService {
+  readonly #reads = new Set<Promise<ConversationHistoryPage>>();
+  #stopped = false;
+
   constructor(
     private readonly readTurns: (
       session: NodeAgentSession,
-      input: { readonly cursor?: string; readonly limit: number }
-    ) => Promise<ConversationHistoryPage>
+      input: { readonly cursor?: string; readonly limit: number; readonly persisted?: boolean }
+    ) => Promise<ConversationHistoryPage>,
+    private readonly persistedScan?: PersistedScan
   ) {}
+
+  async stop(): Promise<void> {
+    this.#stopped = true;
+    await Promise.allSettled(this.#reads);
+  }
+
+  async scan(
+    input: { workspaceId: string; query: string; signal: AbortSignal },
+    candidates: SearchCandidates,
+    accept: (hit: SessionHistorySearchHit) => Promise<void>
+  ): Promise<boolean> {
+    if (/[\r\n]/u.test(input.query)) return false;
+    input.signal.throwIfAborted();
+    const sessions = candidates.sessions
+      .filter(
+        (session) => session.workspaceId === input.workspaceId && sessionGroup(session) === 'MAIN'
+      )
+      .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+    const pattern = new RegExp(input.query.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'iu');
+    const marSessions = sessions.filter(
+      (session) => session.runner === 'mar-agent' && session.externalSessionId !== null
+    );
+    await this.persistedScan?.(marSessions, input, async (session, message) => {
+      const hit = persistedHit(session, message, pattern);
+      if (hit) await accept(hit);
+    });
+    // MAR has one source: the committed Store transcript, even while the Session is running.
+    // A failed scan never redirects an MAR Session to canonical history pagination.
+    const nativeSessions = sessions.filter((session) => session.runner !== 'mar-agent');
+    input.signal.throwIfAborted();
+    let cursor: string | undefined;
+    while (nativeSessions.length > 0) {
+      const page = await this.search(
+        { ...input, cursor },
+        { sessions: nativeSessions, partial: candidates.partial }
+      );
+      for (const hit of page.matches) await accept(hit);
+      input.signal.throwIfAborted();
+      if (page.nextCursor === null) return page.partial;
+      cursor = page.nextCursor;
+    }
+    return candidates.partial;
+  }
 
   async search(
     input: {
       readonly workspaceId: string;
       readonly query: string;
       readonly cursor?: string | undefined;
+      readonly signal?: AbortSignal;
     },
-    candidates: { readonly sessions: readonly NodeAgentSession[]; readonly partial: boolean }
+    candidates: SearchCandidates
   ): Promise<SessionHistorySearchPage> {
     const { workspaceId, query } = input;
     const cursor =
       input.cursor === undefined ? undefined : decode(input.cursor, searchCursorSchema);
     if (cursor && (cursor.workspaceId !== workspaceId || cursor.query !== query))
       throw new Error('EVENT_CURSOR_INVALID');
+    if (/[\r\n]/u.test(query)) return { matches: [], partial: false, nextCursor: null };
     // Search uses the catalog's main-session classification without changing direct child reads.
     const sessions = candidates.sessions
       .filter(
@@ -85,8 +152,12 @@ export class SessionHistoryQueryService {
     const matches: SessionHistorySearchHit[] = [];
     const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu');
     const deadline = Date.now() + SEARCH_BUDGET_MS;
+    const hasPreviousMatches = cursor?.hasMatches === true || cursor?.resumeAfter !== undefined;
     let reads = 0;
-    let incomplete = candidates.partial || cursor?.partial === true;
+    let incomplete =
+      candidates.partial ||
+      cursor?.partial === true ||
+      (cursor !== undefined && sessions[0]?.id !== cursor.sessionId);
     for (const session of sessions) {
       let turnCursor = session.id === cursor?.sessionId ? cursor.turnCursor : null;
       let resumeAfter = session.id === cursor?.sessionId ? cursor.resumeAfter : undefined;
@@ -100,16 +171,21 @@ export class SessionHistoryQueryService {
           sessionId: session.id,
           turnCursor,
           resumeAfter,
+          hasMatches: hasPreviousMatches || matches.length > 0,
           partial: incomplete
         })
       });
       const visited = new Set<string | null>();
       do {
+        input.signal?.throwIfAborted();
+        // Yield the first hits before opening another history page, even after empty slices.
+        // Subsequent batches fill normally to avoid an extra round trip for every history page.
         if (
           reads > 0 &&
           (reads >= SEARCH_READ_BUDGET ||
             Date.now() >= deadline ||
-            matches.length >= SEARCH_PAGE_SIZE)
+            matches.length >= SEARCH_PAGE_SIZE ||
+            (!hasPreviousMatches && matches.length > 0))
         )
           return continuation();
         reads++;
@@ -129,7 +205,6 @@ export class SessionHistoryQueryService {
               item.permissionStop === undefined &&
               (item.kind === 'assistant_message' ||
                 (item.kind === 'user_message' &&
-                  item.processGroup === undefined &&
                   (item.payload.delivery === 'ACCEPTED' || item.payload.delivery === 'STEERED')))
                 ? [{ segmentId: segment.id, item }]
                 : []
@@ -157,7 +232,7 @@ export class SessionHistoryQueryService {
             if (!snippet) continue;
             matches.push({
               sessionId: session.id,
-              title: (session.customTitle ?? session.runnerTitle ?? session.id).slice(0, 256),
+              title: historyTitle(session),
               segmentId,
               itemId: item.id,
               timestamp: item.startedAt,
@@ -184,29 +259,43 @@ export class SessionHistoryQueryService {
       input.cursor === undefined ? undefined : decode(input.cursor, windowCursorSchema);
     if (cursor && (cursor.sessionId !== session.id || cursor.workspaceId !== session.workspaceId))
       throw new Error('EVENT_CURSOR_INVALID');
+    const reference =
+      input.messageRef === undefined ? undefined : decode(input.messageRef, messageRefSchema);
+    const persisted = reference !== undefined || cursor?.persisted === true;
+    if (
+      (reference !== undefined && reference.sessionId !== session.id) ||
+      (persisted && session.runner !== 'mar-agent')
+    )
+      throw new Error('EVENT_CURSOR_INVALID');
     const segmentId = cursor?.segmentId ?? input.segmentId;
     const newer: WindowPosition[] = [];
     const older: WindowPosition[] = [];
     const size = cursor === undefined ? CONTEXT_SIZE : PAGE_SIZE;
     let found: WindowPosition | undefined;
+    let resolvedAnchor: { segmentId: string; itemId: string } | undefined;
     let incomplete = false;
     let truncated = false;
     const visited = new Set<string | null>();
     const deadline = Date.now() + WINDOW_BUDGET_MS;
     let turnCursor = cursor?.kind === 'older' ? cursor.turnCursor : null;
     do {
-      const page = await this.page(session, turnCursor, visited, deadline).catch(
-        (error: unknown) => {
-          // With no usable fallback, the history reader reports an unavailable transcript directly.
-          if (
-            error instanceof Error &&
-            (error.message === 'NATIVE_TRANSCRIPT_UNAVAILABLE' ||
-              error.message === 'NATIVE_TRANSCRIPT_INCOMPLETE')
-          )
-            throw new Error('SESSION_HISTORY_UNAVAILABLE');
-          throw error;
-        }
-      );
+      const page = await this.page(
+        session,
+        turnCursor,
+        visited,
+        deadline,
+        persisted,
+        reference?.recordId
+      ).catch((error: unknown) => {
+        // With no usable fallback, the history reader reports an unavailable transcript directly.
+        if (
+          error instanceof Error &&
+          (error.message === 'NATIVE_TRANSCRIPT_UNAVAILABLE' ||
+            error.message === 'NATIVE_TRANSCRIPT_INCOMPLETE')
+        )
+          throw new Error('SESSION_HISTORY_UNAVAILABLE');
+        throw error;
+      });
       incomplete ||= page.incompleteHistory;
       truncated ||= page.olderHistoryTruncated;
       for (const segment of page.segments.toReversed()) {
@@ -214,7 +303,7 @@ export class SessionHistoryQueryService {
         if (found !== undefined) {
           older.push(position);
           if (older.length > size) break;
-        } else if (segment.id === segmentId) {
+        } else if (segment.id === (reference === undefined ? segmentId : page.anchor?.segmentId)) {
           if (input.itemId !== undefined && !segment.items.some((item) => item.id === input.itemId))
             throw new Error(
               page.incompleteHistory || page.olderHistoryTruncated
@@ -222,6 +311,7 @@ export class SessionHistoryQueryService {
                 : 'SESSION_HISTORY_ANCHOR_NOT_FOUND'
             );
           found = position;
+          resolvedAnchor = page.anchor;
           if (cursor?.kind === 'newer') break;
         } else if (cursor?.kind !== 'older') {
           // Native pages run newest to oldest; retain only the neighbors nearest the boundary.
@@ -253,10 +343,12 @@ export class SessionHistoryQueryService {
             workspaceId: session.workspaceId,
             sessionId: session.id,
             segmentId: position.segment.id,
-            turnCursor: kind === 'older' ? position.turnCursor : null
+            turnCursor: kind === 'older' ? position.turnCursor : null,
+            ...(persisted ? { persisted: true } : {})
           });
     return {
       segments: selected.map(({ segment }) => segment),
+      ...(resolvedAnchor === undefined ? {} : { anchor: resolvedAnchor }),
       beforeCursor:
         older.length > size || (truncated && cursor?.kind !== 'newer')
           ? continuation('older', selected[0])
@@ -269,30 +361,70 @@ export class SessionHistoryQueryService {
     session: NodeAgentSession,
     cursor: string | null,
     visited: Set<string | null>,
-    deadline: number
+    deadline: number,
+    persisted = false,
+    recordId?: string
   ) {
     if (visited.has(cursor)) throw new Error('EVENT_CURSOR_INVALID');
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new HistoryScanLimit();
     visited.add(cursor);
-    const page = await settleWithin(
-      this.readTurns(session, {
-        ...(cursor === null ? {} : { cursor }),
-        limit: TURN_PAGE_SIZE
-      }),
-      remaining
-    );
+    if (this.#stopped) throw new Error('NODE_STOPPED');
+    const read = this.readTurns(session, {
+      ...(cursor === null ? {} : { cursor }),
+      ...(persisted ? { persisted: true } : {}),
+      limit: TURN_PAGE_SIZE
+    }).finally(() => this.#reads.delete(read));
+    // The budget releases the caller, not an already-issued Runner read or its resources.
+    this.#reads.add(read);
+    const page = await settleWithin(read, remaining);
     if (page === undefined) throw new HistoryScanLimit();
     if (page.cursorReset === true) throw new Error('EVENT_CURSOR_INVALID');
     if (page.nextCursor !== null && visited.has(page.nextCursor))
       throw new Error('EVENT_CURSOR_INVALID');
+    let anchor: { segmentId: string; itemId: string } | undefined;
+    const segments = page.turns.flatMap((turn) => {
+      const segments = conversationSegments(turn);
+      if (recordId !== undefined) {
+        const item = turn.items.find((candidate) => candidate.historyRecordId === recordId);
+        const segment =
+          item === undefined
+            ? undefined
+            : segments.find((candidate) => candidate.items.some((entry) => entry.id === item.id));
+        if (item !== undefined && segment !== undefined)
+          anchor = { segmentId: segment.id, itemId: item.id };
+      }
+      return segments;
+    });
     return {
-      segments: page.turns.flatMap(conversationSegments),
+      segments,
+      anchor,
       nextCursor: page.nextCursor,
       incompleteHistory: page.incompleteHistory === true,
       olderHistoryTruncated: page.olderHistoryTruncated === true
     };
   }
+}
+
+function historyTitle(session: NodeAgentSession): string {
+  return (session.customTitle ?? session.runnerTitle ?? session.id).slice(0, 256);
+}
+
+function persistedHit(
+  session: NodeAgentSession,
+  message: PersistedMessage,
+  pattern: RegExp
+): SessionHistorySearchHit | undefined {
+  const snippet = matchSnippet(message.text, pattern);
+  if (!snippet) return undefined;
+  const timestamp = Date.parse(message.timestamp);
+  return {
+    sessionId: session.id,
+    title: historyTitle(session),
+    messageRef: encode({ sessionId: session.id, recordId: message.recordId }),
+    timestamp: Number.isFinite(timestamp) && timestamp >= 0 ? timestamp : null,
+    snippet
+  };
 }
 
 function matchSnippet(

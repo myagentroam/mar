@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { SessionHistoryScanInput } from '../../history-search.js';
 import { rollbackBoundaryIndex, type AgentSessionRollbackInput } from '../../rollback.js';
 import type {
   SessionAppendOptions,
@@ -82,6 +83,7 @@ import {
 import { prepareJsonlV2Generation } from './jsonl-migration.js';
 import { syncJsonlDirectory } from './fs-durability.js';
 import { withSessionReadDrain, withSessionReadPin } from './read-pins.js';
+import { scanJsonlHistory } from './history-scan.js';
 import {
   deriveExecutionState,
   executionModelFromRecord,
@@ -183,6 +185,12 @@ interface SharedStore {
 
 const MAX_CONTEXTUAL_WORLD_STATE_BYTES = 8 * 1024 * 1024;
 
+export interface JsonlSessionStoreOptions {
+  readonly ripgrepPath?: string;
+  /** Include marked user text as candidates when a host projection can change literal matches. */
+  readonly userTextProjectionMarker?: string;
+}
+
 /** SDK-owned JSONL history with per-HOME in-process sharing and cross-process file locks. */
 export class JsonlSessionStore implements SessionStore {
   static readonly #pool = new JsonlStorePool<SharedStore>();
@@ -192,15 +200,60 @@ export class JsonlSessionStore implements SessionStore {
     { sessionId: string; kind: 'clear' | 'delete' }
   >();
   #leaseClosed = false;
+  scanHistoryRecords?: NonNullable<SessionStore['scanHistoryRecords']>;
   private constructor(shared: SharedStore) {
     this.#shared = shared;
   }
-  static async open(home: string) {
+  static async open(home: string, options: JsonlSessionStoreOptions = {}) {
     const root = join(home, '.mar', 'agent');
-    return new JsonlSessionStore(
+    const store = new JsonlSessionStore(
       await JsonlSessionStore.#pool.acquire(root, () => JsonlSessionStore.#openExclusive(root))
     );
+    const { ripgrepPath: executable, userTextProjectionMarker } = options;
+    if (executable !== undefined)
+      store.scanHistoryRecords = (ids, input, accept) =>
+        store.#scanHistoryRecords(executable, ids, input, userTextProjectionMarker, accept);
+    return store;
   }
+
+  #scanHistoryRecords(
+    executable: string,
+    ids: readonly string[],
+    input: SessionHistoryScanInput,
+    projectionMarker: string | undefined,
+    accept: (record: SessionRecord) => Promise<void>
+  ) {
+    this.#assertOpen();
+    const path = join(this.#shared.root, 'sessions', 'index.json');
+    let snapshot: { revision: string; sessions: ReadonlyMap<string, SessionMeta> } | undefined;
+    return scanJsonlHistory(executable, ids, input, projectionMarker, accept, (id, signal, feed) =>
+      withSessionReadPin(
+        this.#sessionRoot(id),
+        async () => {
+          // Disk publishes the selected generation by atomic index replacement. Recheck under
+          // each pin, but don't parse the full index again while the published file is unchanged.
+          const { dev, ino, ctimeNs, mtimeNs, size } = await stat(path, { bigint: true });
+          const revision = `${dev}:${ino}:${ctimeNs}:${mtimeNs}:${size}`;
+          if (snapshot?.revision !== revision) {
+            signal.throwIfAborted();
+            const index = await readSessionIndex(path);
+            if (!index)
+              throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Session index is missing.');
+            snapshot = {
+              revision,
+              sessions: new Map(index.sessions.map((meta) => [meta.id, meta]))
+            };
+          }
+          signal.throwIfAborted();
+          const meta = snapshot.sessions.get(id);
+          if (!meta) throw new AgentError('MAR_AGENT_SESSION_NOT_FOUND', 'Session was not found.');
+          await feed(meta, (await this.#segmentPaths(id, meta)).toReversed());
+        },
+        { signal }
+      )
+    );
+  }
+
   /** Create a missing index only without Session directories; recover journals and marked creations. */
   static async #openExclusive(root: string) {
     const index = await openJsonlIndex(root);
@@ -1254,7 +1307,7 @@ export class JsonlSessionStore implements SessionStore {
           automaticTitlePending: meta.automaticTitlePending === true
         };
       },
-      true
+      { allowMissing: true }
     );
   }
   /** Serialize physical writes and honor cancellation before entering the writer. */
@@ -2435,7 +2488,7 @@ export class JsonlSessionStore implements SessionStore {
                 })
           }));
       },
-      true
+      { allowMissing: true }
     );
   }
   async executionConfiguration(
@@ -2468,7 +2521,7 @@ export class JsonlSessionStore implements SessionStore {
                 : { reasoningEffort: meta.resume.reasoningEffort })
             };
       },
-      true
+      { allowMissing: true }
     );
   }
   async sessionTree(sessionId: string): Promise<readonly string[]> {
@@ -2481,7 +2534,7 @@ export class JsonlSessionStore implements SessionStore {
           throw new AgentError('MAR_AGENT_SESSION_NOT_FOUND', 'Session was not found.');
         return sessionTreeIds(this.#shared.index.sessions, sessionId);
       },
-      true
+      { allowMissing: true }
     );
   }
   #applyRecordToResumeIndex(

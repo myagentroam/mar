@@ -411,7 +411,7 @@ test('Agent Markdown opens absolute files and Chinese headings without browser f
       segmentId: 'turn-1:segment:0',
       segmentIndex: 0,
       payload: {
-        text: `[Plain](${path}) [Section](${path}#${fragment}) [Encoded](${path}#${encodeURIComponent(fragment)}) [Unknown heading](${path}#not-found) [Missing](/reports/missing.md#missing) [Invalid](${path}?raw=1#${fragment})`,
+        text: `[Plain](${path}) [Section](${path}#${fragment}) [Encoded](${path}#${encodeURIComponent(fragment)}) [Unknown heading](${path}#not-found) [Missing](/reports/missing.md#missing) [Invalid](${path}?raw=1#${fragment}) [No destination]() [Jump within message](#local-heading)\n\n${'Body\n\n'.repeat(90)}## Local heading\n\nEnd of message.`,
         format: 'markdown',
         model: null
       }
@@ -441,6 +441,9 @@ test('Agent Markdown opens absolute files and Chinese headings without browser f
   await page.keyboard.press('Escape');
   await expect(message.getByRole('link', { name: 'Invalid' })).toHaveCount(0);
   await message.getByText('Invalid').click();
+  await expect(message.getByText('No destination')).toBeVisible();
+  await expect(message.getByRole('link', { name: 'No destination' })).toHaveCount(0);
+  await message.getByText('No destination').click();
   expect(popups).toHaveLength(0);
   expect(reads().descriptors.length).toBeGreaterThan(0);
   expect(reads().descriptors.every(({ resource }) => resource.path === path)).toBe(true);
@@ -455,6 +458,15 @@ test('Agent Markdown opens absolute files and Chinese headings without browser f
   } finally {
     await companion.close();
   }
+
+  const url = page.url();
+  const fileReads = reads().descriptors.length;
+  await message.getByRole('link', { name: 'Jump within message' }).click();
+  const localHeading = message.getByRole('heading', { name: 'Local heading' });
+  await expect(localHeading).toBeInViewport();
+  await expect(localHeading).toBeFocused();
+  await expect(page).toHaveURL(url);
+  expect(reads().descriptors).toHaveLength(fileReads);
 });
 
 for (const width of [1280, 390]) {

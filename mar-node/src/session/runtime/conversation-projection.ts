@@ -40,9 +40,16 @@ export function visibleConversationTurn(
 
 /** Keep the pending segment identity inside Node, not in public Turn payloads. */
 export function publicConversationTurn(turn: NodeConversationTurn): NodeConversationTurn {
-  if (turn.pendingInitialInput === undefined) return turn;
+  if (
+    turn.pendingInitialInput === undefined &&
+    !turn.items.some((item) => item.historyRecordId !== undefined)
+  )
+    return turn;
   const { pendingInitialInput: _pending, ...publicTurn } = turn;
-  return publicTurn;
+  return {
+    ...publicTurn,
+    items: publicTurn.items.map(({ historyRecordId: _historyRecordId, ...item }) => item)
+  };
 }
 
 export function projectConversationEvent(

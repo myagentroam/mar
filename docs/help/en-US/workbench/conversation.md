@@ -9,6 +9,8 @@ In regular Workspace sessions, website links and authorized HTML/HTM file links 
 
 Local Markdown links in agent replies open the [file preview](files.md). Add `#L29` to jump to a line or a heading fragment such as `#test-results` for the heading “Test Results.” Unicode headings are supported. If no heading matches, the file still opens. Ctrl/Cmd-click to open and jump in the companion file window.
 
+A fragment such as `#test-results` without a file path jumps within the current Markdown message only.
+
 **Recent Sessions** shows main sessions only. Open child sessions from the workspace session list or their notifications.
 
 Conversation groups your messages, Agent replies, reasoning summaries, plans, commands, tools, file changes, approvals, and questions in execution order. Expand supporting cards when details are needed; Agent Markdown is sanitized before display.

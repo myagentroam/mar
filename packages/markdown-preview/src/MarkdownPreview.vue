@@ -3,6 +3,7 @@ import { computed, nextTick, ref, useId, watch } from 'vue';
 import {
   createMarkdownRenderer,
   isLocalMarkdownReference,
+  openMarkdownHeadingLink,
   renderMarkdown,
   sanitizeMarkdownDiagram
 } from './util/markdown-renderer.js';
@@ -32,6 +33,8 @@ const renderer = createMarkdownRenderer();
 renderer.renderer.rules.link_open = (tokens, index, options, environment, self) => {
   const token = tokens[index]!;
   const target = String(token.attrGet('href') ?? '');
+  // A bare fragment addresses this document, not the host file resolver.
+  if (target === '' || target.startsWith('#')) return self.renderToken(tokens, index, options);
   const path = props.resolveLink?.(target);
   if (path !== undefined) {
     token.attrSet('href', '#');
@@ -52,7 +55,7 @@ renderer.renderer.rules.image = (tokens, index, options, environment, self) => {
   return self.renderToken(tokens, index, options);
 };
 
-const html = computed(() => renderMarkdown(renderer, props.content, ['data-workspace-file']));
+const html = computed(() => renderMarkdown(renderer, props.content, ['data-workspace-file'], true));
 
 function isExternalMarkdownImageUrl(value: string): boolean {
   return /^https?:\/\//i.test(value);
@@ -120,6 +123,7 @@ watch(
 );
 
 function onClick(event: MouseEvent): void {
+  if (openMarkdownHeadingLink(event, root.value)) return;
   const link =
     event.target instanceof Element
       ? event.target.closest<HTMLAnchorElement>('a[data-workspace-file]')
