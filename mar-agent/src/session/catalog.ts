@@ -9,6 +9,7 @@ import { isAgentEvent } from './record-projection.js';
 import {
   historySearchMessage,
   type SessionHistoryScanInput,
+  type SessionHistoryScanResult,
   type AgentSessionKeywordMatch
 } from './history-search.js';
 export type { AgentSessionKeywordMatch } from './history-search.js';
@@ -83,7 +84,7 @@ export interface AgentSessionCatalog {
     sessionIds: readonly string[],
     input: SessionHistoryScanInput,
     accept: (sessionId: string, message: AgentSessionKeywordMatch) => Promise<void>
-  ): Promise<void>;
+  ): Promise<SessionHistoryScanResult | void>;
   /** Read the specified receipt, or the latest receipt associated with the fixed Execution. */
   inputReceipt(
     sessionId: string,

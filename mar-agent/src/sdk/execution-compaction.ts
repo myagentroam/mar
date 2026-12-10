@@ -171,9 +171,9 @@ export function createExecutionCompaction(ports: {
         tools,
         snapshotWorld.entries.filter(
           (entry) =>
-            !entry.deliveryId ||
-            entry.index < prefix.length ||
-            (entry.index === prefix.length && !input.speculative)
+            // An anchor at the old rollout boundary belongs to the next rollout, even
+            // for dynamic prompt entries without a delivery ID.
+            entry.index < prefix.length || (entry.index === prefix.length && !input.speculative)
         )
       );
       // Freeze the ordinary projection and visual window at the same cut. A speculative

@@ -74,7 +74,7 @@ it('streams confirmed whole-file hits before a later session opens and releases 
         },
         accept
       )
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ partial: false });
     expect(accept.mock.calls).toEqual([[hit], [following]]);
   } finally {
     await store.close();
@@ -145,7 +145,7 @@ it('opts into rg on JSONL without affecting normal history and only decodes cand
           catalog.scanHistory([session.id], { query, signal }, async (_, match) => {
             ids.push(match.recordId);
           })
-        ).resolves.toBeUndefined();
+        ).resolves.toEqual({ partial: false });
         return ids;
       };
       const parse = vi.spyOn(JSON, 'parse');
@@ -219,17 +219,17 @@ it('rejects a missing rg and skips invalid candidates, including an in-flight ta
     });
     const scan = () =>
       store.scanHistoryRecords!([session.id, 'missing', empty.id, later.id], input, accept);
-    // Missing Sessions do not hide valid candidates in later Sessions.
-    await expect(scan()).resolves.toBeUndefined();
+    // Missing Sessions affect coverage but do not hide valid candidates in later Sessions.
+    await expect(scan()).resolves.toEqual({ partial: true });
     expect(accept.mock.calls).toEqual([[record], [laterHit]]);
     accept.mockClear();
     await appendFile(path, '\n');
-    await expect(scan()).resolves.toBeUndefined();
+    await expect(scan()).resolves.toEqual({ partial: true });
     expect(accept.mock.calls).toEqual([[record], [laterHit]]);
     accept.mockClear();
     await truncate(path, size);
     await appendFile(path, JSON.stringify({ schemaVersion: 2, ...record }));
-    await expect(scan()).resolves.toBeUndefined();
+    await expect(scan()).resolves.toEqual({ partial: true });
     expect(accept.mock.calls).toEqual([[record], [laterHit]]);
     await truncate(path, size);
   } finally {
@@ -260,7 +260,9 @@ it('reads rotated segments once and selects only the readable generation after r
     const newer = await append('turn-two');
     const scan = async (id: string) => {
       const receive = vi.fn(async (_record: SessionRecord) => {});
-      await expect(store.scanHistoryRecords!([id], input, receive)).resolves.toBeUndefined();
+      await expect(store.scanHistoryRecords!([id], input, receive)).resolves.toEqual({
+        partial: false
+      });
       return receive.mock.calls.map(([record]) => record);
     };
     expect(await scan(session.id)).toEqual([newer, older]);
@@ -321,7 +323,9 @@ it('reuses the published index across unchanged sessions and refreshes after a l
     const parse = vi.spyOn(JSON, 'parse');
     try {
       const accept = vi.fn(async (_: SessionRecord) => {});
-      await expect(store.scanHistoryRecords!(ids, input, accept)).resolves.toBeUndefined();
+      await expect(store.scanHistoryRecords!(ids, input, accept)).resolves.toEqual({
+        partial: false
+      });
       expect(
         parse.mock.results.filter((result) => Array.isArray(result.value?.sessions))
       ).toHaveLength(1);
@@ -336,7 +340,7 @@ it('reuses the published index across unchanged sessions and refreshes after a l
         if (record.recordId !== second!.recordId) return;
         await store.rollbackSession(retained!.sessionId, { boundaryTurnId: 'initial-turn' });
       })
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ partial: false });
     expect(found).toEqual([first, second, retained, last]);
   } finally {
     await store.close();

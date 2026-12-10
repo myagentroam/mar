@@ -10,8 +10,8 @@ import type { SessionResource } from '../resource-contract.js';
 import type { ToolResultResourceInput, ToolResultResourcePage } from '../tool-result-resources.js';
 import type { SessionListInput, SessionSource, SessionTitleUpdateInput } from '../types.js';
 import type { AgentSessionRollbackInput } from '../rollback.js';
-import type { SessionHistoryScanInput } from '../history-search.js';
-export type { SessionHistoryScanInput } from '../history-search.js';
+import type { SessionHistoryScanInput, SessionHistoryScanResult } from '../history-search.js';
+export type { SessionHistoryScanInput, SessionHistoryScanResult } from '../history-search.js';
 import type {
   CompactHistoryMessage,
   RestoredSessionInputImage,
@@ -173,7 +173,7 @@ export interface SessionStore {
     sessionIds: readonly string[],
     input: SessionHistoryScanInput,
     accept: (record: SessionRecord) => Promise<void>
-  ): Promise<void>;
+  ): Promise<SessionHistoryScanResult | void>;
   readExecutionState(sessionId: string): Promise<SessionExecutionState>;
   userTurnCount(sessionId: string): Promise<number>;
   readContextualWorldState(sessionId: string): Promise<unknown | undefined>;

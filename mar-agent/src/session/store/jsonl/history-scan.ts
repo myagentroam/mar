@@ -4,7 +4,11 @@ import { EventEmitter, once } from 'node:events';
 import { open } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { AgentError } from '../../../error.js';
-import { historySearchMessage, type SessionHistoryScanInput } from '../../history-search.js';
+import {
+  historySearchMessage,
+  type SessionHistoryScanInput,
+  type SessionHistoryScanResult
+} from '../../history-search.js';
 import type { SessionRecord } from '../../record-contract.js';
 import type { SessionMeta } from '../types.js';
 import { decodeJsonlRecord } from './jsonl-codec.js';
@@ -31,7 +35,7 @@ export async function scanJsonlHistory(
   projectionMarker: string | undefined,
   accept: (record: SessionRecord) => Promise<void>,
   readSession: ReadSession
-): Promise<void> {
+): Promise<SessionHistoryScanResult> {
   input.signal.throwIfAborted();
   if (input.query.length > 256)
     throw new AgentError(
@@ -39,7 +43,8 @@ export async function scanJsonlHistory(
       'Session keyword search input is invalid.'
     );
   const sessions = [...new Set(sessionIds)];
-  if (!input.query || /[\r\n]/u.test(input.query) || sessions.length === 0) return;
+  if (!input.query || /[\r\n]/u.test(input.query) || sessions.length === 0)
+    return { partial: false };
 
   const stop = new AbortController();
   const signal = AbortSignal.any([input.signal, stop.signal]);
@@ -72,6 +77,7 @@ export async function scanJsonlHistory(
   );
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
   let finishedInput = false;
+  let partial = false;
   let offset = 0;
   let source: { meta: SessionMeta; start: number; end: number } | undefined;
   const failed = () =>
@@ -134,6 +140,8 @@ export async function scanJsonlHistory(
       } catch (error) {
         signal.throwIfAborted();
         if (source !== undefined) throw error; // Cannot resume a broken input frame.
+        // Skipping a source is not a successful search of that source, even with no hits.
+        partial = true;
       }
     }
     finishedInput = true;
@@ -180,6 +188,7 @@ export async function scanJsonlHistory(
   try {
     await Promise.all([settled(consume), settled(produce), closed]);
     signal.throwIfAborted();
+    return { partial };
   } finally {
     signal.removeEventListener('abort', abort);
   }

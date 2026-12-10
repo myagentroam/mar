@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as agentSdk from '@myagentroam/agent';
@@ -149,7 +149,7 @@ describe('Node Workbench history projection and pagination', () => {
       const id = randomBytes(16).toString('hex');
       const matches = [];
       let offset: number | undefined;
-      do {
+      for (;;) {
         const page = marctlHistorySearchPageSchema.parse(
           await operation(connector, 'workspace.sessions.history.search', {
             ...cli,
@@ -161,7 +161,7 @@ describe('Node Workbench history projection and pagination', () => {
         matches.push(...page.matches);
         if (page.scan.done) return matches;
         offset = page.scan.offset;
-      } while (true);
+      }
     };
     expect(new Set((await search()).map((match) => match.sessionId))).toEqual(
       new Set([parent.id, child.id])
@@ -476,6 +476,72 @@ describe('Node Workbench history projection and pagination', () => {
     } finally {
       runtime.finishRun(run.id, 'SUCCEEDED');
     }
+  });
+
+  it('reports partial CLI coverage for an unreadable registered MAR history without losing other hits', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-history-unreadable-'));
+    const database = new NodeDatabase(':memory:', 'history-unreadable');
+    const workspace = database.saveWorkspace({ path: root, kind: 'DIRECTORY', gitSummary: null });
+    const connector = new NodeConnector({ reconnect: false, database });
+    rewindFixtures.push({ root, connector });
+    const { runtime, marAgentClient } = connector as unknown as {
+      runtime: NodeRuntimeState;
+      marAgentClient: MarAgentRunner;
+    };
+    const runner = new MarAgentRunner(root);
+    vi.spyOn(marAgentClient, 'scanPersistedHistory').mockImplementation(
+      runner.scanPersistedHistory.bind(runner)
+    );
+    const store = await JsonlSessionStore.open(root);
+    const [healthy, broken] = await (async () => {
+      try {
+        const create = async () => {
+          const native = await store.createSession({ workspace: root });
+          await store.append(native.id, {
+            type: 'turn.user',
+            turnId: 'turn',
+            executionId: 'execution',
+            payload: { prompt: 'Find the needle here' }
+          });
+          return runtime.createAgentSession({
+            workspaceId: workspace.id,
+            cwd: root,
+            runner: 'mar-agent',
+            nativeControl: 'MAR_MANAGED',
+            externalSessionId: native.id
+          });
+        };
+        return [await create(), await create()] as const;
+      } finally {
+        await store.close();
+      }
+    })();
+    const generations = join(root, '.mar', 'agent', 'sessions', broken.externalSessionId!, 'v2');
+    const [generation] = await readdir(generations);
+    await rm(join(generations, generation!, 'events-000001.jsonl'));
+    const search = async (sessionId?: string) => {
+      const id = randomBytes(16).toString('hex');
+      let offset: number | undefined;
+      const sessions = [];
+      for (;;) {
+        const page = marctlHistorySearchPageSchema.parse(
+          await operation(connector, 'workspace.sessions.history.search', {
+            workspaceId: workspace.id,
+            view: 'marctl',
+            __marctlCaller: { type: 'terminal' },
+            query: 'needle',
+            sessionId,
+            scan: { id, offset }
+          })
+        );
+        sessions.push(...page.matches.map((match) => match.sessionId));
+        if (page.scan.done) return { sessions, partial: page.partial };
+        offset = page.scan.offset;
+      }
+    };
+    expect(await search()).toEqual({ sessions: [healthy.id], partial: true });
+    expect(await search(broken.id)).toEqual({ sessions: [], partial: true });
+    expect(await search(healthy.id)).toEqual({ sessions: [healthy.id], partial: false });
   });
 
   it('drains history reads that outlast the search deadline before closing the Node database', async () => {
