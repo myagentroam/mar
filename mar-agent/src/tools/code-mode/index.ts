@@ -45,11 +45,14 @@ export const codeModeToolDefinition: ClientToolDefinition = {
 - Evaluates source in a fresh restricted ECMAScript runtime with top-level await. It is not Node.js or a browser. JavaScript globals do not survive between cells; bounded JSON state is available through state.
 - Provides standard ECMAScript built-ins and frozen tools, observe, state and cell bindings. Module imports, filesystem and network APIs are unavailable in the guest.
 
+Orchestration:
+- Keep related calls in one cell when the script can decide what comes next. Run independent calls concurrently; wait for prerequisites to finish before dependent calls.
+
 Tool calls:
 - tools.NAME(input) returns an awaitable. Pass a JavaScript value matching the tool's inputSchema. Only parameterless tools accept an omitted argument.
 - Results use the MAR envelope: { content?: string, data?: unknown, images?: Array<{mimeType:string,dataBase64:string,url?:string,urlExpiresAt?:number}>, truncated?: boolean }. Redundant JSON content is omitted when it exactly renders data; independent rendered text remains in content.
-- A cell cannot finish successfully with unconsumed tool calls or pending operations. Runtime preserves safe/serial barriers and Host checks.
-- Tool execution errors reject with code/message, except nested Auto deny, which skips only that call and resolves with data.error/data.message. A failed cell preserves already emitted output alongside its status and error; completed tool effects are not rolled back.
+- A cell cannot finish successfully with unconsumed tool calls or pending operations.
+- Tool execution errors reject with code/message. A failed cell preserves already emitted output alongside its status and error; completed tool effects are not rolled back.
 - Direct-only tools cannot be called here. When available, tools.tool_search discovers deferred tools for the next model request; the current cell's tools do not change.
 
 Built-in namespaces:
