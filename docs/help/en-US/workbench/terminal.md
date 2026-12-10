@@ -1,6 +1,6 @@
 ---
 title: Workspace Terminals
-lastUpdated: 2026-12-01
+lastUpdated: 2026-12-10
 ---
 
 # Workspace Terminals
@@ -15,7 +15,7 @@ A new browser page gets its own terminal when you first open Terminal; it does n
 
 When a local direct connection between the browser and Node is available, Node-level and Workspace-level Terminals use it after authorization; otherwise they use the Server relay. Disconnections trigger an automatic fallback or retry with output replay from the last received sequence. No transport selection is needed. The Server continues to authorize and renew direct attachments, while the Node validates Terminal input and write permission. Reconnection stops if access is revoked or the Terminal has ended.
 
-On desktop, selecting terminal text does not copy it automatically. Right-click to open a menu with Copy (available when text is selected), Paste, and Clear; right-click does not send a mouse press to terminal applications. Clear removes displayed output and scrollback while keeping the current cursor line, without sending a shell command or ending the process. If Vim or another application enables mouse mode, hold Shift (Windows/Linux) or Option (macOS) while dragging to select terminal text for copying. Clipboard access may require browser permission. HTTP(S) URLs in terminal output are underlined on hover. Hold `Ctrl` and click, or `Command` and click on macOS, to open a URL in a new browser tab. A normal click does not navigate; local paths and other protocols are not detected.
+On desktop, selecting terminal text does not copy it automatically. Right-click, or touch and hold if the browser sends a context menu request, to open Copy (available when text is selected), Paste, and Clear. Right-click does not send a mouse press to terminal applications. Clear removes displayed output and scrollback while keeping the current cursor line, without sending a shell command or ending the process. If Vim or another application enables mouse mode, hold Shift (Windows/Linux) or Option (macOS) while dragging to select terminal text for copying. Clipboard access may require browser permission. HTTP(S) URLs in terminal output are underlined on hover. Hold `Ctrl` and click, or `Command` and click on macOS, to open a URL in a new browser tab. A normal click does not navigate; local paths and other protocols are not detected.
 
 The limit is 10 terminals per Node and 5 per Workspace. Mobile browsers may restrict background work and keyboard behavior; use a desktop for long-running operations. In MyAgentRoam, only the account that created a running terminal can list it, attach to it (even read-only), or close it. Sharing a Workspace does not share its terminals. This restriction is not OS-level process isolation. Commands can read the authorized [environment secrets](../concepts/secrets.md) injected when the terminal starts. Do not share secrets, environment output, or screenshots that contain secrets.
 

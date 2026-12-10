@@ -1,7 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   LocalAgentHost,
@@ -85,6 +84,87 @@ function expectCellEnvelope(result: ToolExecutionResult, status: 'completed') {
 }
 
 describe('QuickJS Code Mode', () => {
+  it('normalizes omitted and undefined inputs for the bound parameterless tools', async () => {
+    const { home, workspace } = await fixture();
+    const host = new LocalAgentHost({ homeDirectory: home, workspace });
+    const input = context();
+    const empty = { type: 'object', properties: {}, additionalProperties: false };
+    const tool = { ...input.codeMode!.tools[0]!, name: 'empty', inputSchema: empty };
+    input.codeMode!.tools = [
+      tool,
+      {
+        ...tool,
+        name: 'annotated',
+        inputSchema: { ...empty, required: [], title: 'Empty', description: 'No parameters.' }
+      },
+      projectPermissionTool({ ...tool, name: 'projected' })
+    ];
+    const invoke = vi.fn(input.codeMode!.invoke);
+    input.codeMode!.invoke = invoke;
+    try {
+      await host.executeTool(
+        {
+          name: 'code_exec',
+          arguments: `await tools.empty(); await tools.empty(undefined); await tools.empty({});
+            await tools.annotated(); await tools.projected();`
+        },
+        input
+      );
+      expect(invoke.mock.calls.map(([call]) => [call.name, call.arguments])).toEqual([
+        ['empty', {}],
+        ['empty', {}],
+        ['empty', {}],
+        ['annotated', {}],
+        ['projected', {}]
+      ]);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it('rejects omitted input for other tools even when a parameterless tool is bound', async () => {
+    const { home, workspace } = await fixture();
+    const host = new LocalAgentHost({ homeDirectory: home, workspace });
+    const input = context();
+    const empty = { type: 'object', properties: {}, additionalProperties: false };
+    const tool = input.codeMode!.tools[0]!;
+    input.codeMode!.tools = [
+      { ...tool, name: 'empty', inputSchema: empty },
+      { ...tool, name: 'open', inputSchema: { type: 'object' } },
+      {
+        ...tool,
+        name: 'optional',
+        inputSchema: { ...empty, properties: { value: { type: 'string' } } }
+      },
+      { ...tool, name: 'required', inputSchema: { ...empty, required: ['value'] } },
+      { ...tool, name: 'constrained', inputSchema: { ...empty, minProperties: 1 } },
+      { ...tool, name: 'composed', inputSchema: { ...empty, anyOf: [{}] } },
+      { ...tool, name: 'reference', inputSchema: { ...empty, $ref: '#/$defs/input' } },
+      { ...tool, name: 'freeform', inputSchema: empty, inputMode: 'freeform' }
+    ];
+    const invoke = vi.fn(async () => ({ content: 'unexpected' }));
+    input.codeMode!.invoke = invoke;
+    try {
+      const result = await host.executeTool(
+        {
+          name: 'code_exec',
+          arguments: `for (const name of ['open', 'optional', 'required', 'constrained', 'composed', 'reference', 'freeform']) {
+            try { await tools[name](); } catch (error) { observe.text(name + ':' + error.code); }
+          }`
+        },
+        input
+      );
+      expect(observedValues(result)).toEqual(
+        ['open', 'optional', 'required', 'constrained', 'composed', 'reference', 'freeform'].map(
+          (name) => `${name}:MAR_AGENT_TOOL_INPUT_INVALID`
+        )
+      );
+      expect(invoke).not.toHaveBeenCalled();
+    } finally {
+      await host.dispose();
+    }
+  });
+
   it('omits undefined object properties from tool inputs while keeping state and non-text bridges strict', async () => {
     const { workspace } = await fixture();
     const runner = new CodeModeTool(
@@ -275,23 +355,14 @@ describe('QuickJS Code Mode', () => {
       'A good Code Mode cell should perform meaningful computation'
     );
     expect(description).not.toMatch(/freeform|JSON input|JSON wrapper|markdown code fence/iu);
-    for (const example of ['observe.result(r);', 'observe.text(excerpt);', 'observe.image(image);'])
-      expect(description).toContain(example);
+    for (const method of ['observe.result', 'observe.text', 'observe.image'])
+      expect(description).toContain(method);
     expect(description).not.toContain('String.raw');
     expect(description).toContain('restricted ECMAScript runtime');
     expect(description).toContain('not Node.js or a browser');
-    expect(description).toContain('standard ECMAScript built-ins');
     expect(description).toContain('Module imports, filesystem and network APIs are unavailable');
     expect(description).not.toContain('restricted QuickJS runtime');
-    expect(description).toContain('frozen tools, observe, state and cell bindings');
-    expect(description).toContain(
-      'the unmodified result of await tools.NAME(input), or a caught tool error'
-    );
     expect(description).toContain('may omit fields from data');
-    expect(description).toContain(
-      'observe.text(r) and observe.image(r) observe the whole original tool result'
-    );
-    expect(description).toContain('where image is one object from r.images');
     expect(description).toContain('registering one does not trigger a new model request');
     expect(description).toContain('JavaScript return values are not emitted as observations');
     expect(description).toContain('get returns a JSON copy or undefined if the key is missing');
@@ -807,7 +878,7 @@ describe('QuickJS Code Mode', () => {
       tools.map(projectResidentPermissionTool)
     );
     const description = projected.find((tool) => tool.name === 'code_exec')!.description;
-    expect(description).toContain("Pass a JavaScript value matching the tool's inputSchema");
+    expect(description).toContain(codeModeToolDefinition.description);
     const marker = 'Programmatic tools: ';
     const serialized = description.slice(description.lastIndexOf(marker) + marker.length);
     expect(Buffer.byteLength(serialized)).toBeLessThanOrEqual(32 * 1024);
@@ -933,37 +1004,16 @@ describe('QuickJS Code Mode', () => {
     await runner.dispose();
   });
 
-  it.each(['result', 'text', 'image', 'value', 'engine'])(
+  it.each(['result', 'text', 'image', 'value'])(
     'observes seven images through %s without a fixed image-count cap',
     async (method) => {
       const { workspace } = await fixture();
       const png = { mimeType: 'image/png', dataBase64: 'iVBORw0KGgo=' };
-      const engineModule = join(workspace, 'image-engine.mjs');
-      if (method === 'engine')
-        await writeFile(
-          engineModule,
-          `export async function createCodeModeEngine(options) {
-            return {
-              async execute(input) {
-                for (let index = 0; index < 7; index++) input.onImage(options.image);
-                return { stateMutations: [] };
-              },
-              async dispose() {}
-            };
-          }\n`
-        );
       const runner = new CodeModeTool(
         new WorkspacePathResolver(workspace),
         {},
         directLocalProcessExecutor,
-        signalProcessTree,
-        method === 'engine'
-          ? {
-              moduleUrl: pathToFileURL(engineModule).href,
-              runtimeDirectories: [workspace],
-              options: { image: png }
-            }
-          : undefined
+        signalProcessTree
       );
       const input = context();
       input.codeMode!.supportsImages = true;
@@ -973,11 +1023,11 @@ describe('QuickJS Code Mode', () => {
       });
       try {
         const code =
-          method === 'value' || method === 'engine'
+          method === 'value'
             ? `for (let index = 0; index < 7; index++) observe.image(${JSON.stringify(png)});`
             : `observe.${method}(await tools.read_value({}));`;
         const result = await runner.execute(code, input);
-        const imageValues = method === 'value' || method === 'engine';
+        const imageValues = method === 'value';
         expect(JSON.parse(result.content)).toHaveLength(imageValues ? 7 : 1);
         expect(result.images).toEqual(Array(7).fill(png));
         expect(
@@ -1126,29 +1176,8 @@ describe('QuickJS Code Mode', () => {
     }
   });
 
-  it('uses a LocalAgentHost-injected engine in its managed worker', async () => {
+  it('runs QuickJS in a managed worker owned by the invoking execution', async () => {
     const { home, workspace } = await fixture();
-    const engineModule = join(workspace, 'fixture-engine.mjs');
-    await writeFile(
-      engineModule,
-      `export async function createCodeModeEngine(options) {
-        if (options.fixture !== 'injected') throw new Error('Engine options were not forwarded.');
-        return {
-          async execute(input) {
-            if (input.code !== 'throw new Error("Node fallback must not run")')
-              throw new Error('Unexpected source passed to the engine.');
-            input.onObserve?.({
-              type: 'value',
-              format: 'text',
-              value: 'INJECTED_ENGINE_OK',
-              originalBytes: Buffer.byteLength('INJECTED_ENGINE_OK')
-            });
-            return { stateMutations: [] };
-          },
-          async dispose() {}
-        };
-      }\n`
-    );
     const pids: number[] = [];
     const host = new LocalAgentHost({
       homeDirectory: home,
@@ -1161,19 +1190,14 @@ describe('QuickJS Code Mode', () => {
           pids.push(child.pid!);
           return child;
         }
-      },
-      codeModeEngineFactory: {
-        moduleUrl: pathToFileURL(engineModule).href,
-        runtimeDirectories: [workspace],
-        options: { fixture: 'injected' }
       }
     });
     try {
       const result = await host.executeTool(
-        { name: 'code_exec', arguments: 'throw new Error("Node fallback must not run")' },
+        { name: 'code_exec', arguments: 'observe.text(typeof process)' },
         context()
       );
-      expect(observedText(result)).toBe('INJECTED_ENGINE_OK');
+      expect(observedText(result)).toBe('undefined');
       expect(result.data).toMatchObject({ toolCalls: 0, status: 'completed' });
       expect(pids).toHaveLength(1);
       expect(() => process.kill(pids[0]!, 0)).toThrow();
@@ -1182,34 +1206,59 @@ describe('QuickJS Code Mode', () => {
     }
   });
 
-  it('does not fall back when the Host-injected engine fails', async () => {
+  it('does not start a worker if preparing its tool snapshot fails', async () => {
     const { home, workspace } = await fixture();
-    const engineModule = join(workspace, 'failing-engine.mjs');
-    await writeFile(
-      engineModule,
-      `export async function createCodeModeEngine(options) {
-        if (options.fixture !== 'failure') throw new Error('Engine options were not forwarded.');
-        throw Object.assign(new Error('Expected fixture engine failure.'), {
-          code: 'TEST_CODE_MODE_ENGINE_FAILED'
-        });
-      }\n`
-    );
+    const spawn = vi.fn(async () => {
+      throw new Error('The worker should not have been started.');
+    });
+    const host = new LocalAgentHost({ homeDirectory: home, workspace, processExecutor: { spawn } });
+    const input = context();
+    input.codeMode!.tools = [
+      {
+        ...input.codeMode!.tools[0]!,
+        get inputSchema() {
+          throw new AgentError('TEST_SCHEMA_FAILED', 'The tool schema could not be read.');
+        }
+      }
+    ];
+    try {
+      await expect(
+        host.executeTool({ name: 'code_exec', arguments: 'observe.text(1)' }, input)
+      ).rejects.toMatchObject({ code: 'TEST_SCHEMA_FAILED' });
+      expect(spawn).not.toHaveBeenCalled();
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it('does not fall back when the QuickJS worker cannot initialize WASM', async () => {
+    const { home, workspace } = await fixture();
     const host = new LocalAgentHost({
       homeDirectory: home,
       workspace,
-      codeModeEngineFactory: {
-        moduleUrl: pathToFileURL(engineModule).href,
-        runtimeDirectories: [workspace],
-        options: { fixture: 'failure' }
+      processExecutor: {
+        spawn: (request) =>
+          directLocalProcessExecutor.spawn({
+            ...request,
+            args: [
+              '--import',
+              'data:text/javascript,delete%20globalThis.WebAssembly',
+              ...request.args!
+            ]
+          })
       }
     });
+    const input = context();
+    const invoke = vi.fn(input.codeMode!.invoke);
+    input.codeMode!.invoke = invoke;
     try {
       await expect(
         host.executeTool(
-          { name: 'code_exec', arguments: `observe.text('UNSAFE_FALLBACK')` },
-          context()
+          { name: 'code_exec', arguments: 'await tools.read_value({value: 1});' },
+          input
         )
-      ).rejects.toMatchObject({ code: 'TEST_CODE_MODE_ENGINE_FAILED' });
+      ).rejects.toMatchObject({ code: 'MAR_AGENT_CODE_ENGINE_FAILED' });
+      expect(invoke).not.toHaveBeenCalled();
     } finally {
       await host.dispose();
     }

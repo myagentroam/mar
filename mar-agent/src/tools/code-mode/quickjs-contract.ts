@@ -1,21 +1,14 @@
 import type { ToolCall, ToolExecutionResult } from '../contracts.js';
 import type { CodeModeStateEntry, CodeModeStateMutation } from '../../session/code-state.js';
 
-export type ProgrammaticToolResult = Omit<ToolExecutionResult, 'content'> & { content?: string };
+type ProgrammaticToolResult = Omit<ToolExecutionResult, 'content'> & { content?: string };
 
-export interface CodeModeCatalogEntry {
-  readonly name: string;
-  readonly description: string;
-  readonly inputSchema: unknown;
-  readonly inputMode: 'json' | 'freeform';
-}
-
-/** A trusted, replaceable worker-side engine; no engine handles cross this interface. */
-export interface CodeModeEngine {
+/** Private QuickJS bridge contract used inside the worker. */
+export interface QuickJSEngine {
   execute(input: {
     code: string;
     tools: readonly string[];
-    catalog: readonly CodeModeCatalogEntry[];
+    parameterlessTools: readonly string[];
     state: readonly CodeModeStateEntry[];
     signal: AbortSignal;
     limits: {
@@ -32,8 +25,6 @@ export interface CodeModeEngine {
       sleepMs: number;
     };
     onToolCall(call: ToolCall): Promise<ProgrammaticToolResult>;
-    onText(value: string, originalBytes?: number): void;
-    onImage(value: unknown): void;
     onObserve(
       value:
         | { type: 'tool_result'; operationId: string }
@@ -51,14 +42,3 @@ export interface CodeModeEngine {
   }): Promise<{ readonly stateMutations: readonly CodeModeStateMutation[] }>;
   dispose(): Promise<void>;
 }
-
-/** Only the Local Host may supply this descriptor; it is never part of model tool input. */
-export interface CodeModeEngineFactory {
-  readonly moduleUrl: string;
-  readonly runtimeDirectories: readonly string[];
-  readonly options?: Readonly<Record<string, unknown>>;
-}
-
-export type CreateCodeModeEngine = (
-  options: Readonly<Record<string, unknown>>
-) => Promise<CodeModeEngine>;

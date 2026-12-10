@@ -15,6 +15,7 @@ import {
 } from '@myagentroam/protocol';
 import type { ConversationHistoryPage } from './runner-native-session-parsers.js';
 import type { SessionHistoryQueryService } from '../service/session-history-query-service.js';
+import { SessionHistoryScanService } from '../service/session-history-scan-service.js';
 import { publicConversationTurn } from './runtime/conversation-projection.js';
 
 export interface SessionQueryServiceOptions {
@@ -39,7 +40,10 @@ export interface SessionQueryServiceOptions {
   ) => Promise<unknown>;
   readonly historyQuery: {
     readonly service: SessionHistoryQueryService;
-    readonly candidates: (workspaceId: string) => Promise<{
+    readonly candidates: (
+      workspaceId: string,
+      mode: 'start' | 'continue'
+    ) => Promise<{
       readonly sessions: readonly NodeAgentSession[];
       readonly partial: boolean;
     }>;
@@ -52,8 +56,16 @@ export interface SessionQueryServiceOptions {
   readonly workspaceIdForCwd: (cwd: string) => string | undefined;
 }
 
+/** Dispatches Session reads and couples scan-job shutdown to its history query reads.
+ * Discovery, matching and paging policy live in the delegated services.
+ */
 export class SessionQueryService {
+  readonly #scans = new SessionHistoryScanService();
   constructor(private readonly options: SessionQueryServiceOptions) {}
+
+  async stop(): Promise<void> {
+    await Promise.all([this.#scans.stop(), this.options.historyQuery.service.stop()]);
+  }
 
   operations(): Readonly<Record<string, NodeOperationHandler>> {
     return {
@@ -139,10 +151,25 @@ export class SessionQueryService {
   private async searchHistory(data: unknown): Promise<unknown> {
     const parsed = sessionHistorySearchInputSchema.safeParse(data);
     if (!parsed.success) throw new Error('SESSION_HISTORY_INPUT_INVALID');
-    const { workspaceId } = parsed.data;
+    const { workspaceId, cursor, scan } = parsed.data;
     if (this.options.workspace(workspaceId) === undefined) throw new Error('WORKSPACE_NOT_FOUND');
     const query = this.options.historyQuery;
-    return query.service.search(parsed.data, await query.candidates(workspaceId));
+    if (scan)
+      return this.#scans.read(
+        { workspaceId, query: parsed.data.query, scan },
+        async (signal, accept) => {
+          const candidates = await query.candidates(workspaceId, 'start');
+          return query.service.scan(
+            { workspaceId, query: parsed.data.query, signal },
+            candidates,
+            accept
+          );
+        }
+      );
+    return query.service.search(
+      parsed.data,
+      await query.candidates(workspaceId, cursor === undefined ? 'start' : 'continue')
+    );
   }
 
   private async historyWindow(data: unknown): Promise<unknown> {

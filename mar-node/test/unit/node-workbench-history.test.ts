@@ -1,6 +1,8 @@
+import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import * as agentSdk from '@myagentroam/agent';
 import {
   serializeComposerTag,
   sessionHistorySearchPageSchema,
@@ -15,7 +17,9 @@ import { rewindTitle } from '../../src/session/session-catalog-service.js';
 import type { NativeSessionProjectionService } from '../../src/session/native-session-projection-service.js';
 import type { ExternalSessionResumeService } from '../../src/service/external-session-resume-service.js';
 import type { RunnerRegistry } from '../../src/runner/runner-registry.js';
+import type { OpenCodeServerClient } from '../../src/runner/opencode/opencode-server.js';
 import { MarAgentRunner } from '../../src/runner/mar-agent-runner.js';
+import * as ripgrepBinary from '../../src/ripgrep-binary.js';
 import type { NodeRuntimeState } from '../../src/runtime-state.js';
 import { NodeDatabase, type NodeAgentSession } from '../../src/database.js';
 import { withClaudePlanTag } from '../../src/runner-command-engine.js';
@@ -100,6 +104,556 @@ describe('Node Workbench history projection and pagination', () => {
       })
     ).rejects.toThrow('SESSION_NOT_FOUND');
   });
+
+  it('finds and opens streamed MAR text hits without paging on scanner failure', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-history-search-jsonl-'));
+    const database = new NodeDatabase(':memory:', 'history-jsonl');
+    const workspace = database.saveWorkspace({ path: root, kind: 'DIRECTORY', gitSummary: null });
+    const connector = new NodeConnector({ reconnect: false, database });
+    rewindFixtures.push({ root, connector });
+    const { runtime, marAgentClient, nativeSessionProjectionService } = connector as unknown as {
+      runtime: NodeRuntimeState;
+      marAgentClient: MarAgentRunner;
+      nativeSessionProjectionService: NativeSessionProjectionService;
+    };
+    const runner = new MarAgentRunner(root);
+    const readTurns = vi
+      .spyOn(marAgentClient, 'readOfficialConversation')
+      .mockImplementation(runner.readOfficialConversation.bind(runner));
+    const readMatches = vi
+      .spyOn(marAgentClient, 'scanPersistedHistory')
+      .mockImplementation(runner.scanPersistedHistory.bind(runner));
+    vi.spyOn(nativeSessionProjectionService, 'discoverWorkspace').mockResolvedValue([]);
+    const store = await JsonlSessionStore.open(root);
+    let nativeId: string;
+    const query = String.raw`needle .*\literal`;
+    const origin = serializeComposerTag('mar_session_origin', {
+      sessionId: 'sender',
+      name: 'Metadata only',
+      relation: 'other'
+    });
+    try {
+      const native = await store.createSession({ workspace: root, title: 'MAR transcript' });
+      nativeId = native.id;
+      for (let index = 0; index < 34; index++) {
+        await store.append(nativeId, {
+          type: 'turn.user',
+          turnId: `turn-${index}`,
+          executionId: `execution-${index}`,
+          payload: {
+            prompt:
+              index === 1 || index === 33
+                ? `First line\nMatch: ${query}`
+                : index === 2
+                  ? `joined${origin}-text`
+                  : 'x'.repeat(160_000),
+            clientMessageId: `message-${index}`,
+            ...(index === 1
+              ? { images: [{ name: 'Attachment only.png', mimeType: 'image/png', byteSize: 16 }] }
+              : {})
+          }
+        });
+        if (index === 2)
+          await store.append(nativeId, {
+            type: 'turn.user',
+            turnId: 'turn-2',
+            executionId: 'execution-2',
+            payload: { prompt: `${origin}Grouped collaboration match` }
+          });
+      }
+    } finally {
+      await store.close();
+    }
+    const session = runtime.createAgentSession({
+      workspaceId: workspace.id,
+      cwd: root,
+      runner: 'mar-agent',
+      nativeControl: 'MAR_MANAGED',
+      externalSessionId: nativeId
+    });
+    const searchText = async (query: string, partial = false) => {
+      const id = randomBytes(16).toString('hex');
+      const matches = [];
+      let trace: { offset: number; done: boolean } | undefined;
+      do {
+        const page = sessionHistorySearchPageSchema.parse(
+          await operation(connector, 'workspace.sessions.history.search', {
+            workspaceId: workspace.id,
+            query,
+            scan: { id, ...(trace ? { offset: trace.offset } : {}) }
+          })
+        );
+        trace = page.scan!;
+        matches.push(...page.matches);
+        expect(page.partial).toBe(trace.done && partial);
+      } while (!trace.done);
+      return { matches };
+    };
+    const hits = await searchText(query);
+    expect(hits.matches).toHaveLength(2);
+    expect(new Set(hits.matches.map((hit) => hit.messageRef)).size).toBe(2);
+    expect(hits.matches[0]).toMatchObject({
+      sessionId: session.id,
+      messageRef: expect.any(String),
+      snippet: { before: 'First line\nMatch: ', match: query, after: '' }
+    });
+    expect((await searchText('joined-text')).matches).toEqual([
+      expect.objectContaining({ snippet: { before: '', match: 'joined-text', after: '' } })
+    ]);
+    expect((await searchText('Metadata only')).matches).toEqual([]);
+    expect((await searchText('Attachment only')).matches).toEqual([]);
+    const grouped = await searchText('Grouped collaboration match');
+    expect(grouped.matches).toHaveLength(1);
+    expect(readTurns).not.toHaveBeenCalled();
+    const { messageRef } = hits.matches.at(-1)!;
+    const window = sessionHistoryWindowSchema.parse(
+      await operation(connector, 'session.history.window', {
+        workspaceId: workspace.id,
+        sessionId: session.id,
+        messageRef
+      })
+    );
+    expect(window.anchor).toEqual({
+      segmentId: 'message:message-1:segment:0',
+      itemId: 'turn-1:user'
+    });
+    expect(window.segments.find(({ id }) => id === window.anchor!.segmentId)?.items[0]?.id).toBe(
+      window.anchor!.itemId
+    );
+    const groupedWindow = sessionHistoryWindowSchema.parse(
+      await operation(connector, 'session.history.window', {
+        workspaceId: workspace.id,
+        sessionId: session.id,
+        messageRef: grouped.matches[0]!.messageRef
+      })
+    );
+    expect(groupedWindow.segments.flatMap(({ items }) => items)).toContainEqual(
+      expect.objectContaining({
+        id: groupedWindow.anchor!.itemId,
+        processGroup: expect.any(Object)
+      })
+    );
+    readTurns.mockClear();
+    const unavailable = vi
+      .spyOn(ripgrepBinary, 'bundledRipgrepPath')
+      .mockReturnValueOnce(join(root, 'missing-rg'));
+    try {
+      expect((await searchText('Grouped collaboration match')).matches).toEqual([]);
+    } finally {
+      unavailable.mockRestore();
+    }
+    const openCatalog = agentSdk.openAgentSessionCatalog;
+    for (const { confirmed, interruptedScan } of [
+      { confirmed: false, interruptedScan: true },
+      { confirmed: true, interruptedScan: true },
+      { confirmed: false, interruptedScan: false },
+      { confirmed: true, interruptedScan: false }
+    ]) {
+      const interrupted = vi
+        .spyOn(agentSdk, 'openAgentSessionCatalog')
+        .mockImplementationOnce(async (options) => {
+          const catalog = await openCatalog(options);
+          return {
+            ...catalog,
+            async scanHistory([id], _input, accept) {
+              await accept(id!, {
+                kind: 'user',
+                recordId: 'candidate',
+                turnId: 'turn-2',
+                timestamp: '2026-01-01T00:00:00.000Z',
+                text: confirmed ? `${origin}Grouped collaboration match` : origin
+              });
+              if (interruptedScan) throw new Error('Scanner interrupted');
+            }
+          };
+        });
+      try {
+        expect((await searchText('Grouped collaboration match')).matches).toEqual(
+          confirmed ? [expect.objectContaining({ messageRef: expect.any(String) })] : []
+        );
+      } finally {
+        interrupted.mockRestore();
+      }
+    }
+    readMatches.mockResolvedValueOnce(undefined);
+    expect((await searchText('Grouped collaboration match')).matches).toEqual([]);
+
+    const { run } = runtime.createMessageRun({
+      sessionId: session.id,
+      clientMessageId: 'live-message',
+      content: 'A live history match'
+    });
+    try {
+      expect((await searchText('A live history match')).matches).toEqual([]);
+      expect((await searchText('Grouped collaboration match')).matches).toEqual(grouped.matches);
+      expect(readTurns).not.toHaveBeenCalled();
+    } finally {
+      runtime.finishRun(run.id, 'SUCCEEDED');
+    }
+  });
+
+  it('drains history reads that outlast the search deadline before closing the Node database', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-history-drain-'));
+    const database = new NodeDatabase(':memory:', 'history-drain');
+    const workspace = database.saveWorkspace({ path: root, kind: 'DIRECTORY', gitSummary: null });
+    const connector = new NodeConnector({ reconnect: false, database });
+    rewindFixtures.push({ root, connector });
+    const { runtime, conversationHistoryService, nativeSessionProjectionService } =
+      connector as unknown as {
+        runtime: NodeRuntimeState;
+        conversationHistoryService: ConversationHistoryService;
+        nativeSessionProjectionService: NativeSessionProjectionService;
+      };
+    vi.spyOn(nativeSessionProjectionService, 'discoverWorkspace').mockResolvedValue([]);
+    runtime.createAgentSession({
+      workspaceId: workspace.id,
+      runner: 'codex',
+      cwd: root
+    });
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    vi.spyOn(conversationHistoryService, 'readSearchHistory').mockImplementation(async () => {
+      started.resolve();
+      await release.promise;
+      return {
+        turns: [],
+        nextCursor: null,
+        snapshotSequence: 0,
+        readAt: 0,
+        latestVisibleAt: 0,
+        source: 'native'
+      };
+    });
+    const databaseClose = vi.spyOn(database, 'close');
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] });
+    try {
+      const search = operation(connector, 'workspace.sessions.history.search', {
+        workspaceId: workspace.id,
+        query: 'needle',
+        scan: { id: randomBytes(16).toString('hex') }
+      });
+      await started.promise;
+      await vi.advanceTimersByTimeAsync(4_000);
+      await expect(search).resolves.toMatchObject({
+        matches: [],
+        partial: true,
+        scan: { done: true }
+      });
+      const stopped = connector.stop();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(databaseClose).not.toHaveBeenCalled();
+      release.resolve();
+      await stopped;
+      expect(databaseClose).toHaveBeenCalledTimes(1);
+    } finally {
+      release.resolve();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['codex', 'claude-code'] as const)(
+    'opens a protocol-valid search hit from persisted %s history without runtime items',
+    async (runner) => {
+      const root = await mkdtemp(join(tmpdir(), 'mar-history-persisted-'));
+      const previousHome = process.env.HOME;
+      process.env.HOME = root;
+      const database = new NodeDatabase(':memory:', 'history-persisted');
+      const workspace = database.saveWorkspace({
+        path: '/workspace/persisted',
+        kind: 'DIRECTORY',
+        gitSummary: null
+      });
+      const connector = new NodeConnector({
+        reconnect: false,
+        database,
+        capabilities: {
+          platform: 'linux',
+          architecture: 'x64',
+          nodeVersion: process.version,
+          codex: { available: runner === 'codex' },
+          claudeCode: { available: runner === 'claude-code' }
+        }
+      });
+      rewindFixtures.push({ root, connector });
+      const { nativeSessionProjectionService, codexClient } = connector as unknown as {
+        nativeSessionProjectionService: NativeSessionProjectionService;
+        codexClient: { client: { start(): Promise<void>; listThreadTurns(): Promise<unknown> } };
+      };
+      const externalSessionId = 'persisted-history';
+      const reply = 'Persisted reply needle';
+      try {
+        if (runner === 'codex') {
+          vi.spyOn(codexClient.client, 'start').mockResolvedValue(undefined);
+          vi.spyOn(codexClient.client, 'listThreadTurns').mockResolvedValue({
+            nextCursor: null,
+            data: [
+              {
+                id: 'native-turn',
+                status: 'completed',
+                itemsView: 'full',
+                items: [
+                  { id: 'user', type: 'userMessage', content: [{ type: 'text', text: 'Prompt' }] },
+                  { id: 'reply', type: 'agentMessage', text: reply }
+                ]
+              }
+            ]
+          });
+        } else {
+          const directory = join(root, '.claude', 'projects', 'workspace-persisted');
+          await mkdir(directory, { recursive: true });
+          await writeFile(
+            join(directory, `${externalSessionId}.jsonl`),
+            [
+              { type: 'user', message: { role: 'user', content: 'Prompt' } },
+              {
+                type: 'assistant',
+                message: { role: 'assistant', content: [{ type: 'text', text: reply }] }
+              }
+            ]
+              .map((entry) =>
+                JSON.stringify({ ...entry, cwd: workspace.path, sessionId: externalSessionId })
+              )
+              .join('\n')
+          );
+        }
+        const session = nativeSessionProjectionService.project({
+          workspace,
+          runner,
+          externalSessionId,
+          cwd: workspace.path,
+          title: 'Persisted session'
+        });
+        nativeSessionProjectionService.remember([session]);
+        vi.spyOn(nativeSessionProjectionService, 'discoverWorkspace').mockResolvedValue([session]);
+        const page = sessionHistorySearchPageSchema.parse(
+          await operation(connector, 'workspace.sessions.history.search', {
+            workspaceId: workspace.id,
+            query: 'needle'
+          })
+        );
+        expect(page).toMatchObject({ partial: false, matches: [{ sessionId: session.id }] });
+        const { sessionId, segmentId, itemId } = page.matches[0]!;
+        const window = sessionHistoryWindowSchema.parse(
+          await operation(connector, 'session.history.window', {
+            workspaceId: workspace.id,
+            sessionId,
+            segmentId,
+            itemId
+          })
+        );
+        expect(window.segments.flatMap(({ items }) => items)).toEqual([
+          expect.objectContaining({ kind: 'user_message', sourceSequence: expect.any(Number) }),
+          expect.objectContaining({
+            id: itemId,
+            payload: { text: reply, format: 'markdown', model: null }
+          })
+        ]);
+      } finally {
+        if (previousHome === undefined) delete process.env.HOME;
+        else process.env.HOME = previousHome;
+      }
+    }
+  );
+
+  it('searches and opens persisted OpenCode inputs, distinguishing a truncated official window from exhaustion', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-history-opencode-'));
+    const database = new NodeDatabase(':memory:', 'history-opencode');
+    const workspace = database.saveWorkspace({ path: root, kind: 'DIRECTORY', gitSummary: null });
+    const connector = new NodeConnector({
+      reconnect: false,
+      database,
+      capabilities: {
+        platform: 'linux',
+        architecture: 'x64',
+        nodeVersion: process.version,
+        codex: { available: false },
+        claudeCode: { available: false },
+        openCode: { available: true }
+      }
+    });
+    rewindFixtures.push({ root, connector });
+    const {
+      openCodeClient: { client }
+    } = connector as unknown as {
+      openCodeClient: { client: OpenCodeServerClient };
+    };
+    vi.spyOn(client, 'sessions').mockResolvedValue([
+      { id: 'open-session', directory: root, title: 'Persisted OpenCode session' }
+    ]);
+    const rows = (id: string, text: string) => [
+      {
+        info: { id, role: 'user', time: { created: 1 } },
+        parts: [
+          { id: `${id}-text`, type: 'text', text },
+          { id: `${id}-synthetic`, type: 'text', text: 'Internal marker', synthetic: true }
+        ]
+      },
+      {
+        info: { id: `${id}-reply`, parentID: id, role: 'assistant', time: { completed: 2 } },
+        parts: [{ id: `${id}-answer`, type: 'text', text: 'Persisted reply' }]
+      }
+    ];
+    const recent = rows('recent', 'Recent needle');
+    const older = rows('older', 'Older needle');
+    const listMessages = vi.spyOn(client, 'messagePage').mockResolvedValue({
+      messages: [...older, ...recent],
+      nextCursor: null
+    });
+    const search = async (query: string) =>
+      sessionHistorySearchPageSchema.parse(
+        await operation(connector, 'workspace.sessions.history.search', {
+          workspaceId: workspace.id,
+          query
+        })
+      );
+    const readWindow = ({
+      sessionId,
+      segmentId,
+      itemId
+    }: {
+      sessionId: string;
+      segmentId?: string | undefined;
+      itemId?: string | undefined;
+    }) => {
+      if (segmentId === undefined || itemId === undefined)
+        throw new Error('Expected Segment anchor');
+      return operation(connector, 'session.history.window', {
+        workspaceId: workspace.id,
+        sessionId,
+        segmentId,
+        itemId
+      });
+    };
+
+    const persisted = await search('Older needle');
+    expect(persisted).toMatchObject({
+      partial: false,
+      matches: [{ snippet: { match: 'Older needle' } }]
+    });
+    const anchor = persisted.matches[0]!;
+    const window = sessionHistoryWindowSchema.parse(await readWindow(anchor));
+    expect(window.segments.find(({ id }) => id === anchor.segmentId)?.items[0]).toMatchObject({
+      id: anchor.itemId,
+      kind: 'user_message',
+      payload: { text: 'Older needle', clientMessageId: null, delivery: 'ACCEPTED' }
+    });
+    expect(await search('Internal marker')).toMatchObject({ matches: [], partial: false });
+
+    listMessages.mockResolvedValue({
+      messages: [...rows('edge', 'Earliest visible input'), ...recent],
+      nextCursor: 'earlier-native-page'
+    });
+    expect(await search('Older needle')).toEqual({ matches: [], nextCursor: null, partial: true });
+    const latest = await search('Recent needle');
+    expect(latest).toMatchObject({
+      partial: true,
+      matches: [{ snippet: { match: 'Recent needle' } }]
+    });
+    const latestHit = latest.matches[0]!;
+    const bounded = sessionHistoryWindowSchema.parse(await readWindow(latestHit));
+    expect(bounded.segments.map(({ id }) => id)).toContain(latestHit.segmentId);
+    expect(bounded.beforeCursor).not.toBeNull();
+    await expect(
+      operation(connector, 'session.history.window', {
+        workspaceId: workspace.id,
+        sessionId: latestHit.sessionId,
+        cursor: bounded.beforeCursor!
+      })
+    ).rejects.toThrow('SESSION_HISTORY_UNAVAILABLE');
+    await expect(readWindow(anchor)).rejects.toThrow('SESSION_HISTORY_UNAVAILABLE');
+    listMessages.mockResolvedValue({ messages: [], nextCursor: 'earlier-native-page' });
+    expect(await search('Older needle')).toEqual({ matches: [], nextCursor: null, partial: true });
+    await expect(readWindow(anchor)).rejects.toThrow('SESSION_HISTORY_UNAVAILABLE');
+    listMessages.mockResolvedValue({ messages: [], nextCursor: null });
+    expect(await search('Older needle')).toEqual({ matches: [], nextCursor: null, partial: false });
+    await expect(readWindow(anchor)).rejects.toThrow('SESSION_HISTORY_ANCHOR_NOT_FOUND');
+  });
+
+  it.each([true, false])(
+    'keeps other Runner hits when OpenCode discovery fails=%s',
+    async (fails) => {
+      const root = await mkdtemp(join(tmpdir(), 'mar-discovery-opencode-'));
+      const database = new NodeDatabase(':memory:', 'discovery-opencode');
+      const workspace = database.saveWorkspace({ path: root, kind: 'DIRECTORY', gitSummary: null });
+      const connector = new NodeConnector({
+        reconnect: false,
+        database,
+        capabilities: {
+          platform: 'linux',
+          architecture: 'x64',
+          nodeVersion: process.version,
+          codex: { available: true },
+          claudeCode: { available: false },
+          openCode: { available: true }
+        }
+      });
+      rewindFixtures.push({ root, connector });
+      const {
+        runtime,
+        runners,
+        openCodeClient: { client }
+      } = connector as unknown as {
+        runtime: NodeRuntimeState;
+        runners: RunnerRegistry;
+        openCodeClient: { client: OpenCodeServerClient };
+      };
+      const session = runtime.createAgentSession({
+        workspaceId: workspace.id,
+        runner: 'codex',
+        cwd: root
+      });
+      const { run } = runtime.createMessageRun({
+        sessionId: session.id,
+        clientMessageId: 'message',
+        content: 'Other Runner needle'
+      });
+      runtime.finishRun(run.id, 'SUCCEEDED');
+      vi.spyOn(runners.require('codex'), 'discoverSessions').mockResolvedValue([session]);
+      const listSessions = vi.spyOn(client, 'sessions').mockImplementation(async () => {
+        if (fails) throw new Error('Official catalog unavailable');
+        return [];
+      });
+      const search = async () =>
+        sessionHistorySearchPageSchema.parse(
+          await operation(connector, 'workspace.sessions.history.search', {
+            workspaceId: workspace.id,
+            query: 'needle'
+          })
+        );
+      expect(await search()).toMatchObject({
+        partial: fails,
+        matches: [{ sessionId: session.id }]
+      });
+      if (fails) {
+        const persisted = 'registered-codex-session';
+        database.saveNativeSessionMetadata({
+          workspaceId: workspace.id,
+          runner: 'codex',
+          externalSessionId: persisted
+        });
+        await expect(
+          operation(connector, 'session.list', { workspaceId: workspace.id })
+        ).resolves.toMatchObject({
+          sessions: expect.arrayContaining(
+            [{ id: session.id }, { id: persisted }].map((fields) => expect.objectContaining(fields))
+          )
+        });
+        expect(listSessions).toHaveBeenCalledOnce();
+        database.deleteSessionRecord(persisted);
+        listSessions.mockResolvedValue([]);
+        expect(await search()).toMatchObject({
+          partial: false,
+          matches: [{ sessionId: session.id }]
+        });
+        expect(listSessions).toHaveBeenCalledTimes(2);
+        expect(await search()).toMatchObject({
+          partial: false,
+          matches: [{ sessionId: session.id }]
+        });
+        expect(listSessions).toHaveBeenCalledTimes(2);
+      }
+    }
+  );
 
   it('routes history activity and synchronous projection cleanup through the lazily bound resume owner', async () => {
     const root = await mkdtemp(join(tmpdir(), 'mar-history-resume-owner-'));

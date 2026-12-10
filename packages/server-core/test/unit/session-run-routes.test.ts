@@ -408,6 +408,33 @@ describe('shared ordinary Session and Run routes', () => {
     expect(requestNode).toHaveBeenCalledTimes(1);
   });
 
+  it('relays a persisted message reference and its resolved history anchor', async () => {
+    const { app, requestNode, headers } = fixture();
+    const url =
+      '/api/agent-sessions/session-one/history/window?nodeId=node-one&workspaceId=workspace-one&messageRef=record-ref';
+    const window = {
+      segments: [],
+      anchor: { segmentId: 'segment', itemId: 'item' },
+      beforeCursor: null,
+      afterCursor: null
+    };
+    requestNode.mockResolvedValueOnce(window);
+    const good = await app.inject({ url, headers });
+    expect(good.statusCode).toBe(200);
+    expect(good.json()).toEqual(window);
+    expect(requestNode.mock.calls[0]).toContain('session.history.window');
+    expect(requestNode.mock.calls[0]).toContainEqual({
+      workspaceId: 'workspace-one',
+      sessionId: 'session-one',
+      messageRef: 'record-ref'
+    });
+    expect(
+      (await app.inject({ url: `${url}&segmentId=segment&itemId=item`, headers })).statusCode
+    ).toBe(400);
+    expect((await app.inject({ url: `${url}&cursor=abc`, headers })).statusCode).toBe(400);
+    expect(requestNode).toHaveBeenCalledTimes(1);
+  });
+
   it('relays Workspace-scoped session detail when opening a discovered session', async () => {
     const { app, requestNode, headers } = fixture();
     const url = '/api/agent-sessions/discovered?nodeId=node-one';

@@ -1,4 +1,4 @@
-/** Browser admission only; work surfaces decide which events and targets to take over. */
+/** Browser admission only; a delivered contextmenu request is not classified by input device. */
 export function isSupportContextMenu(userAgent = globalThis.navigator?.userAgent ?? ''): boolean {
   if (/\bGecko\/\d+(?:\.\d+)*\s+Firefox\/\d/u.test(userAgent)) return true;
   if (

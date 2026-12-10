@@ -166,6 +166,7 @@ interface ConversationHistoryServiceOptions {
   ) => void;
 }
 
+/** Selects and projects canonical Conversation history from committed and running sources. */
 export class ConversationHistoryService {
   constructor(private readonly options: ConversationHistoryServiceOptions) {}
 
@@ -184,6 +185,21 @@ export class ConversationHistoryService {
     if (activeCursor !== undefined || this.options.hasActiveRun(session))
       return this.readRuntimeHistory(session, input, activeCursor, snapshotSequence, readAt);
     return this.readHistory(session, input, snapshotSequence, readAt);
+  }
+
+  /** Search references identify committed records, not replaceable in-memory overlays. */
+  async readSearchHistory(
+    session: NodeAgentSession,
+    input: { readonly cursor?: string; readonly limit?: number; readonly persisted?: boolean }
+  ): Promise<ConversationHistoryPage> {
+    if (input.persisted !== true) return this.read(session, input);
+    const page = await this.readOfficial(session, input);
+    if (page === undefined) throw new Error('NATIVE_TRANSCRIPT_UNAVAILABLE');
+    return this.page(page.nextCursor, page.turns, {
+      snapshotSequence: this.options.snapshotSequence(),
+      source: 'official',
+      readAt: Date.now()
+    });
   }
 
   async readHistoryPage(
@@ -375,7 +391,8 @@ export class ConversationHistoryService {
       return this.page(official.nextCursor, turns, {
         snapshotSequence,
         source: 'official',
-        readAt
+        readAt,
+        ...(official.olderHistoryTruncated === true ? { olderHistoryTruncated: true } : {})
       });
     }
     if (session.externalSessionId !== null && selected.incompleteNative) {
@@ -604,6 +621,7 @@ export class ConversationHistoryService {
           snapshotSequence,
           source: history.source,
           readAt,
+          ...(history.olderHistoryTruncated === true ? { olderHistoryTruncated: true } : {}),
           ...(history.source === 'native' && selected.nativeCursorReset
             ? { cursorReset: true }
             : {})

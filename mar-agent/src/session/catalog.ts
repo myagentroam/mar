@@ -6,6 +6,12 @@ import type { SessionListInput } from './types.js';
 import type { AgentSessionRollbackInput } from './rollback.js';
 import { appliedInputRecord } from './deferred-input.js';
 import { isAgentEvent } from './record-projection.js';
+import {
+  historySearchMessage,
+  type SessionHistoryScanInput,
+  type AgentSessionKeywordMatch
+} from './history-search.js';
+export type { AgentSessionKeywordMatch } from './history-search.js';
 import { SessionContextUsageReader, type AgentSessionContextUsage } from './context-usage.js';
 
 const MAX_INPUT_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -20,8 +26,9 @@ import {
   type AgentUserHistoryEntry
 } from './user-history.js';
 export type { AgentSessionHistoryImageMetadata } from './user-history.js';
-export type AgentSessionHistoryEntry =
-  AgentUserHistoryEntry | { kind: 'event'; sequence: number; event: AgentEvent };
+export type AgentSessionHistoryEntry = (
+  AgentUserHistoryEntry | { kind: 'event'; sequence: number; event: AgentEvent }
+) & { readonly historyRecordId?: string };
 
 export interface AgentSessionHistoryPage {
   entries: AgentSessionHistoryEntry[];
@@ -66,6 +73,12 @@ export interface AgentSessionCatalog {
     sessionId: string,
     input?: { limit?: number; cursor?: string }
   ): Promise<AgentSessionHistoryPage>;
+  /** The consumer must not wait for maintenance that drains the current Session's read pin. */
+  scanHistory(
+    sessionIds: readonly string[],
+    input: SessionHistoryScanInput,
+    accept: (sessionId: string, message: AgentSessionKeywordMatch) => Promise<void>
+  ): Promise<void>;
   /** Read the specified receipt, or the latest receipt associated with the fixed Execution. */
   inputReceipt(
     sessionId: string,
@@ -113,6 +126,7 @@ export function createSessionCatalog(
     | 'firstUserMessagePreview'
     | 'executionConfiguration'
     | 'readPage'
+    | 'scanHistoryRecords'
     | 'readInputImage'
     | 'readResource'
     | 'readToolResultResource'
@@ -248,6 +262,7 @@ export function createSessionCatalog(
           return [
             {
               kind: 'user',
+              historyRecordId: record.recordId,
               ...(record.payload.deferred === true ? { recordId: record.recordId } : {}),
               sequence: record.sequence,
               timestamp: record.timestamp,
@@ -283,7 +298,14 @@ export function createSessionCatalog(
         }
         if (isAgentEvent(record.payload)) {
           const event = record.payload;
-          return [{ kind: 'event', sequence: record.sequence, event }];
+          return [
+            {
+              kind: 'event',
+              sequence: record.sequence,
+              event,
+              ...(event.type === 'message.completed' ? { historyRecordId: record.recordId } : {})
+            }
+          ];
         }
         return [];
       });
@@ -293,6 +315,13 @@ export function createSessionCatalog(
           ? {}
           : { nextCursor: String(page.previousBeforeSequence) })
       };
+    },
+    scanHistory: async (sessionIds, input, accept) => {
+      assertOpen();
+      return store.scanHistoryRecords?.(sessionIds, input, async (record) => {
+        const message = historySearchMessage(record);
+        if (message !== undefined) await accept(record.sessionId, message);
+      });
     },
     readImage: async (sessionId, input) => {
       assertOpen();

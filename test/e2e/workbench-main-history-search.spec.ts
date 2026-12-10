@@ -6,6 +6,7 @@ import { json, mockConsoleApi } from './support/web-console-api.js';
 // @test-covers packages/web-core/src/view/workspace/WorkspaceSessionHistorySearch.vue
 // @test-covers packages/web-core/src/service/workbench-anchored-history-service.ts
 // @test-covers packages/web-core/src/service/workspace-session-history-search-service.ts
+// @test-covers packages/web-core/src/view/conversation/ConversationTimeline.vue
 const sessionId = 'session-1';
 const needle = 'release checklist';
 const latest = 'Latest live message';
@@ -51,7 +52,7 @@ function segments(start: number, end: number): ConversationSegment[] {
   });
 }
 
-async function openWorkspace(page: Page, hitReady?: Promise<void>) {
+async function openWorkspace(page: Page, hitReady?: Promise<void>, retryReady?: Promise<void>) {
   await mockConsoleApi(
     page,
     'MANAGED',
@@ -74,15 +75,38 @@ async function openWorkspace(page: Page, hitReady?: Promise<void>) {
       }
     })
   );
-  await page.route('**/api/workspaces/workspace-1/session-history/search', (route) => {
-    expect(route.request().postDataJSON()).toEqual({ nodeId: 'node-1', query: needle });
+  let appendAttempts = 0;
+  await page.route('**/api/workspaces/workspace-1/session-history/search', async (route) => {
+    const request = route.request().postDataJSON();
+    if (retryReady && request.cursor === undefined) {
+      expect(request).toEqual({
+        nodeId: 'node-1',
+        query: needle,
+        scan: { id: expect.any(String) }
+      });
+      return json(route, { matches: [], nextCursor: 'more-history', partial: true });
+    }
+    if (retryReady && request.cursor === 'more-history') {
+      if (++appendAttempts === 1)
+        return json(
+          route,
+          { error: { code: 'SESSION_HISTORY_UNAVAILABLE', message: 'Try again.' } },
+          503
+        );
+      await retryReady;
+      return json(route, { matches: [], nextCursor: 'after-retry', partial: true });
+    }
+    expect(request).toEqual({
+      nodeId: 'node-1',
+      query: needle,
+      ...(retryReady ? { cursor: 'after-retry' } : { scan: { id: expect.any(String) } })
+    });
     return json(route, {
       matches: [
         {
           sessionId,
           title: 'Release planning',
-          segmentId: 'segment-7',
-          itemId: 'item-7',
+          messageRef: 'persisted-message-ref',
           timestamp: 1_800_000_007_000,
           snippet: { before: 'The ', match: needle, after: ' is ready.' }
         },
@@ -96,7 +120,7 @@ async function openWorkspace(page: Page, hitReady?: Promise<void>) {
         }
       ],
       nextCursor: null,
-      partial: false
+      partial: retryReady !== undefined
     });
   });
   const detail = {
@@ -141,10 +165,14 @@ async function openWorkspace(page: Page, hitReady?: Promise<void>) {
     }
     if (params.get('cursor') === 'after')
       return json(route, { segments: segments(14, 16), beforeCursor: null, afterCursor: null });
-    expect(params.get('segmentId')).toBe('segment-7');
-    expect(params.get('itemId')).toBe('item-7');
+    expect(params.get('messageRef')).toBe('persisted-message-ref');
     await hitReady;
-    return json(route, { segments: segments(1, 13), beforeCursor: 'before', afterCursor: 'after' });
+    return json(route, {
+      segments: segments(1, 13),
+      anchor: { segmentId: 'segment-7', itemId: 'item-7' },
+      beforeCursor: 'before',
+      afterCursor: 'after'
+    });
   });
   await page.route('**/api/agent-sessions/stale-session/history/window?**', (route) =>
     json(route, { error: { code: 'SESSION_HISTORY_ANCHOR_NOT_FOUND', message: 'Not found' } }, 404)
@@ -157,6 +185,77 @@ async function openWorkspace(page: Page, hitReady?: Promise<void>) {
   await tree.getByRole('button', { name: /node-1/ }).click();
   await tree.getByRole('button', { name: 'project', exact: true }).click();
 }
+
+test('Search displays an actionable hit before the scan completes and inserts a newer late hit', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openWorkspace(page);
+  const later = Promise.withResolvers<void>();
+  let scanId: string | undefined;
+  const older = {
+    sessionId,
+    title: 'Release planning',
+    messageRef: 'persisted-message-ref',
+    timestamp: 1_800_000_007_000,
+    snippet: { before: 'The ', match: needle, after: ' is ready.' }
+  };
+  await page.route('**/api/workspaces/workspace-1/session-history/search', async (route) => {
+    const { scan } = route.request().postDataJSON();
+    if (scan.offset === undefined) {
+      scanId = scan.id;
+      return json(route, {
+        matches: [older],
+        nextCursor: null,
+        partial: false,
+        scan: { offset: 1, done: false }
+      });
+    }
+    expect(scan).toEqual({ id: scanId, offset: 1 });
+    await later.promise;
+    return json(route, {
+      matches: [
+        {
+          ...older,
+          title: 'Newer late result',
+          timestamp: older.timestamp + 10,
+          messageRef: 'late-result'
+        },
+        ...Array.from({ length: 99 }, (_, index) => ({
+          ...older,
+          title: `Earlier result ${index + 1}`,
+          timestamp: older.timestamp - index - 1,
+          messageRef: `earlier-result-${index + 1}`
+        }))
+      ],
+      nextCursor: null,
+      partial: true,
+      scan: { offset: 101, done: true }
+    });
+  });
+  try {
+    await page.keyboard.press('Control+Shift+H');
+    const aside = page.locator('.workspace-aside');
+    const search = aside.getByRole('searchbox', { name: '搜索会话历史', exact: true });
+    await search.fill(needle);
+    await search.press('Enter');
+    const results = aside.locator('[data-session-history-result]');
+    await expect(results).toHaveCount(1);
+    const coverage = aside.getByText('部分会话历史暂不可用，以下结果可能不完整。');
+    await expect(coverage).toHaveCount(0);
+    await results.first().click();
+    await expect(page.locator('[data-history-item="item-7"]')).toBeInViewport();
+    later.resolve();
+    await expect(results).toHaveCount(100);
+    await expect(results.first()).toContainText('Newer late result');
+    await expect(results.nth(1)).toContainText('Release planning');
+    await expect(results.last()).toContainText('Earlier result 98');
+    await expect(coverage).toHaveCount(0);
+    await expect(aside.getByText('仅显示 100 条匹配。', { exact: false })).toBeAttached();
+  } finally {
+    later.resolve();
+  }
+});
 
 test('Search opens the main-session hit, pages in both directions and returns to latest', async ({
   page
@@ -238,15 +337,104 @@ test('Search opens the main-session hit, pages in both directions and returns to
   });
 });
 
-test('Mobile session-history search invalidates a hit when the inspector is dismissed', async ({
+test('Search opens and focuses only the matching message in a folded Agent collaboration group', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openWorkspace(page);
+  await page.route('**/api/agent-sessions/session-1/history/window?**', (route) => {
+    const [segment] = segments(7, 7);
+    const group = (id: string, text: string, isStart: boolean) => ({
+      ...segment!.items[0]!,
+      id,
+      kind: 'user_message' as const,
+      processGroup: { id: 'completed-process', ...(isStart ? { isStart: true as const } : {}) },
+      payload: { text, clientMessageId: null, contexts: [], delivery: 'ACCEPTED' as const }
+    });
+    return json(route, {
+      segments: [
+        {
+          ...segment,
+          items: [
+            group('item-7', historyText(7), true),
+            group('sibling', 'A different message', false)
+          ]
+        }
+      ],
+      anchor: { segmentId: 'segment-7', itemId: 'item-7' },
+      beforeCursor: null,
+      afterCursor: null
+    });
+  });
+  await page.keyboard.press('Control+Shift+H');
+  const aside = page.locator('.workspace-aside');
+  const search = aside.getByRole('searchbox', { name: '搜索会话历史', exact: true });
+  await search.fill(needle);
+  await search.press('Enter');
+  await aside.getByText('Release planning', { exact: true }).click();
+
+  const pane = page.locator('.workspace-grid > .conversation-panel');
+  const hit = pane.locator('[data-history-item="item-7"]');
+  await expect(hit).toBeFocused();
+  await expect(hit.locator('.collaboration-message-content')).toContainText(historyText(7));
+  const sibling = pane
+    .locator('details.agent-collaboration-message')
+    .filter({ hasText: 'A different message' });
+  await expect(sibling).toBeVisible();
+  await expect(sibling.locator('.collaboration-message-content')).toHaveCount(0);
+});
+
+test('Desktop session-history search requests the next slice only at the visible tail', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await openWorkspace(page);
+  const cursors: (string | undefined)[] = [];
+  await page.route('**/api/workspaces/workspace-1/session-history/search', (route) => {
+    const { cursor } = route.request().postDataJSON();
+    cursors.push(cursor);
+    const matches = Array.from({ length: cursor === undefined ? 20 : 1 }, (_, index) => ({
+      sessionId,
+      title: cursor === undefined ? `Match ${index + 1}` : 'Older match',
+      segmentId: `segment-${index}`,
+      itemId: cursor === undefined ? `item-${index}` : 'older-item',
+      timestamp: null,
+      snippet: { before: '', match: needle, after: '' }
+    }));
+    return json(route, {
+      matches,
+      nextCursor: cursor === undefined ? 'older' : null,
+      partial: false
+    });
+  });
+  await page.keyboard.press('Control+Shift+H');
+  const aside = page.locator('.workspace-aside');
+  const search = aside.getByRole('searchbox', { name: '搜索会话历史', exact: true });
+  await search.fill(needle);
+  await search.press('Enter');
+  await expect(aside.getByText('Match 1', { exact: true })).toBeInViewport();
+  const append = aside.locator('.session-history-search__append');
+  await expect(append).toBeAttached();
+  await expect(append).not.toBeInViewport();
+  expect(cursors).toEqual([undefined]);
+  await append.scrollIntoViewIfNeeded();
+  await expect(aside.getByText('Older match', { exact: true })).toBeVisible();
+  expect(cursors).toEqual([undefined, 'older']);
+});
+
+test('Mobile session-history search retries automatic continuation and invalidates a dismissed hit', async ({
   page
 }) => {
   let releaseHit!: () => void;
   const hitReady = new Promise<void>((resolve) => {
     releaseHit = resolve;
   });
+  let releaseRetry!: () => void;
+  const retryReady = new Promise<void>((resolve) => {
+    releaseRetry = resolve;
+  });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await openWorkspace(page, hitReady);
+  await openWorkspace(page, hitReady, retryReady);
   await page.setViewportSize({ width: 390, height: 844 });
   const pane = page.locator('.workspace-grid > .conversation-panel');
   const aside = page.locator('.workspace-aside');
@@ -256,6 +444,22 @@ test('Mobile session-history search invalidates a hit when the inspector is dism
   await aside.getByRole('searchbox', { name: '搜索会话历史', exact: true }).fill(needle);
   await aside.getByRole('button', { name: '执行会话历史搜索', exact: true }).click();
 
+  await expect(aside.getByRole('button', { name: '加载更多结果', exact: true })).toHaveCount(0);
+  const append = aside.locator('.session-history-search__append');
+  const retry = append.getByRole('button', { name: '加载失败，点击重试', exact: true });
+  await expect(retry).toBeVisible();
+  try {
+    await retry.click();
+    const busy = append.getByRole('button', { busy: true });
+    await expect(busy).toBeFocused();
+    await expect(busy).toHaveText('');
+    await expect(busy.locator('.mar-read-loading-indicator')).toBeVisible();
+    await expect(append.getByRole('status')).toHaveCount(0);
+  } finally {
+    releaseRetry();
+  }
+  await expect(aside.getByText('Expired result', { exact: true })).toBeVisible();
+  await expect(aside.getByRole('alert')).toHaveCount(0);
   await aside.getByText('Expired result', { exact: true }).click();
   await expect(aside.getByRole('alert')).toHaveCount(1);
   await expect(aside.getByRole('alert')).toContainText('这条命中消息已无法定位');

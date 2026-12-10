@@ -12,192 +12,84 @@ import type {
 import ConversationTimeline from '../../../packages/web-core/src/view/conversation/ConversationTimeline.vue';
 import { createConversationScrollService } from '../../../packages/web-core/src/service/conversation-scroll-service.js';
 
-type CompactState =
-  | 'READY'
-  | 'BLOCKING_WAITING'
-  | 'COMPLETED'
-  | 'FAILED'
-  | 'CANCELLED'
-  | 'BLOCKING_FAILED'
-  | 'UNRESOLVED';
+export type CompactState =
+  'READY' | 'BLOCKING_WAITING' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'BLOCKING_FAILED';
 
 declare global {
   interface Window {
     __compactLifecycleHarness: {
       update(state: CompactState): void;
-      useToolAnchor(): void;
-      itemIds(): string[];
     };
   }
 }
 
 localePreferenceService().setLocale('en-US');
 
-function compactItem(
-  status: string,
-  stage: string | undefined,
-  anchorItemId = 'snapshot-anchor',
-  code?: string,
-  mode = 'BACKGROUND'
-): ConversationItem {
-  return {
+const prefixItems: ConversationItem[] = [
+  {
+    id: 'snapshot-tool',
+    kind: 'tool_call',
+    status: 'COMPLETED',
+    processGroup: { id: 'prefix', isStart: true },
+    payload: { namespace: 'mar-agent', toolName: 'read', outputSummary: 'Read the file' }
+  },
+  {
+    id: 'work-during-preparation',
+    kind: 'reasoning',
+    status: 'COMPLETED',
+    processGroup: { id: 'prefix' },
+    payload: { representation: 'summary', sections: [{ text: 'Work during preparation' }] }
+  }
+];
+
+// This fixture provides canonical Node items. The anchor is deliberately older than the cut.
+function canonicalItems(state?: CompactState): ConversationItem[] {
+  if (state !== 'BLOCKING_WAITING' && state !== 'BLOCKING_FAILED' && state !== 'COMPLETED')
+    return prefixItems;
+  const installed = state === 'COMPLETED';
+  const failed = state === 'BLOCKING_FAILED';
+  const compact: ConversationItem = {
     id: 'mar-agent-compact:compact-1',
     kind: 'context_compaction',
-    status,
+    status: installed ? 'COMPLETED' : failed ? 'FAILED' : 'IN_PROGRESS',
     payload: {
-      phase: status === 'COMPLETED' ? 'COMPLETED' : 'STARTED',
+      phase: installed ? 'COMPLETED' : 'STARTED',
       summary: null,
-      mode,
-      ...(stage === undefined ? {} : { stage }),
-      anchorItemId,
-      ...(status === 'COMPLETED' ? { retainedContext: true } : {}),
-      ...(code === undefined ? {} : { code })
+      mode: installed ? 'BACKGROUND' : 'BLOCKING',
+      anchorItemId: new URL(location.href).searchParams.has('missing-anchor')
+        ? 'not-on-this-page'
+        : 'snapshot-tool',
+      ...(state === 'BLOCKING_WAITING' ? { stage: 'WAITING' } : {}),
+      ...(failed ? { code: 'MAR_AGENT_COMPACT_FAILED' } : {})
     }
   };
-}
-
-function initialTurn(): ConversationTurn {
-  return {
-    id: 'turn-1',
-    sessionId: 'session-1',
-    runId: 'run-1',
-    status: 'RUNNING',
-    items: [
-      {
-        id: 'reasoning-before',
-        kind: 'reasoning',
-        status: 'IN_PROGRESS',
-        processGroup: { id: 'prefix', isStart: true },
-        payload: { representation: 'summary', sections: [{ text: 'Reasoning before anchor' }] }
-      },
-      {
-        id: 'snapshot-anchor',
-        kind: 'assistant_message',
-        status: 'COMPLETED',
-        payload: { text: 'Snapshot anchor', format: 'markdown', model: 'Fixture model' }
-      },
-      compactItem('IN_PROGRESS', 'GENERATING'),
-      {
-        id: 'reasoning-after',
-        kind: 'reasoning',
-        status: 'IN_PROGRESS',
-        processGroup: { id: 'tail', isStart: true },
-        payload: { representation: 'summary', sections: [{ text: 'Continuing after anchor' }] }
-      }
-    ]
+  if (!installed) return [...prefixItems, compact];
+  const tail: ConversationItem = {
+    id: 'work-after-installation',
+    kind: 'reasoning',
+    status: 'COMPLETED',
+    processGroup: { id: 'tail', isStart: true },
+    payload: { representation: 'summary', sections: [{ text: 'Work after installation' }] }
   };
+  return [...prefixItems, compact, tail];
 }
 
 const app = createApp({
   components: { ConversationTimeline },
   setup() {
-    const turn = ref(initialTurn());
-    const turns = computed(() => [turn.value]);
-    let activeAnchorItemId = 'snapshot-anchor';
-    const useToolAnchor = () => {
-      activeAnchorItemId = 'snapshot-tool';
-      turn.value = {
-        ...turn.value,
-        items: [
-          {
-            id: 'reasoning-before',
-            kind: 'reasoning',
-            status: 'IN_PROGRESS',
-            processGroup: { id: 'prefix', isStart: true },
-            payload: { representation: 'summary', sections: [{ text: 'Reasoning before anchor' }] }
-          },
-          {
-            id: 'snapshot-tool',
-            kind: 'tool_call',
-            status: 'COMPLETED',
-            processGroup: { id: 'prefix' },
-            payload: {
-              namespace: 'mar-agent',
-              toolName: 'read',
-              input: { path: 'README.md' },
-              outputSummary: 'Read the snapshot file',
-              errorCode: null,
-              truncated: false
-            }
-          },
-          compactItem('IN_PROGRESS', 'GENERATING', activeAnchorItemId),
-          {
-            id: 'reasoning-after',
-            kind: 'reasoning',
-            status: 'IN_PROGRESS',
-            processGroup: { id: 'tail', isStart: true },
-            payload: { representation: 'summary', sections: [{ text: 'Continuing after anchor' }] }
-          }
-        ]
-      };
-    };
-    const update = (state: CompactState) => {
-      if (state === 'UNRESOLVED') {
-        turn.value = {
-          ...turn.value,
-          items: [
-            {
-              id: 'reasoning-before',
-              kind: 'reasoning',
-              status: 'IN_PROGRESS',
-              processGroup: { id: 'prefix', isStart: true },
-              payload: {
-                representation: 'summary',
-                sections: [{ text: 'Reasoning before anchor' }]
-              }
-            },
-            compactItem('COMPLETED', undefined, 'not-on-this-page'),
-            {
-              id: 'reasoning-after',
-              kind: 'reasoning',
-              status: 'IN_PROGRESS',
-              processGroup: { id: 'tail', isStart: true },
-              payload: {
-                representation: 'summary',
-                sections: [{ text: 'Continuing after anchor' }]
-              }
-            }
-          ]
-        };
-        return;
+    const state = ref<CompactState | undefined>(
+      new URL(location.href).searchParams.has('history') ? 'COMPLETED' : undefined
+    );
+    const turns = computed<ConversationTurn[]>(() => [
+      {
+        id: 'turn-1',
+        sessionId: 'session-1',
+        runId: 'run-1',
+        status: 'RUNNING',
+        items: canonicalItems(state.value)
       }
-      const status =
-        state === 'COMPLETED'
-          ? 'COMPLETED'
-          : state === 'FAILED' || state === 'BLOCKING_FAILED'
-            ? 'FAILED'
-            : state === 'CANCELLED'
-              ? 'CANCELLED'
-              : 'IN_PROGRESS';
-      const stage =
-        state === 'READY' ? 'READY' : state === 'BLOCKING_WAITING' ? 'WAITING' : undefined;
-      const mode =
-        state === 'BLOCKING_WAITING' || state === 'BLOCKING_FAILED' ? 'BLOCKING' : 'BACKGROUND';
-      const code =
-        status === 'FAILED'
-          ? 'MAR_AGENT_COMPACT_FAILED'
-          : state === 'CANCELLED'
-            ? 'MAR_AGENT_COMPACT_CANCELLED'
-            : undefined;
-      const items = turn.value.items.map((item) =>
-        item.id === 'mar-agent-compact:compact-1'
-          ? compactItem(status, stage, activeAnchorItemId, code, mode)
-          : item
-      );
-      if (state === 'COMPLETED' && !items.some((item) => item.id === 'tail-message'))
-        items.push({
-          id: 'tail-message',
-          kind: 'assistant_message',
-          status: 'COMPLETED',
-          payload: { text: 'Tail after compaction', format: 'markdown', model: 'Fixture model' }
-        });
-      turn.value = { ...turn.value, items };
-    };
-    window.__compactLifecycleHarness = {
-      update,
-      useToolAnchor,
-      itemIds: () => turn.value.items.map((item) => item.id)
-    };
+    ]);
+    window.__compactLifecycleHarness = { update: (next) => (state.value = next) };
     return {
       turns,
       captureRenderAnchor: createConversationScrollService().captureRenderAnchor,

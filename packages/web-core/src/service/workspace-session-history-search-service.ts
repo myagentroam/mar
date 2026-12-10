@@ -1,4 +1,6 @@
 import {
+  historySearchHitKey,
+  newestHistoryHitFirst,
   sessionHistorySearchPageSchema,
   type SessionHistorySearchHit
 } from '@myagentroam/protocol';
@@ -6,6 +8,8 @@ import { readonly, ref, shallowRef, watch, type Ref } from 'vue';
 import type { WorkspaceTarget } from '../model/workbench.js';
 import { ApiError } from '../util/api-error.js';
 import type { ScopedHttpService } from './scoped-http-service.js';
+
+export const WORKSPACE_HISTORY_SEARCH_DISPLAY_LIMIT = 100;
 
 /** Owns session-history search state for the current exact Workspace, separate from file search/cache. */
 export function createWorkspaceSessionHistorySearchService(options: {
@@ -17,21 +21,43 @@ export function createWorkspaceSessionHistorySearchService(options: {
   const hasSearched = ref(false);
   const matches = shallowRef<readonly SessionHistorySearchHit[]>([]);
   const nextCursor = ref<string | null>(null);
-  const partial = ref(false);
   const loading = ref(false);
   const loadingMore = ref(false);
+  const scanning = ref(false);
+  const truncated = ref(false);
   const error = shallowRef<unknown>();
   const loadMoreError = shallowRef<unknown>();
   let generation = 0;
+  let active:
+    | {
+        target: WorkspaceTarget;
+        query: string;
+        id: string;
+        controller: AbortController;
+      }
+    | undefined;
+
+  function cancelScan(): void {
+    const previous = active;
+    active = undefined;
+    scanning.value = false;
+    if (!previous) return;
+    previous.controller.abort();
+    // The Node can already be scanning even if no response has reached this browser yet.
+    void requestPage(previous.target, previous.query, {
+      scan: { id: previous.id, cancel: true }
+    }).catch(() => undefined); // A disconnected client leaves only the short Node lease.
+  }
 
   function setSearchQuery(value: string): void {
     if (searchQuery.value === value) return;
     generation += 1;
+    cancelScan();
     searchQuery.value = value;
     hasSearched.value = false;
     matches.value = [];
     nextCursor.value = null;
-    partial.value = false;
+    truncated.value = false;
     loading.value = false;
     loadingMore.value = false;
     error.value = undefined;
@@ -40,11 +66,12 @@ export function createWorkspaceSessionHistorySearchService(options: {
 
   function reset(): void {
     generation += 1;
+    cancelScan();
     searchQuery.value = '';
     hasSearched.value = false;
     matches.value = [];
     nextCursor.value = null;
-    partial.value = false;
+    truncated.value = false;
     loading.value = false;
     loadingMore.value = false;
     error.value = undefined;
@@ -69,16 +96,23 @@ export function createWorkspaceSessionHistorySearchService(options: {
   async function requestPage(
     target: WorkspaceTarget,
     query: string,
-    cursor?: string
+    optionsInput: {
+      cursor?: string;
+      scan?: { id: string; offset?: number; cancel?: true };
+      signal?: AbortSignal;
+    } = {}
   ): Promise<ReturnType<typeof sessionHistorySearchPageSchema.parse>> {
+    const { cursor, scan, signal } = optionsInput;
     const result = await options.http.request<unknown>(
       `/api/workspaces/${encodeURIComponent(target.workspaceId)}/session-history/search`,
       {
         method: 'POST',
+        ...(signal === undefined ? {} : { signal }),
         body: JSON.stringify({
           nodeId: target.nodeId,
           query,
-          ...(cursor === undefined ? {} : { cursor })
+          ...(cursor === undefined ? {} : { cursor }),
+          ...(scan === undefined ? {} : { scan })
         })
       }
     );
@@ -107,31 +141,71 @@ export function createWorkspaceSessionHistorySearchService(options: {
     }
 
     const requestGeneration = ++generation;
+    cancelScan();
     const target = { ...options.workspace.value };
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+      byte.toString(16).padStart(2, '0')
+    ).join('');
+    const scan = { target, query, id, controller: new AbortController() };
+    active = scan;
     const refreshing = hasSearched.value && query === searchQuery.value;
     searchQuery.value = query;
     if (!refreshing) {
       hasSearched.value = false;
       matches.value = [];
       nextCursor.value = null;
-      partial.value = false;
     }
     loading.value = true;
     loadingMore.value = false;
     error.value = undefined;
     loadMoreError.value = undefined;
     try {
-      const page = await requestPage(target, query);
-      if (!requestIsCurrent(requestGeneration, target, query)) return;
-      matches.value = [...page.matches];
-      nextCursor.value = page.nextCursor;
-      partial.value = page.partial;
-      hasSearched.value = true;
+      let offset: number | undefined;
+      const received = new Map<string, SessionHistorySearchHit>();
+      do {
+        const page = await requestPage(target, query, {
+          signal: scan.controller.signal,
+          scan: { id, ...(offset === undefined ? {} : { offset }) }
+        });
+        if (!requestIsCurrent(requestGeneration, target, query)) return;
+        if (!page.scan) {
+          if (offset !== undefined) throw new Error('NODE_RESPONSE_INVALID');
+          matches.value = [...page.matches];
+          nextCursor.value = page.nextCursor;
+          truncated.value = false;
+          hasSearched.value = true;
+          return;
+        }
+        if (page.scan.offset !== (offset ?? 0) + page.matches.length)
+          throw new Error('NODE_RESPONSE_INVALID');
+        nextCursor.value = null;
+        for (const hit of page.matches) received.set(historySearchHitKey(hit), hit);
+        if (page.matches.length > 0 || page.scan.done) {
+          const ordered = [...received.values()].sort(newestHistoryHitFirst);
+          if (offset === undefined || !hasSearched.value || loading.value) truncated.value = false;
+          // Honor upstream truncation even when it already reduced a whole window to 100 hits.
+          truncated.value ||=
+            page.scan.truncated === true || ordered.length > WORKSPACE_HISTORY_SEARCH_DISPLAY_LIMIT;
+          for (const extra of ordered.slice(WORKSPACE_HISTORY_SEARCH_DISPLAY_LIMIT))
+            received.delete(historySearchHitKey(extra));
+          matches.value = ordered.slice(0, WORKSPACE_HISTORY_SEARCH_DISPLAY_LIMIT);
+          hasSearched.value = true;
+          loading.value = false;
+        }
+        scanning.value = !page.scan.done;
+        if (page.scan.done) return;
+        offset = page.scan.offset;
+      } while (requestIsCurrent(requestGeneration, target, query));
     } catch (failure) {
       if (!requestIsCurrent(requestGeneration, target, query)) return;
+      cancelScan();
       error.value = failure;
     } finally {
-      if (requestGeneration === generation) loading.value = false;
+      if (requestGeneration === generation) {
+        active = undefined;
+        scanning.value = false;
+        loading.value = false;
+      }
     }
   }
 
@@ -151,23 +225,25 @@ export function createWorkspaceSessionHistorySearchService(options: {
 
     const requestGeneration = ++generation;
     const targetSnapshot = { ...target };
+    // Keep the failed boundary's identity during retry so its button retains focus.
     loadingMore.value = true;
-    loadMoreError.value = undefined;
     try {
-      const page = await requestPage(targetSnapshot, query, cursor);
+      const page = await requestPage(targetSnapshot, query, { cursor });
       if (!requestIsCurrent(requestGeneration, targetSnapshot, query)) return;
       if (page.nextCursor === cursor) throw new Error('NODE_RESPONSE_INVALID');
-      const known = new Set(
-        matches.value.map((match) => `${match.sessionId}\0${match.segmentId}\0${match.itemId}`)
-      );
-      matches.value = [
-        ...matches.value,
-        ...page.matches.filter(
-          (match) => !known.has(`${match.sessionId}\0${match.segmentId}\0${match.itemId}`)
-        )
-      ];
-      nextCursor.value = page.nextCursor;
-      partial.value = page.partial;
+      const known = new Set(matches.value.map(historySearchHitKey));
+      const combined = [...matches.value];
+      for (const match of page.matches) {
+        const key = historySearchHitKey(match);
+        if (known.has(key)) continue;
+        known.add(key);
+        combined.push(match);
+      }
+      // Legacy cursors preserve their append order. Stop once an extra hit confirms overflow.
+      truncated.value = combined.length > WORKSPACE_HISTORY_SEARCH_DISPLAY_LIMIT;
+      matches.value = combined.slice(0, WORKSPACE_HISTORY_SEARCH_DISPLAY_LIMIT);
+      nextCursor.value = truncated.value ? null : page.nextCursor;
+      loadMoreError.value = undefined;
     } catch (failure) {
       if (!requestIsCurrent(requestGeneration, targetSnapshot, query)) return;
       loadMoreError.value = failure;
@@ -191,9 +267,10 @@ export function createWorkspaceSessionHistorySearchService(options: {
     hasSearched: readonly(hasSearched),
     matches: readonly(matches),
     nextCursor: readonly(nextCursor),
-    partial: readonly(partial),
     loading: readonly(loading),
     loadingMore: readonly(loadingMore),
+    scanning: readonly(scanning),
+    truncated: readonly(truncated),
     error: readonly(error),
     loadMoreError: readonly(loadMoreError),
     ready: options.ready,

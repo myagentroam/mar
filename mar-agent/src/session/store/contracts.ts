@@ -10,6 +10,8 @@ import type { SessionResource } from '../resource-contract.js';
 import type { ToolResultResourceInput, ToolResultResourcePage } from '../tool-result-resources.js';
 import type { SessionListInput, SessionSource, SessionTitleUpdateInput } from '../types.js';
 import type { AgentSessionRollbackInput } from '../rollback.js';
+import type { SessionHistoryScanInput } from '../history-search.js';
+export type { SessionHistoryScanInput } from '../history-search.js';
 import type {
   CompactHistoryMessage,
   RestoredSessionInputImage,
@@ -160,6 +162,14 @@ export interface SessionStore {
     records: SessionRecord[];
     previousBeforeSequence?: number;
   }>;
+  /** Scan current readable segments. The consumer must not wait for maintenance that drains
+   * the current Session's read pin while the Store is still delivering its candidates.
+   */
+  scanHistoryRecords?(
+    sessionIds: readonly string[],
+    input: SessionHistoryScanInput,
+    accept: (record: SessionRecord) => Promise<void>
+  ): Promise<void>;
   readExecutionState(sessionId: string): Promise<SessionExecutionState>;
   userTurnCount(sessionId: string): Promise<number>;
   readContextualWorldState(sessionId: string): Promise<unknown | undefined>;

@@ -4,7 +4,12 @@ import '@myagentroam/mar-ui/code-syntax.css';
 import { codeHighlighter } from '@myagentroam/mar-ui/code-highlighter';
 import { computed, onBeforeUnmount, onMounted, onUpdated, ref } from 'vue';
 import { marIconSvg } from '@myagentroam/mar-ui/icon-shapes';
-import { createMarkdownRenderer, renderMarkdown } from './util/markdown-renderer.js';
+import {
+  createMarkdownRenderer,
+  isLocalMarkdownReference,
+  openMarkdownHeadingLink,
+  renderMarkdown
+} from './util/markdown-renderer.js';
 import type {
   MarkdownFileTarget,
   MarkdownImagePreview,
@@ -18,6 +23,7 @@ const props = defineProps<{
   readonly labels: RichMarkdownLabels;
   readonly readOnlyPreview?: boolean;
   readonly resolveFile?: ((target: string) => MarkdownFileTarget | undefined) | undefined;
+  readonly resolveLink?: ((target: string) => MarkdownFileTarget | undefined) | undefined;
   readonly imageResourceUrl?: ((path: string) => string) | undefined;
   readonly thumbnailUrl?: ((source: string, direct: boolean) => string) | undefined;
   readonly deferImage?: ((source: string) => boolean) | undefined;
@@ -34,7 +40,8 @@ const emit = defineEmits<{
     path: string,
     line: number | undefined,
     column: number | undefined,
-    external: boolean
+    external: boolean,
+    heading?: string
   ];
   'copy-failed': [];
 }>();
@@ -120,8 +127,9 @@ renderer.core.ruler.after('linkify', 'workspace-file-locations', (state) => {
 renderer.renderer.rules.link_open = (tokens, index, options, environment, self) => {
   const token = tokens[index]!;
   const href = String(token.attrGet('href') ?? '');
-  const sandboxReference = /^sandbox:/iu.test(href);
-  const fileTarget = props.resolveFile?.(href);
+  if (!props.readOnlyPreview && (href === '' || href.startsWith('#')))
+    return self.renderToken(tokens, index, options);
+  const fileTarget = (props.resolveLink ?? props.resolveFile)?.(href);
   if (
     props.readOnlyPreview &&
     (fileTarget !== undefined || !/^(?:https?:\/\/|mailto:)/iu.test(href))
@@ -136,7 +144,13 @@ renderer.renderer.rules.link_open = (tokens, index, options, environment, self) 
       token.attrSet('data-workspace-line', String(fileTarget.line));
     if (fileTarget.column !== undefined)
       token.attrSet('data-workspace-column', String(fileTarget.column));
-  } else if (sandboxReference) {
+    if (fileTarget.heading !== undefined)
+      token.attrSet('data-workspace-heading', fileTarget.heading);
+  } else if (props.resolveLink && isLocalMarkdownReference(href)) {
+    // An unresolved local path is not a browser route (often an API JSON error page).
+    const hrefIndex = token.attrIndex('href');
+    if (hrefIndex >= 0) token.attrs?.splice(hrefIndex, 1);
+  } else if (/^sandbox:/iu.test(href)) {
     token.attrSet('href', '#');
   } else {
     token.attrSet('target', '_blank');
@@ -264,17 +278,23 @@ onBeforeUnmount(() => {
 
 const html = computed(() => {
   const render = () =>
-    renderMarkdown(renderer, props.content, [
-      'data-code-block',
-      'data-code-copy',
-      'data-image-preview',
-      'data-image-source',
-      'data-image-direct',
-      'data-image-deferred',
-      'data-workspace-file',
-      'data-workspace-line',
-      'data-workspace-column'
-    ]);
+    renderMarkdown(
+      renderer,
+      props.content,
+      [
+        'data-code-block',
+        'data-code-copy',
+        'data-image-preview',
+        'data-image-source',
+        'data-image-direct',
+        'data-image-deferred',
+        'data-workspace-file',
+        'data-workspace-line',
+        'data-workspace-column',
+        'data-workspace-heading'
+      ],
+      !props.readOnlyPreview
+    );
   return props.renderCached ? props.renderCached(render) : render();
 });
 
@@ -310,6 +330,7 @@ async function onCopyClick(event: MouseEvent): Promise<void> {
 }
 
 function onMarkdownClick(event: MouseEvent): void {
+  if (openMarkdownHeadingLink(event, markdownRoot.value)) return;
   if (event.target instanceof Element) {
     const image = event.target.closest('[data-image-preview]')?.querySelector('img');
     const source = image?.getAttribute('data-image-source');
@@ -352,7 +373,8 @@ function onLinkClick(event: MouseEvent): void {
     path,
     Number.isSafeInteger(parsedLine) && parsedLine > 0 ? parsedLine : undefined,
     Number.isSafeInteger(parsedColumn) && parsedColumn > 0 ? parsedColumn : undefined,
-    event.ctrlKey || event.metaKey
+    event.ctrlKey || event.metaKey,
+    link?.dataset.workspaceHeading
   );
 }
 </script>

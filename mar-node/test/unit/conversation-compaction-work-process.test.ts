@@ -50,6 +50,7 @@ function turn(items: readonly NodeConversationItem[]): NodeConversationTurn {
 
 const user = item('user', 'user_message', { text: 'Run the task' });
 const before = item('before', 'tool_call', { toolName: 'before' });
+const during = item('during', 'tool_call', { toolName: 'during' });
 const after = item('after', 'tool_call', { toolName: 'after' });
 const reply = item('reply', 'assistant_message', { text: 'Progress update' });
 const compact = (payload: Record<string, unknown> = {}) =>
@@ -65,9 +66,9 @@ describe('Compact work process projection', () => {
         status: 'IN_PROGRESS',
         payload: { ...(source.payload as object), phase: 'STARTED' }
       };
-      const live = projectConversationWorkProcesses(turn([user, before, running, after]));
+      const live = projectConversationWorkProcesses(turn([user, before, running, during]));
       const history = projectConversationWorkProcesses({
-        ...turn(mode === undefined ? [user, before, source, after] : [user, before, after, source]),
+        ...turn([user, before, during, source, after]),
         runId: null
       });
       const id = live.items[1]?.processGroup?.id;
@@ -78,11 +79,18 @@ describe('Compact work process projection', () => {
         undefined,
         { id }
       ]);
-      expect(history.items.map(({ id }) => id)).toEqual([user.id, before.id, source.id, after.id]);
+      expect(history.items.map(({ id }) => id)).toEqual([
+        user.id,
+        before.id,
+        during.id,
+        source.id,
+        after.id
+      ]);
       expect(history.items.find((record) => record.id === before.id)?.processGroup).toEqual({
         id,
         isStart: true
       });
+      expect(history.items.find((record) => record.id === during.id)?.processGroup).toEqual({ id });
       expect(history.items.find((record) => record.id === source.id)?.processGroup).toBeUndefined();
       const tail = history.items.find((record) => record.id === after.id)?.processGroup;
       expect(tail).toMatchObject({ isStart: true });

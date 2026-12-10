@@ -5,7 +5,6 @@ import {
   permissionStopFromError,
   ToolPermissionStopError
 } from '../permissions.js';
-import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, sep } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
@@ -18,7 +17,6 @@ import { projectProgrammaticTool } from '../../session/code-mode-search-projecti
 export { projectCodeModeSearchResult } from '../../session/code-mode-search-projection.js';
 import { orderToolDefinitions, stableToolDefinition } from '../definition-projection.js';
 import { CodeCells, type CellOutput } from './cells.js';
-import type { CodeModeEngineFactory } from './engine.js';
 import { newObservationId } from './observations.js';
 import { renderObservations } from '../../session/code-observation-projection.js';
 import type {
@@ -42,26 +40,26 @@ import { failedToolResultExtensions } from '../result-extensions.js';
 export const codeModeToolDefinition: ClientToolDefinition = {
   name: 'code_exec',
   description: `Run JavaScript with programmatic tools.
-- Evaluates source in a fresh restricted ECMAScript runtime with top-level await. It is not Node.js or a browser. JavaScript globals do not survive between cells; bounded JSON state is available through state.
-- Provides standard ECMAScript built-ins and frozen tools, observe, state and cell bindings. Module imports, filesystem and network APIs are unavailable in the guest.
+- Each cell uses a fresh restricted ECMAScript runtime with standard built-ins and top-level await, not Node.js or a browser. Globals do not persist between cells. Module imports, filesystem and network APIs are unavailable.
+
+Orchestration:
+- Keep related calls in one cell when the script can decide what comes next. Run independent calls concurrently; wait for prerequisites to finish before dependent calls.
 
 Tool calls:
-- tools.NAME(input) returns an awaitable. Pass a JavaScript value matching the tool's inputSchema. Only parameterless tools accept an omitted argument.
+- tools.NAME(input) returns an awaitable. Input must match the tool's inputSchema; only parameterless tools accept omitted input.
 - Results use the MAR envelope: { content?: string, data?: unknown, images?: Array<{mimeType:string,dataBase64:string,url?:string,urlExpiresAt?:number}>, truncated?: boolean }. Redundant JSON content is omitted when it exactly renders data; independent rendered text remains in content.
-- A cell cannot finish successfully with unconsumed tool calls or pending operations. Runtime preserves safe/serial barriers and Host checks.
-- Tool execution errors reject with code/message, except nested Auto deny, which skips only that call and resolves with data.error/data.message. A failed cell preserves already emitted output alongside its status and error; completed tool effects are not rolled back.
+- A cell cannot finish successfully with unconsumed tool calls or pending operations.
+- Tool execution errors reject with code/message. A failed cell preserves already emitted output alongside its status and error; completed tool effects are not rolled back.
 - Direct-only tools cannot be called here. When available, tools.tool_search discovers deferred tools for the next model request; the current cell's tools do not change.
 
 Built-in namespaces:
-- observe.result(result): void registers the unmodified result of await tools.NAME(input), or a caught tool error, as a tool_result observation. Copies and modified values are rejected. The model sees the tool's normal output, which may omit fields from data. Example: \`observe.result(r);\` for an unchanged tool result.
-- observe.text(value): void registers text/JSON, e.g. \`observe.text(excerpt);\`. Label source excerpts with the path and line numbers.
-- observe.image(value): void registers one image object. Example: \`observe.image(image);\` where image is one object from r.images. Image observations require a model that supports image input.
-- observe.text(r) and observe.image(r) observe the whole original tool result, just like observe.result(r). Pass a field or derived value to observe only that value.
-- Observations are returned in registration order; registering one does not trigger a new model request. JavaScript return values are not emitted as observations. No out or callable observe(value) alias exists.
+- observe.result(result) requires an unmodified tool result or caught tool error. It shows the tool's normal output, which may omit fields from data.
+- observe.text(value) emits text/JSON; label source excerpts with paths and line numbers. observe.image(image) emits one image (e.g. \`observe.image(r.images[0])\`) and requires image input support. Both show the full tool output when passed an original result; pass a field or derived value for partial output.
+- Observations are returned in registration order; registering one does not trigger a new model request. JavaScript return values are not emitted as observations.
 - state.get(key), state.has(key), state.set(key, value), state.delete(key) access bounded session state with nonempty string keys and JSON values. get returns a JSON copy or undefined if the key is missing. Writes are visible in the current cell and commit atomically only on success; failed or cancelled cells discard them. A successful Compact clears state and prevents cells from the previous window from committing state.
 - await cell.sleep(ms) performs a cancellable delay; ms is an integer from 0 to ${limits.codeSleepMaxMs}.
 - cell.yield_control(): void lets the outer wait return with accumulated output while the cell continues running.
-- Optionally start source with // @options: {"yieldMs": ${limits.codeDefaultYieldMs}}. yieldMs defaults to ${limits.codeDefaultYieldMs} ms and controls this call's wait window (0..${limits.codeMaxYieldMs}), not nested tool timeouts or wait windows. A running result includes cellId (c_ plus 12 lowercase hex characters); use direct code_exec_wait for new output, completion or termination.
+- Optionally start source with // @options: {"yieldMs": ${limits.codeDefaultYieldMs}}. yieldMs defaults to ${limits.codeDefaultYieldMs} ms and controls this call's wait window (0..${limits.codeMaxYieldMs}), not nested tool timeouts or wait windows. A running result includes a cellId for code_exec_wait.
 - waitOutcome separates snapshot, completion, timeout, and yield from the cell status. A foreground steer returns interrupted with reason=steer without stopping the cell or its internal tool waits.
 - Registered cells are Session warm resources: ending or cancelling the model Execution cancels its wait, not the cell. Host cleanup or explicit termination stops the cell.`,
   inputMode: 'freeform',
@@ -80,7 +78,7 @@ Built-in namespaces:
 export const codeExecWaitToolDefinition: ClientToolDefinition = {
   name: 'code_exec_wait',
   description:
-    'Wait for a retained Code Exec cell by cellId. It cannot start new work; use code_exec for that. A missing cellId does not mean code_exec is unavailable. Returns only new output, or a bounded terminal snapshot marked cached on repeat reads. yieldMs is a wait window, not a timeout. action defaults to poll (wait); action cancel stops the cell and waits for cleanup. Cancelling this wait does not cancel the cell. Cells belong to the current Session and cannot survive Host restart. Call directly, never inside code_exec. Poll results include waitOutcome; interrupted with reason=steer ends only the foreground wait and preserves the cell.',
+    'Wait for a retained cell in the current Session. Poll returns only new output or a bounded terminal snapshot marked cached on repeat reads. Ending the wait does not stop the cell; on steer, waitOutcome is interrupted with reason=steer. Cells do not survive Host restart. Call directly.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -94,13 +92,13 @@ export const codeExecWaitToolDefinition: ClientToolDefinition = {
         minimum: 0,
         maximum: limits.codeMaxWaitYieldMs,
         default: limits.codeDefaultWaitYieldMs,
-        description: `Wait up to this many milliseconds. Defaults to ${limits.codeDefaultWaitYieldMs}; maximum ${limits.codeMaxWaitYieldMs}. Zero returns immediately without stopping the cell. Waiting does not restart the cell or extend nested tool timeouts.`
+        description:
+          'Poll wait window in milliseconds, not a cell or nested tool timeout. Zero returns an immediate snapshot.'
       },
       action: {
         type: 'string',
         enum: ['poll', 'cancel'],
-        description:
-          'Defaults to poll; cancel terminates the cell rather than just its current wait.'
+        description: 'Defaults to poll. Use cancel to stop the cell and wait for cleanup.'
       }
     },
     required: ['cellId'],
@@ -144,7 +142,39 @@ export function projectCodeModeTools(
   );
 }
 
-function defaultEngineFactory(): CodeModeEngineFactory {
+const parameterlessSchemaKeys = new Set([
+  'type',
+  'properties',
+  'additionalProperties',
+  'required',
+  'title',
+  'description',
+  '$schema',
+  '$comment'
+]);
+
+function isParameterlessTool(tool: ClientToolDefinition): boolean {
+  // Auto permission projection can preserve eligibility from the business schema.
+  if (tool.parameterless === true) return true;
+  const schema = tool.inputSchema;
+  return (
+    (tool.inputMode ?? 'json') === 'json' &&
+    schema?.type === 'object' &&
+    schema.additionalProperties === false &&
+    schema.properties !== null &&
+    typeof schema.properties === 'object' &&
+    !Array.isArray(schema.properties) &&
+    Object.keys(schema.properties).length === 0 &&
+    (schema.required === undefined ||
+      (Array.isArray(schema.required) && schema.required.length === 0)) &&
+    Object.entries(schema).every(
+      ([key, value]) => value === undefined || parameterlessSchemaKeys.has(key)
+    )
+  );
+}
+
+function quickjsWorkerAssets() {
+  // Resolve before spawning: sandbox mounts include resolved dependency roots, not the Host's symlinks.
   const core = import.meta.resolve('quickjs-emscripten-core');
   const variant = import.meta.resolve('@jitl/quickjs-wasmfile-release-sync');
   const ffi = pathToFileURL(createRequire(core).resolve('@jitl/quickjs-ffi-types')).href;
@@ -154,7 +184,9 @@ function defaultEngineFactory(): CodeModeEngineFactory {
     return root.includes(`${sep}.pnpm${sep}`) ? dirname(dirname(root)) : root;
   };
   return {
-    moduleUrl: new URL('./quickjs-engine.js', import.meta.url).href,
+    entry: fileURLToPath(new URL('./worker.js', import.meta.url)),
+    core,
+    variant,
     runtimeDirectories: [
       ...new Set([
         fileURLToPath(new URL('.', import.meta.url)),
@@ -163,8 +195,7 @@ function defaultEngineFactory(): CodeModeEngineFactory {
         dependencyRoot(variant),
         dependencyRoot(ffi)
       ])
-    ],
-    options: { coreModuleUrl: core, variantModuleUrl: variant }
+    ]
   };
 }
 
@@ -180,8 +211,10 @@ const environmentKeys = [
   'TZ'
 ];
 
+/** Owns local Code Mode workers and their tool bridge; CodeCells owns retained cell output. */
 export class CodeModeTool {
   readonly #cells = new CodeCells();
+  readonly #worker = quickjsWorkerAssets();
   start(value: unknown, context: ToolExecutionContext) {
     return this.#cells.start(value, context, (code, detached, output) =>
       this.execute(code, detached, output)
@@ -201,8 +234,7 @@ export class CodeModeTool {
     private readonly signalProcessTree: (
       child: import('node:child_process').ChildProcessWithoutNullStreams,
       signal: NodeJS.Signals
-    ) => Promise<void>,
-    private readonly engineFactory: CodeModeEngineFactory = defaultEngineFactory()
+    ) => Promise<void>
   ) {}
 
   async execute(
@@ -281,19 +313,34 @@ export class CodeModeTool {
         return value === undefined ? [] : [[key, value]];
       })
     );
+    // Finish the tool snapshot before spawning; a schema read can fail before cleanup is installed.
+    const available = new Set<string>();
+    const parameterlessTools: string[] = [];
+    for (const tool of context.codeMode!.tools) {
+      if (!allowsToolCaller(tool, 'programmatic')) continue;
+      available.add(tool.name);
+      if (isParameterlessTool(tool)) parameterlessTools.push(tool.name);
+    }
+    const invoke = createToolCallScheduler<ToolCall, ToolExecutionResult>(
+      context.codeMode!.tools,
+      async (call) => {
+        context.signal.throwIfAborted();
+        return context.codeMode!.invoke(call, context.signal);
+      }
+    );
     const child = await this.executor.spawn({
       command: process.execPath,
       args: [
         `--max-old-space-size=${limits.codeHeapMegabytes}`,
-        '--input-type=module',
-        '--eval',
-        await readFile(new URL('./worker.js', import.meta.url), 'utf8')
+        this.#worker.entry,
+        this.#worker.core,
+        this.#worker.variant
       ],
       cwd,
       shell: false,
       environment,
       environmentKeys: Object.keys(environment),
-      runtimeDirectories: this.engineFactory.runtimeDirectories,
+      runtimeDirectories: this.#worker.runtimeDirectories,
       detached: process.platform !== 'win32',
       owner: { sessionId: context.sessionId, executionId: context.executionId },
       signal: context.signal
@@ -389,18 +436,6 @@ export class CodeModeTool {
         child.stdin.write(frame, (error) => (error ? reject(error) : resolve()));
       });
     };
-    const invoke = createToolCallScheduler<ToolCall, ToolExecutionResult>(
-      context.codeMode!.tools,
-      async (call) => {
-        context.signal.throwIfAborted();
-        return context.codeMode!.invoke(call, context.signal);
-      }
-    );
-    const available = new Set(
-      context
-        .codeMode!.tools.filter((tool) => allowsToolCaller(tool, 'programmatic'))
-        .map((tool) => tool.name)
-    );
     const receive = (frame: Record<string, unknown>) => {
       if (complete)
         throw new AgentError(
@@ -524,42 +559,6 @@ export class CodeModeTool {
             : undefined,
           displayObservation
         );
-      } else if (frame.kind === 'text' && typeof frame.value === 'string') {
-        const originalBytes = frame.originalBytes ?? Buffer.byteLength(frame.value);
-        if (
-          !Number.isSafeInteger(originalBytes) ||
-          (originalBytes as number) < Buffer.byteLength(frame.value)
-        )
-          throw new AgentError(
-            'MAR_AGENT_CODE_PROTOCOL_ERROR',
-            'Code Mode sent invalid text byte counts.'
-          );
-        appendObservation(
-          {
-            type: 'value',
-            id: newObservationId(),
-            format: 'text',
-            value: frame.value,
-            truncated: (originalBytes as number) > Buffer.byteLength(frame.value)
-          },
-          originalBytes as number
-        );
-      } else if (frame.kind === 'image') {
-        if (!context.codeMode?.supportsImages)
-          throw new AgentError(
-            'MAR_AGENT_INPUT_CAPABILITY_UNSUPPORTED',
-            'The current Code Mode context does not support image output.'
-          );
-        const image = parseImage(frame.value);
-        images.push(image);
-        output?.image(image);
-        appendObservation({
-          type: 'value',
-          id: newObservationId(),
-          format: 'image',
-          value: '',
-          imageIndices: [images.length - 1]
-        });
       } else if (frame.kind === 'yield') {
         output?.yield();
       } else if (
@@ -746,15 +745,8 @@ export class CodeModeTool {
         await write({
           code,
           tools: [...available],
-          catalog: context
-            .codeMode!.tools.filter((tool) => available.has(tool.name))
-            .map((tool) => ({
-              ...projectProgrammaticTool(tool),
-              ...(tool.parameterless ? { parameterless: true } : {}),
-              inputMode: tool.inputMode ?? 'json'
-            })),
+          parameterlessTools,
           state: context.codeMode!.state ?? [],
-          engine: this.engineFactory,
           limits: {
             memoryBytes: limits.codeMemoryBytes,
             stackBytes: limits.codeStackBytes,

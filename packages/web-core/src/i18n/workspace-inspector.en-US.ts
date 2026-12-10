@@ -108,11 +108,10 @@ export const workspaceInspectorEnUS = {
       sessionHistorySearchUnavailable:
         'Session history search is unavailable. The Node must be online, enabled, and support this feature.',
       sessionHistorySearchLoading: 'Searching session history…',
-      sessionHistorySearchPartial:
-        'Some session history could not be searched, so these results may be incomplete.',
       sessionHistorySearchResults: 'Session history search results',
-      sessionHistorySearchNoResults: 'No matching messages found in main sessions.',
-      sessionHistorySearchLoadMore: 'Load more results',
+      sessionHistorySearchTruncated:
+        'Showing only {limit} matches. Narrow the query to see more specific results.',
+      sessionHistorySearchNoResults: 'No matches in the history searched.',
       useRegularExpression: 'Use regular expression',
       runContentSearch: 'Run content search',
       resultsAreIncompleteNarrowTheSearchScope: 'Results are incomplete. Narrow the search scope.',

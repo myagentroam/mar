@@ -14,7 +14,8 @@ export interface WorkspaceSessionServiceOptions {
       runner: NodeAgentSession['runner'],
       sessions: readonly NodeAgentSession[]
     ) => void,
-    signal: AbortSignal
+    signal: AbortSignal,
+    markIncomplete: () => void
   ) => Promise<readonly NodeAgentSession[]>;
   listPage: (workspaceId: string, sessionGroup?: SessionGroup) => Promise<unknown>;
   active: (workspaceId: string) => boolean;
@@ -34,6 +35,7 @@ export class WorkspaceSessionService {
   private readonly cacheGenerations = new Map<string, symbol>();
   private readonly initialReads = new Map<string, Promise<readonly NodeAgentSession[]>>();
   private readonly incompleteDiscoveries = new Set<string>();
+  private readonly partialDiscoveries = new Set<string>();
   private readonly staleDiscoveries = new Set<string>();
 
   private readonly sessionWatchTimers = new Map<string, NodeJS.Timeout>();
@@ -77,16 +79,21 @@ export class WorkspaceSessionService {
   }
 
   /** Search needs coverage status, not the early snapshot used to render the catalog. */
-  async searchSnapshot(workspaceId: string): Promise<{
+  async searchSnapshot(
+    workspaceId: string,
+    mode: 'start' | 'continue' = 'start'
+  ): Promise<{
     sessions: readonly NodeAgentSession[];
     partial: boolean;
   }> {
     if (!this.accepting) throw new Error('NODE_STOPPED');
     try {
-      const initial = this.cached(workspaceId);
-      const full = this.sessionCacheReads.get(workspaceId) ?? initial;
-      const sessions = await settleWithin(full, SEARCH_DISCOVERY_BUDGET_MS);
-      if (sessions !== undefined) return { sessions, partial: this.discoveryPending(workspaceId) };
+      const read = this.readCache(workspaceId, 'complete', mode === 'start');
+      const generation = this.cacheGenerations.get(workspaceId);
+      const sessions = await settleWithin(read, SEARCH_DISCOVERY_BUDGET_MS);
+      // An invalidated read cannot borrow the replacement generation's coverage.
+      if (sessions !== undefined && this.cacheGenerations.get(workspaceId) === generation)
+        return { sessions, partial: this.partialDiscoveries.has(workspaceId) };
     } catch {
       // A Runner can fail discovery after another Runner has published a usable batch.
     }
@@ -111,11 +118,26 @@ export class WorkspaceSessionService {
     return this.incompleteDiscoveries.has(workspaceId);
   }
 
-  async cached(workspaceId: string): Promise<readonly NodeAgentSession[]> {
+  cached(workspaceId: string): Promise<readonly NodeAgentSession[]> {
+    return this.readCache(workspaceId, 'initial');
+  }
+
+  private async readCache(
+    workspaceId: string,
+    readiness: 'initial' | 'complete',
+    retryPartial = false
+  ): Promise<readonly NodeAgentSession[]> {
     if (!this.accepting) throw new Error('NODE_STOPPED');
     const cached = this.sessionCache.get(workspaceId);
-    if (cached !== undefined && cached.expiresAt > Date.now()) return cached.sessions;
     let discovery = this.sessionCacheReads.get(workspaceId);
+    if (readiness === 'complete' && discovery !== undefined) return discovery;
+    // A fresh search retries incomplete discovery; pagination reuses the current catalog.
+    if (
+      cached !== undefined &&
+      cached.expiresAt > Date.now() &&
+      !(retryPartial && this.partialDiscoveries.has(workspaceId))
+    )
+      return cached.sessions;
     if (discovery === undefined) {
       const controller = new AbortController();
       const signal = controller.signal;
@@ -137,6 +159,7 @@ export class WorkspaceSessionService {
       let acceptingBatches = true;
       let batchPublished = false;
       let notifyCompletion = false;
+      let incomplete = false;
       const publish = (sessions: readonly NodeAgentSession[], notify = true): void => {
         if (signal.aborted) return;
         if (this.cacheGenerations.get(workspaceId) !== generation) return;
@@ -170,12 +193,19 @@ export class WorkspaceSessionService {
             batchPublished = true;
             resolveInitial(merged);
           },
-          signal
+          signal,
+          () => {
+            incomplete = true;
+          }
         )
         .then((sessions) => {
           signal.throwIfAborted();
-          if (this.cacheGenerations.get(workspaceId) === generation)
+          if (this.cacheGenerations.get(workspaceId) === generation) {
+            // Cold discovery has settled; a coverage failure is only a search concern now.
             this.incompleteDiscoveries.delete(workspaceId);
+            if (incomplete) this.partialDiscoveries.add(workspaceId);
+            else this.partialDiscoveries.delete(workspaceId);
+          }
           const previous = this.sessionCache.get(workspaceId)?.sessions;
           notifyCompletion =
             batchPublished ||
@@ -223,6 +253,8 @@ export class WorkspaceSessionService {
       // Later Runner failures cannot become unhandled after the first batch was returned.
       void discovery.catch(() => undefined);
     }
+    // Search observes the complete read without creating an unused first-batch wrapper.
+    if (readiness === 'complete') return discovery;
     if (cached !== undefined) return cached.sessions;
     return this.initialReads.get(workspaceId) ?? discovery;
   }
@@ -237,6 +269,7 @@ export class WorkspaceSessionService {
     this.sessionCacheReads.clear();
     this.initialReads.clear();
     this.incompleteDiscoveries.clear();
+    this.partialDiscoveries.clear();
     this.staleDiscoveries.clear();
   }
 
@@ -257,6 +290,7 @@ export class WorkspaceSessionService {
     this.sessionCacheReads.delete(workspaceId);
     this.initialReads.delete(workspaceId);
     this.incompleteDiscoveries.delete(workspaceId);
+    this.partialDiscoveries.delete(workspaceId);
     this.staleDiscoveries.delete(workspaceId);
   }
 

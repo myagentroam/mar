@@ -74,37 +74,33 @@ function sourceIdentity(item: NodeConversationItem): string {
     : item.id;
 }
 
+/** MAR Agent's staged notices keep their identity, but the cut belongs to the install event. */
+export function installsBlockedCompaction(
+  previous: NodeConversationItem,
+  next: NodeConversationItem
+): boolean {
+  if (
+    previous.kind !== 'context_compaction' ||
+    next.kind !== 'context_compaction' ||
+    next.status !== 'COMPLETED'
+  )
+    return false;
+  const { phase, stage } = record(previous.payload);
+  return (
+    phase === 'STARTED' &&
+    (stage === 'GENERATING' || stage === 'WAITING') &&
+    record(next.payload).phase === 'COMPLETED'
+  );
+}
+
 /** Project complete public input before transport segmentation, without clocks or stored groups. */
 export function projectConversationWorkProcesses(turn: NodeConversationTurn): NodeConversationTurn {
-  const positions = new Map(turn.items.map((item, index) => [item.id, index]));
-  const anchored = new Map<string, NodeConversationItem[]>();
-  const relocated = new Set<string>();
-  for (const item of turn.items) {
-    const payload = record(item.payload);
-    if (
-      item.kind !== 'context_compaction' ||
-      payload.trigger === 'MANUAL' ||
-      !['BACKGROUND', 'BLOCKING'].includes(String(payload.mode)) ||
-      typeof payload.anchorItemId !== 'string' ||
-      !positions.has(payload.anchorItemId) ||
-      payload.anchorItemId === item.id ||
-      turn.items[positions.get(payload.anchorItemId)!]?.kind === 'context_compaction'
-    )
-      continue;
-    const list = anchored.get(payload.anchorItemId) ?? [];
-    list.push(item);
-    anchored.set(payload.anchorItemId, list);
-    relocated.add(item.id);
-  }
-  const ordered = turn.items.flatMap((item) =>
-    relocated.has(item.id) ? [] : [item, ...(anchored.get(item.id) ?? [])]
-  );
   let knownBoundary = turn.runId !== null || turn.items.some((item) => item.id === turn.userItemId);
   let current: string | undefined;
   let beforeReply: string | undefined;
   let afterReply = false;
   const assigned = new Map<string, string>();
-  const items = ordered.map((item) => {
+  const items = turn.items.map((item) => {
     if (item.kind === 'context_compaction') {
       const { trigger, mode, phase } = record(item.payload);
       // A Run can finalize an unfinished candidate. Only an installed automatic

@@ -3,11 +3,10 @@ import { truncateModelText, countModelTokens } from '../../runtime/token-budget.
 import type { CodeObservation } from '../../session/code-observation-contract.js';
 import {
   observationContent,
-  visibleObservationText,
-  renderObservations
+  visibleObservationText
 } from '../../session/code-observation-projection.js';
 
-/** Truncate each body before encoding, never a JSON array or its trusted identity. */
+/** Bound the structured observations using their model-visible text, without encoding an envelope. */
 export function boundObservations(values: readonly CodeObservation[], maximumTokens: number) {
   let remaining = Math.max(0, maximumTokens - 2);
   let truncated = false;
@@ -29,7 +28,9 @@ export function boundObservations(values: readonly CodeObservation[], maximumTok
   }
   for (const { original, overhead } of selected) {
     let bodyBudget = Math.max(0, remaining - overheadBudget - 12);
+    const available = remaining - (overheadBudget - overhead);
     let value: CodeObservation;
+    let cost: number;
     let bodyTruncated = false;
     for (;;) {
       const bounded = truncateModelText(observationContent(original), bodyBudget);
@@ -49,24 +50,20 @@ export function boundObservations(values: readonly CodeObservation[], maximumTok
               value: bounded.content,
               truncated: original.truncated === true || bodyTruncated
             };
-      if (
-        countModelTokens(visibleObservationText(value)) + 1 <=
-          remaining - (overheadBudget - overhead) ||
-        bodyBudget === 0
-      )
-        break;
+      cost = countModelTokens(visibleObservationText(value)) + 1;
+      if (cost <= available || bodyBudget === 0) break;
       bodyBudget = Math.floor(bodyBudget / 2);
     }
     overheadBudget -= overhead;
     observations.push(value);
-    remaining -= countModelTokens(visibleObservationText(value)) + 1;
+    remaining -= cost;
     truncated ||=
       bodyTruncated ||
       (original.type === 'tool_result'
         ? original.result.truncated === true
         : original.truncated === true);
   }
-  return { observations, content: renderObservations(observations), truncated };
+  return { observations, truncated };
 }
 
 export function newObservationId(): string {

@@ -686,6 +686,43 @@ describe('Web Conversation Projection State', () => {
     ]);
   });
 
+  it('accepts a Node snapshot moving one Compact from its wait Segment to installation', () => {
+    const prefix = {
+      id: 'prefix',
+      kind: 'tool_call',
+      status: 'COMPLETED',
+      payload: { toolName: 'read' },
+      processGroup: { id: 'work', isStart: true as const }
+    };
+    const wait = {
+      id: 'compact',
+      kind: 'context_compaction',
+      status: 'IN_PROGRESS',
+      payload: { phase: 'STARTED', mode: 'BLOCKING', stage: 'WAITING' }
+    };
+    const during = { ...prefix, id: 'during', processGroup: { id: 'work' } };
+    const installed = {
+      ...wait,
+      status: 'COMPLETED',
+      payload: { phase: 'COMPLETED', mode: 'BACKGROUND', anchorItemId: prefix.id }
+    };
+    const first = { ...turn(), turnId: 'logical-turn', segmentIndex: 0, items: [prefix, wait] };
+    const second = { ...first, id: 'second', segmentIndex: 1, items: [during] };
+    const { controller, turns } = state([first, second]);
+    controller.markLive(second, 12);
+    expect(
+      controller.mergeLiveSegments(
+        [
+          { ...first, items: [prefix] },
+          { ...second, items: [during, installed] }
+        ],
+        13,
+        false
+      )
+    ).toBe(true);
+    expect(turns.value.map(({ items }) => items)).toEqual([[prefix], [during, installed]]);
+  });
+
   it('does not replay covered bodies or insert unread history at the snapshot sequence', () => {
     const recent = { ...turn('SUCCEEDED'), id: 'recent', turnId: 'recent-turn', segmentIndex: 0 };
     const older: ConversationTurn = {

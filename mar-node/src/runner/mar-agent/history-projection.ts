@@ -1,4 +1,9 @@
-import type { ExecutionResult, AgentSessionHistoryEntry } from '@myagentroam/agent';
+import type {
+  AgentSessionKeywordMatch,
+  ExecutionResult,
+  AgentSessionHistoryEntry
+} from '@myagentroam/agent';
+import { composerVisibleText } from '@myagentroam/protocol';
 import type { NodeAgentSession } from '../../session/contracts.js';
 import type { NodeConversationItem, NodeConversationTurn } from '../../runtime-model.js';
 import {
@@ -7,6 +12,11 @@ import {
 } from './conversation-normalizer.js';
 import { publicGoalHistoryText } from '../../service/goal-runtime.js';
 import { boundedConversationItemId } from '../normalization.js';
+import {
+  activeConversationItem,
+  completedStatusForRun
+} from '../../session/runtime/conversation-projection.js';
+import { installsBlockedCompaction } from '../../session/runtime/work-process.js';
 
 interface MarAgentHistoryProjectionOptions {
   readonly registerInputImages?: (
@@ -26,6 +36,20 @@ type MarAgentHistoryItem = NodeConversationItem & {
 type MarAgentHistoryTurn = Omit<NodeConversationTurn, 'items'> & {
   readonly itemsById: Map<string, NodeConversationItem>;
 };
+
+/** Search candidates use the same public user text as the canonical MAR history. */
+export function projectMarAgentHistoryMatch({
+  recordId,
+  timestamp,
+  kind,
+  text
+}: AgentSessionKeywordMatch) {
+  return {
+    recordId,
+    timestamp,
+    text: kind === 'user' ? composerVisibleText(publicGoalHistoryText(text)) : text
+  };
+}
 
 /** Folds SDK history for both ordinary and Hosted conversations into one request-local snapshot. */
 export function projectMarAgentHistory(
@@ -59,7 +83,9 @@ export function projectMarAgentHistory(
   };
   const replace = (turn: MarAgentHistoryTurn, item: NodeConversationItem) => {
     const existing = turn.itemsById.get(item.id);
-    // Replacing a Map value keeps the item's first insertion position.
+    // Ordinary updates keep their first position. An installed Compact is a new boundary.
+    if (existing !== undefined && installsBlockedCompaction(existing, item))
+      turn.itemsById.delete(item.id);
     turn.itemsById.set(
       item.id,
       existing === undefined
@@ -108,7 +134,9 @@ export function projectMarAgentHistory(
                 }
               : {})
           },
-          at
+          at,
+          undefined,
+          entry.historyRecordId
         )
       );
       if (turn.userItemId === null) turns.set(entry.turnId, { ...turn, userItemId: id });
@@ -123,18 +151,25 @@ export function projectMarAgentHistory(
       event.type === 'execution.failed' ||
       event.type === 'execution.cancelled'
     ) {
-      turns.set(event.turnId, {
-        ...turn,
-        status:
-          event.type === 'execution.completed'
-            ? event.permissionStop === undefined
-              ? 'SUCCEEDED'
-              : 'INTERRUPTED'
-            : event.type === 'execution.failed'
-              ? 'FAILED'
-              : 'INTERRUPTED',
-        completedAt: at
-      });
+      const status =
+        event.type === 'execution.completed'
+          ? event.permissionStop === undefined
+            ? 'SUCCEEDED'
+            : 'INTERRUPTED'
+          : event.type === 'execution.failed'
+            ? 'FAILED'
+            : 'INTERRUPTED';
+      // A wait may end without installing anything. Like live projection, close
+      // the notice at execution end without changing its installation phase.
+      for (const [id, item] of turn.itemsById) {
+        if (item.kind === 'context_compaction' && activeConversationItem(item.status))
+          turn.itemsById.set(id, {
+            ...item,
+            status: completedStatusForRun(status),
+            completedAt: at
+          });
+      }
+      turns.set(event.turnId, { ...turn, status, completedAt: at });
       if (event.type !== 'execution.failed') continue;
     }
     for (const projected of normalizer.normalize(event)) {
@@ -152,7 +187,8 @@ export function projectMarAgentHistory(
           projected.status,
           attachments.length === 0 ? projected.payload : { ...projected.payload, attachments },
           at,
-          projected.permissionStop
+          projected.permissionStop,
+          entry.historyRecordId
         )
       );
     }
@@ -209,7 +245,8 @@ function historyItem(
   status: string,
   payload: unknown,
   at: number,
-  permissionStop?: MarAgentPermissionStop
+  permissionStop?: MarAgentPermissionStop,
+  historyRecordId?: string
 ): MarAgentHistoryItem {
   return {
     id,
@@ -222,6 +259,7 @@ function historyItem(
     kind,
     status,
     payload,
+    ...(historyRecordId === undefined ? {} : { historyRecordId }),
     ...(permissionStop === undefined ? {} : { permissionStop }),
     startedAt: at,
     completedAt: status === 'IN_PROGRESS' ? null : at

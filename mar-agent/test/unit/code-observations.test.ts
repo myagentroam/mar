@@ -173,7 +173,13 @@ describe('structured Code Mode observations', () => {
       ]
     };
     const bounded = boundObservations(result.observations!, 200);
-    expect(JSON.parse(bounded.content)).toHaveLength(3);
+    expect(bounded).toEqual({
+      observations: result.observations!.map((observation) => ({
+        ...observation,
+        truncated: false
+      })),
+      truncated: false
+    });
     expect(
       observationModelParts({
         observations: bounded.observations,
@@ -181,8 +187,7 @@ describe('structured Code Mode observations', () => {
       })?.map((p) => p.type)
     ).toEqual(['text', 'text', 'image', 'text']);
     const tiny = boundObservations(result.observations!, 2);
-    expect(JSON.parse(tiny.content)).toEqual([]);
-    expect(tiny.truncated).toBe(true);
+    expect(tiny).toEqual({ observations: [], truncated: true });
   });
 
   it.each(['result', 'text', 'image'])(
@@ -231,7 +236,7 @@ describe('structured Code Mode observations', () => {
           ?.flatMap((part) => (part.type === 'text' ? [part.text] : []))
           .join('\n') ?? '';
       expect(countModelTokens(projected)).toBeLessThanOrEqual(budget);
-      expect(() => JSON.parse(result.content)).not.toThrow();
+      expect(result.truncated).toBe(true);
     }
   );
 });

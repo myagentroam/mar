@@ -172,8 +172,14 @@ function diffTextPane(): HTMLElement | undefined {
   );
 }
 
-function diffContextTarget(target: EventTarget | null): HTMLElement | undefined {
+function diffContextTarget(event: MouseEvent): HTMLElement | undefined {
   const root = diffRoot.value?.root;
+  let target = event.target;
+  if (root && target === root) {
+    // A browser can target the focused frame instead of the text under its selection menu point.
+    if (!currentDiffRange()) return undefined;
+    target = root.ownerDocument.elementFromPoint(event.clientX, event.clientY);
+  }
   if (!(target instanceof Element)) return undefined;
   if (target.closest('a,button,input,textarea,select,[role="button"],.diff-minimap'))
     return undefined;
@@ -416,14 +422,12 @@ function restoreSelectionOnMenuFocus(): void {
   void nextTick(() => restoreDiffMenuSelection(menuSelection, true));
 }
 
-function openPreviewMenu(event: Event): void {
-  const pointer = event as PointerEvent;
-  const origin = diffContextTarget(event.target);
+function openPreviewMenu(event: MouseEvent): void {
+  const origin = diffContextTarget(event);
   const menu = contextMenu.value;
   if (
     !origin ||
     !diffTextSurfaceReady() ||
-    pointer.pointerType !== 'mouse' ||
     !isSupportContextMenu() ||
     !clipboardWriteAvailable() ||
     !menu ||
@@ -449,7 +453,7 @@ function openPreviewMenu(event: Event): void {
         };
   contextMenuOpen.value = true;
   void menu
-    .openAt({ clientX: pointer.clientX, clientY: pointer.clientY }, diffRoot.value?.root ?? origin)
+    .openAt({ clientX: event.clientX, clientY: event.clientY }, diffRoot.value?.root ?? origin)
     .then(() => nextTick(() => restoreDiffMenuSelection(menuSelection, true)));
 }
 
@@ -487,6 +491,11 @@ function openInternalFind(): boolean {
 
 function focus(): void {
   diffRoot.value?.root?.focus();
+}
+
+function focusPreviewContent(): void {
+  // A click from the opening gesture must not steal focus from the menu.
+  if (!contextMenuOpen.value) focus();
 }
 
 function selectAll(fromMenu = false): boolean {
@@ -907,7 +916,7 @@ defineExpose({
       :full-text-label="translate('generated.gitDiffViewer.fullWorkingTreeFile')"
       :empty-file-label="translate('generated.gitDiffViewer.emptyFile')"
       :minimap-label="translate('generated.gitDiffViewer.diffCodeMinimap')"
-      @click="focus"
+      @click="focusPreviewContent"
       @contextmenu="openPreviewMenu"
       @navigate-symbol="emit('navigateSymbol', $event)"
       @navigate-file="emit('navigateFile', $event)"

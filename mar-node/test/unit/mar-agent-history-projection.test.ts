@@ -111,7 +111,7 @@ describe('MAR Agent history projection', () => {
     ]);
   });
 
-  it('retains Compact mode and anchor when the terminal payload omits both', () => {
+  it('places Compact at installation, not at speculative generation or its anchor', () => {
     const [turn] = projectMarAgentHistory(session, [
       message(1, 'turn', 'anchor', 'Before Compact'),
       entry({
@@ -122,28 +122,130 @@ describe('MAR Agent history projection', () => {
         stage: 'GENERATING',
         anchor: { kind: 'message', id: 'anchor' }
       }),
-      message(3, 'turn', 'tail', 'After the anchor'),
+      message(3, 'turn', 'before-install', 'Work during generation'),
       entry({
         ...eventBase(4, 'turn'),
+        type: 'context.compacting',
+        compactionId: 'compact',
+        async: true,
+        stage: 'READY'
+      }),
+      entry({
+        ...eventBase(5, 'turn'),
         type: 'context.compacted',
         compactionId: 'compact',
-        retainedContext: true
-      })
+        retainedContext: true,
+        async: true,
+        anchor: { kind: 'message', id: 'anchor' }
+      }),
+      message(6, 'turn', 'after-install', 'Work after installation')
     ]);
 
     expect(turn?.items.map(({ id }) => id)).toEqual([
       'mar-agent-message:anchor',
+      'mar-agent-message:before-install',
       'mar-agent-compact:compact',
-      'mar-agent-message:tail'
+      'mar-agent-message:after-install'
     ]);
-    const compact = turn?.items[1];
-    expect(compact).toMatchObject({ status: 'COMPLETED', startedAt: 2_000, completedAt: 4_000 });
+    const compact = turn?.items[2];
+    expect(compact).toMatchObject({ status: 'COMPLETED', startedAt: 5_000, completedAt: 5_000 });
     expect(compact?.payload).toEqual({
       phase: 'COMPLETED',
       summary: null,
       mode: 'BACKGROUND',
       anchorItemId: 'mar-agent-message:anchor',
       retainedContext: true
+    });
+  });
+
+  it.each([
+    { stage: 'WAITING', installedMode: 'BACKGROUND', async: true },
+    { stage: undefined, installedMode: 'BLOCKING', async: undefined }
+  ] as const)(
+    'reuses the blocking item at installation (stage=$stage)',
+    ({ stage, installedMode, async }) => {
+      const [turn] = projectMarAgentHistory(session, [
+        entry({
+          ...eventBase(1, 'turn'),
+          type: 'context.compacting',
+          compactionId: 'compact',
+          async: false,
+          anchor: { kind: 'message', id: 'earlier-message' },
+          ...(stage === undefined ? {} : { stage })
+        }),
+        message(2, 'turn', 'before-install', 'Work before installation'),
+        entry({
+          ...eventBase(3, 'turn'),
+          type: 'context.compacted',
+          compactionId: 'compact',
+          ...(async === undefined ? {} : { async })
+        }),
+        message(4, 'turn', 'after-install', 'Work after installation')
+      ]);
+
+      expect(turn?.items.map(({ id }) => id)).toEqual([
+        'mar-agent-message:before-install',
+        'mar-agent-compact:compact',
+        'mar-agent-message:after-install'
+      ]);
+      expect(turn?.items[1]).toMatchObject({
+        status: 'COMPLETED',
+        startedAt: 1_000,
+        completedAt: 3_000,
+        payload: {
+          phase: 'COMPLETED',
+          mode: installedMode,
+          anchorItemId: 'mar-agent-message:earlier-message'
+        }
+      });
+    }
+  );
+
+  it('projects a prepared summary installed in a later turn only at installation', () => {
+    const [prefix, installed] = projectMarAgentHistory(session, [
+      message(1, 'prefix', 'prefix-message', 'Earlier work'),
+      entry({
+        ...eventBase(2, 'prefix'),
+        type: 'context.compacting',
+        compactionId: 'compact',
+        stage: 'READY',
+        async: true
+      }),
+      message(3, 'current', 'before-install', 'Current work'),
+      entry({
+        ...eventBase(4, 'current'),
+        type: 'context.compacted',
+        compactionId: 'compact',
+        async: true,
+        anchor: { kind: 'message', id: 'prefix-message' }
+      })
+    ]);
+    expect(prefix?.items.map(({ id }) => id)).toEqual(['mar-agent-message:prefix-message']);
+    expect(installed?.items.map(({ id }) => id)).toEqual([
+      'mar-agent-message:before-install',
+      'mar-agent-compact:compact'
+    ]);
+  });
+
+  it('settles an unresolved wait at execution completion without treating it as an installation', () => {
+    const [turn] = projectMarAgentHistory(session, [
+      entry({
+        ...eventBase(1, 'turn'),
+        type: 'context.compacting',
+        compactionId: 'compact',
+        stage: 'WAITING',
+        async: false
+      }),
+      message(2, 'turn', 'reply', 'No summary was installed'),
+      entry({ ...eventBase(3, 'turn'), type: 'execution.completed' })
+    ]);
+
+    expect(turn?.status).toBe('SUCCEEDED');
+    expect(turn?.items[0]).toMatchObject({
+      id: 'mar-agent-compact:compact',
+      status: 'COMPLETED',
+      completedAt: 3_000,
+      payload: { phase: 'STARTED' }
     });
   });
 

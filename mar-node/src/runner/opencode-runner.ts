@@ -309,6 +309,8 @@ export class OpenCodeRunner extends AbstractRunner<'opencode'> {
       } catch (error) {
         context.signal?.throwIfAborted();
         if (context.cleanup) throw error;
+        // Preserve best-effort browsing, but do not report a failed listing as an empty catalog.
+        context.markIncomplete?.();
         continue;
       }
       context.signal?.throwIfAborted();
@@ -461,16 +463,21 @@ export class OpenCodeRunner extends AbstractRunner<'opencode'> {
     ) => import('../runtime-model.js').NodeConversationTurn | undefined
   ) {
     if (session.externalSessionId === null) return undefined;
+    let native;
     try {
-      return openCodeConversationPage(
-        session,
-        await this.client.messages(session.cwd, session.externalSessionId, 500),
-        input,
-        managedTurn
-      );
+      native = await this.client.messagePage(session.cwd, session.externalSessionId, {
+        limit: 500
+      });
     } catch {
       return undefined;
     }
+    // The upstream boundary counts messages and may split a Turn. Only page the normalized window.
+    return openCodeConversationPage(
+      session,
+      native.messages,
+      { ...input, olderHistoryTruncated: native.nextCursor !== null },
+      managedTurn
+    );
   }
 
   override async readConversationHistory(

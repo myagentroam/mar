@@ -106,11 +106,17 @@ export function openCodeUserMessagePreview(messages: readonly unknown[]): string
 export function openCodeConversationPage(
   session: NodeAgentSession,
   messages: readonly unknown[],
-  input: { readonly cursor?: string; readonly limit?: number },
+  input: {
+    readonly cursor?: string;
+    readonly limit?: number;
+    readonly olderHistoryTruncated?: boolean;
+  },
   managedTurn: (nativeTurnId: string) => NodeConversationTurn | undefined
-):
-  | { readonly turns: readonly NodeConversationTurn[]; readonly nextCursor: string | null }
-  | undefined {
+): {
+  readonly turns: readonly NodeConversationTurn[];
+  readonly nextCursor: string | null;
+  readonly olderHistoryTruncated?: boolean;
+} {
   const records = messages.flatMap<OpenCodeHistoryRecord>((value) => {
     const entry = record(value);
     const info = record(entry?.info);
@@ -191,16 +197,26 @@ export function openCodeConversationPage(
       }
     ];
   });
-  if (turns.length === 0) return undefined;
   const limit = Math.min(Math.max(input.limit ?? 30, 1), 500);
-  const end = pageEnd(input.cursor, session.id, turns.length);
+  const before = readPageBoundary(input.cursor, session.id);
+  // The native window can slide between requests; an array offset no longer names the same Turn.
+  const end =
+    before === undefined ? turns.length : turns.findIndex((turn) => turn.rewind.before === before);
+  if (end < 0)
+    throw new Error(
+      input.olderHistoryTruncated ? 'NATIVE_TRANSCRIPT_INCOMPLETE' : 'EVENT_CURSOR_INVALID'
+    );
   const start = Math.max(0, end - limit);
   return {
     turns: turns.slice(start, end),
     nextCursor:
       start === 0
         ? null
-        : Buffer.from(JSON.stringify({ sessionId: session.id, end: start })).toString('base64url')
+        : Buffer.from(
+            JSON.stringify({ sessionId: session.id, before: turns[start]!.rewind.before })
+          ).toString('base64url'),
+    // A successful empty projection still proves coverage within the official window.
+    ...(input.olderHistoryTruncated ? { olderHistoryTruncated: true } : {})
   };
 }
 
@@ -245,7 +261,8 @@ function openCodeTurn(
     .flatMap((part) => {
       const value = record(part);
       return value?.type === 'text' &&
-        !isCompactionContinuation(value) &&
+        value.synthetic !== true &&
+        value.ignored !== true &&
         typeof value.text === 'string'
         ? [value.text]
         : [];
@@ -262,8 +279,11 @@ function openCodeTurn(
         'user_message',
         'COMPLETED',
         {
+          // A real user message in official history was already delivered, even without a local item.
+          clientMessageId: null,
           text: compactRunnerText(publicGoalHistoryText(userText), 20_000),
-          attachments: []
+          attachments: [],
+          delivery: 'ACCEPTED'
         },
         startedAt,
         startedAt,
@@ -539,7 +559,7 @@ function item(
     turnId: `${session.id}:official:${turnId}`,
     runId: null,
     parentItemId: null,
-    sourceSequence: sequence,
+    sourceSequence: sequence + 1,
     revision: 1,
     kind,
     status,
@@ -549,16 +569,17 @@ function item(
   };
 }
 
-function pageEnd(cursor: string | undefined, sessionId: string, fallback: number): number {
-  if (cursor === undefined) return fallback;
+function readPageBoundary(cursor: string | undefined, sessionId: string): string | undefined {
+  if (cursor === undefined) return undefined;
+  let parsed: Record<string, unknown> | undefined;
   try {
-    const parsed = record(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')));
-    return parsed?.sessionId === sessionId && Number.isInteger(parsed.end)
-      ? Math.min(Math.max(Number(parsed.end), 0), fallback)
-      : fallback;
+    parsed = record(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')));
   } catch {
-    return fallback;
+    throw new Error('EVENT_CURSOR_INVALID');
   }
+  if (parsed?.sessionId !== sessionId || typeof parsed.before !== 'string')
+    throw new Error('EVENT_CURSOR_INVALID');
+  return parsed.before;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {

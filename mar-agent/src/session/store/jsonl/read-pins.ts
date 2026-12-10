@@ -26,12 +26,17 @@ async function pinPaths(root: string): Promise<{ gate: string; directory: string
 export async function withSessionReadPin<T>(
   root: string,
   action: () => Promise<T>,
-  allowMissing = false
+  {
+    allowMissing = false,
+    signal
+  }: { allowMissing?: boolean; signal?: AbortSignal | undefined } = {}
 ): Promise<T> {
+  signal?.throwIfAborted();
   const current = heldPins.getStore();
   if (current?.has(root)) return action();
   const paths = await pinPaths(root);
-  const releaseGate = await acquireFileLock(paths.gate);
+  const lockOptions = signal === undefined ? undefined : { signal };
+  const releaseGate = await acquireFileLock(paths.gate, undefined, undefined, lockOptions);
   let releasePin: (() => Promise<void>) | undefined;
   let failure: { error: unknown } | undefined;
   try {
@@ -52,7 +57,12 @@ export async function withSessionReadPin<T>(
       else throw error;
     }
     await mkdir(paths.directory, { mode: 0o700, recursive: true });
-    releasePin = await acquireFileLock(join(paths.directory, randomUUID()));
+    releasePin = await acquireFileLock(
+      join(paths.directory, randomUUID()),
+      undefined,
+      undefined,
+      lockOptions
+    );
   } catch (error) {
     failure = { error };
   }
@@ -67,6 +77,7 @@ export async function withSessionReadPin<T>(
   }
   let result: T | undefined;
   try {
+    signal?.throwIfAborted();
     result = await heldPins.run(new Set([...(current ?? []), root]), action);
   } catch (error) {
     failure = { error };

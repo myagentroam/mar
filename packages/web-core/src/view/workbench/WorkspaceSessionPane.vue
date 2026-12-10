@@ -55,7 +55,8 @@ const openFile: WorkspaceSessionPaneView['openAgentFile'] = (
   line,
   column,
   alternate,
-  attachment
+  attachment,
+  heading
 ) => {
   const source = workspaceTarget.value;
   const file =
@@ -77,7 +78,7 @@ const openFile: WorkspaceSessionPaneView['openAgentFile'] = (
     props.openBrowserLink?.({ kind: 'html', source, path: file.path }, alternate ?? false)
   )
     return;
-  props.controller.openAgentFile(path, line, column, alternate, attachment);
+  props.controller.openAgentFile(path, line, column, alternate, attachment, heading);
 };
 const presentation = proxyRefs(props.controller.presentation);
 const configuration = proxyRefs(props.controller.configuration);

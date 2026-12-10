@@ -39,7 +39,7 @@ export class BoundedTextOutput {
       this.#sealed = true;
       return;
     }
-    // Slice UTF-16 first so even a large injected-engine string never creates an unbounded Buffer.
+    // Slice UTF-16 first so a large input string never creates an unbounded Buffer.
     let end = Math.min(value.length, remaining);
     if (
       end < value.length &&

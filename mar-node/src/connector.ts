@@ -1082,6 +1082,8 @@ export class NodeConnector {
         this.controlMessages.handle(JSON.stringify(createEnvelope(operation, payload))),
       markInterrupted: (runId) => this.runtime.requestExecutionInterrupt(runId)
     });
+    // Session queries borrow Workspace discovery and the catalog through deferred ports;
+    // neither port is called until both owners are wired and Node admits requests.
     this.sessionQueryService = new SessionQueryService({
       queuedCount: (sessionId) => this.workspaceQueueWorkbenchService.queuedCount(sessionId),
       workspace: (workspaceId) => this.database?.getWorkspace(workspaceId),
@@ -1096,20 +1098,16 @@ export class NodeConnector {
       history: (session, input) => this.conversationHistoryService.read(session, input),
       segments: (session, input) => this.conversationSegmentService.read(session, input),
       historyQuery: {
-        service: new SessionHistoryQueryService((session, input) =>
-          this.conversationHistoryService.read(session, input)
+        service: new SessionHistoryQueryService(
+          (session, input) => this.conversationHistoryService.readSearchHistory(session, input),
+          (sessions, input, accept) =>
+            this.marAgentClient.scanPersistedHistory(sessions, input, accept)
         ),
-        candidates: async (workspaceId) => {
-          const { sessions, partial } =
-            await this.workspaceSessionService.searchSnapshot(workspaceId);
-          return {
-            sessions: await this.sessionCatalogService.historySearchCandidates(
-              workspaceId,
-              sessions
-            ),
-            partial
-          };
-        }
+        candidates: async (workspaceId, mode) =>
+          this.sessionCatalogService.historySearchCandidates(
+            workspaceId,
+            await this.workspaceSessionService.searchSnapshot(workspaceId, mode)
+          )
       },
       context: this.sessionContextService,
       discover: (runner, workspaceId) =>
@@ -1488,8 +1486,8 @@ export class NodeConnector {
         })
     });
     this.workspaceResources = composeWorkspaceResources({
-      discover: (workspaceId, onRunnerDiscovered, signal) =>
-        this.discoverWorkspaceSessions(workspaceId, onRunnerDiscovered, signal),
+      discover: (workspaceId, onRunnerDiscovered, signal, markIncomplete) =>
+        this.discoverWorkspaceSessions(workspaceId, onRunnerDiscovered, signal, markIncomplete),
       listPage: (workspaceId, group) =>
         this.sessionCatalogService.listWorkspacePage(workspaceId, group),
       invalidateSessions: (workspaceId) =>
@@ -2747,6 +2745,7 @@ export class NodeConnector {
     this.nodeGenerationRetired = true;
     this.controlChannel.muteInbound();
     // Earlier shutdown stages may fail; disposal must still join internal reads before DB release.
+    const historySearchDrain = this.sessionQueryService.stop();
     const workspaceSessionDrain = this.workspaceSessionService.stop();
     this.recentRunProjectionService.dispose();
     this.upgradeCoordinator.stop();
@@ -2810,6 +2809,7 @@ export class NodeConnector {
       .finally(() => this.controlChannel.stop());
     const database = this.database;
     const drains = Promise.allSettled([
+      historySearchDrain,
       workspaceSessionDrain,
       scheduledDrain,
       marAgentDrain,
@@ -2889,13 +2889,15 @@ export class NodeConnector {
       runner: NodeAgentSession['runner'],
       sessions: readonly NodeAgentSession[]
     ) => void,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    markIncomplete?: () => void
   ): Promise<readonly NodeAgentSession[]> =>
     this.nativeSessionProjectionService.discoverWorkspace(
       workspaceId,
       onRunnerDiscovered,
       false,
-      signal
+      signal,
+      markIncomplete
     );
   private readonly invalidateWorkspaceWatchTopics = (workspaceId: string): void =>
     this.workspaceCoordinator.invalidate(workspaceId);

@@ -7,6 +7,10 @@ lastUpdated: 2026-12-10
 
 In regular Workspace sessions, website links and authorized HTML/HTM file links follow your [browser opening preferences](browser.md). HTML opens in the Workspace browser by default; Ctrl/Cmd-click inverts the destination. See [file preview and security](files.md).
 
+Local Markdown links in agent replies open the [file preview](files.md). Add `#L29` to jump to a line or a heading fragment such as `#test-results` for the heading “Test Results.” Unicode headings are supported. If no heading matches, the file still opens. Ctrl/Cmd-click to open and jump in the companion file window.
+
+A fragment such as `#test-results` without a file path jumps within the current Markdown message only.
+
 **Recent Sessions** shows main sessions only. Open child sessions from the workspace session list or their notifications.
 
 Conversation groups your messages, Agent replies, reasoning summaries, plans, commands, tools, file changes, approvals, and questions in execution order. Expand supporting cards when details are needed; Agent Markdown is sanitized before display.
@@ -17,7 +21,7 @@ Long conversations render in batches. Scroll up to load earlier history. The bro
 
 Selecting a hit in [Session history search](files.md#search-session-history) opens the current Workspace session at the matching message. Scroll up or down to load earlier or newer history as needed while preserving your reading position. If history is temporarily unavailable, you can retry without leaving your current position. The history view always offers **Return to latest** to leave the anchored location and resume following. Once the current work surface confirms that a message was sent or queued, the workbench exits the anchored view, refreshes the session's latest content, and resumes following; a confirmed queue does not wait for the item to execute. If sending or queueing fails, or success is not confirmed, the reading position and anchor remain unchanged.
 
-When the Composer can accept a quote, select visible text in an Agent reply and use the **Quote** action beside the selection to add it as a snapshot. Supported browsers also offer **Copy** and **Quote** in the body context menu for mouse input. A selection in a user message offers Copy only and is never added as a quote. Touch long-press and native targets such as links or images keep the browser's own context/edit menu and normal copy/paste behavior; when the browser or Clipboard API cannot support the app menu, the native menu remains available. If app Copy is denied, try the browser's native copy shortcut (Ctrl+C or Command+C on Mac), or check clipboard permissions.
+When the Composer can accept a quote, select visible text in an Agent reply and use the **Quote** action beside the selection to add it as a snapshot. In supported browsers, right-click the body or touch and hold if the browser sends a context menu request. The menu offers **Copy** and **Quote**. A selection in a user message offers Copy only and is never added as a quote. Native targets such as links or images keep the browser's own menu, as do cases where the browser or clipboard cannot support the app menu. If app Copy is denied, try the browser's native copy shortcut (Ctrl+C or Command+C on Mac), or check clipboard permissions.
 
 Expand a file-read entry to see the actual line range and corresponding content when supplied by the source. Older records and Agents without per-file associations retain the overall call result. Skills, commands, web calls, and other tools show details supported by their available facts; image-view tools show metadata when no preview is available. Results can be truncated by the source or display limits. The copy button copies the call's public record without rereading a file or webpage.
 
@@ -35,7 +39,7 @@ Within the same conversation segment and aggregation phase, reasoning, ordinary 
 
 When automatic compaction completes, it ends the current work process in every Runner. Subsequent reasoning and tools start a new process instead of merging with earlier records. Waiting, failure, and cancellation do not split a process. Manual compaction while idle does not create an empty process. The same boundaries apply when you reopen the conversation or load older history.
 
-MAR Agent shows **Background summary** only while it generates an automatic summary. The indicator disappears when generation ends. **Context compaction** appears only when the summary is applied; there is no pending state, and the marker does not mean the task has ended. Manual compaction applies an available summary directly. If no summary is available, it shows **Compacting context** while generating a new one.
+MAR Agent does not add a compaction entry while it generates a summary in the background. When the summary is applied, the entry appears at that point in the conversation, not next to an earlier message. **Compacting context** appears ahead of time only if the conversation has to wait for summary generation. Applying an available summary shows no waiting message. After successful automatic compaction, new work starts a separate process, and the current task can continue.
 
 A message from another session that starts a new turn, such as the initial task for a child Agent, appears directly in the conversation with its full source. Rewind and Rollback follow the same availability rules as for other messages in the main conversation.
 

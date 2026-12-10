@@ -86,6 +86,8 @@ export interface RunnerApprovalDecision {
 }
 
 export interface RunnerDiscoveryContext {
+  /** Best-effort discovery can return a usable batch without covering the requested scope. */
+  readonly markIncomplete?: () => void;
   readonly signal?: AbortSignal;
   readonly cleanup?: boolean;
   readonly workspaces: readonly NodeWorkspace[];
@@ -139,6 +141,8 @@ export interface RunnerProjectionTitleInput {
 export interface RunnerConversationPage {
   readonly turns: readonly NodeConversationTurn[];
   readonly nextCursor: string | null;
+  /** The canonical window is readable, but its oldest page does not exhaust the transcript. */
+  readonly olderHistoryTruncated?: boolean;
 }
 
 export type RunnerConversationHistorySource = 'native' | 'official';

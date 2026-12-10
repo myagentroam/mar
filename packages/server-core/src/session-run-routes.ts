@@ -60,6 +60,7 @@ export function registerSessionRunRoutes(input: {
       workspaceId?: string;
       segmentId?: string;
       itemId?: string;
+      messageRef?: string;
       cursor?: string;
     };
   }>('/api/agent-sessions/:sessionId/history/window', async (request, reply) => {

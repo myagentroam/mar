@@ -4,7 +4,7 @@ import RichMarkdownPreview from '@myagentroam/markdown-preview/rich';
 import { localePreferenceService, translate } from '../../service/locale-preference-service.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 import { TOOLTIP_SERVICE_KEY } from '../../service/tooltip-service.js';
-import { workspaceFileTarget } from '../../util/file-preview.js';
+import { workspaceFileTarget, workspaceMarkdownLinkTarget } from '../../util/file-preview.js';
 import { conversationThumbnailUrl } from '../../util/conversation-image-url.js';
 import { observeGifThumbnail } from '../../service/conversation-image-preview-loader.js';
 import { CONVERSATION_MARKDOWN_CACHE_KEY } from '../../util/conversation-markdown-cache.js';
@@ -25,7 +25,8 @@ const emit = defineEmits<{
     path: string,
     line: number | undefined,
     column: number | undefined,
-    external: boolean
+    external: boolean,
+    heading?: string
   ];
 }>();
 
@@ -42,6 +43,14 @@ const labels = computed(() => ({
 
 function resolveFile(target: string) {
   return workspaceFileTarget(target, props.workspaceRoot, globalThis.window?.location.origin ?? '');
+}
+
+function resolveLink(target: string) {
+  return workspaceMarkdownLinkTarget(
+    target,
+    props.workspaceRoot,
+    globalThis.window?.location.origin ?? ''
+  );
 }
 
 function deferImage(source: string): boolean {
@@ -80,6 +89,7 @@ function renderCached(render: () => string): string {
     :labels="labels"
     :read-only-preview="readOnlyPreview"
     :resolve-file="resolveFile"
+    :resolve-link="resolveLink"
     :image-resource-url="imageResourceUrl"
     :thumbnail-url="conversationThumbnailUrl"
     :defer-image="deferImage"
@@ -87,7 +97,10 @@ function renderCached(render: () => string): string {
     :open-url="openUrl"
     :render-cached="renderCached"
     :tooltips="tooltips"
-    @open-file="(path, line, column, external) => emit('open-file', path, line, column, external)"
+    @open-file="
+      (path, line, column, external, heading) =>
+        emit('open-file', path, line, column, external, heading)
+    "
     @open-image="emit('open-image', $event)"
     @copy-failed="showMessage(translate('generated.conversationTimeline.copyCodeFailed'), 'error')"
   />

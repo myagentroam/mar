@@ -6,7 +6,11 @@ import {
   type PermissionStop,
   type AgentRunStatus
 } from '@myagentroam/protocol';
-import { isAgentCollaborationMessage, projectConversationWorkProcesses } from './work-process.js';
+import {
+  installsBlockedCompaction,
+  isAgentCollaborationMessage,
+  projectConversationWorkProcesses
+} from './work-process.js';
 import type {
   NodeAgentRun,
   NodeConversationItem,
@@ -36,9 +40,16 @@ export function visibleConversationTurn(
 
 /** Keep the pending segment identity inside Node, not in public Turn payloads. */
 export function publicConversationTurn(turn: NodeConversationTurn): NodeConversationTurn {
-  if (turn.pendingInitialInput === undefined) return turn;
+  if (
+    turn.pendingInitialInput === undefined &&
+    !turn.items.some((item) => item.historyRecordId !== undefined)
+  )
+    return turn;
   const { pendingInitialInput: _pending, ...publicTurn } = turn;
-  return publicTurn;
+  return {
+    ...publicTurn,
+    items: publicTurn.items.map(({ historyRecordId: _historyRecordId, ...item }) => item)
+  };
 }
 
 export function projectConversationEvent(
@@ -181,7 +192,9 @@ export function projectConversationEvent(
         items:
           existing === undefined
             ? [...orderedItems, item]
-            : orderedItems.map((value) => (value.id === existing.id ? item : value))
+            : installsBlockedCompaction(existing, item)
+              ? [...orderedItems.filter((value) => value.id !== existing.id), item]
+              : orderedItems.map((value) => (value.id === existing.id ? item : value))
       };
     }
     if (event.eventType === 'run.started' || event.eventType === 'run.running')

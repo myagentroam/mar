@@ -1223,6 +1223,88 @@ describe('Node Workspace watch', () => {
     }
   );
 
+  it('reports a cold search discovery failure as partial without an unhandled rejection', async () => {
+    const discover = vi
+      .fn<WorkspaceSessionServiceOptions['discover']>()
+      .mockRejectedValueOnce(new Error('initial failure'))
+      .mockResolvedValue([]);
+    const service = new WorkspaceSessionService({
+      discover,
+      listPage: vi.fn(),
+      active: () => true,
+      invalidate: vi.fn()
+    });
+    // Vitest also fails the run if an unobserved first-batch Promise rejects.
+    await expect(service.searchSnapshot('workspace-1')).resolves.toEqual({
+      sessions: [],
+      partial: true
+    });
+    expect(discover).toHaveBeenCalledOnce();
+    await expect(service.searchSnapshot('workspace-1')).resolves.toEqual({
+      sessions: [],
+      partial: false
+    });
+    expect(discover).toHaveBeenCalledTimes(2);
+  });
+
+  it('reuses partial discovery for continuations but retries it for a fresh search', async () => {
+    const discover = vi
+      .fn<WorkspaceSessionServiceOptions['discover']>()
+      .mockImplementationOnce(async (_id, _publish, _signal, markIncomplete) => {
+        markIncomplete();
+        return [];
+      })
+      .mockResolvedValue([]);
+    const service = new WorkspaceSessionService({
+      discover,
+      listPage: vi.fn(),
+      active: () => true,
+      invalidate: vi.fn()
+    });
+    try {
+      await expect(service.searchSnapshot('workspace-1')).resolves.toEqual({
+        sessions: [],
+        partial: true
+      });
+      await expect(service.searchSnapshot('workspace-1', 'continue')).resolves.toEqual({
+        sessions: [],
+        partial: true
+      });
+      expect(discover).toHaveBeenCalledOnce();
+      await expect(service.searchSnapshot('workspace-1')).resolves.toEqual({
+        sessions: [],
+        partial: false
+      });
+      expect(discover).toHaveBeenCalledTimes(2);
+    } finally {
+      service.clear();
+    }
+  });
+
+  it('does not pair a retired search result with the replacement catalog coverage', async () => {
+    let finish!: (sessions: readonly NodeAgentSession[]) => void;
+    const current = session('current-codex', 'codex');
+    const discover = vi
+      .fn<WorkspaceSessionServiceOptions['discover']>()
+      .mockImplementationOnce((_id, _batch, _signal, partial) => {
+        partial();
+        return new Promise((resolve) => (finish = resolve));
+      })
+      .mockResolvedValue([current]);
+    const service = new WorkspaceSessionService({
+      discover,
+      listPage: vi.fn(),
+      active: () => true,
+      invalidate: vi.fn()
+    });
+    const retired = service.searchSnapshot('workspace-1');
+    service.invalidateCache('workspace-1');
+    const replacement = { sessions: [current], partial: false };
+    await expect(service.searchSnapshot('workspace-1')).resolves.toEqual(replacement);
+    finish([session('retired-codex', 'codex')]);
+    await expect(retired).resolves.toEqual({ ...replacement, partial: true });
+  });
+
   it('rejects an initial discovery failure and retries; a later failure preserves the confirmed batch and rejects late writes', async () => {
     let batch!: Parameters<WorkspaceSessionServiceOptions['discover']>[1];
     let fail!: (error: Error) => void;

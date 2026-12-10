@@ -80,6 +80,65 @@ function service(
 }
 
 describe('Workspace session history queries', () => {
+  it('never pages MAR history when a scan yields no hits or no transcript exists', async () => {
+    const mar = { ...main, runner: 'mar-agent', externalSessionId: 'transcript' } as const;
+    const completed = { ...mar, id: 'completed' };
+    const published = { ...mar, id: 'published' };
+    const live = { ...mar, id: 'live', externalSessionId: null };
+    const native = { ...main, runner: 'codex', id: 'native' } as const;
+    const { read } = service({
+      main: [turn(mar, 1, 'Unscanned needle')],
+      live: [turn(live, 2, 'Live needle')],
+      native: [turn(native, 3, 'Native needle')]
+    });
+    const scanner = new SessionHistoryQueryService(read, async (sessions, _input, accept) => {
+      expect(new Set(sessions)).toEqual(new Set([completed, mar, published]));
+      const candidate = { recordId: 'record', timestamp: '2026-01-01T00:00:00.000Z' };
+      await accept(mar, { ...candidate, text: 'Not a match' });
+      await accept(published, { ...candidate, text: 'Published needle' });
+    });
+    const hits = vi.fn();
+    await expect(
+      scanner.scan(
+        { workspaceId: main.workspaceId, query: 'needle', signal: new AbortController().signal },
+        { sessions: [completed, mar, published, live, native], partial: false },
+        hits
+      )
+    ).resolves.toBe(false);
+    expect(read.mock.calls.map(([session]) => session.id)).toEqual([native.id]);
+    expect(hits.mock.calls.map(([hit]) => hit)).toEqual([
+      expect.objectContaining({ sessionId: published.id, messageRef: expect.any(String) }),
+      expect.objectContaining({ sessionId: native.id, itemId: 'item-3' })
+    ]);
+  });
+
+  it('returns the first MAR matches after an empty slice without starting another history read', async () => {
+    const mar = { ...main, runner: 'mar-agent' } as NodeAgentSession;
+    const rows = Array.from({ length: 20 }, (_, index) =>
+      turn(mar, index, index === 3 ? 'Recent needle' : index === 0 ? 'Older needle' : 'No match')
+    );
+    const { read, query } = service({ main: rows }, 1);
+    const input = { workspaceId: mar.workspaceId, query: 'Needle' };
+    const candidates = { sessions: [mar], partial: false };
+    const empty = await query.search(input, candidates);
+    expect(empty.matches).toEqual([]);
+    expect(empty.nextCursor).not.toBeNull();
+    expect(read).toHaveBeenCalledTimes(16);
+
+    const first = await query.search({ ...input, cursor: empty.nextCursor! }, candidates);
+    expect(first.matches.map(({ itemId }) => itemId)).toEqual(['item-3']);
+    expect(first.nextCursor).not.toBeNull();
+    expect(read).toHaveBeenCalledTimes(17);
+    expect(read).toHaveBeenLastCalledWith(mar, { cursor: '4', limit: 16 });
+
+    const older = await query.search({ ...input, cursor: first.nextCursor! }, candidates);
+    expect(older).toMatchObject({
+      matches: [{ itemId: 'item-0' }],
+      nextCursor: null,
+      partial: false
+    });
+  });
+
   it('searches literal public text only in Workspace main sessions and reports unread sources', async () => {
     const { query, read } = service({
       main: [
@@ -90,14 +149,18 @@ describe('Workspace session history queries', () => {
       child: [turn(child, 4, 'A+B child-only-match')],
       foreign: [turn(other, 2, 'A+B foreign')]
     });
-    const page = await query.search(
-      { workspaceId: main.workspaceId, query: 'A+B' },
-      {
-        sessions: [main, child, first, other, { ...main, id: 'unavailable' }],
-        partial: false
-      }
+    const input = { workspaceId: main.workspaceId, query: 'A+B' };
+    const candidates = {
+      sessions: [main, child, first, other, { ...main, id: 'unavailable' }],
+      partial: false
+    };
+    const initial = sessionHistorySearchPageSchema.parse(await query.search(input, candidates));
+    expect(initial.nextCursor).not.toBeNull();
+    expect(initial.matches.map(({ sessionId }) => sessionId)).toEqual(['first']);
+    const page = sessionHistorySearchPageSchema.parse(
+      await query.search({ ...input, cursor: initial.nextCursor! }, candidates)
     );
-    expect(sessionHistorySearchPageSchema.parse(page)).toEqual({
+    expect({ ...page, matches: [...initial.matches, ...page.matches] }).toEqual({
       matches: [
         {
           sessionId: 'first',
@@ -136,7 +199,7 @@ describe('Workspace session history queries', () => {
     const rows = Array.from({ length: 42 }, (_, index) =>
       turn(main, index, index < 25 ? 'Needle' : 'Not a match')
     );
-    const { query } = service({ main: rows }, 24);
+    const { query } = service({ main: rows }, rows.length);
     const input = { workspaceId: main.workspaceId, query: 'Needle' };
     const candidates = { sessions: [main], partial: false };
     const first = await query.search(input, candidates);
@@ -163,6 +226,31 @@ describe('Workspace session history queries', () => {
     expect(empty.nextCursor).not.toBeNull();
     const continued = await sparse.search({ ...input, cursor: empty.nextCursor! }, candidates);
     expect(continued.matches[0]?.itemId).toBe('item-24');
+    expect(continued.matches).toHaveLength(1);
+  });
+
+  it('does not certify complete coverage when the session being continued leaves the catalog', async () => {
+    const remaining = { ...main, id: 'remaining' };
+    const { query } = service(
+      {
+        main: [turn(main, 1, 'Older needle'), turn(main, 2, 'First needle')],
+        remaining: [turn(remaining, 3, 'Remaining needle')]
+      },
+      1
+    );
+    const input = { workspaceId: main.workspaceId, query: 'needle' };
+    const first = await query.search(input, { sessions: [main, remaining], partial: false });
+    expect(first.matches.map(({ sessionId }) => sessionId)).toEqual([main.id]);
+    expect(first.nextCursor).not.toBeNull();
+    const next = await query.search(
+      { ...input, cursor: first.nextCursor! },
+      { sessions: [remaining], partial: false }
+    );
+    expect(next).toMatchObject({
+      matches: [{ sessionId: remaining.id }],
+      partial: true,
+      nextCursor: null
+    });
   });
 
   it('returns usable matches without claiming complete coverage when the source falls back', async () => {
@@ -185,12 +273,18 @@ describe('Workspace session history queries', () => {
       ...(await read(session, {})),
       ...(input.cursor === undefined ? {} : { cursorReset: true })
     }));
-    const page = await query.search(
-      { workspaceId: main.workspaceId, query: 'Needle' },
-      { sessions: [main], partial: false }
-    );
+    const input = { workspaceId: main.workspaceId, query: 'Needle' };
+    const candidates = { sessions: [main], partial: false };
+    const page = await query.search(input, candidates);
     expect(page.matches.map(({ itemId }) => itemId)).toEqual(['item-1']);
-    expect(page).toMatchObject({ nextCursor: null, partial: true });
+    expect(page.nextCursor).not.toBeNull();
+    await expect(query.search({ ...input, cursor: page.nextCursor! }, candidates)).resolves.toEqual(
+      {
+        matches: [],
+        nextCursor: null,
+        partial: true
+      }
+    );
   });
 
   it('does not report an expired anchor or the end of history from an incomplete source', async () => {
@@ -249,6 +343,28 @@ describe('Workspace session history queries', () => {
       });
     }
   );
+
+  it('returns the short readable page before an unavailable older edge, not an end cursor', async () => {
+    const rows = Array.from({ length: 9 }, (_, i) => turn(main, i, 'Needle'));
+    const { read } = service({ main: rows }, 4);
+    const query = new SessionHistoryQueryService(async (session, input) => ({
+      ...(await read(session, input)),
+      olderHistoryTruncated: true
+    }));
+    const identity = { workspaceId: main.workspaceId, sessionId: main.id };
+    const initial = await query.window(main, {
+      ...identity,
+      segmentId: 'turn-8:segment:0',
+      itemId: 'item-8'
+    });
+    const older = await query.window(main, { ...identity, cursor: initial.beforeCursor! });
+    expect(older.segments.map(({ id }) => id)).toEqual(['turn-0:segment:0', 'turn-1:segment:0']);
+    expect(older.beforeCursor).not.toBeNull();
+    expect(older.beforeCursor).not.toBe(initial.beforeCursor);
+    await expect(query.window(main, { ...identity, cursor: older.beforeCursor! })).rejects.toThrow(
+      'SESSION_HISTORY_UNAVAILABLE'
+    );
+  });
 
   it('opens exactly six neighbors per side and continues independently in each direction', async () => {
     const rows = Array.from({ length: 25 }, (_, index) => turn(main, index, `Message ${index}`));

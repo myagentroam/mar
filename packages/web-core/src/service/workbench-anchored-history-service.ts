@@ -20,6 +20,7 @@ export interface ConversationHistoryAnchor {
   readonly segmentId: string;
   readonly itemId: string;
 }
+export type ConversationHistoryTarget = ConversationHistoryAnchor | { readonly messageRef: string };
 
 type Direction = 'older' | 'newer';
 type ReadingWindow = Pick<SessionHistoryWindow, 'beforeCursor' | 'afterCursor'> & {
@@ -91,7 +92,7 @@ export function createWorkbenchAnchoredHistory(options: {
   async function read(
     target: WorkspaceTarget,
     sessionId: string,
-    select: ConversationHistoryAnchor | { readonly cursor: string },
+    select: ConversationHistoryTarget | { readonly cursor: string },
     signal?: AbortSignal
   ) {
     const id = options.sessionPathId(sessionId);
@@ -110,14 +111,16 @@ export function createWorkbenchAnchoredHistory(options: {
   async function prepare(
     workspace: WorkspaceTarget,
     sessionId: string,
-    target: ConversationHistoryAnchor
+    target: ConversationHistoryTarget
   ) {
     const page = await read(workspace, sessionId, target);
+    const resolved = 'messageRef' in target ? page.anchor : target;
     const turns = displayTurns(page.segments);
     if (
+      resolved === undefined ||
       !turns.some(
         (turn) =>
-          turn.id === target.segmentId && turn.items.some((item) => item.id === target.itemId)
+          turn.id === resolved.segmentId && turn.items.some((item) => item.id === resolved.itemId)
       )
     )
       throw new ApiError(
@@ -129,14 +132,14 @@ export function createWorkbenchAnchoredHistory(options: {
       cancelPaging();
       options.scroll.setHistoryReading(true);
       errors.value = { older: '', newer: '' };
-      anchor.value = target;
+      anchor.value = resolved;
       window.value = {
         beforeCursor: page.beforeCursor,
         afterCursor: page.afterCursor,
         turns
       };
       await nextTick();
-      if (current(version) && isCurrent()) options.scroll.revealHistoryItem(target);
+      if (current(version) && isCurrent()) options.scroll.revealHistoryItem(resolved);
     };
   }
 

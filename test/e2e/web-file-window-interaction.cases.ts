@@ -7,7 +7,12 @@ import {
 } from './support/web-console-api.js';
 import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
 
-async function prepareFiles(page: Page, extraFiles: string[] = []): Promise<void> {
+async function prepareFiles(
+  page: Page,
+  extraFiles: string[] = [],
+  contentFor = (path: string) =>
+    path.endsWith('.md') ? '# Preview\n' : `export const value = '${path}';\n`
+) {
   await mockConsoleApi(
     page,
     'MANAGED',
@@ -21,9 +26,7 @@ async function prepareFiles(page: Page, extraFiles: string[] = []): Promise<void
     true
   );
   const files = ['first.ts', 'second.ts', 'README.md', ...extraFiles];
-  const contentFor = (path: string) =>
-    path.endsWith('.md') ? '# Preview\n' : `export const value = '${path}';\n`;
-  await mockWorkspaceFileRelay(page.context(), 'node-1', 'workspace-1', (path) =>
+  const reads = await mockWorkspaceFileRelay(page.context(), 'node-1', 'workspace-1', (path) =>
     Buffer.from(contentFor(path))
   );
   await page
@@ -66,6 +69,7 @@ async function prepareFiles(page: Page, extraFiles: string[] = []): Promise<void
     .locator('.workspace-tree')
     .getByRole('button', { name: 'project', exact: true })
     .click();
+  return reads;
 }
 
 test('Workspace HTML conversation links and Files preview use the single Aside browser', async ({
@@ -380,6 +384,91 @@ async function openFile(page: Page, path: string): Promise<void> {
   ).toBeVisible();
 }
 
+test('Agent Markdown opens absolute files and Chinese headings without browser fallback', async ({
+  page
+}) => {
+  const path = '/reports/report.md';
+  const heading = '固定 1 秒窗口与最新 100 条复测';
+  const fragment = '固定-1-秒窗口与最新-100-条复测';
+  const report = `# Report\n\n${'Body\n\n'.repeat(90)}## ${heading}\n\nVerified.\n`;
+  const reads = await prepareFiles(page, [], (requested) => {
+    expect(requested).toBe(path);
+    return report;
+  });
+  await page.context().route('**/api/workspaces/workspace-1/files/direct-metadata?**', (route) => {
+    if (new URL(route.request().url()).searchParams.get('path') !== '/reports/missing.md')
+      return route.fallback();
+    return json(route, { error: { code: 'FILE_NOT_FOUND', message: 'File not found.' } }, 404);
+  });
+  await page.locator('.session-list button').first().click();
+  await emitMockSessionEvent(page, 'conversation', {
+    sessionId: 'session-1',
+    runId: 'run-1',
+    item: {
+      itemId: 'report-heading-links',
+      kind: 'assistant_message',
+      status: 'COMPLETED',
+      segmentId: 'turn-1:segment:0',
+      segmentIndex: 0,
+      payload: {
+        text: `[Plain](${path}) [Section](${path}#${fragment}) [Encoded](${path}#${encodeURIComponent(fragment)}) [Unknown heading](${path}#not-found) [Missing](/reports/missing.md#missing) [Invalid](${path}?raw=1#${fragment}) [No destination]() [Jump within message](#local-heading)\n\n${'Body\n\n'.repeat(90)}## Local heading\n\nEnd of message.`,
+        format: 'markdown',
+        model: null
+      }
+    }
+  });
+  const popups: Page[] = [];
+  page.on('popup', (popup) => popups.push(popup));
+  const message = page.locator('.agent-markdown').filter({ hasText: 'Unknown heading' });
+  const preview = page.getByRole('dialog', { name: 'report.md 文件预览' });
+  await message.getByRole('link', { name: 'Plain' }).click();
+  await expect(preview.locator('.cm-activeLine')).toHaveText('# Report');
+  await page.keyboard.press('Escape');
+
+  await message.getByRole('link', { name: 'Section' }).click();
+  await expect(preview.locator('.cm-activeLine')).toHaveText(`## ${heading}`);
+  await expect(preview.locator('.cm-activeLine')).toBeInViewport();
+  await page.keyboard.press('Escape');
+
+  await message.getByRole('link', { name: 'Unknown heading' }).click();
+  await expect(preview.locator('.cm-content')).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await message.getByRole('link', { name: 'Missing' }).click();
+  const missing = page.getByRole('dialog', { name: 'missing.md 文件预览' });
+  await expect(missing.getByRole('status')).toHaveText('文件不存在。');
+  await expect(missing.locator('.cm-content')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(message.getByRole('link', { name: 'Invalid' })).toHaveCount(0);
+  await message.getByText('Invalid').click();
+  await expect(message.getByText('No destination')).toBeVisible();
+  await expect(message.getByRole('link', { name: 'No destination' })).toHaveCount(0);
+  await message.getByText('No destination').click();
+  expect(popups).toHaveLength(0);
+  expect(reads().descriptors.length).toBeGreaterThan(0);
+  expect(reads().descriptors.every(({ resource }) => resource.path === path)).toBe(true);
+  await expect(page).toHaveURL(/\/console(?:[?#]|$)/u);
+
+  const opening = page.waitForEvent('popup');
+  await message.getByRole('link', { name: 'Encoded' }).click({ modifiers: ['ControlOrMeta'] });
+  const companion = await opening;
+  try {
+    await expect(companion.locator('.cm-activeLine')).toHaveText(`## ${heading}`);
+    await expect(companion.locator('.cm-activeLine')).toBeInViewport();
+  } finally {
+    await companion.close();
+  }
+
+  const url = page.url();
+  const fileReads = reads().descriptors.length;
+  await message.getByRole('link', { name: 'Jump within message' }).click();
+  const localHeading = message.getByRole('heading', { name: 'Local heading' });
+  await expect(localHeading).toBeInViewport();
+  await expect(localHeading).toBeFocused();
+  await expect(page).toHaveURL(url);
+  expect(reads().descriptors).toHaveLength(fileReads);
+});
+
 for (const width of [1280, 390]) {
   test.describe(`Agent message file line ranges at ${width}px`, () => {
     test.use({ isMobile: width === 390, hasTouch: width === 390 });
@@ -387,40 +476,29 @@ for (const width of [1280, 390]) {
     test('Deleted file links report FILE_NOT_FOUND without opening a browser window', async ({
       page
     }) => {
-      await prepareFiles(page);
-      const reads: string[] = [];
+      const existingSource = "// First line\nexport const value = 'first.ts';\n// Last line\n";
+      await prepareFiles(page, [], (path) => {
+        expect(path).toBe('first.ts');
+        return existingSource;
+      });
+      const missingReads: string[] = [];
       await page
         .context()
-        .route(/\/api\/workspaces\/workspace-1\/files\/read(?:\?.*)?$/, (route) => {
+        .route('**/api/workspaces/workspace-1/files/direct-metadata?**', (route) => {
           const path = new URL(route.request().url()).searchParams.get('path') ?? '';
-          reads.push(path);
-          if (path === 'src/deleted.ts')
-            return json(
-              route,
-              {
-                error: {
-                  code: 'FILE_NOT_FOUND',
-                  message: 'The file does not exist.',
-                  requestId: 'deleted-file-preview'
-                }
-              },
-              404
-            );
-          if (path === 'first.ts') {
-            const content = "// First line\nexport const value = 'first.ts';\n// Last line\n";
-            return json(route, {
-              file: {
-                path,
-                encoding: 'utf-8',
-                size: content.length,
-                content,
-                truncated: false,
-                nextOffset: null,
-                revision: 'a'.repeat(64)
+          if (path !== 'src/deleted.ts') return route.fallback();
+          missingReads.push(path);
+          return json(
+            route,
+            {
+              error: {
+                code: 'FILE_NOT_FOUND',
+                message: 'The file does not exist.',
+                requestId: 'deleted-file-preview'
               }
-            });
-          }
-          return route.fallback();
+            },
+            404
+          );
         });
       await page.locator('.session-list button').first().click();
       await page.setViewportSize({ width, height: 844 });
@@ -447,12 +525,11 @@ for (const width of [1280, 390]) {
         .getByRole('link', { name: 'Deleted source' });
       if (width === 390) await deletedLink.tap();
       else await deletedLink.click();
-      await expect.poll(() => reads.length + popups.length).toBeGreaterThan(0);
-      expect(popups.map((popup) => popup.url())).toEqual([]);
-      const error = page.locator('.mar-message--error');
-      await expect(error).toContainText('FILE_NOT_FOUND');
-      await expect(error).toContainText('deleted-file-preview');
-      await expect.poll(() => reads).toContain('src/deleted.ts');
+      const missing = page.getByRole('dialog', { name: 'deleted.ts 文件预览' });
+      await expect(missing.getByRole('status')).toHaveText('文件不存在。');
+      await expect(missing.locator('.cm-content')).toHaveCount(0);
+      expect(missingReads).toContain('src/deleted.ts');
+      expect(popups).toHaveLength(0);
       await expect(page).toHaveURL(/\/console(?:[?#]|$)/u);
       await page.keyboard.press('Escape');
 

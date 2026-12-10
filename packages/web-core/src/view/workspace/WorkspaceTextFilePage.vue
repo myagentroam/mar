@@ -414,11 +414,10 @@ function prepareContextMenuActions(): void {
   quoteAction.value = selected ? quoteActionFor(selected) : undefined;
 }
 
-function mouseMenuTarget(event: PointerEvent): HTMLElement | undefined {
+function previewMenuTarget(target: EventTarget | null): HTMLElement | undefined {
   // The preview menu works on one range; keep multi-range clipboard behavior with the editor.
   if (
     !fileTextSurfaceReady() ||
-    event.pointerType !== 'mouse' ||
     !isSupportContextMenu() ||
     !clipboardWriteAvailable() ||
     (editing.value && !clipboardReadAvailable()) ||
@@ -426,18 +425,17 @@ function mouseMenuTarget(event: PointerEvent): HTMLElement | undefined {
     !contextMenu.value
   )
     return undefined;
-  return fileContextTarget(event.target);
+  return fileContextTarget(target);
 }
 
 function preserveEditorCaret(event: PointerEvent): void {
   // A secondary press can move the caret before contextmenu. Only intervene for our own menu.
-  if (editing.value && event.button === 2 && !event.shiftKey && mouseMenuTarget(event))
+  if (editing.value && event.button === 2 && !event.shiftKey && previewMenuTarget(event.target))
     event.preventDefault();
 }
 
-function openPreviewMenu(event: Event): void {
-  const pointer = event as PointerEvent;
-  const origin = mouseMenuTarget(pointer);
+function openPreviewMenu(event: MouseEvent): void {
+  const origin = previewMenuTarget(event.target);
   const menu = contextMenu.value;
   if (!origin || !menu || !preventNativeContextMenu(event)) {
     if (contextMenuOpen.value) {
@@ -451,7 +449,7 @@ function openPreviewMenu(event: Event): void {
   quoteAction.value = undefined;
   prepareContextMenuActions();
   contextMenuOpen.value = true;
-  void menu.openAt({ clientX: pointer.clientX, clientY: pointer.clientY }, origin);
+  void menu.openAt({ clientX: event.clientX, clientY: event.clientY }, origin);
 }
 
 function contextMenuVisibilityChanged(visible: boolean): void {
@@ -698,6 +696,8 @@ function focus(): void {
 }
 
 function focusPreviewContent(event: MouseEvent): void {
+  // The gesture that opens the menu can also dispatch a click on the preview.
+  if (contextMenuOpen.value) return;
   if (
     !editing.value &&
     event.currentTarget instanceof HTMLElement &&

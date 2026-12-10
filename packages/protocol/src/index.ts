@@ -3845,15 +3845,28 @@ const sessionHistoryCursorSchema = z
   .max(8192)
   .regex(/^[A-Za-z0-9_-]+$/);
 const sessionHistoryWorkspaceSchema = z.object({ workspaceId: z.string().min(1).max(128) });
-export const sessionHistorySearchInputSchema = sessionHistoryWorkspaceSchema.extend({
-  query: z.string().trim().min(1).max(256),
-  cursor: sessionHistoryCursorSchema.optional()
+export const sessionHistorySearchInputSchema = sessionHistoryWorkspaceSchema
+  .extend({
+    query: z.string().trim().min(1).max(256),
+    cursor: sessionHistoryCursorSchema.optional(),
+    scan: z
+      .object({
+        id: z.string().regex(/^(?:[0-9a-f]{32}|[0-9a-f]{64})$/),
+        offset: z.number().int().nonnegative().optional(),
+        cancel: z.literal(true).optional()
+      })
+      .refine(({ offset, cancel }) => !cancel || offset === undefined)
+      .optional()
+  })
+  .refine((input) => input.cursor === undefined || input.scan === undefined);
+const sessionHistoryAnchorSchema = z.object({
+  segmentId: conversationSegmentSchema.shape.id,
+  itemId: z.string().min(1).max(128)
 });
-export const sessionHistorySearchHitSchema = z.object({
+const sessionHistoryMessageRefSchema = sessionHistoryCursorSchema.max(2048);
+const sessionHistorySearchMatchSchema = z.object({
   sessionId: conversationSegmentSchema.shape.sessionId,
   title: z.string().max(256),
-  segmentId: conversationSegmentSchema.shape.id,
-  itemId: z.string().min(1).max(128),
   timestamp: conversationSegmentSchema.shape.startedAt,
   snippet: z.object({
     before: z.string().max(81),
@@ -3861,29 +3874,77 @@ export const sessionHistorySearchHitSchema = z.object({
     after: z.string().max(81)
   })
 });
+export const sessionHistorySearchHitSchema = z.union([
+  sessionHistorySearchMatchSchema.extend({
+    messageRef: sessionHistoryMessageRefSchema,
+    segmentId: z.never().optional(),
+    itemId: z.never().optional()
+  }),
+  sessionHistorySearchMatchSchema.extend({
+    ...sessionHistoryAnchorSchema.shape,
+    messageRef: z.never().optional()
+  })
+]);
 export type SessionHistorySearchHit = z.infer<typeof sessionHistorySearchHitSchema>;
-export const sessionHistorySearchPageSchema = z.object({
-  matches: z.array(sessionHistorySearchHitSchema).max(20),
-  nextCursor: sessionHistoryCursorSchema.nullable(),
-  partial: z.boolean()
-});
+
+export function historySearchHitKey(hit: SessionHistorySearchHit): string {
+  return hit.messageRef !== undefined
+    ? `${hit.sessionId}\0${hit.messageRef}`
+    : `${hit.sessionId}\0${hit.segmentId}\0${hit.itemId}`;
+}
+
+/** Shared by Node's window selection and Web's cross-window merge. */
+export function newestHistoryHitFirst(
+  a: SessionHistorySearchHit,
+  b: SessionHistorySearchHit
+): number {
+  const timeOrder = (b.timestamp ?? -1) - (a.timestamp ?? -1);
+  if (timeOrder !== 0) return timeOrder;
+  const left = historySearchHitKey(a);
+  const right = historySearchHitKey(b);
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+export const SESSION_HISTORY_SCAN_BATCH_SIZE = 100;
+// A newer Server/Web must still accept batches from Nodes that predate fixed windows.
+const LEGACY_SESSION_HISTORY_SCAN_BATCH_SIZE = 200;
+export const sessionHistorySearchPageSchema = z
+  .object({
+    matches: z.array(sessionHistorySearchHitSchema).max(LEGACY_SESSION_HISTORY_SCAN_BATCH_SIZE),
+    nextCursor: sessionHistoryCursorSchema.nullable(),
+    partial: z.boolean(),
+    scan: z
+      .object({
+        offset: z.number().int().nonnegative(),
+        done: z.boolean(),
+        truncated: z.literal(true).optional()
+      })
+      .optional()
+  })
+  .refine(({ matches, nextCursor, scan }) =>
+    scan === undefined ? matches.length <= 20 : nextCursor === null
+  );
 export type SessionHistorySearchPage = z.infer<typeof sessionHistorySearchPageSchema>;
 
 export const sessionHistoryWindowInputSchema = sessionHistoryWorkspaceSchema
   .extend({
     sessionId: conversationSegmentSchema.shape.sessionId,
     segmentId: conversationSegmentSchema.shape.id.optional(),
-    itemId: sessionHistorySearchHitSchema.shape.itemId.optional(),
+    itemId: sessionHistoryAnchorSchema.shape.itemId.optional(),
+    messageRef: sessionHistoryMessageRefSchema.optional(),
     cursor: sessionHistoryCursorSchema.optional()
   })
-  .refine(({ segmentId, itemId, cursor }) =>
-    cursor === undefined
-      ? segmentId !== undefined && itemId !== undefined
-      : segmentId === undefined && itemId === undefined
+  .refine(({ segmentId, itemId, messageRef, cursor }) =>
+    cursor !== undefined || messageRef !== undefined
+      ? segmentId === undefined &&
+        itemId === undefined &&
+        (cursor === undefined || messageRef === undefined)
+      : segmentId !== undefined && itemId !== undefined
   );
 export type SessionHistoryWindowInput = z.infer<typeof sessionHistoryWindowInputSchema>;
 export const sessionHistoryWindowSchema = z.object({
   segments: z.array(conversationSegmentSchema).max(13),
+  anchor: sessionHistoryAnchorSchema.optional(),
   beforeCursor: sessionHistoryCursorSchema.nullable(),
   afterCursor: sessionHistoryCursorSchema.nullable()
 });

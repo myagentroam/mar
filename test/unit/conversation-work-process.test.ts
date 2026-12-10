@@ -74,10 +74,11 @@ function byId(value: NodeConversationTurn, id: string): NodeConversationItem {
 }
 
 describe('Conversation work process projection', () => {
-  it('splits work at an anchored installation, not preparation or Run finalization', () => {
+  it('splits work at the installation item, not preparation or Run finalization', () => {
     const before = item('before', 'reasoning', {
       payload: { representation: 'summary', sections: [{ text: 'Before compact' }] }
     });
+    const during = item('during', 'tool_call', { payload: { toolName: 'during' } });
     const after = item('after', 'reasoning', {
       status: 'IN_PROGRESS',
       payload: { representation: 'summary', sections: [{ text: 'After compact' }] }
@@ -104,12 +105,13 @@ describe('Conversation work process projection', () => {
       const readyAtEnd = stage === 'READY';
       const statusAtEnd = readyAtEnd ? 'SUCCEEDED' : 'RUNNING';
       const projected = projectConversationWorkProcesses(
-        turn([before, after, compact], { status: statusAtEnd })
+        turn([before, during, compact, after], { status: statusAtEnd })
       );
-      expect(projected.items.map(({ id }) => id)).toEqual(['before', 'compact', 'after']);
+      expect(projected.items.map(({ id }) => id)).toEqual(['before', 'during', 'compact', 'after']);
       expect(byId(projected, 'compact').processGroup).toBeUndefined();
       const beforeGroup = byId(projected, 'before').processGroup;
       const afterGroup = byId(projected, 'after').processGroup;
+      expect(byId(projected, 'during').processGroup).toEqual({ id: beforeGroup?.id });
       expect(beforeGroup).toMatchObject({ isStart: true });
       if (installed) {
         expect(afterGroup).toMatchObject({ isStart: true });
@@ -122,7 +124,7 @@ describe('Conversation work process projection', () => {
 
       const history = projectConversationWorkProcesses(
         turn(
-          [item('user-1', 'user_message'), before, after, compact].map((entry) => ({
+          [item('user-1', 'user_message'), before, during, compact, after].map((entry) => ({
             ...entry,
             runId: null
           })),

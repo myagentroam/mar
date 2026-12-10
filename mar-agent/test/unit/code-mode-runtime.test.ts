@@ -148,10 +148,10 @@ describe('Code Mode SDK and protocol integration', () => {
           requests.push(request);
           expect(request.tools.find((tool) => tool.name === 'code_exec')).toBeDefined();
           const wait = request.tools.find((tool) => tool.name === 'code_exec_wait');
-          expect(wait?.description).toContain('It cannot start new work; use code_exec for that');
-          expect(wait?.description).toContain(
-            'A missing cellId does not mean code_exec is unavailable'
-          );
+          expect(wait?.inputSchema).toMatchObject({
+            properties: { cellId: { type: 'string' } },
+            required: expect.arrayContaining(['cellId'])
+          });
           if (requests.length === 1) {
             yield {
               type: 'client_tool.call',

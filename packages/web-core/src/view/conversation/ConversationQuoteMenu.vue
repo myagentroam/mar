@@ -277,8 +277,6 @@ async function openMenu(value: SelectedText, point: { x: number; y: number }): P
 }
 
 function contextMenu(event: MouseEvent): void {
-  const pointerType = (event as PointerEvent).pointerType;
-  if (pointerType !== 'mouse') return dismissMenuIfOpen();
   if (
     !event.cancelable ||
     event.defaultPrevented ||

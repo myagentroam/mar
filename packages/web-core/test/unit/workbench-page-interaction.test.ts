@@ -90,6 +90,7 @@ function fixture() {
     openWorkspaceFileExternal,
     fileWorkbench: {
       openFile,
+      openMarkdownHeading: vi.fn(),
       openComparison: openWorkspaceFileComparison,
       openTab: vi.fn(async () => {})
     },

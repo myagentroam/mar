@@ -2,10 +2,10 @@ import { BoundedTextOutput } from './text-output.js';
 import { sourcePreview } from '../input-diagnostics/source-preview.js';
 
 // This trusted module runs only in the Host-managed worker, never in the model's JS context.
-/** @returns {Promise<import('./engine.js').CodeModeEngine>} */
-export async function createCodeModeEngine(options) {
-  const { newQuickJSWASMModuleFromVariant } = await import(options.coreModuleUrl);
-  const variant = (await import(options.variantModuleUrl)).default;
+/** @returns {Promise<import('./quickjs-contract.js').QuickJSEngine>} */
+export async function createQuickJSEngine({ coreModuleUrl, variantModuleUrl }) {
+  const { newQuickJSWASMModuleFromVariant } = await import(coreModuleUrl);
+  const variant = (await import(variantModuleUrl)).default;
   const quickjs = await newQuickJSWASMModuleFromVariant(variant);
   let runtime;
   let context;
@@ -230,10 +230,7 @@ export async function createCodeModeEngine(options) {
       };
 
       const tools = vm.newObject();
-      // The internal snapshot still determines which tools may omit their argument.
-      const parameterlessTools = new Set(
-        input.catalog.filter(isParameterlessTool).map((tool) => tool.name)
-      );
+      const parameterlessTools = new Set(input.parameterlessTools);
       let toolCallSequence = 0;
       for (const name of input.tools) {
         method(tools, name, (args = vm.undefined) => {
@@ -753,34 +750,6 @@ function originalSourceLocation(prefix) {
   const line = segments.length;
   const column = Array.from(segments.at(-1)).length + 1;
   return { line, column };
-}
-
-function isParameterlessTool(tool) {
-  if (tool.parameterless === true) return true;
-  const schema = tool.inputSchema;
-  return (
-    tool.inputMode === 'json' &&
-    schema?.type === 'object' &&
-    schema.additionalProperties === false &&
-    schema.properties !== null &&
-    typeof schema.properties === 'object' &&
-    !Array.isArray(schema.properties) &&
-    Object.keys(schema.properties).length === 0 &&
-    (schema.required === undefined ||
-      (Array.isArray(schema.required) && schema.required.length === 0)) &&
-    Object.keys(schema).every((key) =>
-      [
-        'type',
-        'properties',
-        'additionalProperties',
-        'required',
-        'title',
-        'description',
-        '$schema',
-        '$comment'
-      ].includes(key)
-    )
-  );
 }
 
 function diagnostic(code, message) {

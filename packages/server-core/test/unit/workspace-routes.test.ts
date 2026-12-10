@@ -8,7 +8,7 @@ import { databaseError } from '../../src/domain-errors.js';
 import { NodeRequestError } from '../../src/node-request-error.js';
 import { NodeRequestChannel } from '../../src/node-request-channel.js';
 import type { UserNodeAuthorization } from '../../src/node-access-contracts.js';
-import { createEnvelope } from '@myagentroam/protocol';
+import { createEnvelope, SESSION_HISTORY_SCAN_BATCH_SIZE } from '@myagentroam/protocol';
 import type { WorkspaceResourcePolicy } from '../../src/workspace-route-contracts.js';
 import { personalWorkspacePolicy } from '../support/workspace-resource-policy.js';
 const apps: ReturnType<typeof Fastify>[] = [];
@@ -31,7 +31,14 @@ function fixture(resources?: WorkspaceResourcePolicy, handleError?: typeof datab
   };
   registerWorkspaceRoutes({
     app,
-    database: { findCurrentUserSession: (token) => (token === 'session' ? session : undefined) },
+    database: {
+      findCurrentUserSession: (token) =>
+        token === 'session'
+          ? session
+          : token === 'other-session'
+            ? { ...session, sessionHash: 'other-session-hash' }
+            : undefined
+    },
     publicOrigin: 'http://localhost',
     nodeControl: {
       requestNode,
@@ -118,6 +125,78 @@ describe('Shared Workspace HTTP routes', () => {
         .statusCode
     ).toBe(403);
     expect(requestNode).toHaveBeenCalledTimes(1);
+  });
+  it('binds the scan ID to the signed-in session and validates streamed batches', async () => {
+    const { app, requestNode, headers } = fixture();
+    const url = '/api/workspaces/workspace-1/session-history/search';
+    const id = 'a'.repeat(32);
+    const payload = { nodeId: 'node-1', query: 'needle', scan: { id } };
+    const matches = Array.from({ length: SESSION_HISTORY_SCAN_BATCH_SIZE }, (_, i) => ({
+      sessionId: 'session',
+      title: 'Session',
+      itemId: `item-${i}`,
+      segmentId: 'segment',
+      timestamp: null,
+      snippet: { before: '', match: 'needle', after: '' }
+    }));
+    const result = {
+      matches,
+      nextCursor: null,
+      partial: false,
+      scan: { offset: matches.length, done: false, truncated: true }
+    };
+    requestNode.mockResolvedValue(result);
+    expect((await app.inject({ method: 'POST', url, headers, payload })).json()).toEqual(result);
+    const relayed = requestNode.mock.calls[0]![2] as { scan: { id: string } };
+    expect(relayed.scan.id).toMatch(/^[0-9a-f]{64}$/u);
+    expect(relayed.scan.id).not.toContain(id);
+    await app.inject({
+      method: 'POST',
+      url,
+      headers,
+      payload: { ...payload, scan: { id, offset: matches.length } }
+    });
+    expect(requestNode.mock.calls[1]![2]).toEqual({
+      ...relayed,
+      scan: { id: relayed.scan.id, offset: matches.length }
+    });
+    expect(requestNode.mock.calls[1]![3]).toMatchObject({
+      workspaceId: 'workspace-1',
+      sessionHash: 'session-hash'
+    });
+    const cancelled = { ...result, matches: [], scan: { offset: 0, done: true } };
+    requestNode.mockResolvedValueOnce(cancelled);
+    const other = await app.inject({
+      method: 'POST',
+      url,
+      headers: { ...headers, cookie: `${SESSION_COOKIE_NAME}=other-session` },
+      payload: { ...payload, scan: { id, cancel: true } }
+    });
+    expect(other.json()).toEqual(cancelled);
+    expect(requestNode.mock.calls[2]![2]).toMatchObject({
+      scan: { id: expect.stringMatching(/^[0-9a-f]{64}$/u), cancel: true }
+    });
+    expect(requestNode.mock.calls[2]![2]).not.toMatchObject({ scan: { id: relayed.scan.id } });
+    expect(requestNode.mock.calls[2]![3]).toMatchObject({
+      workspaceId: 'workspace-1',
+      sessionHash: 'other-session-hash'
+    });
+    const legacy = {
+      ...result,
+      matches: [...matches, ...matches],
+      scan: { offset: 200, done: false }
+    };
+    requestNode.mockResolvedValueOnce(legacy);
+    expect((await app.inject({ method: 'POST', url, headers, payload })).json()).toEqual(legacy);
+    requestNode.mockResolvedValueOnce({ ...legacy, matches: [...legacy.matches, matches[0]] });
+    expect((await app.inject({ method: 'POST', url, headers, payload })).json()).toMatchObject({
+      error: { code: 'NODE_RESPONSE_INVALID' }
+    });
+    expect(
+      (await app.inject({ method: 'POST', url, headers, payload: { ...payload, cursor: 'old' } }))
+        .statusCode
+    ).toBe(400);
+    expect(requestNode).toHaveBeenCalledTimes(5);
   });
   it.each([undefined, '', 'modules/tool'])(
     'forwards authenticated fetch with repository scope %s and only its result marker',

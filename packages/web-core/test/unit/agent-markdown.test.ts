@@ -2,6 +2,7 @@ import { createRenderer, createSSRApp, h, nextTick, ref } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DOMPurify from 'dompurify';
+import { MarkdownPreview } from '@myagentroam/markdown-preview';
 
 // Node SSR cannot execute DOMPurify; keep sanitization out of these rendering checks.
 vi.mock('dompurify', () => ({
@@ -234,6 +235,64 @@ describe('AgentMarkdown workspace images', () => {
     expect(html).toContain(`data-workspace-file="${path}"`);
     expect(html).toContain('data-workspace-line="47"');
     expect(html).not.toContain('target="_blank"');
+  });
+
+  it('routes local Markdown heading fragments separately from the Workspace read path', async () => {
+    vi.stubGlobal('window', { location: { origin: 'https://console.example' } });
+    const path = '/project/docs/report.md';
+    const heading = '固定-1-秒窗口与最新-100-条复测';
+    const external = `https://other.example/report.md#${encodeURIComponent(heading)}`;
+    const networkUrl = '//other.example/docs/report.md#L25';
+    const content = `[Plain](${path}) [Section](${path}#${heading}) [Cache](${path}#l2-cache) [Web](${external}) [Network URL](${networkUrl})`;
+    const app = createSSRApp({
+      render: () => h(AgentMarkdown, { content, workspaceRoot: '/project' })
+    });
+    app.use(i18n);
+    const html = await renderToString(app);
+    expect(html).toContain('data-workspace-file="docs/report.md">Plain</a>');
+    expect(html).toContain(
+      `data-workspace-file="docs/report.md" data-workspace-heading="${heading}">Section</a>`
+    );
+    expect(html).toContain('data-workspace-heading="l2-cache">Cache</a>');
+    expect(html).toContain(`href="${external}" target="_blank"`);
+    expect(html).toContain(`href="${networkUrl}" target="_blank"`);
+    expect(await render(content)).not.toContain('data-workspace-heading');
+  });
+
+  it('leaves unresolved local links as text rather than opening browser routes', async () => {
+    const html = await render(
+      '[Invalid](/project/report.md?view=1#heading) [Sandbox](sandbox:bad.md#heading)'
+    );
+    expect(html).toContain('<a>Invalid</a>');
+    expect(html).toContain('<a>Sandbox</a>');
+    expect(html).not.toContain('target="_blank"');
+  });
+
+  it('resolves fragments to headings in the rendered Markdown only', async () => {
+    const html = await render(
+      '[Section](#%E6%A0%87%E9%A2%98-1) [Missing](#absent) [Empty]() [Bare](#)\n\n## 标题\n\n## **标题**'
+    );
+    expect(html).toContain('data-markdown-fragment="标题-1">Section</a>');
+    expect(html).toContain('<h2 data-markdown-heading="标题-1" tabindex="-1">');
+    expect(html).toContain('<a>Missing</a>');
+    expect(html).toContain('<a>Empty</a>');
+    expect(html).toContain('<a>Bare</a>');
+  });
+
+  it('resolves document preview fragments without calling the host file resolver', async () => {
+    const resolveLink = vi.fn();
+    const app = createSSRApp({
+      render: () =>
+        h(MarkdownPreview, {
+          content: '[Jump][toc] [Empty]()\n\n[toc]: #l2-cache\n\n## L2 Cache',
+          resolveLink
+        })
+    });
+    const html = await renderToString(app);
+    expect(html).toContain('data-markdown-fragment="l2-cache">Jump</a>');
+    expect(html).toContain('data-markdown-heading="l2-cache"');
+    expect(html).toContain('<a>Empty</a>');
+    expect(resolveLink).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -1,6 +1,8 @@
 import { createInterface } from 'node:readline';
+import { createQuickJSEngine } from './quickjs-engine.js';
 
-// The worker evaluates only a trusted engine module. Model source is passed as data to that engine.
+// Only QuickJS evaluates model source. Dependency URLs come from the Host at process launch.
+const [, , coreModuleUrl, variantModuleUrl] = process.argv;
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\n');
 const pending = new Map();
@@ -21,17 +23,14 @@ lines.on('line', async (line) => {
       return;
     }
     started = true;
-    const { createCodeModeEngine } = await import(frame.engine.moduleUrl);
-    engine = await createCodeModeEngine(frame.engine.options ?? {});
+    engine = await createQuickJSEngine({ coreModuleUrl, variantModuleUrl });
     const result = await engine.execute({
       code: frame.code,
       tools: frame.tools,
-      catalog: frame.catalog,
+      parameterlessTools: frame.parameterlessTools,
       state: frame.state,
       limits: frame.limits,
       signal: controller.signal,
-      onText: (value, originalBytes) => send({ kind: 'text', value, originalBytes }),
-      onImage: (value) => send({ kind: 'image', value }),
       onYield: () => send({ kind: 'yield' }),
       onObserve: (value) => send({ kind: 'observe', observation: value }),
       onToolCall: (call) =>

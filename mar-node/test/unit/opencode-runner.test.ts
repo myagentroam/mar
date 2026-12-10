@@ -685,6 +685,33 @@ describe('OpenCode Runner', () => {
     ]);
   });
 
+  it('keeps OpenCode history continuation anchored when newer messages change the window offsets', () => {
+    const session = { id: 'source', externalSessionId: 'source' } as NodeAgentSession;
+    const user = (id: string) => ({
+      info: { id, role: 'user' },
+      parts: [{ id: `${id}-text`, type: 'text', text: id }]
+    });
+    const records = [user('first'), user('second'), user('third'), user('fourth')];
+    const read = (messages: readonly unknown[], cursor?: string, olderHistoryTruncated = false) =>
+      openCodeConversationPage(
+        session,
+        messages,
+        { limit: 1, olderHistoryTruncated, ...(cursor === undefined ? {} : { cursor }) },
+        () => undefined
+      );
+    const latest = read(records);
+    const cursor = latest.nextCursor!;
+    const continued = read([...records.slice(1), user('newer')], cursor, true);
+    expect(continued.turns.map(({ rewind }) => rewind?.before)).toEqual(['before:third']);
+    expect(read([records[3]!, user('newer')], cursor, true)).toEqual({
+      turns: [],
+      nextCursor: null,
+      olderHistoryTruncated: true
+    });
+    expect(() => read([user('newer')], cursor, true)).toThrow('NATIVE_TRANSCRIPT_INCOMPLETE');
+    expect(() => read([user('newer')], cursor)).toThrow('EVENT_CURSOR_INVALID');
+  });
+
   it('preserves the final prompt for a non-image attachment from OpenCode history after Node restart', () => {
     const runnerInput =
       'Read the attachment\n\nAttachments available in the Workspace:\n- .mar/temp-files/run/notes.pdf';
@@ -892,8 +919,14 @@ describe('OpenCode Runner', () => {
       ]);
       const group = work.items[1]?.processGroup?.id;
       expect(group).toBeDefined();
-      expect(work.items[2]?.processGroup?.id).toBe(group);
-      if (continuation !== 'new-input') expect(work.items[3]?.processGroup?.id).toBe(group);
+      expect(work.items[2]?.processGroup).toBeUndefined();
+      if (continuation !== 'new-input') {
+        expect(work.items[3]?.processGroup).toMatchObject({
+          isStart: true,
+          id: expect.any(String)
+        });
+        expect(work.items[3]?.processGroup?.id).not.toBe(group);
+      }
       expect(workPage.nextCursor).toBeNull();
     }
   );

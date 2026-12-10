@@ -32,11 +32,6 @@ export type {
 } from './model/usage-observer.js';
 export type { SessionResource } from './session/store/contracts.js';
 export type {
-  CodeModeEngine,
-  CodeModeEngineFactory,
-  CreateCodeModeEngine
-} from './tools/code-mode/engine.js';
-export type {
   ClientToolDefinition,
   McpCatalogTool,
   McpToolCallContext,

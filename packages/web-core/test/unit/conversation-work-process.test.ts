@@ -438,232 +438,78 @@ describe('Latest work process labels', () => {
   });
 });
 
-describe('Installed Compact reasoning prefixes', () => {
-  function snapshot(
-    kind: 'assistant_message' | 'tool_call',
-    state = 'COMPLETED',
-    mode = 'BACKGROUND'
-  ) {
-    const before = item('before', 'reasoning', {
-      status: 'IN_PROGRESS',
-      processGroup: { id: 'prefix', isStart: true },
-      payload: { representation: 'summary', sections: [{ text: 'Prefix reasoning' }] }
-    });
-    const anchor = item('anchor', kind, {
-      ...(kind === 'tool_call' ? { processGroup: { id: 'prefix' } } : {}),
-      payload: kind === 'tool_call' ? { toolName: 'read' } : { text: 'Snapshot anchor' }
-    });
-    const compact = item('compact', 'context_compaction', {
-      status: state === 'WAITING' || state === 'READY' ? 'IN_PROGRESS' : state,
-      payload: {
-        mode,
-        phase: state === 'COMPLETED' ? 'COMPLETED' : 'STARTED',
-        ...(state === 'WAITING' || state === 'READY' ? { stage: state } : {}),
-        anchorItemId: anchor.id
-      }
-    });
-    const after = item('after', 'reasoning', {
-      status: 'IN_PROGRESS',
-      processGroup: { id: 'tail', isStart: true },
-      payload: { representation: 'summary', sections: [{ text: 'Tail reasoning' }] }
-    });
-    return { before, anchor, compact, after, items: [before, anchor, compact, after] };
-  }
-
-  for (const kind of ['assistant_message', 'tool_call'] as const) {
-    for (const mode of ['BACKGROUND', 'BLOCKING']) {
-      it.each(['PENDING', 'IN_PROGRESS', 'READY', 'WAITING', 'COMPLETED', 'FAILED', 'CANCELLED'])(
-        `projects only installed reasoning before a ${mode} ${kind} anchor: %s`,
-        (state) => {
-          const source = snapshot(kind, state, mode);
-          const blocks = conversationWorkProcessBlocks(
-            [turn(source.items)],
-            [{ id: runId, status: 'RUNNING' }]
-          );
-          const prefix = processBlock(blocks, 'prefix');
-          expect(prefix).toMatchObject({
-            sealed: true,
-            active: state !== 'COMPLETED',
-            status: state === 'COMPLETED' ? 'completed' : 'running'
-          });
-          expect(prefix.preview?.text).toBe(state === 'COMPLETED' ? undefined : 'Prefix reasoning');
-          expect(processBlock(blocks, 'tail')).toMatchObject({
-            active: true,
-            preview: { text: 'Tail reasoning' }
-          });
-          expect(prefix.entries[0]?.displayItem).toMatchObject({
-            type: 'reasoning_group',
-            preview: { text: 'Prefix reasoning' },
-            items: [{ status: 'IN_PROGRESS' }]
-          });
-          const showsCompact =
-            state !== 'READY' &&
-            (mode === 'BLOCKING' || state === 'COMPLETED' || state === 'WAITING');
-          expect(
-            blocks.flatMap((block) => block.entries.map((entry) => entry.displayItem.id))
-          ).toEqual(
-            source.items
-              .filter((entry) => showsCompact || entry !== source.compact)
-              .map((entry) => entry.id)
-          );
-          expect(source.before.status).toBe('IN_PROGRESS');
-        }
-      );
-    }
-  }
-
-  it('does not display a ready candidate whose status was finalized by the Run', () => {
-    const { before, anchor, compact, after } = snapshot('tool_call', 'READY');
-    const blocks = conversationWorkProcessBlocks([
-      turn([before, anchor, { ...compact, status: 'COMPLETED' }, after], { status: 'SUCCEEDED' })
-    ]);
-    expect(
-      blocks.flatMap((block) => block.entries.map(({ displayItem }) => displayItem.id))
-    ).toEqual([before.id, anchor.id, after.id]);
+describe('Node-projected Compact boundaries', () => {
+  const prefix = item('before', 'reasoning', {
+    processGroup: { id: 'prefix', isStart: true },
+    payload: { sections: [{ text: 'Work before installation' }] }
   });
-
-  it('keeps a pending tool active when its earlier reasoning prefix is installed', () => {
-    const source = snapshot('tool_call');
-    const anchor = { ...source.anchor, status: 'IN_PROGRESS' };
-    const prefix = processBlock(
-      conversationWorkProcessBlocks(
-        [turn([source.before, anchor, source.compact, source.after])],
-        [{ id: runId, status: 'RUNNING' }]
-      ),
-      'prefix'
-    );
-    expect(prefix).toMatchObject({ active: true, status: 'executing' });
-    expect(prefix.preview).toBeUndefined();
-    expect(anchor.status).toBe('IN_PROGRESS');
+  const tail = item('after', 'reasoning', {
+    processGroup: { id: 'tail', isStart: true },
+    payload: { sections: [{ text: 'Work after installation' }] }
   });
+  const runs = [{ id: runId, status: 'RUNNING' }];
 
-  it('seals the installed prefix before any tail work arrives and keeps the tail active', () => {
-    const { before, anchor, compact, after } = snapshot('tool_call');
-    const records = [before, anchor, compact, after];
-    const runs = [{ id: runId, status: 'RUNNING' }];
-    const beforeTail = conversationWorkProcessBlocks([turn(records.slice(0, 3))], runs);
-    expect(beforeTail[0]).toMatchObject({ groupId: 'prefix', active: false, sealed: true });
-    expect(beforeTail[0]?.preview).toBeUndefined();
-    const all = conversationWorkProcessBlocks([turn(records)], runs);
-    expect(all.map(({ groupId }) => groupId)).toEqual(['prefix', undefined, 'tail']);
-    expect(all[0]?.id).toBe(beforeTail[0]?.id);
-    expect(all[2]).toMatchObject({
-      active: true,
-      sealed: false,
-      preview: { text: 'Tail reasoning' },
-      latestWork: { id: after.id }
-    });
-  });
-
-  it.each(['missing', 'later', 'other-run', 'other-session'])(
-    'does not infer installation from an anchor that is %s',
-    (invalid) => {
-      const source = snapshot('assistant_message');
-      const turns =
-        invalid === 'other-run' || invalid === 'other-session'
-          ? [
-              turn([source.before, source.anchor], {
-                ...(invalid === 'other-run'
-                  ? { runId: 'other-run' }
-                  : { sessionId: 'other-session' })
-              }),
-              turn([source.compact, source.after], { id: 'segment-2' })
-            ]
-          : [
-              turn(
-                invalid === 'later'
-                  ? [source.before, source.compact, source.anchor, source.after]
-                  : [source.before, source.compact, source.after]
-              )
-            ];
-      const prefix = processBlock(
-        conversationWorkProcessBlocks(turns, [
-          { id: runId, status: 'RUNNING' },
-          { id: 'other-run', status: 'RUNNING' }
-        ]),
-        'prefix'
-      );
-      expect(prefix).toMatchObject({ active: true, preview: { text: 'Prefix reasoning' } });
-    }
-  );
-
-  it('does not complete an unrelated earlier process in the same run', () => {
-    const source = snapshot('assistant_message');
-    const earlier = item('earlier', 'reasoning', {
-      status: 'IN_PROGRESS',
-      processGroup: { id: 'earlier-process', isStart: true },
-      payload: { representation: 'summary', sections: [{ text: 'Earlier process reasoning' }] }
-    });
-    const boundary = item('earlier-anchor', 'assistant_message', {
-      payload: { text: 'Earlier reply' }
-    });
-    const blocks = conversationWorkProcessBlocks(
-      [turn([earlier, boundary, ...source.items])],
-      [{ id: runId, status: 'RUNNING' }]
-    );
-    expect(processBlock(blocks, 'earlier-process')).toMatchObject({
-      active: true,
-      preview: { text: 'Earlier process reasoning' }
-    });
-    expect(processBlock(blocks, 'prefix').active).toBe(false);
-  });
-
-  it('does not use another turn as the installed anchor scope in the same run', () => {
-    const source = snapshot('tool_call');
-    const blocks = conversationWorkProcessBlocks(
-      [
-        turn([source.before, source.anchor], { id: 'first-turn' }),
-        turn([source.compact, source.after], { id: 'second-turn' })
-      ],
-      [{ id: runId, status: 'RUNNING' }]
-    );
-    expect(processBlock(blocks, 'prefix')).toMatchObject({
-      active: true,
-      preview: { text: 'Prefix reasoning' }
-    });
-  });
-
-  it.each([false, true])(
-    'completes the installed prefix across Segments after consecutive prose: %s',
-    (hasEarlierReply) => {
-      const source = snapshot('assistant_message');
-      const earlierReply = item('earlier-reply', 'assistant_message', {
-        payload: { text: 'Earlier part of the reply' }
+  it.each(['before', 'not-on-this-page'])(
+    'uses the installed boundary and authoritative groups regardless of anchor %s',
+    (anchorItemId) => {
+      const compact = item('compact', 'context_compaction', {
+        payload: { mode: 'BACKGROUND', phase: 'COMPLETED', anchorItemId }
       });
-      const prefix = [source.before, ...(hasEarlierReply ? [earlierReply] : []), source.anchor];
-      const blocks = conversationWorkProcessBlocks(
-        [
-          turn(prefix, { id: 'segment-0', turnId: 'logical-turn' }),
-          turn([source.compact, source.after], { id: 'segment-1', turnId: 'logical-turn' })
-        ],
-        [{ id: runId, status: 'RUNNING' }]
+      const during = item('during', 'reasoning', {
+        processGroup: { id: 'prefix' },
+        payload: { sections: [{ text: 'Work during preparation' }] }
+      });
+      const older = turn([prefix, during], { id: 'segment-0', turnId: 'logical-turn' });
+      const current = turn([compact, tail], { id: 'segment-1', turnId: 'logical-turn' });
+      const { blocks, metadataBlocks } = conversationWorkProcessProjection(
+        [older, current],
+        [current],
+        runs
       );
-      expect(processBlock(blocks, 'prefix')).toMatchObject({ active: false, status: 'completed' });
-      expect(processBlock(blocks, 'prefix').preview).toBeUndefined();
+      expect(processBlock(metadataBlocks, 'prefix')).toMatchObject({ sealed: true, active: false });
+      expect(blocks.map(({ groupId }) => groupId)).toEqual([undefined, 'tail']);
       expect(processBlock(blocks, 'tail')).toMatchObject({ active: true });
+      const all = conversationWorkProcessBlocks([older, current], runs);
+      expect(all[0]?.entries[0]?.displayItem).toMatchObject({
+        type: 'reasoning_group',
+        items: [{ id: prefix.id }, { id: during.id }]
+      });
     }
   );
 
-  it('uses received anchors even before they mount, and re-evaluates a newly received prefix', () => {
-    const source = snapshot('assistant_message');
-    const runs = [{ id: runId, status: 'RUNNING' }];
-    const missing = conversationWorkProcessProjection(
-      [turn([source.before, source.compact, source.after])],
-      [turn([source.after])],
-      runs
-    );
-    expect(processBlock(missing.metadataBlocks, 'prefix').active).toBe(true);
-    const received = conversationWorkProcessProjection(
-      [turn(source.items)],
-      [turn([source.after])],
-      runs
-    );
-    expect(processBlock(received.metadataBlocks, 'prefix')).toMatchObject({
-      active: false,
-      status: 'completed'
+  it('seals the prefix immediately without waiting for tail work', () => {
+    const compact = item('compact', 'context_compaction', {
+      payload: { mode: 'BACKGROUND', phase: 'COMPLETED' }
     });
-    expect(processBlock(received.metadataBlocks, 'prefix').preview).toBeUndefined();
-    expect(processBlock(received.blocks, 'tail').active).toBe(true);
+    const blocks = conversationWorkProcessBlocks([turn([prefix, compact])], runs);
+    expect(blocks.map(({ groupId }) => groupId)).toEqual(['prefix', undefined]);
+    expect(processBlock(blocks, 'prefix')).toMatchObject({ sealed: true, active: false });
+    const tool = item('tool', 'tool_call', {
+      status: 'IN_PROGRESS',
+      processGroup: { id: 'prefix' },
+      payload: { toolName: 'read' }
+    });
+    const withTool = conversationWorkProcessBlocks([turn([prefix, tool, compact, tail])], runs);
+    expect(processBlock(withTool, 'prefix')).toMatchObject({ sealed: true, active: true });
+    expect(processBlock(withTool, 'tail')).toMatchObject({ sealed: false, active: true });
+  });
+
+  it.each([
+    ['BACKGROUND', 'COMPLETED', 'READY', false],
+    ['BLOCKING', 'IN_PROGRESS', 'WAITING', true],
+    ['BLOCKING', 'COMPLETED', 'WAITING', false],
+    ['BLOCKING', 'FAILED', 'WAITING', true],
+    ['BLOCKING', 'CANCELLED', 'WAITING', true]
+  ] as const)('does not seal at an uninstalled %s %s %s item', (mode, status, stage, shown) => {
+    const compact = item('compact', 'context_compaction', {
+      status,
+      payload: { mode, phase: 'STARTED', stage }
+    });
+    const blocks = conversationWorkProcessBlocks([turn([prefix, compact])], runs);
+    expect(blocks.map(({ groupId }) => groupId)).toEqual(
+      shown ? ['prefix', undefined] : ['prefix']
+    );
+    expect(processBlock(blocks, 'prefix')).toMatchObject({ sealed: false, active: true });
   });
 });
 

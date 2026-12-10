@@ -76,6 +76,8 @@ export interface ConversationItemPage {
 }
 
 export interface NodeConversationItem {
+  /** Internal persisted identity for resolving a search hit to its canonical Item. */
+  readonly historyRecordId?: string;
   /** Runner-owned canonical source identity; internal, not a transport or storage field. */
   readonly sourceItemId?: string;
   readonly processGroup?: { readonly id: string; readonly isStart?: true };
