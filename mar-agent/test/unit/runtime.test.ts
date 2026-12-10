@@ -501,6 +501,7 @@ class HostedExecResourceAdapter implements ModelAdapter {
         arguments: {
           command: `${JSON.stringify(process.execPath)} -e "setInterval(() => {}, 1000)"`,
           cwd: 'output',
+          yieldMs: 0,
           timeoutMs: 30_000
         }
       };
@@ -3211,27 +3212,35 @@ describe('agent runtime', () => {
       },
       () => adapter
     );
-    const session = await agent.createSession({
-      workspace: '/workspace',
-      title: 'Hosted resources'
-    });
+    try {
+      const session = await agent.createSession({
+        workspace: '/workspace',
+        title: 'Hosted resources'
+      });
+      expect((await session.run({ prompt: 'Start the process.' }).result()).status).toBe(
+        'completed'
+      );
+      expect((await session.run({ prompt: 'Resume the process.' }).result()).status).toBe(
+        'completed'
+      );
+      expect(JSON.stringify(adapter.requests[2]!.messages)).not.toContain(
+        '# Retained Session resources'
+      );
+      expect((await session.compact().result()).status).toBe('completed');
+      expect((await session.run({ prompt: 'Resume after Compact.' }).result()).status).toBe(
+        'completed'
+      );
 
-    await session.run({ prompt: 'Start the process.' }).result();
-    await session.run({ prompt: 'Resume the process.' }).result();
-    expect(JSON.stringify(adapter.requests[2]!.messages)).not.toContain(
-      '# Retained Session resources'
-    );
-    expect((await session.compact().result()).status).toBe('completed');
-    await session.run({ prompt: 'Resume after Compact.' }).result();
-
-    const resumedRequest = adapter.requests.at(-1)!;
-    const resumedContext = resumedRequest.messages.map((message) => message.content).join('\n');
-    expect(resumedRequest.system).not.toContain('# Retained Session resources');
-    expect(resumedContext).toContain('# Retained Session resources');
-    expect(JSON.stringify(resumedRequest.messages)).toContain('/workspace/output');
-    expect(resumedContext).not.toContain(physicalWorkspace);
-    expect(resumedContext).not.toContain(physicalOutput);
-    await agent.dispose();
+      const resumedRequest = adapter.requests.at(-1)!;
+      const resumedContext = resumedRequest.messages.map((message) => message.content).join('\n');
+      expect(resumedRequest.system).not.toContain('# Retained Session resources');
+      expect(resumedContext).toContain('# Retained Session resources');
+      expect(resumedContext).toContain('; status: running; cwd: /workspace/output;');
+      expect(resumedContext).not.toContain(physicalWorkspace);
+      expect(resumedContext).not.toContain(physicalOutput);
+    } finally {
+      await agent.dispose();
+    }
   });
 
   it('runs an explore subagent through the external extension', async () => {

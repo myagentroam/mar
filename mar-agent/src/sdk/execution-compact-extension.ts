@@ -1,5 +1,6 @@
 import {
   compactExtensionMessages,
+  compactExtensionUserInputs,
   compactExtensionResult,
   compactExtensionDiagnostic,
   type ExtensionCompactContext,
@@ -46,6 +47,7 @@ export function createExecutionCompactExtension(ports: {
             messages: compactExtensionMessages(history),
             ...(focus === undefined ? {} : { focus }),
             summaryTokenBudget,
+            userInputs: compactExtensionUserInputs(history),
             getPrompt: compactionPrompt,
             reportModelUsage: ports.reportUsage,
             reportDiagnostic: async (value: ExtensionCompactDiagnostic) => {

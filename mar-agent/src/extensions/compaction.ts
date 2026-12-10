@@ -10,6 +10,12 @@ import type { SessionModelMessage as ModelMessage } from '../session/model-reque
 import type { ModelUsage } from '../model/contracts.js';
 import { countModelTokens } from '../runtime/token-budget.js';
 
+/** @deprecated Use the full evidence in `ExtensionCompactContext.messages`. */
+export interface CompactUserInput {
+  readonly content: string;
+  readonly source?: NonNullable<ModelMessage['metadata']>['source'];
+}
+
 export interface ExtensionCompactMessage {
   readonly role: 'user' | 'assistant' | 'tool' | 'tool_call';
   readonly content: string;
@@ -29,10 +35,38 @@ export interface ExtensionCompactContext {
   readonly focus?: string;
   /** Output budget for the model generating the handoff. */
   readonly summaryTokenBudget: number;
+  /** @deprecated Use `messages` to interpret inputs alongside responses and tool evidence. */
+  readonly userInputs?: readonly CompactUserInput[];
   /** Return the default compaction instructions used by Core, independent of model configuration. */
   readonly getPrompt: () => string;
   /** Private, bounded telemetry only; reporting never changes the generation result. */
   readonly reportDiagnostic?: (diagnostic: ExtensionCompactDiagnostic) => Promise<void>;
+}
+
+/** @deprecated Return the handoff directly; historical excerpts without corrections can mislead. */
+export function composeCompactSummary(
+  summary: string,
+  _inputs: readonly CompactUserInput[],
+  _budget: { readonly maxMessages: number; readonly maxTokens: number }
+): string {
+  return summary;
+}
+
+/** Preserve the legacy evidence field for installed extensions, not for summary assembly. */
+export function compactExtensionUserInputs(
+  history: readonly ModelMessage[]
+): readonly CompactUserInput[] {
+  const inputs: CompactUserInput[] = [];
+  for (let index = history.length - 1; index >= 0; index--) {
+    const message = history[index]!;
+    if (message.contextKind === 'summary') break;
+    if (message.role !== 'user' || message.contextKind !== undefined || !message.content) continue;
+    inputs.push({
+      content: message.content,
+      ...(message.metadata ? { source: message.metadata.source } : {})
+    });
+  }
+  return freeze(inputs.reverse());
 }
 
 /** Copy only neutral evidence; a hook never receives provider payloads or history ownership. */

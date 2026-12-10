@@ -13,6 +13,7 @@ import {
 } from '../../src/index.js';
 import { createAgentWithAdapter } from '../../src/sdk/agent.js';
 import type { Agent } from '../../src/sdk/types.js';
+import { composeCompactSummary } from '../../src/extensions.js';
 import type {
   ExtensionSource,
   AgentExtension,
@@ -739,9 +740,12 @@ describe('Core compact generation extension', () => {
     }
   );
 
-  it('commits only the extension summary for manual compact without a model summary request', async () => {
-    const compact = compactExtension(() => ({
-      summary: 'EXTENSION_HANDOFF durable parser state',
+  it('commits only the handoff when a legacy extension uses the Compact composer', async () => {
+    const compact = compactExtension(({ userInputs }) => ({
+      summary: composeCompactSummary('EXTENSION_HANDOFF durable parser state', userInputs!, {
+        maxMessages: 20,
+        maxTokens: 10_000
+      }),
       usage: { inputTokens: 40, outputTokens: 6 }
     }));
     const f = await compactFixture({
@@ -766,7 +770,8 @@ describe('Core compact generation extension', () => {
       )
     ).toBe(true);
     expect(Object.isFrozen(context)).toBe(true);
-    expect(context).not.toHaveProperty('userInputs');
+    expect(context.userInputs).toEqual([{ content: 'seed objective', source: 'user' }]);
+    expect(Object.isFrozen(context.userInputs)).toBe(true);
     expect(context).not.toHaveProperty('contextWindowTokens');
     expect(Object.isFrozen(context.messages)).toBe(true);
     expect(Object.isFrozen(context.messages[0])).toBe(true);
@@ -800,7 +805,10 @@ describe('Core compact generation extension', () => {
       'completed'
     );
     expect(f.adapter.requests.filter((request) => request.toolChoice === 'none')).toHaveLength(0);
-    expect(JSON.stringify(f.adapter.requests.at(-1)!.messages)).toContain('EXTENSION_HANDOFF');
+    const resumedRequest = f.adapter.requests.at(-1)!;
+    expect(
+      resumedRequest.messages.find(({ contextKind }) => contextKind === 'summary')?.content
+    ).toMatch(/\n\nEXTENSION_HANDOFF durable parser state$/u);
   });
 
   it('uses the extension for automatic compact, keeps sanitised context and lets the model continue', async () => {

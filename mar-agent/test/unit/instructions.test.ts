@@ -986,9 +986,10 @@ describe('AGENTS model context', () => {
     const { home, workspace } = await fixture('mar-resources-compact-resume-');
     const store = await JsonlSessionStore.open(home);
     const stored = await store.createSession({ workspace, title: 'Resources' });
-    await store.compact(stored.id, {
-      summary: '# Retained Session resources\n- processId: stale-process; status: running'
-    });
+    const legacySummary =
+      '## Recent user messages (from the summary snapshot, in message order)\n- Old request\n\n' +
+      '## Compact content\n# Retained Session resources\n- processId: stale-process; status: running';
+    await store.compact(stored.id, { summary: legacySummary });
     await store.close();
     const adapter = new RecordingAdapter();
     const agent = await createMarAgent(
@@ -1007,8 +1008,11 @@ describe('AGENTS model context', () => {
       await agent.dispose();
     }
 
-    const contents = adapter.requests[0]!.messages.map((message) => message.content);
-    expect(contents.some((content) => content.includes('stale-process'))).toBe(true);
+    const messages = adapter.requests[0]!.messages;
+    const contents = messages.map((message) => message.content);
+    expect(
+      messages.find(({ contextKind }) => contextKind === 'summary')?.content.endsWith(legacySummary)
+    ).toBe(true);
     expect(contents.join('\n')).not.toContain(
       'The previously provided retained Session resources no longer apply.'
     );

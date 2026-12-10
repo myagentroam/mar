@@ -1,4 +1,6 @@
+export { composeCompactSummary } from './extensions/compaction.js';
 export type {
+  CompactUserInput,
   ExtensionCompactContext,
   ExtensionCompactDiagnostic,
   ExtensionCompactMessage,
