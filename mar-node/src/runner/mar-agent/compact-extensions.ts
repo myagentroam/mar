@@ -6,12 +6,11 @@ import {
   type AgentModelConfiguration,
   type AgentReasoningEffort
 } from '@myagentroam/agent';
-import {
-  composeCompactSummary,
-  type ExtensionCompactContext,
-  type ExtensionCompactDiagnostic,
-  type ExtensionCompactResult,
-  type ExtensionSource
+import type {
+  ExtensionCompactContext,
+  ExtensionCompactDiagnostic,
+  ExtensionCompactResult,
+  ExtensionSource
 } from '@myagentroam/agent/extensions';
 import { marAgentRuntimeCompactConfigurationSchema } from '@myagentroam/protocol';
 import type { MarAgentRuntimeModelConfiguration } from '@myagentroam/protocol';
@@ -190,11 +189,8 @@ export async function generateMarAgentCompact(
     });
     await report(result ? 'SUCCEEDED' : 'DECLINED', result ? undefined : 'MODEL_INCOMPLETE');
     if (!result) return undefined;
-    const summary = composeCompactSummary(result.text, context.userInputs ?? [], {
-      maxMessages: 20,
-      maxTokens: 10_000
-    });
-    return { summary, ...(result.usage === undefined ? {} : { usage: result.usage }) };
+    // Match native Compact: pass on the handoff, not a separate list of past requests.
+    return { summary: result.text, ...(result.usage === undefined ? {} : { usage: result.usage }) };
   } catch (error) {
     signal.throwIfAborted();
     if (error instanceof AgentError) {

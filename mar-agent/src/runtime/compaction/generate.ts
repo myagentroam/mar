@@ -15,9 +15,7 @@ import { shouldUseNativeCompaction, type AuthoritativeModelUsage } from '../cont
 import {
   buildCompactionInput,
   buildCompactionMessages,
-  buildNativeCompactionMessages,
-  compactUserInputs,
-  composeCompactSummary
+  buildNativeCompactionMessages
 } from './history.js';
 import type { CompactionOperation } from './operation.js';
 
@@ -154,12 +152,7 @@ export async function generateCompactionCandidate(
       throw error;
     }
     if (!summary) throw new AgentError('MAR_AGENT_COMPACT_FAILED', 'Automatic compact failed.');
-    return {
-      summary: composeCompactSummary(summary, compactUserInputs(snapshot.history), {
-        maxMessages: 20,
-        maxTokens: Math.min(10_000, Math.floor(snapshot.contextWindowTokens / 8))
-      }),
-      ...(usage === undefined ? {} : { usage })
-    };
+    // User excerpts without the actions and corrections they prompted can mislead continuation.
+    return { summary, ...(usage === undefined ? {} : { usage }) };
   }
 }

@@ -645,23 +645,20 @@ describe('MAR Agent compact extension', () => {
     expect(handler).toBeTypeOf('function');
     generateModelText.mockResolvedValueOnce({ text: 'extension summary' });
     const signal = new AbortController().signal;
-    const result = (await handler?.(
-      compactContext({
-        userInputs: [{ content: 'Snapshot-only user request' }]
-      }),
-      { signal }
-    )) as {
-      summary: string;
+    const input = {
+      ...compactContext(),
+      // Even a legacy caller's separately supplied excerpts are not part of the handoff.
+      userInputs: [{ content: 'Snapshot-only user request' }]
     };
-    expect(result).toEqual({
-      summary:
-        '## Recent user messages (from the summary snapshot, in message order)\n- Snapshot-only user request\n\n## Compact content\nextension summary'
-    });
-    expect((generateModelText.mock.calls.at(-1)![0] as { signal: AbortSignal }).signal).toBe(
-      signal
-    );
-    expect((generateModelText.mock.calls.at(-1)![0] as { model: { id: string } }).model.id).toBe(
-      'compact-model'
+    const result = await handler?.(input, { signal });
+    expect(result).toEqual({ summary: 'extension summary' });
+    const request = generateModelText.mock.calls.at(-1)![0];
+    expect(request.signal).toBe(signal);
+    expect(request.model.id).toBe('compact-model');
+    expect(request.messages[0].content).toBe(
+      buildCompactEvidence(input.messages, {
+        maxTokens: Number.MAX_SAFE_INTEGER
+      })
     );
   });
 

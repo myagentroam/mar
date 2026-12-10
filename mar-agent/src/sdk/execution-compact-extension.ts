@@ -1,6 +1,5 @@
 import {
   compactExtensionMessages,
-  compactExtensionUserInputs,
   compactExtensionResult,
   compactExtensionDiagnostic,
   type ExtensionCompactContext,
@@ -47,7 +46,6 @@ export function createExecutionCompactExtension(ports: {
             messages: compactExtensionMessages(history),
             ...(focus === undefined ? {} : { focus }),
             summaryTokenBudget,
-            userInputs: compactExtensionUserInputs(history),
             getPrompt: compactionPrompt,
             reportModelUsage: ports.reportUsage,
             reportDiagnostic: async (value: ExtensionCompactDiagnostic) => {
@@ -66,7 +64,7 @@ export function createExecutionCompactExtension(ports: {
       compaction.signal.throwIfAborted();
       const handled = compactExtensionResult(
         result,
-        // Bound the complete foreign handoff, not its generator's body or quote allocation.
+        // Validate the final text independently of the suggested model output budget.
         Math.min(20_000, ports.contextWindowTokens)
       );
       await compaction.finishExtension(

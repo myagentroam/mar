@@ -21,7 +21,6 @@ import type {
 import type { ExtensionOperationContext } from '../../src/extensions/operation.js';
 import {
   compactExtensionResult,
-  composeCompactSummary,
   type ExtensionCompactContext,
   type ExtensionCompactResult
 } from '../../src/extensions/compaction.js';
@@ -687,29 +686,22 @@ describe('Core compact generation extension', () => {
     expect(handoff?.content.endsWith(summary)).toBe(true);
   });
 
-  it('accepts a bounded final extension handoff independently of the SDK quote budget', async () => {
-    const prompt = `User evidence: ${'x'.repeat(24_000)}`;
-    const compact = compactExtension((context) => ({
-      summary: composeCompactSummary('EXTERNAL_BODY', context.userInputs!, {
-        maxMessages: 20,
-        maxTokens: 10_000
-      })
-    }));
+  it('accepts a bounded final extension handoff beyond the suggested output budget', async () => {
+    const summary = `Verified evidence:\n${'fact '.repeat(1_000)}\nContinue from checked state.`;
+    const compact = compactExtension(() => ({ summary }));
     const f = await compactFixture({
       extensions: [compact.extension],
       model: { contextWindowTokens: 16_000, maxOutputTokens: 1_000 },
       script: (request) =>
         request.toolChoice === 'none' ? modelSummary('UNEXPECTED_FALLBACK') : answer('seeded')
     });
-    expect((await f.session.run({ prompt }).result()).status).toBe('completed');
+    expect((await f.session.run({ prompt: 'Seed history' }).result()).status).toBe('completed');
     expect((await f.session.compact().result()).status).toBe('completed');
     expect(f.adapter.requests.some(({ toolChoice }) => toolChoice === 'none')).toBe(false);
     const checkpoint = (await readRecords(f.home, f.session.id)).find(
       ({ type }) => type === 'compact.completed'
     );
-    expect(checkpoint?.payload.summary).toContain(
-      `- ${prompt}\n\n## Compact content\nEXTERNAL_BODY`
-    );
+    expect(checkpoint?.payload.summary).toBe(summary);
   });
 
   it.each(['manual', 'automatic'] as const)(
@@ -774,8 +766,7 @@ describe('Core compact generation extension', () => {
       )
     ).toBe(true);
     expect(Object.isFrozen(context)).toBe(true);
-    expect(context.userInputs).toEqual([{ content: 'seed objective', source: 'user' }]);
-    expect(Object.isFrozen(context.userInputs)).toBe(true);
+    expect(context).not.toHaveProperty('userInputs');
     expect(context).not.toHaveProperty('contextWindowTokens');
     expect(Object.isFrozen(context.messages)).toBe(true);
     expect(Object.isFrozen(context.messages[0])).toBe(true);
@@ -997,7 +988,7 @@ describe('Core compact generation extension', () => {
     expect(checkpoints).toHaveLength(1);
     expect(checkpoints[0]).toMatchObject({
       payload: {
-        summary: expect.stringContaining('- seed\n\n## Compact content\nMANUAL_DEFAULT_SUMMARY'),
+        summary: 'MANUAL_DEFAULT_SUMMARY',
         automatic: false
       }
     });

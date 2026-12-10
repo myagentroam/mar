@@ -2723,7 +2723,7 @@ describe('agent runtime', () => {
         expect.objectContaining({
           type: 'compact.completed',
           payload: expect.objectContaining({
-            summary: expect.stringContaining('- first\n\n- second\n\n## Compact content\nanswer-3'),
+            summary: 'answer-3',
             boundarySequence: expect.any(Number),
             automatic: false,
             modelId: model.id
@@ -2769,8 +2769,8 @@ describe('agent runtime', () => {
     const latestSummary = lastRequest.messages.find(
       ({ contextKind }) => contextKind === 'summary'
     )?.content;
-    expect(latestSummary).toContain('- after compact');
-    expect(latestSummary).not.toContain('- first');
+    expect(latestSummary?.endsWith('\n\nanswer-5')).toBe(true);
+    expect(latestSummary).not.toContain('after compact');
     expect(lastRequest.messages.map((message) => message.content).join('\n')).not.toContain(
       'Keep task facts'
     );
@@ -4109,11 +4109,12 @@ describe('agent runtime', () => {
     expect(continuedRequest.messages[1]?.content).toContain('processId: retained-process');
     expect(continuedRequest.messages[2]?.content).toContain(`<cwd>${workspace}</cwd>`);
     expect(continuedRequest.messages[3]).toMatchObject({ contextKind: 'summary' });
-    expect(continuedRequest.messages[3]?.content).toContain(
-      '- inspect the large file only as far as useful'
+    expect(continuedRequest.messages[3]?.content.endsWith('\n\nbounded exploration summary')).toBe(
+      true
     );
-    expect(continuedRequest.messages[3]?.content).toContain('bounded exploration summary');
+    expect(continuedRequest.messages[3]?.content).not.toContain('inspect the large file');
     const compactRequest = adapter.requests.find((request) => request.toolChoice === 'none')!;
+    expect(JSON.stringify(compactRequest.messages)).toContain('inspect the large file');
     expect(JSON.stringify(compactRequest.messages)).not.toContain('<mar_environment>');
     expect(JSON.stringify(compactRequest.messages)).not.toContain('retained-process');
     expect(
@@ -4762,7 +4763,7 @@ describe('agent runtime', () => {
       expect.objectContaining({
         type: 'compact.completed',
         payload: expect.objectContaining({
-          summary: expect.stringContaining('## Compact content\nswitched model summary'),
+          summary: 'switched model summary',
           automatic: true,
           modelId: targetModel.id
         })

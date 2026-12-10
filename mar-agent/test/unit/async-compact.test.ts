@@ -21,7 +21,6 @@ import { compactSnapshotAnchor } from '../../src/runtime/compaction/retained-con
 import { captureExecutionContext } from './support/checkpoint-context.js';
 import * as worldState from '../../src/runtime/context/world-state.js';
 import { ContextGcRuntime } from '../../src/runtime/context/gc-runtime.js';
-import { composeCompactSummary } from '../../src/extensions.js';
 
 const configuration: AgentModelConfiguration = {
   id: 'test',
@@ -202,12 +201,7 @@ describe('asynchronous Compact', () => {
           expect(snapshot.messages.some(({ content }) => content === snapshotText)).toBe(true);
           expect(snapshot.messages.some(({ content }) => content === 'New work')).toBe(true);
           expect(snapshot.messages.some(({ callId }) => callId?.startsWith('suffix-'))).toBe(false);
-          return {
-            summary: composeCompactSummary('FIXED_HANDOFF', snapshot.userInputs!, {
-              maxMessages: 1,
-              maxTokens: 500
-            })
-          };
+          return { summary: 'FIXED_HANDOFF' };
         }
       );
       await f.closeRecentRollouts(8);
@@ -216,11 +210,12 @@ describe('asynchronous Compact', () => {
       const assertTail = (messages: ModelRequest['messages']) => {
         const summaries = messages.filter(({ contextKind }) => contextKind === 'summary');
         expect(summaries).toHaveLength(1);
-        expect(summaries[0]!.content).toContain('- New work\n\n## Compact content\nFIXED_HANDOFF');
+        expect(summaries[0]!.content.endsWith('\n\nFIXED_HANDOFF')).toBe(true);
+        expect(summaries[0]!.content).not.toContain('New work');
         expect(messages.filter(({ content }) => content === snapshotText)).toHaveLength(
           backfill ? 1 : 0
         );
-        // The fixed handoff can quote a user message whose rollout is backfilled intact.
+        // A rollout is backfilled as original context, not as a user-only excerpt.
         expect(messages.filter(({ content }) => content === 'New work')).toHaveLength(
           backfill ? 1 : 0
         );
