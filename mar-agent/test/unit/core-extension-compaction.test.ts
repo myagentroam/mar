@@ -13,6 +13,7 @@ import {
 } from '../../src/index.js';
 import { createAgentWithAdapter } from '../../src/sdk/agent.js';
 import type { Agent } from '../../src/sdk/types.js';
+import { composeCompactSummary } from '../../src/extensions.js';
 import type {
   ExtensionSource,
   AgentExtension,
@@ -21,7 +22,6 @@ import type {
 import type { ExtensionOperationContext } from '../../src/extensions/operation.js';
 import {
   compactExtensionResult,
-  composeCompactSummary,
   type ExtensionCompactContext,
   type ExtensionCompactResult
 } from '../../src/extensions/compaction.js';
@@ -687,29 +687,22 @@ describe('Core compact generation extension', () => {
     expect(handoff?.content.endsWith(summary)).toBe(true);
   });
 
-  it('accepts a bounded final extension handoff independently of the SDK quote budget', async () => {
-    const prompt = `User evidence: ${'x'.repeat(24_000)}`;
-    const compact = compactExtension((context) => ({
-      summary: composeCompactSummary('EXTERNAL_BODY', context.userInputs!, {
-        maxMessages: 20,
-        maxTokens: 10_000
-      })
-    }));
+  it('accepts a bounded final extension handoff beyond the suggested output budget', async () => {
+    const summary = `Verified evidence:\n${'fact '.repeat(1_000)}\nContinue from checked state.`;
+    const compact = compactExtension(() => ({ summary }));
     const f = await compactFixture({
       extensions: [compact.extension],
       model: { contextWindowTokens: 16_000, maxOutputTokens: 1_000 },
       script: (request) =>
         request.toolChoice === 'none' ? modelSummary('UNEXPECTED_FALLBACK') : answer('seeded')
     });
-    expect((await f.session.run({ prompt }).result()).status).toBe('completed');
+    expect((await f.session.run({ prompt: 'Seed history' }).result()).status).toBe('completed');
     expect((await f.session.compact().result()).status).toBe('completed');
     expect(f.adapter.requests.some(({ toolChoice }) => toolChoice === 'none')).toBe(false);
     const checkpoint = (await readRecords(f.home, f.session.id)).find(
       ({ type }) => type === 'compact.completed'
     );
-    expect(checkpoint?.payload.summary).toContain(
-      `- ${prompt}\n\n## Compact content\nEXTERNAL_BODY`
-    );
+    expect(checkpoint?.payload.summary).toBe(summary);
   });
 
   it.each(['manual', 'automatic'] as const)(
@@ -747,9 +740,12 @@ describe('Core compact generation extension', () => {
     }
   );
 
-  it('commits only the extension summary for manual compact without a model summary request', async () => {
-    const compact = compactExtension(() => ({
-      summary: 'EXTENSION_HANDOFF durable parser state',
+  it('commits only the handoff when a legacy extension uses the Compact composer', async () => {
+    const compact = compactExtension(({ userInputs }) => ({
+      summary: composeCompactSummary('EXTENSION_HANDOFF durable parser state', userInputs!, {
+        maxMessages: 20,
+        maxTokens: 10_000
+      }),
       usage: { inputTokens: 40, outputTokens: 6 }
     }));
     const f = await compactFixture({
@@ -809,7 +805,10 @@ describe('Core compact generation extension', () => {
       'completed'
     );
     expect(f.adapter.requests.filter((request) => request.toolChoice === 'none')).toHaveLength(0);
-    expect(JSON.stringify(f.adapter.requests.at(-1)!.messages)).toContain('EXTENSION_HANDOFF');
+    const resumedRequest = f.adapter.requests.at(-1)!;
+    expect(
+      resumedRequest.messages.find(({ contextKind }) => contextKind === 'summary')?.content
+    ).toMatch(/\n\nEXTENSION_HANDOFF durable parser state$/u);
   });
 
   it('uses the extension for automatic compact, keeps sanitised context and lets the model continue', async () => {
@@ -997,7 +996,7 @@ describe('Core compact generation extension', () => {
     expect(checkpoints).toHaveLength(1);
     expect(checkpoints[0]).toMatchObject({
       payload: {
-        summary: expect.stringContaining('- seed\n\n## Compact content\nMANUAL_DEFAULT_SUMMARY'),
+        summary: 'MANUAL_DEFAULT_SUMMARY',
         automatic: false
       }
     });

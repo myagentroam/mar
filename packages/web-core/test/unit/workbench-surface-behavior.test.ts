@@ -18,6 +18,7 @@ import { createConversationStateService } from '../../src/service/conversation-s
 import { createConversationScrollService } from '../../src/service/conversation-scroll-service.js';
 import type { ScopedHttpService } from '../../src/service/scoped-http-service.js';
 import { createWorkbenchAnchoredHistory } from '../../src/service/workbench-anchored-history-service.js';
+import type { WorkbenchSelectionView } from '../../src/service/workbench-session-selection-service.js';
 import { createWorkspaceFileToolsController } from '../../src/service/workspace-file-tools-controller.js';
 import { createWorkspaceSessionHistorySearchService } from '../../src/service/workspace-session-history-search-service.js';
 import { ApiError } from '../../src/util/api-error.js';
@@ -202,7 +203,7 @@ function pageFixture() {
     }),
     aside: shallowReactive({
       setAsideSurfaceVisible: vi.fn(),
-      setAsideSessionFits: vi.fn(),
+      setAsideLayoutFit: vi.fn(),
       asideViewMode: () => 'compact' as const,
       asideWidth: () => 320,
       terminalTabOpen: () => true,
@@ -963,12 +964,10 @@ describe('Workbench surface composition behavior', () => {
         finish = resolve;
       });
       const navigate = vi.fn();
-      const openSession = vi.fn(
-        async (_id: string, options: { isHistoryHitCurrent: () => boolean }) => {
-          await response;
-          if (options.isHistoryHitCurrent()) navigate();
-        }
-      );
+      const openSession = vi.fn<WorkbenchSelectionView['openSession']>(async (_id, options) => {
+        await response;
+        if (options?.message?.isCurrent?.()) navigate();
+      });
       const page = extendPage(pageFixture(), {
         resources: {
           workspaceHost: { connected: true },

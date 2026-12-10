@@ -37,6 +37,38 @@ function createService(
 }
 
 describe('Workspace session history search service', () => {
+  it('cancels the exact old session scan and ignores a late result after switching sessions', async () => {
+    const sessionId = ref('session-a');
+    const late = Promise.withResolvers<SessionHistorySearchPage>();
+    const request = vi.fn((_path: string, init?: RequestInit) => {
+      const { scan } = JSON.parse(String(init?.body));
+      if (scan.cancel) return Promise.resolve({ ...page([]), scan: { offset: 0, done: true } });
+      return late.promise;
+    });
+    const service = createWorkspaceSessionHistorySearchService({
+      http: { request } as unknown as ScopedHttpService,
+      workspace,
+      sessionId,
+      ready: ref(true)
+    });
+    const pending = service.search('needle');
+    const [path, init] = request.mock.calls[0]!;
+    expect(path).toBe('/api/workspaces/workspace%20%2Fa/session-history/session-a/search');
+    sessionId.value = 'session-b';
+    expect(init?.signal?.aborted).toBe(true);
+    expect(request.mock.calls[1]?.[0]).toBe(path);
+    expect(JSON.parse(String(request.mock.calls[1]?.[1]?.body)).scan).toEqual({
+      ...JSON.parse(String(init?.body)).scan,
+      cancel: true
+    });
+    late.resolve({ ...page([hit('late')]), scan: { offset: 1, done: true } });
+    await pending;
+    expect(service.matches.value).toEqual([]);
+    expect(service.hasSearched.value).toBe(false);
+    expect(service.searchQuery.value).toBe('needle');
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
   it('posts the exact Workspace and query, validates the page, and appends cursor pages', async () => {
     const request = vi
       .fn<(path: string, init?: RequestInit) => Promise<unknown>>()

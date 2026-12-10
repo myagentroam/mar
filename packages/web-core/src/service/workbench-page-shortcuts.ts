@@ -132,6 +132,9 @@ export function createWorkbenchPageShortcuts(
         return 'HANDLED';
       }
     },
+    workspaceBinding('workspace.currentSessionFind', workspaceKeys.currentSessionFind, () =>
+      options.openCurrentSessionFind?.() ? 'HANDLED' : 'IGNORED'
+    ),
     {
       command: 'workspace.changes',
       priority: 10,

@@ -676,6 +676,12 @@ async function confirmLogout(): Promise<void> {
           </div>
           <div>
             <dt>
+              <kbd>{{ shortcutKeysLabel(workspaceKeys.currentSessionFind) }}</kbd>
+            </dt>
+            <dd>{{ translate('generated.conversationHeader.findInSession') }}</dd>
+          </div>
+          <div>
+            <dt>
               <kbd>{{ shortcutKeysLabel(fileKeys.find) }}</kbd>
             </dt>
             <dd>{{ translate('keyboardShortcuts.findInPreview') }}</dd>

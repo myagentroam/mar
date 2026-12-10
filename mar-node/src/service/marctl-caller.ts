@@ -16,6 +16,8 @@ const executionReadOperations = new Set([
   'session.runs',
   'session.goal.get',
   'session.turns.list',
+  'session.history.window',
+  'workspace.sessions.history.search',
   'workspace.queue.get',
   'schedule.task.list',
   'schedule.task.get',

@@ -122,62 +122,6 @@ export function buildCompactionInput(
     .content;
 }
 
-export interface CompactUserInput {
-  readonly content: string;
-  readonly source?: NonNullable<ModelMessage['metadata']>['source'];
-}
-
-/** Only actual inputs since the previous handoff, not its quotes or legacy receipts. */
-export function compactUserInputs(messages: readonly ModelMessage[]): CompactUserInput[] {
-  const inputs: CompactUserInput[] = [];
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index]!;
-    if (message.contextKind === 'summary') break;
-    if (message.role !== 'user' || message.contextKind !== undefined || !message.content) continue;
-    inputs.push({
-      content: message.content,
-      ...(message.metadata ? { source: message.metadata.source } : {})
-    });
-  }
-  return inputs.reverse();
-}
-
-/** Format already identified user inputs using the caller's own quote budget. */
-export function composeCompactSummary(
-  summary: string,
-  inputs: readonly CompactUserInput[],
-  budget: { readonly maxMessages: number; readonly maxTokens: number }
-): string {
-  const heading = '## Recent user messages (from the summary snapshot, in message order)\n';
-  const bodyHeading = '\n\n## Compact content\n';
-  let remaining = budget.maxTokens - countModelTokens(heading + bodyHeading);
-  const selected: string[] = [];
-  for (
-    let index = inputs.length - 1;
-    index >= 0 && remaining > 0 && selected.length < budget.maxMessages;
-    index--
-  ) {
-    const { content: input, source } = inputs[index]!;
-    const label =
-      source === 'extension' ? '[Extension] ' : source === 'parent_agent' ? '[Parent agent] ' : '';
-    const prefix = `- ${label}`;
-    const overhead = countModelTokens(`${prefix}\n\n`);
-    const { content, truncated } = truncateModelText(
-      input,
-      Math.max(0, remaining - overhead),
-      'user input'
-    );
-    if (content) {
-      selected.push(prefix + content);
-      remaining -= countModelTokens(content) + overhead;
-    }
-    if (truncated) break;
-  }
-  return selected.length
-    ? `${heading}${selected.reverse().join('\n\n')}${bodyHeading}${summary}`
-    : summary;
-}
-
 export function compactSummaryMessage(summary: string): ModelMessage {
   return { role: 'user', content: continuationMessage(summary), contextKind: 'summary' };
 }

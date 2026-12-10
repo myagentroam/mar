@@ -32,8 +32,6 @@ const answer: ModelEvent[] = [
   { type: 'usage', usage: { inputTokens: 25, outputTokens: 5 } },
   { type: 'completed', reason: 'completed' }
 ];
-const assembledSummary =
-  '## Recent user messages (from the summary snapshot, in message order)\n- Keep the original objective.\n\n## Compact content\nComplete handoff.';
 const operations: CompactionOperation[] = [];
 afterEach(async () => {
   await Promise.all(operations.splice(0).map((operation) => operation.dispose()));
@@ -65,7 +63,7 @@ describe('compaction candidate generation', () => {
       yield* answer;
     });
     await expect(generateCompactionCandidate(input, d)).resolves.toEqual({
-      summary: assembledSummary,
+      summary: 'Complete handoff.',
       usage: { inputTokens: 25, outputTokens: 5 }
     });
     expect(input).toEqual(before);
@@ -92,7 +90,7 @@ describe('compaction candidate generation', () => {
     });
     await expect(generateCompactionCandidate(snapshot(), d)).resolves.toHaveProperty(
       'summary',
-      assembledSummary
+      'Complete handoff.'
     );
     expect(d.generateExtension).toHaveBeenCalledTimes(1);
     expect(d.transformRequest).toHaveBeenCalledTimes(2);

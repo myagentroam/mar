@@ -577,6 +577,58 @@ test('Touch conversation content preserves browser menus while desktop content d
   }
 });
 
+test('Hosted assistant replies keep Workspace session references as Markdown code', async ({
+  page
+}) => {
+  const reference = {
+    title: 'Workspace planning notes',
+    nodeId: 'node-1',
+    workspaceId: 'workspace-1',
+    sessionId: 'session-1'
+  };
+  const turn = snapshot.turns[0]!;
+  const reply = turn.items.find((item) => item.kind === 'assistant_message')!;
+  const hostedSnapshot = {
+    ...snapshot,
+    historyNextCursor: null,
+    turns: [
+      {
+        ...turn,
+        items: [
+          {
+            ...reply,
+            payload: {
+              ...reply.payload,
+              text: `\`\`\`mar-session\n${JSON.stringify(reference)}\n\`\`\``
+            }
+          }
+        ]
+      }
+    ]
+  };
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await page.route('**/api/nodes/node-1/conversation-templates/template-1/model-options', (route) =>
+    json(route, { models: snapshot.models, defaultModelId: 'model-1' })
+  );
+  await page.route('**/api/hosted-conversations?limit=20', (route) =>
+    json(route, { items: [conversation], nextCursor: null })
+  );
+  await page.route('**/api/conversation-templates', (route) =>
+    json(route, { templates: [snapshot.template] })
+  );
+  await page.route(/\/api\/nodes\/node-1\/hosted-conversations\/conversation-1\/watch$/, (route) =>
+    fulfillMockHostedConversationWatch(page, route, conversation.id, hostedSnapshot)
+  );
+
+  await page.goto('/console');
+  await page.getByRole('button', { name: '进入控制台' }).click();
+  await page.getByRole('button', { name: '对话', exact: true }).click();
+
+  const hosted = page.locator('.hosted-timeline-scroll');
+  await expect(hosted.locator('pre code')).toContainText(JSON.stringify(reference));
+  await expect(hosted.getByRole('button', { name: reference.title, exact: true })).toHaveCount(0);
+});
+
 test('Returning to a selected hosted conversation reconciles only its unread notifications', async ({
   page
 }) => {

@@ -9,8 +9,12 @@ export type {
 import type { SessionModelMessage as ModelMessage } from '../session/model-request.js';
 import type { ModelUsage } from '../model/contracts.js';
 import { countModelTokens } from '../runtime/token-budget.js';
-import { compactUserInputs, type CompactUserInput } from '../runtime/compaction/history.js';
-export { composeCompactSummary, type CompactUserInput } from '../runtime/compaction/history.js';
+
+/** @deprecated Use the full evidence in `ExtensionCompactContext.messages`. */
+export interface CompactUserInput {
+  readonly content: string;
+  readonly source?: NonNullable<ModelMessage['metadata']>['source'];
+}
 
 export interface ExtensionCompactMessage {
   readonly role: 'user' | 'assistant' | 'tool' | 'tool_call';
@@ -29,9 +33,9 @@ export interface ExtensionCompactContext {
   readonly reason: 'manual' | 'automatic';
   readonly messages: readonly ExtensionCompactMessage[];
   readonly focus?: string;
-  /** Model-generated handoff budget; the bounded quote section has a separate allowance. */
+  /** Output budget for the model generating the handoff. */
   readonly summaryTokenBudget: number;
-  /** Actual inputs from this snapshot in message order, with no retention policy applied. */
+  /** @deprecated Use `messages` to interpret inputs alongside responses and tool evidence. */
   readonly userInputs?: readonly CompactUserInput[];
   /** Return the default compaction instructions used by Core, independent of model configuration. */
   readonly getPrompt: () => string;
@@ -39,11 +43,32 @@ export interface ExtensionCompactContext {
   readonly reportDiagnostic?: (diagnostic: ExtensionCompactDiagnostic) => Promise<void>;
 }
 
+/** @deprecated Return the handoff directly; historical excerpts without corrections can mislead. */
+export function composeCompactSummary(
+  summary: string,
+  _inputs: readonly CompactUserInput[],
+  _budget: { readonly maxMessages: number; readonly maxTokens: number }
+): string {
+  return summary;
+}
+
+/** Preserve the legacy evidence field for installed extensions, not for summary assembly. */
 export function compactExtensionUserInputs(
   history: readonly ModelMessage[]
 ): readonly CompactUserInput[] {
-  return freeze(compactUserInputs(history));
+  const inputs: CompactUserInput[] = [];
+  for (let index = history.length - 1; index >= 0; index--) {
+    const message = history[index]!;
+    if (message.contextKind === 'summary') break;
+    if (message.role !== 'user' || message.contextKind !== undefined || !message.content) continue;
+    inputs.push({
+      content: message.content,
+      ...(message.metadata ? { source: message.metadata.source } : {})
+    });
+  }
+  return freeze(inputs.reverse());
 }
+
 /** Copy only neutral evidence; a hook never receives provider payloads or history ownership. */
 export function compactExtensionMessages(
   messages: readonly ModelMessage[]

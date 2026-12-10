@@ -80,6 +80,138 @@ function service(
 }
 
 describe('Workspace session history queries', () => {
+  it('opens and pages newer from a nearby persisted boundary without revisiting the tail', async () => {
+    const mar = { ...main, runner: 'mar-agent' } as const;
+    const rows = Array.from({ length: 120 }, (_, index) => {
+      const entry = turn(mar, index, `Message ${index}`);
+      return {
+        ...entry,
+        historyStartSequence: index + 1,
+        items: [{ ...entry.items[0]!, historyRecordId: `record-${index}` }]
+      };
+    });
+    const { read } = service({ main: rows }, 16);
+    const nearby = vi.fn(
+      async (
+        _session: NodeAgentSession,
+        { sequence, newerTurns }: { sequence: number; newerTurns: number }
+      ) => String(sequence + newerTurns)
+    );
+    const query = new SessionHistoryQueryService(read, undefined, nearby);
+    const input = { workspaceId: mar.workspaceId, sessionId: mar.id };
+    const messageRef = Buffer.from(
+      JSON.stringify({
+        sessionId: mar.id,
+        recordId: 'record-3',
+        sequence: 4
+      })
+    ).toString('base64url');
+    const initial = await query.window(mar, { ...input, messageRef });
+    expect(initial.anchor).toEqual({ segmentId: 'turn-3:segment:0', itemId: 'item-3' });
+    expect(initial.segments.map(({ turnId }) => turnId)).toEqual(
+      rows.slice(0, 10).map(({ id }) => id)
+    );
+    expect(read).toHaveBeenCalledExactlyOnceWith(mar, { cursor: '11', limit: 16, persisted: true });
+    read.mockClear();
+    const newer = await query.window(mar, { ...input, cursor: initial.afterCursor! });
+    expect(newer.segments.map(({ turnId }) => turnId)).toEqual(['turn-10', 'turn-11', 'turn-12']);
+    expect(read).toHaveBeenCalledExactlyOnceWith(mar, { cursor: '14', limit: 16, persisted: true });
+    expect(nearby).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries canonical paging when a persisted hint cannot prove the anchor or newer edge', async () => {
+    const mar = { ...main, runner: 'mar-agent' } as const;
+    const rows = Array.from({ length: 46 }, (_, index) => {
+      const entry = turn(mar, index, `Message ${index}`);
+      return { ...entry, items: [{ ...entry.items[0]!, historyRecordId: `record-${index}` }] };
+    });
+    const { read, query: baseline } = service({ main: rows }, 16);
+    const identity = { workspaceId: mar.workspaceId, sessionId: mar.id };
+    const ref = (recordId: string, sequence?: number) => ({
+      ...identity,
+      messageRef: Buffer.from(JSON.stringify({ sessionId: mar.id, recordId, sequence })).toString(
+        'base64url'
+      )
+    });
+    const expected = await baseline.window(mar, ref('record-4'));
+    const seek = vi.fn<() => Promise<string | undefined>>();
+    const query = new SessionHistoryQueryService(
+      async (session, input) => {
+        const page = await read(session, input);
+        if (input.cursor === '40') return { ...page, cursorReset: true };
+        if (input.cursor === '13') return { ...page, incompleteHistory: true };
+        return page;
+      },
+      undefined,
+      seek
+    );
+    // Cursor before the target, too little newer context, and unreadable speculative pages.
+    for (const cursor of ['3', '8', '40', '13', undefined]) {
+      seek.mockResolvedValueOnce(cursor);
+      await expect(query.window(mar, ref('record-4', 5))).resolves.toEqual(expected);
+    }
+    seek.mockResolvedValueOnce('12');
+    await expect(query.window(mar, ref('removed', 5))).rejects.toThrow(
+      'SESSION_HISTORY_ANCHOR_NOT_FOUND'
+    );
+    seek.mockClear();
+    await expect(query.window(mar, ref('record-4'))).resolves.toEqual(expected);
+    expect(seek).not.toHaveBeenCalled();
+  });
+
+  it.each(['seek', 'nearby page'] as const)(
+    'falls back from a stalled %s within the window budget and drains the read on stop',
+    async (stalled) => {
+      vi.useFakeTimers();
+      const gate = Promise.withResolvers<void>();
+      const mar = { ...main, runner: 'mar-agent' } as const;
+      const entry = turn(mar, 0, 'Message');
+      const { read } = service({
+        main: [{ ...entry, items: [{ ...entry.items[0]!, historyRecordId: 'record' }] }]
+      });
+      const seek = vi.fn(async () => {
+        if (stalled === 'seek') await gate.promise;
+        return '2';
+      });
+      const query = new SessionHistoryQueryService(
+        async (session, input) => {
+          if (input.cursor === '2') await gate.promise;
+          return read(session, input);
+        },
+        undefined,
+        seek
+      );
+      try {
+        const result = query.window(mar, {
+          workspaceId: mar.workspaceId,
+          sessionId: mar.id,
+          messageRef: Buffer.from(
+            JSON.stringify({ sessionId: mar.id, recordId: 'record', sequence: 1 })
+          ).toString('base64url')
+        });
+        const expected = expect(result).resolves.toMatchObject({
+          anchor: { segmentId: 'turn-0:segment:0', itemId: 'item-0' },
+          beforeCursor: null,
+          afterCursor: null
+        });
+        await vi.advanceTimersByTimeAsync(1_000);
+        await expected;
+        expect(read).toHaveBeenCalledExactlyOnceWith(mar, { limit: 16, persisted: true });
+        const stopped = vi.fn();
+        const stopping = query.stop().then(stopped);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(stopped).not.toHaveBeenCalled();
+        gate.resolve();
+        await stopping;
+        expect(stopped).toHaveBeenCalledOnce();
+      } finally {
+        gate.resolve();
+        await query.stop();
+        vi.useRealTimers();
+      }
+    }
+  );
+
   it('never pages MAR history when a scan yields no hits or no transcript exists', async () => {
     const mar = { ...main, runner: 'mar-agent', externalSessionId: 'transcript' } as const;
     const completed = { ...mar, id: 'completed' };
@@ -96,6 +228,7 @@ describe('Workspace session history queries', () => {
       const candidate = { recordId: 'record', timestamp: '2026-01-01T00:00:00.000Z' };
       await accept(mar, { ...candidate, text: 'Not a match' });
       await accept(published, { ...candidate, text: 'Published needle' });
+      return false;
     });
     const hits = vi.fn();
     await expect(

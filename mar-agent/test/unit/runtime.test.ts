@@ -501,6 +501,7 @@ class HostedExecResourceAdapter implements ModelAdapter {
         arguments: {
           command: `${JSON.stringify(process.execPath)} -e "setInterval(() => {}, 1000)"`,
           cwd: 'output',
+          yieldMs: 0,
           timeoutMs: 30_000
         }
       };
@@ -2723,7 +2724,7 @@ describe('agent runtime', () => {
         expect.objectContaining({
           type: 'compact.completed',
           payload: expect.objectContaining({
-            summary: expect.stringContaining('- first\n\n- second\n\n## Compact content\nanswer-3'),
+            summary: 'answer-3',
             boundarySequence: expect.any(Number),
             automatic: false,
             modelId: model.id
@@ -2769,8 +2770,8 @@ describe('agent runtime', () => {
     const latestSummary = lastRequest.messages.find(
       ({ contextKind }) => contextKind === 'summary'
     )?.content;
-    expect(latestSummary).toContain('- after compact');
-    expect(latestSummary).not.toContain('- first');
+    expect(latestSummary?.endsWith('\n\nanswer-5')).toBe(true);
+    expect(latestSummary).not.toContain('after compact');
     expect(lastRequest.messages.map((message) => message.content).join('\n')).not.toContain(
       'Keep task facts'
     );
@@ -3211,27 +3212,35 @@ describe('agent runtime', () => {
       },
       () => adapter
     );
-    const session = await agent.createSession({
-      workspace: '/workspace',
-      title: 'Hosted resources'
-    });
+    try {
+      const session = await agent.createSession({
+        workspace: '/workspace',
+        title: 'Hosted resources'
+      });
+      expect((await session.run({ prompt: 'Start the process.' }).result()).status).toBe(
+        'completed'
+      );
+      expect((await session.run({ prompt: 'Resume the process.' }).result()).status).toBe(
+        'completed'
+      );
+      expect(JSON.stringify(adapter.requests[2]!.messages)).not.toContain(
+        '# Retained Session resources'
+      );
+      expect((await session.compact().result()).status).toBe('completed');
+      expect((await session.run({ prompt: 'Resume after Compact.' }).result()).status).toBe(
+        'completed'
+      );
 
-    await session.run({ prompt: 'Start the process.' }).result();
-    await session.run({ prompt: 'Resume the process.' }).result();
-    expect(JSON.stringify(adapter.requests[2]!.messages)).not.toContain(
-      '# Retained Session resources'
-    );
-    expect((await session.compact().result()).status).toBe('completed');
-    await session.run({ prompt: 'Resume after Compact.' }).result();
-
-    const resumedRequest = adapter.requests.at(-1)!;
-    const resumedContext = resumedRequest.messages.map((message) => message.content).join('\n');
-    expect(resumedRequest.system).not.toContain('# Retained Session resources');
-    expect(resumedContext).toContain('# Retained Session resources');
-    expect(JSON.stringify(resumedRequest.messages)).toContain('/workspace/output');
-    expect(resumedContext).not.toContain(physicalWorkspace);
-    expect(resumedContext).not.toContain(physicalOutput);
-    await agent.dispose();
+      const resumedRequest = adapter.requests.at(-1)!;
+      const resumedContext = resumedRequest.messages.map((message) => message.content).join('\n');
+      expect(resumedRequest.system).not.toContain('# Retained Session resources');
+      expect(resumedContext).toContain('# Retained Session resources');
+      expect(resumedContext).toContain('; status: running; cwd: /workspace/output;');
+      expect(resumedContext).not.toContain(physicalWorkspace);
+      expect(resumedContext).not.toContain(physicalOutput);
+    } finally {
+      await agent.dispose();
+    }
   });
 
   it('runs an explore subagent through the external extension', async () => {
@@ -4109,11 +4118,12 @@ describe('agent runtime', () => {
     expect(continuedRequest.messages[1]?.content).toContain('processId: retained-process');
     expect(continuedRequest.messages[2]?.content).toContain(`<cwd>${workspace}</cwd>`);
     expect(continuedRequest.messages[3]).toMatchObject({ contextKind: 'summary' });
-    expect(continuedRequest.messages[3]?.content).toContain(
-      '- inspect the large file only as far as useful'
+    expect(continuedRequest.messages[3]?.content.endsWith('\n\nbounded exploration summary')).toBe(
+      true
     );
-    expect(continuedRequest.messages[3]?.content).toContain('bounded exploration summary');
+    expect(continuedRequest.messages[3]?.content).not.toContain('inspect the large file');
     const compactRequest = adapter.requests.find((request) => request.toolChoice === 'none')!;
+    expect(JSON.stringify(compactRequest.messages)).toContain('inspect the large file');
     expect(JSON.stringify(compactRequest.messages)).not.toContain('<mar_environment>');
     expect(JSON.stringify(compactRequest.messages)).not.toContain('retained-process');
     expect(
@@ -4762,7 +4772,7 @@ describe('agent runtime', () => {
       expect.objectContaining({
         type: 'compact.completed',
         payload: expect.objectContaining({
-          summary: expect.stringContaining('## Compact content\nswitched model summary'),
+          summary: 'switched model summary',
           automatic: true,
           modelId: targetModel.id
         })

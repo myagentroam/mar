@@ -364,7 +364,7 @@ function runBlankMenuCommand(command: string): void {
         @cancel-upload="emit('cancelUpload', $event)"
         @remove-upload="emit('removeUpload', $event)"
       />
-      <span v-if="!mobileViewport" class="activity-rail-divider" aria-hidden="true" />
+      <span class="activity-rail-divider" aria-hidden="true" />
       <template v-for="item in navigationItems" :key="item.id">
         <div
           v-if="$slots.notes && item.id === 'management'"
@@ -409,6 +409,11 @@ function runBlankMenuCommand(command: string): void {
             <MarIcon name="administration" aria-hidden="true" v-else />
           </span>
         </button>
+        <span
+          v-if="mobileViewport && item.id === 'conversations'"
+          class="activity-rail-divider"
+          aria-hidden="true"
+        />
       </template>
       <MarLink
         v-tooltip="$t('navigation.help')"
@@ -677,6 +682,13 @@ function runBlankMenuCommand(command: string): void {
   padding: 0.5rem 0 0;
 }
 
+.activity-rail nav > .activity-rail-divider {
+  flex: none;
+  align-self: center;
+  border: 0 solid var(--mar-border-subtle);
+  pointer-events: none;
+}
+
 .activity-rail-notes,
 .activity-rail-footer {
   display: grid;
@@ -801,12 +813,9 @@ function runBlankMenuCommand(command: string): void {
   }
 
   .activity-rail nav > .activity-rail-divider {
-    flex: none;
-    align-self: center;
     inline-size: 1.75rem;
     margin-block-end: 3px;
-    border-block-start: 1px solid var(--mar-border-subtle);
-    pointer-events: none;
+    border-block-start-width: 1px;
   }
 
   .documentation-icon {
@@ -957,6 +966,11 @@ function runBlankMenuCommand(command: string): void {
     overscroll-behavior-inline: contain;
     scrollbar-width: none;
     touch-action: pan-x pinch-zoom;
+  }
+
+  .activity-rail nav > .activity-rail-divider {
+    block-size: 18px;
+    border-inline-start-width: 1px;
   }
 }
 

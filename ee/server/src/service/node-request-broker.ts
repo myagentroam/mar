@@ -216,6 +216,7 @@ export class NodeRequestBroker {
     const exactWorkspaceRequired =
       operation.startsWith('schedule.') ||
       operation === 'session.history.window' ||
+      operation === 'session.history.search' ||
       operation === 'workspace.sessions.history.search';
     if (conflict || (exactWorkspaceRequired && workspaceId === undefined))
       return this.denyAuthorizedRequest(nodeId, operation, data, user, workspaceId);

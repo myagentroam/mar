@@ -236,6 +236,7 @@ export const conversationUiEnUS = {
       newSession2: 'New session',
       workspaceTools: 'Workspace tools',
       openSessionList: 'Open session list',
+      findInSession: 'Find in current session',
       openAside: 'Open auxiliary workspace',
       collapseAside: 'Collapse auxiliary workspace',
       openFiles: 'Open files',

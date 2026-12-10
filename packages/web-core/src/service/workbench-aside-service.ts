@@ -4,6 +4,7 @@ import { shallowRef, watch, type Ref } from 'vue';
 
 export type AsideTool = 'files' | 'search' | 'changes' | 'history' | 'terminal' | 'node-browser';
 export type AsideViewMode = 'compact' | 'content';
+export type AsideLayoutFit = Readonly<Record<AsideViewMode, boolean>>;
 export type AsideTarget =
   | { readonly kind: 'tool'; readonly id: AsideTool }
   | { readonly kind: 'session'; readonly sessionId: string };
@@ -434,7 +435,7 @@ export interface WorkbenchAsideView {
   reloadAsideSession: () => void;
   selectAsideTool: (target: AsideWorkspace & { readonly id: AsideTool }) => void;
   setAsideCollapsed: (target: AsideWorkspace, collapsed: boolean) => void;
-  setAsideSessionFits: (fits: boolean | undefined) => void;
+  setAsideLayoutFit: (fit: AsideLayoutFit | undefined) => void;
   setAsideSurfaceVisible: (visible: boolean) => void;
   toggleAsideTerminal: () => void;
 }

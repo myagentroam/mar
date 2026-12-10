@@ -7,7 +7,7 @@ import { MarButton } from '@myagentroam/mar-ui/button';
 import { createMobileSurfaceFocusService } from '../../service/mobile-surface-focus-service.js';
 import { shortcutTooltip, workspaceKeys } from '../../service/console-shortcut-keys.js';
 import { errorSummary } from '../../util/error-presentation.js';
-import { ApiError } from '../../util/api-error.js';
+import { ApiError, errorCode } from '../../util/api-error.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarLoadingPanel } from '@myagentroam/mar-ui/loading-panel';
 
@@ -60,6 +60,7 @@ import {
   type WorkbenchBrowserLink
 } from '../../service/browser-link-routing.js';
 import { WORKBENCH_PANEL_LIMITS } from '../../service/workbench-layout-service.js';
+import type { OpenSessionReference } from '../../util/session-reference.js';
 
 const loadingComponent = {
   render: () =>
@@ -79,6 +80,29 @@ const SettingsContent = defineAsyncComponent({
 const props = defineProps<{
   page: WorkbenchSurfaceView<ManagementSection, RegistrationContext, NodeRegistrationContext>;
 }>();
+const navigateSession: OpenSessionReference = async (target) => {
+  try {
+    const workspace = props.page.selection.workspaceTarget;
+    if (workspace?.nodeId !== target.nodeId || workspace.workspaceId !== target.workspaceId)
+      throw new ApiError('SESSION_WORKSPACE_MISMATCH', 'The reference is not in this workspace.');
+    const anchor =
+      target.messageRef !== undefined
+        ? { messageRef: target.messageRef }
+        : target.segmentId !== undefined
+          ? { segmentId: target.segmentId, itemId: target.itemId }
+          : undefined;
+    await props.page.selection.openSession(target.sessionId, {
+      pane: 'aside',
+      ...(anchor === undefined ? {} : { message: { anchor } })
+    });
+  } catch (failure) {
+    const summary =
+      errorCode(failure) === 'SESSION_HISTORY_ANCHOR_NOT_FOUND'
+        ? translate('errors.sessionReferenceUnavailable')
+        : undefined;
+    props.page.application.notice(errorMessage(failure, summary), 'error', failure);
+  }
+};
 const schedules = computed(() =>
   props.page.application.view === 'schedules' ? props.page.application.scheduleLocation : undefined
 );
@@ -305,8 +329,13 @@ function desktopAsideWidth(mode: 'compact' | 'content'): number | undefined {
   return props.page.aside.asideWidth(mode, asideAvailableWidth.value, mainMinWidth);
 }
 watch(
-  () => (asideAvailableWidth.value > 0 ? desktopAsideWidth('content') !== undefined : undefined),
-  (fits) => props.page.aside.setAsideSessionFits(fits),
+  [
+    () => asideAvailableWidth.value > 0,
+    () => desktopAsideWidth('compact') !== undefined,
+    () => desktopAsideWidth('content') !== undefined
+  ],
+  ([measured, compact, content]) =>
+    props.page.aside.setAsideLayoutFit(measured ? { compact, content } : undefined),
   { immediate: true }
 );
 const treeStatus = computed(() =>
@@ -339,7 +368,7 @@ watch(asideVisible, (visible) => props.page.aside.setAsideSurfaceVisible(visible
 });
 onBeforeUnmount(() => {
   props.page.aside.setAsideSurfaceVisible(false);
-  props.page.aside.setAsideSessionFits(undefined);
+  props.page.aside.setAsideLayoutFit(undefined);
 });
 const terminalVisible = computed(
   () =>
@@ -956,11 +985,18 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           <WorkspaceSessionPane
             pane="main"
             :controller="page.mainPaneController"
+            :navigate-session="navigateSession"
             :open-browser-link="routeBrowserLink"
             :aside-ready="page.aside.asideState?.active !== undefined"
             :aside-controls="asideSurfaceId"
             :aside-expanded="asideVisible"
             :aside-disabled="!page.layout.mobileViewport && asideWidth === undefined"
+            :current-history-search-ready="page.search.currentSessionFindAvailable"
+            :current-history-search-open="
+              searchVisible &&
+              page.search.activeSegment === 'session-history' &&
+              page.search.historyScope === 'session'
+            "
             :tree-supported="page.aside.asideSupported"
             :collaboration-enabled="collaborationEnabled"
             :tree-open-session-id="openTreeSessionId"
@@ -969,6 +1005,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             @open-tree="(id, anchor, title) => showSessionTree(id, anchor, title, 'bottom-end')"
             @session-menu-open="closeSessionTree()"
             @open-surface="openPaneSurface"
+            @open-history-search="page.search.openCurrentSessionFind?.()"
             @preview-attachment="page.interactions.openAttachmentPreview"
             @reload="page.sessionList.reloadSelectedSession"
           >
@@ -1121,10 +1158,15 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                     :active-segment="page.search.activeSegment"
                     :content-search-ready="page.files.contentSearchReady"
                     :session-history-search-ready="page.search.sessionHistorySearchReady"
+                    :current-history-search="page.search.currentHistory"
+                    :current-history-search-ready="page.search.currentHistorySearchReady"
+                    :current-history-session-id="page.search.currentHistorySessionId"
+                    :history-scope="page.search.historyScope"
                     :node-id="page.selection.workspaceTarget?.nodeId"
                     :workspace-id="page.selection.workspaceTarget?.workspaceId"
                     :open-session="page.selection.openSession"
                     @select-segment="page.search.selectSegment"
+                    @select-history-scope="page.search.selectHistoryScope?.($event)"
                     @open-file="
                       (path, line, column, external) =>
                         external
@@ -1204,6 +1246,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                   <WorkspaceSessionPane
                     pane="aside"
                     :controller="page.aside.asidePaneController"
+                    :navigate-session="navigateSession"
                     :open-browser-link="routeBrowserLink"
                     :tree-supported="page.aside.asideSupported"
                     :collaboration-enabled="collaborationEnabled"

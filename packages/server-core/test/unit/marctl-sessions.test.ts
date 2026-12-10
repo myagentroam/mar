@@ -163,6 +163,101 @@ async function fixture(
 }
 
 describe('Workspace-bound marctl agents', () => {
+  it('scopes scan IDs to the authorized caller and target, and rejects scope overrides', async () => {
+    const { app, headers, credentials, scope, requestNode } = await fixture(true, false, {
+      executionSource: 'source'
+    });
+    const page = {
+      view: 'marctl',
+      matches: [],
+      nextCursor: null,
+      partial: false,
+      scan: { offset: 0, done: false }
+    };
+    requestNode.mockResolvedValue(page);
+    const makeRequest = (payload: object, authorization = headers.authorization) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/marctl/sessions',
+        headers: { authorization },
+        payload
+      });
+    const id = '1'.repeat(32);
+    const search = { action: 'search', query: 'needle', scan: { id } };
+    expect((await makeRequest({ ...search, workspaceId: 'other' })).statusCode).toBe(400);
+    expect(
+      (await makeRequest({ ...search, scan: { id, offset: 0, cancel: true } })).statusCode
+    ).toBe(400);
+    expect(
+      (await makeRequest({ action: 'history.window', sessionId: 'child', segmentId: 's' }))
+        .statusCode
+    ).toBe(400);
+    expect(requestNode).not.toHaveBeenCalled();
+    const first = await makeRequest(search);
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toEqual({ matches: [], partial: false, scan: page.scan });
+    const terminal = credentials.issue({ userId: 7, sessionHash: 'a'.repeat(43) }, scope, {
+      type: 'terminal'
+    });
+    expect((await makeRequest(search, `Bearer ${terminal}`)).statusCode).toBe(200);
+    expect((await makeRequest({ ...search, sessionId: 'child' })).statusCode).toBe(200);
+    expect((await makeRequest({ ...search, scan: { id, cancel: true } })).statusCode).toBe(200);
+    const requests = requestNode.mock.calls;
+    expect(requests.map(([node, operation, data]) => [node, operation, data.workspaceId])).toEqual(
+      Array.from({ length: 4 }, () => ['node', 'workspace.sessions.history.search', 'workspace'])
+    );
+    const scans = requests.map(([, , data]) => data.scan as { id: string; cancel?: boolean });
+    expect(new Set(scans.slice(0, 3).map((scan) => scan.id)).size).toBe(3);
+    expect(scans[0]!.id).toMatch(/^[a-f0-9]{64}$/u);
+    expect(scans[3]).toEqual({ id: scans[0]!.id, cancel: true });
+  });
+
+  it('rejects a scoped search hit from a different Session and a window without its anchor', async () => {
+    const { app, headers, requestNode } = await fixture();
+    const command = (payload: object) =>
+      app.inject({ method: 'POST', url: '/api/marctl/sessions', headers, payload });
+    requestNode.mockResolvedValueOnce({
+      view: 'marctl',
+      matches: [
+        {
+          sessionId: 'other',
+          title: 'Other',
+          timestamp: 1,
+          messageRef: 'ref',
+          snippet: { before: '', match: 'needle', after: '' }
+        }
+      ],
+      nextCursor: null,
+      partial: false,
+      scan: { offset: 1, done: true }
+    });
+    const search = await command({
+      action: 'search',
+      query: 'needle',
+      sessionId: 'target',
+      scan: { id: '1'.repeat(32) }
+    });
+    expect(search.statusCode).toBe(502);
+    expect(search.json()).toMatchObject({ error: { code: 'NODE_RESPONSE_INVALID' } });
+    const originalRequest = requestNode.getMockImplementation()!;
+    requestNode.mockImplementation((...args) =>
+      args[1] === 'session.history.window'
+        ? Promise.resolve({
+            view: 'marctl',
+            anchor: { segmentId: 'segment', itemId: 'item' },
+            messages: []
+          })
+        : originalRequest(...args)
+    );
+    const window = await command({
+      action: 'history.window',
+      sessionId: 'target',
+      messageRef: 'ref'
+    });
+    expect(window.statusCode).toBe(502);
+    expect(window.json()).toMatchObject({ error: { code: 'NODE_RESPONSE_INVALID' } });
+  });
+
   it('rejects removed Profile list queries before preparing models or contacting Node', async () => {
     const listForUser = vi.fn(async () => [
       {
@@ -748,7 +843,39 @@ describe('Workspace-bound marctl agents', () => {
       ],
       truncated: false
     };
+    const hit = {
+      sessionId: 'target',
+      title: 'Old review',
+      timestamp: 10,
+      messageRef: 'ref',
+      snippet: { before: '', match: 'needle', after: '' }
+    };
+    const anchor = { segmentId: 'segment', itemId: 'item' };
+    const messages = [{ ...anchor, kind: 'assistant_message', text: 'needle', truncated: false }];
     requestNode.mockImplementation(async (...args) => {
+      if (args[1] === 'workspace.sessions.history.search') {
+        expect(args[2]).toMatchObject({
+          workspaceId: 'workspace',
+          view: 'marctl',
+          query: 'needle'
+        });
+        return {
+          view: 'marctl',
+          matches: [hit],
+          nextCursor: null,
+          partial: false,
+          scan: { offset: 1, done: true }
+        };
+      }
+      if (args[1] === 'session.history.window') {
+        expect(args[2]).toMatchObject({
+          workspaceId: 'workspace',
+          view: 'marctl',
+          sessionId: 'target',
+          messageRef: hit.messageRef
+        });
+        return { view: 'marctl', anchor, messages };
+      }
       if (args[1] === 'agent.network' && args[2].action === 'send') {
         const approval = (args[2].input as Record<string, unknown>).approval;
         return approval
@@ -780,6 +907,8 @@ describe('Workspace-bound marctl agents', () => {
         ['send', 'target', '--steer', '-m', 'Additional context', '--client-message-id', 'input'],
         ['send', 'target', '--approval', 'approval-1', '--decision', 'approve'],
         ['list', '--scope', 'active', '--query', 'Review', '--limit', '1'],
+        ['search', 'needle', '--all'],
+        ['history', 'target', '--message-ref', hit.messageRef],
         ['rename', '--title', 'reviewer#42 Updated'],
         ['config', '--effort', 'high'],
         ['schedule', 'list'],
@@ -834,6 +963,14 @@ describe('Workspace-bound marctl agents', () => {
           expect(JSON.parse(result.stdout)).toEqual(scheduleResults[operation!]);
         }
         if (args[0] === 'list') expect(JSON.parse(result.stdout)).toEqual(listResult);
+        if (args[0] === 'search')
+          expect(JSON.parse(result.stdout)).toEqual({
+            matches: [hit],
+            partial: false,
+            truncated: false
+          });
+        if (args[0] === 'history')
+          expect(JSON.parse(result.stdout)).toEqual({ sessionId: 'target', anchor, messages });
         if (args[0] === 'send' && args.includes('--approval'))
           expect(JSON.parse(result.stdout)).toMatchObject({
             agentId: 'target',

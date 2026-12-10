@@ -2,6 +2,10 @@ import { getCurrentScope, nextTick, ref, watch, type Ref } from 'vue';
 import type { AgentRun, ConversationTurnPage, Session } from '../model/workbench.js';
 import { ApiError, errorCode } from '../util/api-error.js';
 import type { DraftTarget } from './session-draft-service.js';
+import type {
+  createWorkbenchAnchoredHistory,
+  SessionOpenMessage
+} from './workbench-anchored-history-service.js';
 
 export interface WorkspaceSessionPaneLoadInput {
   readonly nodeId: string;
@@ -296,6 +300,7 @@ export function createWorkspaceSessionPaneRead(
 export function createWorkspaceSessionPaneLifecycle(options: {
   readonly target: Readonly<Ref<DraftTarget | undefined>>;
   readonly visible: Readonly<Ref<boolean>>;
+  readonly anchoredHistory?: Pick<ReturnType<typeof createWorkbenchAnchoredHistory>, 'prepare'>;
   readonly loading: Ref<boolean>;
   readonly failed: Ref<boolean>;
   readonly failureCause: Ref<unknown>;
@@ -318,7 +323,7 @@ export function createWorkspaceSessionPaneLifecycle(options: {
 }) {
   const scope = getCurrentScope();
   let reload: (() => Promise<void>) | undefined;
-  let completeOpening: (() => Promise<Session | undefined>) | undefined;
+  let completeOpening: ((message?: SessionOpenMessage) => Promise<Session | undefined>) | undefined;
   let renderedTarget: Extract<DraftTarget, { kind: 'session' }> | undefined;
   let renderedElement: HTMLElement | undefined;
   const renderer = createWorkspaceSessionPaneRenderLifecycle({
@@ -425,7 +430,9 @@ export function createWorkspaceSessionPaneLifecycle(options: {
         return operation;
       };
       reload = load;
-      completeOpening = async () => {
+      let messageIntent = 0;
+      completeOpening = async (message) => {
+        const intent = message === undefined ? messageIntent : ++messageIntent;
         const opening = pending;
         if (opening !== undefined) await opening;
         if (!current() || options.failed.value) return undefined;
@@ -434,6 +441,30 @@ export function createWorkspaceSessionPaneLifecycle(options: {
         // A pending opening already marks the target when that load succeeds.
         if (session !== undefined && (opening === undefined || opened === undefined))
           void options.markRead(captured.nodeId, captured.workspaceId, captured.sessionId);
+        if (
+          message === undefined ||
+          options.anchoredHistory === undefined ||
+          session?.id !== captured.sessionId ||
+          session.workspaceId !== captured.workspaceId
+        )
+          return session;
+
+        // The ordinary Aside load owns visibility and target cancellation for positioning too.
+        const isCurrent = () =>
+          current() && messageIntent === intent && message.isCurrent?.() !== false;
+        if (!isCurrent()) return session;
+        try {
+          const { nodeId, workspaceId, sessionId } = captured;
+          const reveal = await options.anchoredHistory.prepare(
+            { nodeId, workspaceId },
+            sessionId,
+            message.anchor,
+            message.match
+          );
+          if (isCurrent()) await reveal(isCurrent);
+        } catch (error) {
+          if (isCurrent()) throw error;
+        }
         return session;
       };
       void load();
@@ -451,7 +482,8 @@ export function createWorkspaceSessionPaneLifecycle(options: {
   return {
     reload: () => reload?.() ?? Promise.resolve(),
     reloadChecked,
-    completeOpening: () => completeOpening?.() ?? Promise.resolve(undefined),
+    completeOpening: (message?: SessionOpenMessage) =>
+      completeOpening?.(message) ?? Promise.resolve(undefined),
     stop
   };
 }

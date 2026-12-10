@@ -54,6 +54,8 @@ In the **Search** tab, choose **File contents** or **Session contents**. Each mo
 
 Session history search matches message text, not attachment contents or metadata. It primarily supports MAR Agent. Support for Codex, Claude Code, and OpenCode is limited to readable history, so older or unavailable messages may not appear. A hit inside a folded Agent collaboration group opens the matching message without expanding its neighbors. Live search receives results without scrolling. On Nodes without live search, more results load automatically when the end of the list is visible, even if no matches have appeared yet. Scroll to the end to continue, or retry there if loading fails. An empty result applies only to the history searched.
 
+Select the magnifying glass in the main session header on desktop or mobile, or press `Ctrl+F` (`Cmd+F` on macOS), to find messages in the current session. In **Search → Session contents**, set **Search scope** to **Current session** or **Entire workspace** and then submit the query. The current-session scope requires an online Node that supports it. File previews keep their own find shortcut.
+
 ## Troubleshooting
 
 - If Compact folders reports that the drop target changed, nothing was moved or uploaded. Drag the item again and release it once the intended folder is highlighted.

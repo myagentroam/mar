@@ -11,7 +11,6 @@ import { createAgentWithAdapter } from '../../src/sdk/agent.js';
 import type { Agent } from '../../src/sdk/types.js';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
 import { restoreMessages } from '../../src/runtime/context/restore.js';
-import { composeCompactSummary } from '../../src/extensions.js';
 
 const homes: string[] = [];
 const agents = new Set<Agent>();
@@ -210,16 +209,7 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
           attachSession(context) {
             context.hooks.intercept('compact.generate', (input) => {
               generatedInputs.push(input.messages.map((message) => message.content));
-              return {
-                summary: composeCompactSummary(
-                  `HANDOFF-${generatedInputs.length}`,
-                  input.userInputs!,
-                  {
-                    maxMessages: 2,
-                    maxTokens: 500
-                  }
-                )
-              };
+              return { summary: `HANDOFF-${generatedInputs.length}` };
             });
           }
         };
@@ -303,8 +293,8 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
           ).toEqual(keptNative);
           const summary = restored.messages.filter(({ contextKind }) => contextKind === 'summary');
           expect(summary).toHaveLength(1);
-          if (trigger === 'automatic')
-            expect(summary[0]!.content).toContain('- seed-2\n\n- seed-3');
+          expect(summary[0]!.content.endsWith(`\n\nHANDOFF-${generatedInputs.length}`)).toBe(true);
+          expect(summary[0]!.content).not.toContain('seed-');
           expect(restored.messages.some((message) => message.content === 'seed-0')).toBe(false);
           for (const content of ['seed-2', 'seed-3'])
             expect(restored.messages.filter((message) => message.content === content)).toHaveLength(

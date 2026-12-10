@@ -7,6 +7,7 @@ import MessageReferenceTags from '../composer/MessageReferenceTags.vue';
 import ConversationImageThumbnail from './ConversationImageThumbnail.vue';
 import type { ConversationImageAttachment } from '../../service/conversation-image-service.js';
 import { translate } from '../../service/locale-preference-service.js';
+import { vHistoryMatch } from '../../service/conversation-history-highlight-service.js';
 import {
   composerMessageCopyText,
   composerMessagePresentation
@@ -23,6 +24,7 @@ const props = defineProps<{
   payload: unknown;
   sessionId?: string;
   collaborationDetail?: boolean;
+  historyMatch?: string | undefined;
   sharerName?: string | undefined;
   timestamp?: number | undefined;
   images: readonly ConversationImageAttachment[];
@@ -77,7 +79,12 @@ function openPlainUrl(event: MouseEvent, url: string): void {
       >
     </div>
     <MessageReferenceTags :references="message.references" />
-    <p v-if="text" class="conversation-message">
+    <p
+      v-if="text"
+      v-history-match="historyMatch"
+      class="conversation-message"
+      :data-history-match-body="historyMatch ? '' : undefined"
+    >
       <template v-if="openUrl"
         ><template v-for="(part, index) in conversationUrlSegments(text)" :key="index"
           ><a

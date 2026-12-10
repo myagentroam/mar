@@ -162,6 +162,10 @@ export interface SessionStore {
     records: SessionRecord[];
     previousBeforeSequence?: number;
   }>;
+  historyBoundaryAfter?(
+    sessionId: string,
+    input: { readonly sequence: number; readonly newerTurns: number; readonly signal?: AbortSignal }
+  ): Promise<number | undefined>;
   /** Scan current readable segments. The consumer must not wait for maintenance that drains
    * the current Session's read pin while the Store is still delivering its candidates.
    */

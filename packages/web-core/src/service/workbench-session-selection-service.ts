@@ -1,7 +1,13 @@
 import type { WorkspaceTab, Workspace, WorkspaceTarget, Session } from '../model/workbench.js';
 import type { AsideSession, createWorkbenchAsideService } from './workbench-aside-service.js';
+import type { SessionOpenMessage } from './workbench-anchored-history-service.js';
 import type { WorkspacePaneOpenOptions } from './workspace-session-pane-controller.js';
+import { ApiError } from '../util/api-error.js';
 import { computed, nextTick, ref, type Ref } from 'vue';
+
+export interface WorkbenchSessionOpenOptions extends WorkspacePaneOpenOptions {
+  readonly pane?: 'main' | 'aside';
+}
 
 export function createWorkbenchSessionSelectionState(
   workspaceTarget: Readonly<Ref<WorkspaceTarget | undefined>>
@@ -33,7 +39,7 @@ export interface WorkbenchSessionSelectionOptions {
   readonly secondaryPane: {
     readonly target: Readonly<Ref<AsideSession | undefined>>;
     readonly reloadChecked: () => Promise<void>;
-    readonly completeOpening: () => Promise<Session | undefined>;
+    readonly completeOpening: (message?: SessionOpenMessage) => Promise<Session | undefined>;
   };
   readonly aside: Pick<
     ReturnType<typeof createWorkbenchAsideService>,
@@ -153,6 +159,30 @@ export function createWorkbenchSessionSelectionService(options: WorkbenchSession
     return true;
   }
 
+  async function openSession(
+    sessionId: string,
+    { pane, ...openOptions }: WorkbenchSessionOpenOptions = {}
+  ): Promise<void> {
+    if (pane !== 'aside') return options.pane.open(sessionId, openOptions);
+
+    const workspace = options.workspaceTarget.value;
+    if (workspace === undefined || !revealAsideSession({ ...workspace, sessionId }))
+      throw new ApiError(
+        'CAPABILITY_UNAVAILABLE',
+        'Session Aside is unavailable in this workspace.'
+      );
+    const message = openOptions.message;
+    if (message === undefined) return;
+    await nextTick();
+    const target = options.secondaryPane.target.value;
+    if (
+      target?.nodeId === workspace.nodeId &&
+      target.workspaceId === workspace.workspaceId &&
+      target.sessionId === sessionId
+    )
+      await options.secondaryPane.completeOpening(message);
+  }
+
   function closeAsideSession(target: AsideSession): void {
     const workspace = options.workspaceTarget.value;
     if (workspace?.nodeId !== target.nodeId || workspace.workspaceId !== target.workspaceId) return;
@@ -230,7 +260,7 @@ export function createWorkbenchSessionSelectionService(options: WorkbenchSession
       options.setSelectedSessionId(undefined);
     },
     prepareTarget,
-    openSession: options.pane.open,
+    openSession,
     selectSession: (sessionId: string, onSessionResolved?: (session: Session) => void) => {
       invalidateNavigation();
       return options.pane.openTab(sessionId, onSessionResolved);
@@ -299,7 +329,7 @@ export interface WorkbenchSelectionView {
   retryWorkspaceSelection: () => void;
   selectedSessionId: string | undefined;
   openSessionFromList: (sessionId: string) => Promise<void>;
-  openSession: (sessionId: string, options?: WorkspacePaneOpenOptions) => Promise<void>;
+  openSession: (sessionId: string, options?: WorkbenchSessionOpenOptions) => Promise<void>;
   openSessionGroupTarget: (target: {
     nodeId: string;
     workspaceId: string;

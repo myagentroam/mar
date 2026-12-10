@@ -440,7 +440,7 @@ const surfaceTab = { ...surfaceTarget, id: 'node:offline', label: 'Workspace', l
 const surfacePage = shallowReactive({
   view: 'nodes',
   setAsideSurfaceVisible() {},
-  setAsideSessionFits() {},
+  setAsideLayoutFit() {},
   asideViewMode: () => 'compact' as const,
   asideWidth: () => undefined,
   terminalTabOpen: () => false,

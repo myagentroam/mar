@@ -47,6 +47,7 @@ export interface WorkbenchPageInteractionOptions {
   readonly filesReady: Readonly<Ref<boolean>>;
   readonly contentSearchReady: Readonly<Ref<boolean>>;
   readonly sessionHistorySearchReady: Readonly<Ref<boolean>>;
+  readonly openCurrentSessionFind?: () => boolean;
   readonly terminalReady: Readonly<Ref<boolean>>;
   readonly workspaceFileWorkbench: Ref<WorkspaceFileWorkbenchHandle | null | undefined>;
   readonly openWorkspaceFileExternal: (path: string, line?: number, column?: number) => void;

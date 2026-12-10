@@ -304,9 +304,12 @@ describe('Workspace session history search view', () => {
       await trigger(resultButton(viewState.view), 'onClick');
 
       expect(openSession).toHaveBeenCalledWith('session-a', {
-        historyAnchor: { segmentId: 'segment-a', itemId: 'item-a' },
-        markReadAfterOpen: true,
-        isHistoryHitCurrent: expect.any(Function)
+        message: {
+          anchor: { segmentId: 'segment-a', itemId: 'item-a' },
+          match: 'needle',
+          isCurrent: expect.any(Function)
+        },
+        markReadAfterOpen: true
       });
       const alerts = viewState.view
         .findAll('div')
@@ -328,7 +331,7 @@ describe('Workspace session history search view', () => {
     let current: (() => boolean) | undefined;
     const openSession = vi.fn(
       (...[, options]: Parameters<WorkbenchSelectionView['openSession']>) => {
-        current = options?.isHistoryHitCurrent;
+        current = options?.message?.isCurrent;
         return new Promise<void>((_resolve, reject) => {
           rejectOpen = reject;
         });

@@ -95,7 +95,9 @@ export async function main(
           translate,
           signal
         });
-      const result = args.action === 'wait' ? await withCommandSignals(execute) : await execute();
+      const result = ['wait', 'search'].includes(args.action)
+        ? await withCommandSignals(execute)
+        : await execute();
       writeLine(stdout, JSON.stringify(result, null, args.json ? undefined : 2));
       return 0;
     }
@@ -184,7 +186,7 @@ export async function main(
         ...(error.progress === undefined ? {} : { progress: error.progress }),
         ...(error.clientMessageId === undefined ? {} : { clientMessageId: error.clientMessageId })
       };
-      if (args?.json === true || (args === undefined && argv.includes('--json')))
+      if (args?.json ?? error.json ?? (args === undefined && argv.includes('--json')))
         writeLine(stdout, JSON.stringify({ error: failure }));
       else {
         writeLine(stderr, program + ': ' + failure.message + ' [' + failure.code + ']');

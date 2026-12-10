@@ -99,6 +99,8 @@ export interface NodeConversationItem {
 }
 
 export interface NodeConversationTurn {
+  /** Internal catalog sequence used only to seek near a persisted history boundary. */
+  readonly historyStartSequence?: number;
   /** Internal: keeps the staged input and its segment identity until SDK write confirmation. */
   readonly pendingInitialInput?: string;
   readonly id: string;

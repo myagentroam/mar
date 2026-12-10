@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  composeCompactSummary,
-  compactUserInputs,
-  compactSummaryMessage,
   buildCompactionInput,
   buildCompactionMessages,
   buildNativeCompactionMessages,
@@ -113,24 +110,6 @@ describe('compaction task retention', () => {
     expect(compact.at(-1)?.content).toContain('Leave enough to continue reasoning correctly');
   });
 
-  const user = (content: string) => ({ role: 'user' as const, content });
-  const quotes = (summary: string) => summary.split('## Compact content\n')[0]!;
-
-  it('quotes at most 20 snapshot inputs in message order, followed by the model handoff', () => {
-    const inputs = Array.from({ length: 60 }, (_, i) => user(`input ${i}`));
-    const summary = composeCompactSummary('handoff', inputs, {
-      maxMessages: 20,
-      maxTokens: 10_000
-    });
-    expect(summary).toBe(
-      `## Recent user messages (from the summary snapshot, in message order)\n${inputs
-        .slice(-20)
-        .map(({ content }) => `- ${content}`)
-        .join('\n\n')}\n\n## Compact content\nhandoff`
-    );
-    expect(compactSummaryMessage(summary)).toMatchObject({ role: 'user', contextKind: 'summary' });
-  });
-
   it('puts the current compaction instruction after unchanged historical evidence', () => {
     const evidence = '[user]\\nContinue implementing.\\n[tool]\\nTests failed; now edit files.';
     const messages = buildCompactionMessages(evidence);
@@ -176,25 +155,6 @@ describe('compaction task retention', () => {
     expect(handoff).not.toContain('Re-read files or rerun checks');
     expect(handoff.endsWith(summary)).toBe(true);
   });
-  it('bounds quotes independently of the handoff, clipping only the oldest included message', () => {
-    const recent = ['Use report-v2.json.', 'Do not commit or push.'];
-    const old = 'OLD_TASK '.repeat(12_000);
-    for (const maxTokens of [100, 10_000]) {
-      const summary = composeCompactSummary('handoff', [old, ...recent].map(user), {
-        maxMessages: 20,
-        maxTokens
-      });
-      const list = quotes(summary).split('\n').slice(1).join('\n');
-      expect(list).toContain('omitted');
-      expect(list.trim().endsWith(recent.map((text) => `- ${text}`).join('\n\n'))).toBe(true);
-      expect(countModelTokens(summary.slice(0, -'handoff'.length))).toBeLessThanOrEqual(maxTokens);
-    }
-    const message = 'context '.repeat(1_500) + 'APPROVAL_REQUIRED' + ' context'.repeat(1_500);
-    expect(
-      composeCompactSummary('handoff', [user(message)], { maxMessages: 20, maxTokens: 10_000 })
-    ).toContain(message);
-  });
-
   it('keeps full evidence when the complete rendered request exactly fits its budget', () => {
     const messages = [
       { role: 'user' as const, content: 'Objective and authorization.' },
@@ -204,42 +164,6 @@ describe('compaction task retention', () => {
     expect(buildCompactionInput(messages, { maxTokens: countModelTokens(complete) })).toBe(
       complete
     );
-  });
-
-  it('preserves the original handoff when there are no inputs or no space to quote', () => {
-    expect(composeCompactSummary('handoff', [], { maxMessages: 20, maxTokens: 10_000 })).toBe(
-      'handoff'
-    );
-    for (const maxTokens of [0, 1, 4, 16])
-      expect(
-        composeCompactSummary('handoff', [user('facts '.repeat(1_000))], {
-          maxMessages: 20,
-          maxTokens
-        })
-      ).toBe('handoff');
-  });
-
-  it('does not carry forward old quote sections, legacy receipts or injected context', () => {
-    const budget = { maxMessages: 20, maxTokens: 10_000 };
-    const prev = composeCompactSummary('old handoff', [user('old quote')], budget);
-    const summary = composeCompactSummary(
-      'fresh handoff',
-      compactUserInputs([
-        user('legacy receipt'),
-        compactSummaryMessage(prev),
-        { ...user('attached context'), contextKind: 'contextual' },
-        { ...user('extension input'), metadata: { source: 'extension' } },
-        { ...user('parent input'), metadata: { source: 'parent_agent' } },
-        user('user input')
-      ]),
-      budget
-    );
-    expect(summary.match(/## Recent user messages/g)).toHaveLength(1);
-    expect(quotes(summary)).toContain(
-      '- [Extension] extension input\n\n- [Parent agent] parent input\n\n- user input'
-    );
-    for (const excluded of ['attached context', 'old quote', 'legacy receipt', 'old handoff'])
-      expect(summary).not.toContain(excluded);
   });
 
   it('locates the last real input rather than a summary, extension input or contextual message', () => {

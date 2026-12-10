@@ -103,8 +103,18 @@ Management:
   {program} goal set <id> (-m <text> | --message-file <file|->) [--json]
   {program} current | show [<id>] | graph [<id>]
   {program} history [<id>] [--cursor <cursor>] [--limit <1..100>] [--json]
+  {program} search [--session <id> | --all] [--limit <1..100>] [--json]
+    [--] <query>
+  {program} history [<id>]
+    (--message-ref <ref> | --segment-id <id> --item-id <id>) [--json]
 
 Input and results:
+  Search defaults to the current Session; --all searches all known Sessions
+  (including children) in the authorized Workspace. Without a current Session,
+  use --session or --all. Search returns up to 20 hits by default; partial
+  and truncated indicate incomplete coverage and omitted hits.
+  Put options before -- when searching for a literal such as --help.
+  See the Workbench docs for clickable mar-session references in replies.
   From an Agent, omit --runner to use the calling Agent's type.
   From a terminal, specify --runner or --parent.
   Without --runner, the parent Session supplies the Agent type.
@@ -152,7 +162,8 @@ Input and results:
   kind === "assistant_message" expose payload.text.
 
 Exit codes: 1 failure, 2 input, 3 authorization, 4 unsupported, 5 timeout,
-  6 unknown outcome, 130 cancelled wait. --json prints one result or error.`,
+  6 unknown outcome, 130 cancelled wait or search.
+  --json prints one result or error.`,
     nodes: `{program} — List accessible Nodes
 
 Usage:
@@ -281,6 +292,8 @@ No configuration, authorization, or Server connection is required.`
 
     userContextUnavailable: 'This Node session has no valid marctl user authorization.',
     sessionContextRequired: 'No current Session is available; specify a Session ID explicitly.',
+    sessionSearchScopeRequired: 'No current Session is available; use --session <id> or --all.',
+    sessionSearchCancelled: 'History search was cancelled.',
     scheduleListContextRequired: 'No current Session is available; use --session <session-id>.',
     scheduleContextRequired: 'No current Session is available; use --session or --new-session.',
     scheduleTriggersInvalid:

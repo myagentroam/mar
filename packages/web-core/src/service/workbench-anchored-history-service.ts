@@ -11,6 +11,7 @@ import {
 } from 'vue';
 import type {
   ConversationHistoryAnchor,
+  ConversationHistoryReadingAnchor,
   ConversationHistoryReadingSnapshot,
   ConversationTurn,
   WorkspaceTarget
@@ -25,6 +26,12 @@ import { ApiError, errorCode } from '../util/api-error.js';
 import type { createConversationScrollService } from './conversation-scroll-service.js';
 
 export type ConversationHistoryTarget = ConversationHistoryAnchor | { readonly messageRef: string };
+
+export interface SessionOpenMessage {
+  readonly anchor: ConversationHistoryTarget;
+  readonly match?: string;
+  readonly isCurrent?: () => boolean;
+}
 
 type Direction = 'older' | 'newer';
 type ReadingWindow = ConversationHistoryReadingSnapshot['window'];
@@ -68,7 +75,7 @@ export function createWorkbenchAnchoredHistory(options: {
 }) {
   const scope = getCurrentScope();
   const window = shallowRef<ReadingWindow>();
-  const anchor = shallowRef<ConversationHistoryAnchor>();
+  const anchor = shallowRef<ConversationHistoryReadingAnchor>();
   const paging = ref<Record<Direction, boolean>>({ older: false, newer: false });
   const errors = ref<Record<Direction, string>>({ older: '', newer: '' });
   const reading = computed(() => window.value !== undefined);
@@ -108,7 +115,7 @@ export function createWorkbenchAnchoredHistory(options: {
     return scope?.active !== false && revision === version;
   }
 
-  function enter(nextAnchor: ConversationHistoryAnchor, nextWindow: ReadingWindow): number {
+  function enter(nextAnchor: ConversationHistoryReadingAnchor, nextWindow: ReadingWindow): number {
     const version = ++revision;
     cancelPaging();
     options.scroll.setHistoryReading(true);
@@ -178,7 +185,8 @@ export function createWorkbenchAnchoredHistory(options: {
   async function prepare(
     workspace: WorkspaceTarget,
     sessionId: string,
-    target: ConversationHistoryTarget
+    target: ConversationHistoryTarget,
+    match?: string
   ) {
     const preparation = { ...workspace, sessionId, invalidated: false };
     pendingReveal = preparation;
@@ -195,11 +203,13 @@ export function createWorkbenchAnchoredHistory(options: {
         )
       )
         throw anchorNotFound();
+      // Presentation context follows the resolved message, not the history-window request.
+      const readingAnchor = match === undefined ? resolved : { ...resolved, match };
       return async (isCurrent: () => boolean) => {
         if (preparation.invalidated) throw anchorNotFound();
         if (pendingReveal !== preparation) return;
         pendingReveal = undefined;
-        const version = enter(resolved, {
+        const version = enter(readingAnchor, {
           beforeCursor: page.beforeCursor,
           afterCursor: page.afterCursor,
           turns

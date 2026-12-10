@@ -100,8 +100,17 @@ ${configurationHelp}
   {program} goal set <id> (-m <text> | --message-file <file|->) [--json]
   {program} current | show [<id>] | graph [<id>]
   {program} history [<id>] [--cursor <cursor>] [--limit <1..100>] [--json]
+  {program} search [--session <id> | --all] [--limit <1..100>] [--json]
+    [--] <query>
+  {program} history [<id>]
+    (--message-ref <ref> | --segment-id <id> --item-id <id>) [--json]
 
 输入与结果：
+  搜索默认只查当前会话；--all 查询授权工作区内全部已知会话（含子会话）。
+  没有当前会话时须用 --session 或 --all。默认最多返回 20 条，
+  partial 表示覆盖不完整，truncated 表示输出受限。
+  搜索 --help 等字面文本时，用 -- 结束选项解析；选项放在 -- 前。
+  在回复中加入可点击的 mar-session 引用，详见 Workbench 文档。
   Agent 内调用 start 时，省略 --runner 则沿用调用方的 Agent 类型。
   从终端调用时须指定 --runner 或 --parent。
   省略 --runner 时继承父会话的 Agent 类型。
@@ -141,7 +150,7 @@ ${configurationHelp}
   kind === "assistant_message" 包含 payload.text。
 
 退出码：1 失败，2 参数，3 授权，4 不支持，5 超时，6 结果未知，
-  130 取消等待。--json 输出单个结果或错误对象。`,
+  130 取消等待或搜索。--json 输出单个结果或错误对象。`,
     nodes: `{program} — 列出有权限的节点
 
 用法：
@@ -263,6 +272,8 @@ ${configurationHelp}`,
 
     userContextUnavailable: '此 Node 会话没有有效的 marctl 用户授权。',
     sessionContextRequired: '当前上下文没有会话，请显式指定会话 ID。',
+    sessionSearchScopeRequired: '当前上下文没有会话，请用 --session <id> 或 --all 指定搜索范围。',
+    sessionSearchCancelled: '已取消历史搜索。',
     scheduleListContextRequired: '当前上下文没有会话，请使用 --session <会话 ID>。',
     scheduleContextRequired: '当前上下文没有会话，请使用 --session 或 --new-session。',
     scheduleTriggersInvalid: '请用 --triggers-file 提供非空 JSON 数组（UTF-8，最多 64,000 字符）。',

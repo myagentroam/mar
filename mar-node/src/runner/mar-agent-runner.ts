@@ -677,12 +677,12 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
       session: NodeAgentSession,
       message: ReturnType<typeof projectMarAgentHistoryMatch>
     ) => Promise<void>
-  ): Promise<void> {
+  ): Promise<boolean> {
     input.signal.throwIfAborted();
     const selected = new Map<string, NodeAgentSession>();
     for (const session of sessions)
       if (session.externalSessionId !== null) selected.set(session.externalSessionId, session);
-    if (selected.size === 0) return;
+    if (selected.size === 0) return false;
     try {
       const store = await openJsonlSessionStore(this.homeDirectory, {
         ripgrepPath: bundledRipgrepPath(),
@@ -703,9 +703,25 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
         await store.close();
       }
     } catch {
-      // End with the hits already sent. There is no secondary search source for MAR history.
+      // Preserve emitted hits and flag incomplete coverage; MAR has no secondary search source.
+      input.signal.throwIfAborted();
+      return true;
     }
     input.signal.throwIfAborted();
+    return false;
+  }
+
+  async historyCursorAfter(
+    session: NodeAgentSession,
+    input: { readonly sequence: number; readonly newerTurns: number; readonly signal: AbortSignal }
+  ): Promise<string | undefined> {
+    if (session.externalSessionId === null) return undefined;
+    const catalog = await openAgentSessionCatalog({ homeDirectory: this.homeDirectory });
+    try {
+      return await catalog.historyCursorAfter(session.externalSessionId, input);
+    } finally {
+      await catalog.close();
+    }
   }
 
   override async readOfficialConversation(

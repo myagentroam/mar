@@ -106,7 +106,7 @@ async function prepareScheduleRequest(args, env, stdin, translate) {
 export async function prepareSessionRequest({ args, env, stdin, translate, sessionId, targeted }) {
   if (args.action.startsWith('schedule.'))
     return Object.freeze(await prepareScheduleRequest(args, env, stdin, translate));
-  const body = { action: args.action };
+  const body = { action: args.messageRef || args.segmentId ? 'history.window' : args.action };
   for (const name of [
     'sessionId',
     'parentSessionId',
@@ -117,6 +117,9 @@ export async function prepareSessionRequest({ args, env, stdin, translate, sessi
     'cursor',
     'limit',
     'query',
+    'messageRef',
+    'segmentId',
+    'itemId',
     'runId',
     'approvalId'
   ])

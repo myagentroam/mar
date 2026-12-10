@@ -7,12 +7,14 @@ import { MarButton } from '@myagentroam/mar-ui/button';
 import './conversation-detail.css';
 import '../../styles/file-change-colors.css';
 import type { ComposerQuoteTarget } from '../../model/composer-quote.js';
+import type { ConversationHistoryReadingAnchor } from '../../model/workbench.js';
 import ConversationQuoteMenu from './ConversationQuoteMenu.vue';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { managementDateTime } from '../../util/time-presentation.js';
 import { toolPresentation, toolPresentationStatus } from '../../util/tool-presentation.js';
 import { composerMessagePresentation } from '../../util/composer-message.js';
 import { translate } from '../../service/locale-preference-service.js';
+import { vHistoryMatch } from '../../service/conversation-history-highlight-service.js';
 import {
   computed,
   nextTick,
@@ -91,6 +93,7 @@ import {
 } from '../../util/conversation-activity.js';
 import { preciseElapsedDurationLabel } from '../../util/time-presentation.js';
 import { isTerminalRunStatus } from '../../util/run-state.js';
+import type { OpenSessionReference } from '../../util/session-reference.js';
 
 interface UserInputQuestion {
   readonly id: string;
@@ -105,6 +108,8 @@ type UserInputAnswer = string | readonly string[];
 const props = defineProps<{
   readonly quoteTarget?: ComposerQuoteTarget | undefined;
   readonly openUrl?: ((url: string, alternate: boolean) => boolean) | undefined;
+  // Only the ordinary Workspace panes supply history navigation for assistant replies.
+  readonly navigateSession?: OpenSessionReference | undefined;
   readonly turns: readonly ConversationTurn[];
   readonly performance?: RunPerformance | undefined;
   readonly runs?: readonly Pick<AgentRun, 'id' | 'status' | 'startedAt' | 'completedAt'>[];
@@ -114,7 +119,7 @@ const props = defineProps<{
   readonly loading: boolean;
   readonly initializing: boolean;
   readonly initialRenderVersion: number;
-  readonly historyAnchor?: { readonly segmentId: string; readonly itemId: string } | undefined;
+  readonly historyAnchor?: ConversationHistoryReadingAnchor | undefined;
   readonly imageAttachments: (runId: string | null, payload: unknown) => readonly ImageAttachment[];
   readonly userInputQuestions: (payload: unknown) => readonly UserInputQuestion[];
   readonly userInputAnswer: (itemId: string, questionId: string) => UserInputAnswer;
@@ -565,6 +570,7 @@ function userMessageProps(turn: ConversationTurn, item: ConversationItem) {
   return {
     payload: item.payload,
     sessionId: turn.sessionId,
+    historyMatch: historyMatch(turn, item.id),
     sharerName: props.sharerName,
     images: props.imageAttachments(turn.runId, item.payload),
     imageResourceUrl: props.imageResourceUrl,
@@ -572,6 +578,10 @@ function userMessageProps(turn: ConversationTurn, item: ConversationItem) {
     copied: copiedMessage.value === `${turn.id}:${item.id}`,
     loading: props.loading
   };
+}
+
+function historyMatch(turn: ConversationTurn, itemId: string): string | undefined {
+  return isHistoryHit(turn, itemId) ? props.historyAnchor?.match : undefined;
 }
 
 function userMessageActions(turn: ConversationTurn, item: ConversationItem) {
@@ -1178,6 +1188,8 @@ function stepDuration(item: ConversationItem): string | undefined {
         </template>
         <template v-else-if="displayItem.item.kind === 'assistant_message'">
           <div
+            v-history-match="historyMatch(turn, displayItem.item.id)"
+            :data-history-match-body="historyMatch(turn, displayItem.item.id) ? '' : undefined"
             :data-quote-message-id="displayItem.item.id"
             :data-quote-timestamp="
               messageTimestamp(displayItem.item, turn) !== undefined
@@ -1191,6 +1203,7 @@ function stepDuration(item: ConversationItem): string | undefined {
             <AgentMarkdown
               :content="conversationItemText(displayItem.item.kind, displayItem.item.payload)"
               :open-url="openUrl"
+              :navigate-session="navigateSession"
               :cache-identity="markdownCacheIdentity(turn, displayItem.item)"
               v-bind="workspaceRoot === undefined ? {} : { workspaceRoot }"
               :image-resource-url="imageResourceUrl"
@@ -1686,10 +1699,10 @@ function stepDuration(item: ConversationItem): string | undefined {
 </template>
 
 <style scoped>
-.conversation-item[data-history-item] {
-  outline: 2px solid var(--mar-control-focus);
-  outline-offset: 3px;
-  border-radius: var(--mar-radius-control);
+/* Paint the text range without changing the line box or the message's keyboard focus. */
+:global(::highlight(mar-history-match)) {
+  color: var(--mar-color-warning-text);
+  background-color: var(--mar-color-warning-bg);
 }
 .conversation-list-detail {
   position: relative;

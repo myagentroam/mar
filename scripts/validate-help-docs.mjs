@@ -44,9 +44,14 @@ for (const file of documents) {
   const internalTerms =
     /\b(?:nodeId|workspaceId|SessionLease|ConversationItem|JSONL|FIFO|Turn|Profile)\b/u;
   // Quick Start documents an on-disk configuration field users must preserve.
-  const checkedSource = relative.endsWith('getting-started/npm-quick-start.md')
+  let checkedSource = relative.endsWith('getting-started/npm-quick-start.md')
     ? source.replaceAll('`nodeId`', '')
     : source;
+  // These two field names are part of the public reference syntax, not prose terminology.
+  if (/^(?:en-US\/)?workbench\/conversation\.md$/u.test(relative))
+    checkedSource = checkedSource.replace(/^```mar-session\n[\s\S]*?^```$/gmu, (fence) =>
+      fence.replace(/"(?:nodeId|workspaceId)"(?=\s*:)/gu, '"field"')
+    );
   const internalTerm = internalTerms.exec(checkedSource)?.[0];
   if (internalTerm !== undefined)
     errors.push(

@@ -16,6 +16,7 @@ const MAX_KNOWN = 16;
 
 type ScanRequest = {
   workspaceId: string;
+  sessionId?: string | undefined;
   query: string;
   scan: { id: string; offset?: number | undefined; cancel?: true | undefined };
 };
@@ -31,6 +32,7 @@ type ScanPage = SessionHistorySearchPage & { scan: NonNullable<SessionHistorySea
 
 type Job = {
   workspaceId: string;
+  sessionId: string | undefined;
   query: string;
   controller: AbortController;
   startedAt: number;
@@ -52,14 +54,17 @@ export class SessionHistoryScanService {
   #stopped = false;
 
   async read(
-    { workspaceId, query, scan }: ScanRequest,
+    { workspaceId, sessionId, query, scan }: ScanRequest,
     run: (
       signal: AbortSignal,
       accept: (hit: SessionHistorySearchHit) => Promise<void>
     ) => Promise<boolean>
   ): Promise<SessionHistorySearchPage> {
     let job = this.#jobs.get(scan.id);
-    if (job && (job.workspaceId !== workspaceId || job.query !== query))
+    if (
+      job &&
+      (job.workspaceId !== workspaceId || job.sessionId !== sessionId || job.query !== query)
+    )
       throw new Error('EVENT_CURSOR_INVALID');
     if (scan.cancel) {
       if (job) this.#delete(scan.id, job);
@@ -86,6 +91,7 @@ export class SessionHistoryScanService {
       }
       job = {
         workspaceId,
+        sessionId,
         query,
         startedAt: performance.now(),
         window: undefined,

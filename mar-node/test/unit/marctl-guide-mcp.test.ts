@@ -89,7 +89,7 @@ it('publishes paired full MCP and management-only Host guidance without credenti
     const skill = marctlHostSkill(environment)!;
     expect(skill.description).toBe(marctlManagementDescription);
     expect(skill.description).toContain('MAR Agent session settings');
-    expect(skill.description).toContain('read paginated public history');
+    expect(skill.description).toContain('search and read public Session history');
     expect(skill.description).toContain('authorized MAR Nodes');
     expect(skill.description).toContain('native agent_* tools');
     expect(await skill.load()).toBe(marctlManagementInstructions);
@@ -97,6 +97,10 @@ it('publishes paired full MCP and management-only Host guidance without credenti
     expect(await skill.load()).not.toContain('agents start');
     for (const guidance of [await skill.load(), marctlInstructions]) {
       expect(guidance).toContain('marctl agents history <id>');
+      expect(guidance).toContain('marctl agents search <query> [--session <id> | --all]');
+      expect(guidance).toContain('```mar-session\n{"title":"Release checklist"');
+      expect(guidance).toContain('for a legacy hit copy both segmentId and itemId instead');
+      expect(guidance).toContain('printenv MAR_CTL_NODE_ID MAR_CTL_WORKSPACE_ID');
       expect(guidance).toContain('agents view returns state, Goal and recent activity only');
       expect(guidance).toContain('schedule list [--current | --session <session-id>]');
       expect(guidance).toContain('no need to look up its ID or list tasks first');

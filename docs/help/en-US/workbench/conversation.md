@@ -19,7 +19,7 @@ Long conversations render in batches. Scroll up to load earlier history. The bro
 
 ## Reading a history search result
 
-Selecting a hit in [Session history search](files.md#search-session-history) opens the current Workspace session at the matching message. Scroll up or down to load earlier or newer history as needed while preserving your reading position. If you switch sessions and come back, the workbench restores your place while the reading window is still in memory and valid. If history is temporarily unavailable, you can retry without leaving your current position. The history view always offers **Return to latest** to leave the anchored location and resume following. Once the current work surface confirms that a message was sent or queued, the workbench exits the anchored view, refreshes the session's latest content, and resumes following; a confirmed queue does not wait for the item to execute. If sending or queueing fails, or success is not confirmed, the reading position and anchor remain unchanged.
+Selecting a hit in [Session history search](files.md#search-session-history) opens the current Workspace session at the first visible match in the message. Supported browsers highlight the matching text. If the match isn't visible in the message body, the workbench still opens the message. Scroll up or down to load earlier or newer history as needed while preserving your reading position. If you switch sessions and come back, the workbench restores your place while the reading window is still in memory and valid. If history is temporarily unavailable, you can retry without leaving your current position. The history view always offers **Return to latest** to leave the anchored location and resume following. Once the current work surface confirms that a message was sent or queued, the workbench exits the anchored view, refreshes the session's latest content, and resumes following; a confirmed queue does not wait for the item to execute. If sending or queueing fails, or success is not confirmed, the reading position and anchor remain unchanged.
 
 When the Composer can accept a quote, select visible text in an Agent reply and use the **Quote** action beside the selection to add it as a snapshot. In supported browsers, right-click the body or touch and hold if the browser sends a context menu request. The menu offers **Copy** and **Quote**. A selection in a user message offers Copy only and is never added as a quote. Native targets such as links or images keep the browser's own menu, as do cases where the browser or clipboard cannot support the app menu. If app Copy is denied, try the browser's native copy shortcut (Ctrl+C or Command+C on Mac), or check clipboard permissions.
 
@@ -52,6 +52,18 @@ When an Agent request or model call finally fails, the error card shows the HTTP
 Task lists start expanded; click the heading to collapse or reopen them. Each work process shows its latest task snapshot with the original item statuses and content. File changes, plans, and image-generation text keep their existing actions; image thumbnails retain their separate preview.
 
 Task lists and Agent queries provide a top-right button to copy the current public record. File-change lists do not provide a copy button.
+
+## Session reference cards
+
+In a regular Workspace, a `mar-session` fence in an Agent reply can display a clickable session reference card:
+
+````text
+```mar-session
+{"title":"Release checklist","nodeId":"node-id","workspaceId":"workspace-id","sessionId":"session-id","messageRef":"opaque-ref"}
+```
+````
+
+Use the actual IDs for the current Node and Workspace, the session ID, and the linked message’s `messageRef`. For older messages, use both `segmentId` and `itemId` instead. Clicking the card opens the session directly in Aside and locates the linked message when Aside loads. With no anchor, it just opens the session. It does not open Search or switch Workspaces. Do not include tokens or message bodies. Invalid data remains a code block, and a reference does not grant access.
 
 ## Inspect this file change
 

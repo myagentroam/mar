@@ -5,7 +5,7 @@ import type {
   SessionHistoryWindow,
   SessionHistoryWindowInput
 } from '@myagentroam/protocol';
-import { composerVisibleText } from '@myagentroam/protocol';
+import { composerVisibleText, type marctlHistoryWindowSchema } from '@myagentroam/protocol';
 import { z } from 'zod';
 import type { NodeAgentSession } from '../session/contracts.js';
 import { sessionGroup } from '../session/session-presentation-service.js';
@@ -20,11 +20,13 @@ const SEARCH_PAGE_SIZE = 20;
 const SEARCH_READ_BUDGET = 16;
 const SEARCH_BUDGET_MS = 4_000;
 const WINDOW_BUDGET_MS = 20_000;
+const NEARBY_WINDOW_BUDGET_MS = 1_000;
 const CONTEXT_SIZE = 6;
 const PAGE_SIZE = 3;
 
 const turnCursorSchema = z.string().min(1).max(4096).nullable();
 const segmentIdSchema = z.string().min(1).max(256);
+const sequenceSchema = z.number().int().positive().optional();
 const searchCursorSchema = z.object({
   kind: z.literal('search'),
   workspaceId: z.string(),
@@ -41,12 +43,22 @@ const windowCursorSchema = z.object({
   sessionId: z.string(),
   segmentId: segmentIdSchema,
   turnCursor: turnCursorSchema,
-  persisted: z.boolean().optional()
+  persisted: z.boolean().optional(),
+  sequence: sequenceSchema
 });
-const messageRefSchema = z.object({ sessionId: z.string(), recordId: z.string().min(1).max(256) });
-type WindowPosition = { readonly segment: ConversationSegment; readonly turnCursor: string | null };
+const messageRefSchema = z.object({
+  sessionId: z.string(),
+  recordId: z.string().min(1).max(256),
+  sequence: sequenceSchema
+});
+type WindowPosition = {
+  readonly segment: ConversationSegment;
+  readonly sequence: number | undefined;
+  readonly turnCursor: string | null;
+};
 type PersistedMessage = {
   readonly recordId: string;
+  readonly sequence?: number;
   readonly text: string;
   readonly timestamp: string;
 };
@@ -58,7 +70,11 @@ type PersistedScan = (
   sessions: readonly NodeAgentSession[],
   input: { query: string; signal: AbortSignal },
   accept: (session: NodeAgentSession, message: PersistedMessage) => Promise<void>
-) => Promise<void>;
+) => Promise<boolean>;
+type PersistedSeek = (
+  session: NodeAgentSession,
+  input: { readonly sequence: number; readonly newerTurns: number; readonly signal: AbortSignal }
+) => Promise<string | undefined>;
 
 class HistoryScanLimit extends Error {
   constructor() {
@@ -71,7 +87,7 @@ class HistoryScanLimit extends Error {
  * or a transcript copy.
  */
 export class SessionHistoryQueryService {
-  readonly #reads = new Set<Promise<ConversationHistoryPage>>();
+  readonly #reads = new Set<Promise<unknown>>();
   #stopped = false;
 
   constructor(
@@ -79,7 +95,8 @@ export class SessionHistoryQueryService {
       session: NodeAgentSession,
       input: { readonly cursor?: string; readonly limit: number; readonly persisted?: boolean }
     ) => Promise<ConversationHistoryPage>,
-    private readonly persistedScan?: PersistedScan
+    private readonly persistedScan?: PersistedScan,
+    private readonly persistedSeek?: PersistedSeek
   ) {}
 
   async stop(): Promise<void> {
@@ -88,7 +105,7 @@ export class SessionHistoryQueryService {
   }
 
   async scan(
-    input: { workspaceId: string; query: string; signal: AbortSignal },
+    input: { workspaceId: string; query: string; signal: AbortSignal; includeChildren?: boolean },
     candidates: SearchCandidates,
     accept: (hit: SessionHistorySearchHit) => Promise<void>
   ): Promise<boolean> {
@@ -96,33 +113,33 @@ export class SessionHistoryQueryService {
     input.signal.throwIfAborted();
     const sessions = candidates.sessions
       .filter(
-        (session) => session.workspaceId === input.workspaceId && sessionGroup(session) === 'MAIN'
+        (session) =>
+          session.workspaceId === input.workspaceId &&
+          (input.includeChildren || sessionGroup(session) === 'MAIN')
       )
       .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
     const pattern = new RegExp(input.query.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'iu');
     const marSessions = sessions.filter(
       (session) => session.runner === 'mar-agent' && session.externalSessionId !== null
     );
-    await this.persistedScan?.(marSessions, input, async (session, message) => {
+    const marPartial = await this.persistedScan?.(marSessions, input, async (session, message) => {
       const hit = persistedHit(session, message, pattern);
       if (hit) await accept(hit);
     });
     // MAR has one source: the committed Store transcript, even while the Session is running.
     // A failed scan never redirects an MAR Session to canonical history pagination.
     const nativeSessions = sessions.filter((session) => session.runner !== 'mar-agent');
+    const partial = candidates.partial || marPartial === true;
     input.signal.throwIfAborted();
     let cursor: string | undefined;
     while (nativeSessions.length > 0) {
-      const page = await this.search(
-        { ...input, cursor },
-        { sessions: nativeSessions, partial: candidates.partial }
-      );
+      const page = await this.search({ ...input, cursor }, { sessions: nativeSessions, partial });
       for (const hit of page.matches) await accept(hit);
       input.signal.throwIfAborted();
       if (page.nextCursor === null) return page.partial;
       cursor = page.nextCursor;
     }
-    return candidates.partial;
+    return partial;
   }
 
   async search(
@@ -131,6 +148,7 @@ export class SessionHistoryQueryService {
       readonly query: string;
       readonly cursor?: string | undefined;
       readonly signal?: AbortSignal;
+      readonly includeChildren?: boolean;
     },
     candidates: SearchCandidates
   ): Promise<SessionHistorySearchPage> {
@@ -145,7 +163,7 @@ export class SessionHistoryQueryService {
       .filter(
         (session) =>
           session.workspaceId === workspaceId &&
-          sessionGroup(session) === 'MAIN' &&
+          (input.includeChildren || sessionGroup(session) === 'MAIN') &&
           session.id >= (cursor?.sessionId ?? '')
       )
       .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -199,15 +217,10 @@ export class SessionHistoryQueryService {
           break;
         }
         incomplete ||= page.incompleteHistory || page.olderHistoryTruncated;
-        const messages = page.segments
-          .flatMap((segment) =>
+        const messages = page.entries
+          .flatMap(({ segment }) =>
             segment.items.flatMap((item) =>
-              item.permissionStop === undefined &&
-              (item.kind === 'assistant_message' ||
-                (item.kind === 'user_message' &&
-                  (item.payload.delivery === 'ACCEPTED' || item.payload.delivery === 'STEERED')))
-                ? [{ segmentId: segment.id, item }]
-                : []
+              isSearchableMessage(item) ? [{ segmentId: segment.id, item }] : []
             )
           )
           .reverse();
@@ -267,6 +280,63 @@ export class SessionHistoryQueryService {
       (persisted && session.runner !== 'mar-agent')
     )
       throw new Error('EVENT_CURSOR_INVALID');
+    const deadline = Date.now() + WINDOW_BUDGET_MS;
+    const sequence =
+      reference?.sequence ?? (cursor?.kind === 'newer' ? cursor.sequence : undefined);
+    const target = { cursor, reference, persisted, input, deadline };
+    const seek = this.persistedSeek;
+    if (persisted && sequence !== undefined && seek) {
+      // Bound the entire speculative path so it cannot starve the canonical read of time.
+      const nearbyDeadline = Math.min(deadline, Date.now() + NEARBY_WINDOW_BUDGET_MS);
+      try {
+        const newerTurns = (cursor === undefined ? CONTEXT_SIZE : PAGE_SIZE) + 1;
+        const start = await this.readWithin(nearbyDeadline, (remaining) =>
+          seek(session, {
+            sequence,
+            newerTurns,
+            signal: AbortSignal.timeout(remaining)
+          }).catch(() => undefined)
+        );
+        if (start !== undefined) {
+          const nearby = await this.windowFrom(
+            session,
+            { ...target, deadline: nearbyDeadline },
+            start
+          );
+          if (nearby !== undefined) return nearby;
+        }
+      } catch (error) {
+        if (
+          !(error instanceof HistoryScanLimit) &&
+          !(
+            error instanceof Error &&
+            (error.message === 'EVENT_CURSOR_INVALID' ||
+              error.message === 'SESSION_HISTORY_UNAVAILABLE')
+          )
+        )
+          throw error;
+      }
+    }
+    return (await this.windowFrom(session, target))!;
+  }
+
+  private async windowFrom(
+    session: NodeAgentSession,
+    {
+      cursor,
+      reference,
+      persisted,
+      input,
+      deadline
+    }: {
+      cursor: z.infer<typeof windowCursorSchema> | undefined;
+      reference: z.infer<typeof messageRefSchema> | undefined;
+      persisted: boolean;
+      input: SessionHistoryWindowInput;
+      deadline: number;
+    },
+    nearbyStart?: string
+  ): Promise<SessionHistoryWindow | undefined> {
     const segmentId = cursor?.segmentId ?? input.segmentId;
     const newer: WindowPosition[] = [];
     const older: WindowPosition[] = [];
@@ -276,8 +346,7 @@ export class SessionHistoryQueryService {
     let incomplete = false;
     let truncated = false;
     const visited = new Set<string | null>();
-    const deadline = Date.now() + WINDOW_BUDGET_MS;
-    let turnCursor = cursor?.kind === 'older' ? cursor.turnCursor : null;
+    let turnCursor = nearbyStart ?? (cursor?.kind === 'older' ? cursor.turnCursor : null);
     do {
       const page = await this.page(
         session,
@@ -298,8 +367,9 @@ export class SessionHistoryQueryService {
       });
       incomplete ||= page.incompleteHistory;
       truncated ||= page.olderHistoryTruncated;
-      for (const segment of page.segments.toReversed()) {
-        const position = { segment, turnCursor };
+      for (const entry of page.entries.toReversed()) {
+        const segment = entry.segment;
+        const position = { ...entry, turnCursor };
         if (found !== undefined) {
           older.push(position);
           if (older.length > size) break;
@@ -319,6 +389,13 @@ export class SessionHistoryQueryService {
           if (newer.length > size + 1) newer.shift();
         }
       }
+      // A seek hint is useful only if this bounded prefix proves both the exact anchor and a
+      // full newer edge. Stale hints never turn a partial prefix into an exhausted window.
+      if (
+        nearbyStart !== undefined &&
+        (incomplete || truncated || found === undefined || newer.length <= size)
+      )
+        return undefined;
       turnCursor = page.nextCursor;
       if (found !== undefined && (older.length > size || cursor?.kind === 'newer')) break;
     } while (turnCursor !== null);
@@ -344,6 +421,7 @@ export class SessionHistoryQueryService {
             sessionId: session.id,
             segmentId: position.segment.id,
             turnCursor: kind === 'older' ? position.turnCursor : null,
+            ...(kind === 'newer' ? { sequence: position.sequence } : {}),
             ...(persisted ? { persisted: true } : {})
           });
     return {
@@ -366,24 +444,19 @@ export class SessionHistoryQueryService {
     recordId?: string
   ) {
     if (visited.has(cursor)) throw new Error('EVENT_CURSOR_INVALID');
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new HistoryScanLimit();
     visited.add(cursor);
-    if (this.#stopped) throw new Error('NODE_STOPPED');
-    const read = this.readTurns(session, {
-      ...(cursor === null ? {} : { cursor }),
-      ...(persisted ? { persisted: true } : {}),
-      limit: TURN_PAGE_SIZE
-    }).finally(() => this.#reads.delete(read));
-    // The budget releases the caller, not an already-issued Runner read or its resources.
-    this.#reads.add(read);
-    const page = await settleWithin(read, remaining);
-    if (page === undefined) throw new HistoryScanLimit();
+    const page = await this.readWithin(deadline, () =>
+      this.readTurns(session, {
+        ...(cursor === null ? {} : { cursor }),
+        ...(persisted ? { persisted: true } : {}),
+        limit: TURN_PAGE_SIZE
+      })
+    );
     if (page.cursorReset === true) throw new Error('EVENT_CURSOR_INVALID');
     if (page.nextCursor !== null && visited.has(page.nextCursor))
       throw new Error('EVENT_CURSOR_INVALID');
     let anchor: { segmentId: string; itemId: string } | undefined;
-    const segments = page.turns.flatMap((turn) => {
+    const entries = page.turns.flatMap((turn) => {
       const segments = conversationSegments(turn);
       if (recordId !== undefined) {
         const item = turn.items.find((candidate) => candidate.historyRecordId === recordId);
@@ -394,20 +467,82 @@ export class SessionHistoryQueryService {
         if (item !== undefined && segment !== undefined)
           anchor = { segmentId: segment.id, itemId: item.id };
       }
-      return segments;
+      return segments.map((segment) => ({ segment, sequence: turn.historyStartSequence }));
     });
     return {
-      segments,
+      entries,
       anchor,
       nextCursor: page.nextCursor,
       incompleteHistory: page.incompleteHistory === true,
       olderHistoryTruncated: page.olderHistoryTruncated === true
     };
   }
+
+  private async readWithin<T>(
+    deadline: number,
+    start: (remaining: number) => Promise<T>
+  ): Promise<T> {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new HistoryScanLimit();
+    if (this.#stopped) throw new Error('NODE_STOPPED');
+    const read = start(remaining)
+      .then((result) => ({ result }))
+      .finally(() => this.#reads.delete(read));
+    // The budget releases the caller, not an already-issued Runner read or its resources.
+    this.#reads.add(read);
+    const settled = await settleWithin(read, remaining);
+    if (settled === undefined) throw new HistoryScanLimit();
+    return settled.result;
+  }
 }
 
 function historyTitle(session: NodeAgentSession): string {
   return (session.customTitle ?? session.runnerTitle ?? session.id).slice(0, 256);
+}
+
+type HistoryItem = ConversationSegment['items'][number];
+
+function isSearchableMessage(
+  item: HistoryItem
+): item is Extract<HistoryItem, { kind: 'user_message' | 'assistant_message' }> {
+  return (
+    item.permissionStop === undefined &&
+    (item.kind === 'assistant_message' ||
+      (item.kind === 'user_message' &&
+        (item.payload.delivery === 'ACCEPTED' || item.payload.delivery === 'STEERED')))
+  );
+}
+
+/** Share search visibility; do not forward the workbench window's structured payloads to CLI. */
+export function projectMarctlHistoryWindow(
+  window: SessionHistoryWindow,
+  anchor = window.anchor
+): z.infer<typeof marctlHistoryWindowSchema> {
+  const messages = window.segments.flatMap(({ id: segmentId, items }) =>
+    items.filter(isSearchableMessage).map((item) => {
+      const text =
+        item.kind === 'user_message' ? composerVisibleText(item.payload.text) : item.payload.text;
+      return {
+        segmentId,
+        itemId: item.id,
+        kind: item.kind,
+        text: text.slice(0, 4000),
+        truncated: text.length > 4000
+      };
+    })
+  );
+  const position =
+    anchor === undefined
+      ? -1
+      : messages.findIndex(
+          (message) => message.segmentId === anchor.segmentId && message.itemId === anchor.itemId
+        );
+  if (anchor === undefined || position < 0) throw new Error('SESSION_HISTORY_ANCHOR_NOT_FOUND');
+  return {
+    view: 'marctl',
+    anchor,
+    messages: messages.slice(Math.max(position - 3, 0), position + 4)
+  };
 }
 
 function persistedHit(
@@ -421,7 +556,11 @@ function persistedHit(
   return {
     sessionId: session.id,
     title: historyTitle(session),
-    messageRef: encode({ sessionId: session.id, recordId: message.recordId }),
+    messageRef: encode({
+      sessionId: session.id,
+      recordId: message.recordId,
+      sequence: message.sequence
+    }),
     timestamp: Number.isFinite(timestamp) && timestamp >= 0 ? timestamp : null,
     snippet
   };

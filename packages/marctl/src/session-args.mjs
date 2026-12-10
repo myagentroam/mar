@@ -1,3 +1,4 @@
+import { parseArgs } from 'node:util';
 import { MarctlError } from './errors.mjs';
 import { createTranslator } from './i18n/index.mjs';
 import { sessionTarget } from './session-target.mjs';
@@ -8,7 +9,7 @@ const commands = {
   graph: ['limit'],
   show: [],
   view: [],
-  history: ['cursor', 'limit'],
+  history: ['cursor', 'limit', 'message-ref', 'segment-id', 'item-id'],
   start: [
     'runner',
     'model-id',
@@ -73,6 +74,9 @@ const fieldNames = {
   'triggers-file': 'triggersFile',
   task: 'taskId',
   session: 'sessionId',
+  'message-ref': 'messageRef',
+  'segment-id': 'segmentId',
+  'item-id': 'itemId',
   'message-file': 'messageFile',
   'client-message-id': 'clientMessageId',
   run: 'runId',
@@ -81,6 +85,62 @@ const fieldNames = {
   'wait-for': 'waitFor',
   'clear-goal': 'clearGoal'
 };
+
+const searchOptions = {
+  all: { type: 'boolean' },
+  session: { type: 'string' },
+  limit: { type: 'string' },
+  json: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' }
+};
+
+function positiveInteger(value, maximum = Number.MAX_SAFE_INTEGER) {
+  const number = Number(value);
+  return /^[1-9][0-9]*$/u.test(value) && Number.isSafeInteger(number) && number <= maximum
+    ? number
+    : undefined;
+}
+
+function parseSearchArgs(argv, invalid) {
+  const config = { args: argv, options: searchOptions, allowPositionals: true, tokens: true };
+  let parsed;
+  try {
+    parsed = parseArgs(config);
+  } catch {
+    // Recover only the output format. With no value-taking options, recovery cannot
+    // consume the terminator or a subsequent --json as a missing option value.
+    const { tokens } = parseArgs({ ...config, options: {}, strict: false });
+    throw Object.assign(invalid(), {
+      json: tokens.some(
+        ({ kind, name, value }) => kind === 'option' && name === 'json' && value === undefined
+      )
+    });
+  }
+  const { values, positionals, tokens } = parsed;
+  if (values.help) return { command: 'agents', help: true };
+  const query = positionals[0]?.trim();
+  const limit = values.limit === undefined ? undefined : positiveInteger(values.limit, 100);
+  const optionNames = tokens.filter(({ kind }) => kind === 'option').map(({ name }) => name);
+  if (
+    new Set(optionNames).size !== optionNames.length ||
+    positionals.length !== 1 ||
+    !query ||
+    query.length > 256 ||
+    /[\r\n]/u.test(query) ||
+    (values.limit !== undefined && limit === undefined) ||
+    (values.session !== undefined && (!values.session || values.session.length > 128 || values.all))
+  )
+    throw Object.assign(invalid(), { json: values.json === true });
+  return {
+    command: 'agents',
+    action: 'search',
+    query,
+    ...(values.session === undefined ? {} : { sessionId: values.session }),
+    ...(values.all === undefined ? {} : { all: values.all }),
+    ...(values.json === undefined ? {} : { json: values.json }),
+    ...(limit === undefined ? {} : { limit })
+  };
+}
 
 export function parseSessionArgs(argv, translate = createTranslator()) {
   const invalid = (key = 'errors.invalidArguments', details) =>
@@ -94,6 +154,7 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
             ? 'Use approval decide <session-id> --run <run-id> --approval <approval-id> --decision approve|reject.'
             : undefined)
     });
+  if (argv[0] === 'search') return parseSearchArgs(argv.slice(1), invalid);
   if (
     argv.length === 0 ||
     argv.some(
@@ -167,19 +228,30 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
       (args.agentIds ??= []).push(value);
       if (args.agentIds.length > 8) throw invalid();
     } else if (name === 'limit' || name === 'expected-revision' || name === 'page') {
-      if (
-        !/^[1-9][0-9]*$/u.test(value) ||
-        !Number.isSafeInteger(Number(value)) ||
-        (name === 'limit' && Number(value) > 100)
-      )
-        throw invalid();
-      args[key] = Number(value);
+      const number = positiveInteger(value, name === 'limit' ? 100 : undefined);
+      if (number === undefined) throw invalid();
+      args[key] = number;
     } else if (name === 'timeout') {
       const match = /^(0|[1-9][0-9]*)(ms|s|m)$/u.exec(value);
       const ms = match === null ? 0 : Number(match[1]) * { ms: 1, s: 1000, m: 60000 }[match[2]];
       if (match === null || !Number.isSafeInteger(ms) || ms > 300000) throw invalid();
       args[key] = ms;
     } else args[key] = value;
+  }
+  if (action === 'history' && [args.messageRef, args.segmentId, args.itemId].some(Boolean)) {
+    if (
+      args.cursor !== undefined ||
+      args.limit !== undefined ||
+      (args.messageRef !== undefined
+        ? args.segmentId !== undefined ||
+          args.itemId !== undefined ||
+          !/^[A-Za-z0-9_-]{1,2048}$/u.test(args.messageRef)
+        : !args.segmentId ||
+          !args.itemId ||
+          args.segmentId.length > 256 ||
+          args.itemId.length > 128)
+    )
+      throw invalid();
   }
   if (action === 'send' && args.steer === true && args.queue === true)
     throw invalid('errors.sessionDeliveryRequired');

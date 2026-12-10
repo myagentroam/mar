@@ -299,7 +299,7 @@ describe('Synchronous Session handoff', () => {
     const selection = createSelection(options);
     await expect(
       selection.openSession('expired', {
-        historyAnchor: { segmentId: 'segment', itemId: 'item' },
+        message: { anchor: { segmentId: 'segment', itemId: 'item' } },
         markReadAfterOpen: true
       })
     ).rejects.toBe(failure);
@@ -327,7 +327,7 @@ describe('Synchronous Session handoff', () => {
     };
     const selection = createSelection(options);
     const pending = selection.openSession('late-hit', {
-      historyAnchor: { segmentId: 'segment', itemId: 'item' }
+      message: { anchor: { segmentId: 'segment', itemId: 'item' } }
     });
     await selection.selectSession(session.id);
     resolve(reveal);
@@ -345,8 +345,7 @@ describe('Synchronous Session handoff', () => {
     options.anchoredHistory = { prepare: vi.fn(async () => reveal), restore: vi.fn() };
     const selection = createSelection(options);
     const pending = selection.openSession('late-hit', {
-      historyAnchor: { segmentId: 'segment', itemId: 'item' },
-      isHistoryHitCurrent: () => active
+      message: { anchor: { segmentId: 'segment', itemId: 'item' }, isCurrent: () => active }
     });
     active = false;
     await pending;
@@ -557,6 +556,37 @@ describe('Synchronous Session handoff', () => {
     f.service.removeMissingAside(f.target.value, ['a']);
     expect(f.aside.current(f.target.value).sessions).toEqual(['main']);
   });
+
+  it.each([undefined, { anchor: { messageRef: 'message-1' } }])(
+    'opens Aside with an optional message (%s)',
+    async (message) => {
+      const f = tabSessionFixture();
+      const target = { ...f.target.value, sessionId: f.session.id };
+      const completeOpening = vi.fn(async () => f.session);
+      const service = createSelection({
+        ...f.options,
+        secondaryPane: {
+          target: ref(target),
+          reloadChecked: async () => {},
+          completeOpening
+        }
+      });
+
+      await service.openSession(target.sessionId, {
+        pane: 'aside',
+        ...(message === undefined ? {} : { message })
+      });
+
+      expect(f.aside.current(f.target.value).active).toEqual({
+        kind: 'session',
+        sessionId: target.sessionId
+      });
+      expect(f.options.selectedSessionId.value).toBeUndefined();
+      if (message === undefined) expect(completeOpening).not.toHaveBeenCalled();
+      else expect(completeOpening).toHaveBeenCalledExactlyOnceWith(message);
+    }
+  );
+
   it('does not mutate Aside when capability is absent, and does not reload the active target', () => {
     const f = tabSessionFixture();
     vi.spyOn(f.options, 'canOpenAside').mockReturnValue(false);

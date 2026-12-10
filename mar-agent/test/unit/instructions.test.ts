@@ -16,7 +16,6 @@ import {
 import { loadAgentInstructions } from '../../src/runtime/context/instructions.js';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
 import { restoreMessages } from '../../src/runtime/context/restore.js';
-import { compactUserInputs, composeCompactSummary } from '../../src/runtime/compaction/history.js';
 
 const execFileAsync = promisify(execFile);
 const roots: string[] = [];
@@ -657,9 +656,9 @@ describe('AGENTS model context', () => {
       await store.close();
       expect(JSON.stringify(records)).not.toContain(marker);
       expect(JSON.stringify(records)).not.toContain('retained-process');
-      expect(
-        records.find((record) => record.type === 'compact.completed')?.payload.summary
-      ).toContain('## Compact content\ndurable summary');
+      expect(records.find((record) => record.type === 'compact.completed')?.payload.summary).toBe(
+        'durable summary'
+      );
       const postCompactRequest = adapter.requests.at(-1);
       expect(postCompactRequest?.toolChoice).not.toBe('none');
       expect(postCompactRequest?.messages).toEqual(
@@ -854,7 +853,9 @@ describe('AGENTS model context', () => {
       );
       if (mode === 'mid-turn') {
         expect(userIndex).toBe(-1);
-        expect(resumed.messages[summaryIndex]?.content).toContain('- REAL_ORDER_INPUT');
+        const summary = resumed.messages[summaryIndex]?.content;
+        expect(summary?.endsWith('\n\ndurable ordered summary')).toBe(true);
+        expect(summary).not.toContain('REAL_ORDER_INPUT');
       } else expect(resumed.messages[userIndex]?.content).toBe('LATEST_ORDER_INPUT');
       const reopenedAgent = await createMarAgent(
         { ...options, host: new LocalAgentHost({ homeDirectory: home, workspace }) },
@@ -927,17 +928,7 @@ describe('AGENTS model context', () => {
           .filter((message) => message.contextKind === 'contextual')
           .map((message) => message.content)
       ).toEqual(['ATTACHED_CONTEXT', 'INJECTED_CONTEXT', 'APPENDED_NOTE']);
-      const summary = composeCompactSummary(
-        'source summary',
-        compactUserInputs(restored.messages),
-        {
-          maxMessages: 20,
-          maxTokens: 10_000
-        }
-      );
-      expect(summary).toContain('- MODEL_INPUT\n\n- [Extension] EXTENSION_INPUT');
-      for (const text of ['display input', 'ATTACHED_CONTEXT', 'INJECTED_CONTEXT', 'APPENDED_NOTE'])
-        expect(summary).not.toContain(text);
+      const summary = 'source summary';
       await store.compact(session.id, { summary });
       const resumed = await restoreMessages(
         store,
@@ -951,7 +942,6 @@ describe('AGENTS model context', () => {
           content: expect.stringContaining(summary)
         })
       ]);
-      expect(resumed.messages.some((message) => message.content === 'display input')).toBe(false);
     } finally {
       await store.close();
     }
@@ -996,9 +986,10 @@ describe('AGENTS model context', () => {
     const { home, workspace } = await fixture('mar-resources-compact-resume-');
     const store = await JsonlSessionStore.open(home);
     const stored = await store.createSession({ workspace, title: 'Resources' });
-    await store.compact(stored.id, {
-      summary: '# Retained Session resources\n- processId: stale-process; status: running'
-    });
+    const legacySummary =
+      '## Recent user messages (from the summary snapshot, in message order)\n- Old request\n\n' +
+      '## Compact content\n# Retained Session resources\n- processId: stale-process; status: running';
+    await store.compact(stored.id, { summary: legacySummary });
     await store.close();
     const adapter = new RecordingAdapter();
     const agent = await createMarAgent(
@@ -1017,8 +1008,11 @@ describe('AGENTS model context', () => {
       await agent.dispose();
     }
 
-    const contents = adapter.requests[0]!.messages.map((message) => message.content);
-    expect(contents.some((content) => content.includes('stale-process'))).toBe(true);
+    const messages = adapter.requests[0]!.messages;
+    const contents = messages.map((message) => message.content);
+    expect(
+      messages.find(({ contextKind }) => contextKind === 'summary')?.content.endsWith(legacySummary)
+    ).toBe(true);
     expect(contents.join('\n')).not.toContain(
       'The previously provided retained Session resources no longer apply.'
     );

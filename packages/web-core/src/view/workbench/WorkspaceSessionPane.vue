@@ -26,17 +26,21 @@ import ComposerReferencePicker from '../composer/ComposerReferencePicker.vue';
 import ConversationComposer from '../composer/ConversationComposer.vue';
 import type { WorkbenchBrowserLink } from '../../service/browser-link-routing.js';
 import { isHtmlFile, workspaceFileTarget } from '../../util/file-preview.js';
+import type { OpenSessionReference } from '../../util/session-reference.js';
 
 const props = defineProps<{
   pane: 'main' | 'aside';
   controller: WorkspaceSessionPaneView;
   openBrowserLink?: (link: WorkbenchBrowserLink, alternate: boolean) => boolean;
+  navigateSession?: OpenSessionReference;
   treeSupported?: boolean;
   collaborationEnabled?: boolean;
   asideReady?: boolean;
   asideControls?: string;
   asideExpanded?: boolean;
   asideDisabled?: boolean;
+  currentHistorySearchReady?: boolean | undefined;
+  currentHistorySearchOpen?: boolean;
   treeOpenSessionId?: string | undefined;
   treeSummaries?: readonly NavigationSummary[] | undefined;
   treeStatus?: 'idle' | 'loading' | 'ready' | 'failed';
@@ -124,6 +128,7 @@ const sessionContextKey = computed(() =>
 const emit = defineEmits<{
   openTree: [sessionId: string, anchor: HTMLElement, title: string];
   openSurface: [surface: 'sessions' | 'inspector' | 'terminal'];
+  openHistorySearch: [];
   sessionMenuOpen: [];
   previewAttachment: [attachment: ComposerAttachment];
   reload: [];
@@ -190,10 +195,13 @@ onBeforeUnmount(() => {
         :aside-controls="asideControls"
         :aside-expanded="asideExpanded"
         :aside-disabled="asideDisabled"
+        :current-history-search-ready="currentHistorySearchReady"
+        :current-history-search-open="currentHistorySearchOpen"
         :runner-icon="runnerBrandIcon"
         :session-title="sessionTitle"
         :content-search-ready="controller.filesReady.value"
         @open-surface="emit('openSurface', $event)"
+        @open-history-search="emit('openHistorySearch')"
         @session-menu-open="emit('sessionMenuOpen')"
         @open-tree="
           (id, anchor) =>
@@ -332,6 +340,7 @@ onBeforeUnmount(() => {
           :capture-render-anchor="state.scroll.captureRenderAnchor"
           :workspace-root="controller.selectedWorkspace.value?.path"
           :open-url="props.openBrowserLink ? openUrl : undefined"
+          :navigate-session="navigateSession"
           :image-resource-url="controller.imageResourceUrl.value"
           :loading="controller.loading.value || submitting"
           :image-attachments="controller.images.attachments"

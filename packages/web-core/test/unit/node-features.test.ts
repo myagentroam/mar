@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   FEATURE_DEMO,
+  SCOPED_SESSION_HISTORY_SEARCH,
   SESSION_ASIDE,
   SESSION_HISTORY_SEARCH,
   NODE_FEATURES,
@@ -56,6 +57,12 @@ describe('Public Node Feature Gating', () => {
     expect(supportsNodeFeature('0.16.25', SESSION_HISTORY_SEARCH)).toBe(true);
     expect(supportsNodeFeature('unknown', SESSION_HISTORY_SEARCH)).toBe(false);
     expect(supportsNodeFeature('0.16.25-beta.1', SESSION_HISTORY_SEARCH)).toBe(false);
+  });
+
+  it('keeps current-session search off on Nodes supporting only Workspace search', () => {
+    expect(supportsNodeFeature('0.16.27', SESSION_HISTORY_SEARCH)).toBe(true);
+    expect(supportsNodeFeature('0.16.27', SCOPED_SESSION_HISTORY_SEARCH)).toBe(false);
+    expect(supportsNodeFeature('0.16.28', SCOPED_SESSION_HISTORY_SEARCH)).toBe(true);
   });
 
   it('Rejects unknown, invalid, prerelease, and out-of-range versions conservatively', () => {

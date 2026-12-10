@@ -99,6 +99,54 @@ it('relays bounded GIF previews and returns 413 without image data when Node rej
   expect(requestNode).toHaveBeenCalledTimes(2);
 });
 describe('Shared Workspace HTTP routes', () => {
+  it('relays a scoped scan only for the path Session and rejects broader results', async () => {
+    const { app, requestNode, headers } = fixture();
+    const url = '/api/workspaces/workspace-1/session-history/main-session/search';
+    const payload = {
+      nodeId: 'node-1',
+      workspaceId: 'foreign',
+      sessionId: 'foreign',
+      query: 'needle',
+      scan: { id: 'b'.repeat(32) }
+    };
+    const hit = {
+      sessionId: 'main-session',
+      title: 'Main',
+      segmentId: 'segment',
+      itemId: 'item',
+      timestamp: null,
+      snippet: { before: '', match: 'needle', after: '' }
+    };
+    const page = {
+      matches: [hit],
+      nextCursor: null,
+      partial: false,
+      scan: { offset: 1, done: true }
+    };
+    requestNode.mockResolvedValueOnce(page).mockResolvedValueOnce({
+      ...page,
+      matches: [{ ...hit, sessionId: 'other-session' }]
+    });
+    const send = (body: typeof payload & { cursor?: string }) =>
+      app.inject({ method: 'POST', url, headers, payload: body });
+    expect((await send(payload)).json()).toEqual(page);
+    expect(requestNode).toHaveBeenCalledWith(
+      'node-1',
+      'session.history.search',
+      {
+        workspaceId: 'workspace-1',
+        sessionId: 'main-session',
+        query: 'needle',
+        scan: { id: expect.stringMatching(/^[a-f0-9]{64}$/) }
+      },
+      { workspaceId: 'workspace-1', userId: 1, sessionHash: 'session-hash' },
+      30_000
+    );
+    expect((await send(payload)).json().error.code).toBe('NODE_RESPONSE_INVALID');
+    expect((await send({ ...payload, cursor: 'legacy' })).statusCode).toBe(400);
+    expect(requestNode).toHaveBeenCalledTimes(2);
+  });
+
   it('relays history search with the authorized path Workspace and no client overrides', async () => {
     const { app, requestNode, headers } = fixture();
     const url = '/api/workspaces/workspace-1/session-history/search';

@@ -3859,6 +3859,13 @@ export const sessionHistorySearchInputSchema = sessionHistoryWorkspaceSchema
       .optional()
   })
   .refine((input) => input.cursor === undefined || input.scan === undefined);
+export const scopedSessionHistorySearchInputSchema = sessionHistorySearchInputSchema
+  .innerType()
+  .extend({
+    cursor: z.never().optional(),
+    sessionId: conversationSegmentSchema.shape.sessionId,
+    scan: sessionHistorySearchInputSchema.innerType().shape.scan.unwrap()
+  });
 const sessionHistoryAnchorSchema = z.object({
   segmentId: conversationSegmentSchema.shape.id,
   itemId: z.string().min(1).max(128)
@@ -3924,6 +3931,30 @@ export const sessionHistorySearchPageSchema = z
   .refine(({ matches, nextCursor, scan }) =>
     scan === undefined ? matches.length <= 20 : nextCursor === null
   );
+export const marctlHistorySearchInputSchema = sessionHistorySearchInputSchema.innerType().extend({
+  view: z.literal('marctl'),
+  sessionId: conversationSegmentSchema.shape.sessionId.optional(),
+  cursor: z.never().optional(),
+  scan: sessionHistorySearchInputSchema.innerType().shape.scan.unwrap()
+});
+export const marctlHistorySearchPageSchema = sessionHistorySearchPageSchema.innerType().extend({
+  view: z.literal('marctl'),
+  scan: sessionHistorySearchPageSchema.innerType().shape.scan.unwrap(),
+  nextCursor: z.null()
+});
+export const marctlHistoryWindowSchema = z.object({
+  view: z.literal('marctl'),
+  anchor: sessionHistoryAnchorSchema,
+  messages: z
+    .array(
+      sessionHistoryAnchorSchema.extend({
+        kind: z.enum(['user_message', 'assistant_message']),
+        text: z.string().max(4000),
+        truncated: z.boolean()
+      })
+    )
+    .max(7)
+});
 export type SessionHistorySearchPage = z.infer<typeof sessionHistorySearchPageSchema>;
 
 export const sessionHistoryWindowInputSchema = sessionHistoryWorkspaceSchema
@@ -4380,6 +4411,7 @@ export const workbenchNodeOperationSchema = z.enum([
   'session.config.update',
   'session.turns.list',
   'session.history.window',
+  'session.history.search',
   'workspace.sessions.history.search',
   'session.events.read',
   'session.context.read',

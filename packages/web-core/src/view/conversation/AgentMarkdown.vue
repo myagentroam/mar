@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
+import { MarButton } from '@myagentroam/mar-ui/button';
 import RichMarkdownPreview from '@myagentroam/markdown-preview/rich';
 import { localePreferenceService, translate } from '../../service/locale-preference-service.js';
 import { showMessage } from '../../service/message-feedback-service.js';
@@ -9,6 +10,7 @@ import { conversationThumbnailUrl } from '../../util/conversation-image-url.js';
 import { observeGifThumbnail } from '../../service/conversation-image-preview-loader.js';
 import { CONVERSATION_MARKDOWN_CACHE_KEY } from '../../util/conversation-markdown-cache.js';
 import type { ConversationImageAttachment } from '../../service/conversation-image-service.js';
+import { parseSessionReference, type OpenSessionReference } from '../../util/session-reference.js';
 
 // Conversation owns HTML cache scope, workspace links and authorized image loading, not Markdown rendering.
 const props = defineProps<{
@@ -18,6 +20,7 @@ const props = defineProps<{
   readonly imageResourceUrl?: ((path: string) => string) | undefined;
   readonly cacheIdentity?: readonly string[] | undefined;
   readonly openUrl?: ((url: string, alternate: boolean) => boolean) | undefined;
+  readonly navigateSession?: OpenSessionReference | undefined;
 }>();
 const emit = defineEmits<{
   'open-image': [attachment: ConversationImageAttachment];
@@ -33,6 +36,16 @@ const emit = defineEmits<{
 const locale = localePreferenceService().locale;
 const tooltips = inject(TOOLTIP_SERVICE_KEY, undefined);
 const cache = inject(CONVERSATION_MARKDOWN_CACHE_KEY, undefined);
+const acceptFence = computed(() =>
+  props.navigateSession && !props.readOnlyPreview && props.content.includes('mar-session')
+    ? isSessionReferenceFence
+    : undefined
+);
+
+function isSessionReferenceFence(language: string, source: string): boolean {
+  return language === 'mar-session' && parseSessionReference(source) !== undefined;
+}
+
 const labels = computed(() => ({
   copyCode: translate('generated.conversationTimeline.copyCode'),
   copiedCode: translate('generated.conversationTimeline.copiedCode'),
@@ -76,6 +89,7 @@ function renderCached(render: () => string): string {
     !cache ||
     !identity ||
     props.readOnlyPreview ||
+    acceptFence.value ||
     (props.imageResourceUrl && props.content.includes('!'))
   )
     return render();
@@ -96,6 +110,7 @@ function renderCached(render: () => string): string {
     :observe-image="observeGifThumbnail"
     :open-url="openUrl"
     :render-cached="renderCached"
+    :accept-fence="acceptFence"
     :tooltips="tooltips"
     @open-file="
       (path, line, column, external, heading) =>
@@ -103,5 +118,16 @@ function renderCached(render: () => string): string {
     "
     @open-image="emit('open-image', $event)"
     @copy-failed="showMessage(translate('generated.conversationTimeline.copyCodeFailed'), 'error')"
-  />
+  >
+    <template #fence="{ source }">
+      <template v-for="reference in [parseSessionReference(source)]" :key="source">
+        <MarButton
+          v-if="reference"
+          data-session-reference-card
+          @click="navigateSession?.(reference)"
+          >{{ reference.title }}</MarButton
+        >
+      </template>
+    </template>
+  </RichMarkdownPreview>
 </template>

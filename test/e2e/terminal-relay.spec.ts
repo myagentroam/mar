@@ -1,9 +1,11 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createSocket } from 'node:dgram';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
 // @ts-expect-error The production Server owns this runtime-only WebSocket client dependency.
 import WsClient from '../../ee/server/node_modules/ws/wrapper.mjs';
@@ -18,6 +20,7 @@ import { createServerApp } from '../../ee/server/src/app.js';
 import { INITIAL_ADMIN_PASSWORD } from '../../packages/server-core/src/password.js';
 import { randomUUID } from 'node:crypto';
 import { NodeConnector } from '../../mar-node/src/connector.js';
+import type { NodeRuntimeState } from '../../mar-node/src/runtime-state.js';
 import { unavailableCapabilities } from '../../mar-node/src/capabilities.js';
 import { TerminalManager } from '../../mar-node/src/terminal.js';
 import {
@@ -25,6 +28,189 @@ import {
   dropPlaywrightTestDatabase,
   resolvePlaywrightTestDatabase
 } from './support/playwright-test-database.js';
+
+test('marctl searches Workspace history and opens a hit through the real Node relay', async () => {
+  // Like the other real relay journeys, this test runs an isolated MySQL bootstrap.
+  test.setTimeout(180_000);
+  const runId = process.env['MAR_TEST_RUN_ID'];
+  if (!runId) throw new Error('MAR_TEST_RUN_ID_REQUIRED');
+  const target = resolvePlaywrightTestDatabase(`${runId}-history-${randomUUID()}`);
+  const directory = await mkdtemp(join(tmpdir(), 'marctl-history-relay-'));
+  let app: Awaited<ReturnType<typeof createServerApp>>['app'] | undefined;
+  let connector: NodeConnector | undefined;
+  let cliEnvironment: Record<string, string | undefined> = {};
+  const terminalManager = new TerminalManager({
+    cwd: directory,
+    profiles: [
+      { id: 'fixture', label: 'Fixture', shell: process.execPath, args: [], isDefault: true }
+    ],
+    ptyFactory: (_shell, _args, { env }) => {
+      // Capture the real terminal's scoped credentials without exposing them as terminal output.
+      cliEnvironment = {
+        MAR_CTL_CONTEXT_REQUIRED: env.MAR_CTL_CONTEXT_REQUIRED,
+        MAR_CTL_SERVER_URL: env.MAR_CTL_SERVER_URL,
+        MAR_CTL_USER_TOKEN: env.MAR_CTL_USER_TOKEN
+      };
+      return {
+        kill: () => true,
+        write() {},
+        resize() {},
+        onData: () => ({ dispose() {} }),
+        onExit: () => ({ dispose() {} })
+      };
+    }
+  });
+  try {
+    await createPlaywrightTestDatabase(target);
+    const listener = createServer();
+    const port = await new Promise<number>((resolve, reject) => {
+      listener.once('error', reject);
+      listener.listen(0, '127.0.0.1', () => {
+        const address = listener.address();
+        listener.close((error) =>
+          error || !address || typeof address === 'string'
+            ? reject(error ?? new Error('TEST_PORT_UNAVAILABLE'))
+            : resolve(address.port)
+        );
+      });
+    });
+    const origin = `http://127.0.0.1:${port}`;
+    const server = await test.step('Start the isolated product Server', async () => {
+      ({ app } = await createServerApp({
+        databaseUrl: target.databaseUrl,
+        dataDirectory: join(directory, 'server'),
+        publicOrigin: origin,
+        secureCookies: false
+      }));
+      await app.listen({ host: '127.0.0.1', port });
+      return app;
+    });
+    const headers = { ...(await adminHeaders(server)), origin };
+    const registration = await server.inject({
+      method: 'POST',
+      url: '/api/node-registration-tokens',
+      headers,
+      payload: { displayName: 'History fixture' }
+    });
+    expect(registration.statusCode).toBe(200);
+    const udp = createSocket('udp4');
+    const udpPort = await new Promise<number>((resolve, reject) => {
+      udp.once('error', reject);
+      udp.bind(0, '127.0.0.1', () => {
+        const { port } = udp.address();
+        udp.close(() => resolve(port));
+      });
+    });
+    connector = new NodeConnector({
+      configPath: join(directory, 'node.json'),
+      config: {
+        serverUrl: origin,
+        allowedRoots: [directory],
+        dataDirectory: join(directory, 'node'),
+        directTransfer: { udpPortRangeBegin: udpPort, udpPortRangeEnd: udpPort },
+        registrationToken: registration.json<{ token: string }>().token
+      },
+      terminalManager,
+      capabilities: unavailableCapabilities(),
+      reconnect: false
+    });
+    await connector.start();
+    const getNodes = async () =>
+      (await server.inject({ url: '/api/nodes', headers })).json<{
+        nodes: { id: string; connected: boolean }[];
+      }>().nodes;
+    await expect.poll(getNodes).toEqual([expect.objectContaining({ connected: true })]);
+    const nodeId = (await getNodes())[0]!.id;
+    const createWorkspace = async (name: string) => {
+      const path = join(directory, name);
+      await mkdir(path);
+      const response = await server.inject({
+        method: 'POST',
+        url: '/api/workspaces',
+        headers,
+        payload: { nodeId, path }
+      });
+      expect(response.statusCode, response.body).toBe(201);
+      return { id: response.json<{ workspace: { id: string } }>().workspace.id, path };
+    };
+    const workspace = await createWorkspace('workspace');
+    const other = await createWorkspace('other');
+    const { runtime } = connector as unknown as { runtime: NodeRuntimeState };
+    const seed = (target: typeof workspace, parentSessionId?: string) => {
+      const session = runtime.createAgentSession({
+        workspaceId: target.id,
+        cwd: target.path,
+        runner: 'codex',
+        ...(parentSessionId ? { parentSessionId } : {})
+      });
+      const { run } = runtime.createMessageRun({
+        sessionId: session.id,
+        content: 'History fixture needle',
+        clientMessageId: randomUUID()
+      });
+      runtime.finishRun(run.id, 'SUCCEEDED');
+      return session.id;
+    };
+    const parent = seed(workspace);
+    const child = seed(workspace, parent);
+    const foreign = seed(other);
+    const terminal = await server.inject({
+      method: 'POST',
+      url: '/api/terminals',
+      headers,
+      payload: { nodeId, workspaceId: workspace.id }
+    });
+    expect(terminal.statusCode, terminal.body).toBe(201);
+    const cli = async (...args: string[]) =>
+      JSON.parse(
+        (
+          await promisify(execFile)(
+            process.execPath,
+            ['--import', 'tsx', 'packages/marctl/bin/marctl.mjs', 'agents', ...args, '--json'],
+            {
+              env: { ...process.env, ...cliEnvironment, MAR_CTL_SESSION_ID: parent },
+              timeout: 10_000
+            }
+          )
+        ).stdout
+      );
+    expect(
+      (await cli('search', 'needle')).matches.map((hit: { sessionId: string }) => hit.sessionId)
+    ).toEqual([parent]);
+    expect(
+      (await cli('search', 'needle', '--all')).matches
+        .map((hit: { sessionId: string }) => hit.sessionId)
+        .sort()
+    ).toEqual([parent, child].sort());
+    const {
+      matches: [hit]
+    } = await cli('search', 'needle', '--session', child);
+    expect(hit.sessionId).toBe(child);
+    expect(
+      await cli('history', child, '--segment-id', hit.segmentId, '--item-id', hit.itemId)
+    ).toMatchObject({
+      sessionId: child,
+      messages: [{ text: 'History fixture needle' }]
+    });
+    await expect(cli('search', 'needle', '--session', foreign)).rejects.toMatchObject({
+      stdout: expect.stringContaining('SESSION_NOT_FOUND')
+    });
+  } finally {
+    try {
+      await connector?.stop();
+    } finally {
+      try {
+        await app?.shutdown();
+      } finally {
+        try {
+          await dropPlaywrightTestDatabase(target);
+        } finally {
+          await rm(directory, { recursive: true, force: true });
+        }
+      }
+    }
+  }
+});
 
 test('marctl executes and copies through isolated Server and Node, with real direct and relay terminals', async () => {
   test.skip(

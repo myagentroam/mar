@@ -73,6 +73,11 @@ export interface AgentSessionCatalog {
     sessionId: string,
     input?: { limit?: number; cursor?: string }
   ): Promise<AgentSessionHistoryPage>;
+  /** Find a cursor beyond nearby newer Turns. Undefined means no useful bound, not a missing anchor. */
+  historyCursorAfter(
+    sessionId: string,
+    input: { readonly sequence: number; readonly newerTurns: number; readonly signal?: AbortSignal }
+  ): Promise<string | undefined>;
   /** The consumer must not wait for maintenance that drains the current Session's read pin. */
   scanHistory(
     sessionIds: readonly string[],
@@ -126,6 +131,7 @@ export function createSessionCatalog(
     | 'firstUserMessagePreview'
     | 'executionConfiguration'
     | 'readPage'
+    | 'historyBoundaryAfter'
     | 'scanHistoryRecords'
     | 'readInputImage'
     | 'readResource'
@@ -248,6 +254,20 @@ export function createSessionCatalog(
         beforeSequence = page.previousBeforeSequence;
       } while (beforeSequence !== undefined);
       return undefined;
+    },
+    historyCursorAfter: async (sessionId, input) => {
+      assertOpen();
+      input.signal?.throwIfAborted();
+      if (
+        !Number.isSafeInteger(input.sequence) ||
+        input.sequence < 1 ||
+        !Number.isSafeInteger(input.newerTurns) ||
+        input.newerTurns < 0 ||
+        input.newerTurns > 1000
+      )
+        throw new AgentError('MAR_AGENT_SESSION_INPUT_INVALID', 'Invalid history position.');
+      const boundary = await store.historyBoundaryAfter?.(sessionId, input);
+      return boundary === undefined ? undefined : String(boundary);
     },
     history: async (sessionId, options = {}) => {
       assertOpen();

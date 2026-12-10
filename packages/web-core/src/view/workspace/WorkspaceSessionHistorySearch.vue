@@ -24,6 +24,7 @@ const props = defineProps<{
   service: ReturnType<typeof createWorkspaceSessionHistorySearchService>;
   enabled: boolean;
   active: boolean;
+  currentSession?: boolean;
   openSession: WorkbenchSelectionView['openSession'];
 }>();
 
@@ -95,12 +96,15 @@ async function openHit(hit: SessionHistorySearchHit): Promise<void> {
   const isHistoryHitCurrent = () => generation === openGeneration;
   try {
     await props.openSession(hit.sessionId, {
-      historyAnchor:
-        hit.messageRef !== undefined
-          ? { messageRef: hit.messageRef }
-          : { segmentId: hit.segmentId, itemId: hit.itemId },
-      markReadAfterOpen: true,
-      isHistoryHitCurrent
+      message: {
+        anchor:
+          hit.messageRef !== undefined
+            ? { messageRef: hit.messageRef }
+            : { segmentId: hit.segmentId, itemId: hit.itemId },
+        match: hit.snippet.match,
+        isCurrent: isHistoryHitCurrent
+      },
+      markReadAfterOpen: true
     });
   } catch (failure) {
     if (isHistoryHitCurrent()) openError.value = failure;
@@ -178,7 +182,13 @@ defineExpose({ focus: () => nextTick(() => input.value?.focus()) });
   <section class="session-history-search">
     <MarRegionStatus v-if="!enabled" class="session-history-search__unavailable">
       <p class="mar-region-status" role="status">
-        {{ translate('generated.workspaceInspector.sessionHistorySearchUnavailable') }}
+        {{
+          translate(
+            currentSession
+              ? 'generated.workspaceInspector.currentSessionSearchUnavailable'
+              : 'generated.workspaceInspector.sessionHistorySearchUnavailable'
+          )
+        }}
       </p>
     </MarRegionStatus>
     <template v-else>

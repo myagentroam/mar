@@ -2,7 +2,7 @@
 import '@myagentroam/mar-ui/icon.css';
 import '@myagentroam/mar-ui/code-syntax.css';
 import { codeHighlighter } from '@myagentroam/mar-ui/code-highlighter';
-import { computed, onBeforeUnmount, onMounted, onUpdated, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, onUpdated, ref, shallowRef } from 'vue';
 import { marIconSvg } from '@myagentroam/mar-ui/icon-shapes';
 import {
   createMarkdownRenderer,
@@ -18,6 +18,7 @@ import type {
 } from './types.js';
 
 // Owns generated HTML and the controls attached to it. The host supplies access, routing and feedback policies.
+defineOptions({ inheritAttrs: false });
 const props = defineProps<{
   readonly content: string;
   readonly labels: RichMarkdownLabels;
@@ -32,6 +33,7 @@ const props = defineProps<{
     | undefined;
   readonly openUrl?: ((url: string, alternate: boolean) => boolean) | undefined;
   readonly renderCached?: ((render: () => string) => string) | undefined;
+  readonly acceptFence?: ((language: string, source: string) => boolean) | undefined;
   readonly tooltips?: MarkdownTooltips | undefined;
 }>();
 const emit = defineEmits<{
@@ -63,6 +65,12 @@ const checkIconSvg = marIconSvg('check').replace(
 
 const defaultFenceRenderer = renderer.renderer.rules.fence ?? (() => '');
 renderer.renderer.rules.fence = (tokens, index, options, environment, self) => {
+  const token = tokens[index]!;
+  const info = renderer.utils.unescapeAll(token.info).trim();
+  if (props.acceptFence?.(info, token.content)) {
+    const source = renderer.utils.escapeHtml(token.content);
+    return `<div data-custom-fence="${source}"></div>\n`;
+  }
   const rendered = defaultFenceRenderer(tokens, index, options, environment, self);
   const label = renderer.utils.escapeHtml(props.labels.copyCode);
   const language = renderer.utils.escapeHtml(
@@ -267,6 +275,31 @@ onMounted(syncCodeTooltips);
 onUpdated(syncCodeTooltips);
 onMounted(syncGifThumbnails);
 onUpdated(syncGifThumbnails);
+
+const customFences = shallowRef<readonly { node: HTMLElement; key: number }[]>([]);
+const fenceBindings = new WeakMap<HTMLElement, { node: HTMLElement; key: number }>();
+let nextFenceKey = 0;
+function syncCustomFences(): void {
+  if (!props.acceptFence && customFences.value.length === 0) return;
+  const nodes = [
+    ...(markdownRoot.value?.querySelectorAll<HTMLElement>('[data-custom-fence]') ?? [])
+  ];
+  if (
+    nodes.length === customFences.value.length &&
+    nodes.every((node, i) => node === customFences.value[i]?.node)
+  )
+    return;
+  // Replaced v-html nodes own new Teleports; never reuse a card mounted into detached HTML.
+  customFences.value = nodes.map((node) => {
+    const existing = fenceBindings.get(node);
+    if (existing) return existing;
+    const binding = { node, key: nextFenceKey++ };
+    fenceBindings.set(node, binding);
+    return binding;
+  });
+}
+onMounted(syncCustomFences);
+onUpdated(syncCustomFences);
 onBeforeUnmount(() => {
   for (const release of gifThumbnails.values()) release();
   gifThumbnails.clear();
@@ -284,6 +317,7 @@ const html = computed(() => {
       [
         'data-code-block',
         'data-code-copy',
+        'data-custom-fence',
         'data-image-preview',
         'data-image-source',
         'data-image-direct',
@@ -383,9 +417,13 @@ function onLinkClick(event: MouseEvent): void {
   <div
     ref="markdownRoot"
     class="agent-markdown mar-code-syntax"
+    v-bind="$attrs"
     v-html="html"
     @click="onMarkdownClick"
   ></div>
+  <Teleport v-for="fence in customFences" :key="fence.key" :to="fence.node">
+    <slot name="fence" :source="fence.node.dataset.customFence ?? ''" />
+  </Teleport>
 </template>
 
 <style scoped>

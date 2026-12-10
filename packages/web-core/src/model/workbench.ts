@@ -277,13 +277,17 @@ export interface ConversationHistoryAnchor {
   readonly itemId: string;
 }
 
+export interface ConversationHistoryReadingAnchor extends ConversationHistoryAnchor {
+  readonly match?: string;
+}
+
 export interface ConversationHistoryPosition {
   readonly scrollTop: number;
   readonly entry?: { readonly key: string; readonly offset: number };
 }
 
 export interface ConversationHistoryReadingSnapshot {
-  readonly anchor: ConversationHistoryAnchor;
+  readonly anchor: ConversationHistoryReadingAnchor;
   readonly window: {
     readonly turns: readonly ConversationTurn[];
     readonly beforeCursor: string | null;

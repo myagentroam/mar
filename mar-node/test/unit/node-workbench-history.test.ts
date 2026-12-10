@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import * as agentSdk from '@myagentroam/agent';
 import {
   serializeComposerTag,
+  marctlHistorySearchPageSchema,
+  marctlHistoryWindowSchema,
   sessionHistorySearchPageSchema,
   sessionHistoryWindowSchema
 } from '@myagentroam/protocol';
@@ -48,7 +50,10 @@ describe('Node Workbench history projection and pagination', () => {
       runtime: NodeRuntimeState;
       nativeSessionProjectionService: NativeSessionProjectionService;
     };
-    vi.spyOn(nativeSessionProjectionService, 'discoverWorkspace').mockResolvedValue([]);
+    const discover = vi
+      .spyOn(nativeSessionProjectionService, 'discoverWorkspace')
+      .mockResolvedValue([]);
+    const lookup = vi.spyOn(nativeSessionProjectionService, 'list');
     const parent = runtime.createAgentSession({
       workspaceId: workspace.id,
       runner: 'codex',
@@ -73,6 +78,47 @@ describe('Node Workbench history projection and pagination', () => {
       });
       runtime.finishRun(run.id, 'SUCCEEDED');
     }
+    const scoped = {
+      workspaceId: workspace.id,
+      sessionId: parent.id,
+      query: 'needle',
+      scan: { id: randomBytes(16).toString('hex') }
+    };
+    const scopedPage = sessionHistorySearchPageSchema.parse(
+      await operation(connector, 'session.history.search', scoped)
+    );
+    expect(scopedPage.matches.map((match) => match.sessionId)).toEqual([parent.id]);
+    expect(scopedPage.scan).toMatchObject({ offset: 1, done: true });
+    await expect(
+      operation(connector, 'session.history.search', {
+        ...scoped,
+        sessionId: child.id,
+        scan: { ...scoped.scan, offset: 1 }
+      })
+    ).rejects.toThrow('EVENT_CURSOR_INVALID');
+    await expect(
+      operation(connector, 'session.history.search', {
+        ...scoped,
+        scan: { ...scoped.scan, cancel: true }
+      })
+    ).resolves.toMatchObject({ matches: [], scan: { done: true } });
+    await expect(
+      operation(connector, 'session.history.search', {
+        ...scoped,
+        scan: { ...scoped.scan, offset: 1 }
+      })
+    ).rejects.toThrow('EVENT_CURSOR_INVALID');
+    for (const sessionId of [child.id, foreign.id, 'unknown-session']) {
+      await expect(
+        operation(connector, 'session.history.search', {
+          ...scoped,
+          sessionId,
+          scan: { id: randomBytes(16).toString('hex') }
+        })
+      ).rejects.toThrow('SESSION_NOT_FOUND');
+    }
+    expect(discover).not.toHaveBeenCalled();
+    expect(lookup).not.toHaveBeenCalled();
     const page = sessionHistorySearchPageSchema.parse(
       await operation(connector, 'workspace.sessions.history.search', {
         workspaceId: workspace.id,
@@ -95,6 +141,51 @@ describe('Node Workbench history projection and pagination', () => {
       })
     );
     expect(window.segments[0]).toMatchObject({ id: segmentId, items: [{ id: itemId }] });
+
+    const cli = { view: 'marctl', __marctlCaller: { type: 'terminal' }, workspaceId: workspace.id };
+    const search = async (sessionId?: string) => {
+      const id = randomBytes(16).toString('hex');
+      const matches = [];
+      let offset: number | undefined;
+      do {
+        const page = marctlHistorySearchPageSchema.parse(
+          await operation(connector, 'workspace.sessions.history.search', {
+            ...cli,
+            query: 'needle',
+            sessionId,
+            scan: { id, offset }
+          })
+        );
+        matches.push(...page.matches);
+        if (page.scan.done) return matches;
+        offset = page.scan.offset;
+      } while (true);
+    };
+    expect(new Set((await search()).map((match) => match.sessionId))).toEqual(
+      new Set([parent.id, child.id])
+    );
+    const [childHit] = await search(child.id);
+    expect(childHit?.sessionId).toBe(child.id);
+    await expect(search(foreign.id)).rejects.toThrow('SESSION_NOT_FOUND');
+    const childWindow = marctlHistoryWindowSchema.parse(
+      await operation(connector, 'session.history.window', {
+        ...cli,
+        sessionId: child.id,
+        segmentId: childHit?.segmentId,
+        itemId: childHit?.itemId
+      })
+    );
+    expect(childWindow.messages).toEqual([
+      { ...childWindow.anchor, kind: 'user_message', text: 'Historical needle', truncated: false }
+    ]);
+    await expect(
+      operation(connector, 'session.history.window', {
+        ...cli,
+        sessionId: child.id,
+        segmentId: childHit?.segmentId,
+        itemId: 'wrong-item'
+      })
+    ).rejects.toThrow('SESSION_HISTORY_ANCHOR_NOT_FOUND');
     await expect(
       operation(connector, 'session.history.window', {
         workspaceId: other.id,
@@ -123,6 +214,9 @@ describe('Node Workbench history projection and pagination', () => {
     const readMatches = vi
       .spyOn(marAgentClient, 'scanPersistedHistory')
       .mockImplementation(runner.scanPersistedHistory.bind(runner));
+    vi.spyOn(marAgentClient, 'historyCursorAfter').mockImplementation(
+      runner.historyCursorAfter.bind(runner)
+    );
     vi.spyOn(nativeSessionProjectionService, 'discoverWorkspace').mockResolvedValue([]);
     const store = await JsonlSessionStore.open(root);
     let nativeId: string;
@@ -206,6 +300,25 @@ describe('Node Workbench history projection and pagination', () => {
     expect(grouped.matches).toHaveLength(1);
     expect(readTurns).not.toHaveBeenCalled();
     const { messageRef } = hits.matches.at(-1)!;
+    const cliWindow = marctlHistoryWindowSchema.parse(
+      await operation(connector, 'session.history.window', {
+        workspaceId: workspace.id,
+        sessionId: session.id,
+        messageRef,
+        view: 'marctl',
+        __marctlCaller: { type: 'terminal' }
+      })
+    );
+    expect(cliWindow.messages).toContainEqual({
+      ...cliWindow.anchor,
+      kind: 'user_message',
+      text: `First line\nMatch: ${query}`,
+      truncated: false
+    });
+    expect(readTurns.mock.calls.map(([session, { cursor }]) => [session.id, cursor])).toEqual([
+      [session.id, expect.any(String)]
+    ]);
+    readTurns.mockClear();
     const window = sessionHistoryWindowSchema.parse(
       await operation(connector, 'session.history.window', {
         workspaceId: workspace.id,
@@ -220,6 +333,21 @@ describe('Node Workbench history projection and pagination', () => {
     expect(window.segments.find(({ id }) => id === window.anchor!.segmentId)?.items[0]?.id).toBe(
       window.anchor!.itemId
     );
+    expect(readTurns.mock.calls.map(([session, { cursor }]) => [session.id, cursor])).toEqual([
+      [session.id, expect.any(String)]
+    ]);
+    readTurns.mockClear();
+    const newer = sessionHistoryWindowSchema.parse(
+      await operation(connector, 'session.history.window', {
+        workspaceId: workspace.id,
+        sessionId: session.id,
+        cursor: window.afterCursor!
+      })
+    );
+    expect(newer.segments.map(({ turnId }) => turnId)).toEqual(['turn-8', 'turn-9', 'turn-10']);
+    expect(readTurns.mock.calls.map(([session, { cursor }]) => [session.id, cursor])).toEqual([
+      [session.id, expect.any(String)]
+    ]);
     const groupedWindow = sessionHistoryWindowSchema.parse(
       await operation(connector, 'session.history.window', {
         workspaceId: workspace.id,
@@ -238,7 +366,7 @@ describe('Node Workbench history projection and pagination', () => {
       .spyOn(ripgrepBinary, 'bundledRipgrepPath')
       .mockReturnValueOnce(join(root, 'missing-rg'));
     try {
-      expect((await searchText('Grouped collaboration match')).matches).toEqual([]);
+      expect((await searchText('Grouped collaboration match', true)).matches).toEqual([]);
     } finally {
       unavailable.mockRestore();
     }
@@ -259,6 +387,7 @@ describe('Node Workbench history projection and pagination', () => {
               await accept(id!, {
                 kind: 'user',
                 recordId: 'candidate',
+                sequence: 1,
                 turnId: 'turn-2',
                 timestamp: '2026-01-01T00:00:00.000Z',
                 text: confirmed ? `${origin}Grouped collaboration match` : origin
@@ -268,14 +397,14 @@ describe('Node Workbench history projection and pagination', () => {
           };
         });
       try {
-        expect((await searchText('Grouped collaboration match')).matches).toEqual(
+        expect((await searchText('Grouped collaboration match', interruptedScan)).matches).toEqual(
           confirmed ? [expect.objectContaining({ messageRef: expect.any(String) })] : []
         );
       } finally {
         interrupted.mockRestore();
       }
     }
-    readMatches.mockResolvedValueOnce(undefined);
+    readMatches.mockResolvedValueOnce(false);
     expect((await searchText('Grouped collaboration match')).matches).toEqual([]);
 
     const { run } = runtime.createMessageRun({

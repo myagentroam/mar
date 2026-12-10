@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
+import { openAgentSessionCatalog } from '../../src/sdk/session-catalog.js';
 import { activeSessionDirectory } from '../support/jsonl-session-path.js';
 
 const homes: string[] = [];
@@ -21,6 +22,34 @@ async function fixture() {
 }
 
 describe('Session history pagination', () => {
+  it('finds a backward cursor after the requested newer Turns, not after the same number of records', async () => {
+    const { store, session } = await fixture();
+    const catalog = await openAgentSessionCatalog({ sessionStore: store });
+    try {
+      const anchor = await store.append(session.id, {
+        type: 'test',
+        turnId: 'anchor',
+        payload: {}
+      });
+      for (const turnId of ['anchor', 'first', 'first', 'second', 'second', 'third'])
+        await store.append(session.id, { type: 'test', turnId, payload: {} });
+
+      const seek = (sequence: number, newerTurns: number) =>
+        catalog.historyCursorAfter(session.id, { sequence, newerTurns });
+      expect(await seek(anchor.sequence, 2)).toBe(String(anchor.sequence + 6));
+      expect(await seek(anchor.sequence, 3)).toBeUndefined();
+      expect(await seek(1, 2)).toBeUndefined();
+      expect(await seek(50_000, 2)).toBeUndefined();
+      const signal = AbortSignal.abort(new Error('Cancelled seek'));
+      await expect(
+        catalog.historyCursorAfter(session.id, { sequence: anchor.sequence, newerTurns: 2, signal })
+      ).rejects.toThrow('Cancelled seek');
+    } finally {
+      await catalog.close();
+      await store.close();
+    }
+  });
+
   it('seeks sequential pages without repeatedly decoding records newer than the cursor', async () => {
     const { store, session, path } = await fixture();
     try {
