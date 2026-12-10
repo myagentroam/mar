@@ -371,7 +371,7 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
         args.messageFile === undefined))
   )
     throw invalid();
-  if (args.query !== undefined && args.query.length > 160) throw invalid();
+  if (action === 'list' && args.query !== undefined && args.query.length > 160) throw invalid();
   if (args.parentSessionId !== undefined && args.parentSessionId.length > 512) throw invalid();
   if (
     (args.relation !== undefined && !['child', 'peer'].includes(args.relation)) ||

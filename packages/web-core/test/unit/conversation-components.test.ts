@@ -1548,6 +1548,27 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
     expect(html).not.toContain(i18n.global.t('generated.conversationHeader.openAside'));
   });
 
+  it('renders current history search as an action, not an Aside disclosure', async () => {
+    const html = await render(ConversationHeader, {
+      session: undefined,
+      runner: 'mar-agent',
+      filesReady: true,
+      terminalReady: false,
+      asideControls: 'main-aside',
+      asideExpanded: true,
+      currentHistorySearchReady: true,
+      contentSearchReady: false,
+      runnerIcon: () => '/icon.svg',
+      sessionTitle: () => 'Session'
+    });
+    const name = i18n.global.t('generated.conversationHeader.findInSession');
+    const button = html
+      .match(/<button\b[^>]*>/gu)
+      ?.find((tag) => tag.includes(`aria-label="${name}"`));
+    expect(button).toBeDefined();
+    expect(button).not.toMatch(/aria-(?:controls|expanded|pressed)=/u);
+  });
+
   it.each([
     { filesReady: true, terminalReady: false },
     { filesReady: false, terminalReady: true }

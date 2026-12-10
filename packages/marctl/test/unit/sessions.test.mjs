@@ -89,6 +89,13 @@ test('history search keeps explicit scope, continues heartbeats and cancels at t
     messageRef: 'opaque',
     query: '--help'
   });
+  const longestQuery = 'a'.repeat(256);
+  assert.equal(parseArgs(['agents', 'search', longestQuery]).query, longestQuery);
+  assert.equal(
+    await invoke('history', 'child', '--message-ref', 'opaque', '--query', longestQuery),
+    0
+  );
+  assert.equal(calls.at(-1).query, longestQuery);
   assert.throws(() => parseArgs(['agents', 'history', 'child', '--query', 'needle']));
   for (const query of [' ', 'a\nb', 'a'.repeat(257)])
     assert.throws(() =>

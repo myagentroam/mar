@@ -340,6 +340,10 @@ for (const mobile of [false, true]) {
     await expect(workspaceScope).not.toBeChecked();
     const search = aside.getByRole('searchbox', { name: '搜索会话历史' });
     await expect(search).toBeFocused();
+    if (!mobile) {
+      await expect(find).not.toHaveAttribute('aria-expanded', /.+/u);
+      await expect(find).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    }
     await search.fill(needle);
     expect(scopedSearches).toBe(0);
     await search.press('Enter');

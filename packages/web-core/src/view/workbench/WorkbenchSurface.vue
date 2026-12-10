@@ -992,11 +992,6 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             :aside-expanded="asideVisible"
             :aside-disabled="!page.layout.mobileViewport && asideWidth === undefined"
             :current-history-search-ready="page.search.currentSessionFindAvailable"
-            :current-history-search-open="
-              searchVisible &&
-              page.search.activeSegment === 'session-history' &&
-              page.search.historyScope === 'session'
-            "
             :tree-supported="page.aside.asideSupported"
             :collaboration-enabled="collaborationEnabled"
             :tree-open-session-id="openTreeSessionId"
