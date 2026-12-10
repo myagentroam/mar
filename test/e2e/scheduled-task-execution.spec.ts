@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -52,6 +52,9 @@ test('Scheduled task MySQL migrations preserve existing rows on retry', async ()
 
     await index.up(connection);
     await notifications.up(connection);
+    const webhooks = CORE_MYSQL_MIGRATIONS.find((migration) => migration.version === 49)!;
+    await webhooks.up(connection);
+    await webhooks.up(connection);
     const [rows] = await connection.execute<RowDataPacket[]>(`SELECT id,target_type,session_id,
       task_id,task_reference,message FROM workbench_notifications ORDER BY id`);
     expect(rows).toEqual([
@@ -73,9 +76,9 @@ test('Scheduled task MySQL migrations preserve existing rows on retry', async ()
       }
     ]);
     const [tasks] = await connection.execute<RowDataPacket[]>(
-      'SELECT task_id,next_run_at FROM scheduled_task_index'
+      'SELECT task_id,next_run_at,webhook_enabled FROM scheduled_task_index'
     );
-    expect(tasks).toEqual([{ task_id: 'task', next_run_at: 2 }]);
+    expect(tasks).toEqual([{ task_id: 'task', next_run_at: 2, webhook_enabled: 0 }]);
   } finally {
     connection?.release();
     await pool.end();
@@ -159,6 +162,14 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
       fakeRunner: new FakeRunner(),
       fakeScript(input) {
         inputs.push(input);
+        const text = JSON.stringify(input);
+        if (text.includes('Hold manual execution'))
+          return [{ type: 'approval', id: 'hold-manual', timeoutMs: 20_000 }, { type: 'success' }];
+        if (text.includes('Run the saved webhook objective'))
+          return [
+            { type: 'approval', id: 'automated-approval', timeoutMs: 6_000 },
+            { type: 'success' }
+          ];
         return [{ type: 'success' }];
       }
     });
@@ -322,6 +333,145 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
     expect(run).toMatchObject({
       run: { id: entry!.run.runId, status: 'SUCCEEDED', sessionId, workspaceId: scope.workspaceId }
     });
+
+    const { task } = await read<{ task: { id: string; revision: number } }>(
+      await request.post('/api/automations', {
+        headers,
+        data: {
+          ...scope,
+          target: { kind: 'existing', sessionId },
+          name: 'Webhook integration',
+          objective: 'Run the saved webhook objective',
+          triggers: [],
+          enabled: false
+        }
+      })
+    );
+    const secretsPath = `/api/automations/${task.id}/webhook/secrets`;
+    const enableWebhook = () =>
+      request.put(`/api/automations/${task.id}`, {
+        headers,
+        data: {
+          ...scope,
+          expectedRevision: task.revision,
+          patch: { enabled: true, webhookEnabled: true }
+        }
+      });
+    expect((await enableWebhook()).status()).toBe(409);
+    const addSecret = async (name: string) =>
+      read<{ id: string }>(
+        await request.post(secretsPath, { headers, params: scope, data: { name } }),
+        201
+      );
+    const first = await addSecret('GitHub');
+    const second = await addSecret('GitLab');
+    const { secrets } = await read<{ secrets: object[] }>(
+      await request.get(secretsPath, { params: scope })
+    );
+    expect(secrets).toHaveLength(2);
+    expect(secrets.every((entry) => !('secret' in entry))).toBe(true);
+    const reveal = async (id: string) =>
+      (
+        await read<{ secret: string }>(
+          await request.post(`${secretsPath}/${id}/reveal`, { headers, params: scope })
+        )
+      ).secret;
+    const github = await reveal(first.id);
+    const gitlab = await reveal(second.id);
+    expect(
+      (await request.post(`${secretsPath}/${first.id}/reveal`, { params: scope })).status()
+    ).toBe(403);
+    expect(github !== gitlab && github.startsWith('whsec_') && gitlab.startsWith('whsec_')).toBe(
+      true
+    );
+    await read(await enableWebhook());
+    const body = '{ "input": "Do not forward this payload" }';
+    const githubId = randomUUID();
+    const githubDelivery = (id = githubId, event = 'push', payload = body) =>
+      request.post(`/webhooks/${task.id}/channel/github`, {
+        data: payload,
+        headers: {
+          'content-type': 'application/json',
+          'x-github-event': event,
+          'x-github-delivery': id,
+          'x-hub-signature-256': `sha256=${createHmac('sha256', github).update(payload).digest('hex')}`
+        }
+      });
+    const pingPayload = JSON.stringify({ zen: 'Keep it simple.', hook_id: 42, hook: {} });
+    expect((await githubDelivery(randomUUID(), 'ping', pingPayload)).status()).toBe(204);
+    const accepted = await read<{ run: { id: string } }>(
+      await request.post(`/api/agent-sessions/${sessionId}/messages`, {
+        headers,
+        data: { ...scope, content: 'Hold manual execution', clientMessageId: 'hold-manual' }
+      }),
+      202
+    );
+    await expect.poll(() => inputs.length).toBe(3);
+    expect((await githubDelivery()).status()).toBe(202);
+    expect((await githubDelivery()).status()).toBe(202);
+    expect((await githubDelivery(randomUUID())).status()).toBe(202);
+    const gitlabId = randomUUID();
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const signed = createHmac('sha256', Buffer.from(gitlab.slice(6), 'base64'))
+      .update(`${gitlabId}.${timestamp}.${body}`)
+      .digest('base64');
+    const gitlabDelivery = () =>
+      request.post(`/webhooks/${task.id}/channel/gitlab`, {
+        data: body,
+        headers: {
+          'content-type': 'application/json',
+          'webhook-id': gitlabId,
+          'webhook-timestamp': timestamp,
+          'webhook-signature': `v1,${signed}`
+        }
+      });
+    expect((await gitlabDelivery()).status()).toBe(202);
+    const webhookRuns = async () =>
+      (
+        await read<{
+          items: { state: string; webhookChannel: string; run: { runId: string } | null }[];
+        }>(await request.get('/api/automation-runs', { params: { ...scope, taskId: task.id } }))
+      ).items;
+    expect((await webhookRuns()).map(({ state }) => state)).toEqual(['QUEUED', 'QUEUED']);
+    expect(inputs).toHaveLength(3);
+    await expect
+      .poll(async () =>
+        (
+          await request.post(`/api/agent-runs/${accepted.run.id}/approvals/hold-manual/decision`, {
+            headers,
+            data: { nodeId, decision: 'APPROVED' }
+          })
+        ).status()
+      )
+      .toBe(200);
+    await expect
+      .poll(async () => (await webhookRuns()).map(({ state }) => state))
+      .toEqual(['SUCCEEDED', 'SUCCEEDED']);
+    const records = await webhookRuns();
+    expect(records.map(({ webhookChannel }) => webhookChannel).sort()).toEqual([
+      'github',
+      'gitlab'
+    ]);
+    expect(new Set(records.map((record) => record.run?.runId)).size).toBe(2);
+    expect(records.every((record) => record.run?.runId !== accepted.run.id)).toBe(true);
+    expect(
+      inputs
+        .slice(3)
+        .every((input) => JSON.stringify(input).includes('Run the saved webhook objective'))
+    ).toBe(true);
+    expect(
+      inputs
+        .slice(3)
+        .every((input) => !JSON.stringify(input).includes('Do not forward this payload'))
+    ).toBe(true);
+    expect(
+      (await request.delete(`${secretsPath}/${first.id}`, { headers, params: scope })).status()
+    ).toBe(204);
+    expect((await githubDelivery(randomUUID())).status()).toBe(401);
+    expect((await gitlabDelivery()).status()).toBe(202);
+    await node.stop();
+    node = undefined;
+    expect((await gitlabDelivery()).status()).toBe(503);
   } finally {
     try {
       try {

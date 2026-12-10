@@ -86,6 +86,8 @@ const AUDITED_MANAGEMENT_RELAY_OPERATIONS = new Set<string>([
   'session.metadata.update',
   'session.config.update',
   'session.pin.move',
+  'automation.task.create',
+  'automation.task.update',
   'schedule.task.create',
   'schedule.task.update',
   'schedule.task.propose',
@@ -215,6 +217,7 @@ export class NodeRequestBroker {
     );
     const exactWorkspaceRequired =
       operation.startsWith('schedule.') ||
+      operation.startsWith('automation.') ||
       operation === 'session.history.window' ||
       operation === 'session.history.search' ||
       operation === 'workspace.sessions.history.search';
@@ -254,6 +257,16 @@ export class NodeRequestBroker {
     if (!this.connectionPolicy.allows(socket, 'schedule.index.list'))
       return Promise.reject(new NodeRequestAdmissionError('NODE_UPGRADE_REQUIRED'));
     return this.channel.requestScheduledTaskIndex(nodeId, data);
+  }
+
+  deliverAutomationWebhook(
+    nodeId: string,
+    data: import('@myagentroam/protocol').AutomationWebhookDelivery
+  ) {
+    const socket = this.socketFor(nodeId);
+    if (socket === undefined || !this.connectionPolicy.allows(socket, 'automation.webhook.deliver'))
+      return Promise.reject(new NodeRequestAdmissionError('NODE_OFFLINE'));
+    return this.channel.deliverAutomationWebhook(nodeId, data);
   }
 
   requestNotificationAttention(

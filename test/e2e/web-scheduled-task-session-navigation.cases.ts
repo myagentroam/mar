@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { fulfillMockSessionWatch, json, mockConsoleApi } from './support/web-console-api.js';
 
-test('Session schedules identify an empty scope, lock creation, and exit for activity panel session links', async ({
+test('Session automations identify an empty scope, lock creation, and exit for activity panel session links', async ({
   page
 }, info) => {
   await page.setViewportSize({ width: 1280, height: 860 });
@@ -47,7 +47,7 @@ test('Session schedules identify an empty scope, lock creation, and exit for act
   });
   const reads: Record<string, string>[] = [];
   const writes: unknown[] = [];
-  await page.route(/\/api\/scheduled-tasks(?:\?.*)?$/, (route) => {
+  await page.route(/\/api\/automations(?:\?.*)?$/, (route) => {
     if (route.request().method() === 'POST') {
       writes.push(route.request().postDataJSON());
       return json(route, { task: { id: 'created' } });
@@ -65,7 +65,7 @@ test('Session schedules identify an empty scope, lock creation, and exit for act
       workspaces: [{ ...scope, nodeName: '开发节点', workspaceName: 'project' }]
     });
   });
-  await page.route('**/api/scheduled-tasks/preview', (route) =>
+  await page.route('**/api/automations/preview', (route) =>
     json(route, {
       timezone: 'Asia/Shanghai',
       times: [],
@@ -87,7 +87,7 @@ test('Session schedules identify an empty scope, lock creation, and exit for act
     endedAt: now,
     run: { sessionId: session.id, runId: 'historical-run' }
   };
-  await page.route(/\/api\/scheduled-occurrences\?/, (route) =>
+  await page.route(/\/api\/automation-runs\?/, (route) =>
     json(route, {
       items: [occurrence],
       unavailableNodeIds: [],
@@ -97,7 +97,7 @@ test('Session schedules identify an empty scope, lock creation, and exit for act
       hasMore: false
     })
   );
-  await page.route('**/api/scheduled-occurrences/finished?**', (route) =>
+  await page.route('**/api/automation-runs/finished?**', (route) =>
     json(route, { ...occurrence, snapshot: { objective: '汇总构建结果。' } })
   );
   await page.route('**/api/agent-runs/historical-run?**', (route) =>
@@ -160,20 +160,20 @@ test('Session schedules identify an empty scope, lock creation, and exit for act
   const conversation = page.locator('.conversation-header').getByRole('button', { name: title });
   const openFromSession = async () => {
     await conversation.click();
-    await page.getByRole('menuitem', { name: '定时任务', exact: true }).click();
+    await page.getByRole('menuitem', { name: '自动化', exact: true }).click();
   };
   await openFromSession();
 
-  const scoped = page.getByRole('region', { name: '会话定时任务', exact: true });
+  const scoped = page.getByRole('region', { name: '会话自动化', exact: true });
   await expect(scoped.getByText(`当前会话：${title}`, { exact: true })).toBeVisible();
-  await expect(scoped.getByText('此会话暂无定时任务。', { exact: true })).toBeVisible();
+  await expect(scoped.getByText('此会话暂无自动化。', { exact: true })).toBeVisible();
   expect(reads.at(-1)).toMatchObject({ ...scope, sessionId: session.externalSessionId, page: '1' });
   await page.screenshot({
     path: info.outputPath('session-schedules-empty-desktop.png'),
     animations: 'disabled'
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(scoped.getByRole('button', { name: '返回我的定时' })).toBeInViewport();
+  await expect(scoped.getByRole('button', { name: '返回我的自动化' })).toBeInViewport();
   await expect(scoped.getByText(`当前会话：${title}`, { exact: true })).toBeInViewport();
   await page.screenshot({
     path: info.outputPath('session-schedules-empty-mobile.png'),
@@ -182,8 +182,8 @@ test('Session schedules identify an empty scope, lock creation, and exit for act
   await page.setViewportSize({ width: 1280, height: 860 });
 
   const priorReads = candidateSessionReads;
-  await scoped.getByRole('button', { name: '新建定时', exact: true }).click();
-  const editor = page.getByRole('dialog', { name: '新建定时', exact: true });
+  await scoped.getByRole('button', { name: '新建自动化', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: '新建自动化', exact: true });
   for (const name of ['执行节点', '工作区', '运行目标', '运行会话']) {
     await expect(editor.getByRole('combobox', { name, exact: true })).toBeDisabled();
   }
@@ -196,7 +196,7 @@ test('Session schedules identify an empty scope, lock creation, and exit for act
   });
   await editor.getByRole('textbox', { name: '任务名称' }).fill('每日巡检');
   await editor.getByRole('textbox', { name: '任务提示词' }).fill('汇总构建结果。');
-  await editor.getByRole('tab', { name: /^(时间组合|执行时间)$/ }).click();
+  await editor.getByRole('tab', { name: /^(时间组合|定时触发)$/ }).click();
   const time = editor.getByRole('textbox', { name: '时刻 1', exact: true });
   await time.fill('10:00');
   await time.press('Enter');
@@ -208,8 +208,8 @@ test('Session schedules identify an empty scope, lock creation, and exit for act
     target: { kind: 'existing', sessionId: session.externalSessionId }
   });
 
-  await scoped.getByRole('button', { name: '返回我的定时' }).click();
-  const mine = page.getByRole('region', { name: '我的定时', exact: true });
+  await scoped.getByRole('button', { name: '返回我的自动化' }).click();
+  const mine = page.getByRole('region', { name: '我的自动化', exact: true });
   await expect(mine.getByRole('radio', { name: '全部可见', exact: true })).toBeChecked();
   await expect(mine.getByRole('combobox', { name: '工作区' })).toBeVisible();
   await expect.poll(() => reads.at(-1)).toEqual({ mine: 'false', page: '1' });
@@ -222,10 +222,10 @@ test('Session schedules identify an empty scope, lock creation, and exit for act
   await expect(conversation).toBeVisible();
 
   await openFromSession();
-  await page.getByRole('button', { name: '定时任务', exact: true }).click();
+  await page.getByRole('button', { name: '自动化', exact: true }).click();
   await page
-    .getByRole('navigation', { name: '定时任务', exact: true })
-    .getByRole('button', { name: '我的定时', exact: true })
+    .getByRole('navigation', { name: '自动化', exact: true })
+    .getByRole('button', { name: '我的自动化', exact: true })
     .click();
   await expect(mine.getByRole('radio', { name: '仅我的', exact: true })).toBeChecked();
   await expect.poll(() => reads.at(-1)).toEqual({ mine: 'true', page: '1' });
@@ -233,7 +233,7 @@ test('Session schedules identify an empty scope, lock creation, and exit for act
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     if (width === 390) await openFromSession();
-    await expect(page).toHaveURL(/\bview=schedules\b/);
+    await expect(page).toHaveURL(/\bview=automations\b/);
     await page.getByRole('button', { name: '会话与通知', exact: true }).click();
     await activity.getByRole('tab', { name: '最近会话', exact: true }).click();
     await activity.getByRole('button', { name: `project: ${title}` }).click();
@@ -241,23 +241,23 @@ test('Session schedules identify an empty scope, lock creation, and exit for act
       'aria-current',
       'page'
     );
-    await expect(page).not.toHaveURL(/\bview=schedules\b/);
+    await expect(page).not.toHaveURL(/\bview=automations\b/);
     await expect(mine.or(scoped)).toHaveCount(0);
     await expect(activity).toBeHidden();
     await expect(conversation).toBeVisible();
   }
 
-  const schedules = page.getByRole('button', { name: '定时任务', exact: true });
+  const schedules = page.getByRole('button', { name: '自动化', exact: true });
   await schedules.click();
   await schedules.click();
   await page
-    .getByRole('navigation', { name: '定时任务', exact: true })
+    .getByRole('navigation', { name: '自动化', exact: true })
     .getByRole('button', { name: '执行记录', exact: true })
     .click();
   await page.getByRole('button', { name: occurrence.name, exact: true }).click();
   await expect(page.getByText(occurrence.run.runId, { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '打开运行所在会话', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page).not.toHaveURL(/\bview=schedules\b/);
+  await expect(page).not.toHaveURL(/\bview=automations\b/);
   await expect(conversation).toBeVisible();
 });

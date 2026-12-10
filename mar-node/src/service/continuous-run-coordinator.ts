@@ -60,12 +60,19 @@ interface AcceptedMessage {
   readonly clientMessageId: string;
   readonly content: string;
   readonly awaitInitialInputCommit?: boolean;
+  readonly queueBehindExisting?: boolean;
   readonly goalInput?: true;
   readonly source?: 'SCHEDULED';
   readonly suppressNotifications?: boolean;
   readonly initiatedByUserId?: number;
   readonly attachments?: readonly NodeMessageAttachmentInput[];
 }
+
+type AcceptedSubmission = {
+  readonly run?: NodeAgentRun;
+  readonly queueItem?: NodeQueueItem;
+  readonly created: boolean;
+};
 
 interface EnqueueDisposition {
   readonly externalInput?: boolean;
@@ -120,6 +127,7 @@ export interface ContinuousRunCoordinatorOptions {
     executionId: string
   ) => Promise<import('../runner/contracts.js').RunnerSteerResult>;
   readonly runtime: NodeRuntimeState;
+  readonly queueItemRemoved?: (item: NodeQueueItem) => void;
   readonly emitQueue: (workspaceId: string, sessionId: string) => void;
   readonly emitConversation: (turn: unknown) => void;
   readonly clearImages: (id: string) => void;
@@ -293,7 +301,13 @@ export class ContinuousRunCoordinator<TAttachment> {
     if (stop?.kind === 'unexpected-interruption') this.retireInterruptedGoalQueue(run.sessionId);
     const goalResult = this.options.executionTerminating(input.executionId, input.status, stop);
     const queue = this.options.runtime.sessionQueue(run.sessionId);
+    const nextItemId = this.nextQueueItem(run.sessionId);
+    const next =
+      nextItemId === undefined ? undefined : this.options.runtime.getQueueItem(nextItemId);
+    // Automation approvals and occurrence identity belong to one Run, never to a manual turn.
+    const automationBoundary = run.source === 'SCHEDULED' || next?.source === 'SCHEDULED';
     const continues =
+      !automationBoundary &&
       run.status !== 'CANCELLING' &&
       stop === undefined &&
       ((!queue.paused && queue.itemIds.length > 0) || this.options.keepRunActive(run.sessionId));
@@ -360,18 +374,26 @@ export class ContinuousRunCoordinator<TAttachment> {
   }
 
   accept(
+    message: AcceptedMessage & { queueBehindExisting?: false },
+    environment?: Readonly<Record<string, string>>
+  ): AcceptedSubmission & { readonly run: NodeAgentRun };
+  accept(
+    message: AcceptedMessage,
+    environment?: Readonly<Record<string, string>>
+  ): AcceptedSubmission;
+  accept(
     message: AcceptedMessage,
     environment: Readonly<Record<string, string>> = {}
-  ): {
-    readonly run: NodeAgentRun;
-    readonly queueItem?: NodeQueueItem;
-    readonly created: boolean;
-  } {
+  ): AcceptedSubmission {
     const release = this.options.retainEnvironment?.(environment);
     let retained = false;
     try {
       const active = this.options.runtime.activeSessionRun(message.sessionId);
-      if (active === undefined) {
+      const queue = this.options.runtime.sessionQueue(message.sessionId);
+      if (
+        active === undefined &&
+        !(message.queueBehindExisting && (queue.paused || queue.itemIds.length > 0))
+      ) {
         const created = this.options.runtime.createMessageRun(message);
         if (created.created && release !== undefined) {
           this.environmentLeases.set(created.run.id, release);
@@ -384,6 +406,7 @@ export class ContinuousRunCoordinator<TAttachment> {
         sessionId: message.sessionId,
         clientMessageId: message.clientMessageId,
         content: message.content,
+        ...(message.source === undefined ? {} : { source: message.source }),
         ...(message.goalInput === true ? { goalInput: true as const } : {}),
         ...(message.suppressNotifications === true ? { suppressNotifications: true } : {}),
         ...(message.initiatedByUserId === undefined
@@ -396,7 +419,11 @@ export class ContinuousRunCoordinator<TAttachment> {
         retained = true;
       }
       if (created.created) this.options.emitQueue(created.item.workspaceId, created.item.sessionId);
-      return { run: active, queueItem: created.item, created: created.created };
+      return {
+        ...(active === undefined ? {} : { run: active }),
+        queueItem: created.item,
+        created: created.created
+      };
     } finally {
       if (!retained) release?.();
     }
@@ -549,6 +576,7 @@ export class ContinuousRunCoordinator<TAttachment> {
     if (
       input.activeRunId !== undefined &&
       active?.id === input.activeRunId &&
+      active.source !== 'SCHEDULED' &&
       (input.steerTarget === undefined || steering)
     ) {
       if (item !== undefined) this.immediateQueueItems.add(item.id);
@@ -658,7 +686,14 @@ export class ContinuousRunCoordinator<TAttachment> {
     const previous = this.steerInFlight.get(itemId);
     if (previous) return previous;
     const steer = this.options.steer;
-    if (this.suspended || this.options.stopped() || !steer || !this.canSteer(active))
+    if (
+      active.source === 'SCHEDULED' ||
+      this.options.runtime.getQueueItem(itemId)?.source === 'SCHEDULED' ||
+      this.suspended ||
+      this.options.stopped() ||
+      !steer ||
+      !this.canSteer(active)
+    )
       return undefined;
     const executionId = this.options.runtime.currentExecutionId(active.id);
     if (!executionId) return undefined;
@@ -766,6 +801,8 @@ export class ContinuousRunCoordinator<TAttachment> {
   }> {
     const item = this.requirePreparedItem(itemId);
     const active = this.options.runtime.activeSessionRun(item.sessionId);
+    if (active !== undefined && (active.source === 'SCHEDULED' || item.source === 'SCHEDULED'))
+      return { run: active, delivery: 'QUEUED' };
     if (active !== undefined && this.canSteer(active)) this.prepareSteering(item.id);
     this.immediateQueueItems.add(item.id);
     this.options.runtime.resumeSessionQueue(item.sessionId);
@@ -837,6 +874,7 @@ export class ContinuousRunCoordinator<TAttachment> {
     const item = this.options.runtime.getQueueItem(itemId);
     if (item === undefined) throw new Error('QUEUE_ITEM_INVALID');
     this.options.runtime.deleteQueueItem(item.id);
+    this.options.queueItemRemoved?.(item);
     this.remove(item.id);
     this.options.clearImages(item.id);
     this.options.cleanupAttachments(item.id);

@@ -99,7 +99,7 @@ vi.mock('../../src/view/workspace/WorkspaceRegistrationPicker.vue?unit-render', 
     })
   };
 });
-vi.mock('../../src/view/schedule/ScheduledTasksPanel.vue?unit-render', async () => {
+vi.mock('../../src/view/automation/AutomationsPanel.vue?unit-render', async () => {
   const { defineComponent, h } = await import('vue');
   return {
     default: defineComponent({
@@ -392,7 +392,7 @@ describe('Workbench surface composition behavior', () => {
     'opens the session linked from a scheduled execution in Work (mobile=%s)',
     async (mobileViewport) => {
       const page = extendPage(pageFixture(), {
-        application: { view: 'schedules', scheduleLocation: { section: 'history' } },
+        application: { view: 'automations', scheduleLocation: { section: 'history' } },
         layout: { mobileViewport },
         selection: { workspaceStartupStatus: 'loading' }
       });

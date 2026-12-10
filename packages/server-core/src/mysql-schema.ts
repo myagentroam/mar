@@ -1,3 +1,4 @@
+import { AUTOMATION_WEBHOOK_SECRETS_SQL } from './automation-webhook-store.js';
 import type { MysqlMigrationConnection } from './mysql-migration-contracts.js';
 import {
   MODEL_USAGE_MIGRATION,
@@ -201,6 +202,13 @@ const SCHEDULED_TASK_INDEX_SQL = `CREATE TABLE \`scheduled_task_index\` (
   KEY \`scheduled_task_index_owner\` (\`owner_user_id\`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`;
 
+const AUTOMATION_INDEX_WEBHOOK_COLUMN =
+  'ALTER TABLE scheduled_task_index ADD COLUMN webhook_enabled tinyint(1) NOT NULL DEFAULT 0 AFTER next_run_at';
+const AUTOMATION_INDEX_CURRENT_SQL = SCHEDULED_TASK_INDEX_SQL.replace(
+  '  `synced_at`',
+  "  `webhook_enabled` tinyint(1) NOT NULL DEFAULT '0',\n  `synced_at`"
+);
+
 export const MYSQL_NOTIFICATION_GROUPS_SCHEMA = mysqlSchemaWithoutForeignKeys({
   workbench_notifications: CORE_MYSQL_SCHEMA_V19['workbench_notifications']!.replace(
     "enum('run','approval','plan','user-input','schedule')",
@@ -317,7 +325,8 @@ export const CORE_MYSQL_SCHEMA: MysqlSchema = mysqlSchemaWithoutForeignKeys({
   ...MYSQL_PROMPT_COMPLETION_SCHEMA,
   ...MYSQL_WEB_PUSH_SCHEMA,
   ...MYSQL_SESSION_SHARES_CURRENT_SCHEMA,
-  scheduled_task_index: SCHEDULED_TASK_INDEX_SQL
+  scheduled_task_index: AUTOMATION_INDEX_CURRENT_SQL,
+  automation_webhook_secrets: AUTOMATION_WEBHOOK_SECRETS_SQL
 });
 
 export async function validateCoreMysqlBaseline(
@@ -949,5 +958,27 @@ export const CORE_MYSQL_MIGRATIONS = [
       });
     }
   },
-  MODEL_CONTEXT_GC_AUTOMATIC_MIGRATION
+  MODEL_CONTEXT_GC_AUTOMATIC_MIGRATION,
+  {
+    version: 49,
+    name: 'automation_webhook_secrets',
+    checksum: createHash('sha256')
+      .update(AUTOMATION_WEBHOOK_SECRETS_SQL)
+      .update(AUTOMATION_INDEX_WEBHOOK_COLUMN)
+      .digest('hex'),
+    up: async (connection: MysqlMigrationConnection) => {
+      await connection.execute(
+        AUTOMATION_WEBHOOK_SECRETS_SQL.replace('CREATE TABLE', 'CREATE TABLE IF NOT EXISTS')
+      );
+      const [rows] = await connection.execute(
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='scheduled_task_index' AND COLUMN_NAME='webhook_enabled'"
+      );
+      if (Array.isArray(rows) && rows.length === 0)
+        await connection.execute(AUTOMATION_INDEX_WEBHOOK_COLUMN);
+      await validateMysqlSchema(connection, {
+        automation_webhook_secrets: AUTOMATION_WEBHOOK_SECRETS_SQL,
+        scheduled_task_index: AUTOMATION_INDEX_CURRENT_SQL
+      });
+    }
+  }
 ] as const;

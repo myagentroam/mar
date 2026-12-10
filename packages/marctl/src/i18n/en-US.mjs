@@ -85,16 +85,16 @@ Management:
   {program} rename [<id>] --title <name> [--json]
   {program} prompt get|clear [<id>] [--json]
   {program} prompt set [<id>] (-m <text> | --message-file <file|->) [--json]
-  {program} schedule list [--current | --session <session-id>]
+  {program} automation list [--current | --session <session-id>]
     [--cursor <cursor>] [--limit <1..100>] [--json]
-  {program} schedule get --task <task-id> [--json]
-  {program} schedule runs --task <task-id> [--page <page>] [--json]
-  {program} schedule create --name <name> --triggers-file <file|->
+  {program} automation get --task <task-id> [--json]
+  {program} automation runs --task <task-id> [--page <page>] [--json]
+  {program} automation create --name <name> --triggers-file <file|->
     (-m <text> | --message-file <file|->) [--json]
     [--session <session-id> | --new-session --runner <runner>
       (--model-id <id> | --default-model) [--effort <value>]]
-  {program} schedule update --task <task-id> --expected-revision <revision>
-    [--name <name>] [--triggers-file <file|->]
+  {program} automation update --task <task-id>
+    --expected-revision <revision> [--name <name>] [--triggers-file <file|->]
     [-m <text> | --message-file <file|->] [--json]
   {program} approval decide <id> --run <run-id> --approval <approval-id>
     --decision <approve|reject> [--json]

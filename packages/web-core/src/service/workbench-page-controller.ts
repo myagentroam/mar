@@ -392,10 +392,10 @@ export function createWorkbenchPageController<
     })
   });
   const scheduleInvalidation =
-    shallowRef<import('./scheduled-task-client.js').ScheduleInvalidation>();
+    shallowRef<import('./automation-client.js').AutomationInvalidation>();
   const defaultScheduleLocation = { section: 'mine' } as const;
   const scheduleLocation =
-    shallowRef<import('../view/schedule/scheduled-task-navigation.js').ScheduledTasksLocation>(
+    shallowRef<import('../view/automation/automation-navigation.js').AutomationsLocation>(
       defaultScheduleLocation
     );
   const workbenchLiveConnection = createWorkbenchLiveService({
@@ -787,17 +787,17 @@ export function createWorkbenchPageController<
   }
 
   function openSchedules(
-    session: import('../view/schedule/scheduled-task-navigation.js').ScheduleSessionContext
+    session: import('../view/automation/automation-navigation.js').AutomationSessionContext
   ): void {
     setScheduleLocation({ section: 'mine', session });
-    if (view.value !== 'schedules') selectNavigation('schedules');
+    if (view.value !== 'automations') selectNavigation('automations');
   }
 
   function selectScheduleSection(
     section: typeof scheduleLocation.value.section,
     ownership?: typeof scheduleLocation.value.ownership
   ): void {
-    if (view.value === 'schedules')
+    if (view.value === 'automations')
       setScheduleLocation({ section, ...(ownership && { ownership }) });
   }
 
@@ -808,7 +808,7 @@ export function createWorkbenchPageController<
   watch(
     view,
     (next) => {
-      if (next !== 'schedules') scheduleLocation.value = defaultScheduleLocation;
+      if (next !== 'automations') scheduleLocation.value = defaultScheduleLocation;
     },
     { flush: 'sync' }
   );
@@ -1228,7 +1228,7 @@ export function createWorkbenchPageController<
         section: link.reference.kind === 'occurrence' ? 'history' : 'mine',
         link
       });
-      if (view.value !== 'schedules') selectNavigation('schedules');
+      if (view.value !== 'automations') selectNavigation('automations');
     },
     discovery: workspaceSessionDiscovery,
     selection: () => workbenchSessionSelectionService,

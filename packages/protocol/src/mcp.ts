@@ -158,7 +158,7 @@ export const mcpTargetInspectionSchema = z
     targetKind: z.enum(['NODE', 'WORKSPACE']),
     installations: z.array(installedMcpSchema).max(500),
     executionBuiltIns: z
-      .array(z.enum(['mar_schedule', 'mar_notification']))
+      .array(z.enum(['mar_automation', 'mar_schedule', 'mar_notification']))
       .max(2)
       .optional()
   })

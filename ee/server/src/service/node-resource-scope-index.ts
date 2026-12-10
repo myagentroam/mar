@@ -82,6 +82,8 @@ const WORKSPACE_INPUTS = new Set([
   'agent.network',
   'session.create',
   'session.start',
+  'automation.task.create',
+  'automation.task.update',
   'schedule.task.get',
   'schedule.task.list',
   'schedule.task.create',

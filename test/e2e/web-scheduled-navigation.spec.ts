@@ -1,9 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
-// @test-covers packages/web-core/src/view/schedule/ScheduledTasksPanel.vue
-// @test-covers packages/web-core/src/view/schedule/ScheduledTaskCard.vue
-// @test-covers packages/web-core/src/view/schedule/ScheduledExecutionHistory.vue
+// @test-covers packages/web-core/src/view/automation/AutomationsPanel.vue
+// @test-covers packages/web-core/src/view/automation/AutomationCard.vue
+// @test-covers packages/web-core/src/view/automation/AutomationRunHistory.vue
+// @test-covers packages/web-core/src/view/automation/AutomationWebhookSettings.vue
 
 test.use({ timezoneId: 'Asia/Shanghai' });
 
@@ -60,7 +61,7 @@ for (const theme of ['daylight', 'dark']) {
       await page.addInitScript((value) => localStorage.setItem('mar.theme', value), theme);
       await mockConsoleApi(page, 'MANAGED', ['session.schedule'], []);
       await page.route('**/api/oauth/providers', (route) => json(route, { providers: [] }));
-      await page.route(/\/api\/scheduled-tasks(?:\?.*)?$/, async (route) => {
+      await page.route(/\/api\/automations(?:\?.*)?$/, async (route) => {
         await initialRead;
         await json(route, {
           items: cardFixtures,
@@ -82,14 +83,14 @@ for (const theme of ['daylight', 'dark']) {
       });
       await page.goto('/console');
       await page.getByRole('button', { name: '进入控制台' }).click();
-      await page.getByRole('button', { name: '定时任务', exact: true }).click();
+      await page.getByRole('button', { name: '自动化', exact: true }).click();
       await expect(page.locator('html')).toHaveCSS(
         'color-scheme',
         theme === 'daylight' ? 'light' : 'dark'
       );
-      const panel = page.getByRole('region', { name: '我的定时', exact: true });
+      const panel = page.getByRole('region', { name: '我的自动化', exact: true });
       await expect(panel.getByRole('progressbar')).toBeVisible();
-      const create = panel.getByRole('button', { name: '新建定时', includeHidden: true });
+      const create = panel.getByRole('button', { name: '新建自动化', includeHidden: true });
       await expect(create).toBeAttached();
       await expect(create).toBeHidden();
       const createSlot = await create.evaluate((button) => button.getBoundingClientRect().toJSON());
@@ -185,6 +186,139 @@ for (const theme of ['daylight', 'dark']) {
   });
 }
 
+for (const [width, theme, locale] of [
+  [1400, 'daylight', 'zh-CN'],
+  [390, 'dark', 'zh-CN'],
+  [390, 'dark', 'en-US']
+] as const) {
+  test(`Automation Webhook Secret controls fit ${width}px in ${theme} (${locale})`, async ({
+    page,
+    context,
+    browserName
+  }, testInfo) => {
+    const card = { ...cardFixtures[0]!, nextRunAt: null, webhookEnabled: true };
+    await page.setViewportSize({ width, height: 850 });
+    if (browserName === 'chromium')
+      await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.addInitScript(
+      ([theme, locale]) => {
+        localStorage.setItem('mar.theme', theme);
+        localStorage.setItem('mar.locale.v2', locale);
+      },
+      [theme, locale]
+    );
+    await mockConsoleApi(page, 'MANAGED', ['session.schedule'], []);
+    await page.route(/\/api\/automations\?.*$/, (route) =>
+      json(route, {
+        items: [card],
+        nodes: [{ ...onlineNode, webhookSupported: true }],
+        workspaces: [],
+        unavailableNodeIds: [],
+        page: 1,
+        pageSize: 20,
+        total: 1,
+        hasMore: false
+      })
+    );
+    await page.route(`**/api/automations/${card.id}?**`, (route) =>
+      json(route, {
+        mine: true,
+        proposals: [],
+        task: {
+          ...card,
+          objective: 'Saved objective',
+          triggers: [],
+          timezone: 'Asia/Shanghai',
+          newSession: null,
+          enabled: true,
+          revision: 1,
+          notifyOnTerminal: false,
+          graceMinutes: 0
+        }
+      })
+    );
+    const item = {
+      id: 'secret-1',
+      name: 'Repository integration',
+      createdAt: Date.parse('2026-12-11T00:00:00Z')
+    };
+    await page.route(`**/api/automations/${card.id}/webhook/secrets?**`, (route) =>
+      json(route, route.request().method() === 'POST' ? item : { secrets: [] })
+    );
+    await page.route(
+      `**/api/automations/${card.id}/webhook/secrets/${item.id}/reveal?**`,
+      (route) => json(route, { secret: 'synthetic-webhook-secret-for-browser' })
+    );
+    await page.goto('/console');
+    await expect(page.locator('html')).toHaveAttribute('lang', locale);
+    await page.getByRole('button', { name: /^(进入控制台|Open console)$/u }).click();
+    const automationEntry = page.getByRole('button', { name: /^(自动化|Automations)$/u });
+    await expect(automationEntry.locator('svg')).toHaveAttribute('data-mar-icon', 'automation');
+    await automationEntry.click();
+    await expect(page.getByText(/^(等待 Webhook|Waiting for Webhook)$/u)).toBeVisible();
+    await page.getByRole('button', { name: card.name, exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('tab', { name: 'Webhook', exact: true }).click();
+    await expect(
+      dialog.getByText(
+        /持有任[一意]有效|运行中的工具请求|Anyone with a valid Secret|Tool requests are approved automatically/u
+      )
+    ).toHaveCount(0);
+    for (const [label, channel] of [
+      ['GitHub', 'github'],
+      ['GitLab', 'gitlab']
+    ] as const) {
+      const button = dialog.getByRole('button', {
+        name: new RegExp(`^(复制|Copy) ${label} URL$`, 'u')
+      });
+      await expect(button.locator('svg')).toBeVisible();
+      if (browserName === 'chromium') {
+        await button.click();
+        await expect
+          .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+          .toContain(`/webhooks/${card.id}/channel/${channel}`);
+      }
+    }
+    await dialog
+      .getByRole('textbox', { name: /^(名称（可选）|Name \(optional\))$/u })
+      .fill(item.name);
+    await dialog.getByRole('button', { name: /^(新建 Secret|New Secret)$/u }).click();
+    const tableName = /^(Secret 列表|Secrets)$/u;
+    const table = dialog.getByRole('table', { name: tableName });
+    await expect(table.getByRole('columnheader')).toHaveText(
+      locale === 'zh-CN'
+        ? ['名称', 'Secret', '创建时间', '操作']
+        : ['Name', 'Secret', 'Created', 'Actions']
+    );
+    await expect(table.getByText('••••••••')).toBeVisible();
+    await table.getByRole('button', { name: /^(查看 Secret|Show Secret)$/u }).click();
+    await expect(table.getByText('synthetic-webhook-secret-for-browser')).toBeVisible();
+    await table.getByRole('button', { name: /^(隐藏 Secret|Hide Secret)$/u }).click();
+    await expect(table.getByText('••••••••')).toBeVisible();
+    if (width === 390) {
+      const viewport = dialog.getByRole('region', { name: tableName });
+      const revoke = table.getByRole('button', { name: /^(撤销|Revoke)$/u });
+      const save = dialog.getByRole('button', { name: /^(保存|Save)$/u, exact: true });
+      await viewport.focus();
+      await viewport.press('ArrowRight');
+      await expect
+        .poll(() => viewport.evaluate((element) => element.scrollLeft))
+        .toBeGreaterThan(0);
+      await viewport.evaluate((element) => (element.scrollLeft = element.scrollWidth));
+      await expect(revoke).toBeInViewport();
+      await expect(save).toBeInViewport();
+      await viewport.evaluate((element) => (element.scrollLeft = 0));
+    }
+    expect(await dialog.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
+      Math.ceil((await dialog.boundingBox())!.width)
+    );
+    await page.screenshot({
+      path: testInfo.outputPath(`webhook-${theme}-${locale}.png`),
+      animations: 'disabled'
+    });
+  });
+}
+
 test('Scheduled execution records open the matching details by row click or keyboard', async ({
   page
 }) => {
@@ -205,7 +339,7 @@ test('Scheduled execution records open the matching details by row click or keyb
     run: null
   }));
   await mockConsoleApi(page, 'MANAGED', ['session.schedule'], []);
-  await page.route(/\/api\/scheduled-tasks(?:\?.*)?$/, (route) =>
+  await page.route(/\/api\/automations(?:\?.*)?$/, (route) =>
     json(route, {
       items: [],
       nodes: [],
@@ -216,7 +350,7 @@ test('Scheduled execution records open the matching details by row click or keyb
       hasMore: false
     })
   );
-  await page.route(/\/api\/scheduled-occurrences\?/, (route) =>
+  await page.route(/\/api\/automation-runs\?/, (route) =>
     json(route, {
       items,
       unavailableNodeIds: [],
@@ -227,7 +361,7 @@ test('Scheduled execution records open the matching details by row click or keyb
     })
   );
   for (const record of items) {
-    await page.route(`**/api/scheduled-occurrences/${record.occurrenceId}?**`, (route) =>
+    await page.route(`**/api/automation-runs/${record.occurrenceId}?**`, (route) =>
       json(route, { ...record, snapshot: { objective: `Prompt for ${record.occurrenceId}` } })
     );
   }
@@ -260,9 +394,9 @@ test('Scheduled execution records open the matching details by row click or keyb
 
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '定时任务', exact: true }).click();
+  await page.getByRole('button', { name: '自动化', exact: true }).click();
   await page
-    .getByRole('navigation', { name: '定时任务', exact: true })
+    .getByRole('navigation', { name: '自动化', exact: true })
     .getByRole('button', { name: '执行记录', exact: true })
     .click();
 
@@ -283,12 +417,12 @@ test('Scheduled execution records open the matching details by row click or keyb
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await page.getByRole('button', { name: '工作', exact: true }).click();
-    await expect(page).not.toHaveURL(/\bview=schedules\b/);
+    await expect(page).not.toHaveURL(/\bview=automations\b/);
     await page.getByRole('button', { name: '会话与通知', exact: true }).click();
     const activity = page.locator('.workbench-activity-panel:visible');
     await activity.getByRole('tab', { name: '通知', exact: true }).click();
     await activity.getByRole('button', { name: /^定时结果已就绪/ }).click();
-    await expect(page).toHaveURL(/\bview=schedules\b/);
+    await expect(page).toHaveURL(/\bview=automations\b/);
     await expect(dialog.getByText('Prompt for latest')).toBeVisible();
     await dialog.getByRole('button', { name: '关闭', exact: true }).click();
   }
@@ -303,7 +437,7 @@ test('Mobile scheduled task navigation switches pages before opening their menus
     json(route, { items: [], nextCursor: null })
   );
   await page.route('**/api/conversation-templates', (route) => json(route, { templates: [] }));
-  await page.route(/\/api\/scheduled-tasks(?:\?.*)?$/, (route) =>
+  await page.route(/\/api\/automations(?:\?.*)?$/, (route) =>
     json(route, {
       items: [],
       nodes: [],
@@ -319,9 +453,9 @@ test('Mobile scheduled task navigation switches pages before opening their menus
 
   const work = page.getByRole('button', { name: '工作', exact: true });
   const chat = page.getByRole('button', { name: '对话', exact: true });
-  const schedules = page.getByRole('button', { name: '定时任务', exact: true });
-  const scheduleMenu = page.getByRole('navigation', { name: '定时任务', exact: true });
-  const schedulePage = page.getByRole('region', { name: '我的定时', exact: true });
+  const schedules = page.getByRole('button', { name: '自动化', exact: true });
+  const scheduleMenu = page.getByRole('navigation', { name: '自动化', exact: true });
+  const schedulePage = page.getByRole('region', { name: '我的自动化', exact: true });
   const currentView = () => new URL(page.url()).searchParams.get('view');
 
   async function switchTo(destination: typeof work): Promise<void> {
@@ -334,7 +468,7 @@ test('Mobile scheduled task navigation switches pages before opening their menus
     await expect
       .poll(currentView)
       .toBe(
-        destination === schedules ? 'schedules' : destination === chat ? 'conversations' : null
+        destination === schedules ? 'automations' : destination === chat ? 'conversations' : null
       );
   }
 
@@ -345,11 +479,11 @@ test('Mobile scheduled task navigation switches pages before opening their menus
   await switchTo(schedules);
   await schedules.click();
   await expect(schedules).toHaveAttribute('aria-expanded', 'true');
-  await expect(scheduleMenu.getByRole('button')).toHaveText(['我的定时', '执行记录']);
+  await expect(scheduleMenu.getByRole('button')).toHaveText(['我的自动化', '执行记录']);
   await page.goBack();
   await expect(scheduleMenu).toBeHidden();
   await expect(schedulePage).toBeInViewport();
-  await expect.poll(currentView).toBe('schedules');
+  await expect.poll(currentView).toBe('automations');
   await schedulePage.getByRole('radio', { name: '全部可见', exact: true }).check();
   await expect(schedulePage.getByRole('radio', { name: '全部可见' })).toBeChecked();
   await page.reload();
@@ -358,7 +492,7 @@ test('Mobile scheduled task navigation switches pages before opening their menus
   await expect(schedulePage.getByRole('radio', { name: '仅我的' })).toBeChecked();
   await expect(scheduleMenu).toBeHidden();
   await schedules.click();
-  await expect(scheduleMenu.getByRole('button')).toHaveText(['我的定时', '执行记录']);
+  await expect(scheduleMenu.getByRole('button')).toHaveText(['我的自动化', '执行记录']);
   await switchTo(chat);
   await chat.click();
   await expect(chat).toHaveAttribute('aria-expanded', 'true');

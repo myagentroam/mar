@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SecretManager from '../../../../packages/web-core/src/view/settings/EnvironmentSecretManager.vue?unit-render';
-import ScheduleEditor from '../../../../packages/web-core/src/view/schedule/ScheduledTaskEditor.vue?unit-render';
-import { scheduledTaskClient } from '../../../../packages/web-core/src/service/scheduled-task-client.js';
+import ScheduleEditor from '../../../../packages/web-core/src/view/automation/AutomationEditor.vue?unit-render';
+import { automationClient } from '../../../../packages/web-core/src/service/automation-client.js';
 import OrganizationPage from '../../src/view/settings/OrganizationManagementPage.vue?unit-render';
 import EnterpriseSettings from '../../src/view/settings/SettingsContent.vue?unit-render';
 import {
@@ -26,6 +26,8 @@ beforeEach(() => {
   i18n.global.locale.value = 'en-US';
   vi.stubGlobal('__MAR_WEB_VERSION__', 'test');
   vi.stubGlobal('HTMLElement', class {});
+  vi.stubGlobal('Document', class {});
+  vi.stubGlobal('ShadowRoot', class {});
   vi.stubGlobal('localStorage', { getItem: () => null, setItem() {} });
   vi.stubGlobal('document', {
     documentElement: {
@@ -344,7 +346,7 @@ describe('submission and authoritative reread loading', () => {
     const view = renderComponent(
       ScheduleEditor,
       {
-        client: scheduledTaskClient(request as never),
+        client: automationClient(request as never),
         nodes: [{ id: 'node', name: 'Node', connected: true, supported: true }],
         editing: { key, detail },
         onClose: close,
@@ -358,7 +360,7 @@ describe('submission and authoritative reread loading', () => {
         .length;
     try {
       await flushComponent();
-      const label = translate(`generated.scheduledSession.${action}`);
+      const label = translate(`generated.automation.${action}`);
       const submission = clickPending(view, label);
       await flushComponent();
       expect(button(view, label).props.loading).toBe(true);

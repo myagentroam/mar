@@ -4,13 +4,13 @@ import { MarIcon } from '@myagentroam/mar-ui/icons';
 import type { SettingsSection } from '../../model/settings.js';
 import { translate } from '../../service/locale-preference-service.js';
 import type { WorkbenchView } from '../../util/workbench-route.js';
-import type { ScheduleSection } from '../schedule/scheduled-task-navigation.js';
+import type { AutomationSection } from '../automation/automation-navigation.js';
 type ManagementSection = string;
 
 const props = defineProps<{
   readonly mobileViewport: boolean;
   readonly view: WorkbenchView;
-  readonly scheduleSection?: ScheduleSection | undefined;
+  readonly scheduleSection?: AutomationSection | undefined;
   readonly scheduleSessionScoped?: boolean;
   readonly sidebarCollapsed: boolean;
   readonly workspaceStartupBlocked?: boolean;
@@ -23,8 +23,8 @@ const props = defineProps<{
 
 const workspaceTabsActive = computed(() => props.view === 'nodes');
 const rootLabelKey = computed(() =>
-  props.view === 'schedules'
-    ? 'generated.scheduledSession.panelTitle'
+  props.view === 'automations'
+    ? 'generated.automation.panelTitle'
     : props.view === 'settings'
       ? 'navigation.settings'
       : props.view === 'conversations'
@@ -32,11 +32,11 @@ const rootLabelKey = computed(() =>
         : 'navigation.management'
 );
 const currentLabel = computed(() => {
-  if (props.view === 'schedules')
+  if (props.view === 'automations')
     return translate(
       props.scheduleSessionScoped
-        ? 'generated.scheduledSession.sessionTitle'
-        : `generated.scheduledSession.${props.scheduleSection ?? 'mine'}`
+        ? 'generated.automation.sessionTitle'
+        : `generated.automation.${props.scheduleSection ?? 'mine'}`
     );
   if (props.view === 'conversations') return props.conversationTitle;
   if (props.view === 'settings')
@@ -84,7 +84,7 @@ const emit = defineEmits<{
           aria-hidden="true"
         />
         <component
-          :is="view === 'schedules' ? 'h1' : 'strong'"
+          :is="view === 'automations' ? 'h1' : 'strong'"
           v-tooltip="view === 'conversations' ? currentLabel : undefined"
           >{{ currentLabel }}</component
         >

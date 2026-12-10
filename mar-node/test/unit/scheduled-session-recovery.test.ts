@@ -62,6 +62,51 @@ async function fixture() {
 }
 
 describe('scheduled session restart recovery', () => {
+  it('allows redelivery after a restart before Webhook submission, but not after handoff', async () => {
+    const f = await fixture();
+    const task = f.store.update(f.tasks[0]!.id, f.tasks[0]!.revision, { webhookEnabled: true });
+    const delivery = (deliveryId: string) => ({
+      taskId: task.id,
+      workspaceId: task.workspaceId,
+      generation: task.webhookGeneration!,
+      channel: 'github' as const,
+      deliveryId
+    });
+    let unsubmitted: string;
+    let submitted: string;
+    try {
+      unsubmitted = f.store.claimWebhook(task, delivery('unsubmitted'))!;
+      submitted = f.store.claimWebhook(task, delivery('submitted'))!;
+      expect(f.store.beginWebhookSubmission(submitted, task.sessionId, delivery('submitted'))).toBe(
+        true
+      );
+    } finally {
+      f.database.close();
+    }
+
+    const reopened = new NodeDatabase(f.path, 'node-a', f.clock);
+    try {
+      const store = new ScheduledSessionStore(reopened.raw, f.clock);
+      expect(store.recoverInterrupted().map(({ occurrenceId }) => occurrenceId)).toEqual([
+        submitted
+      ]);
+      expect(store.occurrence(unsubmitted)).toBeUndefined();
+      expect(store.recent(task.id).find(({ id }) => id === submitted)).toMatchObject({
+        status: 'FAILED',
+        code: 'SCHEDULE_RESTART_OUTCOME_UNKNOWN'
+      });
+      expect(store.claimWebhook(task, delivery('submitted'))).toBeUndefined();
+      const retry = store.claimWebhook(task, delivery('unsubmitted'))!;
+      expect(retry).not.toBe(unsubmitted);
+      expect(store.beginWebhookSubmission(retry, task.sessionId, delivery('unsubmitted'))).toBe(
+        true
+      );
+      expect(store.claimWebhook(task, delivery('unsubmitted'))).toBeUndefined();
+    } finally {
+      reopened.close();
+    }
+  });
+
   it('keeps recovered failures recorded but silent when notifications are disabled before reconnect', async () => {
     const f = await fixture();
     const task = f.tasks[0]!;
@@ -131,9 +176,7 @@ describe('scheduled session restart recovery', () => {
       initializeDesktopRuntime(): Promise<void>;
       initializeBrowser(): Promise<void>;
       terminalManager: { warmup(): Promise<void> };
-      computerUseEnablement: { initialize(): void };
       controlChannel: { connect(): void; connected(): boolean; ready(): boolean };
-      terminalChannel: { connect(): void };
       connectionLifecycle: { connected(): void };
       workbenchEventService: { publish(event: unknown): void };
       scheduledSessions: { options: { authorize: () => Promise<never> } };
@@ -142,10 +185,8 @@ describe('scheduled session restart recovery', () => {
     vi.spyOn(internals, 'initializeDesktopRuntime').mockResolvedValue(undefined);
     vi.spyOn(internals, 'initializeBrowser').mockResolvedValue(undefined);
     vi.spyOn(internals.terminalManager, 'warmup').mockResolvedValue(undefined);
-    vi.spyOn(internals.computerUseEnablement, 'initialize').mockImplementation(() => undefined);
     vi.spyOn(internals.controlChannel, 'connect').mockImplementation(() => undefined);
     vi.spyOn(internals.controlChannel, 'connected').mockReturnValue(true);
-    vi.spyOn(internals.terminalChannel, 'connect').mockImplementation(() => undefined);
     const published = vi.spyOn(internals.workbenchEventService, 'publish');
     const recovery = vi.spyOn(ScheduledSessionStore.prototype, 'recoverInterrupted');
     const actualClaim = ScheduledSessionStore.prototype.claim;

@@ -640,7 +640,7 @@ describe('scheduled Node session flow', () => {
       expect(
         await service.invokeMcp(
           { actorUserId: 7, workspaceId: workspace.id, sessionId: 'first' },
-          'get_scheduled_task',
+          'get_automation',
           { taskId: first.id }
         )
       ).toMatchObject({ revision: 2, objective: 'Updated' });
@@ -973,7 +973,7 @@ describe('scheduled Node session flow', () => {
       });
       pool = await MarAgentMcpClientPool.connect([descriptor], process.cwd());
       const wait = vi.spyOn(internals.sessionIdentityService, 'wait');
-      const creating = pool.call('mcp__mar_schedule__create_scheduled_task', {
+      const creating = pool.call('mcp__mar_automation__create_automation', {
         name: 'Review',
         objective: 'Review every day',
         triggers: dailyTriggers('09:00')
@@ -1180,7 +1180,7 @@ describe('scheduled Node session flow', () => {
       };
       try {
         const events = vi.spyOn(node, 'emitWorkbenchEvent');
-        expect(node.capabilities.scheduledTasks).toEqual({ apiVersion: 2 });
+        expect(node.capabilities.scheduledTasks).toEqual({ apiVersion: 2, webhooks: true });
         const scope = { workspaceId: workspace.id, __requestUserId: 17 };
         const { task } = (await node.executeNodeOperation('schedule.task.create', {
           ...scope,
@@ -1332,7 +1332,7 @@ describe('scheduled Node session flow', () => {
             expect.objectContaining({
               model: 'at-trigger-model',
               effort: 'high',
-              prompt: serializeComposerTag('mar_schedule', {
+              prompt: serializeComposerTag('mar_automation', {
                 objective: 'This is the first and only message'
               })
             })
@@ -1495,7 +1495,7 @@ describe('scheduled Node session flow', () => {
       await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
       await vi.waitFor(() =>
         expect(prompts).toContain(
-          serializeComposerTag('mar_schedule', { objective: 'Review changes' })
+          serializeComposerTag('mar_automation', { objective: 'Review changes' })
         )
       );
       expect(startedConfigurations[0]).toMatchObject({
@@ -1506,15 +1506,11 @@ describe('scheduled Node session flow', () => {
       const descriptor = await preparedSchedule.mock.results[0]!.value;
       scheduleTools = await MarAgentMcpClientPool.connect([descriptor], process.cwd());
       expect(scheduleTools.catalog().tools.map((tool) => tool.rawName)).toEqual(
-        expect.arrayContaining([
-          'get_scheduled_task',
-          'create_scheduled_task',
-          'update_scheduled_task'
-        ])
+        expect.arrayContaining(['get_automation', 'create_automation', 'update_automation'])
       );
       expect(
         (
-          await scheduleTools.call('mcp__mar_schedule__update_scheduled_task', {
+          await scheduleTools.call('mcp__mar_automation__update_automation', {
             taskId: created.task.id,
             expectedRevision: 1,
             patch: { objective: 'Review follow-up changes' }
@@ -1732,7 +1728,7 @@ describe('scheduled Node session flow', () => {
           expect.objectContaining({ ownerUserId })
         );
         expect(prepared).toHaveBeenCalledWith(
-          serializeComposerTag('mar_schedule', { objective: 'Inspect the repository' }),
+          serializeComposerTag('mar_automation', { objective: 'Inspect the repository' }),
           'default'
         );
         if (failDuringInputPreparation) {

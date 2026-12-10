@@ -147,7 +147,7 @@ describe('Conversation Show Aggregation', () => {
   it('labels scheduled user inputs without treating ordinary message text as a command', () => {
     expect(
       conversationItemLabel('user_message', { source: 'SCHEDULED', text: '/goal Review' })
-    ).toBe('定时任务');
+    ).toBe('自动化');
     expect(conversationItemLabel('user_message', { text: '/goal Review' })).toBe('你');
   });
 

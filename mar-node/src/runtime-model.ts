@@ -38,6 +38,7 @@ export interface NodeQueueItem {
   readonly content: string;
   /** Node-owned Goal startup or continuation, not an ordinary queued message. */
   readonly goalInput?: true;
+  readonly source?: 'SCHEDULED';
   readonly suppressNotifications?: boolean;
   readonly attachments: readonly NodeMessageAttachmentInput[];
   readonly initiatedByUserId?: number;

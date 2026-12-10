@@ -1,19 +1,19 @@
 ---
 title: 使用 marctl 管理节点
-lastUpdated: 2026-12-10
+lastUpdated: 2026-12-11
 ---
 
 # 使用 marctl 管理节点
 
 `marctl` 是社区版和企业版的节点命令行工具；Node 安装包自带 `marnodes`、`marssh`、`marscp` 入口，仅供 MAR 内部执行上下文使用。它通过 Server 授权列出节点、打开交互终端、执行一次命令或复制文件；不需要 Node 开放 SSH 端口。`ssh` 是方便记忆的子命令名，**不是系统 SSH 协议**。
 
-在 Node 上由 MAR 打开的普通 Workbench 终端、Workspace Agent Run 及其本地 MCP 子进程中，这些命令会自动加入 `PATH`。脚本可用 `MAR_NODE_CONTEXT=1` 判断 MAR 启动上下文，用 `MAR_USERNAME` 识别当前 MAR 账号的用户名（不是昵称或系统账号）；定时任务使用任务 owner 的用户名。没有可信执行身份时用户名为空，不继承 Node 服务进程的用户名。这些变量只提供上下文信息，不代表已获得节点权限，也不改变托管对话的独立沙箱边界。
+在 Node 上由 MAR 打开的普通 Workbench 终端、Workspace Agent Run 及其本地 MCP 子进程中，这些命令会自动加入 `PATH`。脚本可用 `MAR_NODE_CONTEXT=1` 判断 MAR 启动上下文，用 `MAR_USERNAME` 识别当前 MAR 账号的用户名（不是昵称或系统账号）；自动化使用任务 owner 的用户名。没有可信执行身份时用户名为空，不继承 Node 服务进程的用户名。这些变量只提供上下文信息，不代表已获得节点权限，也不改变托管对话的独立沙箱边界。
 
 ## Agent 按需加载指南
 
 在具备 marctl 执行上下文的受管 Workspace 中，MAR Agent 使用内建 `marctl` Skill；Codex、Claude Code 和 OpenCode 使用内建 `mar_cli` MCP 的 `load_guide` 工具按需读取同一份指南。服务与工具描述提供简短提示，客户端是否展示服务描述取决于对应 Agent。
 
-加载指南只返回说明，不执行命令；Agent 仍通过自己的 Shell 工具运行 marctl，必要时查询本地命令帮助。已经加载且仍在上下文中的指南可以直接复用。该入口不增加权限，也不改变协作消息来源或现有定时任务工具。
+加载指南只返回说明，不执行命令；Agent 仍通过自己的 Shell 工具运行 marctl，必要时查询本地命令帮助。已经加载且仍在上下文中的指南可以直接复用。该入口不增加权限，也不改变协作消息来源或现有自动化工具。
 
 ## 查看命令帮助
 
@@ -42,7 +42,7 @@ marscp --version
 
 ## 执行上下文授权
 
-CLI 仅供 MAR 内部执行上下文使用。在 Node 上由用户打开的 Workbench 终端或发起的 Workspace Agent Run 中，CLI 自动使用当前用户的节点权限；定时任务使用任务 owner 的权限。无需配置密钥、环境文件或手动设置授权变量。
+CLI 仅供 MAR 内部执行上下文使用。在 Node 上由用户打开的 Workbench 终端或发起的 Workspace Agent Run 中，CLI 自动使用当前用户的节点权限；自动化使用任务 owner 的权限。无需配置密钥、环境文件或手动设置授权变量。
 
 Server 在每次请求中复核用户凭证、账号、登录 Session（适用时）和当前权限。凭据**自签发起 24 小时到期**，不滑动续期、不自动续签；到期后重新打开终端或提交新的受权输入。Goal 接续和工具调用不会续签。普通系统终端或其他外部脚本不能独立访问节点；不支持管理员密钥、主目录配置文件或 `--env-file`。不要复制、保存或外传执行上下文中的用户凭证。
 
@@ -89,7 +89,7 @@ marctl agents history <session-id> --message-ref <ref> --query='Node Connection'
 
 在工作台的 Agent 回复中，可把命中写成 [`mar-session` 引用卡](../workbench/conversation.md#会话引用卡)。使用命中的 `title`、`sessionId` 和消息锚点，以及当前授权环境的 `MAR_CTL_NODE_ID`、`MAR_CTL_WORKSPACE_ID`。可按 `snippet.before`、`snippet.match`、`snippet.after` 的顺序合成安全的 `excerpt`，并原样带上已知的 `timestamp`。点击卡片会在当前工作区的侧栏中定位。
 
-## 定时任务
+## 自动化
 
 `marctl agents schedule` 在当前授权的普通 Workspace 中操作。`list` 默认查整个工作区，返回精简的 `tasks[]` 和 `nextCursor`。用 `--current` 只列当前会话的任务，或用 `--session <session-id>` 筛选指定会话，两者不能混用；没有当前会话时 `--current` 会报错。用 `--cursor` 继续分页时保留原筛选条件。`get`、`update` 和 `runs` 必须传入 `--task <task-id>`，不能用会话 ID 代替。`runs` 以 `--page` 翻页，默认第一页，返回触发时间、结果及可用的运行引用，不返回提示词正文。
 
@@ -100,11 +100,11 @@ marctl agents history <session-id> --message-ref <ref> --query='Node Connection'
 将创建回执或列表中的 `taskId` 用作 `TASK_ID`，并将详情中的当前 `revision` 用作 `REVISION`：
 
 ```sh
-marctl agents schedule list --current --limit 20 --json
-marctl agents schedule create --name 'Build review' --triggers-file triggers.json -m 'Check build results' --json
-marctl agents schedule get --task "$TASK_ID" --json
-marctl agents schedule update --task "$TASK_ID" --expected-revision "$REVISION" --message-file task.txt --json
-marctl agents schedule runs --task "$TASK_ID" --page 1 --json
+marctl agents automation list --current --limit 20 --json
+marctl agents automation create --name 'Build review' --triggers-file triggers.json -m 'Check build results' --json
+marctl agents automation get --task "$TASK_ID" --json
+marctl agents automation update --task "$TASK_ID" --expected-revision "$REVISION" --message-file task.txt --json
+marctl agents automation runs --task "$TASK_ID" --page 1 --json
 ```
 
 `--triggers-file` 读取 UTF-8 JSON 数组，不接收 Cron 表达式。每小时规则 `hourly` 使用非空的 `minutes` 数组（整数 0–59），不填 `time`；其他规则各填一个 `HH:mm` 时刻。新任务使用 Node 时区，更新沿用任务已保存的时区。`once` 必须填写明确的未来日期；CLI 不代为建议日期。以下 `triggers.json` 中的每小时规则在每小时的第 15 和 45 分钟触发：
@@ -121,7 +121,7 @@ marctl agents schedule runs --task "$TASK_ID" --page 1 --json
 
 `weekly.weekdays` 使用 0（周日）至 6（周六），`monthly.monthDays` 使用 1 至 31；不存在的月日不会触发。更新时传入 `--triggers-file` 会整体替换所有触发时间，省略它则保留现有时间。用 `-m` 或 `--message-file` 提供任务正文，最多 20,000 字符。`--triggers-file` 与 `--message-file` 都支持 `-` 读 stdin，但同一命令只能有一个读取 stdin。
 
-更新至少指定名称、触发时间或正文之一。更新自己持有的任务直接生效；更新他人任务返回 `proposalId` 和 `baseRevision`。有工作区权限的成员可在 Web 中处理提议；接受后任务归接受者，后续按其身份执行。版本冲突时重新读取；写入结果未知时先核对任务，不要盲目重试。CLI 不提供启停、删除或提议审批；请在[定时任务页面](../workbench/sessions.md#定时任务)操作。
+更新至少指定名称、触发时间或正文之一。更新自己持有的任务直接生效；更新他人任务返回 `proposalId` 和 `baseRevision`。有工作区权限的成员可在 Web 中处理提议；接受后任务归接受者，后续按其身份执行。版本冲突时重新读取；写入结果未知时先核对任务，不要盲目重试。CLI 不提供启停、删除或提议审批；请在[自动化页面](../workbench/sessions.md#自动化)操作。
 
 ## 持久指令与审批
 

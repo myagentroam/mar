@@ -47,7 +47,7 @@ describe('Workspace notification navigation', () => {
       nodeId: 'node-2',
       workspaceId: 'workspace-2'
     });
-    const view = ref<WorkbenchView>('schedules');
+    const view = ref<WorkbenchView>('automations');
     const selectSession = vi.fn<(sessionId: string) => Promise<void>>(async () => undefined);
     const notice = vi.fn();
     let paneRevision = 0;
@@ -88,7 +88,7 @@ describe('Workspace notification navigation', () => {
       paneRevision += 1;
       await selectSession('new-session');
     } else {
-      view.value = 'schedules';
+      view.value = 'automations';
       if (action === 'leave and return') view.value = 'nodes';
     }
     if (action === 'leave before a failed lookup') syncFinished.reject(new Error('Late lookup'));

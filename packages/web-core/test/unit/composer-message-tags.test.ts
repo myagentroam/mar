@@ -79,6 +79,7 @@ describe('Composer product tag presentation', () => {
       }),
       'Complete task'
     ],
+    [serializeComposerTag('mar_automation', { objective: 'Check status' }), 'Check status'],
     [serializeComposerTag('mar_schedule', { objective: 'Check status' }), 'Check status'],
     [
       serializeComposerTag('mar_goal_continue', {
@@ -517,7 +518,7 @@ describe('Composer product tag presentation', () => {
       serializeComposerTag('mar_schedule', { objective: 'Scheduled objective' }) +
       serializeComposerTag('mar_goal_continue', {});
     expect(conversationItemLabel('user_message', { text, source: 'SCHEDULED' })).toBe(
-      '定时任务 · 目标继续'
+      '自动化 · 目标继续'
     );
   });
 

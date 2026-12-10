@@ -44,6 +44,7 @@ export function isAgentCollaborationMessage(
         'mar_goal_start',
         'mar_goal_continue',
         'mar_restart',
+        'mar_automation',
         'mar_schedule'
       ].includes(kind)
     )

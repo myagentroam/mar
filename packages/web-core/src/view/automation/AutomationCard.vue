@@ -4,18 +4,21 @@ import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { readOverflowText } from '@myagentroam/mar-ui/tooltip';
 import { translate } from '../../service/locale-preference-service.js';
-import type { ScheduleCard, ScheduleSessionScope } from '../../service/scheduled-task-client.js';
+import type {
+  AutomationCardSummary,
+  AutomationSessionScope
+} from '../../service/automation-client.js';
 import { managementDateTime } from '../../util/time-presentation.js';
 
 // Presents one summary and emits navigation or task actions; it does not fetch or mutate a task.
-const props = defineProps<{ task: ScheduleCard }>();
+const props = defineProps<{ task: AutomationCardSummary }>();
 const emit = defineEmits<{
   edit: [];
   history: [];
-  openTarget: [target: ScheduleSessionScope];
+  openTarget: [target: AutomationSessionScope];
 }>();
 const msg = (key: string, args?: Record<string, string>) =>
-  translate(`generated.scheduledSession.${key}`, args);
+  translate(`generated.automation.${key}`, args);
 const titleAction = useTemplateRef<InstanceType<typeof MarButton>>('titleAction');
 const title = useTemplateRef<HTMLElement>('title');
 const preview = useTemplateRef<HTMLElement>('preview');
@@ -29,7 +32,7 @@ const targetLabel = computed(() =>
     ? (props.task.sessionTitle ?? session.value)
     : msg(props.task.targetKind === 'newSession' ? 'newSession' : 'unbound')
 );
-const sessionTarget = computed<ScheduleSessionScope | undefined>(() => {
+const sessionTarget = computed<AutomationSessionScope | undefined>(() => {
   const { offline, nodeId, workspaceId } = props.task;
   const sessionId = session.value;
   if (!offline && sessionId !== null) return { nodeId, workspaceId, sessionId };
@@ -43,7 +46,7 @@ const state = computed(() => {
   if (offline) return 'offline';
   if (targetKind === 'unbound') return 'unbound';
   if (!enabled) return 'paused';
-  return nextRunAt === null ? 'finished' : 'enabled';
+  return nextRunAt === null && !props.task.webhookEnabled ? 'finished' : 'enabled';
 });
 // Green marks an enabled schedule, not an active or successful execution.
 const stateTagTypes = {
@@ -148,13 +151,19 @@ function onCardClick(event: MouseEvent): void {
 
       <dl class="card-schedule">
         <div>
-          <dt>{{ msg('nextRun') }}</dt>
+          <dt>{{ msg(task.webhookEnabled && !nextRun ? 'triggerSource' : 'nextRun') }}</dt>
           <dd>
             <time v-if="nextRun" class="next-run" :datetime="nextRun.iso">
               {{ nextRun.label }}
             </time>
-            <span v-else class="no-upcoming">{{ msg('noUpcoming') }}</span>
+            <span v-else class="no-upcoming">{{
+              msg(task.enabled && task.webhookEnabled ? 'waitingWebhook' : 'noUpcoming')
+            }}</span>
           </dd>
+        </div>
+        <div v-if="nextRun && task.webhookEnabled">
+          <dt>{{ msg('triggerSource') }}</dt>
+          <dd>Webhook</dd>
         </div>
         <div class="schedule-state">
           <dt class="state-label">{{ msg('historyStatus') }}</dt>

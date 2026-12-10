@@ -4394,6 +4394,8 @@ export const workbenchNodeOperationSchema = z.enum([
   'workspace.unwatch',
   'session.unwatch',
   'session.metadata.update',
+  'automation.task.create',
+  'automation.task.update',
   'schedule.task.get',
   'schedule.task.list',
   'schedule.task.create',
@@ -4605,6 +4607,15 @@ const ERROR_SUBJECT_WORDS: Readonly<Record<string, string>> = {
   WORKSPACE: 'Workspace'
 };
 const FIXED_PUBLIC_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  AUTOMATION_WEBHOOK_DISABLED: 'This Webhook is disabled or no longer authorized.',
+  AUTOMATION_WEBHOOK_INVALID:
+    'The Webhook request does not match the selected channel or resource.',
+  AUTOMATION_WEBHOOK_RATE_LIMITED: 'Too many Webhook requests. Retry later.',
+  AUTOMATION_WEBHOOK_SECRET_REQUIRED: 'Create a Secret before enabling this Webhook.',
+  AUTOMATION_WEBHOOK_SIGNATURE_INVALID: 'The Webhook signature could not be verified.',
+  AUTOMATION_WEBHOOK_UNAVAILABLE:
+    'The Node could not confirm Webhook admission. Retry the delivery.',
+
   SESSION_HISTORY_INPUT_INVALID: 'Enter a valid history query or message location.',
   SESSION_HISTORY_ANCHOR_NOT_FOUND: 'The matched message is no longer available.',
   SESSION_HISTORY_SCAN_LIMIT: 'The history location could not be read within the scan limit.',

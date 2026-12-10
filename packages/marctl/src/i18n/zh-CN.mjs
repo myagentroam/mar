@@ -82,16 +82,16 @@ ${configurationHelp}
   {program} rename [<id>] --title <name> [--json]
   {program} prompt get|clear [<id>] [--json]
   {program} prompt set [<id>] (-m <text> | --message-file <file|->) [--json]
-  {program} schedule list [--current | --session <会话 ID>]
+  {program} automation list [--current | --session <会话 ID>]
     [--cursor <游标>] [--limit <1..100>] [--json]
-  {program} schedule get --task <任务 ID> [--json]
-  {program} schedule runs --task <任务 ID> [--page <页码>] [--json]
-  {program} schedule create --name <名称> --triggers-file <文件|->
+  {program} automation get --task <任务 ID> [--json]
+  {program} automation runs --task <任务 ID> [--page <页码>] [--json]
+  {program} automation create --name <名称> --triggers-file <文件|->
     (-m <正文> | --message-file <文件|->) [--json]
     [--session <会话 ID> | --new-session --runner <Runner>
       (--model-id <ID> | --default-model) [--effort <值>]]
-  {program} schedule update --task <任务 ID> --expected-revision <版本>
-    [--name <名称>] [--triggers-file <文件|->]
+  {program} automation update --task <任务 ID>
+    --expected-revision <版本> [--name <名称>] [--triggers-file <文件|->]
     [-m <正文> | --message-file <文件|->] [--json]
   {program} approval decide <id> --run <run-id> --approval <approval-id>
     --decision <approve|reject> [--json]
@@ -125,8 +125,8 @@ ${configurationHelp}
   stop 停止目标当前执行并清除 Goal。wait 默认等待直接子会话终态 30 秒，
   0ms 为快照；正数按传入时长等待，最多 5 分钟。等待不会停止任务。
   -m 与 --message-file 互斥；文件使用 UTF-8，- 从 stdin 读取。
-  定时列表默认查询工作区；--current 仅查询当前会话，须有会话上下文。
-  创建定时任务默认绑定当前会话；--new-session 在每次触发时新建会话。
+  自动化列表默认查询工作区；--current 仅查询当前会话，须有会话上下文。
+  创建定时自动化默认绑定当前会话；--new-session 在每次触发时新建会话。
   --triggers-file 读取 JSON 数组。hourly 使用 minutes（0..59）；
   其他方式指定 HH:mm。创建用 Node 时区，更新沿用已保存时区。
   once 要求 date；weekly 用 weekdays（0..6），monthly 用 monthDays（1..31）。

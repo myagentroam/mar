@@ -9,7 +9,7 @@ describe('Shared workbench routes', () => {
   it.each([
     ['?view=conversations&node=n&conversation=c', { nodeId: 'n', conversationId: 'c' }],
     ['?view=nodes&node=n&conversation=c', undefined],
-    ['?view=schedules&node=n&conversation=c', undefined],
+    ['?view=automations&node=n&conversation=c', undefined],
     ['?view=conversations&node=n', undefined],
     ['?view=conversations&node=&conversation=c', undefined],
     ['?view=unknown&node=n&conversation=c', undefined]
@@ -26,6 +26,10 @@ describe('Shared workbench routes', () => {
       workspaceId: 'w',
       sessionId: 's'
     });
+  });
+
+  it('opens the Automations page from an existing schedule bookmark', () => {
+    expect(parseWorkbenchRoute({ search: '?view=schedules' })).toEqual({ view: 'automations' });
   });
 
   it('synchronizes all primary views without losing unrelated URL or history fields', () => {
@@ -73,9 +77,9 @@ describe('Shared workbench routes', () => {
     view.value = 'management';
     service.sync();
     expect(url.searchParams.get('management')).toBe('custom-section');
-    view.value = 'schedules';
+    view.value = 'automations';
     service.sync();
-    expect(parseWorkbenchRoute(url)).toEqual({ view: 'schedules' });
+    expect(parseWorkbenchRoute(url)).toEqual({ view: 'automations' });
     view.value = 'settings';
     service.sync();
     expect(url.searchParams.has('management')).toBe(false);

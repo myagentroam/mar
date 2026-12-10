@@ -20,7 +20,7 @@ test('Scheduled task cards replace desktop pages and append mobile pages with re
   }));
   const reads: number[] = [];
   let failNext = false;
-  await page.route(/\/api\/scheduled-tasks(?:\?.*)?$/, (route) => {
+  await page.route(/\/api\/automations(?:\?.*)?$/, (route) => {
     const query = new URL(route.request().url()).searchParams;
     expect(query.has('cursor')).toBe(false);
     const pageNumber = Number(query.get('page'));
@@ -46,9 +46,9 @@ test('Scheduled task cards replace desktop pages and append mobile pages with re
   });
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '定时任务', exact: true }).click();
+  await page.getByRole('button', { name: '自动化', exact: true }).click();
 
-  const panel = page.getByRole('region', { name: '我的定时', exact: true });
+  const panel = page.getByRole('region', { name: '我的自动化', exact: true });
   const cards = panel.getByRole('list', { name: '任务', exact: true }).getByRole('listitem');
   const pager = panel.getByRole('navigation', { name: '分页' });
   const first = panel.getByRole('heading', { name: 'Schedule 1', exact: true });

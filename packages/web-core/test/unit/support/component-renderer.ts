@@ -128,6 +128,8 @@ export function renderComponent(
           'MarDescriptionsItem',
           'MarLink',
           'MarInputNumber',
+          'MarSelect',
+          'MarOption',
           'MarTabs',
           'MarTabPane'
         ].includes(name)

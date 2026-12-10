@@ -1,6 +1,6 @@
 ---
 title: Manage Nodes with marctl
-lastUpdated: 2026-12-10
+lastUpdated: 2026-12-11
 ---
 
 # Manage Nodes with marctl
@@ -89,7 +89,7 @@ An anchored read returns at most 4,000 UTF-16 code units per message. Pass the o
 
 In a workbench Agent reply, use a [`mar-session` reference card](../workbench/conversation.md#session-reference-cards) to link a hit. Use its `title`, `sessionId`, and message anchor along with `MAR_CTL_NODE_ID` and `MAR_CTL_WORKSPACE_ID` from the authorized environment. If safe to share, join `snippet.before`, `snippet.match`, and `snippet.after` in order as the `excerpt`, and copy the `timestamp` as-is if known. Clicking the card opens the hit in Aside within the current Workspace.
 
-## Scheduled tasks
+## Automations
 
 `marctl agents schedule` works in the current authorized regular Workspace. `list` defaults to the whole Workspace and returns compact `tasks[]` and `nextCursor`. Use `--current` to list only this session's tasks, or `--session <session-id>` to filter by a specific session. These options are mutually exclusive, and `--current` fails if there is no current session. Keep the same filter when passing `--cursor` for the next page. `get`, `update`, and `runs` require `--task <task-id>`, not a session ID. `runs` uses `--page`, defaults to page one, and returns trigger times, outcomes, and any available run references without the task prompt.
 
@@ -100,11 +100,11 @@ If you ask an Agent to “check the build at 18:00” as a new task without requ
 Use the `taskId` from the creation receipt or list as `TASK_ID`, and the current `revision` from the task detail as `REVISION`:
 
 ```sh
-marctl agents schedule list --current --limit 20 --json
-marctl agents schedule create --name 'Build review' --triggers-file triggers.json -m 'Check build results' --json
-marctl agents schedule get --task "$TASK_ID" --json
-marctl agents schedule update --task "$TASK_ID" --expected-revision "$REVISION" --message-file task.txt --json
-marctl agents schedule runs --task "$TASK_ID" --page 1 --json
+marctl agents automation list --current --limit 20 --json
+marctl agents automation create --name 'Build review' --triggers-file triggers.json -m 'Check build results' --json
+marctl agents automation get --task "$TASK_ID" --json
+marctl agents automation update --task "$TASK_ID" --expected-revision "$REVISION" --message-file task.txt --json
+marctl agents automation runs --task "$TASK_ID" --page 1 --json
 ```
 
 `--triggers-file` reads a UTF-8 JSON array, not a Cron expression. An `hourly` rule takes a non-empty `minutes` array (integers from 0 to 59) instead of `time`; other rules each take one `HH:mm` time. New tasks use the Node time zone; updates retain the task's saved time zone. A `once` trigger requires an explicit future date; the CLI does not suggest one. The hourly rule in this `triggers.json` runs at :15 and :45 past each hour:
@@ -121,7 +121,7 @@ marctl agents schedule runs --task "$TASK_ID" --page 1 --json
 
 `weekly.weekdays` uses 0 (Sunday) through 6 (Saturday); `monthly.monthDays` uses 1 through 31. Invalid dates in shorter months do not trigger. Supplying `--triggers-file` on update replaces the entire trigger list; omit it to retain the current schedule. Pass the task prompt with `-m` or `--message-file`, up to 20,000 characters. Either `--triggers-file` or `--message-file` can read stdin using `-`, but not both in the same command.
 
-An update must specify a name, triggers, or a task prompt. Updating your own task applies directly. Updating someone else's returns `proposalId` and `baseRevision`. Authorized Workspace members can resolve the proposal on the web; accepting it makes the approver the owner for subsequent runs. Re-read after a revision conflict. If a write result is unknown, check the task before retrying. Use the [Scheduled tasks page](../workbench/sessions.md#scheduled-tasks) to pause, resume, delete, or resolve proposals; these actions are not available in the CLI.
+An update must specify a name, triggers, or a task prompt. Updating your own task applies directly. Updating someone else's returns `proposalId` and `baseRevision`. Authorized Workspace members can resolve the proposal on the web; accepting it makes the approver the owner for subsequent runs. Re-read after a revision conflict. If a write result is unknown, check the task before retrying. Use the [Automations page](../workbench/sessions.md#automations) to pause, resume, delete, or resolve proposals; these actions are not available in the CLI.
 
 ## Persistent instructions and approvals
 

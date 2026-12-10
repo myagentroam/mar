@@ -262,7 +262,7 @@ export class ResourceAccessService {
     _data: unknown,
     workspaceId?: string
   ): Promise<boolean> {
-    if (operation.startsWith('schedule.'))
+    if (operation.startsWith('schedule.') || operation.startsWith('automation.'))
       return (
         workspaceId !== undefined && this.canUseScheduledWorkspace(actorUserId, nodeId, workspaceId)
       );

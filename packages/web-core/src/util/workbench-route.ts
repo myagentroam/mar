@@ -1,8 +1,8 @@
-export type WorkbenchView = 'nodes' | 'schedules' | 'conversations' | 'settings' | 'management';
+export type WorkbenchView = 'nodes' | 'automations' | 'conversations' | 'settings' | 'management';
 
 const WORKBENCH_VIEWS: readonly WorkbenchView[] = [
   'nodes',
-  'schedules',
+  'automations',
   'conversations',
   'settings',
   'management'
@@ -26,7 +26,8 @@ export function parseWorkbenchRoute(location: Pick<Location, 'search'>): Workben
   const nodeId = value('node');
   const workspaceId = value('workspace');
   const sessionId = value('session');
-  const rawView = value('view');
+  const requestedView = value('view');
+  const rawView = requestedView === 'schedules' ? 'automations' : requestedView;
   const conversationId = value('conversation');
   const view = WORKBENCH_VIEWS.find((candidate) => candidate === rawView);
   return {

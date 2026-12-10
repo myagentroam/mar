@@ -1,3 +1,10 @@
+import {
+  automationWriteSchema,
+  automationPatchSchema,
+  automationWebhookChannelSchema
+} from '@myagentroam/protocol';
+import { registerAutomationWebhookRoutes } from './automation-webhook-routes.js';
+import type { AutomationWebhookScope } from './automation-webhook-store.js';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import {
@@ -58,6 +65,7 @@ const occurrenceSummary = z.object({
   state: z.string().min(1).max(128),
   reason: z.string().nullable(),
   name: z.string().nullable(),
+  webhookChannel: automationWebhookChannelSchema.optional(),
   startedAt: time.nullable(),
   endedAt: time.nullable(),
   run: z.object({ runId: id, sessionId: id }).nullable()
@@ -79,6 +87,7 @@ interface DirectoryNode {
   supported: boolean;
   newSessionSupported: boolean;
   hourlySupported?: boolean;
+  webhookSupported?: boolean;
 }
 interface DirectoryWorkspace {
   id: string;
@@ -155,6 +164,10 @@ interface Options {
   databaseError(reply: FastifyReply, error: unknown): FastifyReply;
   schedules: ScheduledTaskDirectory;
   index: Pick<ScheduledTaskIndexStore, 'page' | 'workspaceIds'>;
+  webhooks?: Pick<
+    Parameters<typeof registerAutomationWebhookRoutes>[0],
+    'store' | 'deliver' | 'auditReveal'
+  >;
 }
 
 /** Authorizes and merges Node snapshots. No clock, task prompt or execution state is owned here. */
@@ -165,7 +178,8 @@ export function registerScheduledTaskRoutes({
   publicOrigin,
   databaseError,
   schedules,
-  index
+  index,
+  webhooks
 }: Options): void {
   const call = (actor: CurrentUserSession, source: Address, operation: string, data: object = {}) =>
     requestUserNode(nodeControl, actor, source.nodeId, operation, {
@@ -174,6 +188,42 @@ export function registerScheduledTaskRoutes({
     });
   const canUse = (actor: CurrentUserSession, scope: Address) =>
     schedules.canUseWorkspace(actor.userId, scope.nodeId, scope.workspaceId);
+  const ownerScope = async (
+    actor: CurrentUserSession,
+    nodeId: string,
+    workspaceId: string,
+    taskId: string
+  ): Promise<AutomationWebhookScope | undefined> => {
+    const scope = { nodeId, workspaceId };
+    if (!(await canUse(actor, scope))) return;
+    const result = z
+      .object({
+        task: scheduledTaskIndexEntry.extend({ webhookGeneration: scheduledTaskRevisionSchema })
+      })
+      .safeParse(await call(actor, scope, 'schedule.task.get', { taskId }));
+    if (
+      !result.success ||
+      result.data.task.ownerUserId !== actor.userId ||
+      result.data.task.id !== taskId ||
+      result.data.task.workspaceId !== workspaceId
+    )
+      return;
+    return {
+      ...scope,
+      taskId,
+      ownerUserId: actor.userId,
+      generation: result.data.task.webhookGeneration
+    };
+  };
+  if (webhooks)
+    registerAutomationWebhookRoutes({
+      app,
+      database,
+      databaseError,
+      publicOrigin,
+      ownerScope,
+      ...webhooks
+    });
   const project = async (
     actor: CurrentUserSession,
     node: DirectoryNode,
@@ -218,256 +268,258 @@ export function registerScheduledTaskRoutes({
     return { nodes, unavailable, scopes: slices.flat() };
   };
 
-  app.get('/api/scheduled-tasks', async (request, reply) => {
-    const actor = protectedAdmin(database, request, reply);
-    if (actor === undefined) return;
-    reply.header('cache-control', 'private, no-store');
-    try {
-      const raw = z.record(z.unknown()).parse(request.query);
-      if (raw.cursor !== undefined) return sendError(reply, 400, 'SCHEDULE_INVALID');
-      const query = taskFilter.parse(raw);
-      const { page, limit } = managementPageQuery(raw) ?? {
-        page: 1,
-        limit: MANAGEMENT_DEFAULT_LIMIT
-      };
-      if (
-        query.sessionId !== undefined &&
-        (query.nodeId === undefined || query.workspaceId === undefined)
-      )
-        return sendError(reply, 400, 'SCHEDULE_INVALID');
-      const { nodes, scopes, unavailable } = await directory(actor, query);
-      const mine = query.mine !== 'false';
-      const conditions = {
-        ...(query.state === undefined ? {} : { state: query.state }),
-        ...(query.sessionId === undefined ? {} : { sessionId: query.sessionId })
-      };
-      const offlineScopes = (
-        await Promise.all(
-          nodes
-            .filter((node) => !node.connected)
-            .map(async (node) => {
-              const ids = await index.workspaceIds(node.id);
-              return project(
-                actor,
-                node,
-                ids.map((id) => ({ id })),
-                'index',
-                query.workspaceId
-              );
-            })
+  for (const path of ['/api/automations', '/api/scheduled-tasks'])
+    app.get(path, async (request, reply) => {
+      const actor = protectedAdmin(database, request, reply);
+      if (actor === undefined) return;
+      reply.header('cache-control', 'private, no-store');
+      try {
+        const raw = z.record(z.unknown()).parse(request.query);
+        if (raw.cursor !== undefined) return sendError(reply, 400, 'SCHEDULE_INVALID');
+        const query = taskFilter.parse(raw);
+        const { page, limit } = managementPageQuery(raw) ?? {
+          page: 1,
+          limit: MANAGEMENT_DEFAULT_LIMIT
+        };
+        if (
+          query.sessionId !== undefined &&
+          (query.nodeId === undefined || query.workspaceId === undefined)
         )
-      ).flat();
-      const readScope = async (scope: Scope, offline: boolean, offset: number, limit: number) => {
-        const result = offline
-          ? await index.page(
-              scope.nodeId,
-              scope.workspaceId,
-              { ...conditions, ...(mine ? { ownerUserId: actor.userId } : {}) },
-              offset,
-              limit
-            )
-          : taskPage.parse(
-              await call(actor, scope, 'schedule.task.list', {
-                ...conditions,
-                mine,
+          return sendError(reply, 400, 'SCHEDULE_INVALID');
+        const { nodes, scopes, unavailable } = await directory(actor, query);
+        const mine = query.mine !== 'false';
+        const conditions = {
+          ...(query.state === undefined ? {} : { state: query.state }),
+          ...(query.sessionId === undefined ? {} : { sessionId: query.sessionId })
+        };
+        const offlineScopes = (
+          await Promise.all(
+            nodes
+              .filter((node) => !node.connected)
+              .map(async (node) => {
+                const ids = await index.workspaceIds(node.id);
+                return project(
+                  actor,
+                  node,
+                  ids.map((id) => ({ id })),
+                  'index',
+                  query.workspaceId
+                );
+              })
+          )
+        ).flat();
+        const readScope = async (scope: Scope, offline: boolean, offset: number, limit: number) => {
+          const result = offline
+            ? await index.page(
+                scope.nodeId,
+                scope.workspaceId,
+                { ...conditions, ...(mine ? { ownerUserId: actor.userId } : {}) },
                 offset,
                 limit
-              })
-            );
-        if (
-          result.tasks.length !== Math.min(limit, Math.max(0, result.total - offset)) ||
-          result.tasks.some(
-            (task) =>
-              task.workspaceId !== scope.workspaceId || (mine && task.ownerUserId !== actor.userId)
+              )
+            : taskPage.parse(
+                await call(actor, scope, 'schedule.task.list', {
+                  ...conditions,
+                  mine,
+                  offset,
+                  limit
+                })
+              );
+          if (
+            result.tasks.length !== Math.min(limit, Math.max(0, result.total - offset)) ||
+            result.tasks.some(
+              (task) =>
+                task.workspaceId !== scope.workspaceId ||
+                (mine && task.ownerUserId !== actor.userId)
+            )
           )
-        )
-          throw new Error('NODE_RESPONSE_INVALID');
-        return {
-          total: result.total,
-          tasks: result.tasks.map((task) => ({
-            ...task,
-            ...scope,
-            ...(offline ? { offline: true } : {}),
-            mine: task.ownerUserId === actor.userId
-          }))
+            throw new Error('NODE_RESPONSE_INVALID');
+          return {
+            total: result.total,
+            tasks: result.tasks.map((task) => ({
+              ...task,
+              ...scope,
+              ...(offline ? { offline: true } : {}),
+              mine: task.ownerUserId === actor.userId
+            }))
+          };
         };
-      };
-      const count = async (scope: Scope, offline: boolean) => {
-        if (!(await canUse(actor, scope))) return undefined;
-        let total: number;
-        try {
-          ({ total } = await readScope(scope, offline, 0, 0));
-        } catch (error) {
-          if (offline) throw error;
-          unavailable.add(scope.nodeId);
-          return undefined;
-        }
-        if (!(await canUse(actor, scope))) return undefined;
-        return {
-          scope,
-          total,
-          read: async (offset: number, limit: number) => {
-            if (!(await canUse(actor, scope))) throw new ScheduledTaskPageChanged();
-            try {
-              return await readScope(scope, offline, offset, limit);
-            } catch (error) {
-              if (offline) throw error;
-              throw new ScheduledTaskPageChanged();
-            }
+        const count = async (scope: Scope, offline: boolean) => {
+          if (!(await canUse(actor, scope))) return undefined;
+          let total: number;
+          try {
+            ({ total } = await readScope(scope, offline, 0, 0));
+          } catch (error) {
+            if (offline) throw error;
+            unavailable.add(scope.nodeId);
+            return undefined;
           }
-        };
-      };
-      const readable = (
-        await Promise.all([
-          ...scopes.map((scope) => count(scope, false)),
-          ...offlineScopes.map((scope) => count(scope, true))
-        ])
-      )
-        .filter((source) => source !== undefined)
-        .sort(
-          (a, b) =>
-            binary(a.scope.nodeId, b.scope.nodeId) ||
-            binary(a.scope.workspaceId, b.scope.workspaceId)
-        );
-      const result = await readScheduledTaskPage(readable, page, limit);
-      const items = await Promise.all(
-        result.items.map(async ({ ownerUserId, ...task }) => ({
-          ...task,
-          ownerName: (await database.userDisplayName(ownerUserId)) ?? null
-        }))
-      );
-      // Recheck every source: even a scope outside the returned window contributes to total.
-      if ((await Promise.all(readable.map(({ scope }) => canUse(actor, scope)))).includes(false))
-        throw new ScheduledTaskPageChanged();
-      return reply.send({
-        ...result,
-        items,
-        nodes,
-        ...(query.nodeId === undefined && query.workspaceId === undefined && result.page === 1
-          ? { workspaces: readable.map(({ scope }) => scope) }
-          : {}),
-        unavailableNodeIds: [...unavailable].sort(binary)
-      });
-    } catch (error) {
-      if (error instanceof ScheduledTaskPageChanged)
-        return sendError(reply, 409, 'SCHEDULE_TASK_PAGE_CHANGED', {
-          message: 'Scheduled tasks changed while this page was loading. Retry the page.'
-        });
-      return error instanceof z.ZodError || error instanceof ManagementQueryError
-        ? sendError(reply, 400, 'SCHEDULE_INVALID')
-        : databaseError(reply, error);
-    }
-  });
-
-  app.get('/api/scheduled-occurrences', async (request, reply) => {
-    const actor = protectedAdmin(database, request, reply);
-    if (actor === undefined) return;
-    reply.header('cache-control', 'private, no-store');
-    try {
-      const raw = z.record(z.unknown()).parse(request.query);
-      if (raw.cursor !== undefined) return sendError(reply, 400, 'SCHEDULE_INVALID');
-      const query = scopeFilter
-        .extend({
-          taskId: id.optional(),
-          sessionId: id.optional(),
-          mine: z.enum(['true', 'false']).optional()
-        })
-        .parse(raw);
-      const { page, limit } = managementPageQuery(raw) ?? {
-        page: 1,
-        limit: MANAGEMENT_DEFAULT_LIMIT
-      };
-      if (
-        (query.taskId !== undefined || query.sessionId !== undefined) &&
-        (query.nodeId === undefined || query.workspaceId === undefined)
-      )
-        return sendError(reply, 400, 'SCHEDULE_INVALID');
-      if (
-        query.taskId !== undefined &&
-        query.nodeId !== undefined &&
-        query.workspaceId !== undefined &&
-        !(await canUse(actor, { nodeId: query.nodeId, workspaceId: query.workspaceId }))
-      )
-        return sendError(reply, 404, 'SCHEDULE_NOT_FOUND');
-      const { scopes, unavailable } = await directory(actor, query);
-      if (query.taskId !== undefined && scopes.length === 0 && unavailable.size === 0)
-        return sendError(reply, 404, 'SCHEDULE_NOT_FOUND');
-      const read = async (scope: Scope, offset: number) => {
-        const result = occurrencePage.safeParse(
-          await call(actor, scope, 'schedule.occurrence.list', {
-            mine: query.mine !== 'false',
-            ...(query.taskId === undefined ? {} : { taskId: query.taskId }),
-            ...(query.sessionId === undefined ? {} : { sessionId: query.sessionId }),
-            limit,
-            offset
-          })
-        );
-        if (
-          !result.success ||
-          result.data.items.length !== Math.min(limit, Math.max(0, result.data.total - offset)) ||
-          (query.taskId !== undefined &&
-            result.data.items.some((item) => item.taskId !== query.taskId))
-        )
-          throw new Error('NODE_RESPONSE_INVALID');
-        if (!(await canUse(actor, scope))) throw new Error('SCHEDULE_NOT_FOUND');
-        return {
-          total: result.data.total,
-          items: result.data.items.map((item) => ({ ...item, ...scope }))
-        };
-      };
-      const readable = (
-        await Promise.all(
-          scopes.map(async (scope) => {
-            try {
-              return { scope, ...(await read(scope, 0)), offset: 0, index: 0 };
-            } catch (error) {
-              if (query.taskId !== undefined) throw error;
-              unavailable.add(scope.nodeId);
-              return undefined;
+          if (!(await canUse(actor, scope))) return undefined;
+          return {
+            scope,
+            total,
+            read: async (offset: number, limit: number) => {
+              if (!(await canUse(actor, scope))) throw new ScheduledTaskPageChanged();
+              try {
+                return await readScope(scope, offline, offset, limit);
+              } catch (error) {
+                if (offline) throw error;
+                throw new ScheduledTaskPageChanged();
+              }
             }
-          })
+          };
+        };
+        const readable = (
+          await Promise.all([
+            ...scopes.map((scope) => count(scope, false)),
+            ...offlineScopes.map((scope) => count(scope, true))
+          ])
         )
-      ).filter((batch) => batch !== undefined);
-      const batches = readable.filter((batch) => batch.total > 0);
-      const total = batches.reduce((sum, batch) => sum + batch.total, 0);
-      const actualPage = Math.min(page, Math.max(1, Math.ceil(total / limit)));
-      const items = await mergeHistoryPage(
-        batches,
-        (actualPage - 1) * limit,
-        limit,
-        async (batch, offset) => {
-          const result = await read(batch.scope, offset);
-          if (result.total !== batch.total) throw new HistoryChanged();
-          return result.items;
-        }
-      );
-      if ((await Promise.all(batches.map(({ scope }) => canUse(actor, scope)))).includes(false))
-        return sendError(reply, 404, 'SCHEDULE_NOT_FOUND');
-      return reply.send({
-        items,
-        ...(query.nodeId === undefined && query.workspaceId === undefined
-          ? { workspaces: readable.map(({ scope }) => scope) }
-          : {}),
-        unavailableNodeIds: [...unavailable].sort(binary),
-        page: actualPage,
-        pageSize: limit,
-        total,
-        hasMore: actualPage < Math.ceil(total / limit)
-      });
-    } catch (error) {
-      if (error instanceof HistoryChanged)
-        return sendError(reply, 409, 'SCHEDULE_HISTORY_CHANGED', {
-          message: 'Execution history changed while this page was loading. Retry the page.'
+          .filter((source) => source !== undefined)
+          .sort(
+            (a, b) =>
+              binary(a.scope.nodeId, b.scope.nodeId) ||
+              binary(a.scope.workspaceId, b.scope.workspaceId)
+          );
+        const result = await readScheduledTaskPage(readable, page, limit);
+        const items = await Promise.all(
+          result.items.map(async ({ ownerUserId, ...task }) => ({
+            ...task,
+            ownerName: (await database.userDisplayName(ownerUserId)) ?? null
+          }))
+        );
+        // Recheck every source: even a scope outside the returned window contributes to total.
+        if ((await Promise.all(readable.map(({ scope }) => canUse(actor, scope)))).includes(false))
+          throw new ScheduledTaskPageChanged();
+        return reply.send({
+          ...result,
+          items,
+          nodes,
+          ...(query.nodeId === undefined && query.workspaceId === undefined && result.page === 1
+            ? { workspaces: readable.map(({ scope }) => scope) }
+            : {}),
+          unavailableNodeIds: [...unavailable].sort(binary)
         });
-      return error instanceof z.ZodError || error instanceof ManagementQueryError
-        ? sendError(reply, 400, 'SCHEDULE_INVALID')
-        : databaseError(reply, error);
-    }
-  });
+      } catch (error) {
+        if (error instanceof ScheduledTaskPageChanged)
+          return sendError(reply, 409, 'SCHEDULE_TASK_PAGE_CHANGED', {
+            message: 'Scheduled tasks changed while this page was loading. Retry the page.'
+          });
+        return error instanceof z.ZodError || error instanceof ManagementQueryError
+          ? sendError(reply, 400, 'SCHEDULE_INVALID')
+          : databaseError(reply, error);
+      }
+    });
 
-  app.get<{ Params: { taskId: string } }>(
-    '/api/scheduled-tasks/:taskId',
-    async (request, reply) => {
+  for (const path of ['/api/automation-runs', '/api/scheduled-occurrences'])
+    app.get(path, async (request, reply) => {
+      const actor = protectedAdmin(database, request, reply);
+      if (actor === undefined) return;
+      reply.header('cache-control', 'private, no-store');
+      try {
+        const raw = z.record(z.unknown()).parse(request.query);
+        if (raw.cursor !== undefined) return sendError(reply, 400, 'SCHEDULE_INVALID');
+        const query = scopeFilter
+          .extend({
+            taskId: id.optional(),
+            sessionId: id.optional(),
+            mine: z.enum(['true', 'false']).optional()
+          })
+          .parse(raw);
+        const { page, limit } = managementPageQuery(raw) ?? {
+          page: 1,
+          limit: MANAGEMENT_DEFAULT_LIMIT
+        };
+        if (
+          (query.taskId !== undefined || query.sessionId !== undefined) &&
+          (query.nodeId === undefined || query.workspaceId === undefined)
+        )
+          return sendError(reply, 400, 'SCHEDULE_INVALID');
+        if (
+          query.taskId !== undefined &&
+          query.nodeId !== undefined &&
+          query.workspaceId !== undefined &&
+          !(await canUse(actor, { nodeId: query.nodeId, workspaceId: query.workspaceId }))
+        )
+          return sendError(reply, 404, 'SCHEDULE_NOT_FOUND');
+        const { scopes, unavailable } = await directory(actor, query);
+        if (query.taskId !== undefined && scopes.length === 0 && unavailable.size === 0)
+          return sendError(reply, 404, 'SCHEDULE_NOT_FOUND');
+        const read = async (scope: Scope, offset: number) => {
+          const result = occurrencePage.safeParse(
+            await call(actor, scope, 'schedule.occurrence.list', {
+              mine: query.mine !== 'false',
+              ...(query.taskId === undefined ? {} : { taskId: query.taskId }),
+              ...(query.sessionId === undefined ? {} : { sessionId: query.sessionId }),
+              limit,
+              offset
+            })
+          );
+          if (
+            !result.success ||
+            result.data.items.length !== Math.min(limit, Math.max(0, result.data.total - offset)) ||
+            (query.taskId !== undefined &&
+              result.data.items.some((item) => item.taskId !== query.taskId))
+          )
+            throw new Error('NODE_RESPONSE_INVALID');
+          if (!(await canUse(actor, scope))) throw new Error('SCHEDULE_NOT_FOUND');
+          return {
+            total: result.data.total,
+            items: result.data.items.map((item) => ({ ...item, ...scope }))
+          };
+        };
+        const readable = (
+          await Promise.all(
+            scopes.map(async (scope) => {
+              try {
+                return { scope, ...(await read(scope, 0)), offset: 0, index: 0 };
+              } catch (error) {
+                if (query.taskId !== undefined) throw error;
+                unavailable.add(scope.nodeId);
+                return undefined;
+              }
+            })
+          )
+        ).filter((batch) => batch !== undefined);
+        const batches = readable.filter((batch) => batch.total > 0);
+        const total = batches.reduce((sum, batch) => sum + batch.total, 0);
+        const actualPage = Math.min(page, Math.max(1, Math.ceil(total / limit)));
+        const items = await mergeHistoryPage(
+          batches,
+          (actualPage - 1) * limit,
+          limit,
+          async (batch, offset) => {
+            const result = await read(batch.scope, offset);
+            if (result.total !== batch.total) throw new HistoryChanged();
+            return result.items;
+          }
+        );
+        if ((await Promise.all(batches.map(({ scope }) => canUse(actor, scope)))).includes(false))
+          return sendError(reply, 404, 'SCHEDULE_NOT_FOUND');
+        return reply.send({
+          items,
+          ...(query.nodeId === undefined && query.workspaceId === undefined
+            ? { workspaces: readable.map(({ scope }) => scope) }
+            : {}),
+          unavailableNodeIds: [...unavailable].sort(binary),
+          page: actualPage,
+          pageSize: limit,
+          total,
+          hasMore: actualPage < Math.ceil(total / limit)
+        });
+      } catch (error) {
+        if (error instanceof HistoryChanged)
+          return sendError(reply, 409, 'SCHEDULE_HISTORY_CHANGED', {
+            message: 'Execution history changed while this page was loading. Retry the page.'
+          });
+        return error instanceof z.ZodError || error instanceof ManagementQueryError
+          ? sendError(reply, 400, 'SCHEDULE_INVALID')
+          : databaseError(reply, error);
+      }
+    });
+
+  for (const path of ['/api/automations/:taskId', '/api/scheduled-tasks/:taskId'])
+    app.get<{ Params: { taskId: string } }>(path, async (request, reply) => {
       const actor = protectedAdmin(database, request, reply);
       if (actor === undefined) return;
       reply.header('cache-control', 'private, no-store');
@@ -494,12 +546,13 @@ export function registerScheduledTaskRoutes({
       } catch (error) {
         return databaseError(reply, error);
       }
-    }
-  );
+    });
 
-  app.get<{ Params: { occurrenceId: string } }>(
-    '/api/scheduled-occurrences/:occurrenceId',
-    async (request, reply) => {
+  for (const path of [
+    '/api/automation-runs/:occurrenceId',
+    '/api/scheduled-occurrences/:occurrenceId'
+  ])
+    app.get<{ Params: { occurrenceId: string } }>(path, async (request, reply) => {
       const actor = protectedAdmin(database, request, reply);
       if (actor === undefined) return;
       reply.header('cache-control', 'private, no-store');
@@ -520,10 +573,37 @@ export function registerScheduledTaskRoutes({
       } catch (error) {
         return databaseError(reply, error);
       }
-    }
-  );
+    });
 
   for (const [method, url, operation, schema] of [
+    [
+      'POST',
+      '/api/automations',
+      'automation.task.create',
+      address.extend({
+        ...automationWriteSchema.omit({ webhookEnabled: true }).shape,
+        target: scheduledTargetSchema
+      })
+    ],
+    [
+      'PUT',
+      '/api/automations/:taskId',
+      'automation.task.update',
+      mutation.extend({ patch: automationPatchSchema })
+    ],
+    ['DELETE', '/api/automations/:taskId', 'schedule.task.remove', mutation],
+    [
+      'POST',
+      '/api/automations/:taskId/proposals/:proposalId/resolve',
+      'schedule.task.resolveProposal',
+      address.extend({ accept: z.boolean() })
+    ],
+    [
+      'POST',
+      '/api/automations/preview',
+      'schedule.preview',
+      address.extend(scheduledPreviewFields)
+    ],
     [
       'POST',
       '/api/scheduled-tasks',
@@ -567,7 +647,81 @@ export function registerScheduledTaskRoutes({
         const { nodeId, workspaceId, ...fields } = parsed.data;
         try {
           const scope = { nodeId, workspaceId };
-          const result = await call(actor, scope, operation, { ...fields, ...params.data });
+          const webhookPatch = z
+            .object({ patch: z.object({ webhookEnabled: z.boolean() }) })
+            .safeParse(fields);
+          if (webhookPatch.success) {
+            const owner =
+              params.data.taskId === undefined
+                ? undefined
+                : await ownerScope(actor, nodeId, workspaceId, params.data.taskId);
+            if (owner === undefined || webhooks === undefined)
+              return sendError(reply, 404, 'SCHEDULE_NOT_FOUND');
+            if (
+              webhookPatch.data.patch.webhookEnabled &&
+              (await webhooks.store.list(owner)).length === 0
+            )
+              return sendError(reply, 409, 'AUTOMATION_WEBHOOK_SECRET_REQUIRED');
+          }
+          const cleanupCandidates =
+            webhooks !== undefined &&
+            params.data.taskId !== undefined &&
+            [
+              'schedule.task.remove',
+              'schedule.task.resolveProposal',
+              'schedule.task.update',
+              'automation.task.update'
+            ].includes(operation);
+          const previous = cleanupCandidates
+            ? z
+                .object({
+                  task: scheduledTaskIndexEntry.extend({
+                    webhookGeneration: scheduledTaskRevisionSchema.optional()
+                  })
+                })
+                .safeParse(
+                  await call(actor, scope, 'schedule.task.get', { taskId: params.data.taskId })
+                )
+            : undefined;
+          const nodeSupportsAutomations =
+            !operation.startsWith('automation.') ||
+            (await schedules.nodes(actor.userId)).find((node) => node.id === nodeId)
+              ?.webhookSupported === true;
+          const compatibleOperation =
+            operation === 'automation.task.create' && !nodeSupportsAutomations
+              ? 'schedule.task.create'
+              : operation === 'automation.task.update' && !nodeSupportsAutomations
+                ? 'schedule.task.update'
+                : operation;
+          const result = await call(actor, scope, compatibleOperation, {
+            ...fields,
+            ...params.data
+          });
+          const old = previous?.success ? previous.data.task : undefined;
+          if (old?.webhookGeneration !== undefined && webhooks) {
+            const updated = z
+              .object({ task: z.object({ webhookGeneration: scheduledTaskRevisionSchema }) })
+              .safeParse(result);
+            if (
+              operation === 'schedule.task.remove' ||
+              (updated.success && updated.data.task.webhookGeneration !== old.webhookGeneration)
+            ) {
+              // Node already revoked this generation. Cleanup must not turn a committed write into a failed receipt.
+              await webhooks.store
+                .remove({
+                  ...scope,
+                  taskId: old.id,
+                  ownerUserId: old.ownerUserId,
+                  generation: old.webhookGeneration
+                })
+                .catch(() =>
+                  request.log.warn(
+                    { requestId: request.id },
+                    'Automation credential cleanup failed'
+                  )
+                );
+            }
+          }
           return reply.send(result);
         } catch (error) {
           return databaseError(reply, error);

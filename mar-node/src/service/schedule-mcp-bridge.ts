@@ -15,16 +15,16 @@ const capabilitySchema = z.object({
 type Capability = z.infer<typeof capabilitySchema>;
 
 const scope =
-  'In this MAR-managed Workspace conversation, this tool only manages its MAR scheduled tasks, not system cron, CI, or other projects. ';
+  'In this MAR-managed Workspace conversation, this tool only manages its MAR automations and their time rules, not system cron, CI, or other projects. ';
 const descriptions: Record<keyof typeof scheduleToolInputs, string> = {
-  list: 'List MAR tasks scheduled for this conversation. Each task has its own instructions and time triggers.',
-  get: 'Read one scheduled task in this conversation, including its instructions and time triggers.',
+  list: 'List automations for this conversation, including their time triggers.',
+  get: 'Read one automation in this conversation, including its instructions and time triggers.',
   create:
-    'Create a separate task in the current conversation. The objective is what to do at each trigger, not how to schedule it. After creation, tell the user the next trigger and time zone from the receipt. If the outcome is uncertain, list tasks before trying again. ' +
+    'Create a separate timed automation in the current conversation. The objective is what to do at each trigger, not how to schedule it. After creation, tell the user the next trigger and time zone from the receipt. If the outcome is uncertain, list tasks before trying again. ' +
     scheduleTimeGuidance,
   update:
-    'Change only the selected task. Read its current revision and time zone first. The objective is what to do at each trigger. Omit triggers when only the name or objective changes; if supplied, triggers replaces the full schedule. A once trigger requires an explicit date. A proposal is not applied until approved. On a revision conflict, read again before editing.',
-  runs: 'List execution records for this task in this conversation, newest first.'
+    'Change only the selected automation. Read its current revision and time zone first. The objective is what to do at each trigger. Omit triggers when only the name or objective changes; if supplied, triggers replaces the full schedule. A once trigger requires an explicit date. A proposal is not applied until approved. On a revision conflict, read again before editing.',
+  runs: 'List execution records for this automation in this conversation, newest first.'
 };
 
 /** Serializes calls for the same Execution so later reads observe earlier writes. */

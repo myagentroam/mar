@@ -108,7 +108,7 @@ it('publishes paired full MCP and management-only Host guidance without credenti
       expect(guidance).toContain('for a legacy hit copy both segmentId and itemId instead');
       expect(guidance).toContain('printenv MAR_CTL_NODE_ID MAR_CTL_WORKSPACE_ID');
       expect(guidance).toContain('agents view returns state, Goal and recent activity only');
-      expect(guidance).toContain('schedule list [--current | --session <session-id>]');
+      expect(guidance).toContain('automation list [--current | --session <session-id>]');
       expect(guidance).toContain('no need to look up its ID or list tasks first');
       expect(guidance).toContain(
         'For a new task, use a one-time trigger unless recurrence was requested'
@@ -116,14 +116,17 @@ it('publishes paired full MCP and management-only Host guidance without credenti
       expect(guidance).toContain('its next occurrence in the known Node time zone');
       expect(guidance).toContain('ask only for the missing detail');
       expect(guidance).toContain('without a follow-up query');
-      expect(guidance).toContain('check with schedule list or get before retrying');
-      expect(guidance).toContain('schedule get --task <task-id>');
-      expect(guidance).toContain('schedule runs --task <task-id>');
-      expect(guidance).toContain('schedule create --name <name> --triggers-file <file|->');
-      expect(guidance).toContain('schedule update --task <task-id> --expected-revision <revision>');
+      expect(guidance).toContain('check with automation list or get before retrying');
+      expect(guidance).toContain('automation get --task <task-id>');
+      expect(guidance).toContain('automation runs --task <task-id>');
+      expect(guidance).toContain('automation create --name <name> --triggers-file <file|->');
+      expect(guidance).toContain(
+        'automation update --task <task-id> --expected-revision <revision>'
+      );
       expect(guidance).toContain('Daily at 10:00 and 20:00');
       expect(guidance).toContain('Once on a chosen date');
-      expect(guidance).toContain('Supplying --triggers-file replaces all triggers');
+      expect(guidance).toContain('Supplying --triggers-file replaces the time rules');
+      expect(guidance).toContain('Configure Webhooks and manage Secrets in Workbench.');
       expect(guidance).toContain(
         'preserve any times and recurrence the user did not ask to change'
       );

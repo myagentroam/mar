@@ -65,8 +65,8 @@ describe('Node Runner registry', () => {
   it.each([
     { name: 'mar_goal', tools: ['get_goal', 'update_goal'] },
     {
-      name: 'mar_schedule',
-      tools: ['get_scheduled_task', 'create_scheduled_task', 'update_scheduled_task']
+      name: 'mar_automation',
+      tools: ['get_automation', 'create_automation', 'update_automation']
     },
     { name: 'mar_notification', tools: ['send_notification'] }
   ])(
@@ -101,7 +101,7 @@ describe('Node Runner registry', () => {
 
   it('projects the scheduled task MCP into every Runner native configuration', () => {
     const server: ResolvedMcpServer = {
-      name: 'mar_schedule',
+      name: 'mar_automation',
       origin: 'BUILTIN',
       lifecycle: 'EXECUTION',
       transport: 'STDIO',
@@ -119,7 +119,7 @@ describe('Node Runner registry', () => {
       new OpenCodeRunner()
     ]) {
       const configuration = runner.mcpConfiguration([], {}, [server]);
-      expect(JSON.stringify(configuration)).toContain('mar_schedule');
+      expect(JSON.stringify(configuration)).toContain('mar_automation');
       expect(JSON.stringify(configuration)).toContain('MAR_SCHEDULE_MCP_ENDPOINT');
       expect(JSON.stringify(configuration)).toContain('secret');
     }

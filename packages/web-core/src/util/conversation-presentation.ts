@@ -484,7 +484,7 @@ export function composerMessageHeading(
   }
   const labels: string[] = [];
   if (input.restarted) labels.push(translate('presentation.systemRestart'));
-  if (input.scheduled) labels.push(translate('generated.scheduledSession.title'));
+  if (input.scheduled) labels.push(translate('generated.automation.title'));
   if (input.goal === 'start')
     labels.push(translate('generated.conversationPresentation.goalStart'));
   if (input.goal === 'continue')

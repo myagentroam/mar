@@ -1,3 +1,4 @@
+import { AutomationWebhookStore } from '@myagentroam/server-core/automation-webhook-store';
 import { composeServerCatalog } from './server-catalog.js';
 import { composeServerAccess } from './server-access.js';
 import { composeServerModels } from './server-models.js';
@@ -669,6 +670,33 @@ export async function composeServerApplication(
       nodeControl,
       publicOrigin,
       index: scheduleIndex,
+      webhooks: {
+        store: new AutomationWebhookStore(mysqlPool, runtimeCredentialHmacKey, now),
+        deliver: async (scope, delivery) => {
+          if (
+            !(await resources.canUseScheduledWorkspace(
+              scope.ownerUserId,
+              scope.nodeId,
+              scope.workspaceId
+            ))
+          )
+            throw Object.assign(new Error('AUTOMATION_WEBHOOK_DISABLED'), {
+              code: 'AUTOMATION_WEBHOOK_DISABLED'
+            });
+          return nodeControl.deliverAutomationWebhook(scope.nodeId, delivery);
+        },
+        auditReveal: (actor, scope, id, requestId) =>
+          database.audit({
+            eventType: 'automation.webhook.secret.reveal',
+            actorUserId: actor.userId,
+            nodeId: scope.nodeId,
+            workspaceId: scope.workspaceId,
+            targetType: 'automation_webhook_secret',
+            targetId: id,
+            requestId,
+            result: 'SUCCESS'
+          })
+      },
       schedules: {
         nodes: async (userId) => {
           const nodes = await nodeControl.listNodes();
@@ -686,6 +714,9 @@ export async function composeServerApplication(
                 connected: node.connected,
                 supported,
                 newSessionSupported: supported,
+                webhookSupported:
+                  supported &&
+                  nodeControl.nodeCapabilities(node.id)?.scheduledTasks?.webhooks === true,
                 hourlySupported:
                   supported && nodeControl.nodeCapabilities(node.id)?.scheduledHourly === true
               };

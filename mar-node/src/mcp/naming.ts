@@ -5,13 +5,13 @@ export const NODE_MCP = {
   cli: { name: 'mar_cli', tools: { load: 'load_guide' } },
   goal: { name: 'mar_goal', tools: { get: 'get_goal', update: 'update_goal' } },
   schedule: {
-    name: 'mar_schedule',
+    name: 'mar_automation',
     tools: {
-      list: 'list_scheduled_tasks',
-      get: 'get_scheduled_task',
-      create: 'create_scheduled_task',
-      update: 'update_scheduled_task',
-      runs: 'list_scheduled_task_runs'
+      list: 'list_automations',
+      get: 'get_automation',
+      create: 'create_automation',
+      update: 'update_automation',
+      runs: 'list_automation_runs'
     }
   },
   notification: {
@@ -34,7 +34,10 @@ export const NODE_COMPUTER_WAIT_TOOL_NAME = [
   NODE_MCP.computer.name,
   NODE_MCP.computer.tools.wait
 ].join('__');
-const reservedNames = new Set<string>(Object.values(NODE_MCP).map(({ name }) => name));
+const reservedNames = new Set<string>([
+  'mar_schedule',
+  ...Object.values(NODE_MCP).map(({ name }) => name)
+]);
 
 export function mcpNameAlias(value: string): string {
   return value.replace(/[^a-zA-Z0-9_-]/gu, '_').slice(0, 64);

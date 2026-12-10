@@ -1,5 +1,6 @@
 import type { RunnerExecutionContext } from '../runner/execution-context.js';
-import type { NodeAgentRun } from '../runtime-model.js';
+import type { AutomationWebhookDelivery } from '@myagentroam/protocol';
+import type { NodeAgentRun, NodeQueueItem } from '../runtime-model.js';
 import type { RunnerExecutionStatus } from '../runner/contracts.js';
 import { nodeLog } from '../operational.js';
 import { safeErrorCode } from '../util/safe-error.js';
@@ -24,15 +25,18 @@ export interface ScheduledRunContext {
 export type BeginScheduledSubmission = () => void;
 
 export interface ScheduledSubmissionReceipt {
-  readonly runId: string;
+  readonly runId?: string;
   // A new session may still be awaiting promotion; an identity failure does not invalidate the receipt.
   readonly sessionIdentity?: Promise<string | undefined>;
 }
+
+type WebhookAdmission = Promise<{ accepted: true }>;
 
 interface ScheduledSessionCoordinatorOptions {
   readonly store: () => ScheduledSessionStore;
   readonly busy: (task: ScheduledSessionTask) => boolean;
   readonly available?: () => boolean;
+  readonly webhookAvailable?: (task: ScheduledSessionTask) => boolean;
   readonly authorize: (
     task: ScheduledSessionTask,
     occurrenceId: string
@@ -41,7 +45,8 @@ interface ScheduledSessionCoordinatorOptions {
     task: ScheduledSessionTask,
     occurrenceId: string,
     context: ScheduledRunContext,
-    begin: BeginScheduledSubmission
+    begin: BeginScheduledSubmission,
+    webhook?: boolean
   ) => Promise<ScheduledSubmissionReceipt>;
   readonly sessionTitle: (sessionId: string) => string;
   readonly registeredSession?: (sessionId: string, workspaceId: string) => boolean;
@@ -64,6 +69,8 @@ export class ScheduledSessionCoordinator {
   #startupAt = 0;
   #wake = false;
   readonly #identityBindings = new Set<Promise<void>>();
+  readonly #webhookAdmissions = new Map<string, WebhookAdmission>();
+  readonly #webhookSessionTails = new Map<string, WebhookAdmission>();
   readonly #recovered: { task: ScheduledSessionTask; occurrenceId: string }[] = [];
   #admitting = 0;
 
@@ -74,6 +81,124 @@ export class ScheduledSessionCoordinator {
   /** Claimed occurrences between admission checks and Run receipt are pending work. */
   hasPendingAdmissions(): boolean {
     return this.#admitting > 0;
+  }
+
+  deliverWebhook(delivery: AutomationWebhookDelivery, signal?: AbortSignal): WebhookAdmission {
+    const key = JSON.stringify([
+      delivery.taskId,
+      delivery.generation,
+      delivery.channel,
+      delivery.deliveryId,
+      delivery.verificationOnly
+    ]);
+    const existing = this.#webhookAdmissions.get(key);
+    if (existing !== undefined) return existing;
+    const pending = this.#admitWebhook(delivery, signal).finally(() =>
+      this.#webhookAdmissions.delete(key)
+    );
+    this.#webhookAdmissions.set(key, pending);
+    return pending;
+  }
+
+  async #admitWebhook(delivery: AutomationWebhookDelivery, signal?: AbortSignal): WebhookAdmission {
+    const store = this.options.store();
+    const checkCancellation = () => {
+      // A relay timeout can withdraw an admission, but not work already handed off.
+      if (signal?.aborted) throw new Error('AUTOMATION_WEBHOOK_UNAVAILABLE');
+    };
+    const current = () => {
+      checkCancellation();
+      const task = store.getById(delivery.taskId);
+      if (
+        !task?.enabled ||
+        !task.webhookEnabled ||
+        task.workspaceId !== delivery.workspaceId ||
+        task.webhookGeneration !== delivery.generation
+      )
+        throw new Error('AUTOMATION_WEBHOOK_DISABLED');
+      if (this.#closed || this.options.webhookAvailable?.(task) === false)
+        throw new Error('AUTOMATION_WEBHOOK_UNAVAILABLE');
+      return task;
+    };
+    const task = current();
+    if (delivery.verificationOnly) return { accepted: true };
+    if (task.sessionId === null)
+      return this.#submitWebhook(store, task, delivery, current, checkCancellation);
+
+    // Reserve admission order before asynchronous authorization. The session Queue
+    // still owns execution; neither other sessions nor new-session targets wait here.
+    const sessionKey = JSON.stringify([task.workspaceId, task.sessionId]);
+    const prior = this.#webhookSessionTails.get(sessionKey);
+    const next = (async () => {
+      if (prior !== undefined) await prior.catch(() => undefined);
+      return this.#submitWebhook(store, task, delivery, current, checkCancellation);
+    })();
+    this.#webhookSessionTails.set(sessionKey, next);
+    try {
+      return await next;
+    } finally {
+      if (this.#webhookSessionTails.get(sessionKey) === next)
+        this.#webhookSessionTails.delete(sessionKey);
+    }
+  }
+
+  async #submitWebhook(
+    store: ScheduledSessionStore,
+    task: ScheduledSessionTask,
+    delivery: AutomationWebhookDelivery,
+    current: () => ScheduledSessionTask,
+    checkCancellation: () => void
+  ): WebhookAdmission {
+    // A waiting delivery must not change targets or outlive the admission gate.
+    if (current().revision !== task.revision) throw new Error('SCHEDULE_TASK_CHANGED');
+    const id = store.claimWebhook(task, delivery);
+    if (id === undefined) return { accepted: true };
+    this.#admitting += 1;
+    let context: ScheduledRunContext | undefined;
+    let submitting = false;
+    try {
+      context = await this.options.authorize(task, id);
+      // Do not prepare a submission which was withdrawn during authorization.
+      checkCancellation();
+      const receipt = await this.options.submit(
+        task,
+        id,
+        context,
+        () => {
+          if (
+            current().revision !== task.revision ||
+            !store.beginWebhookSubmission(id, task.sessionId, delivery)
+          )
+            throw new Error('SCHEDULE_TASK_CHANGED');
+          submitting = true;
+        },
+        true
+      );
+      store.finish(id, 'SUBMITTED', undefined, receipt.runId);
+      if (receipt.sessionIdentity !== undefined)
+        this.#bindIdentity(task, id, receipt.sessionIdentity);
+      this.options.occurrenceChanged?.(task.workspaceId);
+      return { accepted: true };
+    } catch (error) {
+      // Before handoff a redelivery may retry. After handoff, never admit it twice.
+      if (!submitting) store.releaseWebhook(id);
+      else if (store.finish(id, 'FAILED', SCHEDULE_SUBMISSION_OUTCOME_UNKNOWN))
+        this.options.occurrenceChanged?.(task.workspaceId);
+      throw error;
+    } finally {
+      if (!submitting) context?.release?.();
+      this.#admitting -= 1;
+    }
+  }
+
+  queuedInputRemoved(item: NodeQueueItem): void {
+    if (item.source !== 'SCHEDULED') return;
+    if (
+      this.options
+        .store()
+        .finish(item.clientMessageId, 'CANCELLED', undefined, undefined, this.#now())
+    )
+      this.options.occurrenceChanged?.(item.workspaceId);
   }
 
   executionTerminated(
@@ -246,7 +371,11 @@ export class ScheduledSessionCoordinator {
     this.#closed = true;
     if (this.#timer !== undefined) clearTimeout(this.#timer);
     this.#timer = undefined;
-    if (this.#running !== undefined || this.#identityBindings.size > 0) {
+    if (
+      this.#running !== undefined ||
+      this.#identityBindings.size > 0 ||
+      this.#webhookAdmissions.size > 0
+    ) {
       this.#stopping = this.#drain();
       // Freeze does not await the drain; disposal later joins the original result.
       void this.#stopping.catch(() => undefined);
@@ -258,6 +387,7 @@ export class ScheduledSessionCoordinator {
     try {
       await this.#running;
     } finally {
+      await Promise.allSettled(this.#webhookAdmissions.values());
       // An in-flight receipt may add a binding after the clock has stopped.
       await Promise.all(this.#identityBindings);
     }

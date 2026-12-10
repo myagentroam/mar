@@ -29,7 +29,11 @@ export function composerMessageCopyText(payload: unknown): string {
         })
         .join('\n');
     if (part.kind === 'mar_steer') return part.payload.message;
-    if (part.kind === 'mar_goal_start' || part.kind === 'mar_schedule')
+    if (
+      part.kind === 'mar_goal_start' ||
+      part.kind === 'mar_automation' ||
+      part.kind === 'mar_schedule'
+    )
       return part.payload.objective;
     return undefined;
   });
@@ -91,7 +95,7 @@ export function composerMessagePresentation(payload: unknown) {
         goal = 'continue';
         return '';
       }
-      if (part.kind === 'mar_schedule') {
+      if (part.kind === 'mar_automation' || part.kind === 'mar_schedule') {
         scheduled = true;
         return part.payload.objective;
       }

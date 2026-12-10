@@ -8,6 +8,7 @@ import { NODE_SCHEMA_MIGRATION_V23 } from './migrations/v023.js';
 import { NODE_SCHEMA_MIGRATION_V24 } from './migrations/v024.js';
 import { NODE_SCHEMA_MIGRATION_V25 } from './migrations/v025.js';
 import { NODE_SCHEMA_MIGRATION_V26 } from './migrations/v026.js';
+import { NODE_SCHEMA_MIGRATION_V27 } from './migrations/v027.js';
 import { normalizeSessionPrompt } from './runner/personal-instructions.js';
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, rmSync } from 'node:fs';
@@ -52,7 +53,8 @@ export const NODE_SCHEMA_MIGRATIONS: readonly NodeSchemaMigration[] = [
   NODE_SCHEMA_MIGRATION_V23,
   NODE_SCHEMA_MIGRATION_V24,
   NODE_SCHEMA_MIGRATION_V25,
-  NODE_SCHEMA_MIGRATION_V26
+  NODE_SCHEMA_MIGRATION_V26,
+  NODE_SCHEMA_MIGRATION_V27
 ];
 const LEGACY_NODE_SCHEMA_V12 = NODE_SCHEMA_VERSION_V13 - 1;
 const OBSOLETE_NODE_SCHEMA_V16 = 16;

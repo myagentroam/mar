@@ -35,6 +35,16 @@
       "types": "./dist/node-file-relay.d.ts",
       "import": "./dist/node-file-relay.js"
     },
+    "./automation-webhook-store": {
+      "development": "./src/automation-webhook-store.ts",
+      "types": "./dist/automation-webhook-store.d.ts",
+      "import": "./dist/automation-webhook-store.js"
+    },
+    "./automation-webhook-routes": {
+      "development": "./src/automation-webhook-routes.ts",
+      "types": "./dist/automation-webhook-routes.d.ts",
+      "import": "./dist/automation-webhook-routes.js"
+    },
     "./scheduled-task-index": {
       "development": "./src/scheduled-task-index.ts",
       "types": "./dist/scheduled-task-index.d.ts",

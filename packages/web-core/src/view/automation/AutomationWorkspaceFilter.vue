@@ -2,13 +2,13 @@
 import { computed } from 'vue';
 import { MarOption, MarSelect } from '@myagentroam/mar-ui/select';
 import type {
-  ScheduleScope,
-  ScheduleWorkspaceOption
-} from '../../service/scheduled-task-client.js';
+  AutomationScope,
+  AutomationWorkspaceOption
+} from '../../service/automation-client.js';
 
-const props = defineProps<{ workspaces: readonly ScheduleWorkspaceOption[] }>();
-const workspace = defineModel<ScheduleScope | undefined>();
-const key = ({ nodeId, workspaceId }: ScheduleScope) => JSON.stringify([nodeId, workspaceId]);
+const props = defineProps<{ workspaces: readonly AutomationWorkspaceOption[] }>();
+const workspace = defineModel<AutomationScope | undefined>();
+const key = ({ nodeId, workspaceId }: AutomationScope) => JSON.stringify([nodeId, workspaceId]);
 const options = computed(() =>
   props.workspaces
     .map((item) => ({
@@ -23,11 +23,11 @@ const options = computed(() =>
 <template>
   <div class="mar-filter-row">
     <label class="mar-filter-field">
-      <span>{{ $t('generated.scheduledSession.workspace') }}</span>
+      <span>{{ $t('generated.automation.workspace') }}</span>
       <MarSelect
         :model-value="workspace ? key(workspace) : undefined"
-        :aria-label="$t('generated.scheduledSession.workspace')"
-        :placeholder="$t('generated.scheduledSession.allWorkspaces')"
+        :aria-label="$t('generated.automation.workspace')"
+        :placeholder="$t('generated.automation.allWorkspaces')"
         clearable
         filterable
         @update:model-value="workspace = options.find((option) => option.key === $event)?.scope"

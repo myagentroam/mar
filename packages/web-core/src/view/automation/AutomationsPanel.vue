@@ -27,51 +27,51 @@ import {
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
 import {
-  scheduledTaskClient,
-  type ScheduleCard,
-  type ScheduleDetail,
-  type ScheduleInvalidation,
-  type ScheduleNode,
-  type ScheduleOccurrence,
-  type ScheduleOccurrenceDetail,
-  type ScheduleRequest,
-  type ScheduleRunReceipt,
-  type ScheduleScope,
-  type ScheduleSessionScope,
-  type ScheduleTaskKey,
-  type ScheduleTaskLink,
-  type ScheduleWorkspaceOption
-} from '../../service/scheduled-task-client.js';
-import ScheduledTaskCard from './ScheduledTaskCard.vue';
-import ScheduledTaskEditor from './ScheduledTaskEditor.vue';
-import ScheduledExecutionHistory from './ScheduledExecutionHistory.vue';
-import ScheduledWorkspaceFilter from './ScheduledWorkspaceFilter.vue';
+  automationClient,
+  type AutomationCardSummary,
+  type AutomationDetail,
+  type AutomationInvalidation,
+  type AutomationNode,
+  type AutomationRun,
+  type AutomationRunDetail,
+  type AutomationRequest,
+  type AutomationRunReceipt,
+  type AutomationScope,
+  type AutomationSessionScope,
+  type AutomationKey,
+  type AutomationLink,
+  type AutomationWorkspaceOption
+} from '../../service/automation-client.js';
+import AutomationCard from './AutomationCard.vue';
+import AutomationEditor from './AutomationEditor.vue';
+import AutomationRunHistory from './AutomationRunHistory.vue';
+import AutomationWorkspaceFilter from './AutomationWorkspaceFilter.vue';
 import ManagementPagination from '../settings/ManagementPagination.vue';
 import type {
-  ScheduleOwnership,
-  ScheduleSection,
-  ScheduleSessionContext
-} from './scheduled-task-navigation.js';
+  AutomationOwnership,
+  AutomationSection,
+  AutomationSessionContext
+} from './automation-navigation.js';
 
 // Owns task cards and modal selection. History owns its paged reads; the editor owns its draft.
 const props = defineProps<{
-  request: ScheduleRequest;
-  section: ScheduleSection;
-  ownership?: ScheduleOwnership | undefined;
+  request: AutomationRequest;
+  section: AutomationSection;
+  ownership?: AutomationOwnership | undefined;
   mobile?: boolean;
-  session?: ScheduleSessionContext | undefined;
-  linkedTask?: ScheduleTaskLink | undefined;
-  invalidation?: ScheduleInvalidation | undefined;
+  session?: AutomationSessionContext | undefined;
+  linkedTask?: AutomationLink | undefined;
+  invalidation?: AutomationInvalidation | undefined;
 }>();
 const emit = defineEmits<{
-  openTarget: [target: ScheduleSessionScope];
+  openTarget: [target: AutomationSessionScope];
   backToSchedules: [];
-  'update:ownership': [ownership: ScheduleOwnership];
+  'update:ownership': [ownership: AutomationOwnership];
 }>();
-const client = scheduledTaskClient(props.request);
+const client = automationClient(props.request);
 const panelTitleId = useId();
 const msg = (key: string, args?: Record<string, number | string>) =>
-  translate(`generated.scheduledSession.${key}`, args);
+  translate(`generated.automation.${key}`, args);
 const sessionContext = computed(() => (props.section === 'history' ? undefined : props.session));
 const sessionScope = computed(() => sessionContext.value?.scope);
 // A fixed session includes all its authorized tasks regardless of the global ownership filter.
@@ -88,9 +88,9 @@ const summary = computed(() =>
             : 'allSummary'
       )
 );
-const tasks = ref<ScheduleCard[]>([]);
-const globalNodes = shallowRef<ScheduleNode[]>();
-const sessionNodes = shallowRef<{ scope: ScheduleSessionScope; nodes: ScheduleNode[] }>();
+const tasks = ref<AutomationCardSummary[]>([]);
+const globalNodes = shallowRef<AutomationNode[]>();
+const sessionNodes = shallowRef<{ scope: AutomationSessionScope; nodes: AutomationNode[] }>();
 const nodes = computed(() => {
   const scope = sessionScope.value;
   if (!scope) return globalNodes.value;
@@ -100,8 +100,8 @@ const nodes = computed(() => {
 const canCreate = computed(
   () => nodes.value?.some((node) => node.connected && node.supported !== false) === true
 );
-const workspace = shallowRef<ScheduleScope>();
-const workspaces = shallowRef<ScheduleWorkspaceOption[]>([]);
+const workspace = shallowRef<AutomationScope>();
+const workspaces = shallowRef<AutomationWorkspaceOption[]>([]);
 const page = ref(1);
 const pageSize = ref(MANAGEMENT_DEFAULT_LIMIT);
 const total = ref(0);
@@ -109,21 +109,21 @@ const hasMore = ref(false);
 const failure = shallowRef<{ error: unknown; page: number; incremental: boolean }>();
 const loading = ref(false);
 const listComplete = computed(() => !loading.value && !failure.value);
-const selectedTask = shallowRef<ScheduleTaskKey>();
-const taskHistory = shallowRef<ScheduleTaskKey & { name: string }>();
+const selectedTask = shallowRef<AutomationKey>();
+const taskHistory = shallowRef<AutomationKey & { name: string }>();
 const historyView = useTemplateRef('historyView');
 const detailBody = ref<HTMLElement>();
 let historyRow: HTMLElement | undefined;
-type OccurrenceKey = Pick<ScheduleOccurrence, 'nodeId' | 'workspaceId' | 'taskId' | 'occurrenceId'>;
+type OccurrenceKey = Pick<AutomationRun, 'nodeId' | 'workspaceId' | 'taskId' | 'occurrenceId'>;
 const selectedOccurrence = shallowRef<OccurrenceKey>();
-const occurrence = shallowRef<ScheduleOccurrenceDetail>();
+const occurrence = shallowRef<AutomationRunDetail>();
 const detailFailure = shallowRef<unknown>();
 const detailLoading = ref(false);
-const runReceipt = shallowRef<ScheduleRunReceipt>();
+const runReceipt = shallowRef<AutomationRunReceipt>();
 const editor = shallowRef<
   | {
-      key: ScheduleTaskKey;
-      detail: ScheduleDetail;
+      key: AutomationKey;
+      detail: AutomationDetail;
       sessionTitle?: string;
       invoker?: HTMLElement;
     }
@@ -132,7 +132,7 @@ const editor = shallowRef<
 let listRead: AbortController | undefined;
 let detailRead: AbortController | undefined;
 let refresh: ReturnType<typeof setTimeout> | undefined;
-const identity = ({ nodeId, workspaceId, id }: ScheduleTaskKey) =>
+const identity = ({ nodeId, workspaceId, id }: AutomationKey) =>
   JSON.stringify([nodeId, workspaceId, id]);
 const context = computed(() =>
   JSON.stringify([
@@ -232,7 +232,7 @@ watch(
   () => props.invalidation,
   (change) => {
     if (!change) return;
-    const matches = (scope: ScheduleScope) =>
+    const matches = (scope: AutomationScope) =>
       (!change.nodeId || change.nodeId === scope.nodeId) &&
       (!change.workspaceId || change.workspaceId === scope.workspaceId);
     const open =
@@ -259,7 +259,7 @@ onBeforeUnmount(() => {
 });
 
 async function openTask(
-  key: ScheduleTaskKey & Partial<Pick<ScheduleCard, 'sessionId' | 'sessionTitle'>>,
+  key: AutomationKey & Partial<Pick<AutomationCardSummary, 'sessionId' | 'sessionTitle'>>,
   proposalId?: string
 ) {
   const { sessionId, sessionTitle } = key;
@@ -346,7 +346,7 @@ function openRunSession() {
       sessionId: run.sessionId
     });
 }
-function openTaskHistory({ nodeId, workspaceId, id, name }: ScheduleCard) {
+function openTaskHistory({ nodeId, workspaceId, id, name }: AutomationCardSummary) {
   closeDetail();
   taskHistory.value = { nodeId, workspaceId, id, name };
 }
@@ -395,7 +395,7 @@ watch(
       <h2 :id="panelTitleId" class="mar-settings-page-title">{{ title }}</h2>
       <p class="mar-settings-page-summary">{{ summary }}</p>
     </header>
-    <ScheduledExecutionHistory
+    <AutomationRunHistory
       v-if="section === 'history'"
       ref="historyView"
       :client="client"
@@ -410,7 +410,7 @@ watch(
         role="search"
         :aria-label="msg('filters')"
       >
-        <ScheduledWorkspaceFilter v-model="workspace" :workspaces="workspaces" />
+        <AutomationWorkspaceFilter v-model="workspace" :workspaces="workspaces" />
         <MarSegmented
           :label="msg('taskScope')"
           :model-value="props.ownership ?? 'owned'"
@@ -456,7 +456,7 @@ watch(
           {{ msg(sessionContext ? 'emptySessionTasks' : 'emptyTasks') }}
         </p>
         <ul v-else-if="tasks.length" class="cards" :aria-label="msg('tasks')" :aria-busy="loading">
-          <ScheduledTaskCard
+          <AutomationCard
             v-for="item in tasks"
             :key="identity(item)"
             :task="item"
@@ -486,7 +486,7 @@ watch(
         @retry="retry"
       />
     </template>
-    <ScheduledTaskEditor
+    <AutomationEditor
       v-if="editor"
       :client="client"
       :nodes="nodes ?? []"
@@ -507,7 +507,7 @@ watch(
       <div ref="detailBody" tabindex="-1">
         <section v-if="taskHistory" v-show="!selectedOccurrence">
           <h3 class="history-task-title">{{ taskHistory.name }}</h3>
-          <ScheduledExecutionHistory
+          <AutomationRunHistory
             ref="historyView"
             :client="client"
             :mobile="mobile === true"
@@ -531,6 +531,13 @@ watch(
           <h3>{{ occurrence.name ?? occurrence.taskId }}</h3>
           <MarTag>{{ msg(`state.${occurrence.state}`) }}</MarTag>
           <MarDescriptions class="occurrence-facts" :column="1" border>
+            <MarDescriptionsItem :label="msg('triggerSource')">{{
+              occurrence.webhookChannel === 'github'
+                ? 'GitHub'
+                : occurrence.webhookChannel === 'gitlab'
+                  ? 'GitLab'
+                  : msg('scheduledTrigger')
+            }}</MarDescriptionsItem>
             <MarDescriptionsItem :label="msg('dueAt')">{{
               date(occurrence.dueAt)
             }}</MarDescriptionsItem>

@@ -38,6 +38,145 @@ function fixture(now: () => number, notifyOnTerminal = false) {
 }
 
 describe('scheduled session coordinator', () => {
+  it('withdraws timed-out Webhook admission before handoff but keeps committed work', async () => {
+    const { database, store, task } = fixture(Date.now);
+    const active = store.update(task.id, task.revision, { webhookEnabled: true });
+    const context = { secretEnvironment: {}, executionContext: { runner: 'codex' as const } };
+    const firstAuthorization = Promise.withResolvers<ScheduledRunContext>();
+    const handoff = Promise.withResolvers<void>();
+    const receipt = Promise.withResolvers<object>();
+    const authorize = vi
+      .fn(async (): Promise<ScheduledRunContext> => context)
+      .mockImplementationOnce(() => firstAuthorization.promise);
+    const submit = vi.fn(
+      async (
+        _task: ScheduledSessionTask,
+        _id: string,
+        _context: ScheduledRunContext,
+        begin: BeginScheduledSubmission
+      ) => {
+        begin();
+        handoff.resolve();
+        return receipt.promise;
+      }
+    );
+    const coordinator = new ScheduledSessionCoordinator({
+      store: () => store,
+      busy: () => true,
+      authorize,
+      submit,
+      emitNotification: vi.fn(),
+      sessionTitle: (id) => id
+    });
+    const deliver = (id: string, signal?: AbortSignal) =>
+      coordinator.deliverWebhook(
+        {
+          taskId: task.id,
+          workspaceId: task.workspaceId,
+          generation: active.webhookGeneration!,
+          channel: 'github',
+          deliveryId: id
+        },
+        signal
+      );
+    try {
+      coordinator.start();
+      const authorizing = new AbortController();
+      const waiting = new AbortController();
+      const first = expect(deliver('first', authorizing.signal)).rejects.toThrow(
+        'AUTOMATION_WEBHOOK_UNAVAILABLE'
+      );
+      const second = expect(deliver('second', waiting.signal)).rejects.toThrow(
+        'AUTOMATION_WEBHOOK_UNAVAILABLE'
+      );
+      authorizing.abort();
+      waiting.abort();
+      firstAuthorization.resolve(context);
+      await Promise.all([first, second]);
+      expect(authorize).toHaveBeenCalledTimes(1);
+      expect(submit).not.toHaveBeenCalled();
+      expect(store.recentPage(task.id).occurrences).toHaveLength(0);
+
+      const handedOff = new AbortController();
+      const retried = deliver('first', handedOff.signal);
+      await handoff.promise;
+      handedOff.abort();
+      receipt.resolve({});
+      await expect(retried).resolves.toEqual({ accepted: true });
+      await expect(deliver('first')).resolves.toEqual({ accepted: true });
+      expect(authorize).toHaveBeenCalledTimes(2);
+      expect(store.recentPage(task.id).occurrences).toHaveLength(1);
+    } finally {
+      firstAuthorization.resolve(context);
+      receipt.resolve({});
+      await coordinator.stop();
+      database.close();
+    }
+  });
+
+  it('admits two webhook tasks targeting the same session in arrival order even if authorization waits', async () => {
+    const { database, store, task } = fixture(Date.now);
+    const enableWebhook = (task: ScheduledSessionTask) =>
+      store.update(task.id, task.revision, { enabled: true, webhookEnabled: true });
+    const first = enableWebhook(task);
+    const second = enableWebhook(
+      store.create({
+        sessionId: task.sessionId,
+        workspaceId: task.workspaceId,
+        runner: task.runner,
+        ownerUserId: task.ownerUserId,
+        objective: 'Check status again',
+        name: 'Second automation',
+        triggers: [],
+        timezone: 'UTC',
+        enabled: false
+      })
+    );
+    const authorization = Promise.withResolvers<ScheduledRunContext>();
+    const context = { secretEnvironment: {}, executionContext: { runner: 'codex' as const } };
+    const authorize = vi.fn((task: ScheduledSessionTask) =>
+      task.id === first.id ? authorization.promise : Promise.resolve(context)
+    );
+    const submitted: string[] = [];
+    const coordinator = new ScheduledSessionCoordinator({
+      store: () => store,
+      busy: () => true,
+      authorize,
+      submit: async (task, _id, _context, begin) => {
+        begin();
+        submitted.push(task.id);
+        return {};
+      },
+      emitNotification: vi.fn(),
+      sessionTitle: (id) => id
+    });
+    const deliver = (task: ScheduledSessionTask) =>
+      coordinator.deliverWebhook({
+        taskId: task.id,
+        workspaceId: task.workspaceId,
+        generation: task.webhookGeneration!,
+        channel: 'github',
+        deliveryId: 'fixture-delivery'
+      });
+    try {
+      coordinator.start();
+      const one = deliver(first);
+      const two = deliver(second);
+      expect(deliver(first)).toBe(one);
+      expect(authorize.mock.calls.map(([task]) => task.id)).toEqual([first.id]);
+      authorization.resolve(context);
+      await expect(Promise.all([one, two])).resolves.toEqual([
+        { accepted: true },
+        { accepted: true }
+      ]);
+      expect(submitted).toEqual([first.id, second.id]);
+    } finally {
+      authorization.resolve(context);
+      await coordinator.stop();
+      database.close();
+    }
+  });
+
   it.each(['resume', 'expire', 'zero grace'] as const)(
     'keeps a finite occurrence separate from a periodic one on availability change (%s)',
     async (mode) => {

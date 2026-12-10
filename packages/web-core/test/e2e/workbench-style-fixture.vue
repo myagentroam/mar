@@ -12,7 +12,7 @@ import type {
   WorkspaceQueueItem
 } from '../../src/model/workbench.js';
 import Surface from '../../src/view/workbench/WorkbenchSurface.vue';
-import ScheduledTasksPanel from '../../src/view/schedule/ScheduledTasksPanel.vue';
+import AutomationsPanel from '../../src/view/automation/AutomationsPanel.vue';
 import { registerWorkspacePaneShortcuts } from '../../src/service/workspace-session-pane-state.js';
 import { createConversationStateService } from '../../src/service/conversation-state-service.js';
 import { createConversationScrollService } from '../../src/service/conversation-scroll-service.js';
@@ -637,7 +637,7 @@ if (composerFixture) {
 </script>
 
 <template>
-  <ScheduledTasksPanel
+  <AutomationsPanel
     v-if="fixtureSchedule"
     :section="fixtureSchedule"
     :ownership="schedule === 'all' ? 'all' : undefined"

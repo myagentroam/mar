@@ -29,12 +29,12 @@ const marctlSafety =
 const marctlSessionSettings =
   'Use marctl agents show [<id>] --json to read model and effort, or agents config [<id>] with --model-id and/or --effort to change future executions. agents rename changes the title and agents prompt get/set/clear manage persistent instructions (set takes -m or --message-file). Omit the Session ID to use the current Session.';
 
-const marctlSchedule = [
-  'Use marctl agents schedule list [--current | --session <session-id>] [--cursor <cursor>] --json. Use --current for this Session; without a filter it lists Workspace tasks. Use schedule get --task <task-id> for the current revision and settings and schedule runs --task <task-id> [--page <page>] for trigger results. A Session can have multiple tasks; never use a Session ID as a task ID.',
-  'Use marctl agents schedule create --name <name> --triggers-file <file|-> (-m <text> | --message-file <file|->) --json. By default create a separate task in the current Session, with no need to look up its ID or list tasks first. Use --session <session-id> for an explicitly requested existing Session, or --new-session --runner <runner> with exactly one of --model-id <id> and --default-model (and optional --effort) to create a Session at each trigger.',
+const marctlAutomation = [
+  'Use marctl agents automation list [--current | --session <session-id>] [--cursor <cursor>] --json. Use --current for this Session; without a filter it lists Workspace tasks. Use automation get --task <task-id> for the current revision and settings and automation runs --task <task-id> [--page <page>] for trigger results. A Session can have multiple tasks; never use a Session ID as a task ID.',
+  'Use marctl agents automation create --name <name> --triggers-file <file|-> (-m <text> | --message-file <file|->) --json. By default create a separate task in the current Session, with no need to look up its ID or list tasks first. Use --session <session-id> for an explicitly requested existing Session, or --new-session --runner <runner> with exactly one of --model-id <id> and --default-model (and optional --effort) to create a Session at each trigger.',
   'For a new task, use a one-time trigger unless recurrence was requested. For a bare clock time with no date implied, use its next occurrence in the known Node time zone. If the date or time zone cannot be reliably determined, ask only for the missing detail. Never silently roll an explicitly requested date forward.',
   `${scheduleTimeGuidance} Use --triggers-file - to pass JSON through stdin without a temporary file; only one input can read stdin. Report the next trigger and time zone from the creation receipt without a follow-up query. This schedules MAR tasks, not CI or system jobs.`,
-  'Use schedule update --task <task-id> --expected-revision <revision> with at least one of --name, --triggers-file, -m or --message-file. Supplying --triggers-file replaces all triggers; for a partial change, use the existing triggers and preserve any times and recurrence the user did not ask to change. Omit --triggers-file when only the name or prompt changes. Other users’ tasks receive proposals instead of direct updates. Re-read on revision conflict. If a schedule write has an unknown outcome, check with schedule list or get before retrying.'
+  'Use automation update --task <task-id> --expected-revision <revision> with at least one of --name, --triggers-file, -m or --message-file. Supplying --triggers-file replaces the time rules; preserve any times and recurrence the user did not ask to change. Omit --triggers-file when only the name or prompt changes. Other users’ automations receive proposals instead of direct updates. Re-read on revision conflict. If an automation write has an unknown outcome, check with automation list or get before retrying. Configure Webhooks and manage Secrets in Workbench.'
 ].join('\n\n');
 
 const marctlComputer =
@@ -47,7 +47,7 @@ export const marctlManagementInstructions = [
   marctlHistory,
   marctlHistoryReference,
   marctlSessionSettings,
-  marctlSchedule,
+  marctlAutomation,
 
   marctlComputer,
   'marctl nodes lists authorized Nodes; marctl ssh executes remote commands and marctl scp transfers files. Use marctl help agents, nodes, ssh, scp or computer for options.',
@@ -71,7 +71,7 @@ export const marctlInstructions = [
   'List accepts only --scope tree|active, optional --query <title-fragment> and --limit <1..100> (default 10). With a current Session it defaults to the containing collaboration tree, including idle Sessions; without one it defaults to active Workspace Sessions (running or sleeping), and explicit tree is rejected. Active Sessions come first, then recent activity descending. Returns scope, currentAgentId (null without a Session), flat sessions with id, parentSessionId, title and status, and truncated; no cursor or pagination. Reuse known IDs directly.',
   'Only direct-child updates are collected automatically. Sending to a non-child never subscribes; an explicit wait observes it only for that call.',
   marctlSessionSettings,
-  marctlSchedule,
+  marctlAutomation,
   'marctl nodes, ssh and scp use authorized Nodes.',
   marctlSafety
 ].join('\n\n');

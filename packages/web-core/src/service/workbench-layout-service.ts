@@ -182,7 +182,7 @@ function isWorkspaceTab(value: unknown): value is WorkspaceTab {
   );
 }
 
-export type MobileUtilityPanel = 'activity' | 'schedules';
+export type MobileUtilityPanel = 'activity' | 'automations';
 
 export interface WorkbenchLayoutView {
   mobileViewport: boolean;
