@@ -121,6 +121,8 @@ export class CompactRollouts {
       message.role === 'provider' ||
       message.contextKind === 'environment' ||
       message.contextKind === 'summary' ||
+      // A GC-inserted note is not recent raw growth or part of its protection budget.
+      message.contextKind === 'historical_summary' ||
       message.contextKind === 'private'
     )
       return 0;

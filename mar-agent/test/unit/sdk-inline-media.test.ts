@@ -430,7 +430,7 @@ describe('SDK inline media lifecycle', () => {
   );
 
   it.each([false, true])(
-    'soft-GCs image history and preserves its cursor on reopen/fork (rollback=%s)',
+    'preserves the soft-GC visual window on reopen, fork and native Compact (rollback=%s)',
     async (rollback) => {
       const { home, create } = await fixture();
       const firstImage = await imagePng('soft-first');
@@ -494,7 +494,8 @@ describe('SDK inline media lifecycle', () => {
         await lifecycleStore.close();
         const reopenedAdapter = new ScriptedAdapter(modelBase, [
           { events: [{ type: 'text.completed', itemId: 'reopened', text: 'reopened history' }] },
-          { events: [{ type: 'text.completed', itemId: 'forked', text: 'forked history' }] }
+          { events: [{ type: 'text.completed', itemId: 'forked', text: 'forked history' }] },
+          { events: [{ type: 'text.completed', itemId: 'compact', text: 'visual handoff' }] }
         ]);
         agent = await create(reopenedAdapter);
         const reopened = await agent.openSession(sessionId);
@@ -512,6 +513,18 @@ describe('SDK inline media lifecycle', () => {
           status: 'completed'
         });
         expect(reopenedAdapter.requests[1]!.imageHashes).toEqual([imageHash(secondImage)]);
+
+        const reads = vi.spyOn(JsonlSessionStore.prototype, 'readResource');
+        try {
+          expect(await reopened.compact().result()).toMatchObject({ status: 'completed' });
+          expect(reads).toHaveBeenCalledTimes(1);
+        } finally {
+          reads.mockRestore();
+        }
+        const ordinary = reopenedAdapter.requests[0]!;
+        const compact = reopenedAdapter.requests[2]!;
+        expect(compact.imageHashes).toEqual(ordinary.imageHashes);
+        expect(compact.messages.slice(0, ordinary.messages.length)).toEqual(ordinary.messages);
         await agent.dispose();
         const afterReopen = await readRecords(home, sessionId);
         expect(afterReopen.slice(0, beforeReopen.length)).toEqual(beforeReopen);
@@ -800,6 +813,353 @@ describe('SDK inline media lifecycle', () => {
     'compact-model-switch',
     'reopen-no-usage'
   ] as const;
+  it.each([
+    { mode: 'auto', beforeGc: false },
+    { mode: 'off', beforeGc: false },
+    { mode: 'off', beforeGc: true }
+  ] as const)(
+    'backfills or reuses the Compact candidate across image-only GC and a mode change ($mode, ready before GC: $beforeGc)',
+    async ({ mode, beforeGc }) => {
+      const { home, create } = await fixture();
+      const oldImage = await imagePng('compact-old');
+      const freshImage = await imagePng('compact-fresh');
+      const ready = Promise.withResolvers<void>();
+      const append = JsonlSessionStore.prototype.append;
+      vi.spyOn(JsonlSessionStore.prototype, 'append').mockImplementation(async function (
+        this: JsonlSessionStore,
+        ...args
+      ) {
+        const record = await append.apply(this, args);
+        if (record.type === 'compact.prepared') ready.resolve();
+        return record;
+      });
+      const summary = 'Prepared visual handoff';
+      const freshPrompt = 'Trigger visual GC after preparation';
+      const freshBytes = freshImage.toString('base64');
+      let freshImageOwners: string[] | undefined;
+      const adapter = new (class extends ScriptedAdapter {
+        override async *start(request: ModelRequest): AsyncIterable<ModelEvent> {
+          if (request.toolChoice === 'none') {
+            yield { type: 'text.completed', itemId: 'prepared', text: summary };
+            yield { type: 'completed', reason: 'completed' };
+            return;
+          }
+          if (this.requests.length === 2) await ready.promise;
+          yield* super.start(request);
+        }
+      })({ ...modelBase, contextGcMode: mode }, [
+        { events: [{ type: 'text.completed', itemId: 'seed', text: 'Closed visual history' }] },
+        {
+          events: [
+            readCall('compact-read'),
+            { type: 'usage', usage: { inputTokens: 83_000, contextInputTokens: 83_000 } }
+          ],
+          reason: 'tool_use',
+          noUsage: true
+        },
+        { events: [{ type: 'text.completed', itemId: 'done', text: 'Finished' }] },
+        ...(beforeGc
+          ? [{ events: [readCall('inspect-after-gc')], reason: 'tool_use' as const }]
+          : []),
+        { events: [{ type: 'text.completed', itemId: 'fresh', text: 'Fresh image retained' }] }
+      ]);
+      const agent = await createAgentWithAdapter(
+        {
+          mode: 'normal',
+          host: new LocalAgentHost({ homeDirectory: home, workspace: home }),
+          models: [adapter.configuration],
+          extensions: [
+            {
+              id: 'inspect-visual-handoff',
+              apiVersion: '1.0',
+              attachSession(context) {
+                context.hooks.intercept('tool.invoke', async (input, _call, next) => {
+                  if (input.callId === 'inspect-after-gc') {
+                    const { messages } = await context.session!.messages({
+                      view: 'request',
+                      includeImages: true
+                    });
+                    freshImageOwners = messages.flatMap((message) =>
+                      message.role === 'opaque'
+                        ? []
+                        : (message.images ?? [])
+                            .filter(({ dataBase64 }) => dataBase64 === freshBytes)
+                            .map(() => message.content)
+                    );
+                  }
+                  return next(input);
+                });
+              }
+            }
+          ]
+        },
+        () => adapter
+      );
+      let sessionId: string;
+      try {
+        const session = await agent.createSession({ workspace: home });
+        sessionId = session.id;
+        expect(
+          await session
+            .run({
+              prompt: 'Seed visual history',
+              images: [
+                imageInput('one.png', oldImage),
+                imageInput('two.png', oldImage),
+                imageInput('three.png', oldImage)
+              ]
+            })
+            .result()
+        ).toMatchObject({ status: 'completed' });
+        expect(
+          await session
+            .run({
+              prompt: 'Prepare a summary',
+              ...(beforeGc ? {} : { images: [imageInput('fresh.png', freshImage)] })
+            })
+            .result()
+        ).toMatchObject({ status: 'completed' });
+        if (beforeGc) {
+          expect(JSON.stringify(adapter.requests.at(-1)!.messages)).not.toContain(summary);
+          expect(
+            await session
+              .run({
+                prompt: freshPrompt,
+                images: [imageInput('fresh.png', freshImage)]
+              })
+              .result()
+          ).toMatchObject({ status: 'completed' });
+          expect(freshImageOwners).toEqual([freshPrompt]);
+          expect(
+            adapter.requests.at(-1)!.messages.filter(({ content }) => content.includes(summary))
+          ).toHaveLength(1);
+        }
+      } finally {
+        ready.resolve();
+        await agent.dispose();
+      }
+      const records = await readRecords(home, sessionId);
+      const gc = records.find((record) => record.type === 'context.gc.completed')!;
+      const candidate = records.find((record) => record.type === 'compact.prepared')!;
+      expect(gc.payload).toMatchObject({ metrics: { stage: 'INLINE_MEDIA' } });
+      if (beforeGc) {
+        expect(candidate.sequence).toBeLessThan(gc.sequence);
+        expect(gc.payload).toMatchObject({ summaryReceipts: [candidate.sequence] });
+      } else {
+        expect(candidate.sequence).toBeGreaterThan(gc.sequence);
+        expect(gc.payload).not.toHaveProperty('summaryReceipts');
+      }
+      expect(candidate.payload).toMatchObject({ summary });
+      expect(records.some((record) => record.type === 'compact.completed')).toBe(false);
+
+      const newSummary = 'New explicit handoff';
+      const next = new ScriptedAdapter(
+        { ...modelBase, contextGcMode: mode === 'auto' ? 'off' : 'auto' },
+        [{ events: [{ type: 'text.completed', itemId: 'explicit', text: newSummary }] }]
+      );
+      const reopened = await create(next);
+      try {
+        const session = await reopened.openSession(sessionId);
+        expect(await session.compact().result()).toMatchObject({ status: 'completed' });
+        expect(next.requests).toHaveLength(beforeGc ? 1 : 0);
+        if (beforeGc)
+          expect(
+            next.requests[0]!.messages.filter(({ content }) => content.includes(summary))
+          ).toHaveLength(1);
+      } finally {
+        await reopened.dispose();
+      }
+      const installed = (await readRecords(home, sessionId)).find(
+        (record) => record.type === 'compact.completed'
+      );
+      expect(installed?.payload).toMatchObject({ summary: beforeGc ? newSummary : summary });
+    }
+  );
+  it.each(['auto', 'off'] as const)(
+    'waits for fresh usage after image-only GC at the Compact install watermark (%s)',
+    async (mode) => {
+      const { home, create } = await fixture();
+      const old = await imagePng('watermark-old');
+      const fresh = await imagePng('watermark-fresh');
+      await writeFile(join(home, 'fresh.png'), fresh);
+      const adapter = new (class extends ScriptedAdapter {
+        override async *start(request: ModelRequest): AsyncIterable<ModelEvent> {
+          if (request.toolChoice === 'none') {
+            yield {
+              type: 'text.completed',
+              itemId: 'unexpected-compact',
+              text: 'Premature summary'
+            };
+            yield { type: 'completed', reason: 'completed' };
+            return;
+          }
+          yield* super.start(request);
+        }
+      })({ ...modelBase, contextGcMode: mode }, [
+        { events: [{ type: 'text.completed', itemId: 'seed', text: 'Closed visual history' }] },
+        {
+          events: [
+            toolCall('watermark-image', 'view_image', { path: 'fresh.png' }),
+            { type: 'usage', usage: { inputTokens: 91_000, contextInputTokens: 91_000 } }
+          ],
+          reason: 'tool_use',
+          noUsage: true
+        },
+        { events: [{ type: 'text.completed', itemId: 'done', text: 'Continued after image GC' }] }
+      ]);
+      const agent = await create(adapter);
+      try {
+        const session = await agent.createSession({ workspace: home });
+        expect(
+          await session
+            .run({
+              prompt: 'Seed visual history',
+              images: ['one', 'two', 'three'].map((name) => imageInput(`${name}.png`, old))
+            })
+            .result()
+        ).toMatchObject({ status: 'completed' });
+        expect(await session.run({ prompt: 'Inspect the fresh image' }).result()).toMatchObject({
+          status: 'completed',
+          finalAnswer: 'Continued after image GC'
+        });
+        expect(adapter.requests).toHaveLength(3);
+        expect(adapter.requests[2]!.imageHashes).toEqual([imageHash(fresh)]);
+        const records = await readRecords(home, session.id);
+        expectSingleInlineGcCheckpoint(records, 'HARD_LIMIT');
+        expect(
+          records.find((record) => record.type === 'context.gc.completed')?.payload
+        ).toMatchObject({
+          metrics: { stage: 'INLINE_MEDIA' },
+          trigger: { contextInputTokens: 91_000 }
+        });
+        expect(
+          records.some((record) => ['compact.prepared', 'compact.completed'].includes(record.type))
+        ).toBe(false);
+      } finally {
+        await agent.dispose();
+      }
+    }
+  );
+
+  it.each([false, true])(
+    'keeps standalone soft image GC tied to a regular trigger at the Compact install watermark (Thought=%s)',
+    async (thought) => {
+      const { home, create } = await fixture();
+      const old = await imagePng('watermark-soft-old');
+      let compactRequests = 0;
+      const adapter = new (class extends ScriptedAdapter {
+        override async *start(request: ModelRequest): AsyncIterable<ModelEvent> {
+          if (request.toolChoice === 'none') {
+            compactRequests++;
+            yield { type: 'text.completed', itemId: 'compact', text: 'Visual handoff' };
+            yield { type: 'completed', reason: 'completed' };
+            return;
+          }
+          yield* super.start(request);
+        }
+      })(modelBase, [
+        { events: [{ type: 'text.completed', itemId: 'seed', text: 'Closed visual history' }] },
+        {
+          events: [
+            thought
+              ? toolCall('watermark-thought', 'thought', {
+                  title: 'Review the earlier images',
+                  content: 'evid: old images revisitable by resource id'
+                })
+              : readCall('watermark-read'),
+            { type: 'usage', usage: { inputTokens: 91_000, contextInputTokens: 91_000 } }
+          ],
+          reason: 'tool_use',
+          noUsage: true
+        },
+        { events: [{ type: 'text.completed', itemId: 'done', text: 'Continued' }] }
+      ]);
+      const agent = await create(adapter);
+      try {
+        const session = await agent.createSession({ workspace: home });
+        expect(
+          await session
+            .run({
+              prompt: 'Seed visual history',
+              images: ['one', 'two'].map((name) => imageInput(`${name}.png`, old))
+            })
+            .result()
+        ).toMatchObject({ status: 'completed' });
+        expect(await session.run({ prompt: 'Continue the work' }).result()).toMatchObject({
+          status: 'completed',
+          finalAnswer: 'Continued'
+        });
+        const records = await readRecords(home, session.id);
+        if (thought) expectSingleInlineGcCheckpoint(records, 'SOFT_LIMIT');
+        else expect(records.some((record) => record.type === 'context.gc.completed')).toBe(false);
+        expect(records.filter((record) => record.type === 'compact.completed')).toHaveLength(
+          thought ? 0 : 1
+        );
+        expect(compactRequests).toBe(thought ? 0 : 1);
+      } finally {
+        await agent.dispose();
+      }
+    }
+  );
+
+  it.each(['auto', 'off'] as const)(
+    'allows a second hard-limit GC without reusing pre-GC usage in the same execution (%s)',
+    async (mode) => {
+      const { home, create } = await fixture();
+      const old = await imagePng('successive-hard-old');
+      const fresh = await imagePng('successive-hard-fresh');
+      await writeFile(join(home, 'fresh.png'), fresh);
+      const view = (callId: string) => toolCall(callId, 'view_image', { path: 'fresh.png' });
+      const adapter = new ScriptedAdapter({ ...modelBase, contextGcMode: mode }, [
+        { events: [{ type: 'text.completed', itemId: 'seed', text: 'Closed visual history' }] },
+        { events: [view('first')], reason: 'tool_use' },
+        { events: [view('second'), view('third')], reason: 'tool_use', noUsage: true },
+        { events: [view('fourth')], reason: 'tool_use', noUsage: true },
+        { events: [{ type: 'text.completed', itemId: 'done', text: 'Continued' }] }
+      ]);
+      const agent = await create(adapter);
+      try {
+        const session = await agent.createSession({ workspace: home });
+        expect(
+          await session
+            .run({
+              prompt: 'Seed visual history',
+              images: ['one', 'two', 'three'].map((name) => imageInput(`${name}.png`, old))
+            })
+            .result()
+        ).toMatchObject({ status: 'completed' });
+        expect(await session.run({ prompt: 'Inspect several images' }).result()).toMatchObject({
+          status: 'completed',
+          finalAnswer: 'Continued'
+        });
+        expect(adapter.requests.map((request) => request.imageHashes.length)).toEqual([
+          3, 3, 1, 3, 1
+        ]);
+        expect(adapter.resetContinuationCalls).toBe(2);
+        const records = await readRecords(home, session.id);
+        const checkpoints = records.filter((record) => record.type === 'context.gc.completed');
+        expect(checkpoints.map((record) => record.payload)).toEqual([
+          expect.objectContaining({
+            generation: 1,
+            inlineMedia: expect.objectContaining({ reason: 'HARD_LIMIT' }),
+            trigger: expect.objectContaining({
+              usageSequence: expect.any(Number),
+              contextInputTokens: 24
+            })
+          }),
+          expect.objectContaining({
+            generation: 2,
+            inlineMedia: expect.objectContaining({ reason: 'HARD_LIMIT' }),
+            trigger: expect.objectContaining({ usageSequence: null, contextInputTokens: 0 })
+          })
+        ]);
+        expect(records.some((record) => record.type === 'compact.completed')).toBe(false);
+      } finally {
+        await agent.dispose();
+      }
+    }
+  );
+
   it.each(hardGcModes)(
     'hard-GCs history before dispatch while preserving fresh media (%s)',
     async (mode) => {

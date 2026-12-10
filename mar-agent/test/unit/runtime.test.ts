@@ -3761,6 +3761,8 @@ describe('agent runtime', () => {
     await writeFile(join(workspace, 'AGENTS.md'), 'CURRENT_COMPACT_RULE');
     const imageBase64 =
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const pendingImageBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
     const smallModel = {
       ...model,
       protocol: 'OPENAI_RESPONSES' as const,
@@ -3802,7 +3804,7 @@ describe('agent runtime', () => {
     const handle = session.run({
       prompt: 'continue',
       reasoningEffort: 'high',
-      images: [{ name: 'current.png', mimeType: 'image/png', dataBase64: imageBase64 }]
+      images: [{ name: 'current.png', mimeType: 'image/png', dataBase64: pendingImageBase64 }]
     });
     const events = [];
     for await (const event of handle) events.push(event);
@@ -3830,7 +3832,9 @@ describe('agent runtime', () => {
     expect(compactRequest?.toolChoice).toBe('none');
     expect(compactRequest?.reasoningEffort).toBe('high');
     expect(compactRequest?.images).toBeUndefined();
-    expect(compactRequest?.messages.every((message) => message.images === undefined)).toBe(true);
+    expect(compactRequest?.messages.flatMap(({ images }) => images ?? [])).toEqual([
+      expect.objectContaining({ dataBase64: imageBase64 })
+    ]);
     expect(compactRequest?.messages).toEqual(
       expect.arrayContaining([expect.objectContaining({ contextKind: 'environment' })])
     );
@@ -3845,9 +3849,7 @@ describe('agent runtime', () => {
     const requestPrefix = normalRequests[0]!.messages.filter(
       (message) => message.contextKind !== 'private'
     );
-    expect(compactRequest!.messages.slice(0, requestPrefix.length)).toEqual(
-      requestPrefix.map(({ images: _images, ...message }) => message)
-    );
+    expect(compactRequest!.messages.slice(0, requestPrefix.length)).toEqual(requestPrefix);
     expect(
       normalRequests[1]!.messages.filter((message) =>
         message.content.includes('CURRENT_COMPACT_RULE')
@@ -3863,7 +3865,7 @@ describe('agent runtime', () => {
     ]);
     expect(normalRequests[1]?.images).toBeUndefined();
     expect(normalRequests[1]?.messages.flatMap((message) => message.images ?? [])).toMatchObject([
-      { mimeType: 'image/png', dataBase64: imageBase64 }
+      { mimeType: 'image/png', dataBase64: pendingImageBase64 }
     ]);
     await agent.dispose();
     const store = await JsonlSessionStore.open(home);
@@ -5076,7 +5078,25 @@ describe('agent runtime', () => {
         mode: 'normal',
         host: new LocalAgentHost({ homeDirectory: home, workspace }),
         models: [visionModel, textCompactModel],
-        defaultModelId: visionModel.id
+        defaultModelId: visionModel.id,
+        extensions: [
+          {
+            id: 'compact-media-hook',
+            apiVersion: '1.0',
+            attachSession(context) {
+              context.hooks.intercept('model.request', (request, _call, next) =>
+                next(
+                  request.modelId === textCompactModel.id
+                    ? {
+                        ...request,
+                        images: [{ mimeType: 'image/png', dataBase64: imageBase64 }]
+                      }
+                    : request
+                )
+              );
+            }
+          }
+        ]
       },
       (configuration) => ({
         configuration,

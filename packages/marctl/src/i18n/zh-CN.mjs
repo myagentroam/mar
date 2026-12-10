@@ -104,12 +104,14 @@ ${configurationHelp}
     [--] <query>
   {program} history [<id>]
     (--message-ref <ref> | --segment-id <id> --item-id <id>) [--json]
+    [--query=<关键词>]
 
 输入与结果：
   搜索默认只查当前会话；--all 查询授权工作区内全部已知会话（含子会话）。
   没有当前会话时须用 --session 或 --all。默认最多返回 20 条，
   partial 表示覆盖不完整，truncated 表示输出受限。
   搜索 --help 等字面文本时，用 -- 结束选项解析；选项放在 -- 前。
+  有历史锚点时，用 --query=<关键词> 保留正文片段中的匹配。
   在回复中加入可点击的 mar-session 引用，详见 Workbench 文档。
   Agent 内调用 start 时，省略 --runner 则沿用调用方的 Agent 类型。
   从终端调用时须指定 --runner 或 --parent。

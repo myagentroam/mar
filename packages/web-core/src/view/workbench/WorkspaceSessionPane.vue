@@ -40,7 +40,6 @@ const props = defineProps<{
   asideExpanded?: boolean;
   asideDisabled?: boolean;
   currentHistorySearchReady?: boolean | undefined;
-  currentHistorySearchOpen?: boolean;
   treeOpenSessionId?: string | undefined;
   treeSummaries?: readonly NavigationSummary[] | undefined;
   treeStatus?: 'idle' | 'loading' | 'ready' | 'failed';
@@ -196,7 +195,6 @@ onBeforeUnmount(() => {
         :aside-expanded="asideExpanded"
         :aside-disabled="asideDisabled"
         :current-history-search-ready="currentHistorySearchReady"
-        :current-history-search-open="currentHistorySearchOpen"
         :runner-icon="runnerBrandIcon"
         :session-title="sessionTitle"
         :content-search-ready="controller.filesReady.value"

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   marctlHistorySearchInputSchema,
   marctlHistorySearchPageSchema,
+  marctlHistoryQuerySchema,
   marctlHistoryWindowSchema,
   sessionHistoryWindowInputSchema
 } from '@myagentroam/protocol';
@@ -10,7 +11,7 @@ import type { MarctlCredentialSource } from './marctl-user-credentials.js';
 
 export const historySearchCommandSchema = z.strictObject({
   action: z.literal('search'),
-  query: marctlHistorySearchInputSchema.shape.query.regex(/^[^\r\n]+$/u),
+  query: marctlHistoryQuerySchema,
   sessionId: marctlHistorySearchInputSchema.shape.sessionId,
   scan: marctlHistorySearchInputSchema.shape.scan
     .innerType()
@@ -24,7 +25,7 @@ export const historySearchCommandSchema = z.strictObject({
 export const historyWindowCommandSchema = sessionHistoryWindowInputSchema
   .innerType()
   .omit({ workspaceId: true, cursor: true })
-  .extend({ action: z.literal('history.window') })
+  .extend({ action: z.literal('history.window'), query: marctlHistoryQuerySchema.optional() })
   .strict();
 
 type HistoryRelay = (
@@ -83,7 +84,10 @@ export async function relayHistoryWindow(
     { ...anchorRequest, view: 'marctl', sessionId },
     30_000
   );
-  const { anchor, messages } = projection(marctlHistoryWindowSchema, result);
+  const { anchor, messages, queryMatched } = projection(marctlHistoryWindowSchema, result);
+  // Older Nodes can ignore the optional input but cannot acknowledge a focused read.
+  if (anchorRequest.query !== undefined && queryMatched === undefined)
+    throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
   if (
     anchorRequest.segmentId !== undefined &&
     (anchor.segmentId !== anchorRequest.segmentId || anchor.itemId !== anchorRequest.itemId)
@@ -94,7 +98,12 @@ export async function relayHistoryWindow(
   );
   if (position < 0 || position > 3 || messages.length - position > 4)
     throw new Error('NODE_RESPONSE_INVALID');
-  return { sessionId, anchor, messages };
+  return {
+    sessionId,
+    anchor,
+    messages,
+    ...(anchorRequest.query === undefined ? {} : { queryMatched })
+  };
 }
 
 function projection<T>(schema: z.ZodType<T>, result: unknown): T {

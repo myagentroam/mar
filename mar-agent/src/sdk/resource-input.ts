@@ -30,9 +30,22 @@ interface Entry {
   active: boolean;
   rollout: number;
 }
+interface ImageSlot {
+  entry: Entry;
+  evicted: boolean;
+}
 interface Options {
   records?: readonly SessionRecord[];
   persist?: (state: InlineMediaState) => Promise<void>;
+}
+
+async function mapInOrder<T, R>(
+  items: readonly T[],
+  project: (value: T, index: number) => Promise<R>
+) {
+  const result: R[] = [];
+  for (const [index, item] of items.entries()) result.push(await project(item, index));
+  return result;
 }
 
 function releasedImageNotice(
@@ -233,55 +246,133 @@ export class ResourceInputProjection {
   ): Promise<ModelRequest> {
     this.observe(canonicalMessages);
     const through = this.#entries.length - 1;
+    const result = await this.#prepare(request, mirroredImages, (message, index) =>
+      this.#slot(message, index)
+    );
+    this.#candidates.set(result.messages, through);
+    return result;
+  }
+
+  #slot(message: ModelMessage, index: number): ImageSlot | undefined {
+    const position = this.#sources.get(inlineMediaSource(message))?.[index];
+    if (position !== undefined)
+      return { entry: this.#entries[position]!, evicted: position <= this.#evicted };
+  }
+
+  /** Native Compact must replay the same visual prefix without observing or accepting a round. */
+  captureReplay(messages: readonly ModelMessage[]) {
+    const references = structuredClone(messages);
+    const evicted = this.#evicted;
+    const sources = new Map<Source, Array<ImageSlot | undefined>>();
+    let hasOmissions = false;
+    const visibleMessages = references.map((message, index) => {
+      const original = messages[index]!;
+      if (!original.images?.length) return message;
+      sources.set(
+        inlineMediaSource(message),
+        original.images.map((_, imageIndex) => {
+          const slot = this.#slot(original, imageIndex);
+          return slot && { ...slot, entry: { ...slot.entry } };
+        })
+      );
+      // For the preflight only. Materialization must resolve the original image indices,
+      // not the renumbered observations and images produced by the reference-only view.
+      const visible = this.#historyView([original], evicted)[0]!;
+      if (visible.images?.length === original.images.length) return message;
+      hasOmissions = true;
+      return structuredClone(visible);
+    });
+    const assertWindow = () => {
+      if (sources.size && this.#evicted !== evicted)
+        throw new AgentError(
+          'MAR_AGENT_COMPACT_STALE',
+          'The compaction visual window has changed.'
+        );
+    };
+    return {
+      messages: references,
+      ...(hasOmissions ? { visibleMessages } : {}),
+      assertCurrent: assertWindow,
+      prepare: async (request: ModelRequest, signal?: AbortSignal) => {
+        // Do not rewrite the captured prefix or reopen evicted images if GC wins the race.
+        signal?.throwIfAborted();
+        assertWindow();
+        const reads = new Map<string, ReturnType<SessionStore['readResource']>>();
+        let loadedBytes = 0;
+        const prepared = await this.#prepare(
+          request,
+          [],
+          (message, index) => sources.get(inlineMediaSource(message))?.[index],
+          (id) => {
+            signal?.throwIfAborted();
+            assertWindow();
+            let pending = reads.get(id);
+            if (!pending) {
+              pending = (
+                this.#resourceReads.get(id) ?? this.store.readResource(this.sessionId, id)
+              ).then((resource) => {
+                // A URL history may never have been constrained by the inline window. Bound
+                // distinct backing bytes here; adapters still check the exact encoded request.
+                if (resource?.dataBase64) loadedBytes += inlineMediaBytes(resource);
+                if (loadedBytes > policy.requestInlineMediaHardLimit) inlineMediaLimit();
+                return resource;
+              });
+              reads.set(id, pending);
+            }
+            return pending;
+          }
+        );
+        assertWindow();
+        return prepared;
+      }
+    };
+  }
+
+  async #prepare(
+    request: ModelRequest,
+    mirroredImages: readonly ModelImage[],
+    slotFor: (message: ModelMessage, index: number) => ImageSlot | undefined,
+    replayRead?: (id: string) => ReturnType<SessionStore['readResource']>
+  ): Promise<ModelRequest> {
+    // Unlike ordinary requests, replay has not gone through dispatch-time media GC.
+    const map: typeof mapInOrder = replayRead
+      ? mapInOrder
+      : (items, project) => Promise.all(items.map(project));
     const cached = new Map<Entry | ModelImage, Promise<ModelImage | undefined>>();
     const project = (image: ModelImage, entry?: Entry) => {
       const key = entry && isDeepStrictEqual(entry.image, image) ? entry : image;
       let value = cached.get(key);
-      if (!value) cached.set(key, (value = this.#project(image, entry)));
+      if (!value) cached.set(key, (value = this.#project(image, entry, replayRead)));
       return value;
     };
     const top = (request.images ?? []).filter(
       (image) => !mirroredImages.some((mirror) => isDeepStrictEqual(image, mirror))
     );
-    const evicted = this.#evicted;
-    const messages = await Promise.all(
-      request.messages.map(async (message) => {
-        if (!message.images?.length) return message;
-        const removed = new Set<number>();
-        const unavailable = new Set<number>();
-        const images: ModelImage[] = [];
-        await Promise.all(
-          message.images.map(async (image, index) => {
-            const position = this.#sources.get(inlineMediaSource(message))?.[index];
-            const entry = position === undefined ? undefined : this.#entries[position];
-            const original = entry?.image;
-            if (
-              !this.useResourceUrl &&
-              position !== undefined &&
-              position <= evicted &&
-              isDeepStrictEqual(original, image)
-            )
-              removed.add(index);
-            else {
-              const projected = await project(image, entry);
-              if (projected) images[index] = projected;
-              else {
-                removed.add(index);
-                unavailable.add(index);
-              }
-            }
-          })
-        );
-        return projectRetainedImages(message, images, removed, unavailable);
-      })
-    );
+    const messages = await map(request.messages, async (message) => {
+      if (!message.images?.length) return message;
+      const removed = new Set<number>();
+      const unavailable = new Set<number>();
+      const images: ModelImage[] = [];
+      await map(message.images, async (image, index) => {
+        const slot = slotFor(message, index);
+        if (!this.useResourceUrl && slot?.evicted && isDeepStrictEqual(slot.entry.image, image))
+          removed.add(index);
+        else {
+          const projected = await project(image, slot?.entry);
+          if (projected) images[index] = projected;
+          else {
+            removed.add(index);
+            unavailable.add(index);
+          }
+        }
+      });
+      return projectRetainedImages(message, images, removed, unavailable);
+    });
     const { images: _topImages, ...retained } = request;
-    const images = (await Promise.all(top.map((image) => project(image)))).filter(
+    const images = (await map(top, (image) => project(image))).filter(
       (image): image is ModelImage => image !== undefined
     );
-    const result = { ...retained, messages, ...(images.length ? { images } : {}) };
-    this.#candidates.set(result.messages, through);
-    return result;
+    return { ...retained, messages, ...(images.length ? { images } : {}) };
   }
 
   async complete(request: ModelRequest): Promise<void> {
@@ -434,32 +525,39 @@ export class ResourceInputProjection {
     return pending;
   }
 
-  async #project(image: ModelImage, entry?: Entry): Promise<ModelImage | undefined> {
+  async #project(
+    image: ModelImage,
+    entry?: Entry,
+    readBytes = (id: string) => this.#readBytes(id)
+  ): Promise<ModelImage | undefined> {
     const original = entry && isDeepStrictEqual(entry.image, image);
     if (original && entry.unavailable) return undefined;
+    const { mimeType, resourceInputVersion, resourceId, byteSize, url, urlExpiresAt, dataBase64 } =
+      image;
+    // The hot input may carry a display filename that is not part of the model prefix.
+    const reference = {
+      mimeType,
+      ...(resourceInputVersion === undefined ? {} : { resourceInputVersion }),
+      ...(resourceId === undefined ? {} : { resourceId }),
+      ...(byteSize === undefined ? {} : { byteSize })
+    };
     if (this.useResourceUrl) {
-      if (!isModelImageUrl(image.url))
+      if (!isModelImageUrl(url))
         throw new AgentError('MAR_AGENT_RESOURCE_URL_UNAVAILABLE', 'Resource URL is unavailable.');
-      const { dataBase64: _bytes, ...reference } = image;
-      return reference;
+      return { ...reference, url, ...(urlExpiresAt === undefined ? {} : { urlExpiresAt }) };
     }
-    let bytes;
+    let pixels = dataBase64;
     try {
-      bytes =
-        image.dataBase64 !== undefined
-          ? image
-          : image.resourceId === undefined
-            ? undefined
-            : await this.#readBytes(image.resourceId);
+      if (pixels === undefined && resourceId !== undefined)
+        pixels = (await readBytes(resourceId))?.dataBase64;
     } catch (error) {
       if (!(error instanceof AgentError) || error.code !== 'MAR_AGENT_IMAGE_UNAVAILABLE')
         throw error;
     }
-    if (!bytes?.dataBase64) {
+    if (!pixels) {
       if (original) entry.unavailable = true;
       return undefined;
     }
-    const { url: _url, urlExpiresAt: _expires, ...reference } = image;
-    return { ...reference, dataBase64: bytes.dataBase64 };
+    return { ...reference, dataBase64: pixels };
   }
 }

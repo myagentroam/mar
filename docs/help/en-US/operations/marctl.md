@@ -78,13 +78,16 @@ marctl agents search 'Node Connection' --session <session-id> --json
 marctl agents search 'Node Connection' --all --json
 marctl agents search --all --json -- --help
 marctl agents history <session-id> --message-ref <ref> --json
+marctl agents history <session-id> --message-ref <ref> --query='Node Connection' --json
 ```
 
 Search defaults to the current Session. Use `--session` to search a specific Session or `--all` to search all known Sessions in the authorized Workspace, including children. Without a current Session, choose one explicitly. Search uses the same authorization as `agents history`. The default limit is 20 hits; set `--limit` to any value from 1 to 100. `partial` means coverage was incomplete; `truncated` means results were omitted or scanning stopped at the output limit.
 
 Open a hit using its `sessionId` and `messageRef`. If the hit contains `segmentId` and `itemId` instead, use `--segment-id <id> --item-id <id>`. This returns the hit and nearby public messages; ordinary history pagination is unchanged.
 
-In a workbench Agent reply, use a [`mar-session` reference card](../workbench/conversation.md#session-reference-cards) to link a hit. Use its `title`, `sessionId`, and message anchor along with `MAR_CTL_NODE_ID` and `MAR_CTL_WORKSPACE_ID` from the authorized environment. Clicking the card opens the hit in Aside within the current Workspace. The CLI JSON output is unchanged.
+An anchored read returns at most 4,000 UTF-16 code units per message. Pass the original search term with `--query` to read around a match beyond the beginning of a long message. `queryMatched: false` means the current message text did not contain the term, so the result shows the beginning instead. `truncated` still indicates that the result omits part of the message.
+
+In a workbench Agent reply, use a [`mar-session` reference card](../workbench/conversation.md#session-reference-cards) to link a hit. Use its `title`, `sessionId`, and message anchor along with `MAR_CTL_NODE_ID` and `MAR_CTL_WORKSPACE_ID` from the authorized environment. If safe to share, join `snippet.before`, `snippet.match`, and `snippet.after` in order as the `excerpt`, and copy the `timestamp` as-is if known. Clicking the card opens the hit in Aside within the current Workspace.
 
 ## Scheduled tasks
 

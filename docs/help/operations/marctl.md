@@ -78,13 +78,16 @@ marctl agents search 'Node Connection' --session <session-id> --json
 marctl agents search 'Node Connection' --all --json
 marctl agents search --all --json -- --help
 marctl agents history <session-id> --message-ref <ref> --json
+marctl agents history <session-id> --message-ref <ref> --query='Node Connection' --json
 ```
 
 默认只搜当前会话。`--session` 只搜指定会话，`--all` 搜授权工作区内全部已知会话（含子会话）；没有当前会话时须明确选择其一。搜索与 `agents history` 沿用相同授权。默认最多返回 20 条，可用 `--limit` 调整（1–100）。`partial` 表示搜索未完整覆盖，`truncated` 表示有结果未返回或为限制输出而提前停止。
 
 使用命中的 `sessionId` 和 `messageRef` 打开原文；如果命中返回的是 `segmentId` 和 `itemId`，改用 `--segment-id <id> --item-id <id>`。定位读取只返回命中及附近的公开消息，不改变普通 history 的分页行为。
 
-在工作台的 Agent 回复中，可把命中写成 [`mar-session` 引用卡](../workbench/conversation.md#会话引用卡)。使用命中的 `title`、`sessionId` 和消息锚点，以及当前授权环境的 `MAR_CTL_NODE_ID`、`MAR_CTL_WORKSPACE_ID`。点击卡片会在当前工作区的右侧会话中定位；CLI 的 JSON 输出不变。
+定位读取的每条正文最多返回 4,000 个 UTF-16 单元。若要查看长消息中匹配位置的上下文，请用 `--query` 传入原搜索词，而不是只读开头。`queryMatched: false` 表示这条消息的当前正文里没有找到该词，此时返回消息开头；`truncated` 仍表示没有返回整条正文。
+
+在工作台的 Agent 回复中，可把命中写成 [`mar-session` 引用卡](../workbench/conversation.md#会话引用卡)。使用命中的 `title`、`sessionId` 和消息锚点，以及当前授权环境的 `MAR_CTL_NODE_ID`、`MAR_CTL_WORKSPACE_ID`。可按 `snippet.before`、`snippet.match`、`snippet.after` 的顺序合成安全的 `excerpt`，并原样带上已知的 `timestamp`。点击卡片会在当前工作区的侧栏中定位。
 
 ## 定时任务
 

@@ -475,7 +475,7 @@ describe('context GC planner', () => {
     expect(validateContextGcCheckpoint(fixture.values, checkpoint)).toBeDefined();
   });
 
-  it('evaluates from 50 percent and yields at the async Compact threshold', () => {
+  it('evaluates from 50 percent without yielding at the Compact watermarks', () => {
     const fixture = records();
     fixture.add('execution.header', {
       modelId: 'coding',
@@ -513,14 +513,15 @@ describe('context GC planner', () => {
         cacheWriteTokens: 0
       })?.stage
     ).toBe('UNIFIED');
-    expect(
-      plan(fixture.values, {
-        inputTokens: 8_500,
-        contextInputTokens: 8_500,
-        cacheReadTokens: 0,
-        cacheWriteTokens: 0
-      })
-    ).toBeUndefined();
+    for (const tokens of [8_500, 9_000, 10_000])
+      expect(
+        plan(fixture.values, {
+          inputTokens: tokens,
+          contextInputTokens: tokens,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0
+        })?.stage
+      ).toBe('UNIFIED');
   });
 
   it('protects a successful patch group until the protection period ends', () => {

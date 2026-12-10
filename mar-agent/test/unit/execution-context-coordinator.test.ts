@@ -43,6 +43,8 @@ function basePorts(): ConstructorParameters<typeof ExecutionContextCoordinator>[
     preparedId: () => undefined,
     canReclaim: () => false,
     prepareAutomatic: () => {},
+    publishHistory: (action) => action(),
+    onGc: () => {},
     activeProcesses: async () => new Set()
   };
 }
@@ -202,11 +204,12 @@ it.each([
   expect(run).not.toHaveBeenCalled();
 });
 
-it('prepares input and compact safety points before recording the environment', async () => {
+it('drains explicit Compact during input preparation and leaves automatic Compact until after request GC', async () => {
   const order: string[] = [];
   const ports = basePorts();
   const coordinator = new ExecutionContextCoordinator({
     ...ports,
+    contextGcMode: 'off',
     context: {
       ...ports.context,
       syncCatalogWorldState: async () => {
@@ -246,6 +249,13 @@ it('prepares input and compact safety points before recording the environment', 
       order.push('clock');
     }
   });
+  await coordinator.prepareRequestGc(
+    { request: { system: 's' }, toolScope: { tools: [] } },
+    [],
+    undefined,
+    undefined
+  );
+  await coordinator.ensureBudget();
   expect(order).toEqual([
     'mailbox',
     'session-context',
@@ -253,9 +263,9 @@ it('prepares input and compact safety points before recording the environment', 
     'world',
     'requests',
     'blocking',
-    'adopt',
     'world',
     'clock',
-    'environment'
+    'environment',
+    'adopt'
   ]);
 });

@@ -31,7 +31,7 @@ import {
   createExecutionCompactionFlight,
   type ExecutionCompactInput
 } from './execution-compaction-flight.js';
-import { restorePreparedCompact } from '../runtime/compaction/prepared.js';
+import { latestPreparedCompact } from '../session/prepared-compact.js';
 import { createExecutionCompaction } from './execution-compaction.js';
 import {
   ExecutionContextCoordinator,
@@ -261,6 +261,8 @@ export function createSessionExecutionFactory(ports: {
       ),
       controller = executionOwner.controller;
     const compactCoordinator = executionOwner.compact;
+    const publishHistory = <T>(action: () => Promise<T>) =>
+      compactCoordinator.publishHistory(action);
     const messageSources = new WeakMap<
       ModelMessage,
       import('../session/store/index.js').SessionRecord
@@ -292,17 +294,27 @@ export function createSessionExecutionFactory(ports: {
     sessionRuntime.registerExecution(executionOwner);
     const inputs = sessionInputs();
     let exhaustedModelAttempt: ExhaustedModelAttemptSummary | undefined;
+    // Compact-only diagnostics must not advance the writer boundary between GC planning
+    // and commit. Leave ordinary input appends and Host publication outside the lane.
+    const appendCompactDiagnostic = (record: Parameters<typeof store.append>[1]) =>
+      publishHistory(() => store.append(sessionId, record));
     const persistEvent = async (
       full: import('./types.js').AgentEvent,
       persistent: import('./types.js').AgentEvent,
       completedMessage?: ModelMessage
     ) => {
-      const record = await store.append(sessionId, {
+      const draft = {
         type: full.type,
         payload: persistent,
         executionId,
         turnId
-      });
+      };
+      const record =
+        full.type === 'context.compacting' ||
+        full.type === 'context.compact_failed' ||
+        (full.type === 'usage.updated' && full.purpose === 'compact')
+          ? await appendCompactDiagnostic(draft)
+          : await store.append(sessionId, draft);
       if (completedMessage) messageSources.set(completedMessage, record);
     };
     const eventPorts = {
@@ -334,12 +346,14 @@ export function createSessionExecutionFactory(ports: {
             };
         }
         const operation = executionOwner.orderEvent(async () => {
-          await store.append(sessionId, {
-            type: 'model.attempt',
+          const record = {
+            type: 'model.attempt' as const,
             payload: { purpose, ...diagnostic },
             executionId,
             turnId
-          });
+          };
+          if (purpose === 'COMPACTION') await appendCompactDiagnostic(record);
+          else await store.append(sessionId, record);
         });
         return operation;
       };
@@ -349,7 +363,7 @@ export function createSessionExecutionFactory(ports: {
     ) =>
       new CompactionOperation(signal, (progress) => {
         const operation = executionOwner.orderEvent(async () => {
-          await store.append(sessionId, {
+          await appendCompactDiagnostic({
             type: 'compact.progress',
             payload: { compactionId, ...progress },
             executionId,
@@ -413,10 +427,9 @@ export function createSessionExecutionFactory(ports: {
         );
         const restored = await restoreMessages(store, sessionId, contextRecords, {
           messageSources,
-          // Keep durable references for the retained tail; the Compact snapshot removes images.
+          // Restore references only; each request projects media from its visual window.
           includeImages: true
         });
-        let modelLifecycle!: ExecutionModelLifecycle;
         let applyCompactBoundary: (value: number) => void = () => {};
         const executionModelId = input.modelId ?? executionDefaultModelId;
         const selectedModel = executionModels.get(executionModelId)!;
@@ -488,7 +501,6 @@ export function createSessionExecutionFactory(ports: {
         let modelInputImages: ModelImage[] | undefined;
         const inputImageBytes = new Map<string, ModelImage>();
         const currentExecutionToolImages: ToolRuntimeImage[] = [];
-        let currentExecutionUserIndex: number | undefined;
         await emit({
           type: 'execution.started',
           mode,
@@ -639,7 +651,7 @@ export function createSessionExecutionFactory(ports: {
               })
           );
 
-        modelLifecycle = new ExecutionModelLifecycle({
+        const modelLifecycle = new ExecutionModelLifecycle({
           modelId: selectedModel.id,
           contextWindowTokens: selectedModel.contextWindowTokens,
           signal: controller.signal,
@@ -840,11 +852,8 @@ export function createSessionExecutionFactory(ports: {
                     { supportsImages: selectedModel.inputCapabilities.includes('IMAGE') }
                   )
                 : projectSessionRequestMessages(
-                    messages.map((message, index) =>
-                      index === currentExecutionUserIndex && modelInputImages?.length
-                        ? { ...message, images: modelInputImages }
-                        : message
-                    ),
+                    // The live projection owns attachment placement even after GC inserts history.
+                    messages,
                     modelContext.worldState.entries,
                     mode !== 'compact' && selectedModel.inputCapabilities.includes('IMAGE'),
                     baseTools().some((tool) => tool.name === 'code_exec'),
@@ -878,7 +887,6 @@ export function createSessionExecutionFactory(ports: {
                 metadata,
                 ...(modelInputImages?.length ? { images: modelInputImages } : {})
               });
-              currentExecutionUserIndex = messages.length - 1;
             }
           });
           if (!entered) return { inputHandled: true as const };
@@ -966,6 +974,9 @@ export function createSessionExecutionFactory(ports: {
             turnId
           });
           const contextGcMode = selectedModel.contextGcMode ?? 'off';
+          const compactBase = contextRecords.findLast(
+            (record) => compactSummaryFromCheckpoint(record) !== undefined
+          )?.recordId;
           const contextCoordinator = new ExecutionContextCoordinator({
             initialBoundary: restoredMessageCount,
             messages,
@@ -998,6 +1009,11 @@ export function createSessionExecutionFactory(ports: {
             preparedId: () => compactLeaf.preparedId(),
             canReclaim: () => compactLeaf.canReclaim(),
             prepareAutomatic: () => prepareAutomaticCompact(),
+            publishHistory,
+            onGc: () => {
+              compactLeaf.adoptGc();
+              modelLifecycle.invalidate();
+            },
             activeProcesses: async () => {
               const resources = await host.listSessionResources?.(sessionId).catch(() => undefined);
               return new Set(
@@ -1027,7 +1043,12 @@ export function createSessionExecutionFactory(ports: {
             modelContext,
             resourceInput,
             store,
-            prepared: restorePreparedCompact(contextRecords, contextualWorldStateGeneration),
+            history: {
+              base: compactBase,
+              prepared: latestPreparedCompact(contextRecords, contextualWorldStateGeneration)
+                ?.value,
+              lastPreparedCut: latestPreparedCompact(contextRecords, compactBase)?.value.cut
+            },
             coordinator: compactCoordinator,
             ensureCompactTailSource: () => sessionRuntime.ensureCompactTailSource(store),
             rollouts: modelContext.rollouts,
@@ -1048,7 +1069,7 @@ export function createSessionExecutionFactory(ports: {
               messages: projectSessionRequestMessages(
                 history,
                 worldEntries.filter(({ kind }) => kind !== 'provided-context'),
-                false,
+                selectedModel.inputCapabilities.includes('IMAGE'),
                 tools.some((tool) => tool.name === 'code_exec'),
                 permissionPolicy.mode === 'auto'
               ),
@@ -1098,17 +1119,8 @@ export function createSessionExecutionFactory(ports: {
             perform: performCompact,
             emit
           }));
-          let attemptedGeneration: string | null | undefined;
           prepareAutomaticCompact = () => {
-            const generation = modelContext.worldState.generation ?? null;
-            if (
-              compactCoordinator.pending ||
-              compactLeaf.preparedId() !== undefined ||
-              attemptedGeneration === generation ||
-              !compactLeaf.canPrepare()
-            )
-              return;
-            attemptedGeneration = generation;
+            if (compactCoordinator.pending || !compactLeaf.reservePreparation()) return;
             startCompact({
               async: true,
               speculative: true
@@ -1269,6 +1281,8 @@ export function createSessionExecutionFactory(ports: {
                 )
               )
                 return { retry: true as const };
+              // Automatic Compact always follows the final request's GC check, even with only hard-limit GC enabled.
+              if (await contextCoordinator.ensureBudget()) return { retry: true as const };
               const prepared = await resourceInput.prepare(
                 request,
                 candidateRequest.images,

@@ -17,6 +17,7 @@ import {
   type ModelRequest
 } from '../../src/model/contracts.js';
 import { ContextGcRuntime, tryCommitContextGc } from '../../src/runtime/context/gc-runtime.js';
+import { CompactCoordinator } from '../../src/runtime/compaction/coordinator.js';
 import { buildContextProjection } from '../../src/runtime/context/projection.js';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
 import { captureExecutionContext } from './support/checkpoint-context.js';
@@ -174,6 +175,254 @@ class ContextGcAdapter implements ModelAdapter {
 }
 
 describe('context GC runtime integration', () => {
+  it.each([
+    'ready',
+    'in-flight',
+    'finishing-during-gc',
+    'large-summary',
+    'insufficient-gc'
+  ] as const)('tries GC first at the install gate (%s)', async (scenario) => {
+    const home = await mkdtemp(join(tmpdir(), 'mar-gc-rolling-compact-'));
+    homes.push(home);
+    await writeFile(
+      join(home, 'large.txt'),
+      `before\n${'old context '.repeat(scenario === 'insufficient-gc' ? 30 : 2_000)}\n`
+    );
+    const ready = Promise.withResolvers<void>();
+    const generating = Promise.withResolvers<void>();
+    const finishSummary = Promise.withResolvers<void>();
+    const inFlight = scenario === 'in-flight' || scenario === 'finishing-during-gc';
+    const compactWrite = Promise.withResolvers<void>();
+    let gcCommitting = false;
+    const append = JsonlSessionStore.prototype.append;
+    vi.spyOn(JsonlSessionStore.prototype, 'append').mockImplementation(async function (
+      this: JsonlSessionStore,
+      ...args
+    ) {
+      const record = await append.apply(this, args);
+      if (record.type === 'compact.prepared') ready.resolve();
+      if (gcCommitting && record.type === 'compact.progress') compactWrite.resolve();
+      return record;
+    });
+    if (scenario === 'finishing-during-gc') {
+      const commitGc = JsonlSessionStore.prototype.commitContextGc;
+      vi.spyOn(JsonlSessionStore.prototype, 'commitContextGc').mockImplementation(async function (
+        this: JsonlSessionStore,
+        ...args
+      ) {
+        gcCommitting = true;
+        finishSummary.resolve();
+        // Let Compact either queue its diagnostic behind GC or (incorrectly) append first.
+        await compactWrite.promise;
+        gcCommitting = false;
+        return commitGc.apply(this, args);
+      });
+      const publish = CompactCoordinator.prototype.publishHistory;
+      vi.spyOn(CompactCoordinator.prototype, 'publishHistory').mockImplementation(function (
+        this: CompactCoordinator,
+        action
+      ) {
+        const pending = publish.call(this, action);
+        if (gcCommitting) compactWrite.resolve();
+        return pending;
+      });
+    }
+    let generations = 0;
+    const summary =
+      scenario === 'large-summary'
+        ? 'RWC snapshot includes prior tool evidence. '.repeat(600).trim()
+        : 'RWC snapshot: the file edit has already been applied.';
+    const hardGate = firstMatureRollout + 1;
+    const adapter = new (class extends ContextGcAdapter {
+      override async *start(request: ModelRequest): AsyncIterable<ModelEvent> {
+        const call = this.requests.length + 1;
+        if (call === hardGate) await (inFlight ? generating.promise : ready.promise);
+        if (call === hardGate + 1) {
+          finishSummary.resolve();
+          await ready.promise;
+        }
+        const tokens = call === firstMatureRollout ? 8_200 : call === hardGate ? 9_100 : 100;
+        for await (const event of super.start(request))
+          yield event.type === 'usage'
+            ? {
+                ...event,
+                usage: { ...event.usage, inputTokens: tokens, contextInputTokens: tokens }
+              }
+            : event;
+      }
+    })(model, 0, 'large.txt', { thought: false, finalCall: hardGate + 1 });
+    const gc = vi.spyOn(ContextGcRuntime.prototype, 'run');
+    const compactInputs: string[][] = [];
+    let extensionContext!: SessionExtensionContext;
+    const create = (selected: ModelAdapter = adapter) =>
+      createMarAgent(
+        {
+          mode: 'normal',
+          host: new LocalAgentHost({ homeDirectory: home, workspace: home }),
+          models: [model],
+          extensions: [
+            {
+              id: 'gc-rolling-summary',
+              apiVersion: '1.0',
+              attachSession(context) {
+                extensionContext = context;
+                context.hooks.intercept('compact.generate', async (input) => {
+                  generations++;
+                  compactInputs.push(input.messages.map(({ content }) => content));
+                  generating.resolve();
+                  if (inFlight) await finishSummary.promise;
+                  return { summary };
+                });
+              }
+            }
+          ]
+        },
+        () => selected
+      );
+    const agent = await create();
+    const session = await agent.createSession({ workspace: home });
+    try {
+      expect(await session.run({ prompt: 'Update the file.' }).result()).toMatchObject({
+        status: 'completed'
+      });
+      expect(gc).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ beforeCompact: true }));
+      expect(generations).toBe(1);
+      if (scenario === 'ready') {
+        const conversation = await extensionContext.session.messages({ view: 'conversation' });
+        expect(conversation.messages).toContainEqual(
+          expect.objectContaining({ role: 'user', content: 'Update the file.' })
+        );
+        expect(JSON.stringify(conversation)).not.toContain(summary);
+        expect(
+          JSON.stringify(await extensionContext.session.messages({ view: 'model' }))
+        ).toContain(summary);
+      }
+    } finally {
+      finishSummary.resolve();
+      await agent.dispose();
+    }
+    const store = await JsonlSessionStore.open(home);
+    try {
+      const { contextRecords } = await store.readExecutionState(session.id);
+      const checkpoint = contextRecords.filter((record) => record.type === 'context.gc.completed');
+      const outbound = adapter.requests[hardGate]!.messages;
+      const compact = contextRecords.find((record) => record.type === 'compact.completed');
+      if (scenario === 'insufficient-gc') {
+        expect(checkpoint).toHaveLength(0);
+        expect(compact?.payload).toMatchObject({ summary });
+        expect(
+          outbound.filter(
+            (message) => message.contextKind === 'summary' && message.content.includes(summary)
+          )
+        ).toHaveLength(1);
+        expect(outbound.some((message) => message.contextKind === 'historical_summary')).toBe(
+          false
+        );
+        return;
+      }
+      expect(checkpoint).toHaveLength(1);
+      expect(compact).toBeUndefined();
+      expect(JSON.stringify(await store.read(session.id))).toContain('old context old context');
+      const receipt = contextRecords.find((record) => record.type === 'compact.prepared')!;
+      const { cut } = receipt.payload as { cut: { recordId: string; occurrence: number } };
+      const sources = new WeakMap();
+      const restored = (
+        await restoreMessages(store, session.id, contextRecords, {
+          includeImages: false,
+          messageSources: sources
+        })
+      ).messages;
+      expect(JSON.stringify(outbound)).not.toContain('old context old context');
+      expect(JSON.stringify(restored)).toContain('Update the file.');
+      const summaryIndex = restored.findIndex((message) => message.content.includes(summary));
+      if (!inFlight) {
+        expect(checkpoint[0]!.payload).toMatchObject({ summaryReceipts: [receipt.sequence] });
+        expect(summaryIndex).toBeGreaterThan(0);
+        expect(sources.get(restored[summaryIndex - 1]!)?.recordId).toBe(cut.recordId);
+        expect(restored[summaryIndex]).toMatchObject({
+          role: 'user',
+          contextKind: 'historical_summary'
+        });
+        expect(outbound.filter((message) => message.content.includes(summary))).toEqual([
+          restored[summaryIndex]
+        ]);
+        expect(restored.filter((message) => message.content.includes(summary))).toHaveLength(1);
+      } else {
+        expect(receipt.sequence).toBeGreaterThan(checkpoint[0]!.sequence);
+        expect(receipt.payload).toMatchObject({ generation: checkpoint[0]!.recordId, summary });
+        expect(summaryIndex).toBe(-1);
+        expect(JSON.stringify(outbound)).not.toContain(summary);
+      }
+    } finally {
+      await store.close();
+    }
+    if (scenario === 'ready') {
+      const reopened = await create();
+      try {
+        const resumed = await reopened.openSession(session.id);
+        expect(await resumed.compact().result()).toMatchObject({ status: 'completed' });
+        expect(generations).toBe(2);
+        expect(compactInputs[1]!.filter((content) => content.includes(summary))).toHaveLength(1);
+      } finally {
+        await reopened.dispose();
+      }
+    } else if (scenario === 'in-flight') {
+      await writeFile(join(home, 'later.txt'), `before\n${'later tool history '.repeat(2_000)}\n`);
+      const later = new (class extends ContextGcAdapter {
+        override async *start(request: ModelRequest): AsyncIterable<ModelEvent> {
+          for await (const event of super.start(request))
+            yield event.type === 'client_tool.call'
+              ? { ...event, callId: `later-${event.callId}` }
+              : event;
+        }
+      })(model, 0, 'later.txt');
+      const reopened = await create(later);
+      try {
+        const resumed = await reopened.openSession(session.id);
+        expect(await resumed.run({ prompt: 'Update the other file.' }).result()).toMatchObject({
+          status: 'completed'
+        });
+        expect(generations).toBe(1);
+        const notes = (request: ModelRequest) =>
+          request.messages.filter((message) => message.contextKind === 'historical_summary');
+        expect(later.requests.slice(0, -1).flatMap(notes)).toEqual([]);
+        expect(notes(later.requests.at(-1)!)).toEqual([
+          expect.objectContaining({ content: expect.stringContaining(summary) })
+        ]);
+      } finally {
+        await reopened.dispose();
+      }
+      const recovered = await JsonlSessionStore.open(home);
+      try {
+        const { contextRecords } = await recovered.readExecutionState(session.id);
+        const checkpoints = contextRecords.filter(
+          (record) => record.type === 'context.gc.completed'
+        );
+        const receipt = contextRecords.find((record) => record.type === 'compact.prepared')!;
+        const cut = (receipt.payload as { cut: { recordId: string } }).cut;
+        expect(checkpoints).toHaveLength(2);
+        expect(checkpoints[0]!.payload).not.toHaveProperty('summaryReceipts');
+        expect(checkpoints[1]!.payload).toMatchObject({ summaryReceipts: [receipt.sequence] });
+        expect(contextRecords.some((record) => record.type === 'compact.completed')).toBe(false);
+        const sources = new WeakMap();
+        const { messages } = await restoreMessages(recovered, session.id, contextRecords, {
+          includeImages: false,
+          messageSources: sources
+        });
+        const inserted = messages.findIndex(
+          (message) => message.contextKind === 'historical_summary'
+        );
+        expect(inserted).toBeGreaterThan(0);
+        expect(sources.get(messages[inserted - 1]!)?.recordId).toBe(cut.recordId);
+        expect(
+          messages.filter((message) => message.contextKind === 'historical_summary')
+        ).toHaveLength(1);
+      } finally {
+        await recovered.close();
+      }
+    }
+  });
+
   it('keeps only current loaded Skill guidance across a committed GC and reopen', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mar-gc-loaded-skill-'));
     homes.push(home);
@@ -613,9 +862,17 @@ describe('context GC runtime integration', () => {
     }
   });
 
-  it.each([0, 4_999, 8_500, 9_000, 10_000, NaN])(
-    'does not read history or acquire resources outside the GC window: %s',
-    async (contextInputTokens) => {
+  it.each([
+    [0, 0],
+    [4_999, 0],
+    [5_000, 1],
+    [8_500, 1],
+    [9_000, 1],
+    [10_000, 1],
+    [NaN, 0]
+  ])(
+    'reads history and resources only for valid usage at or above the GC floor (%s)',
+    async (contextInputTokens, reads) => {
       const home = await mkdtemp(join(tmpdir(), 'mar-context-gc-preflight-'));
       homes.push(home);
       const store = await JsonlSessionStore.open(home);
@@ -635,8 +892,8 @@ describe('context GC runtime integration', () => {
         getActiveProcessIds
       };
       await expect(tryCommitContextGc(input)).resolves.toBe(false);
-      expect(readState).not.toHaveBeenCalled();
-      expect(getActiveProcessIds).not.toHaveBeenCalled();
+      expect(readState).toHaveBeenCalledTimes(reads);
+      expect(getActiveProcessIds).toHaveBeenCalledTimes(reads);
       await store.close();
     }
   );
@@ -734,6 +991,9 @@ describe('context GC runtime integration', () => {
     runtime.skipRollout({ contextInputTokens: 4_000 }, input.contextWindowTokens);
     await runtime.run(input);
     expect(readState).toHaveBeenCalledTimes(16);
+    // The final check at the install gate ignores the current normal-GC backoff.
+    await runtime.run({ ...input, usage: { contextInputTokens: 9_100 }, beforeCompact: true });
+    expect(readState).toHaveBeenCalledTimes(17);
     await store.close();
   });
 

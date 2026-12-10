@@ -11,6 +11,7 @@ export interface CompactFlight {
 /** One generation and adoption lane, with installation released only by a safe checkpoint. */
 export class CompactCoordinator {
   readonly #owner = new AsyncLocalStorage<string>();
+  #historyPublication: Promise<unknown> = Promise.resolve();
   #flight:
     | (CompactFlight & {
         ready: Promise<void>;
@@ -45,6 +46,17 @@ export class CompactCoordinator {
   get unfinishedSpeculationId(): string | undefined {
     const flight = this.#flight;
     return flight?.speculative && !flight.settled ? flight.id : undefined;
+  }
+
+  /** Order Compact receipts and diagnostics against GC, without locking generation or input appends. */
+  async publishHistory<T>(action: () => Promise<T>): Promise<T> {
+    const pending = this.#historyPublication.catch(() => undefined).then(action);
+    this.#historyPublication = pending;
+    try {
+      return await pending;
+    } finally {
+      if (this.#historyPublication === pending) this.#historyPublication = Promise.resolve();
+    }
   }
 
   assertNotReentrant(): void {

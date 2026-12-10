@@ -24,7 +24,6 @@ const props = defineProps<{
   readonly asideExpanded?: boolean;
   readonly asideDisabled?: boolean;
   readonly currentHistorySearchReady?: boolean | undefined;
-  readonly currentHistorySearchOpen?: boolean;
   readonly contentSearchReady: boolean;
   readonly runnerIcon: (runner: RunnerId) => string;
   readonly sessionTitle: (session: Session) => string;
@@ -121,8 +120,6 @@ const asideLabel = computed(() =>
         class="mar-icon-button mar-icon-action conversation-header-tool"
         v-tooltip="shortcutTooltip(historySearchLabel, workspaceKeys.currentSessionFind)"
         :aria-label="historySearchLabel"
-        :aria-controls="asideControls"
-        :aria-expanded="currentHistorySearchOpen ?? false"
         :aria-keyshortcuts="
           workspaceKeys.currentSessionFind.map((key) => shortcutKeyLabel(key, true)).join(' ')
         "

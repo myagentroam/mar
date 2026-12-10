@@ -1951,6 +1951,9 @@ export class JsonlSessionStore implements SessionStore {
           );
         const payload: ContextGcCheckpointPayload = {
           ...structuredClone(draft),
+          ...(draft.summaryReceipts === undefined && previous?.payload.summaryReceipts !== undefined
+            ? { summaryReceipts: previous.payload.summaryReceipts }
+            : {}),
           checkpointId: randomUUID(),
           generation: (previous?.payload.generation ?? 0) + 1,
           replacements
@@ -1969,7 +1972,8 @@ export class JsonlSessionStore implements SessionStore {
             records,
             candidate,
             meta.workspace,
-            previous?.payload.replacements
+            previous?.payload.replacements,
+            previous?.payload.summaryReceipts
           ) === undefined
         )
           throw new AgentError(

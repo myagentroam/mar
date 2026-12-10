@@ -20,9 +20,15 @@ import {
 import type { CompactionOperation } from './operation.js';
 
 interface CompactionSnapshot {
-  // Durable evidence excludes runtime-only context; requestMessages is its captured model projection.
+  // Durable evidence excludes runtime-only context; nativeRequest is its captured model projection.
   readonly history: readonly ModelMessage[];
-  readonly requestMessages: readonly ModelMessage[];
+  readonly nativeRequest: {
+    readonly messages: readonly ModelMessage[];
+    readonly visibleMessages?: readonly ModelMessage[];
+    // Present only when the selected model accepts historical images.
+    prepare?(request: ModelRequest, signal: AbortSignal): Promise<ModelRequest>;
+    assertCurrent?(): void;
+  };
   readonly system: string;
   readonly systemBlocks?: ModelRequest['systemBlocks'];
   readonly tools: readonly ClientToolDefinition[];
@@ -59,9 +65,8 @@ export async function generateCompactionCandidate(
   dependencies: CompactionGeneration
 ): Promise<ExtensionCompactResult> {
   const { operation, turn } = dependencies;
-  const nativeMessages = buildNativeCompactionMessages(snapshot.requestMessages, {
-    ...(snapshot.focus === undefined ? {} : { focus: snapshot.focus })
-  });
+  const focus = snapshot.focus === undefined ? {} : { focus: snapshot.focus };
+  const nativeMessages = buildNativeCompactionMessages(snapshot.nativeRequest.messages, focus);
   const overhead = estimatedRequestTokens(
     snapshot.system,
     buildCompactionMessages(''),
@@ -69,7 +74,13 @@ export async function generateCompactionCandidate(
   );
   const inputTokens = Math.max(0, snapshot.contextWindowTokens - overhead);
   let usingNativeMessages = shouldUseNativeCompaction({
-    estimatedRequestTokens: estimatedRequestTokens(snapshot.system, nativeMessages, snapshot.tools),
+    estimatedRequestTokens: estimatedRequestTokens(
+      snapshot.system,
+      snapshot.nativeRequest.visibleMessages
+        ? buildNativeCompactionMessages(snapshot.nativeRequest.visibleMessages, focus)
+        : nativeMessages,
+      snapshot.tools
+    ),
     contextWindowTokens: snapshot.contextWindowTokens,
     latestUsage: snapshot.latestUsage,
     historyMessages: snapshot.history,
@@ -104,7 +115,7 @@ export async function generateCompactionCandidate(
     let summary = '';
     let usage: ModelUsage | undefined;
     try {
-      const request: ModelRequest = {
+      let request: ModelRequest = {
         ...(await dependencies.transformRequest({
           retryState,
           system: snapshot.system,
@@ -120,8 +131,26 @@ export async function generateCompactionCandidate(
         toolChoice: 'none',
         preserveToolChoiceForCache: usingNativeMessages
       };
+      const media = usingNativeMessages ? snapshot.nativeRequest.prepare : undefined;
+      if (media) {
+        // The synthetic control row is not historical evidence, even after middleware rewrites it.
+        request.messages = request.messages.map((message) =>
+          message.contextKind === 'compact_control' ? textOnlyMessage(message) : message
+        );
+        request = await operation.generate((signal) => media(request, signal));
+      } else request = textOnlyRequest(request);
       for await (const event of dependencies.stream(
-        (signal) => operation.start({ start: (request) => turn.start(request, signal) }, request),
+        (signal) =>
+          operation.start(
+            {
+              start: (request) => {
+                // STARTED publication can yield to visual GC after materialization.
+                if (usingNativeMessages) snapshot.nativeRequest.assertCurrent?.();
+                return turn.start(request, signal);
+              }
+            },
+            request
+          ),
         operation.signal
       )) {
         if (event.type === 'text.completed' && (event.phase ?? 'final_answer') === 'final_answer')
@@ -137,7 +166,11 @@ export async function generateCompactionCandidate(
       }
     } catch (error) {
       if (await recoverModelStream(error, retryState, operation.signal)) continue;
-      if (isProviderContextOverflow(error) && usingNativeMessages) {
+      if (
+        usingNativeMessages &&
+        (isProviderContextOverflow(error) ||
+          (error instanceof AgentError && error.code === 'MAR_AGENT_INLINE_MEDIA_LIMIT'))
+      ) {
         usingNativeMessages = false;
         messages = fallbackMessages();
         retryState.attempts = 0;
@@ -155,4 +188,25 @@ export async function generateCompactionCandidate(
     // User excerpts without the actions and corrections they prompted can mislead continuation.
     return { summary, ...(usage === undefined ? {} : { usage }) };
   }
+}
+
+function textOnlyRequest(request: ModelRequest): ModelRequest {
+  const { images: _images, ...text } = request;
+  return {
+    ...text,
+    // Middleware may rewrite text, but cannot re-enable media on a text-only attempt.
+    messages: text.messages.map(textOnlyMessage)
+  };
+}
+
+function textOnlyMessage(message: ModelMessage): ModelMessage {
+  if (!message.images && !message.contentParts?.some((part) => part.type === 'image'))
+    return message;
+  const { images: _images, contentParts, ...row } = message;
+  return {
+    ...row,
+    ...(contentParts === undefined
+      ? {}
+      : { contentParts: contentParts.filter((part) => part.type === 'text') })
+  };
 }

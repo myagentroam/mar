@@ -50,6 +50,7 @@ import {
   type ContextGcSubagentSnapshot
 } from './context-gc-subagent.js';
 import type { SessionRecord } from './record-contract.js';
+import { gcCompactSummaryReceipt } from './prepared-compact.js';
 import type {
   ContextGcPlatform,
   ContextGcEconomicsPolicy,
@@ -203,13 +204,22 @@ export function parseContextGcCheckpoint(
 ): ContextGcCheckpointPayload | undefined {
   if (record?.type !== 'context.gc.completed' || !isRecord(record.payload)) return undefined;
   const payload = record.payload;
+  const boundarySequence = payload.boundarySequence;
   if (
     payload.version !== CONTEXT_GC_CHECKPOINT_VERSION ||
     !isNonemptyString(payload.checkpointId) ||
     !isPositiveInteger(payload.generation) ||
     !isContextGcBase(payload.base) ||
-    !isPositiveInteger(payload.boundarySequence) ||
+    !isPositiveInteger(boundarySequence) ||
     !Array.isArray(payload.replacements) ||
+    (payload.summaryReceipts !== undefined &&
+      (!Array.isArray(payload.summaryReceipts) ||
+        !payload.summaryReceipts.every(
+          (value, index, values) =>
+            isPositiveInteger(value) &&
+            value <= boundarySequence &&
+            value > (values[index - 1] ?? 0)
+        ))) ||
     (payload.replacements.length === 0 && payload.inlineMedia === undefined) ||
     !isContextGcTrigger(payload.trigger) ||
     (payload.economics !== undefined && !isContextGcEconomicsPolicy(payload.economics)) ||
@@ -228,6 +238,9 @@ export function parseContextGcCheckpoint(
     base: structuredClone(payload.base),
     boundarySequence: payload.boundarySequence,
     replacements,
+    ...(payload.summaryReceipts === undefined
+      ? {}
+      : { summaryReceipts: [...payload.summaryReceipts] }),
     trigger: structuredClone(payload.trigger),
     ...(payload.economics === undefined ? {} : { economics: structuredClone(payload.economics) }),
     metrics: structuredClone(payload.metrics),
@@ -241,7 +254,8 @@ export function validateContextGcCheckpoint(
   records: readonly SessionRecord[],
   record: SessionRecord,
   workspace = sessionWorkspace(records),
-  committedReplacements: readonly ContextGcReplacement[] = []
+  committedReplacements: readonly ContextGcReplacement[] = [],
+  committedSummaries: readonly number[] = []
 ): ContextGcCheckpointPayload | undefined {
   const payload = parseContextGcCheckpoint(record);
   if (!payload || payload.boundarySequence >= record.sequence) return undefined;
@@ -253,6 +267,18 @@ export function validateContextGcCheckpoint(
   if (payload.inlineMedia && !inlineMediaGcAnchored(records, payload.inlineMedia)) return undefined;
   const recordsBySequence = new Map(records.map((item) => [item.sequence, item]));
   if (!triggerMatchesRecords(records, recordsBySequence, payload)) return undefined;
+  const summaries = payload.summaryReceipts ?? [];
+  if (
+    summaries.length < committedSummaries.length ||
+    summaries.length > committedSummaries.length + 1 ||
+    !committedSummaries.every((sequence, index) => summaries[index] === sequence)
+  )
+    return undefined;
+  if (
+    summaries.length > committedSummaries.length &&
+    gcCompactSummaryReceipt(records, baseSequence, committedSummaries) !== summaries.at(-1)
+  )
+    return undefined;
   if (
     payload.trigger.usageSequence === null &&
     !isDeepStrictEqual(payload.replacements, committedReplacements)
@@ -1390,6 +1416,8 @@ function triggerMatchesRecords(
   for (const record of records) {
     if (record.sequence < baseSequence) continue;
     if (record.sequence > payload.boundarySequence) break;
+    // GC invalidates request usage, not model identity or the rollout protection clock.
+    if (record.type === 'context.gc.completed') latestMatchingUsageSequence = undefined;
     if (
       (record.type === 'execution.header' || record.type === 'compact.completed') &&
       isRecord(record.payload)

@@ -34,10 +34,16 @@ function nativeItem(protocol: AgentModelConfiguration['protocol'], index: number
       : { type: 'redacted_thinking', data: `opaque-${index}` };
 }
 
+const archiveCases = [
+  ['tool', 'standalone'],
+  ['input', 'standalone'],
+  ['tool', 'native']
+] as const;
+
 describe('Compact snapshot boundary through SDK and JSONL', () => {
-  it.each(['tool', 'input'] as const)(
-    'archives %s images in the snapshot without loading bytes during manual Compact',
-    async (source) => {
+  it.each(archiveCases)(
+    'keeps archived %s images readable after %s Compact without storing pixels in the checkpoint',
+    async (source, mode) => {
       const home = await mkdtemp(join(tmpdir(), 'mar-thinking-media-retention-'));
       homes.push(home);
       const workspace = join(home, 'workspace');
@@ -79,8 +85,8 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
                 apiVersion: '1.0',
                 attachSession(context) {
                   context.hooks.intercept('compact.generate', (input) => {
-                    expect(input.messages.every((message) => !message.images?.length)).toBe(true);
-                    return { summary: 'HANDOFF' };
+                    expect(input.messages.every((message) => !('images' in message))).toBe(true);
+                    return mode === 'standalone' ? { summary: 'HANDOFF' } : undefined;
                   });
                 }
               }
@@ -138,13 +144,22 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
               .result()
           ).status
         ).toBe('completed');
-      expect(requests.at(-1)!.messages.flatMap((message) => message.images ?? [])).toHaveLength(1);
-      const observed = requests.at(-1)!.messages.flatMap((message) => message.images ?? [])[0]!;
+      const ordinary = requests.at(-1)!;
+      const images = ordinary.messages.flatMap((message) => message.images ?? []);
+      expect(images).toHaveLength(1);
+      const observed = images[0]!;
       expect(observed.dataBase64).toBeTypeOf('string');
       expect(observed.resourceId).toBeTypeOf('string');
       const resourceReads = vi.spyOn(JsonlSessionStore.prototype, 'readResource');
       expect((await session.compact().result()).status).toBe('completed');
-      expect(resourceReads).not.toHaveBeenCalled();
+      if (mode === 'standalone') expect(resourceReads).not.toHaveBeenCalled();
+      else {
+        expect(resourceReads).toHaveBeenCalledExactlyOnceWith(session.id, observed.resourceId);
+        const native = requests.at(-1)!;
+        expect(native.toolChoice).toBe('none');
+        expect(ordinary.messages.some(({ role }) => role === 'provider')).toBe(true);
+        expect(native.messages.slice(0, ordinary.messages.length)).toEqual(ordinary.messages);
+      }
       const store = await JsonlSessionStore.open(home);
       try {
         const state = await store.readExecutionState(session.id);
@@ -155,6 +170,7 @@ describe('Compact snapshot boundary through SDK and JSONL', () => {
           (checkpoint.payload as { retainedModelContext?: ModelRequest['messages'] })
             .retainedModelContext ?? [];
         expect(retained.flatMap((message) => message.images ?? [])).toEqual([]);
+        expect(JSON.stringify(checkpoint.payload)).not.toContain('dataBase64');
         expect(await store.readResource(session.id, observed.resourceId!)).toEqual({
           mimeType: 'image/png',
           dataBase64: observed.dataBase64

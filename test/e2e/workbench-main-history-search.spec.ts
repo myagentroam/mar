@@ -10,6 +10,7 @@ import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
 // @test-covers packages/web-core/src/service/workspace-session-history-search-service.ts
 // @test-covers packages/web-core/src/service/conversation-history-highlight-service.ts
 // @test-covers packages/web-core/src/view/conversation/ConversationTimeline.vue
+// @test-covers packages/web-core/src/view/conversation/SessionReferenceCard.vue
 const sessionId = 'session-1';
 const needle = 'release checklist';
 const latest = 'Latest live message';
@@ -69,7 +70,8 @@ async function openWorkspace(
     filesAvailable = false,
     theme = 'daylight',
     nodeVersion = '0.16.25',
-    latestReply = latest
+    latestReply = latest,
+    linkedText
   }: {
     hitReady?: Promise<void>;
     retryReady?: Promise<void>;
@@ -79,6 +81,7 @@ async function openWorkspace(
     theme?: 'daylight' | 'dark';
     nodeVersion?: string;
     latestReply?: string;
+    linkedText?: string;
   } = {}
 ) {
   await mockConsoleApi(
@@ -231,7 +234,9 @@ async function openWorkspace(
     expect(params.get('messageRef')).toBe('persisted-message-ref');
     await hitReady;
     return json(route, {
-      segments: segments(1, 13),
+      segments: segments(1, 13, (index) =>
+        index === 7 && linkedText !== undefined ? linkedText : historyText(index)
+      ),
       anchor: { segmentId: 'segment-7', itemId: 'item-7' },
       beforeCursor: 'before',
       afterCursor: 'after'
@@ -340,6 +345,10 @@ for (const mobile of [false, true]) {
     await expect(workspaceScope).not.toBeChecked();
     const search = aside.getByRole('searchbox', { name: '搜索会话历史' });
     await expect(search).toBeFocused();
+    if (!mobile) {
+      await expect(find).not.toHaveAttribute('aria-expanded', /.+/u);
+      await expect(find).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    }
     await search.fill(needle);
     expect(scopedSearches).toBe(0);
     await search.press('Enter');
@@ -389,37 +398,174 @@ for (const mobile of [false, true]) {
 }
 
 for (const viewport of ['mobile', 'narrow desktop', 'desktop'] as const) {
-  test(`A Markdown session reference opens Aside directly on ${viewport}`, async ({ page }) => {
+  test(`A Markdown session reference opens Aside directly on ${viewport}`, async ({
+    page
+  }, testInfo) => {
     await page.setViewportSize({
       width: viewport === 'mobile' ? 390 : viewport === 'narrow desktop' ? 850 : 1440,
       height: 900
     });
-    const reference = {
-      title: 'Jump to planning notes',
+    const excerpt =
+      '让桌面和手机共用同一套文件夹图标。<folder> 在两端保持同样的尺寸，不需要为窄屏另外缩放。\n只调整图标尺寸，不改变文件列表的行高。';
+    const anchor = {
       nodeId: 'node-1',
       workspaceId: 'workspace-1',
       sessionId,
       messageRef: 'persisted-message-ref'
     };
+    const reference = {
+      ...anchor,
+      title: '修正移动端文件夹图标尺寸不一致问题',
+      excerpt,
+      timestamp: 1_800_000_007_000
+    };
+    const legacyTitle = 'web#ui#1';
+    const outsideTitle = 'Reference in another workspace';
+    const fence = (payload: object) => `\`\`\`mar-session\n${JSON.stringify(payload)}\n\`\`\``;
     await openWorkspace(page, {
       twoSessions: true,
       sessionAside: true,
-      latestReply: `\`\`\`mar-session\n${JSON.stringify(reference)}\n\`\`\``
+      theme: viewport === 'desktop' ? 'dark' : 'daylight',
+      linkedText: excerpt,
+      latestReply: [
+        '找到一条与这次调整直接相关的消息：',
+        fence(reference),
+        '也可以打开这条较早的引用：',
+        fence({ ...anchor, title: legacyTitle }),
+        ...(viewport === 'desktop'
+          ? [fence({ ...anchor, title: outsideTitle, workspaceId: 'other-workspace' })]
+          : [])
+      ].join('\n\n')
     });
     const searchRequests: string[] = [];
+    const historyRequests: string[] = [];
     page.on('request', (request) => {
       if (/\/session-history\/search(?:[/?]|$)/.test(request.url()))
         searchRequests.push(request.url());
+      if (new URL(request.url()).pathname.endsWith('/history/window'))
+        historyRequests.push(request.url());
     });
     if (viewport === 'mobile')
       await page.getByRole('button', { name: '打开会话列表', exact: true }).click();
     await page.locator('.session-row').filter({ hasText: 'Release planning' }).click();
     const main = page.locator('.workspace-grid > .conversation-panel');
     const aside = page.locator('.workspace-aside');
-    const card = main.getByRole('button', { name: reference.title, exact: true });
+    const name = `${reference.title}：在侧栏打开原消息`;
+    const card = main.getByRole('button', { name, exact: true });
+    const cards = main.locator('[data-session-reference-card]');
+    const block = cards.filter({ has: page.getByRole('button', { name, exact: true }) });
+    const excerptText = block.getByText(excerpt, { exact: true });
+    const actions = `${reference.title}：引用操作`;
+    const more = block.getByRole('button', { name: actions, exact: true });
+    const menu = page.getByRole('menu', { name: actions, exact: true });
+    const commands = ['在侧栏打开', '在主工作面打开', '复制摘录'] as const;
+    const openAside = menu.getByRole('menuitem', { name: commands[0], exact: true });
+    const openMain = menu.getByRole('menuitem', { name: commands[1], exact: true });
+    const copy = menu.getByRole('menuitem', { name: commands[2], exact: true });
+    const expectReferenceCommands = async () => {
+      await expect(menu.getByRole('menuitem')).toHaveText([...commands]);
+      for (const [item, icon] of [
+        [openAside, 'split'],
+        [openMain, 'conversation'],
+        [copy, 'copy']
+      ] as const) {
+        await expect(
+          item.locator(`svg[data-mar-icon="${icon}"][aria-hidden="true"]`)
+        ).toBeVisible();
+      }
+    };
+    const legacy = cards.filter({
+      has: page.getByRole('button', { name: `${legacyTitle}：在侧栏打开原消息`, exact: true })
+    });
     const hit = '[data-history-item="item-7"]';
 
-    await card.click();
+    await expect(excerptText).toBeVisible();
+    await expect(block.locator('folder')).toHaveCount(0);
+    await expect(block.locator('time')).toHaveAttribute(
+      'datetime',
+      new Date(reference.timestamp).toISOString()
+    );
+    await expect(legacy.getByText('这条引用未附摘录，可打开原消息查看。')).toBeVisible();
+    await expect(legacy.locator('time')).toHaveCount(0);
+    expect(await block.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+      true
+    );
+    expect(historyRequests).toEqual([]);
+    const reply = main.locator('.agent-markdown').filter({
+      has: page.getByRole('button', { name, exact: true })
+    });
+    if (viewport !== 'narrow desktop') {
+      await reply.screenshot({ path: testInfo.outputPath('session-reference-preview.png') });
+    }
+    if (viewport === 'desktop') {
+      await excerptText.click({ button: 'right' });
+      await expectReferenceCommands();
+      await reply.screenshot({
+        path: testInfo.outputPath('session-reference-menu.png'),
+        animations: 'disabled'
+      });
+      await openAside.press('Escape');
+      await expect(card).toBeFocused();
+
+      const selected = await excerptText.evaluate((element) => {
+        const selection = window.getSelection()!;
+        selection.selectAllChildren(element);
+        element.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        return selection.toString().trim();
+      });
+      expect(selected).toBe(excerpt);
+      await expect(menu).toBeHidden();
+      expect(historyRequests).toEqual([]);
+      await page.evaluate(() => window.getSelection()?.removeAllRanges());
+      await card.press('Enter');
+    } else if (viewport === 'mobile') {
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+      const legacyActions = `${legacyTitle}：引用操作`;
+      await legacy.getByRole('button', { name: legacyActions, exact: true }).click();
+      const legacyMenu = page.getByRole('menu', { name: legacyActions, exact: true });
+      await expect(legacyMenu.getByRole('menuitem')).toHaveText([...commands]);
+      await expect(
+        legacyMenu.getByRole('menuitem', { name: commands[2], exact: true })
+      ).toBeDisabled();
+      await more.click();
+      await expectReferenceCommands();
+      expect(historyRequests).toEqual([]);
+      await reply.screenshot({
+        path: testInfo.outputPath('session-reference-menu.png'),
+        animations: 'disabled'
+      });
+      await copy.click();
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(excerpt);
+      await expect(menu).toBeHidden();
+      expect(historyRequests).toEqual([]);
+      // Exercise the longer English label in the same mobile menu.
+      const syncLocale = (locale: 'zh-CN' | 'en-US') =>
+        page.evaluate((newValue) => {
+          const key = 'mar.locale.v2';
+          localStorage.setItem(key, newValue);
+          window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+        }, locale);
+      await syncLocale('en-US');
+      const englishActions = `${reference.title}: Reference actions`;
+      await main.getByRole('button', { name: englishActions, exact: true }).click();
+      const englishMenu = page.getByRole('menu', { name: englishActions, exact: true });
+      await expect(englishMenu.getByRole('menuitem')).toHaveText([
+        'Open Aside',
+        'Open Main',
+        'Copy excerpt'
+      ]);
+      await englishMenu.screenshot({
+        path: testInfo.outputPath('session-reference-menu-en-US.png'),
+        animations: 'disabled'
+      });
+      await englishMenu.getByRole('menuitem', { name: 'Open Aside', exact: true }).press('Escape');
+      await syncLocale('zh-CN');
+      await more.click();
+      await openAside.click();
+    } else {
+      await excerptText.click();
+    }
     if (viewport === 'narrow desktop') {
       // Hidden tabs may use the session ID until their detail is loaded.
       await expect(aside.locator('[role="tab"][aria-selected="true"]')).toHaveText(
@@ -428,13 +574,29 @@ for (const viewport of ['mobile', 'narrow desktop', 'desktop'] as const) {
       await expect(aside).toBeHidden();
       await expect(card).toBeVisible();
       await page.setViewportSize({ width: 1440, height: 900 });
-      await expect(aside.getByRole('button', { name: reference.title, exact: true })).toBeVisible();
+      await expect(aside.getByRole('button', { name, exact: true })).toBeVisible();
       await expect(aside.locator(hit)).toHaveCount(0);
       await card.click();
     }
     await expect(aside.locator(hit)).toBeInViewport();
     await expect(main.locator(hit)).toHaveCount(0);
     await expect(aside.getByRole('searchbox')).toBeHidden();
+    if (viewport === 'desktop') {
+      const outsideActions = `${outsideTitle}：引用操作`;
+      const initialRequests = historyRequests.length;
+      await main.getByRole('button', { name: outsideActions, exact: true }).click();
+      await page
+        .getByRole('menu', { name: outsideActions, exact: true })
+        .getByRole('menuitem', { name: commands[1], exact: true })
+        .click();
+      await expect(page.getByText('此会话不在当前工作区内。')).toBeVisible();
+      expect(historyRequests).toHaveLength(initialRequests);
+      await expect(main.locator(hit)).toHaveCount(0);
+      await more.click();
+      await openMain.click();
+      await expect(main.locator(hit)).toBeInViewport();
+      await expect(aside.locator(hit)).toBeVisible();
+    }
     expect(searchRequests).toEqual([]);
   });
 }

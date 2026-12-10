@@ -3942,9 +3942,13 @@ export const marctlHistorySearchPageSchema = sessionHistorySearchPageSchema.inne
   scan: sessionHistorySearchPageSchema.innerType().shape.scan.unwrap(),
   nextCursor: z.null()
 });
+export const marctlHistoryQuerySchema = sessionHistorySearchInputSchema
+  .innerType()
+  .shape.query.regex(/^[^\r\n]+$/u);
 export const marctlHistoryWindowSchema = z.object({
   view: z.literal('marctl'),
   anchor: sessionHistoryAnchorSchema,
+  queryMatched: z.boolean().optional(),
   messages: z
     .array(
       sessionHistoryAnchorSchema.extend({

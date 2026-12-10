@@ -70,11 +70,13 @@ describe('Node Workbench history projection and pagination', () => {
       runner: 'codex',
       cwd: other.path
     });
+    const lateContext = 'The historical NEEDLE marks the relevant conclusion.';
+    const childText = `x${'🙂'.repeat(3000)} ${lateContext} ${'🙂'.repeat(2100)}`;
     for (const session of [parent, child, foreign]) {
       const { run } = runtime.createMessageRun({
         sessionId: session.id,
         clientMessageId: 'message',
-        content: 'Historical needle'
+        content: session === child ? childText : 'Historical needle'
       });
       runtime.finishRun(run.id, 'SUCCEEDED');
     }
@@ -167,17 +169,47 @@ describe('Node Workbench history projection and pagination', () => {
     const [childHit] = await search(child.id);
     expect(childHit?.sessionId).toBe(child.id);
     await expect(search(foreign.id)).rejects.toThrow('SESSION_NOT_FOUND');
-    const childWindow = marctlHistoryWindowSchema.parse(
-      await operation(connector, 'session.history.window', {
-        ...cli,
-        sessionId: child.id,
-        segmentId: childHit?.segmentId,
-        itemId: childHit?.itemId
-      })
-    );
+    const openChild = async (query?: string) =>
+      marctlHistoryWindowSchema.parse(
+        await operation(connector, 'session.history.window', {
+          ...cli,
+          sessionId: child.id,
+          segmentId: childHit?.segmentId,
+          itemId: childHit?.itemId,
+          ...(query === undefined ? {} : { query })
+        })
+      );
+    const childWindow = await openChild();
     expect(childWindow.messages).toEqual([
-      { ...childWindow.anchor, kind: 'user_message', text: 'Historical needle', truncated: false }
+      {
+        ...childWindow.anchor,
+        kind: 'user_message',
+        text: childText.slice(0, 4000),
+        truncated: true
+      }
     ]);
+    expect(childHit?.snippet.match).toBe('NEEDLE');
+    expect(childWindow).not.toHaveProperty('queryMatched');
+    const prefixMatch = await openChild('🙂');
+    expect(prefixMatch).toEqual({
+      ...childWindow,
+      queryMatched: true,
+      messages: [{ ...childWindow.messages[0]!, text: childText.slice(0, 3999) }]
+    });
+    const focused = await openChild('needle');
+    expect(focused).toMatchObject({ anchor: childWindow.anchor, queryMatched: true });
+    expect(focused.messages).toEqual([
+      {
+        ...childWindow.anchor,
+        kind: 'user_message',
+        text: expect.stringContaining(lateContext),
+        truncated: true
+      }
+    ]);
+    expect(focused.messages[0]!.text.length).toBeLessThanOrEqual(4000);
+    expect(focused.messages[0]!.text.isWellFormed()).toBe(true);
+    expect(await openChild('missing literal')).toEqual({ ...childWindow, queryMatched: false });
+    await expect(openChild('needle\nother')).rejects.toThrow('SESSION_HISTORY_INPUT_INVALID');
     await expect(
       operation(connector, 'session.history.window', {
         ...cli,
@@ -221,6 +253,8 @@ describe('Node Workbench history projection and pagination', () => {
     const store = await JsonlSessionStore.open(root);
     let nativeId: string;
     const query = String.raw`needle .*\literal`;
+    const tailQuery = 'other .* needle';
+    const tailContext = `The result near the end: ${tailQuery}.`;
     const origin = serializeComposerTag('mar_session_origin', {
       sessionId: 'sender',
       name: 'Metadata only',
@@ -240,7 +274,9 @@ describe('Node Workbench history projection and pagination', () => {
                 ? `First line\nMatch: ${query}`
                 : index === 2
                   ? `joined${origin}-text`
-                  : 'x'.repeat(160_000),
+                  : index === 32
+                    ? `${'x'.repeat(6000)} ${tailContext}`
+                    : 'x'.repeat(160_000),
             clientMessageId: `message-${index}`,
             ...(index === 1
               ? { images: [{ name: 'Attachment only.png', mimeType: 'image/png', byteSize: 16 }] }
@@ -296,6 +332,8 @@ describe('Node Workbench history projection and pagination', () => {
     ]);
     expect((await searchText('Metadata only')).matches).toEqual([]);
     expect((await searchText('Attachment only')).matches).toEqual([]);
+    const [lateHit] = (await searchText(tailQuery)).matches;
+    expect(lateHit?.snippet.match).toBe(tailQuery);
     const grouped = await searchText('Grouped collaboration match');
     expect(grouped.matches).toHaveLength(1);
     expect(readTurns).not.toHaveBeenCalled();
@@ -361,6 +399,25 @@ describe('Node Workbench history projection and pagination', () => {
         processGroup: expect.any(Object)
       })
     );
+    const focused = marctlHistoryWindowSchema.parse(
+      await operation(connector, 'session.history.window', {
+        workspaceId: workspace.id,
+        sessionId: session.id,
+        messageRef: lateHit?.messageRef,
+        query: tailQuery,
+        view: 'marctl',
+        __marctlCaller: { type: 'terminal' }
+      })
+    );
+    expect(focused.queryMatched).toBe(true);
+    const focusedMessage = focused.messages.find(({ itemId }) => itemId === focused.anchor.itemId);
+    expect(focusedMessage).toMatchObject({ kind: 'user_message', truncated: true });
+    expect(focusedMessage?.text).toHaveLength(4000);
+    expect(focusedMessage?.text.endsWith(tailContext)).toBe(true);
+    expect(focused.messages.at(-1)).toMatchObject({
+      text: `First line\nMatch: ${query}`,
+      truncated: false
+    });
     readTurns.mockClear();
     const unavailable = vi
       .spyOn(ripgrepBinary, 'bundledRipgrepPath')

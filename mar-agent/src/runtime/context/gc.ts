@@ -3,6 +3,7 @@ import type { SessionModelMessage as ModelMessage } from '../../session/model-re
 import {
   ContextGcCheckpointCache,
   contextGcBaseFromRecords,
+  contextGcBaseSequence,
   contextGcTargetKey,
   normalizeContextGcReplacements,
   type ContextGcCheckpointDraft,
@@ -11,6 +12,7 @@ import {
 } from '../../session/context-gc-checkpoint.js';
 
 import type { SessionRecord } from '../../session/record-contract.js';
+import { gcCompactSummaryReceipt } from '../../session/prepared-compact.js';
 import { buildContextGcProtection } from '../../session/context-gc-protection.js';
 
 import {
@@ -205,6 +207,10 @@ function finalizePlan(
   }
   const base = contextGcBaseFromRecords(input.records, evaluated.boundarySequence);
   if (!base) return undefined;
+  const previous = input.checkpointCache?.read(input.records)?.payload.summaryReceipts;
+  // The ready handoff travels with an eligible GC; it never votes on admission.
+  const receipt = gcCompactSummaryReceipt(input.records, contextGcBaseSequence(base), previous);
+  const summaryReceipts = receipt === undefined ? previous : [...(previous ?? []), receipt];
   const replacements = normalizeContextGcReplacements(evaluated.replacements);
   if (!replacements || (replacements.length === 0 && !inlineMedia)) return undefined;
   const metrics: ContextGcMetrics = {
@@ -229,6 +235,7 @@ function finalizePlan(
   };
   const draft: ContextGcCheckpointDraft = {
     ...(inlineMedia ? { inlineMedia } : {}),
+    ...(summaryReceipts === undefined ? {} : { summaryReceipts }),
     version: 1,
     base,
     boundarySequence: evaluated.boundarySequence,
@@ -283,14 +290,12 @@ function evaluateCandidateSet(
     existing
   );
   const baselineMessages = mediaProjection?.(baseline.messages) ?? baseline.messages;
-  const reclaimedTokens = contextGcReclaimedTokens(input, baselineMessages, projectedMessages);
   const minimumReclaimedTokens = contextGcMinimumReclaimedTokens(input.contextWindowTokens);
+  const prefixTokens = contextGcPrefixTokens(input);
+  const beforeTokens = prefixTokens + contextGcMessageTokens(input, baselineMessages);
+  const afterTokens = prefixTokens + contextGcMessageTokens(input, projectedMessages);
+  const reclaimedTokens = Math.max(0, beforeTokens - afterTokens);
   if (!state.mediaOnly && reclaimedTokens < minimumReclaimedTokens) return undefined;
-  const beforeTokens =
-    contextGcPrefixTokens(input) + contextGcMessageTokens(input, baselineMessages);
-  const afterTokens =
-    contextGcPrefixTokens(input) + contextGcMessageTokens(input, projectedMessages);
-  if (!state.mediaOnly && reclaimedTokens === 0) return undefined;
   return {
     ...state,
     replacements,

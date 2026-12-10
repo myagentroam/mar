@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
-import { MarButton } from '@myagentroam/mar-ui/button';
 import RichMarkdownPreview from '@myagentroam/markdown-preview/rich';
+import SessionReferenceCard from './SessionReferenceCard.vue';
 import { localePreferenceService, translate } from '../../service/locale-preference-service.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 import { TOOLTIP_SERVICE_KEY } from '../../service/tooltip-service.js';
@@ -121,12 +121,11 @@ function renderCached(render: () => string): string {
   >
     <template #fence="{ source }">
       <template v-for="reference in [parseSessionReference(source)]" :key="source">
-        <MarButton
+        <SessionReferenceCard
           v-if="reference"
-          data-session-reference-card
-          @click="navigateSession?.(reference)"
-          >{{ reference.title }}</MarButton
-        >
+          :reference="reference"
+          @open="navigateSession?.(reference.target, $event)"
+        />
       </template>
     </template>
   </RichMarkdownPreview>

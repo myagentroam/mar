@@ -294,6 +294,15 @@ export const conversationUiEnUS = {
       copiedCode: 'Code copied',
       copyCodeFailed: 'Unable to copy the code. Check browser clipboard permissions.'
     },
+    conversationReference: {
+      openMessage: '{title}: Open the original message in the side pane',
+      openSession: '{title}: Open the session in the side pane',
+      actions: '{title}: Reference actions',
+      copyExcerpt: 'Copy excerpt',
+      excerptCopied: 'Excerpt copied',
+      noExcerpt: 'No excerpt was included. Open the original message to read it.',
+      sessionOnly: 'This reference points to a session, not a specific message.'
+    },
     conversationApprovals: {
       yourConfirmationIsRequired: 'Your confirmation is required',
       expires: 'Expires',

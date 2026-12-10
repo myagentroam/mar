@@ -13,9 +13,40 @@ describe('session reference source', () => {
     'accepts only the full target and a single optional anchor: %j',
     (anchor) => {
       const reference = { ...target, ...anchor };
-      expect(parseSessionReference(JSON.stringify(reference))).toEqual(reference);
+      const { title, ...destination } = reference;
+      expect(parseSessionReference(JSON.stringify(reference))).toEqual({
+        title,
+        target: destination
+      });
     }
   );
+
+  it.each([{ messageRef: 'ref' }, { segmentId: 's', itemId: 'i' }])(
+    'keeps bounded preview text and time separate from navigation: %j',
+    (anchor) => {
+      const excerpt = '<img src="not-an-image">\n\t' + 'a'.repeat(394);
+      const timestamp = 1_800_000_007_000;
+      const { title, ...ids } = target;
+      expect(excerpt.length).toBe(420);
+      expect(
+        parseSessionReference(JSON.stringify({ ...target, ...anchor, excerpt, timestamp }))
+      ).toEqual({ title, target: { ...ids, ...anchor }, excerpt, timestamp });
+    }
+  );
+
+  it.each([
+    { excerpt: 'a'.repeat(421) },
+    { excerpt: '\n\t ' },
+    { excerpt: 'bad\u0000text' },
+    { timestamp: -1 },
+    { timestamp: 1.5 },
+    { timestamp: 253_402_300_800_000 },
+    { timestamp: '2026-12-10' }
+  ])('rejects invalid preview data even with a valid anchor: %j', (preview) => {
+    expect(
+      parseSessionReference(JSON.stringify({ ...target, messageRef: 'ref', ...preview }))
+    ).toBeUndefined();
+  });
 
   it.each([
     { nodeId: '' },
@@ -27,6 +58,8 @@ describe('session reference source', () => {
     { itemId: 'item-7' },
     { destination: 'main' },
     { snippet: 'Not a verified preview' },
+    { excerpt: 'An unanchored preview' },
+    { timestamp: 1_800_000_007_000 },
     { title: 'a'.repeat(257) }
   ])('leaves malformed or unsupported data as code: %j', (override) => {
     expect(parseSessionReference(JSON.stringify({ ...target, ...override }))).toBeUndefined();

@@ -48,7 +48,8 @@ export interface ModelMessage {
   content: string;
   textBlocks?: readonly ModelTextBlock[];
   contentParts?: readonly ModelContentPart[];
-  contextKind?: 'environment' | 'private' | 'contextual' | 'summary' | 'compact_control';
+  contextKind?:
+    'environment' | 'private' | 'contextual' | 'summary' | 'historical_summary' | 'compact_control';
   contextualBlock?: ModelContextualBlock;
   /** Input provenance and local truncation state; never serialized to a Provider. */
   metadata?: ModelInputMetadata;

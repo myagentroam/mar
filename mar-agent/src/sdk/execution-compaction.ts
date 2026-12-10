@@ -5,6 +5,7 @@ import { DEFAULT_COMPACTION_FOCUS } from '../runtime/compaction/history.js';
 import type { SessionModelMessage, SessionModelRequest } from '../session/model-request.js';
 import type { SessionRecord } from '../session/record-contract.js';
 import type { SessionStore } from '../session/store/contracts.js';
+import type { AgentModelConfiguration } from '../model/configuration.js';
 import type { ClientToolDefinition } from '../tools/contracts.js';
 import type { EnvironmentContextState } from '../prompts/core.js';
 import type { CompactCoordinator } from '../runtime/compaction/coordinator.js';
@@ -24,9 +25,10 @@ import type { CompactRollouts } from '../runtime/compaction/rollouts.js';
 import { compactBaseRetentionTokens } from '../runtime/execution-policy.js';
 import {
   compactCut,
-  prefixAtCompactCut,
-  type PreparedCompact
+  indexAtCompactCut,
+  prefixAtCompactCut
 } from '../runtime/compaction/prepared.js';
+import type { PreparedCompact } from '../session/prepared-compact.js';
 
 type Snapshot = Parameters<typeof generateExecutionCompaction>[0]['snapshot'];
 
@@ -36,7 +38,7 @@ export function createExecutionCompaction(ports: {
   readonly sessionId: string;
   readonly executionId: string;
   readonly turnId: string;
-  readonly model: { readonly id: string; readonly contextWindowTokens: number };
+  readonly model: Pick<AgentModelConfiguration, 'id' | 'contextWindowTokens' | 'inputCapabilities'>;
   readonly messages: SessionModelMessage[];
   readonly pendingInputs: Map<string, SessionRecord>;
   readonly messageSources: WeakMap<SessionModelMessage, SessionRecord>;
@@ -44,10 +46,14 @@ export function createExecutionCompaction(ports: {
     ReturnType<typeof createExecutionModelContext>,
     'worldState' | 'replaceCompactMessages' | 'adoptCompactCheckpoint'
   >;
-  readonly resourceInput: Pick<ResourceInputProjection, 'checkpoint'>;
+  readonly resourceInput: Pick<ResourceInputProjection, 'captureReplay' | 'checkpoint'>;
   readonly store: Pick<SessionStore, 'compact' | 'append'>;
-  readonly prepared?: PreparedCompact | undefined;
-  readonly coordinator: Pick<CompactCoordinator, 'waiting' | 'waitAnnounced'>;
+  readonly history: {
+    readonly base: string | undefined;
+    readonly prepared?: PreparedCompact | undefined;
+    readonly lastPreparedCut?: PreparedCompact['cut'] | undefined;
+  };
+  readonly coordinator: Pick<CompactCoordinator, 'waiting' | 'waitAnnounced' | 'publishHistory'>;
   readonly rollouts: Pick<
     CompactRollouts,
     'end' | 'retentionStart' | 'retainedBoundaries' | 'rebase'
@@ -80,13 +86,12 @@ export function createExecutionCompaction(ports: {
   invalidateUsage(): void;
   emit(event: ExecutionEventPayload): Promise<void>;
 }) {
-  const restored =
-    ports.prepared && prefixAtCompactCut(ports.messages, ports.messageSources, ports.prepared.cut);
-  let prepared =
-    restored && ports.prepared ? { value: ports.prepared, prefix: restored } : undefined;
-  const validPrepared = () =>
-    prepared?.value.generation === (ports.modelContext.worldState.generation ?? null)
-      ? prepared
+  let { prepared, base, lastPreparedCut } = ports.history;
+  let gcGeneration: string | undefined;
+  let attemptedGeneration: string | null | undefined;
+  const preparedId = () =>
+    prepared && indexAtCompactCut(ports.messages, ports.messageSources, prepared.cut) !== -1
+      ? prepared.id
       : undefined;
   const hasEvidence = (message: SessionModelMessage) =>
     message.role !== 'user' ||
@@ -137,41 +142,46 @@ export function createExecutionCompaction(ports: {
     const manual = ports.mode === 'compact' || input.manual === true;
     // Decide after middleware: a prepared summary cannot honor a new focus.
     const focus = input.focus?.trim() || DEFAULT_COMPACTION_FOCUS;
-    const saved = (manual ? focus === DEFAULT_COMPACTION_FOCUS : input.usePrepared)
-      ? validPrepared()
+    const ready = (manual ? focus === DEFAULT_COMPACTION_FOCUS : input.usePrepared)
+      ? prepared
       : undefined;
+    const savedPrefix = ready && prefixAtCompactCut(messages, ports.messageSources, ready.cut);
+    const saved = savedPrefix ? ready : undefined;
     const snapshotEnd = saved ? undefined : selectCut(input, manual);
     const prefix =
-      saved?.prefix ?? (snapshotEnd === undefined ? undefined : messages.slice(0, snapshotEnd));
+      savedPrefix ?? (snapshotEnd === undefined ? undefined : messages.slice(0, snapshotEnd));
     if (!prefix) return false;
     const generation = modelContext.worldState.generation;
+    const snapshotBase = base;
     const cut = input.speculative ? compactCut(prefix, ports.messageSources) : undefined;
     if (input.speculative && !cut) return false;
     const snapshotWorld = modelContext.worldState;
     // Deliveries at a rollout boundary belong to the next rollout, not this snapshot.
     const worldBoundary =
-      saved?.value.worldBoundary ??
+      saved?.worldBoundary ??
       (input.speculative ? [] : captureCompactWorldBoundary(snapshotWorld, prefix.length));
     const anchor = describeCut(prefix);
     const generate = async () => {
-      const history = structuredClone(
-        prefix
-          .filter((message) => !message.mcpDiscovery)
-          .map(({ images: _images, ...message }) => message)
-      );
+      const evidence = prefix.filter((message) => !message.mcpDiscovery);
+      const history = structuredClone(evidence);
       const tools = structuredClone(ports.snapshotTools());
-      const request = structuredClone(
-        ports.projectRequest(
-          history,
-          tools,
-          snapshotWorld.entries.filter(
-            (entry) =>
-              !entry.deliveryId ||
-              entry.index < prefix.length ||
-              (entry.index === prefix.length && !input.speculative)
-          )
+      const request = ports.projectRequest(
+        // Keep the original indices for contextual anchors, even for rows omitted by projection.
+        prefix,
+        tools,
+        snapshotWorld.entries.filter(
+          (entry) =>
+            !entry.deliveryId ||
+            entry.index < prefix.length ||
+            (entry.index === prefix.length && !input.speculative)
         )
       );
+      // Freeze the ordinary projection and visual window at the same cut. A speculative
+      // Compact must not pick up later rounds or lose the screenshots its reasoning refers to.
+      const nativeRequest = ports.model.inputCapabilities.includes('IMAGE')
+        ? ports.resourceInput.captureReplay(request.messages)
+        : { messages: structuredClone(request.messages) };
+      const requestTools = structuredClone(request.tools);
       const usage = ports.usage();
       const effort = ports.effort();
       const composition = splitContextualPrompt(await ports.compose(tools));
@@ -189,12 +199,12 @@ export function createExecutionCompaction(ports: {
       return ports.generate(
         {
           history,
-          requestMessages: request.messages,
+          nativeRequest,
           system: composition.system,
           ...(composition.systemBlocks === undefined
             ? {}
             : { systemBlocks: composition.systemBlocks }),
-          tools: request.tools,
+          tools: requestTools,
           contextWindowTokens: ports.model.contextWindowTokens,
           latestUsage: usage,
           reasoningEffort: effort,
@@ -206,36 +216,43 @@ export function createExecutionCompaction(ports: {
         signal
       );
     };
-    const candidate = saved?.value ?? (await generate());
+    const candidate = saved ?? (await generate());
     if (cut) {
-      const value: PreparedCompact = {
-        version: 1,
-        id: compactionId,
-        generation: generation ?? null,
-        cut,
-        worldBoundary,
-        ...candidate
-      };
-      await ports.withProjection(async () => {
-        signal.throwIfAborted();
-        // A candidate is an append-only receipt, not a model/usage checkpoint.
-        if (
-          modelContext.worldState.generation !== generation ||
-          prefix.some((message, index) => messages[index] !== message)
-        )
-          throw new AgentError('MAR_AGENT_COMPACT_STALE', 'The compaction prefix has changed.');
-        await ports.store.append(
-          ports.sessionId,
-          {
-            type: 'compact.prepared',
-            payload: value,
-            executionId: ports.executionId,
-            turnId: ports.turnId
-          },
-          { signal }
-        );
-        prepared = { value, prefix };
-      });
+      await ports.coordinator.publishHistory(() =>
+        ports.withProjection(async () => {
+          signal.throwIfAborted();
+          const currentGeneration = modelContext.worldState.generation;
+          // A confirmed GC can replace message objects without moving their closed cut.
+          const stale =
+            base !== snapshotBase ||
+            (currentGeneration === generation
+              ? prefix.some((message, index) => messages[index] !== message)
+              : currentGeneration !== gcGeneration ||
+                indexAtCompactCut(messages, ports.messageSources, cut) === -1);
+          if (stale)
+            throw new AgentError('MAR_AGENT_COMPACT_STALE', 'The compaction prefix has changed.');
+          const value: PreparedCompact = {
+            version: 1,
+            id: compactionId,
+            generation: currentGeneration ?? null,
+            cut,
+            worldBoundary,
+            ...candidate
+          };
+          await ports.store.append(
+            ports.sessionId,
+            {
+              type: 'compact.prepared',
+              payload: value,
+              executionId: ports.executionId,
+              turnId: ports.turnId
+            },
+            { signal }
+          );
+          prepared = value;
+          lastPreparedCut = cut;
+        })
+      );
       if (!ports.coordinator.waiting)
         await ports.emit({
           type: 'context.compacting',
@@ -293,6 +310,9 @@ export function createExecutionCompaction(ports: {
         currentGeneration: () => modelContext.worldState.generation,
         recordCommit: (recordId) => {
           committed = true;
+          base = recordId;
+          prepared = undefined;
+          lastPreparedCut = undefined;
           ports.recordCommit(recordId);
         },
         replace: (value, record) => {
@@ -340,7 +360,6 @@ export function createExecutionCompaction(ports: {
         }
       });
       if (!result) return false;
-      prepared = undefined;
       retained = result.retained;
       await modelContext.adoptCompactCheckpoint(result.record.recordId, resources, retainedWorld);
       ports.invalidateUsage();
@@ -359,11 +378,28 @@ export function createExecutionCompaction(ports: {
   };
   return {
     run,
-    preparedId: () => validPrepared()?.value.id,
+    preparedId,
+    adoptGc() {
+      gcGeneration = ports.modelContext.worldState.generation;
+      prepared = undefined;
+    },
     canReclaim: () => selectCut({}, false) !== undefined,
-    canPrepare: () => {
+    reservePreparation: () => {
+      const generation = ports.modelContext.worldState.generation ?? null;
+      if (attemptedGeneration === generation || preparedId() !== undefined) return false;
       const selected = selectCut({ speculative: true }, false);
-      return selected !== undefined && ports.messageSources.has(ports.messages[selected - 1]!);
+      if (selected === undefined) return false;
+      const last = ports.messages[selected - 1]!;
+      if (last.contextKind === 'historical_summary') return false;
+      const cut = compactCut(ports.messages, ports.messageSources, selected);
+      if (
+        !cut ||
+        (cut.recordId === lastPreparedCut?.recordId &&
+          cut.occurrence === lastPreparedCut.occurrence)
+      )
+        return false;
+      attemptedGeneration = generation;
+      return true;
     }
   };
 }

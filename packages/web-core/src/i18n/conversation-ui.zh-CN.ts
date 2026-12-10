@@ -285,6 +285,15 @@ export const conversationUiZhCN = {
       copiedCode: '代码已复制',
       copyCodeFailed: '无法复制代码，请检查浏览器剪贴板权限。'
     },
+    conversationReference: {
+      openMessage: '{title}：在侧栏打开原消息',
+      openSession: '{title}：在侧栏打开会话',
+      actions: '{title}：引用操作',
+      copyExcerpt: '复制摘录',
+      excerptCopied: '已复制摘录',
+      noExcerpt: '这条引用未附摘录，可打开原消息查看。',
+      sessionOnly: '此引用指向会话，未指定消息。'
+    },
     conversationApprovals: {
       yourConfirmationIsRequired: '需要你的确认',
       expires: '到期',

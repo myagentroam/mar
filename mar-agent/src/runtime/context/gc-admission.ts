@@ -2,9 +2,6 @@ import type { ModelUsage } from '../../model/contracts.js';
 
 const CONTEXT_GC_START_RATIO = 0.5;
 
-// GC keeps its own admission band when Compact preparation moves earlier.
-export const COMPACT_THRESHOLD_RATIO = 0.85;
-
 export function contextGcMinimumReclaimedTokens(contextWindowTokens: number): number {
   return Math.floor(contextWindowTokens / 10) + 1;
 }
@@ -21,8 +18,7 @@ export function contextGcEligibleUsage(
   )
     return undefined;
   const usageRatio = contextUsageTokens / contextWindowTokens;
-  if (usageRatio < CONTEXT_GC_START_RATIO || usageRatio >= COMPACT_THRESHOLD_RATIO)
-    return undefined;
+  if (usageRatio < CONTEXT_GC_START_RATIO) return undefined;
   return contextUsageTokens;
 }
 

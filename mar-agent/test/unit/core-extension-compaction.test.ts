@@ -193,6 +193,7 @@ describe('Core compact generation extension', () => {
         model: {
           protocol,
           codeMode,
+          inputCapabilities: ['TEXT', 'IMAGE'],
           contextGcMode: 'off',
           contextWindowTokens: 50_000,
           maxOutputTokens: 1_000
@@ -222,7 +223,16 @@ describe('Core compact generation extension', () => {
                 )
               ]
       });
-      expect((await f.session.run({ prompt: 'Seed objective' }).result()).status).toBe('completed');
+      expect(
+        (
+          await f.session
+            .run({
+              prompt: 'Seed objective',
+              images: [{ name: 'evidence.png', mimeType: 'image/png', dataBase64: imageBase64 }]
+            })
+            .result()
+        ).status
+      ).toBe('completed');
       expect((await f.session.run({ prompt: 'Continue objective' }).result()).status).toBe(
         'completed'
       );
@@ -236,6 +246,10 @@ describe('Core compact generation extension', () => {
       expect(previous.messages.map(({ contextualBlock }) => contextualBlock?.id)).toContain(
         'core:reasoning'
       );
+      expect(previous.messages.flatMap(({ images }) => images ?? [])).toEqual([
+        expect.objectContaining({ dataBase64: expect.any(String), resourceId: expect.any(String) })
+      ]);
+      expect(previous.messages.some(({ role }) => role === 'provider')).toBe(true);
       expect(
         native.messages.filter(({ contextualBlock }) => contextualBlock?.id === 'core:reasoning')
       ).toHaveLength(1);
@@ -253,9 +267,12 @@ describe('Core compact generation extension', () => {
       );
       expect(compact.contexts).toHaveLength(1);
       expect(JSON.stringify(compact.contexts[0]!.messages)).not.toContain('ENV_RULE_MARKER');
+      expect(compact.contexts[0]!.messages.every(({ images }) => images === undefined)).toBe(true);
+      expect(JSON.stringify(compact.contexts[0]!.messages)).not.toMatch(/signature-|opaque-/);
       const records = await readRecords(f.home, f.session.id);
       expect(records.some((record) => record.type === 'compact.completed')).toBe(true);
       expect(JSON.stringify(records)).not.toContain('ENV_RULE_MARKER');
+      expect(JSON.stringify(records)).not.toContain('dataBase64');
     }
   );
 

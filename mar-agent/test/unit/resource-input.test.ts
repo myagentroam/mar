@@ -41,6 +41,103 @@ function createStore(resources: Record<string, string> = {}) {
 }
 
 describe('ResourceInputProjection', () => {
+  it('replays the ordinary fixed image URL without reading local pixels', async () => {
+    const store = createStore();
+    const output = message({
+      callId: 'capture',
+      images: [{ ...image('screenshot'), url: 'https://assets.example.test/screenshot.png' }]
+    });
+    const projection = new ResourceInputProjection(true, store, 'session-1', [output]);
+    const captured = projection.captureReplay([output]);
+    const replay = await captured.prepare(request(captured.messages));
+    expect(replay).toEqual(await projection.prepare(request([output])));
+    expect(replay.messages[0]?.images).toEqual(output.images);
+    expect(store.readResource).not.toHaveBeenCalled();
+  });
+
+  it('stops loading inline history once the replay would exceed the media budget', async () => {
+    const tail = 'Y'.repeat(8 * 1_048_576 - 1);
+    const store = createStore({ first: `A${tail}`, second: `B${tail}`, third: `C${tail}` });
+    const history = ['first', 'second', 'third'].map((id) =>
+      message({
+        role: 'user',
+        metadata: { source: 'user', recordId: id },
+        images: [{ ...image(id), url: `https://assets.example.test/${id}.png` }]
+      })
+    );
+    const projection = new ResourceInputProjection(false, store, 'session-1', history);
+    const captured = projection.captureReplay(history);
+
+    const result = await captured.prepare(request(captured.messages)).then(
+      () => 'prepared',
+      (error: unknown) => {
+        if (!(error instanceof AgentError)) throw error;
+        return error.code;
+      }
+    );
+    expect(result).toBe('MAR_AGENT_INLINE_MEDIA_LIMIT');
+    expect(store.readResource.mock.calls.map(([, id]) => id)).toEqual(['first', 'second']);
+  });
+
+  it('replays a partially evicted tool observation without rereading it or accepting a round', async () => {
+    const store = createStore({ evicted: 'YQ==', visible: 'Yg==' });
+    const output = message({
+      callId: 'screenshots',
+      images: [image('evicted'), image('visible'), image('missing')],
+      observations: [
+        {
+          type: 'value',
+          id: 'screenshots',
+          format: 'image',
+          value: 'screenshots',
+          imageIndices: [0, 1, 2]
+        }
+      ]
+    });
+    const persist = vi.fn(async () => undefined);
+    const projection = new ResourceInputProjection(false, store, 'session-1', [output], {
+      records: [],
+      persist
+    });
+    projection.adoptGc({
+      version: 1,
+      evictedThrough: { sourceId: 'tool:screenshots', imageIndex: 0 }
+    });
+    const before = projection.checkpoint();
+    const captured = projection.captureReplay([output]);
+    expect(store.readResource).not.toHaveBeenCalled();
+    const replay = await captured.prepare(request(captured.messages));
+    expect(store.readResource.mock.calls.map(([, id]) => id)).toEqual(['visible', 'missing']);
+    expect(replay.messages[0]?.images).toEqual([{ ...image('visible'), dataBase64: 'Yg==' }]);
+    expect(replay.messages[0]?.observations).toEqual([
+      expect.objectContaining({
+        imageIndices: [0],
+        value: expect.stringContaining('Image released.')
+      })
+    ]);
+    expect(replay.messages[0]?.content).toContain('Image unavailable; omitted from context.');
+    await projection.complete(replay);
+    expect(projection.checkpoint()).toEqual(before);
+    expect(persist).not.toHaveBeenCalled();
+
+    // The missing result is snapshot-local: an ordinary round can still try it again.
+    store.readResource.mockClear();
+    const ordinary = await projection.prepare(request([output]));
+    expect(store.readResource.mock.calls.map(([, id]) => id)).toEqual(['visible', 'missing']);
+    expect(replay.messages).toEqual(ordinary.messages);
+
+    // A later eviction invalidates the replay instead of silently changing the prefix or rereading pixels.
+    projection.adoptGc({
+      version: 1,
+      evictedThrough: { sourceId: 'tool:screenshots', imageIndex: 1 }
+    });
+    store.readResource.mockClear();
+    await expect(captured.prepare(request(captured.messages))).rejects.toMatchObject({
+      code: 'MAR_AGENT_COMPACT_STALE'
+    });
+    expect(store.readResource).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])(
     'projects hook images without replaying cloned attachment mirrors (URL=%s)',
     async (useResourceUrl) => {
