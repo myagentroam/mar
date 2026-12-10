@@ -16,6 +16,132 @@ afterEach(async () => {
 });
 
 describe('session analyzer', () => {
+  it('reports summary requests, GC adoption and Compact installation without counting reuse twice', async () => {
+    const directory = await createSessionDirectory();
+    const ordinary = { contextInputTokens: 220, outputTokens: 5, cacheReadTokens: 200 };
+    const summary = { purpose: 'compact', contextInputTokens: 100, outputTokens: 3 };
+    await writeRecords(directory, 'events-000001.jsonl', [
+      record(1, 'usage.updated', ordinary, 'exec'),
+      record(2, 'context.compacting', { compactionId: 'first', stage: 'GENERATING' }, 'exec'),
+      record(3, 'usage.updated', { ...summary, outputTokens: undefined }, 'exec'),
+      record(4, 'usage.updated', ordinary, 'exec'),
+      record(5, 'usage.updated', summary, 'exec'),
+      record(6, 'compact.prepared', { id: 'first', summary: 'PRIVATE_MARKER' }, 'exec'),
+      record(7, 'context.gc.completed', { summaryReceipts: [6] }),
+      record(8, 'usage.updated', { ...ordinary, contextInputTokens: 160 }, 'exec'),
+      record(9, 'compact.progress', { compactionId: 'second' }, 'exec'),
+      record(10, 'usage.updated', { ...summary, contextInputTokens: 140 }, 'exec'),
+      record(11, 'compact.prepared', { id: 'second' }, 'exec'),
+      record(12, 'context.gc.completed', { summaryReceipts: [6] }),
+      record(13, 'compact.completed', { automatic: true }, 'successor'),
+      record(14, 'context.compacted', { compactionId: 'second' }, 'successor'),
+      record(15, 'usage.updated', { ...ordinary, contextInputTokens: 60 }, 'successor'),
+      record(16, 'usage.updated', { ...ordinary, contextInputTokens: 66 }, 'successor')
+    ]);
+    const report = await analyzeSessionDirectory(directory);
+    expect(report.compactSummaryRequests).toMatchObject([
+      { sequence: 3, compactionId: 'first', contextInputTokens: 100, outputTokens: 3 },
+      { sequence: 10, compactionId: 'second', contextInputTokens: 140, outputTokens: 3 }
+    ]);
+    expect(report.preparedCompacts).toMatchObject([
+      { sequence: 6, compactionId: 'first' },
+      { sequence: 11, compactionId: 'second' }
+    ]);
+    expect(report.gc.map((event) => event.adoptedSummarySequences)).toEqual([[6], []]);
+    expect(report.gc[0]).toMatchObject({
+      followingUsageCount: 1,
+      beforeUsage: { sequence: 4 },
+      followingUsage: { requestCount: 1, contextInputTokens: 160 }
+    });
+    expect(report.compacts).toMatchObject([
+      { sequence: 13, compactionId: 'second', preparedSequence: 11, followingUsageCount: 2 }
+    ]);
+    expect(formatSessionAnalysis(report)).toContain('2 summary requests');
+    expect(JSON.stringify(report)).not.toContain('PRIVATE_MARKER');
+
+    const tail = await analyzeSessionDirectory(directory, { sinceSequence: 12 });
+    expect(tail.gc[0].adoptedSummarySequences).toEqual([]);
+    expect(tail.compactSummaryRequests).toEqual([]);
+    expect(tail.compacts[0].preparedSequence).toBe(11);
+  });
+
+  it('counts one native summary request when GC commits between its usage snapshots', async () => {
+    const directory = await createSessionDirectory();
+    const summary = { purpose: 'compact', inputTokens: 100, contextInputTokens: 100 };
+    await writeRecords(directory, 'events-000001.jsonl', [
+      record(1, 'context.compacting', { compactionId: 'background', stage: 'GENERATING' }, 'exec'),
+      record(2, 'usage.updated', summary, 'exec'),
+      record(3, 'context.gc.completed', {}, 'exec'),
+      record(
+        4,
+        'usage.updated',
+        { inputTokens: 80, contextInputTokens: 80, outputTokens: 4 },
+        'exec'
+      ),
+      record(5, 'usage.updated', { ...summary, outputTokens: 3 }, 'exec'),
+      record(6, 'compact.prepared', { id: 'background' }, 'exec')
+    ]);
+
+    const report = await analyzeSessionDirectory(directory);
+    expect(report.compactSummaryRequests).toMatchObject([
+      { sequence: 2, compactionId: 'background', contextInputTokens: 100, outputTokens: 3 }
+    ]);
+    expect(report.usage).toMatchObject({ requestCount: 2, contextInputTokens: 180 });
+    expect(report.gc[0].followingUsage).toMatchObject({ requestCount: 1, contextInputTokens: 80 });
+  });
+
+  it('links a manual install to its prepared summary without a follow-up progress event', async () => {
+    const directory = await createSessionDirectory();
+    await writeRecords(directory, 'events-000001.jsonl', [
+      record(1, 'compact.prepared', { id: 'background' }, 'first'),
+      record(
+        2,
+        'compact.completed',
+        {
+          compactionId: 'manual-install',
+          preparedCompactId: 'background'
+        },
+        'second'
+      )
+    ]);
+
+    const report = await analyzeSessionDirectory(directory, { sinceSequence: 2 });
+    expect(report.compacts).toMatchObject([
+      { sequence: 2, compactionId: 'manual-install', preparedSequence: 1 }
+    ]);
+    expect(report.compactSummaryRequests).toEqual([]);
+  });
+
+  it('preserves external attribution when the same Compact enters WAITING before usage is written', async () => {
+    const directory = await createSessionDirectory();
+    await writeRecords(directory, 'events-000001.jsonl', [
+      record(1, 'context.compacting', { compactionId: 'external', stage: 'GENERATING' }, 'exec'),
+      record(
+        2,
+        'compact.progress',
+        { compactionId: 'external', extensionOutcome: 'HANDLED' },
+        'exec'
+      ),
+      record(3, 'context.compacting', { compactionId: 'external', stage: 'WAITING' }, 'exec'),
+      record(
+        4,
+        'usage.updated',
+        { purpose: 'compact', contextInputTokens: 100, outputTokens: 3 },
+        'exec'
+      ),
+      record(5, 'compact.prepared', { id: 'external' }, 'exec')
+    ]);
+
+    const report = await analyzeSessionDirectory(directory);
+    expect(report.compactSummaryRequests).toMatchObject([
+      { compactionId: 'external', external: true }
+    ]);
+    expect(report.usage.externalCompactUsage).toMatchObject({
+      requestCount: 1,
+      contextInputTokens: 100
+    });
+  });
+
   it('separates handled external Compact snapshots and retains concurrent and following usage', async () => {
     const directory = await createSessionDirectory();
     const progress = {
@@ -206,13 +332,8 @@ describe('session analyzer', () => {
         cacheReadTokens: 164_000
       });
       expect(report.gc[0]).toMatchObject({
-        followingUsageCount: 2,
+        followingUsageCount: 1,
         firstFollowingUsage: {
-          sequence: 5,
-          contextInputTokens: 140_871,
-          cacheReadTokens: 10_752
-        },
-        secondFollowingUsage: {
           sequence: 7,
           contextInputTokens: 167_086,
           cacheReadTokens: 164_000

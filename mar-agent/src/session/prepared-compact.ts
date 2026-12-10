@@ -51,12 +51,12 @@ export function latestPreparedCompact(
   return undefined;
 }
 
-/** Resolve the journal reference of the ready, not-yet-inserted handoff. */
-export function gcCompactSummaryReceipt(
+/** Resolve the ready, not-yet-inserted handoff and its cut in the same journal snapshot. */
+export function pendingGcCompactSummary(
   records: readonly SessionRecord[],
   baseSequence: number,
   priorReceipts: readonly number[] = []
-): number | undefined {
+) {
   const prepared = latestPreparedCompact(records, latestModelContextGeneration(records));
   if (!prepared) return undefined;
   const { cut } = prepared.value;
@@ -74,5 +74,5 @@ export function gcCompactSummaryReceipt(
     )
       return undefined;
   }
-  return prepared.record.sequence;
+  return { ...prepared, anchor };
 }

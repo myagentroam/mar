@@ -637,7 +637,7 @@ describe('system prompt', () => {
     const input = { platform: 'linux', workspace: '/workspace', tools: [] } as const;
     const normal = buildSystemPrompt({ ...input, mode: 'run' });
     const compact = buildSystemPrompt({ ...input, mode: 'compact' });
-    expect(normal).not.toContain('Leave enough to continue reasoning correctly');
+    expect(normal).not.toContain('Write a complete, self-contained handoff');
     expect(compact).toContain('Output only the notes in compact Markdown.');
   });
 
@@ -657,7 +657,7 @@ describe('system prompt', () => {
     expect(normalized).not.toContain('call skill');
     expect(prompt).not.toContain('# Subagents');
     expect(prompt).not.toContain('# Plan mode');
-    expect(prompt).not.toContain('Leave enough to continue reasoning correctly');
+    expect(prompt).not.toContain('Write a complete, self-contained handoff');
   });
 
   it('leaves Skill and Subagent capability declarations to tool definitions and extensions', () => {
@@ -766,6 +766,7 @@ describe('system prompt', () => {
     const prompt = sections.find(({ id }) => id === 'core:compaction')?.text;
     for (const instruction of [
       'Compress wording, not meaning',
+      'Write a complete, self-contained handoff by integrating relevant information from earlier summaries and subsequent history.',
       '- Goal and constraints',
       '- Current state',
       '- Established conclusions and supporting evidence',

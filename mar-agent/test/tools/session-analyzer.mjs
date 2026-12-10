@@ -32,10 +32,11 @@ if (values.help) {
 }
 
 const sessionDirectory = resolveSessionDirectory(values);
+const timelineLimit = positiveInteger(values['timeline-limit'], '--timeline-limit');
 const report = await analyzeSessionDirectory(sessionDirectory, {
   sinceSequence: nonNegativeInteger(values['since-sequence'], '--since-sequence'),
   executionId: values.execution,
-  timelineLimit: positiveInteger(values['timeline-limit'], '--timeline-limit'),
+  timelineLimit,
   validateCheckpoints: values['validate-checkpoints']
 });
 
@@ -44,7 +45,8 @@ if (values.json) {
 } else {
   process.stdout.write(
     formatSessionAnalysis(report, {
-      lastExecutions: nonNegativeInteger(values['last-executions'], '--last-executions')
+      lastExecutions: nonNegativeInteger(values['last-executions'], '--last-executions'),
+      timelineLimit
     })
   );
   if (values.timeline) {

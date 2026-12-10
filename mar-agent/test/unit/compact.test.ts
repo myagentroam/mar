@@ -3,9 +3,11 @@ import {
   buildCompactionInput,
   buildCompactionMessages,
   buildNativeCompactionMessages,
+  compactSummaryMessage,
   compactedHistoryMessages,
   continuationMessage
 } from '../../src/runtime/compaction/history.js';
+import { compactExtensionMessages } from '../../src/extensions/compaction.js';
 import {
   inputMetadataFromRecord,
   replacementHistoryFromCheckpoint,
@@ -107,7 +109,7 @@ describe('compaction task retention', () => {
       messages.at(-1)
     ]);
     expect(compact.at(-1)?.content).toContain('Compaction focus: preserve exact state');
-    expect(compact.at(-1)?.content).toContain('Leave enough to continue reasoning correctly');
+    expect(compact.at(-1)?.content).toContain('Write a complete, self-contained handoff');
   });
 
   it('puts the current compaction instruction after unchanged historical evidence', () => {
@@ -149,6 +151,7 @@ describe('compaction task retention', () => {
   it('presents the next action as part of the handoff rather than an execution instruction', () => {
     const summary = '## Next action\nCheck whether the pending change is still needed.';
     const handoff = continuationMessage(summary);
+    expect(handoff.startsWith('## History summary\n\n')).toBe(true);
     expect(handoff).toContain('factual handoff, not a new user request');
     expect(handoff).toContain('Do not repeat completed side effects.');
     expect(handoff).not.toContain('Continue directly');
@@ -164,6 +167,30 @@ describe('compaction task retention', () => {
     expect(buildCompactionInput(messages, { maxTokens: countModelTokens(complete) })).toBe(
       complete
     );
+  });
+
+  it('keeps summary evidence distinct from real user input through external compaction', () => {
+    const messages = [
+      compactSummaryMessage('Established handoff facts.'),
+      { role: 'user' as const, content: 'ORIGINAL_OBJECTIVE' },
+      { role: 'user' as const, content: 'LATEST_CORRECTION' },
+      ...Array.from({ length: 8 }, () => ({
+        role: 'user' as const,
+        contextKind: 'historical_summary' as const,
+        content: `Stage evidence. ${'detail '.repeat(400)}`
+      }))
+    ];
+    const extensionEvidence = compactExtensionMessages(messages);
+    const full = buildCompactionInput(extensionEvidence, { maxTokens: 10_000 });
+    expect(full).toMatch(/\[history summary\][\s\S]*Established handoff facts\./u);
+    expect(full).toContain('[stage summary]\nStage evidence.');
+    expect(full).toContain('[user]\nLATEST_CORRECTION');
+
+    const bounded = buildCompactionInput(extensionEvidence, { maxTokens: 280 });
+    expect(bounded).toBe(buildCompactionInput(messages, { maxTokens: 280 }));
+    expect(bounded).toContain('[user]\nORIGINAL_OBJECTIVE');
+    expect(bounded).toContain('[user]\nLATEST_CORRECTION');
+    expect(countModelTokens(bounded)).toBeLessThanOrEqual(280);
   });
 
   it('locates the last real input rather than a summary, extension input or contextual message', () => {

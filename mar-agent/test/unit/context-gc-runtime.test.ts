@@ -307,7 +307,7 @@ describe('context GC runtime integration', () => {
       const checkpoint = contextRecords.filter((record) => record.type === 'context.gc.completed');
       const outbound = adapter.requests[hardGate]!.messages;
       const compact = contextRecords.find((record) => record.type === 'compact.completed');
-      if (scenario === 'insufficient-gc') {
+      if (scenario === 'insufficient-gc' || scenario === 'large-summary') {
         expect(checkpoint).toHaveLength(0);
         expect(compact?.payload).toMatchObject({ summary });
         expect(

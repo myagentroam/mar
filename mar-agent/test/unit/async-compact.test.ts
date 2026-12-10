@@ -374,6 +374,22 @@ describe('asynchronous Compact', () => {
     expect(messages.some(({ content }) => content.includes('MANUALLY_ADOPTED_HANDOFF'))).toBe(true);
     expect(messages.some(({ content }) => content === 'Post-snapshot answer')).toBe(true);
     expect(messages.some(({ content }) => content === 'Closed snapshot answer')).toBe(false);
+    const store = await JsonlSessionStore.open(f.home);
+    try {
+      const records = await store.read(f.session.id);
+      const prepared = records.find(({ type }) => type === 'compact.prepared')!;
+      const installed = records.find(({ type }) => type === 'compact.completed')!;
+      const progress = records.find(({ type }) => type === 'context.compacted')!;
+      const preparedId = (prepared.payload as { id: string }).id;
+      const installId = (progress.payload as { compactionId: string }).compactionId;
+      expect(installId).not.toBe(preparedId);
+      expect(installed.payload).toMatchObject({
+        compactionId: installId,
+        preparedCompactId: preparedId
+      });
+    } finally {
+      await store.close();
+    }
   });
 
   it.each([0, 1, 7, 8])(

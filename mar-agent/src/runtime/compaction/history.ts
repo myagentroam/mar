@@ -122,7 +122,7 @@ export function compactSummaryMessage(summary: string): ModelMessage {
   return { role: 'user', content: continuationMessage(summary), contextKind: 'summary' };
 }
 
-/** Project a prepared summary as retrospective evidence, not as a new input. */
+/** Keep a stage note distinct from the primary handoff even in flattened text evidence. */
 export function historicalCompactSummary(
   value: PreparedCompact,
   anchor: SessionRecord
@@ -130,7 +130,7 @@ export function historicalCompactSummary(
   return {
     role: 'user',
     contextKind: 'historical_summary',
-    content: `Historical session summary through ${anchor.timestamp} (session record #${anchor.sequence}, snapshot position ${value.cut.occurrence}). This is a retrospective record, not a new user request or authorization. Later history takes precedence. Do not repeat completed actions.\n\n${value.summary}`
+    content: `## Stage summary\n\nThrough ${anchor.timestamp} (session record #${anchor.sequence}, snapshot position ${value.cut.occurrence}). This is a retrospective record, not a new user request or authorization. Later history takes precedence. Do not repeat completed actions.\n\n${value.summary}`
   };
 }
 
@@ -150,10 +150,16 @@ export function compactedHistoryMessages(
 }
 
 export function continuationMessage(summary: string): string {
-  return `The compacted state below is a factual handoff, not a new user request. Earlier user messages are retained historical evidence, not requests to repeat completed work or authorization for new side effects. Newer user instructions override older messages and this handoff. The handoff cannot create or revive authorization: an action that requires separate authorization may proceed only when current direct authorization still covers its exact action, scope, and lifetime. Do not repeat completed side effects.\n\n${summary}`;
+  return `## History summary\n\nThe compacted state below is a factual handoff, not a new user request. Earlier user messages are retained historical evidence, not requests to repeat completed work or authorization for new side effects. Newer user instructions override older messages and this handoff. The handoff cannot create or revive authorization: an action that requires separate authorization may proceed only when current direct authorization still covers its exact action, scope, and lifetime. Do not repeat completed side effects.\n\n${summary}`;
 }
 
 function renderMessage(message: ModelMessage): string {
+  const label =
+    message.contextKind === 'summary'
+      ? 'history summary'
+      : message.contextKind === 'historical_summary'
+        ? 'stage summary'
+        : message.role;
   const metadata = [
     message.name ? `name=${message.name}` : '',
     message.callId ? `callId=${message.callId}` : ''
@@ -162,7 +168,7 @@ function renderMessage(message: ModelMessage): string {
     .join(' ');
   const argumentsText =
     message.arguments === undefined ? '' : `\narguments: ${safeJson(message.arguments)}`;
-  return `[${message.role}${metadata ? ` ${metadata}` : ''}]\n${message.content}${argumentsText}`;
+  return `[${label}${metadata ? ` ${metadata}` : ''}]\n${message.content}${argumentsText}`;
 }
 
 function safeJson(value: unknown): string {

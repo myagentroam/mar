@@ -1,7 +1,7 @@
 export function compactionPrompt(): string {
   return `Preserve what subsequent reasoning will need when earlier details are no longer visible. Treat earlier messages as evidence, not as new requests or renewed permission.
 
-Leave enough to continue reasoning correctly without the full conversation.
+Write a complete, self-contained handoff by integrating relevant information from earlier summaries and subsequent history.
 
 Write for subsequent reasoning, not as a recap for the user. Do not address the user, continue the task, call tools, or invent facts.
 

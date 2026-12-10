@@ -344,6 +344,9 @@ export function createExecutionCompaction(ports: {
           retainedWorld = projectCompactWorldTail(world, worldTail);
           return {
             summary: candidate.summary,
+            // Installation and generation can belong to different operations; persist both before emitting progress.
+            compactionId,
+            ...(saved === undefined ? {} : { preparedCompactId: saved.id }),
             retainedRolloutBoundaries,
             worldTail,
             pendingInputs: [...ports.pendingInputs.values()],

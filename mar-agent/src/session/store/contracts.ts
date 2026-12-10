@@ -77,6 +77,8 @@ export interface SessionRecordInput {
 
 export interface SessionStoreCompactInput {
   summary: string;
+  compactionId?: string;
+  preparedCompactId?: string;
   replacementHistory?: readonly CompactHistoryMessage[];
   retainedModelContext?: readonly ModelMessage[];
   retainedRolloutBoundaries?: readonly number[];

@@ -2093,6 +2093,10 @@ export class JsonlSessionStore implements SessionStore {
           type: 'compact.completed',
           payload: {
             summary: input.summary,
+            ...(input.compactionId === undefined ? {} : { compactionId: input.compactionId }),
+            ...(input.preparedCompactId === undefined
+              ? {}
+              : { preparedCompactId: input.preparedCompactId }),
             stateBaseline,
             ...(input.pendingInputs?.length ? { pendingInputs: input.pendingInputs } : {}),
             ...(input.snapshotRecordId === undefined

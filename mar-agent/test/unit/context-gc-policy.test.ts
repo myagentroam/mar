@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { analyzeSessionDirectory } from '../tools/session-analysis.mjs';
 import type { ModelMessage, ModelUsage } from '../../src/model/contracts.js';
 import {
   contextGcMinimumReclaimedTokens,
@@ -19,6 +20,8 @@ import {
   applyContextGcReplacementsToMessages
 } from '../../src/runtime/context/projection.js';
 import { contextGcMessageTokens } from '../../src/runtime/context/gc-tokens.js';
+import { historicalCompactSummary } from '../../src/runtime/compaction/history.js';
+import { parsePreparedCompact } from '../../src/session/prepared-compact.js';
 import { validateContextGcCheckpoint } from '../../src/session/context-gc-checkpoint.js';
 import type { SessionRecord } from '../../src/session/store/index.js';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
@@ -426,7 +429,7 @@ describe('context GC checkpoint eligibility across planner, runtime and store', 
     }
   });
 
-  it('does not charge a ready rolling summary to GC and restores it once across later GC', async () => {
+  it('charges a ready rolling summary only on first adoption and restores it once across later GC', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mar-gc-rwc-receipts-'));
     const store = await JsonlSessionStore.open(home);
     try {
@@ -468,13 +471,26 @@ describe('context GC checkpoint eligibility across planner, runtime and store', 
           }
         });
       const baseline = plan(await read(), usage)!;
-      expect(baseline.metrics.reclaimedTokens).toBeGreaterThan(1_000);
-      const summary = 'Compact note with an established decision. '.repeat(1_000).trim();
+      const summary = 'Compact note with an established decision.';
       const accepted = await receipt(summary, null);
       const before = await read();
       const withSummary = plan(before, usage)!;
       expect(withSummary.draft.summaryReceipts).toEqual([accepted.sequence]);
-      expect(withSummary.metrics).toEqual(baseline.metrics);
+      const tokenContext = {
+        modelId: 'coding',
+        modelProtocol: 'OPENAI_RESPONSES',
+        system: 'System.',
+        tools: []
+      };
+      const cost = contextGcMessageTokens(tokenContext, [
+        historicalCompactSummary(parsePreparedCompact(accepted)!, anchor)
+      ]);
+      expect(withSummary.metrics).toMatchObject({
+        beforeTokens: baseline.metrics.beforeTokens,
+        afterTokens: baseline.metrics.afterTokens + cost,
+        reclaimedTokens: baseline.metrics.reclaimedTokens - cost,
+        minimumRequiredReclaimedTokens: baseline.metrics.minimumRequiredReclaimedTokens
+      });
       const first = await store.commitContextGc(session.id, withSummary.draft, before);
 
       addPatchCandidate(fixture, 'next');
@@ -497,15 +513,107 @@ describe('context GC checkpoint eligibility across planner, runtime and store', 
       ).messages;
       const anchorIndex = restored.findIndex(({ content }) => content === 'Stable snapshot anchor');
       expect(anchorIndex).toBeGreaterThanOrEqual(0);
+      expect(restored[anchorIndex + 1]).toMatchObject({
+        contextKind: 'historical_summary',
+        content: expect.stringContaining(
+          `## Stage summary\n\nThrough ${anchor.timestamp} (session record #${anchor.sequence}, snapshot position 1).`
+        )
+      });
       expect(restored[anchorIndex + 1]?.content).toContain(summary);
       expect(restored[anchorIndex + 2]?.content).toBe('Live tail after anchor');
       expect(
-        restored.filter(({ content }) => content.startsWith('Historical session summary'))
+        restored.filter(({ content }) => content.startsWith('## Stage summary\n'))
       ).toHaveLength(1);
+
+      addPatchCandidate(fixture, 'third');
+      mature();
+      await appendFixture();
+      const laterAnchor = await store.append(session.id, {
+        type: 'message.completed',
+        payload: { text: 'A later cut' }
+      });
+      const nextSummary = await store.append(session.id, {
+        type: 'compact.prepared',
+        payload: {
+          version: 1,
+          id: 'second-cut',
+          generation: latestCheckpoint.recordId,
+          summary: 'Notes at a later cut.',
+          worldBoundary: [],
+          cut: { recordId: laterAnchor.recordId, occurrence: 1 }
+        }
+      });
+      const recordsBeforeThird = await read();
+      const third = plan(recordsBeforeThird, usage)!;
+      expect(third.draft.summaryReceipts).toEqual([accepted.sequence, nextSummary.sequence]);
+      const { entries } = buildContextProjection(recordsBeforeThird);
+      const projected = applyContextGcReplacementsToMessages(
+        entries.map(({ message }) => message),
+        entries.map(({ record }) => record),
+        third.draft.replacements
+      );
+      const gross =
+        contextGcMessageTokens(
+          tokenContext,
+          entries.map(({ message }) => message)
+        ) - contextGcMessageTokens(tokenContext, projected.messages);
+      const newNoteCost = contextGcMessageTokens(tokenContext, [
+        historicalCompactSummary(parsePreparedCompact(nextSummary)!, laterAnchor)
+      ]);
+      // A comparison of two plans would miss an old receipt charged in both plans.
+      expect(third.metrics.reclaimedTokens).toBe(gross - newNoteCost);
+      const last = await store.commitContextGc(session.id, third.draft, recordsBeforeThird);
+
+      const report = await analyzeSessionDirectory(
+        join(home, '.mar', 'agent', 'sessions', session.id),
+        {
+          sinceSequence: last.sequence,
+          validateCheckpoints: true
+        }
+      );
+      expect(report.gc).toMatchObject([
+        {
+          sequence: last.sequence,
+          validation: 'valid',
+          adoptedSummarySequences: [nextSummary.sequence]
+        }
+      ]);
     } finally {
       await store.close();
       await rm(home, { recursive: true, force: true });
     }
+  });
+
+  it('applies the same strict 15% gate after subtracting the full stage note', () => {
+    const fixture = records();
+    addPatchCandidate(fixture);
+    const usage = { contextInputTokens: 6_000 };
+    for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++)
+      successfulRollout(fixture.add, usage.contextInputTokens);
+    const gross = plan(fixture.values, usage)!.metrics.reclaimedTokens;
+    const anchor = fixture.add('message.completed', { text: 'Snapshot anchor' });
+    const limit = 1_500;
+    const prepared = {
+      version: 1 as const,
+      id: 'stage',
+      generation: null,
+      summary: 'x',
+      worldBoundary: [],
+      cut: { recordId: anchor.recordId, occurrence: 1 }
+    };
+    const cost = contextGcMessageTokens(
+      { modelId: 'coding', modelProtocol: 'OPENAI_RESPONSES', system: 'System.', tools: [] },
+      [historicalCompactSummary(prepared, anchor)]
+    );
+    expect(gross - cost).toBeGreaterThan(limit + 1);
+    const summary = `x${'y'.repeat(4 * (gross - cost - limit - 1))}`;
+    const ready = fixture.add('compact.prepared', { ...prepared, summary });
+    expect(plan(fixture.values, usage)).toMatchObject({
+      metrics: { reclaimedTokens: limit + 1, minimumRequiredReclaimedTokens: limit + 1 },
+      draft: { summaryReceipts: [ready.sequence] }
+    });
+    ready.payload = { ...prepared, summary: `${summary}yyyy` };
+    expect(plan(fixture.values, usage)).toBeUndefined();
   });
 
   it.each([6_000, 8_000])(
@@ -845,11 +953,11 @@ describe('context GC high-water policy', () => {
   );
 
   it('uses the fixed window-relative threshold', () => {
-    expect(contextGcMinimumReclaimedTokens(10_000)).toBe(1_001);
-    expect(contextGcMinimumReclaimedTokens(100_003)).toBe(10_001);
+    expect(contextGcMinimumReclaimedTokens(10_000)).toBe(1_501);
+    expect(contextGcMinimumReclaimedTokens(100_003)).toBe(15_001);
   });
 
-  it('rejects exactly ten percent but admits the same net reclaim just above ten percent', () => {
+  it('rejects reclaim at or below fifteen percent and admits it just above', () => {
     const fixture = records();
     addPatchCandidate(fixture);
     for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) successfulRollout(fixture.add, 6_000);
@@ -867,8 +975,9 @@ describe('context GC high-water policy', () => {
         }
       );
     };
-    expect(setWindow(reclaimed * 10)).toBeUndefined();
-    expect(setWindow(reclaimed * 10 - 1)?.metrics.reclaimedTokens).toBe(reclaimed);
+    const largestAdmittedWindow = Math.ceil((reclaimed * 20) / 3) - 1;
+    expect(setWindow(largestAdmittedWindow + 1)).toBeUndefined();
+    expect(setWindow(largestAdmittedWindow)?.metrics.reclaimedTokens).toBe(reclaimed);
   });
 
   it.each([
@@ -1326,6 +1435,39 @@ describe('unified inline media GC', () => {
         inlineMedia: { reason: 'HARD_LIMIT' }
       }
     });
+  });
+
+  it('still commits image-only hard-limit GC when a newly adopted stage note consumes the text budget', async () => {
+    const { fixture, candidate, tokens } = await mediaFixture(3 * 1_048_576, true);
+    const usage = { contextInputTokens: tokens };
+    expect(plan(fixture.values, usage)?.draft.replacements.length).toBeGreaterThan(0);
+    const anchor = fixture.add('message.completed', { text: 'Snapshot anchor' });
+    const ready = fixture.add('compact.prepared', {
+      version: 1,
+      id: 'stage',
+      generation: null,
+      summary: 'Detailed retained evidence. '.repeat(1_000).trim(),
+      worldBoundary: [],
+      cut: { recordId: anchor.recordId, occurrence: 1 }
+    });
+    expect(plan(fixture.values, usage)).toBeUndefined();
+    const selected = plan(fixture.values, usage, {
+      inlineMedia: { ...candidate!, reason: 'HARD_LIMIT' }
+    });
+    expect(selected).toMatchObject({
+      stage: 'INLINE_MEDIA',
+      draft: { replacements: [], summaryReceipts: [ready.sequence] },
+      metrics: { reclaimedTokens: 0 }
+    });
+    expect(selected!.metrics.afterTokens).toBeGreaterThan(selected!.metrics.beforeTokens);
+    const checkpoint = fixture.add('context.gc.completed', {
+      ...selected!.draft,
+      checkpointId: 'media-with-stage-note',
+      generation: 1
+    });
+    expect(validateContextGcCheckpoint(fixture.values, checkpoint)?.summaryReceipts).toEqual([
+      ready.sequence
+    ]);
   });
 
   it.each(['size', 'protection'] as const)(
