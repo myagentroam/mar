@@ -56,6 +56,7 @@ interface AnthropicRequestMessage {
 
 interface AnthropicRequest {
   readonly messages: readonly AnthropicRequestMessage[];
+  readonly tools?: readonly unknown[];
   readonly tool_choice?: { readonly type: string };
 }
 
@@ -454,7 +455,7 @@ describe('Anthropic native thinking context', () => {
   });
 
   it('preserves native order through tool use, restart and model isolation without leaking private data', async () => {
-    const { model, requests } = await serverFor([
+    const { model: baseModel, requests } = await serverFor([
       events(
         [
           { type: 'text', text: 'Reading.' },
@@ -471,6 +472,19 @@ describe('Anthropic native thinking context', () => {
       ),
       events([{ type: 'text', text: 'done' }])
     ]);
+    const model = { ...baseModel, inputCapabilities: ['TEXT', 'IMAGE'] as const };
+    const pixels =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const imageMessages = (request: AnthropicRequest) =>
+      request.messages
+        .filter(
+          ({ content }) => Array.isArray(content) && content.some(({ type }) => type === 'image')
+        )
+        .map(({ role, content }) => ({
+          role,
+          // Cache markers can move with the request tail; the content blocks must not change.
+          content: content.map(({ cache_control: _cache, ...block }) => block)
+        }));
     const home = await mkdtemp(join(tmpdir(), 'mar-anthropic-thinking-'));
     roots.push(home);
     const workspace = join(home, 'workspace');
@@ -487,7 +501,10 @@ describe('Anthropic native thinking context', () => {
     try {
       const session = await agent.createSession({ workspace, title: 'Thinking' });
       id = session.id;
-      const execution = session.run({ prompt: 'Read the file.' });
+      const execution = session.run({
+        prompt: 'Read the file.',
+        images: [{ name: 'evidence.png', mimeType: 'image/png', dataBase64: pixels }]
+      });
       for await (const event of execution) publicEvents.push(event);
       expect((await execution.result()).status).toBe('completed');
       const assistant = requests[1]!.messages.find(
@@ -514,14 +531,20 @@ describe('Anthropic native thinking context', () => {
     try {
       const session = await agent.openSession(id);
       expect((await session.run({ prompt: 'Continue.' }).result()).status).toBe('completed');
-      expect(JSON.stringify(requests.at(-1).messages)).toContain(signed.signature);
+      const ordinary = requests.at(-1)!;
+      expect(JSON.stringify(ordinary.messages)).toContain(signed.signature);
+      expect(imageMessages(ordinary)).toHaveLength(1);
       expect((await session.run({ prompt: 'Switch.', modelId: 'other' }).result()).status).toBe(
         'completed'
       );
       expect(JSON.stringify(requests.at(-1))).not.toMatch(/SIGNATURE_PRIVATE|REDACTED_PRIVATE/);
       expect((await session.compact().result()).status).toBe('completed');
       const compactRequest = requests.at(-1)!;
-      expect(compactRequest.tool_choice).toEqual({ type: 'none' });
+      expect(ordinary.tools?.length).toBeGreaterThan(0);
+      expect(compactRequest.tools).toEqual(ordinary.tools);
+      expect(ordinary.tool_choice).toBeUndefined();
+      expect(compactRequest.tool_choice).toBeUndefined();
+      expect(imageMessages(compactRequest)).toEqual(imageMessages(ordinary));
       expect(nativeThinkingBlocks(compactRequest)).toEqual([signed, redacted]);
       expect(JSON.stringify(compactRequest).match(/SIGNATURE_PRIVATE|REDACTED_PRIVATE/g)).toEqual([
         'SIGNATURE_PRIVATE',

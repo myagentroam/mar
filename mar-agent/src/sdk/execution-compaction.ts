@@ -5,6 +5,7 @@ import { DEFAULT_COMPACTION_FOCUS } from '../runtime/compaction/history.js';
 import type { SessionModelMessage, SessionModelRequest } from '../session/model-request.js';
 import type { SessionRecord } from '../session/record-contract.js';
 import type { SessionStore } from '../session/store/contracts.js';
+import type { AgentModelConfiguration } from '../model/configuration.js';
 import type { ClientToolDefinition } from '../tools/contracts.js';
 import type { EnvironmentContextState } from '../prompts/core.js';
 import type { CompactCoordinator } from '../runtime/compaction/coordinator.js';
@@ -36,7 +37,7 @@ export function createExecutionCompaction(ports: {
   readonly sessionId: string;
   readonly executionId: string;
   readonly turnId: string;
-  readonly model: { readonly id: string; readonly contextWindowTokens: number };
+  readonly model: Pick<AgentModelConfiguration, 'id' | 'contextWindowTokens' | 'inputCapabilities'>;
   readonly messages: SessionModelMessage[];
   readonly pendingInputs: Map<string, SessionRecord>;
   readonly messageSources: WeakMap<SessionModelMessage, SessionRecord>;
@@ -44,7 +45,7 @@ export function createExecutionCompaction(ports: {
     ReturnType<typeof createExecutionModelContext>,
     'worldState' | 'replaceCompactMessages' | 'adoptCompactCheckpoint'
   >;
-  readonly resourceInput: Pick<ResourceInputProjection, 'checkpoint'>;
+  readonly resourceInput: Pick<ResourceInputProjection, 'captureReplay' | 'checkpoint'>;
   readonly store: Pick<SessionStore, 'compact' | 'append'>;
   readonly prepared?: PreparedCompact | undefined;
   readonly coordinator: Pick<CompactCoordinator, 'waiting' | 'waitAnnounced'>;
@@ -154,24 +155,26 @@ export function createExecutionCompaction(ports: {
       (input.speculative ? [] : captureCompactWorldBoundary(snapshotWorld, prefix.length));
     const anchor = describeCut(prefix);
     const generate = async () => {
-      const history = structuredClone(
-        prefix
-          .filter((message) => !message.mcpDiscovery)
-          .map(({ images: _images, ...message }) => message)
-      );
+      const evidence = prefix.filter((message) => !message.mcpDiscovery);
+      const history = structuredClone(evidence);
       const tools = structuredClone(ports.snapshotTools());
-      const request = structuredClone(
-        ports.projectRequest(
-          history,
-          tools,
-          snapshotWorld.entries.filter(
-            (entry) =>
-              !entry.deliveryId ||
-              entry.index < prefix.length ||
-              (entry.index === prefix.length && !input.speculative)
-          )
+      const request = ports.projectRequest(
+        // Keep the original indices for contextual anchors, even for rows omitted by projection.
+        prefix,
+        tools,
+        snapshotWorld.entries.filter(
+          (entry) =>
+            !entry.deliveryId ||
+            entry.index < prefix.length ||
+            (entry.index === prefix.length && !input.speculative)
         )
       );
+      // Freeze the ordinary projection and visual window at the same cut. A speculative
+      // Compact must not pick up later rounds or lose the screenshots its reasoning refers to.
+      const nativeRequest = ports.model.inputCapabilities.includes('IMAGE')
+        ? ports.resourceInput.captureReplay(request.messages)
+        : { messages: structuredClone(request.messages) };
+      const requestTools = structuredClone(request.tools);
       const usage = ports.usage();
       const effort = ports.effort();
       const composition = splitContextualPrompt(await ports.compose(tools));
@@ -189,12 +192,12 @@ export function createExecutionCompaction(ports: {
       return ports.generate(
         {
           history,
-          requestMessages: request.messages,
+          nativeRequest,
           system: composition.system,
           ...(composition.systemBlocks === undefined
             ? {}
             : { systemBlocks: composition.systemBlocks }),
-          tools: request.tools,
+          tools: requestTools,
           contextWindowTokens: ports.model.contextWindowTokens,
           latestUsage: usage,
           reasoningEffort: effort,

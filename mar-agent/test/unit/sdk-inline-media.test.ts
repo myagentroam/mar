@@ -430,7 +430,7 @@ describe('SDK inline media lifecycle', () => {
   );
 
   it.each([false, true])(
-    'soft-GCs image history and preserves its cursor on reopen/fork (rollback=%s)',
+    'preserves the soft-GC visual window on reopen, fork and native Compact (rollback=%s)',
     async (rollback) => {
       const { home, create } = await fixture();
       const firstImage = await imagePng('soft-first');
@@ -494,7 +494,8 @@ describe('SDK inline media lifecycle', () => {
         await lifecycleStore.close();
         const reopenedAdapter = new ScriptedAdapter(modelBase, [
           { events: [{ type: 'text.completed', itemId: 'reopened', text: 'reopened history' }] },
-          { events: [{ type: 'text.completed', itemId: 'forked', text: 'forked history' }] }
+          { events: [{ type: 'text.completed', itemId: 'forked', text: 'forked history' }] },
+          { events: [{ type: 'text.completed', itemId: 'compact', text: 'visual handoff' }] }
         ]);
         agent = await create(reopenedAdapter);
         const reopened = await agent.openSession(sessionId);
@@ -512,6 +513,18 @@ describe('SDK inline media lifecycle', () => {
           status: 'completed'
         });
         expect(reopenedAdapter.requests[1]!.imageHashes).toEqual([imageHash(secondImage)]);
+
+        const reads = vi.spyOn(JsonlSessionStore.prototype, 'readResource');
+        try {
+          expect(await reopened.compact().result()).toMatchObject({ status: 'completed' });
+          expect(reads).toHaveBeenCalledTimes(1);
+        } finally {
+          reads.mockRestore();
+        }
+        const ordinary = reopenedAdapter.requests[0]!;
+        const compact = reopenedAdapter.requests[2]!;
+        expect(compact.imageHashes).toEqual(ordinary.imageHashes);
+        expect(compact.messages.slice(0, ordinary.messages.length)).toEqual(ordinary.messages);
         await agent.dispose();
         const afterReopen = await readRecords(home, sessionId);
         expect(afterReopen.slice(0, beforeReopen.length)).toEqual(beforeReopen);

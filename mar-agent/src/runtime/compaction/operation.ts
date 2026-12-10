@@ -74,6 +74,7 @@ export class CompactionOperation {
     await this.report(this.#modelRequests === 1 ? 'STARTED' : 'PROGRESS');
     let completed = false;
     try {
+      this.signal.throwIfAborted();
       for await (const event of model.start(request, this.signal)) {
         this.signal.throwIfAborted();
         this.#eventCounts[event.type] = (this.#eventCounts[event.type] ?? 0) + 1;
@@ -101,13 +102,16 @@ export class CompactionOperation {
     }
   }
 
-  /** External generation shares this operation's deadline, including the default fallback. */
+  /** Await auxiliary work within the same deadline, even if its port cannot cancel in flight. */
   async generate<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
     this.signal.throwIfAborted();
     let abort: (() => void) | undefined;
     try {
       return await Promise.race([
-        Promise.resolve().then(() => run(this.signal)),
+        Promise.resolve().then(() => {
+          this.signal.throwIfAborted();
+          return run(this.signal);
+        }),
         new Promise<never>((_resolve, reject) => {
           abort = () => reject(this.signal.reason);
           this.signal.addEventListener('abort', abort, { once: true });

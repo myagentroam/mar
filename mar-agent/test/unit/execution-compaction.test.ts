@@ -5,6 +5,7 @@ import { CompactCoordinator } from '../../src/runtime/compaction/coordinator.js'
 import { CompactRollouts } from '../../src/runtime/compaction/rollouts.js';
 import { SessionExecution, type ExecutionEventPayload } from '../../src/sdk/session-execution.js';
 import type { SessionModelMessage } from '../../src/session/model-request.js';
+import { ResourceInputProjection } from '../../src/sdk/resource-input.js';
 
 const unused = (): never => {
   throw new Error('not used');
@@ -17,6 +18,8 @@ const worldState = (generation: string) => ({
   entries: []
 });
 const environment = () => ({ platform: 'linux', workspace: '/tmp' });
+const resourceInput = () =>
+  new ResourceInputProjection(false, { readResource: unused }, 'session', []);
 
 describe('execution compaction', () => {
   it.each([
@@ -53,7 +56,7 @@ describe('execution compaction', () => {
       sessionId: 'session',
       executionId: 'execution',
       turnId: 'turn',
-      model: { id: 'model', contextWindowTokens: 1000 },
+      model: { id: 'model', contextWindowTokens: 1000, inputCapabilities: ['TEXT'] },
       messages,
       pendingInputs: new Map(),
       messageSources: new WeakMap(),
@@ -62,7 +65,7 @@ describe('execution compaction', () => {
         replaceCompactMessages: unused,
         adoptCompactCheckpoint: unused
       },
-      resourceInput: { checkpoint: unused },
+      resourceInput: resourceInput(),
       store: { compact: unused, append: unused },
       coordinator,
       rollouts: new CompactRollouts(messages, false),
@@ -157,7 +160,7 @@ describe('execution compaction', () => {
       sessionId: 'session',
       executionId: 'execution',
       turnId: 'turn',
-      model: { id: 'model', contextWindowTokens: 1000 },
+      model: { id: 'model', contextWindowTokens: 1000, inputCapabilities: ['TEXT', 'IMAGE'] },
       messages,
       pendingInputs: new Map(),
       messageSources: new WeakMap(),
@@ -166,7 +169,7 @@ describe('execution compaction', () => {
         replaceCompactMessages: unused,
         adoptCompactCheckpoint: unused
       },
-      resourceInput: { checkpoint: unused },
+      resourceInput: resourceInput(),
       store: { compact, append: unused },
       coordinator: new CompactCoordinator(),
       rollouts: new CompactRollouts(messages, false),
@@ -182,7 +185,7 @@ describe('execution compaction', () => {
         return { text: 'system' };
       },
       generate: async (snapshot) => {
-        expect(snapshot.requestMessages[0]!.content).toBe('CAPTURED_CONTEXT');
+        expect(snapshot.nativeRequest.messages[0]!.content).toBe('CAPTURED_CONTEXT');
         expect(snapshot.history).toEqual(messages);
         world.generation = 'after';
         return { summary: 'summary' };
@@ -231,7 +234,7 @@ describe('execution compaction', () => {
       sessionId: 's',
       executionId: 'e',
       turnId: 't',
-      model: { id: 'model', contextWindowTokens: 1000 },
+      model: { id: 'model', contextWindowTokens: 1000, inputCapabilities: ['TEXT'] },
       messages,
       pendingInputs: new Map(),
       messageSources: new WeakMap(),
@@ -242,7 +245,7 @@ describe('execution compaction', () => {
         },
         adoptCompactCheckpoint: unused
       },
-      resourceInput: { checkpoint: () => ({ version: 1 }) },
+      resourceInput: resourceInput(),
       store: {
         append: unused,
         compact: async () => ({

@@ -14,19 +14,14 @@ export function buildNativeCompactionMessages(
   const focus = input.focus?.trim();
   const contract = compactionPrompt();
   return [
-    ...messages
-      .filter(
-        (message) =>
-          (message.contextKind !== 'private' || message.role === 'provider') &&
-          message.contextualBlock?.kind !== 'loaded-skill' &&
-          !message.mcpDiscovery
-      )
-      .map((message) => {
-        if (!message.images?.length) return message;
-        const textOnly = { ...message };
-        delete textOnly.images;
-        return textOnly;
-      }),
+    // Apply only the existing isolation boundary. Every eligible row, including native
+    // reasoning and its visual evidence, must match the ordinary request in order and content.
+    ...messages.filter(
+      (message) =>
+        (message.contextKind !== 'private' || message.role === 'provider') &&
+        message.contextualBlock?.kind !== 'loaded-skill' &&
+        !message.mcpDiscovery
+    ),
     {
       role: 'user',
       contextKind: 'compact_control',

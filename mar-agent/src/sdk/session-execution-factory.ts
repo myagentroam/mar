@@ -413,10 +413,9 @@ export function createSessionExecutionFactory(ports: {
         );
         const restored = await restoreMessages(store, sessionId, contextRecords, {
           messageSources,
-          // Keep durable references for the retained tail; the Compact snapshot removes images.
+          // Restore references only; each request projects media from its visual window.
           includeImages: true
         });
-        let modelLifecycle!: ExecutionModelLifecycle;
         let applyCompactBoundary: (value: number) => void = () => {};
         const executionModelId = input.modelId ?? executionDefaultModelId;
         const selectedModel = executionModels.get(executionModelId)!;
@@ -639,7 +638,7 @@ export function createSessionExecutionFactory(ports: {
               })
           );
 
-        modelLifecycle = new ExecutionModelLifecycle({
+        const modelLifecycle = new ExecutionModelLifecycle({
           modelId: selectedModel.id,
           contextWindowTokens: selectedModel.contextWindowTokens,
           signal: controller.signal,
@@ -1048,7 +1047,7 @@ export function createSessionExecutionFactory(ports: {
               messages: projectSessionRequestMessages(
                 history,
                 worldEntries.filter(({ kind }) => kind !== 'provided-context'),
-                false,
+                selectedModel.inputCapabilities.includes('IMAGE'),
                 tools.some((tool) => tool.name === 'code_exec'),
                 permissionPolicy.mode === 'auto'
               ),

@@ -104,7 +104,7 @@ describe('compaction task retention', () => {
       messages[0],
       providerItem,
       privateProviderItem,
-      { role: 'user', content: 'image conclusion' }
+      messages.at(-1)
     ]);
     expect(compact.at(-1)?.content).toContain('Compaction focus: preserve exact state');
     expect(compact.at(-1)?.content).toContain('Leave enough to continue reasoning correctly');
