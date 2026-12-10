@@ -5,7 +5,7 @@ import type {
   SessionHistoryWindow,
   SessionHistoryWindowInput
 } from '@myagentroam/protocol';
-import { composerVisibleText } from '@myagentroam/protocol';
+import { composerVisibleText, type marctlHistoryWindowSchema } from '@myagentroam/protocol';
 import { z } from 'zod';
 import type { NodeAgentSession } from '../session/contracts.js';
 import { sessionGroup } from '../session/session-presentation-service.js';
@@ -70,7 +70,7 @@ type PersistedScan = (
   sessions: readonly NodeAgentSession[],
   input: { query: string; signal: AbortSignal },
   accept: (session: NodeAgentSession, message: PersistedMessage) => Promise<void>
-) => Promise<void>;
+) => Promise<boolean>;
 type PersistedSeek = (
   session: NodeAgentSession,
   input: { readonly sequence: number; readonly newerTurns: number; readonly signal: AbortSignal }
@@ -105,7 +105,7 @@ export class SessionHistoryQueryService {
   }
 
   async scan(
-    input: { workspaceId: string; query: string; signal: AbortSignal },
+    input: { workspaceId: string; query: string; signal: AbortSignal; includeChildren?: boolean },
     candidates: SearchCandidates,
     accept: (hit: SessionHistorySearchHit) => Promise<void>
   ): Promise<boolean> {
@@ -113,33 +113,33 @@ export class SessionHistoryQueryService {
     input.signal.throwIfAborted();
     const sessions = candidates.sessions
       .filter(
-        (session) => session.workspaceId === input.workspaceId && sessionGroup(session) === 'MAIN'
+        (session) =>
+          session.workspaceId === input.workspaceId &&
+          (input.includeChildren || sessionGroup(session) === 'MAIN')
       )
       .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
     const pattern = new RegExp(input.query.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'iu');
     const marSessions = sessions.filter(
       (session) => session.runner === 'mar-agent' && session.externalSessionId !== null
     );
-    await this.persistedScan?.(marSessions, input, async (session, message) => {
+    const marPartial = await this.persistedScan?.(marSessions, input, async (session, message) => {
       const hit = persistedHit(session, message, pattern);
       if (hit) await accept(hit);
     });
     // MAR has one source: the committed Store transcript, even while the Session is running.
     // A failed scan never redirects an MAR Session to canonical history pagination.
     const nativeSessions = sessions.filter((session) => session.runner !== 'mar-agent');
+    const partial = candidates.partial || marPartial === true;
     input.signal.throwIfAborted();
     let cursor: string | undefined;
     while (nativeSessions.length > 0) {
-      const page = await this.search(
-        { ...input, cursor },
-        { sessions: nativeSessions, partial: candidates.partial }
-      );
+      const page = await this.search({ ...input, cursor }, { sessions: nativeSessions, partial });
       for (const hit of page.matches) await accept(hit);
       input.signal.throwIfAborted();
       if (page.nextCursor === null) return page.partial;
       cursor = page.nextCursor;
     }
-    return candidates.partial;
+    return partial;
   }
 
   async search(
@@ -148,6 +148,7 @@ export class SessionHistoryQueryService {
       readonly query: string;
       readonly cursor?: string | undefined;
       readonly signal?: AbortSignal;
+      readonly includeChildren?: boolean;
     },
     candidates: SearchCandidates
   ): Promise<SessionHistorySearchPage> {
@@ -162,7 +163,7 @@ export class SessionHistoryQueryService {
       .filter(
         (session) =>
           session.workspaceId === workspaceId &&
-          sessionGroup(session) === 'MAIN' &&
+          (input.includeChildren || sessionGroup(session) === 'MAIN') &&
           session.id >= (cursor?.sessionId ?? '')
       )
       .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -219,12 +220,7 @@ export class SessionHistoryQueryService {
         const messages = page.entries
           .flatMap(({ segment }) =>
             segment.items.flatMap((item) =>
-              item.permissionStop === undefined &&
-              (item.kind === 'assistant_message' ||
-                (item.kind === 'user_message' &&
-                  (item.payload.delivery === 'ACCEPTED' || item.payload.delivery === 'STEERED')))
-                ? [{ segmentId: segment.id, item }]
-                : []
+              isSearchableMessage(item) ? [{ segmentId: segment.id, item }] : []
             )
           )
           .reverse();
@@ -502,6 +498,51 @@ export class SessionHistoryQueryService {
 
 function historyTitle(session: NodeAgentSession): string {
   return (session.customTitle ?? session.runnerTitle ?? session.id).slice(0, 256);
+}
+
+type HistoryItem = ConversationSegment['items'][number];
+
+function isSearchableMessage(
+  item: HistoryItem
+): item is Extract<HistoryItem, { kind: 'user_message' | 'assistant_message' }> {
+  return (
+    item.permissionStop === undefined &&
+    (item.kind === 'assistant_message' ||
+      (item.kind === 'user_message' &&
+        (item.payload.delivery === 'ACCEPTED' || item.payload.delivery === 'STEERED')))
+  );
+}
+
+/** Share search visibility; do not forward the workbench window's structured payloads to CLI. */
+export function projectMarctlHistoryWindow(
+  window: SessionHistoryWindow,
+  anchor = window.anchor
+): z.infer<typeof marctlHistoryWindowSchema> {
+  const messages = window.segments.flatMap(({ id: segmentId, items }) =>
+    items.filter(isSearchableMessage).map((item) => {
+      const text =
+        item.kind === 'user_message' ? composerVisibleText(item.payload.text) : item.payload.text;
+      return {
+        segmentId,
+        itemId: item.id,
+        kind: item.kind,
+        text: text.slice(0, 4000),
+        truncated: text.length > 4000
+      };
+    })
+  );
+  const position =
+    anchor === undefined
+      ? -1
+      : messages.findIndex(
+          (message) => message.segmentId === anchor.segmentId && message.itemId === anchor.itemId
+        );
+  if (anchor === undefined || position < 0) throw new Error('SESSION_HISTORY_ANCHOR_NOT_FOUND');
+  return {
+    view: 'marctl',
+    anchor,
+    messages: messages.slice(Math.max(position - 3, 0), position + 4)
+  };
 }
 
 function persistedHit(

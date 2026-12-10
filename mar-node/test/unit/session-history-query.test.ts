@@ -228,6 +228,7 @@ describe('Workspace session history queries', () => {
       const candidate = { recordId: 'record', timestamp: '2026-01-01T00:00:00.000Z' };
       await accept(mar, { ...candidate, text: 'Not a match' });
       await accept(published, { ...candidate, text: 'Published needle' });
+      return false;
     });
     const hits = vi.fn();
     await expect(

@@ -40,6 +40,133 @@ test('uses agents as the sole CLI command group', () => {
   assert.throws(() => parseArgs(['sessions', 'current']));
 });
 
+test('history search keeps explicit scope, continues heartbeats and cancels at the limit', async () => {
+  const calls = [];
+  const output = [];
+  const hit = { sessionId: 'child', messageRef: 'opaque', snippet: { match: 'needle' } };
+  const client = {
+    async sessionCommand(body) {
+      calls.push(body);
+      if (body.action === 'history.window') return { anchor: { itemId: 'item' } };
+      if (body.scan.cancel) return {};
+      if (calls.length === 1)
+        return { matches: [], partial: false, scan: { offset: 0, done: false } };
+      return { matches: [hit], partial: false, scan: { offset: 1, done: false } };
+    }
+  };
+  const invoke = (...args) =>
+    main(['agents', ...args, '--json'], {
+      env,
+      client,
+      stdout: { write: (text) => output.push(JSON.parse(text)) }
+    });
+  assert.equal(await invoke('search', 'needle', '--all', '--limit', '1'), 0);
+  const { id } = calls[0].scan;
+  assert.match(id, /^[a-f0-9]{32}$/u);
+  assert.deepEqual(calls, [
+    { action: 'search', query: 'needle', scan: { id } },
+    { action: 'search', query: 'needle', scan: { id, offset: 0 } },
+    { action: 'search', query: 'needle', scan: { id, cancel: true } }
+  ]);
+  assert.deepEqual(output[0], { matches: [hit], partial: true, truncated: true });
+  assert.equal(await invoke('search', 'needle', '--session', 'child', '--limit', '1'), 0);
+  assert.equal(calls[3].sessionId, 'child');
+  assert.equal(await invoke('search', 'needle', '--limit', '1'), 0);
+  assert.equal(calls[5].sessionId, 'source');
+  assert.throws(() => parseArgs(['agents', 'search', 'needle', '--all', '--session', 'child']));
+  for (const limit of ['0', '101', '1.5'])
+    assert.throws(() => parseArgs(['agents', 'search', 'needle', '--limit', limit]));
+  assert.equal(await invoke('history', 'child', '--message-ref', 'opaque'), 0);
+  assert.deepEqual(calls.at(-1), {
+    action: 'history.window',
+    sessionId: 'child',
+    messageRef: 'opaque'
+  });
+  assert.throws(() => parseArgs(['agents', 'history', 'child', '--item-id', 'item']));
+  assert.throws(() =>
+    parseArgs(['agents', 'history', 'child', '--message-ref', 'ref', '--limit', '1'])
+  );
+});
+
+test('search without a current Session requires an explicit scope and does not scan', async () => {
+  const output = [];
+  const { MAR_CTL_SESSION_ID: _session, ...terminalEnv } = env;
+  assert.equal(
+    await main(['agents', 'search', 'needle', '--json'], {
+      env: terminalEnv,
+      stdout: { write: (line) => output.push(JSON.parse(line)) },
+      client: { sessionCommand: () => assert.fail('Must not search the Workspace implicitly') }
+    }),
+    1
+  );
+  assert.equal(output[0].error.code, 'MARCTL_SESSION_CONTEXT_REQUIRED');
+  assert.match(output[0].error.message, /--all/u);
+});
+
+test('history search can take an option-shaped literal without interpreting it as an option', () => {
+  for (const query of ['--all', '--help', '-h', '--']) {
+    const args = parseArgs(['agents', 'search', '--', query, '--session', 'child', '--json']);
+    assert.equal(args.query, query);
+    assert.equal(args.sessionId, 'child');
+    assert.equal(args.all, undefined);
+    assert.equal(args.json, true);
+  }
+  assert.equal(parseArgs(['agents', 'search', '--help']).help, true);
+  assert.throws(() => parseArgs(['agents', 'search', '--all']));
+  assert.throws(() => parseArgs(['agents', 'search', '--']));
+});
+
+test('SIGINT cancels an in-flight history search using a fresh request and exits 130', async () => {
+  const calls = [];
+  const output = [];
+  const client = {
+    async sessionCommand(body, { signal } = {}) {
+      calls.push({ body, signal });
+      if (body.scan.cancel) return {};
+      queueMicrotask(() => process.emit('SIGINT'));
+      return new Promise((_, reject) =>
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      );
+    }
+  };
+  assert.equal(
+    await main(['agents', 'search', 'needle', '--json'], {
+      env,
+      client,
+      stdout: { write: (line) => output.push(JSON.parse(line)) }
+    }),
+    130
+  );
+  assert.equal(calls[0].signal.aborted, true);
+  assert.deepEqual(calls[1], {
+    body: { ...calls[0].body, scan: { id: calls[0].body.scan.id, cancel: true } },
+    signal: undefined
+  });
+  assert.equal(output[0].error.code, 'MARCTL_SEARCH_CANCELLED');
+});
+
+test('SIGINT during history search cleanup takes precedence over a successful result', async () => {
+  const output = [];
+  const client = {
+    async sessionCommand(body) {
+      if (body.scan.cancel) {
+        process.emit('SIGINT');
+        return {};
+      }
+      return { matches: [{}], partial: false, scan: { offset: 1, done: false } };
+    }
+  };
+  assert.equal(
+    await main(['agents', 'search', 'needle', '--limit', '1', '--json'], {
+      env,
+      client,
+      stdout: { write: (line) => output.push(JSON.parse(line)) }
+    }),
+    130
+  );
+  assert.equal(output[0].error.code, 'MARCTL_SEARCH_CANCELLED');
+});
+
 test('maps six Agent operations to the common Node command without inventing a source', async () => {
   const calls = [];
   const invoke = (args) =>

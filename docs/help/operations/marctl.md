@@ -1,6 +1,6 @@
 ---
 title: 使用 marctl 管理节点
-lastUpdated: 2026-12-09
+lastUpdated: 2026-12-10
 ---
 
 # 使用 marctl 管理节点
@@ -69,6 +69,20 @@ Server 在每次请求中复核用户凭证、账号、登录 Session（适用�
 `list` 仅接受 `--scope tree|active`、`--query <标题片段>`、`--limit <1..100>`。有当前会话时默认返回所在协作树，包含空闲会话；独立终端默认 active，显式 tree 需要会话上下文。active 返回当前 Workspace 中运行或睡眠的会话，不按更新时间、Goal 或队列推断。query 在所选范围内按标题过滤，忽略首尾空白、大小写及全角字母等兼容差异，再应用 limit（默认 10、上限 100）。活跃会话优先，其后按最近活动时间倒序。结果仅含 `scope`、`currentAgentId`（无会话时为 null）、扁平 `sessions` 和 `truncated`；每项仅含 `id`、`parentSessionId`、`title`、`status`。无匹配返回空列表，超出 limit 标记截断，无 cursor 或翻页；已知 ID 直接复用。`show` 返回精简 `session`，保留相同身份与状态，另带 `modelId`、`effort`、`queuedCount`、`latestMessage` 、最多三条 `recentTools`，以及 `pendingApprovals` 和 `pendingApprovalsTruncated`，不再附完整 Run、队列、Goal、路径或控制配置。详情分别查既有 Goal、schedule、graph、history 命令。modelId/effort 为 Node 已知会话配置，未知时为 null；queuedCount 不包含内部 Goal 续作项。
 
 会话 `status` 只有 `RUNNING`、`IDLE`、`SLEEPING`。SLEEPING 必须来自当前 Run 的真实前台 sleep 等待，不按工具名或 Goal 是否 active 推断；工具 `state` 仍为原有 `IN_PROGRESS`、`COMPLETED` 等生命周期。活动会话尚无新公开动作时返回空动态，不借用上一 Run；IDLE 可保留既有内存中的活动及观察时间。摘要最多 100 个 Unicode 字符，工具名最多 128 个，最新消息最多 300 个；`truncated` 标明内容截断，完整证据仍查 history。
+
+## 搜索会话历史
+
+```bash
+marctl agents search 'Node Connection' --json
+marctl agents search 'Node Connection' --session <session-id> --json
+marctl agents search 'Node Connection' --all --json
+marctl agents search -- --help --all --json
+marctl agents history <session-id> --message-ref <ref> --json
+```
+
+默认只搜当前会话。`--session` 只搜指定会话，`--all` 搜授权工作区内全部已知会话（含子会话）；没有当前会话时须明确选择其一。搜索与 `agents history` 沿用相同授权。默认最多返回 20 条，可用 `--limit` 调整（1–100）。`partial` 表示搜索未完整覆盖，`truncated` 表示有结果未返回或为限制输出而提前停止。
+
+使用命中的 `sessionId` 和 `messageRef` 打开原文；如果命中返回的是 `segmentId` 和 `itemId`，改用 `--segment-id <id> --item-id <id>`。定位读取只返回命中及附近的公开消息，不改变普通 history 的分页行为。
 
 ## 定时任务
 
@@ -165,7 +179,7 @@ Agent 会话中的 `start` 首条消息和 `send` 消息会在历史和队列中
 
 会话共享文件和 Git 索引，不自动隔离 worktree 或创建 Git 工作流。提交、推送、PR、合并和外部消息仍需相应用户授权。变更结果未知时保留关联 ID，先查状态/历史再决定是否重试，不盲目重发；重启后不保证恢复内存回执或 Run。
 
-`--json` 只输出一个结果/错误对象，key 和 code 使用稳定英文。退出码：1 失败，2 参数错误，3 授权错误，4 能力不支持，5 超时，6 结果未知，130 取消等待。
+`--json` 只输出一个结果/错误对象，key 和 code 使用稳定英文。退出码：1 失败，2 参数错误，3 授权错误，4 能力不支持，5 超时，6 结果未知，130 取消等待或搜索。
 
 ## 列出节点与执行命令
 

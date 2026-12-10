@@ -8,7 +8,8 @@ const commands = {
   graph: ['limit'],
   show: [],
   view: [],
-  history: ['cursor', 'limit'],
+  history: ['cursor', 'limit', 'message-ref', 'segment-id', 'item-id'],
+  search: ['session', 'limit'],
   start: [
     'runner',
     'model-id',
@@ -73,6 +74,9 @@ const fieldNames = {
   'triggers-file': 'triggersFile',
   task: 'taskId',
   session: 'sessionId',
+  'message-ref': 'messageRef',
+  'segment-id': 'segmentId',
+  'item-id': 'itemId',
   'message-file': 'messageFile',
   'client-message-id': 'clientMessageId',
   run: 'runId',
@@ -94,11 +98,14 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
             ? 'Use approval decide <session-id> --run <run-id> --approval <approval-id> --decision approve|reject.'
             : undefined)
     });
+  const literalSearchQuery = argv[0] === 'search' && argv[1] === '--';
   if (
     argv.length === 0 ||
     argv.some(
       (value, index) =>
-        (value === '--help' || value === '-h') && !['-m', '--message'].includes(argv[index - 1])
+        (value === '--help' || value === '-h') &&
+        !(literalSearchQuery && index === 2) &&
+        !['-m', '--message'].includes(argv[index - 1])
     )
   )
     return { command: 'agents', help: true };
@@ -107,6 +114,18 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
   if (['goal', 'schedule', 'prompt', 'approval'].includes(action)) action += '.' + input.shift();
   if (!Object.hasOwn(commands, action)) throw invalid();
   const args = { command: 'agents', action };
+  if (action === 'search') {
+    if (literalSearchQuery) input.shift();
+    const query = input.shift()?.trim();
+    if (
+      !query ||
+      (!literalSearchQuery && query.startsWith('--')) ||
+      query.length > 256 ||
+      /[\r\n]/u.test(query)
+    )
+      throw invalid();
+    args.query = query;
+  }
   if (sessionTarget[action] !== 'workspace') {
     if (
       (input[0] === undefined || input[0].startsWith('-')) &&
@@ -124,6 +143,10 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
     const flag = rawFlag === '-m' ? '--message' : rawFlag;
     if (flag === '--json' && args.json === undefined) {
       args.json = true;
+      continue;
+    }
+    if (action === 'search' && flag === '--all' && args.all === undefined) {
+      args.all = true;
       continue;
     }
     if (action === 'send' && (flag === '--steer' || flag === '--queue')) {
@@ -180,6 +203,23 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
       if (match === null || !Number.isSafeInteger(ms) || ms > 300000) throw invalid();
       args[key] = ms;
     } else args[key] = value;
+  }
+  if (action === 'search' && (args.sessionId?.length > 128 || (args.all && args.sessionId)))
+    throw invalid();
+  if (action === 'history' && [args.messageRef, args.segmentId, args.itemId].some(Boolean)) {
+    if (
+      args.cursor !== undefined ||
+      args.limit !== undefined ||
+      (args.messageRef !== undefined
+        ? args.segmentId !== undefined ||
+          args.itemId !== undefined ||
+          !/^[A-Za-z0-9_-]{1,2048}$/u.test(args.messageRef)
+        : !args.segmentId ||
+          !args.itemId ||
+          args.segmentId.length > 256 ||
+          args.itemId.length > 128)
+    )
+      throw invalid();
   }
   if (action === 'send' && args.steer === true && args.queue === true)
     throw invalid('errors.sessionDeliveryRequired');

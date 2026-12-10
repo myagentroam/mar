@@ -677,12 +677,12 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
       session: NodeAgentSession,
       message: ReturnType<typeof projectMarAgentHistoryMatch>
     ) => Promise<void>
-  ): Promise<void> {
+  ): Promise<boolean> {
     input.signal.throwIfAborted();
     const selected = new Map<string, NodeAgentSession>();
     for (const session of sessions)
       if (session.externalSessionId !== null) selected.set(session.externalSessionId, session);
-    if (selected.size === 0) return;
+    if (selected.size === 0) return false;
     try {
       const store = await openJsonlSessionStore(this.homeDirectory, {
         ripgrepPath: bundledRipgrepPath(),
@@ -703,9 +703,12 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
         await store.close();
       }
     } catch {
-      // End with the hits already sent. There is no secondary search source for MAR history.
+      // Preserve emitted hits and flag incomplete coverage; MAR has no secondary search source.
+      input.signal.throwIfAborted();
+      return true;
     }
     input.signal.throwIfAborted();
+    return false;
   }
 
   async historyCursorAfter(

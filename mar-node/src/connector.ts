@@ -1104,6 +1104,8 @@ export class NodeConnector {
             this.marAgentClient.scanPersistedHistory(sessions, input, accept),
           (session, input) => this.marAgentClient.historyCursorAfter(session, input)
         ),
+        marctlCandidates: (workspaceId) =>
+          this.sessionCatalogService.marctlHistorySearchCandidates(workspaceId),
         candidates: async (workspaceId, mode) =>
           this.sessionCatalogService.historySearchCandidates(
             workspaceId,

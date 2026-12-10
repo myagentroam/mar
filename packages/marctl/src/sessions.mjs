@@ -6,6 +6,7 @@ import {
   prepareSessionRequest
 } from './session-prepare.mjs';
 import { waitForSessionRun } from './session-wait.mjs';
+import { searchSessionHistory } from './session-search.mjs';
 
 export async function runSessionCommand({
   args,
@@ -17,6 +18,8 @@ export async function runSessionCommand({
   signal
 }) {
   args = { ...args, ...(args.images === undefined ? {} : { images: [...args.images] }) };
+  if (args.action === 'search')
+    return searchSessionHistory({ args, client, env, translate, signal });
   const targeted = sessionTarget[args.action] !== 'workspace';
   const sessionId =
     args.sessionId ??
@@ -46,7 +49,11 @@ export async function runSessionCommand({
     const effectiveWait = requestedWait === 0 ? 0 : Math.max(10000, requestedWait);
     const result = await client.sessionCommand(
       body,
-      args.action === 'wait' ? { timeoutMs: effectiveWait + 10000, signal } : undefined
+      args.action === 'wait'
+        ? { timeoutMs: effectiveWait + 10000, signal }
+        : body.action === 'history.window'
+          ? { timeoutMs: 35_000 }
+          : undefined
     );
     return {
       ...result,
@@ -88,6 +95,6 @@ export function sessionExitCode(error) {
   if (error.code?.includes('UNSUPPORTED')) return 4;
   if (error.code === 'MARCTL_WAIT_TIMEOUT' || error.code === 'MARCTL_REQUEST_TIMEOUT') return 5;
   if (['MARCTL_OUTCOME_UNKNOWN', 'MARCTL_WAIT_UNKNOWN'].includes(error.code)) return 6;
-  if (error.code === 'MARCTL_WAIT_CANCELLED') return 130;
+  if (['MARCTL_WAIT_CANCELLED', 'MARCTL_SEARCH_CANCELLED'].includes(error.code)) return 130;
   return 1;
 }

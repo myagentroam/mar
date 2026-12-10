@@ -2,6 +2,7 @@
 export const sessionTarget = Object.freeze({
   current: 'workspace',
   list: 'workspace',
+  search: 'workspace',
   start: 'workspace',
   'schedule.list': 'workspace',
   'schedule.get': 'workspace',

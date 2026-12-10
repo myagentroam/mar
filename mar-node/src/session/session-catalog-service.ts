@@ -121,6 +121,10 @@ export class SessionCatalogService {
     };
   }
 
+  async marctlHistorySearchCandidates(workspaceId: string) {
+    return { sessions: await this.collect({ workspaceId, registeredOnly: true }), partial: false };
+  }
+
   async listRegisteredChildren(
     workspaceId: string,
     parentSessionId: string

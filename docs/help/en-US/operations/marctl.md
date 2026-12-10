@@ -1,6 +1,6 @@
 ---
 title: Manage Nodes with marctl
-lastUpdated: 2026-12-09
+lastUpdated: 2026-12-10
 ---
 
 # Manage Nodes with marctl
@@ -69,6 +69,20 @@ Session listing, ID lookup, and `list --query <title-fragment>` read only Sessio
 `list` accepts only `--scope tree|active`, `--query <title-fragment>`, and `--limit <1..100>`. With a current Session it defaults to the containing collaboration tree, including idle Sessions; a standalone terminal defaults to active, and explicit tree requires Session context. Active includes running or sleeping Sessions in the current Workspace, not inferred from timestamps, Goals, or queues. Query filters titles within the selected scope, ignoring surrounding whitespace and case and normalizing compatibility characters such as full-width letters, before applying limit (default 10, maximum 100). Active Sessions come first, then recent activity descending. Results contain only `scope`, `currentAgentId` (null without a Session), flat `sessions`, and `truncated`; entries contain only `id`, `parentSessionId`, `title`, and `status`. No matches produce an empty list; excess matches set truncated, without a cursor or pagination. Reuse known IDs directly. `show` returns a compact `session` with the same identity and status, plus `modelId`, `effort`, `queuedCount`, `latestMessage`, up to three `recentTools`, plus `pendingApprovals` and `pendingApprovalsTruncated`; it does not include full Runs, queues, Goals, paths, or control settings. Use the existing Goal, schedule, graph, and history commands for their respective details. Model ID/effort are Node-known Session settings, or null when unknown; `queuedCount` excludes internal Goal continuation.
 
 Session `status` is `RUNNING`, `IDLE`, or `SLEEPING`. Sleeping requires a confirmed foreground sleep in the current Run, not a tool name or an active Goal. Tool `state` remains its original lifecycle, such as `IN_PROGRESS` or `COMPLETED`. A running Session with no new public action has empty activity rather than borrowing a previous Run. Idle Sessions may show earlier in-memory activity with its observation time. Summaries are limited to 100 Unicode characters, tool names to 128, and the latest message to 300; `truncated` indicates shortened content. Full evidence remains in history.
+
+## Search Session history
+
+```bash
+marctl agents search 'Node Connection' --json
+marctl agents search 'Node Connection' --session <session-id> --json
+marctl agents search 'Node Connection' --all --json
+marctl agents search -- --help --all --json
+marctl agents history <session-id> --message-ref <ref> --json
+```
+
+Search defaults to the current Session. Use `--session` to search a specific Session or `--all` to search all known Sessions in the authorized Workspace, including children. Without a current Session, choose one explicitly. Search uses the same authorization as `agents history`. The default limit is 20 hits; set `--limit` to any value from 1 to 100. `partial` means coverage was incomplete; `truncated` means results were omitted or scanning stopped at the output limit.
+
+Open a hit using its `sessionId` and `messageRef`. If the hit contains `segmentId` and `itemId` instead, use `--segment-id <id> --item-id <id>`. This returns the hit and nearby public messages; ordinary history pagination is unchanged.
 
 ## Scheduled tasks
 
@@ -165,7 +179,7 @@ Only direct-child public updates are collected automatically by the parent. Send
 
 Sessions share files and the Git index, without automatic worktree isolation or a Git workflow. Commits, pushes, PRs, merges, and external messages still need applicable user authorization. If a mutation outcome is unknown, preserve its correlation ID and inspect state/history before retrying; do not blindly resend. In-memory receipt/Run recovery is not guaranteed across restarts.
 
-`--json` emits one result/error object with stable English keys and codes. Exit codes: 1 failure, 2 invalid input, 3 authorization, 4 unsupported capability, 5 timeout, 6 unknown outcome, 130 cancelled waiting.
+`--json` emits one result/error object with stable English keys and codes. Exit codes: 1 failure, 2 invalid input, 3 authorization, 4 unsupported capability, 5 timeout, 6 unknown outcome, 130 cancelled wait or search.
 
 ## List Nodes and run commands
 

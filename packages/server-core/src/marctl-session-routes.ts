@@ -33,6 +33,12 @@ import {
   prepareSessionExecutionContext
 } from './session-execution-context.js';
 import { runtimeModelPayload } from './run-model-payload.js';
+import {
+  historySearchCommandSchema,
+  historyWindowCommandSchema,
+  relayHistorySearch,
+  relayHistoryWindow
+} from './marctl-history.js';
 
 const id = z.string().min(1).max(512);
 const page = {
@@ -195,6 +201,8 @@ const commandSchema = z
     }),
     z.object({ action: z.literal('graph'), sessionId: id, limit: page.limit }).strict(),
     z.object({ action: z.literal('history'), sessionId: id, ...page }).strict(),
+    historySearchCommandSchema,
+    historyWindowCommandSchema,
     z
       .object({
         action: z.literal('start'),
@@ -262,6 +270,14 @@ const commandSchema = z
   .refine(
     (value) =>
       value.action !== 'config' || value.modelId !== undefined || value.effort !== undefined
+  )
+  .refine(
+    (value) =>
+      value.action !== 'history.window' ||
+      (value.messageRef === undefined
+        ? value.segmentId !== undefined && value.itemId !== undefined
+        : value.segmentId === undefined && value.itemId === undefined),
+    { message: 'Use a message reference or both Segment and Item IDs.' }
   );
 
 export interface MarctlSessionDependencies {
@@ -700,6 +716,15 @@ export function registerMarctlSessionRoutes(
             }
           }
         }
+        if (body.action === 'search') {
+          const result = await relayHistorySearch(
+            body,
+            { ...user, caller, workspaceId: scope.workspaceId },
+            call
+          );
+          reply.header('cache-control', 'private, no-store');
+          return reply.send(result);
+        }
         const context = object(
           await call(
             'session.cli.context',
@@ -816,6 +841,12 @@ export function registerMarctlSessionRoutes(
         }
         if (body.action === 'graph')
           return reply.send(await call('session.graph', { sessionId, limit: body.limit ?? 100 }));
+        if (body.action === 'history.window') {
+          if (typeof sessionId !== 'string') throw new Error('NODE_RESPONSE_INVALID');
+          const result = await relayHistoryWindow(body, sessionId, call);
+          reply.header('cache-control', 'private, no-store');
+          return reply.send(result);
+        }
         if (body.action === 'history')
           return reply.send(
             await call('session.turns.list', {

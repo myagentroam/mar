@@ -3924,6 +3924,30 @@ export const sessionHistorySearchPageSchema = z
   .refine(({ matches, nextCursor, scan }) =>
     scan === undefined ? matches.length <= 20 : nextCursor === null
   );
+export const marctlHistorySearchInputSchema = sessionHistorySearchInputSchema.innerType().extend({
+  view: z.literal('marctl'),
+  sessionId: conversationSegmentSchema.shape.sessionId.optional(),
+  cursor: z.never().optional(),
+  scan: sessionHistorySearchInputSchema.innerType().shape.scan.unwrap()
+});
+export const marctlHistorySearchPageSchema = sessionHistorySearchPageSchema.innerType().extend({
+  view: z.literal('marctl'),
+  scan: sessionHistorySearchPageSchema.innerType().shape.scan.unwrap(),
+  nextCursor: z.null()
+});
+export const marctlHistoryWindowSchema = z.object({
+  view: z.literal('marctl'),
+  anchor: sessionHistoryAnchorSchema,
+  messages: z
+    .array(
+      sessionHistoryAnchorSchema.extend({
+        kind: z.enum(['user_message', 'assistant_message']),
+        text: z.string().max(4000),
+        truncated: z.boolean()
+      })
+    )
+    .max(7)
+});
 export type SessionHistorySearchPage = z.infer<typeof sessionHistorySearchPageSchema>;
 
 export const sessionHistoryWindowInputSchema = sessionHistoryWorkspaceSchema

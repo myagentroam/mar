@@ -95,7 +95,9 @@ export async function main(
           translate,
           signal
         });
-      const result = args.action === 'wait' ? await withCommandSignals(execute) : await execute();
+      const result = ['wait', 'search'].includes(args.action)
+        ? await withCommandSignals(execute)
+        : await execute();
       writeLine(stdout, JSON.stringify(result, null, args.json ? undefined : 2));
       return 0;
     }
