@@ -103,11 +103,8 @@ export const workspaceInspectorEnUS = {
       sessionHistorySearchTab: 'Session contents',
       searchSessionHistory: 'Search session history',
       runSessionHistorySearch: 'Run session history search',
-      sessionHistorySearchQueryRequired: 'Enter a query to search session history.',
-      sessionHistorySearchQueryTooLong: 'Search queries must be 256 characters or fewer.',
       sessionHistorySearchUnavailable:
         'Session history search is unavailable. The Node must be online, enabled, and support this feature.',
-      sessionHistorySearchLoading: 'Searching session history…',
       sessionHistorySearchResults: 'Session history search results',
       sessionHistorySearchTruncated:
         'Showing only {limit} matches. Narrow the query to see more specific results.',

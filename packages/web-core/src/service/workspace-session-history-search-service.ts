@@ -149,6 +149,7 @@ export function createWorkspaceSessionHistorySearchService(options: {
     const scan = { target, query, id, controller: new AbortController() };
     active = scan;
     const refreshing = hasSearched.value && query === searchQuery.value;
+    if (query !== searchQuery.value) error.value = undefined;
     searchQuery.value = query;
     if (!refreshing) {
       hasSearched.value = false;
@@ -157,7 +158,7 @@ export function createWorkspaceSessionHistorySearchService(options: {
     }
     loading.value = true;
     loadingMore.value = false;
-    error.value = undefined;
+    // Retain a failed read during retry so the Aside can keep the same control and focus.
     loadMoreError.value = undefined;
     try {
       let offset: number | undefined;
@@ -174,6 +175,7 @@ export function createWorkspaceSessionHistorySearchService(options: {
           nextCursor.value = page.nextCursor;
           truncated.value = false;
           hasSearched.value = true;
+          error.value = undefined;
           return;
         }
         if (page.scan.offset !== (offset ?? 0) + page.matches.length)
@@ -190,6 +192,7 @@ export function createWorkspaceSessionHistorySearchService(options: {
             received.delete(historySearchHitKey(extra));
           matches.value = ordered.slice(0, WORKSPACE_HISTORY_SEARCH_DISPLAY_LIMIT);
           hasSearched.value = true;
+          error.value = undefined;
           loading.value = false;
         }
         scanning.value = !page.scan.done;

@@ -272,12 +272,33 @@ export interface ComposerAttachment {
   error?: string;
 }
 
+export interface ConversationHistoryAnchor {
+  readonly segmentId: string;
+  readonly itemId: string;
+}
+
+export interface ConversationHistoryPosition {
+  readonly scrollTop: number;
+  readonly entry?: { readonly key: string; readonly offset: number };
+}
+
+export interface ConversationHistoryReadingSnapshot {
+  readonly anchor: ConversationHistoryAnchor;
+  readonly window: {
+    readonly turns: readonly ConversationTurn[];
+    readonly beforeCursor: string | null;
+    readonly afterCursor: string | null;
+  };
+  readonly position?: ConversationHistoryPosition | undefined;
+}
+
 export interface CachedSessionDetail {
   readonly sessionId: string;
   session?: Session;
   runs: readonly AgentRun[];
   turns: readonly ConversationTurn[];
   nextCursor: string | null;
+  readingHistory?: ConversationHistoryReadingSnapshot | undefined;
   contextUsage:
     | {
         readonly model: string | null;

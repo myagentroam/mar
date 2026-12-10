@@ -1,4 +1,5 @@
 import { nextTick, ref } from 'vue';
+import type { ConversationHistoryAnchor, ConversationHistoryPosition } from '../model/workbench.js';
 
 const FOLLOW_THRESHOLD_PX = 28;
 const LOAD_OLDER_THRESHOLD_PX = 48;
@@ -221,10 +222,42 @@ export function createConversationScrollService() {
     if (reading) stopFollowing();
   }
 
-  function revealHistoryItem(anchor: {
-    readonly segmentId: string;
-    readonly itemId: string;
-  }): void {
+  function captureHistoryPosition(): ConversationHistoryPosition | undefined {
+    const current = element.value;
+    if (current === undefined || current.clientHeight === 0) return undefined;
+    const visible = visibleReadingAnchor(current)?.element.closest<HTMLElement>('[data-entry-key]');
+    const key = visible?.dataset['entryKey'];
+    return {
+      scrollTop: current.scrollTop,
+      ...(visible === undefined || visible === null || key === undefined
+        ? {}
+        : {
+            entry: {
+              key,
+              offset: visible.getBoundingClientRect().top - current.getBoundingClientRect().top
+            }
+          })
+    };
+  }
+
+  function restoreHistoryPosition(position: ConversationHistoryPosition): void {
+    const current = element.value;
+    if (current === undefined) return;
+    const entry = position.entry;
+    const item = entry && current.querySelector(`[data-entry-key="${CSS.escape(entry.key)}"]`);
+    current.scrollTop =
+      item && entry
+        ? current.scrollTop +
+          item.getBoundingClientRect().top -
+          current.getBoundingClientRect().top -
+          entry.offset
+        : position.scrollTop;
+    lastScrollTop = current.scrollTop;
+    updateLayout(current);
+    captureReadingAnchor(current);
+  }
+
+  function revealHistoryItem(anchor: ConversationHistoryAnchor, focus = true): void {
     const current = element.value;
     const item = current?.querySelector<HTMLElement>(
       `[data-history-segment="${CSS.escape(anchor.segmentId)}"][data-history-item="${CSS.escape(anchor.itemId)}"]`
@@ -238,7 +271,7 @@ export function createConversationScrollService() {
     lastScrollTop = current.scrollTop;
     updateLayout(current);
     captureReadingAnchor(current);
-    item.focus({ preventScroll: true });
+    if (focus) item.focus({ preventScroll: true });
   }
 
   async function scrollToLatestAfterLayout(isCurrent: () => boolean = () => true): Promise<void> {
@@ -266,6 +299,8 @@ export function createConversationScrollService() {
     stopFollowing,
     setHistoryReading,
     revealHistoryItem,
+    captureHistoryPosition,
+    restoreHistoryPosition,
     scrollToLatest,
     jumpToLatest,
     captureRenderAnchor,

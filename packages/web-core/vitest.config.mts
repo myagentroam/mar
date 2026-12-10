@@ -46,7 +46,12 @@ const componentFixtures: Plugin = {
     ) {
       return fileURLToPath(new URL('./test/unit/support/mar-select-stub.ts', import.meta.url));
     }
-    if (importer && componentFixtureQuery.test(importer) && marUiComponentEntry.test(source)) {
+    if (
+      importer &&
+      componentFixtureQuery.test(importer) &&
+      (marUiComponentEntry.test(source) ||
+        (source === '../../icons/index.js' && importer.includes('/mar-ui/components/')))
+    ) {
       const entry = await this.resolve(source, importer, { skipSelf: true });
       return entry && { ...entry, id: `${entry.id}?unit-render` };
     }

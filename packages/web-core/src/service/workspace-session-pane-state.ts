@@ -241,7 +241,7 @@ export function createWorkspaceSessionPaneState(options: {
     restoreQueue: (queue: WorkspaceQueue) => void,
     resetSelection: boolean,
     emptyContext: null | undefined
-  ): { restored: boolean; activeRunId: string | undefined; session: Session | undefined } {
+  ) {
     restoreQueue(
       target === undefined
         ? { version: 0, paused: false, items: [] }
@@ -265,7 +265,12 @@ export function createWorkspaceSessionPaneState(options: {
               candidate.sessionId === target.sessionId &&
               ['RUNNING', 'CANCELLING'].includes(candidate.status)
           );
-    return { restored: detail !== undefined, activeRunId: active?.id, session: detail?.session };
+    return {
+      restored: detail !== undefined,
+      activeRunId: active?.id,
+      session: detail?.session,
+      readingHistory: detail?.readingHistory
+    };
   }
   function prepareSession(
     target: (WorkspaceTarget & { readonly sessionId: string }) | undefined,

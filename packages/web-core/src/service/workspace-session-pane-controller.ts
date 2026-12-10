@@ -56,6 +56,7 @@ import { translate } from './locale-preference-service.js';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import type {
   ComposerDeliveryIntent,
+  ConversationHistoryReadingSnapshot,
   ConversationItem,
   ConversationTurn,
   Session
@@ -166,6 +167,7 @@ export function createWorkspaceSessionPaneController(
       | 'cacheAcknowledgedRun'
       | 'captureCommandTarget'
       | 'invalidateDetail'
+      | 'clearReadingHistory'
       | 'touchDetail'
       | 'queueFor'
       | 'captureSession'
@@ -566,9 +568,21 @@ export function createWorkspaceSessionPaneController(
     request: common.request,
     sessionPathId: options.sessionPathId,
     scroll: state.scroll,
+    clearCachedReading: () => {
+      const target = state.workspaceTarget.value;
+      const sessionId = state.sessionId.value;
+      if (target !== undefined && sessionId !== undefined)
+        options.cache.clearReadingHistory(target.nodeId, target.workspaceId, sessionId);
+    },
     refreshLatest: conversationWindow.paging.refreshRecentConversationTurns,
     errorMessage: common.errorMessage
   });
+  function captureDetail(sessionId: string) {
+    const detail = state.captureDetail(sessionId);
+    return detail === undefined
+      ? undefined
+      : { ...detail, readingHistory: anchoredHistory.capture() };
+  }
   const history = state.createHistoryMutation({
     selectedSession: configuration.selectedSession,
     canRewind: () => presentation.rewindConversationEnabled.value,
@@ -622,6 +636,7 @@ export function createWorkspaceSessionPaneController(
     invalidateDetail: (nodeId, session) =>
       options.cache.invalidateDetail(nodeId, session.workspaceId, session.id),
     clearHistory: (sessionId) => {
+      anchoredHistory.reset();
       conversationWindow.paging.resetWindow();
       state.conversation.projection.clearSession(sessionId);
       state.restoreDetail(undefined);
@@ -746,7 +761,16 @@ export function createWorkspaceSessionPaneController(
     sessionPathId: options.sessionPathId,
     openRun: realtime.openRun,
     rebaseConversation: conversationWindow.rebaseConversation,
-    applySnapshot: conversationWindow.applyWatchSnapshot
+    applySnapshot: (sessionId, page, mode) => {
+      const result = conversationWindow.applyWatchSnapshot(sessionId, page, mode);
+      if (result.accepted && mode === 'reset' && anchoredHistory.discard()) {
+        const revision = state.conversation.currentDetailRequest();
+        void state.scroll.scrollToLatestAfterLayout(
+          () => revision === state.conversation.currentDetailRequest()
+        );
+      }
+      return result;
+    }
   });
   watchRef(
     () => {
@@ -928,6 +952,7 @@ export function createWorkspaceSessionPaneController(
     },
     configure: composer.applyConfiguration,
     resetHistory: async (nodeId, session) => {
+      anchoredHistory.reset();
       options.cache.invalidateDetail(nodeId, session.workspaceId, session.id);
       state.conversation.projection.clearSession(session.id);
       state.restoreDetail(undefined);
@@ -1371,6 +1396,7 @@ export function createWorkspaceSessionPaneController(
   return {
     ...controller,
     view,
+    captureDetail,
     prepareDraft,
     restoreVisibleWatch,
     focusDraft: () => state.focusInput(state.draft.input.value.length)
@@ -1401,13 +1427,14 @@ export function createWorkspaceSessionPaneOpening(input: {
     readonly restored: boolean;
     readonly activeRunId: string | undefined;
     readonly session?: Session | undefined;
+    readonly readingHistory?: ConversationHistoryReadingSnapshot | undefined;
   };
   readonly acceptPreparedSession: (nodeId: string, session: Session) => void;
   readonly loader: ReturnType<PaneState['createLoader']>;
   readonly renderer: ReturnType<typeof createWorkspaceSessionPaneRenderLifecycle>;
   readonly anchoredHistory?: Pick<
     ReturnType<typeof createWorkbenchAnchoredHistory>,
-    'prepare' | 'reset'
+    'prepare' | 'restore'
   >;
   readonly resetInteraction: () => void;
   readonly ports: Pick<
@@ -1480,6 +1507,7 @@ export function createWorkspaceSessionPaneOpening(input: {
     let restored = false;
     let activeRunId: string | undefined;
     let cachedSession: Session | undefined;
+    let cachedReading: ConversationHistoryReadingSnapshot | undefined;
     if (switching) {
       input.resetInteraction();
       ports.setSession(undefined);
@@ -1487,6 +1515,7 @@ export function createWorkspaceSessionPaneOpening(input: {
       restored = prepared.restored;
       activeRunId = prepared.activeRunId;
       cachedSession = prepared.session;
+      cachedReading = prepared.readingHistory;
     }
     // Revealing the mobile pane resumes its selected Watch. Clear the old selection first;
     // the loader below owns the initial Watch for the incoming session.
@@ -1502,8 +1531,12 @@ export function createWorkspaceSessionPaneOpening(input: {
     const requestId = input.currentRequest();
     operation.requestId = requestId;
     const readWorkspaceId = input.workspaceTarget.value.workspaceId;
-    if (reveal === undefined) input.anchoredHistory?.reset();
     const isCurrent = () => current(requestId, nodeId, sessionId, readWorkspaceId);
+    // A newly chosen search hit takes precedence over the previous reading position.
+    const positionCachedHistory =
+      reveal === undefined && cachedReading !== undefined
+        ? input.anchoredHistory?.restore(cachedReading)
+        : undefined;
     await renderer.openRestored({
       loader,
       nodeId,
@@ -1516,6 +1549,7 @@ export function createWorkspaceSessionPaneOpening(input: {
       activeRunId,
       deferInitialScroll: openOptions.deferInitialScroll === true,
       positionAtHistoryAnchor: reveal !== undefined,
+      positionCachedHistory,
       throwOnFailure: openOptions.throwOnFailure === true,
       isCurrent,
       onResolved: (resolved) => {

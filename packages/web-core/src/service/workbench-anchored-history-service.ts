@@ -9,23 +9,32 @@ import {
   watch,
   type Ref
 } from 'vue';
-import type { ConversationTurn, WorkspaceTarget } from '../model/workbench.js';
+import type {
+  ConversationHistoryAnchor,
+  ConversationHistoryReadingSnapshot,
+  ConversationTurn,
+  WorkspaceTarget
+} from '../model/workbench.js';
 import { conversationSegmentsAsTurns } from '../util/conversation-segments.js';
 import { displayConversationItem } from '../util/conversation-domain.js';
-import { limitConversationSegmentText } from '../util/conversation-history.js';
-import { ApiError } from '../util/api-error.js';
+import {
+  conversationHistoryFits,
+  limitConversationSegmentText
+} from '../util/conversation-history.js';
+import { ApiError, errorCode } from '../util/api-error.js';
 import type { createConversationScrollService } from './conversation-scroll-service.js';
 
-export interface ConversationHistoryAnchor {
-  readonly segmentId: string;
-  readonly itemId: string;
-}
 export type ConversationHistoryTarget = ConversationHistoryAnchor | { readonly messageRef: string };
 
 type Direction = 'older' | 'newer';
-type ReadingWindow = Pick<SessionHistoryWindow, 'beforeCursor' | 'afterCursor'> & {
-  readonly turns: readonly ConversationTurn[];
-};
+type ReadingWindow = ConversationHistoryReadingSnapshot['window'];
+
+function anchorNotFound(): ApiError {
+  return new ApiError(
+    'SESSION_HISTORY_ANCHOR_NOT_FOUND',
+    'The matched message is no longer available.'
+  );
+}
 
 function displayTurns(segments: SessionHistoryWindow['segments']): readonly ConversationTurn[] {
   return conversationSegmentsAsTurns(segments)
@@ -38,7 +47,7 @@ function displayTurns(segments: SessionHistoryWindow['segments']): readonly Conv
     .filter((turn) => turn.items.length > 0);
 }
 
-/** Owns the transient reading window. The ordinary conversation projection remains the live tail. */
+/** Owns the anchored window and its reading snapshot; the ordinary projection stays live. */
 export function createWorkbenchAnchoredHistory(options: {
   readonly workspaceTarget: Readonly<Ref<WorkspaceTarget | undefined>>;
   readonly sessionId: Readonly<Ref<string | undefined>>;
@@ -46,8 +55,14 @@ export function createWorkbenchAnchoredHistory(options: {
   readonly sessionPathId: (id: string) => string;
   readonly scroll: Pick<
     ReturnType<typeof createConversationScrollService>,
-    'setHistoryReading' | 'revealHistoryItem' | 'capturePrependAnchor' | 'scrollToLatestAfterLayout'
+    | 'setHistoryReading'
+    | 'revealHistoryItem'
+    | 'captureHistoryPosition'
+    | 'restoreHistoryPosition'
+    | 'capturePrependAnchor'
+    | 'scrollToLatestAfterLayout'
   >;
+  readonly clearCachedReading: () => void;
   readonly refreshLatest: () => Promise<void>;
   readonly errorMessage: (error: unknown) => string;
 }) {
@@ -57,7 +72,11 @@ export function createWorkbenchAnchoredHistory(options: {
   const paging = ref<Record<Direction, boolean>>({ older: false, newer: false });
   const errors = ref<Record<Direction, string>>({ older: '', newer: '' });
   const reading = computed(() => window.value !== undefined);
+  const cacheable = computed(
+    () => window.value !== undefined && conversationHistoryFits(window.value.turns)
+  );
   let revision = 0;
+  let pendingReveal: (WorkspaceTarget & { sessionId: string; invalidated: boolean }) | undefined;
   const requests = new Map<Direction, AbortController>();
 
   function cancelPaging() {
@@ -89,6 +108,54 @@ export function createWorkbenchAnchoredHistory(options: {
     return scope?.active !== false && revision === version;
   }
 
+  function enter(nextAnchor: ConversationHistoryAnchor, nextWindow: ReadingWindow): number {
+    const version = ++revision;
+    cancelPaging();
+    options.scroll.setHistoryReading(true);
+    errors.value = { older: '', newer: '' };
+    anchor.value = nextAnchor;
+    window.value = nextWindow;
+    return version;
+  }
+
+  function capture(): ConversationHistoryReadingSnapshot | undefined {
+    if (!window.value || !anchor.value || !cacheable.value) return undefined;
+    // Keep the whole contiguous window or none of it, so its two cursors remain valid.
+    return {
+      window: window.value,
+      anchor: anchor.value,
+      position: options.scroll.captureHistoryPosition()
+    };
+  }
+
+  function restore(snapshot: ConversationHistoryReadingSnapshot): () => void {
+    const version = enter(snapshot.anchor, snapshot.window);
+    return () => {
+      if (!current(version)) return;
+      if (snapshot.position === undefined) options.scroll.revealHistoryItem(snapshot.anchor, false);
+      else options.scroll.restoreHistoryPosition(snapshot.position);
+    };
+  }
+
+  function discard(): boolean {
+    const workspace = options.workspaceTarget.value;
+    // Selection changes must allow a prepared cross-session hit to hand off; a history reset
+    // for that hit's target must not let its pre-reset response reenter the reader.
+    if (
+      pendingReveal !== undefined &&
+      pendingReveal.nodeId === workspace?.nodeId &&
+      pendingReveal.workspaceId === workspace.workspaceId &&
+      pendingReveal.sessionId === options.sessionId.value
+    ) {
+      pendingReveal.invalidated = true;
+      pendingReveal = undefined;
+    }
+    const wasReading = reading.value;
+    reset();
+    options.clearCachedReading();
+    return wasReading;
+  }
+
   async function read(
     target: WorkspaceTarget,
     sessionId: string,
@@ -113,34 +180,37 @@ export function createWorkbenchAnchoredHistory(options: {
     sessionId: string,
     target: ConversationHistoryTarget
   ) {
-    const page = await read(workspace, sessionId, target);
-    const resolved = 'messageRef' in target ? page.anchor : target;
-    const turns = displayTurns(page.segments);
-    if (
-      resolved === undefined ||
-      !turns.some(
-        (turn) =>
-          turn.id === resolved.segmentId && turn.items.some((item) => item.id === resolved.itemId)
+    const preparation = { ...workspace, sessionId, invalidated: false };
+    pendingReveal = preparation;
+    try {
+      const page = await read(workspace, sessionId, target);
+      if (preparation.invalidated) throw anchorNotFound();
+      const resolved = 'messageRef' in target ? page.anchor : target;
+      const turns = displayTurns(page.segments);
+      if (
+        resolved === undefined ||
+        !turns.some(
+          (turn) =>
+            turn.id === resolved.segmentId && turn.items.some((item) => item.id === resolved.itemId)
+        )
       )
-    )
-      throw new ApiError(
-        'SESSION_HISTORY_ANCHOR_NOT_FOUND',
-        'The matched message is no longer available.'
-      );
-    return async (isCurrent: () => boolean) => {
-      const version = ++revision;
-      cancelPaging();
-      options.scroll.setHistoryReading(true);
-      errors.value = { older: '', newer: '' };
-      anchor.value = resolved;
-      window.value = {
-        beforeCursor: page.beforeCursor,
-        afterCursor: page.afterCursor,
-        turns
+        throw anchorNotFound();
+      return async (isCurrent: () => boolean) => {
+        if (preparation.invalidated) throw anchorNotFound();
+        if (pendingReveal !== preparation) return;
+        pendingReveal = undefined;
+        const version = enter(resolved, {
+          beforeCursor: page.beforeCursor,
+          afterCursor: page.afterCursor,
+          turns
+        });
+        await nextTick();
+        if (current(version) && isCurrent()) options.scroll.revealHistoryItem(resolved);
       };
-      await nextTick();
-      if (current(version) && isCurrent()) options.scroll.revealHistoryItem(resolved);
-    };
+    } catch (error) {
+      if (pendingReveal === preparation) pendingReveal = undefined;
+      throw error;
+    }
   }
 
   async function load(direction: Direction) {
@@ -183,7 +253,10 @@ export function createWorkbenchAnchoredHistory(options: {
       await nextTick();
       if (current(version)) restore?.();
     } catch (error) {
-      if (current(version)) errors.value[direction] = options.errorMessage(error);
+      if (current(version)) {
+        if (errorCode(error) === 'EVENT_CURSOR_INVALID') await latest();
+        else errors.value[direction] = options.errorMessage(error);
+      }
     } finally {
       if (current(version)) {
         requests.delete(direction);
@@ -194,7 +267,7 @@ export function createWorkbenchAnchoredHistory(options: {
 
   async function latest() {
     if (!reading.value) return;
-    reset();
+    discard();
     const version = revision;
     const scrolling = options.scroll.scrollToLatestAfterLayout(() => current(version));
     await options.refreshLatest();
@@ -221,6 +294,9 @@ export function createWorkbenchAnchoredHistory(options: {
     newerError: computed(() => errors.value.newer),
     prepare,
     reset,
+    capture,
+    restore,
+    discard,
     loadOlder: () => load('older'),
     loadNewer: () => load('newer'),
     captureReturnToLatest,

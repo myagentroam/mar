@@ -215,6 +215,16 @@ export function limitConversationHistory(
     : ordered;
 }
 
+/** A cached reading window must fit intact: dropping a turn also invalidates its cursor. */
+export function conversationHistoryFits(turns: readonly ConversationTurn[]): boolean {
+  let used = 2;
+  for (const turn of turns) {
+    used += serializedTurnBytes(turn) + 1;
+    if (used > MAX_CONVERSATION_HISTORY_BYTES) return false;
+  }
+  return true;
+}
+
 export function limitRecentConversationSegments(
   turns: readonly ConversationTurn[],
   maximum = CONVERSATION_RECENT_SEGMENT_LIMIT

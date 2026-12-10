@@ -10,6 +10,49 @@ import {
 } from '../../src/util/conversation-history.js';
 
 describe('Web Workspace View Cache', () => {
+  it('keeps the Main reading position through Aside captures and drops it on session migration', () => {
+    const cache = createWorkspaceViewCacheService((node, workspace) => `${node}:${workspace}`);
+    const session = { id: 's', workspaceId: 'w', runner: 'codex' as const, externalSessionId: 's' };
+    const queue = { version: 1, paused: false, items: [] };
+    const detail = {
+      sessionId: session.id,
+      runs: [],
+      turns: [],
+      nextCursor: null,
+      contextUsage: null,
+      lastAccessedAt: 1
+    };
+    const readingHistory = {
+      anchor: { segmentId: 'segment', itemId: 'item' },
+      window: { turns: [], beforeCursor: 'before', afterCursor: null },
+      position: { scrollTop: 123 }
+    };
+    cache.activate('n', 'w');
+    const captureMain = () =>
+      cache.captureActive(
+        {
+          sessions: [session],
+          selectedSessionId: session.id,
+          detail: { ...detail, readingHistory }
+        },
+        16
+      );
+    captureMain();
+    cache.captureSession('n', 'w', session, queue, { ...detail, nextCursor: 'live' }, 16);
+    expect(cache.detail('n', 'w', session.id)).toMatchObject({
+      readingHistory,
+      nextCursor: 'live'
+    });
+    cache.clearReadingHistory('n', 'w', session.id);
+    expect(cache.detail('n', 'w', session.id)?.readingHistory).toBeUndefined();
+    expect(cache.detail('n', 'w', session.id)?.nextCursor).toBe('live');
+
+    captureMain();
+    cache.migrateSession('n', 'w', session.id, 'next', { ...session, id: 'next' });
+    expect(cache.detail('n', 'w', session.id)).toBeUndefined();
+    expect(cache.detail('n', 'w', 'next')?.readingHistory).toBeUndefined();
+  });
+
   it('shares 16 detail slots between Main and Aside and evicts the oldest hidden detail', () => {
     const cache = createWorkspaceViewCacheService((node, workspace) => `${node}:${workspace}`);
     const sessions = Array.from({ length: 17 }, (_, index) => ({

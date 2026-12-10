@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { ConversationSegment } from '../../packages/protocol/src/index.js';
-import { json, mockConsoleApi } from './support/web-console-api.js';
+import { fulfillMockSessionWatch, json, mockConsoleApi } from './support/web-console-api.js';
 
 // @test-covers packages/web-core/src/view/workbench/WorkspaceSessionPane.vue
 // @test-covers packages/web-core/src/view/workspace/WorkspaceSessionHistorySearch.vue
@@ -52,7 +52,18 @@ function segments(start: number, end: number): ConversationSegment[] {
   });
 }
 
-async function openWorkspace(page: Page, hitReady?: Promise<void>, retryReady?: Promise<void>) {
+async function openWorkspace(
+  page: Page,
+  {
+    hitReady,
+    retryReady,
+    twoSessions
+  }: {
+    hitReady?: Promise<void>;
+    retryReady?: Promise<void>;
+    twoSessions?: boolean;
+  } = {}
+) {
   await mockConsoleApi(
     page,
     'MANAGED',
@@ -133,6 +144,38 @@ async function openWorkspace(page: Page, hitReady?: Promise<void>, retryReady?: 
     activity: 'IDLE',
     control: { level: 'MANAGED', capabilities: ['history.read', 'turn.start'] }
   };
+  if (twoSessions) {
+    const second = {
+      ...detail,
+      id: 'session-2',
+      runnerTitle: 'Second conversation',
+      externalSessionId: 'native-session-2'
+    };
+    await page.route(/\/api\/agent-sessions\?nodeId=node-1(?:&.*)?$/, (route) =>
+      json(route, { sessions: [detail, second], nextCursor: null })
+    );
+    await page.route(/\/api\/agent-sessions\/session-[12]\?nodeId=node-1$/, (route) =>
+      json(route, { session: route.request().url().includes('/session-2?') ? second : detail })
+    );
+    await page.route(/\/api\/agent-sessions\/session-[12]\/watch(?:\?.*)?$/, (route) => {
+      if (route.request().method() === 'DELETE') return json(route, { released: true });
+      const session = route.request().url().includes('/session-2/') ? second : detail;
+      return fulfillMockSessionWatch(page, route, session, {
+        kind: 'session-watch-snapshot',
+        sequence: 1,
+        session,
+        runs: [],
+        queue: { version: 0, paused: false, items: [] },
+        context: null,
+        conversation: {
+          unit: 'SEGMENT',
+          snapshotSequence: 1,
+          nextCursor: null,
+          segments: session.id === sessionId ? segments(17, 17) : []
+        }
+      });
+    });
+  }
   await page.route(/\/api\/agent-sessions\/session-1\?[^/]*workspaceId=workspace-1/, (route) =>
     json(route, { session: detail })
   );
@@ -191,6 +234,7 @@ test('Search displays an actionable hit before the scan completes and inserts a 
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openWorkspace(page);
+  const first = Promise.withResolvers<void>();
   const later = Promise.withResolvers<void>();
   let scanId: string | undefined;
   const older = {
@@ -204,6 +248,7 @@ test('Search displays an actionable hit before the scan completes and inserts a 
     const { scan } = route.request().postDataJSON();
     if (scan.offset === undefined) {
       scanId = scan.id;
+      await first.promise;
       return json(route, {
         matches: [older],
         nextCursor: null,
@@ -239,22 +284,113 @@ test('Search displays an actionable hit before the scan completes and inserts a 
     const search = aside.getByRole('searchbox', { name: '搜索会话历史', exact: true });
     await search.fill(needle);
     await search.press('Enter');
+    const loading = aside.getByRole('status').filter({ hasText: '加载中…' });
+    await expect(loading).toBeVisible();
+    await expect(loading.locator('[data-mar-icon="loading-action"]')).toBeVisible();
+    expect(await loading.evaluate((status) => status.closest('[aria-busy="true"]'))).toBeNull();
+    first.resolve();
     const results = aside.locator('[data-session-history-result]');
     await expect(results).toHaveCount(1);
+    const tailLoading = aside.locator('.session-history-search__append').getByRole('status');
+    await expect(tailLoading).toHaveText('加载中…');
+    await expect(tailLoading.locator('[data-mar-icon="loading-action"]')).toBeVisible();
     const coverage = aside.getByText('部分会话历史暂不可用，以下结果可能不完整。');
     await expect(coverage).toHaveCount(0);
     await results.first().click();
     await expect(page.locator('[data-history-item="item-7"]')).toBeInViewport();
     later.resolve();
     await expect(results).toHaveCount(100);
+    await expect(loading).toHaveCount(0);
     await expect(results.first()).toContainText('Newer late result');
     await expect(results.nth(1)).toContainText('Release planning');
     await expect(results.last()).toContainText('Earlier result 98');
     await expect(coverage).toHaveCount(0);
     await expect(aside.getByText('仅显示 100 条匹配。', { exact: false })).toBeAttached();
   } finally {
+    first.resolve();
     later.resolve();
   }
+});
+
+test('Search restores the history viewport after switching sessions without following live output', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1440, height: 710 });
+  await openWorkspace(page, { twoSessions: true });
+  await page.keyboard.press('Control+Shift+H');
+  const aside = page.locator('.workspace-aside');
+  const search = aside.getByRole('searchbox', { name: '搜索会话历史', exact: true });
+  await search.fill(needle);
+  await search.press('Enter');
+  const result = aside.getByText('Release planning', { exact: true });
+  await result.click();
+
+  const pane = page.locator('.workspace-grid > .conversation-panel');
+  const hit = pane.locator('[data-history-item="item-7"]');
+  await expect(hit).toBeFocused();
+  const scroll = pane.locator('.conversation-scroll');
+  const newer = pane.getByRole('button', { name: '加载更新消息', exact: true });
+  await newer.click();
+  await expect(pane.getByText(historyText(16), { exact: true })).toBeAttached();
+  const reading = pane.getByText(historyText(13), { exact: true });
+  await reading.scrollIntoViewIfNeeded();
+  const offset = async () => (await reading.boundingBox())!.y - (await scroll.boundingBox())!.y;
+  const previousOffset = await offset();
+  const firstSession = page.locator('.session-row').filter({ hasText: 'Release planning' });
+  const secondSession = page.locator('.session-row').filter({ hasText: 'Second conversation' });
+  await secondSession.click();
+  await expect(hit).toHaveCount(0);
+  await firstSession.click();
+  await expect(reading).toBeInViewport();
+  await expect.poll(async () => Math.abs((await offset()) - previousOffset)).toBeLessThan(3);
+  await expect(hit).not.toBeFocused();
+
+  const liveText = historyText(18);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (liveSegments) => {
+          const socket = (
+            window as unknown as {
+              __consoleMockWorkbenchWebSocket: {
+                activeWatch?: { sessionId: string };
+                emitSessionEvent(category: string, payload: unknown): boolean;
+              };
+            }
+          ).__consoleMockWorkbenchWebSocket;
+          return (
+            socket.activeWatch?.sessionId === liveSegments[0]?.sessionId &&
+            socket.emitSessionEvent('conversation', {
+              snapshot: { unit: 'SEGMENT', segments: liveSegments, nextCursor: null }
+            })
+          );
+        },
+        segments(18, 18)
+      )
+    )
+    .toBe(true);
+  await expect(pane.getByText(liveText, { exact: true })).toHaveCount(0);
+  expect(Math.abs((await offset()) - previousOffset)).toBeLessThan(3);
+  await pane.getByRole('button', { name: '回到最新', exact: true }).click();
+  await expect(pane.getByText(liveText, { exact: true })).toBeInViewport();
+  await expect(hit).toHaveCount(0);
+
+  // A restored window must not be able to resurrect an authoritatively rejected boundary.
+  await result.click();
+  await expect(hit).toBeInViewport();
+  await secondSession.click();
+  await firstSession.click();
+  await expect(hit).toBeInViewport();
+  await page.route('**/api/agent-sessions/session-1/history/window?**', (route) =>
+    json(route, { error: { code: 'EVENT_CURSOR_INVALID', message: 'History changed.' } }, 409)
+  );
+  await newer.click();
+  await expect(hit).toHaveCount(0);
+  await expect(pane.getByText(latest, { exact: true })).toBeInViewport();
+  await secondSession.click();
+  await firstSession.click();
+  await expect(pane.getByText(latest, { exact: true })).toBeInViewport();
+  await expect(hit).toHaveCount(0);
 });
 
 test('Search opens the main-session hit, pages in both directions and returns to latest', async ({
@@ -284,22 +420,31 @@ test('Search opens the main-session hit, pages in both directions and returns to
   await expect(history).toBeChecked();
   await page.keyboard.press('Tab');
   await expect(search).toBeFocused();
-  await expect(search).toHaveAttribute('required', '');
-  await expect(aside.locator('.mar-ui-form-item__required')).toHaveCount(0);
+  await expect(search).not.toHaveAttribute('required');
   await expect(aside.getByText('搜索会话历史', { exact: true })).toHaveCount(0);
   await expect(aside.getByText(/不包含子会话/)).toHaveCount(0);
   const refresh = aside.getByRole('button', { name: '执行会话历史搜索', exact: true });
   await expect(refresh).toHaveAttribute('type', 'submit');
   await expect(refresh).toHaveText('');
+  const searchPath = '**/api/workspaces/workspace-1/session-history/search';
+  const queries: string[] = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname.endsWith('/session-history/search'))
+      queries.push(request.postDataJSON().query);
+  });
   await refresh.click();
-  await expect(aside.getByRole('alert')).toContainText('请输入会话历史搜索内容');
+  await search.fill('   ');
+  await search.press('Enter');
+  await expect(aside.getByRole('alert')).toHaveCount(0);
+  await expect(search).not.toHaveAttribute('aria-invalid', 'true');
   await search.fill(needle);
   await search.press('Enter');
   const result = aside.getByText('Release planning', { exact: true });
   await expect(result).toBeVisible();
-  const refreshed = page.waitForResponse('**/api/workspaces/workspace-1/session-history/search');
+  const refreshed = page.waitForResponse(searchPath);
   await refresh.click();
   await refreshed;
+  expect(queries).toEqual([needle, needle]);
   await result.click();
 
   const pane = page.locator('.workspace-grid > .conversation-panel');
@@ -434,7 +579,7 @@ test('Mobile session-history search retries automatic continuation and invalidat
     releaseRetry = resolve;
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await openWorkspace(page, hitReady, retryReady);
+  await openWorkspace(page, { hitReady, retryReady });
   await page.setViewportSize({ width: 390, height: 844 });
   const pane = page.locator('.workspace-grid > .conversation-panel');
   const aside = page.locator('.workspace-aside');
@@ -448,12 +593,15 @@ test('Mobile session-history search retries automatic continuation and invalidat
   const append = aside.locator('.session-history-search__append');
   const retry = append.getByRole('button', { name: '加载失败，点击重试', exact: true });
   await expect(retry).toBeVisible();
+  await expect(retry).toHaveAttribute('aria-description', /SESSION_HISTORY_UNAVAILABLE/);
+  await expect(append.getByRole('alert')).toHaveCount(0);
   try {
     await retry.click();
-    const busy = append.getByRole('button', { busy: true });
+    const busy = append.getByRole('button', { name: '加载中…', exact: true });
+    await expect(busy).toHaveAttribute('aria-busy', 'true');
     await expect(busy).toBeFocused();
-    await expect(busy).toHaveText('');
-    await expect(busy.locator('.mar-read-loading-indicator')).toBeVisible();
+    await expect(busy).toHaveText('加载中…');
+    await expect(busy.locator('[data-mar-icon="loading-action"]')).toBeVisible();
     await expect(append.getByRole('status')).toHaveCount(0);
   } finally {
     releaseRetry();
@@ -462,6 +610,7 @@ test('Mobile session-history search retries automatic continuation and invalidat
   await expect(aside.getByRole('alert')).toHaveCount(0);
   await aside.getByText('Expired result', { exact: true }).click();
   await expect(aside.getByRole('alert')).toHaveCount(1);
+  await expect(aside.getByRole('alert')).toHaveClass(/mar-ui-alert/);
   await expect(aside.getByRole('alert')).toContainText('这条命中消息已无法定位');
 
   const windowUrl = '**/api/agent-sessions/session-1/history/window?**';

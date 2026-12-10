@@ -58,12 +58,16 @@ export function createWorkspaceSessionPaneRenderLifecycle(options: {
     options.failed.value = false;
     options.failureCause.value = undefined;
   }
-  async function positionRestored(requestId: number, isCurrent: () => boolean): Promise<void> {
+  async function positionRestored(
+    requestId: number,
+    isCurrent: () => boolean,
+    position: (isCurrent: () => boolean) => void | Promise<void> = options.scrollLatest
+  ): Promise<void> {
     positioningRequest = requestId;
     positioning.value = true;
     try {
       await nextTick();
-      if (isCurrent() && positioning.value) await options.scrollLatest(isCurrent);
+      if (isCurrent() && positioning.value) await position(isCurrent);
     } finally {
       if (positioningRequest === requestId) {
         positioningRequest = undefined;
@@ -98,6 +102,7 @@ export function createWorkspaceSessionPaneRenderLifecycle(options: {
     readonly switching: boolean;
     readonly deferInitialScroll: boolean;
     readonly positionAtHistoryAnchor?: boolean;
+    readonly positionCachedHistory?: (() => void) | undefined;
     readonly activeRunId: string | undefined;
     readonly onResolved: (session: Session) => void;
     readonly onLoaded: (session: Session) => void;
@@ -110,8 +115,9 @@ export function createWorkspaceSessionPaneRenderLifecycle(options: {
     const restoredView = input.hasAcceptedHistory || hasContent;
     begin(restoredView);
     const cachedPositioning =
-      input.restored && hasContent && !input.deferInitialScroll && !input.positionAtHistoryAnchor
-        ? positionRestored(input.requestId, input.isCurrent)
+      input.positionCachedHistory ||
+      (input.restored && hasContent && !input.deferInitialScroll && !input.positionAtHistoryAnchor)
+        ? positionRestored(input.requestId, input.isCurrent, input.positionCachedHistory)
         : undefined;
     await input.loader.read({
       nodeId: input.nodeId,
