@@ -322,10 +322,13 @@ describe('Code Mode model observation projection', () => {
     );
     expect(
       countModelTokens(
-        modelText({ role: 'tool', content: bounded.content, observations: bounded.observations })
+        modelText({
+          role: 'tool',
+          content: renderObservations(bounded.observations),
+          observations: bounded.observations
+        })
       )
     ).toBeLessThanOrEqual(budget);
-    expect(() => JSON.parse(bounded.content)).not.toThrow();
   });
 
   it.each(

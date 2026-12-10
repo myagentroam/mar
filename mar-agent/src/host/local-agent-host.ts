@@ -5,7 +5,6 @@ import { mkdir } from 'node:fs/promises';
 import { basename, delimiter, isAbsolute, join, resolve, win32 } from 'node:path';
 import { AgentError } from '../error.js';
 import type { AgentEvent } from '../runtime/events.js';
-import type { CodeModeEngineFactory } from '../tools/code-mode/engine.js';
 import type {
   McpToolCallContext,
   McpToolCatalog,
@@ -151,7 +150,6 @@ export class LocalAgentHost implements AgentHost {
     guaranteedCommands?: Readonly<Record<string, string>>;
     resourceIdleTtlMs?: number;
     processExecutor?: LocalProcessExecutor;
-    codeModeEngineFactory?: CodeModeEngineFactory;
     restrictPaths?: boolean;
     workspaceWritable?: boolean;
     pathMounts?: readonly WorkspacePathMount[];
@@ -172,9 +170,6 @@ export class LocalAgentHost implements AgentHost {
       return binding?.active ? binding.extensions?.environment : undefined;
     });
     this.#tools = new LocalToolRegistry(this.#workspace, this.#environment, this.#shell.path, {
-      ...(input.codeModeEngineFactory === undefined
-        ? {}
-        : { codeModeEngineFactory: input.codeModeEngineFactory }),
       processExecutor: {
         spawn: (request) => processExecutor.spawn(this.#sessionEnvironment.forProcess(request))
       },

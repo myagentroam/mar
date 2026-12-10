@@ -16,7 +16,6 @@ import {
   codeExecWaitToolDefinition
 } from '../tools/code-mode/index.js';
 import { normalizeToolInput } from '../tools/input.js';
-import type { CodeModeEngineFactory } from '../tools/code-mode/engine.js';
 import type { ToolCall, ToolExecutionContext, ToolExecutionResult } from '../tools/contracts.js';
 import {
   execToolInput,
@@ -72,7 +71,6 @@ export class LocalToolRegistry {
     shell?: string,
     options: {
       processExecutor?: LocalProcessExecutor;
-      codeModeEngineFactory?: CodeModeEngineFactory;
       restrictPaths?: boolean;
       workspaceWritable?: boolean;
       pathMounts?: readonly WorkspacePathMount[];
@@ -102,8 +100,7 @@ export class LocalToolRegistry {
       paths,
       environment,
       options.processExecutor ?? directLocalProcessExecutor,
-      signalProcessTree,
-      options.codeModeEngineFactory
+      signalProcessTree
     );
     this.#handlers = new Map<
       string,

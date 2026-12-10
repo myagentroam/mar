@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { createCodeModeEngine } from '../../src/tools/code-mode/quickjs-engine.js';
-import type { CodeModeEngine } from '../../src/tools/code-mode/engine.js';
+import { createQuickJSEngine } from '../../src/tools/code-mode/quickjs-engine.js';
+import type { QuickJSEngine } from '../../src/tools/code-mode/quickjs-contract.js';
 import { BoundedTextOutput } from '../../src/tools/code-mode/text-output.js';
 
 async function executeFull(
   code: string,
-  overrides: Partial<Parameters<CodeModeEngine['execute']>[0]> = {}
+  overrides: Partial<Parameters<QuickJSEngine['execute']>[0]> = {}
 ) {
-  const engine = await createCodeModeEngine({
+  const engine = await createQuickJSEngine({
     coreModuleUrl: import.meta.resolve('quickjs-emscripten-core'),
     variantModuleUrl: import.meta.resolve('@jitl/quickjs-wasmfile-release-sync')
   });
@@ -17,14 +17,7 @@ async function executeFull(
     const result = await engine.execute({
       code,
       tools: ['echo'],
-      catalog: [
-        {
-          name: 'echo',
-          description: 'Echo the input.',
-          inputSchema: { type: 'object' },
-          inputMode: 'json'
-        }
-      ],
+      parameterlessTools: [],
       state: [],
       signal: new AbortController().signal,
       limits: {
@@ -40,8 +33,6 @@ async function executeFull(
         sleepMs: 30_000
       },
       onToolCall: async (call) => ({ content: 'echo', data: call.arguments }),
-      onText: () => undefined,
-      onImage: () => undefined,
       onObserve: (observation) => {
         if (observation.type !== 'value' || observation.format === 'image') return;
         output.push(observation.value);
@@ -58,7 +49,7 @@ async function executeFull(
 
 async function execute(
   code: string,
-  overrides: Partial<Parameters<CodeModeEngine['execute']>[0]> = {}
+  overrides: Partial<Parameters<QuickJSEngine['execute']>[0]> = {}
 ) {
   return (await executeFull(code, overrides)).output;
 }
@@ -373,97 +364,6 @@ describe('restricted Code Mode engine', () => {
     expect(error.message).not.toContain('code-mode.js');
   });
 
-  it.each(['', 'undefined', '{}'])(
-    'accepts empty tool input %j only with a bound parameterless schema',
-    async (argument) => {
-      const calls: unknown[] = [];
-      await execute(`await tools.echo(${argument});`, {
-        catalog: [
-          {
-            name: 'echo',
-            description: 'No parameters.',
-            inputMode: 'json',
-            inputSchema: { type: 'object', properties: {}, additionalProperties: false }
-          }
-        ],
-        onToolCall: async (call) => {
-          calls.push(call.arguments);
-          return { data: {} };
-        }
-      });
-      expect(calls).toEqual([{}]);
-    }
-  );
-
-  it('accepts a parameterless schema with empty required and annotation metadata', async () => {
-    const calls: unknown[] = [];
-    await execute('await tools.echo();', {
-      catalog: [
-        {
-          name: 'echo',
-          description: 'No parameters.',
-          inputMode: 'json',
-          inputSchema: {
-            type: 'object',
-            properties: {},
-            additionalProperties: false,
-            required: [],
-            title: 'Read',
-            description: 'Empty input.'
-          }
-        }
-      ],
-      onToolCall: async (call) => {
-        calls.push(call.arguments);
-        return { data: {} };
-      }
-    });
-    expect(calls).toEqual([{}]);
-  });
-
-  it.each([
-    { schema: { type: 'object' } },
-    {
-      schema: {
-        type: 'object',
-        properties: { optional: { type: 'string' } },
-        additionalProperties: false
-      }
-    },
-    {
-      schema: { type: 'object', properties: {}, required: ['missing'], additionalProperties: false }
-    },
-    { schema: { type: 'object', properties: {}, additionalProperties: false, minProperties: 1 } },
-    { schema: { type: 'object', properties: {}, additionalProperties: false, anyOf: [{}] } },
-    {
-      schema: { type: 'object', properties: {}, additionalProperties: false, $ref: '#/$defs/input' }
-    },
-    {
-      schema: { type: 'object', properties: {}, additionalProperties: false },
-      mode: 'freeform' as const
-    },
-    { schema: { type: 'object', properties: {}, additionalProperties: false }, name: 'other' }
-  ])('does not invent omitted input for $schema, $mode, $name', async ({ schema, mode, name }) => {
-    let calls = 0;
-    await expect(
-      execute('await tools.echo();', {
-        catalog: [
-          {
-            name: name ?? 'echo',
-            description: 'Test schema.',
-            inputMode: mode ?? 'json',
-            inputSchema: schema
-          }
-        ],
-        onToolCall: async () => {
-          calls++;
-          return { data: {} };
-        }
-      })
-    ).rejects.toMatchObject({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' });
-    expect(calls).toBe(0);
-  });
-
   it('keeps arrays, state and observations strict for parameterless tools', async () => {
     for (const code of [
       'await tools.echo([undefined]);',
@@ -473,19 +373,7 @@ describe('restricted Code Mode engine', () => {
       let calls = 0;
       await expect(
         execute(code, {
-          catalog: [
-            {
-              name: 'echo',
-              description: 'No parameters.',
-              inputMode: 'json',
-              inputSchema: {
-                type: 'object',
-                properties: {},
-                additionalProperties: false,
-                required: []
-              }
-            }
-          ],
+          parameterlessTools: ['echo'],
           onToolCall: async () => {
             calls++;
             return { data: {} };
