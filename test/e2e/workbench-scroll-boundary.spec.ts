@@ -28,6 +28,7 @@ test.afterAll(async () => {
 for (const { width, theme } of [
   { width: 1280, theme: 'dark' },
   { width: 1280, theme: 'daylight' },
+  { width: 390, theme: 'dark' },
   { width: 390, theme: 'daylight' }
 ]) {
   test(`Workbench inbox leads navigation at ${width}px in ${theme}`, async ({ page }, testInfo) => {
@@ -66,7 +67,7 @@ for (const { width, theme } of [
     const navigation = rail.getByRole('navigation', { name: '主导航', exact: true });
     const inbox = navigation.getByRole('button', { name: '会话与通知', exact: true });
     const work = navigation.getByRole('button', { name: '工作', exact: true });
-    const divider = navigation.locator('.activity-rail-divider');
+    const dividers = navigation.locator('.activity-rail-divider');
     await expect(navigation.getByRole('button').first()).toHaveAccessibleName('会话与通知');
     const root = page.locator('html');
     if (theme === 'dark') await expect(root).toHaveAttribute('data-theme', 'dark');
@@ -78,12 +79,34 @@ for (const { width, theme } of [
     const inboxBox = (await inbox.boundingBox())!;
     const workBox = (await work.boundingBox())!;
     if (mobile) {
-      await expect(divider).toHaveCount(0);
-      expect(inboxBox.x + inboxBox.width).toBeLessThanOrEqual(workBox.x);
+      const conversations = navigation.getByRole('button', { name: '对话', exact: true });
+      const management = navigation.getByRole('button', { name: '管理', exact: true });
+      const settings = navigation.getByRole('button', { name: '设置', exact: true });
+      await expect(settings).toBeInViewport({ ratio: 1 });
+      await expect(dividers).toHaveCount(2);
+      const boundaries = [
+        [inboxBox, workBox],
+        [(await conversations.boundingBox())!, (await management.boundingBox())!]
+      ];
+      for (const [index, [before, after]] of boundaries.entries()) {
+        const divider = dividers.nth(index);
+        await expect(divider).toBeVisible();
+        const line = (await divider.boundingBox())!;
+        expect(line.width).toBe(1);
+        expect(line.height).toBeLessThan(before.height);
+        expect(line.y + line.height / 2).toBeCloseTo(before.y + before.height / 2, 0);
+        const gapBefore = line.x - (before.x + before.width);
+        const gapAfter = after.x - (line.x + line.width);
+        expect(gapBefore).toBeGreaterThan(0);
+        expect(gapAfter).toBeGreaterThan(0);
+        // The inbox trigger has no horizontal margin, unlike the other navigation buttons.
+        expect(Math.abs(gapAfter - gapBefore)).toBeLessThanOrEqual(1);
+      }
       expect(Math.abs(inboxBox.y - workBox.y)).toBeLessThanOrEqual(1);
     } else {
-      await expect(divider).toBeVisible();
-      const line = (await divider.boundingBox())!;
+      await expect(dividers).toHaveCount(1);
+      await expect(dividers).toBeVisible();
+      const line = (await dividers.boundingBox())!;
       expect(line.height).toBe(1);
       expect(line.width).toBeLessThan(inboxBox.width);
       expect(line.x + line.width / 2).toBeCloseTo(inboxBox.x + inboxBox.width / 2, 0);
@@ -93,7 +116,7 @@ for (const { width, theme } of [
       expect(gapBelow - gapAbove).toBeCloseTo(3, 0);
     }
     await page.screenshot({
-      path: testInfo.outputPath(mobile ? 'inbox-mobile.png' : `inbox-desktop-${theme}.png`),
+      path: testInfo.outputPath(mobile ? `mobile-menu-${theme}.png` : `inbox-desktop-${theme}.png`),
       clip: { x: 0, y: 0, width: mobile ? width : 540, height: mobile ? 132 : 630 }
     });
     await inbox.click();
@@ -106,6 +129,30 @@ for (const { width, theme } of [
     await expect(inbox).toHaveAttribute('aria-expanded', 'false');
   });
 }
+
+test('Workbench mobile navigation scrolls to Settings when the rail overflows', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 280, height: 640 });
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await page.route('**/api/auth/me', (route) =>
+    json(route, { authenticated: true, userId: 1, username: 'admin', isAdmin: true })
+  );
+  await page.goto(`${fixture.url}new-session-group.html`);
+  const navigation = page.getByRole('navigation', { name: '主导航', exact: true });
+  const inbox = navigation.getByRole('button', { name: '会话与通知', exact: true });
+  const work = navigation.getByRole('button', { name: '工作', exact: true });
+  const settings = navigation.getByRole('button', { name: '设置', exact: true });
+  await expect(work).toHaveAttribute('aria-current', 'page');
+  await expect(inbox).toBeInViewport({ ratio: 1 });
+  await expect(settings).not.toBeInViewport({ ratio: 1 });
+
+  await navigation.evaluate((element) => element.scrollTo({ left: element.scrollWidth }));
+  await expect(settings).toBeInViewport({ ratio: 1 });
+  await settings.click();
+  await expect(settings).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: '账户安全', exact: true })).toBeVisible();
+});
 
 for (const width of [1440, 390]) {
   test(`Aside Files, Search and Git content share a leading edge at ${width}px`, async ({
