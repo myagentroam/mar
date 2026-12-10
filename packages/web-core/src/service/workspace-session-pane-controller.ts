@@ -11,7 +11,7 @@ import type { ComposerQuoteTarget } from '../model/composer-quote.js';
 import { MarMessageBox } from './message-box-service.js';
 import {
   createWorkbenchAnchoredHistory,
-  type ConversationHistoryTarget
+  type SessionOpenMessage
 } from './workbench-anchored-history-service.js';
 import { sessionSubmissionContext } from './workbench-submission-service.js';
 import { errorCode } from '../util/api-error.js';
@@ -85,9 +85,7 @@ type HistoryOptions = Parameters<PaneState['createHistoryMutation']>[0];
 type EventOptions = Parameters<typeof createWorkbenchEventProjectionService>[0];
 
 export interface WorkspacePaneOpenOptions {
-  readonly historyAnchor?: ConversationHistoryTarget;
-  readonly historyMatch?: string;
-  readonly isHistoryHitCurrent?: () => boolean;
+  readonly message?: SessionOpenMessage;
   readonly throwOnFailure?: boolean;
   readonly preserveMobileWorkspaceSurface?: boolean;
   readonly deferInitialScroll?: boolean;
@@ -1477,22 +1475,22 @@ export function createWorkspaceSessionPaneOpening(input: {
     if (workspace === undefined) return;
     const { nodeId, workspaceId } = workspace;
     const intent = ++openIntent;
-    const anchor = openOptions.historyAnchor;
+    const message = openOptions.message;
     let reveal:
       Awaited<ReturnType<NonNullable<typeof input.anchoredHistory>['prepare']>> | undefined;
-    if (anchor !== undefined && input.anchoredHistory !== undefined) {
+    if (message !== undefined && input.anchoredHistory !== undefined) {
       const requestId = input.currentRequest();
       const selectedId = input.sessionId.value;
       const isCurrent = () =>
         intent === openIntent &&
         current(requestId, nodeId, selectedId, workspaceId) &&
-        (openOptions.isHistoryHitCurrent?.() ?? true);
+        message.isCurrent?.() !== false;
       try {
         reveal = await input.anchoredHistory.prepare(
           workspace,
           sessionId,
-          anchor,
-          openOptions.historyMatch
+          message.anchor,
+          message.match
         );
       } catch (error) {
         if (isCurrent()) throw error;

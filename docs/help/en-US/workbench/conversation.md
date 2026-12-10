@@ -53,6 +53,18 @@ Task lists start expanded; click the heading to collapse or reopen them. Each wo
 
 Task lists and Agent queries provide a top-right button to copy the current public record. File-change lists do not provide a copy button.
 
+## Session reference cards
+
+In a regular Workspace, a `mar-session` fence in an Agent reply can display a clickable session reference card:
+
+````text
+```mar-session
+{"title":"Release checklist","nodeId":"node-id","workspaceId":"workspace-id","sessionId":"session-id","messageRef":"opaque-ref"}
+```
+````
+
+Use the actual IDs for the current Node and Workspace, the session ID, and the linked message’s `messageRef`. For older messages, use both `segmentId` and `itemId` instead. Clicking the card opens the session directly in Aside and locates the linked message when Aside loads. With no anchor, it just opens the session. It does not open Search or switch Workspaces. Do not include tokens or message bodies. Invalid data remains a code block, and a reference does not grant access.
+
 ## Inspect this file change
 
 When the latest round ends, an additional temporary card shows its loaded file changes after the final Agent reply, without opening the execution process. Original file-change cards in each segment stay unchanged. Starting the next round removes only the extra card; it does not move or restore historical cards. The list contains loaded change records, not a complete execution-wide or final net diff, and does not automatically load the entire history.

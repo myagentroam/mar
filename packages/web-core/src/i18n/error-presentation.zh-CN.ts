@@ -102,6 +102,8 @@ export const errorPresentationZhCN = {
     SESSION_HISTORY_INITIAL_FAILED: '无法加载会话记录，请重新加载。',
     SESSION_HISTORY_INPUT_INVALID: '请输入有效的搜索内容或消息位置。',
     SESSION_HISTORY_ANCHOR_NOT_FOUND: '这条命中消息已无法定位，请重新搜索。',
+    SESSION_WORKSPACE_MISMATCH: '此会话不在当前工作区内。',
+    sessionReferenceUnavailable: '引用的消息已无法定位。',
     SESSION_HISTORY_SCAN_LIMIT: '未能在扫描限制内读取该历史位置。',
     SESSION_HISTORY_UNAVAILABLE: '部分历史暂时不可读取，请重试。',
     UPLOAD_CANCELLED: '上传已取消。',

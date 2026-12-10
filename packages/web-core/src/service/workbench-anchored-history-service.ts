@@ -27,6 +27,12 @@ import type { createConversationScrollService } from './conversation-scroll-serv
 
 export type ConversationHistoryTarget = ConversationHistoryAnchor | { readonly messageRef: string };
 
+export interface SessionOpenMessage {
+  readonly anchor: ConversationHistoryTarget;
+  readonly match?: string;
+  readonly isCurrent?: () => boolean;
+}
+
 type Direction = 'older' | 'newer';
 type ReadingWindow = ConversationHistoryReadingSnapshot['window'];
 

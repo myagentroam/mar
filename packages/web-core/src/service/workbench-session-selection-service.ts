@@ -1,7 +1,13 @@
 import type { WorkspaceTab, Workspace, WorkspaceTarget, Session } from '../model/workbench.js';
 import type { AsideSession, createWorkbenchAsideService } from './workbench-aside-service.js';
+import type { createWorkbenchAnchoredHistory } from './workbench-anchored-history-service.js';
 import type { WorkspacePaneOpenOptions } from './workspace-session-pane-controller.js';
-import { computed, nextTick, ref, type Ref } from 'vue';
+import { ApiError } from '../util/api-error.js';
+import { computed, getCurrentScope, nextTick, ref, type Ref } from 'vue';
+
+export interface WorkbenchSessionOpenOptions extends WorkspacePaneOpenOptions {
+  readonly pane?: 'main' | 'aside';
+}
 
 export function createWorkbenchSessionSelectionState(
   workspaceTarget: Readonly<Ref<WorkspaceTarget | undefined>>
@@ -34,6 +40,7 @@ export interface WorkbenchSessionSelectionOptions {
     readonly target: Readonly<Ref<AsideSession | undefined>>;
     readonly reloadChecked: () => Promise<void>;
     readonly completeOpening: () => Promise<Session | undefined>;
+    readonly anchoredHistory?: Pick<ReturnType<typeof createWorkbenchAnchoredHistory>, 'prepare'>;
   };
   readonly aside: Pick<
     ReturnType<typeof createWorkbenchAsideService>,
@@ -70,6 +77,8 @@ export interface WorkbenchSessionSelectionOptions {
 /** Routes session selection to a pane; the panes own their loads and Aside owns its tab state. */
 export function createWorkbenchSessionSelectionService(options: WorkbenchSessionSelectionOptions) {
   let navigationRevision = 0;
+  let asideMessageRevision = 0;
+  const scope = getCurrentScope();
 
   function invalidateNavigation(): void {
     navigationRevision += 1;
@@ -153,6 +162,44 @@ export function createWorkbenchSessionSelectionService(options: WorkbenchSession
     return true;
   }
 
+  async function openSession(
+    sessionId: string,
+    { pane, ...openOptions }: WorkbenchSessionOpenOptions = {}
+  ): Promise<void> {
+    if (pane !== 'aside') return options.pane.open(sessionId, openOptions);
+
+    const workspace = options.workspaceTarget.value;
+    if (workspace === undefined || !revealAsideSession({ ...workspace, sessionId }))
+      throw new ApiError(
+        'CAPABILITY_UNAVAILABLE',
+        'Session Aside is unavailable in this workspace.'
+      );
+    const message = openOptions.message;
+    const history = options.secondaryPane.anchoredHistory;
+    if (message === undefined || history === undefined) return;
+
+    // Reuse the normal Aside opening; a reference only adds a one-time message position.
+    const revision = ++asideMessageRevision;
+    const active = options.aside.current(workspace).active;
+    const current = () =>
+      scope?.active !== false &&
+      revision === asideMessageRevision &&
+      options.workspaceTarget.value === workspace &&
+      options.aside.current(workspace).active === active &&
+      message.isCurrent?.() !== false;
+    await nextTick();
+    if (!current()) return;
+    try {
+      const session = await options.secondaryPane.completeOpening();
+      if (!current() || session?.id !== sessionId || session.workspaceId !== workspace.workspaceId)
+        return;
+      const reveal = await history.prepare(workspace, sessionId, message.anchor, message.match);
+      if (current()) await reveal(current);
+    } catch (failure) {
+      if (current()) throw failure;
+    }
+  }
+
   function closeAsideSession(target: AsideSession): void {
     const workspace = options.workspaceTarget.value;
     if (workspace?.nodeId !== target.nodeId || workspace.workspaceId !== target.workspaceId) return;
@@ -230,7 +277,7 @@ export function createWorkbenchSessionSelectionService(options: WorkbenchSession
       options.setSelectedSessionId(undefined);
     },
     prepareTarget,
-    openSession: options.pane.open,
+    openSession,
     selectSession: (sessionId: string, onSessionResolved?: (session: Session) => void) => {
       invalidateNavigation();
       return options.pane.openTab(sessionId, onSessionResolved);
@@ -299,7 +346,7 @@ export interface WorkbenchSelectionView {
   retryWorkspaceSelection: () => void;
   selectedSessionId: string | undefined;
   openSessionFromList: (sessionId: string) => Promise<void>;
-  openSession: (sessionId: string, options?: WorkspacePaneOpenOptions) => Promise<void>;
+  openSession: (sessionId: string, options?: WorkbenchSessionOpenOptions) => Promise<void>;
   openSessionGroupTarget: (target: {
     nodeId: string;
     workspaceId: string;

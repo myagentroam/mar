@@ -1937,7 +1937,8 @@ export function createWorkbenchPageController<
     secondaryPane: {
       target: asideTarget,
       reloadChecked: () => asidePaneController.secondary!.reloadChecked(),
-      completeOpening: () => asidePaneController.secondary!.completeOpening()
+      completeOpening: () => asidePaneController.secondary!.completeOpening(),
+      anchoredHistory: asidePaneController.anchoredHistory
     },
     pane: mainPaneController.opening!,
     aside: workbenchAsideService,

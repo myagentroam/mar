@@ -32,6 +32,33 @@ function stripTags(html: string): string {
   return html.replace(/<[^>]*>/gu, '');
 }
 
+it('only marks valid mar-session fences when the host allows session navigation', async () => {
+  const payload = JSON.stringify({
+    title: '<img src=x onerror=alert(1)>',
+    nodeId: 'node',
+    workspaceId: 'workspace',
+    sessionId: 'session',
+    messageRef: 'ref'
+  });
+  const content = `\`\`\`mar-session\n${payload}\n\`\`\``;
+  async function draw(source: string, readOnlyPreview = false) {
+    const app = createSSRApp({
+      render: () =>
+        h(AgentMarkdown, { content: source, readOnlyPreview, navigateSession: () => {} })
+    });
+    app.use(i18n);
+    return renderToString(app);
+  }
+  const html = await draw(content);
+  expect(html).toContain('data-custom-fence=');
+  expect(html).toContain('&lt;img');
+  expect(html).not.toContain('<img');
+  expect(await draw(content, true)).toContain('data-code-block');
+  expect(await render(content)).toContain('data-code-block');
+  expect(await draw(content.replace('messageRef', 'itemId'))).not.toContain('data-custom-fence=');
+  expect(await draw(content.replace('mar-session', 'json'))).not.toContain('data-custom-fence=');
+});
+
 it('reuses sanitized completed content only when its full context is stable', async () => {
   vi.stubGlobal('window', { location: { origin: 'https://console.example' } });
   const cache = createConversationMarkdownCache();
@@ -509,24 +536,39 @@ describe('AgentMarkdown code block copy button', () => {
     vi.useFakeTimers();
     let click: ((event: MouseEvent) => void) | undefined;
     class HostNode {
+      parent?: HostNode;
+      children: HostNode[] = [];
       constructor(readonly type: string) {}
-      querySelectorAll() {
-        return [button];
+      querySelectorAll(selector: string) {
+        return selector === '[data-code-copy]' ? [button] : [];
       }
     }
     const renderer = createRenderer<HostNode, HostNode>({
       patchProp(_element, key, _previous, value) {
         if (key === 'onClick') click = value as (event: MouseEvent) => void;
       },
-      insert() {},
-      remove() {},
+      // RichMarkdownPreview has fragment anchors; the host must retain sibling order for unmount.
+      insert(node, parent, anchor) {
+        const index = anchor == null ? parent.children.length : parent.children.indexOf(anchor);
+        parent.children.splice(index, 0, node);
+        node.parent = parent;
+      },
+      remove(node) {
+        const parent = node.parent;
+        if (!parent) return;
+        parent.children.splice(parent.children.indexOf(node), 1);
+        delete node.parent;
+      },
       createElement: (type) => new HostNode(type),
       createText: () => new HostNode('#text'),
       createComment: () => new HostNode('#comment'),
       setText() {},
       setElementText() {},
-      parentNode: () => null,
-      nextSibling: () => null
+      parentNode: (node) => node.parent ?? null,
+      nextSibling(node) {
+        const siblings = node.parent?.children;
+        return siblings?.[siblings.indexOf(node) + 1] ?? null;
+      }
     });
     let resolveCopy: (() => void) | undefined;
     const writeText = vi.fn(

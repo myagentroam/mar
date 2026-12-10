@@ -7,7 +7,7 @@ import { MarButton } from '@myagentroam/mar-ui/button';
 import { createMobileSurfaceFocusService } from '../../service/mobile-surface-focus-service.js';
 import { shortcutTooltip, workspaceKeys } from '../../service/console-shortcut-keys.js';
 import { errorSummary } from '../../util/error-presentation.js';
-import { ApiError } from '../../util/api-error.js';
+import { ApiError, errorCode } from '../../util/api-error.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarLoadingPanel } from '@myagentroam/mar-ui/loading-panel';
 
@@ -60,6 +60,7 @@ import {
   type WorkbenchBrowserLink
 } from '../../service/browser-link-routing.js';
 import { WORKBENCH_PANEL_LIMITS } from '../../service/workbench-layout-service.js';
+import type { OpenSessionReference } from '../../util/session-reference.js';
 
 const loadingComponent = {
   render: () =>
@@ -79,6 +80,29 @@ const SettingsContent = defineAsyncComponent({
 const props = defineProps<{
   page: WorkbenchSurfaceView<ManagementSection, RegistrationContext, NodeRegistrationContext>;
 }>();
+const navigateSession: OpenSessionReference = async (target) => {
+  try {
+    const workspace = props.page.selection.workspaceTarget;
+    if (workspace?.nodeId !== target.nodeId || workspace.workspaceId !== target.workspaceId)
+      throw new ApiError('SESSION_WORKSPACE_MISMATCH', 'The reference is not in this workspace.');
+    const anchor =
+      target.messageRef !== undefined
+        ? { messageRef: target.messageRef }
+        : target.segmentId !== undefined
+          ? { segmentId: target.segmentId, itemId: target.itemId }
+          : undefined;
+    await props.page.selection.openSession(target.sessionId, {
+      pane: 'aside',
+      ...(anchor === undefined ? {} : { message: { anchor } })
+    });
+  } catch (failure) {
+    const summary =
+      errorCode(failure) === 'SESSION_HISTORY_ANCHOR_NOT_FOUND'
+        ? translate('errors.sessionReferenceUnavailable')
+        : undefined;
+    props.page.application.notice(errorMessage(failure, summary), 'error', failure);
+  }
+};
 const schedules = computed(() =>
   props.page.application.view === 'schedules' ? props.page.application.scheduleLocation : undefined
 );
@@ -961,6 +985,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           <WorkspaceSessionPane
             pane="main"
             :controller="page.mainPaneController"
+            :navigate-session="navigateSession"
             :open-browser-link="routeBrowserLink"
             :aside-ready="page.aside.asideState?.active !== undefined"
             :aside-controls="asideSurfaceId"
@@ -1221,6 +1246,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                   <WorkspaceSessionPane
                     pane="aside"
                     :controller="page.aside.asidePaneController"
+                    :navigate-session="navigateSession"
                     :open-browser-link="routeBrowserLink"
                     :tree-supported="page.aside.asideSupported"
                     :collaboration-enabled="collaborationEnabled"

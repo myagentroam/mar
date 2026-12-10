@@ -93,6 +93,7 @@ import {
 } from '../../util/conversation-activity.js';
 import { preciseElapsedDurationLabel } from '../../util/time-presentation.js';
 import { isTerminalRunStatus } from '../../util/run-state.js';
+import type { OpenSessionReference } from '../../util/session-reference.js';
 
 interface UserInputQuestion {
   readonly id: string;
@@ -107,6 +108,8 @@ type UserInputAnswer = string | readonly string[];
 const props = defineProps<{
   readonly quoteTarget?: ComposerQuoteTarget | undefined;
   readonly openUrl?: ((url: string, alternate: boolean) => boolean) | undefined;
+  // Only the ordinary Workspace panes supply history navigation for assistant replies.
+  readonly navigateSession?: OpenSessionReference | undefined;
   readonly turns: readonly ConversationTurn[];
   readonly performance?: RunPerformance | undefined;
   readonly runs?: readonly Pick<AgentRun, 'id' | 'status' | 'startedAt' | 'completedAt'>[];
@@ -1200,6 +1203,7 @@ function stepDuration(item: ConversationItem): string | undefined {
             <AgentMarkdown
               :content="conversationItemText(displayItem.item.kind, displayItem.item.payload)"
               :open-url="openUrl"
+              :navigate-session="navigateSession"
               :cache-identity="markdownCacheIdentity(turn, displayItem.item)"
               v-bind="workspaceRoot === undefined ? {} : { workspaceRoot }"
               :image-resource-url="imageResourceUrl"

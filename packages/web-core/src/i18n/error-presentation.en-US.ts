@@ -122,6 +122,8 @@ export const errorPresentationEnUS = {
     SESSION_HISTORY_INITIAL_FAILED: 'Unable to load conversation history. Reload it to try again.',
     SESSION_HISTORY_INPUT_INVALID: 'Enter a valid search query or message location.',
     SESSION_HISTORY_ANCHOR_NOT_FOUND: 'This message can no longer be located. Search again.',
+    SESSION_WORKSPACE_MISMATCH: 'This session is not in the current Workspace.',
+    sessionReferenceUnavailable: 'The referenced message can no longer be located.',
     SESSION_HISTORY_SCAN_LIMIT: 'The history location could not be read within the scan limit.',
     SESSION_HISTORY_UNAVAILABLE: 'Some history is temporarily unavailable. Try again.',
     UPLOAD_CANCELLED: 'The upload was cancelled.',

@@ -299,7 +299,7 @@ describe('Synchronous Session handoff', () => {
     const selection = createSelection(options);
     await expect(
       selection.openSession('expired', {
-        historyAnchor: { segmentId: 'segment', itemId: 'item' },
+        message: { anchor: { segmentId: 'segment', itemId: 'item' } },
         markReadAfterOpen: true
       })
     ).rejects.toBe(failure);
@@ -327,7 +327,7 @@ describe('Synchronous Session handoff', () => {
     };
     const selection = createSelection(options);
     const pending = selection.openSession('late-hit', {
-      historyAnchor: { segmentId: 'segment', itemId: 'item' }
+      message: { anchor: { segmentId: 'segment', itemId: 'item' } }
     });
     await selection.selectSession(session.id);
     resolve(reveal);
@@ -345,8 +345,7 @@ describe('Synchronous Session handoff', () => {
     options.anchoredHistory = { prepare: vi.fn(async () => reveal), restore: vi.fn() };
     const selection = createSelection(options);
     const pending = selection.openSession('late-hit', {
-      historyAnchor: { segmentId: 'segment', itemId: 'item' },
-      isHistoryHitCurrent: () => active
+      message: { anchor: { segmentId: 'segment', itemId: 'item' }, isCurrent: () => active }
     });
     active = false;
     await pending;
@@ -557,6 +556,87 @@ describe('Synchronous Session handoff', () => {
     f.service.removeMissingAside(f.target.value, ['a']);
     expect(f.aside.current(f.target.value).sessions).toEqual(['main']);
   });
+
+  it.each(['session only', 'cancelled load', 'loaded'] as const)(
+    'opens Aside with an optional message (%s)',
+    async (opening) => {
+      const f = tabSessionFixture();
+      const target = { ...f.target.value, sessionId: f.session.id };
+      const anchor = { messageRef: 'message-1' };
+      const reveal = vi.fn(async (isCurrent: () => boolean) => expect(isCurrent()).toBe(true));
+      const prepare = vi.fn(async () => reveal);
+      const completeOpening = vi.fn(async () => (opening === 'loaded' ? f.session : undefined));
+      const service = createSelection({
+        ...f.options,
+        secondaryPane: {
+          target: ref(target),
+          reloadChecked: async () => {},
+          completeOpening,
+          anchoredHistory: { prepare }
+        }
+      });
+
+      await service.openSession(target.sessionId, {
+        pane: 'aside',
+        ...(opening === 'session only' ? {} : { message: { anchor } })
+      });
+
+      expect(f.aside.current(f.target.value).active).toEqual({
+        kind: 'session',
+        sessionId: target.sessionId
+      });
+      expect(f.options.selectedSessionId.value).toBeUndefined();
+      expect(completeOpening).toHaveBeenCalledTimes(opening === 'session only' ? 0 : 1);
+      if (opening === 'loaded') {
+        expect(prepare).toHaveBeenCalledExactlyOnceWith(
+          f.target.value,
+          target.sessionId,
+          anchor,
+          undefined
+        );
+        expect(reveal).toHaveBeenCalledOnce();
+      } else {
+        expect(prepare).not.toHaveBeenCalled();
+        expect(reveal).not.toHaveBeenCalled();
+      }
+    }
+  );
+
+  it('keeps the newly selected Aside tab when the previous message lookup settles', async () => {
+    const f = tabSessionFixture();
+    const target = { ...f.target.value, sessionId: f.session.id };
+    const reveal = vi.fn(async () => {});
+    const prepared = Promise.withResolvers<typeof reveal>();
+    const started = Promise.withResolvers<void>();
+    const service = createSelection({
+      ...f.options,
+      secondaryPane: {
+        target: ref(target),
+        reloadChecked: async () => {},
+        completeOpening: async () => f.session,
+        anchoredHistory: {
+          prepare: () => {
+            started.resolve();
+            return prepared.promise;
+          }
+        }
+      }
+    });
+
+    const opening = service.openSession(target.sessionId, {
+      pane: 'aside',
+      message: { anchor: { messageRef: 'message-1' } }
+    });
+    await started.promise;
+    f.aside.ensure(f.target.value, ['files']);
+    f.aside.selectTool(f.target.value, 'files');
+    prepared.resolve(reveal);
+    await opening;
+
+    expect(reveal).not.toHaveBeenCalled();
+    expect(f.aside.current(f.target.value).active).toEqual({ kind: 'tool', id: 'files' });
+  });
+
   it('does not mutate Aside when capability is absent, and does not reload the active target', () => {
     const f = tabSessionFixture();
     vi.spyOn(f.options, 'canOpenAside').mockReturnValue(false);

@@ -96,13 +96,15 @@ async function openHit(hit: SessionHistorySearchHit): Promise<void> {
   const isHistoryHitCurrent = () => generation === openGeneration;
   try {
     await props.openSession(hit.sessionId, {
-      historyAnchor:
-        hit.messageRef !== undefined
-          ? { messageRef: hit.messageRef }
-          : { segmentId: hit.segmentId, itemId: hit.itemId },
-      historyMatch: hit.snippet.match,
-      markReadAfterOpen: true,
-      isHistoryHitCurrent
+      message: {
+        anchor:
+          hit.messageRef !== undefined
+            ? { messageRef: hit.messageRef }
+            : { segmentId: hit.segmentId, itemId: hit.itemId },
+        match: hit.snippet.match,
+        isCurrent: isHistoryHitCurrent
+      },
+      markReadAfterOpen: true
     });
   } catch (failure) {
     if (isHistoryHitCurrent()) openError.value = failure;

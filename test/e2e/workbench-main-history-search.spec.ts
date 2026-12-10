@@ -68,7 +68,8 @@ async function openWorkspace(
     sessionAside = false,
     filesAvailable = false,
     theme = 'daylight',
-    nodeVersion = '0.16.25'
+    nodeVersion = '0.16.25',
+    latestReply = latest
   }: {
     hitReady?: Promise<void>;
     retryReady?: Promise<void>;
@@ -77,6 +78,7 @@ async function openWorkspace(
     filesAvailable?: boolean;
     theme?: 'daylight' | 'dark';
     nodeVersion?: string;
+    latestReply?: string;
   } = {}
 ) {
   await mockConsoleApi(
@@ -189,7 +191,7 @@ async function openWorkspace(
           unit: 'SEGMENT',
           snapshotSequence: 1,
           nextCursor: null,
-          segments: session.id === sessionId ? segments(17, 17) : []
+          segments: session.id === sessionId ? segments(17, 17, () => latestReply) : []
         }
       });
     });
@@ -200,7 +202,7 @@ async function openWorkspace(
   await page.route('**/api/agent-sessions/session-1/turns?**', (route) =>
     json(route, {
       unit: 'SEGMENT',
-      segments: segments(17, 17),
+      segments: segments(17, 17, () => latestReply),
       nextCursor: null,
       snapshotSequence: 2,
       source: 'runtime',
@@ -383,6 +385,57 @@ for (const mobile of [false, true]) {
       await expect(file.locator('.cm-search')).toBeVisible();
       await expect(search).toBeHidden();
     }
+  });
+}
+
+for (const viewport of ['mobile', 'narrow desktop', 'desktop'] as const) {
+  test(`A Markdown session reference opens Aside directly on ${viewport}`, async ({ page }) => {
+    await page.setViewportSize({
+      width: viewport === 'mobile' ? 390 : viewport === 'narrow desktop' ? 850 : 1440,
+      height: 900
+    });
+    const reference = {
+      title: 'Jump to planning notes',
+      nodeId: 'node-1',
+      workspaceId: 'workspace-1',
+      sessionId,
+      messageRef: 'persisted-message-ref'
+    };
+    await openWorkspace(page, {
+      twoSessions: true,
+      sessionAside: true,
+      latestReply: `\`\`\`mar-session\n${JSON.stringify(reference)}\n\`\`\``
+    });
+    const searchRequests: string[] = [];
+    page.on('request', (request) => {
+      if (/\/session-history\/search(?:[/?]|$)/.test(request.url()))
+        searchRequests.push(request.url());
+    });
+    if (viewport === 'mobile')
+      await page.getByRole('button', { name: '打开会话列表', exact: true }).click();
+    await page.locator('.session-row').filter({ hasText: 'Release planning' }).click();
+    const main = page.locator('.workspace-grid > .conversation-panel');
+    const aside = page.locator('.workspace-aside');
+    const card = main.getByRole('button', { name: reference.title, exact: true });
+    const hit = '[data-history-item="item-7"]';
+
+    await card.click();
+    if (viewport === 'narrow desktop') {
+      // Hidden tabs may use the session ID until their detail is loaded.
+      await expect(aside.locator('[role="tab"][aria-selected="true"]')).toHaveText(
+        /^(?:Release planning|session-1)$/
+      );
+      await expect(aside).toBeHidden();
+      await expect(card).toBeVisible();
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await expect(aside.getByRole('button', { name: reference.title, exact: true })).toBeVisible();
+      await expect(aside.locator(hit)).toHaveCount(0);
+      await card.click();
+    }
+    await expect(aside.locator(hit)).toBeInViewport();
+    await expect(main.locator(hit)).toHaveCount(0);
+    await expect(aside.getByRole('searchbox')).toBeHidden();
+    expect(searchRequests).toEqual([]);
   });
 }
 

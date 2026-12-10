@@ -26,11 +26,13 @@ import ComposerReferencePicker from '../composer/ComposerReferencePicker.vue';
 import ConversationComposer from '../composer/ConversationComposer.vue';
 import type { WorkbenchBrowserLink } from '../../service/browser-link-routing.js';
 import { isHtmlFile, workspaceFileTarget } from '../../util/file-preview.js';
+import type { OpenSessionReference } from '../../util/session-reference.js';
 
 const props = defineProps<{
   pane: 'main' | 'aside';
   controller: WorkspaceSessionPaneView;
   openBrowserLink?: (link: WorkbenchBrowserLink, alternate: boolean) => boolean;
+  navigateSession?: OpenSessionReference;
   treeSupported?: boolean;
   collaborationEnabled?: boolean;
   asideReady?: boolean;
@@ -338,6 +340,7 @@ onBeforeUnmount(() => {
           :capture-render-anchor="state.scroll.captureRenderAnchor"
           :workspace-root="controller.selectedWorkspace.value?.path"
           :open-url="props.openBrowserLink ? openUrl : undefined"
+          :navigate-session="navigateSession"
           :image-resource-url="controller.imageResourceUrl.value"
           :loading="controller.loading.value || submitting"
           :image-attachments="controller.images.attachments"
