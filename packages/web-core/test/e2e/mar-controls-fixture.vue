@@ -155,6 +155,7 @@ const organizations = [
         :min="1"
         :max="3"
         aria-label="Quantity"
+        placeholder="Enter quantity"
         @change="(value, previous) => quantityChanges.push(`${previous}->${value}`)"
         ><template #decrease-icon
           ><span aria-hidden="true" data-test-icon>−</span></template
@@ -197,6 +198,7 @@ const organizations = [
         <MarFormItem label="Time" prop="time"
           ><MarTimePicker
             v-model="controls.time"
+            placeholder="Select time"
             format="HH:mm"
             value-format="HH:mm"
             @change="timeChanges++"
@@ -221,7 +223,13 @@ const organizations = [
       <button type="button" @click="locale = zhCn">Chinese controls</button>
     </section>
     <section aria-label="Expiration field">
-      <MarDatePicker v-model="expiration" type="datetime" aria-label="Expires at" clearable />
+      <MarDatePicker
+        v-model="expiration"
+        type="datetime"
+        aria-label="Expires at"
+        placeholder="Select date and time"
+        clearable
+      />
       <output aria-label="Expiration value">{{
         expiration ? expiration.toISOString() : ''
       }}</output>

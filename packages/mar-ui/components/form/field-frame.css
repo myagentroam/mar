@@ -2,6 +2,8 @@
   --mar-ui-field-frame-edge: var(--mar-ui-input-border);
   border-radius: var(--mar-ui-radius-control);
   background: var(--mar-ui-bg-panel);
+  /* Editors inherit typography from the frame, not the surrounding field label. */
+  font-weight: 400;
 }
 
 .mar-ui-field-frame:where(:not(.mar-ui-field-frame--inset)) {
