@@ -1,5 +1,7 @@
 import { readonly, ref } from 'vue';
 import {
+  automationChangedMessageSchema,
+  type AutomationChangedMessage,
   directBrowserMessageSchema,
   directServerMessageSchema,
   browserControlRequestSchema,
@@ -34,6 +36,7 @@ interface WorkbenchLiveConnectionOptions {
   readonly endpoint?: () => string;
   readonly canConnect: () => boolean;
   readonly onEvent: (event: WorkbenchLiveEvent) => void;
+  readonly onAutomationChanged?: (message: AutomationChangedMessage) => void;
   readonly onNotificationMessage?: (message: unknown) => boolean;
   readonly onResyncRequired: (nodeId: string) => void;
   readonly onNodeConnection: (nodeId: string, connected: boolean) => void;
@@ -196,6 +199,12 @@ export function createWorkbenchLiveService(options: WorkbenchLiveConnectionOptio
       const parsed = remoteDesktopRelayServerMessageSchema.safeParse(message);
       if (!parsed.success) options.onInvalidMessage();
       else options.onDesktopRelayMessage?.(parsed.data);
+      return;
+    }
+    if (message.type === 'automation.changed') {
+      const parsed = automationChangedMessageSchema.safeParse(message);
+      if (parsed.success) options.onAutomationChanged?.(parsed.data);
+      else options.onInvalidMessage();
       return;
     }
     if (options.onNotificationMessage?.(message)) return;

@@ -10,7 +10,7 @@ import {
   withMysqlTransaction
 } from '@myagentroam/server-core/mysql-reference-store';
 import { normalizeWorkspaceGroupName } from '@myagentroam/server-core/workspace-group';
-import { removeScheduledTaskIndex } from '@myagentroam/server-core/scheduled-task-index';
+import { removeResourceAutomations } from '@myagentroam/server-core/automation-store';
 import type {
   WorkspaceResourcePolicy,
   WorkspaceUpdate
@@ -489,7 +489,7 @@ export class ResourceMutationService {
         workspaceId,
         nodeId
       ]);
-      await removeScheduledTaskIndex(connection, { nodeId, workspaceId });
+      await removeResourceAutomations(connection, { nodeId, workspaceId });
       const [result] = await connection.execute<ResultSetHeader>(
         'DELETE FROM workspaces WHERE workspace_id=? AND node_id=?',
         [workspaceId, nodeId]

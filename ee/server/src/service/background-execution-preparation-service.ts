@@ -6,10 +6,8 @@ import { prepareSessionExecutionContext } from '@myagentroam/server-core/session
 import type { NodeRequestAuthorization } from '@myagentroam/server-core/node-access-contracts';
 import type { MarctlServerUrlForNode } from '@myagentroam/server-core/marctl-user-credentials';
 import type { ModelUsageGrants } from '@myagentroam/server-core/model-usage-grant';
-import type {
-  ExecutionPreparer,
-  ScheduledRunAuthorizer
-} from '@myagentroam/server-core/scheduled-run-authorization-channel';
+import type { ExecutionPreparer } from '@myagentroam/server-core/scheduled-run-authorization-channel';
+import type { AutomationExecutionPreparer } from '@myagentroam/server-core/automation-dispatch-bridge';
 
 type Preparation = Parameters<typeof prepareSessionExecutionContext>[0];
 
@@ -38,45 +36,25 @@ export class BackgroundExecutionPreparationService {
   readonly prepare: ExecutionPreparer = (nodeId, request) =>
     this.prepareContext(nodeId, request, 'EXECUTION_MODEL_UNAVAILABLE');
 
-  readonly prepareSchedule: ScheduledRunAuthorizer = async (nodeId, request) => {
-    if (
-      request.targetKind === 'newSession' &&
-      !(await this.options.authorize(
-        request.ownerUserId,
-        nodeId,
-        'session.start',
-        { workspaceId: request.workspaceId, runner: request.runner },
-        request.workspaceId
-      ))
-    )
-      throw new Error('WORKSPACE_ACCESS_DENIED');
-    return this.prepareContext(
+  readonly prepareSchedule: AutomationExecutionPreparer = (nodeId, { targetKind, ...request }) =>
+    this.prepareContext(
       nodeId,
-      {
-        userId: request.ownerUserId,
-        sessionId: request.sessionId,
-        workspaceId: request.workspaceId,
-        runner: request.runner,
-        modelId: request.modelId
-      },
-      'SCHEDULE_MODEL_UNAVAILABLE'
+      request,
+      'SCHEDULE_MODEL_UNAVAILABLE',
+      targetKind === 'newSession' ? 'session.start' : 'session.message'
     );
-  };
 
   private async prepareContext(
     nodeId: string,
     request: ExecutionPrepareRequest,
-    modelUnavailableCode: string
+    modelUnavailableCode: string,
+    operation: 'session.message' | 'session.start' = 'session.message'
   ) {
     const { userId, workspaceId, sessionId, runner, modelId } = request;
-    const allowed = await this.options.authorize(
-      userId,
-      nodeId,
-      'session.message',
-      { sessionId, workspaceId },
-      workspaceId
-    );
-    if (!allowed) throw new Error('WORKSPACE_ACCESS_DENIED');
+    const target =
+      operation === 'session.start' ? { workspaceId, runner } : { workspaceId, sessionId };
+    if (!(await this.options.authorize(userId, nodeId, operation, target, workspaceId)))
+      throw new Error('WORKSPACE_ACCESS_DENIED');
     if (runner === 'mar-agent' && modelId === null) throw new Error(modelUnavailableCode);
     const context = await prepareSessionExecutionContext({
       user: { userId },

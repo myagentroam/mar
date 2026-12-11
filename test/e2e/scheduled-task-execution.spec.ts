@@ -2,10 +2,12 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { expect, test, type APIRequestContext, type APIResponse } from '@playwright/test';
 import mysql, { type RowDataPacket } from 'mysql2/promise';
 import { createServerApp, type ServerApplication } from '../../ee/server/src/app.js';
 import { NodeConnector } from '../../mar-node/src/connector.js';
+import { loadNodeConfig, nodeDatabasePath } from '../../mar-node/src/config.js';
 import { FakeRunner } from '../../mar-node/src/fake-runner.js';
 import type { CodexAppServerClient } from '../../mar-node/src/codex-app-server.js';
 import nodePackage from '../../mar-node/package.json' with { type: 'json' };
@@ -19,6 +21,11 @@ import {
   dropPlaywrightTestDatabase,
   resolvePlaywrightTestDatabase
 } from './support/playwright-test-database.js';
+import {
+  createPlaywrightTestLicenseDocument,
+  getPlaywrightTestLicensePublicKey,
+  PLAYWRIGHT_LICENSE_PRODUCT_UUID
+} from './support/playwright-test-license.js';
 
 test('Scheduled task MySQL migrations preserve existing rows on retry', async () => {
   const database = resolvePlaywrightTestDatabase(
@@ -89,7 +96,9 @@ test('Scheduled task MySQL migrations preserve existing rows on retry', async ()
 test('Scheduled tasks run through the real Server, Node and execution history', async ({
   playwright
 }) => {
-  test.setTimeout(180_000);
+  // Fresh MySQL bootstrap shares this budget with the full scenario and teardown.
+  // Keep the shorter per-operation assertions so dispatch stalls still fail promptly.
+  test.setTimeout(240_000);
   const database = resolvePlaywrightTestDatabase(
     `${process.env.MAR_TEST_RUN_ID}-scheduled-${randomUUID()}`
   );
@@ -100,19 +109,24 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
   let requestContext: APIRequestContext | undefined;
   let databaseCreated = false;
   const previousTZ = process.env.TZ;
+  const previousLicenseKey = process.env.MAR_LICENSE_PUBLIC_KEY;
   const homeKey = process.platform === 'win32' ? 'USERPROFILE' : 'HOME';
   const previousHome = process.env[homeKey];
   process.env.TZ = 'UTC';
   process.env[homeKey] = root;
   const inputs: unknown[] = [];
+  let advanceClock = 0;
   try {
     await mkdir(workspace);
     await createPlaywrightTestDatabase(database);
     databaseCreated = true;
+    process.env.MAR_LICENSE_PUBLIC_KEY = getPlaywrightTestLicensePublicKey();
     ({ app } = await createServerApp({
       databaseUrl: database.databaseUrl,
       dataDirectory: join(root, 'server'),
-      secureCookies: false
+      productUuid: PLAYWRIGHT_LICENSE_PRODUCT_UUID,
+      secureCookies: false,
+      now: () => Date.now() + advanceClock
     }));
     const baseURL = await app.listen({ host: '127.0.0.1', port: 0 });
     const request = (requestContext = await playwright.request.newContext({ baseURL }));
@@ -128,10 +142,17 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
       })
     );
     const headers = { 'x-csrf-token': changed.csrfToken };
+    await read(
+      await request.post('/api/license/import', {
+        headers,
+        data: { document: createPlaywrightTestLicenseDocument() }
+      })
+    );
+    const ownership = { ownerType: 'ORGANIZATION', ownerOrganizationId: 1 };
     const registration = await read<{ token: string }>(
       await request.post('/api/node-registration-tokens', {
         headers,
-        data: { displayName: 'Scheduled execution test Node' }
+        data: { displayName: 'Scheduled execution test Node', ownership }
       })
     );
     const capabilities = {
@@ -142,36 +163,42 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
       codex: { available: true },
       claudeCode: { available: false }
     };
-    node = new NodeConnector({
-      configPath: join(root, 'node.json'),
-      config: {
-        serverUrl: baseURL,
-        allowedRoots: [workspace],
-        dataDirectory: join(root, 'node'),
-        registrationToken: registration.token
-      },
-      capabilities,
-      capabilityDetector: () => capabilities,
-      reconnect: false,
-      codexProfileClientFactory: () =>
-        ({
-          start: async () => undefined,
-          stop: () => undefined,
-          listModels: async () => ({ data: [], nextCursor: null })
-        }) as unknown as CodexAppServerClient,
-      fakeRunner: new FakeRunner(),
-      fakeScript(input) {
-        inputs.push(input);
-        const text = JSON.stringify(input);
-        if (text.includes('Hold manual execution'))
-          return [{ type: 'approval', id: 'hold-manual', timeoutMs: 20_000 }, { type: 'success' }];
-        if (text.includes('Run the saved webhook objective'))
-          return [
-            { type: 'approval', id: 'automated-approval', timeoutMs: 6_000 },
-            { type: 'success' }
-          ];
-        return [{ type: 'success' }];
-      }
+    const configPath = join(root, 'node.json');
+    const makeNode = (config: Awaited<ReturnType<typeof loadNodeConfig>>) =>
+      new NodeConnector({
+        configPath,
+        config,
+        capabilities,
+        capabilityDetector: () => capabilities,
+        reconnect: false,
+        codexProfileClientFactory: () =>
+          ({
+            start: async () => undefined,
+            stop: () => undefined,
+            listModels: async () => ({ data: [], nextCursor: null })
+          }) as unknown as CodexAppServerClient,
+        fakeRunner: new FakeRunner(),
+        fakeScript(input) {
+          inputs.push(input);
+          const text = JSON.stringify(input);
+          if (text.includes('Hold manual execution'))
+            return [
+              { type: 'approval', id: 'hold-manual', timeoutMs: 20_000 },
+              { type: 'success' }
+            ];
+          if (text.includes('Run the saved webhook objective'))
+            return [
+              { type: 'approval', id: 'automated-approval', timeoutMs: 6_000 },
+              { type: 'success' }
+            ];
+          return [{ type: 'success' }];
+        }
+      });
+    node = makeNode({
+      serverUrl: baseURL,
+      allowedRoots: [workspace],
+      dataDirectory: join(root, 'node'),
+      registrationToken: registration.token
     });
     await node.start();
     let nodeId = '';
@@ -190,7 +217,7 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
     const created = await read<{ workspace: { id: string } }>(
       await request.post('/api/workspaces', {
         headers,
-        data: { nodeId, path: workspace }
+        data: { nodeId, path: workspace, ownership }
       }),
       201
     );
@@ -233,44 +260,83 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
       };
     };
     const preview = await read<{ timezone: string; times: { dueAt: number }[] }>(
-      await request.post('/api/scheduled-tasks/preview', {
+      await request.post('/api/automations/preview', {
         headers,
         data: { ...scope, triggers: [at(dueAt)] }
       })
     );
     expect(preview).toMatchObject({ timezone: 'UTC', times: [{ dueAt }] });
-    const schedule = async (name: string, objective: string, triggers: ReturnType<typeof at>[]) =>
+    const schedule = async (
+      name: string,
+      objective: string,
+      triggers: ReturnType<typeof at>[],
+      graceMinutes = 0
+    ) =>
       (
         await read<{ task: { id: string; revision: number } }>(
-          await request.post('/api/scheduled-tasks', {
+          await request.post('/api/automations', {
             headers,
-            data: { ...scope, target: { kind: 'existing', sessionId }, name, objective, triggers }
+            data: {
+              ...scope,
+              target: { kind: 'existing', sessionId },
+              name,
+              objective,
+              triggers,
+              graceMinutes
+            }
           })
         )
       ).task;
     const a = await schedule('Later task', 'Do not run yet', [at(dueAt + 3_600_000)]);
     const b = await schedule('Due task', 'Old instruction', [at(dueAt), at(dueAt + 7_200_000)]);
     expect(a.id).not.toBe(b.id);
+    const sessionUrl = `/api/agent-sessions/${encodeURIComponent(sessionId)}`;
+    await expect
+      .poll(
+        async () =>
+          (
+            await read<{ session: { pinOrder: number | null } }>(
+              await request.get(sessionUrl, { params: { nodeId } })
+            )
+          ).session.pinOrder
+      )
+      .toEqual(0);
+    expect(
+      await read(
+        await request.post('/api/automations/session-indicators', {
+          headers,
+          data: { ...scope, sessionIds: [sessionId, 'not-bound'] }
+        })
+      )
+    ).toEqual({ sessionIds: [sessionId] });
+    const unpin = await request.patch(`${sessionUrl}/metadata`, {
+      headers,
+      data: { nodeId, pinned: false }
+    });
+    expect(unpin.status()).toBe(409);
+    expect(await unpin.json()).toMatchObject({
+      error: { code: 'SESSION_AUTOMATION_PIN_REQUIRED' }
+    });
     await read(
-      await request.put(`/api/scheduled-tasks/${b.id}`, {
+      await request.put(`/api/automations/${b.id}`, {
         headers,
         data: {
           ...scope,
           expectedRevision: b.revision,
-          patch: { objective: 'Use the revised instruction' }
+          patch: { objective: 'Use the revised instruction', notifyOnTerminal: true }
         }
       })
     );
     const taskPage = async (page: number) =>
       await read<{
-        items: { id: string }[];
+        items: { id: string; offline: boolean }[];
         page: number;
         pageSize: number;
         total: number;
         hasMore: boolean;
         nodes: { id: string; supported: boolean }[];
       }>(
-        await request.get('/api/scheduled-tasks', {
+        await request.get('/api/automations', {
           params: { ...scope, sessionId, page, limit: 1 }
         })
       );
@@ -304,13 +370,28 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
           run: { runId: string; sessionId: string };
         }[];
       }>(
-        await request.get('/api/scheduled-occurrences', {
+        await request.get('/api/automation-runs', {
           params: { ...scope, sessionId, page: 99, limit: 1 }
         })
       );
+    const notifications = async () =>
+      (
+        await read<{ notifications: { id: string; target: unknown }[] }>(
+          await request.get('/api/notifications')
+        )
+      ).notifications;
+    const previousNotifications = new Set((await notifications()).map(({ id }) => id));
+    // Wake the Server clock with an ordinary edit; avoid waiting for a wall-clock minute.
+    advanceClock = dueAt - Date.now();
+    await read(
+      await request.put(`/api/automations/${a.id}`, {
+        headers,
+        data: { ...scope, expectedRevision: a.revision, patch: { name: 'Later task renamed' } }
+      })
+    );
     await expect
       .poll(async () => (await history()).items.map((item) => item.state), {
-        timeout: 125_000,
+        timeout: 15_000,
         intervals: [250, 1000]
       })
       .toEqual(['SUCCEEDED']);
@@ -318,11 +399,18 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
     expect(historyPage).toMatchObject({ page: 1, pageSize: 1, total: 1, hasMore: false });
     const [entry] = historyPage.items;
     expect(entry).toMatchObject({ taskId: b.id, dueAt, run: { sessionId } });
+    await expect
+      .poll(async () => (await notifications()).filter(({ id }) => !previousNotifications.has(id)))
+      .toContainEqual(
+        expect.objectContaining({
+          target: expect.objectContaining({ targetType: 'WORKSPACE_SESSION', sessionId })
+        })
+      );
     expect(inputs).toHaveLength(2);
     expect(JSON.stringify(inputs[1])).toContain('Use the revised instruction');
     expect(JSON.stringify(inputs[1])).not.toContain('Old instruction');
     const detail = await read(
-      await request.get(`/api/scheduled-occurrences/${entry!.occurrenceId}`, { params: scope })
+      await request.get(`/api/automation-runs/${entry!.occurrenceId}`, { params: scope })
     );
     expect(detail).toMatchObject({
       snapshot: { revision: 2, objective: 'Use the revised instruction' }
@@ -467,11 +555,171 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
     expect(
       (await request.delete(`${secretsPath}/${first.id}`, { headers, params: scope })).status()
     ).toBe(204);
+    // Retries and rejected reveals must not be recorded as successful mutations or reads.
+    expect(
+      (await request.delete(`${secretsPath}/${first.id}`, { headers, params: scope })).status()
+    ).toBe(204);
+    await expect
+      .poll(async () => {
+        const { events } = await read<{
+          events: { eventType: string; targetId: string; organizationId: number }[];
+        }>(await request.get('/api/audit-events?limit=100'));
+        const audit = events.filter(
+          ({ targetId }) => targetId === task.id || targetId === first.id
+        );
+        expect(audit.every(({ organizationId }) => organizationId === 1)).toBe(true);
+        expect(JSON.stringify(audit).includes(github)).toBe(false);
+        expect(JSON.stringify(audit)).not.toContain('Run the saved webhook objective');
+        return audit.map(({ eventType }) => eventType).sort();
+      })
+      .toEqual([
+        'automation.webhook.secret.create',
+        'automation.webhook.secret.reveal',
+        'automation.webhook.secret.revoke',
+        'schedule.task.create',
+        'schedule.task.update'
+      ]);
     expect((await githubDelivery(randomUUID())).status()).toBe(401);
     expect((await gitlabDelivery()).status()).toBe(202);
+    const later = await read<{ task: { revision: number } }>(
+      await request.get(`/api/automations/${a.id}`, { params: scope })
+    );
+    const busy = await read<{ run: { id: string } }>(
+      await request.post(`/api/agent-sessions/${sessionId}/messages`, {
+        headers,
+        data: { ...scope, content: 'Hold manual execution', clientMessageId: 'hold-for-grace' }
+      }),
+      202
+    );
+    await expect.poll(() => inputs.length).toBe(6);
+    const delayedAt = dueAt + 60_000;
+    const delayed = await schedule(
+      'Wait for idle',
+      'Run when the session is free',
+      [at(delayedAt)],
+      5
+    );
+    advanceClock = delayedAt - Date.now();
+    const { task: renamedLater } = await read<{ task: { revision: number } }>(
+      await request.put(`/api/automations/${a.id}`, {
+        headers,
+        data: {
+          ...scope,
+          expectedRevision: later.task.revision,
+          patch: { name: 'Later task before Node restart' }
+        }
+      })
+    );
+    const delayedRuns = async () =>
+      (
+        await read<{ items: { state: string; reason: string | null }[] }>(
+          await request.get('/api/automation-runs', { params: { ...scope, taskId: delayed.id } })
+        )
+      ).items;
+    await expect
+      .poll(delayedRuns)
+      .toMatchObject([{ state: 'WAITING', reason: 'SCHEDULE_SESSION_BUSY' }]);
+    await read(
+      await request.post(`/api/agent-runs/${busy.run.id}/approvals/hold-manual/decision`, {
+        headers,
+        data: { nodeId, decision: 'APPROVED' }
+      })
+    );
+    // No edit or reconnect after the manual Run finishes: its release must wake the scheduler.
+    await expect.poll(delayedRuns).toMatchObject([{ state: 'SUCCEEDED' }]);
+    expect(inputs).toHaveLength(7);
+    expect(JSON.stringify(inputs[6])).toContain('Run when the session is free');
+    await read(
+      await request.delete(`/api/automations/${delayed.id}`, {
+        headers,
+        data: { ...scope, expectedRevision: delayed.revision }
+      })
+    );
+
     await node.stop();
     node = undefined;
     expect((await gitlabDelivery()).status()).toBe(503);
+    expect((await taskPage(1)).items[0]?.offline).toBe(true);
+    expect((await history()).items.length).toBeGreaterThan(0);
+    await read(await request.get(`/api/automations/${a.id}`, { params: scope }));
+    expect(
+      await read(
+        await request.put(`/api/automations/${a.id}`, {
+          headers,
+          data: {
+            ...scope,
+            expectedRevision: renamedLater.revision,
+            patch: { name: 'Cannot edit while offline' }
+          }
+        }),
+        409
+      )
+    ).toMatchObject({ error: { code: 'NODE_OFFLINE' } });
+    await read(
+      await request.delete(`/api/automations/${a.id}`, {
+        headers,
+        data: { ...scope, expectedRevision: renamedLater.revision }
+      })
+    );
+    expect((await taskPage(1)).total).toBe(2);
+    expect([(await taskPage(1)).items[0]?.id, (await taskPage(2)).items[0]?.id].sort()).toEqual(
+      [b.id, task.id].sort()
+    );
+    expect((await request.get(`/api/automations/${a.id}`, { params: scope })).status()).toBe(404);
+    const restartedConfig = await loadNodeConfig(configPath);
+    const legacy = new DatabaseSync(nodeDatabasePath(restartedConfig, configPath));
+    try {
+      legacy
+        .prepare(
+          `INSERT INTO scheduled_session_tasks
+        (id,session_id,workspace_id,runner,owner_user_id,name,objective,triggers,timezone,
+         enabled,revision,next_run_at,created_at,updated_at) VALUES
+        ('retired-task',?,?,'codex',1,'Retired task','Must never run',?,'UTC',1,1,1,1,1)`
+        )
+        .run(sessionId, scope.workspaceId, JSON.stringify([{ kind: 'daily', time: '00:00' }]));
+    } finally {
+      legacy.close();
+    }
+    node = makeNode(restartedConfig);
+    await node.start();
+    await expect
+      .poll(async () =>
+        (await taskPage(1)).nodes.some(({ id, supported }) => id === nodeId && supported)
+      )
+      .toBe(true);
+    expect((await request.get(`/api/automations/${a.id}`, { params: scope })).status()).toBe(404);
+    expect((await taskPage(1)).total).toBe(2);
+    expect(inputs).toHaveLength(7);
+    const retired = new DatabaseSync(nodeDatabasePath(restartedConfig, configPath), {
+      readOnly: true
+    });
+    try {
+      expect(
+        retired
+          .prepare("SELECT next_run_at FROM scheduled_session_tasks WHERE id='retired-task'")
+          .get()
+      ).toMatchObject({ next_run_at: 1 });
+    } finally {
+      retired.close();
+    }
+
+    await read(
+      await request.delete(`/api/agent-sessions/${encodeURIComponent(sessionId)}`, {
+        headers,
+        params: { nodeId }
+      })
+    );
+    await expect
+      .poll(
+        async () =>
+          (
+            await read<{ task: unknown }>(
+              await request.get(`/api/automations/${task.id}`, { params: scope })
+            )
+          ).task
+      )
+      .toMatchObject({ sessionId: null, nextRunAt: null, enabled: false, webhookEnabled: false });
+    expect((await webhookRuns()).map(({ state }) => state)).toEqual(['SUCCEEDED', 'SUCCEEDED']);
   } finally {
     try {
       try {
@@ -486,6 +734,8 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
     } finally {
       if (previousTZ === undefined) delete process.env.TZ;
       else process.env.TZ = previousTZ;
+      if (previousLicenseKey === undefined) delete process.env.MAR_LICENSE_PUBLIC_KEY;
+      else process.env.MAR_LICENSE_PUBLIC_KEY = previousLicenseKey;
       if (previousHome === undefined) delete process.env[homeKey];
       else process.env[homeKey] = previousHome;
       if (databaseCreated) await dropPlaywrightTestDatabase(database);

@@ -499,9 +499,9 @@ function toStoredCapabilities(capabilities: NodeCapabilities): {
       ? {}
       : { conversationHosting: capabilities.conversationHosting }),
     ...(capabilities.computerUse === undefined ? {} : { computerUse: capabilities.computerUse }),
-    ...(capabilities.scheduledTasks === undefined
+    ...(capabilities.automationExecution === undefined
       ? {}
-      : { scheduledTasks: capabilities.scheduledTasks }),
+      : { automationExecution: capabilities.automationExecution }),
     ...(capabilities.remoteDesktop === undefined
       ? {}
       : { remoteDesktop: capabilities.remoteDesktop })

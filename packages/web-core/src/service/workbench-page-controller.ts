@@ -10,7 +10,6 @@
  * ordinary page disposal stays with each domain and preserves allowed refresh recovery.
  * Views consume explicit view contracts, not this factory's inferred return type.
  */
-import { scheduleInvalidationSchema } from '@myagentroam/protocol';
 import { createWorkbenchWatchRecovery } from './workbench-watch-coordinator.js';
 import {
   ACCOUNT_STORAGE_KEY,
@@ -109,6 +108,8 @@ import { createWorkspaceFileAccessService } from './workspace-file-access-servic
 import { filePreviewErrorMessage } from '../util/error-presentation.js';
 import { createWorkbenchSessionSelection } from './workbench-session-selection-service.js';
 import { createSessionDraftService } from './session-draft-service.js';
+import { automationClient } from './automation-client.js';
+import { createAutomationSessionIndicators } from './automation-session-indicators.js';
 import {
   asideViewMode,
   createWorkbenchAsideService,
@@ -401,17 +402,10 @@ export function createWorkbenchPageController<
   const workbenchLiveConnection = createWorkbenchLiveService({
     diagnostics: webPerformanceDiagnostics,
     canConnect: () => admin.value.authenticated && !admin.value.mustChangePassword,
+    onAutomationChanged: ({ nodeId, workspaceId }) => {
+      scheduleInvalidation.value = { nodeId, workspaceId };
+    },
     onEvent: (event) => {
-      if (event.category === 'workspace') {
-        const schedule = scheduleInvalidationSchema.safeParse(event.payload);
-        if (schedule.success) {
-          scheduleInvalidation.value = {
-            nodeId: event.nodeId,
-            workspaceId: schedule.data.workspaceId
-          };
-          return;
-        }
-      }
       if (workbenchNotificationService.project(event)) return;
       mainPaneController.events.applyBroadcast(event);
     },
@@ -1461,6 +1455,15 @@ export function createWorkbenchPageController<
     unfiltered: unfilteredWorkspaceSessions,
     canLoadMore: canLoadMoreUnfilteredWorkspaceSessions
   });
+  const upcomingAutomation = createAutomationSessionIndicators({
+    scope: () =>
+      view.value === 'nodes' && nodeManifest.value?.automationExecution?.apiVersion === 1
+        ? workspaceTarget.value
+        : undefined,
+    sessionIds: () => visibleWorkspaceSessions.value.map((session) => session.externalSessionId),
+    invalidation: () => scheduleInvalidation.value,
+    read: automationClient(request).sessionIndicators
+  });
 
   let authenticationRestoreGeneration = 0;
 
@@ -2491,6 +2494,7 @@ export function createWorkbenchPageController<
       ),
       sessions,
       visibleWorkspaceSessions,
+      hasUpcomingAutomation: (session: Session) => upcomingAutomation(session.externalSessionId),
       canLoadMoreWorkspaceSessions,
       loadMoreWorkspaceSessionsError,
       loadMoreWorkspaceSessions: loadMoreVisibleWorkspaceSessions,

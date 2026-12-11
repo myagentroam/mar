@@ -1,4 +1,13 @@
 import { AutomationWebhookStore } from '@myagentroam/server-core/automation-webhook-store';
+import { AutomationDispatchBridge } from '@myagentroam/server-core/automation-dispatch-bridge';
+import {
+  AutomationScheduler,
+  AutomationSessionPins
+} from '@myagentroam/server-core/automation-scheduler';
+import { AutomationStore } from '@myagentroam/server-core/automation-store';
+import { AutomationCommands } from '@myagentroam/server-core/automation-commands';
+import { registerAutomationRoutes } from '@myagentroam/server-core/automation-routes';
+import { requestUserNode } from '@myagentroam/server-core/workspace-http-support';
 import { composeServerCatalog } from './server-catalog.js';
 import { composeServerAccess } from './server-access.js';
 import { composeServerModels } from './server-models.js';
@@ -27,14 +36,6 @@ import { registerNodeRoutes } from '../route/node-routes.js';
 import { registerNodeRegistrationRoute } from '@myagentroam/server-core/node-registration-route';
 import { registerWorkspaceRoutes } from '../route/workspace-routes.js';
 import { registerSessionRunRoutes } from '../route/session-run-routes.js';
-import { scheduledTaskChangedSchema, scheduledTasksApiVersion } from '@myagentroam/protocol';
-import { publicNode } from '@myagentroam/server-core/node-projection';
-import { registerScheduledTaskRoutes } from '@myagentroam/server-core/scheduled-task-routes';
-import {
-  MysqlScheduledTaskIndex,
-  ScheduledTaskIndex,
-  ScheduledTaskIndexProjection
-} from '@myagentroam/server-core/scheduled-task-index';
 import { BackgroundExecutionPreparationService } from '../service/background-execution-preparation-service.js';
 import { registerRunControlRoutes } from '../route/run-control-routes.js';
 import { registerEnvironmentSecretRoutes } from '../route/environment-secret-routes.js';
@@ -186,7 +187,8 @@ export async function composeServerApplication(
   });
   const app = httpApp as unknown as ServerApplication;
   let constructedNodeControl: NodeControl | undefined;
-  let constructedScheduleProjection: ScheduledTaskIndexProjection | undefined;
+  let constructedAutomationScheduler: AutomationScheduler | undefined;
+  let constructedAutomationSessionPins: AutomationSessionPins | undefined;
   let constructedRecentRuns: RecentRunService | undefined;
   let constructedMaintenance: ServerMaintenance | undefined;
   let constructedNotifications: ReturnType<typeof composeServerNotifications> | undefined;
@@ -222,25 +224,59 @@ export async function composeServerApplication(
       ...(options.productUuid === undefined ? {} : { productUuid: options.productUuid })
     });
     let nodeControl!: ReturnType<typeof createNodeControl>;
-    const scheduleIndex = new MysqlScheduledTaskIndex(mysqlPool);
-    const scheduleProjection = new ScheduledTaskIndexProjection(
-      new ScheduledTaskIndex(scheduleIndex, now),
-      {
-        connection: (nodeId) => nodeControl.scheduledTaskConnection(nodeId),
-        workspaces: (nodeId) => scheduleIndex.registeredWorkspaceIds(nodeId),
-        read: (nodeId, connection, workspaceId, afterTaskId) =>
-          nodeControl.requestScheduledTaskIndex(nodeId, connection, {
-            workspaceId,
-            ...(afterTaskId === undefined ? {} : { afterTaskId })
-          }),
-        onError: (nodeId, workspaceId) =>
-          app.log.warn(
-            { nodeId, workspaceId, code: 'SCHEDULE_BASELINE_REFRESH_FAILED' },
-            'Scheduled task index refresh failed'
-          )
-      }
-    );
-    constructedScheduleProjection = scheduleProjection;
+    const automationDispatch = new AutomationDispatchBridge({
+      connection: (nodeId) => nodeControl.automationConnection(nodeId),
+      send: (nodeId, connection, payload, signal) =>
+        nodeControl.dispatchAutomation(nodeId, connection, payload, signal),
+      authorize: (nodeId, request) => executionPreparation.prepareSchedule(nodeId, request),
+      fence: (nodeId, executionId) => nodeControl.fenceAutomation(nodeId, executionId)
+    });
+    const automationStore = new AutomationStore(mysqlPool, now);
+    const invalidateAutomations = ({
+      nodeId,
+      workspaceId
+    }: {
+      nodeId: string;
+      workspaceId: string;
+    }) => nodeControl.invalidateWorkbenchAutomations(nodeId, workspaceId);
+    const automationScheduler = new AutomationScheduler({
+      now,
+      store: automationStore,
+      dispatch: automationDispatch.dispatch,
+      onChanged: invalidateAutomations,
+      onError: () =>
+        app.log.warn({ code: 'SCHEDULE_TICK_FAILED' }, 'Automation scheduling pass failed')
+    });
+    constructedAutomationScheduler = automationScheduler;
+    const automationSessionPins = new AutomationSessionPins({
+      store: automationStore,
+      now,
+      deliver: ({ nodeId, ...pin }) => nodeControl.pinAutomationSession(nodeId, pin),
+      onError: () =>
+        app.log.warn(
+          { code: 'SCHEDULE_PIN_WRITE_FAILED' },
+          'Automation Session pin delivery failed'
+        )
+    });
+    constructedAutomationSessionPins = automationSessionPins;
+    const automationChanged = (scope: { nodeId: string; workspaceId: string }) => {
+      automationScheduler.changed();
+      automationSessionPins.changed();
+      invalidateAutomations(scope);
+    };
+    const automationTimezone = ({ nodeId }: { nodeId: string }) =>
+      nodeControl.nodeCapabilities(nodeId)?.automationExecution?.timezone ??
+      Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const automationCommands = new AutomationCommands({
+      store: automationStore,
+      canUse: ({ userId, nodeId, workspaceId }) =>
+        resources.canUseScheduledWorkspace(userId, nodeId, workspaceId),
+      timezone: automationTimezone,
+      changed: automationChanged,
+      audits: database,
+      fence: (scope, taskId, revision) =>
+        automationDispatch.fenceAdmissions(automationStore, scope, taskId, revision)
+    });
     const nodeIdleUpgradeConfiguration = new NodeIdleUpgradeConfiguration(database, now);
     const nodeUpgradeProgress = new NodeUpgradeProgress(
       database,
@@ -291,9 +327,29 @@ export async function composeServerApplication(
           authorizeHostedConversation(userId, nodeId, templateId),
         modelUsage,
         notificationChannels: { send: (...args) => notificationChannels.send(...args) },
-        scheduleAuthorizer: (nodeId, request) =>
-          executionPreparation.prepareSchedule(nodeId, request),
-        scheduledTaskConnectionChanged: (nodeId) => scheduleProjection.connectionChanged(nodeId),
+        automationDispatch,
+        automationTool: (nodeId, input) => automationCommands.invokeTool(nodeId, input),
+        automationRunFact: async (nodeId, { workspaceId, executionId, ...fact }) => {
+          const scope = { nodeId, workspaceId };
+          try {
+            if (await automationStore.receiveRunFact(scope, executionId, fact))
+              invalidateAutomations(scope);
+          } catch (error) {
+            app.log.warn(
+              { nodeId, executionId, code: safeErrorCode(error, 'SCHEDULE_RUN_FACT_FAILED') },
+              'Automation Run fact could not be persisted'
+            );
+            throw error;
+          }
+        },
+        automationAvailabilityChanged: () => automationScheduler.changed(),
+        checkAutomationSessionPin: (nodeId, { workspaceId, sessionId, receiptId }) =>
+          automationStore.checkSessionPin({ nodeId, workspaceId }, sessionId, receiptId),
+        automationSessionRemoved: async (nodeId, workspaceId, sessionId) => {
+          const scope = { nodeId, workspaceId };
+          if (await automationStore.unbindRemovedSession(scope, sessionId))
+            automationChanged(scope);
+        },
         executionPreparer: (nodeId, request) => executionPreparation.prepare(nodeId, request),
         browserUseAllowed: async (nodeId, { userId, workspaceId }) =>
           (await authorizeNodeRequest(
@@ -313,6 +369,18 @@ export async function composeServerApplication(
               )
           }),
         notification: (nodeId, payload) => notifications.consume(nodeId, payload),
+        automationNotification: async (nodeId, event) => {
+          const scope = { nodeId, workspaceId: event.workspaceId };
+          const target =
+            event.kind === 'terminal'
+              ? await automationStore.terminalNotificationTarget(scope, event)
+              : await automationStore.proposalNotificationTarget(
+                  scope,
+                  event.taskId,
+                  event.proposalId
+                );
+          if (target !== undefined) await notifications.consumeAutomation(nodeId, target);
+        },
         runtimeCredentials: {
           activateNodeConnection: (nodeId) => runtimeCredentials.activateNodeConnection(nodeId),
           deactivateNodeConnection: (nodeId) => runtimeCredentials.deactivateNodeConnection(nodeId),
@@ -473,6 +541,8 @@ export async function composeServerApplication(
       app.addHook('onReady', async () => {
         await prepareMysqlDatabase(mysqlPool);
         await database.initialize();
+        await automationScheduler.start();
+        automationSessionPins.changed();
         database.startLoginSessionExpiration((hash) => nodeControl.invalidateLoginSession(hash));
         // Scheduler lifecycle follows the Server: start after migrations, stop on close.
         nodeIdleUpgradeScheduler.start();
@@ -522,6 +592,7 @@ export async function composeServerApplication(
       ...searchProjection,
       app,
       userCredentials,
+      automation: (...args) => automationCommands.execute(...args),
       publicOrigin,
       marctlServerUrlForNode,
       listNodes: () => nodeControl.listNodes(),
@@ -576,8 +647,7 @@ export async function composeServerApplication(
     const projectLiveWorkspaces: Parameters<
       typeof registerWorkspaceRoutes
     >[0]['resources']['projectNodeWorkspaces'] = async (userId, nodeId, workspaces) => {
-      const registered = await mutations.backfillNodeWorkspaces(nodeId, workspaces);
-      for (const workspaceId of registered) scheduleProjection.changed(nodeId, workspaceId);
+      await mutations.backfillNodeWorkspaces(nodeId, workspaces);
       return resources.projectNodeWorkspaces(userId, nodeId, workspaces);
     };
     registerWorkspaceRoutes({
@@ -670,22 +740,37 @@ export async function composeServerApplication(
       publicOrigin,
       databaseError
     });
-    const releaseScheduleEvents = nodeControl.onWorkbenchEvent((event) => {
-      if (event.category !== 'workspace') return;
-      const changed = scheduledTaskChangedSchema.safeParse(event.payload);
-      if (changed.success) scheduleProjection.changed(event.nodeId, changed.data.workspaceId);
-    });
-    registerScheduledTaskRoutes({
+    registerAutomationRoutes({
       app,
       database,
       databaseError,
-      nodeControl,
       publicOrigin,
-      index: scheduleIndex,
+      now,
+      store: automationStore,
+      timezone: automationTimezone,
+      resolveSession: (actor, { nodeId, workspaceId }, sessionId) =>
+        requestUserNode(nodeControl, actor, nodeId, 'session.get', {
+          workspaceId,
+          sessionId,
+          registeredOnly: true
+        }),
+      canUse: (userId, { nodeId, workspaceId }) =>
+        resources.canUseScheduledWorkspace(userId, nodeId, workspaceId),
+      requireEditableNode: (nodeId) => {
+        if (nodeControl.automationConnection(nodeId) !== undefined) return;
+        throw new Error(
+          nodeControl.isNodeConnected(nodeId) ? 'CAPABILITY_UNAVAILABLE' : 'NODE_OFFLINE'
+        );
+      },
+      fenceAdmissions: (scope, taskId, revision) =>
+        automationDispatch.fenceAdmissions(automationStore, scope, taskId, revision),
+      changed: automationChanged,
+      audits: database,
       webhooks: {
         store: new AutomationWebhookStore(mysqlPool, runtimeCredentialHmacKey, now),
         deliver: async (scope, delivery) => {
           if (
+            delivery.verificationOnly &&
             !(await resources.canUseScheduledWorkspace(
               scope.ownerUserId,
               scope.nodeId,
@@ -695,58 +780,47 @@ export async function composeServerApplication(
             throw Object.assign(new Error('AUTOMATION_WEBHOOK_DISABLED'), {
               code: 'AUTOMATION_WEBHOOK_DISABLED'
             });
-          return nodeControl.deliverAutomationWebhook(scope.nodeId, delivery);
-        },
-        auditReveal: (actor, scope, id, requestId) =>
-          database.audit({
-            eventType: 'automation.webhook.secret.reveal',
-            actorUserId: actor.userId,
-            nodeId: scope.nodeId,
-            workspaceId: scope.workspaceId,
-            targetType: 'automation_webhook_secret',
-            targetId: id,
-            requestId,
-            result: 'SUCCESS'
-          })
+          if (nodeControl.automationConnection(scope.nodeId) === undefined)
+            throw new Error('AUTOMATION_WEBHOOK_UNAVAILABLE');
+          return automationScheduler.webhook(scope, delivery);
+        }
       },
-      schedules: {
-        nodes: async (userId) => {
-          const nodes = await nodeControl.listNodes();
-          const visible = await Promise.all(
-            nodes.map(async (node) => {
-              if (node.disabled || !(await resources.canAccessNodeContainer(userId, node.id)))
-                return null;
-              const supported = node.connected
-                ? nodeControl.supportsScheduledTasks(node.id)
-                : publicNode(node).capabilities.scheduledTasks?.apiVersion ===
-                  scheduledTasksApiVersion;
-              return {
-                id: node.id,
-                name: node.displayName ?? node.id,
-                connected: node.connected,
-                supported,
-                newSessionSupported: supported,
-                webhookSupported:
-                  supported &&
-                  nodeControl.nodeCapabilities(node.id)?.scheduledTasks?.webhooks === true,
-                hourlySupported:
-                  supported && nodeControl.nodeCapabilities(node.id)?.scheduledHourly === true
-              };
-            })
-          );
-          return visible.flatMap((node) => (node === null ? [] : [node]));
-        },
-        workspaces: async (userId, nodeId, workspaces, source) => {
-          const allowed = await (source === 'live'
-            ? projectLiveWorkspaces(userId, nodeId, workspaces)
-            : resources.projectNodeWorkspaces(userId, nodeId, workspaces));
-          return allowed.map((workspace) => ({
-            id: workspace.id,
-            name: workspace.displayName ?? workspace.id
-          }));
-        },
-        canUseWorkspace: (userId, nodeId, workspaceId) =>
-          resources.canUseScheduledWorkspace(userId, nodeId, workspaceId)
+      directory: async (userId) => {
+        const nodes = await nodeControl.listNodes();
+        const visible = await Promise.all(
+          nodes.map(async (node) => {
+            if (node.disabled || !(await resources.canAccessNodeContainer(userId, node.id)))
+              return null;
+            const supported = nodeControl.automationConnection(node.id) !== undefined;
+            const workspaces = await resources.projectNodeWorkspaces(
+              userId,
+              node.id,
+              await automationStore.registeredWorkspaces(node.id)
+            );
+            const nodeInfo = {
+              id: node.id,
+              name: node.displayName ?? node.id,
+              connected: node.connected,
+              supported,
+              newSessionSupported: supported,
+              webhookSupported: true,
+              hourlySupported: true
+            };
+            return {
+              node: nodeInfo,
+              workspaces: workspaces.map((workspace) => ({
+                nodeId: node.id,
+                nodeName: nodeInfo.name,
+                workspaceId: workspace.id,
+                workspaceName: workspace.displayName ?? workspace.id
+              }))
+            };
+          })
+        );
+        return {
+          nodes: visible.flatMap((entry) => (entry === null ? [] : [entry.node])),
+          workspaces: visible.flatMap((entry) => entry?.workspaces ?? [])
+        };
       }
     });
     registerSessionRunRoutes({
@@ -999,8 +1073,8 @@ export async function composeServerApplication(
     app.addHook('preClose', async () => {
       if (admissionStopped) return;
       admissionStopped = true;
-      releaseScheduleEvents();
-      scheduleProjection.stop();
+      automationScheduler.stop();
+      automationSessionPins.stop();
       for (const stop of [
         () => database.stopLoginSessionExpiration(),
         () => nodeIdleUpgradeScheduler.stop(),
@@ -1038,7 +1112,8 @@ export async function composeServerApplication(
       ]);
       await attempt(() => traffic.close());
       await attempt(() => nodeControl.drainProjections());
-      await attempt(() => scheduleProjection.drain());
+      await attempt(() => automationScheduler.drain());
+      await attempt(() => automationSessionPins.drain());
       await attempt(() => recentRuns.dispose());
       // Failures are reported by the owning startup or interval; drain before pool release.
       await maintenance.drain();
@@ -1077,11 +1152,13 @@ export async function composeServerApplication(
       () => constructedMaintenance?.stop(),
       () => constructedNotifications?.delivery.close(),
       () => constructedNotifications?.dispatcher.close(),
-      () => constructedScheduleProjection?.stop(),
+      () => constructedAutomationScheduler?.stop(),
+      () => constructedAutomationSessionPins?.stop(),
       () => constructedNodeControl?.close(),
       () => traffic.close(),
       () => constructedNodeControl?.drainProjections(),
-      () => constructedScheduleProjection?.drain(),
+      () => constructedAutomationScheduler?.drain(),
+      () => constructedAutomationSessionPins?.drain(),
       () => constructedRecentRuns?.dispose(),
       () => constructedMaintenance?.drain(),
       () => constructedNotifications?.dispatcher.flush(),

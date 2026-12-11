@@ -49,14 +49,12 @@ function fixture(
 afterEach(() => vi.restoreAllMocks());
 
 describe('Node request user authorization', () => {
-  it('supplies a relay-owned cancellation signal to Webhook admission', async () => {
+  it('cancels the Server-authored dispatch without routing through a user operation', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(ISSUED_AT);
-    const operation = 'automation.webhook.deliver';
-    const f = fixture({ operation, userId: 0, sessionHash: 'automation-webhook' });
-    const forged = new AbortController();
+    const operation = 'automation.execution.dispatch';
+    const f = fixture({ operation, userId: 0, sessionHash: 'automation-execution' });
     const signal = Promise.withResolvers<AbortSignal>();
-    f.execute.mockImplementation(async (_operation, data) => {
-      const received = (data as { __requestAbortSignal: AbortSignal }).__requestAbortSignal;
+    const executeAutomation = vi.fn(async (_dispatch, received: AbortSignal) => {
       const cancelled = new Promise<void>((resolve) =>
         received.addEventListener('abort', () => resolve(), { once: true })
       );
@@ -64,19 +62,33 @@ describe('Node request user authorization', () => {
       await cancelled;
       return {};
     });
-    const pending = f.service.handle({
-      ...f.request,
-      payload: {
-        ...(f.request.payload as object),
-        operation,
-        data: { __requestAbortSignal: forged.signal }
-      }
+    const service = new NodeRequestService({
+      nodeId: () => NODE_ID,
+      databaseAvailable: () => true,
+      execute: f.execute,
+      send: f.send,
+      executeAutomation
     });
-    expect(await signal.promise).not.toBe(forged.signal);
-    f.service.cancelWait(REQUEST_ID);
+    const dispatch = {
+      executionId: '8f5f27fc-8294-4f69-9c33-f0d23ceabcbe',
+      taskId: '1fef2793-261a-44ab-956f-b4105f0dfeec',
+      revision: 1,
+      ownerUserId: 1,
+      workspaceId: 'w',
+      objective: 'Check the workspace.',
+      source: 'webhook',
+      target: { kind: 'existing', runner: 'codex', sessionId: 'session' }
+    };
+    const pending = service.handle({
+      ...f.request,
+      payload: { ...(f.request.payload as object), operation, data: dispatch }
+    });
+    const received = await signal.promise;
+    expect(executeAutomation).toHaveBeenCalledWith(dispatch, received);
+    service.cancelWait(REQUEST_ID);
     await pending;
-    expect((await signal.promise).aborted).toBe(true);
-    expect(forged.signal.aborted).toBe(false);
+    expect(received.aborted).toBe(true);
+    expect(f.execute).not.toHaveBeenCalled();
   });
 
   it('ignores unknown dispatch additions and rejects body-controlled resources', async () => {
@@ -373,48 +385,19 @@ describe('Node request user authorization', () => {
     expect(f.execute).not.toHaveBeenCalled();
   });
 
-  it('admits a schedule index read only for the system identity on its exact Node request', async () => {
+  it('does not accept the retired schedule index system identity', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(ISSUED_AT);
-    const operation = 'schedule.index.list';
-    const f = fixture({ userId: 0, sessionHash: 'scheduled-task-index', operation });
-    const payload = f.request.payload as { userAuthorization: Record<string, unknown> };
-    await f.service.handle({
-      ...f.request,
-      payload: { ...payload, operation, data: { workspaceId: 'w', __requestUserId: 123 } }
+    const f = fixture({
+      userId: 0,
+      sessionHash: 'scheduled-task-index',
+      operation: 'schedule.index.list'
     });
-    expect(f.execute).toHaveBeenCalledExactlyOnceWith(operation, {
-      workspaceId: 'w',
-      __requestUserId: 0,
-      __workspaceWatchSessionHash: 'scheduled-task-index'
-    });
-    f.execute.mockClear();
-    for (const [requestOperation, authorization] of [
-      [operation, { userId: 1, sessionHash: SESSION_HASH }],
-      [operation, { sessionHash: 'model-resource' }],
-      [operation, { requestId: 'wrong-request' }],
-      [operation, { nodeId: 'wrong-node' }],
-      [operation, { expiresAt: EXPIRES_AT + 1 }],
-      [operation, { marctlCaller: { type: 'execution' } }],
-      ['schedule.task.list', {}]
-    ] as const) {
-      await f.service.handle({
-        ...f.request,
-        payload: {
-          operation: requestOperation,
-          data: {},
-          userAuthorization: {
-            ...payload.userAuthorization,
-            operation: requestOperation,
-            ...authorization
-          }
-        }
-      });
-      expect(f.send).toHaveBeenLastCalledWith(
-        'node.response',
-        expect.objectContaining({ error: 'USER_AUTHORIZATION_REQUIRED' }),
-        REQUEST_ID
-      );
-    }
+    await f.service.handle(f.request);
+    expect(f.send).toHaveBeenCalledWith(
+      'node.response',
+      expect.objectContaining({ error: 'USER_AUTHORIZATION_REQUIRED' }),
+      REQUEST_ID
+    );
     expect(f.execute).not.toHaveBeenCalled();
   });
 

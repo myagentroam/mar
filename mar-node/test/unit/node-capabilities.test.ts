@@ -141,8 +141,11 @@ describe('Node capability version reporting', () => {
         payload: {
           nodeAppVersion: initial.nodeAppVersion,
           codex: initial.codex,
-          scheduledTasks: { apiVersion: 2 },
-          scheduledHourly: true
+          automationExecution: {
+            apiVersion: 1,
+            sessionPin: true,
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
+          }
         }
       });
       sent.length = 0;
@@ -158,8 +161,11 @@ describe('Node capability version reporting', () => {
       );
       expect(sent.find((message) => message.type === 'capabilities')?.payload).toMatchObject({
         browser: { apiVersion: 1, nodeGeneration: browserOwner.nodeGeneration, ice: false },
-        scheduledTasks: { apiVersion: 2 },
-        scheduledHourly: true
+        automationExecution: {
+          apiVersion: 1,
+          sessionPin: true,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
+        }
       });
 
       await vi.advanceTimersByTimeAsync(60_000);
@@ -172,8 +178,11 @@ describe('Node capability version reporting', () => {
         expect.objectContaining({
           type: 'capabilities',
           payload: expect.objectContaining({
-            scheduledTasks: { apiVersion: 2 },
-            scheduledHourly: true,
+            automationExecution: {
+              apiVersion: 1,
+              sessionPin: true,
+              timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
+            },
             codex: current.codex
           })
         })
@@ -233,8 +242,11 @@ describe('Node capability version reporting', () => {
         expect(sent[0]?.payload).toEqual({
           ...initial,
           durableExecutionInput: true,
-          scheduledTasks: { apiVersion: 2 },
-          scheduledHourly: true,
+          automationExecution: {
+            apiVersion: 1,
+            sessionPin: true,
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
+          },
           metadata: {
             ...initial.metadata,
             ...(supervised === '1' ? { supervisedUpgrade: true } : {})
@@ -248,12 +260,7 @@ describe('Node capability version reporting', () => {
             nodeGeneration: expect.any(String),
             reasonCode: 'DESKTOP_UNAVAILABLE'
           },
-          computerUse: expect.objectContaining({
-            apiVersion: 2,
-            enabled: false,
-            state: 'DISABLED',
-            backend: 'CUA'
-          })
+          computerUse: { apiVersion: 3, enabled: false }
         });
         await connector.stop();
       } finally {

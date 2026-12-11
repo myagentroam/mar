@@ -52,24 +52,6 @@ export const automationWebhookDeliverySchema = z.strictObject({
 export type AutomationWebhookDelivery = z.infer<typeof automationWebhookDeliverySchema>;
 export type ScheduledTaskState = z.infer<typeof scheduledTaskStateSchema>;
 
-/** Transport invalidation only; never carries a task or execution snapshot. */
-export const scheduledTaskChangedSchema = z.strictObject({
-  workspaceId: scheduledTaskIdSchema,
-  topic: z.literal('schedule.changed')
-});
-export const scheduledOccurrenceChangedSchema = scheduledTaskChangedSchema.extend({
-  topic: z.literal('schedule.occurrence.changed')
-});
-export const scheduleInvalidationSchema = z.discriminatedUnion('topic', [
-  scheduledTaskChangedSchema,
-  scheduledOccurrenceChangedSchema
-]);
-
-export const scheduledTasksApiVersion = 2;
-export const scheduledTasksCapabilitySchema = z.object({
-  apiVersion: z.number().int().positive(),
-  webhooks: z.literal(true).optional()
-});
 export const scheduledTaskFields = {
   name: z.string().trim().min(1).max(160).describe('Short name for this task.'),
   objective: z
@@ -104,27 +86,30 @@ export const scheduledTargetSchema = z.discriminatedUnion('kind', [
 export type ScheduledNewSession = z.infer<typeof scheduledNewSessionSchema>;
 export type ScheduledTarget = z.infer<typeof scheduledTargetSchema>;
 
-export const scheduledTaskWriteSchema = z.object({
+export const automationWriteSchema = z.object({
   ...scheduledTaskFields,
+  triggers: automationTimeTriggersSchema,
   enabled: z.boolean().optional(),
   notifyOnTerminal: z.boolean().optional(),
-  graceMinutes: z.number().int().min(0).max(60).optional()
-});
-export const automationWriteSchema = scheduledTaskWriteSchema.extend({
-  triggers: automationTimeTriggersSchema,
+  graceMinutes: z.number().int().min(0).max(60).optional(),
   webhookEnabled: z.boolean().optional()
 });
 export const automationPatchSchema = automationWriteSchema
   .extend({ target: scheduledTargetSchema })
   .partial()
   .refine((patch) => Object.keys(patch).length > 0);
-export const scheduledTaskOwnerPatchSchema = scheduledTaskWriteSchema
-  .extend({ target: scheduledTargetSchema })
-  .partial()
-  .strict();
-
 const limit = z.number().int().min(1).max(30).optional();
 const taskId = scheduledTaskIdSchema.describe('Task ID returned by create or list.');
+export const automationRunsBeforeSchema = z
+  .union([
+    z.number().int().nonnegative().safe(),
+    z.strictObject({
+      dueAt: z.number().int().nonnegative().safe(),
+      occurrenceId: z.string().uuid()
+    })
+  ])
+  .describe('Pass nextBefore from the previous response unchanged, or supply a timestamp cutoff.');
+export type AutomationRunsBefore = z.infer<typeof automationRunsBeforeSchema>;
 export const scheduleToolInputs = {
   list: z.strictObject({ cursor: z.string().min(1).max(4096).optional(), limit }),
   get: z.strictObject({ taskId }),
@@ -134,5 +119,5 @@ export const scheduleToolInputs = {
     expectedRevision: scheduledTaskRevisionSchema,
     patch: scheduledTaskPatchSchema
   }),
-  runs: z.strictObject({ taskId, before: scheduledTaskRevisionSchema.optional(), limit })
+  runs: z.strictObject({ taskId, before: automationRunsBeforeSchema.optional(), limit })
 };

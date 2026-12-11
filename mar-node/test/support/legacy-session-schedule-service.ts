@@ -4,12 +4,13 @@ import {
   automationWriteSchema,
   automationPatchSchema,
   scheduledPreviewFields,
-  scheduledTaskOwnerPatchSchema,
-  scheduledTaskWriteSchema,
+  scheduledTriggersSchema,
   scheduledTaskIdSchema,
   scheduledTaskPatchSchema,
   scheduledTaskRevisionSchema,
   scheduledTaskStateSchema,
+  scheduledTimesAfter,
+  suggestedScheduleDate,
   MANAGEMENT_DEFAULT_LIMIT,
   MANAGEMENT_MAX_LIMIT
 } from '@myagentroam/protocol';
@@ -18,22 +19,25 @@ import {
   type ScheduledTarget,
   type ScheduledTrigger
 } from '@myagentroam/protocol';
-import type { NodeOperationHandler } from '../application/node-operation-contracts.js';
-import type { NodeAgentSession } from './contracts.js';
-import type { NodeDatabase } from '../database.js';
-import type { NodeRuntimeState } from '../runtime-state.js';
-import type { NativeSessionProjectionService } from './native-session-projection-service.js';
-import {
-  scheduledTimesAfter,
-  suggestedScheduleDate
-} from '../service/scheduled-session-recurrence.js';
+import type { NodeAgentSession } from '../../src/session/contracts.js';
+import type { NodeDatabase } from '../../src/database.js';
+import type { NodeRuntimeState } from '../../src/runtime-state.js';
+import type { NativeSessionProjectionService } from '../../src/session/native-session-projection-service.js';
 import {
   occurrenceState,
   occurrenceSummary,
   ScheduledSessionStore,
   type ScheduledSessionTask
-} from '../service/scheduled-session-store.js';
-import { NODE_MCP } from '../mcp/naming.js';
+} from './legacy-scheduled-session-store.js';
+import { NODE_MCP } from '../../src/mcp/naming.js';
+
+const scheduledTaskWriteSchema = automationWriteSchema
+  .omit({ webhookEnabled: true })
+  .extend({ triggers: scheduledTriggersSchema });
+const scheduledTaskOwnerPatchSchema = scheduledTaskWriteSchema
+  .extend({ target: scheduledTargetSchema })
+  .partial()
+  .strict();
 
 interface SessionScheduleServiceOptions {
   readonly database: () => NodeDatabase;
@@ -66,25 +70,6 @@ interface CreateFields {
  * callers supply trusted resource/actor scope, never a model-supplied identity. */
 export class SessionScheduleService {
   constructor(private readonly options: SessionScheduleServiceOptions) {}
-
-  operations(): Readonly<Record<string, NodeOperationHandler>> {
-    return {
-      'automation.task.create': (data) =>
-        this.createCommand(record(data), actorId(record(data)), true),
-      'automation.task.update': (data) => this.save(record(data), true),
-      'schedule.task.get': (data) => this.get(record(data)),
-      'schedule.task.list': (data) => this.list(record(data)),
-      'schedule.index.list': (data) => this.listIndex(record(data)),
-      'schedule.task.create': (data) => this.createCommand(record(data), actorId(record(data))),
-      'schedule.task.propose': (data) => this.saveFromAgent(record(data)),
-      'schedule.task.update': (data) => this.save(record(data)),
-      'schedule.task.remove': (data) => this.remove(record(data)),
-      'schedule.task.resolveProposal': (data) => this.resolveProposal(record(data)),
-      'schedule.preview': (data) => this.preview(record(data)),
-      'schedule.occurrence.list': (data) => this.history(record(data)),
-      'schedule.occurrence.get': (data) => this.historyDetail(record(data))
-    };
-  }
 
   async invokeMcp(scope: Scope, tool: string, payload: unknown): Promise<unknown> {
     const tools = NODE_MCP.schedule.tools;
@@ -146,7 +131,14 @@ export class SessionScheduleService {
         return receipt(result);
       }
       case tools.runs: {
-        const { taskId, before, limit = 10 } = parse(scheduleToolInputs.runs, payload);
+        const {
+          taskId,
+          before,
+          limit = 10
+        } = parse(
+          scheduleToolInputs.runs.extend({ before: scheduledTaskRevisionSchema.optional() }),
+          payload
+        );
         this.task(scope, taskId);
         const rows = this.store().listSessionRuns(
           taskId,

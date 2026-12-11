@@ -1,7 +1,12 @@
 import { projectPreparedExecution } from './node-prepared-execution.js';
 import {
+  automationDispatchSchema,
+  automationFenceSchema,
+  automationSessionPinSchema,
   isFileRelayOperation,
   preparedExecutionSchema,
+  type AutomationDispatch,
+  type AutomationSessionPinRequest,
   type NodeEnvelope
 } from '@myagentroam/protocol';
 import { nodeLog } from '../operational.js';
@@ -12,6 +17,12 @@ interface NodeRequestServiceOptions {
   readonly nodeId: () => string | undefined;
   readonly databaseAvailable: () => boolean;
   readonly execute: (operation: string, data: unknown) => Promise<unknown>;
+  readonly executeAutomation?: (
+    dispatch: AutomationDispatch,
+    signal: AbortSignal
+  ) => Promise<unknown>;
+  readonly fenceAutomation?: (executionId: string) => unknown;
+  readonly pinAutomationSession?: (pin: AutomationSessionPinRequest) => Promise<void>;
   readonly resolveMarctlCaller?: (caller: unknown, userId: number, data: unknown) => unknown;
   readonly authorizeMarctlOperation?: (
     caller: unknown,
@@ -74,7 +85,7 @@ export class NodeRequestService {
     }
     const startedAt = performance.now();
     const cancellable =
-      payload.operation === 'automation.webhook.deliver' ||
+      payload.operation === 'automation.execution.dispatch' ||
       (payload.operation === 'agent.network' &&
         payload.data !== null &&
         typeof payload.data === 'object' &&
@@ -82,6 +93,35 @@ export class NodeRequestService {
     const controller = cancellable ? new AbortController() : undefined;
     if (controller) this.cancellableRequests.set(envelope.id, controller);
     try {
+      if (payload.operation === 'automation.session.pin') {
+        if (this.options.pinAutomationSession === undefined)
+          throw new Error('OPERATION_UNSUPPORTED');
+        await this.options.pinAutomationSession(automationSessionPinSchema.parse(payload.data));
+        send('node.response', { result: null }, envelope.id);
+        return;
+      }
+      if (payload.operation === 'automation.execution.fence') {
+        const fence = automationFenceSchema.parse(payload.data);
+        if (this.options.fenceAutomation === undefined) throw new Error('OPERATION_UNSUPPORTED');
+        send(
+          'node.response',
+          { result: this.options.fenceAutomation(fence.executionId) },
+          envelope.id
+        );
+        return;
+      }
+      if (payload.operation === 'automation.execution.dispatch') {
+        const dispatch = automationDispatchSchema.safeParse(payload.data);
+        if (
+          !dispatch.success ||
+          this.options.executeAutomation === undefined ||
+          controller === undefined
+        )
+          throw new Error('SCHEDULE_DISPATCH_INVALID');
+        const result = await this.options.executeAutomation(dispatch.data, controller.signal);
+        send('node.response', { result }, envelope.id);
+        return;
+      }
       const authorization = payload.userAuthorization as {
         userId: number;
         marctlCaller?: unknown;

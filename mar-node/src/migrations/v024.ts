@@ -13,6 +13,9 @@ import { NODE_SCHEMA_MIGRATION_V21 } from './v021.js';
 import { NODE_SCHEMA_MIGRATION_V22 } from './v022.js';
 import { NODE_SCHEMA_MIGRATION_V23 } from './v023.js';
 
+/** From this version onward, v25 discards the cron conversion before a scheduler can read it. */
+export const RETIRED_AUTOMATION_MIGRATION_VERSION = 28;
+
 const sql = `CREATE TABLE _node_v24_scheduled_session_tasks (
   id TEXT PRIMARY KEY,
   session_id TEXT,
@@ -126,18 +129,20 @@ export const NODE_SCHEMA_MIGRATION_V24: NodeSchemaMigration = {
   version: 24,
   sql,
   preflight: NODE_SCHEMA_MIGRATION_V23.assert,
-  afterSql(database) {
-    for (const table of ['scheduled_session_tasks', 'scheduled_session_proposals']) {
-      const read = database.prepare(`SELECT id,cron FROM ${table} WHERE cron IS NOT NULL`);
-      const write = database.prepare(`UPDATE ${table} SET time_groups=? WHERE id=?`);
-      for (const { id, cron } of read.all() as { id: string; cron: string }[]) {
-        let groups: string;
-        try {
-          groups = JSON.stringify(legacyCronTimeGroups(cron));
-        } catch {
-          throw new Error(`NODE_DATABASE_SCHEDULE_MIGRATION_INVALID:${table}:${id}`);
+  afterSql(database, targetVersion) {
+    if (targetVersion < RETIRED_AUTOMATION_MIGRATION_VERSION) {
+      for (const table of ['scheduled_session_tasks', 'scheduled_session_proposals']) {
+        const read = database.prepare(`SELECT id,cron FROM ${table} WHERE cron IS NOT NULL`);
+        const write = database.prepare(`UPDATE ${table} SET time_groups=? WHERE id=?`);
+        for (const { id, cron } of read.all() as { id: string; cron: string }[]) {
+          let groups: string;
+          try {
+            groups = JSON.stringify(legacyCronTimeGroups(cron));
+          } catch {
+            throw new Error(`NODE_DATABASE_SCHEDULE_MIGRATION_INVALID:${table}:${id}`);
+          }
+          write.run(groups, id);
         }
-        write.run(groups, id);
       }
     }
     database.exec(dropLegacyColumns);

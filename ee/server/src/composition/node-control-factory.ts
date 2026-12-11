@@ -42,7 +42,6 @@ export function createNodeControl(
           transport.socketFor,
           {
             allows: transport.allows,
-            supportsScheduledTasks: transport.supportsScheduledTasks,
             supportsDurableExecutionInput: (nodeId) =>
               transport.capabilities(nodeId)?.durableExecutionInput === true
           },

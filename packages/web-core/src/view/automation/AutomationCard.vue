@@ -78,7 +78,7 @@ function openSession(): void {
 }
 
 function onCardClick(event: MouseEvent): void {
-  if (props.task.offline || (event.target as Element).closest('button')) return;
+  if ((event.target as Element).closest('button')) return;
   const card = event.currentTarget as HTMLElement;
   const selection = card.ownerDocument.getSelection();
   if (
@@ -93,12 +93,11 @@ function onCardClick(event: MouseEvent): void {
 </script>
 
 <template>
-  <li class="card" :class="{ 'card--interactive': !task.offline }" @click="onCardClick">
+  <li class="card card--interactive" @click="onCardClick">
     <article class="card-layout">
       <header class="card-heading">
         <h3>
           <MarButton
-            v-if="!task.offline"
             ref="titleAction"
             class="card-title-action"
             aria-haspopup="dialog"
@@ -108,9 +107,6 @@ function onCardClick(event: MouseEvent): void {
           >
             <span ref="title" class="clip">{{ task.name }}</span>
           </MarButton>
-          <span v-else ref="title" v-tooltip="() => readOverflowText(title)" class="clip">{{
-            task.name
-          }}</span>
         </h3>
         <div class="card-context">
           <span
@@ -175,16 +171,10 @@ function onCardClick(event: MouseEvent): void {
           <dt>{{ msg('owner') }}</dt>
           <dd>{{ task.ownerName ?? msg('notRecorded') }}</dd>
         </div>
-        <div v-if="task.offline && task.syncedAt" class="card-meta">
-          <dt>{{ msg('lastSynced') }}</dt>
-          <dd>{{ managementDateTime(task.syncedAt) }}</dd>
-        </div>
       </dl>
 
       <footer class="card-actions mar-row-actions mar-row-actions--wrap">
-        <MarButton link :disabled="task.offline === true" icon="clock" @click="emit('history')">{{
-          msg('history')
-        }}</MarButton>
+        <MarButton link icon="clock" @click="emit('history')">{{ msg('history') }}</MarButton>
       </footer>
     </article>
   </li>

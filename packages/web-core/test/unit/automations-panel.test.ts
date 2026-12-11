@@ -129,6 +129,34 @@ describe('Automations workbench', () => {
     }
   });
 
+  it('keeps task details, history and deletion available when the Node is offline', async () => {
+    const request = vi.fn(async (path: string) => {
+      if (path.startsWith('/api/automation-runs?')) return historyPage([history]);
+      if (path.startsWith('/api/automations/same-id?'))
+        return { task: { ...task, revision: 7, triggers: [] }, proposals: [] };
+      return { ...taskPage([{ ...task, offline: true }]), nodes: [{ ...node, connected: false }] };
+    });
+    const view = renderComponent(AutomationsPanel, { request, section: 'mine' });
+    try {
+      await flushComponent();
+      await trigger(button(view, 'Execution records'), 'onClick');
+      expect(request.mock.calls.some(([path]) => path.startsWith('/api/automation-runs?'))).toBe(
+        true
+      );
+    } finally {
+      view.unmount();
+    }
+    const taskView = renderComponent(AutomationsPanel, { request, section: 'mine' });
+    try {
+      await flushComponent();
+      await trigger(button(taskView, task.name), 'onClick');
+      expect(button(taskView, 'Delete task').props.disabled).toBe(false);
+      expect(button(taskView, 'Save').props.disabled).toBe(true);
+    } finally {
+      taskView.unmount();
+    }
+  });
+
   it('enables creation only after the target catalog includes an online supported node', async () => {
     const first = deferred<ReturnType<typeof taskPage>>();
     const second = deferred<ReturnType<typeof taskPage>>();
@@ -630,7 +658,7 @@ describe('Automations workbench', () => {
       const controls = (label: string) =>
         view.findAll('MarButton').filter((item) => textContent(item).trim() === label);
       expect(controls('project')).toHaveLength(0);
-      expect(controls('Offline')).toHaveLength(0);
+      expect(controls('Offline')).toHaveLength(1);
       expect(controls('Edit')).toHaveLength(0);
       expect(controls('New session')).toHaveLength(1);
       expect(controls('session')).toHaveLength(1);

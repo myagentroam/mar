@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID } from 'node:crypto';
-import type { Pool, RowDataPacket } from 'mysql2/promise';
+import type { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import { withMysqlTransaction } from './mysql-reference-store.js';
 
 export interface AutomationWebhookScope {
   taskId: string;
@@ -83,11 +84,20 @@ export class AutomationWebhookStore {
       cipher.getAuthTag()
     ]);
     const now = this.now();
-    await this.pool.execute(
-      `INSERT INTO automation_webhook_secrets
-      (id,task_id,node_id,workspace_id,owner_user_id,generation,name,encrypted_secret,created_at) VALUES (?,?,?,?,?,?,?,?,?)`,
-      [id, ...scopeValues(scope), name, encoded, now]
-    );
+    await withMysqlTransaction(this.pool, async (connection) => {
+      // Serialize creation with task deletion and owner changes, not just route authorization.
+      const [tasks] = await connection.execute<RowDataPacket[]>(
+        `SELECT id FROM workspace_automations WHERE id=? AND node_id=? AND workspace_id=?
+          AND owner_user_id=? AND webhook_generation=? FOR UPDATE`,
+        scopeValues(scope)
+      );
+      if (tasks.length === 0) throw new Error('SCHEDULE_NOT_FOUND');
+      await connection.execute(
+        `INSERT INTO automation_webhook_secrets
+        (id,task_id,node_id,workspace_id,owner_user_id,generation,name,encrypted_secret,created_at) VALUES (?,?,?,?,?,?,?,?,?)`,
+        [id, ...scopeValues(scope), name, encoded, now]
+      );
+    });
     return metadata({ id, name, created_at: now });
   }
 
@@ -99,11 +109,12 @@ export class AutomationWebhookStore {
     return rows[0] === undefined ? undefined : this.decrypt(rows[0]);
   }
 
-  async revoke(scope: AutomationWebhookScope, id: string): Promise<void> {
-    await this.pool.execute(`DELETE FROM automation_webhook_secrets WHERE ${whereScope} AND id=?`, [
-      ...scopeValues(scope),
-      id
-    ]);
+  async revoke(scope: AutomationWebhookScope, id: string): Promise<boolean> {
+    const [result] = await this.pool.execute<ResultSetHeader>(
+      `DELETE FROM automation_webhook_secrets WHERE ${whereScope} AND id=?`,
+      [...scopeValues(scope), id]
+    );
+    return result.affectedRows === 1;
   }
 
   async remove(scope: AutomationWebhookScope): Promise<void> {

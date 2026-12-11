@@ -9,6 +9,7 @@ import { NODE_SCHEMA_MIGRATION_V24 } from './migrations/v024.js';
 import { NODE_SCHEMA_MIGRATION_V25 } from './migrations/v025.js';
 import { NODE_SCHEMA_MIGRATION_V26 } from './migrations/v026.js';
 import { NODE_SCHEMA_MIGRATION_V27 } from './migrations/v027.js';
+import { NODE_SCHEMA_MIGRATION_V28 } from './migrations/v028.js';
 import { normalizeSessionPrompt } from './runner/personal-instructions.js';
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, rmSync } from 'node:fs';
@@ -34,7 +35,6 @@ import type { NodeSchemaMigration } from './migrations/types.js';
 import { NODE_SCHEMA_MIGRATION_V14 } from './migrations/v014.js';
 import { NODE_SCHEMA_MIGRATION_V15 } from './migrations/v015.js';
 import { NODE_SCHEMA_MIGRATION_V16 } from './migrations/v016.js';
-import { ScheduledSessionStore } from './service/scheduled-session-store.js';
 import { assertNodeNoForeignKeys, assertNodeRelations } from './database-relations.js';
 import type { NodeMcpInstallation } from './mcp/model.js';
 
@@ -54,7 +54,8 @@ export const NODE_SCHEMA_MIGRATIONS: readonly NodeSchemaMigration[] = [
   NODE_SCHEMA_MIGRATION_V24,
   NODE_SCHEMA_MIGRATION_V25,
   NODE_SCHEMA_MIGRATION_V26,
-  NODE_SCHEMA_MIGRATION_V27
+  NODE_SCHEMA_MIGRATION_V27,
+  NODE_SCHEMA_MIGRATION_V28
 ];
 const LEGACY_NODE_SCHEMA_V12 = NODE_SCHEMA_VERSION_V13 - 1;
 const OBSOLETE_NODE_SCHEMA_V16 = 16;
@@ -405,7 +406,6 @@ export class NodeDatabase {
     if (current === undefined) throw new Error('WORKSPACE_NOT_FOUND');
     this.raw.exec('BEGIN IMMEDIATE');
     try {
-      new ScheduledSessionStore(this.raw).removeForWorkspace(id);
       this.raw
         .prepare(
           'DELETE FROM whiteboards WHERE owner_session_id IN (SELECT id FROM agent_sessions WHERE workspace_id=?)'
@@ -518,15 +518,6 @@ export class NodeDatabase {
     try {
       if (this.getWorkspace(input.workspaceId) === undefined)
         throw new Error('WORKSPACE_NOT_FOUND');
-      const scheduled = this.raw
-        .prepare(
-          'SELECT 1 FROM scheduled_session_tasks WHERE session_id=? AND (workspace_id<>? OR runner<>?) LIMIT 1'
-        )
-        .get(input.externalSessionId, input.workspaceId, input.runner);
-      if (scheduled !== undefined)
-        throw Object.assign(new Error('SCHEDULE_SESSION_MISMATCH'), {
-          publicMessage: "The scheduled task must use its session's Workspace and Runner."
-        });
       if (pinAtTop)
         this.raw
           .prepare(
@@ -722,20 +713,22 @@ export class NodeDatabase {
     return workspaceId;
   }
 
-  deleteSessionRecord(sessionId: string): { removed: boolean; schedulesChanged: boolean } {
-    this.raw.exec('BEGIN IMMEDIATE');
-    try {
-      const schedulesChanged = new ScheduledSessionStore(this.raw).unbindSession(sessionId);
+  deleteSessionRecord(
+    sessionId: string,
+    canonical?: { workspaceId: string; sessionId: string }
+  ): { removed: boolean } {
+    return this.write(() => {
       this.raw.prepare('DELETE FROM whiteboards WHERE owner_session_id=?').run(sessionId);
       const removed =
         Number(this.raw.prepare('DELETE FROM agent_sessions WHERE id = ?').run(sessionId).changes) >
         0;
-      this.raw.exec('COMMIT');
-      return { removed, schedulesChanged };
-    } catch (error) {
-      this.raw.exec('ROLLBACK');
-      throw error;
-    }
+      // The deletion fact must survive a disconnect or a restart after local commit.
+      if (canonical !== undefined)
+        this.raw
+          .prepare('INSERT INTO automation_session_removals (workspace_id,session_id) VALUES (?,?)')
+          .run(canonical.workspaceId, canonical.sessionId);
+      return { removed };
+    });
   }
 }
 
@@ -746,6 +739,7 @@ export function migrate(
   if (catalog.some((entry, index) => entry.version !== NODE_SCHEMA_VERSION_V13 + index + 1))
     throw new Error('NODE_DATABASE_MIGRATION_CATALOG_INVALID');
   const latest = NODE_SCHEMA_VERSION_V13 + catalog.length;
+  const legacyScheduling = latest < NODE_SCHEMA_MIGRATION_V28.version;
   const existingMigrationTable = database
     .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'node_schema_migrations'")
     .get();
@@ -813,7 +807,7 @@ export function migrate(
     ).some((column) => column.name === 'notify_user_id') &&
     database.prepare('PRAGMA foreign_key_list(scheduled_session_tasks)').all().length !== 0
   ) {
-    downgradeLegacyRecipientSchema(database);
+    downgradeLegacyRecipientSchema(database, legacyScheduling);
     migratedVersions.pop();
   }
   const current = migratedVersions.at(-1);
@@ -836,11 +830,11 @@ export function migrate(
     try {
       entry.preflight?.(database);
       database.exec(entry.sql);
-      entry.afterSql?.(database);
+      entry.afterSql?.(database, latest);
       entry.assert(database);
       if (entry.version >= NODE_SCHEMA_MIGRATION_V16.version) {
         assertNodeNoForeignKeys(database);
-        assertNodeRelations(database);
+        assertNodeRelations(database, legacyScheduling);
       }
       database
         .prepare('INSERT INTO node_schema_migrations (version, applied_at) VALUES (?, ?)')
@@ -856,11 +850,11 @@ export function migrate(
   if (catalog.length > 0) catalog[catalog.length - 1]!.assert(database);
   if (latest >= NODE_SCHEMA_MIGRATION_V16.version) {
     assertNodeNoForeignKeys(database);
-    assertNodeRelations(database);
+    assertNodeRelations(database, legacyScheduling);
   }
 }
 
-function downgradeLegacyRecipientSchema(database: DatabaseSync): void {
+function downgradeLegacyRecipientSchema(database: DatabaseSync, legacyScheduling: boolean): void {
   const reference = new DatabaseSync(':memory:');
   try {
     migrate(reference, [NODE_SCHEMA_MIGRATION_V14]);
@@ -897,7 +891,11 @@ function downgradeLegacyRecipientSchema(database: DatabaseSync): void {
   }
   database.exec('BEGIN IMMEDIATE');
   try {
-    if (database.prepare('SELECT 1 FROM scheduled_session_tasks LIMIT 1').get() !== undefined)
+    // Dropping the extra recipient is unsafe only when targeting an active legacy scheduler.
+    if (
+      legacyScheduling &&
+      database.prepare('SELECT 1 FROM scheduled_session_tasks LIMIT 1').get() !== undefined
+    )
       throw new Error('NODE_DATABASE_DOWNGRADE_UNSAFE');
     database.exec('ALTER TABLE scheduled_session_tasks DROP COLUMN notify_user_id');
     NODE_SCHEMA_MIGRATION_V15.assert(database);

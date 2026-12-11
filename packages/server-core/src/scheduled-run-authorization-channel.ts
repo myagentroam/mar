@@ -1,18 +1,10 @@
 import {
-  scheduledRunAuthorizeRequestSchema,
   executionPrepareRequestSchema,
   type ExecutionPrepareRequest,
   type ExecutionPrepareResponse,
-  type NodeEnvelope,
-  type ScheduledRunAuthorizeRequest,
-  type ScheduledRunAuthorizeResponse
+  type NodeEnvelope
 } from '@myagentroam/protocol';
 import type { ZodType } from 'zod';
-
-export type ScheduledRunAuthorizer = (
-  nodeId: string,
-  request: ScheduledRunAuthorizeRequest
-) => ReturnType<ExecutionPreparer>;
 
 export type ExecutionPreparer = (
   nodeId: string,
@@ -26,21 +18,6 @@ interface AuthorizationInput<Request> {
   readonly authorize:
     ((nodeId: string, request: Request) => ReturnType<ExecutionPreparer>) | undefined;
   readonly respond: (payload: ExecutionPrepareResponse) => void;
-}
-
-export async function resolveScheduledRunAuthorization(input: {
-  readonly nodeId: string;
-  readonly envelope: NodeEnvelope;
-  readonly isCurrentConnection: () => boolean;
-  readonly authorize: ScheduledRunAuthorizer | undefined;
-  readonly respond: (payload: ScheduledRunAuthorizeResponse) => void;
-}): Promise<void> {
-  return resolveAuthorization(
-    input,
-    scheduledRunAuthorizeRequestSchema,
-    'SCHEDULE',
-    'scheduled run'
-  );
 }
 
 export async function resolveExecutionPreparation(

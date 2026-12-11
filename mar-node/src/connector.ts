@@ -1,4 +1,3 @@
-import { nodeOperationData } from './connection/node-operation-data.js';
 import { composeWorkspaceApplication } from './application/workspace-application.js';
 import { CuaDriverAdapter } from './computer-use/cua-adapter.js';
 import { BrowserUseControl } from './browser/browser-use-control.js';
@@ -12,6 +11,7 @@ import { tcpForwardControlKind, tcpForwardDataKind } from '@myagentroam/protocol
 import { normalizeMarAgentUsage } from './runner/mar-agent/conversation-normalizer.js';
 import { NodeLifecycle } from './application/node-lifecycle.js';
 import { ScheduledExecutionService } from './application/scheduled-execution-service.js';
+import { AutomationExecutionAdmission } from './application/automation-execution-admission.js';
 import { isImageAttachment } from './session/attachments.js';
 import { ModelUsageOutbox } from './service/model-usage-outbox.js';
 import { NodeModelUsageService } from './service/model-usage-service.js';
@@ -19,14 +19,13 @@ import { resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { openJsonlSessionStore } from '@myagentroam/agent/session-store';
 import WebSocket from 'ws';
+import { AutomationSessionRemovals } from './application/automation-session-removals.js';
 import {
   createEnvelope,
   directNodeCommandSchema,
   remoteDesktopDescriptionSchema,
   remoteDesktopDescribeInputSchema,
-  scheduleInvalidationSchema,
-  scheduledTasksApiVersion,
-  automationWebhookDeliverySchema,
+  automationExecutionApiVersion,
   type NodeCapabilities,
   type NodeEnvelope,
   type WorkbenchEventCategory
@@ -139,9 +138,6 @@ import { RunnerInteractionService } from './service/runner-interaction-service.j
 import { SessionLifecycleService } from './session/session-lifecycle-service.js';
 import { ExternalSessionResumeService } from './service/external-session-resume-service.js';
 import { SessionMessageService } from './session/session-message-service.js';
-import { SessionScheduleService } from './session/session-schedule-service.js';
-import { ScheduledSessionCoordinator } from './service/scheduled-session-coordinator.js';
-import { ScheduledSessionStore } from './service/scheduled-session-store.js';
 import { RunAuthorizationControl } from './service/run-authorization-control.js';
 import {
   PlannedRestartHandoff,
@@ -285,7 +281,6 @@ export class NodeConnector {
   private readonly upgradeCredentials = new NodeUpgradeCredentialControl((envelope) =>
     this.sendEnvelope(envelope)
   );
-  private readonly scheduledSessions: ScheduledSessionCoordinator;
   private readonly nodeRequests: NodeRequestService;
   private readonly connectionLifecycle: NodeConnectionLifecycleService;
   private readonly runtimeCredentials = new RuntimeCredentialControlService({
@@ -374,6 +369,8 @@ export class NodeConnector {
   private readonly continuousRunCoordinator: ContinuousRunCoordinator<RunnerImageAttachment>;
   private readonly workspaceQueueWorkbenchService: WorkspaceQueueWorkbenchService;
   private readonly operationRouter = new NodeOperationRouter();
+  private readonly automationAdmission: AutomationExecutionAdmission;
+  private readonly automationSessionRemovals: AutomationSessionRemovals;
   private gitExecutionService: GitExecutionService | undefined;
   private readonly gitOperationService = new GitOperationService({
     git: () => this.gitExecution(),
@@ -399,7 +396,6 @@ export class NodeConnector {
   private readonly workspaceService: WorkspaceService;
   private readonly commandStates = new CommandStateStore();
   private readonly goalRuntime = new GoalRuntime(() => undefined);
-  private sessionScheduleService?: SessionScheduleService;
   private readonly marctlGuideMcp = new MarctlGuideMcp(
     (scope) => this.runtime.getAgentSession(scope.sessionId)?.workspaceId === scope.workspaceId
   );
@@ -421,10 +417,37 @@ export class NodeConnector {
         ? sessionId
         : undefined;
     },
-    (scope, tool, payload) => {
-      if (this.sessionScheduleService === undefined)
-        throw new Error('SCHEDULE_SERVICE_UNAVAILABLE');
-      return this.sessionScheduleService.invokeMcp(scope, tool, payload);
+    (scope, action, payload, signal) => {
+      const session = this.runtime.getAgentSession(scope.sessionId);
+      if (session === undefined || session.workspaceId !== scope.workspaceId)
+        throw new Error('SCHEDULE_CAPABILITY_STALE');
+      return this.scheduledRunAuthorization
+        .invokeAutomationTool(
+          {
+            workspaceId: scope.workspaceId,
+            sessionId: scope.sessionId,
+            runner: session.runner,
+            userId: scope.actorUserId,
+            command: { ...(payload as Record<string, unknown>), action }
+          },
+          signal
+        )
+        .then((result) => {
+          if (
+            action === 'update' &&
+            isPlainRecord(payload) &&
+            isPlainRecord(result) &&
+            result.status === 'PENDING' &&
+            typeof result.proposalId === 'string'
+          )
+            this.send('automation.notification', {
+              kind: 'proposal',
+              workspaceId: scope.workspaceId,
+              taskId: payload.taskId,
+              proposalId: result.proposalId
+            });
+          return result;
+        });
     }
   );
   private readonly notificationMcpBridge = new NotificationMcpBridge(
@@ -534,15 +557,22 @@ export class NodeConnector {
   private readonly nativeSessionWatchService: NativeSessionWatchService;
 
   constructor(options: NodeConnectorOptions = {}) {
+    this.automationSessionRemovals = new AutomationSessionRemovals(
+      () => (this.controlChannel.connected() ? this.database?.raw : undefined),
+      (removal) => this.send('automation.session.removed', removal)
+    );
     this.config = options.config;
     this.configPath = options.configPath;
     this.claudeApprovalTimeoutMs = options.claudeApprovalTimeoutMs ?? CLAUDE_APPROVAL_TIMEOUT_MS;
     this.capabilitiesProvided = options.capabilities !== undefined;
     this.capabilities = {
       ...(options.capabilities ?? unavailableCapabilities()),
-      scheduledTasks: { apiVersion: scheduledTasksApiVersion, webhooks: true },
-      durableExecutionInput: true,
-      scheduledHourly: true
+      automationExecution: {
+        apiVersion: automationExecutionApiVersion,
+        sessionPin: true,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
+      },
+      durableExecutionInput: true
     };
     this.conversationHostingProbe = options.conversationHostingProbe ?? probeBubblewrap;
     this.conversationHosting = new ConversationHostingLifecycleService({
@@ -646,7 +676,7 @@ export class NodeConnector {
         !this.runtime.hasSessionHistoryMutations() &&
         !this.goalCoordinator.hasPendingContinuations() &&
         !this.continuousRunCoordinator.hasPendingDispatches() &&
-        !this.scheduledSessions.hasPendingAdmissions() &&
+        !this.automationAdmission.hasPendingAdmissions() &&
         !this.terminalManager.hasActiveTerminals() &&
         !this.conversationHosting.hasActiveRuns(),
       hasLegacyUpgrade
@@ -666,9 +696,12 @@ export class NodeConnector {
           await this.conversationHosting.project({
             ...capabilities,
             ...this.browserCapability(),
-            scheduledTasks: { apiVersion: scheduledTasksApiVersion, webhooks: true },
+            automationExecution: {
+              apiVersion: automationExecutionApiVersion,
+              sessionPin: true,
+              timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
+            },
             durableExecutionInput: true,
-            scheduledHourly: true,
             metadata: projectUpgradeMetadata(capabilities.metadata)
           })
         )
@@ -1194,11 +1227,13 @@ export class NodeConnector {
       },
       emitQueue: (workspaceId, sessionId) => {
         if (this.runtime.sessionQueue(sessionId).itemIds.length === 0)
-          this.scheduledSessions.changed();
+          this.wakeAutomationScheduler();
         this.runEventBridge.emitQueue(workspaceId, sessionId);
         this.runAttachmentService.refreshSession(sessionId);
       },
-      queueItemRemoved: (item) => this.scheduledSessions.queuedInputRemoved(item),
+      queueItemRemoved: (item) => {
+        if (this.database !== undefined) this.automationAdmission.queuedInputRemoved(item);
+      },
       clearImages: (runId) => this.runAttachmentService.clear(runId),
       cleanupAttachments: (runId) => {
         this.runAttachmentService.cleanup(runId);
@@ -1345,6 +1380,8 @@ export class NodeConnector {
       runners: this.runners,
       projection: this.nativeSessionProjectionService,
       identity: this.sessionIdentityService,
+      checkAutomationPin: (workspaceId, sessionId, receiptId) =>
+        this.scheduledRunAuthorization.checkSessionPin(workspaceId, sessionId, receiptId),
       present: (session) => this.sessionPresentationService.present(session),
       emitSession: (session) =>
         this.publishWorkbenchEvent('session', {
@@ -1462,6 +1499,7 @@ export class NodeConnector {
         this.nativeSessionProjectionService.discoverWorkspace(workspaceId, undefined, cleanup),
       present: (session) => this.sessionPresentationService.present(session),
       nativeIds: (session) => this.nativeSessionProjectionService.nativeIds(session),
+      sessionRemoved: () => this.automationSessionRemovals.flush(),
       forget: (session, nativeIds) => {
         this.nativeSessionProjectionService.forget(session, nativeIds);
         this.promptCompletion.invalidateSession(session.workspaceId, session.id);
@@ -1478,10 +1516,6 @@ export class NodeConnector {
         this.promptCompletion.invalidateSession(workspaceId, sessionId);
       },
       onHistoryMutationSettled: (sessionId) => this.continuousRunCoordinator.schedule(sessionId),
-      onScheduleTargetsUnbound: (workspaceId) => {
-        this.scheduledSessions.changed();
-        this.emitScheduledTaskChanged(workspaceId);
-      },
       invalidateWorkspaceSessions: (workspaceId) => {
         this.workspaceSessionService.invalidateCache(workspaceId);
         void this.workspaceWorkbenchService?.invalidateTopic(workspaceId, 'sessions');
@@ -1634,7 +1668,7 @@ export class NodeConnector {
       commandActive: (id, command) => this.commandStates.get(id, command)?.active === true,
       inputState,
       restore: (entry, id) => restorer.restore(entry, id),
-      onSessionsUnblocked: () => this.scheduledSessions.changed(),
+      onSessionsUnblocked: () => this.wakeAutomationScheduler(),
       diagnose: (code, sessionId, errorCode) =>
         nodeLog('node.restart.diagnostic', { code, sessionId, errorCode })
     });
@@ -1785,6 +1819,7 @@ export class NodeConnector {
             nodeId,
             credential,
             () => {
+              this.scheduledRunAuthorization.setFeatures(payload);
               this.notificationChannelControl.setFeatures(payload);
               this.marctlExecutionCredentials.setFeatures(payload);
               this.browserUse.setFeatures(payload);
@@ -1808,6 +1843,7 @@ export class NodeConnector {
         )
           this.pendingSessionGroups.delete(parsed.data.sessionId);
       },
+      automationSessionRemovalAck: (payload) => this.automationSessionRemovals.acknowledge(payload),
       bindUsage: (payload) => {
         if (
           !isPlainRecord(payload) ||
@@ -1822,6 +1858,7 @@ export class NodeConnector {
       connected: (payload) => {
         this.usageOutbox?.connected(payload);
         this.connectionLifecycle.connected();
+        this.scheduledRunAuthorization.setFeatures(payload);
         for (const change of this.pendingSessionGroups.values())
           this.send('session.group.changed', change);
         this.notificationChannelControl.setFeatures(payload);
@@ -1832,6 +1869,7 @@ export class NodeConnector {
       dataBindingAck: (requestId, bindings) => {
         // A second socket can reach the Server before the capability report on control.
         if (!this.controlChannel.acceptCapabilitiesAck(requestId)) return;
+        this.automationSessionRemovals.flush(true);
         if (bindings.file !== undefined) this.fileChannel.connect(bindings.file);
         if (bindings.relay !== undefined) this.dataChannel.connect(bindings.relay);
       },
@@ -1861,6 +1899,9 @@ export class NodeConnector {
     this.nodeRequests = new NodeRequestService({
       nodeId: () => this.config?.nodeId,
       databaseAvailable: () => this.database !== undefined,
+      executeAutomation: (dispatch, signal) => this.automationAdmission.execute(dispatch, signal),
+      fenceAutomation: (id) => this.automationAdmission.fence(id),
+      pinAutomationSession: (pin) => this.sessionLifecycleService.pinForAutomation(pin),
       resolveMarctlCaller: (caller, userId, data) =>
         resolveMarctlCaller({
           caller,
@@ -1954,9 +1995,35 @@ export class NodeConnector {
       invalidateSessionNavigation: (workspaceId) => {
         void this.workspaceWorkbenchService.invalidateTopic(workspaceId, 'sessionNavigation');
       },
-      onRunStarted: (run, at) => this.executionLifecycle.started(run, at),
-      onTerminalRun: (run, status, at, reason) =>
-        this.executionLifecycle.terminal(run, status, at, reason),
+      onRunStarted: (run, at) => {
+        if (this.database !== undefined)
+          this.automationAdmission.observe(
+            run,
+            at,
+            this.runtime.getAgentSession(run.sessionId)?.externalSessionId ?? undefined
+          );
+      },
+      onTerminalRun: (run, status, at, reason) => {
+        const session = this.runtime.getAgentSession(run.sessionId);
+        const id = session?.externalSessionId;
+        if (this.database !== undefined)
+          this.automationAdmission.observe(
+            run,
+            at,
+            id ?? undefined,
+            status,
+            reason,
+            session && id && id.length <= 128
+              ? {
+                  id,
+                  title: (session.customTitle || session.runnerTitle || id).slice(0, 160),
+                  group: sessionGroup(session)
+                }
+              : undefined
+          );
+        this.executionLifecycle.terminal(run);
+        this.wakeAutomationScheduler();
+      },
       observeAgentEvent: this.agentNetworkProjection.accept,
       dispatchQueue: (sessionId, delayMs) =>
         this.executionLifecycle.dispatchQueue(sessionId, delayMs),
@@ -2007,12 +2074,12 @@ export class NodeConnector {
       onConnected: () => {
         this.runtimeCredentials.connected();
         this.scheduledRunAuthorization.connected();
-        this.scheduledSessions.connected();
         if (!this.stopped) void this.restartHandoff.recover();
         this.notificationChannelControl.connected();
         this.marctlExecutionCredentials.connected();
         this.recentRunProjectionService.publishSnapshot();
-      }
+      },
+      onHeartbeat: () => this.automationSessionRemovals.flush(true)
     });
     const requireDatabase = () => {
       if (this.database === undefined) throw new Error('NODE_DATABASE_UNAVAILABLE');
@@ -2024,55 +2091,28 @@ export class NodeConnector {
     const scheduledExecution = new ScheduledExecutionService({
       runtime: this.runtime,
       projection: this.nativeSessionProjectionService,
-      authorization: this.scheduledRunAuthorization,
       runners: this.runners,
       git: this.gitOperationService,
       messages: this.sessionMessageService,
       lifecycle: this.sessionLifecycleService
     });
-    this.scheduledSessions = new ScheduledSessionCoordinator({
-      store: () => new ScheduledSessionStore(requireDatabase().raw),
-      available: () => this.controlChannel.connected(),
-      webhookAvailable: (task) =>
-        !this.stopped &&
-        !this.upgradeCoordinator.pending() &&
-        this.controlChannel.connected() &&
-        (task.sessionId === null || !this.restartHandoff.blocks(task.sessionId)),
-      busy: (task) =>
-        this.stopped ||
-        this.upgradeCoordinator.pending() ||
-        (task.sessionId !== null &&
-          (this.restartHandoff.blocks(task.sessionId) ||
-            this.runtime.activeSessionRun(task.sessionId) !== undefined ||
-            this.runtime.sessionQueue(task.sessionId).itemIds.length > 0)),
-      authorize: scheduledExecution.authorize,
-      submit: scheduledExecution.submit,
-      sessionTitle: (sessionId) => {
-        const session = this.runtime.getAgentSession(sessionId);
-        return session?.customTitle ?? session?.runnerTitle ?? sessionId;
-      },
-      registeredSession: (sessionId, workspaceId) =>
-        this.database?.getSessionRecord(sessionId)?.workspaceId === workspaceId,
-      sessionGroup: (task) =>
-        task.sessionId === null
-          ? 'MAIN'
-          : sessionGroup(
-              this.runtime.getAgentSession(task.sessionId) ??
-                this.database?.getNativeSessionMetadata(
-                  task.runner,
-                  task.sessionId,
-                  task.workspaceId
-                ) ??
-                {}
-            ),
-      emitNotification: (payload) => this.emitWorkbenchEvent('conversation', payload),
-      taskChanged: this.emitScheduledTaskChanged,
-      occurrenceChanged: (workspaceId) =>
-        this.emitScheduleInvalidation(workspaceId, 'schedule.occurrence.changed')
+    this.automationAdmission = new AutomationExecutionAdmission({
+      publishFact: (fact) => this.send('automation.execution.fact', fact),
+      notifyTerminal: (notification) =>
+        this.send('automation.notification', { ...notification, kind: 'terminal' }),
+      database: () => requireDatabase().raw,
+      execution: scheduledExecution,
+      prepare: (request, signal) =>
+        this.scheduledRunAuthorization.prepareAutomation(request, signal),
+      permit: (id, signal) => this.scheduledRunAuthorization.beginAutomation(id, signal),
+      checkAvailability: ({ target }) => {
+        if (this.stopped || this.upgradeCoordinator.pending() || !this.controlChannel.connected())
+          throw new Error('SCHEDULE_CONTROL_UNAVAILABLE');
+        if (target.kind === 'existing' && this.restartHandoff.blocks(target.sessionId))
+          throw new Error('SCHEDULE_SESSION_BUSY');
+      }
     });
     this.executionLifecycle = new ExecutionLifecycle(
-      () => this.database !== undefined,
-      this.scheduledSessions,
       this.continuousRunCoordinator,
       this.goalCoordinator,
       this.modelUsage,
@@ -2243,27 +2283,6 @@ export class NodeConnector {
     this.operationRouter.registerAll(this.nativeSessionWatchService.operations());
     this.operationRouter.registerAll(this.sessionQueryService.operations());
     this.operationRouter.registerAll(this.sessionLifecycleService.operations());
-    this.sessionScheduleService = new SessionScheduleService({
-      database: requireDatabase,
-      runtime: this.runtime,
-      projection: this.nativeSessionProjectionService,
-      emitSession: (session) =>
-        this.emitSessionWorkbenchEvent({
-          session: this.sessionPresentationService.present(session)
-        }),
-      changed: (workspaceId) => {
-        this.scheduledSessions.changed();
-        this.emitScheduledTaskChanged(workspaceId);
-      },
-      proposed: (taskId, proposalId) => this.scheduledSessions.proposalCreated(taskId, proposalId)
-    });
-    this.operationRouter.registerAll(this.sessionScheduleService.operations());
-    this.operationRouter.register('automation.webhook.deliver', (data) => {
-      const delivery = automationWebhookDeliverySchema.safeParse(nodeOperationData(data));
-      if (!delivery.success) throw new Error('AUTOMATION_WEBHOOK_INVALID');
-      const { __requestAbortSignal } = data as { __requestAbortSignal?: AbortSignal };
-      return this.scheduledSessions.deliverWebhook(delivery.data, __requestAbortSignal);
-    });
     this.operationRouter.registerAll(this.sessionMessageService.operations());
     this.operationRouter.registerAll(this.sessionCatalogService.operations());
     this.operationRouter.registerAll(this.sessionCommandService.operations());
@@ -2323,7 +2342,6 @@ export class NodeConnector {
       () => {
         this.continuousRunCoordinator.suspend();
         this.goalCoordinator.freeze();
-        this.scheduledSessions.stop();
         void this.workspaceSessionService.stop();
       },
       {
@@ -2433,8 +2451,6 @@ export class NodeConnector {
     this.usageOutbox.recoverInterrupted();
     this.database.closeRunningTerminalSessions();
     await this.restartHandoff.load();
-    this.scheduledSessions.recoverInterrupted();
-    this.scheduledSessions.start();
     await this.conversationHosting.initialize();
     this.capabilities = await this.conversationHosting.project(this.capabilities);
     await this.initializeDesktopRuntime();
@@ -2761,6 +2777,7 @@ export class NodeConnector {
   private disposeRuntime(): Promise<void> {
     this.nodeGenerationRetired = true;
     this.controlChannel.muteInbound();
+    this.nodeRequests.disconnect();
     // Earlier shutdown stages may fail; disposal must still join internal reads before DB release.
     const historySearchDrain = this.sessionQueryService.stop();
     const workspaceSessionDrain = this.workspaceSessionService.stop();
@@ -2800,7 +2817,6 @@ export class NodeConnector {
     this.conversationHosting.clearFileStreamGrants();
     this.runtimeCredentials.close();
     this.chatgptLogins.close();
-    const scheduledDrain = this.scheduledSessions.stop();
     this.scheduledRunAuthorization.close();
     this.notificationChannelControl.close();
     this.marctlExecutionCredentials.disconnected();
@@ -2828,7 +2844,7 @@ export class NodeConnector {
     const drains = Promise.allSettled([
       historySearchDrain,
       workspaceSessionDrain,
-      scheduledDrain,
+      this.automationAdmission.drain(),
       marAgentDrain,
       runnerDrain,
       terminalDrain,
@@ -2886,15 +2902,10 @@ export class NodeConnector {
   };
   private readonly emitSessionWorkbenchEvent = (payload: unknown): void =>
     this.publishWorkspaceSession(payload);
-  private readonly emitScheduledTaskChanged = (workspaceId: string): void => {
-    this.emitScheduleInvalidation(workspaceId, 'schedule.changed');
-  };
-  private emitScheduleInvalidation(
-    workspaceId: string,
-    topic: 'schedule.changed' | 'schedule.occurrence.changed'
-  ): void {
-    const event = scheduleInvalidationSchema.safeParse({ workspaceId, topic });
-    if (event.success) this.emitWorkbenchEvent('workspace', event.data);
+  private wakeAutomationScheduler(): void {
+    // Availability hints are independent of Run facts and Workbench subscriptions.
+    if (!this.stopped && this.controlChannel.connected())
+      this.send('automation.execution.wake', null);
   }
   private readonly emitWorkbenchEvent = (
     category: WorkbenchEventCategory,

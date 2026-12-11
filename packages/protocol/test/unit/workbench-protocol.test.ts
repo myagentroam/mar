@@ -1066,7 +1066,7 @@ describe('Workbench protocol contracts', () => {
         reasonCode: 'DESKTOP_UNAVAILABLE'
       },
       sessionAside: { apiVersion: 1 },
-      scheduledTasks: { apiVersion: 2 },
+      automationExecution: { apiVersion: 1 },
       sessionGroups: { apiVersion: 1 }
     };
     const extra = { futureField: true };
@@ -1648,8 +1648,8 @@ describe('Workbench protocol contracts', () => {
 
   it('keeps Workbench Node operations a closed allowlist', () => {
     expect(workbenchNodeOperationSchema.safeParse('session.graph').success).toBe(true);
-    expect(workbenchNodeOperationSchema.safeParse('schedule.task.list').success).toBe(true);
-    expect(workbenchNodeOperationSchema.safeParse('schedule.task.create').success).toBe(true);
+    expect(workbenchNodeOperationSchema.safeParse('schedule.task.list').success).toBe(false);
+    expect(workbenchNodeOperationSchema.safeParse('schedule.task.create').success).toBe(false);
     expect(workbenchNodeOperationSchema.safeParse('session.schedule.list').success).toBe(false);
     expect(workbenchNodeOperationSchema.safeParse('session.schedule.agent.save').success).toBe(
       false

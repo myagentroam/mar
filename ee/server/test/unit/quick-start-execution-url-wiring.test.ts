@@ -37,7 +37,6 @@ const apps: ServerApplication[] = [];
 const directories: string[] = [];
 const entries = [
   'execution',
-  'schedule',
   'start',
   'send',
   'network.start',
@@ -278,27 +277,14 @@ describe('Quick Start search wiring', () => {
 async function invoke(context: Awaited<ReturnType<typeof fixture>>, entry: Entry) {
   const { app, nodeId, consumers, requestNode, token } = context;
   requestNode.mockClear();
-  if (entry === 'execution' || entry === 'schedule') {
+  if (entry === 'execution') {
     const request = {
       workspaceId: WORKSPACE,
       sessionId: 'session-1',
       runner: 'codex' as const,
       modelId: null
     };
-    const prepared =
-      entry === 'execution'
-        ? await consumers.executionPreparer!(nodeId, {
-            ...request,
-            userId: 1
-          })
-        : await consumers.scheduleAuthorizer(nodeId, {
-            ...request,
-            ownerUserId: 1,
-            targetKind: 'existing',
-            taskId: 'task-1',
-            revision: 1,
-            occurrenceId: 'occurrence-1'
-          });
+    const prepared = await consumers.executionPreparer!(nodeId, { ...request, userId: 1 });
     return prepared.secretEnvironment;
   }
   const browser = entry.startsWith('web.');
@@ -445,38 +431,21 @@ it('keeps background authorization and marctl Node access ahead of credential is
   expect(context.requestNode).not.toHaveBeenCalled();
 });
 
-it.each(['execution', 'schedule'] as const)(
-  'keeps %s model admission ahead of credential issuance',
-  async (entry) => {
-    const context = await fixture('managed');
-    const environment = vi.spyOn(context.credentials, 'environment');
-    const request = {
+it('checks execution model admission before credential issuance', async () => {
+  const context = await fixture('managed');
+  const environment = vi.spyOn(context.credentials, 'environment');
+  await expect(
+    context.consumers.executionPreparer!(context.nodeId, {
+      userId: 1,
       workspaceId: WORKSPACE,
       sessionId: 'session-1',
-      runner: 'mar-agent' as const,
+      runner: 'mar-agent',
       modelId: null
-    };
-    const denied =
-      entry === 'execution'
-        ? context.consumers.executionPreparer!(context.nodeId, {
-            ...request,
-            userId: 1
-          })
-        : context.consumers.scheduleAuthorizer(context.nodeId, {
-            ...request,
-            ownerUserId: 1,
-            targetKind: 'existing',
-            taskId: 'task-1',
-            revision: 1,
-            occurrenceId: 'occurrence-1'
-          });
-    await expect(denied).rejects.toThrow(
-      entry === 'execution' ? 'EXECUTION_MODEL_UNAVAILABLE' : 'SCHEDULE_MODEL_UNAVAILABLE'
-    );
-    expect(environment).not.toHaveBeenCalled();
-    expect(context.requestNode).not.toHaveBeenCalled();
-  }
-);
+    })
+  ).rejects.toThrow('EXECUTION_MODEL_UNAVAILABLE');
+  expect(environment).not.toHaveBeenCalled();
+  expect(context.requestNode).not.toHaveBeenCalled();
+});
 
 it('does not treat the internal execution URL as an allowed browser Origin or relax CSRF', async () => {
   const context = await fixture('managed');

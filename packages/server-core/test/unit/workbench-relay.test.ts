@@ -28,6 +28,29 @@ function fixture(
 }
 
 describe('public page-level Workbench relay', () => {
+  it('sends Server automation invalidations only to authorized Workspace pages', async () => {
+    const { relay, attach, database } = fixture();
+    const allowed = attach('allowed');
+    const denied = attach('denied');
+    database.userCanRequestNode.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const message = { type: 'automation.changed', nodeId: 'node-1', workspaceId: 'workspace-1' };
+    try {
+      relay.broadcast(message);
+      await vi.waitFor(() => expect(allowed.sent).toContainEqual(message));
+      expect(database.userCanRequestNode).toHaveBeenCalledTimes(2);
+      expect(database.userCanRequestNode).toHaveBeenCalledWith(
+        1,
+        'node-1',
+        'automation.changed',
+        message,
+        'workspace-1'
+      );
+      expect(denied.sent).not.toContainEqual(message);
+    } finally {
+      relay.close();
+    }
+  });
+
   it('routes Relay control to the authenticated page and fences it on disconnect', async () => {
     const { relay, attach } = fixture();
     const message = vi.fn(async () => {});

@@ -58,7 +58,16 @@ export class WorkbenchNotificationService {
   ) {}
 
   async consume(nodeId: string, value: unknown): Promise<boolean> {
-    const payload = parsePayload(value);
+    return this.persist(nodeId, value, false);
+  }
+
+  /** Only the Server's automation projector may pass a resolved Run or proposal here. */
+  async consumeAutomation(nodeId: string, value: unknown): Promise<boolean> {
+    return this.persist(nodeId, value, true);
+  }
+
+  private async persist(nodeId: string, value: unknown, automation: boolean): Promise<boolean> {
+    const payload = parsePayload(value, automation);
     if (payload === undefined) return false;
     const authorize = async () =>
       payload.targetType === 'HOSTED_CONVERSATION'
@@ -67,9 +76,7 @@ export class WorkbenchNotificationService {
         : this.authorizeNodeRequest(
             payload.userId,
             nodeId,
-            payload.targetType === 'SCHEDULED_TASK'
-              ? 'schedule.task.get'
-              : 'workbench.event.receive',
+            automation ? 'automation.notification.receive' : 'workbench.event.receive',
             value,
             payload.workspaceId
           );
@@ -313,7 +320,7 @@ export class WorkbenchNotificationService {
       this.authorizeNodeRequest(
         userId,
         target.nodeId,
-        'schedule.task.get',
+        'automation.notification.receive',
         { workspaceId: target.workspaceId, taskId: target.taskId },
         target.workspaceId
       )
@@ -495,13 +502,20 @@ function mapRow(row: RowDataPacket): StoredWorkbenchNotification {
   });
 }
 
-function parsePayload(value: unknown) {
+function parsePayload(value: unknown, automation: boolean) {
   if (!record(value)) return undefined;
+  const kind = value.kind;
+  // The generic Node event is not proof of a committed automation occurrence or proposal.
+  if (automation) {
+    if (kind !== 'SCHEDULE_TERMINAL' && kind !== 'SCHEDULE_PROPOSAL') return undefined;
+    if (kind === 'SCHEDULE_PROPOSAL' && value.targetType !== 'SCHEDULED_TASK') return undefined;
+  } else if (value.targetType === 'SCHEDULED_TASK' || String(kind).startsWith('SCHEDULE_')) {
+    return undefined;
+  }
   if (value.targetType === 'SCHEDULED_TASK') {
     const parsed = scheduledTaskNotificationPayloadSchema.safeParse(value);
     return parsed.success ? parsed.data : undefined;
   }
-  const kind = value.kind;
   const outcome = value.outcome;
   if (
     !Number.isSafeInteger(value.userId) ||
@@ -514,9 +528,6 @@ function parsePayload(value: unknown) {
       'APPROVAL_REQUIRED',
       'PLAN_READY',
       'USER_INPUT_REQUIRED',
-      'SCHEDULE_SKIPPED',
-      'SCHEDULE_FAILED',
-      'SCHEDULE_PROPOSAL',
       'SCHEDULE_TERMINAL',
       'AGENT_MESSAGE'
     ].includes(String(kind)) ||
@@ -551,9 +562,6 @@ function parsePayload(value: unknown) {
       | 'APPROVAL_REQUIRED'
       | 'PLAN_READY'
       | 'USER_INPUT_REQUIRED'
-      | 'SCHEDULE_SKIPPED'
-      | 'SCHEDULE_FAILED'
-      | 'SCHEDULE_PROPOSAL'
       | 'SCHEDULE_TERMINAL'
       | 'AGENT_MESSAGE',
     agentMessage: kind === 'AGENT_MESSAGE' ? (value.message as string) : undefined,
@@ -612,22 +620,15 @@ function present(
     const title =
       kind === 'SCHEDULE_PROPOSAL'
         ? messages.schedule.proposal.title
-        : kind === 'SCHEDULE_SKIPPED'
-          ? messages.schedule.skipped.title
-          : kind === 'SCHEDULE_FAILED' || outcome === 'FAILED'
-            ? messages.schedule.failed.title
-            : outcome === 'SUCCEEDED'
-              ? messages.schedule.completed
-              : outcome === 'CANCELLED'
-                ? messages.run.cancelled
-                : messages.run.interrupted;
+        : outcome === 'FAILED'
+          ? messages.schedule.failed.title
+          : outcome === 'SUCCEEDED'
+            ? messages.schedule.completed
+            : outcome === 'CANCELLED'
+              ? messages.run.cancelled
+              : messages.run.interrupted;
     return { kind: 'schedule' as const, title, detail: messages.schedule.taskDetail };
   }
-  if (kind === 'SCHEDULE_SKIPPED')
-    return { kind: 'schedule' as const, ...messages.schedule.skipped };
-  if (kind === 'SCHEDULE_FAILED') return { kind: 'schedule' as const, ...messages.schedule.failed };
-  if (kind === 'SCHEDULE_PROPOSAL')
-    return { kind: 'schedule' as const, ...messages.schedule.proposal };
   const title =
     outcome === 'SUCCEEDED'
       ? messages.run.succeeded

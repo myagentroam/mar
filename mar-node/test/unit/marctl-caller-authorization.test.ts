@@ -39,31 +39,14 @@ describe('marctl execution operation authorization', () => {
     }
   );
 
-  it.each(['schedule.task.create', 'schedule.task.propose'])(
-    'allows %s within the current Workspace without borrowing another Run identity',
-    async (operation) => {
-      const resolve = vi.fn();
-      const checkScope = (workspaceId: string) =>
-        authorizeMarctlExecutionOperation({
-          caller,
-          operation,
-          data: { workspaceId },
-          userId: 7,
-          runtime,
-          resolveSession: resolve
-        });
-      await expect(checkScope('workspace')).resolves.toBeUndefined();
-      await expect(checkScope('other')).rejects.toThrow('AGENT_TARGET_NOT_AUTHORIZED');
-      expect(resolve).not.toHaveBeenCalled();
-    }
-  );
-
   it.each([
     'run.cancel',
     'session.command.execute',
     'session.start',
     'session.send',
-    'session.schedule.agent.save'
+    'session.schedule.agent.save',
+    'schedule.task.create',
+    'schedule.task.propose'
   ])('rejects legacy execution write %s', async (operation) => {
     await expect(check(operation, 'sibling')).rejects.toThrow('MARCTL_AGENT_NETWORK_REQUIRED');
     await expect(check(operation, 'child')).rejects.toThrow('MARCTL_AGENT_NETWORK_REQUIRED');

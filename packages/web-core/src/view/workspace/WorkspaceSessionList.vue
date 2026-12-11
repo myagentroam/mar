@@ -44,6 +44,8 @@ const props = defineProps<{
   readonly active?: boolean;
   readonly watchStatus: 'idle' | 'loading' | 'ready' | 'failed';
   readonly nodeReady: boolean;
+  readonly automationEnabled?: boolean;
+  readonly hasUpcomingAutomation?: (session: Session) => boolean;
   readonly loading: boolean;
   readonly workspaceKind: Workspace['kind'] | undefined;
   readonly workspaceKindLabel: string;
@@ -558,7 +560,7 @@ function submitSessionSearch(): void {
                   class="mar-runner-brand-icon"
                 />
                 <MarIcon
-                  v-if="session.schedule?.enabled === true"
+                  v-if="hasUpcomingAutomation?.(session) === true"
                   v-tooltip="translate('generated.automation.enabledIndicator')"
                   name="calendar-check"
                   class="session-status-indicator"
@@ -625,6 +627,8 @@ function submitSessionSearch(): void {
                 :session="session"
                 :list-context="{ sessions, canDelete: canDeleteSession?.(session) !== false }"
                 :can-navigate="asideSupported === true"
+                :automation-enabled="automationEnabled === true"
+                :has-upcoming-automation="hasUpcomingAutomation?.(session) === true"
                 :collaboration-enabled="collaborationEnabled === true"
                 :navigation-disabled="loading || !nodeReady"
                 :mutating="loading"

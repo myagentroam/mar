@@ -12,7 +12,7 @@ const publicCapabilityFields = nodeCapabilitiesSchema.innerType().pick({
   conversationHosting: true,
   computerUse: true,
   remoteDesktop: true,
-  scheduledTasks: true
+  automationExecution: true
 }).shape;
 const publicMetadataFields = nodeMetadataSchema
   .unwrap()

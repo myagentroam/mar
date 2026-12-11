@@ -52,6 +52,7 @@ import {
 
 const INTERNAL_GOAL = Symbol('internalGoal');
 const INTERNAL_SCHEDULE = Symbol('internalSchedule');
+const SCHEDULE_ADMISSION = Symbol('scheduleAdmission');
 const INTERNAL_RESTORE = Symbol('internalRestore');
 const RESTORE_CONFIGURATION = Symbol('restoreConfiguration');
 type RestoredConfiguration = Pick<NodeAgentSession, 'modelId' | 'effort' | 'access'>;
@@ -59,7 +60,14 @@ type MessageInput = Record<string | symbol, unknown> & {
   readonly [RUNNER_EXECUTION_CONTEXT]?: RunnerExecutionContext;
   readonly [RESTORE_CONFIGURATION]?: RestoredConfiguration;
   readonly [INTERNAL_SCHEDULE]?: () => void;
+  readonly [SCHEDULE_ADMISSION]?: ScheduledMessageAdmission;
 };
+
+export interface ScheduledMessageAdmission {
+  readonly permit: () => Promise<void>;
+  readonly check: (session: NodeAgentSession) => void;
+  readonly accepted: (receipt: { runId: string } | { queueItemId: string }) => void;
+}
 
 interface SessionMessageServiceOptions {
   readonly resolveExecutionDirectory?: (session: NodeAgentSession) => Promise<string>;
@@ -197,6 +205,7 @@ export class SessionMessageService {
     readonly objective: string;
     readonly initiatedByUserId: number;
     readonly begin: () => void;
+    readonly admission?: ScheduledMessageAdmission;
     readonly secretEnvironment: Readonly<Record<string, string>>;
     readonly personalInstructions?: unknown;
     readonly executionContext: RunnerExecutionContext;
@@ -204,6 +213,7 @@ export class SessionMessageService {
   }): Promise<unknown> {
     return this.message({
       [INTERNAL_SCHEDULE]: input.begin,
+      ...(input.admission === undefined ? {} : { [SCHEDULE_ADMISSION]: input.admission }),
       sessionId: input.sessionId,
       clientMessageId: input.occurrenceId,
       content: input.objective,
@@ -342,7 +352,24 @@ export class SessionMessageService {
     const releasePreparation = this.options.attachments.protectSession(session.id);
     const operation = (async (): Promise<unknown> => {
       const acceptedSession = accepted.session;
-      const session = this.options.runtime.getAgentSession(acceptedSession.id) ?? acceptedSession;
+      const admission = input[SCHEDULE_ADMISSION];
+      if (admission !== undefined) {
+        const current = this.options.runtime.getAgentSession(acceptedSession.id) ?? acceptedSession;
+        if (
+          intent !== 'QUEUE' &&
+          (this.options.runtime.activeSessionRun(current.id) !== undefined ||
+            this.options.runtime.sessionQueue(current.id).itemIds.length > 0)
+        )
+          throw new Error('SCHEDULE_SESSION_BUSY');
+        await admission.permit();
+      }
+      const currentAtAdmission = this.options.runtime.getAgentSession(acceptedSession.id);
+      // The permit crosses an async boundary. A removed Session cannot be revived
+      // by the pre-permit snapshot, even when its model and Workspace still match.
+      if (admission !== undefined && currentAtAdmission === undefined)
+        throw new Error('SESSION_NOT_FOUND');
+      const session = currentAtAdmission ?? acceptedSession;
+      admission?.check(session);
       const runId =
         internalRestore && typeof input.__queueItemId === 'string'
           ? input.__queueItemId
@@ -400,6 +427,12 @@ export class SessionMessageService {
             }).item
           }
         : this.options.coordinator.accept(acceptedMessage, secretEnvironment);
+      if (admission !== undefined)
+        admission.accepted(
+          created.queueItem === undefined
+            ? { runId: created.run!.id }
+            : { queueItemId: created.queueItem.id }
+        );
       const submissionId = created.queueItem?.id ?? created.run!.id;
       const initialInput =
         awaitInitialInputCommit && created.queueItem === undefined

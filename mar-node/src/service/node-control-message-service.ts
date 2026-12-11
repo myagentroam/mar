@@ -16,6 +16,7 @@ interface NodeControlMessageServiceOptions {
   ) => void;
   readonly usageAck?: (payload: unknown) => void;
   readonly sessionGroupAck?: (payload: unknown) => void;
+  readonly automationSessionRemovalAck?: (payload: unknown) => void;
   readonly bindUsage?: (payload: unknown) => void;
   readonly close: (code: number, reason: string) => void;
   readonly inspectWorkspace: (envelope: NodeEnvelope) => Promise<void>;
@@ -71,6 +72,10 @@ export class NodeControlMessageService {
     if (envelope.type === 'node.request.cancel') {
       const payload = envelope.payload as { requestId?: unknown } | null;
       if (typeof payload?.requestId === 'string') this.options.cancelNodeWait?.(payload.requestId);
+      return;
+    }
+    if (envelope.type === 'automation.session.removed.ack') {
+      this.options.automationSessionRemovalAck?.(envelope.payload);
       return;
     }
     if (this.options.handleRuntimeCredentialResponse(envelope)) return;

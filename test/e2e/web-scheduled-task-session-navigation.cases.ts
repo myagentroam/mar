@@ -5,7 +5,7 @@ test('Session automations identify an empty scope, lock creation, and exit for a
   page
 }, info) => {
   await page.setViewportSize({ width: 1280, height: 860 });
-  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start', 'session.schedule'], []);
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
   const scope = { nodeId: 'node-1', workspaceId: 'workspace-1' };
   const title = '构建巡检会话';
   const session = {
@@ -16,7 +16,7 @@ test('Session automations identify an empty scope, lock creation, and exit for a
     runnerTitle: title,
     activity: 'IDLE',
     nativeControl: 'EXTERNAL',
-    runtime: { level: 'MANAGED', capabilities: ['history.read', 'turn.start', 'session.schedule'] }
+    runtime: { level: 'MANAGED', capabilities: ['history.read', 'turn.start'] }
   };
   await page.route('**/api/agent-sessions/session-1?nodeId=node-1', (route) =>
     json(route, { session })
@@ -46,6 +46,9 @@ test('Session automations identify an empty scope, lock creation, and exit for a
     return json(route, { sessions: [session], nextCursor: null });
   });
   const reads: Record<string, string>[] = [];
+  await page.route('**/api/automations/session-indicators', (route) =>
+    json(route, { sessionIds: [] })
+  );
   const writes: unknown[] = [];
   await page.route(/\/api\/automations(?:\?.*)?$/, (route) => {
     if (route.request().method() === 'POST') {
@@ -197,6 +200,7 @@ test('Session automations identify an empty scope, lock creation, and exit for a
   await editor.getByRole('textbox', { name: '任务名称' }).fill('每日巡检');
   await editor.getByRole('textbox', { name: '任务提示词' }).fill('汇总构建结果。');
   await editor.getByRole('tab', { name: /^(时间组合|定时触发)$/ }).click();
+  await editor.getByRole('button', { name: '添加执行时间', exact: true }).click();
   const time = editor.getByRole('textbox', { name: '时刻 1', exact: true });
   await time.fill('10:00');
   await time.press('Enter');

@@ -17,16 +17,28 @@ import type { RemoteDesktopRelaySockets } from '@myagentroam/server-core/remote-
 import type { WebSocket } from 'ws';
 import {
   MODEL_USAGE_BATCH_BYTES,
+  automationBeginSchema,
+  automationRunFactSchema,
+  automationNotificationSchema,
+  automationSessionRemovedSchema,
+  automationSessionPinCheckSchema,
+  automationExecutionApiVersion,
+  automationPrepareSchema,
+  publicErrorMessage,
   browserUseCheckSchema,
   directNodeEventSchema,
   marctlExecutionCredentialRequestSchema,
   modelUsageBatchSchema,
   notificationChannelsApiVersion,
-  scheduledTasksApiVersion,
+  automationToolRequestSchema,
+  type AutomationToolRequest,
+  type AutomationSessionPinRequest,
+  type AutomationSessionPinCheck,
   terminalDirectNodeEventSchema,
   remoteDesktopDirectNodeEventSchema,
   remoteDesktopRelayNodeEventSchema,
   type MarctlExecutionCredentialRequest,
+  type AutomationDispatch,
   type DirectTransferDescriptor,
   type NodeCapabilities,
   type NodeEnvelope,
@@ -47,6 +59,8 @@ import { TcpForwardRelay, type TcpForwardAdmissionChecks } from './service/tcp-f
 import { tcpForwardControlKind, tcpForwardDataKind } from '@myagentroam/protocol/tcp-forward';
 import type { HostedFileStreamTicket } from '@myagentroam/server-core/hosted-conversation-routes';
 import { NodeRequestAdmissionError } from '@myagentroam/server-core/node-request-error';
+import type { AutomationDispatchBridge } from '@myagentroam/server-core/automation-dispatch-bridge';
+import { safeErrorCode } from '@myagentroam/server-core/http-errors';
 import {
   matchesNodeOperation,
   type NodeOperationScope,
@@ -62,10 +76,8 @@ import { ServerTrafficMetrics } from './service/server-traffic-metrics.js';
 import type { RuntimeCredentialService } from '@myagentroam/server-core/runtime-credential-service';
 import type { BrowserWorkbenchService } from './service/browser-workbench-service.js';
 import {
-  resolveScheduledRunAuthorization,
   resolveExecutionPreparation,
-  type ExecutionPreparer,
-  type ScheduledRunAuthorizer
+  type ExecutionPreparer
 } from '@myagentroam/server-core/scheduled-run-authorization-channel';
 import {
   resolveNotificationChannels,
@@ -89,7 +101,6 @@ export interface NodeBrokerTransport {
 export interface NodeControlTransport extends NodeBrokerTransport {
   fileSocketFor(nodeId: string): WebSocket | undefined;
   capabilities: NodeIdentityControl['nodeCapabilities'];
-  supportsScheduledTasks: NodeControl['supportsScheduledTasks'];
   request: NodeControl['requestNode'];
   sendNode: NodeIdentityControl['sendAuthenticatedNode'];
   send(socket: WebSocket, type: string, payload: unknown, replyTo?: string): void;
@@ -134,8 +145,26 @@ export interface NodeControlConsumers extends NodeMessageConsumers {
   readonly recentRunDisconnected: (nodeId: string) => Promise<void>;
   readonly modelUsage: Pick<ModelUsageStore, 'consume'>;
   readonly notificationChannels: Pick<NotificationChannelService, 'send'>;
-  readonly scheduleAuthorizer: ScheduledRunAuthorizer;
-  readonly scheduledTaskConnectionChanged?: (nodeId: string) => void;
+  readonly automationDispatch?: Pick<AutomationDispatchBridge, 'prepare' | 'begin'>;
+  readonly automationTool?: (nodeId: string, input: AutomationToolRequest) => Promise<unknown>;
+  readonly automationRunFact?: (
+    nodeId: string,
+    fact: import('@myagentroam/protocol').AutomationExecutionFact
+  ) => Promise<void>;
+  readonly automationNotification?: (
+    nodeId: string,
+    notification: import('@myagentroam/protocol').AutomationNotification
+  ) => Promise<void>;
+  readonly automationAvailabilityChanged?: () => void;
+  readonly checkAutomationSessionPin?: (
+    nodeId: string,
+    address: AutomationSessionPinCheck
+  ) => Promise<boolean>;
+  readonly automationSessionRemoved?: (
+    nodeId: string,
+    workspaceId: string,
+    sessionId: string
+  ) => Promise<void>;
   readonly executionPreparer?: ExecutionPreparer;
   readonly browserUseAllowed?: (
     nodeId: string,
@@ -157,6 +186,9 @@ export class NodeControl extends NodeIdentityControl {
   protected override connectionFeatures(): Record<string, unknown> {
     return {
       modelUsage: { apiVersion: 1 },
+      ...(this.consumers.checkAutomationSessionPin === undefined
+        ? {}
+        : { automationSessionPin: { apiVersion: 1 } }),
       marctlExecutionCredential: { apiVersion: 2 },
       ...(this.consumers.browserUseAllowed === undefined ? {} : { browserUse: { apiVersion: 1 } }),
       ...(this.consumers.nodeUpgradeProgress === undefined
@@ -241,7 +273,6 @@ export class NodeControl extends NodeIdentityControl {
           operation === 'node.upgrade.request' ||
           operation === 'node.upgrade.cancel',
         capabilities: (nodeId) => this.nodeCapabilities(nodeId),
-        supportsScheduledTasks: (nodeId) => this.supportsScheduledTasks(nodeId),
         request: (nodeId, operation, data, user, timeoutMs, signal) =>
           this.requestNode(nodeId, operation, data, user, timeoutMs, signal),
         sendNode: (nodeId, type, payload) => this.sendAuthenticatedNode(nodeId, type, payload),
@@ -334,6 +365,10 @@ export class NodeControl extends NodeIdentityControl {
     this.workbenchRelay.sendUser(userId, message);
   }
 
+  invalidateWorkbenchAutomations(nodeId: string, workspaceId: string): void {
+    this.workbenchRelay.broadcast({ type: 'automation.changed', nodeId, workspaceId });
+  }
+
   hasUserWorkbenchConnection(userId: number): boolean {
     return this.workbenchRelay.hasUserConnection(userId);
   }
@@ -362,7 +397,7 @@ export class NodeControl extends NodeIdentityControl {
       this.browser?.revokeNode(nodeId);
     }
     this.runtimeCredentials.activateNodeConnection(nodeId);
-    this.consumers.scheduledTaskConnectionChanged?.(nodeId);
+    this.consumers.automationAvailabilityChanged?.();
     this.workbenchRelay.broadcast({
       type: 'node',
       nodeId,
@@ -428,7 +463,7 @@ export class NodeControl extends NodeIdentityControl {
   ): Promise<void> {
     // Pending Relay handshakes may predate the first capability report.
     if (this.isNodeUpgradeOnly(nodeId)) this.dataRelay.disconnectNode(nodeId);
-    this.consumers.scheduledTaskConnectionChanged?.(nodeId);
+    this.consumers.automationAvailabilityChanged?.();
     const generation = this.nodeCapabilities(nodeId)?.remoteDesktop?.nodeGeneration;
     if (generation) {
       this.desktopDirect.retireOtherGenerations(nodeId, generation);
@@ -493,7 +528,7 @@ export class NodeControl extends NodeIdentityControl {
   protected override onNodeDisconnected(nodeId: string): void {
     this.dataRelay.disconnectNode(nodeId);
     this.fileRelay.disconnectNode(nodeId);
-    this.consumers.scheduledTaskConnectionChanged?.(nodeId);
+    this.consumers.automationAvailabilityChanged?.();
     this.browser?.revokeNode(nodeId);
     this.directTransfers.revokeNode(nodeId, 'DIRECT_NODE_OFFLINE');
     this.terminalDirect.revokeNode(nodeId, 'NODE_OFFLINE');
@@ -905,37 +940,47 @@ export class NodeControl extends NodeIdentityControl {
     );
   }
 
-  supportsScheduledTasks(nodeId: string): boolean {
-    return this.nodeCapabilities(nodeId)?.scheduledTasks?.apiVersion === scheduledTasksApiVersion;
-  }
-
-  /** Opaque identity for committing read projections from the current business connection. */
-  scheduledTaskConnection(nodeId: string): object | undefined {
+  automationConnection(nodeId: string): WebSocket | undefined {
     const socket = this.sockets.get(nodeId);
     return socket !== undefined &&
       socket.readyState === socket.OPEN &&
-      this.supportsScheduledTasks(nodeId)
+      this.nodeCapabilities(nodeId)?.automationExecution?.apiVersion ===
+        automationExecutionApiVersion
       ? socket
       : undefined;
   }
 
-  deliverAutomationWebhook(
-    nodeId: string,
-    data: import('@myagentroam/protocol').AutomationWebhookDelivery
-  ) {
-    if (this.nodeCapabilities(nodeId)?.scheduledTasks?.webhooks !== true)
-      return Promise.reject(new Error('AUTOMATION_WEBHOOK_UNAVAILABLE'));
-    return this.requestBroker.deliverAutomationWebhook(nodeId, data);
-  }
-
-  requestScheduledTaskIndex(
+  dispatchAutomation(
     nodeId: string,
     connection: object,
-    scope: { workspaceId: string; afterTaskId?: string }
-  ): Promise<unknown> {
-    if (this.scheduledTaskConnection(nodeId) !== connection)
-      return Promise.reject(new Error('NODE_CONNECTION_REPLACED'));
-    return this.requestBroker.requestScheduledTaskIndex(nodeId, scope);
+    payload: AutomationDispatch,
+    signal: AbortSignal
+  ) {
+    const socket = this.automationConnection(nodeId);
+    if (socket === undefined || socket !== connection)
+      return Promise.reject(new NodeRequestAdmissionError('NODE_OFFLINE'));
+    return this.requestBroker.dispatchAutomation(nodeId, socket, payload, signal);
+  }
+
+  async fenceAutomation(nodeId: string, executionId: string) {
+    const socket = this.automationConnection(nodeId);
+    if (socket === undefined) throw new NodeRequestAdmissionError('NODE_OFFLINE');
+    const result = await this.requestBroker.fenceAutomation(nodeId, socket, executionId);
+    if (socket !== this.automationConnection(nodeId))
+      throw new NodeRequestAdmissionError('NODE_OFFLINE');
+    return result;
+  }
+
+  async pinAutomationSession(nodeId: string, address: AutomationSessionPinRequest) {
+    const socket = this.automationConnection(nodeId);
+    if (
+      socket === undefined ||
+      this.nodeCapabilities(nodeId)?.automationExecution?.sessionPin !== true
+    )
+      throw new NodeRequestAdmissionError('NODE_OFFLINE');
+    await this.requestBroker.pinAutomationSession(nodeId, socket, address);
+    if (socket !== this.automationConnection(nodeId))
+      throw new NodeRequestAdmissionError('NODE_OFFLINE');
   }
 
   requestHostedConversationNode(
@@ -981,16 +1026,13 @@ export class NodeControl extends NodeIdentityControl {
       this.send(socket, 'credential.response', runtimeCredentialConnectionError(), envelope.id);
       return;
     }
-    if (envelope.type === 'execution.prepare' || envelope.type === 'schedule.authorize') {
+    if (envelope.type === 'execution.prepare') {
       this.send(
         socket,
         `${envelope.type}.response`,
         {
           error: {
-            code:
-              envelope.type === 'execution.prepare'
-                ? 'EXECUTION_SERVER_UNAVAILABLE'
-                : 'SCHEDULE_SERVER_UNAVAILABLE',
+            code: 'EXECUTION_SERVER_UNAVAILABLE',
             message: 'The Node connection is no longer valid.'
           }
         },
@@ -1122,16 +1164,106 @@ export class NodeControl extends NodeIdentityControl {
       );
       return true;
     }
-    if (envelope.type === 'schedule.authorize') {
-      await resolveScheduledRunAuthorization({
-        nodeId,
-        envelope,
-        isCurrentConnection: () => this.sockets.get(nodeId) === socket,
-        authorize: this.supportsScheduledTasks(nodeId)
-          ? this.consumers.scheduleAuthorizer
-          : undefined,
-        respond: (payload) => this.send(socket, 'schedule.authorize.response', payload, envelope.id)
-      });
+    if (envelope.type === 'automation.execution.wake') {
+      if (socket !== this.automationConnection(nodeId)) return true;
+      if (envelope.payload !== null) this.sendError(socket, 'MESSAGE_INVALID', envelope.id);
+      else this.consumers.automationAvailabilityChanged?.();
+      return true;
+    }
+    if (envelope.type === 'automation.execution.fact') {
+      if (socket !== this.automationConnection(nodeId)) return true;
+      const parsed = automationRunFactSchema.safeParse(envelope.payload);
+      if (!parsed.success) this.sendError(socket, 'MESSAGE_INVALID', envelope.id);
+      else
+        await this.messageProjector.enqueueSessionProjection(nodeId, async () =>
+          this.consumers.automationRunFact?.(nodeId, parsed.data)
+        );
+      return true;
+    }
+    if (envelope.type === 'automation.notification') {
+      if (socket !== this.automationConnection(nodeId)) return true;
+      const parsed = automationNotificationSchema.safeParse(envelope.payload);
+      if (!parsed.success) this.sendError(socket, 'MESSAGE_INVALID', envelope.id);
+      else
+        await this.messageProjector.enqueueSessionProjection(nodeId, async () =>
+          this.consumers.automationNotification?.(nodeId, parsed.data)
+        );
+      return true;
+    }
+    if (envelope.type === 'automation.session.pin.status') {
+      if (socket !== this.automationConnection(nodeId)) return true;
+      let payload: unknown;
+      try {
+        const address = automationSessionPinCheckSchema.parse(envelope.payload);
+        const check = this.consumers.checkAutomationSessionPin;
+        if (check === undefined) throw new Error('SCHEDULE_SERVER_UNAVAILABLE');
+        payload = { allowed: await check(nodeId, address) };
+      } catch (error) {
+        const code = safeErrorCode(error, 'SCHEDULE_SERVER_UNAVAILABLE');
+        payload = { error: { code, message: publicErrorMessage(code) } };
+      }
+      if (socket === this.automationConnection(nodeId))
+        this.send(socket, 'automation.session.pin.status.response', payload, envelope.id);
+      return true;
+    }
+    if (envelope.type === 'automation.session.removed') {
+      if (socket !== this.automationConnection(nodeId)) return true;
+      const parsed = automationSessionRemovedSchema.safeParse(envelope.payload);
+      if (!parsed.success) this.sendError(socket, 'MESSAGE_INVALID', envelope.id);
+      else if (this.consumers.automationSessionRemoved !== undefined) {
+        await this.messageProjector.enqueueSessionProjection(nodeId, async () =>
+          this.consumers.automationSessionRemoved?.(
+            nodeId,
+            parsed.data.workspaceId,
+            parsed.data.sessionId
+          )
+        );
+        if (socket === this.automationConnection(nodeId))
+          this.send(socket, 'automation.session.removed.ack', { receiptId: parsed.data.receiptId });
+      }
+      return true;
+    }
+    if (envelope.type === 'automation.tool.call') {
+      if (socket !== this.automationConnection(nodeId)) return true;
+      const respond = (payload: unknown) =>
+        this.send(socket, 'automation.tool.call.response', payload, envelope.id);
+      try {
+        const parsed = automationToolRequestSchema.safeParse(envelope.payload);
+        if (!parsed.success || this.consumers.automationTool === undefined)
+          throw new Error('SCHEDULE_TOOL_INVALID');
+        const result = await this.consumers.automationTool(nodeId, parsed.data);
+        if (socket === this.automationConnection(nodeId)) respond({ result });
+      } catch (error) {
+        const code = safeErrorCode(error, 'SCHEDULE_EXECUTION_FAILED');
+        if (socket === this.automationConnection(nodeId))
+          respond({ error: { code, message: publicErrorMessage(code) } });
+      }
+      return true;
+    }
+    if (
+      envelope.type === 'automation.execution.prepare' ||
+      envelope.type === 'automation.execution.begin'
+    ) {
+      const respond = (payload: unknown) =>
+        this.send(socket, `${envelope.type}.response`, payload, envelope.id);
+      try {
+        const bridge = this.consumers.automationDispatch;
+        if (bridge === undefined || socket !== this.automationConnection(nodeId))
+          throw new Error('SCHEDULE_CONTROL_UNAVAILABLE');
+        if (envelope.type === 'automation.execution.prepare') {
+          const parsed = automationPrepareSchema.safeParse(envelope.payload);
+          if (!parsed.success) throw new Error('SCHEDULE_DISPATCH_INVALID');
+          respond({ context: await bridge.prepare(nodeId, socket, parsed.data) });
+        } else {
+          const parsed = automationBeginSchema.safeParse(envelope.payload);
+          if (!parsed.success) throw new Error('SCHEDULE_DISPATCH_INVALID');
+          await bridge.begin(nodeId, socket, parsed.data.executionId);
+          respond({ context: { secretEnvironment: {} } });
+        }
+      } catch (error) {
+        const code = safeErrorCode(error, 'SCHEDULE_AUTH_DENIED');
+        respond({ error: { code, message: publicErrorMessage(code) } });
+      }
       return true;
     }
     if (envelope.type === 'execution.prepare') {

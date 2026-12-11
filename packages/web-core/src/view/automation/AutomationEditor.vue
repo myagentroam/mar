@@ -125,12 +125,13 @@ const preview = ref<{ timezone: string; times: { dueAt: number }[] }>();
 const timezone = ref(saved.value?.timezone);
 const selection = computed(() => ({ nodeId: form.nodeId, workspaceId: form.workspaceId }));
 const node = computed(() => props.nodes.find((item) => item.id === form.nodeId));
+const canEditTarget = computed(
+  () => node.value?.connected === true && node.value.supported !== false
+);
 const webhookSupported = computed(() => node.value?.webhookSupported === true);
 const canManageWebhook = computed(() => editing?.detail.mine !== false);
 const hourlySupported = computed(() => node.value?.hourlySupported === true);
-const targetReady = computed(
-  () => node.value?.connected && node.value.supported !== false && form.workspaceId !== ''
-);
+const targetReady = computed(() => canEditTarget.value && form.workspaceId !== '');
 const profile = computed(() => profiles.value.find((item) => item.runner === form.runner));
 const modelOptions = computed(() => runnerModelCandidates(profile.value, undefined));
 const model = computed(() => modelOptions.value.find((item) => item.id === form.model));
@@ -198,8 +199,7 @@ let createdInsideEditor = false;
 const rules: FormRules = {
   nodeId: [
     {
-      validator: () =>
-        (node.value?.connected && node.value.supported !== false) || new Error(msg('nodeRequired'))
+      validator: () => canEditTarget.value || new Error(msg('nodeRequired'))
     }
   ],
   workspaceId: [
@@ -437,7 +437,7 @@ function target(): ScheduledTarget {
       };
 }
 async function submit(createDraft = false) {
-  if (pending.value) return;
+  if (pending.value || !canEditTarget.value) return;
   pending.value = 'save';
   error.value = undefined;
   try {
@@ -1047,7 +1047,7 @@ const triggersFromProposal = (triggers: ScheduledTrigger[]) =>
       <MarButton
         type="primary"
         :loading="pending === 'save'"
-        :disabled="!!pending"
+        :disabled="!!pending || !canEditTarget"
         @click="submit()"
         >{{ msg('save') }}</MarButton
       >

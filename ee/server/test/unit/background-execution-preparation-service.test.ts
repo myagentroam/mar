@@ -45,15 +45,8 @@ function fixture(searchBackendAvailable?: () => boolean) {
     modelId: 'selected'
   };
   const schedule = {
-    taskId: 'task',
-    revision: 2,
-    occurrenceId: 'occurrence',
-    ownerUserId: 7,
-    workspaceId: 'workspace',
-    targetKind: 'existing' as const,
-    sessionId: 'session',
-    runner: 'mar-agent' as const,
-    modelId: 'selected'
+    ...request,
+    targetKind: 'existing' as const
   };
   return {
     service,
@@ -69,6 +62,19 @@ function fixture(searchBackendAvailable?: () => boolean) {
 }
 
 describe('background execution preparation', () => {
+  it('checks the scheduled target once before preparing model resources', async () => {
+    const f = fixture();
+    await f.service.prepareSchedule('node', { ...f.schedule, targetKind: 'newSession' });
+    expect(f.authorize).toHaveBeenCalledExactlyOnceWith(
+      7,
+      'node',
+      'session.start',
+      { workspaceId: 'workspace', runner: 'mar-agent' },
+      'workspace'
+    );
+    expect(f.prepareModel).toHaveBeenCalledOnce();
+    expect(f.issue).toHaveBeenCalledOnce();
+  });
   it('uses the same authorized preparation for execution and schedule requests', async () => {
     const f = fixture();
     const execution = await f.service.prepare('node', f.request);
@@ -134,7 +140,7 @@ describe('background execution preparation', () => {
       f.service.prepareSchedule('node', { ...f.schedule, targetKind: 'newSession' })
     ).rejects.toThrow('WORKSPACE_ACCESS_DENIED');
     expect(f.authorize).toHaveBeenCalledExactlyOnceWith(
-      f.schedule.ownerUserId,
+      f.schedule.userId,
       'node',
       'session.start',
       { workspaceId: f.schedule.workspaceId, runner: f.schedule.runner },

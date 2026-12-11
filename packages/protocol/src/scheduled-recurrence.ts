@@ -1,4 +1,4 @@
-import type { ScheduledTrigger } from '@myagentroam/protocol';
+import type { ScheduledTrigger } from './scheduled-time.js';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -30,7 +30,7 @@ export function scheduledRulesKey(triggers: readonly ScheduledTrigger[]): string
   return JSON.stringify(ruleKeys.sort());
 }
 
-/** Node's wall-clock evaluator. Reads no runtime state; callers provide the clock and stored zone. */
+/** Pure calendar evaluator. Callers supply the clock and the task's stored zone. */
 export function scheduledTimesAfter(
   triggers: readonly ScheduledTrigger[],
   timezone: string,

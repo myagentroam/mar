@@ -5,8 +5,8 @@ import { connectBuiltinMcp } from '../support/builtin-mcp.js';
 it('publishes standard schedule schemas and serializes calls without retrying failed writes', async () => {
   const entered = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
-  const invoke = vi.fn(async (_scope, tool: string) => {
-    if (tool === 'update_automation') {
+  const invoke = vi.fn(async (_scope, action: string) => {
+    if (action === 'update') {
       entered.resolve();
       await finish.promise;
       throw new Error('SCHEDULE_NOT_FOUND');
@@ -40,7 +40,7 @@ it('publishes standard schedule schemas and serializes calls without retrying fa
     finish.resolve();
     expect((await first).isError).toBe(true);
     expect((await next).isError).not.toBe(true);
-    expect(invoke.mock.calls.map(([, tool]) => tool)).toEqual([update.name, 'get_automation']);
+    expect(invoke.mock.calls.map(([, action]) => action)).toEqual(['update', 'get']);
   } finally {
     finish.resolve();
     await client.close();

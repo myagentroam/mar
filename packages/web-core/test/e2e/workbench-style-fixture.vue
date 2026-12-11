@@ -308,10 +308,10 @@ const terminalDirect = { attach: () => new Promise<never>(() => undefined) };
 const openTerminalStream = () => Promise.reject(new Error('FIXTURE_NO_RELAY'));
 const selectedSession = ref('active');
 const markerSessions: Session[] = [
-  { id: 'Scheduled', pinOrder: 0, schedule: { enabled: true, nextRunAt: null } },
+  { id: 'Scheduled', pinOrder: 0 },
   { id: 'Pinned', pinOrder: 1 },
-  { id: 'Paused, still pinned', pinOrder: 2, schedule: { enabled: false, nextRunAt: null } },
-  { id: 'Paused, not pinned', pinOrder: null, schedule: { enabled: false, nextRunAt: null } },
+  { id: 'Paused, still pinned', pinOrder: 2 },
+  { id: 'Paused, not pinned', pinOrder: null },
   { id: 'Normal', pinOrder: null }
 ].map((session) => ({
   ...session,
@@ -798,6 +798,7 @@ if (composerFixture) {
       </select>
       <WorkspaceSessionList
         v-bind="sessionProps"
+        :has-upcoming-automation="(session) => session.id === 'Scheduled'"
         :sessions="
           listState === 'ready' || listState === 'busy'
             ? sessionMarkersFixture

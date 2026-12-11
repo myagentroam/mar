@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import { createEnvelope } from '@myagentroam/protocol';
 import { NodeRequestChannel } from '../../src/node-request-channel.js';
@@ -12,32 +13,43 @@ function fixture() {
 }
 
 describe('common authorized Node request channel', () => {
-  it('cancels Webhook admission when its relay timeout expires', async () => {
-    vi.useFakeTimers();
+  it('binds a Server-authored automation dispatch and cancellation to the selected connection', async () => {
     const { channel, socket, request } = fixture();
-    try {
-      const result = channel.deliverAutomationWebhook('node-1', {
-        taskId: 'automation',
-        workspaceId: 'ws',
-        generation: 1,
-        channel: 'github',
-        deliveryId: 'delivery'
-      });
-      const original = request();
-      const rejected = expect(result).rejects.toMatchObject({ code: 'NODE_REQUEST_TIMEOUT' });
-      await vi.advanceTimersByTimeAsync(8_000);
-      await rejected;
-      expect(socket.send).toHaveBeenCalledTimes(2);
-      expect(JSON.parse(socket.send.mock.calls[1]![0] as string)).toMatchObject({
-        type: 'node.request.cancel',
-        payload: { requestId: original.id }
-      });
-    } finally {
-      channel.close();
-      vi.useRealTimers();
-    }
+    const controller = new AbortController();
+    const data = {
+      executionId: randomUUID(),
+      taskId: randomUUID(),
+      revision: 1,
+      workspaceId: 'workspace',
+      ownerUserId: 2,
+      objective: 'Check the workspace.',
+      source: 'timed' as const,
+      target: { kind: 'existing' as const, runner: 'codex' as const, sessionId: 'session' }
+    };
+    await expect(
+      channel.dispatchAutomation('node-1', {} as WebSocket, data, controller.signal)
+    ).rejects.toMatchObject({ code: 'NODE_CONNECTION_CHANGED' });
+    expect(socket.send).not.toHaveBeenCalled();
+    const result = channel.dispatchAutomation(
+      'node-1',
+      socket as unknown as WebSocket,
+      data,
+      controller.signal
+    );
+    const original = request();
+    expect(original.payload).toMatchObject({
+      operation: 'automation.execution.dispatch',
+      data,
+      userAuthorization: { userId: 0, sessionHash: 'automation-execution', requestId: original.id }
+    });
+    controller.abort();
+    await expect(result).rejects.toMatchObject({ code: 'NODE_REQUEST_CANCELLED' });
+    expect(JSON.parse(socket.send.mock.calls[1]![0] as string)).toMatchObject({
+      type: 'node.request.cancel',
+      payload: { requestId: original.id }
+    });
+    channel.close();
   });
-
   it('cancels a correlated Agent wait on abort without cancelling other operations', async () => {
     const { channel, socket, request } = fixture();
     const controller = new AbortController();

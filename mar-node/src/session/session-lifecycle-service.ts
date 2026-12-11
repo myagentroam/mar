@@ -1,5 +1,9 @@
 import { AgentError } from '@myagentroam/agent';
-import type { RunnerDefaultConfiguration, ScheduledNewSession } from '@myagentroam/protocol';
+import type {
+  AutomationSessionPinRequest,
+  RunnerDefaultConfiguration,
+  ScheduledNewSession
+} from '@myagentroam/protocol';
 import { ORCHESTRATION_INPUT_SOURCE } from '../orchestration/input-source.js';
 import {
   RUNNER_EXECUTION_CONTEXT,
@@ -17,7 +21,6 @@ import { isPlainRecord } from '../util/records.js';
 import { parseSecretEnvironment } from '../mcp/secret-environment.js';
 import type { NativeSessionProjectionService } from './native-session-projection-service.js';
 import type { SessionIdentityService } from './session-identity-service.js';
-import { ScheduledSessionStore } from '../service/scheduled-session-store.js';
 import { normalizeSessionPrompt } from '../runner/personal-instructions.js';
 import { resolveWorkspaceExecutionDirectory } from '../workspace/path-access.js';
 import { checkSessionAdmission } from './operation-admission.js';
@@ -45,6 +48,11 @@ interface SessionLifecycleServiceOptions {
   readonly emitSession: (session: NodeAgentSession) => void;
   readonly parentCleared?: (session: NodeAgentSession) => void;
   readonly invalidateWorkspaceSessions: (workspaceId: string) => void;
+  readonly checkAutomationPin?: (
+    workspaceId: string,
+    sessionId: string,
+    receiptId?: string
+  ) => Promise<boolean>;
   readonly execute: (operation: string, data: Record<string, unknown>) => Promise<unknown>;
   readonly interceptedSessionId: (clientMessageId: string) => string | undefined;
 }
@@ -59,6 +67,7 @@ interface SessionStartReceipt {
 /** Owns Session creation, bootstrap and configuration; Runner and Goal owners submit execution. */
 export class SessionLifecycleService {
   private readonly starts = new Map<string, SessionStartReceipt>();
+  private readonly pinWrites = new Map<string, Promise<unknown>>();
 
   constructor(private readonly options: SessionLifecycleServiceOptions) {}
 
@@ -79,6 +88,63 @@ export class SessionLifecycleService {
   /** Use the normal Session bootstrap while its Goal owner submits the first message. */
   startAgentWithGoal(input: Record<string, unknown>, submit: AgentGoalStart): Promise<unknown> {
     return this.start({ ...input, [AGENT_GOAL_START]: submit });
+  }
+
+  async pinForAutomation({
+    workspaceId,
+    sessionId,
+    receiptId
+  }: AutomationSessionPinRequest): Promise<void> {
+    const current =
+      this.options.runtime.getAgentSession(sessionId) ??
+      (await this.options.projection.createMetadataProjection(sessionId));
+    if (current?.workspaceId !== workspaceId || current.externalSessionId !== sessionId)
+      throw new Error('SESSION_NOT_FOUND');
+    await this.writePin(current, async () => {
+      if (!(await this.options.checkAutomationPin?.(workspaceId, sessionId, receiptId))) return;
+      this.assertPinTarget(current);
+      const database = this.options.database();
+      if (
+        database.getNativeSessionMetadata(current.runner, sessionId, workspaceId)?.pinOrder != null
+      )
+        return;
+      database.saveNativeSessionMetadata({
+        runner: current.runner,
+        externalSessionId: sessionId,
+        workspaceId,
+        pinned: true
+      });
+      const updated = this.options.runtime.updateSessionMetadata({
+        sessionId: current.id,
+        pinned: true
+      });
+      this.options.emitSession(updated);
+      this.options.invalidateWorkspaceSessions(workspaceId);
+    });
+  }
+
+  private writePin<T>(session: NodeAgentSession, write: () => Promise<T>): Promise<T> {
+    const key = session.externalSessionId ?? session.id;
+    const previous = this.pinWrites.get(key);
+    const next = (
+      previous === undefined ? Promise.resolve() : previous.catch(() => undefined)
+    ).then(write);
+    this.pinWrites.set(key, next);
+    return next.finally(() => {
+      if (this.pinWrites.get(key) === next) this.pinWrites.delete(key);
+    });
+  }
+
+  private assertPinTarget(session: NodeAgentSession): void {
+    this.options.runtime.assertSessionHistoryMutable(session.id);
+    const live = this.options.runtime.getAgentSession(session.id);
+    if (
+      live !== undefined &&
+      live.workspaceId === session.workspaceId &&
+      live.externalSessionId === session.externalSessionId
+    )
+      return;
+    throw new Error('SESSION_NOT_FOUND');
   }
 
   private async updateMetadata(input: Record<string, unknown>): Promise<unknown> {
@@ -105,19 +171,40 @@ export class SessionLifecycleService {
       throw new Error('SESSION_TITLE_REQUIRED');
     if (input.customTitle !== undefined && input.customTitle.trim().length > 160)
       throw new Error('SESSION_TITLE_INVALID');
+    const metadata = {
+      customTitle: input.customTitle as string | undefined,
+      pinned: input.pinned as boolean | undefined,
+      clearParent: input.clearParent
+    };
     const current =
       this.options.runtime.getAgentSession(input.sessionId) ??
       (await this.options.projection.createMetadataProjection(input.sessionId));
     if (current === undefined) throw new Error('SESSION_NOT_FOUND');
+    if (typeof input.pinned === 'boolean')
+      return this.writePin(current, async () => {
+        if (
+          input.pinned === false &&
+          current.externalSessionId !== null &&
+          (await this.options.checkAutomationPin?.(
+            current.workspaceId,
+            current.externalSessionId
+          )) === false
+        )
+          throw new Error('SESSION_AUTOMATION_PIN_REQUIRED');
+        this.assertPinTarget(current);
+        return this.applyMetadata(current, metadata, sessionPrompt);
+      });
+    return this.applyMetadata(current, metadata, sessionPrompt);
+  }
+
+  private async applyMetadata(
+    current: NodeAgentSession,
+    input: { customTitle: string | undefined; pinned: boolean | undefined; clearParent: unknown },
+    sessionPrompt: string | null | undefined
+  ): Promise<unknown> {
     if (input.clearParent === true) throw new Error('SESSION_PARENT_IMMUTABLE');
     if (sessionPrompt !== undefined && current.externalSessionId === null)
       throw new Error('SESSION_ACTIVATION_REQUIRED');
-    if (input.pinned === false) {
-      const next = new ScheduledSessionStore(this.options.database().raw).nextForSession(
-        current.externalSessionId ?? current.id
-      );
-      if (next !== null) throw new Error('SCHEDULE_PIN_REQUIRED');
-    }
     const nativeCodexRename =
       this.options.runners.require(current.runner).usesRunnerTitleForRename() &&
       current.externalSessionId !== null &&
@@ -150,6 +237,7 @@ export class SessionLifecycleService {
       input.pinned !== undefined
     )
       this.options.emitSession(next);
+    if (input.pinned !== undefined) this.options.invalidateWorkspaceSessions(current.workspaceId);
     return { session: this.options.present(next) };
   }
 

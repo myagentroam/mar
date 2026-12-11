@@ -1,4 +1,5 @@
 import { AUTOMATION_WEBHOOK_SECRETS_SQL } from './automation-webhook-store.js';
+import { AUTOMATION_SCHEMA, AUTOMATION_SCHEMA_MIGRATION } from './automation-schema.js';
 import type { MysqlMigrationConnection } from './mysql-migration-contracts.js';
 import {
   MODEL_USAGE_MIGRATION,
@@ -332,7 +333,8 @@ export const CORE_MYSQL_SCHEMA: MysqlSchema = mysqlSchemaWithoutForeignKeys({
   ...MYSQL_WEB_PUSH_SCHEMA,
   ...MYSQL_SESSION_SHARES_CURRENT_SCHEMA,
   scheduled_task_index: AUTOMATION_INDEX_CURRENT_SQL,
-  automation_webhook_secrets: AUTOMATION_WEBHOOK_SECRETS_SQL
+  automation_webhook_secrets: AUTOMATION_WEBHOOK_SECRETS_SQL,
+  ...AUTOMATION_SCHEMA
 });
 
 export async function validateCoreMysqlBaseline(
@@ -347,16 +349,7 @@ export async function validateCoreMysqlDatabase(
   await validateMysqlSchema(connection, CORE_MYSQL_SCHEMA);
   await validateMysqlReferences(connection, CORE_MYSQL_SCHEMA_V19);
   await validateMysqlSessionShareReferences(connection);
-  const [scheduleOrphans] =
-    await connection.query(`SELECT 1 AS orphan FROM scheduled_task_index task
-    LEFT JOIN users owner ON owner.id=task.owner_user_id
-    LEFT JOIN nodes node ON node.id=task.node_id
-    LEFT JOIN workspaces workspace ON workspace.workspace_id=task.workspace_id AND workspace.node_id=task.node_id
-    WHERE owner.id IS NULL OR node.id IS NULL OR workspace.workspace_id IS NULL LIMIT 1`);
-  if (!Array.isArray(scheduleOrphans) || scheduleOrphans.length !== 0)
-    throw Object.assign(new Error('SERVER_DATABASE_REFERENCE_INVALID'), {
-      publicDetails: 'The scheduled task index contains a missing user or Node/Workspace reference.'
-    });
+  // The retired task index is retained as historical schema, not as a live reference source.
   await assertMysqlNoForeignKeys(connection);
 }
 
@@ -998,5 +991,6 @@ export const CORE_MYSQL_MIGRATIONS = [
       if (rows.length === 0) await connection.execute(INTELLIGENT_UI_COLUMN);
       await validateMysqlSchema(connection, { users: USERS_SCHEMA_V50 });
     }
-  }
+  },
+  AUTOMATION_SCHEMA_MIGRATION
 ] as const;

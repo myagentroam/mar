@@ -65,8 +65,8 @@ interface SessionCatalogServiceOptions {
   }>;
   readonly invalidateHistory: (sessionId: string, workspaceId: string) => void;
   readonly invalidateWorkspaceSessions: (workspaceId: string) => void;
-  readonly onScheduleTargetsUnbound?: (workspaceId: string) => void;
   readonly emitSession: (session: NodeAgentSession) => void;
+  readonly sessionRemoved?: () => void;
   /** Lets the FIFO owner reconsider preserved input after history admission is released. */
   readonly onHistoryMutationSettled?: (sessionId: string) => void;
 }
@@ -805,11 +805,18 @@ export class SessionCatalogService {
     const ids = [root.externalSessionId];
     const seen = new Set(ids);
     const parents = new Map<string, string>();
-    let schedulesChanged = false;
     const removeRecord = (session: NodeAgentSession) => {
-      const result = database.deleteSessionRecord(session.id);
-      schedulesChanged ||= result.schedulesChanged;
+      database.deleteSessionRecord(
+        session.id,
+        session.externalSessionId === null
+          ? undefined
+          : {
+              workspaceId: session.workspaceId,
+              sessionId: session.externalSessionId
+            }
+      );
       this.options.forget(session, this.options.nativeIds(session));
+      if (session.externalSessionId !== null) this.options.sessionRemoved?.();
     };
     const settle = (session: NodeAgentSession, deleted: boolean) => {
       if (cleanup === undefined) return;
@@ -912,7 +919,6 @@ export class SessionCatalogService {
       }
     } finally {
       for (const release of releases.reverse()) release();
-      if (schedulesChanged) this.options.onScheduleTargetsUnbound?.(root.workspaceId);
     }
   }
 

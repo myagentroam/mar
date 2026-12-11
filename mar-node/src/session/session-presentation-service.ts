@@ -9,7 +9,6 @@ import type { NodeDatabase } from '../database.js';
 import type { NodeRuntimeState } from '../runtime-state.js';
 import type { CommandStateStore } from '../runner-command-engine.js';
 import type { RunnerRegistry } from '../runner/runner-registry.js';
-import { ScheduledSessionStore } from '../service/scheduled-session-store.js';
 
 export type PresentedSession = NodeAgentSession & {
   readonly sessionGroup: import('@myagentroam/protocol').SessionGroup;
@@ -21,7 +20,6 @@ export type PresentedSession = NodeAgentSession & {
     readonly reasonCode: string | null;
   };
   readonly commandStates: readonly RunnerCommandState[];
-  readonly schedule: { readonly enabled: boolean; readonly nextRunAt: number | null } | null;
 };
 
 interface SessionPresentationServiceOptions {
@@ -88,18 +86,9 @@ export class SessionPresentationService {
         ...presentation.runtime,
         capabilities:
           session.externalSessionId !== null && database !== undefined
-            ? [...presentation.runtime.capabilities, 'session.schedule', 'session.prompt']
+            ? [...presentation.runtime.capabilities, 'session.prompt']
             : presentation.runtime.capabilities
-      },
-      schedule:
-        database === undefined
-          ? null
-          : (() => {
-              const nextRunAt = new ScheduledSessionStore(database.raw).nextForSession(
-                session.externalSessionId ?? session.id
-              );
-              return nextRunAt === null ? null : { enabled: true, nextRunAt };
-            })()
+      }
     };
   }
 

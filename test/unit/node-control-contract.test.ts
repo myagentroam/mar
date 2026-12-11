@@ -1,17 +1,13 @@
 import { testNodeBrokerServices } from '../support/node-broker-services.js';
 import { describe, expect, it, vi } from 'vitest';
-import {
-  createEnvelope,
-  scheduledTasksApiVersion,
-  workbenchNodeOperationSchema
-} from '../../packages/protocol/src/index.js';
+import { createEnvelope, workbenchNodeOperationSchema } from '../../packages/protocol/src/index.js';
 import {
   encodeNodeStreamFrame,
   type NodeStreamFrame
 } from '../../packages/protocol/src/node-stream-wire.js';
 import { ServerDatabase } from '../../ee/server/src/database.js';
 import type { AuditEvent as AuditInput } from '../../packages/server-core/src/audit.js';
-import { createTestNodeControl, testNodeConsumers } from '../support/create-test-node-control.js';
+import { createTestNodeControl } from '../support/create-test-node-control.js';
 import { createTestNodeMessageProjector } from '../../packages/server-core/test/unit/support/node-message-projector.js';
 import { NodeRequestBroker } from '../../ee/server/src/service/node-request-broker.js';
 import { WorkspaceFileStreamTickets } from '../../ee/server/src/service/workspace-file-stream-tickets.js';
@@ -98,15 +94,11 @@ describe('Node controlled relay contract', () => {
     }
   });
 
-  it('rejects v1 schedule RPCs and run authorization without affecting current connections', async () => {
+  it('leaves legacy scheduling operations undefined without affecting current connections', async () => {
     const database = new ServerDatabase(':memory:');
     const userId = database.getAdmin().id;
     const canRelay = vi.fn(async () => true);
     const control = createTestNodeControl(database, canRelay);
-    const authorize = vi.fn(async () => {
-      throw new Error('SCHEDULE_AUTH_DENIED');
-    });
-    testNodeConsumers(control).scheduleAuthorizer = authorize;
     try {
       const registered = database.registerNode(database.createNodeRegistrationToken(userId).token, {
         metadata: '{}'
@@ -149,18 +141,12 @@ describe('Node controlled relay contract', () => {
         claudeCode: { available: false },
         scheduledTasks: { apiVersion }
       });
-      const run = {
-        targetKind: 'existing',
-        taskId: 'task',
-        revision: 1,
-        occurrenceId: 'occurrence',
-        sessionId: 'session',
-        workspaceId: 'workspace',
-        ownerUserId: userId,
-        runner: 'codex',
-        modelId: null
-      };
-      const preview = () =>
+      await receive('authenticate', { nodeId, credential });
+      await receive('capabilities', capabilities(2));
+      expect(control.isNodeUpgradeOnly(nodeId)).toBe(false);
+      expect(control.automationConnection(nodeId)).toBeUndefined();
+      expect(workbenchNodeOperationSchema.safeParse('schedule.preview').success).toBe(false);
+      await expect(
         control.requestNode(
           nodeId,
           'schedule.preview',
@@ -169,42 +155,14 @@ describe('Node controlled relay contract', () => {
             userId,
             sessionHash: 'fixture'
           }
-        );
-      await receive('authenticate', { nodeId, credential });
-      await receive('capabilities', capabilities(1));
-      expect(control.isNodeUpgradeOnly(nodeId)).toBe(false);
-      expect(control.supportsScheduledTasks(nodeId)).toBe(false);
-      await expect(preview()).rejects.toMatchObject({ code: 'CAPABILITY_VERSION_UNSUPPORTED' });
+        )
+      ).rejects.toThrow('OPERATION_UNSUPPORTED');
       expect(sent.some((message) => message.type === 'node.request')).toBe(false);
-      expect(await receive('schedule.authorize', run)).toMatchObject({
-        type: 'schedule.authorize.response',
-        payload: { error: { code: 'SCHEDULE_UNSUPPORTED' } }
+      expect(canRelay).not.toHaveBeenCalled();
+      expect(await receive('schedule.authorize', {})).toMatchObject({
+        type: 'error',
+        payload: { code: 'MESSAGE_TYPE_UNKNOWN' }
       });
-      expect(authorize).not.toHaveBeenCalled();
-
-      await receive('capabilities', capabilities(scheduledTasksApiVersion));
-      expect(control.supportsScheduledTasks(nodeId)).toBe(true);
-      const pending = preview();
-      const rpc = await vi.waitFor(() => {
-        const message = sent.find((item) => item.type === 'node.request');
-        expect(message?.payload).toMatchObject({ operation: 'schedule.preview' });
-        return message!;
-      });
-      const result = { timezone: 'UTC', times: [] };
-      await receive('node.response', { result }, rpc.id);
-      await expect(pending).resolves.toEqual(result);
-      expect(canRelay).toHaveBeenCalledWith(
-        userId,
-        nodeId,
-        'schedule.preview',
-        expect.anything(),
-        'workspace'
-      );
-      expect(await receive('schedule.authorize', run)).toMatchObject({
-        type: 'schedule.authorize.response',
-        payload: { error: { code: 'SCHEDULE_AUTH_DENIED' } }
-      });
-      expect(authorize).toHaveBeenCalledExactlyOnceWith(nodeId, run);
     } finally {
       control.close();
       database.close();
@@ -1188,7 +1146,7 @@ describe('Node controlled relay contract', () => {
       database as never,
       database.userCanRequestNode,
       () => socket as never,
-      { allows: () => true },
+      { allows: () => true, supportsDurableExecutionInput: () => true },
       testNodeBrokerServices()
     );
     const pending = broker.request(

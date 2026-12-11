@@ -6,8 +6,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { migrate, NodeDatabase, NODE_SCHEMA_MIGRATIONS } from '../../src/database.js';
 import { NodeConnector } from '../../src/connector.js';
-import { ScheduledSessionCoordinator } from '../../src/service/scheduled-session-coordinator.js';
-import { ScheduledSessionStore } from '../../src/service/scheduled-session-store.js';
+import { ScheduledSessionCoordinator } from '../support/legacy-scheduled-session-coordinator.js';
+import { ScheduledSessionStore } from '../support/legacy-scheduled-session-store.js';
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -139,7 +139,7 @@ describe('scheduled session restart recovery', () => {
     }
   });
 
-  it('recovers the entire startup set before new claims and does not recover on control reconnect', async () => {
+  it('does not read or recover legacy occurrences on startup or control reconnect', async () => {
     vi.useFakeTimers();
     const f = await fixture();
     const ids = f.tasks.map((task, index) => {
@@ -151,7 +151,6 @@ describe('scheduled session restart recovery', () => {
     const now = Date.parse('2025-01-01T02:00:00Z');
     vi.setSystemTime(now);
     const database = new NodeDatabase(f.path, 'node-a');
-    const store = new ScheduledSessionStore(database.raw);
     const connector = new NodeConnector({
       database,
       reconnect: false,
@@ -179,7 +178,6 @@ describe('scheduled session restart recovery', () => {
       controlChannel: { connect(): void; connected(): boolean; ready(): boolean };
       connectionLifecycle: { connected(): void };
       workbenchEventService: { publish(event: unknown): void };
-      scheduledSessions: { options: { authorize: () => Promise<never> } };
     };
     vi.spyOn(internals, 'createDirectTransferService').mockResolvedValue(undefined);
     vi.spyOn(internals, 'initializeDesktopRuntime').mockResolvedValue(undefined);
@@ -189,57 +187,28 @@ describe('scheduled session restart recovery', () => {
     vi.spyOn(internals.controlChannel, 'connected').mockReturnValue(true);
     const published = vi.spyOn(internals.workbenchEventService, 'publish');
     const recovery = vi.spyOn(ScheduledSessionStore.prototype, 'recoverInterrupted');
-    const actualClaim = ScheduledSessionStore.prototype.claim;
-    vi.spyOn(ScheduledSessionStore.prototype, 'claim').mockImplementation(function (
-      this: ScheduledSessionStore,
-      ...args
-    ) {
-      for (const id of ids)
-        expect(
-          database.raw
-            .prepare('SELECT status FROM scheduled_session_occurrences WHERE id=?')
-            .get(id)
-        ).toMatchObject({ status: 'FAILED' });
-      return actualClaim.apply(this, args);
-    });
-    internals.scheduledSessions.options.authorize = vi.fn(async () => {
-      throw new Error('SCHEDULE_AUTH_DENIED');
-    });
+    const claim = vi.spyOn(ScheduledSessionStore.prototype, 'claim');
+    const statuses = () =>
+      ids.map((id) =>
+        database.raw.prepare('SELECT status FROM scheduled_session_occurrences WHERE id=?').get(id)
+      );
+    const initial = [{ status: 'CLAIMED' }, { status: 'SUBMITTED' }];
     try {
       await connector.start();
-      await vi.waitFor(() =>
-        expect(internals.scheduledSessions.options.authorize).toHaveBeenCalledTimes(2)
-      );
-      expect(recovery).toHaveBeenCalledOnce();
-      const notifications = () =>
-        published.mock.calls
-          .map(([event]) => event as { payload: { event?: { payload: Record<string, unknown> } } })
-          .flatMap((event) => (event.payload.event ? [event.payload.event.payload] : []))
-          .filter((event) => event['code'] === 'SCHEDULE_RESTART_OUTCOME_UNKNOWN');
-      expect(notifications()).toEqual([]);
+      expect(statuses()).toEqual(initial);
       vi.spyOn(internals.controlChannel, 'ready').mockReturnValue(true);
       internals.connectionLifecycle.connected();
-      expect(notifications()).toHaveLength(2);
-      expect(
-        notifications()
-          .map((event) => event['notificationId'])
-          .sort()
-      ).toEqual(f.tasks.map((task, index) => `schedule:${task.id}:${ids[index]}`).sort());
-      expect(
-        notifications().every(
-          (event) => event['kind'] === 'SCHEDULE_FAILED' && event['userId'] === 7
-        )
-      ).toBe(true);
-      const activeId = store.claim(f.tasks[0]!.id, store.getById(f.tasks[0]!.id)!.nextRunAt!, 1)!;
-      store.finish(activeId, 'SUBMITTED', undefined, 'current-run');
-      internals.connectionLifecycle.connected();
-      expect(recovery).toHaveBeenCalledOnce();
-      expect(notifications()).toHaveLength(2);
-      expect(store.recent(f.tasks[0]!.id)[0]).toMatchObject({
-        id: activeId,
-        status: 'SUBMITTED',
-        run_id: 'current-run'
-      });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(statuses()).toEqual(initial);
+      expect(recovery).not.toHaveBeenCalled();
+      expect(claim).not.toHaveBeenCalled();
+      expect(published.mock.calls).not.toContainEqual([
+        expect.objectContaining({
+          payload: expect.objectContaining({
+            event: expect.objectContaining({ type: 'notification' })
+          })
+        })
+      ]);
     } finally {
       await connector.stop();
       vi.restoreAllMocks();

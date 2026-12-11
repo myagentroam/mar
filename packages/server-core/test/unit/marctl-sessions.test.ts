@@ -15,6 +15,7 @@ import type {
   MarAgentRuntimeModelService
 } from '../../src/session-run-contracts.js';
 import type { UserNodeAuthorization } from '../../src/node-access-contracts.js';
+import type { MarctlSessionDependencies } from '../../src/marctl-session-routes.js';
 
 const apps: ReturnType<typeof Fastify>[] = [];
 const scheduleTriggers = [
@@ -36,17 +37,17 @@ const scheduleB = {
   nextRunAt: 200
 };
 const scheduleResults: Record<string, Record<string, unknown>> = {
-  'schedule.task.list': { tasks: [scheduleA, scheduleB], nextCursor: 'cursor' },
-  'schedule.task.get': {
+  list: { tasks: [scheduleA, scheduleB], nextCursor: 'cursor' },
+  get: {
     task: { ...scheduleB, objective: 'Check tests', triggers: scheduleTriggers, timezone: 'UTC' }
   },
-  'schedule.occurrence.list': {
+  runs: {
     occurrences: [{ dueAt: 200, state: 'SUCCEEDED', runId: 'run-b' }],
     occurrencePage: 1,
     occurrenceTotal: 1
   },
-  'schedule.task.create': { taskId: 'task-c', revision: 1, nextRunAt: 300, timezone: 'UTC' },
-  'schedule.task.propose': { proposalId: 'proposal', baseRevision: 3 }
+  create: { taskId: 'task-c', revision: 1, nextRunAt: 300, timezone: 'UTC' },
+  update: { proposalId: 'proposal', baseRevision: 3 }
 };
 afterEach(async () => {
   await Promise.all(apps.splice(0).map((app) => app.close()));
@@ -101,6 +102,7 @@ async function fixture(
             : {}),
           session: {
             id: data.sessionId,
+            externalSessionId: data.sessionId,
             workspaceId: 'workspace',
             runner: 'codex',
             modelId: 'test-model',
@@ -116,12 +118,16 @@ async function fixture(
       if (operation === 'session.start')
         return { session: { id: 'native-new' }, run: { id: 'new-run' } };
       if (operation === 'session.command.execute') return { accepted: true };
-      if (Object.hasOwn(scheduleResults, operation))
-        return { view: 'marctl', ...scheduleResults[operation] };
       return { accepted: true };
     }
   );
   const secrets = { resolve: vi.fn(async () => ({ FIXTURE_SECRET: 'not-public' })) };
+  const automation = vi.fn<NonNullable<MarctlSessionDependencies['automation']>>(
+    async (_scope, command, resolveTarget) => {
+      if (command.action === 'create') await resolveTarget(command.target);
+      return scheduleResults[command.action];
+    }
+  );
   const instructions = { get: vi.fn(async () => ({ common: 'Account rule' })) };
   const authorizedNode = vi.fn(async () => options.authorizedNode ?? true);
   const ownsWorkbenchConnection = vi.fn(
@@ -136,6 +142,7 @@ async function fixture(
     publicOrigin: 'https://server.test',
     authorizedNode,
     requestNode,
+    automation,
     secrets,
     personalInstructions: instructions,
     ...(options.marAgentRuntimeModels === undefined
@@ -155,6 +162,7 @@ async function fixture(
     headers,
     scope,
     requestNode,
+    automation,
     secrets,
     instructions,
     authorizedNode,
@@ -883,7 +891,9 @@ describe('Workspace-bound marctl agents', () => {
   });
 
   it('accepts real CLI subprocess requests over HTTP using the issued Workspace credential', async () => {
-    const { app, headers, requestNode } = await fixture(true, false, { executionSource: 'source' });
+    const { app, headers, requestNode, automation } = await fixture(true, false, {
+      executionSource: 'source'
+    });
     const request = requestNode.getMockImplementation()!;
     const listResult = {
       currentAgentId: 'source',
@@ -1003,14 +1013,7 @@ describe('Workspace-bound marctl agents', () => {
         expect(result.stderr).toBe('');
         expect(JSON.parse(result.stdout)).toBeTypeOf('object');
         if (args[0] === 'schedule') {
-          const operation = {
-            list: 'schedule.task.list',
-            get: 'schedule.task.get',
-            runs: 'schedule.occurrence.list',
-            create: 'schedule.task.create',
-            update: 'schedule.task.propose'
-          }[args[1]!];
-          expect(JSON.parse(result.stdout)).toEqual(scheduleResults[operation!]);
+          expect(JSON.parse(result.stdout)).toEqual(scheduleResults[args[1]!]);
         }
         if (args[0] === 'list') expect(JSON.parse(result.stdout)).toEqual(listResult);
         if (args[0] === 'search')
@@ -1047,14 +1050,13 @@ describe('Workspace-bound marctl agents', () => {
           });
       }
       expect(
-        requestNode.mock.calls
-          .filter(([, operation]) => operation === 'schedule.task.list')
-          .map(([, , input]) => input)
+        automation.mock.calls
+          .map(([, command]) => command)
+          .filter(({ action }) => action === 'list')
       ).toEqual([
-        { workspaceId: 'workspace', view: 'marctl', limit: 20 },
+        { action: 'list', limit: 20 },
         {
-          workspaceId: 'workspace',
-          view: 'marctl',
+          action: 'list',
           sessionId: 'source',
           cursor: 'cursor',
           limit: 2
@@ -1090,18 +1092,19 @@ describe('Workspace-bound marctl agents', () => {
         { sessionId: 'source', workspaceId: 'workspace', customTitle: 'reviewer#42 Updated' },
         expect.any(Object)
       );
-      expect(requestNode).toHaveBeenCalledWith(
-        'node',
-        'schedule.task.propose',
+      expect(automation).toHaveBeenCalledWith(
+        { nodeId: 'node', workspaceId: 'workspace', userId: 7 },
         {
-          view: 'marctl',
+          action: 'update',
           taskId: 'task-b',
-          workspaceId: 'workspace',
           expectedRevision: 3,
           patch: { triggers: hourlyTriggers }
         },
-        expect.any(Object)
+        expect.any(Function)
       );
+      expect(
+        requestNode.mock.calls.some(([, operation]) => operation.startsWith('schedule.'))
+      ).toBe(false);
     } finally {
       await app.close();
       await rm(root, { recursive: true, force: true });
@@ -1391,23 +1394,27 @@ describe('Workspace-bound marctl agents', () => {
   });
 
   it.each([false, true])(
-    'relays task commands through the authenticated Workspace without provisioning a Run (scheduled=%s)',
+    'dispatches task commands in the authenticated Workspace without provisioning a Run (scheduled=%s)',
     async (scheduled) => {
       const source = { type: 'execution', sessionId: 'source', executionId: 'execution-1' };
-      const { app, headers, requestNode, secrets } = await fixture(true, scheduled, {
-        executionSource: 'source'
-      });
+      const { app, headers, requestNode, secrets, automation, authorizedNode } = await fixture(
+        true,
+        scheduled,
+        {
+          executionSource: 'source'
+        }
+      );
       const existing = { kind: 'existing', sessionId: 'other' };
       const newSession = { kind: 'newSession', runner: 'codex', model: { kind: 'default' } };
       const fields = { name: 'Check', objective: 'Check', triggers: scheduleTriggers };
       const update = { taskId: 'task-b', expectedRevision: 3, patch: { objective: 'Review' } };
       const cases = [
-        ['schedule.list', { limit: 2, sessionId: 'other', cursor: 'cursor' }, 'schedule.task.list'],
-        ['schedule.get', { taskId: 'task-b' }, 'schedule.task.get'],
-        ['schedule.runs', { taskId: 'task-b', occurrencePage: 1 }, 'schedule.occurrence.list'],
-        ['schedule.create', { target: existing, ...fields }, 'schedule.task.create'],
-        ['schedule.create', { target: newSession, ...fields }, 'schedule.task.create'],
-        ['schedule.update', update, 'schedule.task.propose']
+        ['schedule.list', { limit: 2, sessionId: 'other', cursor: 'cursor' }, 'list'],
+        ['schedule.get', { taskId: 'task-b' }, 'get'],
+        ['schedule.runs', { taskId: 'task-b', occurrencePage: 1 }, 'runs'],
+        ['schedule.create', { target: existing, ...fields }, 'create'],
+        ['schedule.create', { target: newSession, ...fields }, 'create'],
+        ['schedule.update', update, 'update']
       ] as const;
       for (const [action, data, operation] of cases) {
         requestNode.mockClear();
@@ -1419,14 +1426,22 @@ describe('Workspace-bound marctl agents', () => {
         });
         expect(response.statusCode).toBe(200);
         expect(response.json()).toEqual(scheduleResults[operation]);
-        expect(requestNode).toHaveBeenCalledExactlyOnceWith(
+        expect(automation).toHaveBeenLastCalledWith(
+          { nodeId: 'node', workspaceId: 'workspace', userId: 7 },
+          expect.objectContaining({ action: operation }),
+          expect.any(Function)
+        );
+        expect(requestNode).toHaveBeenNthCalledWith(
+          1,
           'node',
-          operation,
-          { workspaceId: 'workspace', view: 'marctl', ...data },
+          'session.get',
+          { workspaceId: 'workspace', sessionId: 'source', registeredOnly: true },
           expect.objectContaining({ userId: 7, workspaceId: 'workspace', marctlCaller: source })
         );
+        expect(requestNode.mock.calls.every(([, name]) => name === 'session.get')).toBe(true);
       }
       expect(secrets.resolve).not.toHaveBeenCalled();
+      expect(authorizedNode).not.toHaveBeenCalled();
     }
   );
 
@@ -1476,8 +1491,8 @@ describe('Workspace-bound marctl agents', () => {
     expect(requestNode).not.toHaveBeenCalled();
   });
 
-  it('preserves Node task-scope rejection and rejects replies without a compact view', async () => {
-    const { app, headers, requestNode } = await fixture();
+  it('preserves Server task-scope rejection without looking up the task on Node', async () => {
+    const { app, headers, automation, requestNode } = await fixture();
     const call = (taskId: string) =>
       app.inject({
         method: 'POST',
@@ -1485,15 +1500,11 @@ describe('Workspace-bound marctl agents', () => {
         headers,
         payload: { action: 'schedule.get', taskId }
       });
-    requestNode.mockRejectedValueOnce(new Error('SCHEDULE_NOT_FOUND'));
+    automation.mockRejectedValueOnce(new Error('SCHEDULE_NOT_FOUND'));
     const foreign = await call('foreign-task');
     expect(foreign.statusCode).toBe(404);
     expect(foreign.json().error.code).toBe('SCHEDULE_NOT_FOUND');
-    requestNode.mockResolvedValueOnce({ task: { objective: 'Do not disclose', ownerUserId: 99 } });
-    const legacy = await call('task-b');
-    expect(legacy.statusCode).toBe(409);
-    expect(legacy.json().error.code).toBe('CAPABILITY_VERSION_UNSUPPORTED');
-    expect(legacy.body).not.toContain('Do not disclose');
+    expect(requestNode).not.toHaveBeenCalled();
   });
 
   it.each(['send', 'start'] as const)(
