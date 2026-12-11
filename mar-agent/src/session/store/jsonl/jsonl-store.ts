@@ -1111,9 +1111,8 @@ export class JsonlSessionStore implements SessionStore {
     try {
       const meta = this.#shared.index.sessions.find((item) => item.id === sessionId);
       if (!meta) throw new AgentError('MAR_AGENT_SESSION_NOT_FOUND', 'Session was not found.');
-      const records = await this.read(sessionId);
-      if (records[0]?.type !== 'session.created')
-        throw new AgentError('MAR_AGENT_SESSION_CORRUPT', 'Session history is corrupt.');
+      // Maintenance already reconciled the metadata. Unlike rollback, clear retains no
+      // prefix, so rebuilding the baseline must not read the discarded transcript.
       const clearedAt = new Date().toISOString();
       const retained: SessionRecord[] = [
         {
@@ -1276,6 +1275,14 @@ export class JsonlSessionStore implements SessionStore {
         (result.status === 'committed' && result.recoveryRequired)
       ) {
         invalidate(result.error);
+      } else if (result.status === 'committed') {
+        // A retained writer can outlive clear. Drop the old state before readers resume,
+        // even if the committed replacement reports a later error.
+        const writer = shared.writerLeases.get(sessionId);
+        if (writer) {
+          delete writer.codeState;
+          delete writer.extensionCheckpoints;
+        }
       }
       if (result.status !== 'committed' || result.error !== undefined) throw result.error;
       shared.migrationFailures.delete(sessionId);
