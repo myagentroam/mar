@@ -672,6 +672,7 @@ function onLinkClick(event: MouseEvent): void {
 </template>
 
 <style scoped>
+/* The conversation owns the reading width; prose must fill the available row. */
 .agent-markdown {
   --markdown-copy-size: var(--mar-utility-control-size, 1.5rem);
   min-width: 0;
@@ -726,11 +727,6 @@ function onLinkClick(event: MouseEvent): void {
 
 .agent-markdown :deep(p) {
   margin: 0 0 0.65rem;
-}
-
-.agent-markdown :deep(> p),
-.agent-markdown :deep(> :is(ul, ol, blockquote):not(:has(:is(table, pre)))) {
-  max-inline-size: 76ch;
 }
 
 .agent-markdown :deep(> p:has(+ :is(ul, ol))) {
@@ -834,7 +830,7 @@ function onLinkClick(event: MouseEvent): void {
   padding: 0.45rem 0.7rem;
   text-align: left;
   vertical-align: top;
-  /* Tables own horizontal overflow; do not split identifiers to fit the prose width. */
+  /* Tables own horizontal overflow; do not split identifiers to fit the row. */
   overflow-wrap: normal;
 }
 

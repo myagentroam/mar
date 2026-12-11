@@ -385,13 +385,16 @@ for (const [name, theme, width] of [
       const widthOf = (child: Element | null) => child?.getBoundingClientRect().width;
       return {
         reply: element.getBoundingClientRect().width,
-        prose: widthOf(element.querySelector(':scope > p'))!,
+        prose: widthOf(element.querySelector(':scope > p')),
+        list: widthOf(element.querySelector(':scope > ol')),
+        quote: widthOf(element.querySelector(':scope > blockquote:not(:has([data-code-block]))')),
         code: widthOf(element.querySelector(':scope > [data-code-block]')),
         codeQuote: widthOf(element.querySelector(':scope > blockquote:has([data-code-block])'))
       };
     });
-    expect(widths.prose).toBeLessThanOrEqual(widths.reply);
-    if (name !== 'mobile') expect(widths.prose).toBeLessThan(widths.reply);
+    expect(widths.prose).toBeCloseTo(widths.reply, 0);
+    expect(widths.list).toBeCloseTo(widths.reply, 0);
+    expect(widths.quote).toBeCloseTo(widths.reply, 0);
     expect(widths.code).toBeCloseTo(widths.reply, 0);
     expect(widths.codeQuote).toBeCloseTo(widths.reply, 0);
     await timeline.screenshot({ path: testInfo.outputPath(`markdown-${name}.png`) });
