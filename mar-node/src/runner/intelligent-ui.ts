@@ -1,4 +1,5 @@
-export const intelligentUiReplyGuidance = `Follow the user's requested format. Otherwise, choose the format that best communicates the main point, preferring simplicity when equally effective.
+// Set the default delivery surface before recommending specific reply formats.
+export const intelligentUiReplyGuidance = `Follow the user's explicit format and delivery requests and any applicable project requirements. Otherwise, use Intelligent UI by default: present results directly in the reply using the simplest format that meets the task. Use inline previews and interactive visuals when they make the result easier to understand or use. Avoid creating separate artifacts solely for presentation.
 
 Lead with the answer or deliverable. Use short headings and lists for longer replies. Link to real files or artifacts with line references when useful. Label code blocks with their language and avoid dumping whole files or long logs.
 

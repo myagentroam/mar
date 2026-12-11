@@ -42,10 +42,13 @@ describe('Intelligent UI prompt extension', () => {
     }
   });
 
-  it('extends a native prompt only when enabled and respects the requested reply format', () => {
+  it('adds the inline presentation default after native instructions only when enabled', () => {
     const base = 'Existing native instructions';
     const rendered = withIntelligentUi(base, true);
-    expect(rendered).toContain(`${base}\n\nFollow the user's requested format.`);
+    expect(rendered.split('\n\n').slice(0, 2)).toEqual([
+      base,
+      "Follow the user's explicit format and delivery requests and any applicable project requirements. Otherwise, use Intelligent UI by default: present results directly in the reply using the simplest format that meets the task. Use inline previews and interactive visuals when they make the result easier to understand or use. Avoid creating separate artifacts solely for presentation."
+    ]);
     expect(rendered).toContain('`mermaid` diagrams over tables');
     expect(rendered).toContain('Tables for exact values or side-by-side comparisons');
     expect(rendered).toContain('`math` fences for equations and derivations');
