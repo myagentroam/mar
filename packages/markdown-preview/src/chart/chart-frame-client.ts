@@ -1,8 +1,7 @@
 /// <reference path="./chart-frame.d.ts" />
 import frameDocument from 'virtual:mar-vega-chart-frame';
-import { parseChartSpec } from './chart-spec.js';
 
-/** Owns the channel and time bound for a single mounted, opaque Vega-Lite frame. */
+/** Owns the bootstrap channel and layout of a single opaque Vega-Lite frame. */
 export function mountChartFrame(
   holder: HTMLElement,
   source: string,
@@ -12,17 +11,17 @@ export function mountChartFrame(
   ready: Promise<boolean>;
   dispose: () => void;
 } {
-  const spec = parseChartSpec(source);
   const frame = document.createElement('iframe');
   frame.title = label;
-  frame.sandbox.add('allow-scripts');
+  frame.sandbox.add('allow-scripts', 'allow-popups');
   frame.referrerPolicy = 'no-referrer';
+  frame.style.width = '100%';
+  frame.style.height = '300px';
   const channel = new MessageChannel();
   const styles = getComputedStyle(holder);
   const payload = {
-    spec,
+    source,
     scheme: dark ? 'dark' : 'light',
-    width: holder.clientWidth,
     foreground: styles.color,
     muted: styles.getPropertyValue('--mar-text-secondary').trim() || styles.color,
     border: styles.getPropertyValue('--mar-border-default').trim() || 'gray'
@@ -41,21 +40,22 @@ export function mountChartFrame(
     finish(false);
   }
   channel.port1.onmessage = ({ data }) => {
+    // The timeout covers frame startup, not Vega's compilation or external data requests.
+    if (data?.started === true) {
+      clearTimeout(timer);
+      return;
+    }
     if (
-      !Number.isInteger(data?.width) ||
-      data.width < 1 ||
-      data.width > 2_400 ||
-      !Number.isInteger(data?.height) ||
-      data.height < 1 ||
-      data.height > 1_800
+      (data?.height !== null && (!Number.isFinite(data?.height) || data.height < 0)) ||
+      (data?.width !== null && (!Number.isFinite(data?.width) || data.width < 0))
     ) {
       if (!mounted) dispose();
       return;
     }
     clearTimeout(timer);
     mounted = true;
-    frame.style.width = `${data.width}px`;
-    frame.style.height = `${data.height}px`;
+    frame.style.width = data.width === null ? '100%' : `${data.width}px`;
+    if (data.height !== null) frame.style.height = `${data.height}px`;
     finish(true);
   };
   frame.addEventListener(

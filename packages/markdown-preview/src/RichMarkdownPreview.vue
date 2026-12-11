@@ -386,44 +386,47 @@ function watchFencePreviews(
 
       try {
         const render = await load(dark);
-        for (const fence of fences) {
-          if (lifecycle.signal.aborted) return;
-          const source = fence.parentElement;
-          if (!source || !root.contains(source)) continue;
-          const holder = document.createElement('div');
-          holder.className = previewClass;
-          holder.dataset.previewPending = '';
-          source.before(holder);
-          previews.push({ holder, source });
-          try {
-            await render(fence.textContent ?? '', holder, lifecycle.signal);
+        // A frame waiting for its data must not block another fence in the same reply.
+        await Promise.all(
+          Array.from(fences, async (fence) => {
             if (lifecycle.signal.aborted) return;
-            // Keep the original code node as a reversible fallback, outside the preview.
-            delete holder.dataset.previewPending;
-            source.hidden = true;
-            // Only actual scroll areas join the tab order, including after resize or font load.
-            overflowObserver ??= new ResizeObserver((entries) => {
-              for (const { target } of entries) {
-                const node = target.closest<HTMLElement>(`.${previewClass}`);
-                if (!node) continue;
-                if (node.scrollWidth > node.clientWidth) {
-                  node.tabIndex = 0;
-                  node.setAttribute('role', 'group');
-                  node.setAttribute('aria-label', props.labels[label]);
-                } else {
-                  node.removeAttribute('tabindex');
-                  node.removeAttribute('role');
-                  node.removeAttribute('aria-label');
+            const source = fence.parentElement;
+            if (!source || !root.contains(source)) return;
+            const holder = document.createElement('div');
+            holder.className = previewClass;
+            holder.dataset.previewPending = '';
+            source.before(holder);
+            previews.push({ holder, source });
+            try {
+              await render(fence.textContent ?? '', holder, lifecycle.signal);
+              if (lifecycle.signal.aborted) return;
+              // Keep the original code node as a reversible fallback, outside the preview.
+              delete holder.dataset.previewPending;
+              source.hidden = true;
+              // Only actual scroll areas join the tab order, including after resize or font load.
+              overflowObserver ??= new ResizeObserver((entries) => {
+                for (const { target } of entries) {
+                  const node = target.closest<HTMLElement>(`.${previewClass}`);
+                  if (!node) continue;
+                  if (node.scrollWidth > node.clientWidth) {
+                    node.tabIndex = 0;
+                    node.setAttribute('role', 'group');
+                    node.setAttribute('aria-label', props.labels[label]);
+                  } else {
+                    node.removeAttribute('tabindex');
+                    node.removeAttribute('role');
+                    node.removeAttribute('aria-label');
+                  }
                 }
-              }
-            });
-            overflowObserver.observe(holder);
-            if (holder.firstElementChild) overflowObserver.observe(holder.firstElementChild);
-          } catch {
-            // Invalid source affects only this fence.
-            holder.remove();
-          }
-        }
+              });
+              overflowObserver.observe(holder);
+              if (holder.firstElementChild) overflowObserver.observe(holder.firstElementChild);
+            } catch {
+              // Invalid source affects only this fence.
+              holder.remove();
+            }
+          })
+        );
       } catch {
         // Unavailable renderer: the original code blocks are already visible.
       }

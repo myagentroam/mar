@@ -316,11 +316,11 @@ test('Vega-Lite reply fences support local tooltip, series selection and linked 
   page
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const externalRequests: string[] = [];
+  const dataRequests: string[] = [];
   page.on('request', (request) => {
-    if (/never-fetch-chart-data|vega.github.io/u.test(request.url()))
-      externalRequests.push(request.url());
+    if (/missing-chart-data|vega.github.io/u.test(request.url())) dataRequests.push(request.url());
   });
+  await page.route('**/missing-chart-data', (route) => route.abort());
   await page.goto(`${fixture.url}${entry}?chart-reply`);
   const rich = page.locator('#rich');
   const chartBlocks = rich.locator('[data-code-block]');
@@ -333,7 +333,10 @@ test('Vega-Lite reply fences support local tooltip, series selection and linked 
   const data = chart.locator('.mark-symbol.role-mark path');
   await expect(data).toHaveCount(8);
   await expect(chartBlocks.nth(0).locator('pre')).toBeHidden();
-  await expect(chartBlocks.nth(0).locator('iframe')).toHaveAttribute('sandbox', 'allow-scripts');
+  await expect(chartBlocks.nth(0).locator('iframe')).toHaveAttribute(
+    'sandbox',
+    'allow-scripts allow-popups'
+  );
   await expect(chartBlocks.nth(0).getByRole('button', { name: 'Copy code' })).toHaveCSS(
     'opacity',
     '0'
@@ -368,7 +371,7 @@ test('Vega-Lite reply fences support local tooltip, series selection and linked 
   await expect.poll(() => points.count()).toBeLessThan(8);
   expect(await points.count()).toBeGreaterThan(0);
   for (const i of [2, 3, 4, 5, 6]) await expect(chartBlocks.nth(i).locator('pre')).toBeVisible();
-  expect(externalRequests).toEqual([]);
+  expect(dataRequests).toEqual([new URL('/missing-chart-data', fixture.url).href]);
 
   await page.getByRole('button', { name: 'Replace diagrams' }).click();
   await expect(rich.locator('iframe')).toHaveCount(0);
@@ -394,9 +397,77 @@ test('Vega-Lite slider, dropdown and checkbox filter the chart using native cont
   await chart.getByRole('checkbox', { name: 'Show all' }).check();
   await expect(marks).toHaveCount(8);
   await expect(rich.locator('iframe')).toHaveCount(1);
-  await expect(rich.locator('pre').filter({ hasText: '"input":"file"' })).toBeVisible();
-  await expect(rich.locator('pre').filter({ hasText: 'length(datum.service)' })).toBeVisible();
-  await expect(rich.locator('pre').filter({ hasText: '"category":["red","blue"]' })).toBeVisible();
+});
+
+test('Standard Vega-Lite calculations, config and composition render; responsive charts keep controls on resize', async ({
+  page,
+  context
+}) => {
+  await page.setViewportSize({ width: 740, height: 844 });
+  await context.addCookies([{ url: fixture.url, name: 'workbench-auth', value: 'fixture-only' }]);
+  const dataRequests: { cookie?: string; referer?: string }[] = [];
+  let releaseData!: () => void;
+  const pendingData = new Promise<void>((resolve) => {
+    releaseData = resolve;
+  });
+  await page.route('**/slow-chart-data.json', async (route) => {
+    await pendingData;
+    await route.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: [{ day: 1, ms: 12 }]
+    });
+  });
+  await page.route('**/chart-data.json', async (route) => {
+    dataRequests.push(await route.request().allHeaders());
+    await route.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: [
+        { day: 1, ms: 19 },
+        { day: 2, ms: 31 }
+      ]
+    });
+  });
+  await page.goto(`${fixture.url}${entry}?chart-advanced`);
+  const frames = page.locator('#rich iframe');
+  const calculator = frames.nth(1).contentFrame();
+  const plot = calculator.locator('svg.marks');
+  const points = calculator.locator('.mark-symbol.role-mark path');
+  const slider = calculator.getByRole('slider', { name: /^Price/ });
+  try {
+    await expect(plot).toBeVisible();
+    await expect(
+      page.locator('#rich pre').filter({ hasText: 'slow-chart-data.json' })
+    ).toBeVisible();
+  } finally {
+    releaseData();
+  }
+  await expect(frames.nth(0).contentFrame().locator('.mark-symbol.role-mark path')).toHaveCount(1);
+  expect(await slider.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(
+    await slider.evaluate(() => innerHeight)
+  );
+  await expect(plot).toHaveCSS('background-color', 'rgb(255, 244, 224)');
+  await expect(
+    calculator.locator('.role-axis-label').getByText('$4', { exact: true })
+  ).toBeVisible();
+  await expect(points.last()).toHaveAttribute('aria-label', /cost: 12/u);
+  await slider.press('End');
+  await expect(points.last()).toHaveAttribute('aria-label', /cost: 48/u);
+  const wide = (await plot.boundingBox())!.width;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(async () => (await plot.boundingBox())!.width).toBeLessThan(wide - 200);
+  await expect(slider).toHaveValue('8');
+  await expect(points.last()).toHaveAttribute('aria-label', /cost: 48/u);
+  await expect(frames.nth(2).contentFrame().locator('.mark-line.role-mark path')).toHaveCount(2);
+  const remotePoints = frames.nth(3).contentFrame().locator('.mark-symbol.role-mark path');
+  await expect(remotePoints).toHaveCount(2);
+  expect(dataRequests).toHaveLength(1);
+  expect(dataRequests[0]!.cookie).toBeUndefined();
+  expect(dataRequests[0]!.referer).toBeUndefined();
+  await context.route('**/chart-link', (route) => route.fulfill({ body: 'Details' }));
+  const [popup] = await Promise.all([page.waitForEvent('popup'), remotePoints.first().click()]);
+  await expect(popup).toHaveURL(new URL('/chart-link', fixture.url).href);
+  await expect(page.locator('#rich')).toBeVisible();
+  await popup.close();
 });
 
 test('Wide formulas are reachable and scrollable by keyboard on narrow screens', async ({

@@ -141,7 +141,7 @@
         fence('vega-lite', linkedChart),
         fence('json', legendChart),
         '~~~vega-lite\nNot valid JSON\n~~~',
-        fence('vega-lite', { ...legendChart, data: { url: '/never-fetch-chart-data' } }),
+        fence('vega-lite', { ...legendChart, data: { url: '/missing-chart-data' } }),
         fence('vega-lite', { ...legendChart, mark: 'unsupported-mark' }),
         `~~~vega-lite\n${JSON.stringify(legendChart)}`
       ].join('\n\n');
@@ -164,19 +164,44 @@
         transform: [{ filter: 'datum.ms >= limit && (allServices || datum.service === series)' }],
         encoding: axes
       };
-      const controlReply = [
-        fence('vega-lite', { ...controlsChart, config: { view: { stroke: null } } }),
+      const controlReply = fence('vega-lite', controlsChart);
+      const calculator = {
+        width: 'container',
+        height: 'container',
+        data: { sequence: { start: 0, stop: 4, as: 'requests' } },
+        params: [
+          { name: 'price', value: 2, bind: { input: 'range', name: 'Price', min: 1, max: 8 } },
+          { name: 'factor', expr: 'price * 2' }
+        ],
+        transform: [{ calculate: 'datum.requests * factor', as: 'cost' }],
+        mark: { type: 'point', filled: true },
+        encoding: {
+          x: { field: 'requests', type: 'quantitative' },
+          y: { field: 'cost', type: 'quantitative', axis: { labelExpr: "'$' + datum.label" } },
+          color: { value: '#9944cc' }
+        },
+        config: { view: { stroke: null }, background: '#fff4e0' }
+      };
+      const advancedReply = [
         fence('vega-lite', {
-          ...controlsChart,
-          params: [{ name: 'unsafe', bind: { input: 'file' } }]
+          data: { url: `${location.origin}/slow-chart-data.json` },
+          mark: 'point',
+          encoding: axes
+        }),
+        fence('vega-lite', calculator),
+        fence('vega-lite', {
+          data: { values },
+          facet: { field: 'service' },
+          spec: {
+            mark: 'line',
+            transform: [{ regression: 'ms', on: 'day', groupby: ['service'] }],
+            encoding: axes
+          }
         }),
         fence('vega-lite', {
-          ...controlsChart,
-          transform: [{ filter: 'length(datum.service) > 0' }]
-        }),
-        fence('vega-lite', {
-          ...controlsChart,
-          config: { range: { category: ['red', 'blue'] } }
+          data: { url: `${location.origin}/chart-data.json` },
+          mark: 'point',
+          encoding: { ...axes, href: { value: `${location.origin}/chart-link` } }
         })
       ].join('\n\n');
       createApp({
@@ -204,7 +229,9 @@
                   ? chartReply
                   : query.has('chart-controls')
                     ? controlReply
-                    : content
+                    : query.has('chart-advanced')
+                      ? advancedReply
+                      : content
           );
           let finishOriginalImage;
           const text = `@@ -1 +1 @@\n-${original}\n+${updated}\n`;

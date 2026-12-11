@@ -1,27 +1,31 @@
-import { parse, View } from 'vega';
+import { loader, parse, View } from 'vega';
 import { expressionInterpreter } from 'vega-interpreter';
 import { compile, type TopLevelSpec } from 'vega-lite';
 
 interface ChartInput {
-  spec: TopLevelSpec;
+  source: string;
   foreground: string;
   muted: string;
   border: string;
   scheme: 'light' | 'dark';
-  width: number;
 }
 
-// The frame has an opaque origin and a deny-all resource policy. Keep all interaction local.
+// Owns the Vega view and its native resize events inside the opaque frame, not in the workbench.
 window.addEventListener('message', receiveChart);
 function receiveChart(event: MessageEvent<ChartInput>): void {
   if (event.source !== window.parent || event.ports.length !== 1) return;
   window.removeEventListener('message', receiveChart);
-  void showChart(event.data, event.ports[0]!);
+  const port = event.ports[0]!;
+  port.postMessage({ started: true });
+  void showChart(event.data, port);
 }
 
 async function showChart(input: ChartInput, port: MessagePort): Promise<void> {
   let view: View | undefined;
   try {
+    const inputSpec = JSON.parse(input.source) as TopLevelSpec;
+    const fitWidth = 'width' in inputSpec && inputSpec.width === 'container';
+    const fitHeight = 'height' in inputSpec && inputSpec.height === 'container';
     const tooltip = document.createElement('div');
     tooltip.setAttribute('role', 'tooltip');
     tooltip.hidden = true;
@@ -32,14 +36,28 @@ async function showChart(input: ChartInput, port: MessagePort): Promise<void> {
     document.body.style.color = input.foreground;
     const controlStyles = document.createElement('style');
     controlStyles.textContent =
-      '.vega-bindings { display:flex; flex-wrap:wrap; gap:.4rem .9rem; font: .875rem system-ui; padding: .4rem; max-width: min(100%, 90vw); } .vega-bind label { display:inline-flex; flex-wrap:wrap; gap:.35rem; align-items:center; } .vega-bind input[type=range] { max-width: 46vw; }';
+      '.vega-bindings:not(:empty) { display:flex; flex-wrap:wrap; gap:.4rem .9rem; font: .875rem system-ui; padding: .4rem; max-width: min(100%, 90vw); } .vega-bind label { display:inline-flex; flex-wrap:wrap; gap:.35rem; align-items:center; } .vega-bind input[type=range] { max-width: 46vw; }';
     document.head.append(controlStyles);
+    const layout = document.createElement('div');
     const container = document.createElement('div');
-    container.style.inlineSize = 'max-content';
-    document.body.append(container, tooltip);
+    const controls = document.createElement('div');
+    controls.className = 'vega-bindings';
+    // The frame sizes the plot's container; native bindings keep their own row outside the plot.
+    layout.style.inlineSize = fitWidth ? '100%' : 'max-content';
+    if (fitHeight) {
+      Object.assign(layout.style, {
+        display: 'grid',
+        gridTemplateColumns: 'minmax(0, 1fr)',
+        gridTemplateRows: 'minmax(0, 1fr) auto',
+        blockSize: '100vh'
+      });
+    }
+    layout.append(container, controls);
+    document.body.append(layout, tooltip);
     const config = {
+      background: 'transparent',
       view: {
-        continuousWidth: Math.max(120, Math.min(input.width - 68, 560)),
+        continuousWidth: Math.max(120, Math.min(innerWidth - 68, 560)),
         continuousHeight: 200
       },
       axis: {
@@ -53,16 +71,27 @@ async function showChart(input: ChartInput, port: MessagePort): Promise<void> {
       title: { color: input.foreground },
       text: { color: input.foreground }
     };
-    const spec = compile(input.spec, { config }).spec;
-    const blocked = async () => {
-      throw new Error('Chart resources are disabled');
+    const spec = compile(inputSpec, { config }).spec;
+    const resources = loader({
+      http: { credentials: 'omit', referrerPolicy: 'no-referrer' },
+      target: '_blank'
+    });
+    const load = resources.load.bind(resources);
+    let loadFailed = false;
+    resources.load = async (uri, options) => {
+      try {
+        return await load(uri, options);
+      } catch (error) {
+        loadFailed = true;
+        throw error;
+      }
     };
     view = new View(parse(spec, undefined, { ast: true }), {
       container,
-      background: 'transparent',
+      bind: controls,
       renderer: 'svg',
       expr: expressionInterpreter,
-      loader: { load: blocked, sanitize: blocked, http: blocked, file: blocked },
+      loader: resources,
       tooltip: (_handler, event, _item, value: unknown) => {
         tooltip.hidden = value === null || value === undefined;
         if (tooltip.hidden) return;
@@ -78,12 +107,17 @@ async function showChart(input: ChartInput, port: MessagePort): Promise<void> {
       }
     });
     await view.runAsync();
+    // Vega warns and renders an empty chart on a failed data request; keep the source visible instead.
+    if (loadFailed) throw new Error('Chart data unavailable');
     function reportSize(): void {
-      port.postMessage({ width: container.offsetWidth, height: container.offsetHeight });
+      port.postMessage({
+        width: fitWidth ? null : layout.offsetWidth,
+        height: fitHeight ? null : layout.offsetHeight
+      });
     }
     reportSize();
     const sizeObserver = new ResizeObserver(reportSize);
-    sizeObserver.observe(container);
+    sizeObserver.observe(layout);
     window.addEventListener(
       'pagehide',
       () => {
