@@ -87,6 +87,53 @@ describe('Node automation execution admission', () => {
     expect(f.release).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])(
+    're-enters admission after cancellation and honors fencing (%s)',
+    async (fenced) => {
+      const f = fixture(database);
+      const dispatch = { ...f.dispatch, source: 'timed' } as const;
+      const admission = new AutomationExecutionAdmission(f.options);
+      const old = new AbortController();
+      const entered = Promise.withResolvers<void>();
+      const cleanup = Promise.withResolvers<void>();
+      f.submit.mockImplementationOnce(async () => {
+        entered.resolve();
+        await cleanup.promise;
+        old.signal.throwIfAborted();
+        throw new Error('UNEXPECTED_SUBMISSION');
+      });
+      const first = expect(admission.execute(dispatch, old.signal)).rejects.toThrow('Cancelled');
+      await entered.promise;
+      old.abort(new Error('Cancelled'));
+      const signal = new AbortController().signal;
+      const retries = Promise.all([
+        admission.execute(dispatch, signal),
+        admission.execute(dispatch, signal)
+      ]);
+      void retries.catch(() => undefined);
+      expect(f.authorize).toHaveBeenCalledOnce();
+      if (fenced) expect(admission.fence(dispatch.executionId).state).toBe('FENCED');
+      cleanup.resolve();
+      await first;
+      expect(f.release).toHaveBeenCalledOnce();
+      if (fenced) {
+        await expect(retries).rejects.toThrow('SCHEDULE_TASK_CHANGED');
+        expect(f.authorize).toHaveBeenCalledOnce();
+        expect(f.permit).not.toHaveBeenCalled();
+        return;
+      }
+      const receipts = await retries;
+      expect(receipts[0]).toMatchObject({
+        executionId: f.dispatch.executionId,
+        state: 'SUBMITTED',
+        runId: f.runId
+      });
+      expect(receipts[1]).toEqual(receipts[0]);
+      expect(f.authorize).toHaveBeenCalledTimes(2);
+      expect(f.permit).toHaveBeenCalledOnce();
+    }
+  );
+
   it('fences an in-flight permit before the Session can accept it', async () => {
     const f = fixture(database);
     const admission = new AutomationExecutionAdmission(f.options);

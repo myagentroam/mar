@@ -260,7 +260,7 @@ export async function composeServerApplication(
     });
     constructedAutomationSessionPins = automationSessionPins;
     const automationChanged = (scope: { nodeId: string; workspaceId: string }) => {
-      automationScheduler.changed();
+      automationScheduler.changed(scope.nodeId);
       automationSessionPins.changed();
       invalidateAutomations(scope);
     };
@@ -342,7 +342,7 @@ export async function composeServerApplication(
             throw error;
           }
         },
-        automationAvailabilityChanged: () => automationScheduler.changed(),
+        automationAvailabilityChanged: (nodeId) => automationScheduler.changed(nodeId),
         checkAutomationSessionPin: (nodeId, { workspaceId, sessionId, receiptId }) =>
           automationStore.checkSessionPin({ nodeId, workspaceId }, sessionId, receiptId),
         automationSessionRemoved: async (nodeId, workspaceId, sessionId) => {

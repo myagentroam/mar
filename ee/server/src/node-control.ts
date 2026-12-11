@@ -155,7 +155,7 @@ export interface NodeControlConsumers extends NodeMessageConsumers {
     nodeId: string,
     notification: import('@myagentroam/protocol').AutomationNotification
   ) => Promise<void>;
-  readonly automationAvailabilityChanged?: () => void;
+  readonly automationAvailabilityChanged?: (nodeId: string) => void;
   readonly checkAutomationSessionPin?: (
     nodeId: string,
     address: AutomationSessionPinCheck
@@ -397,7 +397,7 @@ export class NodeControl extends NodeIdentityControl {
       this.browser?.revokeNode(nodeId);
     }
     this.runtimeCredentials.activateNodeConnection(nodeId);
-    this.consumers.automationAvailabilityChanged?.();
+    this.consumers.automationAvailabilityChanged?.(nodeId);
     this.workbenchRelay.broadcast({
       type: 'node',
       nodeId,
@@ -463,7 +463,7 @@ export class NodeControl extends NodeIdentityControl {
   ): Promise<void> {
     // Pending Relay handshakes may predate the first capability report.
     if (this.isNodeUpgradeOnly(nodeId)) this.dataRelay.disconnectNode(nodeId);
-    this.consumers.automationAvailabilityChanged?.();
+    this.consumers.automationAvailabilityChanged?.(nodeId);
     const generation = this.nodeCapabilities(nodeId)?.remoteDesktop?.nodeGeneration;
     if (generation) {
       this.desktopDirect.retireOtherGenerations(nodeId, generation);
@@ -528,7 +528,7 @@ export class NodeControl extends NodeIdentityControl {
   protected override onNodeDisconnected(nodeId: string): void {
     this.dataRelay.disconnectNode(nodeId);
     this.fileRelay.disconnectNode(nodeId);
-    this.consumers.automationAvailabilityChanged?.();
+    this.consumers.automationAvailabilityChanged?.(nodeId);
     this.browser?.revokeNode(nodeId);
     this.directTransfers.revokeNode(nodeId, 'DIRECT_NODE_OFFLINE');
     this.terminalDirect.revokeNode(nodeId, 'NODE_OFFLINE');
@@ -1167,7 +1167,7 @@ export class NodeControl extends NodeIdentityControl {
     if (envelope.type === 'automation.execution.wake') {
       if (socket !== this.automationConnection(nodeId)) return true;
       if (envelope.payload !== null) this.sendError(socket, 'MESSAGE_INVALID', envelope.id);
-      else this.consumers.automationAvailabilityChanged?.();
+      else this.consumers.automationAvailabilityChanged?.(nodeId);
       return true;
     }
     if (envelope.type === 'automation.execution.fact') {

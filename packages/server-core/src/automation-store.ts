@@ -24,6 +24,8 @@ import { readManagementPage } from './management-pagination.js';
 import type { AutomationWebhookScope } from './automation-webhook-store.js';
 
 const timedTriggerKey = (dueAt: number) => `t:${dueAt}`;
+const availableNodes = (busyNodes: readonly string[]) =>
+  busyNodes.length ? ` AND task.node_id NOT IN (${busyNodes.map(() => '?').join(',')})` : '';
 
 async function assertNoPendingAdmission(connection: PoolConnection, id: string): Promise<void> {
   const [admitting] = await connection.execute<RowDataPacket[]>(
@@ -993,34 +995,44 @@ export class AutomationStore {
     );
   }
 
-  async due(at: number, limit: number): Promise<AutomationTask[]> {
+  async due(
+    at: number,
+    limit: number,
+    busyNodes: readonly string[] = []
+  ): Promise<AutomationTask[]> {
     const [rows] = await this.pool.query<TaskRow[]>(
-      `SELECT * FROM workspace_automations WHERE next_run_at<=? AND enabled=1
+      `SELECT task.* FROM workspace_automations task
+       WHERE next_run_at<=? AND enabled=1${availableNodes(busyNodes)}
        ORDER BY next_run_at,id LIMIT ?`,
-      [at, limit]
+      [at, ...busyNodes, limit]
     );
     return rows.map(fromRow);
   }
 
-  async nextWake(): Promise<number | null> {
+  async nextWake(busyNodes: readonly string[] = []): Promise<number | null> {
+    const available = availableNodes(busyNodes);
     const [rows] = await this.pool.execute<(RowDataPacket & { wake_at: number | null })[]>(
       `SELECT MIN(deadline) AS wake_at FROM (
-         SELECT MIN(next_run_at) AS deadline FROM workspace_automations WHERE enabled=1
+         SELECT MIN(next_run_at) AS deadline FROM workspace_automations task WHERE enabled=1${available}
          UNION ALL
-         SELECT MIN(expires_at) AS deadline FROM workspace_automation_runs WHERE status='WAITING'
-       ) AS deadlines`
+         SELECT MIN(occurrence.expires_at) AS deadline FROM workspace_automation_runs occurrence
+         JOIN workspace_automations task ON task.id=occurrence.task_id AND task.revision=occurrence.revision
+         WHERE occurrence.status='WAITING'${available}
+       ) AS deadlines`,
+      [...busyNodes, ...busyNodes]
     );
     return rows[0]?.wake_at == null ? null : Number(rows[0].wake_at);
   }
 
-  async waiting(): Promise<AutomationClaim[]> {
+  async waiting(busyNodes: readonly string[] = []): Promise<AutomationClaim[]> {
     const [rows] = await this.pool.execute<WaitingRow[]>(
       `SELECT task.*, occurrence.id AS occurrence_id, occurrence.due_at AS occurrence_due_at,
        occurrence.expires_at AS occurrence_expires_at,
        JSON_EXTRACT(occurrence.snapshot, '$.matchedTriggers') AS matched_triggers
        FROM workspace_automation_runs occurrence JOIN workspace_automations task ON task.id=occurrence.task_id
-       WHERE occurrence.status='WAITING' AND task.revision=occurrence.revision
-       ORDER BY occurrence.due_at,task.id`
+       WHERE occurrence.status='WAITING' AND task.revision=occurrence.revision${availableNodes(busyNodes)}
+       ORDER BY occurrence.due_at,task.id`,
+      [...busyNodes]
     );
     return rows.map((row) => ({
       id: row.occurrence_id,

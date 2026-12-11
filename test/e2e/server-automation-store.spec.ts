@@ -29,11 +29,13 @@ test('Server automation owns the cursor, revision and deletion without a Node co
       await connection.query('CREATE TABLE users (id BIGINT PRIMARY KEY)');
       await connection.query('INSERT INTO users VALUES (1),(2)');
       await connection.query('CREATE TABLE nodes (id VARCHAR(128) PRIMARY KEY)');
-      await connection.query("INSERT INTO nodes VALUES ('node')");
+      await connection.query("INSERT INTO nodes VALUES ('node'),('independent')");
       await connection.query(
         'CREATE TABLE workspaces (workspace_id VARCHAR(128) PRIMARY KEY,node_id VARCHAR(128) NOT NULL)'
       );
-      await connection.query("INSERT INTO workspaces VALUES ('workspace','node')");
+      await connection.query(
+        "INSERT INTO workspaces VALUES ('workspace','node'),('other-workspace','independent')"
+      );
       await CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 41)!.up(connection);
       await CORE_MYSQL_MIGRATIONS.find(({ version }) => version === 49)!.up(connection);
       await connection.query(`INSERT INTO scheduled_task_index
@@ -76,6 +78,8 @@ test('Server automation owns the cursor, revision and deletion without a Node co
     });
     expect(await store.taskPage([scope], { ownerUserId: 2 }, page)).toMatchObject({ total: 0 });
     expect(await store.due(now, 10)).toEqual([task]);
+    expect(await store.due(now, 10, [scope.nodeId])).toEqual([]);
+    expect(await store.nextWake([scope.nodeId])).toBeNull();
     const claims = await Promise.all([
       store.claimTimed(scope, task.id, task.revision, now),
       store.claimTimed(scope, task.id, task.revision, now)
@@ -90,7 +94,17 @@ test('Server automation owns the cursor, revision and deletion without a Node co
     expect(await store.nextWake()).toBeNull();
     await store.defer(claimed[0]!, 'SCHEDULE_SESSION_BUSY');
     expect(await store.waiting()).toMatchObject([{ id: claimed[0]!.id, matchedTriggers: [0] }]);
+    expect(await store.waiting([scope.nodeId])).toEqual([]);
     expect(await store.nextWake()).toBe(now + 300_000);
+    const independent = await store.create({
+      ...task,
+      nodeId: 'independent',
+      workspaceId: 'other-workspace',
+      triggers: [{ kind: 'once', date: '2026-12-11', time: '00:15' }]
+    });
+    expect(await store.nextWake([scope.nodeId])).toBe(independent.nextRunAt);
+    expect(await store.due(independent.nextRunAt!, 1, [scope.nodeId])).toEqual([independent]);
+    await store.remove(independent, independent.id, independent.revision);
     const proposal = await store.propose(scope, task.id, task.revision, 2, { name: 'Renamed' });
     expect(await store.proposals(scope, task.id)).toMatchObject([{ id: proposal.proposalId }]);
     expect(

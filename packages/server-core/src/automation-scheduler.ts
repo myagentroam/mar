@@ -36,12 +36,26 @@ interface AutomationSchedulerOptions {
   readonly now?: () => number;
 }
 
+interface TimedCandidate {
+  readonly task: AutomationClaim['task'];
+  readonly dueAt: number;
+  readonly claim?: AutomationClaim;
+}
+
+interface TimedLane {
+  changed: boolean;
+  readonly done: Promise<void>;
+}
+
 const BATCH_SIZE = 32;
+const MAX_TIMED_NODES = 8;
 const MINUTE = 60_000;
 const STORE_RETRY_MS = 5_000;
+const DISPATCH_RETRY_MS = 5_000;
 const unavailable = new Set([
   'NODE_OFFLINE',
   'NODE_CONNECTION_REPLACED',
+  'NODE_REQUEST_TIMEOUT',
   'SCHEDULE_CONTROL_UNAVAILABLE',
   'SCHEDULE_SERVER_UNAVAILABLE',
   'SCHEDULE_SERVER_STOPPED',
@@ -61,11 +75,14 @@ export class AutomationScheduler {
   readonly #now: () => number;
   readonly #stopSignal = new AbortController();
   readonly #webhooks = new Set<Promise<unknown>>();
+  readonly #timed = new Map<string, TimedLane>();
+  readonly #deferred = new Map<string, { nodeId: string; until: number }>();
   #startedAt: number | undefined;
   #ready = false;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #active: Promise<void> | undefined;
   #wake = false;
+  #storeRetryAt = 0;
 
   constructor(private readonly options: AutomationSchedulerOptions) {
     this.#now = options.now ?? Date.now;
@@ -87,11 +104,19 @@ export class AutomationScheduler {
     } finally {
       this.#active = undefined;
     }
-    this.changed();
+    this.#requestPass();
   }
 
-  changed(): void {
+  changed(nodeId: string): void {
     if (!this.#ready || this.#stopSignal.signal.aborted) return;
+    const lane = this.#timed.get(nodeId);
+    if (lane !== undefined) lane.changed = true;
+    for (const [id, waiting] of this.#deferred)
+      if (waiting.nodeId === nodeId) this.#deferred.delete(id);
+    this.#requestPass();
+  }
+
+  #requestPass(): void {
     this.#wake = true;
     if (this.#active === undefined) this.#arm(this.#now());
   }
@@ -103,7 +128,11 @@ export class AutomationScheduler {
   }
 
   async drain(): Promise<void> {
-    await Promise.allSettled([this.#active, ...this.#webhooks]);
+    await Promise.allSettled([
+      this.#active,
+      ...Array.from(this.#timed.values(), ({ done }) => done),
+      ...this.#webhooks
+    ]);
   }
 
   webhook(scope: AutomationWebhookScope, delivery: AutomationWebhookDelivery) {
@@ -124,7 +153,10 @@ export class AutomationScheduler {
   #arm(at: number): void {
     clearTimeout(this.#timer);
     if (this.#stopSignal.signal.aborted) return;
-    const delay = Math.min(2_147_483_647, Math.max(0, at - this.#now()));
+    const delay = Math.min(
+      2_147_483_647,
+      Math.max(0, Math.max(at, this.#storeRetryAt) - this.#now())
+    );
     this.#timer = setTimeout(() => {
       this.#timer = undefined;
       this.#tick();
@@ -138,8 +170,8 @@ export class AutomationScheduler {
     this.#active = task.then(
       (next) => this.#settled(next),
       () => {
-        this.options.onError();
-        this.#settled(this.#now() + STORE_RETRY_MS);
+        this.#storeFailed();
+        this.#settled(this.#storeRetryAt);
       }
     );
   }
@@ -150,36 +182,89 @@ export class AutomationScheduler {
     else if (next !== null) this.#arm(next);
   }
 
+  #storeFailed(): void {
+    this.#storeRetryAt = this.#now() + STORE_RETRY_MS;
+    this.options.onError();
+  }
+
   async #runDue(): Promise<number | null> {
     const { store } = this.options;
     const signal = this.#stopSignal.signal;
-    const pending = (await store.waiting()).map((claim) => ({
+    if (signal.aborted || this.#timed.size === MAX_TIMED_NODES) return null;
+    // Keep this snapshot for both reads. A lane that finishes during selection
+    // requests another pass; its older tasks must not be overtaken by this pass.
+    const activeNodes = [...this.#timed.keys()];
+    const busy = new Set(activeNodes);
+    const pending = (await store.waiting(activeNodes)).map((claim) => ({
       task: claim.task,
       dueAt: claim.dueAt,
       claim
     }));
-    const due = (await store.due(this.#now(), BATCH_SIZE)).flatMap((task) =>
-      task.nextRunAt === null ? [] : [{ task, dueAt: task.nextRunAt, claim: undefined }]
+    if (signal.aborted) return null;
+    const now = this.#now();
+    for (const [id, { until }] of this.#deferred) if (until <= now) this.#deferred.delete(id);
+    const due = (await store.due(now, BATCH_SIZE, activeNodes)).flatMap((task) =>
+      task.nextRunAt === null ? [] : [{ task, dueAt: task.nextRunAt }]
     );
     // A waiting claim and a newly due task compete for the same Session using the same order.
-    type Candidate = (typeof pending)[number] | (typeof due)[number];
-    const order = (a: Candidate, b: Candidate) =>
+    const order = (a: TimedCandidate, b: TimedCandidate) =>
       a.dueAt - b.dueAt || (a.task.id < b.task.id ? -1 : a.task.id > b.task.id ? 1 : 0);
     const boundary = due.length === BATCH_SIZE ? due.at(-1) : undefined;
     // A full batch can hide newly due tasks earlier than a waiting claim.
     const candidates = [
-      ...pending.filter((candidate) => boundary === undefined || order(candidate, boundary) <= 0),
+      ...pending.filter(
+        (candidate) =>
+          !this.#deferred.has(candidate.claim.id) &&
+          (boundary === undefined || order(candidate, boundary) <= 0)
+      ),
       ...due
     ].sort(order);
-    for (const { task, dueAt, claim: waiting } of candidates) {
+    for (const candidate of candidates) {
       if (signal.aborted) return null;
-      const claim = waiting ?? (await store.claimTimed(task, task.id, task.revision, dueAt));
-      if (claim !== undefined) await this.#submit(claim);
+      if (this.#timed.size === MAX_TIMED_NODES) return null;
+      const { nodeId } = candidate.task;
+      if (busy.has(nodeId)) continue;
+      busy.add(nodeId);
+      // The lane covers claiming through receipt settlement, not the lifetime of a Run.
+      const lane: TimedLane = {
+        changed: false,
+        done: Promise.resolve()
+          .then(() => this.#runTimed(candidate, lane))
+          .then(
+            () => this.#releaseNode(nodeId),
+            () => {
+              this.#storeFailed();
+              this.#releaseNode(nodeId);
+            }
+          )
+      };
+      this.#timed.set(nodeId, lane);
     }
-    return signal.aborted ? null : boundary === undefined ? store.nextWake() : this.#now();
+    if (signal.aborted || this.#timed.size === MAX_TIMED_NODES) return null;
+    if (boundary !== undefined) return this.#now();
+    let next = await store.nextWake([...busy]);
+    for (const { task, claim } of pending) {
+      if (busy.has(task.nodeId)) continue;
+      const retryAt = this.#deferred.get(claim.id)?.until;
+      if (retryAt !== undefined && (next === null || retryAt < next)) next = retryAt;
+    }
+    return next;
   }
 
-  async #submit(claim: AutomationClaim): Promise<void> {
+  async #runTimed({ task, dueAt, claim: waiting }: TimedCandidate, lane: TimedLane): Promise<void> {
+    if (this.#stopSignal.signal.aborted) return;
+    const claim =
+      waiting ?? (await this.options.store.claimTimed(task, task.id, task.revision, dueAt));
+    lane.changed = false;
+    if (claim !== undefined) await this.#submit(claim, lane);
+  }
+
+  #releaseNode(nodeId: string): void {
+    this.#timed.delete(nodeId);
+    if (!this.#stopSignal.signal.aborted) this.#requestPass();
+  }
+
+  async #submit(claim: AutomationClaim, lane?: TimedLane): Promise<void> {
     const { store } = this.options;
     const signal = this.#stopSignal.signal;
     const isWebhook = claim.delivery !== undefined;
@@ -212,10 +297,23 @@ export class AutomationScheduler {
         await store.closeUnaccepted(claim, 'FAILED', 'SCHEDULE_SUBMISSION_OUTCOME_UNKNOWN');
       else if (isWebhook) await store.releaseWebhook(claim);
       else {
-        const code = failureCode(error);
-        if (grace !== null && this.#now() < grace && unavailable.has(code))
+        const failure = failureCode(error);
+        const code =
+          signal.aborted && failure === 'NODE_REQUEST_CANCELLED'
+            ? 'SCHEDULE_SERVER_STOPPED'
+            : failure;
+        const now = this.#now();
+        if (grace !== null && now < grace && unavailable.has(code)) {
           await store.defer(claim, code);
-        else await store.closeUnaccepted(claim, 'SKIPPED', code);
+          // Refilling a free lane is not a Node availability event. Only timeouts
+          // need a timed retry when the connection stayed open and sent no wake.
+          if (!lane?.changed)
+            this.#deferred.set(claim.id, {
+              nodeId: claim.task.nodeId,
+              until:
+                code === 'NODE_REQUEST_TIMEOUT' ? Math.min(grace, now + DISPATCH_RETRY_MS) : grace
+            });
+        } else await store.closeUnaccepted(claim, 'SKIPPED', code);
       }
       if (isWebhook) throw error;
     } finally {

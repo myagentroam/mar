@@ -26,21 +26,34 @@ interface AutomationAdmissionOptions {
 
 /** Owns durable once-only admission for Server dispatches. Session owns queueing and Runs. */
 export class AutomationExecutionAdmission {
-  readonly #pending = new Map<string, Promise<AutomationReceipt>>();
+  readonly #pending = new Map<
+    string,
+    { readonly signal: AbortSignal; readonly result: Promise<AutomationReceipt> }
+  >();
 
   constructor(private readonly options: AutomationAdmissionOptions) {}
 
-  execute(dispatch: AutomationDispatch, signal: AbortSignal): Promise<AutomationReceipt> {
+  async execute(dispatch: AutomationDispatch, signal: AbortSignal): Promise<AutomationReceipt> {
     const { executionId } = dispatch;
-    const pending = this.#pending.get(executionId);
-    if (pending !== undefined) return pending;
-    const attempt = this.#execute(dispatch, signal);
-    this.#pending.set(executionId, attempt);
-    return attempt.finally(() => this.#pending.delete(executionId));
+    for (;;) {
+      signal.throwIfAborted();
+      const pending = this.#pending.get(executionId);
+      if (pending === undefined) {
+        const result = this.#execute(dispatch, signal).finally(() =>
+          this.#pending.delete(executionId)
+        );
+        this.#pending.set(executionId, { signal, result });
+        return result;
+      }
+      if (dispatch.source !== 'timed' || !pending.signal.aborted) return pending.result;
+      // A timed retry can arrive before the cancelled request releases its resources.
+      // Join that cleanup, then re-enter through the same receipt/fence check with a live signal.
+      await pending.result.catch(() => undefined);
+    }
   }
 
   async drain(): Promise<void> {
-    await Promise.allSettled(this.#pending.values());
+    await Promise.allSettled(Array.from(this.#pending.values(), ({ result }) => result));
   }
 
   hasPendingAdmissions(): boolean {
