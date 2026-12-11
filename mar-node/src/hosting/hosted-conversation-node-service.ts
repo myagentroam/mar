@@ -1341,6 +1341,7 @@ export class HostedConversationNodeService {
 }
 
 interface HostedRequestPayload {
+  readonly intelligentUi?: boolean;
   readonly searchBackendAvailable?: boolean;
   readonly usageGrant?: import('@myagentroam/protocol').ModelUsageGrant;
   readonly compact?: unknown;
@@ -1366,6 +1367,7 @@ function hostedRequest(raw: unknown): HostedRequestPayload {
     __marAgentCompact,
     __marAgentRuntimeScopeId,
     __searchBackendAvailable,
+    __intelligentUi,
     __workspaceWatchSessionHash,
     __templateDeleted,
     __sourceTemplateId,
@@ -1393,6 +1395,7 @@ function hostedRequest(raw: unknown): HostedRequestPayload {
     throw new Error('HOSTED_CONVERSATION_NOT_AUTHORIZED');
   return {
     data,
+    ...(__intelligentUi === true ? { intelligentUi: true } : {}),
     ...(__searchBackendAvailable === undefined
       ? {}
       : { searchBackendAvailable: __searchBackendAvailable }),

@@ -1,7 +1,7 @@
 import { modelUsageGrantSchema, usageCountSchema } from './model-usage.js';
 import { personalGitRuntimeSchema } from './git-identity.js';
 import { z } from 'zod';
-import { scheduledTasksCapabilitySchema } from './scheduled-time.js';
+import { automationExecutionCapabilitySchema } from './automation-dispatch.js';
 import { fileChangeDiffSchema } from './tool-result-resource.js';
 export * from './tool-result-resource.js';
 import { resourceOwnershipSchema, type ResourceOwnership } from './enterprise.js';
@@ -18,6 +18,8 @@ export const XAI_SUBSCRIPTION_BASE_URL = XAI_SUBSCRIPTION_PROXY_BASE_URL;
 export * from './composer-tags.js';
 export * from './session-shares.js';
 export * from './scheduled-time.js';
+export * from './automation-dispatch.js';
+export * from './scheduled-recurrence.js';
 
 export * from './enterprise.js';
 export * from './skill.js';
@@ -476,8 +478,7 @@ export const nodeCapabilitiesSchema = z
     remoteDesktop: remoteDesktopCapabilitySchema.optional(),
     sessionAside: sessionAsideCapabilitySchema.optional(),
     sessionCollaboration: z.literal(true).optional(),
-    scheduledTasks: scheduledTasksCapabilitySchema.optional(),
-    scheduledHourly: z.literal(true).optional(),
+    automationExecution: automationExecutionCapabilitySchema.optional(),
     sessionGroups: z.object({ apiVersion: z.literal(1) }).optional()
   })
   .superRefine((capabilities, context) => {
@@ -785,20 +786,6 @@ export const runtimeCredentialResolveResponseSchema = z.union([
 export type RuntimeCredentialResolveResponse = z.infer<
   typeof runtimeCredentialResolveResponseSchema
 >;
-export const scheduledRunAuthorizeRequestSchema = z
-  .object({
-    targetKind: z.enum(['existing', 'newSession']),
-    taskId: boundedIdentifierSchema,
-    revision: positiveSafeIntegerSchema,
-    occurrenceId: z.string().min(1).max(256),
-    sessionId: boundedIdentifierSchema,
-    workspaceId: boundedIdentifierSchema,
-    ownerUserId: positiveSafeIntegerSchema,
-    runner: runnerNameSchema,
-    modelId: z.string().max(256).nullable()
-  })
-  .strict();
-export type ScheduledRunAuthorizeRequest = z.infer<typeof scheduledRunAuthorizeRequestSchema>;
 export const executionPrepareRequestSchema = z
   .object({
     userId: positiveSafeIntegerSchema,
@@ -839,8 +826,6 @@ export const executionPrepareResponseSchema = z.union([
     .strict()
 ]);
 export type ExecutionPrepareResponse = z.infer<typeof executionPrepareResponseSchema>;
-export const scheduledRunAuthorizeResponseSchema = executionPrepareResponseSchema;
-export type ScheduledRunAuthorizeResponse = ExecutionPrepareResponse;
 const marAgentInlineApiKeyCredentialSchema = z
   .object({
     type: z.literal('INLINE_API_KEY'),
@@ -2232,7 +2217,7 @@ export const nodeWorkbenchCapabilitiesSchema = z.object({
   remoteDesktop: remoteDesktopCapabilitySchema.optional(),
   sessionAside: sessionAsideCapabilitySchema.optional(),
   sessionCollaboration: z.literal(true).optional(),
-  scheduledTasks: scheduledTasksCapabilitySchema.optional(),
+  automationExecution: automationExecutionCapabilitySchema.optional(),
   sessionGroups: z.object({ apiVersion: z.literal(1) }).optional(),
   git: capabilitySchemaWith({
     supportsCurrentChanges: z.boolean(),
@@ -2274,7 +2259,6 @@ export const sessionRuntimeCapabilitySchema = z.enum([
   'session.rollback',
   'session.remove',
   'session.pin',
-  'session.schedule',
   'session.prompt'
 ]);
 export const sessionRuntimeCapabilitiesSchema = z.object({
@@ -4394,18 +4378,6 @@ export const workbenchNodeOperationSchema = z.enum([
   'workspace.unwatch',
   'session.unwatch',
   'session.metadata.update',
-  'automation.task.create',
-  'automation.task.update',
-  'schedule.task.get',
-  'schedule.task.list',
-  'schedule.task.create',
-  'schedule.task.update',
-  'schedule.task.propose',
-  'schedule.task.remove',
-  'schedule.task.resolveProposal',
-  'schedule.preview',
-  'schedule.occurrence.list',
-  'schedule.occurrence.get',
   'session.cli.context',
   'session.graph',
   'session.goal.get',
@@ -4607,6 +4579,8 @@ const ERROR_SUBJECT_WORDS: Readonly<Record<string, string>> = {
   WORKSPACE: 'Workspace'
 };
 const FIXED_PUBLIC_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  SESSION_AUTOMATION_PIN_REQUIRED:
+    'Pause or reschedule the upcoming automations before unpinning this session.',
   AUTOMATION_WEBHOOK_DISABLED: 'This Webhook is disabled or no longer authorized.',
   AUTOMATION_WEBHOOK_INVALID:
     'The Webhook request does not match the selected channel or resource.',

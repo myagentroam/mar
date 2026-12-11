@@ -15,7 +15,7 @@ import type {
   StoredNodeUpgrade
 } from './node-upgrade-progress.js';
 import { lockMysqlUsers } from './mysql-reference-store.js';
-import { removeScheduledTaskIndex } from './scheduled-task-index.js';
+import { removeResourceAutomations } from './automation-store.js';
 export interface NodeIdentityAuditEvent extends AuditEvent {
   readonly eventType:
     | 'node_registration_token_created'
@@ -619,7 +619,7 @@ export class MysqlNodeIdentityStorage {
       [nodeId, nodeId]
     );
     await connection.execute('DELETE FROM session_shares WHERE node_id=?', [nodeId]);
-    await removeScheduledTaskIndex(connection, { nodeId });
+    await removeResourceAutomations(connection, { nodeId });
     await connection.execute('DELETE FROM node_upgrade_attempts WHERE node_id=?', [nodeId]);
     await connection.execute('DELETE FROM workspaces WHERE node_id=?', [nodeId]);
     await connection.execute('DELETE FROM node_credentials WHERE node_id=?', [nodeId]);

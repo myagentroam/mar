@@ -673,6 +673,7 @@ export interface WorkbenchSessionListView {
   mutationLoading: boolean;
   sessions: Session[];
   visibleWorkspaceSessions: Session[];
+  hasUpcomingAutomation: (session: Session) => boolean;
   canLoadMoreWorkspaceSessions: boolean;
   loadMoreWorkspaceSessionsError: unknown;
   loadMoreWorkspaceSessions: () => Promise<void>;

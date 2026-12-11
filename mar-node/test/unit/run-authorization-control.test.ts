@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { createEnvelope, type NodeEnvelope } from '@myagentroam/protocol';
 import { RunAuthorizationControl } from '../../src/service/run-authorization-control.js';
 
@@ -12,30 +13,39 @@ const request = {
 afterEach(() => vi.useRealTimers());
 
 describe('execution resource control', () => {
-  it('sends the current schedule authorization contract without legacy resource negotiation', async () => {
+  it('uses dispatch-specific correlation and ignores the permit after caller cancellation', async () => {
     const sent: NodeEnvelope[] = [];
     const control = new RunAuthorizationControl((envelope) => sent.push(envelope));
     control.connected();
-    const { userId, ...scope } = request;
-    const schedule = {
-      ...scope,
-      ownerUserId: userId,
-      targetKind: 'existing' as const,
-      taskId: 'task',
-      revision: 2,
-      occurrenceId: 'task:1000'
-    };
-    const pending = control.authorize(schedule);
-    expect(sent[0]?.type).toBe('schedule.authorize');
-    expect(sent[0]?.payload).toEqual(schedule);
-    const context = { secretEnvironment: {}, gitConfiguration: { credentials: [] } };
+    const { userId: _userId, workspaceId: _workspaceId, ...target } = request;
+    const executionId = randomUUID();
+    const controller = new AbortController();
+    const prepare = control.prepareAutomation({ ...target, executionId }, controller.signal);
+    expect(sent[0]).toMatchObject({
+      type: 'automation.execution.prepare',
+      payload: { ...target, executionId }
+    });
     control.handle(
-      createEnvelope('schedule.authorize.response', { context }, { replyTo: sent[0]!.id })
+      createEnvelope(
+        'automation.execution.prepare.response',
+        { context: { secretEnvironment: {} } },
+        { replyTo: sent[0]!.id }
+      )
     );
-    await expect(pending).resolves.toEqual(context);
+    await expect(prepare).resolves.toEqual({ secretEnvironment: {} });
+    const permit = control.beginAutomation(executionId, controller.signal);
+    expect(sent[1]).toMatchObject({ type: 'automation.execution.begin', payload: { executionId } });
+    controller.abort(new Error('SCHEDULE_TASK_CHANGED'));
+    control.handle(
+      createEnvelope(
+        'automation.execution.begin.response',
+        { context: { secretEnvironment: {} } },
+        { replyTo: sent[1]!.id }
+      )
+    );
+    await expect(permit).rejects.toThrow('SCHEDULE_TASK_CHANGED');
     control.close();
   });
-
   it('correlates fresh resources without accepting a response from another operation', async () => {
     const sent: NodeEnvelope[] = [];
     const control = new RunAuthorizationControl((envelope) => sent.push(envelope));

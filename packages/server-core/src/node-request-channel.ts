@@ -12,6 +12,7 @@ import {
   publicErrorMessage,
   type NodeEnvelope
 } from '@myagentroam/protocol';
+import type { AutomationDispatch } from '@myagentroam/protocol';
 import { safePublicError } from './http-errors.js';
 import type { UserNodeAuthorization } from './node-access-contracts.js';
 import { NodeRequestAdmissionError, NodeRequestError } from './node-request-error.js';
@@ -72,30 +73,51 @@ export class NodeRequestChannel {
     return this.sendRequest(nodeId, operation, data, user, timeoutMs, observe, signal);
   }
 
-  /** Server-authored, read-only projection. No arbitrary operation or user may be supplied. */
-  requestScheduledTaskIndex(
+  dispatchAutomation(
     nodeId: string,
-    data: { workspaceId: string; afterTaskId?: string }
-  ): Promise<unknown> {
-    return this.sendRequest(
-      nodeId,
-      'schedule.index.list',
-      data,
-      { userId: 0, sessionHash: 'scheduled-task-index' },
-      15_000
-    );
-  }
-
-  deliverAutomationWebhook(
-    nodeId: string,
-    data: import('@myagentroam/protocol').AutomationWebhookDelivery
+    socket: WebSocket,
+    data: AutomationDispatch,
+    signal: AbortSignal
   ) {
     return this.sendRequest(
       nodeId,
-      'automation.webhook.deliver',
+      'automation.execution.dispatch',
       data,
-      { userId: 0, sessionHash: 'automation-webhook' },
-      8_000
+      { userId: 0, sessionHash: 'automation-execution' },
+      40_000,
+      undefined,
+      signal,
+      socket
+    );
+  }
+
+  fenceAutomation(nodeId: string, socket: WebSocket, executionId: string) {
+    return this.sendRequest(
+      nodeId,
+      'automation.execution.fence',
+      { executionId },
+      { userId: 0, sessionHash: 'automation-execution' },
+      8_000,
+      undefined,
+      undefined,
+      socket
+    );
+  }
+
+  pinAutomationSession(
+    nodeId: string,
+    socket: WebSocket,
+    data: import('@myagentroam/protocol').AutomationSessionPinRequest
+  ) {
+    return this.sendRequest(
+      nodeId,
+      'automation.session.pin',
+      data,
+      { userId: 0, sessionHash: 'automation-execution' },
+      18_000,
+      undefined,
+      undefined,
+      socket
     );
   }
 
@@ -170,7 +192,7 @@ export class NodeRequestChannel {
     return new Promise((resolve, reject) => {
       const cancel = () => {
         if (
-          (operation === 'agent.network' || operation === 'automation.webhook.deliver') &&
+          (operation === 'agent.network' || operation === 'automation.execution.dispatch') &&
           this.pending.has(id) &&
           socket.readyState === socket.OPEN
         ) {

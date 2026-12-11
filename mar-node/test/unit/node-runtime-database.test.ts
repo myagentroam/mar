@@ -11,7 +11,7 @@ import { NODE_SCHEMA_V13 } from '../../src/migrations/v013.js';
 import { NODE_SCHEMA_MIGRATION_V14 } from '../../src/migrations/v014.js';
 import { NODE_SCHEMA_MIGRATION_V15 } from '../../src/migrations/v015.js';
 import { NODE_SCHEMA_MIGRATION_V16 } from '../../src/migrations/v016.js';
-import { ScheduledSessionStore } from '../../src/service/scheduled-session-store.js';
+import { ScheduledSessionStore } from '../support/legacy-scheduled-session-store.js';
 import { WhiteboardStore } from '../../src/orchestration/whiteboard/whiteboard-store.js';
 
 const directories: string[] = [];
@@ -211,7 +211,9 @@ describe('Node SQLite session records', () => {
       { version: 23 },
       { version: 24 },
       { version: 25 },
-      { version: 26 }
+      { version: 26 },
+      { version: 27 },
+      { version: 28 }
     ]);
     expect(foreignKeyList(database.raw)).toEqual([]);
     expect(database.raw.prepare('PRAGMA table_info(agent_sessions)').all()).toEqual(
@@ -328,7 +330,9 @@ describe('Node SQLite session records', () => {
       { version: 23 },
       { version: 24 },
       { version: 25 },
-      { version: 26 }
+      { version: 26 },
+      { version: 27 },
+      { version: 28 }
     ]);
     expect(foreignKeyList(reopened.raw)).toEqual([]);
     expect(reopened.getWorkspace(workspace.id)).toMatchObject({ path: '/reopen-workspace' });
@@ -381,7 +385,9 @@ describe('Node SQLite session records', () => {
       { version: 23 },
       { version: 24 },
       { version: 25 },
-      { version: 26 }
+      { version: 26 },
+      { version: 27 },
+      { version: 28 }
     ]);
     expect(upgraded.getNativeSessionMetadata('codex', 'legacy-thread', workspace.id)).toMatchObject(
       {
@@ -443,7 +449,9 @@ describe('Node SQLite session records', () => {
       { version: 23 },
       { version: 24 },
       { version: 25 },
-      { version: 26 }
+      { version: 26 },
+      { version: 27 },
+      { version: 28 }
     ]);
     expect(restored.getWorkspace('kept')).toMatchObject({ path: '/kept' });
     expect(
@@ -460,7 +468,7 @@ describe('Node SQLite session records', () => {
     reopened.close();
   });
 
-  it('keeps an obsolete v16 database with tasks untouched instead of losing recipients', async () => {
+  it('upgrades populated obsolete v16 scheduling without restoring its tasks or recipients', async () => {
     const { path } = await databasePath('obsolete-v16-task');
     const old = obsoleteV16Database(path);
     old.exec(`
@@ -473,17 +481,34 @@ describe('Node SQLite session records', () => {
          objective,cron,timezone,enabled,revision,created_at,updated_at)
       VALUES ('t','s','w','codex',17,19,'Check','0 * * * *','UTC',1,1,1,1);
     `);
-    old.close();
-
-    expect(() => new NodeDatabase(path, 'node-a')).toThrow('NODE_DATABASE_DOWNGRADE_UNSAFE');
-    const unchanged = new DatabaseSync(path, { readOnly: true });
+    expect(() =>
+      migrate(
+        old,
+        NODE_SCHEMA_MIGRATIONS.filter(({ version }) => version <= 27)
+      )
+    ).toThrow('NODE_DATABASE_DOWNGRADE_UNSAFE');
     expect(
-      unchanged.prepare('SELECT version FROM node_schema_migrations ORDER BY version').all()
+      old.prepare('SELECT version FROM node_schema_migrations ORDER BY version').all()
     ).toEqual([{ version: 13 }, { version: 14 }, { version: 15 }, { version: 16 }]);
     expect(
-      unchanged.prepare('SELECT owner_user_id,notify_user_id FROM scheduled_session_tasks').get()
+      old.prepare('SELECT owner_user_id,notify_user_id FROM scheduled_session_tasks').get()
     ).toEqual({ owner_user_id: 17, notify_user_id: 19 });
-    unchanged.close();
+    old.close();
+
+    const restored = new NodeDatabase(path, 'node-a');
+    try {
+      expect(restored.getWorkspace('w')).toMatchObject({ path: '/schedule' });
+      expect(
+        restored.raw
+          .prepare('SELECT owner_user_id,enabled,triggers FROM scheduled_session_tasks')
+          .get()
+      ).toEqual({ owner_user_id: 17, enabled: 0, triggers: '[]' });
+      expect(restored.raw.prepare('SELECT id FROM automation_execution_receipts').all()).toEqual(
+        []
+      );
+    } finally {
+      restored.close();
+    }
   });
 
   it('rejects a different v16 schema without modifying its ledger or columns', async () => {
@@ -723,13 +748,15 @@ describe('Node SQLite session records', () => {
       { version: 23 },
       { version: 24 },
       { version: 25 },
-      { version: 26 }
+      { version: 26 },
+      { version: 27 },
+      { version: 28 }
     ]);
     expect(foreignKeyList(database.raw)).toEqual([]);
     database.close();
   });
 
-  it('checks Workspace parents and rejects reassignment of a scheduled session', () => {
+  it('checks Workspace parents without consulting retired automation bindings', () => {
     const database = new NodeDatabase(':memory:', 'parent-checks');
     expect(() =>
       database.saveNativeSessionMetadata({
@@ -772,15 +799,16 @@ describe('Node SQLite session records', () => {
       triggers: hourlyTriggers,
       timezone: 'UTC'
     });
-    expect(() =>
-      database.saveNativeSessionMetadata({
-        runner: 'opencode',
-        externalSessionId: 'scheduled',
-        workspaceId: workspace.id
-      })
-    ).toThrow('SCHEDULE_SESSION_MISMATCH');
+    database.saveNativeSessionMetadata({
+      runner: 'opencode',
+      externalSessionId: 'scheduled',
+      workspaceId: workspace.id
+    });
     expect(database.listSessionRecords(workspace.id)).toMatchObject([
-      { id: 'scheduled', runner: 'codex' }
+      { id: 'scheduled', runner: 'opencode' }
+    ]);
+    expect(new ScheduledSessionStore(database.raw).list(workspace.id).tasks).toMatchObject([
+      { sessionId: 'scheduled', runner: 'codex' }
     ]);
     database.close();
   });
@@ -916,7 +944,9 @@ describe('Node SQLite session records', () => {
         { version: 23 },
         { version: 24 },
         { version: 25 },
-        { version: 26 }
+        { version: 26 },
+        { version: 27 },
+        { version: 28 }
       ]);
       expect(reopened.getWorkspace(workspace.id)).toMatchObject({ path: '/legacy-workspace' });
       reopened.close();
@@ -959,7 +989,9 @@ describe('Node SQLite session records', () => {
         { version: 23 },
         { version: 24 },
         { version: 25 },
-        { version: 26 }
+        { version: 26 },
+        { version: 27 },
+        { version: 28 }
       ]);
       expect(upgraded.getWorkspace('w')?.path).toBe('/legacy');
       expect(
@@ -1144,7 +1176,7 @@ describe('Node SQLite session records', () => {
     database.close();
   });
 
-  it('removes a workspace and its scheduled/session/MCP children while preserving terminal history', () => {
+  it('removes Workspace resources but leaves retired automation rows untouched', () => {
     const database = new NodeDatabase(':memory:', 'node-workspace-removal');
     const workspaceA = database.saveWorkspace({
       id: 'workspace-a',
@@ -1269,9 +1301,9 @@ describe('Node SQLite session records', () => {
     expect(database.getWorkspace(workspaceB.id)).toBeDefined();
     expect(database.getNativeSessionMetadata('codex', 'session-a', workspaceA.id)).toBeUndefined();
     expect(database.getNativeSessionMetadata('opencode', 'session-b', workspaceB.id)).toBeDefined();
-    expect(store.getById(taskA.id)).toBeUndefined();
-    expect(store.recent(taskA.id)).toEqual([]);
-    expect(store.pendingProposals(taskA.id)).toEqual([]);
+    expect(store.getById(taskA.id)).toBeDefined();
+    expect(store.recent(taskA.id)).toHaveLength(1);
+    expect(store.pendingProposals(taskA.id)).toHaveLength(1);
     expect(store.getById(taskB.id)).toBeDefined();
     expect(database.getTerminalSession('terminal-a')).toMatchObject({ workspaceId: null });
     expect(database.getTerminalSession('terminal-b')).toMatchObject({ workspaceId: workspaceB.id });
@@ -1281,7 +1313,7 @@ describe('Node SQLite session records', () => {
     database.close();
   });
 
-  it('deletes a Session and unbinds its schedule without affecting another Session', () => {
+  it('deletes a Session without changing retired automation rows', () => {
     const database = new NodeDatabase(':memory:', 'node-session-removal');
     const workspace = database.saveWorkspace({
       id: 'workspace-session-removal',
@@ -1323,21 +1355,15 @@ describe('Node SQLite session records', () => {
     store.claim(taskA.id, taskA.nextRunAt!, taskA.revision);
     store.propose(taskA, 2, { objective: 'Remove A proposal' });
 
-    expect(database.deleteSessionRecord('session-remove-a')).toEqual({
-      removed: true,
-      schedulesChanged: true
-    });
-    expect(database.deleteSessionRecord('session-remove-a')).toEqual({
-      removed: false,
-      schedulesChanged: false
-    });
+    expect(database.deleteSessionRecord('session-remove-a')).toEqual({ removed: true });
+    expect(database.deleteSessionRecord('session-remove-a')).toEqual({ removed: false });
     expect(store.getById(taskA.id)).toMatchObject({
-      sessionId: null,
-      enabled: false,
-      nextRunAt: null
+      sessionId: 'session-remove-a',
+      enabled: true,
+      nextRunAt: taskA.nextRunAt! + 3_600_000
     });
     expect(store.recent(taskA.id)).toHaveLength(1);
-    expect(store.pendingProposals(taskA.id)).toEqual([]);
+    expect(store.pendingProposals(taskA.id)).toHaveLength(1);
     expect(store.getById(taskB.id)).toBeDefined();
     expect(
       database.getNativeSessionMetadata('codex', 'session-remove-b', workspace.id)

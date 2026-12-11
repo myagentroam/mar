@@ -1,4 +1,5 @@
 import { thirdPartyNoticesPlugin } from '@myagentroam/web-core/build/third-party-notices';
+import { markdownChartFramePlugin } from '@myagentroam/web-core/build/chart-frame';
 import { directDownloadServiceWorkerPlugin } from '@myagentroam/web-core/build/direct-download-service-worker';
 import vue from '@vitejs/plugin-vue';
 import { randomBytes } from 'node:crypto';
@@ -103,6 +104,7 @@ export default defineConfig(({ mode }) => ({
   ...(process.env.MAR_WEB_DEV_CACHE_DIR ? { cacheDir: process.env.MAR_WEB_DEV_CACHE_DIR } : {}),
   plugins: [
     vue(),
+    markdownChartFramePlugin(),
     directDownloadServiceWorkerPlugin(),
     docsRootRedirectPlugin(),
     webVersionManifestPlugin(),

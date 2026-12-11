@@ -130,7 +130,7 @@ describe('scheduled task migration', () => {
   it('rolls back schema and rows when a legacy expression cannot be converted', () => {
     const db = fixture('invalid');
     try {
-      expect(() => migrate(db)).toThrow(
+      expect(() => migrateToV24(db)).toThrow(
         'NODE_DATABASE_SCHEDULE_MIGRATION_INVALID:scheduled_session_tasks:legacy'
       );
       expect(
@@ -148,20 +148,53 @@ describe('scheduled task migration', () => {
     }
   });
 
+  it('starts the current schema without parsing retired task or proposal expressions', () => {
+    const db = fixture('invalid', 'also-invalid');
+    try {
+      migrate(db);
+      expect(
+        db.prepare('SELECT max(version) AS version FROM node_schema_migrations').get()
+      ).toEqual({ version: NODE_SCHEMA_MIGRATIONS.at(-1)!.version });
+      expect(db.prepare('SELECT enabled,triggers FROM scheduled_session_tasks').get()).toEqual({
+        enabled: 0,
+        triggers: '[]'
+      });
+      expect(db.prepare('SELECT id FROM scheduled_session_proposals').all()).toEqual([]);
+      expect(
+        db.prepare('SELECT id,run_id FROM scheduled_session_occurrences WHERE id=?').get('previous')
+      ).toEqual({ id: 'previous', run_id: 'run' });
+      expect(db.prepare('SELECT id FROM automation_execution_receipts').all()).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
   it('rejects an orphaned legacy occurrence instead of discarding it during migration', () => {
     const db = fixture();
     try {
       db.prepare(
         "UPDATE scheduled_session_occurrences SET task_id='missing' WHERE id='previous'"
       ).run();
-      expect(() => migrate(db)).toThrow(
-        'NODE_DATABASE_SCHEMA_INVALID:relations:scheduled_session_occurrences'
-      );
+      expect(() =>
+        migrate(
+          db,
+          NODE_SCHEMA_MIGRATIONS.filter(({ version }) => version <= 27)
+        )
+      ).toThrow('NODE_DATABASE_SCHEMA_INVALID:relations:scheduled_session_occurrences');
       expect(
         db.prepare('SELECT max(version) AS version FROM node_schema_migrations').get()
       ).toEqual({
         version: 23
       });
+      expect(
+        db
+          .prepare("SELECT task_id,run_id FROM scheduled_session_occurrences WHERE id='previous'")
+          .get()
+      ).toEqual({ task_id: 'missing', run_id: 'run' });
+      migrate(db);
+      expect(
+        db.prepare('SELECT max(version) AS version FROM node_schema_migrations').get()
+      ).toEqual({ version: NODE_SCHEMA_MIGRATIONS.at(-1)!.version });
       expect(
         db
           .prepare("SELECT task_id,run_id FROM scheduled_session_occurrences WHERE id='previous'")

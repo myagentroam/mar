@@ -176,6 +176,7 @@ export class HostedConversationRuns {
       readonly models?: unknown;
       readonly compact?: unknown;
       readonly searchBackendAvailable?: boolean;
+      readonly intelligentUi?: boolean;
       readonly runtimeScopeId?: string;
       readonly usageGrant?: import('@myagentroam/protocol').ModelUsageGrant;
     },
@@ -280,6 +281,7 @@ export class HostedConversationRuns {
         ...(payload.compact === undefined ? {} : { compact: payload.compact }),
         ...(payload.runtimeScopeId === undefined ? {} : { runtimeScopeId: payload.runtimeScopeId }),
         systemInstruction: systemInstruction(version, generatedImagesLogicalPath),
+        intelligentUi: payload.intelligentUi === true,
         homeDirectory: paths.homeDirectory,
         workspaceDirectory: version.templateDirectory,
         temporaryDirectory,

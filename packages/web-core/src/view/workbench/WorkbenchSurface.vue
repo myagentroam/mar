@@ -10,6 +10,7 @@ import { errorSummary } from '../../util/error-presentation.js';
 import { ApiError, errorCode } from '../../util/api-error.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarLoadingPanel } from '@myagentroam/mar-ui/loading-panel';
+import { automationExecutionApiVersion } from '@myagentroam/protocol';
 
 import {
   computed,
@@ -350,6 +351,11 @@ const treeStatus = computed(() =>
 const collaborationEnabled = computed(
   () => props.page.resources.nodeManifest?.sessionCollaboration === true
 );
+const automationEnabled = computed(
+  () =>
+    props.page.resources.nodeManifest?.automationExecution?.apiVersion ===
+    automationExecutionApiVersion
+);
 const treeSummaries = computed(() =>
   collaborationEnabled.value
     ? props.page.sessionList.sessionNavigationSummaries
@@ -558,6 +564,7 @@ function titleMenuBindings(session: Session) {
   const { sessionList, aside, resources } = props.page;
   return {
     session,
+    automationEnabled: automationEnabled.value,
     canNavigate: aside.asideSupported,
     collaborationEnabled: collaborationEnabled.value,
     navigationDisabled: sessionList.mutationLoading || !resources.nodeReady,
@@ -894,6 +901,8 @@ onBeforeUnmount(mobileToolsFocus.dispose);
         >
           <WorkspaceSessionList
             :aside-supported="page.aside.asideSupported"
+            :automation-enabled="automationEnabled"
+            :has-upcoming-automation="page.sessionList.hasUpcomingAutomation"
             :collaboration-enabled="collaborationEnabled"
             @open-aside="openAsideTarget"
             :session-group="page.sessionList.workspaceSessionGroup"

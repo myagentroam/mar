@@ -36,15 +36,18 @@ describe('Public Workbench Real-Time Connection', () => {
       enabled: () => enabled
     });
     const onEvent = vi.fn();
+    const onAutomationChanged = vi.fn();
+    const onInvalidMessage = vi.fn();
     const service = createWorkbenchLiveService({
       canConnect: () => true,
       onEvent,
+      onAutomationChanged,
       onResyncRequired: vi.fn(),
       onNodeConnection: vi.fn(),
       onNodeReplaced: vi.fn(),
       onReconnect: vi.fn(),
       onUnauthenticated: vi.fn(),
-      onInvalidMessage: vi.fn(),
+      onInvalidMessage,
       diagnostics
     });
     const frame = (sequence: number, text: string) =>
@@ -86,6 +89,17 @@ describe('Public Workbench Real-Time Connection', () => {
       });
       expect(report.frames).toEqual([metadata(115), metadata(115)]);
       expect(report.snapshot.contentLengthPerSecond).toBe(230);
+      const message = { type: 'automation.changed', nodeId: 'node-fake-01', workspaceId: 'work' };
+      for (const data of [
+        JSON.stringify(message),
+        JSON.stringify({ ...message, sequence: 9 }),
+        frame(3, 'next')
+      ]) {
+        FakeWebSocket.instance.dispatchEvent(new MessageEvent('message', { data }));
+      }
+      expect(onAutomationChanged).toHaveBeenCalledExactlyOnceWith(message);
+      expect(onInvalidMessage).toHaveBeenCalledTimes(1);
+      expect(onEvent).toHaveBeenCalledTimes(3);
     } finally {
       service.close();
       diagnostics.dispose();

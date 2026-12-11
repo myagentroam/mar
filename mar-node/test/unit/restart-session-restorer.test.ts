@@ -460,6 +460,7 @@ describe('Orderly restart input reconstruction', () => {
   it('reconstructs an unsubmitted input and its attachment without inserting a continuation', async () => {
     const f = await fixture();
     f.entry.current!.suppressNotifications = true;
+    f.entry.current!.intelligentUi = false;
     f.inputState.mockResolvedValue('missing');
     f.entry.current!.attachments = [
       { name: 'notes.txt', mime: 'text/plain', dataBase64: 'aGVsbG8=' }
@@ -468,6 +469,7 @@ describe('Orderly restart input reconstruction', () => {
     await vi.waitFor(() => expect(f.control).toHaveBeenCalledOnce());
     expect(f.control.mock.calls[0]![1]).toMatchObject({
       clientMessageId: 'old-client',
+      intelligentUi: false,
       input: expect.stringContaining('original request')
     });
     expect(f.control.mock.calls[0]![1].input).not.toContain(RESTART_NOTICE);

@@ -184,7 +184,12 @@ export function thirdPartyNoticesPlugin(options: { readonly outputDirectory: str
       const moduleIds = new Set<string>();
       for (const output of Object.values(bundle)) {
         if (output.type !== 'chunk') continue;
-        for (const moduleId of output.moduleIds) moduleIds.add(moduleId);
+        for (const moduleId of output.moduleIds) {
+          moduleIds.add(moduleId);
+          const embedded = this.getModuleInfo(moduleId)?.meta.marEmbeddedDistributionModules as
+            readonly string[] | undefined;
+          for (const path of embedded ?? []) moduleIds.add(path);
+        }
       }
       this.emitFile({
         type: 'asset',

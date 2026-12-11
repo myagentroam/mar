@@ -86,13 +86,6 @@ const AUDITED_MANAGEMENT_RELAY_OPERATIONS = new Set<string>([
   'session.metadata.update',
   'session.config.update',
   'session.pin.move',
-  'automation.task.create',
-  'automation.task.update',
-  'schedule.task.create',
-  'schedule.task.update',
-  'schedule.task.propose',
-  'schedule.task.remove',
-  'schedule.task.resolveProposal',
   'session.rewind',
   'session.rollback',
   'session.remove',
@@ -145,7 +138,6 @@ export class NodeRequestBroker {
     private readonly socketFor: (nodeId: string) => WebSocket | undefined,
     private readonly connectionPolicy: {
       readonly allows: (socket: WebSocket, operation: string) => boolean;
-      readonly supportsScheduledTasks?: (nodeId: string) => boolean;
       readonly supportsDurableExecutionInput?: (nodeId: string) => boolean;
     },
     private readonly services: {
@@ -216,8 +208,6 @@ export class NodeRequestBroker {
       user.workspaceId
     );
     const exactWorkspaceRequired =
-      operation.startsWith('schedule.') ||
-      operation.startsWith('automation.') ||
       operation === 'session.history.window' ||
       operation === 'session.history.search' ||
       operation === 'workspace.sessions.history.search';
@@ -248,25 +238,40 @@ export class NodeRequestBroker {
     );
   }
 
-  requestScheduledTaskIndex(
+  dispatchAutomation(
     nodeId: string,
-    data: { workspaceId: string; afterTaskId?: string }
-  ): Promise<unknown> {
-    const socket = this.socketFor(nodeId);
-    if (socket === undefined) return Promise.reject(new NodeRequestAdmissionError('NODE_OFFLINE'));
-    if (!this.connectionPolicy.allows(socket, 'schedule.index.list'))
-      return Promise.reject(new NodeRequestAdmissionError('NODE_UPGRADE_REQUIRED'));
-    return this.channel.requestScheduledTaskIndex(nodeId, data);
+    socket: WebSocket,
+    data: import('@myagentroam/protocol').AutomationDispatch,
+    signal: AbortSignal
+  ) {
+    if (
+      this.socketFor(nodeId) !== socket ||
+      !this.connectionPolicy.allows(socket, 'automation.execution.dispatch')
+    )
+      return Promise.reject(new NodeRequestAdmissionError('NODE_OFFLINE'));
+    return this.channel.dispatchAutomation(nodeId, socket, data, signal);
   }
 
-  deliverAutomationWebhook(
-    nodeId: string,
-    data: import('@myagentroam/protocol').AutomationWebhookDelivery
-  ) {
-    const socket = this.socketFor(nodeId);
-    if (socket === undefined || !this.connectionPolicy.allows(socket, 'automation.webhook.deliver'))
+  fenceAutomation(nodeId: string, socket: WebSocket, executionId: string) {
+    if (
+      this.socketFor(nodeId) !== socket ||
+      !this.connectionPolicy.allows(socket, 'automation.execution.fence')
+    )
       return Promise.reject(new NodeRequestAdmissionError('NODE_OFFLINE'));
-    return this.channel.deliverAutomationWebhook(nodeId, data);
+    return this.channel.fenceAutomation(nodeId, socket, executionId);
+  }
+
+  pinAutomationSession(
+    nodeId: string,
+    socket: WebSocket,
+    address: import('@myagentroam/protocol').AutomationSessionPinRequest
+  ) {
+    if (
+      this.socketFor(nodeId) !== socket ||
+      !this.connectionPolicy.allows(socket, 'automation.session.pin')
+    )
+      return Promise.reject(new NodeRequestAdmissionError('NODE_OFFLINE'));
+    return this.channel.pinAutomationSession(nodeId, socket, address);
   }
 
   requestNotificationAttention(
@@ -408,9 +413,8 @@ export class NodeRequestBroker {
   }
 
   /**
-   * Fixed system dispatch for the idle auto-upgrade policy owner. Like the scheduled
-   * task index, this is a dedicated method with its own admission, not a generic
-   * user-authorization bypass; the caller must already hold the per-node attempt.
+   * Fixed system dispatch for the idle auto-upgrade policy owner, not a general-purpose
+   * user-authorization bypass. The caller must already hold the per-node attempt.
    */
   requestNodeIdleUpgrade(
     nodeId: string,
@@ -504,11 +508,6 @@ export class NodeRequestBroker {
     }
     if (!this.connectionPolicy.allows(connection, operation))
       throw new NodeRequestAdmissionError('NODE_UPGRADE_REQUIRED');
-    if (
-      operation.startsWith('schedule.') &&
-      !this.connectionPolicy.supportsScheduledTasks?.(nodeId)
-    )
-      throw new NodeRequestAdmissionError('CAPABILITY_VERSION_UNSUPPORTED');
     const observation = observesRelayResources(operation) ? this.scopes.begin(nodeId) : undefined;
     try {
       const usageGrant =

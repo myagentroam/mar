@@ -544,6 +544,7 @@ export async function mockConsoleApi(
       manifest: {
         manifestVersion: 1,
         observedAt: 1_900_000_000_000,
+        automationExecution: { apiVersion: 1 },
         conversation: { available: true, reasonCode: null },
         files: { available: true, reasonCode: null },
         git: { available: true, reasonCode: null, supportsHistory: true },

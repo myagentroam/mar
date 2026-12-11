@@ -9,6 +9,8 @@ const props = defineProps<{
   session: Session;
   listContext?: { sessions: readonly Session[]; canDelete: boolean };
   canNavigate: boolean;
+  automationEnabled?: boolean;
+  hasUpcomingAutomation?: boolean;
   collaborationEnabled?: boolean;
   navigationDisabled: boolean;
   mutating: boolean;
@@ -50,7 +52,7 @@ function canMove(sessions: readonly Session[], direction: 'up' | 'down'): boolea
         </MarDropdownItem>
         <template v-else>
           <MarDropdownItem
-            :disabled="mutating || session.schedule?.enabled === true"
+            :disabled="mutating || hasUpcomingAutomation"
             @click="emit('pin', false)"
           >
             <MarIcon name="pin" />{{ translate('generated.workspaceSessionList.unpin') }}
@@ -90,7 +92,7 @@ function canMove(sessions: readonly Session[], direction: 'up' | 'down'): boolea
         <MarIcon name="document" />{{ translate('generated.sessionPrompt.title') }}
       </MarDropdownItem>
       <MarDropdownItem
-        v-if="session.runtime?.capabilities?.includes('session.schedule')"
+        v-if="automationEnabled && session.externalSessionId"
         :disabled="mutating"
         @click="emit('dialog', 'schedule')"
       >

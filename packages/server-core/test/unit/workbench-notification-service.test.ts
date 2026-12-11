@@ -441,7 +441,7 @@ describe('Server Workbench notification service', () => {
     expect(execute).not.toHaveBeenCalled();
   });
 
-  it('records scheduled skip and terminal events only for the designated authorized recipient', async () => {
+  it('rejects generic scheduling events and accepts only projected automation terminal notices', async () => {
     const execute = vi.fn(async (sql: string, _parameters?: unknown[]) => {
       void _parameters;
       if (sql.includes('DELETE FROM workbench_notifications')) return [{ affectedRows: 0 }, []];
@@ -460,52 +460,43 @@ describe('Server Workbench notification service', () => {
       vi.fn(),
       () => 1_000
     );
-    expect(
-      await service.consume('node-1', {
-        userId: 8,
-        notificationId: 'schedule:task-1:due-1',
-        kind: 'SCHEDULE_SKIPPED',
-        workspaceId: 'workspace-1',
-        sessionId: 'session-1',
-        sessionTitle: 'Session',
-        runId: 'due-1',
-        occurredAt: 900
-      })
-    ).toBe(true);
-    expect(
-      await service.consume('node-1', {
-        userId: 8,
-        notificationId: 'schedule-terminal:task-1:due-2',
-        kind: 'SCHEDULE_TERMINAL',
-        workspaceId: 'workspace-1',
-        sessionId: 'session-1',
-        sessionTitle: 'Session',
-        runId: 'run-2',
-        occurredAt: 900,
-        outcome: 'SUCCEEDED'
-      })
-    ).toBe(true);
-    expect(userCanRequestNode).toHaveBeenCalledTimes(2);
+    const event = {
+      userId: 8,
+      notificationId: 'schedule-terminal:task-1:due-2',
+      kind: 'SCHEDULE_TERMINAL',
+      workspaceId: 'workspace-1',
+      sessionId: 'session-1',
+      sessionTitle: 'Session',
+      runId: 'run-2',
+      occurredAt: 900,
+      outcome: 'SUCCEEDED'
+    };
+    expect(await service.consume('node-1', event)).toBe(false);
+    for (const kind of ['SCHEDULE_SKIPPED', 'SCHEDULE_FAILED', 'SCHEDULE_PROPOSAL']) {
+      expect(await service.consume('node-1', { ...event, kind, outcome: undefined })).toBe(false);
+      expect(
+        await service.consumeAutomation('node-1', { ...event, kind, outcome: undefined })
+      ).toBe(false);
+    }
+    expect(userCanRequestNode).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+    expect(await service.consumeAutomation('node-1', event)).toBe(true);
+    expect(userCanRequestNode).toHaveBeenCalledExactlyOnceWith(
+      8,
+      'node-1',
+      'automation.notification.receive',
+      event,
+      'workspace-1'
+    );
     const insertions = execute.mock.calls.filter(([sql]) =>
       sql.includes('INSERT INTO workbench_notifications')
     );
-    expect(insertions).toHaveLength(2);
-    expect(insertions.map(([, values]) => values?.[1])).toEqual([8, 8]);
-    expect(insertions.map(([, values]) => values?.[4])).toEqual(['schedule', 'run']);
+    expect(insertions.map(([, values]) => [values?.[1], values?.[4]])).toEqual([[8, 'run']]);
     userCanRequestNode.mockResolvedValue(false);
     execute.mockClear();
-    expect(
-      await service.consume('node-1', {
-        userId: 8,
-        notificationId: 'another',
-        kind: 'SCHEDULE_SKIPPED',
-        workspaceId: 'workspace-1',
-        sessionId: 'session-1',
-        sessionTitle: 'Session',
-        runId: 'due-3',
-        occurredAt: 900
-      })
-    ).toBe(false);
+    expect(await service.consumeAutomation('node-1', { ...event, notificationId: 'another' })).toBe(
+      false
+    );
     expect(execute).not.toHaveBeenCalled();
   });
 
@@ -568,7 +559,7 @@ describe('Server Workbench notification service', () => {
         accessible &&
         userId === 7 &&
         nodeId === 'node-1' &&
-        operation === 'schedule.task.get' &&
+        operation === 'automation.notification.receive' &&
         workspaceId === 'workspace-1'
     );
     const database = transactionalDatabase(execute, async () => true);
@@ -586,8 +577,8 @@ describe('Server Workbench notification service', () => {
     const event = {
       targetType: 'SCHEDULED_TASK',
       userId: 7,
-      kind: 'SCHEDULE_FAILED',
-      code: 'WORKSPACE_ACCESS_DENIED',
+      kind: 'SCHEDULE_TERMINAL',
+      outcome: 'FAILED',
       workspaceId: 'workspace-1',
       taskId: 'task-1',
       taskName: 'Daily check',
@@ -596,11 +587,14 @@ describe('Server Workbench notification service', () => {
       notificationId: 'schedule:task-1:occurrence-1',
       occurredAt: 900
     };
-    expect(await service.consume('node-other', event)).toBe(false);
-    expect(await service.consume('node-1', { ...event, sessionId: 'bootstrap' })).toBe(false);
+    expect(await service.consume('node-1', event)).toBe(false);
+    expect(await service.consumeAutomation('node-other', event)).toBe(false);
+    expect(await service.consumeAutomation('node-1', { ...event, sessionId: 'bootstrap' })).toBe(
+      false
+    );
     expect(execute).not.toHaveBeenCalled();
-    expect(await service.consume('node-1', event)).toBe(true);
-    expect(await service.consume('node-1', event)).toBe(true);
+    expect(await service.consumeAutomation('node-1', event)).toBe(true);
+    expect(await service.consumeAutomation('node-1', event)).toBe(true);
     expect(push).toHaveBeenCalledExactlyOnceWith(7, {
       type: 'notification.created',
       notification: expect.objectContaining({
@@ -627,7 +621,9 @@ describe('Server Workbench notification service', () => {
     expect(await offline.mock.calls[0]![2]()).toBe(false);
     expect(await service.list(7)).toEqual([]);
     expect(await service.resolveExternalDelivery(7, id)).toBeUndefined();
-    expect(await service.consume('node-1', { ...event, notificationId: 'new' })).toBe(false);
+    expect(await service.consumeAutomation('node-1', { ...event, notificationId: 'new' })).toBe(
+      false
+    );
   });
 
   it('limits notification titles with workspace names and separators to fit notification storage', async () => {
@@ -695,7 +691,11 @@ describe('Server Workbench notification service', () => {
       await service.consume('node-1', { ...base, kind: 'RUN_TERMINAL', outcome: 'UNKNOWN' })
     ).toBe(false);
     expect(
-      await service.consume('node-1', { ...base, kind: 'SCHEDULE_TERMINAL', outcome: 'UNKNOWN' })
+      await service.consumeAutomation('node-1', {
+        ...base,
+        kind: 'SCHEDULE_TERMINAL',
+        outcome: 'UNKNOWN'
+      })
     ).toBe(false);
     expect(
       await service.consume('node-1', {

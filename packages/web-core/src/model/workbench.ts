@@ -89,7 +89,6 @@ export interface Session {
   readonly lastActivityAt?: number;
   readonly pinOrder?: number | null;
   readonly pinnedAt?: number | null;
-  readonly schedule?: { readonly enabled: boolean; readonly nextRunAt: number | null } | null;
   readonly canMovePinUp?: boolean;
   readonly canMovePinDown?: boolean;
   readonly externalDiscovered?: boolean;
@@ -330,6 +329,7 @@ export interface UserSessionSummary {
   readonly current: boolean;
 }
 export interface NodeWorkbenchManifest {
+  readonly automationExecution?: { readonly apiVersion: number };
   readonly sessionAside?: { readonly apiVersion: 1 };
   readonly sessionCollaboration?: true;
   readonly sessionGroups?: { readonly apiVersion: 1 };

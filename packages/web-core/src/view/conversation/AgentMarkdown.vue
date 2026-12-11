@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue';
+import { computed, inject, onMounted, ref } from 'vue';
 import RichMarkdownPreview from '@myagentroam/markdown-preview/rich';
 import SessionReferenceCard from './SessionReferenceCard.vue';
 import { localePreferenceService, translate } from '../../service/locale-preference-service.js';
 import { showMessage } from '../../service/message-feedback-service.js';
+import { themePreferenceService } from '../../service/theme-preference-service.js';
 import { TOOLTIP_SERVICE_KEY } from '../../service/tooltip-service.js';
 import { workspaceFileTarget, workspaceMarkdownLinkTarget } from '../../util/file-preview.js';
 import { conversationThumbnailUrl } from '../../util/conversation-image-url.js';
@@ -15,6 +16,7 @@ import { parseSessionReference, type OpenSessionReference } from '../../util/ses
 // Conversation owns HTML cache scope, workspace links and authorized image loading, not Markdown rendering.
 const props = defineProps<{
   readonly content: string;
+  readonly previewFences?: boolean;
   readonly readOnlyPreview?: boolean;
   readonly workspaceRoot?: string;
   readonly imageResourceUrl?: ((path: string) => string) | undefined;
@@ -34,6 +36,16 @@ const emit = defineEmits<{
 }>();
 
 const locale = localePreferenceService().locale;
+const mounted = ref(false);
+onMounted(() => (mounted.value = true));
+const darkDiagrams = computed(
+  () => mounted.value && props.previewFences && themePreferenceService().baseTheme.value === 'dark'
+);
+const chartPaletteKey = computed(() => {
+  if (!mounted.value || !props.previewFences) return;
+  const theme = themePreferenceService();
+  return theme.customThemes.value.find(({ id }) => id === theme.theme.value)?.source;
+});
 const tooltips = inject(TOOLTIP_SERVICE_KEY, undefined);
 const cache = inject(CONVERSATION_MARKDOWN_CACHE_KEY, undefined);
 const acceptFence = computed(() =>
@@ -50,6 +62,9 @@ const labels = computed(() => ({
   copyCode: translate('generated.conversationTimeline.copyCode'),
   copiedCode: translate('generated.conversationTimeline.copiedCode'),
   codeBlock: translate('generated.conversationTimeline.codeBlock'),
+  diagramPreview: translate('generated.conversationTimeline.diagramPreview'),
+  mathPreview: translate('generated.conversationTimeline.mathPreview'),
+  chartPreview: translate('generated.conversationTimeline.chartPreview'),
   imageAttachment: translate('generated.conversationTimeline.imageAttachment'),
   enlarge: (name: string) => translate('generated.conversationTimeline.enlarge', { value0: name })
 }));
@@ -100,6 +115,9 @@ function renderCached(render: () => string): string {
 <template>
   <RichMarkdownPreview
     :content="content"
+    :preview-fences="previewFences"
+    :dark-diagrams="darkDiagrams"
+    :chart-palette-key="chartPaletteKey"
     :labels="labels"
     :read-only-preview="readOnlyPreview"
     :resolve-file="resolveFile"

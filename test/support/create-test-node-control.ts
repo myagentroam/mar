@@ -45,9 +45,6 @@ export function createTestNodeControl(
         throw new Error('TEST_NOTIFICATION_NOT_CONFIGURED');
       }
     },
-    scheduleAuthorizer: async () => {
-      throw new Error('TEST_SCHEDULE_NOT_CONFIGURED');
-    },
     marctlExecutionCredential: async () => {
       throw new Error('TEST_MARCTL_EXECUTION_CREDENTIAL_NOT_CONFIGURED');
     },
@@ -75,7 +72,6 @@ export function createTestNodeControl(
       nodeIdleUpgradeConsider: (nodeId) => consumers.nodeIdleUpgradeConsider?.(nodeId),
       modelUsage: { consume: (...args) => consumers.modelUsage.consume(...args) },
       notificationChannels: { send: (...args) => consumers.notificationChannels.send(...args) },
-      scheduleAuthorizer: (...args) => consumers.scheduleAuthorizer(...args),
       marctlExecutionCredential: (...args) => consumers.marctlExecutionCredential(...args),
       runtimeCredentials: consumers.runtimeCredentials
     },

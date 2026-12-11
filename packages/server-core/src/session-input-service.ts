@@ -86,6 +86,7 @@ interface Options {
   readonly marAgentModels?: MarAgentModelService;
   readonly marAgentRuntimeModels?: MarAgentRuntimeModelService;
   readonly searchBackendAvailable?: () => boolean;
+  readonly intelligentUiEnabled?: (userId: number) => Promise<boolean>;
   readonly audits?: ConversationAuditObserver;
   /** Legacy Browser commands use Workspace only for preparation and authorization. */
   readonly commandWorkspaceInPayload?: boolean;
@@ -138,7 +139,8 @@ export class SessionInputService {
             context,
             await this.prepareExecution(
               context,
-              input.runner === 'mar-agent' ? input.modelId : undefined
+              input.runner === 'mar-agent' ? input.modelId : undefined,
+              this.options.intelligentUiEnabled
             )
           ),
           undefined
@@ -167,7 +169,11 @@ export class SessionInputService {
     let result: unknown;
     try {
       const { modelId, ...messageInput } = message;
-      const prepared = await this.prepareExecution(context, modelId);
+      const prepared = await this.prepareExecution(
+        context,
+        modelId,
+        this.options.intelligentUiEnabled
+      );
       if (prepared.environment?.MAR_CTL_USER_TOKEN && this.options.userCredentials) {
         // Send the usable credential with the input. Do not introduce a Node exchange or
         // assign an Execution ID here; Node binds this dispatch only if the input starts work.
@@ -274,7 +280,8 @@ export class SessionInputService {
 
   private async prepareExecution(
     context: Omit<SessionControlContext, 'sessionId'> & { readonly sessionId?: string },
-    modelId: string | undefined
+    modelId: string | undefined,
+    intelligentUiEnabled?: Options['intelligentUiEnabled']
   ): Promise<PreparedExecution> {
     const serverUrl =
       (await this.options.marctlServerUrlForNode?.(context.nodeId)) ?? this.options.publicOrigin;
@@ -304,7 +311,15 @@ export class SessionInputService {
             }
           })
     });
-    return preparedSessionResources(prepared);
+    const resources = preparedSessionResources(prepared);
+    if (intelligentUiEnabled !== undefined) {
+      // The authenticated account's decision is a snapshot for this submission, not user input.
+      resources.dispatchHints = {
+        ...resources.dispatchHints,
+        intelligentUi: await intelligentUiEnabled(context.user.userId)
+      };
+    }
+    return resources;
   }
 
   private auditRejection(

@@ -2,8 +2,9 @@
 import '@myagentroam/mar-ui/icon.css';
 import '@myagentroam/mar-ui/code-syntax.css';
 import { codeHighlighter } from '@myagentroam/mar-ui/code-highlighter';
-import { computed, onBeforeUnmount, onMounted, onUpdated, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, onUpdated, ref, shallowRef, watch } from 'vue';
 import { marIconSvg } from '@myagentroam/mar-ui/icon-shapes';
+import { loadMarkdownDiagramRenderer, mermaidCodeSelector } from './util/markdown-diagram.js';
 import {
   createMarkdownRenderer,
   isLocalMarkdownReference,
@@ -22,6 +23,9 @@ defineOptions({ inheritAttrs: false });
 const props = defineProps<{
   readonly content: string;
   readonly labels: RichMarkdownLabels;
+  readonly previewFences?: boolean;
+  readonly darkDiagrams?: boolean;
+  readonly chartPaletteKey?: string | undefined;
   readonly readOnlyPreview?: boolean;
   readonly resolveFile?: ((target: string) => MarkdownFileTarget | undefined) | undefined;
   readonly resolveLink?: ((target: string) => MarkdownFileTarget | undefined) | undefined;
@@ -64,6 +68,24 @@ const checkIconSvg = marIconSvg('check').replace(
 );
 
 const defaultFenceRenderer = renderer.renderer.rules.fence ?? (() => '');
+// Markdown accepts an EOF-terminated code block. A chart needs an explicit closing marker.
+renderer.core.ruler.after('block', 'mark-closed-chart-fences', (state) => {
+  if (!/vega-lite/iu.test(state.src)) return;
+  const lines = state.src.split('\n');
+  for (const token of state.tokens) {
+    if (token.type !== 'fence' || !/^vega-lite(?:\s|$)/iu.test(token.info.trim())) continue;
+    const [start, end] = token.map ?? [];
+    if (start === undefined || end === undefined || end - start < 2) continue;
+    const closing = lines[end - 1]?.replace(/^[\t >]*/u, '').trimEnd();
+    if (
+      closing &&
+      closing.startsWith(token.markup) &&
+      [...closing].every((char) => char === token.markup[0])
+    ) {
+      token.attrSet('data-closed-chart-fence', '');
+    }
+  }
+});
 renderer.renderer.rules.fence = (tokens, index, options, environment, self) => {
   const token = tokens[index]!;
   const info = renderer.utils.unescapeAll(token.info).trim();
@@ -317,6 +339,7 @@ const html = computed(() => {
       [
         'data-code-block',
         'data-code-copy',
+        'data-closed-chart-fence',
         'data-custom-fence',
         'data-image-preview',
         'data-image-source',
@@ -331,6 +354,131 @@ const html = computed(() => {
     );
   return props.renderCached ? props.renderCached(render) : render();
 });
+
+// Owns source visibility and disposal for both static fragments and live chart frames.
+function watchFencePreviews(
+  selector: string,
+  previewClass: string,
+  label: 'diagramPreview' | 'mathPreview' | 'chartPreview',
+  load: (
+    dark: boolean
+  ) => Promise<(source: string, holder: HTMLElement, signal: AbortSignal) => void | Promise<void>>,
+  palette = () => false,
+  paletteKey: () => string | undefined = () => undefined
+): void {
+  watch(
+    [markdownRoot, html, () => props.previewFences, palette, paletteKey],
+    async ([root, , enabled, dark], _previous, onCleanup) => {
+      if (!root || !enabled) return;
+      const fences = root.querySelectorAll<HTMLElement>(selector);
+      if (fences.length === 0) return;
+      const lifecycle = new AbortController();
+      const previews: { holder: HTMLElement; source: HTMLElement }[] = [];
+      let overflowObserver: ResizeObserver | undefined;
+      onCleanup(() => {
+        lifecycle.abort();
+        overflowObserver?.disconnect();
+        for (const { holder, source } of previews) {
+          holder.remove();
+          source.hidden = false;
+        }
+      });
+
+      try {
+        const render = await load(dark);
+        // A frame waiting for its data must not block another fence in the same reply.
+        await Promise.all(
+          Array.from(fences, async (fence) => {
+            if (lifecycle.signal.aborted) return;
+            const source = fence.parentElement;
+            if (!source || !root.contains(source)) return;
+            const holder = document.createElement('div');
+            holder.className = previewClass;
+            holder.dataset.previewPending = '';
+            source.before(holder);
+            previews.push({ holder, source });
+            try {
+              await render(fence.textContent ?? '', holder, lifecycle.signal);
+              if (lifecycle.signal.aborted) return;
+              // Keep the original code node as a reversible fallback, outside the preview.
+              delete holder.dataset.previewPending;
+              source.hidden = true;
+              // Only actual scroll areas join the tab order, including after resize or font load.
+              overflowObserver ??= new ResizeObserver((entries) => {
+                for (const { target } of entries) {
+                  const node = target.closest<HTMLElement>(`.${previewClass}`);
+                  if (!node) continue;
+                  if (node.scrollWidth > node.clientWidth) {
+                    node.tabIndex = 0;
+                    node.setAttribute('role', 'group');
+                    node.setAttribute('aria-label', props.labels[label]);
+                  } else {
+                    node.removeAttribute('tabindex');
+                    node.removeAttribute('role');
+                    node.removeAttribute('aria-label');
+                  }
+                }
+              });
+              overflowObserver.observe(holder);
+              if (holder.firstElementChild) overflowObserver.observe(holder.firstElementChild);
+            } catch {
+              // Invalid source affects only this fence.
+              holder.remove();
+            }
+          })
+        );
+      } catch {
+        // Unavailable renderer: the original code blocks are already visible.
+      }
+    },
+    { flush: 'post' }
+  );
+}
+
+watchFencePreviews(
+  mermaidCodeSelector,
+  'markdown-mermaid',
+  'diagramPreview',
+  async (dark) => {
+    const render = await loadMarkdownDiagramRenderer();
+    return async (source, holder) => {
+      holder.append(await render(source, dark));
+    };
+  },
+  () => props.darkDiagrams
+);
+// Math inherits text color; changing the diagram palette must not reset its scroll position.
+watchFencePreviews(
+  'pre > code[class~="language-math" i]',
+  'markdown-math',
+  'mathPreview',
+  async () => {
+    const { renderMarkdownMath } = await import('./util/markdown-math.js');
+    return (source, holder) => {
+      holder.append(renderMarkdownMath(source));
+    };
+  }
+);
+
+watchFencePreviews(
+  'pre > code[data-closed-chart-fence][class~="language-vega-lite" i]',
+  'markdown-vega-lite',
+  'chartPreview',
+  async (dark) => {
+    const { mountChartFrame } = await import('./chart/chart-frame-client.js');
+    return async (source, holder, signal) => {
+      const { ready, dispose } = mountChartFrame(holder, source, props.labels.chartPreview, dark);
+      signal.addEventListener('abort', dispose, { once: true });
+      if (!(await ready)) {
+        signal.removeEventListener('abort', dispose);
+        throw new Error('Chart preview unavailable');
+      }
+    };
+  },
+  () => props.darkDiagrams,
+  // The iframe samples CSS tokens on mount; a custom palette can change without changing scheme.
+  () => props.chartPaletteKey
+);
 
 async function onCopyClick(event: MouseEvent): Promise<void> {
   const target = event.target;
@@ -428,6 +576,7 @@ function onLinkClick(event: MouseEvent): void {
 
 <style scoped>
 .agent-markdown {
+  --markdown-copy-size: var(--mar-utility-control-size, 1.5rem);
   min-width: 0;
   color: var(--mar-text-primary);
   font-size: var(--mar-font-size-body);
@@ -701,11 +850,81 @@ function onLinkClick(event: MouseEvent): void {
   background: transparent;
 }
 
+.agent-markdown :deep(.agent-markdown-code:has(> pre[hidden])) {
+  position: relative;
+  border: 0;
+  background: transparent;
+}
+
+.agent-markdown :deep(.agent-markdown-code:has(> pre[hidden]) > .agent-markdown-code-header) {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  z-index: 1;
+  padding: 0;
+  border: 0;
+  pointer-events: none;
+}
+
+.agent-markdown :deep(.agent-markdown-code:has(> pre[hidden]) .agent-markdown-code-language) {
+  display: none;
+}
+
+.agent-markdown :deep(.agent-markdown-code:has(> pre[hidden]) .agent-markdown-code-copy) {
+  pointer-events: auto;
+  background: var(--mar-fill-subtle);
+}
+
+.agent-markdown :deep(.agent-markdown-code:has(> pre[hidden]) > pre) {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .agent-markdown
+    :deep(
+      .agent-markdown-code:has(> pre[hidden]):not(:hover, :focus-within) .agent-markdown-code-copy
+    ) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+.agent-markdown
+  :deep(.agent-markdown-code > :is(.markdown-mermaid, .markdown-math, .markdown-vega-lite)) {
+  overflow: auto;
+}
+
+.agent-markdown :deep(.agent-markdown-code > [data-preview-pending]) {
+  block-size: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
+.agent-markdown :deep(.markdown-vega-lite > iframe) {
+  display: block;
+  border: 0;
+}
+
+.agent-markdown :deep(.markdown-vega-lite:not([data-preview-pending])) {
+  /* Keep the overlaid copy action outside the chart's interactive surface. */
+  padding-block-start: var(--markdown-copy-size);
+}
+
+.agent-markdown :deep(.agent-markdown-code > .markdown-mermaid) {
+  text-align: center;
+}
+
+.agent-markdown :deep(.markdown-math > .katex-display) {
+  /* Center short formulas without clipping the start of a wide formula on narrow screens. */
+  inline-size: max-content;
+  min-inline-size: 100%;
+}
+
 .agent-markdown :deep(.agent-markdown-code-copy) {
   display: inline-flex;
   flex: none;
-  width: var(--mar-utility-control-size);
-  height: var(--mar-utility-control-size);
+  width: var(--markdown-copy-size);
+  height: var(--markdown-copy-size);
   align-items: center;
   justify-content: center;
   padding: 0;

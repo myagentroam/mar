@@ -63,11 +63,161 @@
         '',
         '[Unsafe link](javascript:void%280%29)',
         '',
-        '```mermaid',
+        '~~~Mermaid',
         'graph TD',
         '  Start --> Finish',
+        '~~~'
+      ].join('\n');
+      const mathReply = [
+        'Plain text: $HOME and $12.50, not $x^2$.',
+        '',
+        '~~~MATH',
+        String.raw`\frac{1}{2}`,
+        '~~~',
+        '',
+        '```math',
+        String.raw`\frac{missing}`,
+        '```',
+        '',
+        '```math',
+        String.raw`$$ \begin{pmatrix} a & b \\ c & d \end{pmatrix} $$`,
+        '```',
+        '',
+        '```math',
+        String.raw`\[ \sqrt{2} \]`,
+        '```',
+        '',
+        '```math',
+        String.raw`\href{https://example.com/}{Link}`,
+        '```',
+        '',
+        '```math',
+        String.raw`\rule{40em}{0.2em}`,
         '```'
       ].join('\n');
+      const values = [
+        { day: 1, ms: 18, service: 'API' },
+        { day: 2, ms: 80, service: 'API' },
+        { day: 3, ms: 33, service: 'API' },
+        { day: 4, ms: 51, service: 'API' },
+        { day: 1, ms: 25, service: 'Web' },
+        { day: 2, ms: 35, service: 'Web' },
+        { day: 3, ms: 24, service: 'Web' },
+        { day: 4, ms: 36, service: 'Web' }
+      ];
+      const axes = {
+        x: { field: 'day', type: 'quantitative', scale: { domain: [0, 5] } },
+        y: { field: 'ms', type: 'quantitative' }
+      };
+      const legendChart = {
+        $schema: 'https://vega.github.io/schema/vega-lite/v5.json',
+        data: { values },
+        mark: { type: 'point', filled: true, size: 100 },
+        params: [
+          { name: 'series', select: { type: 'point', fields: ['service'] }, bind: 'legend' }
+        ],
+        encoding: {
+          ...axes,
+          color: { field: 'service', type: 'nominal' },
+          opacity: { condition: { param: 'series', value: 1 }, value: 0.2 },
+          tooltip: [{ field: 'service' }, { field: 'ms' }]
+        }
+      };
+      const linkedChart = {
+        data: { values },
+        vconcat: [
+          {
+            height: 80,
+            mark: { type: 'line', point: true },
+            params: [{ name: 'range', select: { type: 'interval', encodings: ['x'] } }],
+            encoding: axes
+          },
+          { height: 90, mark: 'point', transform: [{ filter: { param: 'range' } }], encoding: axes }
+        ]
+      };
+      const fence = (language, spec) => `~~~${language}\n${JSON.stringify(spec)}\n~~~`;
+      const chartReply = [
+        fence('VEGA-LITE', legendChart),
+        fence('vega-lite', linkedChart),
+        fence('json', legendChart),
+        '~~~vega-lite\nNot valid JSON\n~~~',
+        fence('vega-lite', { ...legendChart, data: { url: '/missing-chart-data' } }),
+        fence('vega-lite', { ...legendChart, mark: 'unsupported-mark' }),
+        `~~~vega-lite\n${JSON.stringify(legendChart)}`
+      ].join('\n\n');
+      const controlsChart = {
+        data: { values },
+        mark: { type: 'point', filled: true },
+        params: [
+          {
+            name: 'limit',
+            value: 20,
+            bind: { input: 'range', name: 'Latency threshold', min: 0, max: 100, step: 5 }
+          },
+          {
+            name: 'series',
+            value: 'API',
+            bind: { input: 'select', name: 'Service', options: ['API', 'Web'] }
+          },
+          { name: 'allServices', value: false, bind: { input: 'checkbox', name: 'Show all' } }
+        ],
+        transform: [{ filter: 'datum.ms >= limit && (allServices || datum.service === series)' }],
+        encoding: axes
+      };
+      const controlReply = fence('vega-lite', controlsChart);
+      const calculator = {
+        width: 'container',
+        height: 'container',
+        data: { sequence: { start: 0, stop: 4, as: 'requests' } },
+        params: [
+          { name: 'price', value: 2, bind: { input: 'range', name: 'Price', min: 1, max: 8 } },
+          { name: 'factor', expr: 'price * 2' }
+        ],
+        transform: [{ calculate: 'datum.requests * factor', as: 'cost' }],
+        mark: { type: 'point', filled: true },
+        encoding: {
+          x: { field: 'requests', type: 'quantitative' },
+          y: { field: 'cost', type: 'quantitative', axis: { labelExpr: "'$' + datum.label" } },
+          color: { value: '#9944cc' }
+        },
+        config: { view: { stroke: null }, background: '#fff4e0' }
+      };
+      const advancedReply = [
+        fence('vega-lite', {
+          data: { url: `${location.origin}/slow-chart-data.json` },
+          mark: 'point',
+          encoding: axes
+        }),
+        fence('vega-lite', calculator),
+        fence('vega-lite', {
+          data: { values },
+          facet: { field: 'service' },
+          spec: {
+            mark: 'line',
+            transform: [{ regression: 'ms', on: 'day', groupby: ['service'] }],
+            encoding: axes
+          }
+        }),
+        fence('vega-lite', {
+          data: { url: `${location.origin}/chart-data.json` },
+          mark: 'point',
+          encoding: { ...axes, href: { value: `${location.origin}/chart-link` } }
+        })
+      ].join('\n\n');
+      const imageChart = fence('vega-lite', {
+        data: { values: [{ url: `${location.origin}/chart-mark.svg` }] },
+        mark: { type: 'image', width: 64, height: 32 },
+        encoding: { url: { field: 'url', type: 'nominal' } }
+      });
+      const boundaryReply = [
+        fence('vega-lite', {
+          data: { url: `${location.origin}/slow-chart-data.json` },
+          mark: 'point',
+          encoding: axes
+        }),
+        fence('vega-lite', { ...legendChart, width: 20000, height: 12000 }),
+        fence('vega-lite', legendChart)
+      ].join('\n\n');
       createApp({
         setup() {
           const code = ref(original);
@@ -80,6 +230,27 @@
           const tooltipOwner = ref('first');
           const tooltipRemoved = ref('');
           const imageOwner = ref('first');
+          const streamingReply = ref(
+            query.has('streaming-mermaid') || query.has('math-reply') || query.has('chart-reply')
+          );
+          const darkDiagrams = ref(false);
+          const richContent = ref(
+            query.has('markdown-diff')
+              ? '```diff\n-old\n+new\n```'
+              : query.has('math-reply')
+                ? `${content}\n\n${mathReply}${query.has('with-chart') ? `\n\n${fence('vega-lite', legendChart)}` : ''}`
+                : query.has('chart-reply')
+                  ? chartReply
+                  : query.has('chart-controls')
+                    ? controlReply
+                    : query.has('chart-advanced')
+                      ? advancedReply
+                      : query.has('chart-image')
+                        ? imageChart
+                        : query.has('chart-boundary')
+                          ? boundaryReply
+                          : content
+          );
           let finishOriginalImage;
           const text = `@@ -1 +1 @@\n-${original}\n+${updated}\n`;
           const model = projectCodeDiff({ text, afterText: updated });
@@ -120,6 +291,9 @@
             codeBlock: 'Code block',
             copyCode: 'Copy code',
             copiedCode: 'Copied',
+            diagramPreview: 'Mermaid diagram',
+            mathPreview: 'Math formula',
+            chartPreview: 'Interactive chart',
             imageAttachment: 'Image',
             enlarge: (name) => `Enlarge ${name}`
           };
@@ -146,6 +320,16 @@
             h('button', { onClick: () => (imageOwner.value = 'second') }, 'Switch image observer'),
             h('button', { onClick: () => finishOriginalImage?.() }, 'Finish original image'),
             h('button', { onClick: () => (imageOwner.value = 'none') }, 'Remove image observer'),
+            h('button', { onClick: () => (streamingReply.value = false) }, 'Finish reply'),
+            h('button', { onClick: () => (darkDiagrams.value = true) }, 'Use dark diagram palette'),
+            h(
+              'button',
+              {
+                onClick: () =>
+                  (richContent.value = `\`\`\`mermaid\nInvalid diagram\n\`\`\`\n\n${content.replace('Finish', 'Next')}`)
+              },
+              'Replace diagrams'
+            ),
             h('output', { id: 'tooltip-removed' }, tooltipRemoved.value),
             h('output', { id: 'source-value' }, code.value),
             h('div', { id: 'editor' }, [
@@ -190,7 +374,9 @@
             ]),
             h('section', { id: 'rich' }, [
               h(RichMarkdownPreview, {
-                content: query.has('markdown-diff') ? '```diff\n-old\n+new\n```' : content,
+                content: richContent.value,
+                previewFences: !streamingReply.value,
+                darkDiagrams: darkDiagrams.value,
                 tooltips: tooltipOwners[tooltipOwner.value],
                 labels: richLabels,
                 resolveFile: resolveRichFile,

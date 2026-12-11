@@ -151,6 +151,14 @@ export const personalSettingsEnUS = {
     localeUpdateFailed: 'Unable to save the language preference. Try again.'
   },
   settings: {
+    intelligentUi: 'Intelligent UI',
+    intelligentUiOff: 'Off',
+    intelligentUiOn: 'On',
+    intelligentUiHelp:
+      'Guide new Agent replies in workspace and hosted conversations. Turning this off does not disable diagrams or math previews.',
+    intelligentUiLoadFailed: 'Could not load the Intelligent UI preference.',
+    intelligentUiSaveFailed: 'Could not save the Intelligent UI preference.',
+    intelligentUiRetry: 'Retry',
     about: 'About',
     version: 'Version',
     documentation: 'Help documentation',
@@ -163,7 +171,7 @@ export const personalSettingsEnUS = {
       web: {
         title: 'Web interface',
         components:
-          'Vue · Vue I18n · xterm.js · docx-preview · Flyfish File Viewer · markdown-it · markdown-it-task-lists · highlight.js · CodeMirror · Lezer · Mermaid · PDF.js · DOMPurify · GitHub Markdown CSS'
+          'Vue · Vue I18n · xterm.js · docx-preview · Flyfish File Viewer · markdown-it · markdown-it-task-lists · highlight.js · CodeMirror · Lezer · Mermaid · Vega-Lite · KaTeX · PDF.js · DOMPurify · GitHub Markdown CSS'
       },
       server: {
         title: 'Server',

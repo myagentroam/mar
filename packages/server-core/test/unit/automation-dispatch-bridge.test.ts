@@ -1,0 +1,127 @@
+import { randomUUID } from 'node:crypto';
+import type { ExecutionPrepareResponse } from '@myagentroam/protocol';
+import { describe, expect, it, vi } from 'vitest';
+import { AutomationDispatchBridge } from '../../src/automation-dispatch-bridge.js';
+import type { AutomationDispatchInput } from '../../src/automation-scheduler.js';
+
+function setup() {
+  const socket = {};
+  const replaced = {};
+  const begin = vi.fn(async () => {});
+  const signal = new AbortController().signal;
+  const executionId = randomUUID();
+  const input: AutomationDispatchInput = {
+    claim: {
+      id: executionId,
+      dueAt: 1,
+      expiresAt: null,
+      matchedTriggers: [0],
+      task: {
+        id: randomUUID(),
+        nodeId: 'node',
+        workspaceId: 'workspace',
+        ownerUserId: 7,
+        sessionId: 'session',
+        newSession: null,
+        name: 'Task',
+        objective: 'Check the workspace.',
+        runner: 'mar-agent',
+        timezone: 'UTC',
+        triggers: [],
+        graceMinutes: 0,
+        notifyOnTerminal: false,
+        enabled: true,
+        webhookEnabled: false,
+        webhookGeneration: 1,
+        revision: 2,
+        nextRunAt: 1,
+        createdAt: 0,
+        updatedAt: 0
+      }
+    },
+    begin,
+    signal
+  };
+  const tap = Promise.withResolvers<void>();
+  const response = Promise.withResolvers<unknown>();
+  const send = vi.fn(() => {
+    tap.resolve();
+    return response.promise;
+  });
+  const connection = vi.fn(() => socket);
+  const authorize = vi.fn(
+    async (): Promise<Extract<ExecutionPrepareResponse, { context: unknown }>['context']> => ({
+      secretEnvironment: {}
+    })
+  );
+  const bridge = new AutomationDispatchBridge({ connection, send, authorize });
+  const prepare = {
+    executionId,
+    sessionId: 'session',
+    runner: 'mar-agent' as const,
+    modelId: 'model'
+  };
+  return {
+    socket,
+    replaced,
+    input,
+    executionId,
+    prepare,
+    tap,
+    response,
+    send,
+    connection,
+    authorize,
+    bridge,
+    begin
+  };
+}
+
+describe('Server automation dispatch bridge', () => {
+  it('never prepares a different session or a dispatch from a replacement connection', async () => {
+    const f = setup();
+    const dispatch = f.bridge.dispatch(f.input);
+    const result = expect(dispatch).rejects.toThrow('SCHEDULE_RECEIPT_INVALID');
+    await f.tap.promise;
+    await expect(
+      f.bridge.prepare('node', f.socket, { ...f.prepare, sessionId: 'other' })
+    ).rejects.toThrow('SCHEDULE_SESSION_MISMATCH');
+    f.connection.mockReturnValue(f.replaced);
+    await expect(f.bridge.prepare('node', f.socket, f.prepare)).rejects.toThrow(
+      'SCHEDULE_DISPATCH_INVALID'
+    );
+    expect(f.authorize).not.toHaveBeenCalled();
+    f.response.resolve({ executionId: f.executionId, state: 'QUEUED', queueItemId: randomUUID() });
+    await result;
+    expect(f.begin).not.toHaveBeenCalled();
+  });
+
+  it('settles a gate racing transport timeout before reporting the dispatch failure', async () => {
+    const f = setup();
+    const gate = Promise.withResolvers<void>();
+    const entering = Promise.withResolvers<void>();
+    f.begin.mockImplementationOnce(() => {
+      entering.resolve();
+      return gate.promise;
+    });
+    const dispatch = f.bridge.dispatch(f.input);
+    const result = expect(dispatch).rejects.toThrow('NODE_REQUEST_TIMEOUT');
+    const settled = vi.fn();
+    void dispatch.then(settled, settled);
+    await f.tap.promise;
+    await f.bridge.prepare('node', f.socket, f.prepare);
+    const begin = f.bridge.begin('node', f.socket, f.executionId);
+    const began = expect(begin).rejects.toThrow('SCHEDULE_DISPATCH_INVALID');
+    await entering.promise;
+    f.response.reject(new Error('NODE_REQUEST_TIMEOUT'));
+    await Promise.resolve();
+    expect(settled).not.toHaveBeenCalled();
+    gate.resolve();
+    await began;
+    await result;
+    expect(f.authorize).toHaveBeenCalledExactlyOnceWith(
+      'node',
+      expect.objectContaining({ userId: 7, targetKind: 'existing' })
+    );
+  });
+});

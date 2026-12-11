@@ -34,9 +34,13 @@ import { conversationUiEnUS, conversationUiZhCN } from '../../src/i18n/conversat
 vi.mock('../../src/view/conversation/AgentMarkdown.vue', () => ({
   default: {
     name: 'AgentMarkdownStub',
-    props: { content: { type: String, required: true }, cacheIdentity: Array },
+    props: {
+      content: { type: String, required: true },
+      cacheIdentity: Array,
+      previewFences: Boolean
+    },
     template:
-      '<div class="agent-markdown-stub" :data-cache-identity="cacheIdentity?.join(\':\')">{{ content }}</div>'
+      '<div class="agent-markdown-stub" :data-cache-identity="cacheIdentity?.join(\':\')" :data-preview-fences="previewFences">{{ content }}</div>'
   }
 }));
 
@@ -2077,6 +2081,26 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
       expect(html).toContain(
         `aria-label="${i18n.global.t('generated.conversationTimeline.copyMessage', { value0: conversationItemLabel(kind) })}"`
       );
+  });
+
+  it('only requests fence previews after an assistant message stops streaming', async () => {
+    const html = await render(ConversationTimeline, {
+      ...timelineProps,
+      turns: [
+        conversationTurn([
+          conversationItem('finished', 'assistant_message', { text: 'Finished reply' }),
+          conversationItem(
+            'streaming',
+            'assistant_message',
+            { text: 'Streaming reply' },
+            'IN_PROGRESS'
+          )
+        ])
+      ]
+    });
+
+    expect(html).toMatch(/data-preview-fences="true"[^>]*>Finished reply/u);
+    expect(html).toMatch(/data-preview-fences="false"[^>]*>Streaming reply/u);
   });
 
   it('removes legacy performance from assistant cards and exposes independent session metrics', async () => {

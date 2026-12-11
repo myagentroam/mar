@@ -28,7 +28,6 @@ import {
   contextGcCodeModeInputReplacement,
   contextGcCodeModeOutputReplacement,
   contextGcExecInputReplacement,
-  contextGcExecOutputReplacement,
   contextGcPatchResultFromCompletedPayload,
   contextGcPatchResultFromFailedPayload,
   contextGcStaleReadReplacement,
@@ -38,6 +37,7 @@ import {
   contextGcToolOutputReplacement,
   contextGcWebOutputReplacement,
   isGenericContextGcTool,
+  matchesContextGcExecOutputReplacement,
   normalizeContextGcCodeModeInput,
   normalizeContextGcExecResult
 } from './context-gc-replacements.js';
@@ -1040,12 +1040,21 @@ function replacementMatchesRecords(
   }
   const result = execReplacementResult(replacement, source, records, recordsBySequence);
   if (!result) return false;
-  if (replacement.kind === 'TOOL_CALL_INPUT')
-    return isDeepStrictEqual(
-      replacement.replacementArguments,
-      contextGcExecInputReplacement(source.payload.arguments, replacement.toolName)
+  // Existing checkpoints must still match their original, deterministic projection.
+  if (replacement.kind === 'TOOL_CALL_INPUT') {
+    const { replacementArguments, toolName } = replacement;
+    return (
+      isDeepStrictEqual(
+        replacementArguments,
+        contextGcExecInputReplacement(source.payload.arguments, toolName)
+      ) ||
+      isDeepStrictEqual(
+        replacementArguments,
+        contextGcExecInputReplacement(source.payload.arguments, toolName, 'legacy')
+      )
     );
-  return replacement.replacementContent === contextGcExecOutputReplacement(result);
+  }
+  return matchesContextGcExecOutputReplacement(result, replacement.replacementContent);
 }
 
 function toolNameForCallId(

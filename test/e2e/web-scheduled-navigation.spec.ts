@@ -189,7 +189,8 @@ for (const theme of ['daylight', 'dark']) {
 for (const [width, theme, locale] of [
   [1400, 'daylight', 'zh-CN'],
   [390, 'dark', 'zh-CN'],
-  [390, 'dark', 'en-US']
+  [390, 'dark', 'en-US'],
+  [320, 'dark', 'en-US']
 ] as const) {
   test(`Automation Webhook Secret controls fit ${width}px in ${theme} (${locale})`, async ({
     page,
@@ -264,6 +265,13 @@ for (const [width, theme, locale] of [
         /持有任[一意]有效|运行中的工具请求|Anyone with a valid Secret|Tool requests are approved automatically/u
       )
     ).toHaveCount(0);
+    const standardButton = dialog.getByRole('button', { name: /^(取消|Cancel)$/u, exact: true });
+    const padding = (element: HTMLElement) => {
+      const style = getComputedStyle(element);
+      return [style.paddingInlineStart, style.paddingInlineEnd];
+    };
+    const standardPadding = await standardButton.evaluate(padding);
+    const copyButtons = [];
     for (const [label, channel] of [
       ['GitHub', 'github'],
       ['GitLab', 'gitlab']
@@ -271,13 +279,26 @@ for (const [width, theme, locale] of [
       const button = dialog.getByRole('button', {
         name: new RegExp(`^(复制|Copy) ${label} URL$`, 'u')
       });
-      await expect(button.locator('svg')).toBeVisible();
+      const icon = button.locator('svg');
+      await expect(icon).toBeVisible();
+      await expect(icon).toHaveAttribute('data-mar-icon', channel);
+      await expect(icon).toHaveAttribute('aria-hidden', 'true');
+      expect(await button.evaluate(padding)).toEqual(standardPadding);
+      expect((await button.boundingBox())!.height).toBeCloseTo(
+        (await standardButton.boundingBox())!.height
+      );
+      copyButtons.push(button);
       if (browserName === 'chromium') {
         await button.click();
         await expect
           .poll(() => page.evaluate(() => navigator.clipboard.readText()))
           .toContain(`/webhooks/${card.id}/channel/${channel}`);
       }
+    }
+    if (width === 320) {
+      const [github, gitlab] = await Promise.all(copyButtons.map((button) => button.boundingBox()));
+      expect(gitlab!.y).toBeGreaterThanOrEqual(github!.y + github!.height);
+      expect(gitlab!.x).toBeCloseTo(github!.x);
     }
     await dialog
       .getByRole('textbox', { name: /^(名称（可选）|Name \(optional\))$/u })
@@ -295,7 +316,7 @@ for (const [width, theme, locale] of [
     await expect(table.getByText('synthetic-webhook-secret-for-browser')).toBeVisible();
     await table.getByRole('button', { name: /^(隐藏 Secret|Hide Secret)$/u }).click();
     await expect(table.getByText('••••••••')).toBeVisible();
-    if (width === 390) {
+    if (width < 768) {
       const viewport = dialog.getByRole('region', { name: tableName });
       const revoke = table.getByRole('button', { name: /^(撤销|Revoke)$/u });
       const save = dialog.getByRole('button', { name: /^(保存|Save)$/u, exact: true });

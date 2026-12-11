@@ -770,7 +770,7 @@ for (const { theme, width } of [
     const row = (title: string) =>
       list.locator('.session-link').filter({ has: page.getByText(title, { exact: true }) });
     for (const [title, icon, name] of [
-      ['Scheduled', 'calendar-check', 'Scheduled task enabled'],
+      ['Scheduled', 'calendar-check', 'Automation enabled'],
       ['Pinned', 'pin', 'Pinned'],
       ['Paused, still pinned', 'pin', 'Pinned']
     ] as const) {
@@ -814,14 +814,14 @@ for (const { theme, width } of [
       await expect(active.locator('strong')).toHaveCSS('color', primary);
       await expect(active.locator('.session-relative-time')).toHaveCSS('color', meta);
       await expect(active.locator('strong')).toHaveCSS('font-weight', '400');
-      await expect(active.getByRole('img', { name: /Pinned|Scheduled task enabled/ })).toHaveCSS(
+      await expect(active.getByRole('img', { name: /Pinned|Automation enabled/ })).toHaveCSS(
         'color',
         primary
       );
     }
     await expect(scheduled).not.toHaveAttribute('aria-current', 'page');
     await expect(scheduled.locator('strong')).toHaveCSS('color', secondary);
-    await expect(scheduled.getByRole('img', { name: 'Scheduled task enabled' })).toHaveCSS(
+    await expect(scheduled.getByRole('img', { name: 'Automation enabled' })).toHaveCSS(
       'color',
       secondary
     );

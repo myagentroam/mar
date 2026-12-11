@@ -1,19 +1,41 @@
 import type { NodeRuntimeState } from '../runtime-state.js';
 import type { NativeSessionProjectionService } from '../session/native-session-projection-service.js';
-import type { SessionMessageService } from '../session/session-message-service.js';
+import type {
+  ScheduledMessageAdmission,
+  SessionMessageService
+} from '../session/session-message-service.js';
 import type { SessionLifecycleService } from '../session/session-lifecycle-service.js';
-import type { RunAuthorizationControl } from '../service/run-authorization-control.js';
 import type { RunnerRegistry } from '../runner/runner-registry.js';
 import type { GitOperationService } from '../service/git-operation-service.js';
-import type {
-  BeginScheduledSubmission,
-  ScheduledRunContext,
-  ScheduledSubmissionReceipt
-} from '../service/scheduled-session-coordinator.js';
-import type { ScheduledSessionTask } from '../service/scheduled-session-store.js';
+import type { ExecutionPrepareResponse, ScheduledNewSession } from '@myagentroam/protocol';
+import type { RunnerExecutionContext } from '../runner/execution-context.js';
+
+type Prepared = Extract<ExecutionPrepareResponse, { context: unknown }>['context'];
+type ScheduledRunContext = Prepared & {
+  readonly sessionId: string;
+  readonly executionContext: RunnerExecutionContext;
+  readonly release?: () => void;
+  readonly awaitIdentity?: () => Promise<string | undefined>;
+};
+type ScheduledSubmissionReceipt = (
+  { readonly runId: string } | { readonly queueItemId: string }
+) & {
+  readonly sessionIdentity?: Promise<string | undefined>;
+};
+
+export interface ScheduledExecutionTarget {
+  readonly id: string;
+  readonly revision: number;
+  readonly workspaceId: string;
+  readonly ownerUserId: number;
+  readonly sessionId: string | null;
+  readonly runner: ScheduledNewSession['runner'];
+  readonly newSession: ScheduledNewSession | null;
+  readonly objective: string;
+}
 
 /** Prepares and submits scheduled input through existing Session/Runner owners.
- * The scheduler retains occurrence state, admission, in-flight work and terminal settlement;
+ * Server owns scheduling and history; Node admission owns the execution receipt.
  * this application service owns no timers or alternate execution pipeline.
  */
 export class ScheduledExecutionService {
@@ -24,7 +46,6 @@ export class ScheduledExecutionService {
         NativeSessionProjectionService,
         'resolveCurrent' | 'ensureResumedConfiguration'
       >;
-      readonly authorization: Pick<RunAuthorizationControl, 'authorize'>;
       readonly runners: Pick<RunnerRegistry, 'require'>;
       readonly git: Pick<GitOperationService, 'execute'>;
       readonly messages: Pick<SessionMessageService, 'submitScheduled'>;
@@ -32,9 +53,14 @@ export class ScheduledExecutionService {
     }
   ) {}
 
-  readonly authorize = async (
-    task: ScheduledSessionTask,
-    occurrenceId: string
+  readonly prepare = async (
+    task: ScheduledExecutionTarget,
+    prepare: (
+      request: Pick<ScheduledExecutionTarget, 'runner'> & {
+        readonly sessionId: string;
+        readonly modelId: string | null;
+      }
+    ) => Promise<Prepared>
   ): Promise<ScheduledRunContext> => {
     const reserved =
       task.newSession === null
@@ -57,14 +83,8 @@ export class ScheduledExecutionService {
         reserved === undefined
           ? this.options.projection.ensureResumedConfiguration(session)
           : session;
-      const context = await this.options.authorization.authorize({
-        targetKind: reserved === undefined ? 'existing' : 'newSession',
-        taskId: task.id,
-        revision: task.revision,
-        occurrenceId,
-        sessionId: session.id,
-        workspaceId: task.workspaceId,
-        ownerUserId: task.ownerUserId,
+      const context = await prepare({
+        sessionId: task.sessionId ?? session.id,
         runner: task.runner,
         modelId: configured.modelId
       });
@@ -88,14 +108,14 @@ export class ScheduledExecutionService {
   };
 
   readonly submit = async (
-    task: ScheduledSessionTask,
+    task: ScheduledExecutionTarget,
     occurrenceId: string,
     context: ScheduledRunContext,
-    begin: BeginScheduledSubmission,
-    webhook = false
+    begin: () => void,
+    webhook = false,
+    admission?: ScheduledMessageAdmission
   ): Promise<ScheduledSubmissionReceipt> => {
-    const sessionId = context.sessionId ?? task.sessionId;
-    if (sessionId === null) throw new Error('SCHEDULE_SESSION_NOT_FOUND');
+    const { sessionId } = context;
     let identity: Promise<string | undefined> | undefined;
     const result = (await this.options.git.execute(
       'session.message',
@@ -115,6 +135,7 @@ export class ScheduledExecutionService {
           webhook,
           objective: task.objective,
           initiatedByUserId: task.ownerUserId,
+          ...(admission === undefined ? {} : { admission }),
           begin: () => {
             begin();
             // From admission onward, the Session identity owner handles promotion and cleanup.
@@ -129,7 +150,9 @@ export class ScheduledExecutionService {
     )) as { run?: { id: string }; queueItemId?: string };
     // Identity failure does not erase the Run receipt or authorize another submission.
     return {
-      ...(result.queueItemId === undefined ? { runId: result.run!.id } : {}),
+      ...(result.queueItemId === undefined
+        ? { runId: result.run!.id }
+        : { queueItemId: result.queueItemId }),
       ...(identity === undefined ? {} : { sessionIdentity: identity })
     };
   };

@@ -363,7 +363,27 @@ if (markdownBlocksFixture) {
                   '',
                   '> ```sh',
                   '> pnpm --dir packages/web-core exec vitest run test/unit/agent-markdown.test.ts',
-                  '> ```'
+                  '> ```',
+                  ...(new URL(location.href).searchParams.has('chart-theme')
+                    ? [
+                        '',
+                        '```vega-lite',
+                        JSON.stringify({
+                          data: {
+                            values: [
+                              { period: 1, count: 3 },
+                              { period: 2, count: 5 }
+                            ]
+                          },
+                          mark: 'bar',
+                          encoding: {
+                            x: { field: 'period', type: 'ordinal' },
+                            y: { field: 'count', type: 'quantitative' }
+                          }
+                        }),
+                        '```'
+                      ]
+                    : [])
                 ].join('\n')
               : [
                   '下面的函数保留尚未完成的任务，返回它们的标题。行内代码 `task.title` 保持原来的样式。',

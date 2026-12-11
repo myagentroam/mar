@@ -1,10 +1,78 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { hostedConversationSnapshotSchema } from '@myagentroam/protocol';
+import type { CurrentUserSession } from '../../src/session.js';
 import {
   hostedRuntimeModels,
-  prepareHostedRuntimeResources
+  prepareHostedRuntimeResources,
+  prepareHostedMessageContext,
+  prepareHostedWatchContext
 } from '../../src/hosted-conversation-context.js';
 
 describe('hosted execution search projection', () => {
+  it('projects the account preference only for message execution after template authorization', async () => {
+    const identifiers = { nodeId: 'node', conversationId: 'conversation' };
+    const snapshot = hostedConversationSnapshotSchema.parse({
+      conversation: {
+        id: identifiers.conversationId,
+        nodeId: identifiers.nodeId,
+        sessionId: 'session',
+        templateId: 'template',
+        activeVersionId: 'version',
+        templateName: 'Template',
+        title: 'Conversation',
+        pinnedAt: null,
+        status: 'ACTIVE',
+        modelId: 'model',
+        createdAt: 0,
+        updatedAt: 0,
+        lastActivityAt: 0
+      },
+      template: {
+        id: 'template',
+        nodeId: identifiers.nodeId,
+        name: 'Template',
+        description: '',
+        status: 'ACTIVE',
+        currentVersionId: 'version',
+        available: true,
+        createdAt: 0,
+        updatedAt: 0
+      },
+      run: null,
+      turns: [],
+      historyNextCursor: null,
+      files: [],
+      models: [],
+      error: null,
+      snapshotSequence: 0
+    });
+    const intelligentUiEnabled = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const assertCanUse = vi.fn(async () => snapshot.template);
+    const deps: Parameters<typeof prepareHostedMessageContext>[0] = {
+      intelligentUiEnabled,
+      searchBackendAvailable: () => false,
+      templates: { assertCanUse, runtimeContext: vi.fn() },
+      models: { runtimeConfigurationsForUser: vi.fn(async () => []), runtimeForUser: vi.fn() },
+      nodeControl: { requestHostedConversationNode: vi.fn(async () => snapshot) }
+    };
+    const actor = { userId: 7 } as CurrentUserSession;
+    for (const enabled of [true, false]) {
+      const context = await prepareHostedMessageContext(deps, actor, identifiers, undefined);
+      expect(context.preparedExecution.dispatchHints).toEqual({
+        searchBackendAvailable: false,
+        intelligentUi: enabled
+      });
+    }
+    expect(
+      (await prepareHostedWatchContext(deps, actor, identifiers)).preparedExecution.dispatchHints
+    ).toEqual({ searchBackendAvailable: false });
+    assertCanUse.mockRejectedValueOnce(new Error('CONVERSATION_TEMPLATE_NOT_AUTHORIZED'));
+    await expect(prepareHostedMessageContext(deps, actor, identifiers, undefined)).rejects.toThrow(
+      'CONVERSATION_TEMPLATE_NOT_AUTHORIZED'
+    );
+    expect(intelligentUiEnabled.mock.calls).toEqual([[7], [7]]);
+  });
+
   it('propagates explicit unavailable while leaving legacy payloads unchanged', async () => {
     const base = {
       userId: 7,

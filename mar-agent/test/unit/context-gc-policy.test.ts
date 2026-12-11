@@ -166,7 +166,12 @@ function addTruncatedExec(
   return { call, result, content };
 }
 
-function addTerminalExec(fixture: ReturnType<typeof records>, id: string, stdout: string) {
+function addTerminalExec(
+  fixture: ReturnType<typeof records>,
+  id: string,
+  stdout: string,
+  command = `verify ${id}`
+) {
   const metadata = {
     processId: `process-${id}`,
     status: 'completed',
@@ -181,7 +186,7 @@ function addTerminalExec(fixture: ReturnType<typeof records>, id: string, stdout
     role: 'tool_call',
     callId: id,
     name: 'exec',
-    arguments: { command: `verify ${id}` },
+    arguments: { command },
     content: ''
   });
   fixture.add('tool.completed', {
@@ -674,7 +679,7 @@ describe('context GC high-water policy', () => {
     expect(Object.keys(replacement).sort()).toEqual(['action', 'command']);
     expect(replacement.action).toBe('start');
     expect(replacement.command).toEqual(expect.stringContaining('not executable'));
-    expect(replacement.command).not.toContain('head-');
+    expect(replacement.command).toContain('<command_preview>head-');
     expect(replacement.command).not.toContain('-tail');
   });
 
@@ -950,6 +955,49 @@ describe('context GC high-water policy', () => {
       reclaimedTokens: reclaimed,
       minimumRequiredReclaimedTokens: reclaimed
     });
+  });
+
+  it('counts exec command previews against the strict reclaim threshold', () => {
+    const fixture = records();
+    const command = `verify ${'argument '.repeat(20)}\n${'body '.repeat(400)}`;
+    addTerminalExec(fixture, 'preview', 'line '.repeat(1_200), command);
+    const usage = { contextInputTokens: 6_000 };
+    for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++)
+      successfulRollout(fixture.add, usage.contextInputTokens);
+
+    const selected = plan(fixture.values, usage)!;
+    const { entries } = buildContextProjection(fixture.values);
+    const messages = entries.map(({ message }) => message);
+    const sources = entries.map(({ record }) => record);
+    const tokenContext = {
+      modelId: 'coding',
+      modelProtocol: 'OPENAI_RESPONSES',
+      system: 'System.',
+      tools: []
+    };
+    const legacy = selected.draft.replacements.map((item) =>
+      item.kind === 'TOOL_CALL_INPUT'
+        ? {
+            ...item,
+            replacementArguments: contextGcExecInputReplacement({ command }, 'exec', 'legacy')
+          }
+        : item
+    );
+    const legacyReclaim =
+      contextGcMessageTokens(tokenContext, messages) -
+      contextGcMessageTokens(
+        tokenContext,
+        applyContextGcReplacementsToMessages(messages, sources, legacy).messages
+      );
+    const window = Math.ceil((selected.metrics.reclaimedTokens * 20) / 3);
+    expect(legacyReclaim).toBeGreaterThanOrEqual(contextGcMinimumReclaimedTokens(window));
+    const header = fixture.values.find((record) => record.type === 'execution.header')!;
+    const atWindow = (contextWindowTokens: number) => {
+      header.payload = { ...(header.payload as object), contextWindowTokens };
+      return plan(fixture.values, usage, { contextWindowTokens });
+    };
+    expect(atWindow(window - 1)?.metrics.reclaimedTokens).toBe(selected.metrics.reclaimedTokens);
+    expect(atWindow(window)).toBeUndefined();
   });
 
   it.each([

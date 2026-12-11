@@ -1349,6 +1349,10 @@ describe('context GC planner', () => {
       });
       const processId = 'process-1';
       const largeOutput = Array.from({ length: 6_000 }, (_, index) => `token-${index}`).join(' ');
+      const wait =
+        startTool === 'exec_wait'
+          ? { waitOutcome: 'interrupted', reason: 'superseded' }
+          : { waitOutcome: 'timeout' };
       const startCall = modelContext(fixture.add, {
         role: 'tool_call',
         content: '',
@@ -1356,7 +1360,11 @@ describe('context GC planner', () => {
         name: startTool,
         arguments:
           startTool === 'exec'
-            ? { action: 'start', command: 'long-running-command', yieldMs: 10 }
+            ? {
+                action: 'start',
+                command: `long-running-command\n${'body '.repeat(200)}`,
+                yieldMs: 10
+              }
             : { processId, yieldMs: 10 }
       });
       fixture.add('tool.completed', {
@@ -1366,6 +1374,7 @@ describe('context GC planner', () => {
         summary: 'running',
         data: {
           status: 'running',
+          ...wait,
           processId,
           truncated: false,
           stdoutBytes: Buffer.byteLength(largeOutput),
@@ -1379,6 +1388,7 @@ describe('context GC planner', () => {
         callId: 'exec-start',
         content: JSON.stringify({
           status: 'running',
+          ...wait,
           processId,
           stdout: largeOutput,
           stderr: '',
@@ -1485,6 +1495,50 @@ describe('context GC planner', () => {
         generation: 1
       });
       expect(validateContextGcCheckpoint(fixture.values, checkpoint)).toBeDefined();
+      const oldReplacements = selected!.draft.replacements.map((item) => {
+        if (item.kind === 'EXEC_OUTPUT' && item.target.sequence === startResult.sequence) {
+          const output = JSON.parse(item.replacementContent);
+          expect(output).toMatchObject({ status: 'running', ...wait, contextGcFormatVersion: 4 });
+          expect(output).not.toHaveProperty('exitCode');
+          const { waitOutcome: _, reason: __, ...legacy } = output;
+          return {
+            ...item,
+            replacementContent: JSON.stringify({ ...legacy, contextGcFormatVersion: 3 })
+          };
+        }
+        if (
+          startTool === 'exec' &&
+          item.kind === 'TOOL_CALL_INPUT' &&
+          item.target.sequence === startCall.sequence
+        ) {
+          expect(item.replacementArguments).toMatchObject({
+            command: expect.stringContaining(
+              '<command_preview>long-running-command</command_preview>'
+            )
+          });
+          return {
+            ...item,
+            replacementArguments: {
+              action: 'start',
+              yieldMs: 10,
+              command:
+                '<mar_context_gc kind="terminal_exec_input">\n  <instruction>Historical exec command content was reclaimed after the protection period. This placeholder is not executable input and must not be replayed.</instruction>\n</mar_context_gc>'
+            }
+          };
+        }
+        return item;
+      });
+      expect(
+        validateContextGcCheckpoint(fixture.values, {
+          ...checkpoint,
+          payload: {
+            ...selected!.draft,
+            checkpointId: 'legacy-exec',
+            generation: 1,
+            replacements: oldReplacements
+          }
+        })
+      ).toBeDefined();
     }
   );
 
@@ -1501,6 +1555,7 @@ describe('context GC planner', () => {
       const stdout = Array.from({ length: 6_000 }, (_, index) => `token-${index}`).join(' ');
       const result = {
         status,
+        ...(status === 'completed' ? { cached: true, waitOutcome: 'completion' } : {}),
         processId,
         stdout,
         stderr: '',
@@ -1541,6 +1596,31 @@ describe('context GC planner', () => {
         generation: 1
       });
       expect(validateContextGcCheckpoint(fixture.values, checkpoint)).toBeDefined();
+      const replacement = selected!.draft.replacements.find(
+        (item) => item.kind === 'EXEC_OUTPUT' && item.target.sequence === output.sequence
+      )!;
+      const { cached, ...legacy } = JSON.parse(replacement.replacementContent);
+      if (status === 'completed') expect(cached).toBe(true);
+      else expect(cached).toBeUndefined();
+      expect(legacy).not.toHaveProperty('waitOutcome');
+      expect(
+        validateContextGcCheckpoint(fixture.values, {
+          ...checkpoint,
+          payload: {
+            ...selected!.draft,
+            checkpointId: 'legacy-standalone-wait',
+            generation: 1,
+            replacements: selected!.draft.replacements.map((item) =>
+              item === replacement
+                ? {
+                    ...item,
+                    replacementContent: JSON.stringify({ ...legacy, contextGcFormatVersion: 3 })
+                  }
+                : item
+            )
+          }
+        })
+      ).toBeDefined();
     }
   );
 

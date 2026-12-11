@@ -9,6 +9,75 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+test('Intelligent UI saves the account setting without implying diagram previews are disabled', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 760 });
+  let enabled = true;
+  let rejectWrite = true;
+  await page.route('**/api/auth/preferences/intelligent-ui', async (route) => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { enabled } });
+    if (rejectWrite) {
+      rejectWrite = false;
+      return route.fulfill({ status: 500, json: { error: { code: 'INTERNAL_ERROR' } } });
+    }
+    enabled = route.request().postDataJSON().enabled;
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto(`${fixture.url}settings-layout.html?section=appearance&locale=zh-CN`);
+  const setting = page.getByRole('combobox', { name: 'Intelligent UI' });
+  await expect(setting).toHaveText('开启');
+  await expect(setting).toHaveAccessibleDescription(/图表和公式仍可正常预览/);
+  await setting.press('Home');
+  await setting.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('无法保存 Intelligent UI 偏好');
+  await expect(setting).toHaveText('开启');
+  await setting.click();
+  await page.getByRole('option', { name: '关闭', exact: true }).click();
+  await expect(setting).toHaveText('关闭');
+  await page.reload();
+  await expect(setting).toBeEnabled();
+  await expect(setting).toHaveText('关闭');
+  await setting.click();
+  await page.getByRole('option', { name: '开启', exact: true }).click();
+  await expect(setting).toHaveText('开启');
+});
+
+test('Intelligent UI shows the committed value when returning to Appearance during a save', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1280, height: 760 });
+  let enabled = true;
+  const commit = Promise.withResolvers<void>();
+  const saving = Promise.withResolvers<void>();
+  await page.route('**/api/auth/preferences/intelligent-ui', async (route) => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { enabled } });
+    saving.resolve();
+    await commit.promise;
+    enabled = route.request().postDataJSON().enabled;
+    await route.fulfill({ status: 204 });
+  });
+
+  try {
+    await page.goto(`${fixture.url}settings-layout.html?section=appearance&locale=en-US`);
+    const setting = page.getByRole('combobox', { name: 'Intelligent UI' });
+    await expect(setting).toHaveText('On');
+    await setting.click();
+    await page.getByRole('option', { name: 'Off', exact: true }).click();
+    await saving.promise;
+    await page.getByText('About', { exact: true }).click();
+    await expect(setting).toHaveCount(0);
+    await page.getByText('Appearance', { exact: true }).click();
+    await expect(setting).toBeVisible();
+    await expect(setting).toBeDisabled();
+    commit.resolve();
+    await expect(setting).toBeEnabled();
+    await expect(setting).toHaveText('Off');
+  } finally {
+    commit.resolve();
+  }
+});
+
 test('Browser cache interval saves beside the input and reports results in Feedback', async ({
   page
 }, info) => {
@@ -161,6 +230,9 @@ for (const theme of ['daylight', 'dark']) {
       await page.route('**/api/auth/preferences/browser-settings', (route) =>
         route.fulfill({ json: { revision: 1, cacheCleanupDays: 30 } })
       );
+      await page.route('**/api/auth/preferences/intelligent-ui', (route) =>
+        route.fulfill({ json: { enabled: true } })
+      );
       await page.route('**/api/notifications/preferences', (route) =>
         route.fulfill({ json: { email: false, push: false } })
       );
@@ -212,6 +284,9 @@ for (const theme of ['daylight', 'dark']) {
                   exact: true
                 })
               ).toBeVisible();
+              await expect(rows.getByRole('combobox', { name: 'Intelligent UI' })).toHaveText(
+                locale === 'zh-CN' ? '开启' : 'On'
+              );
             }
             const row = rows.first();
             await expect(row.getByRole('combobox')).toBeVisible();

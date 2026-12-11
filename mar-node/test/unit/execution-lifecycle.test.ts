@@ -6,8 +6,6 @@ describe('execution lifecycle', () => {
     let pending = true;
     const continuous = { schedule: vi.fn(), dispatch: vi.fn(async () => {}) };
     const owner = new ExecutionLifecycle(
-      () => true,
-      {} as never,
       continuous as never,
       {} as never,
       {} as never,
@@ -26,10 +24,6 @@ describe('execution lifecycle', () => {
 
   it('keeps terminal, progress and release ordering across owners', () => {
     const calls: string[] = [];
-    const scheduled = {
-      executionTerminated: vi.fn(() => calls.push('scheduled')),
-      changed: vi.fn()
-    };
     const continuous = {
       runTerminated: vi.fn(() => calls.push('terminal')),
       remove: vi.fn(() => calls.push('remove'))
@@ -44,10 +38,7 @@ describe('execution lifecycle', () => {
       getAgentSession: vi.fn()
     };
     const events = { emitConversationItem: vi.fn(() => calls.push('event')) };
-    let available = true;
     const owner = new ExecutionLifecycle(
-      () => available,
-      scheduled as never,
       continuous as never,
       goal as never,
       usage as never,
@@ -55,11 +46,10 @@ describe('execution lifecycle', () => {
       events as never,
       { pending: () => false } as never
     );
-    owner.terminal({ sessionId: 'session', source: 'SCHEDULED' } as never, 'SUCCEEDED', 100);
+    owner.terminal({ sessionId: 'session', source: 'SCHEDULED' } as never);
     owner.emitItem('run', {});
     owner.release('run');
     expect(calls).toEqual([
-      'scheduled',
       'terminal',
       'progress',
       'event',
@@ -69,9 +59,5 @@ describe('execution lifecycle', () => {
       'remove'
     ]);
     expect(runtime.revokeExecutionMcps).toHaveBeenCalledWith('run');
-    available = false;
-    owner.terminal({ sessionId: 'session', source: 'SCHEDULED' } as never, 'FAILED', 200);
-    expect(scheduled.executionTerminated).toHaveBeenCalledOnce();
-    expect(continuous.runTerminated).toHaveBeenCalledTimes(2);
   });
 });

@@ -401,7 +401,7 @@ function runBlankMenuCommand(command: string): void {
             <MarIcon name="workspace" aria-hidden="true" v-if="item.id === 'nodes'" />
             <MarIcon name="automation" aria-hidden="true" v-else-if="item.id === 'automations'" />
             <MarIcon
-              name="conversation"
+              name="conversation-mode"
               aria-hidden="true"
               v-else-if="item.id === 'conversations'"
             />
@@ -773,6 +773,13 @@ function runBlankMenuCommand(command: string): void {
 
 .activity-rail :deep(button.nav-menu-button .mar-icon) {
   font-size: var(--mar-activity-rail-icon-size);
+}
+
+/* Lighten the main menu as a group; explicit strokes inside each SVG still take precedence. */
+.activity-rail nav button.nav-menu-button .nav-item-content > :deep(svg.mar-icon),
+.activity-rail nav :deep(.activity-center-trigger > svg.mar-icon),
+.activity-rail :deep(button.nav-menu-button > svg.mar-icon) {
+  stroke-width: 1.55;
 }
 
 .rail-label {

@@ -23,15 +23,8 @@ const scheduledNotificationBase = scheduleTarget.extend({
   occurredAt: timestamp
 });
 
-// Node schedule notifications without a canonical Session intentionally have no Session route.
+// Server-projected automation notices without a canonical Session have no Session route.
 export const scheduledTaskNotificationPayloadSchema = z.union([
-  scheduledNotificationBase
-    .extend({
-      kind: z.enum(['SCHEDULE_SKIPPED', 'SCHEDULE_FAILED']),
-      reference: occurrenceReference,
-      code: z.string().regex(/^[A-Z][A-Z0-9_]{0,127}$/u)
-    })
-    .strict(),
   scheduledNotificationBase
     .extend({ kind: z.literal('SCHEDULE_PROPOSAL'), reference: proposalReference })
     .strict(),

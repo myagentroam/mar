@@ -16,11 +16,6 @@ export function validUserAuthorization(
     authorization.userId === 0 &&
     authorization.sessionHash === 'model-resource';
   const internalNotification = operation === 'notification.attention.pending';
-  const internalScheduleIndex = operation === 'schedule.index.list';
-  const scheduleIndexAuthorization =
-    authorization.userId === 0 &&
-    authorization.sessionHash === 'scheduled-task-index' &&
-    authorization.marctlCaller === undefined;
   const data = (envelope.payload as { readonly data?: unknown }).data;
   // This system identity must never admit a manual drain or a delegated execution.
   const idleUpgradeAuthorization =
@@ -36,17 +31,20 @@ export function validUserAuthorization(
   return (
     (internalNotification
       ? authorization.userId === 0 && authorization.sessionHash === 'notification-attention'
-      : operation === 'automation.webhook.deliver'
-        ? authorization.userId === 0 && authorization.sessionHash === 'automation-webhook'
-        : internalScheduleIndex
-          ? scheduleIndexAuthorization
-          : modelResourceCapability ||
-            idleUpgradeAuthorization ||
-            (typeof authorization.userId === 'number' &&
-              Number.isSafeInteger(authorization.userId) &&
-              authorization.userId > 0 &&
-              typeof authorization.sessionHash === 'string' &&
-              /^[A-Za-z0-9_-]{43}$/.test(authorization.sessionHash))) &&
+      : operation === 'automation.execution.dispatch' ||
+          operation === 'automation.execution.fence' ||
+          operation === 'automation.session.pin'
+        ? authorization.userId === 0 &&
+          authorization.sessionHash === 'automation-execution' &&
+          authorization.marctlCaller === undefined &&
+          authorization.preparedExecution === undefined
+        : modelResourceCapability ||
+          idleUpgradeAuthorization ||
+          (typeof authorization.userId === 'number' &&
+            Number.isSafeInteger(authorization.userId) &&
+            authorization.userId > 0 &&
+            typeof authorization.sessionHash === 'string' &&
+            /^[A-Za-z0-9_-]{43}$/.test(authorization.sessionHash))) &&
     authorization.nodeId === nodeId &&
     authorization.operation === operation &&
     authorization.requestId === envelope.id &&

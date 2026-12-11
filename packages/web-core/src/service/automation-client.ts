@@ -55,7 +55,6 @@ export interface AutomationCardSummary extends AutomationKey {
   webhookEnabled?: boolean;
   nextRunAt: number | null;
   objectivePreview?: string;
-  syncedAt?: number;
   offline?: boolean;
 }
 export interface Automation {
@@ -147,6 +146,15 @@ export function automationClient(request: AutomationRequest) {
     body: JSON.stringify(body)
   });
   return {
+    sessionIndicators: (
+      target: AutomationScope,
+      sessionIds: readonly string[],
+      signal: AbortSignal
+    ) =>
+      request<{ sessionIds: string[] }>(`${tasks}/session-indicators`, {
+        ...json('POST', { ...scope(target), sessionIds }),
+        signal
+      }),
     list: (
       filters: {
         mine: boolean;

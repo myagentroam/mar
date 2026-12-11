@@ -75,7 +75,7 @@ export class WorkbenchManifestService {
       sessionAside: capabilities.sessionAside,
       sessionCollaboration: capabilities.sessionCollaboration,
       sessionGroups: capabilities.sessionGroups,
-      scheduledTasks: capabilities.scheduledTasks,
+      automationExecution: capabilities.automationExecution,
       git: {
         available: true,
         reasonCode: null,

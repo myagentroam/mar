@@ -1,13 +1,13 @@
 import { hourlyTriggers } from './scheduled-task-fixtures.js';
 import { describe, expect, it, vi } from 'vitest';
 import { NodeDatabase } from '../../src/database.js';
-import { ScheduledSessionCoordinator } from '../../src/service/scheduled-session-coordinator.js';
-import { ScheduledSessionStore } from '../../src/service/scheduled-session-store.js';
-import type { ScheduledSessionTask } from '../../src/service/scheduled-session-store.js';
+import { ScheduledSessionCoordinator } from '../support/legacy-scheduled-session-coordinator.js';
+import { ScheduledSessionStore } from '../support/legacy-scheduled-session-store.js';
+import type { ScheduledSessionTask } from '../support/legacy-scheduled-session-store.js';
 import type {
   BeginScheduledSubmission,
   ScheduledRunContext
-} from '../../src/service/scheduled-session-coordinator.js';
+} from '../support/legacy-scheduled-session-coordinator.js';
 
 function fixture(now: () => number, notifyOnTerminal = false) {
   const database = new NodeDatabase(':memory:', 'node-a', now);

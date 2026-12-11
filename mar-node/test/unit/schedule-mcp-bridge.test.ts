@@ -3,9 +3,10 @@ import { connectBuiltinMcp } from '../support/builtin-mcp.js';
 import { describe, expect, it, vi } from 'vitest';
 import { NodeDatabase } from '../../src/database.js';
 import { NodeRuntimeState } from '../../src/runtime-state.js';
-import { SessionScheduleService } from '../../src/session/session-schedule-service.js';
+import { SessionScheduleService } from '../support/legacy-session-schedule-service.js';
 import { ScheduleMcpBridge } from '../../src/service/schedule-mcp-bridge.js';
-import { ScheduledSessionStore } from '../../src/service/scheduled-session-store.js';
+import { NODE_MCP } from '../../src/mcp/naming.js';
+import { ScheduledSessionStore } from '../support/legacy-scheduled-session-store.js';
 import { dailyTriggers } from './scheduled-task-fixtures.js';
 
 function fixture() {
@@ -49,7 +50,7 @@ function fixture() {
   let active = true;
   const bridge = new ScheduleMcpBridge(
     async ({ sessionId }) => (active ? sessionId : undefined),
-    service.invokeMcp.bind(service)
+    (scope, action, payload) => service.invokeMcp(scope, NODE_MCP.schedule.tools[action], payload)
   );
   const clients: Client[] = [];
   const open = async (actorUserId: number, sessionId = first.id) => {

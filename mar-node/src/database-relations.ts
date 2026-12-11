@@ -13,7 +13,7 @@ export function assertNodeNoForeignKeys(database: DatabaseSync): void {
 }
 
 /** Validate persisted Node associations independently of physical foreign keys. */
-export function assertNodeRelations(database: DatabaseSync): void {
+export function assertNodeRelations(database: DatabaseSync, legacyScheduling = false): void {
   const checks: Readonly<Record<string, string>> = {
     agent_sessions: `SELECT 1 FROM agent_sessions child LEFT JOIN workspaces parent
       ON parent.id=child.workspace_id WHERE parent.id IS NULL LIMIT 1`,
@@ -28,16 +28,20 @@ export function assertNodeRelations(database: DatabaseSync): void {
     conversation_template_publish_jobs: `SELECT 1 FROM conversation_template_publish_jobs child LEFT JOIN conversation_template_versions parent
       ON parent.id=child.version_id WHERE child.version_id IS NOT NULL
       AND (parent.id IS NULL OR parent.template_id<>child.template_id) LIMIT 1`,
-    // Older schemas require session_id; current schemas also allow new and unbound targets.
-    scheduled_session_tasks: `SELECT 1 FROM scheduled_session_tasks child
+    // Only migration runs targeting a legacy version validate retired scheduling relationships.
+    ...(legacyScheduling
+      ? {
+          scheduled_session_tasks: `SELECT 1 FROM scheduled_session_tasks child
       LEFT JOIN agent_sessions session ON session.id=child.session_id
       LEFT JOIN workspaces workspace ON workspace.id=child.workspace_id
       WHERE workspace.id IS NULL OR (child.session_id IS NOT NULL AND
         (session.id IS NULL OR session.workspace_id<>child.workspace_id OR session.runner<>child.runner)) LIMIT 1`,
-    scheduled_session_occurrences: `SELECT 1 FROM scheduled_session_occurrences child LEFT JOIN scheduled_session_tasks parent
+          scheduled_session_occurrences: `SELECT 1 FROM scheduled_session_occurrences child LEFT JOIN scheduled_session_tasks parent
       ON parent.id=child.task_id WHERE parent.id IS NULL LIMIT 1`,
-    scheduled_session_proposals: `SELECT 1 FROM scheduled_session_proposals child LEFT JOIN scheduled_session_tasks parent
-      ON parent.id=child.task_id WHERE parent.id IS NULL LIMIT 1`,
+          scheduled_session_proposals: `SELECT 1 FROM scheduled_session_proposals child LEFT JOIN scheduled_session_tasks parent
+      ON parent.id=child.task_id WHERE parent.id IS NULL LIMIT 1`
+        }
+      : {}),
     mcp_installations: `SELECT 1 FROM mcp_installations child LEFT JOIN workspaces parent
       ON parent.id=child.target_id WHERE child.target_kind='WORKSPACE' AND parent.id IS NULL LIMIT 1`
   };

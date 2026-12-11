@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/server-core",
-  "version": "0.16.30",
+  "version": "0.16.31",
   "private": true,
   "type": "module",
   "files": [
@@ -40,20 +40,35 @@
       "types": "./dist/automation-webhook-store.d.ts",
       "import": "./dist/automation-webhook-store.js"
     },
+    "./automation-dispatch-bridge": {
+      "development": "./src/automation-dispatch-bridge.ts",
+      "types": "./dist/automation-dispatch-bridge.d.ts",
+      "import": "./dist/automation-dispatch-bridge.js"
+    },
+    "./automation-commands": {
+      "development": "./src/automation-commands.ts",
+      "types": "./dist/automation-commands.d.ts",
+      "import": "./dist/automation-commands.js"
+    },
+    "./automation-scheduler": {
+      "development": "./src/automation-scheduler.ts",
+      "types": "./dist/automation-scheduler.d.ts",
+      "import": "./dist/automation-scheduler.js"
+    },
+    "./automation-store": {
+      "development": "./src/automation-store.ts",
+      "types": "./dist/automation-store.d.ts",
+      "import": "./dist/automation-store.js"
+    },
+    "./automation-routes": {
+      "development": "./src/automation-routes.ts",
+      "types": "./dist/automation-routes.d.ts",
+      "import": "./dist/automation-routes.js"
+    },
     "./automation-webhook-routes": {
       "development": "./src/automation-webhook-routes.ts",
       "types": "./dist/automation-webhook-routes.d.ts",
       "import": "./dist/automation-webhook-routes.js"
-    },
-    "./scheduled-task-index": {
-      "development": "./src/scheduled-task-index.ts",
-      "types": "./dist/scheduled-task-index.d.ts",
-      "import": "./dist/scheduled-task-index.js"
-    },
-    "./scheduled-task-routes": {
-      "development": "./src/scheduled-task-routes.ts",
-      "types": "./dist/scheduled-task-routes.d.ts",
-      "import": "./dist/scheduled-task-routes.js"
     },
     "./mar-agent-resource-input-service": {
       "development": "./src/mar-agent-resource-input-service.ts",
@@ -509,6 +524,11 @@
       "development": "./src/notification-delivery-service.ts",
       "types": "./dist/notification-delivery-service.d.ts",
       "import": "./dist/notification-delivery-service.js"
+    },
+    "./intelligent-ui-preference": {
+      "development": "./src/intelligent-ui-preference.ts",
+      "types": "./dist/intelligent-ui-preference.d.ts",
+      "import": "./dist/intelligent-ui-preference.js"
     },
     "./notification-preferences": {
       "development": "./src/notification-preferences.ts",

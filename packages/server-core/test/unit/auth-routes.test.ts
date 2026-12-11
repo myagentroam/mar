@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { createAuthFixture } from './support/auth-fixture.js';
 import { hashOpaque } from '../../src/session-token.js';
 import { INITIAL_ADMIN_PASSWORD } from '../../src/password.js';
+import { registerIntelligentUiPreferenceRoutes } from '../../src/intelligent-ui-preference.js';
 
 const apps: FastifyInstance[] = [];
 function fixture() {
@@ -22,6 +23,39 @@ const credentials = (response: {
 });
 
 describe('portable authentication HTTP flow', () => {
+  it('only lets the signed-in account read and change Intelligent UI with a boolean', async () => {
+    const { app, login, sessions, store } = fixture();
+    const users = new Map<number, boolean>();
+    registerIntelligentUiPreferenceRoutes({
+      app,
+      sessions: store,
+      publicOrigin: 'https://console.example.test',
+      store: {
+        enabled: async (user) => users.get(user) ?? true,
+        setEnabled: async (user, value) => {
+          users.set(user, value);
+        }
+      }
+    });
+    const url = '/api/auth/preferences/intelligent-ui';
+    const headers = { ...credentials(await login()), origin: 'https://console.example.test' };
+    const session = [...sessions.values()][0]!;
+    session.current = { ...session.current, mustChangePassword: false };
+    expect((await app.inject(url)).statusCode).toBe(401);
+    expect((await app.inject({ url, headers })).json()).toEqual({ enabled: true });
+    const put = (payload: object, overrides: Record<string, string> = {}) =>
+      app.inject({ method: 'PUT', url, headers: { ...headers, ...overrides }, payload });
+    expect((await put({ enabled: false }, { 'x-csrf-token': 'wrong' })).statusCode).toBe(403);
+    expect(
+      (await put({ enabled: false }, { origin: 'https://elsewhere.example.test' })).statusCode
+    ).toBe(403);
+    expect((await put({ enabled: 'false' })).statusCode).toBe(400);
+    expect((await put({ enabled: false, userId: 2 })).statusCode).toBe(400);
+    expect((await put({ enabled: false })).statusCode).toBe(204);
+    expect([...users]).toEqual([[session.current.userId, false]]);
+    expect((await app.inject({ url, headers })).json()).toEqual({ enabled: false });
+  });
+
   it('renews only a valid, unlocked, same-origin session with CSRF and never issues a new cookie', async () => {
     const { app, store, login, sessions } = fixture();
     const url = '/api/auth/activity';

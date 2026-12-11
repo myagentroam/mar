@@ -1,3 +1,4 @@
+import { withIntelligentUi } from '../intelligent-ui.js';
 import { OpenCodeUsageNormalizer, openCodeSourceItemId } from './conversation-parser.js';
 import { parseComposerTags } from '@myagentroam/protocol';
 import type {
@@ -271,6 +272,7 @@ export class OpenCodeManagedRunController {
       attachments,
       access: typeof payload.access === 'string' ? payload.access : 'default',
       agent: payload.collaborationMode === 'plan' ? 'plan' : 'build',
+      intelligentUi: payload.intelligentUi,
       ...(typeof payload.personalInstructions === 'string'
         ? { personalInstructions: payload.personalInstructions }
         : {}),
@@ -346,6 +348,7 @@ export class OpenCodeManagedRunController {
     readonly access: string;
     readonly agent: 'plan' | 'build';
     readonly personalInstructions?: string;
+    readonly intelligentUi?: unknown;
     readonly mcp: unknown;
   }): Promise<void> {
     // OpenCode dynamic MCP registration belongs to Server process state. Runs that load MCP use an
@@ -451,6 +454,7 @@ export class OpenCodeManagedRunController {
       execution.responseStartedAt = Date.now();
       execution.responseMessages = new Set();
       execution.generationTiming = new GenerationTimingTracker();
+      const system = withIntelligentUi(input.personalInstructions, input.intelligentUi);
       await client.prompt({
         directory: input.cwd,
         sessionID: nativeSessionId,
@@ -458,7 +462,7 @@ export class OpenCodeManagedRunController {
         model: input.model,
         variant: input.effort,
         agent: input.agent,
-        ...(input.personalInstructions === undefined ? {} : { system: input.personalInstructions }),
+        ...(system === undefined ? {} : { system }),
         attachments: input.attachments
       });
       if (this.runner.execution.get(input.runId) !== execution || abort.signal.aborted) return;

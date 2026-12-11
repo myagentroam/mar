@@ -48,6 +48,7 @@ export function registerSessionRunRoutes(input: {
   readonly marAgentModels?: MarAgentModelService;
   readonly marAgentRuntimeModels?: MarAgentRuntimeModelService;
   readonly searchBackendAvailable?: () => boolean;
+  readonly intelligentUiEnabled?: (userId: number) => Promise<boolean>;
   readonly audits?: ConversationAuditObserver;
   readonly publicOrigin: string | undefined;
 }): void {

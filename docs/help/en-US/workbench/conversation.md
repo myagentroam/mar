@@ -1,6 +1,6 @@
 ---
 title: Conversations, Tools, and Notifications
-lastUpdated: 2026-12-10
+lastUpdated: 2026-12-11
 ---
 
 # Conversations, Tools, and Notifications
@@ -10,6 +10,12 @@ In regular Workspace sessions, website links and authorized HTML/HTM file links 
 Local Markdown links in agent replies open the [file preview](files.md). Add `#L29` to jump to a line or a heading fragment such as `#test-results` for the heading “Test Results.” Unicode headings are supported. If no heading matches, the file still opens. Ctrl/Cmd-click to open and jump in the companion file window.
 
 A fragment such as `#test-results` without a file path jumps within the current Markdown message only.
+
+**Settings → Appearance → Intelligent UI** is on by default and guides new replies in workspace and hosted conversations. Turning it off stops adding guidance to new replies without affecting existing messages or Mermaid, Math, or Vega-Lite previews.
+
+In Agent replies, `mermaid`, `math`, and `vega-lite` fences preview automatically when the reply stops streaming. Language labels are case-insensitive. Inside a `math` fence, use plain LaTeX or wrap the formula in `$$` or `\[...\]`, for example `\frac{1}{2}` or `$$\frac{1}{2}$$`. Outside a fence, dollar signs and math delimiters are treated as ordinary Markdown. Hover over a preview or focus its copy button to copy its source from the top right. The copy button stays visible on touch screens. You can also copy the whole reply. If a preview fails, the code remains visible.
+
+Use a `vega-lite` fence to preview a standard Vega-Lite JSON specification. Depending on the chart, you can hover for values, select a series, brush a range, or adjust parameters with controls like sliders and see results recalculate. Controls affect only the current chart and cannot perform app actions. External data and images must allow cross-origin access in the browser. These requests do not send sign-in credentials. If the first render times out or is too large to embed, the original code stays available to copy. Chart links open in a new page. Ordinary `json` fences remain code.
 
 **Recent Sessions** shows main sessions only. Open child sessions from the workspace session list or their notifications.
 

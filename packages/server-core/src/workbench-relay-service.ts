@@ -790,6 +790,7 @@ function messageWorkspaceId(message: object): string | undefined {
 }
 
 function messageWorkspaceOperation(message: object): string {
+  if ((message as { type?: unknown }).type === 'automation.changed') return 'automation.changed';
   if ((message as { type?: unknown }).type === 'node.upgrade')
     return 'workbench.node.upgrade.receive';
   return ['node', 'node.upgrade'].includes(String((message as { type?: unknown }).type))

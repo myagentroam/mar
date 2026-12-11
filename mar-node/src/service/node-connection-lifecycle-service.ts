@@ -18,6 +18,7 @@ interface NodeConnectionLifecycleServiceOptions {
   readonly refreshMs: number;
   readonly onRegistered?: () => Promise<void>;
   readonly onConnected?: () => void;
+  readonly onHeartbeat?: () => void;
 }
 
 /** Owns registration completion, heartbeat and background capability refresh timers. */
@@ -81,6 +82,7 @@ export class NodeConnectionLifecycleService {
     this.heartbeat = setInterval(() => {
       this.options.metrics.heartbeatSent();
       this.options.control.send('heartbeat', {});
+      this.options.onHeartbeat?.();
     }, this.options.heartbeatMs);
     onConnectionReady?.();
   }

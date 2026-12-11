@@ -5,6 +5,7 @@ import {
 } from '@myagentroam/protocol';
 import { z } from 'zod';
 import { isAllowedOrigin } from './auth.js';
+import { emitAudit, type AuditObserver } from './audit.js';
 import { sendError } from './http-errors.js';
 import {
   protectedAdmin,
@@ -39,12 +40,7 @@ interface Options {
     taskId: string
   ): Promise<AutomationWebhookScope | undefined>;
   deliver(scope: AutomationWebhookScope, delivery: AutomationWebhookDelivery): Promise<unknown>;
-  auditReveal(
-    actor: CurrentUserSession,
-    scope: AutomationWebhookScope,
-    id: string,
-    requestId: string
-  ): Promise<void> | void;
+  audits?: AuditObserver;
   databaseError(reply: FastifyReply, error: unknown): FastifyReply;
   now?: () => number;
 }
@@ -79,21 +75,37 @@ export function registerAutomationWebhookRoutes(options: Options): void {
           const scope = await options.ownerScope(actor, nodeId, workspaceId, taskId);
           if (scope === undefined) return sendError(reply, 404, 'SCHEDULE_NOT_FOUND');
           if (operation === 'list') return reply.send({ secrets: await store.list(scope) });
+          // Audit identifiers only, never the Secret or the response that contains it.
+          const audit = (action: 'create' | 'revoke' | 'reveal', id: string) => {
+            if (options.audits === undefined) return;
+            emitAudit(options.audits, {
+              eventType: `automation.webhook.secret.${action}`,
+              actorUserId: actor.userId,
+              nodeId,
+              workspaceId,
+              targetType: 'automation_webhook_secret',
+              targetId: id,
+              requestId: request.id,
+              result: 'SUCCESS'
+            });
+          };
           if (operation === 'create') {
             const input = z
               .strictObject({ name: z.string().trim().max(160).optional() })
               .safeParse(request.body);
             if (!input.success) return sendError(reply, 400, 'AUTOMATION_WEBHOOK_INVALID');
-            return reply.code(201).send(await store.create(scope, input.data.name || null));
+            const created = await store.create(scope, input.data.name || null);
+            audit('create', created.id);
+            return reply.code(201).send(created);
           }
           if (secretId === undefined) return sendError(reply, 400, 'AUTOMATION_WEBHOOK_INVALID');
           if (operation === 'revoke') {
-            await store.revoke(scope, secretId);
+            if (await store.revoke(scope, secretId)) audit('revoke', secretId);
             return reply.code(204).send();
           }
           const secret = await store.reveal(scope, secretId);
           if (secret === undefined) return sendError(reply, 404, 'SCHEDULE_NOT_FOUND');
-          await options.auditReveal(actor, scope, secretId, request.id);
+          audit('reveal', secretId);
           return reply.send({ secret });
         } catch (error) {
           return options.databaseError(reply, error);
@@ -154,6 +166,8 @@ export function registerAutomationWebhookRoutes(options: Options): void {
         if (signature === undefined)
           return sendError(reply, 401, 'AUTOMATION_WEBHOOK_SIGNATURE_INVALID');
         try {
+          // Verify against the credentials available at ingress. Revocation does not
+          // retroactively invalidate a verified request; task admission is a separate gate.
           const scope = await store.matchingScope(taskId, signature.matches);
           if (scope === undefined)
             return sendError(reply, 401, 'AUTOMATION_WEBHOOK_SIGNATURE_INVALID');

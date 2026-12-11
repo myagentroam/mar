@@ -1,8 +1,34 @@
-import type { ExtensionSource } from '@myagentroam/agent/extensions';
+import type { AgentExtension, ExtensionSource } from '@myagentroam/agent/extensions';
+import { intelligentUiReplyGuidance } from '../intelligent-ui.js';
 import { marAgentCompactExtensionSource, type MarAgentCompactState } from './compact-extensions.js';
 
-export function marAgentRuntimeExtensionSource(state: MarAgentCompactState): ExtensionSource {
+function replyPresentation(enabled: (sessionId: string) => boolean): AgentExtension {
+  const id = 'mar.node.intelligent-ui';
+  return {
+    id,
+    apiVersion: '1.0',
+    attachSession(context) {
+      // The Run owner updates the setting between Runs. Keep the hook installed so switching
+      // it does not wait for unrelated extension resources in the warm session to retire.
+      context.hooks.intercept('prompt.sections', (input, _call, next) =>
+        enabled(context.sessionId) && input.facts?.mode !== 'compact'
+          ? next({
+              ...input,
+              sections: [...input.sections, { id, text: intelligentUiReplyGuidance }]
+            })
+          : next(input)
+      );
+    }
+  };
+}
+
+/** Composes Node's MAR Agent extensions for workspace and hosted runtimes. */
+export function marAgentRuntimeExtensionSource(
+  state: MarAgentCompactState,
+  intelligentUi: (sessionId: string) => boolean = () => false
+): ExtensionSource {
   const compactSource = marAgentCompactExtensionSource(state);
+  const presentation = replyPresentation(intelligentUi);
   return {
     async resolve(request) {
       const snapshot = await compactSource.resolve(request);
@@ -32,7 +58,8 @@ export function marAgentRuntimeExtensionSource(state: MarAgentCompactState): Ext
                 })
               );
             }
-          }
+          },
+          presentation
         ]
       };
     }

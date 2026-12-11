@@ -357,14 +357,14 @@ describe('public Node identity connection lifecycle', () => {
         nodeAppVersion: '0.16.2',
         osRelease: '6.8.0',
         ownerType: 'PERSONAL',
-        scheduledTasks: { apiVersion: 2 }
+        automationExecution: { apiVersion: 1 }
       };
       const project = (value: unknown) =>
         publicNode({
           ...node,
           metadata: JSON.stringify({
             ...metadata,
-            scheduledTasks: { ...metadata.scheduledTasks, futureField: true },
+            automationExecution: { ...metadata.automationExecution, futureField: true },
             marAgentRuntimeCredentials: value,
             futureField: true
           })
@@ -373,7 +373,9 @@ describe('public Node identity connection lifecycle', () => {
       expect(valid.capabilities.marAgentRuntimeCredentials).toEqual(capability);
       expect(valid.metadata).toEqual({ ...metadata, marAgentRuntimeCredentials: capability });
       const unsupported = project({ ...capability, apiVersion: 2 });
-      expect(unsupported.capabilities).toEqual({ scheduledTasks: metadata.scheduledTasks });
+      expect(unsupported.capabilities).toEqual({
+        automationExecution: metadata.automationExecution
+      });
       expect(unsupported.metadata).toEqual(metadata);
     } finally {
       control.close();

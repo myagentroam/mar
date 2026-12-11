@@ -602,7 +602,11 @@ export class MarAgentHostedConversationRuntime implements HostedConversationRunt
         models: sdkModelConfigurations(
           models.filter((model) => input.models.some((candidate) => candidate.id === model.id))
         ),
-        extensions: marAgentRuntimeExtensionSource(compactState),
+        extensions: marAgentRuntimeExtensionSource(
+          compactState,
+          (sessionId) =>
+            'sessionId' in input && sessionId === input.sessionId && input.intelligentUi === true
+        ),
         defaultModelId: 'defaultModelId' in input ? input.defaultModelId : input.modelId,
         workspaceMapping: {
           logicalPath: '/workspace',

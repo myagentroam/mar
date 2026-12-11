@@ -14,6 +14,9 @@ import { safeErrorCode, sendError } from './http-errors.js';
 import { databaseError } from './domain-errors.js';
 import type { MarctlServerUrlForNode, MarctlUserCredentials } from './marctl-user-credentials.js';
 import type { UserNodeAuthorization } from './node-access-contracts.js';
+import type { AutomationCommand, AutomationCommandScope } from './automation-commands.js';
+import type { AutomationTask } from './automation-store.js';
+import type { ScheduledTarget } from '@myagentroam/protocol';
 import type {
   PersonalInstructionReader,
   ProcessSecretResolver,
@@ -281,6 +284,13 @@ const commandSchema = z
   );
 
 export interface MarctlSessionDependencies {
+  readonly automation?: (
+    scope: AutomationCommandScope,
+    command: AutomationCommand,
+    resolveTarget: (
+      target: ScheduledTarget
+    ) => Promise<Pick<AutomationTask, 'runner' | 'sessionId' | 'newSession'>>
+  ) => Promise<unknown>;
   readonly marctlServerUrlForNode?: MarctlServerUrlForNode;
   readonly audits?: ConversationAuditObserver;
   readonly personalInstructions?: PersonalInstructionReader;
@@ -350,8 +360,6 @@ export function registerMarctlSessionRoutes(
           marctlExpiresAt: authenticated.expiresAt
         };
         if (scope === undefined) return sendError(reply, 403, 'MARCTL_SESSION_CONTEXT_REQUIRED');
-        if (!(await input.authorizedNode(user, scope.nodeId)))
-          return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
         const call = async (
           operation: string,
           data: Record<string, unknown> = {},
@@ -422,20 +430,51 @@ export function registerMarctlSessionRoutes(
           body.action === 'schedule.create' ||
           body.action === 'schedule.update'
         ) {
-          const { action, ...parameters } = body;
-          const operation = {
-            'schedule.list': 'schedule.task.list',
-            'schedule.get': 'schedule.task.get',
-            'schedule.runs': 'schedule.occurrence.list',
-            'schedule.create': 'schedule.task.create',
-            'schedule.update': 'schedule.task.propose'
-          }[action];
-          const { view, ...result } = object(
-            await call(operation, { ...parameters, view: 'marctl' })
+          if (input.automation === undefined)
+            return sendError(reply, 409, 'CAPABILITY_VERSION_UNSUPPORTED');
+          const resolveSession = async (sessionId: string) => {
+            const parsed = z
+              .object({
+                session: z.object({
+                  externalSessionId: z.literal(sessionId),
+                  workspaceId: z.literal(scope.workspaceId),
+                  runner: runnerNameSchema
+                })
+              })
+              .safeParse(await call('session.get', { sessionId }));
+            if (!parsed.success) throw new Error('SESSION_NOT_FOUND');
+            return { id: sessionId, runner: parsed.data.session.runner };
+          };
+          // The command service owns Workspace authorization. This lookup only binds
+          // execution credentials to their live Node Execution, even for Server-owned reads.
+          const sourceSession =
+            caller.type === 'execution' ? await resolveSession(caller.sessionId) : undefined;
+          const command: AutomationCommand =
+            body.action === 'schedule.list'
+              ? { ...body, action: 'list' }
+              : body.action === 'schedule.get'
+                ? { ...body, action: 'get' }
+                : body.action === 'schedule.runs'
+                  ? { action: 'runs', taskId: body.taskId, page: body.occurrencePage }
+                  : body.action === 'schedule.create'
+                    ? { ...body, action: 'create' }
+                    : { ...body, action: 'update' };
+          return reply.send(
+            await input.automation({ ...scope, userId: user.userId }, command, async (target) => {
+              if (target.kind === 'newSession') {
+                const { kind: _, ...newSession } = target;
+                return { sessionId: null, runner: newSession.runner, newSession };
+              }
+              const current =
+                sourceSession?.id === target.sessionId
+                  ? sourceSession
+                  : await resolveSession(target.sessionId);
+              return { sessionId: current.id, runner: current.runner, newSession: null };
+            })
           );
-          if (view !== 'marctl') return sendError(reply, 409, 'CAPABILITY_VERSION_UNSUPPORTED');
-          return reply.send(result);
         }
+        if (!(await input.authorizedNode(user, scope.nodeId)))
+          return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
         if (body.action === 'network') {
           const { operation, input: arguments_ } = body.command;
           const networkInput: Record<string, unknown> = { ...arguments_ };

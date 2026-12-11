@@ -149,6 +149,13 @@ export const personalSettingsZhCN = {
     localeUpdateFailed: '语言偏好保存失败，请重试。'
   },
   settings: {
+    intelligentUi: 'Intelligent UI',
+    intelligentUiOff: '关闭',
+    intelligentUiOn: '开启',
+    intelligentUiHelp: '为工作区和托管会话中的新回复提供呈现指引。关闭后，图表和公式仍可正常预览。',
+    intelligentUiLoadFailed: '无法读取 Intelligent UI 偏好。',
+    intelligentUiSaveFailed: '无法保存 Intelligent UI 偏好。',
+    intelligentUiRetry: '重试',
     about: '关于',
     version: '版本',
     documentation: '帮助文档',
@@ -160,7 +167,7 @@ export const personalSettingsZhCN = {
       web: {
         title: 'Web 界面',
         components:
-          'Vue · Vue I18n · xterm.js · docx-preview · Flyfish File Viewer · markdown-it · markdown-it-task-lists · highlight.js · CodeMirror · Lezer · Mermaid · PDF.js · DOMPurify · GitHub Markdown CSS'
+          'Vue · Vue I18n · xterm.js · docx-preview · Flyfish File Viewer · markdown-it · markdown-it-task-lists · highlight.js · CodeMirror · Lezer · Mermaid · Vega-Lite · KaTeX · PDF.js · DOMPurify · GitHub Markdown CSS'
       },
       server: {
         title: 'Server 服务',

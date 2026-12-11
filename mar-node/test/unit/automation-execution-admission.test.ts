@@ -1,0 +1,225 @@
+import { randomUUID } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AutomationDispatch } from '@myagentroam/protocol';
+import { AutomationExecutionAdmission } from '../../src/application/automation-execution-admission.js';
+import type { ScheduledExecutionService } from '../../src/application/scheduled-execution-service.js';
+import { NodeDatabase } from '../../src/database.js';
+import type { NodeAgentSession } from '../../src/session/contracts.js';
+import type { NodeAgentRun } from '../../src/runtime-model.js';
+
+function fixture(database: NodeDatabase) {
+  const dispatch: AutomationDispatch = {
+    executionId: randomUUID(),
+    taskId: randomUUID(),
+    workspaceId: 'workspace',
+    revision: 1,
+    ownerUserId: 2,
+    objective: 'Check the workspace.',
+    source: 'webhook',
+    target: { kind: 'existing', sessionId: 'session', runner: 'mar-agent' }
+  };
+  const runId = randomUUID();
+  const session = {
+    workspaceId: 'workspace',
+    runner: 'mar-agent',
+    modelId: 'model'
+  } as NodeAgentSession;
+  const release = vi.fn();
+  const prepare = vi.fn(async () => ({ secretEnvironment: {} }));
+  const permit = vi.fn(async () => {});
+  const authorize = vi.fn<ScheduledExecutionService['prepare']>(async (_task, resolve) => {
+    await resolve({ runner: 'mar-agent', sessionId: 'session', modelId: 'model' });
+    return {
+      sessionId: 'session',
+      release,
+      secretEnvironment: {},
+      executionContext: { runner: 'mar-agent' }
+    };
+  });
+  const submit = vi.fn<ScheduledExecutionService['submit']>(
+    async (_task, _id, _context, begin, _webhook, admission) => {
+      await admission!.permit();
+      admission!.check(session);
+      begin();
+      admission!.accepted({ runId });
+      return { runId };
+    }
+  );
+  const options = {
+    database: () => database.raw,
+    execution: { prepare: authorize, submit },
+    prepare,
+    permit,
+    checkAvailability: vi.fn()
+  };
+  return { dispatch, runId, session, release, permit, authorize, submit, options };
+}
+
+describe('Node automation execution admission', () => {
+  let database: NodeDatabase;
+  beforeEach(() => {
+    database = new NodeDatabase(':memory:', 'automation-admission');
+  });
+  afterEach(() => database?.close());
+
+  it('coalesces concurrent submissions and replays only the persisted receipt', async () => {
+    const f = fixture(database);
+    const admission = new AutomationExecutionAdmission(f.options);
+    const signal = new AbortController().signal;
+    const expected = {
+      executionId: f.dispatch.executionId,
+      state: 'SUBMITTED',
+      sessionId: 'session',
+      runId: f.runId
+    };
+    expect(
+      await Promise.all([
+        admission.execute(f.dispatch, signal),
+        admission.execute(f.dispatch, signal)
+      ])
+    ).toEqual([expected, expected]);
+    expect(await new AutomationExecutionAdmission(f.options).execute(f.dispatch, signal)).toEqual(
+      expected
+    );
+    expect(f.authorize).toHaveBeenCalledTimes(1);
+    expect(f.submit).toHaveBeenCalledTimes(1);
+    expect(admission.fence(f.dispatch.executionId)).toEqual(expected);
+    expect(f.release).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])(
+    're-enters admission after cancellation and honors fencing (%s)',
+    async (fenced) => {
+      const f = fixture(database);
+      const dispatch = { ...f.dispatch, source: 'timed' } as const;
+      const admission = new AutomationExecutionAdmission(f.options);
+      const old = new AbortController();
+      const entered = Promise.withResolvers<void>();
+      const cleanup = Promise.withResolvers<void>();
+      f.submit.mockImplementationOnce(async () => {
+        entered.resolve();
+        await cleanup.promise;
+        old.signal.throwIfAborted();
+        throw new Error('UNEXPECTED_SUBMISSION');
+      });
+      const first = expect(admission.execute(dispatch, old.signal)).rejects.toThrow('Cancelled');
+      await entered.promise;
+      old.abort(new Error('Cancelled'));
+      const signal = new AbortController().signal;
+      const retries = Promise.all([
+        admission.execute(dispatch, signal),
+        admission.execute(dispatch, signal)
+      ]);
+      void retries.catch(() => undefined);
+      expect(f.authorize).toHaveBeenCalledOnce();
+      if (fenced) expect(admission.fence(dispatch.executionId).state).toBe('FENCED');
+      cleanup.resolve();
+      await first;
+      expect(f.release).toHaveBeenCalledOnce();
+      if (fenced) {
+        await expect(retries).rejects.toThrow('SCHEDULE_TASK_CHANGED');
+        expect(f.authorize).toHaveBeenCalledOnce();
+        expect(f.permit).not.toHaveBeenCalled();
+        return;
+      }
+      const receipts = await retries;
+      expect(receipts[0]).toMatchObject({
+        executionId: f.dispatch.executionId,
+        state: 'SUBMITTED',
+        runId: f.runId
+      });
+      expect(receipts[1]).toEqual(receipts[0]);
+      expect(f.authorize).toHaveBeenCalledTimes(2);
+      expect(f.permit).toHaveBeenCalledOnce();
+    }
+  );
+
+  it('fences an in-flight permit before the Session can accept it', async () => {
+    const f = fixture(database);
+    const admission = new AutomationExecutionAdmission(f.options);
+    const entered = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<void>();
+    f.permit.mockImplementationOnce(() => {
+      entered.resolve();
+      return reply.promise;
+    });
+    const signal = new AbortController().signal;
+    const attempt = expect(admission.execute(f.dispatch, signal)).rejects.toThrow(
+      'SCHEDULE_TASK_CHANGED'
+    );
+    await entered.promise;
+    expect(admission.fence(f.dispatch.executionId)).toEqual({
+      executionId: f.dispatch.executionId,
+      state: 'FENCED'
+    });
+    reply.resolve();
+    await attempt;
+    await expect(
+      new AutomationExecutionAdmission(f.options).execute(f.dispatch, signal)
+    ).rejects.toThrow('SCHEDULE_TASK_CHANGED');
+    expect(f.release).toHaveBeenCalledOnce();
+  });
+
+  it('publishes a distinct terminal notification only for the admitted automation Run', async () => {
+    const f = fixture(database);
+    const publishFact = vi.fn();
+    const notifyTerminal = vi.fn();
+    const admission = new AutomationExecutionAdmission({
+      ...f.options,
+      publishFact,
+      notifyTerminal
+    });
+    const run = {
+      id: f.runId,
+      source: 'SCHEDULED',
+      clientMessageId: f.dispatch.executionId,
+      workspaceId: f.dispatch.workspaceId
+    } as NodeAgentRun;
+    expect(admission.observe(run, 1, 'session', 'FAILED')).toBe(false);
+    await admission.execute(f.dispatch, new AbortController().signal);
+    expect(admission.observe(run, 2, 'session')).toBe(true);
+    expect(notifyTerminal).not.toHaveBeenCalled();
+    const session = { id: 'session', title: 'Test session', group: 'MAIN' } as const;
+    expect(admission.observe(run, 3, 'session', 'SUCCEEDED', undefined, session)).toBe(true);
+    expect(publishFact).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'finished', at: 3 })
+    );
+    expect(notifyTerminal).toHaveBeenCalledExactlyOnceWith({
+      executionId: f.dispatch.executionId,
+      workspaceId: f.dispatch.workspaceId,
+      runId: f.runId,
+      outcome: 'SUCCEEDED',
+      session
+    });
+  });
+
+  it('does not mark a cancelled attempt or retry an attempt with an unknown outcome', async () => {
+    const f = fixture(database);
+    const admission = new AutomationExecutionAdmission(f.options);
+    const controller = new AbortController();
+    f.permit.mockImplementationOnce(async () =>
+      controller.abort(new Error('SCHEDULE_TASK_CHANGED'))
+    );
+    await expect(admission.execute(f.dispatch, controller.signal)).rejects.toThrow(
+      'SCHEDULE_TASK_CHANGED'
+    );
+    expect(database.raw.prepare('SELECT id FROM automation_execution_receipts').all()).toEqual([]);
+    f.submit.mockImplementationOnce(async (_task, _id, _context, begin, _webhook, check) => {
+      await check!.permit();
+      check!.check(f.session);
+      begin();
+      throw new Error('NODE_STOPPED');
+    });
+    const signal = new AbortController().signal;
+    await expect(admission.execute(f.dispatch, signal)).rejects.toThrow('NODE_STOPPED');
+    expect(admission.fence(f.dispatch.executionId)).toEqual({
+      executionId: f.dispatch.executionId,
+      state: 'UNKNOWN'
+    });
+    await expect(
+      new AutomationExecutionAdmission(f.options).execute(f.dispatch, signal)
+    ).rejects.toThrow('SCHEDULE_SUBMISSION_OUTCOME_UNKNOWN');
+    expect(f.submit).toHaveBeenCalledTimes(2);
+    expect(f.release).toHaveBeenCalledTimes(2);
+  });
+});

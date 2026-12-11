@@ -1,7 +1,7 @@
 import { hourlyTriggers, dailyTriggers } from './scheduled-task-fixtures.js';
 import { describe, expect, it } from 'vitest';
 import { NodeDatabase } from '../../src/database.js';
-import { ScheduledSessionStore } from '../../src/service/scheduled-session-store.js';
+import { ScheduledSessionStore } from '../support/legacy-scheduled-session-store.js';
 
 describe('scheduled session store', () => {
   it.each(['owner transfer', 'switch off'] as const)(
@@ -555,10 +555,7 @@ describe('scheduled session store', () => {
     expect(store.recent(task.id)).toMatchObject([
       { status: 'SKIPPED', code: 'SCHEDULE_SESSION_BUSY' }
     ]);
-    expect(database.deleteSessionRecord('session-1')).toEqual({
-      removed: true,
-      schedulesChanged: true
-    });
+    expect(store.unbindSession('session-1')).toBe(true);
     expect(store.getById(task.id)).toMatchObject({
       sessionId: null,
       enabled: false,

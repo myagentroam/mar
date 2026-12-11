@@ -496,6 +496,21 @@ describe('MAR Agent managed run projection', () => {
       expect(dispose).toHaveBeenCalledTimes(1);
       const latestAgent = await createAgent.mock.results.at(-1)!.value;
       expect(latestAgent.setSystemInstruction).toHaveBeenCalledWith('changed');
+      await run({
+        ...input,
+        runId: 'guided-reply',
+        personalInstructions: 'changed',
+        intelligentUi: true
+      });
+      expect(latestAgent.setSystemInstruction).toHaveBeenCalledExactlyOnceWith('changed');
+      await run({
+        ...input,
+        runId: 'plain-reply',
+        personalInstructions: 'changed',
+        intelligentUi: false
+      });
+      expect(latestAgent.setSystemInstruction).toHaveBeenCalledExactlyOnceWith('changed');
+      expect(createAgent).toHaveBeenCalledTimes(2);
       await controller.releaseSession('native-session');
       expect(dispose).toHaveBeenCalledTimes(2);
       await vi.advanceTimersByTimeAsync(10 * 60_000);

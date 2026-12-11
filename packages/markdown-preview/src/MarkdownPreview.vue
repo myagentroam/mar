@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useId, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
+import { loadMarkdownDiagramRenderer, mermaidCodeSelector } from './util/markdown-diagram.js';
 import {
   createMarkdownRenderer,
   isLocalMarkdownReference,
   openMarkdownHeadingLink,
-  renderMarkdown,
-  sanitizeMarkdownDiagram
+  renderMarkdown
 } from './util/markdown-renderer.js';
 
 // Renders supplied text and owns diagram tasks. The host owns resource resolution and its lifetime.
@@ -26,8 +26,6 @@ const emit = defineEmits<{
 }>();
 const root = ref<HTMLElement>();
 let renderSequence = 0;
-const diagramPrefix = useId();
-let mermaidSequence = 0;
 
 const renderer = createMarkdownRenderer();
 renderer.renderer.rules.link_open = (tokens, index, options, environment, self) => {
@@ -82,16 +80,15 @@ watch(
     if (!isCurrent(sequence, signal)) return;
     const element = root.value;
     if (element === undefined) return;
-    const diagrams = element.querySelectorAll<HTMLElement>('code.language-mermaid');
+    const diagrams = element.querySelectorAll<HTMLElement>(mermaidCodeSelector);
     if (props.active === false || diagrams.length === 0) {
       emit('rendered');
       return;
     }
 
     try {
-      const { default: mermaid } = await import('mermaid');
+      const renderDiagram = await loadMarkdownDiagramRenderer();
       if (!isCurrent(sequence, signal)) return;
-      mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', htmlLabels: false });
       for (const code of diagrams) {
         if (!isCurrent(sequence, signal)) return;
         const pre = code.closest('pre');
@@ -99,12 +96,9 @@ watch(
         const holder = document.createElement('div');
         holder.className = 'markdown-mermaid';
         try {
-          const rendered = await mermaid.render(
-            `mar-mermaid-${diagramPrefix}-${++mermaidSequence}`,
-            code.textContent ?? ''
-          );
+          const diagram = await renderDiagram(code.textContent ?? '');
           if (!isCurrent(sequence, signal)) return;
-          holder.innerHTML = sanitizeMarkdownDiagram(rendered.svg);
+          holder.append(diagram);
         } catch {
           if (!isCurrent(sequence, signal)) return;
           holder.classList.add('markdown-mermaid-error');

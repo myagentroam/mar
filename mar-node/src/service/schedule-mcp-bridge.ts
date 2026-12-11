@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { ZodTypeAny } from 'zod/v3';
-import { scheduleToolInputs } from '@myagentroam/protocol';
+import { scheduleToolInputs, type AutomationToolRequest } from '@myagentroam/protocol';
 import { BuiltinMcpEndpoint, mcpResult } from '../mcp/builtin-endpoint.js';
 import { NODE_MCP } from '../mcp/naming.js';
 import { McpCapabilityToken } from '../mcp/capability-token.js';
@@ -13,6 +13,8 @@ const capabilitySchema = z.object({
   actorUserId: z.number().int().positive()
 });
 type Capability = z.infer<typeof capabilitySchema>;
+
+type Action = AutomationToolRequest['command']['action'];
 
 const scope =
   'In this MAR-managed Workspace conversation, this tool only manages its MAR automations and their time rules, not system cron, CI, or other projects. ';
@@ -49,7 +51,7 @@ export class ScheduleMcpBridge {
           async (args, extra) => {
             const { claims, signal } = context();
             return mcpResult(
-              await this.#dispatch(claims, tool, args, AbortSignal.any([signal, extra.signal]))
+              await this.#dispatch(claims, key, args, AbortSignal.any([signal, extra.signal]))
             );
           }
         );
@@ -61,8 +63,9 @@ export class ScheduleMcpBridge {
     private readonly resolveExecution: (capability: Capability) => Promise<string | undefined>,
     private readonly invoke: (
       scope: Pick<Capability, 'sessionId' | 'workspaceId' | 'actorUserId'>,
-      tool: string,
-      payload: unknown
+      action: Action,
+      payload: unknown,
+      signal: AbortSignal
     ) => Promise<unknown>
   ) {}
 
@@ -73,7 +76,7 @@ export class ScheduleMcpBridge {
     return this.#endpoint.close();
   }
 
-  async #dispatch(claims: Capability, tool: string, args: unknown, signal: AbortSignal) {
+  async #dispatch(claims: Capability, action: Action, args: unknown, signal: AbortSignal) {
     const key = claims.executionId;
     const prior = this.#pending.get(key);
     const task = (async () => {
@@ -85,8 +88,9 @@ export class ScheduleMcpBridge {
       try {
         return await this.invoke(
           { sessionId, workspaceId: claims.workspaceId, actorUserId: claims.actorUserId },
-          tool,
-          args
+          action,
+          args,
+          signal
         );
       } catch (error) {
         if (error instanceof Error && /^[A-Z][A-Z0-9_]{0,127}$/u.test(error.message)) throw error;

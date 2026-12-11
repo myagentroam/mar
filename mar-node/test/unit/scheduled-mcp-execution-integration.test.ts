@@ -16,9 +16,10 @@ import { MarAgentRunner } from '../../src/runner/mar-agent-runner.js';
 import type { ResolvedMcpServer } from '../../src/mcp/model.js';
 import { MarAgentMcpClientPool } from '@myagentroam/agent/host/mcp';
 import { ContinuousRunCoordinator } from '../../src/service/continuous-run-coordinator.js';
-import { ScheduledSessionStore } from '../../src/service/scheduled-session-store.js';
+import { ScheduledSessionStore } from '../support/legacy-scheduled-session-store.js';
 import { ScheduleMcpBridge } from '../../src/service/schedule-mcp-bridge.js';
-import { SessionScheduleService } from '../../src/session/session-schedule-service.js';
+import { NODE_MCP } from '../../src/mcp/naming.js';
+import { SessionScheduleService } from '../support/legacy-session-schedule-service.js';
 import { dailyTriggers } from './scheduled-task-fixtures.js';
 
 function createScheduleResponseProxy() {
@@ -79,7 +80,7 @@ function makeBridge(database: NodeDatabase, runtime: NodeRuntimeState, changed =
   return new ScheduleMcpBridge(
     async (capability) =>
       runtime.resolveMcpExecution({ ...capability, userId: capability.actorUserId })?.sessionId,
-    (scope, tool, payload) => service.invokeMcp(scope, tool, payload)
+    (scope, action, payload) => service.invokeMcp(scope, NODE_MCP.schedule.tools[action], payload)
   );
 }
 

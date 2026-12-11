@@ -1202,6 +1202,9 @@ function stepDuration(item: ConversationItem): string | undefined {
           >
             <AgentMarkdown
               :content="conversationItemText(displayItem.item.kind, displayItem.item.payload)"
+              :preview-fences="
+                displayItem.item.status !== 'IN_PROGRESS' && displayItem.item.status !== 'PENDING'
+              "
               :open-url="openUrl"
               :navigate-session="navigateSession"
               :cache-identity="markdownCacheIdentity(turn, displayItem.item)"
@@ -2319,6 +2322,7 @@ details.conversation-record-group[open] > details:last-child {
   padding: 0;
 }
 
+/* Footer actions stay visually secondary to the message; their touch targets stay larger. */
 :deep(.conversation-message-action > .mar-icon) {
   font-size: var(--mar-font-size-body);
 }

@@ -22,6 +22,7 @@ export const integrationTestFiles = [
   'server-service-tier-migration.spec.ts',
   'personal-model-usage.spec.ts',
   'scheduled-task-execution.spec.ts',
+  'server-automation-store.spec.ts',
   'server-workspace-secrets.spec.ts',
   'shared-conversation-audit-flow.spec.ts',
   'shared-conversation-audit-storage.spec.ts',

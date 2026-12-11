@@ -124,6 +124,7 @@ export class RestartSessionRestorer {
               ? {}
               : { __requestUserId: context.initiatedByUserId }),
             __suppressNotifications: input.suppressNotifications === true,
+            __intelligentUi: input.intelligentUi,
             secretEnvironment: context.secretEnvironment,
             ...(context.personalInstructions === undefined
               ? {}

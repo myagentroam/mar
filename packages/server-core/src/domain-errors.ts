@@ -9,6 +9,9 @@ export function domainErrorStatus(code: string): number {
   if (code === 'SCHEDULE_NOT_FOUND') return 404;
   if (code === 'SCHEDULE_OWNER_REQUIRED') return 403;
   if (code === 'SCHEDULE_REVISION_CONFLICT') return 409;
+  if (code === 'SCHEDULE_ADMISSION_IN_PROGRESS') return 409;
+  if (code === 'SESSION_AUTOMATION_PIN_REQUIRED') return 409;
+  if (code === 'AUTOMATION_WEBHOOK_SECRET_REQUIRED') return 409;
   if (code === 'SESSION_SHARE_NOT_FOUND') return 404;
   if (code === 'SESSION_SHARE_EXPIRED') return 410;
   if (code === 'SESSION_SHARE_CREDENTIAL_INVALID') return 401;

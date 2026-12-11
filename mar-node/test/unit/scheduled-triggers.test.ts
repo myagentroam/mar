@@ -1,11 +1,12 @@
-import { scheduledTriggerLimit, scheduledTriggersSchema } from '@myagentroam/protocol';
-import { describe, expect, it } from 'vitest';
-import { legacyCronTimeGroups } from '../../src/migrations/v024-cron.js';
 import {
   scheduledRulesKey,
   scheduledTimesAfter,
+  scheduledTriggerLimit,
+  scheduledTriggersSchema,
   suggestedScheduleDate
-} from '../../src/service/scheduled-session-recurrence.js';
+} from '@myagentroam/protocol';
+import { describe, expect, it } from 'vitest';
+import { legacyCronTimeGroups } from '../../src/migrations/v024-cron.js';
 import { dailyTriggers } from './scheduled-task-fixtures.js';
 
 const at = (iso: string) => Date.parse(iso);

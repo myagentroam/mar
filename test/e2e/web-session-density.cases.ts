@@ -25,10 +25,11 @@ async function measureRows(page: Page) {
         titleClientWidth: title.clientWidth,
         parts: Array.from(
           row.querySelectorAll(
-            '.mar-runner-brand-icon, .session-pin-indicator, .session-unread-label, .mar-session-activity i, time, .session-more-button'
+            '.mar-runner-brand-icon, .session-status-indicator, .session-unread-label, .mar-session-activity i, time, .session-more-button'
           )
         ).map((part) => ({
-          className: part.getAttribute('class'),
+          isTimestamp: part.classList.contains('session-relative-time'),
+          isRunnerIcon: part.classList.contains('mar-runner-brand-icon'),
           bounds: bounds(part),
           fontSize: getComputedStyle(part).fontSize
         }))
@@ -44,6 +45,9 @@ for (const locale of ['zh-CN', 'en-US']) {
       async ({ page }, testInfo) => {
         await page.setViewportSize({ width: 1280, height: 900 });
         await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start', 'session.pin'], []);
+        await page.route('**/api/automations/session-indicators', (route) =>
+          json(route, { sessionIds: ['native:scheduled'] })
+        );
         await page.addInitScript(
           ({ locale, theme }) => {
             localStorage.setItem('mar.locale.v2', locale);
@@ -74,8 +78,7 @@ for (const locale of ['zh-CN', 'en-US']) {
             id: 'scheduled',
             runnerTitle: locale === 'zh-CN' ? '定时检查' : 'Scheduled check',
             runner: 'mar-agent',
-            pinOrder: 2,
-            schedule: { enabled: true, nextRunAt: now + 60_000 }
+            pinOrder: 2
           },
           {
             id: 'plain',
@@ -165,8 +168,13 @@ for (const locale of ['zh-CN', 'en-US']) {
         await expect(rows.first()).toHaveClass(/selected/);
         await expect(rows.nth(1).locator('.session-unread-label')).toBeVisible();
         await expect(rows.first().locator('.mar-session-activity.running')).toBeVisible();
-        await expect(rows.nth(2).locator('.session-pin-indicator')).toBeVisible();
-        await expect(links.first().locator('strong')).toHaveAttribute('title', longTitle);
+        await expect(rows.nth(2).locator('.session-status-indicator')).toHaveAttribute(
+          'data-mar-icon',
+          'calendar-check'
+        );
+        await page.mouse.move(1279, 899);
+        await links.first().hover();
+        await expect(page.getByRole('tooltip')).toHaveText(longTitle);
         await expect(links.first().locator('strong')).toHaveCSS('text-overflow', 'ellipsis');
         await page.mouse.move(1279, 899);
         const environment = await page.evaluate(() => ({
@@ -260,11 +268,10 @@ for (const locale of ['zh-CN', 'en-US']) {
             expect(
               Math.abs(part.bounds.y + part.bounds.height / 2 - (row.row.y + row.row.height / 2))
             ).toBeLessThanOrEqual(1);
-            if (part.className === 'session-relative-time') expect(part.fontSize).toBe('12px');
-            if (part.className?.includes('mar-runner-brand-icon'))
-              expect(part.bounds.height).toBeCloseTo(14.42, 1);
+            if (part.isTimestamp) expect(part.fontSize).toBe('12px');
+            if (part.isRunnerIcon) expect(part.bounds.height).toBeCloseTo(14.42, 1);
           }
-          const time = row.parts.find((part) => part.className === 'session-relative-time')!;
+          const time = row.parts.find((part) => part.isTimestamp)!;
           expect(row.titleBounds.width).toBeGreaterThan(0);
           expect(row.titleBounds.x + row.titleBounds.width).toBeLessThanOrEqual(time.bounds.x);
         }

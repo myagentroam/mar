@@ -331,8 +331,13 @@ export function retainedCodeInputs(
       terminalExecs.has(call.callId)
     ) {
       const summary = contextGcExecInputReplacement(actualInput, call.toolName);
-      if (!execOptions?.selected || execOptions.selected(call.callId, call.toolName, summary))
+      const selected = execOptions?.selected;
+      if (!selected || selected(call.callId, call.toolName, summary))
         return [{ callId: call.callId, toolName: call.toolName, input: summary }];
+      // Only checkpoint validation selects an already persisted nested summary.
+      const legacy = contextGcExecInputReplacement(actualInput, call.toolName, 'legacy');
+      if (selected(call.callId, call.toolName, legacy))
+        return [{ callId: call.callId, toolName: call.toolName, input: legacy }];
     }
     if (
       isTodoWrite(call.toolName, actualInput) &&

@@ -85,7 +85,9 @@ export async function scopedAuditEvent(
     input.targetType === 'SESSION' ||
     input.targetType === 'RUN' ||
     input.targetType === 'TERMINAL' ||
-    input.targetType === 'FILE'
+    input.targetType === 'FILE' ||
+    input.targetType === 'AUTOMATION_TASK' ||
+    input.targetType === 'automation_webhook_secret'
       ? input.workspaceId
         ? 'WORKSPACE'
         : 'NODE'

@@ -86,6 +86,55 @@ describe('T008 Claude Agent SDK adapter', () => {
     expect(closed).toBe(1);
   });
 
+  it.each([undefined, 'Keep the existing workspace instructions'])(
+    'only changes the Claude prompt extension when Intelligent UI changes (%s)',
+    async (personalInstructions) => {
+      const calls: Array<Parameters<ClaudeSdkBindings['query']>[0]['options']> = [];
+      const adapter = new ClaudeAgentSdkAdapter(
+        bindings((input) => {
+          calls.push(input.options);
+          return stream([{ type: 'result', subtype: 'success', session_id: 'existing-session' }]);
+        })
+      );
+      for (const intelligentUi of [true, false, true]) {
+        const input = {
+          prompt: 'unchanged user message',
+          cwd: '/workspace',
+          resumeSessionId: 'existing-session',
+          ...(personalInstructions === undefined ? {} : { personalInstructions }),
+          intelligentUi,
+          onPermission: async () => denyPermission(),
+          onMessage: () => undefined
+        };
+        await adapter.start(input).completed;
+      }
+      const [on, off, onAgain] = calls;
+      expect(onAgain?.systemPrompt).toEqual(on?.systemPrompt);
+      expect(onAgain?.extraArgs).toEqual(on?.extraArgs);
+      if (personalInstructions === undefined) {
+        expect(calls.map((options) => options?.systemPrompt)).toEqual([
+          undefined,
+          undefined,
+          undefined
+        ]);
+        expect(on?.extraArgs?.['append-system-prompt']).toContain('In your final reply');
+      } else {
+        expect(on?.systemPrompt).toEqual({
+          type: 'preset',
+          preset: 'claude_code',
+          append: expect.stringContaining(`${personalInstructions}\n\nIn your final reply`)
+        });
+        expect(off?.systemPrompt).toEqual({
+          type: 'preset',
+          preset: 'claude_code',
+          append: personalInstructions
+        });
+        expect(on?.extraArgs).toBeUndefined();
+      }
+      expect(off?.extraArgs).toBeUndefined();
+    }
+  );
+
   it('reads history and metadata only through the SDK session API', async () => {
     const adapter = new ClaudeAgentSdkAdapter(bindings());
     await expect(adapter.listSessions('/workspace')).resolves.toEqual([{ sessionId: 'one' }]);
