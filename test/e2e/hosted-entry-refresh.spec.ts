@@ -575,7 +575,7 @@ async function openHostedSend(
   const input = composer.locator('textarea');
   const send = composer.locator('.hosted-send-button');
   const working = composer.locator('.composer-working');
-  const sending = working.getByText('Sending...', { exact: true });
+  const sending = working.getByText('Sending…', { exact: true });
   const elapsed = composer.locator('.composer-elapsed');
   const prompt = 'Display this only from Hosted Watch.';
   const message = page.locator('.hosted-timeline-scroll').getByText(prompt, { exact: true });
@@ -1310,7 +1310,7 @@ test('Hosted send displays only request feedback before Watch, including after H
     await f.composer.screenshot({ path: testInfo.outputPath('chat-sending-dark.png') });
     await expect(f.input).toHaveValue(f.prompt);
     await expect(f.message).toHaveCount(0);
-    await expect(f.working.getByRole('status')).toHaveText('Sending...');
+    await expect(f.working.getByRole('status')).toHaveText('Sending…');
     await expect(f.working.locator('.mar-busy-indicator')).toHaveCSS('color', 'rgb(77, 163, 255)');
     await expect(f.elapsed).toHaveCount(0);
     await f.composer.evaluate((form: HTMLFormElement) => form.requestSubmit());
@@ -1369,17 +1369,17 @@ test('Hosted send shows Watch messages immediately but gives sending status prio
     const ring = f.working.locator('.mar-busy-indicator');
     await f.emitRun();
     await expect(f.message).toBeVisible();
-    await expect(f.working.getByRole('status')).toHaveText('Sending...');
+    await expect(f.working.getByRole('status')).toHaveText('Sending…');
     await expect(ring).toHaveCount(1);
     await expect(f.elapsed).toHaveCount(0);
 
     await f.emitRun('CANCELLING');
-    await expect(f.working.getByRole('status')).toHaveText('Sending...');
+    await expect(f.working.getByRole('status')).toHaveText('Sending…');
     await expect(ring).toHaveCount(1);
     await expect(f.elapsed).toHaveCount(0);
 
     await f.emitRun('SUCCEEDED');
-    await expect(f.working.getByRole('status')).toHaveText('Sending...');
+    await expect(f.working.getByRole('status')).toHaveText('Sending…');
     await expect(f.elapsed).toHaveCount(0);
     await expect(f.sending).toBeVisible();
     f.reply();

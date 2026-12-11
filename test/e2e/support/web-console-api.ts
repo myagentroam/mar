@@ -520,6 +520,10 @@ export async function mockConsoleApi(
   await routing.route('**/api/workbench-capabilities', (route) =>
     json(route, { serverVersion: '0.9.6' })
   );
+  // The fixture advertises Automation support but has no scheduled sessions.
+  await routing.route('**/api/automations/session-indicators', (route) =>
+    json(route, { sessionIds: [] })
+  );
   await routing.route('**/api/nodes', (route) =>
     json(route, {
       nodes: [

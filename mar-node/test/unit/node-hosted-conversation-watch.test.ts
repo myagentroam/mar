@@ -10,6 +10,7 @@ import type {
   WorkbenchEvent
 } from '../../../packages/protocol/src/index.js';
 import { NodeDatabase, type NodeAgentSession } from '../../src/database.js';
+import { intelligentUiReplyGuidance } from '../../src/runner/intelligent-ui.js';
 import { SessionWatchSlotCoordinator } from '../../src/service/session-watch-slot-coordinator.js';
 import {
   HostedConversationNodeService,
@@ -565,7 +566,7 @@ describe('Node hosted conversation watch', () => {
       try {
         const conversationId = await createConversation(fixture);
         expect(fixture.runtime.createSession.mock.calls[0]![0].systemInstruction).not.toContain(
-          'In your final reply'
+          intelligentUiReplyGuidance
         );
         await fixture.service.operations()['conversation.hosted.message']!({
           conversationId,
@@ -580,7 +581,7 @@ describe('Node hosted conversation watch', () => {
         fixture.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
         expect(input.userPrompt).toBe('Original user input.');
         expect(input.systemInstruction).toContain('/generated_images');
-        expect(input.systemInstruction).not.toContain('In your final reply');
+        expect(input.systemInstruction).not.toContain(intelligentUiReplyGuidance);
         expect(input.intelligentUi === true).toBe(enabled);
       } finally {
         await fixture.service.dispose();

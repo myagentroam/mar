@@ -1744,8 +1744,8 @@ test('Composer displays Node-reported context usage and compacts only after conf
     (async () => {
       try {
         await confirmation.getByRole('button', { name: '压缩', exact: true }).click();
-        await expect(page.getByRole('button', { name: '发送中...', exact: true })).toBeDisabled();
-        await expect(working.getByRole('status')).toHaveText('发送中...');
+        await expect(page.getByRole('button', { name: '发送中…', exact: true })).toBeDisabled();
+        await expect(working.getByRole('status')).toHaveText('发送中…');
         await expect(working.locator('.composer-elapsed')).toHaveCount(0);
       } finally {
         releaseCompact?.();

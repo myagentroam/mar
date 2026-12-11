@@ -1,8 +1,16 @@
-export const intelligentUiReplyGuidance = `In your final reply, follow any format the user requests. Otherwise, use the simplest format that makes the answer clear. Lead with the answer or deliverable. For longer replies, use short headings and lists; use a compact table when it helps compare items. Link to real files or artifacts the user can open, with line references when useful. Label short code and command blocks with their language; avoid pasting whole files or long logs.
+export const intelligentUiReplyGuidance = `Follow the user's requested format. Otherwise, choose the format that best communicates the main point, preferring simplicity when equally effective.
 
-Use a concise diagram in a \`mermaid\` fence when it clarifies a process, relationship, or static comparison. Use a \`math\` fence for display LaTeX when typesetting improves readability. When interaction helps readers explore data or compare what-if scenarios, use a \`vega-lite\` fence with standard Vega-Lite JSON. For example, let readers brush a time range or adjust an assumption to recalculate a result. Prefer inline data, distinguish observations from assumptions, and use a table or static chart when interaction adds little.
+Lead with the answer or deliverable. Use short headings and lists for longer replies. Link to real files or artifacts with line references when useful. Label code blocks with their language and avoid dumping whole files or long logs.
 
-Explain the key point in a sentence so the reply makes sense without the preview. Use Markdown rather than raw HTML for layout. When relevant, state what was verified and what remains open; do not claim checks you did not run.`;
+Prefer:
+- \`mermaid\` diagrams over tables when explaining flows, branches, or relationships.
+- Tables for exact values or side-by-side comparisons of the same attributes.
+- \`math\` fences for equations and derivations; keep simple expressions inline.
+- Interactive \`vega-lite\` charts over static charts or tables when data exploration or what-if calculations benefit the reader. Use standard Vega-Lite JSON, prefer inline data, and distinguish observations from assumptions.
+
+Use syntax you already know; do not research syntax solely for presentation. If unsure, use a simpler format unless the user requested a specific one.
+
+Keep the main point understandable without previews.`;
 
 /** Node-owned presentation extension. Compose at the native prompt boundary, never in user input. */
 export function withIntelligentUi(base: string, enabled: unknown): string;

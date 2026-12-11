@@ -369,20 +369,20 @@ test('Composer prioritizes sending without blocking Stop or projecting business 
   await expect(input).toHaveValue('无需等待回显');
   await expect(page.getByLabel('待执行工作').getByText('无需等待回显')).toHaveCount(0);
   const status = page.locator('.composer-working').getByRole('status');
-  await expect(status).toHaveText('发送中...');
+  await expect(status).toHaveText('发送中…');
   const stop = page.getByRole('button', { name: '停止运行' });
   await expect(stop).toBeEnabled();
   await stop.click();
   await expect.poll(() => stopRequests.length).toBe(1);
   await expect(stop).toBeDisabled();
-  await expect(status).toHaveText('发送中...');
+  await expect(status).toHaveText('发送中…');
   stopRequests[0]!();
   await expect(stop).toBeEnabled();
-  await expect(status).toHaveText('发送中...');
+  await expect(status).toHaveText('发送中…');
 
   releaseMessageRequest?.();
   await expect(status).toBeVisible();
-  await expect(status).not.toHaveText('发送中...');
+  await expect(status).not.toHaveText('发送中…');
   await expect(input).toHaveValue('无需等待回显');
   await expect(page.getByLabel('待执行工作').getByText('无需等待回显')).toHaveCount(0);
   const workspaceRow = page
@@ -401,7 +401,7 @@ test('Composer prioritizes sending without blocking Stop or projecting business 
   await expect.poll(() => stopRequests.length).toBe(2);
   await expect(stop).toBeDisabled();
   await expect(status).toBeVisible();
-  await expect(status).not.toHaveText('发送中...');
+  await expect(status).not.toHaveText('发送中…');
   stopRequests[1]!();
   await expect(stop).toBeEnabled();
   expect(workspacePending).toBe(true);
@@ -1012,7 +1012,7 @@ test('Ordinary sends show only submission state until Node returns STARTED', asy
 
   await expect(page.getByText('立即进入 Working', { exact: true })).toHaveCount(0);
   await expect(input).toHaveValue('立即进入 Working');
-  await expect(page.locator('.composer-working').getByRole('status')).toHaveText('发送中...');
+  await expect(page.locator('.composer-working').getByRole('status')).toHaveText('发送中…');
   await expect(input).toHaveValue('');
   await expect(page.getByRole('button', { name: '停止运行' })).toBeVisible();
   await expect.poll(() => writes.some((entry) => entry.url.endsWith('/messages'))).toBe(true);

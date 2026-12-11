@@ -37,10 +37,11 @@ vi.mock('../../src/view/conversation/AgentMarkdown.vue', () => ({
     props: {
       content: { type: String, required: true },
       cacheIdentity: Array,
-      previewFences: Boolean
+      previewFences: Boolean,
+      streamingFences: Boolean
     },
     template:
-      '<div class="agent-markdown-stub" :data-cache-identity="cacheIdentity?.join(\':\')" :data-preview-fences="previewFences">{{ content }}</div>'
+      '<div class="agent-markdown-stub" :data-cache-identity="cacheIdentity?.join(\':\')" :data-preview-fences="previewFences" :data-streaming-fences="streamingFences">{{ content }}</div>'
   }
 }));
 
@@ -2083,7 +2084,7 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
       );
   });
 
-  it('only requests fence previews after an assistant message stops streaming', async () => {
+  it('passes the reply streaming state only on preview-enabled assistant messages', async () => {
     const html = await render(ConversationTimeline, {
       ...timelineProps,
       turns: [
@@ -2099,8 +2100,12 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
       ]
     });
 
-    expect(html).toMatch(/data-preview-fences="true"[^>]*>Finished reply/u);
-    expect(html).toMatch(/data-preview-fences="false"[^>]*>Streaming reply/u);
+    expect(html).toMatch(
+      /data-preview-fences="true" data-streaming-fences="false"[^>]*>Finished reply/u
+    );
+    expect(html).toMatch(
+      /data-preview-fences="true" data-streaming-fences="true"[^>]*>Streaming reply/u
+    );
   });
 
   it('removes legacy performance from assistant cards and exposes independent session metrics', async () => {

@@ -17,6 +17,7 @@ import { parseSessionReference, type OpenSessionReference } from '../../util/ses
 const props = defineProps<{
   readonly content: string;
   readonly previewFences?: boolean;
+  readonly streamingFences?: boolean;
   readonly readOnlyPreview?: boolean;
   readonly workspaceRoot?: string;
   readonly imageResourceUrl?: ((path: string) => string) | undefined;
@@ -65,6 +66,8 @@ const labels = computed(() => ({
   diagramPreview: translate('generated.conversationTimeline.diagramPreview'),
   mathPreview: translate('generated.conversationTimeline.mathPreview'),
   chartPreview: translate('generated.conversationTimeline.chartPreview'),
+  pendingPreview: (name: string) =>
+    translate('generated.conversationTimeline.pendingPreview', { name }),
   imageAttachment: translate('generated.conversationTimeline.imageAttachment'),
   enlarge: (name: string) => translate('generated.conversationTimeline.enlarge', { value0: name })
 }));
@@ -116,6 +119,7 @@ function renderCached(render: () => string): string {
   <RichMarkdownPreview
     :content="content"
     :preview-fences="previewFences"
+    :streaming-fences="streamingFences"
     :dark-diagrams="darkDiagrams"
     :chart-palette-key="chartPaletteKey"
     :labels="labels"

@@ -5,6 +5,7 @@ import { MarButton } from '@myagentroam/mar-ui/button';
 import MarIcon from '../../../mar-ui/icons/MarIcon.vue';
 import { unicodeLongFilePath } from '../support/unicode-layout-fixtures.js';
 import type { ConversationItem, ConversationTurn } from '../../src/model/workbench.js';
+import type { ComposerQuoteTarget } from '../../src/model/composer-quote.js';
 import ConversationTimeline from '../../src/view/conversation/ConversationTimeline.vue';
 import ConversationWorkProcess from '../../src/view/conversation/ConversationWorkProcess.vue';
 import ConversationComposer from '../../src/view/composer/ConversationComposer.vue';
@@ -64,6 +65,8 @@ const markdownPresentationFixture = new URL(location.href).searchParams.has(
 );
 const markdownBlocksFixture =
   markdownPresentationFixture || new URL(location.href).searchParams.has('markdown-blocks');
+const streamingPreviewsFixture = new URL(location.href).searchParams.has('streaming-previews');
+const previewQuoteTarget: ComposerQuoteTarget = { capture: () => () => true };
 const userMessageCopyFixture = new URL(location.href).searchParams.has('user-message-copy');
 const goalReferencesFixture = new URL(location.href).searchParams.has('goal-references');
 const binaryAttachmentFixture = new URL(location.href).searchParams.has('binary-attachment');
@@ -308,6 +311,54 @@ if (binaryAttachmentFixture) {
 async function copyFixtureMessage(text: string, done: () => void): Promise<void> {
   await navigator.clipboard.writeText(text);
   done();
+}
+
+const previewChart = {
+  width: 240,
+  height: 120,
+  data: {
+    values: [
+      { day: '周一', count: 3 },
+      { day: '周二', count: 5 }
+    ]
+  },
+  mark: 'bar',
+  encoding: { x: { field: 'day', type: 'ordinal' }, y: { field: 'count', type: 'quantitative' } }
+};
+const previewReply = [
+  '流程、计算公式和每日完成量如下。',
+  '```mermaid\nflowchart LR\n  A[接收任务] --> B[核对结果]\n```',
+  '```math\nE = \\frac{3 + 5}{2} = 4\n```',
+  `\`\`\`vega-lite\n${JSON.stringify(previewChart)}`
+].join('\n\n');
+
+if (streamingPreviewsFixture) {
+  localePreferenceService().setLocale('zh-CN');
+  turns.value = [
+    {
+      ...turns.value[0]!,
+      items: [
+        {
+          id: 'preview-reply',
+          kind: 'assistant_message',
+          status: 'IN_PROGRESS',
+          payload: { text: previewReply }
+        }
+      ]
+    }
+  ];
+}
+
+function finishPreviewReply(): void {
+  const turn = turns.value[0]!;
+  turns.value = [
+    {
+      ...turn,
+      items: [
+        { ...turn.items[0]!, status: 'COMPLETED', payload: { text: `${previewReply}\n\`\`\`` } }
+      ]
+    }
+  ];
 }
 
 if (markdownBlocksFixture) {
@@ -798,7 +849,7 @@ function announceFixtureUpdate() {
 <template>
   <main
     class="conversation-style-fixture"
-    :class="{ 'is-markdown-presentation': markdownPresentationFixture }"
+    :class="{ 'is-markdown-presentation': markdownPresentationFixture || streamingPreviewsFixture }"
   >
     <button
       v-if="performanceFixture"
@@ -886,6 +937,7 @@ function announceFixtureUpdate() {
     <ConversationTimeline
       v-if="timelineVisible"
       :turns="turns"
+      :quote-target="streamingPreviewsFixture ? previewQuoteTarget : undefined"
       @copy="copyFixtureMessage"
       @open-file="(path) => (resultOpenedFile = path)"
       :performance="livePerformance"
@@ -925,6 +977,9 @@ function announceFixtureUpdate() {
       :rollback-enabled="historyActionsFixture"
       @initial-rendered="renderedVersion = $event"
     />
+    <button v-if="streamingPreviewsFixture" @click="finishPreviewReply">
+      Finish preview reply
+    </button>
     <template v-if="loadingFixture">
       <button data-testid="load-lifecycle-history" @click="loadLifecycleHistory()">
         Load history

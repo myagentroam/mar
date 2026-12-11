@@ -13,6 +13,7 @@ import type {
 import type { NodeAgentSession } from '../../src/database.js';
 import { MarAgentMcpClientCache, MarAgentMcpClientPool } from '@myagentroam/agent/host/mcp';
 import { MarAgentRunner } from '../../src/runner/mar-agent-runner.js';
+import { intelligentUiReplyGuidance } from '../../src/runner/intelligent-ui.js';
 import { GitExecutionService } from '../../src/service/git-execution-service.js';
 import { GitOperationService } from '../../src/service/git-operation-service.js';
 import * as operational from '../../src/operational.js';
@@ -601,15 +602,16 @@ observe.text("retained fixture result");`
       } else if (change === 'clear instructions') {
         expect(hostInstructions.at(-1)).not.toContain('ORIGINAL_HOST_INSTRUCTION');
       } else if (change === 'Intelligent UI') {
-        expect(presentation[0]?.content).toContain('In your final reply');
+        expect(presentation[0]?.content).toContain(intelligentUiReplyGuidance);
         expect(presentation.at(-1)?.operation).toBe('remove');
-        expect(presentation.at(-1)?.content).not.toContain('In your final reply');
+        expect(presentation.at(-1)?.content).not.toContain(intelligentUiReplyGuidance);
         await run({ ...continuation, runId: 'third', intelligentUi: true });
-        expect(presentation.at(-1)?.content).toContain('In your final reply');
+        expect(presentation.at(-1)?.content).toContain(intelligentUiReplyGuidance);
         expect(
           hostInstructions.every(
             (text) =>
-              text.includes('ORIGINAL_HOST_INSTRUCTION') && !text.includes('In your final reply')
+              text.includes('ORIGINAL_HOST_INSTRUCTION') &&
+              !text.includes(intelligentUiReplyGuidance)
           )
         ).toBe(true);
         expect(instructionUpdates).toEqual([]);
