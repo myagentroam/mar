@@ -10,7 +10,7 @@ export function createAutomationSessionIndicators(options: {
     scope: AutomationScope,
     ids: readonly string[],
     signal: AbortSignal
-  ) => Promise<{ sessionIds: string[] }>;
+  ) => Promise<{ sessionIds: string[]; automationSessionIds?: string[] }>;
 }) {
   const scopeKey = computed(() => {
     const scope = options.scope();
@@ -25,7 +25,11 @@ export function createAutomationSessionIndicators(options: {
       ].sort()
     )
   );
-  const snapshot = shallowRef<{ scope: string; ids: ReadonlySet<string> }>();
+  const snapshot = shallowRef<{
+    scope: string;
+    upcoming: ReadonlySet<string>;
+    bound: ReadonlySet<string>;
+  }>();
   const refresh = shallowRef<AutomationInvalidation>();
   watch(options.invalidation, (event) => {
     const scope = options.scope();
@@ -40,11 +44,10 @@ export function createAutomationSessionIndicators(options: {
   watch(
     [scopeKey, idsKey, refresh],
     ([key, ids], _, cleanup) => {
+      // Keep same-scope refreshes stable, but never resurrect a snapshot on re-entry.
+      if (snapshot.value?.scope !== key) snapshot.value = undefined;
       const scope = options.scope();
-      if (scope === undefined) {
-        snapshot.value = undefined;
-        return;
-      }
+      if (scope === undefined) return;
       const controller = new AbortController();
       cleanup(() => controller.abort());
       const requested = JSON.parse(ids) as string[];
@@ -54,7 +57,11 @@ export function createAutomationSessionIndicators(options: {
       void Promise.all(batches.map((batch) => options.read(scope, batch, controller.signal))).then(
         (pages) => {
           if (!controller.signal.aborted)
-            snapshot.value = { scope: key, ids: new Set(pages.flatMap((page) => page.sessionIds)) };
+            snapshot.value = {
+              scope: key,
+              upcoming: new Set(pages.flatMap((page) => page.sessionIds)),
+              bound: new Set(pages.flatMap((page) => page.automationSessionIds ?? page.sessionIds))
+            };
         },
         () => {
           if (!controller.signal.aborted) snapshot.value = undefined;
@@ -63,8 +70,12 @@ export function createAutomationSessionIndicators(options: {
     },
     { immediate: true }
   );
-  return (id: string | null | undefined) =>
+  const has = (kind: 'bound' | 'upcoming', id: string | null | undefined) =>
     typeof id === 'string' &&
     snapshot.value?.scope === scopeKey.value &&
-    snapshot.value.ids.has(id);
+    snapshot.value[kind].has(id);
+  return {
+    hasAutomation: (id: string | null | undefined) => has('bound', id),
+    hasUpcomingAutomation: (id: string | null | undefined) => has('upcoming', id)
+  };
 }

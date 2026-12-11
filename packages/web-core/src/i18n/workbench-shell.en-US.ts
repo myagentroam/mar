@@ -146,7 +146,7 @@ export const workbenchShellEnUS = {
       time: 'Time',
       nodeTimezone: 'Runs in Node time zone: {timezone}',
       enabled: 'Enabled',
-      enabledIndicator: 'Automation enabled',
+      boundIndicator: 'Has automation',
       paused: 'Paused',
       terminalNotifications: 'Task notifications',
       nextRun: 'Next run',

@@ -140,7 +140,7 @@ export const workbenchShellZhCN = {
       time: '时间',
       nodeTimezone: '按节点时区执行：{timezone}',
       enabled: '已启用',
-      enabledIndicator: '自动化已启用',
+      boundIndicator: '已绑定自动化',
       paused: '已暂停',
       terminalNotifications: '任务通知',
       nextRun: '下次执行',

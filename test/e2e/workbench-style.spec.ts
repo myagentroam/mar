@@ -694,7 +694,7 @@ for (const { theme, width } of [
   { theme: 'daylight', width: 390 },
   { theme: 'dark', width: 390 }
 ]) {
-  test(`Session list shows enabled schedule before pin in ${theme} at ${width}px`, async ({
+  test(`Session list shows any bound automation before pin in ${theme} at ${width}px`, async ({
     page
   }, testInfo) => {
     await page.setViewportSize({ width, height: 844 });
@@ -750,6 +750,8 @@ for (const { theme, width } of [
     const grouped = tree.getByRole('button', { name: 'grouped', exact: true });
     await expect(grouped).toHaveCSS('color', secondary);
     if (width >= 768) {
+      // Opening the branch can still scroll its contents during the enter transition.
+      await expect(tree.locator('.workspace-branch-enter-active')).toHaveCount(0);
       for (const workspace of [plain, grouped]) {
         await workspace.click({ button: 'right', position: { x: 26, y: 10 } });
         const menu = page.getByRole('menu', { name: 'Workspace actions' });
@@ -770,9 +772,10 @@ for (const { theme, width } of [
     const row = (title: string) =>
       list.locator('.session-link').filter({ has: page.getByText(title, { exact: true }) });
     for (const [title, icon, name] of [
-      ['Scheduled', 'calendar-check', 'Automation enabled'],
+      ['Scheduled', 'automation', 'Has automation'],
       ['Pinned', 'pin', 'Pinned'],
-      ['Paused, still pinned', 'pin', 'Pinned']
+      ['Paused, still pinned', 'automation', 'Has automation'],
+      ['Paused, not pinned', 'automation', 'Has automation']
     ] as const) {
       await expect(row(title).locator('svg[data-mar-icon]')).toHaveCount(1);
       const marker = row(title).getByRole('img', { name, exact: true });
@@ -790,11 +793,24 @@ for (const { theme, width } of [
       await expect(title).toHaveCSS('font-size', fontSize);
       await expect(title).toHaveCSS('font-weight', '400');
     }
-    for (const title of ['Paused, not pinned', 'Normal']) {
-      await expect(row(title).locator('svg[data-mar-icon]')).toHaveCount(0);
-    }
+    await expect(row('Normal').locator('svg[data-mar-icon]')).toHaveCount(0);
     const scheduled = row('Scheduled');
     const pinned = row('Paused, still pinned');
+    for (const [session, canUnpin] of [
+      [scheduled, false],
+      [pinned, true]
+    ] as const) {
+      if (width >= 768) await session.hover();
+      await session.locator('..').locator('.session-more-button').click();
+      const unpin = page.locator('.session-action-menu:visible').getByRole('menuitem', {
+        name: 'Unpin',
+        exact: true
+      });
+      if (canUnpin) await expect(unpin).toBeEnabled();
+      else await expect(unpin).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await expect(unpin).toBeHidden();
+    }
     if (width >= 768) {
       await scheduled.hover();
       await expect(scheduled.locator('strong')).toHaveCSS('color', secondary);
@@ -814,14 +830,14 @@ for (const { theme, width } of [
       await expect(active.locator('strong')).toHaveCSS('color', primary);
       await expect(active.locator('.session-relative-time')).toHaveCSS('color', meta);
       await expect(active.locator('strong')).toHaveCSS('font-weight', '400');
-      await expect(active.getByRole('img', { name: /Pinned|Automation enabled/ })).toHaveCSS(
+      await expect(active.getByRole('img', { name: /Pinned|Has automation/ })).toHaveCSS(
         'color',
         primary
       );
     }
     await expect(scheduled).not.toHaveAttribute('aria-current', 'page');
     await expect(scheduled.locator('strong')).toHaveCSS('color', secondary);
-    await expect(scheduled.getByRole('img', { name: 'Automation enabled' })).toHaveCSS(
+    await expect(scheduled.getByRole('img', { name: 'Has automation' })).toHaveCSS(
       'color',
       secondary
     );

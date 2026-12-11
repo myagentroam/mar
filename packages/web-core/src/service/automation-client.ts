@@ -151,10 +151,13 @@ export function automationClient(request: AutomationRequest) {
       sessionIds: readonly string[],
       signal: AbortSignal
     ) =>
-      request<{ sessionIds: string[] }>(`${tasks}/session-indicators`, {
-        ...json('POST', { ...scope(target), sessionIds }),
-        signal
-      }),
+      request<{ sessionIds: string[]; automationSessionIds?: string[] }>(
+        `${tasks}/session-indicators`,
+        {
+          ...json('POST', { ...scope(target), sessionIds }),
+          signal
+        }
+      ),
     list: (
       filters: {
         mine: boolean;

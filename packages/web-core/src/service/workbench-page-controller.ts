@@ -1455,7 +1455,7 @@ export function createWorkbenchPageController<
     unfiltered: unfilteredWorkspaceSessions,
     canLoadMore: canLoadMoreUnfilteredWorkspaceSessions
   });
-  const upcomingAutomation = createAutomationSessionIndicators({
+  const automationIndicators = createAutomationSessionIndicators({
     scope: () =>
       view.value === 'nodes' && nodeManifest.value?.automationExecution?.apiVersion === 1
         ? workspaceTarget.value
@@ -2494,7 +2494,10 @@ export function createWorkbenchPageController<
       ),
       sessions,
       visibleWorkspaceSessions,
-      hasUpcomingAutomation: (session: Session) => upcomingAutomation(session.externalSessionId),
+      hasAutomation: (session: Session) =>
+        automationIndicators.hasAutomation(session.externalSessionId),
+      hasUpcomingAutomation: (session: Session) =>
+        automationIndicators.hasUpcomingAutomation(session.externalSessionId),
       canLoadMoreWorkspaceSessions,
       loadMoreWorkspaceSessionsError,
       loadMoreWorkspaceSessions: loadMoreVisibleWorkspaceSessions,
