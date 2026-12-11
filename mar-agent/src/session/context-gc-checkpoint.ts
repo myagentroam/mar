@@ -1040,12 +1040,24 @@ function replacementMatchesRecords(
   }
   const result = execReplacementResult(replacement, source, records, recordsBySequence);
   if (!result) return false;
-  if (replacement.kind === 'TOOL_CALL_INPUT')
-    return isDeepStrictEqual(
-      replacement.replacementArguments,
-      contextGcExecInputReplacement(source.payload.arguments, replacement.toolName)
+  // Existing checkpoints must still match their original, deterministic projection.
+  if (replacement.kind === 'TOOL_CALL_INPUT') {
+    const { replacementArguments, toolName } = replacement;
+    return (
+      isDeepStrictEqual(
+        replacementArguments,
+        contextGcExecInputReplacement(source.payload.arguments, toolName)
+      ) ||
+      isDeepStrictEqual(
+        replacementArguments,
+        contextGcExecInputReplacement(source.payload.arguments, toolName, 'legacy')
+      )
     );
-  return replacement.replacementContent === contextGcExecOutputReplacement(result);
+  }
+  return (
+    replacement.replacementContent === contextGcExecOutputReplacement(result) ||
+    replacement.replacementContent === contextGcExecOutputReplacement(result, 'legacy')
+  );
 }
 
 function toolNameForCallId(

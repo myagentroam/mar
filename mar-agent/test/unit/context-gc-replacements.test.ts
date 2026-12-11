@@ -7,6 +7,7 @@ import {
   contextGcStaleReadReplacement,
   contextGcToolOutputReplacement,
   contextGcWebOutputReplacement,
+  normalizeContextGcExecResult,
   type ContextGcExecResult
 } from '../../src/session/context-gc-replacements.js';
 import {
@@ -95,7 +96,10 @@ describe('context GC structured records and message placeholders', () => {
   });
 
   it.each([
-    { tool: 'exec', input: { command: 'head-' + 'x'.repeat(2_000) + '-tail', login: false } },
+    {
+      tool: 'exec',
+      input: { command: 'head-<&\r\n' + 'x'.repeat(2_000) + '-tail', login: false }
+    },
     {
       tool: 'exec_wait',
       input: { processId: 'p_123456789012', action: 'write', data: 'x'.repeat(2_000), yieldMs: 0 }
@@ -111,7 +115,8 @@ describe('context GC structured records and message placeholders', () => {
         expect.stringContaining('<mar_context_gc kind="terminal_exec_input"')
       );
       expect(value[key]).toEqual(expect.stringContaining('not executable'));
-      expect(value[key]).not.toContain('head-');
+      if (key === 'command') expect(value[key]).toContain('>head-&lt;&amp;</');
+      else expect(value[key]).not.toContain('command_preview');
       expect(value[key]).not.toContain('-tail');
       expect(value[key]).not.toContain('x'.repeat(100));
       for (const field of Object.keys(original))
@@ -119,6 +124,14 @@ describe('context GC structured records and message placeholders', () => {
       expect(input).toEqual(original);
     }
   );
+
+  it('bounds the first-line preview by Unicode characters without copying the second line', () => {
+    const input = { command: '😀'.repeat(160) + 'END\n' + 'script body '.repeat(100) };
+    const retained = contextGcExecInputReplacement(input) as typeof input;
+    expect(retained.command).toContain(`<command_preview>${'😀'.repeat(160)}</command_preview>`);
+    expect(retained.command).not.toContain('END');
+    expect(retained.command).not.toContain('script body');
+  });
 
   it('does not add an action to an exec_wait poll or change malformed input shape', () => {
     const input = { processId: 'p_123456789012', yieldMs: 0 };
@@ -140,7 +153,25 @@ describe('context GC structured records and message placeholders', () => {
     expect(value.contextGcFormatVersion).toBe(3);
     expect(value).not.toHaveProperty('stdoutSha256');
     expect(value).not.toHaveProperty('stderrSha256');
+    expect(value).not.toHaveProperty('waitOutcome');
+    expect(value).not.toHaveProperty('reason');
   });
+
+  it.each([
+    { waitOutcome: 'timeout' },
+    { waitOutcome: 'interrupted', reason: 'steer' },
+    { waitOutcome: 'interrupted', reason: 'superseded' },
+    { waitOutcome: 'interrupted' }
+  ])(
+    'retains recorded exceptional waiting metadata without changing process status: %j',
+    (wait) => {
+      const data = { ...exec, status: 'running', ...wait };
+      const normalized = normalizeContextGcExecResult(JSON.stringify(data), undefined)!;
+      const value = JSON.parse(contextGcExecOutputReplacement(normalized));
+      expect(value).toMatchObject({ status: 'running', exitCode: null, ...wait });
+      if (!('reason' in wait)) expect(value).not.toHaveProperty('reason');
+    }
+  );
 
   it('keeps a model-truncated exec replacement as a complete JSON record', () => {
     const value = JSON.parse(
@@ -161,6 +192,22 @@ describe('context GC structured records and message placeholders', () => {
       modelContextBytes: Buffer.byteLength(text),
       modelContextPreview: text,
       contextGcFormatVersion: 3
+    });
+  });
+
+  it('uses only recorded wait facts when the truncated model result cannot be parsed', () => {
+    const value = normalizeContextGcExecResult('truncated JSON', {
+      type: 'tool.completed',
+      toolName: 'exec_wait',
+      truncated: true,
+      data: { ...exec, waitOutcome: 'interrupted', reason: 'steer' }
+    });
+    expect(JSON.parse(contextGcExecOutputReplacement(value!))).toMatchObject({
+      status: 'completed',
+      waitOutcome: 'interrupted',
+      reason: 'steer',
+      modelContextTruncated: true,
+      contextGcFormatVersion: 4
     });
   });
 

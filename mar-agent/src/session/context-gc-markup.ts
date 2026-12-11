@@ -13,6 +13,7 @@ export function contextGcMarkup(kind: string, fields: Record<string, unknown>): 
     if (key === 'retainedInputs' && Array.isArray(value)) {
       for (const input of value) children.push(contextGcRetainedInputMarkup(input));
     } else if (key === 'contextGc') children.push(markupText('instruction', String(value)));
+    else if (key === 'commandPreview') children.push(markupText('command_preview', String(value)));
     else attributes[key] = value;
   }
   const opening = `<mar_context_gc${markupAttributes(attributes)}`;

@@ -7,6 +7,7 @@ import {
 
 const RAW_MODEL_CONTEXT_PREVIEW_CHARACTERS = 256;
 const EXEC_INPUT_COMPLETE_CHARACTERS = 512;
+const EXEC_COMMAND_PREVIEW_CHARACTERS = 160;
 const EXEC_OUTPUT_PREVIEW_CHARACTERS = 512;
 const CODE_MODE_OUTPUT_PREVIEW_CHARACTERS = 512;
 const GENERIC_OUTPUT_PREVIEW_CHARACTERS = 768;
@@ -90,32 +91,32 @@ export interface ContextGcPatchResult {
   };
 }
 
-export type ContextGcExecResult =
-  | {
-      readonly source: 'STRUCTURED';
-      readonly status: 'running' | 'completed' | 'cancelled';
-      readonly processId?: string;
-      readonly exitCode?: number | null;
-      readonly truncated: boolean;
-      readonly stdoutBytes: number;
-      readonly stderrBytes: number;
-      readonly stdoutDroppedBytes: number;
-      readonly stderrDroppedBytes: number;
-      readonly stdout: string;
-      readonly stderr: string;
-    }
-  | {
-      readonly source: 'MODEL_CONTEXT_TRUNCATED';
-      readonly status: 'completed' | 'cancelled';
-      readonly processId?: string;
-      readonly exitCode?: number | null;
-      readonly truncated: boolean;
-      readonly stdoutBytes: number;
-      readonly stderrBytes: number;
-      readonly stdoutDroppedBytes: number;
-      readonly stderrDroppedBytes: number;
-      readonly modelContextContent: string;
-    };
+interface ContextGcExecMetadata {
+  readonly waitOutcome?: 'timeout' | 'interrupted';
+  readonly reason?: 'steer' | 'superseded';
+  readonly processId?: string;
+  readonly exitCode?: number | null;
+  readonly truncated: boolean;
+  readonly stdoutBytes: number;
+  readonly stderrBytes: number;
+  readonly stdoutDroppedBytes: number;
+  readonly stderrDroppedBytes: number;
+}
+
+export type ContextGcExecResult = ContextGcExecMetadata &
+  (
+    | {
+        readonly source: 'STRUCTURED';
+        readonly status: 'running' | 'completed' | 'cancelled';
+        readonly stdout: string;
+        readonly stderr: string;
+      }
+    | {
+        readonly source: 'MODEL_CONTEXT_TRUNCATED';
+        readonly status: 'completed' | 'cancelled';
+        readonly modelContextContent: string;
+      }
+  );
 
 export function contextGcPatchResultFromCompletedPayload(
   payload: unknown
@@ -289,25 +290,46 @@ export function contextGcSkillOutputReplacement(
 
 export function contextGcExecInputReplacement(
   arguments_: unknown,
-  toolName: string = 'exec'
+  toolName: string = 'exec',
+  format: 'current' | 'legacy' = 'current'
 ): unknown {
   if (!isRecord(arguments_)) return arguments_;
   // Historical projection only: preserve the call shape, never create a new executable call.
   const retained = { ...arguments_ };
   for (const key of ['command', 'data'] as const) {
     const value = arguments_[key];
-    if (typeof value === 'string' && [...value].length > EXEC_INPUT_COMPLETE_CHARACTERS)
+    if (typeof value === 'string' && [...value].length > EXEC_INPUT_COMPLETE_CHARACTERS) {
+      // The first line identifies the command without carrying multiline script or stdin bodies.
+      const commandPreview =
+        format === 'current' && toolName === 'exec' && key === 'command'
+          ? [...value.split(/[\r\n\u2028\u2029]/u, 1)[0]!]
+              .slice(0, EXEC_COMMAND_PREVIEW_CHARACTERS)
+              .join('')
+          : undefined;
       retained[key] = contextGcMarkup('terminal_exec_input', {
-        contextGc: `Historical ${toolName} ${key} content was reclaimed after the protection period. This placeholder is not executable input and must not be replayed.`
+        contextGc:
+          `Historical ${toolName} ${key} content was reclaimed after the protection period. This placeholder is not executable input and must not be replayed.` +
+          (commandPreview ? ' Only a truncated first-line preview is shown.' : ''),
+        commandPreview: commandPreview || undefined
       });
+    }
   }
   return retained;
 }
 
-export function contextGcExecOutputReplacement(result: ContextGcExecResult): string {
+export function contextGcExecOutputReplacement(
+  result: ContextGcExecResult,
+  format: 'current' | 'legacy' = 'current'
+): string {
+  const wait =
+    format === 'current' && result.waitOutcome !== undefined
+      ? { waitOutcome: result.waitOutcome, reason: result.reason }
+      : undefined;
+  const contextGcFormatVersion = wait === undefined ? 3 : 4;
   if (result.source === 'MODEL_CONTEXT_TRUNCATED')
     return JSON.stringify({
       status: result.status,
+      ...wait,
       ...(result.processId === undefined ? {} : { processId: result.processId }),
       ...(result.exitCode === undefined ? {} : { exitCode: result.exitCode }),
       truncated: result.truncated,
@@ -321,7 +343,7 @@ export function contextGcExecOutputReplacement(result: ContextGcExecResult): str
         result.modelContextContent,
         RAW_MODEL_CONTEXT_PREVIEW_CHARACTERS
       ),
-      contextGcFormatVersion: 3,
+      contextGcFormatVersion,
       contextGc:
         'The model-visible terminal result was truncated after execution and is no longer valid JSON. Detailed terminal input/output was reclaimed after the process reached a stable terminal state.'
     });
@@ -331,6 +353,7 @@ export function contextGcExecOutputReplacement(result: ContextGcExecResult): str
   const stderrPreview = unicodeHeadTail(stderr, EXEC_OUTPUT_PREVIEW_CHARACTERS);
   return JSON.stringify({
     status: result.status,
+    ...wait,
     ...(result.processId === undefined ? {} : { processId: result.processId }),
     ...(result.exitCode === undefined ? {} : { exitCode: result.exitCode }),
     truncated: result.truncated === true,
@@ -352,7 +375,7 @@ export function contextGcExecOutputReplacement(result: ContextGcExecResult): str
       result.stderrDroppedBytes === 0 &&
       result.stderrBytes === Buffer.byteLength(stderr) &&
       stderrPreview === stderr,
-    contextGcFormatVersion: 3,
+    contextGcFormatVersion,
     contextGc:
       'Detailed terminal input/output was reclaimed after the process reached a stable terminal state. An incomplete preview is not the complete result.'
   });
@@ -425,17 +448,9 @@ export function parseContextGcExecResult(value: unknown): ContextGcExecResult | 
   }
 }
 
-function parseContextGcExecMetadata(value: Record<string, unknown>):
-  | {
-      readonly processId?: string;
-      readonly exitCode?: number | null;
-      readonly truncated: boolean;
-      readonly stdoutBytes: number;
-      readonly stderrBytes: number;
-      readonly stdoutDroppedBytes: number;
-      readonly stderrDroppedBytes: number;
-    }
-  | undefined {
+function parseContextGcExecMetadata(
+  value: Record<string, unknown>
+): ContextGcExecMetadata | undefined {
   if (
     typeof value.truncated !== 'boolean' ||
     (value.processId !== undefined &&
@@ -452,6 +467,14 @@ function parseContextGcExecMetadata(value: Record<string, unknown>):
   )
     return undefined;
   return {
+    // A wait outcome is distinct from process status. Keep only explicitly recorded exceptions.
+    ...(value.waitOutcome === 'timeout' || value.waitOutcome === 'interrupted'
+      ? { waitOutcome: value.waitOutcome }
+      : {}),
+    ...(value.waitOutcome === 'interrupted' &&
+    (value.reason === 'steer' || value.reason === 'superseded')
+      ? { reason: value.reason }
+      : {}),
     ...(typeof value.processId === 'string' ? { processId: value.processId } : {}),
     ...(value.exitCode === undefined ? {} : { exitCode: value.exitCode as number | null }),
     truncated: value.truncated,

@@ -27,6 +27,10 @@ import {
   validateContextGcCheckpoint,
   parseContextGcCheckpoint
 } from '../../src/session/context-gc-checkpoint.js';
+import {
+  contextGcCodeModeInputReplacement,
+  contextGcExecInputReplacement
+} from '../../src/session/context-gc-replacements.js';
 function records() {
   const values: SessionRecord[] = [];
   let sequence = 0;
@@ -163,16 +167,16 @@ describe('Code Mode observation GC parity', () => {
   });
   it('uses a later code_exec_wait snapshot and exec_wait terminal to summarize the whole process lifecycle', () => {
     const f = records();
-    const startInput = { command: 'echo ' + 'S'.repeat(5000) };
+    const startInput = { command: 'echo fixture\n' + 'S'.repeat(5000) };
     const waitInput = { processId: 'process', data: 'W'.repeat(5000) };
     const execResult = (status: 'running' | 'completed') => ({
       status,
       processId: 'process',
       exitCode: status === 'completed' ? 1 : null,
       truncated: false,
-      stdout: '',
+      stdout: status === 'running' ? 'progress '.repeat(500) : '',
       stderr: '',
-      stdoutBytes: 0,
+      stdoutBytes: status === 'running' ? 4500 : 0,
       stderrBytes: 0,
       stdoutDroppedBytes: 0,
       stderrDroppedBytes: 0
@@ -207,7 +211,15 @@ describe('Code Mode observation GC parity', () => {
       data: { cellId: 'c1', status: 'running' }
     });
     const value: CodeObservation[] = [
-      { type: 'value', id: 'v1', format: 'text', value: 'still running' }
+      {
+        type: 'tool_result',
+        id: 'start-result',
+        source: { callId: 'start', toolName: 'exec', input: startInput },
+        outcome: 'completed',
+        result: {
+          content: JSON.stringify({ ...execResult('running'), waitOutcome: 'timeout' })
+        }
+      }
     ];
     const startCall = {
       callId: 'start',
@@ -282,17 +294,50 @@ describe('Code Mode observation GC parity', () => {
     expect(replacement?.kind).toBe('TOOL_CALL_INPUT');
     const rendered = JSON.stringify(replacement);
     expect(rendered.match(/terminal_exec_input/g)).toHaveLength(2);
+    expect(rendered).toContain('&lt;command_preview&gt;echo fixture&lt;/command_preview&gt;');
     expect(rendered.includes(startInput.command)).toBe(false);
     expect(rendered.includes(waitInput.data)).toBe(false);
+    const output = selected?.draft.replacements.find(
+      (item) => item.kind === 'EXEC_OUTPUT' && item.target.observationId === 'start-result'
+    );
+    expect(output).toBeDefined();
+    expect(JSON.parse(output!.replacementContent)).toMatchObject({
+      status: 'running',
+      waitOutcome: 'timeout'
+    });
+    const checkpoint = f.add('context.gc.completed', {
+      ...selected!.draft,
+      checkpointId: 'exec-chain',
+      generation: 1
+    });
+    expect(validateContextGcCheckpoint(f.values, checkpoint)).toBeDefined();
+    const legacyInput = contextGcCodeModeInputReplacement(
+      { code: 'source '.repeat(9000), inputMode: 'json' },
+      [
+        {
+          callId: 'start',
+          toolName: 'exec',
+          input: contextGcExecInputReplacement(startInput, 'exec', 'legacy')
+        },
+        {
+          callId: 'wait',
+          toolName: 'exec_wait',
+          input: contextGcExecInputReplacement(waitInput, 'exec_wait')
+        }
+      ]
+    );
     expect(
-      validateContextGcCheckpoint(
-        f.values,
-        f.add('context.gc.completed', {
+      validateContextGcCheckpoint(f.values, {
+        ...checkpoint,
+        payload: {
           ...selected!.draft,
-          checkpointId: 'exec-chain',
-          generation: 1
-        })
-      )
+          checkpointId: 'legacy-exec-chain',
+          generation: 1,
+          replacements: selected!.draft.replacements.map((item) =>
+            item === replacement ? { ...item, replacementArguments: legacyInput } : item
+          )
+        }
+      })
     ).toBeDefined();
   });
   it.each(['terminal', 'running', 'active', 'failed'] as const)(
