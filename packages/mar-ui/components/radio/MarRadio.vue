@@ -68,6 +68,9 @@ input {
 label {
   font-size: inherit;
 }
+.mar-ui-radio:not(.mar-ui-radio--button) label {
+  font-weight: 400;
+}
 input:disabled,
 input:disabled + label {
   color: var(--mar-ui-text-disabled);

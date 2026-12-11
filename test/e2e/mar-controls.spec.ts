@@ -5,6 +5,7 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 // @test-covers packages/mar-ui/components/button/MarButton.vue
 // @test-covers packages/mar-ui/components/checkbox/MarCheckbox.vue
 // @test-covers packages/mar-ui/components/date-picker/MarDatePicker.vue
+// @test-covers packages/mar-ui/components/radio/MarRadio.vue
 // @test-covers packages/mar-ui/components/segmented/MarSegmented.vue
 // @test-covers packages/mar-ui/components/time-picker/MarTimePicker.vue
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
@@ -200,9 +201,16 @@ for (const [theme, width] of [
     await checkbox.check();
     await expect(page.getByRole('checkbox', { name: 'Write' })).toBeDisabled();
     await expect(page.getByLabel('Permissions value')).toHaveText('read');
+    const scope = page.getByRole('radiogroup', { name: 'Search scope' });
+    const sessionLabel = scope.getByText('Current session');
+    await expect(sessionLabel).toHaveCSS('font-weight', '400');
+    await sessionLabel.click();
+    await expect(scope.getByRole('radio', { name: 'Current session' })).toBeChecked();
+    await expect(sessionLabel).toHaveCSS('font-weight', '400');
     await expect(page.getByText('Requests', { exact: true })).toHaveCSS('font-size', '12px');
     await page.getByRole('radio', { name: 'Requests' }).check();
     await expect(page.getByLabel('Metric value')).toHaveText('b');
+    await expect(page.getByText('Requests', { exact: true })).toHaveCSS('font-weight', '600');
     const quantity = page.getByRole('spinbutton', { name: 'Quantity' });
     await expect(quantity).toHaveCSS('font-size', '12px');
     await expect(page.getByRole('textbox', { name: 'Expires at' })).toHaveCSS('font-size', '12px');
