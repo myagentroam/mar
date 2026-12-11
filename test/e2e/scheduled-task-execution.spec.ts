@@ -308,7 +308,7 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
           data: { ...scope, sessionIds: [sessionId, 'not-bound'] }
         })
       )
-    ).toEqual({ sessionIds: [sessionId] });
+    ).toEqual({ sessionIds: [sessionId], automationSessionIds: [sessionId] });
     const unpin = await request.patch(`${sessionUrl}/metadata`, {
       headers,
       data: { nodeId, pinned: false }

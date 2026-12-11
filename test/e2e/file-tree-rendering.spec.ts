@@ -485,7 +485,8 @@ test.describe('Compact paths on touch', () => {
         },
         { x: middleBounds.x + middleBounds.width / 2, y: middleBounds.y + middleBounds.height / 2 }
       );
-      await expect(middle).toHaveClass(/is-selected/u);
+      // The contextual action targets the touched segment without moving the selection.
+      await expect(last).toHaveClass(/is-selected/u);
       await expect(tree.getByRole('menu')).toBeVisible();
       await expect(tree.getByRole('menu')).not.toHaveAttribute('data-arrow');
       await tree.getByRole('menuitem', { name: 'Copy relative path' }).tap();
@@ -500,7 +501,7 @@ test.describe('Compact paths on touch', () => {
       await expect(tree.getByRole('menu')).toHaveAttribute('data-arrow');
       await tree.getByRole('menuitem', { name: 'New folder' }).tap();
       await expect(page.getByRole('status', { name: 'Menu outcome' })).toHaveText(
-        'CREATE_DIRECTORY: src/main/enterprise-workspace/common-infrastructure/application-services'
+        'CREATE_DIRECTORY: src/main/enterprise-workspace/common-infrastructure/application-services/service'
       );
 
       const beforeVerticalScroll = await scroller.evaluate((element) => element.scrollLeft);

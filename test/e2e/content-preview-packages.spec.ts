@@ -8,9 +8,10 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 // @test-covers packages/code-editor/src/util/code-diff.ts
 // @test-covers packages/markdown-preview/src/MarkdownPreview.vue
 // @test-covers packages/markdown-preview/src/RichMarkdownPreview.vue
+// @test-covers packages/markdown-preview/src/util/markdown-diagram.ts
 // @test-covers packages/markdown-preview/src/util/markdown-math.ts
-// @test-covers packages/markdown-preview/src/chart/chart-frame-client.ts
-// @test-covers packages/markdown-preview/src/chart/chart-frame-runtime.ts
+// @test-covers packages/markdown-preview/src/interactive/preview-frame-client.ts
+// @test-covers packages/markdown-preview/src/interactive/preview-frame-runtime.ts
 
 const entry = 'package-fixtures/content-preview-packages.html';
 const requireFromConsumer = createRequire(
@@ -180,19 +181,24 @@ test('Both Markdown views share safe rendering and leave file activation to the 
   await expect(rich.locator('pre > code')).toBeHidden();
 });
 
-test('Mermaid replies show a placeholder while streaming and source on failure', async ({
+test('Mermaid replies show the first valid open prefix and source on final failure', async ({
   page
 }) => {
-  await page.goto(`${fixture.url}${entry}?streaming-mermaid`);
+  await page.goto(`${fixture.url}${entry}?streaming-mermaid&with-custom-fence`);
   const rich = page.locator('#rich');
-  await expect(rich.getByText('Loading Mermaid diagram…')).toBeVisible();
+  const card = rich.getByRole('button', { name: 'Related session' });
+  await expect(card).toBeVisible();
+  await expect(rich.locator('[data-code-block]')).toBeHidden();
+  await expect(rich.locator('[data-code-block]')).toHaveCSS('height', '0px');
   await expect(rich.locator('pre > code')).toBeHidden();
   await expect(rich.getByRole('button', { name: 'Copy code' })).toHaveCount(0);
   await expect(rich.locator('.markdown-mermaid svg')).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Finish reply' }).click();
+  await page.getByRole('button', { name: 'Stream valid diagram' }).click();
   await expect(rich.locator('.markdown-mermaid svg')).toBeVisible();
-  await expect(rich.getByText('Loading Mermaid diagram…')).toBeHidden();
+  await expect(rich.locator('.markdown-mermaid svg')).toContainText('Finish');
+  await card.click();
+  await expect(page.locator('#opened-file')).toHaveText('Related session');
   await expect(rich.getByRole('button', { name: 'Copy code' })).toHaveCSS('opacity', '0');
   await rich.getByRole('button', { name: 'Copy code' }).focus();
   await expect(rich.getByRole('button', { name: 'Copy code' })).toHaveCSS('opacity', '1');
@@ -204,7 +210,28 @@ test('Mermaid replies show a placeholder while streaming and source on failure',
   await expect(rich.locator('pre > code').filter({ hasText: 'Invalid diagram' })).toBeVisible();
 });
 
-test('Preview copy reads the original Vega-Lite, Mermaid and math sources', async ({
+test('A streaming formula retains its last preview until another renders or the fence fails', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}${entry}?streaming-math`);
+  const rich = page.locator('#rich');
+  const fractions = rich.locator('math mfrac');
+  const incomplete = page.getByRole('button', { name: 'Stream incomplete formula' });
+  await expect(fractions).toHaveCount(1);
+  await incomplete.click();
+  await expect(fractions).toHaveCount(1);
+  await expect(rich.locator('.markdown-math')).toBeVisible();
+  await expect(rich.locator('pre')).toBeHidden();
+
+  await page.getByRole('button', { name: 'Complete streamed formula' }).click();
+  await expect(fractions).toHaveCount(2);
+  await incomplete.click();
+  await page.getByRole('button', { name: 'Close formula fence' }).click();
+  await expect(rich.locator('pre')).toBeVisible();
+  await expect(fractions).toHaveCount(0);
+});
+
+test('Preview copy reads the original React, Mermaid and math sources', async ({
   page,
   browserName
 }) => {
@@ -226,7 +253,7 @@ test('Preview copy reads the original Vega-Lite, Mermaid and math sources', asyn
   await page.goto(`${fixture.url}${entry}?math-reply&with-chart`);
   const reply = page.locator('#rich');
   await page.getByRole('button', { name: 'Finish reply' }).click();
-  for (const selector of ['.markdown-mermaid', '.markdown-math', '.markdown-vega-lite']) {
+  for (const selector of ['.markdown-mermaid', '.markdown-math', '.markdown-interactive']) {
     const block = reply
       .locator('[data-code-block]')
       .filter({ has: page.locator(selector) })
@@ -253,7 +280,7 @@ test('Preview copy stays available without hover on a touch viewport', async ({ 
     await page.goto(`${fixture.url}${entry}?math-reply&with-chart`);
     const reply = page.locator('#rich');
     await page.getByRole('button', { name: 'Finish reply' }).tap();
-    for (const selector of ['.markdown-mermaid', '.markdown-math', '.markdown-vega-lite']) {
+    for (const selector of ['.markdown-mermaid', '.markdown-math', '.markdown-interactive']) {
       const block = reply
         .locator('[data-code-block]')
         .filter({ has: page.locator(selector) })
@@ -265,6 +292,14 @@ test('Preview copy stays available without hover on a touch viewport', async ({ 
       const button = await copy.boundingBox();
       expect(button!.x + button!.width).toBeCloseTo(bounds!.x + bounds!.width, 0);
       expect(button!.y).toBeCloseTo(bounds!.y, 0);
+      const play = block.getByRole('button', { name: 'Open preview in new tab' });
+      if (selector === '.markdown-math') {
+        await expect(play).toHaveCount(0);
+      } else {
+        await expect(play).toHaveCSS('opacity', '1');
+        const playBounds = await play.boundingBox();
+        expect(playBounds!.x + playBounds!.width).toBeLessThanOrEqual(button!.x);
+      }
     }
   } finally {
     await page.close();
@@ -279,11 +314,8 @@ test('Math replies embed explicit formulas with a contextual copy action and kee
   const reply = page.locator('#rich');
   const fraction = reply.locator('[data-code-block]').filter({ hasText: String.raw`\frac{1}{2}` });
   const source = fraction.locator('pre');
-  await expect(fraction.getByText('Loading Math formula…')).toBeVisible();
   await expect(source).toBeHidden();
-  await expect(reply.locator('math')).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Finish reply' }).click();
   await expect(fraction.locator('math mfrac')).toHaveCount(1);
   await expect(reply.locator('.markdown-mermaid svg')).toBeVisible();
   await expect(fraction.locator('.markdown-math')).toBeVisible();
@@ -316,233 +348,137 @@ test('Math replies embed explicit formulas with a contextual copy action and kee
   expect(await wideMath.evaluate((node) => node.scrollLeft)).toBe(100);
 });
 
-test('Vega-Lite reply fences support local tooltip, series selection and linked brushing', async ({
+test('React streams the last renderable prefix and keeps state through the final update', async ({
   page
 }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  const dataRequests: string[] = [];
-  page.on('request', (request) => {
-    if (/missing-chart-data|vega.github.io/u.test(request.url())) dataRequests.push(request.url());
-  });
-  await page.route('**/missing-chart-data', (route) => route.abort());
-  await page.goto(`${fixture.url}${entry}?chart-reply`);
-  const rich = page.locator('#rich');
-  const chartBlocks = rich.locator('[data-code-block]');
-  await expect(chartBlocks.first().getByText('Loading Interactive chart…')).toBeVisible();
-  await expect(chartBlocks.first().locator('pre')).toBeHidden();
-  await expect(chartBlocks.nth(2).locator('pre')).toBeVisible();
-  await expect(chartBlocks.last().getByText('Loading Interactive chart…')).toBeVisible();
-  await expect(chartBlocks.last().locator('pre')).toBeHidden();
-  await expect(rich.locator('iframe')).toHaveCount(0);
+  await page.goto(`${fixture.url}${entry}?react-stream`);
+  const reply = page.locator('#rich');
+  const outer = reply.frameLocator('.markdown-interactive > iframe');
+  const view = outer.frameLocator('iframe');
+  await expect(view.getByRole('button', { name: 'Increment' })).toBeVisible({ timeout: 15_000 });
+  await expect(reply.locator('pre')).toBeHidden();
+  await view.getByRole('button', { name: 'Increment' }).click();
+  await expect(view.locator('output')).toHaveText('1');
+  await page.getByRole('button', { name: 'Incomplete React update' }).click();
+  await expect(view.locator('output')).toHaveText('1');
+  await page.getByRole('button', { name: 'Append React ending' }).click();
+  await expect(view.getByText('Stream complete')).toBeVisible();
+  await expect(view.locator('output')).toHaveText('1');
   await page.getByRole('button', { name: 'Finish reply' }).click();
-
-  await expect(rich.locator('.markdown-vega-lite iframe')).toHaveCount(2);
-  const chart = chartBlocks.nth(0).frameLocator('iframe');
-  const data = chart.locator('.mark-symbol.role-mark path');
-  await expect(data).toHaveCount(8);
-  await expect(chartBlocks.nth(0).locator('pre')).toBeHidden();
-  await expect(chartBlocks.nth(0).locator('iframe')).toHaveAttribute(
-    'sandbox',
-    'allow-scripts allow-popups'
-  );
-  await expect(chartBlocks.nth(0).getByRole('button', { name: 'Copy code' })).toHaveCSS(
-    'opacity',
-    '0'
-  );
-  await data.first().hover();
-  await expect(chart.getByRole('tooltip')).toContainText('18');
-  await expect(chartBlocks.nth(0).getByRole('button', { name: 'Copy code' })).toHaveCSS(
-    'opacity',
-    '1'
-  );
-  const copyBounds = await chartBlocks
-    .nth(0)
-    .getByRole('button', { name: 'Copy code' })
-    .boundingBox();
-  const frameBounds = await chartBlocks.nth(0).locator('iframe').boundingBox();
-  expect(copyBounds!.y + copyBounds!.height).toBeLessThanOrEqual(frameBounds!.y);
-  await chart.locator('.role-legend-label').getByText('API', { exact: true }).click();
-  await expect(data.nth(5)).toHaveAttribute('opacity', '0.2');
-
-  const linked = chartBlocks.nth(1).frameLocator('iframe');
-  const points = linked.locator('.mark-symbol.role-mark').last().locator('path');
-  await expect(points).toHaveCount(8);
-  const brush = linked.locator('g.role-scope').first();
-  await brush.scrollIntoViewIfNeeded();
-  const plot = await linked.locator('g.role-frame').first().boundingBox();
-  const top = await linked.locator('g.role-scope').first().boundingBox();
-  expect(plot && top).toBeTruthy();
-  await page.mouse.move(plot!.x + 90, top!.y + 25);
-  await page.mouse.down();
-  await page.mouse.move(plot!.x + 185, top!.y + 25, { steps: 10 });
-  await page.mouse.up();
-  await expect.poll(() => points.count()).toBeLessThan(8);
-  expect(await points.count()).toBeGreaterThan(0);
-  for (const i of [2, 3, 4, 5, 6]) await expect(chartBlocks.nth(i).locator('pre')).toBeVisible();
-  expect(dataRequests).toEqual([new URL('/missing-chart-data', fixture.url).href]);
-
-  await page.getByRole('button', { name: 'Replace diagrams' }).click();
-  await expect(rich.locator('iframe')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Use dark diagram palette' }).click();
+  await expect(view.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(view.locator('output')).toHaveText('1');
+  await page.getByRole('button', { name: 'Invalid React ending' }).click();
+  await expect(reply.locator('pre')).toBeVisible();
+  await expect(reply.locator('iframe')).toHaveCount(0);
 });
 
-test('Vega-Lite slider, dropdown and checkbox filter the chart using native controls', async ({
+test('React aliases execute only in the intended preview; failures and legacy charts stay copyable', async ({
   page
 }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`${fixture.url}${entry}?chart-controls`);
-  const rich = page.locator('#rich');
-  const chart = rich.frameLocator('iframe');
-  const marks = chart.locator('.mark-symbol.role-mark path');
-  const slider = chart.getByRole('slider', { name: /^Latency threshold/ });
-  await expect(marks).toHaveCount(3);
-  await expect(slider).toHaveValue('20');
-  await slider.press('End');
-  await expect(marks).toHaveCount(0);
-  await slider.press('Home');
-  await expect(marks).toHaveCount(4);
-  await chart.getByRole('combobox', { name: 'Service' }).selectOption('Web');
-  await expect(marks.first()).toHaveAttribute('aria-label', /ms: 25/u);
-  await chart.getByRole('checkbox', { name: 'Show all' }).check();
-  await expect(marks).toHaveCount(8);
-  await expect(rich.locator('iframe')).toHaveCount(1);
+  await page.goto(`${fixture.url}${entry}?react-invalid`);
+  const reply = page.locator('#rich');
+  await expect(reply.locator('pre:visible')).toHaveCount(6, { timeout: 15_000 });
+  await expect(reply.getByRole('button', { name: 'Copy code' })).toHaveCount(7);
+  const view = reply.frameLocator('.markdown-interactive > iframe').frameLocator('iframe');
+  await expect(view.locator('output')).toHaveText('0');
+  await view.getByRole('button').click();
+  await expect(view.locator('output')).toHaveText('1');
+  await expect(reply.locator('iframe')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Remove interactive preview' }).click();
+  await expect(reply.locator('iframe')).toHaveCount(0);
 });
 
-test('Standard Vega-Lite calculations, config and composition render; responsive charts keep controls on resize', async ({
-  page,
-  context
-}) => {
-  await page.setViewportSize({ width: 740, height: 844 });
-  await context.addCookies([{ url: fixture.url, name: 'workbench-auth', value: 'fixture-only' }]);
-  const dataRequests: { cookie?: string; referer?: string }[] = [];
-  let releaseData!: () => void;
-  const pendingData = new Promise<void>((resolve) => {
-    releaseData = resolve;
-  });
-  await page.route('**/slow-chart-data.json', async (route) => {
-    await pendingData;
-    await route.fulfill({
-      headers: { 'access-control-allow-origin': '*' },
-      json: [{ day: 1, ms: 12 }]
-    });
-  });
-  await page.route('**/chart-data.json', async (route) => {
-    dataRequests.push(await route.request().allHeaders());
-    await route.fulfill({
-      headers: { 'access-control-allow-origin': '*' },
-      json: [
-        { day: 1, ms: 19 },
-        { day: 2, ms: 31 }
-      ]
-    });
-  });
-  await page.goto(`${fixture.url}${entry}?chart-advanced`);
-  const frames = page.locator('#rich iframe');
-  const calculator = frames.nth(1).contentFrame();
-  const plot = calculator.locator('svg.marks');
-  const points = calculator.locator('.mark-symbol.role-mark path');
-  const slider = calculator.getByRole('slider', { name: /^Price/ });
-  try {
-    await expect(plot).toBeVisible();
-    const slow = page.locator('#rich [data-code-block]').first();
-    await expect(slow.locator('pre')).toBeHidden();
-    await expect(slow.getByText('Loading Interactive chart…')).toBeVisible();
-  } finally {
-    releaseData();
-  }
-  await expect(frames.nth(0).contentFrame().locator('.mark-symbol.role-mark path')).toHaveCount(1);
-  expect(await slider.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(
-    await slider.evaluate(() => innerHeight)
-  );
-  await expect(plot).toHaveCSS('background-color', 'rgb(255, 244, 224)');
-  await expect(
-    calculator.locator('.role-axis-label').getByText('$4', { exact: true })
-  ).toBeVisible();
-  await expect(points.last()).toHaveAttribute('aria-label', /cost: 12/u);
-  await slider.press('End');
-  await expect(points.last()).toHaveAttribute('aria-label', /cost: 48/u);
-  const wide = (await plot.boundingBox())!.width;
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect.poll(async () => (await plot.boundingBox())!.width).toBeLessThan(wide - 200);
-  await expect(slider).toHaveValue('8');
-  await expect(points.last()).toHaveAttribute('aria-label', /cost: 48/u);
-  await expect(frames.nth(2).contentFrame().locator('.mark-line.role-mark path')).toHaveCount(2);
-  const remotePoints = frames.nth(3).contentFrame().locator('.mark-symbol.role-mark path');
-  await expect(remotePoints).toHaveCount(2);
-  expect(dataRequests).toHaveLength(1);
-  expect(dataRequests[0]!.cookie).toBeUndefined();
-  expect(dataRequests[0]!.referer).toBeUndefined();
-  await context.route('**/chart-link', (route) => route.fulfill({ body: 'Details' }));
-  const [popup] = await Promise.all([page.waitForEvent('popup'), remotePoints.first().click()]);
-  await expect(popup).toHaveURL(new URL('/chart-link', fixture.url).href);
-  await expect(page.locator('#rich')).toBeVisible();
-  await popup.close();
-});
-
-test('Vega-Lite image marks fetch once without credentials or referrer', async ({
-  page,
-  context
-}) => {
-  await context.addCookies([{ url: fixture.url, name: 'workbench-auth', value: 'fixture-only' }]);
-  const requests: Record<string, string>[] = [];
-  await page.route('**/chart-mark.svg', async (route) => {
-    requests.push(await route.request().allHeaders());
-    await route.fulfill({
-      headers: { 'access-control-allow-origin': '*', 'cache-control': 'no-store' },
-      contentType: 'image/svg+xml',
-      body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"><rect width="64" height="32" fill="green"/></svg>'
-    });
-  });
-  await page.goto(`${fixture.url}${entry}?chart-image`);
-  const image = page.locator('#rich').frameLocator('iframe').locator('svg image');
-  await expect(image).toHaveAttribute('href', /^blob:/u);
-  expect(requests).toHaveLength(1);
-  expect(requests[0]!.cookie).toBeUndefined();
-  expect(requests[0]!.referer).toBeUndefined();
-});
-
-test('A failed Vega-Lite image request leaves the original source visible', async ({ page }) => {
-  await page.route('**/chart-mark.svg', (route) =>
-    route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' } })
-  );
-  const requested = page.waitForRequest('**/chart-mark.svg');
-  await page.goto(`${fixture.url}${entry}?chart-image`);
-  await requested;
-  const rich = page.locator('#rich');
-  await expect(rich.locator('iframe')).toHaveCount(0);
-  const source = rich.locator('pre');
-  await expect(source).toBeVisible();
-  await expect(source).toContainText('chart-mark.svg');
-});
-
-test('Vega-Lite slow or oversized previews keep their source without blocking other charts', async ({
+test('An open React fence recovers from a render exception without exposing source', async ({
   page
 }) => {
-  await page.clock.install();
-  let release!: () => void;
-  const suspended = new Promise<void>((resolve) => {
-    release = resolve;
+  await page.goto(`${fixture.url}${entry}?react-stream`);
+  const reply = page.locator('#rich');
+  const view = reply.frameLocator('.markdown-interactive > iframe').frameLocator('iframe');
+  const increment = view.getByRole('button', { name: 'Increment' });
+  await expect(increment).toBeVisible({ timeout: 15_000 });
+  const frame = reply.locator('.markdown-interactive > iframe');
+  const originalFrame = await frame.elementHandle();
+  const error = page.waitForEvent('console', {
+    predicate: (message) => message.text() === 'Streaming render error'
   });
-  await page.route('**/slow-chart-data.json', async () => {
-    await suspended;
-  });
-  try {
-    const requested = page.waitForRequest('**/slow-chart-data.json');
-    await page.goto(`${fixture.url}${entry}?chart-boundary`);
-    await requested;
-    const blocks = page.locator('#rich [data-code-block]');
-    await expect(blocks.nth(2).frameLocator('iframe').locator('svg.marks')).toBeVisible();
-    await expect(blocks.nth(1).locator('pre')).toBeVisible();
-    await expect(blocks.nth(1).locator('iframe')).toHaveCount(0);
-    await expect(blocks.nth(0).locator('iframe')).toHaveCount(1);
-    await expect(blocks.nth(0).getByText('Loading Interactive chart…')).toBeVisible();
-    await expect(blocks.nth(0).locator('pre')).toBeHidden();
-    await page.clock.fastForward(30_000);
-    await expect(blocks.nth(0).locator('iframe')).toHaveCount(0);
-    await expect(blocks.nth(0).locator('pre')).toBeVisible();
-    await expect(blocks.nth(0).getByText('Loading Interactive chart…')).toBeHidden();
-    await expect(blocks.nth(2).frameLocator('iframe').locator('svg.marks')).toBeVisible();
-  } finally {
-    release();
+  await page.getByRole('button', { name: 'Stream React render error' }).click();
+  await error;
+  await expect(increment).toBeVisible();
+  await expect(reply.locator('pre')).toBeHidden();
+  await page.getByRole('button', { name: 'Append React helper' }).click();
+  await expect(view.getByText('Recovered in the same frame')).toBeVisible();
+  expect(await frame.evaluate((current, original) => current === original, originalFrame)).toBe(
+    true
+  );
+});
+
+test('An oversized React update keeps the previous preview until the fence closes', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}${entry}?react-stream`);
+  const reply = page.locator('#rich');
+  const view = reply.frameLocator('.markdown-interactive > iframe').frameLocator('iframe');
+  const increment = view.getByRole('button', { name: 'Increment' });
+  await expect(increment).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('button', { name: 'Exceed React preview limit' }).click();
+  await increment.click();
+  await expect(view.locator('output')).toHaveText('1');
+  await expect(reply.locator('pre')).toBeHidden();
+  await page.getByRole('button', { name: 'Close React fence' }).click();
+  await expect(reply.locator('pre')).toBeVisible();
+  await expect(reply.locator('iframe')).toHaveCount(0);
+});
+
+test('A React render error after interaction restores only that fence’s source', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}${entry}?react-interaction-error`);
+  const blocks = page.locator('#rich [data-code-block]');
+  const broken = blocks.first();
+  const other = blocks.nth(1).frameLocator('.markdown-interactive > iframe').frameLocator('iframe');
+  const control = broken
+    .frameLocator('.markdown-interactive > iframe')
+    .frameLocator('iframe')
+    .getByRole('button', { name: 'Trigger render error' });
+  await expect(control).toBeVisible({ timeout: 15_000 });
+  await other.getByRole('button', { name: 'Increment' }).click();
+  await control.click();
+  await expect(broken.locator('pre')).toBeVisible();
+  await expect(broken.locator('iframe')).toHaveCount(0);
+  await expect(other.locator('output')).toHaveText('1');
+  await other.getByRole('button', { name: 'Trigger handled error' }).click();
+  await expect(other.getByText('Handled inside preview')).toBeVisible();
+  await expect(other.locator('output')).toHaveText('1');
+});
+
+test('React previews render UI4A chart and math, remain local, and fit on a narrow screen', async ({
+  page
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 820 });
+  await page.goto(`${fixture.url}${entry}?react-chart`);
+  const iframe = page.locator('#rich .markdown-interactive > iframe');
+  const inner = iframe.contentFrame().frameLocator('iframe');
+  await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts');
+  await expect(inner.locator('math')).toBeVisible();
+  await expect(inner.locator('.recharts-bar-rectangle')).toHaveCount(2);
+  await expect(inner.locator('output')).toHaveText('10');
+  await inner.getByRole('slider', { name: 'Multiplier' }).press('ArrowRight');
+  await expect(inner.locator('output')).toHaveText('15');
+  expect(await iframe.evaluate((node) => node.getBoundingClientRect().width)).toBeLessThanOrEqual(
+    390
+  );
+  await iframe.screenshot({ path: info.outputPath('ui4a-chart.png') });
+});
+
+test('Read-only or disabled interactive previews keep React as source', async ({ page }) => {
+  for (const policy of ['read-only-react', 'disable-react']) {
+    await page.goto(`${fixture.url}${entry}?react-chart&${policy}`);
+    const reply = page.locator('#rich');
+    await expect(reply.locator('pre')).toContainText('ChartContainer');
+    await expect(reply.locator('pre')).toBeVisible();
+    await expect(reply.locator('iframe')).toHaveCount(0);
+    await expect(reply.getByRole('button', { name: 'Open preview in new tab' })).toHaveCount(0);
   }
 });
 
@@ -581,4 +517,20 @@ test('Dark reply diagrams do not change the palette of file previews', async ({ 
     'background-color',
     'rgba(0, 0, 0, 0)'
   );
+});
+
+test('A wide Mermaid reply scrolls locally and retains author-defined colors', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${fixture.url}${entry}?wide-mermaid`);
+  const diagram = page.locator('#rich .markdown-mermaid');
+  const node = diagram.locator('.node').filter({ hasText: 'Publish the approved result' });
+  await expect(node.locator('> rect.basic')).toHaveCSS('fill', 'rgb(213, 242, 223)');
+  await expect(diagram).toHaveAccessibleName('Mermaid diagram');
+  await diagram.focus();
+  await expect(diagram).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => diagram.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await page.setViewportSize({ width: 1400, height: 844 });
+  await expect(diagram).not.toHaveAttribute('tabindex');
 });

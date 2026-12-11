@@ -184,6 +184,55 @@ test('Server automation owns the cursor, revision and deletion without a Node co
     expect(await store.nextWake()).toBe(now + 24 * 60 * 60_000);
     await store.remove(scope, sameMinute.id, sameMinute.revision);
 
+    const finite = await store.create({
+      ...task,
+      sessionId: 'finite-session',
+      newSession: null,
+      triggers: [{ kind: 'once', date: '2026-12-11', time: '00:07' }]
+    });
+    const [finitePin] = await store.dueSessionPins(now);
+    expect(finitePin).toMatchObject({ sessionId: 'finite-session' });
+    await store.settleSessionPin(finitePin!);
+    now = finite.nextRunAt!;
+    const finiteClaim = (await store.claimTimed(scope, finite.id, finite.revision, now))!;
+    await store.closeUnaccepted(finiteClaim, 'SKIPPED', 'SCHEDULE_SESSION_BUSY');
+    expect(await store.sessionIndicators(scope, ['finite-session'])).toEqual({
+      sessionIds: [],
+      automationSessionIds: ['finite-session']
+    });
+    await store.remove(scope, finite.id, finite.revision);
+
+    const hookOnly = await store.create({
+      ...task,
+      sessionId: 'hook-session',
+      newSession: null,
+      enabled: false,
+      triggers: []
+    });
+    const secrets = new AutomationWebhookStore(pool, Buffer.alloc(32, 1));
+    await secrets.create(
+      { ...scope, taskId: hookOnly.id, generation: hookOnly.webhookGeneration, ownerUserId: 1 },
+      null
+    );
+    const liveHook = await store.update(scope, hookOnly.id, hookOnly.revision, {
+      enabled: true,
+      webhookEnabled: true
+    });
+    expect(await store.sessionIndicators(scope, ['hook-session', 'not-bound'])).toEqual({
+      sessionIds: [],
+      automationSessionIds: ['hook-session']
+    });
+    expect(await store.checkSessionPin(scope, 'hook-session')).toBe(true);
+    expect(await store.sessionIndicators(independent, ['hook-session'])).toEqual({
+      sessionIds: [],
+      automationSessionIds: []
+    });
+    await store.remove(scope, liveHook.id, liveHook.revision);
+    expect(await store.sessionIndicators(scope, ['hook-session'])).toEqual({
+      sessionIds: [],
+      automationSessionIds: []
+    });
+
     const webhookTask = await store.create({
       ...scope,
       ownerUserId: 1,
@@ -211,7 +260,6 @@ test('Server automation owns the cursor, revision and deletion without a Node co
       channel: 'github' as const,
       deliveryId: 'delivery-1'
     };
-    const secrets = new AutomationWebhookStore(pool, Buffer.alloc(32, 1));
     await expect(
       store.update(scope, webhookTask.id, webhookTask.revision, { webhookEnabled: true })
     ).rejects.toThrow('AUTOMATION_WEBHOOK_SECRET_REQUIRED');
@@ -622,7 +670,10 @@ test('Server automation owns the cursor, revision and deletion without a Node co
     expect(await store.checkSessionPin(scope, bound.sessionId!)).toBe(false);
     expect(await store.checkSessionPin(scope, bound.sessionId!, firstPin!.receiptId)).toBe(true);
     const paused = await store.update(scope, bound.id, bound.revision, { enabled: false });
-    expect(await store.scheduledSessions(scope, [bound.sessionId!])).toEqual([]);
+    expect(await store.sessionIndicators(scope, [bound.sessionId!, 'not-bound'])).toEqual({
+      sessionIds: [],
+      automationSessionIds: [bound.sessionId!]
+    });
     expect(await store.checkSessionPin(scope, bound.sessionId!)).toBe(true);
     expect(await store.checkSessionPin(scope, bound.sessionId!, firstPin!.receiptId)).toBe(false);
     const resumed = await store.update(scope, bound.id, paused.revision, { enabled: true });
@@ -632,6 +683,10 @@ test('Server automation owns the cursor, revision and deletion without a Node co
     expect(pins[0]).toMatchObject({ ...scope, sessionId: bound.sessionId });
     expect(pins[0]?.receiptId).not.toBe(firstPin!.receiptId);
     expect(await store.unbindRemovedSession(scope, bound.sessionId!)).toBe(true);
+    expect(await store.sessionIndicators(scope, [bound.sessionId!])).toEqual({
+      sessionIds: [],
+      automationSessionIds: []
+    });
     expect(await store.dueSessionPins(now)).toEqual([]);
     expect(await store.unbindRemovedSession(scope, bound.sessionId!)).toBe(false);
     await expect(store.create(bound)).rejects.toThrow('SESSION_NOT_FOUND');

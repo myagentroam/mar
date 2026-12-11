@@ -11,11 +11,13 @@ Local Markdown links in agent replies open the [file preview](files.md). Add `#L
 
 A fragment such as `#test-results` without a file path jumps within the current Markdown message only.
 
-**Settings → Appearance → Intelligent UI** is on by default and guides new replies in workspace and hosted conversations. Turning it off stops adding guidance to new replies without affecting existing messages or Mermaid, Math, or Vega-Lite previews.
+**Settings → Appearance → Intelligent UI** is on by default and guides new replies in workspace and hosted conversations. Turning it off stops adding guidance to new replies without affecting existing messages or Mermaid, Math, or interactive previews.
 
-In Agent replies, `mermaid`, `math`, and `vega-lite` fences show a placeholder while the reply streams and the preview is prepared, then show the preview automatically. Language labels are case-insensitive. Inside a `math` fence, use plain LaTeX or wrap the formula in `$$` or `\[...\]`, for example `\frac{1}{2}` or `$$\frac{1}{2}$$`. Outside a fence, dollar signs and math delimiters are treated as ordinary Markdown. Hover over a preview or focus its copy button to copy its source from the top right. The copy button stays visible on touch screens. You can also copy the whole reply. If a preview fails, the code remains visible.
+In Agent replies, `mermaid`, `math`, and `ui4a/tsx` fences display as soon as a preview can render, without a loading placeholder or waiting for the reply to finish. If a streaming update cannot render yet, the last working preview stays visible. Language labels are case-insensitive. Inside a `math` fence, use plain LaTeX or wrap the formula in `$$` or `\[...\]`, for example `\frac{1}{2}` or `$$\frac{1}{2}$$`. Outside a fence, dollar signs and math delimiters are treated as ordinary Markdown. Hover over a preview or focus its copy button to copy its source from the top right. The copy button stays visible on touch screens. You can also copy the whole reply. If a preview fails, the code remains visible.
 
-Use a `vega-lite` fence to preview a standard Vega-Lite JSON specification. Depending on the chart, you can hover for values, select a series, brush a range, or adjust parameters with controls like sliders and see results recalculate. Controls affect only the current chart and cannot perform app actions. External data and images must allow cross-origin access in the browser. These requests do not send sign-in credentials. If the first render times out or is too large to embed, the original code stays available to copy. Chart links open in a new page. Ordinary `json` fences remain code.
+Use `ui4a/tsx` (or `ui/tsx`) for an interactive React preview, such as a calculator, a filter, or a chart with adjustable inputs. Controls affect only the current preview. Preview code cannot call conversation or workspace functions. Older `vega-lite` fences stay available as source code; ordinary `jsx` and `tsx` examples do not execute.
+
+Select the play icon to the left of Copy on a Mermaid or React fence to preview it in a new tab. The tab shows a snapshot of the fence, and React controls start fresh without affecting the original reply.
 
 **Recent Sessions** shows main sessions only. Open child sessions from the workspace session list or their notifications.
 

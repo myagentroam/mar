@@ -56,7 +56,7 @@ interface Options {
     AutomationStore,
     | 'get'
     | 'taskPage'
-    | 'scheduledSessions'
+    | 'sessionIndicators'
     | 'historyPage'
     | 'historyDetail'
     | 'create'
@@ -178,7 +178,7 @@ export function registerAutomationRoutes(options: Options): void {
         .strict()
         .parse(request.body);
       await requireScope(actor, address);
-      return reply.send({ sessionIds: await store.scheduledSessions(address, sessionIds) });
+      return reply.send(await store.sessionIndicators(address, sessionIds));
     } catch (cause) {
       return error(reply, cause);
     }

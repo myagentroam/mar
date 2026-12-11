@@ -481,7 +481,9 @@ describe('AgentMarkdown code block copy button', () => {
     );
     expect(html).toContain('data-code-block');
     expect(html).toContain('data-code-copy');
-    expect(html).toContain('agent-markdown-code-copy mar-icon-button mar-icon-action');
+    expect(html).toContain(
+      'agent-markdown-code-copy agent-markdown-code-action mar-icon-button mar-icon-action'
+    );
     expect(html).toContain('agent-markdown-code-icon--check');
     expect(html).toContain('aria-label="复制代码"');
     expect(html).not.toContain(' title=');
@@ -542,7 +544,7 @@ describe('AgentMarkdown code block copy button', () => {
       children: HostNode[] = [];
       constructor(readonly type: string) {}
       querySelectorAll(selector: string) {
-        return selector === '[data-code-copy]' ? [button] : [];
+        return selector.includes('[data-code-copy]') ? [button] : [];
       }
     }
     const renderer = createRenderer<HostNode, HostNode>({

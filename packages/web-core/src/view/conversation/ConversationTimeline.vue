@@ -1203,6 +1203,9 @@ function stepDuration(item: ConversationItem): string | undefined {
             <AgentMarkdown
               :content="conversationItemText(displayItem.item.kind, displayItem.item.payload)"
               preview-fences
+              :interactive-fences="
+                conversationPayload(displayItem.item.payload)?.phase !== 'commentary'
+              "
               :streaming-fences="
                 displayItem.item.status === 'IN_PROGRESS' || displayItem.item.status === 'PENDING'
               "

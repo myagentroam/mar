@@ -66,6 +66,17 @@ const markdownPresentationFixture = new URL(location.href).searchParams.has(
 const markdownBlocksFixture =
   markdownPresentationFixture || new URL(location.href).searchParams.has('markdown-blocks');
 const streamingPreviewsFixture = new URL(location.href).searchParams.has('streaming-previews');
+const mermaidStyleFixture = new URL(location.href).searchParams.has('mermaid-style');
+function useMermaidSampleTheme(): void {
+  const theme = themes.saveCustomTheme(
+    JSON.stringify({
+      version: 1,
+      name: 'Mermaid sample',
+      colors: { '--mar-conversation-code': '#25352f', '--mar-text-muted': '#a6bfb4' }
+    })
+  );
+  themes.setTheme(theme.id);
+}
 const previewQuoteTarget: ComposerQuoteTarget = { capture: () => () => true };
 const userMessageCopyFixture = new URL(location.href).searchParams.has('user-message-copy');
 const goalReferencesFixture = new URL(location.href).searchParams.has('goal-references');
@@ -313,24 +324,48 @@ async function copyFixtureMessage(text: string, done: () => void): Promise<void>
   done();
 }
 
-const previewChart = {
-  width: 240,
-  height: 120,
-  data: {
-    values: [
-      { day: '周一', count: 3 },
-      { day: '周二', count: 5 }
-    ]
-  },
-  mark: 'bar',
-  encoding: { x: { field: 'day', type: 'ordinal' }, y: { field: 'count', type: 'quantitative' } }
-};
 const previewReply = [
   '流程、计算公式和每日完成量如下。',
   '```mermaid\nflowchart LR\n  A[接收任务] --> B[核对结果]\n```',
   '```math\nE = \\frac{3 + 5}{2} = 4\n```',
-  `\`\`\`vega-lite\n${JSON.stringify(previewChart)}`
+  '```ui4a/tsx\nexport default function App() { return ('
 ].join('\n\n');
+
+const standaloneFenceFixture = new URL(location.href).searchParams.has('standalone-fences');
+if (standaloneFenceFixture) {
+  localePreferenceService().setLocale('zh-CN');
+  turns.value = [
+    {
+      ...turns.value[0]!,
+      items: [
+        {
+          id: 'standalone-fence-reply',
+          kind: 'assistant_message',
+          status: 'COMPLETED',
+          payload: {
+            phase: 'final_answer',
+            text: [
+              '## 缓存命中率与处理成本',
+              '点击预览右上角的播放按钮，可以在新标签页查看流程或试算。',
+              '```mermaid\nflowchart LR\n A[接收请求] --> B{命中缓存?}\n B -->|是| C[读取缓存]\n B -->|否| D[重新计算]\n```',
+              '```ui/tsx',
+              'import { useState } from "react";',
+              'export default function Cost() {',
+              '  const [rate, setRate] = useState(50);',
+              '  return <section style={{ maxWidth: 480, padding: 16 }}><label>缓存命中率 {rate}%<input style={{ display: "block", width: "100%", margin: "8px 0 16px" }} type="range" value={rate} onChange={e => setRate(Number(e.target.value))} /></label><output>预计成本：{100 - rate * 0.8} 单位</output></section>;',
+              '}',
+              '```',
+              '',
+              '```math\nE = 100 - 0.8r\n```',
+              '',
+              '```tsx\nconst ordinary = <div>Only source</div>;\n```'
+            ].join('\n')
+          }
+        }
+      ]
+    }
+  ];
+}
 
 if (streamingPreviewsFixture) {
   localePreferenceService().setLocale('zh-CN');
@@ -342,20 +377,81 @@ if (streamingPreviewsFixture) {
           id: 'preview-reply',
           kind: 'assistant_message',
           status: 'IN_PROGRESS',
-          payload: { text: previewReply }
+          payload: { text: previewReply, phase: 'final_answer' }
         }
       ]
     }
   ];
 }
 
-function finishPreviewReply(): void {
+function updatePreviewReply(finished: boolean): void {
   const turn = turns.value[0]!;
   turns.value = [
     {
       ...turn,
       items: [
-        { ...turn.items[0]!, status: 'COMPLETED', payload: { text: `${previewReply}\n\`\`\`` } }
+        {
+          ...turn.items[0]!,
+          status: finished ? 'COMPLETED' : 'IN_PROGRESS',
+          payload: {
+            text: `${previewReply}<output>每日完成量</output>${finished ? '); }\n```' : ''}`,
+            phase: 'final_answer'
+          }
+        }
+      ]
+    }
+  ];
+}
+
+if (mermaidStyleFixture) {
+  turns.value = [
+    {
+      ...turns.value[0]!,
+      items: [
+        {
+          id: 'mermaid-style-reply',
+          kind: 'assistant_message',
+          status: 'COMPLETED',
+          payload: {
+            text: new URL(location.href).searchParams.has('gantt')
+              ? `\`\`\`mermaid
+gantt
+  dateFormat YYYY-MM-DD
+  section Release
+  Draft specification and review :done, draft, 2026-01-01, 30d
+  Implement release and validate :active, implementation, 2026-02-01, 30d
+  Resolve critical dependency :crit, dependency, 2026-03-04, 30d
+\`\`\``
+              : `## Review workflow
+
+Validate the draft before publishing. If review finds an issue, revise the draft and try again.
+
+\`\`\`mermaid
+flowchart TD
+  accTitle: Review workflow
+  A[Draft ready] --> B{Checks passed?}
+  subgraph R[Review loop]
+    B -->|Revise| C[Apply feedback]
+    C --> B
+  end
+  B -->|Approve| D(Publish result)
+\`\`\`
+
+## Delivery sequence
+
+The workbench shows the result only after the runner confirms completion.
+
+\`\`\`mermaid
+sequenceDiagram
+  accTitle: Delivery sequence
+  participant W as Workbench
+  participant N as Node
+  W->>N: Start review
+  Note right of N: Validate draft
+  N-->>W: Result ready
+\`\`\``
+          }
+        }
       ]
     }
   ];
@@ -418,20 +514,8 @@ if (markdownBlocksFixture) {
                   ...(new URL(location.href).searchParams.has('chart-theme')
                     ? [
                         '',
-                        '```vega-lite',
-                        JSON.stringify({
-                          data: {
-                            values: [
-                              { period: 1, count: 3 },
-                              { period: 2, count: 5 }
-                            ]
-                          },
-                          mark: 'bar',
-                          encoding: {
-                            x: { field: 'period', type: 'ordinal' },
-                            y: { field: 'count', type: 'quantitative' }
-                          }
-                        }),
+                        '```ui4a/tsx',
+                        'export default function App() { return <output>count</output>; }',
                         '```'
                       ]
                     : [])
@@ -849,7 +933,10 @@ function announceFixtureUpdate() {
 <template>
   <main
     class="conversation-style-fixture"
-    :class="{ 'is-markdown-presentation': markdownPresentationFixture || streamingPreviewsFixture }"
+    :class="{
+      'is-markdown-presentation':
+        markdownPresentationFixture || streamingPreviewsFixture || mermaidStyleFixture
+    }"
   >
     <button
       v-if="performanceFixture"
@@ -859,7 +946,7 @@ function announceFixtureUpdate() {
       Update performance
     </button>
     <section
-      v-if="!historyActionsFixture && !markdownBlocksFixture"
+      v-if="!historyActionsFixture && !markdownBlocksFixture && !mermaidStyleFixture"
       aria-label="Notifications fixture"
     >
       <WorkbenchActivityCenter :service="notifications" :uploads="[]" :status-label="String" />
@@ -977,9 +1064,10 @@ function announceFixtureUpdate() {
       :rollback-enabled="historyActionsFixture"
       @initial-rendered="renderedVersion = $event"
     />
-    <button v-if="streamingPreviewsFixture" @click="finishPreviewReply">
-      Finish preview reply
-    </button>
+    <template v-if="streamingPreviewsFixture">
+      <button @click="updatePreviewReply(false)">Stream preview reply</button>
+      <button @click="updatePreviewReply(true)">Finish preview reply</button>
+    </template>
     <template v-if="loadingFixture">
       <button data-testid="load-lifecycle-history" @click="loadLifecycleHistory()">
         Load history
@@ -1058,7 +1146,10 @@ function announceFixtureUpdate() {
         Start next round
       </button>
     </template>
-    <section v-if="!markdownBlocksFixture" class="scroll-sample">
+    <button v-if="mermaidStyleFixture" @click="useMermaidSampleTheme">
+      Use custom diagram theme
+    </button>
+    <section v-if="!markdownBlocksFixture && !mermaidStyleFixture" class="scroll-sample">
       <ConversationScroll
         :has-older="false"
         :loading-initial="false"
@@ -1080,7 +1171,8 @@ function announceFixtureUpdate() {
         !detailSurfaceFixture &&
         !markdownBlocksFixture &&
         !goalReferencesFixture &&
-        !binaryAttachmentFixture
+        !binaryAttachmentFixture &&
+        !mermaidStyleFixture
       "
       v-model:input="input"
       placeholder="Message"

@@ -134,7 +134,7 @@ function withQuote(value: TimelineSelection): SelectedText {
     !text.trim() ||
     [
       ...body.querySelectorAll(
-        'a,img,button,input,textarea,select,[contenteditable],[hidden],summary,.mar-markdown-preview-placeholder'
+        'a,img,button,input,textarea,select,[contenteditable],[hidden],summary'
       )
     ].some((element) => range.intersectsNode(element))
   )

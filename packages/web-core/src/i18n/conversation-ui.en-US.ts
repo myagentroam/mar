@@ -286,11 +286,16 @@ export const conversationUiEnUS = {
       performanceCacheHitRate: 'Cache Hit Rate: {value}',
       outputTokens: 'Output tokens: {value}',
       copyCode: 'Copy code',
+      openFencePreview: 'Open preview in new tab',
+      fencePreviewPopupBlocked: 'Could not open the preview. Allow pop-ups and try again.',
+      fencePreviewOpenFailed:
+        'Could not open the preview. You can still copy the source from the original reply.',
+      fencePreviewMissing: 'Open a code preview from the original reply.',
+      reactFencePreview: 'React preview',
       codeBlock: 'Code',
       diagramPreview: 'Mermaid diagram',
       mathPreview: 'Math formula',
       chartPreview: 'Interactive chart',
-      pendingPreview: 'Loading {name}…',
       copiedMessage: 'Message copied',
       copyMessageFailed:
         'Copy failed. Try the browser’s native keyboard shortcut (Ctrl+C, ' +

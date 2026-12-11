@@ -2,9 +2,11 @@
 import '@myagentroam/mar-ui/icon.css';
 import '@myagentroam/mar-ui/code-syntax.css';
 import { codeHighlighter } from '@myagentroam/mar-ui/code-highlighter';
+import morphdom from 'morphdom';
 import { computed, onBeforeUnmount, onMounted, onUpdated, ref, shallowRef, watch } from 'vue';
 import { marIconSvg } from '@myagentroam/mar-ui/icon-shapes';
-import { loadMarkdownDiagramRenderer, mermaidCodeSelector } from './util/markdown-diagram.js';
+import { loadMarkdownDiagramRenderer } from './util/markdown-diagram.js';
+import { createStaticFencePreviews } from './util/static-fence-previews.js';
 import {
   createMarkdownRenderer,
   isLocalMarkdownReference,
@@ -12,6 +14,7 @@ import {
   renderMarkdown
 } from './util/markdown-renderer.js';
 import type {
+  MarkdownFencePreview,
   MarkdownFileTarget,
   MarkdownImagePreview,
   RichMarkdownLabels,
@@ -24,6 +27,7 @@ const props = defineProps<{
   readonly content: string;
   readonly labels: RichMarkdownLabels;
   readonly previewFences?: boolean;
+  readonly interactiveFences?: boolean;
   readonly streamingFences?: boolean;
   readonly darkDiagrams?: boolean;
   readonly chartPaletteKey?: string | undefined;
@@ -51,6 +55,7 @@ const emit = defineEmits<{
     heading?: string
   ];
   'copy-failed': [];
+  'open-fence-preview': [preview: MarkdownFencePreview];
 }>();
 
 const renderer = createMarkdownRenderer((source, language) => {
@@ -67,26 +72,10 @@ const checkIconSvg = marIconSvg('check').replace(
   'class="mar-icon"',
   'class="mar-icon agent-markdown-code-icon agent-markdown-code-icon--check"'
 );
+const playIconSvg = marIconSvg('play');
 
 const defaultFenceRenderer = renderer.renderer.rules.fence ?? (() => '');
-// Markdown accepts an EOF-terminated code block. A chart needs an explicit closing marker.
-renderer.core.ruler.after('block', 'mark-closed-chart-fences', (state) => {
-  if (!/vega-lite/iu.test(state.src)) return;
-  const lines = state.src.split('\n');
-  for (const token of state.tokens) {
-    if (token.type !== 'fence' || !/^vega-lite(?:\s|$)/iu.test(token.info.trim())) continue;
-    const [start, end] = token.map ?? [];
-    if (start === undefined || end === undefined || end - start < 2) continue;
-    const closing = lines[end - 1]?.replace(/^[\t >]*/u, '').trimEnd();
-    if (
-      closing &&
-      closing.startsWith(token.markup) &&
-      [...closing].every((char) => char === token.markup[0])
-    ) {
-      token.attrSet('data-closed-chart-fence', '');
-    }
-  }
-});
+const interactiveFence = /^(?:ui(?:4a)?\/tsx)(?:\s|$)/iu;
 renderer.renderer.rules.fence = (tokens, index, options, environment, self) => {
   const token = tokens[index]!;
   const info = renderer.utils.unescapeAll(token.info).trim();
@@ -96,26 +85,31 @@ renderer.renderer.rules.fence = (tokens, index, options, environment, self) => {
   }
   const rendered = defaultFenceRenderer(tokens, index, options, environment, self);
   const label = renderer.utils.escapeHtml(props.labels.copyCode);
-  const language = info.split(/\s+/u)[0] || props.labels.codeBlock;
-  const kind = language.toLowerCase();
-  const previewName =
-    kind === 'mermaid'
-      ? props.labels.diagramPreview
-      : kind === 'math'
-        ? props.labels.mathPreview
-        : kind === 'vega-lite'
-          ? props.labels.chartPreview
-          : undefined;
+  const declaredLanguage = info.split(/\s+/u)[0];
+  const language = declaredLanguage || props.labels.codeBlock;
+  const kind = declaredLanguage?.toLowerCase() ?? '';
+  const previewKind =
+    kind === 'mermaid' || kind === 'math'
+      ? kind
+      : interactiveFence.test(kind)
+        ? 'interactive'
+        : undefined;
   // Keep cached HTML independent of the reply phase; the host and renderer own visibility.
-  const previewState =
-    previewName === undefined
-      ? ''
-      : ` data-fence-preview="${kind === 'vega-lite' && token.attrGet('data-closed-chart-fence') === null ? 'unclosed' : 'eligible'}"`;
-  const placeholder =
-    previewName === undefined
-      ? ''
-      : `<p class="mar-markdown-preview-placeholder">${renderer.utils.escapeHtml(props.labels.pendingPreview?.(previewName) ?? previewName)}</p>`;
-  return `<div class="agent-markdown-code" data-code-block${previewState}>${placeholder}<div class="agent-markdown-code-header"><span class="agent-markdown-code-language">${renderer.utils.escapeHtml(language)}</span><button type="button" class="agent-markdown-code-copy mar-icon-button mar-icon-action" data-code-copy aria-label="${label}">${copyIconSvg}${checkIconSvg}</button></div>${rendered}</div>`;
+  let previewAttrs = '';
+  if (previewKind && token.map) {
+    const [start, end] = token.map;
+    // Markdown-it keeps source lines in the body but excludes an explicit closing marker.
+    const bodyLines =
+      token.content.split('\n').length - Number(token.content.endsWith('\n') || !token.content);
+    const closed = end - start > 1 + bodyLines;
+    previewAttrs = ` data-fence-preview="${previewKind}" data-fence-key="${start}:${kind}:${token.markup}"${closed ? ' data-fence-closed' : ''}`;
+  }
+  // Keep both button nodes stable when a streamed closing marker makes Play available.
+  const openPreview =
+    props.labels.openFencePreview && (previewKind === 'mermaid' || previewKind === 'interactive')
+      ? `<button type="button" class="agent-markdown-code-action mar-icon-button mar-icon-action" data-code-preview aria-label="${renderer.utils.escapeHtml(props.labels.openFencePreview)}">${playIconSvg}</button>`
+      : '';
+  return `<div class="agent-markdown-code" data-code-block${previewAttrs}><div class="agent-markdown-code-header"><span class="agent-markdown-code-language">${renderer.utils.escapeHtml(language)}</span><div class="agent-markdown-code-actions">${openPreview}<button type="button" class="agent-markdown-code-copy agent-markdown-code-action mar-icon-button mar-icon-action" data-code-copy aria-label="${label}">${copyIconSvg}${checkIconSvg}</button></div></div>${rendered}</div>`;
 };
 
 renderer.core.ruler.after('linkify', 'workspace-file-locations', (state) => {
@@ -256,7 +250,7 @@ renderer.renderer.rules.image = (tokens, index, options, environment, self) => {
 };
 
 const markdownRoot = ref<HTMLElement>();
-let codeCopyButtons = new Set<HTMLButtonElement>();
+let codeActionButtons = new Set<HTMLButtonElement>();
 let tooltipOwner: MarkdownTooltips | undefined;
 const copyResetTimers = new Map<HTMLButtonElement, ReturnType<typeof setTimeout>>();
 const gifThumbnails = new Map<HTMLImageElement, () => void>();
@@ -294,18 +288,20 @@ function syncGifThumbnails(): void {
 function syncCodeTooltips(): void {
   const nextOwner = props.tooltips;
   const nextButtons = new Set(
-    markdownRoot.value?.querySelectorAll<HTMLButtonElement>('[data-code-copy]') ?? []
+    markdownRoot.value?.querySelectorAll<HTMLButtonElement>(
+      '[data-code-copy], [data-code-preview]'
+    ) ?? []
   );
-  for (const button of codeCopyButtons) {
+  for (const button of codeActionButtons) {
     if (tooltipOwner !== nextOwner || !nextButtons.has(button)) tooltipOwner?.remove(button);
     if (nextButtons.has(button)) continue;
     const timer = copyResetTimers.get(button);
     if (timer !== undefined) clearTimeout(timer);
     copyResetTimers.delete(button);
   }
-  codeCopyButtons = nextButtons;
+  codeActionButtons = nextButtons;
   tooltipOwner = nextOwner;
-  for (const button of codeCopyButtons)
+  for (const button of codeActionButtons)
     tooltipOwner?.update(button, button.getAttribute('aria-label'));
 }
 
@@ -341,8 +337,8 @@ onUpdated(syncCustomFences);
 onBeforeUnmount(() => {
   for (const release of gifThumbnails.values()) release();
   gifThumbnails.clear();
-  for (const button of codeCopyButtons) tooltipOwner?.remove(button);
-  codeCopyButtons.clear();
+  for (const button of codeActionButtons) tooltipOwner?.remove(button);
+  codeActionButtons.clear();
   for (const timer of copyResetTimers.values()) clearTimeout(timer);
   copyResetTimers.clear();
 });
@@ -355,8 +351,10 @@ const html = computed(() => {
       [
         'data-code-block',
         'data-code-copy',
+        'data-code-preview',
         'data-fence-preview',
-        'data-closed-chart-fence',
+        'data-fence-key',
+        'data-fence-closed',
         'data-custom-fence',
         'data-image-preview',
         'data-image-source',
@@ -372,139 +370,189 @@ const html = computed(() => {
   return props.renderCached ? props.renderCached(render) : render();
 });
 
-// Owns source visibility and disposal for both static fragments and live chart frames.
-function watchFencePreviews(
-  selector: string,
-  previewClass: string,
-  label: 'diagramPreview' | 'mathPreview' | 'chartPreview',
-  load: (
-    dark: boolean
-  ) => Promise<(source: string, holder: HTMLElement, signal: AbortSignal) => void | Promise<void>>,
-  palette = () => false,
-  paletteKey: () => string | undefined = () => undefined
-): void {
-  watch(
-    [markdownRoot, html, () => props.previewFences && !props.streamingFences, palette, paletteKey],
-    async ([root, , enabled, dark], _previous, onCleanup) => {
-      if (!root || !enabled) return;
-      const fences = root.querySelectorAll<HTMLElement>(selector);
-      if (fences.length === 0) return;
-      const blocks = Array.from(fences, (fence) => ({
-        fence,
-        source: fence.parentElement!,
-        block: fence.parentElement!.parentElement!
-      }));
-      const lifecycle = new AbortController();
-      const previews: { holder: HTMLElement; source: HTMLElement }[] = [];
-      let overflowObserver: ResizeObserver | undefined;
-      onCleanup(() => {
-        lifecycle.abort();
-        overflowObserver?.disconnect();
-        for (const { holder, source } of previews) {
-          holder.remove();
-          source.hidden = false;
-        }
-        for (const { block } of blocks) delete block.dataset.fenceSettled;
-      });
-
-      try {
-        const render = await load(dark);
-        // A frame waiting for its data must not block another fence in the same reply.
-        await Promise.all(
-          blocks.map(async ({ fence, source, block }) => {
-            if (lifecycle.signal.aborted) return;
-            if (!root.contains(source)) return;
-            const holder = document.createElement('div');
-            holder.className = previewClass;
-            holder.dataset.previewPending = '';
-            source.before(holder);
-            previews.push({ holder, source });
-            try {
-              await render(fence.textContent ?? '', holder, lifecycle.signal);
-              if (lifecycle.signal.aborted) return;
-              // Keep the original code node as a reversible fallback, outside the preview.
-              delete holder.dataset.previewPending;
-              source.hidden = true;
-              // Only actual scroll areas join the tab order, including after resize or font load.
-              overflowObserver ??= new ResizeObserver((entries) => {
-                for (const { target } of entries) {
-                  const node = target.closest<HTMLElement>(`.${previewClass}`);
-                  if (!node) continue;
-                  if (node.scrollWidth > node.clientWidth) {
-                    node.tabIndex = 0;
-                    node.setAttribute('role', 'group');
-                    node.setAttribute('aria-label', props.labels[label]);
-                  } else {
-                    node.removeAttribute('tabindex');
-                    node.removeAttribute('role');
-                    node.removeAttribute('aria-label');
-                  }
-                }
-              });
-              overflowObserver.observe(holder);
-              if (holder.firstElementChild) overflowObserver.observe(holder.firstElementChild);
-            } catch {
-              // Invalid source affects only this fence.
-              holder.remove();
-            } finally {
-              if (!lifecycle.signal.aborted) block.dataset.fenceSettled = '';
-            }
-          })
-        );
-      } catch {
-        // A renderer that cannot load leaves these fences as regular source blocks.
-        if (!lifecycle.signal.aborted) {
-          for (const { block } of blocks) block.dataset.fenceSettled = '';
-        }
-      }
-    },
-    { flush: 'post' }
-  );
-}
-
-watchFencePreviews(
-  mermaidCodeSelector,
-  'markdown-mermaid',
-  'diagramPreview',
-  async (dark) => {
+const diagrams = createStaticFencePreviews(
+  'mermaid',
+  () => props.labels.diagramPreview,
+  async (source, root) => {
     const render = await loadMarkdownDiagramRenderer();
-    return async (source, holder) => {
-      holder.append(await render(source, dark));
-    };
-  },
-  () => props.darkDiagrams
-);
-// Math inherits text color; changing the diagram palette must not reset its scroll position.
-watchFencePreviews(
-  'pre > code[class~="language-math" i]',
-  'markdown-math',
-  'mathPreview',
-  async () => {
-    const { renderMarkdownMath } = await import('./util/markdown-math.js');
-    return (source, holder) => {
-      holder.append(renderMarkdownMath(source));
-    };
+    return render(source, props.darkDiagrams, root);
   }
 );
-
-watchFencePreviews(
-  'pre > code[data-closed-chart-fence][class~="language-vega-lite" i]',
-  'markdown-vega-lite',
-  'chartPreview',
-  async (dark) => {
-    const { mountChartFrame } = await import('./chart/chart-frame-client.js');
-    return async (source, holder, signal) => {
-      const { ready, dispose } = mountChartFrame(holder, source, props.labels.chartPreview, dark);
-      signal.addEventListener('abort', dispose, { once: true });
-      if (!(await ready)) {
-        signal.removeEventListener('abort', dispose);
-        throw new Error('Chart preview unavailable');
-      }
-    };
+const formulas = createStaticFencePreviews(
+  'math',
+  () => props.labels.mathPreview,
+  async (source) => {
+    const { renderMarkdownMath } = await import('./util/markdown-math.js');
+    return renderMarkdownMath(source);
+  }
+);
+watch(
+  [
+    markdownRoot,
+    html,
+    () => props.previewFences,
+    () => props.streamingFences,
+    () => props.darkDiagrams,
+    () => props.chartPaletteKey
+  ],
+  ([root, , enabled, streaming, dark, palette]) => {
+    const target = enabled ? root : undefined;
+    diagrams.sync(target, streaming === true, `${dark}:${palette ?? ''}`);
+    formulas.sync(target, streaming === true);
   },
-  () => props.darkDiagrams,
-  // The iframe samples CSS tokens on mount; a custom palette can change without changing scheme.
-  () => props.chartPaletteKey
+  { flush: 'post' }
+);
+onBeforeUnmount(() => {
+  diagrams.dispose();
+  formulas.dispose();
+});
+
+// Preserve keyed fence hosts and their runtime-owned views across sanitized HTML patches.
+function patchMarkdown(element: HTMLElement, value: string): void {
+  if (!value.includes('data-fence-key=') || !element.querySelectorAll('[data-fence-key]').length) {
+    element.innerHTML = value;
+    return;
+  }
+  const next = document.createElement('div');
+  next.innerHTML = value;
+  morphdom(element, next, {
+    childrenOnly: true,
+    getNodeKey(node) {
+      return node instanceof HTMLElement ? node.dataset.fenceKey : undefined;
+    },
+    onBeforeElUpdated(from, to) {
+      if (from.hasAttribute('data-fence-ready')) {
+        to.setAttribute('data-fence-ready', '');
+        to.querySelector('pre')?.setAttribute('hidden', '');
+      }
+      if (from.hasAttribute('data-fence-failed')) to.setAttribute('data-fence-failed', '');
+      return true;
+    },
+    // A custom fence's children belong to its Vue Teleport, not to the Markdown patcher.
+    onBeforeElChildrenUpdated(_from, to) {
+      return !to.hasAttribute('data-custom-fence');
+    },
+    onBeforeNodeDiscarded(node) {
+      return !(node instanceof HTMLElement && node.hasAttribute('data-fence-view'));
+    }
+  });
+}
+const vMarkdown = {
+  getSSRProps({ value }: { value: string }) {
+    return { innerHTML: value };
+  },
+  mounted(element: HTMLElement, { value }: { value: string }) {
+    patchMarkdown(element, value);
+  },
+  beforeUpdate(element: HTMLElement, { value, oldValue }: { value: string; oldValue: string }) {
+    if (value !== oldValue) patchMarkdown(element, value);
+  }
+};
+
+type InteractiveView = ReturnType<
+  (typeof import('./interactive/preview-frame-client.js'))['mountPreviewFrame']
+>;
+const interactivePreviews = new Map<HTMLElement, { source: string; view?: InteractiveView }>();
+let interactiveSync = 0;
+function clearInteractive() {
+  interactiveSync++;
+  for (const [block, { view }] of interactivePreviews) {
+    view?.dispose();
+    block.querySelector('.markdown-interactive')?.remove();
+    delete block.dataset.fenceReady;
+    delete block.dataset.fenceFailed;
+    block.querySelector('pre')?.removeAttribute('hidden');
+  }
+  interactivePreviews.clear();
+}
+onBeforeUnmount(clearInteractive);
+watch(
+  [
+    markdownRoot,
+    html,
+    () => props.previewFences,
+    () => props.streamingFences,
+    () => props.darkDiagrams,
+    () => props.chartPaletteKey,
+    () => props.labels.chartPreview,
+    () => props.interactiveFences,
+    () => props.readOnlyPreview
+  ],
+  async ([root, , enabled, streaming, dark]) => {
+    if (!root || !enabled || props.interactiveFences === false || props.readOnlyPreview) {
+      clearInteractive();
+      return;
+    }
+    const sync = ++interactiveSync;
+    const blocks = [...root.querySelectorAll<HTMLElement>('[data-fence-preview="interactive"]')];
+    for (const [block, { view }] of interactivePreviews) {
+      if (blocks.includes(block)) continue;
+      view?.dispose();
+      interactivePreviews.delete(block);
+    }
+    if (blocks.length === 0) return;
+    let mount: (typeof import('./interactive/preview-frame-client.js'))['mountPreviewFrame'];
+    try {
+      ({ mountPreviewFrame: mount } = await import('./interactive/preview-frame-client.js'));
+    } catch {
+      if (sync === interactiveSync) for (const block of blocks) block.dataset.fenceFailed = '';
+      return;
+    }
+    if (sync !== interactiveSync) return;
+    for (const block of blocks) {
+      const body = block.querySelector('pre');
+      const source = body?.querySelector('code')?.textContent ?? '';
+      if (!body) continue;
+      const final = !streaming || block.hasAttribute('data-fence-closed');
+      const previous = interactivePreviews.get(block);
+      // Markdown-it appends a newline to EOF fences. Do not mistake the next delta for replacement.
+      const extendsSource = previous && source.startsWith(previous.source.trimEnd());
+      let view = previous?.view;
+      if (previous && !extendsSource) {
+        view?.dispose();
+        block.querySelector('.markdown-interactive')?.remove();
+        delete block.dataset.fenceReady;
+        delete block.dataset.fenceFailed;
+        body.hidden = false;
+        view = undefined;
+      } else if (previous && !view && source === previous.source) continue;
+      function fallback() {
+        interactivePreviews.set(block, {
+          source: interactivePreviews.get(block)?.source ?? source
+        });
+        block.querySelector('.markdown-interactive')?.remove();
+        delete block.dataset.fenceReady;
+        block.dataset.fenceFailed = '';
+        block.querySelector('pre')?.removeAttribute('hidden');
+      }
+      if ((!streaming && !block.hasAttribute('data-fence-closed')) || (final && !source.trim())) {
+        view?.dispose();
+        fallback();
+        continue;
+      }
+      if (!source.trim()) continue;
+      delete block.dataset.fenceFailed;
+      if (!view) {
+        const holder = document.createElement('div');
+        holder.className = 'markdown-interactive';
+        holder.dataset.fenceView = '';
+        block.append(holder);
+        view = mount(
+          holder,
+          props.labels.chartPreview,
+          () => {
+            block.dataset.fenceReady = '';
+            block.querySelector('pre')?.setAttribute('hidden', '');
+          },
+          fallback
+        );
+      }
+      interactivePreviews.set(block, { source, view });
+      view.syncTheme(dark === true, props.labels.chartPreview);
+      view.update(source, final);
+    }
+  },
+  { flush: 'post' }
 );
 
 async function onCopyClick(event: MouseEvent): Promise<void> {
@@ -518,7 +566,7 @@ async function onCopyClick(event: MouseEvent): Promise<void> {
   try {
     if (navigator.clipboard?.writeText === undefined) throw new Error('CLIPBOARD_UNAVAILABLE');
     await navigator.clipboard.writeText(text);
-    if (!codeCopyButtons.has(button)) return;
+    if (!codeActionButtons.has(button)) return;
     const previous = copyResetTimers.get(button);
     if (previous !== undefined) clearTimeout(previous);
     button.dataset.copied = 'true';
@@ -541,6 +589,24 @@ async function onCopyClick(event: MouseEvent): Promise<void> {
 function onMarkdownClick(event: MouseEvent): void {
   if (openMarkdownHeadingLink(event, markdownRoot.value)) return;
   if (event.target instanceof Element) {
+    const preview = event.target
+      .closest('[data-code-preview]')
+      ?.closest<HTMLElement>('[data-code-block]');
+    if (preview) {
+      const kind = preview.dataset.fencePreview;
+      const closed = preview.hasAttribute('data-fence-closed');
+      const source = preview.querySelector('pre code')?.textContent;
+      if (
+        props.previewFences &&
+        !props.readOnlyPreview &&
+        closed &&
+        (kind === 'mermaid' || (kind === 'interactive' && props.interactiveFences !== false)) &&
+        source !== null &&
+        source !== undefined
+      )
+        emit('open-fence-preview', { kind, source });
+      return;
+    }
     const image = event.target.closest('[data-image-preview]')?.querySelector('img');
     const source = image?.getAttribute('data-image-source');
     if (source) {
@@ -592,9 +658,11 @@ function onLinkClick(event: MouseEvent): void {
   <div
     ref="markdownRoot"
     class="agent-markdown mar-code-syntax"
-    :data-fence-mode="previewFences ? (streamingFences ? 'streaming' : 'preview') : undefined"
+    :data-fence-previews="previewFences ? '' : undefined"
+    :data-interactive-disabled="interactiveFences === false || readOnlyPreview ? '' : undefined"
+    :data-fence-page-enabled="previewFences && !readOnlyPreview ? '' : undefined"
     v-bind="$attrs"
-    v-html="html"
+    v-markdown="html"
     @click="onMarkdownClick"
   ></div>
   <Teleport v-for="fence in customFences" :key="fence.key" :to="fence.node">
@@ -870,6 +938,18 @@ function onLinkClick(event: MouseEvent): void {
   white-space: nowrap;
 }
 
+.agent-markdown :deep(.agent-markdown-code-actions) {
+  display: flex;
+  gap: 0.125rem;
+}
+
+.agent-markdown:not([data-fence-page-enabled]) :deep([data-code-preview]),
+.agent-markdown :deep([data-code-block]:not([data-fence-closed]) [data-code-preview]),
+.agent-markdown[data-interactive-disabled]
+  :deep([data-fence-preview='interactive'] [data-code-preview]) {
+  display: none;
+}
+
 .agent-markdown :deep(.agent-markdown-code > pre) {
   margin: 0;
   padding: 0.75rem;
@@ -878,27 +958,25 @@ function onLinkClick(event: MouseEvent): void {
   background: transparent;
 }
 
-.agent-markdown :deep(.mar-markdown-preview-placeholder) {
-  display: none;
+.agent-markdown[data-fence-previews]
+  :deep(
+    [data-fence-preview]:not(
+      [data-fence-preview='interactive'],
+      [data-fence-ready],
+      [data-fence-failed]
+    )
+  ),
+.agent-markdown[data-fence-previews]:not([data-interactive-disabled])
+  :deep([data-fence-preview='interactive']:not([data-fence-ready], [data-fence-failed])) {
+  /* Keep the iframe measurable at the intended width without displaying an empty block. */
+  block-size: 0;
   margin: 0;
-  padding: 0.375rem 0.75rem;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  text-align: center;
-}
-
-.agent-markdown[data-fence-mode='streaming'] :deep([data-fence-preview]),
-.agent-markdown[data-fence-mode='preview']
-  :deep([data-fence-preview='eligible']:not([data-fence-settled])) {
   border: 0;
-  background: transparent;
+  overflow: hidden;
+  visibility: hidden;
 
   & > :is(pre, .agent-markdown-code-header) {
     display: none;
-  }
-
-  & > .mar-markdown-preview-placeholder {
-    display: block;
   }
 }
 
@@ -922,7 +1000,7 @@ function onLinkClick(event: MouseEvent): void {
   display: none;
 }
 
-.agent-markdown :deep(.agent-markdown-code:has(> pre[hidden]) .agent-markdown-code-copy) {
+.agent-markdown :deep(.agent-markdown-code:has(> pre[hidden]) .agent-markdown-code-action) {
   pointer-events: auto;
   background: var(--mar-fill-subtle);
 }
@@ -934,7 +1012,7 @@ function onLinkClick(event: MouseEvent): void {
 @media (hover: hover) and (pointer: fine) {
   .agent-markdown
     :deep(
-      .agent-markdown-code:has(> pre[hidden]):not(:hover, :focus-within) .agent-markdown-code-copy
+      .agent-markdown-code:has(> pre[hidden]):not(:hover, :focus-within) .agent-markdown-code-action
     ) {
     opacity: 0;
     pointer-events: none;
@@ -942,28 +1020,26 @@ function onLinkClick(event: MouseEvent): void {
 }
 
 .agent-markdown
-  :deep(.agent-markdown-code > :is(.markdown-mermaid, .markdown-math, .markdown-vega-lite)) {
+  :deep(.agent-markdown-code > :is(.markdown-mermaid, .markdown-math, .markdown-interactive)) {
   overflow: auto;
 }
 
-.agent-markdown :deep(.agent-markdown-code > [data-preview-pending]) {
-  block-size: 0;
-  overflow: hidden;
-  visibility: hidden;
-}
-
-.agent-markdown :deep(.markdown-vega-lite > iframe) {
+.agent-markdown :deep(.markdown-interactive > iframe) {
   display: block;
   border: 0;
 }
 
-.agent-markdown :deep(.markdown-vega-lite:not([data-preview-pending])) {
-  /* Keep the overlaid copy action outside the chart's interactive surface. */
+.agent-markdown :deep([data-fence-ready] > .markdown-interactive) {
+  /* Keep the overlaid actions outside the chart's interactive surface. */
   padding-block-start: var(--markdown-copy-size);
 }
 
 .agent-markdown :deep(.agent-markdown-code > .markdown-mermaid) {
   text-align: center;
+}
+
+.agent-markdown :deep(.markdown-mermaid > svg) {
+  min-inline-size: var(--mar-diagram-readable-width, 0);
 }
 
 .agent-markdown :deep(.markdown-math > .katex-display) {
@@ -972,7 +1048,7 @@ function onLinkClick(event: MouseEvent): void {
   min-inline-size: 100%;
 }
 
-.agent-markdown :deep(.agent-markdown-code-copy) {
+.agent-markdown :deep(.agent-markdown-code-action) {
   display: inline-flex;
   flex: none;
   width: var(--markdown-copy-size);
@@ -985,7 +1061,7 @@ function onLinkClick(event: MouseEvent): void {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-markdown :deep(.agent-markdown-code-copy) {
+  .agent-markdown :deep(.agent-markdown-code-action) {
     transition: none;
   }
 }

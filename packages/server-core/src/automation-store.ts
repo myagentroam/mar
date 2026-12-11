@@ -344,15 +344,22 @@ export class AutomationStore {
     private readonly now = Date.now
   ) {}
 
-  async scheduledSessions(scope: AutomationScope, ids: readonly string[]): Promise<string[]> {
-    if (ids.length === 0) return [];
-    const [rows] = await this.pool.execute<(RowDataPacket & { session_id: string })[]>(
-      `SELECT DISTINCT session_id FROM workspace_automations
-       WHERE node_id=? AND workspace_id=? AND enabled=1 AND next_run_at IS NOT NULL
-         AND session_id IN (${ids.map(() => '?').join(',')})`,
+  async sessionIndicators(scope: AutomationScope, ids: readonly string[]) {
+    if (ids.length === 0) return { sessionIds: [], automationSessionIds: [] };
+    const [rows] = await this.pool.execute<
+      (RowDataPacket & { session_id: string; has_upcoming: number })[]
+    >(
+      `SELECT session_id, MAX(enabled=1 AND next_run_at IS NOT NULL) AS has_upcoming
+       FROM workspace_automations
+       WHERE node_id=? AND workspace_id=? AND session_id IN (${ids.map(() => '?').join(',')})
+       GROUP BY session_id`,
       [scope.nodeId, scope.workspaceId, ...ids]
     );
-    return rows.map((row) => row.session_id);
+    // The existing scheduled subset protects pinning; the badge indicates any binding.
+    return {
+      sessionIds: rows.filter((row) => row.has_upcoming === 1).map((row) => row.session_id),
+      automationSessionIds: rows.map((row) => row.session_id)
+    };
   }
 
   async dueSessionPins(now: number): Promise<AutomationSessionPin[]> {

@@ -68,6 +68,8 @@
         '  Start --> Finish',
         '~~~'
       ].join('\n');
+      const streamingDiagram = '~~~Mermaid\ngraph TD\n  Start --> Finish';
+      const streamingMath = '```math\n' + String.raw`\frac{1}{2}`;
       const mathReply = [
         'Plain text: $HOME and $12.50, not $x^2$.',
         '',
@@ -95,128 +97,78 @@
         String.raw`\rule{40em}{0.2em}`,
         '```'
       ].join('\n');
-      const values = [
-        { day: 1, ms: 18, service: 'API' },
-        { day: 2, ms: 80, service: 'API' },
-        { day: 3, ms: 33, service: 'API' },
-        { day: 4, ms: 51, service: 'API' },
-        { day: 1, ms: 25, service: 'Web' },
-        { day: 2, ms: 35, service: 'Web' },
-        { day: 3, ms: 24, service: 'Web' },
-        { day: 4, ms: 36, service: 'Web' }
-      ];
-      const axes = {
-        x: { field: 'day', type: 'quantitative', scale: { domain: [0, 5] } },
-        y: { field: 'ms', type: 'quantitative' }
-      };
-      const legendChart = {
-        $schema: 'https://vega.github.io/schema/vega-lite/v5.json',
-        data: { values },
-        mark: { type: 'point', filled: true, size: 100 },
-        params: [
-          { name: 'series', select: { type: 'point', fields: ['service'] }, bind: 'legend' }
-        ],
-        encoding: {
-          ...axes,
-          color: { field: 'service', type: 'nominal' },
-          opacity: { condition: { param: 'series', value: 1 }, value: 0.2 },
-          tooltip: [{ field: 'service' }, { field: 'ms' }]
-        }
-      };
-      const linkedChart = {
-        data: { values },
-        vconcat: [
-          {
-            height: 80,
-            mark: { type: 'line', point: true },
-            params: [{ name: 'range', select: { type: 'interval', encodings: ['x'] } }],
-            encoding: axes
-          },
-          { height: 90, mark: 'point', transform: [{ filter: { param: 'range' } }], encoding: axes }
-        ]
-      };
-      const fence = (language, spec) => `~~~${language}\n${JSON.stringify(spec)}\n~~~`;
-      const chartReply = [
-        fence('VEGA-LITE', legendChart),
-        fence('vega-lite', linkedChart),
-        fence('json', legendChart),
-        '~~~vega-lite\nNot valid JSON\n~~~',
-        fence('vega-lite', { ...legendChart, data: { url: '/missing-chart-data' } }),
-        fence('vega-lite', { ...legendChart, mark: 'unsupported-mark' }),
-        `~~~vega-lite\n${JSON.stringify(legendChart)}`
+      const wideDiagram = [
+        '```mermaid',
+        'flowchart LR',
+        'A[Review the request] --> B[Check the draft] --> C[Publish the approved result]',
+        'style C fill:#d5f2df',
+        '```'
+      ].join('\n');
+      const reactStart = [
+        'import { useState } from "react";',
+        'import { Button } from "$ui4a/ui";',
+        'export default function Counter() {',
+        '  const [count, setCount] = useState(0);',
+        '  return (<section><Button onClick={() => setCount(count + 1)}>Increment</Button><output>{count}</output>'
+      ].join('\n');
+      const reactShell = (source, close = true, name = 'ui4a/tsx') =>
+        ['Before the preview', '```' + name, source, ...(close ? ['```'] : [])].join('\n');
+      const reactFinal = reactStart + '<p>{"Stream complete"}</p></section>); }';
+      const reactBeforeHelper =
+        reactStart + '<p>{(console.info("Streaming render error"), previewLabel())}</p>';
+      const chart = [
+        'import { useState } from "react";',
+        'import { ChartContainer, BarChart, Bar, XAxis, YAxis } from "$ui4a/ui/charts";',
+        'import { MathBlock } from "$ui4a/ui/katex";',
+        'export default function App() {',
+        ' const [v, setV] = useState(2);',
+        ' return <><label>Multiplier <input type="range" min="0" max="10" value={v} onChange={e => setV(+e.currentTarget.value)} /></label><output>{v * 5}</output>',
+        ' <MathBlock value="y=5x"/><ChartContainer height={160}><BarChart data={[{name:"A", y:v * 5}, {name:"B",y:12}]}><XAxis dataKey="name"/><YAxis/><Bar dataKey="y" /></BarChart></ChartContainer></>;',
+        '}'
+      ].join('\n');
+      const invalid = [
+        '~~~ui4a/tsx\nexport default function Broken(\n~~~',
+        '~~~ui4a/tsx\nimport dependency from "unavailable-package"; export default function App() { return <b>{dependency}</b>; }\n~~~',
+        '~~~ui4a/tsx\nexport default function ErrorView(){ throw new Error("fixture error"); }\n~~~',
+        '~~~vega-lite\n{"mark":"bar"}\n~~~',
+        '~~~tsx\nexport default function Example(){ return <b>Only source</b>; }\n~~~',
+        reactShell(
+          'import { memo, useState } from "react"; export default memo(function Counter() { const [count, setCount] = useState(0); return <button onClick={() => setCount(count + 1)}><output>{count}</output></button>; });',
+          true,
+          'ui/tsx'
+        ),
+        '~~~ui4a/tsx\nexport default function Unclosed(){ return <p>Unclosed</p>; }'
       ].join('\n\n');
-      const controlsChart = {
-        data: { values },
-        mark: { type: 'point', filled: true },
-        params: [
-          {
-            name: 'limit',
-            value: 20,
-            bind: { input: 'range', name: 'Latency threshold', min: 0, max: 100, step: 5 }
-          },
-          {
-            name: 'series',
-            value: 'API',
-            bind: { input: 'select', name: 'Service', options: ['API', 'Web'] }
-          },
-          { name: 'allServices', value: false, bind: { input: 'checkbox', name: 'Show all' } }
-        ],
-        transform: [{ filter: 'datum.ms >= limit && (allServices || datum.service === series)' }],
-        encoding: axes
-      };
-      const controlReply = fence('vega-lite', controlsChart);
-      const calculator = {
-        width: 'container',
-        height: 'container',
-        data: { sequence: { start: 0, stop: 4, as: 'requests' } },
-        params: [
-          { name: 'price', value: 2, bind: { input: 'range', name: 'Price', min: 1, max: 8 } },
-          { name: 'factor', expr: 'price * 2' }
-        ],
-        transform: [{ calculate: 'datum.requests * factor', as: 'cost' }],
-        mark: { type: 'point', filled: true },
-        encoding: {
-          x: { field: 'requests', type: 'quantitative' },
-          y: { field: 'cost', type: 'quantitative', axis: { labelExpr: "'$' + datum.label" } },
-          color: { value: '#9944cc' }
-        },
-        config: { view: { stroke: null }, background: '#fff4e0' }
-      };
-      const advancedReply = [
-        fence('vega-lite', {
-          data: { url: `${location.origin}/slow-chart-data.json` },
-          mark: 'point',
-          encoding: axes
-        }),
-        fence('vega-lite', calculator),
-        fence('vega-lite', {
-          data: { values },
-          facet: { field: 'service' },
-          spec: {
-            mark: 'line',
-            transform: [{ regression: 'ms', on: 'day', groupby: ['service'] }],
-            encoding: axes
-          }
-        }),
-        fence('vega-lite', {
-          data: { url: `${location.origin}/chart-data.json` },
-          mark: 'point',
-          encoding: { ...axes, href: { value: `${location.origin}/chart-link` } }
-        })
-      ].join('\n\n');
-      const imageChart = fence('vega-lite', {
-        data: { values: [{ url: `${location.origin}/chart-mark.svg` }] },
-        mark: { type: 'image', width: 64, height: 32 },
-        encoding: { url: { field: 'url', type: 'nominal' } }
-      });
-      const boundaryReply = [
-        fence('vega-lite', {
-          data: { url: `${location.origin}/slow-chart-data.json` },
-          mark: 'point',
-          encoding: axes
-        }),
-        fence('vega-lite', { ...legendChart, width: 20000, height: 12000 }),
-        fence('vega-lite', legendChart)
+      const reactInteractionError = [
+        reactShell(
+          [
+            'import { useState } from "react";',
+            'export default function App() {',
+            '  const [failed, setFailed] = useState(false);',
+            '  if (failed) throw new Error("Control render failed");',
+            '  return <button onClick={() => setFailed(true)}>Trigger render error</button>;',
+            '}'
+          ].join('\n')
+        ),
+        reactShell(
+          [
+            'import { Component, useState } from "react";',
+            'class LocalBoundary extends Component {',
+            '  state = { failed: false };',
+            '  static getDerivedStateFromError() { return { failed: true }; }',
+            '  render() { return this.state.failed ? <p>Handled inside preview</p> : this.props.children; }',
+            '}',
+            'function LocalControl() {',
+            '  const [failed, setFailed] = useState(false);',
+            '  if (failed) throw new Error("Handled locally");',
+            '  return <button onClick={() => setFailed(true)}>Trigger handled error</button>;',
+            '}',
+            'export default function App() {',
+            '  const [count, setCount] = useState(0);',
+            '  return <><LocalBoundary><LocalControl /></LocalBoundary><button onClick={() => setCount(count + 1)}>Increment</button><output>{count}</output></>;',
+            '}'
+          ].join('\n')
+        )
       ].join('\n\n');
       createApp({
         setup() {
@@ -231,26 +183,60 @@
           const tooltipRemoved = ref('');
           const imageOwner = ref('first');
           const streamingReply = ref(
-            query.has('streaming-mermaid') || query.has('math-reply') || query.has('chart-reply')
+            query.has('streaming-mermaid') ||
+              query.has('streaming-math') ||
+              query.has('math-reply') ||
+              query.has('react-stream')
           );
           const darkDiagrams = ref(false);
           const richContent = ref(
             query.has('markdown-diff')
               ? '```diff\n-old\n+new\n```'
-              : query.has('math-reply')
-                ? `${content}\n\n${mathReply}${query.has('with-chart') ? `\n\n${fence('vega-lite', legendChart)}` : ''}`
-                : query.has('chart-reply')
-                  ? chartReply
-                  : query.has('chart-controls')
-                    ? controlReply
-                    : query.has('chart-advanced')
-                      ? advancedReply
-                      : query.has('chart-image')
-                        ? imageChart
-                        : query.has('chart-boundary')
-                          ? boundaryReply
-                          : content
+              : query.has('streaming-mermaid')
+                ? '~~~Mermaid\ngraph TD\n  Start --> B['
+                : query.has('streaming-math')
+                  ? streamingMath
+                  : query.has('math-reply')
+                    ? `${content}\n\n${mathReply}${query.has('with-chart') ? `\n\n${reactShell(reactFinal)}` : ''}`
+                    : query.has('react-stream')
+                      ? reactShell(reactStart, false)
+                      : query.has('react-interaction-error')
+                        ? reactInteractionError
+                        : query.has('react-invalid')
+                          ? invalid
+                          : query.has('react-chart')
+                            ? reactShell(chart)
+                            : content
           );
+          if (query.has('live-interactive')) {
+            richContent.value = '';
+            streamingReply.value = true;
+            let start;
+            let firstRender;
+            const observer = new MutationObserver(() => {
+              if (
+                streamingReply.value &&
+                document.querySelector('#rich [data-fence-preview="interactive"][data-fence-ready]')
+              ) {
+                firstRender = Math.round(performance.now() - start);
+                observer.disconnect();
+              }
+            });
+            window.liveInteractiveFirstRender = () => firstRender;
+            window.updateLiveInteractiveFixture = (text, streaming) => {
+              if (start === undefined) {
+                start = performance.now();
+                observer.observe(document.getElementById('rich'), {
+                  subtree: true,
+                  attributes: true,
+                  attributeFilter: ['data-fence-ready']
+                });
+              }
+              if (!streaming) observer.disconnect();
+              richContent.value = text;
+              streamingReply.value = streaming;
+            };
+          }
           let finishOriginalImage;
           const text = `@@ -1 +1 @@\n-${original}\n+${updated}\n`;
           const model = projectCodeDiff({ text, afterText: updated });
@@ -290,11 +276,11 @@
           const richLabels = {
             codeBlock: 'Code block',
             copyCode: 'Copy code',
+            openFencePreview: 'Open preview in new tab',
             copiedCode: 'Copied',
             diagramPreview: 'Mermaid diagram',
             mathPreview: 'Math formula',
             chartPreview: 'Interactive chart',
-            pendingPreview: (name) => `Loading ${name}…`,
             imageAttachment: 'Image',
             enlarge: (name) => `Enlarge ${name}`
           };
@@ -311,6 +297,8 @@
           const resolveImage = () => ({ path: 'sample.gif' });
           const imageResourceUrl = () => gif;
           const deferImage = () => true;
+          if (query.has('wide-mermaid')) richContent.value = wideDiagram;
+
           return () => [
             h('button', { onClick: () => (readOnly.value = false) }, 'Enable editing'),
             h('button', { onClick: () => (locale.value = 'zh-CN') }, 'Switch editor language'),
@@ -322,6 +310,69 @@
             h('button', { onClick: () => finishOriginalImage?.() }, 'Finish original image'),
             h('button', { onClick: () => (imageOwner.value = 'none') }, 'Remove image observer'),
             h('button', { onClick: () => (streamingReply.value = false) }, 'Finish reply'),
+            h(
+              'button',
+              { onClick: () => (richContent.value = streamingDiagram) },
+              'Stream valid diagram'
+            ),
+            h(
+              'button',
+              { onClick: () => (richContent.value = streamingMath + String.raw` + \frac{3}{`) },
+              'Stream incomplete formula'
+            ),
+            h(
+              'button',
+              { onClick: () => (richContent.value += '4}') },
+              'Complete streamed formula'
+            ),
+            h('button', { onClick: () => (richContent.value += '\n```') }, 'Close formula fence'),
+            h(
+              'button',
+              { onClick: () => (richContent.value = reactShell(reactStart + '<p>{', false)) },
+              'Incomplete React update'
+            ),
+            h(
+              'button',
+              {
+                onClick: () => (richContent.value = reactShell(reactBeforeHelper, false))
+              },
+              'Stream React render error'
+            ),
+            h(
+              'button',
+              {
+                onClick: () =>
+                  (richContent.value = reactShell(
+                    reactBeforeHelper +
+                      '</section>); }\nfunction previewLabel() { return "Recovered in the same frame"; }'
+                  ))
+              },
+              'Append React helper'
+            ),
+            h(
+              'button',
+              { onClick: () => (richContent.value = reactShell(reactFinal)) },
+              'Append React ending'
+            ),
+            h(
+              'button',
+              {
+                onClick: () =>
+                  (richContent.value = reactShell(`${reactStart}<!--${'x'.repeat(48_000)}`, false))
+              },
+              'Exceed React preview limit'
+            ),
+            h('button', { onClick: () => (richContent.value += '\n```') }, 'Close React fence'),
+            h(
+              'button',
+              { onClick: () => (richContent.value = reactShell(reactStart + 'invalid!', true)) },
+              'Invalid React ending'
+            ),
+            h(
+              'button',
+              { onClick: () => (richContent.value = content) },
+              'Remove interactive preview'
+            ),
             h('button', { onClick: () => (darkDiagrams.value = true) }, 'Use dark diagram palette'),
             h(
               'button',
@@ -374,16 +425,28 @@
               })
             ]),
             h('section', { id: 'rich' }, [
-              h(RichMarkdownPreview, {
-                content: richContent.value,
-                previewFences: true,
-                streamingFences: streamingReply.value,
-                darkDiagrams: darkDiagrams.value,
-                tooltips: tooltipOwners[tooltipOwner.value],
-                labels: richLabels,
-                resolveFile: resolveRichFile,
-                onOpenFile: (path) => (opened.value = `rich:${path}`)
-              })
+              h(
+                RichMarkdownPreview,
+                {
+                  content: query.has('with-custom-fence')
+                    ? `~~~fixture-card\nRelated session\n~~~\n\n${richContent.value}`
+                    : richContent.value,
+                  acceptFence: (language) => language === 'fixture-card',
+                  previewFences: true,
+                  interactiveFences: !query.has('disable-react'),
+                  readOnlyPreview: query.has('read-only-react'),
+                  streamingFences: streamingReply.value,
+                  darkDiagrams: darkDiagrams.value,
+                  tooltips: tooltipOwners[tooltipOwner.value],
+                  labels: richLabels,
+                  resolveFile: resolveRichFile,
+                  onOpenFile: (path) => (opened.value = `rich:${path}`)
+                },
+                {
+                  fence: ({ source }) =>
+                    h('button', { onClick: () => (opened.value = source.trim()) }, source.trim())
+                }
+              )
             ]),
             h('section', { id: 'rich-image' }, [
               h(RichMarkdownPreview, {

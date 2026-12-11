@@ -902,6 +902,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           <WorkspaceSessionList
             :aside-supported="page.aside.asideSupported"
             :automation-enabled="automationEnabled"
+            :has-automation="page.sessionList.hasAutomation"
             :has-upcoming-automation="page.sessionList.hasUpcomingAutomation"
             :collaboration-enabled="collaborationEnabled"
             @open-aside="openAsideTarget"

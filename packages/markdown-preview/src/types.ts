@@ -11,14 +11,19 @@ export interface MarkdownImagePreview {
   readonly direct: boolean;
 }
 
+export interface MarkdownFencePreview {
+  readonly kind: 'mermaid' | 'interactive';
+  readonly source: string;
+}
+
 export interface RichMarkdownLabels {
   readonly codeBlock: string;
   readonly copyCode: string;
   readonly copiedCode: string;
+  readonly openFencePreview?: string;
   readonly diagramPreview: string;
   readonly mathPreview: string;
   readonly chartPreview: string;
-  readonly pendingPreview?: (name: string) => string;
   readonly imageAttachment: string;
   readonly enlarge: (name: string) => string;
 }

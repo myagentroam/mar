@@ -46,7 +46,7 @@ for (const locale of ['zh-CN', 'en-US']) {
         await page.setViewportSize({ width: 1280, height: 900 });
         await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start', 'session.pin'], []);
         await page.route('**/api/automations/session-indicators', (route) =>
-          json(route, { sessionIds: ['native:scheduled'] })
+          json(route, { sessionIds: [], automationSessionIds: ['native:scheduled'] })
         );
         await page.addInitScript(
           ({ locale, theme }) => {
@@ -170,7 +170,7 @@ for (const locale of ['zh-CN', 'en-US']) {
         await expect(rows.first().locator('.mar-session-activity.running')).toBeVisible();
         await expect(rows.nth(2).locator('.session-status-indicator')).toHaveAttribute(
           'data-mar-icon',
-          'calendar-check'
+          'automation'
         );
         await page.mouse.move(1279, 899);
         await links.first().hover();

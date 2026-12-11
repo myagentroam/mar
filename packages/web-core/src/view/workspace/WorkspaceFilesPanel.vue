@@ -425,7 +425,7 @@ defineExpose({
       :filter="fileDisplayFilter"
       :view-mode="viewMode"
       :selected-path="fileTree.selectedPath.value"
-      :disabled="filesBusy"
+      :disabled="false"
       :mutations-enabled="true"
       :local-file-manager-enabled="localFileManagerEnabled"
       :mobile-viewport="mobileViewport"

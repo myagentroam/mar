@@ -9,26 +9,234 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => fixture?.close());
 
-test('Streaming replies show preview placeholders without exposing fenced source', async ({
+// @test-covers packages/web-core/src/view/conversation/StandaloneFencePreviewPage.vue
+// @test-covers packages/web-core/src/service/standalone-fence-preview.ts
+test('Mermaid and React play actions open independent previews without sharing state', async ({
+  page,
+  context
+}, info) => {
+  await context.route('**/console?fencePreview=1', async (route) => {
+    const response = await route.fetch({ url: `${fixture.url}conversation-style.html` });
+    await route.fulfill({ response });
+  });
+  await page.setViewportSize({ width: 900, height: 900 });
+  await page.goto(`${fixture.url}conversation-style.html?standalone-fences&theme=dark`);
+  await page.evaluate(() => sessionStorage.setItem('fixture.opener-only', 'original'));
+  const reply = page.locator('.assistant_message .agent-markdown');
+  const diagram = reply.locator('[data-fence-preview="mermaid"]');
+  const react = reply.locator('[data-fence-preview="interactive"]');
+  const inline = react.frameLocator('iframe').frameLocator('iframe');
+  const play = { name: '在新标签页打开预览' };
+  await expect(diagram.locator('.markdown-mermaid svg')).toBeVisible();
+  await expect(inline.locator('output')).toHaveText('预计成本：60 单位', { timeout: 15_000 });
+  await expect(reply.getByRole('button', play)).toHaveCount(2);
+  await inline.getByRole('slider').press('End');
+  await expect(inline.locator('output')).toHaveText('预计成本：20 单位');
+
+  await react.getByRole('button', play).focus();
+  const playBounds = await react.getByRole('button', play).boundingBox();
+  const copyBounds = await react.getByRole('button', { name: '复制代码' }).boundingBox();
+  expect(playBounds!.x + playBounds!.width).toBeLessThanOrEqual(copyBounds!.x);
+  await page.evaluate(() => document.fonts.ready);
+  await diagram.getByRole('button', play).focus();
+  await diagram.screenshot({ path: info.outputPath('mermaid-play-button.png') });
+  await react.getByRole('button', play).focus();
+  await react.screenshot({ path: info.outputPath('react-play-button.png') });
+
+  const reactOpened = page.waitForEvent('popup');
+  await react.getByRole('button', play).press('Enter');
+  const reactTab = await reactOpened;
+  await expect(reactTab.getByRole('main', { name: 'React 预览' })).toBeVisible();
+  await expect(reactTab).toHaveTitle('React 预览 · MyAgentRoam');
+  await expect(reactTab.getByRole('heading')).toHaveCount(0);
+  expect(await reactTab.evaluate(() => window.opener)).toBeNull();
+  expect(await reactTab.evaluate(() => sessionStorage.getItem('fixture.opener-only'))).toBeNull();
+  expect(await page.evaluate(() => sessionStorage.getItem('fixture.opener-only'))).toBe('original');
+  expect(new URL(reactTab.url()).search).toBe('?fencePreview=1');
+  const independent = reactTab.frameLocator('iframe').frameLocator('iframe');
+  await expect(independent.locator('output')).toHaveText('预计成本：60 单位', { timeout: 15_000 });
+  await expect(reactTab.locator('iframe')).toHaveAttribute('sandbox', 'allow-scripts');
+  await expect(reactTab.frameLocator('iframe').locator('iframe')).toHaveAttribute(
+    'sandbox',
+    'allow-scripts'
+  );
+  await expect(reactTab.getByRole('button', play)).toHaveCount(0);
+  await expect(inline.locator('output')).toHaveText('预计成本：20 单位');
+  await reactTab.setViewportSize({ width: 900, height: 650 });
+  const reactPreview = reactTab.locator('[data-fence-ready]');
+  await expect
+    .poll(async () => {
+      const box = await reactPreview.boundingBox();
+      return box ? Math.hypot(box.x + box.width / 2 - 450, box.y + box.height / 2 - 325) : Infinity;
+    })
+    .toBeLessThan(2);
+  await reactTab.screenshot({ path: info.outputPath('react-standalone.png'), fullPage: true });
+  await reactTab.reload();
+  await expect(independent.locator('output')).toHaveText('预计成本：60 单位', { timeout: 15_000 });
+  await reactTab.setViewportSize({ width: 390, height: 110 });
+  const reactMain = reactTab.getByRole('main');
+  const shortBox = (await reactPreview.boundingBox())!;
+  expect(shortBox.y).toBeGreaterThanOrEqual(0);
+  expect(shortBox.y + shortBox.height).toBeGreaterThan(110);
+  await reactMain.evaluate((main) => {
+    main.scrollTop = main.scrollHeight;
+  });
+  const scrolledBox = (await reactPreview.boundingBox())!;
+  expect(scrolledBox.y + scrolledBox.height).toBeLessThanOrEqual(110);
+
+  await diagram.hover();
+  const diagramOpened = page.waitForEvent('popup');
+  await diagram.getByRole('button', play).click();
+  const diagramTab = await diagramOpened;
+  await expect(diagramTab.getByRole('main', { name: 'Mermaid 图表' })).toBeVisible();
+  await expect(diagramTab).toHaveTitle('Mermaid 图表 · MyAgentRoam');
+  await expect(diagramTab.getByRole('heading')).toHaveCount(0);
+  await expect(diagramTab.locator('.markdown-mermaid svg')).toContainText('命中缓存?');
+  await expect(diagramTab.locator('iframe')).toHaveCount(0);
+  await diagramTab.setViewportSize({ width: 900, height: 650 });
+  const diagramBox = (await diagramTab.locator('.markdown-mermaid svg').boundingBox())!;
+  expect(diagramBox.x + diagramBox.width / 2).toBeCloseTo(450, 0);
+  expect(Math.abs(diagramBox.y + diagramBox.height / 2 - 325)).toBeLessThan(4);
+  await diagramTab.screenshot({ path: info.outputPath('mermaid-standalone.png'), fullPage: true });
+});
+
+test('A blocked fence preview leaves the original reply usable', async ({ page, context }) => {
+  await page.addInitScript(() => {
+    window.open = () => null;
+  });
+  await page.goto(`${fixture.url}conversation-style.html?standalone-fences`);
+  const diagram = page.locator('.assistant_message [data-fence-preview="mermaid"]');
+  await expect(diagram.locator('.markdown-mermaid svg')).toBeVisible();
+  await diagram.hover();
+  await diagram.getByRole('button', { name: '在新标签页打开预览' }).click();
+  await expect(page.getByText('无法打开预览。请允许弹出窗口后重试。')).toBeVisible();
+  await expect(diagram.getByRole('button', { name: '复制代码' })).toBeEnabled();
+  await expect(diagram.locator('.markdown-mermaid svg')).toBeVisible();
+  expect(context.pages()).toEqual([page]);
+});
+
+test('A failed fence snapshot handoff closes the new tab and preserves the reply', async ({
+  page,
+  context
+}) => {
+  await page.addInitScript(() => {
+    const open = window.open.bind(window);
+    window.open = (...args) => {
+      const tab = open(...args);
+      if (tab) {
+        Object.defineProperty(tab, 'sessionStorage', {
+          get() {
+            throw new DOMException('Storage is disabled', 'SecurityError');
+          }
+        });
+      }
+      return tab;
+    };
+  });
+  await page.goto(`${fixture.url}conversation-style.html?standalone-fences`);
+  const diagram = page.locator('.assistant_message [data-fence-preview="mermaid"]');
+  await expect(diagram.locator('.markdown-mermaid svg')).toBeVisible();
+  await diagram.hover();
+  await diagram.getByRole('button', { name: '在新标签页打开预览' }).click();
+  await expect(page.getByText('无法打开预览。你仍可从原回复复制源码。')).toBeVisible();
+  await expect.poll(() => context.pages()).toEqual([page]);
+  await expect(diagram.getByRole('button', { name: '复制代码' })).toBeEnabled();
+});
+
+test('Mermaid Gantt status labels keep contrast on their bars in both themes', async ({ page }) => {
+  for (const theme of ['daylight', 'dark']) {
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await page.goto(`${fixture.url}conversation-style.html?mermaid-style&gantt&theme=${theme}`);
+    const diagram = page.locator('.assistant_message .markdown-mermaid svg');
+    for (const [id, name] of [
+      ['draft', 'Draft specification and review'],
+      ['implementation', 'Implement release and validate'],
+      ['dependency', 'Resolve critical dependency']
+    ]) {
+      const bar = diagram.locator(`rect[id$="${id}"]`);
+      const label = diagram.getByText(name, { exact: true });
+      await expect(bar).toBeVisible();
+      await expect(label).toHaveClass(/\btaskText\b/);
+      const fill = await bar.evaluate((element) => getComputedStyle(element).fill);
+      const ink = await label.evaluate((element) => getComputedStyle(element).fill);
+      expect(contrast(fill, ink), `${theme}: ${id}`).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+});
+
+test('Mermaid defaults stay compact and readable in the conversation theme', async ({
+  page
+}, info) => {
+  for (const { theme, width, capture } of [
+    { theme: 'daylight', width: 900, capture: 'light' },
+    { theme: 'dark', width: 900, capture: 'dark' },
+    { theme: 'dark', width: 390, capture: 'mobile' }
+  ]) {
+    await page.setViewportSize({ width, height: 830 });
+    await page.goto(`${fixture.url}conversation-style.html?mermaid-style&theme=${theme}`);
+    const reply = page.locator('.assistant_message .agent-markdown');
+    const diagrams = reply.locator('.markdown-mermaid > svg');
+    await expect(diagrams).toHaveCount(2);
+
+    const flow = diagrams.first();
+    const rect = flow.locator('.node').filter({ hasText: 'Draft ready' }).locator('> rect.basic');
+    const decision = flow.locator('.node').filter({ hasText: 'Checks passed?' });
+    await expect(flow).toHaveCSS('font-size', '14px');
+    await expect(rect).toHaveCSS('rx', '8px');
+    await expect(flow.locator('.cluster > rect')).toHaveCSS('rx', '12px');
+    await expect(decision.locator('polygon')).toHaveCount(1);
+    await expect(flow.locator('.flowchart-link').first()).toHaveCSS('stroke-linecap', 'round');
+    const fill = await rect.evaluate((node) => getComputedStyle(node).fill);
+    const label = flow.locator('.node text').getByText('Draft ready', { exact: true });
+    await expect(label).toBeVisible();
+    const text = await label.evaluate((node) => getComputedStyle(node).fill);
+    expect(contrast(text, fill)).toBeGreaterThanOrEqual(4.5);
+
+    const actor = diagrams.last().locator('rect.actor').first();
+    await expect(actor).toHaveCSS('rx', '8px');
+    expect(Number(await actor.getAttribute('height'))).toBe(32);
+    await expect(diagrams.last().getByText('Start review', { exact: true })).toHaveCSS(
+      'font-size',
+      '14px'
+    );
+    const hasPageOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth
+    );
+    expect(hasPageOverflow).toBe(false);
+    await page.evaluate(() => document.fonts.ready);
+    await reply.screenshot({ path: info.outputPath(`mermaid-${capture}.png`) });
+    if (capture === 'dark') {
+      await page.getByRole('button', { name: 'Use custom diagram theme' }).click();
+      // A custom palette can change on the same base scheme without remounting the reply.
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+      await expect(rect).toHaveCSS('fill', 'rgb(37, 53, 47)');
+      await expect(flow.locator('.flowchart-link').first()).toHaveCSS(
+        'stroke',
+        'rgb(166, 191, 180)'
+      );
+    }
+  }
+});
+
+test('Streaming replies reveal each ready preview without exposing fenced source', async ({
   page
 }, info) => {
   await page.setViewportSize({ width: 900, height: 780 });
   await page.goto(`${fixture.url}conversation-style.html?streaming-previews&theme=dark`);
   const reply = page.locator('.assistant_message .agent-markdown');
-  const placeholders = reply.locator('.mar-markdown-preview-placeholder:visible');
-  await expect(placeholders).toHaveText([
-    '正在加载Mermaid 图表…',
-    '正在加载数学公式…',
-    '正在加载交互图表…'
-  ]);
-  await expect(placeholders.first()).toHaveCSS('text-align', 'center');
-  await expect(placeholders.first().locator('..')).toHaveCSS('border-top-width', '0px');
+  const interactive = reply.locator('[data-fence-preview="interactive"]');
+  const openPreview = interactive.getByRole('button', { name: '在新标签页打开预览' });
+  const output = reply.frameLocator('iframe').frameLocator('iframe').locator('output');
+  await expect(reply.locator('.markdown-mermaid svg')).toBeVisible();
+  await expect(reply.locator('.markdown-math math')).toBeVisible();
+  await expect(interactive).toBeHidden();
+  await expect(interactive).toHaveCSS('height', '0px');
   await expect(reply.locator('pre:visible')).toHaveCount(0);
-  await expect(reply.locator('iframe')).toHaveCount(0);
+  await expect(reply.locator('.markdown-interactive')).toBeHidden();
   await page.evaluate(() => document.fonts.ready);
   await reply.screenshot({ path: info.outputPath('preview-streaming.png') });
 
-  // The surrounding reply is quotable while it streams; the loading label is not reply text.
+  // The surrounding reply is still quotable while its previews are streaming.
   async function selectText(selector: string): Promise<void> {
     await reply
       .locator(selector)
@@ -45,14 +253,24 @@ test('Streaming replies show preview placeholders without exposing fenced source
   const quote = page.getByRole('button', { name: '引用', exact: true });
   await selectText(':scope > p');
   await expect(quote).toBeVisible();
-  await selectText('.mar-markdown-preview-placeholder');
-  await expect(quote).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Finish preview reply' }).click();
+  await page.getByRole('button', { name: 'Stream preview reply' }).click();
+  await expect(output).toBeVisible({ timeout: 15_000 });
+  await expect(interactive).toBeVisible();
+  await expect(openPreview).toHaveCount(0);
+  await expect(reply.locator('pre:visible')).toHaveCount(0);
+  const copy = interactive.getByRole('button', { name: '复制代码' });
+  await copy.focus();
+  await expect(copy).toBeFocused();
+  // A streamed closing marker arrives without moving the reader's focus.
+  await page
+    .getByRole('button', { name: 'Finish preview reply' })
+    .evaluate((button) => button.click());
   await expect(reply.locator('.markdown-mermaid svg')).toBeVisible();
   await expect(reply.locator('.markdown-math math')).toBeVisible();
-  await expect(reply.frameLocator('iframe').locator('svg.marks')).toBeVisible();
-  await expect(placeholders).toHaveCount(0);
+  await expect(output).toBeVisible();
+  await expect(openPreview).toBeEnabled();
+  await expect(copy).toBeFocused();
   await expect(reply.locator('pre:visible')).toHaveCount(0);
   await reply.screenshot({ path: info.outputPath('preview-ready.png') });
 });
@@ -192,10 +410,11 @@ test('A mounted reply chart follows edits to the active custom palette', async (
     `${fixture.url}conversation-style.html?markdown-presentation&chart-theme&theme=daylight`
   );
   const title = page
-    .frameLocator('.assistant_message .markdown-vega-lite iframe')
-    .locator('.role-axis-title')
+    .frameLocator('.assistant_message .markdown-interactive iframe')
+    .frameLocator('iframe')
+    .locator('output')
     .getByText('count', { exact: true });
-  await expect(title).toBeVisible();
+  await expect(title).toBeVisible({ timeout: 15_000 });
   for (const color of ['#54236a', '#064c5c']) {
     await page.evaluate(
       async ({ origin, color }) => {
@@ -214,7 +433,9 @@ test('A mounted reply chart follows edits to the active custom palette', async (
       { origin: new URL(fixture.url).origin, color }
     );
     await expect
-      .poll(async () => resolvedColorToHex(await title.evaluate((el) => getComputedStyle(el).fill)))
+      .poll(async () =>
+        resolvedColorToHex(await title.evaluate((el) => getComputedStyle(el).color))
+      )
       .toBe(color);
   }
 });

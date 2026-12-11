@@ -9,6 +9,64 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+test('Files keeps the existing tree interactive during refresh', async ({ page }) => {
+  let finishRefresh!: () => void;
+  const pendingRefresh = new Promise<void>((resolve) => (finishRefresh = resolve));
+  const entry = (path: string, kind: 'DIRECTORY' | 'FILE') => ({
+    path,
+    name: path.split('/').at(-1),
+    kind,
+    size: null
+  });
+  await page.route('**/api/fixture/files?*', async (route) => {
+    const path = new URL(route.request().url()).searchParams.get('path');
+    if (path === '.') await pendingRefresh;
+    const entries =
+      path === '.'
+        ? [
+            entry('scripts', 'DIRECTORY'),
+            entry('src', 'DIRECTORY'),
+            entry('README.md', 'FILE'),
+            entry('updated.md', 'FILE')
+          ]
+        : path === 'scripts'
+          ? [entry('scripts/build.ts', 'FILE')]
+          : [entry('src/existing.ts', 'FILE')];
+    await route.fulfill({ json: { entries, nextCursor: null } });
+  });
+
+  try {
+    await page.goto(`${fixture.url}inspector-read-state.html?row-styles`);
+    const panel = page.getByTestId('Files');
+    const tree = panel.getByRole('tree');
+    const refresh = panel.getByRole('button', { name: 'Refresh files', exact: true });
+    const scripts = tree.getByRole('treeitem', { name: 'scripts', exact: true });
+    const src = tree.getByRole('treeitem', { name: 'src', exact: true });
+    const existing = tree.getByRole('treeitem', { name: 'README.md', exact: true });
+    const build = tree.getByRole('treeitem', { name: 'scripts/build.ts', exact: true });
+
+    await refresh.click();
+    await expect(refresh).toBeDisabled();
+    await expect(refresh).toHaveAttribute('aria-busy', 'true');
+    await expect(existing).toBeEnabled();
+    await existing.click();
+    await expect(page.getByTestId('opened-workspace-file')).toHaveText('README.md');
+    await scripts.click();
+    await expect(build).toBeVisible();
+    await src.focus();
+    await src.press('Enter');
+    await expect(src).toHaveAttribute('aria-expanded', 'false');
+
+    finishRefresh();
+    await expect(refresh).toBeEnabled();
+    await expect(tree.getByRole('treeitem', { name: 'updated.md', exact: true })).toBeVisible();
+    await expect(build).toBeVisible();
+    await expect(src).toHaveAttribute('aria-expanded', 'false');
+  } finally {
+    finishRefresh();
+  }
+});
+
 for (const { device, width, theme } of [
   { device: 'desktop', width: 1440, theme: 'daylight' },
   { device: 'mobile', width: 390, theme: 'dark' }

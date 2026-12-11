@@ -798,6 +798,9 @@ if (composerFixture) {
       </select>
       <WorkspaceSessionList
         v-bind="sessionProps"
+        :has-automation="
+          (session) => session.id === 'Scheduled' || session.id.startsWith('Paused,')
+        "
         :has-upcoming-automation="(session) => session.id === 'Scheduled'"
         :sessions="
           listState === 'ready' || listState === 'busy'
