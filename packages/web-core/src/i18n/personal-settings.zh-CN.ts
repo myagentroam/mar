@@ -152,7 +152,6 @@ export const personalSettingsZhCN = {
     intelligentUi: 'Intelligent UI',
     intelligentUiOff: '关闭',
     intelligentUiOn: '开启',
-    intelligentUiHelp: '为工作区和托管会话中的新回复提供呈现指引。关闭后，图表和公式仍可正常预览。',
     intelligentUiLoadFailed: '无法读取 Intelligent UI 偏好。',
     intelligentUiSaveFailed: '无法保存 Intelligent UI 偏好。',
     intelligentUiRetry: '重试',

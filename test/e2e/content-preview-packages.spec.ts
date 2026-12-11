@@ -180,15 +180,19 @@ test('Both Markdown views share safe rendering and leave file activation to the 
   await expect(rich.locator('pre > code')).toBeHidden();
 });
 
-test('Mermaid replies keep source during streaming and when rendering fails', async ({ page }) => {
+test('Mermaid replies show a placeholder while streaming and source on failure', async ({
+  page
+}) => {
   await page.goto(`${fixture.url}${entry}?streaming-mermaid`);
   const rich = page.locator('#rich');
-  await expect(rich.locator('pre > code')).toBeVisible();
-  await expect(rich.getByRole('button', { name: 'Copy code' })).toBeVisible();
+  await expect(rich.getByText('Loading Mermaid diagram…')).toBeVisible();
+  await expect(rich.locator('pre > code')).toBeHidden();
+  await expect(rich.getByRole('button', { name: 'Copy code' })).toHaveCount(0);
   await expect(rich.locator('.markdown-mermaid svg')).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Finish reply' }).click();
   await expect(rich.locator('.markdown-mermaid svg')).toBeVisible();
+  await expect(rich.getByText('Loading Mermaid diagram…')).toBeHidden();
   await expect(rich.getByRole('button', { name: 'Copy code' })).toHaveCSS('opacity', '0');
   await rich.getByRole('button', { name: 'Copy code' }).focus();
   await expect(rich.getByRole('button', { name: 'Copy code' })).toHaveCSS('opacity', '1');
@@ -275,7 +279,8 @@ test('Math replies embed explicit formulas with a contextual copy action and kee
   const reply = page.locator('#rich');
   const fraction = reply.locator('[data-code-block]').filter({ hasText: String.raw`\frac{1}{2}` });
   const source = fraction.locator('pre');
-  await expect(source).toBeVisible();
+  await expect(fraction.getByText('Loading Math formula…')).toBeVisible();
+  await expect(source).toBeHidden();
   await expect(reply.locator('math')).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Finish reply' }).click();
@@ -323,7 +328,11 @@ test('Vega-Lite reply fences support local tooltip, series selection and linked 
   await page.goto(`${fixture.url}${entry}?chart-reply`);
   const rich = page.locator('#rich');
   const chartBlocks = rich.locator('[data-code-block]');
-  await expect(chartBlocks.first().locator('pre')).toBeVisible();
+  await expect(chartBlocks.first().getByText('Loading Interactive chart…')).toBeVisible();
+  await expect(chartBlocks.first().locator('pre')).toBeHidden();
+  await expect(chartBlocks.nth(2).locator('pre')).toBeVisible();
+  await expect(chartBlocks.last().getByText('Loading Interactive chart…')).toBeVisible();
+  await expect(chartBlocks.last().locator('pre')).toBeHidden();
   await expect(rich.locator('iframe')).toHaveCount(0);
   await page.getByRole('button', { name: 'Finish reply' }).click();
 
@@ -434,9 +443,9 @@ test('Standard Vega-Lite calculations, config and composition render; responsive
   const slider = calculator.getByRole('slider', { name: /^Price/ });
   try {
     await expect(plot).toBeVisible();
-    await expect(
-      page.locator('#rich pre').filter({ hasText: 'slow-chart-data.json' })
-    ).toBeVisible();
+    const slow = page.locator('#rich [data-code-block]').first();
+    await expect(slow.locator('pre')).toBeHidden();
+    await expect(slow.getByText('Loading Interactive chart…')).toBeVisible();
   } finally {
     releaseData();
   }
@@ -525,9 +534,12 @@ test('Vega-Lite slow or oversized previews keep their source without blocking ot
     await expect(blocks.nth(1).locator('pre')).toBeVisible();
     await expect(blocks.nth(1).locator('iframe')).toHaveCount(0);
     await expect(blocks.nth(0).locator('iframe')).toHaveCount(1);
+    await expect(blocks.nth(0).getByText('Loading Interactive chart…')).toBeVisible();
+    await expect(blocks.nth(0).locator('pre')).toBeHidden();
     await page.clock.fastForward(30_000);
     await expect(blocks.nth(0).locator('iframe')).toHaveCount(0);
     await expect(blocks.nth(0).locator('pre')).toBeVisible();
+    await expect(blocks.nth(0).getByText('Loading Interactive chart…')).toBeHidden();
     await expect(blocks.nth(2).frameLocator('iframe').locator('svg.marks')).toBeVisible();
   } finally {
     release();

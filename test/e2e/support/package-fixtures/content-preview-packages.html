@@ -294,6 +294,7 @@
             diagramPreview: 'Mermaid diagram',
             mathPreview: 'Math formula',
             chartPreview: 'Interactive chart',
+            pendingPreview: (name) => `Loading ${name}…`,
             imageAttachment: 'Image',
             enlarge: (name) => `Enlarge ${name}`
           };
@@ -375,7 +376,8 @@
             h('section', { id: 'rich' }, [
               h(RichMarkdownPreview, {
                 content: richContent.value,
-                previewFences: !streamingReply.value,
+                previewFences: true,
+                streamingFences: streamingReply.value,
                 darkDiagrams: darkDiagrams.value,
                 tooltips: tooltipOwners[tooltipOwner.value],
                 labels: richLabels,

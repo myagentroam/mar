@@ -863,7 +863,7 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
       });
       expect(runnerTriggerPattern.exec(submitting)?.[0]).toMatch(/\sdisabled(?:[\s=>])/u);
       expect(submitting).not.toContain('role="status"');
-      expect(submitting).toContain(locale === 'zh-CN' ? '发送中...' : 'Sending...');
+      expect(submitting).toContain(locale === 'zh-CN' ? '发送中…' : 'Sending…');
       expect(submitting).toMatch(
         /<button\b(?=[^>]*class="[^"]*\bcomposer-send-button\b)(?=[^>]*aria-busy="true")(?=[^>]*\sdisabled)[^>]*>/u
       );
@@ -975,7 +975,7 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
       expect(html).toMatch(
         /class="composer-working"[^>]*>.*composer-busy-indicator.*role="status"/su
       );
-      expect(html).toContain(locale === 'zh-CN' ? '发送中...' : 'Sending...');
+      expect(html).toContain(locale === 'zh-CN' ? '发送中…' : 'Sending…');
       expect(html).not.toContain('composer-elapsed');
     }
     expect(/<textarea[^>]*readonly/u.test(html)).toBe(!state.editable);
@@ -1030,7 +1030,7 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
       );
 
       const submitting = await render(ConversationComposer, { ...props, submitting: true });
-      expect(submitting).toContain(locale === 'zh-CN' ? '发送中...' : 'Sending...');
+      expect(submitting).toContain(locale === 'zh-CN' ? '发送中…' : 'Sending…');
       expect(submitting).not.toContain(connectionLabel || 'Original working status');
       expect(submitting).toContain('composer-busy-indicator');
       expect(submitting).not.toContain('composer-elapsed');

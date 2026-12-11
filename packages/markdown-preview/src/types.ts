@@ -18,6 +18,7 @@ export interface RichMarkdownLabels {
   readonly diagramPreview: string;
   readonly mathPreview: string;
   readonly chartPreview: string;
+  readonly pendingPreview?: (name: string) => string;
   readonly imageAttachment: string;
   readonly enlarge: (name: string) => string;
 }

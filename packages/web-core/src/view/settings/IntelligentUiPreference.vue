@@ -56,14 +56,12 @@ onBeforeUnmount(() => lifetime.abort());
       :disabled="busy || enabled === undefined"
       :loading="busy"
       :aria-labelledby="`${id}-label`"
-      :aria-describedby="`${id}-help`"
       @update:model-value="save"
     >
       <MarOption :label="t('settings.intelligentUiOff')" :value="false" />
       <MarOption :label="t('settings.intelligentUiOn')" :value="true" />
     </MarSelect>
   </div>
-  <p :id="`${id}-help`" class="mar-settings-group-help">{{ t('settings.intelligentUiHelp') }}</p>
   <p v-if="failure" role="alert">
     {{
       t(

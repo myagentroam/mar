@@ -45,11 +45,17 @@ describe('Intelligent UI prompt extension', () => {
   it('extends a native prompt only when enabled and respects the requested reply format', () => {
     const base = 'Existing native instructions';
     const rendered = withIntelligentUi(base, true);
+    expect(rendered).toContain(`${base}\n\nFollow the user's requested format.`);
+    expect(rendered).toContain('`mermaid` diagrams over tables');
+    expect(rendered).toContain('Tables for exact values or side-by-side comparisons');
+    expect(rendered).toContain('`math` fences for equations and derivations');
+    expect(rendered).toContain('Interactive `vega-lite` charts over static charts or tables');
     expect(rendered).toContain(
-      `${base}\n\nIn your final reply, follow any format the user requests.`
+      'Use syntax you already know; do not research syntax solely for presentation.'
     );
-    expect(rendered).toContain('`mermaid`');
-    expect(rendered).toContain('`math`');
+    expect(rendered).toContain(
+      'If unsure, use a simpler format unless the user requested a specific one.'
+    );
     expect(withIntelligentUi(base, false)).toBe(base);
     expect(withIntelligentUi(undefined, undefined)).toBeUndefined();
   });

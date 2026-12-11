@@ -9,9 +9,7 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
-test('Intelligent UI saves the account setting without implying diagram previews are disabled', async ({
-  page
-}) => {
+test('Intelligent UI saves the account setting without inline help', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 760 });
   let enabled = true;
   let rejectWrite = true;
@@ -27,7 +25,7 @@ test('Intelligent UI saves the account setting without implying diagram previews
   await page.goto(`${fixture.url}settings-layout.html?section=appearance&locale=zh-CN`);
   const setting = page.getByRole('combobox', { name: 'Intelligent UI' });
   await expect(setting).toHaveText('开启');
-  await expect(setting).toHaveAccessibleDescription(/图表和公式仍可正常预览/);
+  await expect(page.getByText('图表和公式仍可正常预览', { exact: false })).toHaveCount(0);
   await setting.press('Home');
   await setting.press('Enter');
   await expect(page.getByRole('alert')).toContainText('无法保存 Intelligent UI 偏好');
@@ -62,6 +60,7 @@ test('Intelligent UI shows the committed value when returning to Appearance duri
     await page.goto(`${fixture.url}settings-layout.html?section=appearance&locale=en-US`);
     const setting = page.getByRole('combobox', { name: 'Intelligent UI' });
     await expect(setting).toHaveText('On');
+    await expect(page.getByText('does not disable diagrams or math previews')).toHaveCount(0);
     await setting.click();
     await page.getByRole('option', { name: 'Off', exact: true }).click();
     await saving.promise;

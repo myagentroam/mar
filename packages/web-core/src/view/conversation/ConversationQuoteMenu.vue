@@ -125,7 +125,7 @@ function withQuote(value: TimelineSelection): SelectedText {
       : range.startContainer.parentElement;
   const body = start?.closest<HTMLElement>('[data-quote-message-id]');
   const messageId = body?.dataset.quoteMessageId;
-  // Copy follows the timeline selection; only a single eligible reply can supply a draft reference.
+  // Copy follows the timeline selection; a draft reference must come from reply text, not preview UI.
   if (
     !body ||
     !messageId ||
@@ -134,7 +134,7 @@ function withQuote(value: TimelineSelection): SelectedText {
     !text.trim() ||
     [
       ...body.querySelectorAll(
-        'a,img,button,input,textarea,select,[contenteditable],[hidden],summary'
+        'a,img,button,input,textarea,select,[contenteditable],[hidden],summary,.mar-markdown-preview-placeholder'
       )
     ].some((element) => range.intersectsNode(element))
   )

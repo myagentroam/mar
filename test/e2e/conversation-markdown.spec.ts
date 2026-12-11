@@ -9,6 +9,54 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => fixture?.close());
 
+test('Streaming replies show preview placeholders without exposing fenced source', async ({
+  page
+}, info) => {
+  await page.setViewportSize({ width: 900, height: 780 });
+  await page.goto(`${fixture.url}conversation-style.html?streaming-previews&theme=dark`);
+  const reply = page.locator('.assistant_message .agent-markdown');
+  const placeholders = reply.locator('.mar-markdown-preview-placeholder:visible');
+  await expect(placeholders).toHaveText([
+    '正在加载Mermaid 图表…',
+    '正在加载数学公式…',
+    '正在加载交互图表…'
+  ]);
+  await expect(placeholders.first()).toHaveCSS('text-align', 'center');
+  await expect(placeholders.first().locator('..')).toHaveCSS('border-top-width', '0px');
+  await expect(reply.locator('pre:visible')).toHaveCount(0);
+  await expect(reply.locator('iframe')).toHaveCount(0);
+  await page.evaluate(() => document.fonts.ready);
+  await reply.screenshot({ path: info.outputPath('preview-streaming.png') });
+
+  // The surrounding reply is quotable while it streams; the loading label is not reply text.
+  async function selectText(selector: string): Promise<void> {
+    await reply
+      .locator(selector)
+      .first()
+      .evaluate((element) => {
+        const selection = window.getSelection()!;
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+      });
+  }
+  const quote = page.getByRole('button', { name: '引用', exact: true });
+  await selectText(':scope > p');
+  await expect(quote).toBeVisible();
+  await selectText('.mar-markdown-preview-placeholder');
+  await expect(quote).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Finish preview reply' }).click();
+  await expect(reply.locator('.markdown-mermaid svg')).toBeVisible();
+  await expect(reply.locator('.markdown-math math')).toBeVisible();
+  await expect(reply.frameLocator('iframe').locator('svg.marks')).toBeVisible();
+  await expect(placeholders).toHaveCount(0);
+  await expect(reply.locator('pre:visible')).toHaveCount(0);
+  await reply.screenshot({ path: info.outputPath('preview-ready.png') });
+});
+
 function luminance(color: string) {
   const [r, g, b] = resolvedColorToHex(color)
     .slice(1)

@@ -282,6 +282,7 @@ export const conversationUiZhCN = {
       diagramPreview: 'Mermaid 图表',
       mathPreview: '数学公式',
       chartPreview: '交互图表',
+      pendingPreview: '正在加载{name}…',
       copiedMessage: '消息已复制',
       copyMessageFailed:
         '复制失败。可尝试浏览器原生复制快捷键（Ctrl+C；Mac 上为 Command+C），或检查剪贴板权限。',

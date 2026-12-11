@@ -24,6 +24,7 @@ const props = defineProps<{
   readonly content: string;
   readonly labels: RichMarkdownLabels;
   readonly previewFences?: boolean;
+  readonly streamingFences?: boolean;
   readonly darkDiagrams?: boolean;
   readonly chartPaletteKey?: string | undefined;
   readonly readOnlyPreview?: boolean;
@@ -95,11 +96,26 @@ renderer.renderer.rules.fence = (tokens, index, options, environment, self) => {
   }
   const rendered = defaultFenceRenderer(tokens, index, options, environment, self);
   const label = renderer.utils.escapeHtml(props.labels.copyCode);
-  const language = renderer.utils.escapeHtml(
-    renderer.utils.unescapeAll(tokens[index]!.info).trim().split(/\s+/u)[0] ||
-      props.labels.codeBlock
-  );
-  return `<div class="agent-markdown-code" data-code-block><div class="agent-markdown-code-header"><span class="agent-markdown-code-language">${language}</span><button type="button" class="agent-markdown-code-copy mar-icon-button mar-icon-action" data-code-copy aria-label="${label}">${copyIconSvg}${checkIconSvg}</button></div>${rendered}</div>`;
+  const language = info.split(/\s+/u)[0] || props.labels.codeBlock;
+  const kind = language.toLowerCase();
+  const previewName =
+    kind === 'mermaid'
+      ? props.labels.diagramPreview
+      : kind === 'math'
+        ? props.labels.mathPreview
+        : kind === 'vega-lite'
+          ? props.labels.chartPreview
+          : undefined;
+  // Keep cached HTML independent of the reply phase; the host and renderer own visibility.
+  const previewState =
+    previewName === undefined
+      ? ''
+      : ` data-fence-preview="${kind === 'vega-lite' && token.attrGet('data-closed-chart-fence') === null ? 'unclosed' : 'eligible'}"`;
+  const placeholder =
+    previewName === undefined
+      ? ''
+      : `<p class="mar-markdown-preview-placeholder">${renderer.utils.escapeHtml(props.labels.pendingPreview?.(previewName) ?? previewName)}</p>`;
+  return `<div class="agent-markdown-code" data-code-block${previewState}>${placeholder}<div class="agent-markdown-code-header"><span class="agent-markdown-code-language">${renderer.utils.escapeHtml(language)}</span><button type="button" class="agent-markdown-code-copy mar-icon-button mar-icon-action" data-code-copy aria-label="${label}">${copyIconSvg}${checkIconSvg}</button></div>${rendered}</div>`;
 };
 
 renderer.core.ruler.after('linkify', 'workspace-file-locations', (state) => {
@@ -339,6 +355,7 @@ const html = computed(() => {
       [
         'data-code-block',
         'data-code-copy',
+        'data-fence-preview',
         'data-closed-chart-fence',
         'data-custom-fence',
         'data-image-preview',
@@ -367,11 +384,16 @@ function watchFencePreviews(
   paletteKey: () => string | undefined = () => undefined
 ): void {
   watch(
-    [markdownRoot, html, () => props.previewFences, palette, paletteKey],
+    [markdownRoot, html, () => props.previewFences && !props.streamingFences, palette, paletteKey],
     async ([root, , enabled, dark], _previous, onCleanup) => {
       if (!root || !enabled) return;
       const fences = root.querySelectorAll<HTMLElement>(selector);
       if (fences.length === 0) return;
+      const blocks = Array.from(fences, (fence) => ({
+        fence,
+        source: fence.parentElement!,
+        block: fence.parentElement!.parentElement!
+      }));
       const lifecycle = new AbortController();
       const previews: { holder: HTMLElement; source: HTMLElement }[] = [];
       let overflowObserver: ResizeObserver | undefined;
@@ -382,16 +404,16 @@ function watchFencePreviews(
           holder.remove();
           source.hidden = false;
         }
+        for (const { block } of blocks) delete block.dataset.fenceSettled;
       });
 
       try {
         const render = await load(dark);
         // A frame waiting for its data must not block another fence in the same reply.
         await Promise.all(
-          Array.from(fences, async (fence) => {
+          blocks.map(async ({ fence, source, block }) => {
             if (lifecycle.signal.aborted) return;
-            const source = fence.parentElement;
-            if (!source || !root.contains(source)) return;
+            if (!root.contains(source)) return;
             const holder = document.createElement('div');
             holder.className = previewClass;
             holder.dataset.previewPending = '';
@@ -424,11 +446,16 @@ function watchFencePreviews(
             } catch {
               // Invalid source affects only this fence.
               holder.remove();
+            } finally {
+              if (!lifecycle.signal.aborted) block.dataset.fenceSettled = '';
             }
           })
         );
       } catch {
-        // Unavailable renderer: the original code blocks are already visible.
+        // A renderer that cannot load leaves these fences as regular source blocks.
+        if (!lifecycle.signal.aborted) {
+          for (const { block } of blocks) block.dataset.fenceSettled = '';
+        }
       }
     },
     { flush: 'post' }
@@ -565,6 +592,7 @@ function onLinkClick(event: MouseEvent): void {
   <div
     ref="markdownRoot"
     class="agent-markdown mar-code-syntax"
+    :data-fence-mode="previewFences ? (streamingFences ? 'streaming' : 'preview') : undefined"
     v-bind="$attrs"
     v-html="html"
     @click="onMarkdownClick"
@@ -848,6 +876,30 @@ function onLinkClick(event: MouseEvent): void {
   border: 0;
   border-radius: 0 0 var(--mar-radius-control) var(--mar-radius-control);
   background: transparent;
+}
+
+.agent-markdown :deep(.mar-markdown-preview-placeholder) {
+  display: none;
+  margin: 0;
+  padding: 0.375rem 0.75rem;
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-meta);
+  text-align: center;
+}
+
+.agent-markdown[data-fence-mode='streaming'] :deep([data-fence-preview]),
+.agent-markdown[data-fence-mode='preview']
+  :deep([data-fence-preview='eligible']:not([data-fence-settled])) {
+  border: 0;
+  background: transparent;
+
+  & > :is(pre, .agent-markdown-code-header) {
+    display: none;
+  }
+
+  & > .mar-markdown-preview-placeholder {
+    display: block;
+  }
 }
 
 .agent-markdown :deep(.agent-markdown-code:has(> pre[hidden])) {

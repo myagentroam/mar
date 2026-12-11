@@ -154,8 +154,6 @@ export const personalSettingsEnUS = {
     intelligentUi: 'Intelligent UI',
     intelligentUiOff: 'Off',
     intelligentUiOn: 'On',
-    intelligentUiHelp:
-      'Guide new Agent replies in workspace and hosted conversations. Turning this off does not disable diagrams or math previews.',
     intelligentUiLoadFailed: 'Could not load the Intelligent UI preference.',
     intelligentUiSaveFailed: 'Could not save the Intelligent UI preference.',
     intelligentUiRetry: 'Retry',

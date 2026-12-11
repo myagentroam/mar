@@ -1202,8 +1202,9 @@ function stepDuration(item: ConversationItem): string | undefined {
           >
             <AgentMarkdown
               :content="conversationItemText(displayItem.item.kind, displayItem.item.payload)"
-              :preview-fences="
-                displayItem.item.status !== 'IN_PROGRESS' && displayItem.item.status !== 'PENDING'
+              preview-fences
+              :streaming-fences="
+                displayItem.item.status === 'IN_PROGRESS' || displayItem.item.status === 'PENDING'
               "
               :open-url="openUrl"
               :navigate-session="navigateSession"

@@ -8,6 +8,7 @@ import {
   denyPermission,
   probeClaudeCode
 } from '../../src/runner/claude/claude-agent-sdk.js';
+import { intelligentUiReplyGuidance } from '../../src/runner/intelligent-ui.js';
 
 describe('T008 Claude Agent SDK adapter', () => {
   it('detects the fixed Claude Code compatibility version and authentication state', async () => {
@@ -117,12 +118,14 @@ describe('T008 Claude Agent SDK adapter', () => {
           undefined,
           undefined
         ]);
-        expect(on?.extraArgs?.['append-system-prompt']).toContain('In your final reply');
+        expect(on?.extraArgs?.['append-system-prompt']).toContain(intelligentUiReplyGuidance);
       } else {
         expect(on?.systemPrompt).toEqual({
           type: 'preset',
           preset: 'claude_code',
-          append: expect.stringContaining(`${personalInstructions}\n\nIn your final reply`)
+          append: expect.stringContaining(
+            `${personalInstructions}\n\n${intelligentUiReplyGuidance}`
+          )
         });
         expect(off?.systemPrompt).toEqual({
           type: 'preset',
