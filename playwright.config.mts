@@ -1,16 +1,14 @@
 import { defineConfig } from '@playwright/test';
 import { resolve } from 'node:path';
-import {
-  fixtureBrowserProjects,
-  integrationTestFiles,
-  smokeTitlesForPlatform
-} from './scripts/test-e2e-policy.mjs';
+import { fixtureBrowserProjects, integrationTestFiles } from './scripts/test-e2e-policy.mjs';
 import { resolvePlaywrightTestDatabase } from './test/e2e/support/playwright-test-database.js';
 import { initializePlaywrightTestLicense } from './test/e2e/support/playwright-test-license.js';
 
 const mode = process.env.MAR_E2E_MODE ?? 'full';
 const listing = process.env.MAR_E2E_LIST === '1';
 const smoke = mode === 'smoke';
+const artifactRegression = mode === 'artifact-regression';
+const compiledArtifacts = smoke || artifactRegression;
 const integration = mode === 'integration';
 const fixtures = mode === 'fixtures';
 const browserProjects = fixtures ? fixtureBrowserProjects : (['chromium', 'firefox'] as const);
@@ -26,12 +24,14 @@ if (testLicense) {
 }
 const testDatabase =
   listing || integration || fixtures ? undefined : resolvePlaywrightTestDatabase(testRunId);
-const productionPackageRoot = process.env.MAR_E2E_PRODUCTION_PACKAGE?.trim();
+const productionPackageRoot = compiledArtifacts
+  ? undefined
+  : process.env.MAR_E2E_PRODUCTION_PACKAGE?.trim();
 const prebuiltWeb =
   mode === 'full' &&
   process.env.MAR_E2E_PREBUILT_WEB === '1' &&
   productionPackageRoot === undefined;
-const singleServer = smoke || prebuiltWeb || productionPackageRoot !== undefined;
+const singleServer = compiledArtifacts || prebuiltWeb || productionPackageRoot !== undefined;
 const portOffset = [...testRunId].reduce(
   (value, character) => (value * 31 + character.charCodeAt(0)) % 800,
   0
@@ -48,20 +48,20 @@ const serverCommand = 'node --import tsx test/e2e/support/playwright-server.ts';
 export default defineConfig({
   testDir: './test/e2e',
   ...(!listing && prebuiltWeb ? { metadata: { marWebSource: 'server-build' } } : {}),
-  forbidOnly: smoke,
-  ...(smoke ? { workers: 1, retries: 0, timeout: 90_000 } : {}),
-  ...(smoke ? { grep: new RegExp(smokeTitlesForPlatform().join('|')) } : {}),
+  forbidOnly: compiledArtifacts,
+  ...(compiledArtifacts ? { workers: 1, retries: 0, timeout: 90_000 } : {}),
+  ...(artifactRegression && process.platform === 'win32' ? { grepInvert: /@linux\b/u } : {}),
   outputDir: `./test/runs/playwright-${testRunId}`,
   reporter: [
     ['line'],
     ['json', { outputFile: `./test/runs/playwright-results-${testRunId}.json` }]
   ],
   use: { ...(!fixtures ? { baseURL: `http://127.0.0.1:${webPort}` } : {}), locale: 'zh-CN' },
-  projects: smoke
+  projects: compiledArtifacts
     ? [
         {
           name: 'chromium',
-          testMatch: '**/release-smoke.spec.ts',
+          testMatch: smoke ? '**/release-smoke.spec.ts' : '**/release-artifact-regression.spec.ts',
           use: { browserName: 'chromium' }
         }
       ]
@@ -76,7 +76,8 @@ export default defineConfig({
               name: browserName,
               testIgnore: [
                 ...integrationTestFiles.map((file) => `**/${file}`),
-                '**/release-smoke.spec.ts'
+                '**/release-smoke.spec.ts',
+                '**/release-artifact-regression.spec.ts'
               ],
               use: {
                 browserName,
@@ -98,10 +99,7 @@ export default defineConfig({
       : singleServer
         ? [
             {
-              command:
-                smoke && productionPackageRoot === undefined
-                  ? 'node mar-server/dist/main.js'
-                  : serverCommand,
+              command: compiledArtifacts ? 'node mar-server/dist/main.js' : serverCommand,
               timeout: 180_000,
               env: {
                 MAR_TEST_RUN_ID: testRunId,

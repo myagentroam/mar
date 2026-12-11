@@ -141,7 +141,7 @@ export async function createReleaseSmokeFixture(baseURL: string) {
       async activateLicense() {
         await write('/api/license/import', { document: createPlaywrightTestLicenseDocument() });
       },
-      async connectNode() {
+      async connectNode({ hosting = false } = {}) {
         const keyPath = join(root, 'model-key.pem');
         const certPath = join(root, 'model-cert.pem');
         execFileSync(
@@ -194,7 +194,7 @@ export async function createReleaseSmokeFixture(baseURL: string) {
             dataDirectory: join(root, 'node-data'),
             registrationToken: registration.token,
             conversationHosting: {
-              enabled: process.platform === 'linux',
+              enabled: hosting,
               storeDirectory: 'hosted-conversations'
             }
           })

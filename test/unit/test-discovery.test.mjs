@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, writeFile, rm, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { discoverTests, parseCases, searchTests } from '../../scripts/discover-tests.mjs';
+import { e2eOptions } from '../../scripts/test-e2e-policy.mjs';
 
 test('literal suites, aliases, metadata and disabled cases are discovered without execution', () => {
   const parsed = parseCases(
@@ -42,6 +43,42 @@ test('Playwright test.describe registers child cases rather than a fake suite ca
     ['queue > resumes', 'queue > offline > recovers']
   );
   assert.equal(parsed.cases[1].status, 'skip');
+});
+
+test('compiled release suites are discoverable through their fixed runner on Linux and Windows', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mar-discovery-compiled-'));
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    await mkdir(join(root, 'scripts'));
+    await writeFile(join(root, 'scripts/test-e2e.mjs'), '');
+    await mkdir(join(root, 'test/e2e'), { recursive: true });
+    const suites = [
+      ['release-smoke.spec.ts', 'test:smoke', 'smoke'],
+      ['release-artifact-regression.spec.ts', 'test:e2e', 'artifact-regression']
+    ];
+    for (const [file] of suites) {
+      await writeFile(
+        join(root, 'test/e2e', file),
+        "import { test } from '@playwright/test'; test('compiled release journey', () => {});"
+      );
+    }
+    for (const platform of ['linux', 'win32']) {
+      const index = await discoverTests(root, { platform });
+      for (const [file, script, mode] of suites) {
+        const asset = index.assets.find((item) => item.source === `test/e2e/${file}`);
+        const [{ args }] = asset.commands;
+        assert.equal(args[0], script);
+        const runtimeArgs = script === 'test:smoke' ? ['--smoke', ...args.slice(1)] : args.slice(1);
+        assert.deepEqual(e2eOptions(runtimeArgs, platform), {
+          mode,
+          list: true,
+          arguments: ['--list']
+        });
+      }
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('working tree discovery includes untracked additions, removes deleted files and resolves aggregate entries', async () => {
