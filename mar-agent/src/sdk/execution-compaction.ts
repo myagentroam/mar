@@ -382,9 +382,9 @@ export function createExecutionCompaction(ports: {
   return {
     run,
     preparedId,
-    adoptGc() {
+    rebaseAfterGc() {
+      // Hard media GC can rebuild the projection during speculation without consuming the candidate.
       gcGeneration = ports.modelContext.worldState.generation;
-      prepared = undefined;
     },
     canReclaim: () => selectCut({}, false) !== undefined,
     reservePreparation: () => {

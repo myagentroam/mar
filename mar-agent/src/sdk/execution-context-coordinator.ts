@@ -89,12 +89,11 @@ export function previousNaturalTurnGc(
   return undefined;
 }
 
-/** Coordinates safe-point adoption of Compact and GC without owning Session state. */
+/** Owns scheduling at Execution boundaries; GC and Compact own their checkpoints and projection. */
 export class ExecutionContextCoordinator {
   #boundary: number;
   #thoughtCallIds: readonly string[] = [];
   #naturalTurnGc: NaturalTurnGc | undefined;
-  #triedInstallGc = false;
   constructor(
     private readonly ports: {
       readonly initialBoundary: number;
@@ -128,7 +127,7 @@ export class ExecutionContextCoordinator {
       wait(input?: ExecutionCompactInput): Promise<boolean>;
       preparedId(): string | undefined;
       canReclaim(): boolean;
-      prepareAutomatic(): void;
+      reservePreparation(): boolean;
       publishHistory<T>(action: () => Promise<T>): Promise<T>;
       onGc(): void;
       activeProcesses(): Promise<ReadonlySet<string>>;
@@ -146,8 +145,27 @@ export class ExecutionContextCoordinator {
   }
   #compactBlocksGc(): boolean {
     const { compact } = this.ports;
-    // Speculation only reads a snapshot; let GC retain its normal admission rules.
-    return compact.pending && !compact.speculative;
+    return compact.pending || this.ports.preparedId() !== undefined;
+  }
+  #atPrepareWatermark(tokens: number | undefined): boolean {
+    const { window } = this.ports;
+    return (
+      tokens !== undefined &&
+      tokens < compactWatermark(window) &&
+      tokens >= compactPrepareWatermark(window, this.ports.recentRolloutTokens())
+    );
+  }
+  prepareDuringTools(): void {
+    const { contextGcMode, model, signal } = this.ports;
+    // Only GC-off can overlap the tool batch without skipping the preparation check.
+    if (
+      contextGcMode === 'off' &&
+      !signal.aborted &&
+      this.#atPrepareWatermark(model.tokens) &&
+      !this.#compactBlocksGc() &&
+      this.ports.reservePreparation()
+    )
+      this.ports.start({ async: true, speculative: true });
   }
   advanceBoundary(): void {
     if (!this.ports.resources.hasPendingImages(this.ports.messages.slice(this.#boundary)))
@@ -179,38 +197,21 @@ export class ExecutionContextCoordinator {
     ports.updateEnvironment();
     await this.ports.context.recordEnvironment();
   }
-  async ensureBudget(): Promise<boolean> {
-    const { model, compact, window, signal, execution } = this.ports;
-    if (model.tokens !== undefined && model.tokens >= compactWatermark(window)) {
-      // A scheduling watermark cannot reject a request when there is no raw prefix to reclaim.
-      if (!this.ports.canReclaim()) return false;
-      const canFallback = () => {
-        signal.throwIfAborted();
-        execution.assertContextValid();
-        this.advanceBoundary();
-      };
-      const canReuse = compact.pending || this.ports.preparedId() !== undefined;
-      const adopted = canReuse && (await this.ports.wait({ usePrepared: true }).catch(canFallback));
-      const compacted = adopted || (await this.ports.wait());
-      if (!compacted)
-        throw new AgentError(
-          'MAR_AGENT_CONTEXT_LIMIT',
-          'Provider usage reached the compaction threshold but no history can be compacted.'
-        );
-      return true;
-    } else {
-      const adopted = await compact.checkpoint(false).catch(() => {
-        signal.throwIfAborted();
-        execution.assertContextValid();
-      });
-      if (
-        !adopted &&
-        model.tokens !== undefined &&
-        model.tokens >= compactPrepareWatermark(window, this.ports.recentRolloutTokens())
-      )
-        this.ports.prepareAutomatic();
-      return adopted === true;
-    }
+  async #installCompact(): Promise<true> {
+    const { signal, execution } = this.ports;
+    const canFallback = () => {
+      signal.throwIfAborted();
+      execution.assertContextValid();
+      this.advanceBoundary();
+    };
+    const adopted =
+      this.#compactBlocksGc() && (await this.ports.wait({ usePrepared: true }).catch(canFallback));
+    if (!adopted && !(await this.ports.wait()))
+      throw new AgentError(
+        'MAR_AGENT_CONTEXT_LIMIT',
+        'Provider usage reached the compaction threshold but no history can be compacted.'
+      );
+    return true;
   }
   async checkpoint(usage: GcUsage, thoughtCallIds: readonly string[] = []): Promise<void> {
     this.advanceBoundary();
@@ -222,7 +223,6 @@ export class ExecutionContextCoordinator {
         this.ports.execution.assertContextValid();
       });
     if (this.ports.contextGcMode === 'auto') {
-      this.#triedInstallGc = false;
       // Ordinary tool rounds only age GC admission; a fresh Thought is checked at dispatch.
       this.#thoughtCallIds = thoughtCallIds;
       if (thoughtCallIds.length === 0 && !this.#compactBlocksGc())
@@ -232,17 +232,30 @@ export class ExecutionContextCoordinator {
   invalidateNaturalTurnGc(): void {
     this.#naturalTurnGc = undefined;
   }
-  /** Combine one-shot regular triggers with the dispatch-time image hard limit. */
-  async prepareRequestGc(
+  /** Install before any further GC, or arbitrate the preparation gate at a closed rollout. */
+  async prepareRequest(
     round: GcRound,
     messages: readonly SessionModelMessage[],
     latestUsage: GcUsage,
-    media: ContextGcRuntimeInput['inlineMedia']
+    getMedia: (hardOnly: boolean) => Promise<ContextGcRuntimeInput['inlineMedia']>
   ): Promise<boolean> {
     const pending = this.#thoughtCallIds;
     this.#thoughtCallIds = [];
     const naturalTurn = this.#naturalTurnGc;
     this.invalidateNaturalTurnGc();
+    const { model, compact, window, signal, execution, contextGcMode } = this.ports;
+    const tokens = model.tokens;
+    const atInstall = tokens !== undefined && tokens >= compactWatermark(window);
+    // Preserve the candidate's tail until installation. Check the rebuilt request for hard media pressure.
+    if (atInstall && this.ports.canReclaim()) return this.#installCompact();
+    const finishCompact = (wait: boolean) =>
+      compact.checkpoint(wait).catch(() => {
+        signal.throwIfAborted();
+        execution.assertContextValid();
+      });
+    if (await finishCompact(false)) return true;
+
+    const media = await getMedia(contextGcMode === 'off' || this.#compactBlocksGc());
     const thought =
       pending.length > 0 &&
       messages.some(
@@ -253,53 +266,63 @@ export class ExecutionContextCoordinator {
           pending.includes(message.callId)
       );
     const hardLimit = media?.reason === 'HARD_LIMIT';
-    const { model, window, contextGcMode } = this.ports;
-    const beforeCompact =
-      contextGcMode === 'auto' &&
-      !this.#triedInstallGc &&
-      model.tokens !== undefined &&
-      model.tokens >= compactWatermark(window) &&
-      this.ports.canReclaim();
-    if (!thought && !naturalTurn && !hardLimit && !beforeCompact) return false;
-    if (beforeCompact) this.#triedInstallGc = true;
-    const usage = naturalTurn && !thought && !beforeCompact ? naturalTurn.usage : latestUsage;
-    // The install gate adds a text check, not a standalone soft-image trigger.
-    const eligibleMedia =
-      !thought && !naturalTurn && media?.reason === 'SOFT_LIMIT'
-        ? { ...media, reason: 'TEXT_GC' as const }
-        : media;
-    return this.gc(
-      round,
-      usage,
-      eligibleMedia,
-      beforeCompact || thought || naturalTurn?.usage !== undefined,
-      beforeCompact
-    );
+    // A foreground install owns its prefix; don't reproject it during generation for image pressure.
+    if (hardLimit && compact.pending && !compact.speculative && (await finishCompact(true)))
+      return true;
+    // The existing per-generation reservation covers both the final check and the following flight.
+    // A committed GC changes that generation, so the next measurement can make a fresh decision.
+    const prepare =
+      this.#atPrepareWatermark(tokens) &&
+      !this.#compactBlocksGc() &&
+      this.ports.reservePreparation();
+    const beforePrepare = contextGcMode === 'auto' && prepare;
+    if (thought || naturalTurn || hardLimit || beforePrepare) {
+      const usage = naturalTurn && !thought && !beforePrepare ? naturalTurn.usage : latestUsage;
+      const eligibleMedia =
+        beforePrepare && media?.reason === 'SOFT_LIMIT'
+          ? { ...media, reason: 'TEXT_GC' as const }
+          : media;
+      if (
+        await this.#gc(
+          round,
+          usage,
+          eligibleMedia,
+          beforePrepare || thought || naturalTurn?.usage !== undefined,
+          beforePrepare
+        )
+      )
+        return true;
+    }
+    if (prepare && !this.#compactBlocksGc()) this.ports.start({ async: true, speculative: true });
+    return false;
   }
-  async gc(
+  async #gc(
     round: GcRound,
     usage: GcUsage,
     media: ContextGcRuntimeInput['inlineMedia'],
     includeProcesses = false,
-    beforeCompact = false
+    beforePrepare = false
   ): Promise<boolean> {
-    const mediaOnly = this.ports.contextGcMode === 'off';
-    // The hard byte limit is dispatch admission, not an opt-in to regular GC.
-    if ((mediaOnly && media?.reason !== 'HARD_LIMIT') || this.#compactBlocksGc()) return false;
+    const hardLimit = media?.reason === 'HARD_LIMIT';
+    if (!hardLimit && (this.ports.contextGcMode === 'off' || this.#compactBlocksGc())) return false;
     this.ports.signal.throwIfAborted();
     return this.ports.publishHistory(async () => {
       this.ports.signal.throwIfAborted();
+      const mediaOnly = this.ports.contextGcMode === 'off' || this.#compactBlocksGc();
+      if (mediaOnly && !hardLimit) return false;
       const appendBoundary = this.ports.execution.appendBoundary;
       const committed = await this.ports.gc.run({
         ...this.ports.gcBase,
         inlineMedia: media,
         ...(mediaOnly ? { mediaOnly: true } : {}),
-        ...(beforeCompact ? { beforeCompact: true } : {}),
+        ...(beforePrepare && !mediaOnly ? { beforePrepare: true } : {}),
         mediaView: (messages) => this.ports.resources.historyView(messages),
         system: round.request.system,
         tools: round.toolScope.tools,
         usage: usage ?? {},
-        ...(includeProcesses ? { getActiveProcessIds: () => this.ports.activeProcesses() } : {})
+        ...(includeProcesses && !mediaOnly
+          ? { getActiveProcessIds: () => this.ports.activeProcesses() }
+          : {})
       });
       if (!committed) return false;
       this.#boundary = await this.ports.context.adoptGcCheckpoint(

@@ -3,7 +3,6 @@ import type { SessionModelMessage, SessionModelRequest } from '../session/model-
 import type { SessionRuntime } from './session-runtime.js';
 import type { ResourceInputProjection } from './resource-input.js';
 import type { AuthoritativeModelUsage } from '../runtime/context/usage.js';
-import { compactPrepareWatermark, compactWatermark } from '../runtime/execution-policy.js';
 
 /** Owns request publication, continuation accounting and provider usage for one Execution. */
 export class ExecutionModelLifecycle {
@@ -16,7 +15,6 @@ export class ExecutionModelLifecycle {
   constructor(
     private readonly ports: {
       modelId: string;
-      contextWindowTokens: number;
       signal: AbortSignal;
       messages: SessionModelMessage[];
       turn: ModelTurnSession;
@@ -26,9 +24,6 @@ export class ExecutionModelLifecycle {
         start: (signal: AbortSignal) => AsyncIterable<ModelEvent>,
         signal: AbortSignal
       ): AsyncIterable<ModelEvent>;
-      compactPending(): boolean;
-      recentRolloutTokens(): number;
-      startCompact(): void;
       updateBoundary(value: number): void;
       initialUsage: AuthoritativeModelUsage | undefined;
     }
@@ -70,7 +65,6 @@ export class ExecutionModelLifecycle {
   }
 
   async afterModel(
-    runningTools: boolean,
     closedPrefixLength: number,
     request: SessionModelRequest | undefined
   ): Promise<void> {
@@ -81,18 +75,6 @@ export class ExecutionModelLifecycle {
       await this.ports.resources.complete(request);
       this.ports.updateBoundary(closedPrefixLength);
     }
-    // Overlap tool execution using the last closed rollout. Pauses can prepare
-    // at the next dispatch, after their output has been included in that boundary.
-    if (
-      runningTools &&
-      !this.ports.signal.aborted &&
-      this.contextTokens !== undefined &&
-      this.contextTokens >=
-        compactPrepareWatermark(this.ports.contextWindowTokens, this.ports.recentRolloutTokens()) &&
-      this.contextTokens < compactWatermark(this.ports.contextWindowTokens) &&
-      !this.ports.compactPending()
-    )
-      this.ports.startCompact();
   }
 
   observeTokens(tokens: number): void {

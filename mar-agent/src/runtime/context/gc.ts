@@ -3,7 +3,6 @@ import type { SessionModelMessage as ModelMessage } from '../../session/model-re
 import {
   ContextGcCheckpointCache,
   contextGcBaseFromRecords,
-  contextGcBaseSequence,
   contextGcTargetKey,
   normalizeContextGcReplacements,
   type ContextGcCheckpointDraft,
@@ -12,9 +11,7 @@ import {
 } from '../../session/context-gc-checkpoint.js';
 
 import type { SessionRecord } from '../../session/record-contract.js';
-import { pendingGcCompactSummary } from '../../session/prepared-compact.js';
 import { buildContextGcProtection } from '../../session/context-gc-protection.js';
-import { historicalCompactSummary } from '../compaction/history.js';
 
 import {
   CONTEXT_GC_TOKEN_ESTIMATOR,
@@ -205,23 +202,15 @@ function finalizePlan(
   }
   const base = contextGcBaseFromRecords(input.records, evaluated.boundarySequence);
   if (!base) return undefined;
-  const previous = input.checkpointCache?.read(input.records)?.payload.summaryReceipts;
-  const summary = pendingGcCompactSummary(input.records, contextGcBaseSequence(base), previous);
-  // Charge only the new, fully wrapped note from this snapshot, not prior receipts or generation usage.
-  const summaryTokens = summary
-    ? contextGcMessageTokens(input, [historicalCompactSummary(summary.value, summary.anchor)])
-    : 0;
-  const afterTokens = evaluated.afterTokens + summaryTokens;
-  const reclaimedTokens = Math.max(0, evaluated.beforeTokens - afterTokens);
+  const reclaimedTokens = Math.max(0, evaluated.beforeTokens - evaluated.afterTokens);
   if (!evaluated.mediaOnly && reclaimedTokens < evaluated.minimumReclaimedTokens) return undefined;
-  const summaryReceipts = summary ? [...(previous ?? []), summary.record.sequence] : previous;
   const replacements = normalizeContextGcReplacements(evaluated.replacements);
   if (!replacements || (replacements.length === 0 && !inlineMedia)) return undefined;
   const metrics: ContextGcMetrics = {
     stage: evaluated.stage,
     tokenEstimator: CONTEXT_GC_TOKEN_ESTIMATOR,
     beforeTokens: evaluated.beforeTokens,
-    afterTokens,
+    afterTokens: evaluated.afterTokens,
     reclaimedTokens,
     ...(evaluated.mediaOnly
       ? {}
@@ -239,7 +228,6 @@ function finalizePlan(
   };
   const draft: ContextGcCheckpointDraft = {
     ...(inlineMedia ? { inlineMedia } : {}),
-    ...(summaryReceipts === undefined ? {} : { summaryReceipts }),
     version: 1,
     base,
     boundarySequence: evaluated.boundarySequence,

@@ -50,7 +50,7 @@ import {
   type ContextGcSubagentSnapshot
 } from './context-gc-subagent.js';
 import type { SessionRecord } from './record-contract.js';
-import { pendingGcCompactSummary } from './prepared-compact.js';
+import { legacyGcCompactSummaryReceipt } from './prepared-compact.js';
 import type {
   ContextGcPlatform,
   ContextGcEconomicsPolicy,
@@ -276,8 +276,7 @@ export function validateContextGcCheckpoint(
     return undefined;
   if (
     summaries.length > committedSummaries.length &&
-    pendingGcCompactSummary(records, baseSequence, committedSummaries)?.record.sequence !==
-      summaries.at(-1)
+    legacyGcCompactSummaryReceipt(records, baseSequence, committedSummaries) !== summaries.at(-1)
   )
     return undefined;
   if (

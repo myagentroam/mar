@@ -31,7 +31,7 @@ import {
   createExecutionCompactionFlight,
   type ExecutionCompactInput
 } from './execution-compaction-flight.js';
-import { latestPreparedCompact } from '../session/prepared-compact.js';
+import { latestPreparedCompact, legacyGcAdoptedCut } from '../session/prepared-compact.js';
 import { createExecutionCompaction } from './execution-compaction.js';
 import {
   ExecutionContextCoordinator,
@@ -475,7 +475,6 @@ export function createSessionExecutionFactory(ports: {
         executionOwner.connectMessageProjection(messages, restoredRecordIds);
         let compactContext!: (input?: ExecutionCompactInput) => Promise<boolean>;
         let startCompact!: (input?: ExecutionCompactInput) => CompactFlight;
-        let prepareAutomaticCompact!: () => void;
         const { startInitialInput, receiveSteer, appendExtensionContext, appendMailboxMessages } =
           createExecutionInput({
             host,
@@ -653,16 +652,12 @@ export function createSessionExecutionFactory(ports: {
 
         const modelLifecycle = new ExecutionModelLifecycle({
           modelId: selectedModel.id,
-          contextWindowTokens: selectedModel.contextWindowTokens,
           signal: controller.signal,
           messages,
           turn: selected,
           runtime: sessionRuntime,
           resources: resourceInput,
           stream: streamModel,
-          compactPending: () => compactCoordinator.pending,
-          recentRolloutTokens: () => modelContext.rollouts.tokens,
-          startCompact: () => prepareAutomaticCompact(),
           updateBoundary: (value) => applyCompactBoundary(value),
           initialUsage
         });
@@ -977,6 +972,7 @@ export function createSessionExecutionFactory(ports: {
           const compactBase = contextRecords.findLast(
             (record) => compactSummaryFromCheckpoint(record) !== undefined
           )?.recordId;
+          const prepared = latestPreparedCompact(contextRecords, compactBase)?.value;
           const contextCoordinator = new ExecutionContextCoordinator({
             initialBoundary: restoredMessageCount,
             messages,
@@ -1008,10 +1004,10 @@ export function createSessionExecutionFactory(ports: {
             wait: (value) => compactContext(value),
             preparedId: () => compactLeaf.preparedId(),
             canReclaim: () => compactLeaf.canReclaim(),
-            prepareAutomatic: () => prepareAutomaticCompact(),
+            reservePreparation: () => compactLeaf.reservePreparation(),
             publishHistory,
             onGc: () => {
-              compactLeaf.adoptGc();
+              compactLeaf.rebaseAfterGc();
               modelLifecycle.invalidate();
             },
             activeProcesses: async () => {
@@ -1045,9 +1041,12 @@ export function createSessionExecutionFactory(ports: {
             store,
             history: {
               base: compactBase,
-              prepared: latestPreparedCompact(contextRecords, contextualWorldStateGeneration)
-                ?.value,
-              lastPreparedCut: latestPreparedCompact(contextRecords, compactBase)?.value.cut
+              prepared:
+                prepared &&
+                !legacyGcAdoptedCut(contextRecords, prepared.cut, restored.summaryReceipts)
+                  ? prepared
+                  : undefined,
+              lastPreparedCut: prepared?.cut
             },
             coordinator: compactCoordinator,
             ensureCompactTailSource: () => sessionRuntime.ensureCompactTailSource(store),
@@ -1119,13 +1118,6 @@ export function createSessionExecutionFactory(ports: {
             perform: performCompact,
             emit
           }));
-          prepareAutomaticCompact = () => {
-            if (compactCoordinator.pending || !compactLeaf.reservePreparation()) return;
-            startCompact({
-              async: true,
-              speculative: true
-            });
-          };
           compactRequests.bind((input) =>
             compactCoordinator.pending && !compactCoordinator.speculative
               ? startCompact({
@@ -1267,22 +1259,16 @@ export function createSessionExecutionFactory(ports: {
               if (capturedDiscoveryRevision !== sessionRuntime.mcpDiscoveryRevision)
                 return { retry: true as const };
               resourceInput.observe(candidateRequest.messages);
-              const media = await resourceInput.gcCandidate(
-                request,
-                candidateRequest.images,
-                contextGcMode === 'off'
-              );
               if (
-                await contextCoordinator.prepareRequestGc(
+                await contextCoordinator.prepareRequest(
                   { request, toolScope },
                   request.messages,
                   modelLifecycle.usage,
-                  media
+                  (hardOnly) =>
+                    resourceInput.gcCandidate(request, candidateRequest.images, hardOnly)
                 )
               )
                 return { retry: true as const };
-              // Automatic Compact always follows the final request's GC check, even with only hard-limit GC enabled.
-              if (await contextCoordinator.ensureBudget()) return { retry: true as const };
               const prepared = await resourceInput.prepare(
                 request,
                 candidateRequest.images,
@@ -1390,8 +1376,10 @@ export function createSessionExecutionFactory(ports: {
             },
             recoverySignal: () => controller.signal,
             compactContext: () => compactContext({ overflowRecovery: true }),
-            afterModel: (runningTools, closedPrefixLength, request) =>
-              modelLifecycle.afterModel(runningTools, closedPrefixLength, request),
+            afterModel: async (runningTools, closedPrefixLength, request) => {
+              await modelLifecycle.afterModel(closedPrefixLength, request);
+              if (runningTools) contextCoordinator.prepareDuringTools();
+            },
             observeContextTokens: (tokens) => modelLifecycle.observeTokens(tokens),
             observeUsage: (usage) => modelLifecycle.observeUsage(usage),
             closeRollout: () =>
