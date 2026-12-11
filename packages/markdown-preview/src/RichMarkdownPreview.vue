@@ -1045,15 +1045,10 @@ function onLinkClick(event: MouseEvent): void {
   }
 }
 
-.agent-markdown :deep([data-fence-ready] > .markdown-mermaid[data-fence-reveal]),
-.agent-markdown :deep([data-fence-ready] > .markdown-interactive[data-fence-reveal]) {
-  animation: agent-markdown-fence-reveal var(--mar-motion-duration-fast, 180ms) ease-out both;
-}
-
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: no-preference) {
   .agent-markdown :deep([data-fence-ready] > .markdown-mermaid[data-fence-reveal]),
   .agent-markdown :deep([data-fence-ready] > .markdown-interactive[data-fence-reveal]) {
-    animation: none;
+    animation: agent-markdown-fence-reveal var(--mar-motion-duration-fast, 180ms) ease-out both;
   }
 }
 
