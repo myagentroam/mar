@@ -1794,9 +1794,7 @@ onBeforeUnmount(() => {
 }
 
 .hosted-timeline-scroll :deep(.conversation-timeline) {
-  max-width: 900px;
-  margin: 0 auto;
-  padding: 18px 0 30px;
+  padding-block: 18px 30px;
 }
 
 .conversation-empty {

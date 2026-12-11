@@ -88,24 +88,36 @@ test('Shared file previews keep the conversation visible and reuse its Watch', a
   expect(watches).toBe(1);
 });
 
-test('Shared conversations honor upward scroll intent even with short history', async ({
-  page
-}) => {
-  await mockSharedConversation(page, 'en-US', 'A short shared message.');
-  await page.goto('/share/participants-test');
-  const region = page.locator('.conversation-scroll');
-  const latest = page.getByRole('button', { name: 'Jump to latest', exact: true });
-  await expect(region.getByText('A short shared message.')).toBeInViewport();
-  expect(await region.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
-  await expect(latest).toBeHidden();
+for (const overflowing of [false, true]) {
+  test(`Shared conversation upward scroll with ${overflowing ? 'overflowing' : 'complete short'} history`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const earlier = overflowing ? 'Earlier shared content.\n\n'.repeat(36) : '';
+    await mockSharedConversation(page, 'en-US', `${earlier}Latest shared content.`);
+    await page.goto('/share/participants-test');
+    const region = page.locator('.conversation-scroll');
+    const lastMessage = region.getByText('Latest shared content.', { exact: true });
+    const latest = page.getByRole('button', { name: 'Jump to latest', exact: true });
+    await expect(lastMessage).toBeInViewport();
+    expect(await region.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(overflowing);
+    await expect(latest).toBeHidden();
 
-  await region.hover();
-  await page.mouse.wheel(0, -120);
-  await expect(latest).toBeVisible();
+    await region.hover();
+    await region.evaluate((el) => {
+      el.addEventListener('wheel', () => el.setAttribute('data-wheel-seen', ''), { once: true });
+    });
+    await page.mouse.wheel(0, -120);
+    await expect(region).toHaveAttribute('data-wheel-seen', '');
 
-  await latest.click();
-  await expect(latest).toBeHidden();
-});
+    if (overflowing) {
+      await expect(latest).toBeVisible();
+      await latest.click();
+      await expect(lastMessage).toBeInViewport();
+    }
+    await expect(latest).toBeHidden();
+  });
+}
 
 test('Share browser identity synchronizes an already open tab', async ({ page }) => {
   await mockSharedConversation(page, 'en-US');

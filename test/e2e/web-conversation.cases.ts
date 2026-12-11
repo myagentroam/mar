@@ -1102,6 +1102,7 @@ for (const hasTouch of [false, true]) {
                   id: 'visual-user',
                   kind: 'user_message',
                   status: 'COMPLETED',
+                  startedAt: Date.parse('2026-12-11T06:30:00Z'),
                   payload: { text: '检查会话卡片 / Review conversation cards' }
                 },
                 {
@@ -1166,6 +1167,10 @@ for (const hasTouch of [false, true]) {
         .click();
       await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
       await page.locator('.session-list .session-link').first().click();
+      await expect(page.locator('.conversation-item.user_message time')).toHaveAttribute(
+        'datetime',
+        '2026-12-11T06:30:00.000Z'
+      );
       await expect(page.locator('.conversation-process.is-group .process-content')).toHaveCount(0);
       await page.locator('.conversation-process.is-group .process-heading').first().click();
       const reasoning = page.locator('.conversation-item.reasoning-group details');

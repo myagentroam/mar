@@ -48,6 +48,7 @@ const touchDetails = new URL(location.href).searchParams.has('touch-details');
 const detailSurfaceFixture = new URL(location.href).searchParams.has('detail-surfaces');
 const previewFixture = new URL(location.href).searchParams.has('reasoning-preview');
 const replySpacingFixture = new URL(location.href).searchParams.has('reply-spacing');
+const timelineWidthFixture = new URL(location.href).searchParams.has('timeline-width');
 const performanceFixture = new URL(location.href).searchParams.has('live-performance');
 const clockIsolationFixture = new URL(location.href).searchParams.has('clock-isolation');
 let clockPayloadReads = 0;
@@ -263,6 +264,35 @@ if (userMessageCopyFixture) {
         { ...items[0]!, id: 'attachment-only', payload: { text: attachment } },
         { ...items[0]!, id: 'image-only', payload: { text: '', fixtureImage: true } }
       ]
+    }
+  ];
+}
+if (timelineWidthFixture) {
+  turns.value[0]!.items = [
+    {
+      ...items[0]!,
+      startedAt: Date.parse('2026-12-11T14:30:00+08:00'),
+      payload: {
+        text: 'Please review the pending tasks, run the focused tests, and report what changed. Keep the current ordering and include the test results so I can verify the outcome.'
+      }
+    },
+    {
+      ...items[0]!,
+      id: 'short-user',
+      startedAt: Date.parse('2026-12-11T14:30:12+08:00'),
+      payload: { text: 'Thanks!' }
+    },
+    {
+      ...items.find((item) => item.id === 'read')!,
+      processGroup: { id: 'layout-process', isStart: true }
+    },
+    {
+      id: 'layout-reply',
+      kind: 'assistant_message',
+      status: 'COMPLETED',
+      payload: {
+        text: 'The focused tests passed. Pending tasks keep their original order.\n\n```sh\npnpm test -- pending-tasks\n```'
+      }
     }
   ];
 }
@@ -934,6 +964,7 @@ function announceFixtureUpdate() {
   <main
     class="conversation-style-fixture"
     :class="{
+      'is-timeline-width': timelineWidthFixture,
       'is-markdown-presentation':
         markdownPresentationFixture || streamingPreviewsFixture || mermaidStyleFixture
     }"
@@ -1210,6 +1241,9 @@ function announceFixtureUpdate() {
 }
 .conversation-style-fixture.is-markdown-presentation {
   background: var(--mar-conversation-canvas);
+}
+.conversation-style-fixture.is-timeline-width {
+  max-width: none;
 }
 .scroll-sample {
   display: flex;

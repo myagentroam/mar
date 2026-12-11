@@ -1766,6 +1766,11 @@ function stepDuration(item: ConversationItem): string | undefined {
   --conversation-record-gap: 4px;
   --conversation-item-inset: 12px;
   display: grid;
+  /* Cap the shared reading column once; non-user rows stretch within their own level. */
+  grid-template-columns: minmax(0, 1fr);
+  inline-size: 100%;
+  max-inline-size: 900px;
+  margin-inline: auto;
   min-width: 0;
   gap: var(--conversation-record-gap);
 }
@@ -1786,8 +1791,6 @@ function stepDuration(item: ConversationItem): string | undefined {
 
 .conversation-item {
   position: relative;
-  width: min(100%, 820px);
-  max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
   border: 1px solid var(--mar-conversation-border);
@@ -1800,19 +1803,18 @@ function stepDuration(item: ConversationItem): string | undefined {
 }
 
 .conversation-item.user_message {
-  width: min(88%, 760px);
+  inline-size: fit-content;
+  max-inline-size: 100%;
   justify-self: end;
 }
 
 .conversation-item.assistant_message {
-  justify-self: start;
   border: 0;
   background: transparent;
   padding: 4px var(--conversation-item-inset);
 }
 
 .conversation-item:where(:not(.user_message):not(.assistant_message)) {
-  justify-self: start;
   border: 0;
   background: transparent;
   padding: 4px var(--conversation-item-inset);
@@ -2481,8 +2483,7 @@ details.conversation-record-group[open] > details:last-child {
   }
 
   .conversation-item.user_message {
-    width: 100%;
-    max-width: 100%;
+    inline-size: auto;
     justify-self: stretch;
   }
 }
