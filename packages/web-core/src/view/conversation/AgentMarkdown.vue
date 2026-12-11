@@ -41,6 +41,11 @@ onMounted(() => (mounted.value = true));
 const darkDiagrams = computed(
   () => mounted.value && props.previewFences && themePreferenceService().baseTheme.value === 'dark'
 );
+const chartPaletteKey = computed(() => {
+  if (!mounted.value || !props.previewFences) return;
+  const theme = themePreferenceService();
+  return theme.customThemes.value.find(({ id }) => id === theme.theme.value)?.source;
+});
 const tooltips = inject(TOOLTIP_SERVICE_KEY, undefined);
 const cache = inject(CONVERSATION_MARKDOWN_CACHE_KEY, undefined);
 const acceptFence = computed(() =>
@@ -59,6 +64,7 @@ const labels = computed(() => ({
   codeBlock: translate('generated.conversationTimeline.codeBlock'),
   diagramPreview: translate('generated.conversationTimeline.diagramPreview'),
   mathPreview: translate('generated.conversationTimeline.mathPreview'),
+  chartPreview: translate('generated.conversationTimeline.chartPreview'),
   imageAttachment: translate('generated.conversationTimeline.imageAttachment'),
   enlarge: (name: string) => translate('generated.conversationTimeline.enlarge', { value0: name })
 }));
@@ -111,6 +117,7 @@ function renderCached(render: () => string): string {
     :content="content"
     :preview-fences="previewFences"
     :dark-diagrams="darkDiagrams"
+    :chart-palette-key="chartPaletteKey"
     :labels="labels"
     :read-only-preview="readOnlyPreview"
     :resolve-file="resolveFile"

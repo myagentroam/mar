@@ -167,7 +167,7 @@ export const personalSettingsZhCN = {
       web: {
         title: 'Web 界面',
         components:
-          'Vue · Vue I18n · xterm.js · docx-preview · Flyfish File Viewer · markdown-it · markdown-it-task-lists · highlight.js · CodeMirror · Lezer · Mermaid · KaTeX · PDF.js · DOMPurify · GitHub Markdown CSS'
+          'Vue · Vue I18n · xterm.js · docx-preview · Flyfish File Viewer · markdown-it · markdown-it-task-lists · highlight.js · CodeMirror · Lezer · Mermaid · Vega-Lite · KaTeX · PDF.js · DOMPurify · GitHub Markdown CSS'
       },
       server: {
         title: 'Server 服务',

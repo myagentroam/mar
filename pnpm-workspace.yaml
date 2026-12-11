@@ -27,6 +27,8 @@ minimumReleaseAgeExclude:
   - '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.233'
   - '@anthropic-ai/claude-agent-sdk@0.3.233'
   - '@opencode-ai/sdk@1.18.20'
+  # v6.4.2 restores the build artifacts for the v6.4.1 security release.
+  - vega@6.4.2
 
 patchedDependencies:
   '@novnc/novnc@1.7.0': patches/@novnc__novnc@1.7.0.patch

@@ -11,9 +11,11 @@ Local Markdown links in agent replies open the [file preview](files.md). Add `#L
 
 A fragment such as `#test-results` without a file path jumps within the current Markdown message only.
 
-**Settings → Appearance → Intelligent UI** is on by default and guides new replies in workspace and hosted conversations. Turning it off stops adding guidance to new replies without affecting existing messages or Mermaid and Math previews.
+**Settings → Appearance → Intelligent UI** is on by default and guides new replies in workspace and hosted conversations. Turning it off stops adding guidance to new replies without affecting existing messages or Mermaid, Math, or Vega-Lite previews.
 
-In Agent replies, `mermaid` and `math` fences preview automatically when the reply stops streaming. Language labels are case-insensitive. Inside a `math` fence, use plain LaTeX or wrap the formula in `$$` or `\[...\]`, for example `\frac{1}{2}` or `$$\frac{1}{2}$$`. Outside a fence, dollar signs and math delimiters are treated as ordinary Markdown. Diagrams and formulas appear directly in the reply without their own copy button. Copy the whole reply to get the original source. If a preview fails, the code remains visible.
+In Agent replies, `mermaid`, `math`, and `vega-lite` fences preview automatically when the reply stops streaming. Language labels are case-insensitive. Inside a `math` fence, use plain LaTeX or wrap the formula in `$$` or `\[...\]`, for example `\frac{1}{2}` or `$$\frac{1}{2}$$`. Outside a fence, dollar signs and math delimiters are treated as ordinary Markdown. Hover over a preview or focus its copy button to copy its source from the top right. The copy button stays visible on touch screens. You can also copy the whole reply. If a preview fails, the code remains visible.
+
+Use a `vega-lite` fence to preview a Vega-Lite JSON specification with inline data. Depending on the chart, you can hover for values, select a series, brush a range, or filter with sliders, dropdowns, or checkboxes. Controls affect only the current chart. Charts cannot load external data or perform app actions. Ordinary `json` fences remain code.
 
 **Recent Sessions** shows main sessions only. Open child sessions from the workspace session list or their notifications.
 

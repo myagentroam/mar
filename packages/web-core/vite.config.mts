@@ -1,10 +1,12 @@
 import { resolve } from 'node:path';
 import { thirdPartyNoticesPlugin } from './scripts/third-party-notices.js';
+import { markdownChartFramePlugin } from '@myagentroam/markdown-preview/build/chart-frame';
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 export default defineConfig({
   plugins: [
     vue(),
+    markdownChartFramePlugin(),
     thirdPartyNoticesPlugin({ outputDirectory: resolve(import.meta.dirname, 'dist') })
   ],
   build: {

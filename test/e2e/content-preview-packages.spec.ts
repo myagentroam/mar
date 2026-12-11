@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { expect, test } from '@playwright/test';
+import { grantClipboardPermissions } from './support/clipboard.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 // @test-covers packages/code-editor/src/CodeFileEditor.vue
@@ -8,6 +9,9 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 // @test-covers packages/markdown-preview/src/MarkdownPreview.vue
 // @test-covers packages/markdown-preview/src/RichMarkdownPreview.vue
 // @test-covers packages/markdown-preview/src/util/markdown-math.ts
+// @test-covers packages/markdown-preview/src/chart/chart-frame-client.ts
+// @test-covers packages/markdown-preview/src/chart/chart-frame-runtime.ts
+// @test-covers packages/markdown-preview/src/chart/chart-spec.ts
 
 const entry = 'package-fixtures/content-preview-packages.html';
 const requireFromConsumer = createRequire(
@@ -186,7 +190,9 @@ test('Mermaid replies keep source during streaming and when rendering fails', as
 
   await page.getByRole('button', { name: 'Finish reply' }).click();
   await expect(rich.locator('.markdown-mermaid svg')).toBeVisible();
-  await expect(rich.getByRole('button', { name: 'Copy code' })).toHaveCount(0);
+  await expect(rich.getByRole('button', { name: 'Copy code' })).toHaveCSS('opacity', '0');
+  await rich.getByRole('button', { name: 'Copy code' }).focus();
+  await expect(rich.getByRole('button', { name: 'Copy code' })).toHaveCSS('opacity', '1');
   await expect(rich.locator('[data-code-block]')).toHaveCSS('border-top-width', '0px');
 
   await page.getByRole('button', { name: 'Replace diagrams' }).click();
@@ -195,7 +201,74 @@ test('Mermaid replies keep source during streaming and when rendering fails', as
   await expect(rich.locator('pre > code').filter({ hasText: 'Invalid diagram' })).toBeVisible();
 });
 
-test('Math replies embed explicit formulas without code controls and keep invalid source readable', async ({
+test('Preview copy reads the original Vega-Lite, Mermaid and math sources', async ({
+  page,
+  browserName
+}) => {
+  await grantClipboardPermissions(page.context());
+  // WebKit does not let the test read the OS clipboard without a separate paste gesture.
+  if (browserName === 'webkit') {
+    await page.addInitScript(() => {
+      let text = '';
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: async (value: string) => {
+            text = value;
+          },
+          readText: async () => text
+        }
+      });
+    });
+  }
+  await page.goto(`${fixture.url}${entry}?math-reply&with-chart`);
+  const reply = page.locator('#rich');
+  await page.getByRole('button', { name: 'Finish reply' }).click();
+  for (const selector of ['.markdown-mermaid', '.markdown-math', '.markdown-vega-lite']) {
+    const block = reply
+      .locator('[data-code-block]')
+      .filter({ has: page.locator(selector) })
+      .first();
+    const source = block.locator('pre > code');
+    await expect(source).toBeHidden();
+    const copy = block.getByRole('button', { name: 'Copy code' });
+    await copy.focus();
+    await expect(copy).toHaveCSS('opacity', '1');
+    const bounds = await block.boundingBox();
+    const button = await copy.boundingBox();
+    expect(button!.x + button!.width).toBeCloseTo(bounds!.x + bounds!.width, 0);
+    expect(button!.y).toBeCloseTo(bounds!.y, 0);
+    await copy.press('Enter');
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toBe(await source.textContent());
+  }
+});
+
+test('Preview copy stays available without hover on a touch viewport', async ({ browser }) => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  try {
+    await page.goto(`${fixture.url}${entry}?math-reply&with-chart`);
+    const reply = page.locator('#rich');
+    await page.getByRole('button', { name: 'Finish reply' }).tap();
+    for (const selector of ['.markdown-mermaid', '.markdown-math', '.markdown-vega-lite']) {
+      const block = reply
+        .locator('[data-code-block]')
+        .filter({ has: page.locator(selector) })
+        .first();
+      await expect(block.locator('pre')).toBeHidden();
+      const copy = block.getByRole('button', { name: 'Copy code' });
+      await expect(copy).toHaveCSS('opacity', '1');
+      const bounds = await block.boundingBox();
+      const button = await copy.boundingBox();
+      expect(button!.x + button!.width).toBeCloseTo(bounds!.x + bounds!.width, 0);
+      expect(button!.y).toBeCloseTo(bounds!.y, 0);
+    }
+  } finally {
+    await page.close();
+  }
+});
+
+test('Math replies embed explicit formulas with a contextual copy action and keep invalid source readable', async ({
   page
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -211,7 +284,9 @@ test('Math replies embed explicit formulas without code controls and keep invali
   await expect(reply.locator('.markdown-mermaid svg')).toBeVisible();
   await expect(fraction.locator('.markdown-math')).toBeVisible();
   await expect(source).toBeHidden();
-  await expect(fraction.getByRole('button', { name: 'Copy code' })).toHaveCount(0);
+  await expect(fraction.getByRole('button', { name: 'Copy code' })).toHaveCSS('opacity', '0');
+  await fraction.hover();
+  await expect(fraction.getByRole('button', { name: 'Copy code' })).toHaveCSS('opacity', '1');
   await expect(fraction).toHaveCSS('border-top-width', '0px');
   await expect(fraction).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(reply.locator('math mtable')).toHaveCount(1);
@@ -237,6 +312,93 @@ test('Math replies embed explicit formulas without code controls and keep invali
   expect(await wideMath.evaluate((node) => node.scrollLeft)).toBe(100);
 });
 
+test('Vega-Lite reply fences support local tooltip, series selection and linked brushing', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const externalRequests: string[] = [];
+  page.on('request', (request) => {
+    if (/never-fetch-chart-data|vega.github.io/u.test(request.url()))
+      externalRequests.push(request.url());
+  });
+  await page.goto(`${fixture.url}${entry}?chart-reply`);
+  const rich = page.locator('#rich');
+  const chartBlocks = rich.locator('[data-code-block]');
+  await expect(chartBlocks.first().locator('pre')).toBeVisible();
+  await expect(rich.locator('iframe')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Finish reply' }).click();
+
+  await expect(rich.locator('.markdown-vega-lite iframe')).toHaveCount(2);
+  const chart = chartBlocks.nth(0).frameLocator('iframe');
+  const data = chart.locator('.mark-symbol.role-mark path');
+  await expect(data).toHaveCount(8);
+  await expect(chartBlocks.nth(0).locator('pre')).toBeHidden();
+  await expect(chartBlocks.nth(0).locator('iframe')).toHaveAttribute('sandbox', 'allow-scripts');
+  await expect(chartBlocks.nth(0).getByRole('button', { name: 'Copy code' })).toHaveCSS(
+    'opacity',
+    '0'
+  );
+  await data.first().hover();
+  await expect(chart.getByRole('tooltip')).toContainText('18');
+  await expect(chartBlocks.nth(0).getByRole('button', { name: 'Copy code' })).toHaveCSS(
+    'opacity',
+    '1'
+  );
+  const copyBounds = await chartBlocks
+    .nth(0)
+    .getByRole('button', { name: 'Copy code' })
+    .boundingBox();
+  const frameBounds = await chartBlocks.nth(0).locator('iframe').boundingBox();
+  expect(copyBounds!.y + copyBounds!.height).toBeLessThanOrEqual(frameBounds!.y);
+  await chart.locator('.role-legend-label').getByText('API', { exact: true }).click();
+  await expect(data.nth(5)).toHaveAttribute('opacity', '0.2');
+
+  const linked = chartBlocks.nth(1).frameLocator('iframe');
+  const points = linked.locator('.mark-symbol.role-mark').last().locator('path');
+  await expect(points).toHaveCount(8);
+  const brush = linked.locator('g.role-scope').first();
+  await brush.scrollIntoViewIfNeeded();
+  const plot = await linked.locator('g.role-frame').first().boundingBox();
+  const top = await linked.locator('g.role-scope').first().boundingBox();
+  expect(plot && top).toBeTruthy();
+  await page.mouse.move(plot!.x + 90, top!.y + 25);
+  await page.mouse.down();
+  await page.mouse.move(plot!.x + 185, top!.y + 25, { steps: 10 });
+  await page.mouse.up();
+  await expect.poll(() => points.count()).toBeLessThan(8);
+  expect(await points.count()).toBeGreaterThan(0);
+  for (const i of [2, 3, 4, 5, 6]) await expect(chartBlocks.nth(i).locator('pre')).toBeVisible();
+  expect(externalRequests).toEqual([]);
+
+  await page.getByRole('button', { name: 'Replace diagrams' }).click();
+  await expect(rich.locator('iframe')).toHaveCount(0);
+});
+
+test('Vega-Lite slider, dropdown and checkbox filter the chart using native controls', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${fixture.url}${entry}?chart-controls`);
+  const rich = page.locator('#rich');
+  const chart = rich.frameLocator('iframe');
+  const marks = chart.locator('.mark-symbol.role-mark path');
+  const slider = chart.getByRole('slider', { name: /^Latency threshold/ });
+  await expect(marks).toHaveCount(3);
+  await expect(slider).toHaveValue('20');
+  await slider.press('End');
+  await expect(marks).toHaveCount(0);
+  await slider.press('Home');
+  await expect(marks).toHaveCount(4);
+  await chart.getByRole('combobox', { name: 'Service' }).selectOption('Web');
+  await expect(marks.first()).toHaveAttribute('aria-label', /ms: 25/u);
+  await chart.getByRole('checkbox', { name: 'Show all' }).check();
+  await expect(marks).toHaveCount(8);
+  await expect(rich.locator('iframe')).toHaveCount(1);
+  await expect(rich.locator('pre').filter({ hasText: '"input":"file"' })).toBeVisible();
+  await expect(rich.locator('pre').filter({ hasText: 'length(datum.service)' })).toBeVisible();
+  await expect(rich.locator('pre').filter({ hasText: '"category":["red","blue"]' })).toBeVisible();
+});
+
 test('Wide formulas are reachable and scrollable by keyboard on narrow screens', async ({
   page
 }) => {
@@ -249,10 +411,7 @@ test('Wide formulas are reachable and scrollable by keyboard on narrow screens',
     .filter({ hasText: String.raw`\rule{40em}{0.2em}` })
     .locator('.markdown-math');
   await expect(wide).toBeVisible();
-  const invalid = reply
-    .locator('[data-code-block]')
-    .filter({ hasText: String.raw`\frac{missing}` });
-  await invalid.getByRole('button', { name: 'Copy code' }).focus();
+  await wide.locator('..').getByRole('button', { name: 'Copy code' }).focus();
   await page.keyboard.press('Tab');
   await expect(wide).toBeFocused();
   await expect(wide).toHaveAccessibleName('Math formula');

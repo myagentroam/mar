@@ -171,7 +171,7 @@ export const personalSettingsEnUS = {
       web: {
         title: 'Web interface',
         components:
-          'Vue · Vue I18n · xterm.js · docx-preview · Flyfish File Viewer · markdown-it · markdown-it-task-lists · highlight.js · CodeMirror · Lezer · Mermaid · KaTeX · PDF.js · DOMPurify · GitHub Markdown CSS'
+          'Vue · Vue I18n · xterm.js · docx-preview · Flyfish File Viewer · markdown-it · markdown-it-task-lists · highlight.js · CodeMirror · Lezer · Mermaid · Vega-Lite · KaTeX · PDF.js · DOMPurify · GitHub Markdown CSS'
       },
       server: {
         title: 'Server',

@@ -95,6 +95,90 @@
         String.raw`\rule{40em}{0.2em}`,
         '```'
       ].join('\n');
+      const values = [
+        { day: 1, ms: 18, service: 'API' },
+        { day: 2, ms: 80, service: 'API' },
+        { day: 3, ms: 33, service: 'API' },
+        { day: 4, ms: 51, service: 'API' },
+        { day: 1, ms: 25, service: 'Web' },
+        { day: 2, ms: 35, service: 'Web' },
+        { day: 3, ms: 24, service: 'Web' },
+        { day: 4, ms: 36, service: 'Web' }
+      ];
+      const axes = {
+        x: { field: 'day', type: 'quantitative', scale: { domain: [0, 5] } },
+        y: { field: 'ms', type: 'quantitative' }
+      };
+      const legendChart = {
+        $schema: 'https://vega.github.io/schema/vega-lite/v5.json',
+        data: { values },
+        mark: { type: 'point', filled: true, size: 100 },
+        params: [
+          { name: 'series', select: { type: 'point', fields: ['service'] }, bind: 'legend' }
+        ],
+        encoding: {
+          ...axes,
+          color: { field: 'service', type: 'nominal' },
+          opacity: { condition: { param: 'series', value: 1 }, value: 0.2 },
+          tooltip: [{ field: 'service' }, { field: 'ms' }]
+        }
+      };
+      const linkedChart = {
+        data: { values },
+        vconcat: [
+          {
+            height: 80,
+            mark: { type: 'line', point: true },
+            params: [{ name: 'range', select: { type: 'interval', encodings: ['x'] } }],
+            encoding: axes
+          },
+          { height: 90, mark: 'point', transform: [{ filter: { param: 'range' } }], encoding: axes }
+        ]
+      };
+      const fence = (language, spec) => `~~~${language}\n${JSON.stringify(spec)}\n~~~`;
+      const chartReply = [
+        fence('VEGA-LITE', legendChart),
+        fence('vega-lite', linkedChart),
+        fence('json', legendChart),
+        '~~~vega-lite\nNot valid JSON\n~~~',
+        fence('vega-lite', { ...legendChart, data: { url: '/never-fetch-chart-data' } }),
+        fence('vega-lite', { ...legendChart, mark: 'unsupported-mark' }),
+        `~~~vega-lite\n${JSON.stringify(legendChart)}`
+      ].join('\n\n');
+      const controlsChart = {
+        data: { values },
+        mark: { type: 'point', filled: true },
+        params: [
+          {
+            name: 'limit',
+            value: 20,
+            bind: { input: 'range', name: 'Latency threshold', min: 0, max: 100, step: 5 }
+          },
+          {
+            name: 'series',
+            value: 'API',
+            bind: { input: 'select', name: 'Service', options: ['API', 'Web'] }
+          },
+          { name: 'allServices', value: false, bind: { input: 'checkbox', name: 'Show all' } }
+        ],
+        transform: [{ filter: 'datum.ms >= limit && (allServices || datum.service === series)' }],
+        encoding: axes
+      };
+      const controlReply = [
+        fence('vega-lite', { ...controlsChart, config: { view: { stroke: null } } }),
+        fence('vega-lite', {
+          ...controlsChart,
+          params: [{ name: 'unsafe', bind: { input: 'file' } }]
+        }),
+        fence('vega-lite', {
+          ...controlsChart,
+          transform: [{ filter: 'length(datum.service) > 0' }]
+        }),
+        fence('vega-lite', {
+          ...controlsChart,
+          config: { range: { category: ['red', 'blue'] } }
+        })
+      ].join('\n\n');
       createApp({
         setup() {
           const code = ref(original);
@@ -107,14 +191,20 @@
           const tooltipOwner = ref('first');
           const tooltipRemoved = ref('');
           const imageOwner = ref('first');
-          const streamingReply = ref(query.has('streaming-mermaid') || query.has('math-reply'));
+          const streamingReply = ref(
+            query.has('streaming-mermaid') || query.has('math-reply') || query.has('chart-reply')
+          );
           const darkDiagrams = ref(false);
           const richContent = ref(
             query.has('markdown-diff')
               ? '```diff\n-old\n+new\n```'
               : query.has('math-reply')
-                ? `${content}\n\n${mathReply}`
-                : content
+                ? `${content}\n\n${mathReply}${query.has('with-chart') ? `\n\n${fence('vega-lite', legendChart)}` : ''}`
+                : query.has('chart-reply')
+                  ? chartReply
+                  : query.has('chart-controls')
+                    ? controlReply
+                    : content
           );
           let finishOriginalImage;
           const text = `@@ -1 +1 @@\n-${original}\n+${updated}\n`;
@@ -158,6 +248,7 @@
             copiedCode: 'Copied',
             diagramPreview: 'Mermaid diagram',
             mathPreview: 'Math formula',
+            chartPreview: 'Interactive chart',
             imageAttachment: 'Image',
             enlarge: (name) => `Enlarge ${name}`
           };

@@ -139,6 +139,38 @@ test('Conversation Markdown table and inline code follow the applied custom them
   expect(resolvedColorToHex(fill)).toBe('#cbded7');
 });
 
+test('A mounted reply chart follows edits to the active custom palette', async ({ page }) => {
+  await page.goto(
+    `${fixture.url}conversation-style.html?markdown-presentation&chart-theme&theme=daylight`
+  );
+  const title = page
+    .frameLocator('.assistant_message .markdown-vega-lite iframe')
+    .locator('.role-axis-title')
+    .getByText('count', { exact: true });
+  await expect(title).toBeVisible();
+  for (const color of ['#54236a', '#064c5c']) {
+    await page.evaluate(
+      async ({ origin, color }) => {
+        const { themePreferenceService } = await import(
+          `${origin}/packages/web-core/src/service/theme-preference-service.ts`
+        );
+        const theme = themePreferenceService();
+        const active = theme.customThemes.value.find(({ id }) => id === theme.theme.value);
+        const source = JSON.parse(
+          active?.source ?? theme.builtinSource('daylight', 'Chart palette')
+        );
+        source.colors['--mar-text-primary'] = color;
+        const saved = theme.saveCustomTheme(JSON.stringify(source), active?.id);
+        if (!active) theme.setTheme(saved.id);
+      },
+      { origin: new URL(fixture.url).origin, color }
+    );
+    await expect
+      .poll(async () => resolvedColorToHex(await title.evaluate((el) => getComputedStyle(el).fill)))
+      .toBe(color);
+  }
+});
+
 test('copying a user message with an image only copies the message text', async ({ page }) => {
   await grantClipboardPermissions(page.context());
   await page.goto(`${fixture.url}conversation-style.html?user-message-copy`);
