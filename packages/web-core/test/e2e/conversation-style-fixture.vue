@@ -313,23 +313,11 @@ async function copyFixtureMessage(text: string, done: () => void): Promise<void>
   done();
 }
 
-const previewChart = {
-  width: 240,
-  height: 120,
-  data: {
-    values: [
-      { day: '周一', count: 3 },
-      { day: '周二', count: 5 }
-    ]
-  },
-  mark: 'bar',
-  encoding: { x: { field: 'day', type: 'ordinal' }, y: { field: 'count', type: 'quantitative' } }
-};
 const previewReply = [
   '流程、计算公式和每日完成量如下。',
   '```mermaid\nflowchart LR\n  A[接收任务] --> B[核对结果]\n```',
   '```math\nE = \\frac{3 + 5}{2} = 4\n```',
-  `\`\`\`vega-lite\n${JSON.stringify(previewChart)}`
+  '```ui4a/tsx\nexport default function App() { return ('
 ].join('\n\n');
 
 if (streamingPreviewsFixture) {
@@ -342,20 +330,27 @@ if (streamingPreviewsFixture) {
           id: 'preview-reply',
           kind: 'assistant_message',
           status: 'IN_PROGRESS',
-          payload: { text: previewReply }
+          payload: { text: previewReply, phase: 'final_answer' }
         }
       ]
     }
   ];
 }
 
-function finishPreviewReply(): void {
+function updatePreviewReply(finished: boolean): void {
   const turn = turns.value[0]!;
   turns.value = [
     {
       ...turn,
       items: [
-        { ...turn.items[0]!, status: 'COMPLETED', payload: { text: `${previewReply}\n\`\`\`` } }
+        {
+          ...turn.items[0]!,
+          status: finished ? 'COMPLETED' : 'IN_PROGRESS',
+          payload: {
+            text: `${previewReply}<output>每日完成量</output>${finished ? '); }\n```' : ''}`,
+            phase: 'final_answer'
+          }
+        }
       ]
     }
   ];
@@ -418,20 +413,8 @@ if (markdownBlocksFixture) {
                   ...(new URL(location.href).searchParams.has('chart-theme')
                     ? [
                         '',
-                        '```vega-lite',
-                        JSON.stringify({
-                          data: {
-                            values: [
-                              { period: 1, count: 3 },
-                              { period: 2, count: 5 }
-                            ]
-                          },
-                          mark: 'bar',
-                          encoding: {
-                            x: { field: 'period', type: 'ordinal' },
-                            y: { field: 'count', type: 'quantitative' }
-                          }
-                        }),
+                        '```ui4a/tsx',
+                        'export default function App() { return <output>count</output>; }',
                         '```'
                       ]
                     : [])
@@ -977,9 +960,10 @@ function announceFixtureUpdate() {
       :rollback-enabled="historyActionsFixture"
       @initial-rendered="renderedVersion = $event"
     />
-    <button v-if="streamingPreviewsFixture" @click="finishPreviewReply">
-      Finish preview reply
-    </button>
+    <template v-if="streamingPreviewsFixture">
+      <button @click="updatePreviewReply(false)">Stream preview reply</button>
+      <button @click="updatePreviewReply(true)">Finish preview reply</button>
+    </template>
     <template v-if="loadingFixture">
       <button data-testid="load-lifecycle-history" @click="loadLifecycleHistory()">
         Load history

@@ -1,0 +1,158 @@
+type Input = { source: string; final: boolean; palette?: string | undefined };
+type Fence = {
+  body: HTMLElement;
+  input: Input;
+  attempted?: Input;
+  failed?: boolean;
+  holder?: HTMLElement;
+  running?: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+};
+
+const sameRender = (a: Input, b: Input) => a.source === b.source && a.palette === b.palette;
+const extendsSource = (source: string, previous: string) => source.startsWith(previous.trimEnd());
+
+/** Owns static fence fragments and schedules at most one render per fence at a time. */
+export function createStaticFencePreviews(
+  kind: 'mermaid' | 'math',
+  label: () => string,
+  render: (source: string, root: HTMLElement) => DocumentFragment | Promise<DocumentFragment>
+) {
+  const fences = new Map<HTMLElement, Fence>();
+  let overflow: ResizeObserver | undefined;
+
+  function setContent(holder: HTMLElement, content: DocumentFragment): void {
+    overflow ??= new ResizeObserver((entries) => {
+      for (const { target } of entries) {
+        const node = target.closest<HTMLElement>('[data-fence-view]');
+        if (!node) continue;
+        if (node.scrollWidth > node.clientWidth) {
+          node.tabIndex = 0;
+          node.setAttribute('role', 'group');
+          node.setAttribute('aria-label', label());
+        } else {
+          node.removeAttribute('tabindex');
+          node.removeAttribute('role');
+          node.removeAttribute('aria-label');
+        }
+      }
+    });
+    if (holder.firstElementChild) overflow.unobserve(holder.firstElementChild);
+    holder.replaceChildren(content);
+    overflow.observe(holder);
+    if (holder.firstElementChild) overflow.observe(holder.firstElementChild);
+  }
+
+  function clearView(block: HTMLElement, fence: Fence): void {
+    const holder = fence.holder;
+    if (holder) {
+      if (holder.firstElementChild) overflow?.unobserve(holder.firstElementChild);
+      overflow?.unobserve(holder);
+      holder.remove();
+      delete fence.holder;
+    }
+    delete block.dataset.fenceReady;
+    delete block.dataset.fenceFailed;
+    fence.body.hidden = false;
+  }
+
+  function remove(block: HTMLElement, fence: Fence): void {
+    fences.delete(block);
+    clearTimeout(fence.timer);
+    clearView(block, fence);
+  }
+
+  function schedule(root: HTMLElement, block: HTMLElement, fence: Fence): void {
+    if (fence.running) return;
+    const input = fence.input;
+    if (input.final) {
+      clearTimeout(fence.timer);
+      delete fence.timer;
+    }
+    if (fence.timer !== undefined) return;
+    if (fence.attempted && sameRender(input, fence.attempted)) {
+      if (input.final && fence.failed) {
+        clearView(block, fence);
+        block.dataset.fenceFailed = '';
+      }
+      return;
+    }
+    if (!input.final && !input.source.trim()) return;
+
+    async function run(): Promise<void> {
+      delete fence.timer;
+      const input = fence.input;
+      fence.running = true;
+      let content: DocumentFragment | undefined;
+      try {
+        if (input.source.trim()) content = await render(input.source, root);
+      } catch {
+        // A partial parse failure is not a failed fence; keep its last usable frame.
+      }
+      fence.running = false;
+      if (fences.get(block) !== fence || !root.contains(block)) return;
+      fence.attempted = input;
+      fence.failed = content === undefined;
+      const current = fence.input;
+      if (
+        content &&
+        input.palette === current.palette &&
+        (sameRender(input, current) ||
+          (!current.final && extendsSource(current.source, input.source)))
+      ) {
+        let holder = fence.holder;
+        if (!holder) {
+          holder = document.createElement('div');
+          holder.className = `markdown-${kind}`;
+          holder.dataset.fenceView = '';
+          fence.holder = holder;
+          block.append(holder);
+        }
+        setContent(holder, content);
+        fence.body.hidden = true;
+        block.dataset.fenceReady = '';
+      }
+      if (current !== input || fence.failed) schedule(root, block, fence);
+    }
+
+    // Show the first usable snapshot immediately; coalesce subsequent open-fence edits.
+    if (!input.final && fence.attempted) fence.timer = setTimeout(() => void run(), 100);
+    else void run();
+  }
+
+  function sync(root: HTMLElement | undefined, streaming: boolean, palette?: string): void {
+    const blocks = root?.querySelectorAll<HTMLElement>(`[data-fence-preview="${kind}"]`);
+    const current = new Set(blocks);
+    for (const [block, fence] of fences) if (!current.has(block)) remove(block, fence);
+    if (!root || !blocks) return;
+    for (const block of blocks) {
+      const body = block.querySelector<HTMLElement>('pre')!;
+      const input = {
+        source: body.querySelector('code')?.textContent ?? '',
+        final: !streaming || block.hasAttribute('data-fence-closed'),
+        palette
+      };
+      let fence = fences.get(block);
+      if (fence && (fence.body !== body || !extendsSource(input.source, fence.input.source))) {
+        remove(block, fence);
+        fence = undefined;
+      }
+      if (fence && sameRender(fence.input, input) && fence.input.final === input.final) continue;
+      delete block.dataset.fenceFailed;
+      if (!fence) {
+        fence = { body, input };
+        fences.set(block, fence);
+      }
+      fence.input = input;
+      schedule(root, block, fence);
+    }
+  }
+
+  return {
+    sync,
+    dispose() {
+      sync(undefined, false);
+      overflow?.disconnect();
+    }
+  };
+}

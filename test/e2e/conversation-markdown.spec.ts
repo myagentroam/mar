@@ -9,26 +9,24 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => fixture?.close());
 
-test('Streaming replies show preview placeholders without exposing fenced source', async ({
+test('Streaming replies reveal each ready preview without exposing fenced source', async ({
   page
 }, info) => {
   await page.setViewportSize({ width: 900, height: 780 });
   await page.goto(`${fixture.url}conversation-style.html?streaming-previews&theme=dark`);
   const reply = page.locator('.assistant_message .agent-markdown');
-  const placeholders = reply.locator('.mar-markdown-preview-placeholder:visible');
-  await expect(placeholders).toHaveText([
-    '正在加载Mermaid 图表…',
-    '正在加载数学公式…',
-    '正在加载交互图表…'
-  ]);
-  await expect(placeholders.first()).toHaveCSS('text-align', 'center');
-  await expect(placeholders.first().locator('..')).toHaveCSS('border-top-width', '0px');
+  const interactive = reply.locator('[data-fence-preview="interactive"]');
+  const output = reply.frameLocator('iframe').frameLocator('iframe').locator('output');
+  await expect(reply.locator('.markdown-mermaid svg')).toBeVisible();
+  await expect(reply.locator('.markdown-math math')).toBeVisible();
+  await expect(interactive).toBeHidden();
+  await expect(interactive).toHaveCSS('height', '0px');
   await expect(reply.locator('pre:visible')).toHaveCount(0);
-  await expect(reply.locator('iframe')).toHaveCount(0);
+  await expect(reply.locator('.markdown-interactive')).toBeHidden();
   await page.evaluate(() => document.fonts.ready);
   await reply.screenshot({ path: info.outputPath('preview-streaming.png') });
 
-  // The surrounding reply is quotable while it streams; the loading label is not reply text.
+  // The surrounding reply is still quotable while its previews are streaming.
   async function selectText(selector: string): Promise<void> {
     await reply
       .locator(selector)
@@ -45,14 +43,15 @@ test('Streaming replies show preview placeholders without exposing fenced source
   const quote = page.getByRole('button', { name: '引用', exact: true });
   await selectText(':scope > p');
   await expect(quote).toBeVisible();
-  await selectText('.mar-markdown-preview-placeholder');
-  await expect(quote).toHaveCount(0);
 
+  await page.getByRole('button', { name: 'Stream preview reply' }).click();
+  await expect(output).toBeVisible({ timeout: 15_000 });
+  await expect(interactive).toBeVisible();
+  await expect(reply.locator('pre:visible')).toHaveCount(0);
   await page.getByRole('button', { name: 'Finish preview reply' }).click();
   await expect(reply.locator('.markdown-mermaid svg')).toBeVisible();
   await expect(reply.locator('.markdown-math math')).toBeVisible();
-  await expect(reply.frameLocator('iframe').locator('svg.marks')).toBeVisible();
-  await expect(placeholders).toHaveCount(0);
+  await expect(output).toBeVisible();
   await expect(reply.locator('pre:visible')).toHaveCount(0);
   await reply.screenshot({ path: info.outputPath('preview-ready.png') });
 });
@@ -192,10 +191,11 @@ test('A mounted reply chart follows edits to the active custom palette', async (
     `${fixture.url}conversation-style.html?markdown-presentation&chart-theme&theme=daylight`
   );
   const title = page
-    .frameLocator('.assistant_message .markdown-vega-lite iframe')
-    .locator('.role-axis-title')
+    .frameLocator('.assistant_message .markdown-interactive iframe')
+    .frameLocator('iframe')
+    .locator('output')
     .getByText('count', { exact: true });
-  await expect(title).toBeVisible();
+  await expect(title).toBeVisible({ timeout: 15_000 });
   for (const color of ['#54236a', '#064c5c']) {
     await page.evaluate(
       async ({ origin, color }) => {
@@ -214,7 +214,9 @@ test('A mounted reply chart follows edits to the active custom palette', async (
       { origin: new URL(fixture.url).origin, color }
     );
     await expect
-      .poll(async () => resolvedColorToHex(await title.evaluate((el) => getComputedStyle(el).fill)))
+      .poll(async () =>
+        resolvedColorToHex(await title.evaluate((el) => getComputedStyle(el).color))
+      )
       .toBe(color);
   }
 });

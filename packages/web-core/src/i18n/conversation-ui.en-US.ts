@@ -290,7 +290,6 @@ export const conversationUiEnUS = {
       diagramPreview: 'Mermaid diagram',
       mathPreview: 'Math formula',
       chartPreview: 'Interactive chart',
-      pendingPreview: 'Loading {name}…',
       copiedMessage: 'Message copied',
       copyMessageFailed:
         'Copy failed. Try the browser’s native keyboard shortcut (Ctrl+C, ' +

@@ -17,15 +17,15 @@ export async function startCustomThemeFixture(
     import(webRequire.resolve('vite')),
     import(webRequire.resolve('@vitejs/plugin-vue'))
   ]);
-  const { markdownChartFramePlugin } = await import(
-    webRequire.resolve('@myagentroam/markdown-preview/build/chart-frame')
+  const { markdownPreviewFramePlugin } = await import(
+    webRequire.resolve('@myagentroam/markdown-preview/build/preview-frame')
   );
   const entries = typeof entry === 'string' ? [entry] : (entry ?? ['test/e2e/support/*.html']);
   const server = await createServer({
     root: productRoot,
     cacheDir: resolve(productRoot, `test/runs/theme-vite-${process.pid}-${randomUUID()}`),
     configFile: false,
-    plugins: [vue.default(), markdownChartFramePlugin()],
+    plugins: [vue.default(), markdownPreviewFramePlugin()],
     optimizeDeps: { entries: [...entries] },
     resolve: {
       alias: [

@@ -7,26 +7,35 @@
     ".": "./src/index.ts",
     "./document": "./src/MarkdownPreview.vue",
     "./rich": "./src/RichMarkdownPreview.vue",
-    "./build/chart-frame": "./scripts/chart-frame.ts",
+    "./build/preview-frame": "./scripts/preview-frame.ts",
     "./heading": "./src/util/markdown-heading.ts",
     "./url-segments": "./src/util/http-url-segments.ts"
   },
   "dependencies": {
+    "@babel/standalone": "7.29.18",
     "@myagentroam/mar-ui": "workspace:*",
     "dompurify": "^3.5.0",
     "katex": "^0.19.1",
     "markdown-it": "^15.0.3",
     "markdown-it-task-lists": "^2.1.1",
     "mermaid": "^11.17.1",
-    "vega": "6.4.2",
-    "vega-interpreter": "2.3.2",
-    "vega-lite": "6.5.0"
+    "morphdom": "2.7.8",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "react-is": "19.2.8",
+    "react-refresh": "0.18.0",
+    "recharts": "3.11.3",
+    "typescript": "5.9.3"
   },
   "peerDependencies": {
     "vue": "^3.5.46"
   },
   "devDependencies": {
+    "@types/babel__standalone": "7.1.9",
     "@types/markdown-it": "^14.1.2",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@types/react-refresh": "0.14.0",
     "esbuild": "^0.28.2"
   }
 }

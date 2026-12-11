@@ -52,13 +52,13 @@ describe('Intelligent UI prompt extension', () => {
     expect(rendered).toContain('`mermaid` diagrams over tables');
     expect(rendered).toContain('Tables for exact values or side-by-side comparisons');
     expect(rendered).toContain('`math` fences for equations and derivations');
-    expect(rendered).toContain('Interactive `vega-lite` charts over static charts or tables');
+    expect(rendered).toContain(
+      'Use `ui4a/tsx` fences for interactive visuals and local calculations. Use standard React with UI4A components or native HTML/SVG elements, whichever you are more familiar with. Rely on built-in styling.'
+    );
     expect(rendered).toContain(
       'Use syntax you already know; do not research syntax solely for presentation.'
     );
-    expect(rendered).toContain(
-      'If unsure, use a simpler format unless the user requested a specific one.'
-    );
+    expect(rendered).toContain('If unsure, simplify unless the user requested a specific format.');
     expect(withIntelligentUi(base, false)).toBe(base);
     expect(withIntelligentUi(undefined, undefined)).toBeUndefined();
   });

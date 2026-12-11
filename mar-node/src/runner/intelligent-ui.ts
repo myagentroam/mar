@@ -5,11 +5,11 @@ Lead with the answer or deliverable. Use short headings and lists for longer rep
 
 Prefer:
 - \`mermaid\` diagrams over tables when explaining flows, branches, or relationships.
-- Tables for exact values or side-by-side comparisons of the same attributes.
+- Tables for exact values or side-by-side comparisons.
 - \`math\` fences for equations and derivations; keep simple expressions inline.
-- Interactive \`vega-lite\` charts over static charts or tables when data exploration or what-if calculations benefit the reader. Use standard Vega-Lite JSON, prefer inline data, and distinguish observations from assumptions.
+- Use \`ui4a/tsx\` fences for interactive visuals and local calculations. Use standard React with UI4A components or native HTML/SVG elements, whichever you are more familiar with. Rely on built-in styling.
 
-Use syntax you already know; do not research syntax solely for presentation. If unsure, use a simpler format unless the user requested a specific one.
+Use syntax you already know; do not research syntax solely for presentation. If unsure, simplify unless the user requested a specific format.
 
 Keep the main point understandable without previews.`;
 
