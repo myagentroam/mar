@@ -509,3 +509,19 @@ test('Dark reply diagrams do not change the palette of file previews', async ({ 
     'rgba(0, 0, 0, 0)'
   );
 });
+
+test('A wide Mermaid reply scrolls locally and retains author-defined colors', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${fixture.url}${entry}?wide-mermaid`);
+  const diagram = page.locator('#rich .markdown-mermaid');
+  const node = diagram.locator('.node').filter({ hasText: 'Publish the approved result' });
+  await expect(node.locator('> rect.basic')).toHaveCSS('fill', 'rgb(213, 242, 223)');
+  await expect(diagram).toHaveAccessibleName('Mermaid diagram');
+  await diagram.focus();
+  await expect(diagram).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => diagram.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await page.setViewportSize({ width: 1400, height: 844 });
+  await expect(diagram).not.toHaveAttribute('tabindex');
+});

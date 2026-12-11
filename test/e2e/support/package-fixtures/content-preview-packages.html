@@ -97,6 +97,13 @@
         String.raw`\rule{40em}{0.2em}`,
         '```'
       ].join('\n');
+      const wideDiagram = [
+        '```mermaid',
+        'flowchart LR',
+        'A[Review the request] --> B[Check the draft] --> C[Publish the approved result]',
+        'style C fill:#d5f2df',
+        '```'
+      ].join('\n');
       const reactStart = [
         'import { useState } from "react";',
         'import { Button } from "$ui4a/ui";',
@@ -289,6 +296,8 @@
           const resolveImage = () => ({ path: 'sample.gif' });
           const imageResourceUrl = () => gif;
           const deferImage = () => true;
+          if (query.has('wide-mermaid')) richContent.value = wideDiagram;
+
           return () => [
             h('button', { onClick: () => (readOnly.value = false) }, 'Enable editing'),
             h('button', { onClick: () => (locale.value = 'zh-CN') }, 'Switch editor language'),

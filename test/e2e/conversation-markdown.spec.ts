@@ -9,6 +9,81 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => fixture?.close());
 
+test('Mermaid Gantt status labels keep contrast on their bars in both themes', async ({ page }) => {
+  for (const theme of ['daylight', 'dark']) {
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await page.goto(`${fixture.url}conversation-style.html?mermaid-style&gantt&theme=${theme}`);
+    const diagram = page.locator('.assistant_message .markdown-mermaid svg');
+    for (const [id, name] of [
+      ['draft', 'Draft specification and review'],
+      ['implementation', 'Implement release and validate'],
+      ['dependency', 'Resolve critical dependency']
+    ]) {
+      const bar = diagram.locator(`rect[id$="${id}"]`);
+      const label = diagram.getByText(name, { exact: true });
+      await expect(bar).toBeVisible();
+      await expect(label).toHaveClass(/\btaskText\b/);
+      const fill = await bar.evaluate((element) => getComputedStyle(element).fill);
+      const ink = await label.evaluate((element) => getComputedStyle(element).fill);
+      expect(contrast(fill, ink), `${theme}: ${id}`).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+});
+
+test('Mermaid defaults stay compact and readable in the conversation theme', async ({
+  page
+}, info) => {
+  for (const { theme, width, capture } of [
+    { theme: 'daylight', width: 900, capture: 'light' },
+    { theme: 'dark', width: 900, capture: 'dark' },
+    { theme: 'dark', width: 390, capture: 'mobile' }
+  ]) {
+    await page.setViewportSize({ width, height: 830 });
+    await page.goto(`${fixture.url}conversation-style.html?mermaid-style&theme=${theme}`);
+    const reply = page.locator('.assistant_message .agent-markdown');
+    const diagrams = reply.locator('.markdown-mermaid > svg');
+    await expect(diagrams).toHaveCount(2);
+
+    const flow = diagrams.first();
+    const rect = flow.locator('.node').filter({ hasText: 'Draft ready' }).locator('> rect.basic');
+    const decision = flow.locator('.node').filter({ hasText: 'Checks passed?' });
+    await expect(flow).toHaveCSS('font-size', '14px');
+    await expect(rect).toHaveCSS('rx', '8px');
+    await expect(flow.locator('.cluster > rect')).toHaveCSS('rx', '12px');
+    await expect(decision.locator('polygon')).toHaveCount(1);
+    await expect(flow.locator('.flowchart-link').first()).toHaveCSS('stroke-linecap', 'round');
+    const fill = await rect.evaluate((node) => getComputedStyle(node).fill);
+    const label = flow.locator('.node text').getByText('Draft ready', { exact: true });
+    await expect(label).toBeVisible();
+    const text = await label.evaluate((node) => getComputedStyle(node).fill);
+    expect(contrast(text, fill)).toBeGreaterThanOrEqual(4.5);
+
+    const actor = diagrams.last().locator('rect.actor').first();
+    await expect(actor).toHaveCSS('rx', '8px');
+    expect(Number(await actor.getAttribute('height'))).toBe(32);
+    await expect(diagrams.last().getByText('Start review', { exact: true })).toHaveCSS(
+      'font-size',
+      '14px'
+    );
+    const hasPageOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth
+    );
+    expect(hasPageOverflow).toBe(false);
+    await page.evaluate(() => document.fonts.ready);
+    await reply.screenshot({ path: info.outputPath(`mermaid-${capture}.png`) });
+    if (capture === 'dark') {
+      await page.getByRole('button', { name: 'Use custom diagram theme' }).click();
+      // A custom palette can change on the same base scheme without remounting the reply.
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+      await expect(rect).toHaveCSS('fill', 'rgb(37, 53, 47)');
+      await expect(flow.locator('.flowchart-link').first()).toHaveCSS(
+        'stroke',
+        'rgb(166, 191, 180)'
+      );
+    }
+  }
+});
+
 test('Streaming replies reveal each ready preview without exposing fenced source', async ({
   page
 }, info) => {

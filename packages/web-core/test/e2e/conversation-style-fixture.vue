@@ -66,6 +66,17 @@ const markdownPresentationFixture = new URL(location.href).searchParams.has(
 const markdownBlocksFixture =
   markdownPresentationFixture || new URL(location.href).searchParams.has('markdown-blocks');
 const streamingPreviewsFixture = new URL(location.href).searchParams.has('streaming-previews');
+const mermaidStyleFixture = new URL(location.href).searchParams.has('mermaid-style');
+function useMermaidSampleTheme(): void {
+  const theme = themes.saveCustomTheme(
+    JSON.stringify({
+      version: 1,
+      name: 'Mermaid sample',
+      colors: { '--mar-conversation-code': '#25352f', '--mar-text-muted': '#a6bfb4' }
+    })
+  );
+  themes.setTheme(theme.id);
+}
 const previewQuoteTarget: ComposerQuoteTarget = { capture: () => () => true };
 const userMessageCopyFixture = new URL(location.href).searchParams.has('user-message-copy');
 const goalReferencesFixture = new URL(location.href).searchParams.has('goal-references');
@@ -349,6 +360,60 @@ function updatePreviewReply(finished: boolean): void {
           payload: {
             text: `${previewReply}<output>每日完成量</output>${finished ? '); }\n```' : ''}`,
             phase: 'final_answer'
+          }
+        }
+      ]
+    }
+  ];
+}
+
+if (mermaidStyleFixture) {
+  turns.value = [
+    {
+      ...turns.value[0]!,
+      items: [
+        {
+          id: 'mermaid-style-reply',
+          kind: 'assistant_message',
+          status: 'COMPLETED',
+          payload: {
+            text: new URL(location.href).searchParams.has('gantt')
+              ? `\`\`\`mermaid
+gantt
+  dateFormat YYYY-MM-DD
+  section Release
+  Draft specification and review :done, draft, 2026-01-01, 30d
+  Implement release and validate :active, implementation, 2026-02-01, 30d
+  Resolve critical dependency :crit, dependency, 2026-03-04, 30d
+\`\`\``
+              : `## Review workflow
+
+Validate the draft before publishing. If review finds an issue, revise the draft and try again.
+
+\`\`\`mermaid
+flowchart TD
+  accTitle: Review workflow
+  A[Draft ready] --> B{Checks passed?}
+  subgraph R[Review loop]
+    B -->|Revise| C[Apply feedback]
+    C --> B
+  end
+  B -->|Approve| D(Publish result)
+\`\`\`
+
+## Delivery sequence
+
+The workbench shows the result only after the runner confirms completion.
+
+\`\`\`mermaid
+sequenceDiagram
+  accTitle: Delivery sequence
+  participant W as Workbench
+  participant N as Node
+  W->>N: Start review
+  Note right of N: Validate draft
+  N-->>W: Result ready
+\`\`\``
           }
         }
       ]
@@ -832,7 +897,10 @@ function announceFixtureUpdate() {
 <template>
   <main
     class="conversation-style-fixture"
-    :class="{ 'is-markdown-presentation': markdownPresentationFixture || streamingPreviewsFixture }"
+    :class="{
+      'is-markdown-presentation':
+        markdownPresentationFixture || streamingPreviewsFixture || mermaidStyleFixture
+    }"
   >
     <button
       v-if="performanceFixture"
@@ -842,7 +910,7 @@ function announceFixtureUpdate() {
       Update performance
     </button>
     <section
-      v-if="!historyActionsFixture && !markdownBlocksFixture"
+      v-if="!historyActionsFixture && !markdownBlocksFixture && !mermaidStyleFixture"
       aria-label="Notifications fixture"
     >
       <WorkbenchActivityCenter :service="notifications" :uploads="[]" :status-label="String" />
@@ -1042,7 +1110,10 @@ function announceFixtureUpdate() {
         Start next round
       </button>
     </template>
-    <section v-if="!markdownBlocksFixture" class="scroll-sample">
+    <button v-if="mermaidStyleFixture" @click="useMermaidSampleTheme">
+      Use custom diagram theme
+    </button>
+    <section v-if="!markdownBlocksFixture && !mermaidStyleFixture" class="scroll-sample">
       <ConversationScroll
         :has-older="false"
         :loading-initial="false"
@@ -1064,7 +1135,8 @@ function announceFixtureUpdate() {
         !detailSurfaceFixture &&
         !markdownBlocksFixture &&
         !goalReferencesFixture &&
-        !binaryAttachmentFixture
+        !binaryAttachmentFixture &&
+        !mermaidStyleFixture
       "
       v-model:input="input"
       placeholder="Message"

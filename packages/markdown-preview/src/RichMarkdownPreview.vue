@@ -362,9 +362,9 @@ const html = computed(() => {
 const diagrams = createStaticFencePreviews(
   'mermaid',
   () => props.labels.diagramPreview,
-  async (source) => {
+  async (source, root) => {
     const render = await loadMarkdownDiagramRenderer();
-    return render(source, props.darkDiagrams);
+    return render(source, props.darkDiagrams, root);
   }
 );
 const formulas = createStaticFencePreviews(
@@ -994,6 +994,10 @@ function onLinkClick(event: MouseEvent): void {
 
 .agent-markdown :deep(.agent-markdown-code > .markdown-mermaid) {
   text-align: center;
+}
+
+.agent-markdown :deep(.markdown-mermaid > svg) {
+  min-inline-size: var(--mar-diagram-readable-width, 0);
 }
 
 .agent-markdown :deep(.markdown-math > .katex-display) {
