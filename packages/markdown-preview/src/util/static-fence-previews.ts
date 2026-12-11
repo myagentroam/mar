@@ -105,6 +105,7 @@ export function createStaticFencePreviews(
           holder = document.createElement('div');
           holder.className = `markdown-${kind}`;
           holder.dataset.fenceView = '';
+          if (kind === 'mermaid') holder.dataset.fenceReveal = '';
           fence.holder = holder;
           block.append(holder);
         }

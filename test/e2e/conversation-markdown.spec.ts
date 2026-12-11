@@ -11,6 +11,27 @@ test.afterAll(async () => fixture?.close());
 
 // @test-covers packages/web-core/src/view/conversation/StandaloneFencePreviewPage.vue
 // @test-covers packages/web-core/src/service/standalone-fence-preview.ts
+test('Mermaid and React previews fade in once and honor reduced motion', async ({ page }) => {
+  for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+    await page.emulateMedia({ reducedMotion });
+    await page.goto(`${fixture.url}conversation-style.html?standalone-fences&theme=dark`);
+    const reply = page.locator('.assistant_message .agent-markdown');
+    const diagram = reply.locator('.markdown-mermaid[data-fence-reveal]');
+    const react = reply.locator('.markdown-interactive[data-fence-reveal]');
+    await expect(diagram.locator('svg')).toBeVisible();
+    await expect(react.frameLocator('iframe').frameLocator('iframe').locator('output')).toBeVisible(
+      { timeout: 15_000 }
+    );
+    const expectedDuration = reducedMotion === 'reduce' ? '0s' : '0.2s';
+    await expect(diagram).toHaveCSS('animation-duration', expectedDuration);
+    await expect(react).toHaveCSS('animation-duration', expectedDuration);
+    if (reducedMotion === 'reduce') {
+      await expect(diagram).toHaveCSS('animation-name', 'none');
+      await expect(react).toHaveCSS('animation-name', 'none');
+    }
+  }
+});
+
 test('Mermaid and React play actions open independent previews without sharing state', async ({
   page,
   context

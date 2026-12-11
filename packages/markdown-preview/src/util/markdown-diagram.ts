@@ -137,12 +137,6 @@ export function loadMarkdownDiagramRenderer(): Promise<DiagramRenderer> {
           USE_PROFILES: { svg: true, svgFilters: true },
           RETURN_DOM_FRAGMENT: true
         });
-        // Let narrow replies scroll rather than shrinking a wide diagram's text below 12px.
-        const root = diagram.querySelector('svg');
-        const width = root?.viewBox.baseVal.width;
-        if (root && width && Number.isFinite(width)) {
-          root.style.setProperty('--mar-diagram-readable-width', `${(width * 12) / 14}px`);
-        }
         return diagram;
       });
       tail = result.then(

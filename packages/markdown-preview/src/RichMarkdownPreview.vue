@@ -541,6 +541,7 @@ watch(
           holder,
           props.labels.chartPreview,
           () => {
+            holder.dataset.fenceReveal = '';
             block.dataset.fenceReady = '';
             block.querySelector('pre')?.setAttribute('hidden', '');
           },
@@ -1034,12 +1035,35 @@ function onLinkClick(event: MouseEvent): void {
   padding-block-start: var(--markdown-copy-size);
 }
 
+@keyframes agent-markdown-fence-reveal {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.agent-markdown :deep([data-fence-ready] > .markdown-mermaid[data-fence-reveal]),
+.agent-markdown :deep([data-fence-ready] > .markdown-interactive[data-fence-reveal]) {
+  animation: agent-markdown-fence-reveal var(--mar-motion-duration-fast, 180ms) ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-markdown :deep([data-fence-ready] > .markdown-mermaid[data-fence-reveal]),
+  .agent-markdown :deep([data-fence-ready] > .markdown-interactive[data-fence-reveal]) {
+    animation: none;
+  }
+}
+
 .agent-markdown :deep(.agent-markdown-code > .markdown-mermaid) {
   text-align: center;
 }
 
 .agent-markdown :deep(.markdown-mermaid > svg) {
-  min-inline-size: var(--mar-diagram-readable-width, 0);
+  max-width: 100%;
+  height: auto;
 }
 
 .agent-markdown :deep(.markdown-math > .katex-display) {
