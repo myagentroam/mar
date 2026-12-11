@@ -2,6 +2,7 @@ import { createTooltipApp as createApp } from './tooltip-app.js';
 import { computed, h, ref } from 'vue';
 import { MarDatePicker } from '@myagentroam/mar-ui/date-picker';
 import { MarInputNumber } from '@myagentroam/mar-ui/input-number';
+import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import '../../src/styles.css';
 import MarIcon from '../../../mar-ui/icons/MarIcon.vue';
@@ -12,6 +13,7 @@ import WorkspaceSessionList from '../../src/view/workspace/WorkspaceSessionList.
 import WorkspaceGitChanges from '../../src/view/workspace/WorkspaceGitChanges.vue';
 import WorkspaceGitHistory from '../../src/view/workspace/WorkspaceGitHistory.vue';
 import { changeKey, createWorkspaceGitService } from '../../src/service/workspace-git-service.js';
+import { gitChangesViewPreferenceService } from '../../src/service/git-changes-view-preference-service.js';
 import { createScopedHttpService } from '../../src/service/scoped-http-service.js';
 import MailTemplateManagement from '../../src/view/settings/MailTemplateManagement.vue';
 import UsageStatisticsSettings from '../../src/view/settings/UsageStatisticsSettings.vue';
@@ -22,13 +24,19 @@ import { createConversationScrollService } from '../../src/service/conversation-
 import ConversationWorkProcess from '../../src/view/conversation/ConversationWorkProcess.vue';
 import QuickOpenDialog from '../../src/view/workspace/QuickOpenDialog.vue';
 import WorkbenchNavigation from '../../src/view/workbench/WorkbenchNavigation.vue';
+import WorkbenchNotes from '../../src/view/workbench/notes/WorkbenchNotes.vue';
 import { consoleKeyboardShortcutService } from '../../src/service/console-keyboard-shortcut-service.js';
 import ComposerToolbar from '../../src/view/composer/ComposerToolbar.vue';
 import ComposerAttachments from '../../src/view/composer/ComposerAttachments.vue';
 import { createWorkbenchNotificationService } from '../../src/service/workbench-notification-service.js';
 import { createWebPerformanceDiagnostics } from '../../src/service/web-performance-diagnostic-service.js';
+import type { OpenWorkbenchNodeStream } from '../../src/service/workbench-node-connection-service.js';
+import { encodeTerminalMessage } from '@myagentroam/protocol';
+import { NodeStream } from '@myagentroam/protocol/node-stream';
+import { writeTerminalRecord } from '@myagentroam/protocol/terminal-stream';
 import type {
   PersonalUsageOverview,
+  PersonalUsageRecords,
   RecentRun,
   ServerNotification,
   UsageTotals
@@ -38,6 +46,8 @@ import AgentMarkdown from '../../src/view/conversation/AgentMarkdown.vue';
 import { i18n, localePreferenceService } from '../../src/service/locale-preference-service.js';
 import { themePreferenceService } from '../../src/service/theme-preference-service.js';
 import type { NodeSummary, Workspace } from '../../src/model/workbench.js';
+import { automationClient } from '../../src/service/automation-client.js';
+import AutomationWebhookSettings from '../../src/view/automation/AutomationWebhookSettings.vue';
 
 localePreferenceService().setLocale(
   new URL(location.href).searchParams.get('locale') === 'zh-CN' ? 'zh-CN' : 'en-US'
@@ -108,6 +118,35 @@ document.addEventListener('keydown', consoleKeyboardShortcutService.handle, { ca
 const app = createApp({
   setup() {
     const captureRenderAnchor = createConversationScrollService().captureRenderAnchor;
+    if (new URL(location.href).searchParams.has('visibility-controls')) {
+      const client = automationClient(async <T>(path: string) => {
+        if (path.includes('/reveal?')) return { secret: 'fixture-secret' } as T;
+        if (path.includes('/secrets?')) {
+          return {
+            secrets: [{ id: 'fixture', name: 'Fixture', createdAt: 1796947200000 }]
+          } as T;
+        }
+        throw new Error(`Unexpected automation request: ${path}`);
+      });
+      const taskKey = { id: 'task', nodeId: 'host', workspaceId: 'project' };
+      return () =>
+        h('main', { 'data-testid': 'visibility-controls', style: { maxWidth: '640px' } }, [
+          h(MarInput, {
+            type: 'password',
+            modelValue: 'fixture-password',
+            showPassword: true,
+            placeholder: 'Example password'
+          }),
+          h(AutomationWebhookSettings, {
+            taskKey,
+            client,
+            supported: true,
+            manageable: true,
+            enabled: true,
+            saving: false
+          })
+        ]);
+    }
     if (new URL(location.href).searchParams.has('git-history-icons')) {
       const service = createWorkspaceGitService({
         http: createScopedHttpService({
@@ -125,6 +164,8 @@ const app = createApp({
       return () => h('main', { style: 'max-width:360px' }, [h(WorkspaceGitHistory, { service })]);
     }
     if (new URL(location.href).searchParams.has('git-change-icons')) {
+      // Compare file rows directly, independent of the user's expandable tree preference.
+      gitChangesViewPreferenceService().setMode('flat');
       const manyChanges = new URL(location.href).searchParams.has('many-changes');
       const entry = {
         repositoryPath: '',
@@ -197,6 +238,7 @@ const app = createApp({
         worktreesTruncated: ref(false),
         discoveryErrors: ref([]),
         changesRefreshing,
+        headRestoreSupported: ref(true),
         changesFetchFailed: ref(false),
         changesError: ref(false),
         changesFailureCause: ref(undefined),
@@ -439,6 +481,7 @@ const app = createApp({
     if (new URL(location.href).searchParams.has('navigation')) {
       const mobile = new URL(location.href).searchParams.has('mobile');
       const resources = new URL(location.href).searchParams.has('resources');
+      const fullNavigation = new URL(location.href).searchParams.get('navigation') === 'full';
       const mobileUtilityPanel = ref<'recent-sessions' | 'notifications'>();
       const count = Number(new URL(location.href).searchParams.get('count') ?? 6);
       let unread = new URL(location.href).searchParams.has('unread');
@@ -493,40 +536,57 @@ const app = createApp({
       const diagnostics = createWebPerformanceDiagnostics();
       return () =>
         h('div', [
-          h(WorkbenchNavigation, {
-            webVersion: 'test',
-            view: resources ? 'nodes' : 'conversations',
-            navigationItems: [
-              { id: 'nodes', label: 'Work' },
-              { id: 'conversations', label: 'Conversations' },
-              { id: 'management', label: 'Management' },
-              { id: 'settings', label: 'Settings' }
-            ],
-            settingsSection: 'account',
-            settingsItems: [],
-            managementSection: 'overview',
-            managementItems: [],
-            sidebarCollapsed: !resources,
-            mobileSidebarOpen: true,
-            sidebarContentVisible: resources,
-            nodes: [],
-            expandedNodeIds: [],
-            workspaceTarget: undefined,
-            draggingWorkspace: undefined,
-            loading: false,
-            nodeLabel: () => '',
-            workspaceLabel: () => '',
-            workspaces: () => [],
-            mobileViewport: mobile,
-            mobileUtilityPanel: mobileUtilityPanel.value,
-            onSelectMobileUtilityPanel: (panel: typeof mobileUtilityPanel.value) => {
-              mobileUtilityPanel.value = panel;
+          h(
+            WorkbenchNavigation,
+            {
+              webVersion: 'test',
+              view: resources ? 'nodes' : 'conversations',
+              navigationItems: [
+                { id: 'nodes', label: 'Work' },
+                ...(fullNavigation ? [{ id: 'automations' as const, label: 'Automations' }] : []),
+                { id: 'conversations', label: 'Conversations' },
+                { id: 'management', label: 'Management' },
+                { id: 'settings', label: 'Settings' }
+              ],
+              settingsSection: 'account',
+              settingsItems: [],
+              managementSection: 'overview',
+              managementItems: [],
+              sidebarCollapsed: !resources,
+              mobileSidebarOpen: true,
+              sidebarContentVisible: resources,
+              nodes: [],
+              expandedNodeIds: [],
+              workspaceTarget: undefined,
+              draggingWorkspace: undefined,
+              loading: false,
+              nodeLabel: () => '',
+              workspaceLabel: () => '',
+              workspaces: () => [],
+              mobileViewport: mobile,
+              mobileUtilityPanel: mobileUtilityPanel.value,
+              onSelectMobileUtilityPanel: (panel: typeof mobileUtilityPanel.value) => {
+                mobileUtilityPanel.value = panel;
+              },
+              notificationService: service,
+              performanceDiagnostics: diagnostics,
+              uploads: [],
+              uploadStatusLabel: () => ''
             },
-            notificationService: service,
-            performanceDiagnostics: diagnostics,
-            uploads: [],
-            uploadStatusLabel: () => ''
-          }),
+            fullNavigation
+              ? {
+                  notes: () =>
+                    h(WorkbenchNotes, {
+                      accountId: 1,
+                      mobile,
+                      liveConnected: false,
+                      request: async () => {
+                        throw new Error('Notes must not fetch until opened');
+                      }
+                    })
+                }
+              : undefined
+          ),
           ...(new URL(location.href).searchParams.has('terminal-boundary')
             ? [
                 h(TerminalDock, {
@@ -648,12 +708,26 @@ const app = createApp({
                   : [])
               ]
             },
-            direct: {
-              attach: async ({ onAttached }: { onAttached: () => void }) => {
-                onAttached();
-                return { send() {}, dispose() {} };
-              }
-            },
+            openStream: (async (_nodeId, request) => {
+              if (request.kind !== 'terminal') throw new Error('Expected a terminal stream');
+              const stream = new NodeStream(
+                1,
+                async () => {},
+                () => {}
+              );
+              stream.receive({
+                type: 'DATA',
+                streamId: stream.id,
+                bytes: writeTerminalRecord(
+                  encodeTerminalMessage({
+                    type: 'attach',
+                    terminalId: request.terminalId,
+                    afterSequence: 0
+                  })
+                )
+              });
+              return stream;
+            }) satisfies OpenWorkbenchNodeStream,
             nodeOsRelease: undefined,
             visible: true,
             mobileMode: compareTabs ? window.innerWidth <= 767 : true,
@@ -688,10 +762,38 @@ const app = createApp({
         models: [],
         coverage: 'observed-only'
       };
+      const records: PersonalUsageRecords = {
+        total: '2',
+        page: 1,
+        nextCursor: null,
+        records: ['Z - Latest model', 'A - Earlier model'].map((actualModel, index) => {
+          const endedAt = now - (index + 1) * 60_000;
+          return {
+            schemaVersion: 1,
+            ledgerId: `ledger-${index}`,
+            recordId: `record-${index}`,
+            requestId: `request-${index}`,
+            revision: 1,
+            scopeId: '00000000-0000-4000-8000-000000000001',
+            runner: 'mar-agent',
+            sessionId: 'session-1',
+            runId: 'run-1',
+            actualModel,
+            purpose: 'conversation',
+            agentRole: 'root',
+            startedAt: endedAt - 1000,
+            endedAt,
+            state: 'succeeded',
+            mode: 'conversation',
+            coverage: 'request',
+            totalTokens: '2'
+          };
+        })
+      };
       return () =>
         h(UsageStatisticsSettings, {
           request: async <T>(path: string) =>
-            (path.includes('/overview?') ? overview : { records: [], total: '0', page: 1 }) as T
+            (path.includes('/overview?') ? overview : records) as T
         });
     }
     const query = ref('');
@@ -748,6 +850,7 @@ const app = createApp({
               searchSupported: true,
               searchQuery: query.value,
               searching: new URL(location.href).searchParams.has('busy'),
+              searchReady: new URL(location.href).searchParams.has('busy'),
               refreshing: false,
               workspaceManageable: true,
               request: async <T>() => ({}) as T,

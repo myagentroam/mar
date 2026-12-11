@@ -4,7 +4,14 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.beforeAll(async () => {
-  fixture = await startCustomThemeFixture();
+  // Scan only the fixtures used here so unrelated imports cannot trigger a mid-test Vite reload.
+  fixture = await startCustomThemeFixture([
+    'test/e2e/support/icon-system.html',
+    'test/e2e/support/file-tree.html',
+    'test/e2e/support/workspace-tabs.html',
+    'test/e2e/support/file-tabs.html',
+    'test/e2e/support/visual-alignment.html'
+  ]);
 });
 test.afterAll(async () => {
   await fixture?.close();
@@ -222,6 +229,7 @@ test('Git Changes keeps the Watch retry control focused until recovery', async (
   await page.goto(`${fixture.url}icon-system.html?git-change-icons=1&watch-retry=1`);
   const changes = page.locator('.current-changes');
   const retry = changes.locator('.changes-read-state button');
+  await expect(retry).toBeVisible();
   await retry.focus();
   await page.keyboard.press('Enter');
   await expect(retry).toBeFocused();
@@ -302,11 +310,12 @@ for (const theme of ['dark', 'light']) {
     await page.goto(`${fixture.url}icon-system.html?git-change-icons=1&theme=${theme}`);
     const restore = page.locator('.change-restore').first();
     const glyph = restore.locator('[data-mar-icon="undo"]');
+    const rowIconSize = '12px';
     await expect(glyph).toBeVisible();
-    await expect(glyph).toHaveCSS('width', '14px');
+    await expect(glyph).toHaveCSS('width', rowIconSize);
     await expect(glyph).toHaveCSS('animation-name', 'none');
     const desktopBounds = await glyph.boundingBox();
-    await expect(page.locator('.change-status')).toHaveText([
+    await expect(page.locator('.change-status-group > *')).toHaveText([
       'M',
       'W',
       'M',
@@ -319,9 +328,8 @@ for (const theme of ['dark', 'light']) {
 
     for (const width of [1280, 320, 390]) {
       await page.setViewportSize({ width, height: 844 });
-      await expect(glyph).toHaveCSS('width', '14px');
-      await expect(glyph).toHaveCSS('height', '14px');
-      await expect(restore.locator('[data-mar-icon="undo"]')).toHaveCSS('width', '14px');
+      await expect(glyph).toHaveCSS('width', rowIconSize);
+      await expect(glyph).toHaveCSS('height', rowIconSize);
       const refresh = page.getByRole('button', { name: 'Refresh Git changes', exact: true });
       const refreshGlyph = refresh.locator('[data-mar-icon="refresh"]');
       const metadataBorder = theme === 'dark' ? 'rgb(71, 71, 71)' : 'rgb(185, 202, 223)';
@@ -352,19 +360,24 @@ for (const theme of ['dark', 'light']) {
       expect(bounds.height).toBeGreaterThanOrEqual(18);
       const columns = await page.locator('.change-entry').evaluateAll((rows) =>
         rows.map((row) => {
-          const cells = Array.from(row.querySelectorAll<HTMLElement>('.change-status'));
+          const cells = Array.from(row.querySelectorAll<HTMLElement>('.change-status-group > *'));
           const status = cells.map((cell) => {
             const box = cell.getBoundingClientRect();
             return { x: box.x, width: box.width, font: getComputedStyle(cell).fontFamily };
           });
-          const graphic = row.querySelector('svg[data-mar-icon="undo"]')!.getBoundingClientRect();
+          const control = row.querySelector('.change-restore')!.getBoundingClientRect();
+          const graphic = row.querySelector('.change-restore svg')!.getBoundingClientRect();
           const state = cells[1]!.getBoundingClientRect();
-          return { status, gap: graphic.left - state.right };
+          return {
+            status,
+            gap: control.left - state.right,
+            centerOffset: graphic.left + graphic.width / 2 - (control.left + control.width / 2)
+          };
         })
       );
       for (const column of columns) {
-        expect(column.gap).toBeGreaterThanOrEqual(3);
-        expect(column.gap).toBeLessThanOrEqual(6.5);
+        expect(column.gap).toBeCloseTo(3, 1);
+        expect(column.centerOffset).toBeCloseTo(0, 1);
         for (const [index, cell] of column.status.entries()) {
           expect(cell.font).toMatch(/monospace/);
           expect(cell.width).toBeCloseTo(columns[0]!.status[0]!.width, 1);
@@ -374,7 +387,7 @@ for (const theme of ['dark', 'light']) {
       await restore.focus();
       await expect(restore).toBeFocused();
       await restore.hover();
-      await expect(glyph).toHaveCSS('width', '14px');
+      await expect(glyph).toHaveCSS('width', rowIconSize);
       await page.locator('.current-changes').screenshot({
         path: testInfo.outputPath(`git-change-icons-${theme}-${width}.png`)
       });
@@ -384,10 +397,16 @@ for (const theme of ['dark', 'light']) {
     const controlBeforeLoading = (await restore.boundingBox())!;
     await page.getByRole('button', { name: 'Show restore loading', exact: true }).click();
     await expect(restore).toBeDisabled();
-    await expect(restore.locator('[data-mar-icon="loading-action"]')).toHaveCSS('width', '14px');
+    await expect(restore.locator('[data-mar-icon="loading-action"]')).toHaveCSS(
+      'width',
+      rowIconSize
+    );
     await expect(restore.locator('[data-mar-icon="undo"]')).toHaveCount(0);
     await expect(page.locator('.change-restore').nth(1)).toBeDisabled();
-    await expect(page.locator('.change-restore').nth(1).locator('svg')).toHaveCSS('width', '14px');
+    await expect(page.locator('.change-restore').nth(1).locator('svg')).toHaveCSS(
+      'width',
+      rowIconSize
+    );
     const loadingBounds = (await restore.locator('svg').boundingBox())!;
     // Rotation changes the bounding box, but must not move the icon's center or button layout.
     expect(loadingBounds.x + loadingBounds.width / 2).toBeCloseTo(
@@ -775,8 +794,11 @@ for (const theme of ['dark', 'light']) {
       if (mobile) {
         await expect(attachment).toHaveCSS('width', '16px');
         await expect(attachment).toHaveCSS('height', '16px');
-        await expect(copy).toHaveCSS('width', '18px');
-        await expect(copy).toHaveCSS('height', '18px');
+        // Message footer glyphs are compact beside the timestamp, with a full-size touch target.
+        await expect(copy).toHaveCSS('width', '13px');
+        await expect(copy).toHaveCSS('height', '13px');
+        await expect(copy.locator('..')).toHaveCSS('width', '36px');
+        await expect(copy.locator('..')).toHaveCSS('height', '36px');
         await expect(edit.locator('.mar-icon')).toHaveCSS('width', '12px');
         await expect(edit.locator('.mar-icon')).toHaveCSS('height', '12px');
         await expect(edit.locator('.mar-ui-button__icon')).toHaveCSS('width', '12px');
@@ -864,13 +886,16 @@ for (const theme of ['dark', 'light']) {
       await expect.poll(extraSendSurface).toBe('none');
       await page.keyboard.press('Enter');
       await expect(page.getByTestId('sends')).toHaveText('1');
-      // Rotation changes the painted bounds, not the icon's layout size.
+      // The rotating pending star is intentionally smaller than the resting paper plane.
       const pendingSize = await pending.evaluate((graphic) => {
         const style = getComputedStyle(graphic);
         return { width: parseFloat(style.width), height: parseFloat(style.height) };
       });
-      expect(pendingSize.width).toBeCloseTo(expectedPrimary, 1);
-      expect(pendingSize.height).toBeCloseTo(expectedPrimary, 1);
+      expect(pendingSize.width).toBeCloseTo(expectedPrimary * 0.8, 1);
+      expect(pendingSize.height).toBeCloseTo(expectedPrimary * 0.8, 1);
+      const pendingButton = (await send.boundingBox())!;
+      expect(pendingButton.width).toBeCloseTo(sendBox.width, 1);
+      expect(pendingButton.height).toBeCloseTo(sendBox.height, 1);
       if (width !== 360) {
         await page.screenshot({
           path: testInfo.outputPath(`sending-${theme}-${mobile ? 'mobile' : 'desktop'}.png`)
@@ -994,10 +1019,12 @@ for (const mobile of [false, true]) {
     );
     const recent = page.locator('.activity-center-trigger');
     await expect(recent).toHaveAttribute('aria-expanded', 'false');
+    const work = page.getByRole('button', { name: 'Work', exact: true });
+    if (!mobile) await work.focus();
     for (const modifier of ['Control', 'Meta']) {
       await page.keyboard.press(`${modifier}+Shift+E`);
       await expect(recent).toHaveAttribute('aria-expanded', 'true');
-      if (!mobile) await expect(recent).toBeFocused();
+      if (!mobile) await expect(work).toBeFocused();
       const repeated = await page.evaluate(() => {
         const event = new KeyboardEvent('keydown', {
           key: 'E',
@@ -1137,14 +1164,14 @@ for (const mobile of [false, true]) {
 
 for (const width of [390, 1280]) {
   for (const theme of ['dark', 'light']) {
-    test(`Conversation navigation uses a dedicated themed icon: ${theme} ${width}`, async ({
+    test(`Navigation group keeps dedicated themed icons and matched outer strokes: ${theme} ${width}`, async ({
       page
     }, testInfo) => {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(
-        `${fixture.url}icon-system.html?navigation=1&theme=${theme}${width === 390 ? '&mobile=1' : ''}`
+        `${fixture.url}icon-system.html?navigation=full&theme=${theme}${width === 390 ? '&mobile=1' : ''}`
       );
-      const rail = page.locator('.activity-rail nav');
+      const rail = page.locator('.activity-rail');
       const chat = rail.getByRole('button', { name: 'Conversations', exact: true });
       const icon = chat.locator('svg[data-mar-icon="conversation-mode"]');
       await expect(chat).toHaveAttribute('aria-current', 'page');
@@ -1159,9 +1186,147 @@ for (const width of [390, 1280]) {
         'stroke',
         await chat.evaluate((el) => getComputedStyle(el).color)
       );
-      await chat.screenshot({ path: testInfo.outputPath('conversation-icon.png') });
+      const notes = rail.getByRole('button', { name: 'Notes', exact: true });
+      const diagnostics = rail.getByRole('button', { name: 'Web performance diagnostics' });
+      const help = rail.getByRole('link', { name: 'Help', exact: true });
+      await expect(notes.locator('[data-mar-icon="sticky-note"]')).toBeVisible();
+      if (width === 390) {
+        await expect(diagnostics).toHaveCount(0);
+        await expect(help).toHaveCount(0);
+      } else {
+        await expect(diagnostics.locator('[data-mar-icon="info"]')).toBeVisible();
+        const helpIcon = help.locator('[data-mar-icon="help"]');
+        await expect(helpIcon).toBeVisible();
+        await expect(helpIcon).toHaveCSS('stroke-width', '1.75px');
+      }
+      const group = rail.locator(
+        'button.nav-menu-button > svg.mar-icon, button.nav-menu-button .nav-item-content > svg.mar-icon, .activity-center-trigger > svg.mar-icon'
+      );
+      await expect(group).toHaveCount(width === 390 ? 7 : 8);
+      // The lightning keeps its own width even though it now matches the menu default.
+      await expect(rail.locator('[data-mar-icon="automation"] path').last()).toHaveAttribute(
+        'stroke-width',
+        '1.55'
+      );
+      const strokes = await group.evaluateAll((icons) =>
+        icons.map((icon) => ({
+          name: icon.getAttribute('data-mar-icon'),
+          width: icon.getBoundingClientRect().width,
+          strokes: [...icon.querySelectorAll<SVGGraphicsElement>('path, rect, circle')]
+            .filter((part) => getComputedStyle(part).stroke !== 'none')
+            .map((part) => {
+              const matrix = part.getScreenCTM()!;
+              return (
+                parseFloat(getComputedStyle(part).strokeWidth) * Math.hypot(matrix.a, matrix.b)
+              );
+            })
+        }))
+      );
+      for (const { name, width: iconWidth, strokes: parts } of strokes) {
+        if (name !== 'sticky-note' && name !== 'info') expect(iconWidth, name ?? '').toBe(22);
+        else expect(iconWidth, name ?? '').toBeGreaterThan(0);
+        expect(parts.length, name ?? '').toBeGreaterThan(0);
+        if (name === 'automation') expect(parts).toHaveLength(2);
+        for (const stroke of parts) {
+          expect(stroke, name ?? '').toBeCloseTo((1.55 * iconWidth) / 24, 2);
+        }
+      }
+      await rail.screenshot({ path: testInfo.outputPath('navigation-group.png') });
     });
   }
+}
+
+for (const [theme, width] of [
+  ['dark', 390],
+  ['light', 1280]
+] as const) {
+  test(`Shared icon catalog inherits color and stays inside its canvas: ${theme}`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${fixture.url}icon-system.html?theme=${theme}`);
+    const gallery = page.locator('.icon-review-grid');
+    await expect(gallery).toBeVisible();
+    await expect(gallery.locator('[data-mar-icon="automation"] path').first()).toHaveCSS(
+      'stroke-width',
+      '1.75px'
+    );
+    const graphics = await gallery.locator('svg[data-mar-icon]').evaluateAll(async (elements) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 90;
+      const context = canvas.getContext('2d', { willReadFrequently: true })!;
+      const results = [];
+      for (const element of elements) {
+        const svg = element as SVGSVGElement;
+        const viewBox = svg.viewBox.baseVal;
+        const style = getComputedStyle(svg);
+        const sample = svg.cloneNode(true) as SVGSVGElement;
+        // A padded canvas exposes clipped paint without overestimating rotated path bounds.
+        sample.setAttribute('viewBox', '-3 -3 30 30');
+        sample.setAttribute('width', '90');
+        sample.setAttribute('height', '90');
+        sample.style.color = style.color;
+        const image = new Image();
+        image.src = `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(sample))}`;
+        await image.decode();
+        context.clearRect(0, 0, 90, 90);
+        context.drawImage(image, 0, 0);
+        const { data } = context.getImageData(0, 0, 90, 90);
+        let visible = false;
+        let fits = true;
+        for (let y = 0; y < 90; y++) {
+          for (let x = 0; x < 90; x++) {
+            if (data[(y * 90 + x) * 4 + 3]! < 128) continue;
+            visible = true;
+            if (x < 9 || x >= 81 || y < 9 || y >= 81) fits = false;
+          }
+        }
+        results.push({
+          name: svg.dataset.marIcon!,
+          themed: style.stroke === style.color,
+          canvas: [viewBox.x, viewBox.y, viewBox.width, viewBox.height],
+          visible,
+          fits
+        });
+      }
+      return results;
+    });
+    expect(graphics.length).toBeGreaterThan(0);
+    for (const graphic of graphics) {
+      expect(graphic, graphic.name).toMatchObject({
+        themed: true,
+        canvas: [0, 0, 24, 24],
+        visible: true,
+        fits: true
+      });
+    }
+  });
+
+  test(`Visibility controls share the eye family without changing their behavior: ${theme}`, async ({
+    page
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 850 });
+    await page.goto(`${fixture.url}icon-system.html?visibility-controls=1&theme=${theme}`);
+    const passwordToggle = page.getByRole('button', { name: 'Show password', exact: true });
+    const secretShow = page.getByRole('button', { name: 'Show Secret', exact: true });
+    const secretHide = page.getByRole('button', { name: 'Hide Secret', exact: true });
+    const password = page.getByPlaceholder('Example password');
+
+    await expect(password).toHaveAttribute('type', 'password');
+    await expect(passwordToggle.locator('svg')).toHaveAttribute('data-mar-icon', 'view-off');
+    await expect(secretShow.locator('svg')).toHaveAttribute('data-mar-icon', 'view');
+    await passwordToggle.click();
+    await secretShow.click();
+    await expect(password).toHaveAttribute('type', 'text');
+    await expect(passwordToggle.locator('svg')).toHaveAttribute('data-mar-icon', 'view');
+    await expect(secretHide.locator('svg')).toHaveAttribute('data-mar-icon', 'view-off');
+    await expect(page.getByText('fixture-secret', { exact: true })).toBeVisible();
+    await page.getByTestId('visibility-controls').screenshot({
+      path: testInfo.outputPath('visibility-controls.png')
+    });
+    await secretHide.click();
+    await expect(page.getByText('fixture-secret', { exact: true })).toHaveCount(0);
+  });
 }
 
 test('Activity rail keeps separate hover surfaces for icon actions and navigation', async ({
@@ -1187,7 +1352,11 @@ test('Activity rail keeps separate hover surfaces for icon actions and navigatio
     await expect(rail.getByRole('link', { name: 'Help', exact: true })).toHaveCount(0);
     const logo = page.getByRole('button', { name: 'MyAgentRoam menu' });
     await logo.hover();
-    await expect(logo).toHaveCSS('background-color', hoverOverlay);
+    // Unlike an icon action, the brand overlay follows the visible artwork, not the button box.
+    await expect(logo).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect
+      .poll(() => logo.evaluate((el) => getComputedStyle(el, '::before').backgroundColor))
+      .toBe(hoverOverlay);
   }
 });
 
@@ -1438,21 +1607,23 @@ test('Conversation disclosure arrows share MAR geometry and retain nested keyboa
   expect(await icon.evaluate((el) => getComputedStyle(el).transitionDuration)).toBe('0s');
 });
 
-test('Usage records are directly accessible and can be sorted from the keyboard', async ({
+test('Usage records are directly accessible in newest-first order without column sorting', async ({
   page
 }) => {
   await page.goto(`${fixture.url}icon-system.html?usage=1`);
   await expect(page.getByRole('heading', { name: 'Usage records', exact: true })).toBeVisible();
-  const table = page.locator('.records');
-  await expect(table).toBeVisible();
-  const byTime = table.getByRole('button', { name: 'Time', exact: true });
-  await byTime.focus();
-  await expect(byTime).toBeFocused();
-  await page.keyboard.press('Enter');
-  const timeHeader = table.getByRole('columnheader').filter({
-    has: page.getByRole('button', { name: 'Time', exact: true })
-  });
-  await expect(timeHeader).toHaveAttribute('aria-sort', 'ascending');
+  const table = page
+    .getByRole('table')
+    .filter({ has: page.getByRole('columnheader', { name: 'Time', exact: true }) });
+  const timeHeader = table.getByRole('columnheader', { name: 'Time', exact: true });
+  await expect(timeHeader).toBeVisible();
+  await expect(table.getByRole('columnheader').getByRole('button')).toHaveCount(0);
+  await expect(
+    table
+      .locator('tbody')
+      .getByRole('row')
+      .getByRole('cell', { name: /model$/ })
+  ).toHaveText(['Z - Latest model', 'A - Earlier model']);
 });
 
 test('Quick-open disclosures replace browser markers without losing keyboard access', async ({
@@ -1531,6 +1702,9 @@ for (const theme of ['daylight', 'dark']) {
         const style = getComputedStyle(element);
         return [style.color, style.backgroundColor];
       });
+      // Check each hover from outside the targets so pending tooltip handoffs cannot race.
+      await page.mouse.move(0, 0);
+      await expect(page.getByRole('tooltip')).toHaveCount(0);
       await terminal.hover();
       expect(
         await terminal.evaluate((element) => {
@@ -1539,19 +1713,22 @@ for (const theme of ['daylight', 'dark']) {
         })
       ).toEqual(sessionHover);
       if (width > 767) await expect(page.getByRole('tooltip')).toHaveText('Close terminal 1');
-      await page.keyboard.press('Tab');
+      await page.mouse.move(0, 0);
+      await page.keyboard.press('Shift');
       await session.focus();
       await expect(session).toHaveCSS('outline-style', 'solid');
       const sessionOutline = await session.evaluate((element) => {
         const style = getComputedStyle(element);
-        return [style.outlineWidth, style.outlineColor, style.outlineOffset];
+        return [style.outlineWidth, style.outlineColor];
       });
+      await expect(session).toHaveCSS('outline-offset', '-2px');
       await terminal.focus();
       await expect(terminal).toHaveCSS('outline-style', 'solid');
+      await expect(terminal).toHaveCSS('outline-offset', '1px');
       expect(
         await terminal.evaluate((element) => {
           const style = getComputedStyle(element);
-          return [style.outlineWidth, style.outlineColor, style.outlineOffset];
+          return [style.outlineWidth, style.outlineColor];
         })
       ).toEqual(sessionOutline);
     });

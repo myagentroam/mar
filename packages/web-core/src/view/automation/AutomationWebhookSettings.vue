@@ -208,7 +208,7 @@ function copyUrl(channel: AutomationWebhookChannel) {
                   <div class="mar-row-actions">
                     <MarButton
                       text
-                      :icon="plaintext[row.id] ? 'eye-off' : 'eye'"
+                      :icon="plaintext[row.id] ? 'view-off' : 'view'"
                       :aria-label="
                         msg(plaintext[row.id] ? 'webhookHideSecret' : 'webhookRevealSecret')
                       "

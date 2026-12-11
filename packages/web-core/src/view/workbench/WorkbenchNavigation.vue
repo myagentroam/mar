@@ -775,6 +775,13 @@ function runBlankMenuCommand(command: string): void {
   font-size: var(--mar-activity-rail-icon-size);
 }
 
+/* Lighten the main menu as a group; explicit strokes inside each SVG still take precedence. */
+.activity-rail nav button.nav-menu-button .nav-item-content > :deep(svg.mar-icon),
+.activity-rail nav :deep(.activity-center-trigger > svg.mar-icon),
+.activity-rail :deep(button.nav-menu-button > svg.mar-icon) {
+  stroke-width: 1.55;
+}
+
 .rail-label {
   width: 100%;
   white-space: nowrap;

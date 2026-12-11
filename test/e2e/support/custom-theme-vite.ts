@@ -18,10 +18,9 @@ export async function startCustomThemeFixture(
     import(webRequire.resolve('@vitejs/plugin-vue'))
   ]);
   const entries = typeof entry === 'string' ? [entry] : (entry ?? ['test/e2e/support/*.html']);
-  const cacheKey = `${encodeURIComponent(entries.join(','))}-${options?.protocolSource ? 'source' : 'dist'}-${randomUUID()}`;
   const server = await createServer({
     root: productRoot,
-    cacheDir: resolve(productRoot, `test/runs/theme-vite-${process.pid}-${cacheKey}`),
+    cacheDir: resolve(productRoot, `test/runs/theme-vite-${process.pid}-${randomUUID()}`),
     configFile: false,
     plugins: [vue.default()],
     optimizeDeps: { entries: [...entries] },
